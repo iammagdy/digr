@@ -100,7 +100,7 @@ describe("P3 / T3: resolveValueTerms S2 move-not-add, contains-tier, SF1, SF2, S
       },
       COLS,
       {
-        values: { ...VALUES, location: ["Giza", "Cairo"] },
+        values: { ...VALUES, city: ["Giza", "القاهرة"], location: ["Giza, Egypt", "Cairo, Egypt"] },
         table: { has: (key) => key === "location" },
       },
     );
@@ -168,7 +168,7 @@ describe("P3 / T3: resolveValueTerms S2 move-not-add, contains-tier, SF1, SF2, S
     });
     expect(unlabelled.named).toHaveLength(1);
 
-    // Two visible columns in contains-tier -> rejected (not picked)
+    // Two visible columns in contains-tier -> rejected (not picked, and never enters ambiguous value card)
     const twoCols = { ...onlyCompoundCity, location: ["القاهرة الكبرى"] };
     const ambContains = resolveValueTerms({
       named: [{ said: "القاهرة", column: null, use: "value" }],
@@ -177,6 +177,7 @@ describe("P3 / T3: resolveValueTerms S2 move-not-add, contains-tier, SF1, SF2, S
       values: twoCols,
     });
     expect(ambContains.named).toHaveLength(1);
+    expect(ambContains.ambiguous).toEqual([]);
     expect((ambContains.spec as any).filters).toBeUndefined();
   });
 

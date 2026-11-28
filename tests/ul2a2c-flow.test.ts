@@ -407,7 +407,7 @@ describe("P4 / T4: full chatHandler shaping flow (M1–M6, C1–C6, E1, E4/SF11,
   });
 
   it("E4 / SF11: logger spy + DB rows never contain cell/sample values (on samples path and failing-read path)", async () => {
-    const secretCell = "قيمة_عميل_سرية_جدا_٩٨٧٦";
+    const secretCell = "قيمةعميلسرية٩٨٧٦";
     const payload = {
       metadata: { entityType: "companies", title: "شركات" },
       rows: [{ company_name: secretCell, city: "القاهرة", location: "Cairo" }],
@@ -423,6 +423,8 @@ describe("P4 / T4: full chatHandler shaping flow (M1–M6, C1–C6, E1, E4/SF11,
       shape: () => ({ kind: "shape", spec: { sortBy: [{ column: "المدينة", direction: "asc" }] } }),
     });
     await w.ask("رتبهم زي ما تحب");
+    expect(w.shapingCalls()).toHaveLength(1);
+    expect(w.shapingCalls()[0]!.system).toContain(secretCell);
 
     // Also failing storage read path
     const wErr = createFlowWorld({
@@ -435,7 +437,9 @@ describe("P4 / T4: full chatHandler shaping flow (M1–M6, C1–C6, E1, E4/SF11,
       .flatMap((s) => s.mock.calls.flat().map((x) => (typeof x === "string" ? x : JSON.stringify(x))))
       .join("\n");
     expect(allLogged).not.toContain(secretCell);
-    expect(JSON.stringify(w.tables.llm_usage)).not.toContain(secretCell);
-    expect(JSON.stringify(wErr.tables.llm_usage)).not.toContain(secretCell);
+    const { data: u1 } = await w.supabase.from("llm_usage").select("*");
+    const { data: u2 } = await wErr.supabase.from("llm_usage").select("*");
+    expect(JSON.stringify(u1)).not.toContain(secretCell);
+    expect(JSON.stringify(u2)).not.toContain(secretCell);
   });
 });
