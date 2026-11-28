@@ -77,3 +77,31 @@
 
 - Known fail-closed limits (CTO R1/R4): country aliases, city substrings, and range labels that differ from the canonical bands are excluded, never guessed. A page whose rows all fail the match ends paging. Live L1/L3 report the yield.
 - Rollback: `{"version":1,"entries":[]}` in the manifest. Without a funded contract, the planner, gateway and candidate changes are unreachable.
+
+## 8. PR-4: the real planner selects the funded route (plan v2 + D-0294/D-0295)
+
+PR-3 was reverted after live L1 (D-0291): the production planner handed the request to the old path before any funded send. PR-4 re-applies the reviewed PR-3 content and adds:
+
+- **A, paging owned by the manifest (data):** the search row lists `offset` first and neither paging input is required. The planner already sets its own page schedule.
+- **B, frozen verified filter values (data):** `filterContract` holds the industries (441), size bands (8), revenue bands (6) and countries (250) from the CTO's $0 values answer (`tests/fixtures/company-tools/values-l0.json`, sha256 `11291630…e982`), with the column facts from `columns-l0.json` (sha256 `cabda747…8191`). It is pinned byte-equal by the admission test. The model sees the values in the tool-choice prompt. The wire and the saved scope carry the verified spelling, and a non-canonical value fails closed before any send. There is no runtime values call. Vocabulary drift is listed for the next PR.
+- **C, served rows:** the manifest `serves` names the understood capabilities each delivery row answers, checked against the catalog index. The funded tool choice is offered only those rows, and the first valid delivery option is taken. The D-0284 funded-first sort is removed (superseded).
+- **D, reasons:** every hand-over with active rows logs `llm_planner_funded_skip … reason=` and writes one internal event (`adm_flag:0`, never shown to the customer). The reasons are `no_probe`, `not_single_delivered_step`, `people_asked`, `no_serving_row`, `no_valid_option` and `model_cannot`.
+- **Parity:** with the empty manifest, prompts and candidates are byte-identical to main. With the active manifest, the understanding prompt differs only by the companies index counts of the funded delivery rows.
+- **Merge proof:** `scripts/capabilities/replay-funded-planning.ts` runs the production planning entry point with the production model, prompts and adapter against a fake provider (0 provider calls). An independent oracle checks the raw option, the sample request and the saved scope; each model send is admitted against $0.30 per run and $3.00 total before dispatch. R1–R5 must pass 5/5 and R10–R11 2/2.
+- **D-0298:** `people_asked` is reported before the shape check, because a people request can also carry a people child step (found by the first real-model R10). The replay oracle expects `people_asked` for R10–R11, and an earlier campaign's spend counts against the same $3.00 approval (`REPLAY_PRIOR_USD`). All of R1–R11 are re-run on the final head.
+- **Paid-path registry (D-0296):** the replay harness is listed under `scripts.live` (excluded from the campaign).
+- **Next PR:** the managers question on the old path (`companyPeopleRecovery.ts:741`), and drift coverage for the frozen vocabulary and the funded rows.
+- **D-0299:** one general rule (`filters_rule`, beside `filters_contract`, funded search row only): only the values the customer named, every matching value when several or a broad group are named, never neighbouring or related values; widening is offered, not applied.
+- **D-0300:** the replay oracle accepts the customer's own term for R1–R5 industries («شركة برمجيات»): `Software Development` required, `IT System Custom Software Development` allowed, nothing else. This is test oracle data only; every other key stays exact.
+
+### 8.1 Fallback shipped (D-0300 rule 5)
+
+The final real-model campaign (head `f9b7e57e`) failed R4: R1–R3 passed, R4 widened industries to the triple with `IT Services and IT Consulting`. Model spend over four campaigns was $1.0043 of $3.00.
+So this PR ships **with the manifest empty** (`{"version":1,"entries":[]}`, byte-equal to main). The funded route is unreachable, and prompts, candidates and the registry are byte-identical to main.
+- The reviewed company rows move to `tests/fixtures/company-tools/manifest-pr4.json` (test data). The admission test and the replay harness activate them in-process only.
+- Tests that pinned the active checked-in state are back to main's version (registry, catalog counts, drift baseline, route-cap property, discovery snapshot, stage4).
+
+**Failures for the next PR (activation):**
+1. Industry widening by the model, about 1 in 4 to 1 in 6 R1-type runs, even with the D-0299 rule: it adds `IT Services and IT Consulting` and/or `IT System Custom Software Development` for «شركة برمجيات». Campaign evidence: campaign 2 R1 (triple), campaign 3 R1 (pair), campaign 4 R4 (triple).
+2. Not yet covered by a real-model campaign: R5–R11 on the final code. R6–R9 and R10 passed on earlier heads; R11 has never run.
+3. Carried over: the managers question on the old path, and drift coverage for the frozen vocabulary and the funded rows.
