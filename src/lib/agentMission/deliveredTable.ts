@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import { cellText } from "../server/csvFromExcel";
 import { csvCell } from "./csvText";
 import { withoutProviderHosts } from "./providerLabels";
+import { valueForm } from "../server/resultTable";
 import { escapeFormula } from "../server/normalizationPipeline";
 import { FileShapeError } from "../../functions/shared/fileGenerators";
 import {
@@ -120,6 +121,26 @@ export async function deliveredColumnsOf(bytes: Buffer | Uint8Array | ArrayBuffe
   return result.columns.slice(0, 60);
 }
 
+function shapedColumnWidth(key: string, headerText: string, rows: Array<Record<string, any>>): number {
+  let nonEmpty = 0;
+  let urlCount = 0;
+  const lengths: number[] = [];
+  for (const row of rows) {
+    const val = row?.[key];
+    if (val === null || val === undefined) continue;
+    const s = typeof val === "number" && Number.isFinite(val) ? String(val) : withoutProviderHosts(String(val));
+    const trimmed = s.trim();
+    if (!trimmed) continue;
+    nonEmpty++;
+    if (valueForm(trimmed) === "url") urlCount++;
+    lengths.push(trimmed.length);
+  }
+  if (nonEmpty > 0 && urlCount * 2 >= nonEmpty) return 32;
+  lengths.sort((a, b) => a - b);
+  const p90 = lengths.length === 0 ? 0 : lengths[Math.min(lengths.length - 1, Math.floor(0.9 * (lengths.length - 1)))]!;
+  return Math.max(12, Math.min(48, Math.max(headerText.length, p90) + 2));
+}
+
 export async function deliveredShapedXlsx(table: DeliveredTable, spec: FileSpec): Promise<Buffer> {
   const allColKeys = table.columns.map((c) => c.key);
   const columns = specColumns(allColKeys, spec);
@@ -193,7 +214,7 @@ export async function deliveredShapedXlsx(table: DeliveredTable, spec: FileSpec)
     });
 
     sheet.columns = columns.map((key) => ({
-      width: /text|caption|title|description/.test(key) ? 48 : /url|link/.test(key) ? 32 : 18,
+      width: shapedColumnWidth(key, withoutProviderHosts(labels.get(key) || key), group.rows),
     }));
     sheet.autoFilter = {
       from: { row: 1, column: 1 },
