@@ -193,7 +193,7 @@ function oldS5S6(outputIn: any, shapingColumns: DatasetColumn[], isFileShapingTu
     }
   }
   if (isFileShapingTurn && !shapeQuestionIssued && !["shape_file", "answer_question", "refuse", "edit_artifact"].includes(output.type)) {
-    finalContentAr = "هذا الطلب عن شكل ملفك الحالي ولا يحتاج خطة جديدة، ولن يُخصم عليه أي رصيد. اكتب مثلًا: رتب الملف حسب المدينة، أو شيت لكل مدينة.";
+    finalContentAr = "هذا الطلب عن شكل ملفك الحالي ولا يحتاج خطة جديدة، ولن يُخصم عليه أي رصيد. اكتب ما تريده في الملف: ترتيبًا أو تقسيمًا إلى شيتات أو تصفية أو أعمدة معينة فقط.";
     output = { type: "answer_question", answerAr: finalContentAr } as any;
     clarificationItemsList = undefined;
     clarificationQuestionsList = undefined;
@@ -403,7 +403,7 @@ describe("S8 parseShapeSpec + shapeFileReply = the old action text", () => {
     }
   });
   it("the sentence for an unusable spec is the old one", () => {
-    expect(SHAPE_NOT_UNDERSTOOD_AR).toBe("لم أفهم الشكل المطلوب للملف تمامًا. وضّح لي مثلًا: شيت منفصل لكل محافظة، أو ترتيب حسب التاريخ، أو الأعمدة التي تريدها فقط.");
+    expect(SHAPE_NOT_UNDERSTOOD_AR).toBe("لم أفهم الشكل المطلوب للملف تمامًا. وضّح لي إن كنت تريد ترتيبه أو تقسيمه إلى شيتات أو تصفيته أو الاحتفاظ بأعمدة معينة فقط.");
     expect(REVISION_UNAVAILABLE_AR).toBe("هذا التعديل غير متاح الآن. أما تغيير شكل الملف فمجاني: شيت لكل عمود، أو ترتيب، أو تصفية، أو اختيار الأعمدة التي تريدها.");
     expect(SHAPE_ANSWER_NO_COLUMNS_AR).toBe("لا أستطيع قراءة أعمدة ملفك الآن. حاول مرة أخرى بعد قليل. لن يُخصم أي رصيد.");
   });

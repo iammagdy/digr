@@ -85,7 +85,7 @@ export function resolveColumn(name: string, columns: DatasetColumn[]): DatasetCo
  */
 export function validateFileSpec(raw: unknown, columns: DatasetColumn[]): SpecValidation {
   const parsed = FileSpecSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, errorAr: "طلب تنسيق الملف غير مفهوم. وضّح الشكل المطلوب، مثل: شيت لكل محافظة، أو ترتيب حسب التاريخ." };
+  if (!parsed.success) return { ok: false, errorAr: "طلب تنسيق الملف غير مفهوم. وضّح الشكل المطلوب: ترتيب أو تقسيم إلى شيتات أو تصفية أو أعمدة معينة فقط." };
   const spec = parsed.data;
   const unknown: string[] = [];
   const key = (name: string): string => {
@@ -491,7 +491,7 @@ export type ShapeAnswerResolution =
   | { ok: true; spec: FileSpec; ignored: string[] }
   | { ok: false; errorAr: string };
 
-const SHAPE_ANSWER_FAILED_AR = "لم أستطع تحديد الشكل المطلوب للملف من اختيارك. اكتب مثلًا: رتب الملف حسب المدينة، أو شيت لكل مدينة. لن يُخصم أي رصيد.";
+const SHAPE_ANSWER_FAILED_AR = "لم أستطع تحديد الشكل المطلوب للملف من اختيارك. اكتب ما تريده في الملف: ترتيبًا أو تقسيمًا إلى شيتات أو تصفية أو أعمدة معينة فقط. لن يُخصم أي رصيد.";
 
 /**
  * The answer to a shaping question, resolved in code: the chosen column plus the shaping step the question belongs to give

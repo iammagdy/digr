@@ -327,6 +327,73 @@ describe("UL2a-2d P3 / T1: prune, wide prompt, alignSortWithNamed, unclear optio
         ],
         want: { kind: "same" },
       },
+      {
+        name: "T5a(i) / G1-S2 #1: named [النص] + sort [النص desc, تاريخ النشر desc] -> same (no card)",
+        spec: {
+          version: 1 as const,
+          sortBy: [
+            { column: "col_1", direction: "desc" as const },
+            { column: "col_4", direction: "desc" as const },
+          ],
+        },
+        named: [{ said: "النص", column: "النص", use: "column" as const }],
+        want: { kind: "same" },
+      },
+      {
+        name: "T5a(ii): named [النص] + sort [النص, تاريخ النشر, النوع] -> same",
+        spec: {
+          version: 1 as const,
+          sortBy: [
+            { column: "col_1", direction: "asc" as const },
+            { column: "col_4", direction: "asc" as const },
+            { column: "col_9", direction: "asc" as const },
+          ],
+        },
+        named: [{ said: "النص", column: "النص", use: "column" as const }],
+        want: { kind: "same" },
+      },
+      {
+        name: "G1-S2 #2: named [النص, اسم الشركة] + sort [النص, تاريخ النشر unnamed] -> ask (as main)",
+        spec: {
+          version: 1 as const,
+          sortBy: [
+            { column: "col_1", direction: "desc" as const },
+            { column: "col_4", direction: "desc" as const },
+          ],
+        },
+        named: [
+          { said: "النص", column: "النص", use: "column" as const },
+          { said: "اسم الشركة", column: "اسم الشركة", use: "column" as const },
+        ],
+        want: { kind: "ask", preferred: ["النص", "اسم الشركة"], dir: "desc" },
+      },
+      {
+        name: "G1-S2 #3: named [النص, اسم الشركة] + sort [النص, اسم الشركة] -> same",
+        spec: {
+          version: 1 as const,
+          sortBy: [
+            { column: "col_1", direction: "asc" as const },
+            { column: "col_18", direction: "desc" as const },
+          ],
+        },
+        named: [
+          { said: "النص", column: "النص", use: "column" as const },
+          { said: "اسم الشركة", column: "اسم الشركة", use: "column" as const },
+        ],
+        want: { kind: "same" },
+      },
+      {
+        name: "T5a(iii) / G1-S2 #4: named [النص] + sort [تاريخ النشر desc, النص desc] -> ask (primary not named)",
+        spec: {
+          version: 1 as const,
+          sortBy: [
+            { column: "col_4", direction: "desc" as const },
+            { column: "col_1", direction: "desc" as const },
+          ],
+        },
+        named: [{ said: "النص", column: "النص", use: "column" as const }],
+        want: { kind: "ask", preferred: ["النص"], dir: "desc" },
+      },
     ])("$name", ({ spec, named, want }) => {
       const res = (shapeTurn as any).alignSortWithNamed({ spec, named, columns: WIDE_19_COLS });
       if (want.kind === "same") {

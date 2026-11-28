@@ -37,16 +37,16 @@ import { isFileShapingMessage, isStandaloneResearchRequest } from "../functions/
 
 // ---------------------------------------------------------------------------------------------------------------- fixed sentences (written by code)
 /** A turn about the delivered file can never become a priced plan: the shape of a file is free. */
-export const SHAPING_NEVER_A_PLAN_AR = "هذا الطلب عن شكل ملفك الحالي ولا يحتاج خطة جديدة، ولن يُخصم عليه أي رصيد. اكتب مثلًا: رتب الملف حسب المدينة، أو شيت لكل مدينة.";
+export const SHAPING_NEVER_A_PLAN_AR = "هذا الطلب عن شكل ملفك الحالي ولا يحتاج خطة جديدة، ولن يُخصم عليه أي رصيد. اكتب ما تريده في الملف: ترتيبًا أو تقسيمًا إلى شيتات أو تصفية أو أعمدة معينة فقط.";
 export const REVISION_UNAVAILABLE_AR = "هذا التعديل غير متاح الآن. أما تغيير شكل الملف فمجاني: شيت لكل عمود، أو ترتيب، أو تصفية، أو اختيار الأعمدة التي تريدها.";
 /** A delivered result whose columns cannot be read right now: nothing is guessed or charged. */
 export const SHAPING_BLOCKED_REPLY_AR = "تعذّرت قراءة أعمدة ملفك الآن، ولم يُخصم أي رصيد. افتح نتائج طلبك ثم أعد كتابة الشكل المطلوب.";
 /** The answer to a shaping question when the columns cannot be read. */
 export const SHAPE_ANSWER_NO_COLUMNS_AR = "لا أستطيع قراءة أعمدة ملفك الآن. حاول مرة أخرى بعد قليل. لن يُخصم أي رصيد.";
 /** The spec is not one the file builder can use. */
-export const SHAPE_NOT_UNDERSTOOD_AR = "لم أفهم الشكل المطلوب للملف تمامًا. وضّح لي مثلًا: شيت منفصل لكل محافظة، أو ترتيب حسب التاريخ، أو الأعمدة التي تريدها فقط.";
+export const SHAPE_NOT_UNDERSTOOD_AR = "لم أفهم الشكل المطلوب للملف تمامًا. وضّح لي إن كنت تريد ترتيبه أو تقسيمه إلى شيتات أو تصفيته أو الاحتفاظ بأعمدة معينة فقط.";
 /** The shaping model could not be asked or its answer could not be used: nothing was charged. */
-export const SHAPE_MODEL_FAILED_AR = "لم أستطع فهم الشكل المطلوب للملف الآن، ولم يُخصم أي رصيد. اكتب مثلًا: رتب الملف حسب المدينة، أو شيت لكل مدينة.";
+export const SHAPE_MODEL_FAILED_AR = "لم أستطع فهم الشكل المطلوب للملف الآن، ولم يُخصم أي رصيد. اكتب ما تريده في الملف: ترتيبًا أو تقسيمًا إلى شيتات أو تصفية أو أعمدة معينة فقط.";
 export const VALUE_CHOICE_QUESTION_AR = "أي قيمة تقصد؟";
 export const NO_ROW_MATCHED_VALUES_AR = (col: string): string =>
   `لا يوجد في ملفك أي صف يطابق هذا الفلتر على «${col}»، ولن يُخصم أي رصيد. اختر إحدى القيم الموجودة فعلًا في هذا العمود.`;
@@ -139,7 +139,7 @@ export function isFileShapingTurnFor(input: { shapeAnswer: ShapeAnswer; looksSha
 }
 
 // ---------------------------------------------------------------------------------------------------------------- UL2a-2b: who decides that a turn is about the open file
-export interface FileTurnDecision { source: string; fileTurn?: "shape" | "unclear" }
+export interface FileTurnDecision { source: string; fileTurn?: "shape" | "unclear" | "request" }
 export interface FileTurnRoute {
   /** the turn is about the open result file (the shaping branch of the handler takes it) */
   shaping: boolean;
@@ -166,7 +166,7 @@ export function routeFileTurn(input: { readerSaysShaping: boolean; decision: Fil
 export const SHAPE_UNCLEAR_AR = "لم أفهم الشكل الذي تريده لملفك تمامًا، ولن يُخصم أي رصيد. اختر من الخيارات التالية ما يناسبك.";
 export const SHAPE_UNCLEAR_QUESTION_AR = "ماذا تريد أن أفعل في ملفك؟";
 /** Asked once: after the card, or after this sentence (the previous message of the assistant is one of the two), an unclear text is answered with this plain sentence, never another card: a card comes again only after something else was said. */
-export const SHAPE_UNCLEAR_AGAIN_AR = "ما زلت لا أعرف الشكل المطلوب للملف. اكتب مثلًا: رتب الملف حسب المدينة، أو شيت لكل مدينة، أو سيب الأعمدة الاسم والهاتف فقط. لن يُخصم أي رصيد.";
+export const SHAPE_UNCLEAR_AGAIN_AR = "ما زلت لا أعرف الشكل المطلوب للملف. اكتب ما تريده في الملف: ترتيبًا أو تقسيمًا إلى شيتات أو تصفية أو أعمدة معينة فقط. لن يُخصم أي رصيد.";
 
 /**
  * The options of the question: instructions in the words the shaping reader understands, built from the REAL columns (a sheet per one of the first two columns a file can be split by, a sort by the first two
@@ -565,8 +565,7 @@ export function alignSortWithNamed(input: {
   const nsKeys = new Set(nsCols.map((c) => c.key));
   const sortKeys = input.spec.sortBy.map((s) => resolveColumn(s.column, visible)?.key ?? null);
   const hasOutsideN = sortKeys.some((k) => !k || !namedKeys.has(k));
-  const hasInNS = sortKeys.some((k) => Boolean(k && nsKeys.has(k)));
-  if (!hasOutsideN && hasInNS) return { kind: "same" };
+  if (sortKeys[0] !== null && nsKeys.has(sortKeys[0]) && (!hasOutsideN || nsCols.length === 1)) return { kind: "same" };
   if (input.spec.sortBy.length === 1 && nsCols.length === 1) {
     return {
       kind: "repaired",

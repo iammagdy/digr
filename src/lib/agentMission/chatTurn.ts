@@ -311,6 +311,7 @@ async function endedRequestOfConversation(sb: any, conversationId: string, userI
   } catch { return null; }
 }
 export const FOLLOW_UP_STARTED_AR = "فهمت رسالتك تعديلًا على طلبك السابق في هذه المحادثة، فنجهّز خطة جديدة من الطلب نفسه مع تعديلك: المصدر والمنصة والفترة والعدد كما طلبتها ما لم تغيّرها صراحةً. راجع البطاقة قبل الاعتماد، ولن يُخصم شيء قبل موافقتك. وإن كان طلبًا جديدًا مختلفًا فاكتبه كاملًا مع اسم المنصة.";
+export const REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR = "هذا الملف سُلّم من طلب سابق، ولا أستطيع تعديل ذلك الطلب من هنا. اكتب الطلب كاملًا بموضوعه ومنصته وعدده الجديد، فأجهّز لك خطة بسعرها قبل أي خصم، ولن يُخصم شيء قبل موافقتك.";
 
 /** ROUND 57: the open plan is planned again from the WHOLE request with the change (its words are kept), never from the change alone. The plan it replaces held nothing. */
 async function reviseOpenRequest(input: AgentChatTurnInput, open: OpenRequest): Promise<AgentChatTurnResult> {
@@ -424,14 +425,22 @@ export async function agentChatTurn(input: AgentChatTurnInput): Promise<AgentCha
       }
     }
     // P0, 14 NOV 2026: a follow-up of a request that ended keeps that request's source, platform, period and count (only what it names changes)
-    if (!open && isFollowUpOfEndedRequest(input.message)) {
+    if (!open && (decision.fileTurn === "request" || isFollowUpOfEndedRequest(input.message))) {
       const ended = await endedRequestOfConversation(sb, input.conversationId, input.userId);
+      if (!ended && decision.fileTurn === "request") {
+        await writeAnswer(input, REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR);
+        return { ok: false, contentAr: REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR, status: 200 };
+      }
       if (ended) {
         const change = input.message.replace(/\s+/g, " ").trim();
         const combined = `${ended.requestText} ${REVISION_JOINER_AR} ${change}`;
         if (combined.length <= REVISION_MAX_CHARS) {
           console.info(JSON.stringify({ tag: "chat_follow_up_of_ended", from: ended.id, chars: combined.length }));
           return startMission(input, combined, { contentAr: FOLLOW_UP_STARTED_AR });
+        }
+        if (decision.fileTurn === "request") {
+          await writeAnswer(input, REVISION_TOO_LONG_AR);
+          return { ok: false, contentAr: REVISION_TOO_LONG_AR, status: 200 };
         }
       }
     }

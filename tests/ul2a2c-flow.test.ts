@@ -621,6 +621,29 @@ describe("UL2a-2d wide file (T2: W1–W4, G1-H)", () => {
     expect(wAsk.decideCalls()).toHaveLength(1);
     expect(wAsk.shapingCalls()).toHaveLength(1);
     await wAsk.assertNothingCharged(rAsk);
+
+    // T5b (N3 end to end): model sortBy [النص, تاريخ النشر] with named [النص] -> sorted file, no card
+    const wMultiSort = createFlowWorld({
+      workbookBytes: wb,
+      decide: () => ({ type: "other", file_turn: "shape" }),
+      shape: () => ({
+        kind: "shape",
+        spec: {
+          sortBy: [
+            { column: "النص", direction: "desc" },
+            { column: "تاريخ النشر", direction: "asc" },
+          ],
+        },
+        named: [{ said: "النص", column: "النص", use: "column" }],
+      }),
+    });
+    const rMultiSort = await wMultiSort.ask("رتب الملف بالنص من الآخر للأول");
+    expect(rMultiSort.outputType).not.toBe("ask_clarification");
+    expect(rMultiSort.fileShape?.spec?.sortBy).toEqual([
+      { column: "col_1", direction: "desc" },
+      { column: "col_4", direction: "asc" },
+    ]);
+    await wMultiSort.assertNothingCharged(rMultiSort);
   });
 
   it("W3: vague text never offers «قسّم الملف شيت لكل النص»; over-cap header-only agent file offers no split option", async () => {
