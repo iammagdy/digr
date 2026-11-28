@@ -11,6 +11,8 @@ import { executeTregCall } from "../src/functions/shared/tregClient";
 import { CATALOG_SNAPSHOT, VALIDATED_ADDITIONS, setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { candidatesFor } from "../agent/src/llmPlanner/catalogView";
+import { getSellableCatalogView } from "../src/lib/servicesCatalogView";
+import { buildLiveServicesCatalog, isLiveCatalogEndpoint } from "../src/lib/liveServicesCatalog";
 import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { approveMission } from "../src/lib/agentMission/lifecycle";
 import { settlementCharge } from "../src/lib/agentMission/price";
@@ -677,5 +679,24 @@ describe("L — rollback to the empty manifest", () => {
     const rolledBack = loadTregCatalog({ additions: validateCatalogAdditions({ version: 1, entries: [] }) });
     for (const id of IDS) expect(rolledBack.byId.get(id)).toBeUndefined();
     expect(rolledBack.endpoints.some(({ id }) => id.startsWith("getleadsio.companies.phone"))).toBe(false);
+  });
+});
+
+describe("services page (D-0288)", () => {
+  const cardsOf = (additions: ReturnType<typeof validateCatalogAdditions>) =>
+    getSellableCatalogView(buildLiveServicesCatalog(loadTregCatalog({ additions }))).groups.flatMap((group) => group.items.map((item) => `${group.id}:${item.id}`));
+  const only = (keep: string[]) => ({ ...VALIDATED_ADDITIONS, endpoints: VALIDATED_ADDITIONS.endpoints.filter(({ id }) => keep.includes(id)),
+    contracts: VALIDATED_ADDITIONS.contracts.filter((contract) => keep.includes((contract as { endpoint_id: string }).endpoint_id)) });
+
+  it("count and columns render no card, the delivery rows add no card of their own, and the total stays 999", () => {
+    const base = cardsOf(validateCatalogAdditions({ version: 1, entries: [] }));
+    expect(base).toHaveLength(999);
+    for (const id of IDS) expect(cardsOf(only([id]))).toEqual(base);
+    expect(cardsOf(VALIDATED_ADDITIONS)).toEqual(base);
+    const catalog = loadTregCatalog();
+    expect(isLiveCatalogEndpoint(catalog.byId.get(COUNT)!, catalog)).toBe(false);
+    expect(isLiveCatalogEndpoint(catalog.byId.get(COLUMNS)!, catalog)).toBe(false);
+    expect(isLiveCatalogEndpoint(catalog.byId.get(SEARCH)!, catalog)).toBe(true);
+    expect(isLiveCatalogEndpoint(catalog.byId.get(ENRICH)!, catalog)).toBe(true);
   });
 });
