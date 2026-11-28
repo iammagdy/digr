@@ -10,6 +10,15 @@ import {
   type OpenRequest,
 } from "../src/lib/agentMission/conversationModel";
 import { PROVIDER_NAME_PATTERN } from "../src/lib/publicCapabilityIds";
+import { checkCustomerText } from "../src/lib/agentMission/text";
+import {
+  SHAPE_MODEL_FAILED_AR,
+  SHAPE_NOT_UNDERSTOOD_AR,
+  SHAPE_UNCLEAR_AGAIN_AR,
+  SHAPING_NEVER_A_PLAN_AR,
+  buildUnclearShapeReply,
+  routeFileTurn,
+} from "../src/lib/shapeTurn";
 import type { DatasetColumn } from "../src/lib/fileSpec";
 import { createMemoryDb } from "./helpers/memoryDb";
 
@@ -145,5 +154,34 @@ describe("UL2a-2e P1: prompt ability/unquoted rule, field order, schema guard, a
       { open: null, openResult: { columns: TITLES }, message: "ظبطه" },
     );
     expect(unclear.fileTurn).toBe("unclear");
+  });
+});
+
+describe("UL2a-2e P2: generic shaping sentences & routeFileTurn with request", () => {
+  it("T4 (P2b): shapeTurn generic sentences contain no fixed column words, pass checkCustomerText, and keep startsWith detection", () => {
+    const banned = ["محافظة", "المدينة", "مدينة", "التاريخ"];
+    for (const sentence of [
+      SHAPING_NEVER_A_PLAN_AR,
+      SHAPE_NOT_UNDERSTOOD_AR,
+      SHAPE_MODEL_FAILED_AR,
+      SHAPE_UNCLEAR_AGAIN_AR,
+    ]) {
+      for (const word of banned) expect(sentence, `${sentence} / ${word}`).not.toContain(word);
+      expect(checkCustomerText(sentence).issues).toEqual([]);
+    }
+    const again = buildUnclearShapeReply({ columns: COLUMNS, previousAssistantText: SHAPE_UNCLEAR_AGAIN_AR });
+    expect(again).toEqual({
+      kind: "answer",
+      finalContentAr: SHAPE_UNCLEAR_AGAIN_AR,
+      output: { type: "answer_question", answerAr: SHAPE_UNCLEAR_AGAIN_AR },
+    });
+  });
+
+  it("routeFileTurn maps fileTurn=request to shaping=false, unclear=false, by=model", () => {
+    expect(routeFileTurn({ readerSaysShaping: true, decision: { source: "model", fileTurn: "request" } })).toEqual({
+      shaping: false,
+      unclear: false,
+      by: "model",
+    });
   });
 });
