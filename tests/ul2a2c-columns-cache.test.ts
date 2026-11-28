@@ -308,6 +308,26 @@ describe("P2 / T2: savedResultColumns cache, timeout, size check, and structural
     expect(r2.jobId).toBe("job_inflight");
     expect(r2.columns.some((c) => c.key === "company_name")).toBe(true);
     expect(r3).toEqual(r2);
+
+    // Speculative caller (timeoutMs=15) at t>30s also skips a stale hung entry and starts a fresh read
+    clearSavedResultColumnsCacheForTesting();
+    let dlSpec = 0;
+    const staleSpecAdmin = {
+      from: (t: string) =>
+        fakeSupabase({
+          tables: { jobs: [{ id: "job_spec_stale", user_id: "u1", conversation_id: "c_spec", status: "completed" }], [MISSION_TABLE]: [], messages: [] },
+        }).from(t),
+      storage: { from: () => ({ download: () => { dlSpec++; return new Promise(() => {}); } }) },
+    };
+    const s1 = loadLatestResultColumns(staleSpecAdmin, { conversationId: "c_spec", userId: "u1" }, { timeoutMs: 15 });
+    await vi.advanceTimersByTimeAsync(20);
+    await s1;
+    expect(dlSpec).toBe(1);
+    await vi.advanceTimersByTimeAsync(31_000);
+    const s2 = loadLatestResultColumns(staleSpecAdmin, { conversationId: "c_spec", userId: "u1" }, { timeoutMs: 15 });
+    await vi.advanceTimersByTimeAsync(20);
+    await s2;
+    expect(dlSpec).toBe(2);
   });
 
   it("G1-G: with timeoutMs=0, joining a hung not-yet-stale entry waits at most remaining age (30s - age) then starts a fresh read", async () => {

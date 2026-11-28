@@ -430,7 +430,14 @@ describe("UL2a-2d P3 / T1: prune, wide prompt, alignSortWithNamed, unclear optio
         ],
       },
       columns: cols,
-      table: { rows },
+      table: {
+        rows: [
+          ...rows,
+          { col_1: "نيل", col_2: "القاهرة", col_3: "غير متاح" },
+          { col_1: "دلتا", col_2: "الجيزة", col_3: "غير متاح" },
+          { col_1: "دلتا", col_2: "الجيزة", col_3: "غير متاح" },
+        ],
+      },
     });
     expect(rNumericZero?.kind).toBe("answer");
     expect(rNumericZero?.finalContentAr).toContain("«المتابعين»");
