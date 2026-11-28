@@ -13,9 +13,9 @@
     "toolCards": "71ecc2a88a6b5df4"
   },
   "counts": {
-    "capabilities": 488,
+    "capabilities": 486,
     "by_level": {
-      "advertised": 287,
+      "advertised": 285,
       "broken": 6,
       "live_verified": 40,
       "production_eligible": 20,
@@ -24,14 +24,14 @@
     "by_provider": {
       "contextdev": 14,
       "firecrawl": 2,
-      "treg": 472
+      "treg": 470
     },
     "by_operation": {
       "apps.discover": 5,
       "apps.reviews": 4,
-      "companies.discover": 43,
+      "companies.discover": 42,
       "company.contacts": 4,
-      "company.enrich": 49,
+      "company.enrich": 48,
       "people.discover": 56,
       "places.discover": 20,
       "places.reviews": 11,
@@ -42,7 +42,7 @@
       "web.read": 26,
       "web.search": 63
     },
-    "usable_now": 435,
+    "usable_now": 433,
     "production_eligible": 20
   },
   "thresholds": {
@@ -234,8 +234,6 @@
     {"key":"firecrawl.search#web.search","id":"firecrawl.search","operation":"web.search","provider":"firecrawl","sub_provider":"firecrawl","access":"direct","platform":"web","inputs_required":[],"takes":["query"],"outputs":["name","text","url"],"outputs_known":true,"list_path":null,"pagination":false,"max_rows_per_call":100,"filters":{"date":false,"country":true,"language":false},"pricing":{"unit":"call","usd":0.01,"basis":"estimated","billedOnFailure":null},"usd_per_row":0.001,"policy":"public","privacy":"public","verification":{"level":"schema_checked","evidence":[],"notes":[]},"reliability":{"diger":{"attempts":0,"ok":0,"withRows":0,"empty":0,"emptyPaid":0,"failed":0,"refused":18,"rows":0,"costUsd":0,"costNull":0,"p50Ms":null},"provider_observed":null},"limitations":[],"fallback_group":"web.search:web","card":null,"schema_fingerprint":"069ee3f04f30d458"},
     {"key":"firecrawl.web.scrape#web.read","id":"firecrawl.web.scrape","operation":"web.read","provider":"treg","sub_provider":"firecrawl","access":"treg_direct","platform":"web","inputs_required":["parsers","url"],"takes":["url"],"outputs":[],"outputs_known":false,"list_path":"NOT FOUND","pagination":false,"max_rows_per_call":5,"filters":{"date":false,"country":false,"language":false},"pricing":{"unit":"page","usd":0.005,"basis":"verified","billedOnFailure":false},"usd_per_row":0.001,"policy":"public","privacy":"public","verification":{"level":"advertised","evidence":[],"notes":["record fields not documented: proven only on a sample"]},"reliability":{"diger":null,"provider_observed":{"ok_rate":0.4006,"samples":165704,"p50_ms":2254}},"limitations":["record fields unknown: proven on a sample before a dependent stage relies on them"],"fallback_group":"web.read:web","card":null,"schema_fingerprint":"e21dd8503e84cb61"},
     {"key":"firecrawl.web.search#web.search","id":"firecrawl.web.search","operation":"web.search","provider":"treg","sub_provider":"firecrawl","access":"treg_direct","platform":"web","inputs_required":["limit","query"],"takes":["query"],"outputs":["name","text","url","website"],"outputs_known":true,"list_path":"data.web","pagination":false,"max_rows_per_call":10,"filters":{"date":false,"country":false,"language":false},"pricing":{"unit":"call","usd":0.01,"basis":"verified","billedOnFailure":false},"usd_per_row":0.001,"policy":"public","privacy":"public","verification":{"level":"schema_checked","evidence":[],"notes":[]},"reliability":{"diger":null,"provider_observed":{"ok_rate":0.9987,"samples":15187,"p50_ms":745}},"limitations":[],"fallback_group":"web.search:web","card":null,"schema_fingerprint":"fbfd236b1f8bdc38"},
-    {"key":"getleadsio.companies.enrich#company.enrich","id":"getleadsio.companies.enrich","operation":"company.enrich","provider":"treg","sub_provider":"getleadsio","access":"treg_direct","platform":"companies","inputs_required":["domain"],"takes":["domain"],"outputs":[],"outputs_known":false,"list_path":null,"pagination":false,"max_rows_per_call":5,"filters":{"date":false,"country":false,"language":false},"pricing":{"unit":"call","usd":0.0009,"basis":"unknown","billedOnFailure":false},"usd_per_row":0.00018,"policy":"public","privacy":"public","verification":{"level":"advertised","evidence":[],"notes":["record fields not documented: proven only on a sample"]},"reliability":{"diger":null,"provider_observed":null},"limitations":["record fields unknown: proven on a sample before a dependent stage relies on them","price unknown"],"fallback_group":"company.enrich:companies","card":null,"schema_fingerprint":"1c4d0d01d69fad84"},
-    {"key":"getleadsio.companies.search#companies.discover","id":"getleadsio.companies.search","operation":"companies.discover","provider":"treg","sub_provider":"getleadsio","access":"treg_direct","platform":"companies","inputs_required":["filters","limit","offset"],"takes":["query"],"outputs":[],"outputs_known":false,"list_path":"companies","pagination":true,"max_rows_per_call":20,"filters":{"date":false,"country":false,"language":false},"pricing":{"unit":"record","usd":0.0009,"basis":"unknown","billedOnFailure":false},"usd_per_row":0.0009,"policy":"public","privacy":"public","verification":{"level":"advertised","evidence":[],"notes":["record fields not documented: proven only on a sample"]},"reliability":{"diger":null,"provider_observed":null},"limitations":["record fields unknown: proven on a sample before a dependent stage relies on them","price unknown"],"fallback_group":"companies.discover:companies","card":null,"schema_fingerprint":"1279de6a3ef46132"},
     {"key":"getleadsio.people.search#people.discover","id":"getleadsio.people.search","operation":"people.discover","provider":"treg","sub_provider":"getleadsio","access":"treg_direct","platform":"people","inputs_required":["filters"],"takes":["query"],"outputs":["email","name","url"],"outputs_known":true,"list_path":"contacts","pagination":true,"max_rows_per_call":20,"filters":{"date":false,"country":false,"language":false},"pricing":{"unit":"record","usd":0,"basis":"verified","billedOnFailure":false},"usd_per_row":null,"policy":"b2b_contact","privacy":"public","verification":{"level":"schema_checked","evidence":[],"notes":[]},"reliability":{"diger":null,"provider_observed":{"ok_rate":0.7314,"samples":2217,"p50_ms":5149}},"limitations":[],"fallback_group":"people.discover:people","card":null,"schema_fingerprint":"0028afef9e7130ce"},
     {"key":"harvestapi.linkedin.company.search#companies.discover","id":"harvestapi.linkedin.company.search","operation":"companies.discover","provider":"treg","sub_provider":"harvestapi","access":"treg_direct","platform":"linkedin","inputs_required":[],"takes":["place_ref","query"],"outputs":["id","name","url"],"outputs_known":false,"list_path":"elements","pagination":true,"max_rows_per_call":5,"filters":{"date":false,"country":false,"language":false},"pricing":{"unit":"call","usd":0.004,"basis":"verified","billedOnFailure":true},"usd_per_row":0.0008,"policy":"public","privacy":"public","verification":{"level":"live_verified","evidence":[{"kind":"recorded_calls","ref":"3/3 calls with rows, 76 rows returned"}],"notes":["record fields not documented: proven only on a sample"]},"reliability":{"diger":{"attempts":3,"ok":3,"withRows":3,"empty":0,"emptyPaid":0,"failed":0,"refused":0,"rows":76,"costUsd":0.006,"costNull":0,"p50Ms":3057},"provider_observed":{"ok_rate":0.9979,"samples":42317,"p50_ms":1078}},"limitations":["record fields unknown: proven on a sample before a dependent stage relies on them"],"fallback_group":"companies.discover:linkedin","card":null,"schema_fingerprint":"10b52f28e656a245"},
     {"key":"harvestapi.linkedin.leads.search#people.discover","id":"harvestapi.linkedin.leads.search","operation":"people.discover","provider":"treg","sub_provider":"harvestapi","access":"treg_direct","platform":"people","inputs_required":[],"takes":["query"],"outputs":["id","url"],"outputs_known":false,"list_path":"elements","pagination":true,"max_rows_per_call":5,"filters":{"date":true,"country":false,"language":true},"pricing":{"unit":"call","usd":0.1,"basis":"verified","billedOnFailure":true},"usd_per_row":0.02,"policy":"b2b_contact","privacy":"public","verification":{"level":"advertised","evidence":[],"notes":["record fields not documented: proven only on a sample"]},"reliability":{"diger":null,"provider_observed":{"ok_rate":0.9997,"samples":27859,"p50_ms":3722}},"limitations":["record fields unknown: proven on a sample before a dependent stage relies on them"],"fallback_group":"people.discover:people","card":null,"schema_fingerprint":"09f795f270089aa9"},

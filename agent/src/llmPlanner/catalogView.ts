@@ -324,8 +324,7 @@ function tregCandidatesFor(catalog: TregCatalog, access: AccountAccess | null, p
   const usable = catalog.endpoints.filter((e) => e.platform === platform && usableEndpoint(e, catalog, access, options.includeFunded) && cb.isAvailable(e.id));
   const exact = usable.filter((e) => capabilityOf(e) === capability);
   const rank = (a: CatalogEndpoint, b: CatalogEndpoint): number => reliabilityOf(b) - reliabilityOf(a) || callUsdOf(a, catalog) - callUsdOf(b, catalog);
-  const funded = (e: CatalogEndpoint): number => options.includeFunded && getValidatedAdditions().byId.get(e.id)?.contract.role === "delivery" ? 1 : 0;
-  const chosen = [...exact].sort((a, b) => funded(b) - funded(a) || rank(a, b)).slice(0, max);
+  const chosen = [...exact].sort(rank).slice(0, max);
   if (chosen.length >= 3 && !options.alsoSearch && !options.hasSource) return chosen;
   // when a step has a source or alsoSearch: put all usable endpoints of the step's operation / fallback_group in front of the model
   if (options.alsoSearch || options.hasSource) {

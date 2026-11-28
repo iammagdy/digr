@@ -7,7 +7,7 @@ import {
   type CatalogEndpoint,
   type TregCatalog,
 } from "./treg/catalog";
-import { blockedEndpointReason, getValidatedAdditions } from "./treg/blockList";
+import { blockedEndpointReason } from "./treg/blockList";
 import { categoryOf } from "./treg/dataPolicy";
 import { PER_RECORD_UNITS, PER_CALL_UNITS } from "./modelPlanner/pricing";
 import { checkCustomerText } from "./agentMission/text";
@@ -191,9 +191,6 @@ export function isLiveCatalogEndpoint(
 ): boolean {
   if (!e.platform || !e.id) return false;
   if (!isSellable(e.id, catalog)) return false;
-  // a reviewed addition that is only a free helper of a paid tool (count, columns) is not a service
-  const role = getValidatedAdditions().byId.get(e.id)?.contract.role;
-  if (role !== undefined && role !== "delivery") return false;
 
   const block = blockedEndpointReason(e.id, e.scope ?? null);
   if (block && !(block === "not_sellable" && catalog.byId.has(e.id))) return false;

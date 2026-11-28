@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../src/lib/treg/catalog";
 import { NO_SENSITIVE_ACCESS } from "../src/lib/treg/dataPolicy";
-import { VALIDATED_ADDITIONS } from "../src/lib/treg/blockList";
 import { TOOL_CARDS, cardOf, mapPage } from "../src/lib/agentMission/foundation/toolCards";
 import { discoverCards, deriveCard, validateChain, ROLE_RULES, ruleOfCapability, discoveryActive, SOCIAL_DISCOVERY_KEY, cardsWithDiscovery, parseSelection, modelSelector, completenessOf, deliveryCompletenessLineAr, discoveryMarkOf, discoveryNotesAr, candidateViewOf } from "../src/lib/agentMission/foundation/discovery";
 import { channelEvidenceOf, channelAnswerOf, youtubeChannelChoiceQuestionAr } from "../src/lib/agentMission/foundation/discovery/channelEvidence";
@@ -25,11 +24,7 @@ describe("THE TREG DISCOVERY REPORT AGAINST THE REPOSITORY SNAPSHOT (read from d
     "tikhub.x.instagram-v2-search-reels", "scrapecreators.x.v1-instagram-search-hashtag", "anyapi.instagram.user.posts",
   ];
   it("all six endpoints of the report are PRESENT in the sellable catalog snapshot (3,276 endpoints), none own-account, none a write action", () => {
-    // the base snapshot (3,276) plus exactly the reviewed additions that are active (PR-3: the four company rows)
-    const added = catalog.endpoints.filter((e) => VALIDATED_ADDITIONS.byId.has(e.id)).map((e) => e.id).sort();
-    expect(added).toEqual(VALIDATED_ADDITIONS.endpoints.map((e) => e.id).sort());
-    expect(added).toHaveLength(4);
-    expect(catalog.endpoints.length).toBe(3276 + added.length);
+    expect(catalog.endpoints.length).toBe(3276);
     for (const id of REPORT) { const e = catalog.byId.get(id); expect(e, id).toBeDefined(); expect(e!.scope).not.toBe("own_account"); expect(catalog.writeIds.has(id), id).toBe(false); }
   });
   it("what the repository does with each: a hand-written card (verified, or catalog_only with 0 calls ever), a card DERIVED from the catalog, or a refusal WITH A REASON", () => {
