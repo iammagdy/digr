@@ -87,8 +87,6 @@ describe("P1 / T1: resultTable", () => {
 
   it("groupableKeys keeps text columns with 2..maxSheets distinct values and <= ceil(0.8 * nonEmpty)", () => {
     const profile = columnProfile({
-      jobId: "j1",
-      sheet: null,
       columns: [
         { key: "city", titleAr: "المدينة" },
         { key: "phone", titleAr: "الهاتف" },
@@ -149,8 +147,6 @@ describe("P1 / T1: resultTable", () => {
       _internal: `سر_${i}`,
     }));
     const vals = distinctValues({
-      jobId: "j1",
-      sheet: null,
       columns: [
         { key: "city", titleAr: "المدينة" },
         { key: "_internal", titleAr: "داخلي" },
