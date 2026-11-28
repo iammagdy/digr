@@ -104,7 +104,7 @@ export const PAID_PATH_GROUPS: ReadonlyArray<PaidPathGroup> = [
   },
   {
     id: "scripts.live", title: "Evaluation and live scripts (live-intelligence evals, real-model eval, registry sync)", kind: "eval", campaign: "excluded",
-    files: ["evals/live-intelligence/budget.ts", "evals/live-intelligence/plannerDriver.ts", "evals/live-intelligence/run.eval.ts", "scripts/eval-real-model.ts", "scripts/capabilities/sync-providers.ts", "scripts/update-capability-registry.ts", "scripts/measure-llm-cost.ts", "scripts/test-disabled-caps-eval.ts"],
+    files: ["evals/live-intelligence/budget.ts", "evals/live-intelligence/plannerDriver.ts", "evals/live-intelligence/run.eval.ts", "scripts/eval-real-model.ts", "scripts/capabilities/sync-providers.ts", "scripts/capabilities/replay-funded-planning.ts", "scripts/update-capability-registry.ts", "scripts/measure-llm-cost.ts", "scripts/test-disabled-caps-eval.ts"],
     bound: "a local budget file (NOT an authorization)", mechanism: "none: a run with a raw key bypasses every gate",
     safeInCampaign: false, note: "Never part of the campaign. Each needs its own explicit owner authorization; only provider-side limits stop a leaked key.",
   },
