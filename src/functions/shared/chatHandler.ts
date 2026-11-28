@@ -24,7 +24,7 @@ import { logProviderCost } from "./providerCosts";
 import { ID, Query, TablesDB } from "./dbCompat";
 import { FAKE_MODEL_LITERALS, LlmClient, LlmTurnOutput, type LlmCallResult } from "./llmClient";
 import { loadLatestResultColumns } from "../../lib/server/savedResultColumns";
-import { columnProfile, distinctValues, groupableKeys, loadLatestResultTable, sampleValues, tableMatchesColumns, type ResultTable } from "../../lib/server/resultTable";
+import { columnProfile, distinctValues, groupableKeys, loadLatestResultTable, longTextKeys, sampleValues, tableMatchesColumns, type ColumnProfileEntry, type ResultTable } from "../../lib/server/resultTable";
 import { detectTopicGathering, hasTopicResearchService, studiesUnavailableReplyAr, topicSourceQuestion } from "./topicGathering";
 import { noteLocalLlmSpend } from "./rateLimits";
 import { MIN_MODEL_CALL_BUDGET_MS, SLOW_TURN_INTRO_AR, TURN_BUDGET_MS, compactHistoryForModel, isPlanAnnouncementOnly, turnBudgetLeftMs } from "./turnGuards";
@@ -1958,6 +1958,9 @@ export class ChatHandler {
         .then((t) => (t && tableMatchesColumns(t, shapingColumns) ? t : null))
         .catch(() => null));
     };
+    let tableProfilePromise: Promise<Record<string, ColumnProfileEntry> | null> | null = null;
+    const getTableProfile = (): Promise<Record<string, ColumnProfileEntry> | null> =>
+      (tableProfilePromise ??= getResultTable().then((t) => (t ? columnProfile(t) : null)));
     // Only a message about the file, with a delivered result to shape; a research request that merely names a layout ("... ملف لكل منصة") is not one.
     // The answer to a shaping question is about the file whatever else is known (its id proves the context); any other message
     // needs a delivered result to shape.
@@ -2931,12 +2934,12 @@ export class ChatHandler {
       const { shapeSpec, shapeAnswerOutput, shapeIgnoredNames, fileEditOutput } = shapeBuilt;
       let shapeQuestionIssued = false;
       // UL2a-2b: the model said the message is about the file but not what is wanted: ONE question (it comes last in `codeBuiltOutput`: anything code can read or answer wins) with options built from the real columns (or a plain sentence when it was asked just before)
-      const unclearTable = unclearFileTurn ? await getResultTable() : null;
+      const unclearProfile = unclearFileTurn ? await getTableProfile() : null;
       const unclearBuilt = unclearFileTurn
         ? buildUnclearShapeReply({
             columns: shapingColumns,
             previousAssistantText: preparedAgentTurn?.assistantQuestion ?? null,
-            groupable: unclearTable ? groupableKeys(columnProfile(unclearTable)) : undefined,
+            groupable: unclearProfile ? groupableKeys(unclearProfile) : shapingSheet ? new Set<string>() : undefined,
           })
         : null;
       const methodologyOutput: any = asksMethodology && !isTestSearchScenario && !testScenario
@@ -2946,8 +2949,14 @@ export class ChatHandler {
       // A shaping request the code could not read is answered by the ONE constrained shaping call (src/lib/shapeTurn.ts): a file spec, one short sentence, or «cannot». The legacy planning model
       // is never asked about a turn on the delivered file, so such a turn can never plan, search, quote or start a job.
       const shapeTable = !codeBuiltOutput && isFileShapingTurn ? await getResultTable() : null;
+      const shapeProfile = shapeTable ? await getTableProfile() : null;
       const shapeModelRun = !codeBuiltOutput && isFileShapingTurn
-        ? await runShapeModel({ text: shapingText, columns: shapingColumns, samples: shapeTable ? sampleValues(shapeTable) : undefined })
+        ? await runShapeModel({
+            text: shapingText,
+            columns: shapingColumns,
+            samples: shapeTable ? sampleValues(shapeTable, shapeProfile ?? undefined) : undefined,
+            longKeys: shapeProfile ? longTextKeys(shapeProfile) : undefined,
+          })
         : null;
       if (!codeBuiltOutput) modelCallCount++;
       const resolvedDisplayName =
@@ -3268,7 +3277,8 @@ export class ChatHandler {
       {
         const tableForShape = (output as any)?.type === "shape_file" && shapingColumns.length > 0 && sb ? await getResultTable() : null;
         const valuesForShape = tableForShape ? distinctValues(tableForShape) : undefined;
-        const groupableForShape = tableForShape ? groupableKeys(columnProfile(tableForShape)) : undefined;
+        const profileForShape = tableForShape ? await getTableProfile() : null;
+        const groupableForShape = profileForShape ? groupableKeys(profileForShape) : undefined;
         const tableApi = tableForShape
           ? { has: (key: string, foldedTerm: string) => tableForShape.rows.some((r) => foldColumnName(String(r?.[key] ?? "")).includes(foldedTerm)) }
           : undefined;
