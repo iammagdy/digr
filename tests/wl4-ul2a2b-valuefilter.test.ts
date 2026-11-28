@@ -29,10 +29,10 @@ describe("V1/V4: a value of the cells is a filter; a term about the file itself 
   it("the same answer WITHOUT the cells (the old behaviour) is blocked: the cells are what resolve it", () => {
     expect(validateShapedOutput(out(B5_SPEC, [{ said: "النتائج", column: null, use: "file" }, { said: "القاهرة", column: null }]), COLS)?.kind).not.toBe("ok");
   });
-  it("a spec with NO filter and a value term → the filter is added: city equals القاهرة", () => {
+  it("a spec with NO filter and a value term → the filter is added: city contains القاهرة", () => {
     const r = validateShapedOutput(out({}, [{ said: "القاهرة", column: null }]), COLS, { values: VALUES });
     expect(r?.kind).toBe("ok");
-    expect((r as any).spec.filters).toEqual([{ column: "city", op: "equals", value: "القاهرة" }]);
+    expect((r as any).spec.filters).toEqual([{ column: "city", op: "contains", value: "القاهرة" }]);
   });
   it("a term nobody labelled «file» that is neither a column nor a value stays a missing column (never dropped on a guess)", () => {
     const r = validateShapedOutput(out(B5_SPEC, [{ said: "النتائج", column: null }, { said: "القاهرة", column: null }]), COLS, { values: VALUES });
