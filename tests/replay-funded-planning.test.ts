@@ -72,6 +72,34 @@ describe("the oracle", () => {
       modelCalls: [{ tool: "tool_choice", input: "", output: choice(EGYPT), costUsd: 0 }] }, [])).toEqual({ pass: true, failures: [] });
   });
 
+  // D-0300: industries for R1–R5 must hold "Software Development" and nothing outside the accepted pair; every other key stays exact
+  const PAIR = ["Software Development", "IT System Custom Software Development"];
+  const judged = (filters: Record<string, unknown>) => evaluate(R1, {
+    id: "R1", request: R1.request, status: "plan_ready", modelCalls: [{ tool: "tool_choice", input: "", output: choice(filters), costUsd: 0 }], fundedSkip: null, logs: [], violations: [],
+    savedScope: { schedule: { params: { filters } } }, plan: { endpoint: "getleadsio.companies.search", rows: 25, fundedRecipe: 1 },
+    providerSends: ["getleadsio.companies.search.columns", "getleadsio.companies.search.count"].map((endpoint) => ({ endpoint, params: {}, cap: "0" }))
+      .concat([{ endpoint: "getleadsio.companies.search", params: { filters, limit: 10, offset: 0 }, cap: "0.009" }]),
+    usd: { actual: 0, reserved: 0 },
+  } as never, []);
+  it.each([
+    ["only Software Development", ["Software Development"], true],
+    ["the accepted pair", PAIR, true],
+    ["the accepted pair in the other order", [...PAIR].reverse(), true],
+    ["custom software alone", ["IT System Custom Software Development"], false],
+    ["the campaign 2 triple", [...PAIR, "IT Services and IT Consulting"], false],
+  ])("judges R1–R5 industries (D-0300): %s", (_case, industries, pass) => {
+    const verdict = judged({ ...EGYPT, industries });
+    expect(verdict.pass).toBe(pass);
+    if (!pass) expect(verdict.failures).toHaveLength(3);
+  });
+
+  it("keeps every other R1–R5 key exact under the accepted pair, and R6–R11 carry no accepted set", () => {
+    expect(judged({ ...EGYPT, industries: PAIR, headquarters_countries: ["Egypt", "Jordan"] }).pass).toBe(false);
+    expect(judged({ ...EGYPT, industries: PAIR, company_size: ["51 to 200", "201 to 500"] }).pass).toBe(false);
+    expect(judged({ headquarters_countries: ["Egypt"], industries: PAIR }).pass).toBe(false);
+    for (const run of ORACLE) if (!/^R[1-5]$/.test(run.id)) expect(run.expect.kind === "funded" ? run.expect.accept : undefined, run.id).toBeUndefined();
+  });
+
   it("does not count a hand-over as a funded success, and requires the reason for a people request", async () => {
     const people = { ...companies, people_of_companies: { asked: true, contact_kinds: [], title_ar: "مديرو التسويق" } };
     const r1 = await replayOne(R1, modelOf({ understanding: people }).model, newLedger());

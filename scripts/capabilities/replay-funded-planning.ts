@@ -33,12 +33,14 @@ export const SYNTHETIC_PROVIDER_TOKEN = "replay-synthetic-token";
 export const CAPS = { runUsd: 0.30, campaignUsd: 3.00, runStopUsd: 0.27, campaignStopUsd: 2.70, countFactor: 1.5, injectedTokens: 4000, ambiguousStop: 2 };
 
 type Filters = Record<string, string[]>;
+/** Test oracle data only (D-0300): for a key listed here the answer passes iff it holds every `required` value and nothing outside `allowed`. */
+type Accept = Record<string, { required: string[]; allowed: string[] }>;
 export interface OracleRun {
   id: string;
   request: string;
   required: boolean;
   expect:
-    | { kind: "funded"; route: string; rows: number; filters?: Filters; params?: Record<string, string> }
+    | { kind: "funded"; route: string; rows: number; filters?: Filters; accept?: Accept; params?: Record<string, string> }
     | { kind: "handover"; reasons: string[] };
 }
 
@@ -47,7 +49,9 @@ export const ORACLE: OracleRun[] = [
   ...[1, 2, 3, 4, 5].map((n) => ({
     id: `R${n}`, required: true, request: "عايز ٢٥ شركة برمجيات في مصر عدد موظفيها من ٥١ لـ ٢٠٠",
     expect: { kind: "funded" as const, route: "getleadsio.companies.search", rows: 25,
-      filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] } },
+      filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] },
+      // D-0300: «شركة برمجيات» is the customer's general word for software companies; custom-software firms are software companies.
+      accept: { industries: { required: ["Software Development"], allowed: ["Software Development", "IT System Custom Software Development"] } } },
   })),
   ...[6, 7].map((n) => ({
     id: `R${n}`, required: false, request: "عايز ١٥ شركة خدمات مالية في السعودية في الرياض إيراداتها من ١٠ لـ ٥٠ مليون دولار",
@@ -284,7 +288,7 @@ export async function replayOne(run: OracleRun, model: JsonModel, ledger: Campai
 
 // ------------------------------------------------------------------------------------------------ the oracle check
 
-const sameFilters = (actual: unknown, expected: Filters, exact: boolean): string | null => {
+const sameFilters = (actual: unknown, expected: Filters, exact: boolean, accept: Accept = {}): string | null => {
   if (!actual || typeof actual !== "object" || Array.isArray(actual)) return "filters missing";
   const got = actual as Record<string, unknown>;
   const keys = Object.keys(got).sort();
@@ -293,6 +297,12 @@ const sameFilters = (actual: unknown, expected: Filters, exact: boolean): string
     const list = (Array.isArray(got[key]) ? got[key] : [got[key]]) as unknown[];
     if (!list.every((v) => typeof v === "string")) return `${key} not text`;
     const norm = (vs: string[]) => [...new Set(vs.map((v) => (exact && !FREE_TEXT.has(key) ? v : fold(v))))].sort();
+    const rule = Object.hasOwn(accept, key) ? accept[key] : null;
+    if (rule) {
+      const got = norm(list as string[]);
+      if (!norm(rule.required).every((v) => got.includes(v)) || !got.every((v) => norm(rule.allowed).includes(v))) return `${key} ${JSON.stringify(list)} ∉ accepted ${JSON.stringify(rule)}`;
+      continue;
+    }
     if (JSON.stringify(norm(list as string[])) !== JSON.stringify(norm(values))) return `${key} ${JSON.stringify(list)} ≠ ${JSON.stringify(values)}`;
   }
   return null;
@@ -326,12 +336,12 @@ export function evaluate(run: OracleRun, record: Omit<RunRecord, "verdict">, eve
   if (expect.filters) {
     const order = funded.map((s) => s.endpoint);
     if (JSON.stringify(order) !== JSON.stringify(["getleadsio.companies.search.columns", "getleadsio.companies.search.count", expect.route])) failures.push(`sends ${JSON.stringify(order)}`);
-    const r = rawParams ? sameFilters(rawParams.filters, expect.filters, false) : null;
+    const r = rawParams ? sameFilters(rawParams.filters, expect.filters, false, expect.accept) : null;
     if (r) failures.push(`raw option: ${r}`);
-    const s = sample[0] ? sameFilters(sample[0].params.filters, expect.filters, true) : "no sample";
+    const s = sample[0] ? sameFilters(sample[0].params.filters, expect.filters, true, expect.accept) : "no sample";
     if (s) failures.push(`sample: ${s}`);
     if (sample[0] && (sample[0].params.offset !== 0 || typeof sample[0].params.limit !== "number")) failures.push("sample paging");
-    const k = scopeParams ? sameFilters(scopeParams.filters, expect.filters, true) : "no scope params";
+    const k = scopeParams ? sameFilters(scopeParams.filters, expect.filters, true, expect.accept) : "no scope params";
     if (k) failures.push(`saved scope: ${k}`);
   } else if (expect.params) {
     if (funded.length !== 1 || funded[0].endpoint !== expect.route) failures.push(`sends ${JSON.stringify(funded.map((s) => s.endpoint))}`);
