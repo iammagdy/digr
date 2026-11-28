@@ -11,9 +11,3 @@ export function parsePanelState(raw: string | null | undefined): PanelState {
     return defaultPanelState();
   }
 }
-
-/** The id of one planning turn, made by the page: letters and digits only (the server accepts 8 to 64 of A-Z a-z 0-9 _ -). */
-export function newPlannerRequestId(): string {
-  const random = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID().replace(/-/g, "") : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-  return `p${random}`.slice(0, 40);
-}

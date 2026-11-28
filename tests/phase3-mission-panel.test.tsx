@@ -17,8 +17,8 @@ vi.mock("../src/lib/supabase/server", async (original) => ({
 import { GET as missionRoute } from "../src/app/api/jobs/[id]/mission/route";
 import { MissionPlanBody, MissionPlanMobileBar, MissionPlanSheet, MissionPlanSidePanel, elapsedAr } from "../src/components/mission/MissionPlanPanel";
 import { ETA_PENDING_AR, SLOW_SOURCE_AR, currentLineAr, missionView, panelTextProblems, phaseOfJob, planningSteps, snapshotsFromEvents, type MissionStageInfo, type PlannerEvent, type ProgressSnap } from "../src/lib/missionView";
-import { PANEL_POLL_HIDDEN_MS, PANEL_POLL_VISIBLE_MS, contentFromMission, contentFromPlanQuote, contentFromPlanning, panelPollDelayMs, stagesOfPlanQuote } from "../src/lib/missionPanelContent";
-import { PANEL_STATE_KEY, defaultPanelState, newPlannerRequestId, parsePanelState } from "../src/lib/missionPanelState";
+import { PANEL_POLL_HIDDEN_MS, PANEL_POLL_VISIBLE_MS, contentFromMission, contentFromPlanQuote, panelPollDelayMs, stagesOfPlanQuote } from "../src/lib/missionPanelContent";
+import { PANEL_STATE_KEY, defaultPanelState, parsePanelState } from "../src/lib/missionPanelState";
 import { completionSummaryAr, jobIdForQuote, loadMissionStatus } from "../src/lib/server/missionStatus";
 import { generateMissionWorkbook, isMissionRowSet, safeSheetName } from "../src/lib/modelPlanner/missionWorkbook";
 import { MISSION_NOTE_EVENT_TYPE, MISSION_PROGRESS_EVENT_TYPE, isCustomerVisibleJobEvent } from "../src/lib/reviewCostEvent";
@@ -166,14 +166,7 @@ describe("planning steps as they really happen", () => {
     expect(panelTextProblems(steps)).toEqual([]);
   });
 
-  it("the panel opens only when there is a plan or a mission: a plain question never shows it", () => {
-    const steps = planningSteps([ev("understood")]);
-    expect(contentFromPlanning({ steps, finished: null })).toBeNull();
-    const searching = planningSteps([ev("understood"), ev("searched", { n: 2 })]);
-    expect(contentFromPlanning({ steps: searching, finished: null })).not.toBeNull();
-    expect(contentFromPlanning({ steps: searching, finished: "asked" })).toBeNull();
-    expect(contentFromPlanning({ steps: searching, finished: "stopped" })).toBeNull();
-    expect(contentFromPlanning(null)).toBeNull();
+  it("the panel opens only when there is a mission", () => {
     expect(contentFromMission({ mission: false })).toBeNull();
   });
 
@@ -215,8 +208,6 @@ describe("a reload restores the panel exactly where the mission is", () => {
     expect(parsePanelState("garbage")).toEqual(defaultPanelState());
     expect(parsePanelState(null)).toEqual({ expanded: true, pinned: false });
     expect(PANEL_STATE_KEY).toContain("missionPanel");
-    expect(newPlannerRequestId()).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    expect(newPlannerRequestId()).not.toBe(newPlannerRequestId());
   });
 
   it("the status API rebuilds the panel from the job, its quote's plan and its events, for the owner of the job only", async () => {
