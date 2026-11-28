@@ -63,6 +63,7 @@ describe("the prompt carries the open result only when there is one", () => {
     expect(prompt).toContain('"file_turn":null');
     expect(prompt).toContain("file_turn بالقيمة \"shape\"");
     expect(prompt).toContain("file_turn بالقيمة \"unclear\"");
+    expect(prompt).toContain("file_turn بالقيمة \"request\"");
     expect(prompt).toContain("file_turn بالقيمة null");
     expect(PROVIDER_NAME_PATTERN.test(openResultPromptLines(titles).join("\n"))).toBe(false);
   });
@@ -77,10 +78,11 @@ describe("the prompt carries the open result only when there is one", () => {
 
 describe("parseModelAnswer reads file_turn", () => {
   const line = (extra: Record<string, unknown>) => JSON.stringify({ type: "other", reason: "r", reply: "", count: null, ...extra });
-  it("shape and unclear are read (case and spaces ignored); null, other words and other kinds are not", () => {
+  it("shape, unclear and request are read (case and spaces ignored); null, other words and other kinds are not", () => {
     expect(parseModelAnswer(line({ file_turn: "shape" }))?.file_turn).toBe("shape");
     expect(parseModelAnswer(line({ file_turn: " Unclear " }))?.file_turn).toBe("unclear");
-    for (const v of [null, "", "none", "sort", 5, true, ["shape"], {}]) expect(parseModelAnswer(line({ file_turn: v }))?.file_turn, JSON.stringify(v)).toBeUndefined();
+    expect(parseModelAnswer(line({ file_turn: " Request " }))?.file_turn).toBe("request");
+    for (const v of [null, "", "none", "sort", "foo", 5, true, ["shape"], {}]) expect(parseModelAnswer(line({ file_turn: v }))?.file_turn, JSON.stringify(v)).toBeUndefined();
     expect(parseModelAnswer(line({}))?.file_turn).toBeUndefined();
   });
   it("a reply cut after its type still routes (no file_turn then)", () => {
