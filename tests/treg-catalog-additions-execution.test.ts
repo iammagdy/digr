@@ -9,7 +9,8 @@ import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { NOT_ADMIN, POSTS_ENDPOINT, fakeRecorder } from "./helpers/agentHarness";
 
 import { createFakeDriver } from "../agent/src/fakeDriver";
-import { runPlanning } from "../agent/src/runMission";
+import { phaseProviderExposure, runPlanning } from "../agent/src/runMission";
+import { createWebGateway } from "../agent/src/webGateway";
 
 const missionId = "synthetic-mission";
 const folder = "funded-journal/planning";
@@ -79,12 +80,21 @@ const schedule: FundedSchedule = {
 };
 const params = { ...schedule.params, limit: 5, offset: 0 };
 
-function activateFixture() {
-  const validated = validateCatalogAdditions({ version: 1, entries: [{ endpoint: synthetic, contract, policy: "public" }] });
+const helperId = "synthetic.company.count";
+const helper = { ...synthetic, id: helperId, name: "Synthetic company count", pagination: [], cost: { usd: 0, unit: "call", type: "free" } };
+const helperContract = { endpoint_id: helperId, role: "count", result: { countPath: "count" } };
+
+function activateFixture(withHelper = false) {
+  const delivery = withHelper ? { ...contract, helpers: { count: helperId } } : contract;
+  const entries = [
+    { endpoint: synthetic, contract: delivery, policy: "public" },
+    ...(withHelper ? [{ endpoint: helper, contract: helperContract, policy: "public" }] : []),
+  ];
+  const validated = validateCatalogAdditions({ version: 1, entries });
   expect(validated.valid).toBe(true);
   setValidatedAdditionsForTest(validated);
   const untagged = loadTregCatalog().byId.get(POSTS_ENDPOINT)!;
-  return parseCatalog({ endpoints: [synthetic, untagged] }, [], [contract]);
+  return parseCatalog({ endpoints: [...validated.endpoints, untagged] }, [], validated.contracts);
 }
 
 afterEach(() => {
@@ -120,6 +130,105 @@ it.each(["same", "different"])("requires one immutable claim when concurrent wor
   const resumed = await gateway().fundedCaller(first.ok ? schedule : other)({ endpoint_id: endpointId, params: first.ok ? params : otherParams });
   expect(resumed).toMatchObject({ ok: true, first_rows: [{ website: "acme.example", name: "Acme" }] });
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+function phaseFixture(withHelper = false) {
+  const catalog = activateFixture(withHelper);
+  const mission = newMission({ id: missionId, user_id: "synthetic-user", status: "planning", worker_id: "current-owner" });
+  const store = createMemoryStore([mission]);
+  const costs = fakeRecorder();
+  const webFetch = vi.fn(async () => new Response(JSON.stringify({ success: true, data: [] })));
+  const base = {
+    catalog, store, missionId, userId: mission.user_id, jobId: null, phase: "planning" as const, access: NOT_ADMIN,
+    recorder: costs.recorder, commit: costs.commit, call: executeTregCall, defaultPurpose: "", token: "fake", client: {},
+  };
+  async function phase(ceilingUsd: number, ownerId = "current-owner") {
+    const counter = { seq: 0 };
+    const exposure = await phaseProviderExposure({ store, ownerId }, missionId, "planning", await store.listCalls(missionId), counter);
+    const budget = exposure.budget(ceilingUsd);
+    const gateway = createGateway({ ...base, budget, counter, providerAdmission: exposure.gateway });
+    const web = exposure.web(createWebGateway({
+      store, missionId, jobId: null, phase: "planning", budget, counter,
+      recorder: exposure.recorder(costs.recorder), providerKey: async () => "fake",
+      webAvailable: { firecrawl: true, contextdev: false }, fetchFn: exposure.transport(webFetch),
+    }));
+    return { budget, gateway, web };
+  }
+  return { store, costs, phase, webFetch };
+}
+
+const ordinaryRequest = { endpoint_id: POSTS_ENDPOINT, params: { query: "synthetic", limit: 1 } };
+const webRequest = { provider: "firecrawl", query: "synthetic" };
+
+it.each([
+  ["current owner with a stale budget", "current-owner", 6_000],
+  ["lease transferred before admission", "another-owner", 1_000],
+] as const)("refuses a different $0.006 grant after a staggered send: %s", async (_description, worker, charge) => {
+  const { store, phase, costs } = phaseFixture();
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ companies: [{ website: "firm.example" }] }), {
+    headers: { "x-treg-cost-micro": String(charge) },
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const first = await phase(0.01);
+  const stale = await phase(0.01);
+  const grant = { ...schedule, pageSize: 6, maxPerCallMicros: 6_000, maxTotalMicros: 12_000 };
+  const firstPage = { ...params, limit: grant.pageSize };
+  const other = { ...grant, params: { criteria: { name: "Other" } } };
+
+  expect(await first.gateway.fundedCaller(grant)({ endpoint_id: endpointId, params: firstPage })).toMatchObject({ ok: true });
+  await store.updateMission(missionId, { worker_id: worker });
+  expect(await stale.gateway.fundedCaller(other)({ endpoint_id: endpointId, params: { ...firstPage, ...other.params } })).toMatchObject({ ok: false });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(costs.rows.reduce((sum, row) => sum + (row.committedUsd ?? row.reservedUsd), 0)).toBe(charge / 1_000_000);
+  if (worker === "current-owner") expect(stale.budget.spentUsd()).toBe(0.006);
+});
+
+it("admits ordinary and web against fresh spend, counting one funded charge only once", async () => {
+  const { phase, webFetch } = phaseFixture();
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ companies: [{ website: "firm.example" }] }), {
+    headers: { "x-treg-cost-micro": "10000" },
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const first = await phase(0.01);
+  const stale = await phase(0.01);
+  const grant = { ...schedule, pageSize: 10, maxPerCallMicros: 10_000, maxTotalMicros: 20_000 };
+  expect(await first.gateway.fundedCaller(grant)({ endpoint_id: endpointId, params: { ...params, limit: grant.pageSize } })).toMatchObject({ ok: true });
+
+  expect(await stale.gateway.tregCall(ordinaryRequest)).toMatchObject({ ok: false, refused: "over_budget" });
+  expect(await stale.web.webSearch(webRequest)).toMatchObject({ ok: false, refused: "over_budget" });
+  expect(stale.budget.spentUsd()).toBe(0.01);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(webFetch).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("refuses a charged helper and all routes after restart (conflict persisted: %s)", async (persistConflict) => {
+  const { store, costs, phase, webFetch } = phaseFixture(true);
+  const original = store.putNewStrict;
+  store.putNewStrict = async (id, path, body, type) => {
+    if (!persistConflict && path.endsWith(".receipt.json")) throw new Error("receipt unavailable");
+    return original(id, path, body, type);
+  };
+  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ count: 51, private: "DO_NOT_STORE" }), {
+    headers: { "x-treg-cost-micro": "1000" },
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const first = await phase(0.05);
+  expect(await first.gateway.fundedCaller(schedule)({ endpoint_id: helperId, params: schedule.params })).toMatchObject({ ok: false });
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Treg-Route-Max-Cost")).toBe("0");
+  expect(costs.rows[0]).toMatchObject({ reservedUsd: 0, committedUsd: 0.001, units: 0, status: "failed" });
+  expect(store.calls).toEqual([]);
+  expect(JSON.stringify([...store.files.values()])).not.toContain("DO_NOT_STORE");
+  if (persistConflict) {
+    expect(JSON.parse((await store.getFile(missionId, `${folder}/000001.receipt.json`))!)).toMatchObject({ outcome: "conflict", chargedMicros: 1000 });
+  }
+  expect(await readFundedExposure(store, missionId, "planning", [])).toMatchObject({ proven: false, taggedAllowed: false });
+
+  const restarted = await phase(0.05);
+  expect(await restarted.gateway.fundedCaller(schedule)({ endpoint_id: endpointId, params })).toMatchObject({ ok: false });
+  expect(await restarted.gateway.tregCall(ordinaryRequest)).toMatchObject({ ok: false });
+  expect(await restarted.web.webSearch(webRequest)).toMatchObject({ ok: false });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(webFetch).not.toHaveBeenCalled();
 });
 
 it("does not send after a strict claim with an uncertain result", async () => {

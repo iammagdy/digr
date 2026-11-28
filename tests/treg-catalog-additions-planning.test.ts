@@ -12,6 +12,7 @@ import { NOT_ADMIN, USER_ID, fakeRecorder } from "./helpers/agentHarness";
 import { approveMission } from "../src/lib/agentMission/lifecycle";
 import { settlementCharge } from "../src/lib/agentMission/price";
 import { fakeMoneyClient } from "./helpers/agentMoney";
+import { g1 } from "./helpers/g1World";
 
 const delivery = "synthetic.company.delivery";
 const count = "synthetic.company.count";
@@ -91,7 +92,32 @@ async function replay(options: { rows?: number; balance?: number; unavailable?: 
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   setValidatedAdditionsForTest(null);
+});
+
+it("keeps the untagged company and people replay identical with reviewed additions active", async () => {
+  vi.stubEnv("JOB_MAX_POINTS_CAP", "");
+  const control = await g1();
+  const entries = fixture();
+  setValidatedAdditionsForTest(entries);
+  const active = await g1({
+    deps: (base) => ({
+      ...base,
+      catalog: parseCatalog({ endpoints: [...base.catalog.endpoints, ...entries.endpoints] }, [], { endpoints: entries.contracts }),
+    }),
+  });
+  expect(active.plannedPlan.stages.map(({ endpoint_id, planned_rows }) => ({ endpoint_id, planned_rows }))).toEqual(
+    control.plannedPlan.stages.map(({ endpoint_id, planned_rows }) => ({ endpoint_id, planned_rows })),
+  );
+  const calls = (replay: Awaited<ReturnType<typeof g1>>) =>
+    replay.call.mock.calls.map(([options]) => [options.endpointId, options.params]);
+  expect(calls(active)).toEqual(calls(control));
+  const sourceIds = calls(active).map(([id]) => String(id));
+  expect(sourceIds.some((id) => id.includes("compan"))).toBe(true);
+  expect(sourceIds.some((id) => id.includes("people"))).toBe(true);
+  expect(active.mission.delivered_units).toBe(control.mission.delivered_units);
+  expect(active.mission.charged_points).toBe(control.mission.charged_points);
 });
 
 describe("production planning entry point", () => {

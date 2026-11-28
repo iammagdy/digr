@@ -232,8 +232,11 @@ export interface GatewayDeps {
   stageBudget?: { stages: number; budgetUsd: number; /** The USD kept for the first sample of each stage (code sized it from the sources' prices: planningBudget.ts); absent: the flat share of the budget for every stage. */ reservesUsd?: number[] };
   /** ROUND 62: the hard spend gate of this mission (agent/src/spendGateWiring.ts). Absent or mode "off": nothing changes. */
   spendGate?: GateContext;
-  /** Recheck private phase exposure before another route can spend after a funded attempt. */
-  providerExposureProven?: () => Promise<boolean>;
+  /** Serialize provider admission against one phase budget and recheck lease ownership before dispatch. */
+  providerAdmission?: {
+    run: (call: () => Promise<GatewayCallResult>) => Promise<GatewayCallResult>;
+    ownsPhase: () => Promise<boolean>;
+  };
 }
 
 const clip = (s: unknown, n: number): string => String(s ?? "").slice(0, n);
@@ -468,9 +471,17 @@ export async function readFundedExposure(store: AgentStore, missionId: string, p
   const claims: Array<{ claim: FundedClaim; receipt: FundedReceipt | null }> = [];
   let lastSequence = 0;
   let additionalMicros = 0;
+  let phaseMicros = 0;
   let proven = true;
   let taggedAllowed = true;
   try {
+    if (calls.length >= 100_000) throw new Error("phase call listing limit");
+    for (const row of calls) {
+      if (row.phase !== phase) continue;
+      const micros = Math.round(Number(row.cost_usd) * 1_000_000);
+      if (!isMicroAmount(micros)) throw new Error("invalid phase charge");
+      phaseMicros += micros;
+    }
     const listed = await store.listFiles(missionId, journalFolder(phase));
     if (listed.length >= 100_000) throw new Error("journal listing limit");
     const names = new Set(listed.map(({ name }) => name));
@@ -521,7 +532,11 @@ export async function readFundedExposure(store: AgentStore, missionId: string, p
         proven = false;
         receipt = null;
       }
-      if (!receipt) taggedAllowed = false;
+      if (!receipt) {
+        taggedAllowed = false;
+        // A zero-ceiling helper with no valid receipt could have returned a contradictory charge.
+        if (claim.reservedMicros === 0) proven = false;
+      }
       additionalMicros += Math.max(0, (receipt?.chargedMicros ?? claim.reservedMicros)
         - (isMicroAmount(rowMicros) ? rowMicros : 0));
       if (!Number.isSafeInteger(additionalMicros)) throw new Error("journal amount overflow");
@@ -532,7 +547,9 @@ export async function readFundedExposure(store: AgentStore, missionId: string, p
   } catch {
     proven = false;
   }
-  return { claims, lastSequence, additionalMicros, proven, taggedAllowed: proven && taggedAllowed };
+  const totalMicros = phaseMicros + additionalMicros;
+  if (!isMicroAmount(totalMicros)) proven = false;
+  return { claims, lastSequence, additionalMicros, totalMicros, proven, taggedAllowed: proven && taggedAllowed };
 }
 
 const REFUSAL_TEXT: Record<RefusalCode, string> = {
@@ -623,7 +640,7 @@ export function createGateway(deps: GatewayDeps) {
       return toolDescribeEndpoint(input, deps.access, deps.catalog, null);
     },
 
-    tregCall: (input: GatewayCallInput) => tregCall(input),
+    tregCall: (input: GatewayCallInput) => admit(() => tregCall(input)),
     fundedCaller: (schedule: FundedSchedule) => {
       const trusted = structuredClone(schedule);
       return (input: GatewayCallInput) => {
@@ -636,10 +653,14 @@ export function createGateway(deps: GatewayDeps) {
           || (role === "delivery" ? id !== trusted.endpointId : deps.phase !== "planning" || helpers?.[role] !== id)) {
           return Promise.resolve(fundedRefusal("blocked"));
         }
-        return tregCall(input, { schedule: trusted, role });
+        return admit(() => tregCall(input, { schedule: trusted, role }));
       };
     },
   };
+
+  function admit(call: () => Promise<GatewayCallResult>) {
+    return deps.providerAdmission?.run(call) ?? call();
+  }
 
   async function tregCall(input: GatewayCallInput, funded?: FundedScope): Promise<GatewayCallResult> {
       deps.counter.seq += 1;
@@ -650,7 +671,6 @@ export function createGateway(deps: GatewayDeps) {
 
       const member = getValidatedAdditions().byId.get(endpointId);
       if (Boolean(member) !== Boolean(funded)) return fundedRefusal("blocked");
-      if (deps.providerExposureProven && !(await deps.providerExposureProven())) return fundedRefusal("over_budget");
       const reject = funded ? async (_id: string, _endpoint: string, _params: Record<string, unknown>, code: RefusalCode, _detail?: string) => fundedRefusal(code) : refuse;
       const requestDescriptor = member?.contract.request as FundedRequestDescriptor | undefined;
       const resultDescriptor = member?.contract.result as FundedResultDescriptor | undefined;
@@ -685,6 +705,9 @@ export function createGateway(deps: GatewayDeps) {
           const calls = await deps.store.listCalls(deps.missionId);
           fundedState = await readFundedExposure(deps.store, deps.missionId, deps.phase, calls);
           if (!fundedState.proven) return fundedRefusal("recording_unavailable");
+          // Direct gateway callers also have to admit against every grant in the current phase.
+          const missingUsd = fundedState.totalMicros / 1_000_000 - deps.budget.spentUsd();
+          if (missingUsd > 0) deps.budget.settle(0, missingUsd);
           const maxSeen = calls.reduce((seq, row) => Math.max(seq, Number(/call_(\d+)$/.exec(row.id)?.[1] ?? 0)), fundedState.lastSequence);
           if (maxSeen >= Number(id.slice(5))) {
             deps.counter.seq = Math.max(deps.counter.seq, maxSeen) + 1;
@@ -927,6 +950,14 @@ export function createGateway(deps: GatewayDeps) {
       // what the call may be billed, all attempts together: reserved on every ledger, and kept for a call whose charge is unknown (timeout, no charge reported)
       const reservedUsd = chosen.aggregate;
 
+      async function refuseBeforeSend() {
+        settleHeld(held, 0);
+        if (gated) await gateAfter(deps.spendGate, gated, 0);
+        await commit(deps.client, { costId: reservation.costId, costUsd: 0, units: 0, capabilityId, status: "failed", durationMs: 0, jobId: deps.jobId });
+        return fundedRefusal("recording_unavailable");
+      }
+      if (deps.providerAdmission && !(await deps.providerAdmission.ownsPhase())) return refuseBeforeSend();
+
       let claim: FundedClaim | null = null;
       if (fundedState) {
         const ordinal = fundedState.claims.length + 1;
@@ -942,12 +973,7 @@ export function createGateway(deps: GatewayDeps) {
         } catch {
           // A missing acknowledgement never authorizes a send.
         }
-        if (!claim) {
-          settleHeld(held, 0);
-          if (gated) await gateAfter(deps.spendGate, gated, 0);
-          await commit(deps.client, { costId: reservation.costId, costUsd: 0, units: 0, capabilityId, status: "failed", durationMs: 0, jobId: deps.jobId });
-          return fundedRefusal("recording_unavailable");
-        }
+        if (!claim) return refuseBeforeSend();
       }
 
       // the call itself, through the audited path for a sensitive endpoint
@@ -955,6 +981,7 @@ export function createGateway(deps: GatewayDeps) {
       let res: TregCallResult | null = null;
       let thrown = false;
       let performed = false;
+      let ownershipRefused = false;
       let actualUsd = 0;
       // THIS call's own charge: a number when TREG reported one (zero stays zero), null when it is not known (never a reported zero)
       const knownChargeUsd = (): number | null => {
@@ -964,6 +991,10 @@ export function createGateway(deps: GatewayDeps) {
         return c.known ? c.usd : null;
       };
       const perform = async () => {
+        if (deps.providerAdmission && !(await deps.providerAdmission.ownsPhase())) {
+          ownershipRefused = true;
+          return { result: null, costUsd: 0, ok: false };
+        }
         performed = true;
         try {
           const wire: TregCallOptions = {
@@ -993,6 +1024,7 @@ export function createGateway(deps: GatewayDeps) {
         if (gated) await gateAfter(deps.spendGate, gated, performed ? null : 0);
         throw e;
       }
+      if (ownershipRefused) return refuseBeforeSend();
       if (gated) await gateAfter(deps.spendGate, gated, gateActualUsd());
       if (!outcome.ok) {
         // what this call reserved must not stay open: it was never sent, so it is given back (zero) and committed at zero as a failed call
@@ -1009,6 +1041,17 @@ export function createGateway(deps: GatewayDeps) {
       const chargeFacts = { charge_usd: knownChargeUsd(), reserved_usd: reservedUsd };
       // the model reads the whole result: the money facts are for the stage only, so they are NOT enumerable (JSON.stringify and the model never see them)
       const withFacts = <T extends object>(r: T): T => { for (const [k, v] of Object.entries(chargeFacts)) Object.defineProperty(r, k, { value: v, enumerable: false }); return r; };
+      if (funded && funded.role !== "delivery" && claim && chargeFacts.charge_usd !== null && chargeFacts.charge_usd > 0) {
+        // No helper output or public call row is emitted for a charge that contradicts its zero ceiling.
+        const conflict = { ...claim, chargedMicros: Math.round(chargeFacts.charge_usd * 1_000_000), outcome: "conflict" };
+        try {
+          await deps.store.putNewStrict(deps.missionId, journalPath(deps.phase, claim.ordinal, "receipt"), JSON.stringify(conflict), "application/json");
+        } catch {
+          // Even without the conflict file, an unresolved zero-ceiling claim freezes the phase.
+        }
+        await commit(deps.client, { costId: reservation.costId, costUsd: actualUsd, units: 0, capabilityId, status: "failed", durationMs, jobId: deps.jobId });
+        return fundedRefusal("recording_unavailable");
+      }
       // a finder that was called is a sample of its kind, whatever it gave (a call that was cut may have been billed: its estimate counts)
       if (finderKind) { contactKinds.add(finderKind); contactSpentUsd += actualUsd; }
       await deps.store.updateMission(deps.missionId, { [spendField]: Number(deps.budget.spentUsd().toFixed(6)) });
