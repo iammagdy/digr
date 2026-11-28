@@ -1,0 +1,213 @@
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { anthropicPlannerModel } from "../agent/src/llmPlanner/model";
+import { LLM_PLANNER_MODEL } from "../agent/src/llmPlanner/run";
+import {
+  CAPS, ModelCapError, ORACLE, admittedModelFetch, evaluate, fakeProvider, newLedger, replayOne, runCampaign, sendBoundUsd, startRun, type OracleRun,
+} from "../scripts/capabilities/replay-funded-planning";
+
+/**
+ * THE REPLAY HARNESS ITSELF (PR-4, D-0294/D-0295), offline: the production adapter talks to a fake model transport, the provider is the harness's
+ * fake. Nothing leaves the process.
+ */
+const KEY = "sk-test-NEVER-WRITTEN-0123456789";
+const R1 = ORACLE.find((run) => run.id === "R1")!;
+const R10 = ORACLE.find((run) => run.id === "R10")!;
+const EGYPT = { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] };
+
+interface ModelScript { understanding: unknown; toolChoice?: unknown; usage?: unknown; count?: number | null; status?: number }
+/** A fake model API: count_tokens answers a fixed count; messages answer by the schema the production adapter asked for. */
+function fakeModelApi(script: ModelScript) {
+  const seen: Array<{ url: string; redirect: unknown; schemaKeys: string[] }> = [];
+  const realFetch = vi.fn(async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { output_config?: { format?: { schema?: { properties?: Record<string, unknown> } } } };
+    const schemaKeys = Object.keys(body.output_config?.format?.schema?.properties ?? {});
+    seen.push({ url, redirect: init.redirect, schemaKeys });
+    if (url.endsWith("/count_tokens")) return script.count === null ? new Response("{}", { status: 500 }) : new Response(JSON.stringify({ input_tokens: script.count ?? 1000 }));
+    const answer = schemaKeys.includes("decision") ? script.understanding
+      : schemaKeys.includes("options") ? script.toolChoice
+        : { fields: { id: ["org_domain"], name: ["co_name"] }, extra: [] };
+    return new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }], stop_reason: "end_turn",
+      ...(script.usage === undefined ? { usage: { input_tokens: 900, output_tokens: 100 } } : script.usage === "absent" ? {} : { usage: script.usage }) }), { status: script.status ?? 200 });
+  });
+  return { realFetch, seen };
+}
+const companies = { decision: "plan", understanding_ar: "قائمة شركات برمجيات في مصر", steps: [{ key: "companies", title_ar: "شركات برمجيات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 } }] };
+const choice = (filters: Record<string, unknown>) => ({ options: [{ endpoint_id: "getleadsio.companies.search", params_json: JSON.stringify({ filters, limit: 5000 }), cursor_input: "offset" }] });
+const modelOf = (script: ModelScript, ledger = newLedger(), timeoutMs?: number) => {
+  const api = fakeModelApi(script);
+  return { ledger, api, model: anthropicPlannerModel(KEY, LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(api.realFetch as never, ledger) as never, ...(timeoutMs ? { timeoutMs } : {}) }) };
+};
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe("the oracle", () => {
+  it("passes the exact request", async () => {
+    const { model, ledger } = modelOf({ understanding: companies, toolChoice: choice(EGYPT) });
+    const record = await replayOne(R1, model, ledger);
+    expect(record.verdict).toEqual({ pass: true, failures: [] });
+    expect(record.providerSends.map((s) => s.endpoint)).toEqual(["getleadsio.companies.search.columns", "getleadsio.companies.search.count", "getleadsio.companies.search"]);
+  });
+
+  it.each([
+    ["Egypt only", { headquarters_countries: ["Egypt"] }, /keys/],
+    ["Jordan, Financial Services, 51 to 200", { headquarters_countries: ["Jordan"], industries: ["Financial Services"], company_size: ["51 to 200"] }, /headquarters_countries/],
+  ])("fails the wrong request: %s (replayed, and as a funded plan judged by the oracle)", async (_case, filters, why) => {
+    const { model, ledger } = modelOf({ understanding: companies, toolChoice: choice(filters) });
+    const record = await replayOne(R1, model, ledger);
+    expect(record.verdict.pass).toBe(false);
+    // the same answer as a funded plan_ready with its saved scope and sample: the oracle alone fails it
+    const funded = {
+      ...record, status: "plan_ready", violations: [], savedScope: { schedule: { params: { filters } } },
+      plan: { endpoint: "getleadsio.companies.search", rows: 25, fundedRecipe: 1 },
+      providerSends: ["getleadsio.companies.search.columns", "getleadsio.companies.search.count"].map((endpoint) => ({ endpoint, params: {}, cap: "0" }))
+        .concat([{ endpoint: "getleadsio.companies.search", params: { filters, limit: 10, offset: 0 }, cap: "0.009" }]),
+    };
+    const verdict = evaluate(R1, funded, []);
+    expect(verdict.pass).toBe(false);
+    expect(verdict.failures.join(" ")).toMatch(why);
+    expect(evaluate(R1, { ...funded, savedScope: { schedule: { params: { filters: EGYPT } } }, providerSends: funded.providerSends.map((send) => send.endpoint === "getleadsio.companies.search" ? { ...send, params: { filters: EGYPT, limit: 10, offset: 0 } } : send),
+      modelCalls: [{ tool: "tool_choice", input: "", output: choice(EGYPT), costUsd: 0 }] }, [])).toEqual({ pass: true, failures: [] });
+  });
+
+  it("does not count a hand-over as a funded success, and requires the reason for a people request", async () => {
+    const people = { ...companies, people_of_companies: { asked: true, contact_kinds: [], title_ar: "مديرو التسويق" } };
+    const r1 = await replayOne(R1, modelOf({ understanding: people }).model, newLedger());
+    expect(r1.verdict.pass).toBe(false);
+    const r10 = await replayOne(R10, modelOf({ understanding: people }).model, newLedger());
+    expect(r10.fundedSkip).toBe("people_asked");
+    expect(r10.verdict).toEqual({ pass: true, failures: [] });
+  });
+
+  it("holds only expected values that the frozen vocabulary knows, except the free-text city", () => {
+    const values = JSON.parse(readFileSync("tests/fixtures/company-tools/values-l0.json", "utf-8")) as Record<string, { values: string[] }>;
+    for (const run of ORACLE) {
+      if (run.expect.kind !== "funded" || !run.expect.filters) continue;
+      for (const [key, list] of Object.entries(run.expect.filters)) {
+        if (key === "headquarters_cities") continue;
+        for (const value of list) expect(values[key].values, `${run.id} ${key}`).toContain(value);
+      }
+    }
+  });
+});
+
+describe("the model cap at the transport seam", () => {
+  const send = async (model: ReturnType<typeof modelOf>["model"]) => model({ system: "s", user: "u", tool: { name: "request_plan", description: "d", schema: { type: "object", properties: { decision: { type: "string" } } } }, maxTokens: 1500 });
+
+  it("bounds a send by the counted input, the injected allowance and max_tokens", () => {
+    const price = { in: 2.5, out: 10 };
+    expect(sendBoundUsd(LLM_PLANNER_MODEL, 10_000, 1500)).toBeCloseTo(((Math.ceil(10_000 * CAPS.countFactor) + CAPS.injectedTokens) * price.in + 1500 * price.out) / 1e6, 12);
+  });
+
+  it.each([
+    ["a send larger than the campaign's remaining allowance", { campaignActualUsd: 2.69 }, 100_000],
+    ["the campaign stop line", { campaignActualUsd: 2.70 }, 100],
+    ["a send larger than the run's remaining allowance", { runActualUsd: 0.25 }, 10_000],
+    ["the run stop line", { runActualUsd: 0.27 }, 100],
+  ] as const)("refuses before dispatch at %s", async (_case, used, count) => {
+    const ledger = Object.assign(newLedger(), used);
+    const { model, api } = modelOf({ understanding: companies, count }, ledger);
+    expect(await send(model)).toBeNull();
+    expect(api.seen.filter((s) => s.url.endsWith("/v1/messages"))).toHaveLength(0);
+    expect(ledger.sends.at(-1)?.outcome).toBe("cap_not_sent");
+  });
+
+  it("an underestimate at the threshold stops the campaign at once", async () => {
+    const ledger = Object.assign(newLedger(), { campaignActualUsd: 2.60 });
+    const { model } = modelOf({ understanding: companies, count: 100, usage: { input_tokens: 400_000, output_tokens: 1500 } }, ledger);
+    await send(model);
+    expect(ledger.sends.at(-1)?.outcome).toBe("bound_exceeded");
+    expect(ledger.stopped).toMatch(/bound exceeded/);
+    const sends = ledger.sends.length;
+    expect(await send(model)).toBeNull();
+    expect(ledger.sends).toHaveLength(sends);
+  });
+
+  it("a timeout keeps the whole bound reserved, and a second one stops the campaign", async () => {
+    const ledger = newLedger();
+    startRun(ledger, "T");
+    const realFetch = vi.fn(async (url: string, init: RequestInit) => url.endsWith("/count_tokens")
+      ? new Response(JSON.stringify({ input_tokens: 1000 }))
+      : new Promise<Response>((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })))));
+    const model = anthropicPlannerModel(KEY, LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(realFetch as never, ledger) as never, timeoutMs: 20 });
+    expect(await send(model)).toBeNull();
+    const bound = sendBoundUsd(LLM_PLANNER_MODEL, 1000, 1500);
+    expect(ledger.runReservedUsd).toBeCloseTo(bound, 12);
+    expect(ledger.campaignReservedUsd).toBeCloseTo(bound, 12);
+    expect(ledger.stopped).toBeNull();
+    expect(await send(model)).toBeNull();
+    expect(ledger.stopped).toMatch(/ambiguous/);
+  });
+
+  it.each([
+    ["missing", "absent"],
+    ["zero", { input_tokens: 0, output_tokens: 10 }],
+    ["negative", { input_tokens: 100, output_tokens: -1 }],
+  ])("%s usage keeps the bound and stops the campaign", async (_case, usage) => {
+    const ledger = newLedger();
+    const { model } = modelOf({ understanding: companies, usage }, ledger);
+    await send(model);
+    expect(ledger.campaignReservedUsd).toBeGreaterThan(0);
+    expect(ledger.campaignActualUsd).toBe(0);
+    expect(ledger.stopped).toMatch(/invalid usage/);
+  });
+
+  it("a failed token count means no send", async () => {
+    const ledger = newLedger();
+    const { model, api } = modelOf({ understanding: companies, count: null }, ledger);
+    expect(await send(model)).toBeNull();
+    expect(api.seen.filter((s) => s.url.endsWith("/v1/messages"))).toHaveLength(0);
+    expect(ledger.sends.at(-1)?.outcome).toBe("count_failed_not_sent");
+  });
+
+  it("valid usage replaces the bound with the real cost, and every real send refuses redirects", async () => {
+    const ledger = newLedger();
+    const { model, api } = modelOf({ understanding: companies }, ledger);
+    await send(model);
+    expect(ledger.campaignReservedUsd).toBeCloseTo(0, 12);
+    expect(ledger.campaignActualUsd).toBeGreaterThan(0);
+    expect(api.seen.map((s) => s.redirect)).toEqual(["error", "error"]);
+  });
+
+  it.each([
+    ["another origin", "https://example.com/v1/messages", "POST"],
+    ["another model path", "https://api.anthropic.com/v1/models", "POST"],
+    ["another method", "https://api.anthropic.com/v1/messages", "GET"],
+  ])("refuses %s", async (_case, url, method) => {
+    const realFetch = vi.fn();
+    const transport = admittedModelFetch(realFetch as never, newLedger());
+    await expect(transport(url, { method, headers: {}, body: "{}" })).rejects.toBeInstanceOf(ModelCapError);
+    expect(realFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("the fake provider", () => {
+  it("answers a known provider call from the stored columns and reports any other request", async () => {
+    const provider = fakeProvider(R1);
+    const columns = await provider.fetch("https://treg.invalid/call/getleadsio.companies.search.columns", { method: "GET" });
+    expect(JSON.parse(await columns.text())).toEqual(JSON.parse(readFileSync("tests/fixtures/company-tools/columns-l0.json", "utf-8")));
+    await expect(provider.fetch("https://treg.invalid/call/getleadsio.people.search", { method: "POST", body: "{}" })).rejects.toThrow();
+    await expect(provider.fetch("https://treg.to/call/getleadsio.companies.search.count", { method: "POST", body: "{}" })).rejects.toThrow();
+    expect(provider.sends.map((s) => s.endpoint)).toEqual(["getleadsio.companies.search.columns", "getleadsio.people.search", "getleadsio.companies.search.count"]);
+    expect(provider.violations).toEqual(["getleadsio.people.search", "https://treg.to/call/getleadsio.companies.search.count"]);
+  });
+
+  it("builds its rows from the oracle, never from the request", async () => {
+    const provider = fakeProvider(R1);
+    const page = await provider.fetch("https://treg.invalid/call/getleadsio.companies.search", { method: "POST", body: JSON.stringify({ filters: { headquarters_countries: ["Jordan"] }, limit: 10, offset: 0 }) });
+    const rows = (JSON.parse(await page.text()) as { companies: Array<Record<string, string>> }).companies;
+    expect(new Set(rows.map((row) => row.company_hq_country))).toEqual(new Set(["Egypt"]));
+  });
+});
+
+it("writes no key value into any output file", async () => {
+  const out = mkdtempSync(path.join(os.tmpdir(), "replay-"));
+  const runs: OracleRun[] = [R1, R10];
+  const { model, ledger } = modelOf({ understanding: companies, toolChoice: choice(EGYPT) });
+  await runCampaign(out, model, ledger, process.cwd(), runs);
+  const files = readdirSync(out);
+  expect(files.sort()).toEqual(["R1.json", "R10.json", "summary.json"]);
+  for (const file of files) expect(readFileSync(path.join(out, file), "utf-8")).not.toContain(KEY);
+});
