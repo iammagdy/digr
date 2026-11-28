@@ -10,7 +10,6 @@ import {
   type EndpointContract, type DriftOptions,
 } from "../src/lib/agentMission/capabilities/providerDrift";
 import { PARSERS } from "../src/lib/agentMission/sources";
-import { VALIDATED_ADDITIONS } from "../src/lib/treg/blockList";
 import {
   createLiveFetcher, createOfflineFetcher, CONTEXTDEV_PARSER_ENUM, main, metadataUrls, renderReport, runProviderSync, storedAnswer, USED_WEB_CALLS, BASELINE_FILE_NAME,
   type Fetcher, type ProviderBaseline, type SyncInput,
@@ -24,10 +23,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(path.join(ROOT, p), "utf8");
 const sha = (p: string) => createHash("sha256").update(readFileSync(path.join(ROOT, p))).digest("hex");
-const committedRegistry = JSON.parse(read("data/capabilities/registry.json")) as RegistryArtifact;
-// the reviewed funded additions (PR-3) are not in the provider snapshot this baseline was built from; the drift sync covers the snapshot's TREG ids
-const fundedIds = committedRegistry.capabilities.filter((entry) => VALIDATED_ADDITIONS.byId.has(entry.id)).map((entry) => entry.id).sort();
-const registry: RegistryArtifact = { ...committedRegistry, capabilities: committedRegistry.capabilities.filter((entry) => !VALIDATED_ADDITIONS.byId.has(entry.id)) };
+const registry = JSON.parse(read("data/capabilities/registry.json")) as RegistryArtifact;
 const snapshot = (JSON.parse(read("data/treg/treg_catalog_sellable.json")) as { endpoints: Array<Record<string, any>> }).endpoints;
 const writeIds = new Set((JSON.parse(read("data/treg/treg_write_actions.json")) as Array<{ id: string }>).map((w) => w.id));
 const baseline = JSON.parse(read("data/capabilities/provider-metadata.json")) as ProviderBaseline;
@@ -362,10 +358,6 @@ describe("impact on the capabilities and the approved plans", () => {
 
 // ------------------------------------------------------------------------------------------------ 4. the whole sync on stored answers
 describe("the committed baseline and the pinned data", () => {
-  it("leaves out exactly the two reviewed funded delivery rows, never an ordinary id", () => {
-    expect(fundedIds).toEqual(["getleadsio.companies.enrich", "getleadsio.companies.search"]);
-    expect(fundedIds.every((id) => VALIDATED_ADDITIONS.byId.get(id)?.contract.role === "delivery")).toBe(true);
-  });
   it("the baseline covers exactly the registry's TREG ids and states its sources", () => {
     expect(baseline.version).toBe(1);
     expect(Object.keys(baseline.treg.contracts).sort()).toEqual(tregIds);

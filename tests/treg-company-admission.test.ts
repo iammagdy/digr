@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createGateway, readFundedExposure, recordPhaseSpendClaim } from "../agent/src/gateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { fundedEstimateNote } from "../agent/src/llmPlanner/planner";
 import { runExecution, runPlanning, type RunnerDeps } from "../agent/src/runMission";
 import { executeTregCall } from "../src/functions/shared/tregClient";
-import { CATALOG_SNAPSHOT, VALIDATED_ADDITIONS, setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
+import { CATALOG_SNAPSHOT, setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { candidatesFor, describeForModel } from "../agent/src/llmPlanner/catalogView";
 import { understandRequest } from "../agent/src/llmPlanner/planner";
@@ -29,7 +29,9 @@ const COUNT = `${SEARCH}.count`;
 const COLUMNS = `${SEARCH}.columns`;
 const ENRICH = "getleadsio.companies.enrich";
 const IDS = [SEARCH, COUNT, COLUMNS, ENRICH];
-const MANIFEST = JSON.parse(readFileSync("data/treg/sellable_additions.json", "utf-8"));
+// fallback (D-0300 rule 5): the shipped manifest is empty; the reviewed rows are test data until the activation PR
+const MANIFEST = JSON.parse(readFileSync("tests/fixtures/company-tools/manifest-pr4.json", "utf-8"));
+const ACTIVE = validateCatalogAdditions(MANIFEST);
 
 /** A trimmed copy of the live columns answer (types exactly as live). */
 const column = (canonical_name: string, clickhouse_column: string, type: string, filter_params: string[], searchable = true) =>
@@ -93,7 +95,7 @@ function activate(manifest: unknown = MANIFEST) {
 
 /** Plans one customer request on the active manifest through the production planning entry point. */
 async function plan(options: WorldOptions = {}) {
-  const { catalog } = options.manifest === undefined ? { catalog: loadTregCatalog() } : activate(options.manifest);
+  const { catalog } = activate(options.manifest === undefined ? MANIFEST : options.manifest);
   const rows = options.rows ?? 25;
   const filters = options.filters ?? EGYPT_SOFTWARE;
   const id = options.missionId ?? "msn_company_tools";
@@ -190,6 +192,9 @@ async function deliveredDomains(world: World): Promise<string[]> {
   return csv ? csv.split(/\r?\n/).flatMap((line) => line.match(/[a-z0-9-]+\.example/)?.[0] ?? []) : [];
 }
 
+// every case runs on the reviewed rows unless it sets its own manifest (the shipped file is empty in the fallback)
+beforeEach(() => { setValidatedAdditionsForTest(ACTIVE); });
+
 afterEach(() => {
   expect(UNEXPECTED.splice(0)).toEqual([]);
   vi.useRealTimers();
@@ -200,19 +205,19 @@ afterEach(() => {
 
 describe("A — admission of the reviewed company rows", () => {
   it("admits exactly the four company rows with text bindings and a proof field per filter", () => {
-    expect(VALIDATED_ADDITIONS.valid).toBe(true);
-    expect(VALIDATED_ADDITIONS.endpoints.map(({ id }) => id).sort()).toEqual([...IDS].sort());
-    const search = VALIDATED_ADDITIONS.byId.get(SEARCH)!.contract as unknown as { request: { filterBindings: Record<string, string> }; result: { filterFields: Record<string, string>; fields: string[] } };
+    expect(ACTIVE.valid).toBe(true);
+    expect(ACTIVE.endpoints.map(({ id }) => id).sort()).toEqual([...IDS].sort());
+    const search = ACTIVE.byId.get(SEARCH)!.contract as unknown as { request: { filterBindings: Record<string, string> }; result: { filterFields: Record<string, string>; fields: string[] } };
     expect(Object.values(search.request.filterBindings)).toEqual(Array(6).fill("text"));
     expect(Object.keys(search.result.filterFields).sort()).toEqual(Object.keys(search.request.filterBindings).sort());
     for (const field of Object.values(search.result.filterFields)) expect(search.result.fields).toContain(field);
-    const catalog = loadTregCatalog();
+    const catalog = loadTregCatalog({ additions: ACTIVE });
     for (const id of IDS) expect(catalog.byId.get(id)).toBeDefined();
   });
 
   it("leaves the base snapshot, its index and every existing price unchanged", () => {
     expect(createHash("sha256").update(readFileSync("data/treg/treg_catalog_sellable.json")).digest("hex")).toBe(CATALOG_SNAPSHOT.sha256);
-    const active = loadTregCatalog();
+    const active = loadTregCatalog({ additions: ACTIVE });
     const empty = loadTregCatalog({ additions: validateCatalogAdditions({ version: 1, entries: [] }) });
     expect(active.endpoints.length).toBe(empty.endpoints.length + 4);
     for (const endpoint of empty.endpoints) {
@@ -231,7 +236,7 @@ describe("A — admission of the reviewed company rows", () => {
   });
 
   it("keeps phone, reverse email, mobile, audience, batch and places out", () => {
-    const text = JSON.stringify(VALIDATED_ADDITIONS.endpoints.map(({ id, capability, path }) => [id, capability, path]));
+    const text = JSON.stringify(ACTIVE.endpoints.map(({ id, capability, path }) => [id, capability, path]));
     for (const word of ["phone", "mobile", "email", "audience", "batch", "places"]) expect(text).not.toContain(word);
   });
 });
@@ -256,7 +261,7 @@ function gatewayOf(missionId = "msn_gateway") {
   const store = createMemoryStore([newMission({ id: missionId, user_id: USER_ID, status: "planning" })]);
   const costs = fakeRecorder();
   const gateway = createGateway({
-    catalog: loadTregCatalog(), store, missionId, userId: USER_ID, jobId: null, client: {}, phase: "planning", access: NOT_ADMIN,
+    catalog: loadTregCatalog({ additions: ACTIVE }), store, missionId, userId: USER_ID, jobId: null, client: {}, phase: "planning", access: NOT_ADMIN,
     budget: createJobCallBudget({ ceilingUsd: 0.05, spentUsd: 0 }), recorder: costs.recorder, commit: costs.commit,
     call: executeTregCall, defaultPurpose: "", counter: { seq: 0 }, token: "fake",
   });
@@ -454,13 +459,13 @@ describe("P — every hand-over with active rows says why, for the admin only (P
 });
 
 describe("Q — ordinary prompts and candidates are unchanged (PR-4 parity)", () => {
-  const capabilities = () => [...new Set(loadTregCatalog().endpoints.map((e) => `${e.platform}|${e.capability}`))].map((key) => key.split("|") as [string, string]);
+  const capabilities = () => [...new Set(loadTregCatalog({ additions: ACTIVE }).endpoints.map((e) => `${e.platform}|${e.capability}`))].map((key) => key.split("|") as [string, string]);
   const ids = (catalog: ReturnType<typeof loadTregCatalog>, platform: string, capability: string, includeFunded: boolean) =>
     candidatesFor(catalog, NOT_ADMIN, platform, capability, 8, { includeFunded }).map(({ id }) => id);
   const empty = () => validateCatalogAdditions({ version: 1, entries: [] });
 
   it("keeps every ordinary candidate list, active or empty", () => {
-    const active = loadTregCatalog();
+    const active = loadTregCatalog({ additions: ACTIVE });
     const ordinary = capabilities().map(([platform, capability]) => ids(active, platform, capability, false));
     for (const list of ordinary) for (const id of IDS) expect(list).not.toContain(id);
     setValidatedAdditionsForTest(empty());
@@ -470,7 +475,7 @@ describe("Q — ordinary prompts and candidates are unchanged (PR-4 parity)", ()
   });
 
   it("describes every ordinary endpoint the same, and only the funded delivery row with filter input carries a filter contract", () => {
-    const active = loadTregCatalog();
+    const active = loadTregCatalog({ additions: ACTIVE });
     const withRows = active.endpoints.map((e) => [e.id, JSON.stringify(describeForModel(e, active))] as const);
     expect(withRows.filter(([, text]) => text.includes("filters_contract")).map(([id]) => id)).toEqual([SEARCH]);
     setValidatedAdditionsForTest(empty());
@@ -689,7 +694,7 @@ describe("E — single company lookup", () => {
 describe("F — phone stays disabled (D-0263)", () => {
   it("is not admitted, and a forced funded call is refused with zero requests", async () => {
     const fetch = answerOnce({ body: {} });
-    for (const id of VALIDATED_ADDITIONS.endpoints.map((e) => `${e.id} ${e.capability}`)) expect(id).not.toMatch(/phone/);
+    for (const id of ACTIVE.endpoints.map((e) => `${e.id} ${e.capability}`)) expect(id).not.toMatch(/phone/);
     const { gateway } = gatewayOf();
     const forced = await gateway.fundedCaller({ endpointId: "getleadsio.people.phone.lookup", params: { domain: "stripe.com" }, pageSize: null, maxPages: 1, maxPerCallMicros: 900, maxTotalMicros: 900 })
       ({ endpoint_id: "getleadsio.people.phone.lookup", params: { domain: "stripe.com" } });
@@ -897,15 +902,15 @@ describe("L — rollback to the empty manifest", () => {
 describe("services page (D-0288)", () => {
   const cardsOf = (additions: ReturnType<typeof validateCatalogAdditions>) =>
     getSellableCatalogView(buildLiveServicesCatalog(loadTregCatalog({ additions }))).groups.flatMap((group) => group.items.map((item) => `${group.id}:${item.id}`));
-  const only = (keep: string[]) => ({ ...VALIDATED_ADDITIONS, endpoints: VALIDATED_ADDITIONS.endpoints.filter(({ id }) => keep.includes(id)),
-    contracts: VALIDATED_ADDITIONS.contracts.filter((contract) => keep.includes((contract as { endpoint_id: string }).endpoint_id)) });
+  const only = (keep: string[]) => ({ ...ACTIVE, endpoints: ACTIVE.endpoints.filter(({ id }) => keep.includes(id)),
+    contracts: ACTIVE.contracts.filter((contract) => keep.includes((contract as { endpoint_id: string }).endpoint_id)) });
 
   it("count and columns render no card, the delivery rows add no card of their own, and the total stays 999", () => {
     const base = cardsOf(validateCatalogAdditions({ version: 1, entries: [] }));
     expect(base).toHaveLength(999);
     for (const id of IDS) expect(cardsOf(only([id]))).toEqual(base);
-    expect(cardsOf(VALIDATED_ADDITIONS)).toEqual(base);
-    const catalog = loadTregCatalog();
+    expect(cardsOf(ACTIVE)).toEqual(base);
+    const catalog = loadTregCatalog({ additions: ACTIVE });
     expect(isLiveCatalogEndpoint(catalog.byId.get(COUNT)!, catalog)).toBe(false);
     expect(isLiveCatalogEndpoint(catalog.byId.get(COLUMNS)!, catalog)).toBe(false);
     expect(isLiveCatalogEndpoint(catalog.byId.get(SEARCH)!, catalog)).toBe(true);

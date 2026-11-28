@@ -22,6 +22,10 @@ import { createMemoryStore, newMission } from "../../agent/src/memoryStore";
 import { runPlanning, type RunnerDeps } from "../../agent/src/runMission";
 import { executeTregCall } from "../../src/functions/shared/tregClient";
 import { loadTregCatalog } from "../../src/lib/treg/catalog";
+import { setValidatedAdditionsForTest, validateCatalogAdditions } from "../../src/lib/treg/blockList";
+
+/** The reviewed company rows the replay proves: test data until the activation PR ships them (the shipped manifest is empty). */
+export const REPLAY_MANIFEST = "tests/fixtures/company-tools/manifest-pr4.json";
 import type { CallRecorder } from "../../src/lib/server/multiProvider/adapterTypes";
 import { fakeMoneyClient } from "../../tests/helpers/agentMoney";
 
@@ -253,9 +257,12 @@ export async function replayOne(run: OracleRun, model: JsonModel, ledger: Campai
   const store = createMemoryStore([newMission({ id, user_id: "00000000-0000-0000-0000-0000000000aa", status: "planning", request_text: run.request })]);
   const money = fakeMoneyClient();
   const { recorder, commit } = recorderOf();
+  const additions = validateCatalogAdditions(JSON.parse(readFileSync(path.join(root, REPLAY_MANIFEST), "utf-8")));
+  if (!additions.valid) throw new Error("replay manifest is not valid");
+  setValidatedAdditionsForTest(additions);
   try {
     const deps: RunnerDeps = {
-      store, catalog: loadTregCatalog(), driver: createFakeDriver([]), token: SYNTHETIC_PROVIDER_TOKEN, call: executeTregCall,
+      store, catalog: loadTregCatalog({ additions }), driver: createFakeDriver([]), token: SYNTHETIC_PROVIDER_TOKEN, call: executeTregCall,
       resolveAccess: async () => ({ isAdmin: false, verifiedBusiness: false }),
       client: { ...money.client, from: () => ({ select: () => ({ eq: () => Promise.resolve({ data: money.ledger }) }) }) },
       recorder, commit, models: { planning: LLM_PLANNER_MODEL, execution: LLM_PLANNER_MODEL }, log: (line) => logs.push(line),
@@ -268,6 +275,7 @@ export async function replayOne(run: OracleRun, model: JsonModel, ledger: Campai
     await runPlanning(deps, store.missions.get(id)!);
   } finally {
     globalThis.fetch = previousFetch;
+    setValidatedAdditionsForTest(null);
     if (previousBase === undefined) delete process.env.TREG_BASE_URL; else process.env.TREG_BASE_URL = previousBase;
   }
   const mission = store.missions.get(id)!;
