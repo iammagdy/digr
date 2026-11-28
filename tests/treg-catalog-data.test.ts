@@ -29,9 +29,9 @@ describe("the typed catalog (no network)", () => {
   const catalog = loadTregCatalog();
 
   it("loads once and keeps every endpoint, with unique ids and the write list apart", () => {
-    expect(catalog.count).toBe(3276);
-    expect(catalog.endpoints).toHaveLength(3276);
-    expect(catalog.byId.size).toBe(3276);
+    expect(catalog.count).toBe(3276 + 4);
+    expect(catalog.endpoints).toHaveLength(3276 + 4);
+    expect(catalog.byId.size).toBe(3276 + 4);
     expect(catalog.writeIds.size).toBe(276);
     expect(catalog.excluded).toEqual({ own_account: 652, write: 29, paused: 12 });
     expect(loadTregCatalog()).toBe(catalog);

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ceilToMicroUsd, tregCallBoundUsd } from "../src/lib/server/spendGate/bounds";
 import { estimateCallUsd, tregCallBoundOf } from "../agent/src/gateway";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
+import { VALIDATED_ADDITIONS } from "../src/lib/treg/blockList";
 import { executeTregCall, isRouteMaxCostBody } from "../src/functions/shared/tregClient";
 import { classifyFailure } from "../src/lib/agentMission/sourceRanking";
 import { callOptions, makePoolWorld, teardownPoolWorld } from "./helpers/tregPoolKit";
@@ -46,7 +47,10 @@ describe("F1: the route cap is rounded UP to the micro-dollar, never down", () =
     let priced = 0;
     const below: string[] = [];
     const far: string[] = [];
+    const skipped: string[] = [];
     for (const [id, endpoint] of catalog.byId) {
+      // a reviewed funded row never takes the ordinary route (funded_transport_required); its cap is the funded schedule's
+      if (VALIDATED_ADDITIONS.byId.has(id)) { skipped.push(id); continue; }
       for (const params of [{}, { limit: 50 }, { size: 1 }, { max_results: 100 }] as Array<Record<string, unknown>>) {
         const estimate = estimateCallUsd(endpoint, params, catalog);
         const cap = tregCallBoundOf(id, params, catalog);
@@ -59,6 +63,8 @@ describe("F1: the route cap is rounded UP to the micro-dollar, never down", () =
       }
     }
     expect(priced).toBeGreaterThan(2000);
+    expect(skipped.sort()).toEqual(VALIDATED_ADDITIONS.endpoints.map(({ id }) => id).sort());
+    expect(skipped).toHaveLength(4);
     expect(below).toEqual([]);
     expect(far).toEqual([]);
   });

@@ -153,19 +153,20 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
   });
 
   describe("checked-in dormant manifest state", () => {
-    it("checked-in sellable_additions.json is valid empty JSON", () => {
+    it("checked-in sellable_additions.json holds exactly the four PR-3 company rows", () => {
       const raw = JSON.parse(readFileSync("data/treg/sellable_additions.json", "utf-8"));
-      expect(raw).toEqual({ version: 1, entries: [] });
+      expect(raw.version).toBe(1);
+      expect(raw.entries.map((entry: { endpoint: { id: string } }) => entry.endpoint.id)).toEqual(["getleadsio.companies.search", "getleadsio.companies.search.count", "getleadsio.companies.search.columns", "getleadsio.companies.enrich"]);
     });
 
-    it("VALIDATED_ADDITIONS is valid and contains exactly 0 entries", () => {
+    it("VALIDATED_ADDITIONS is valid and contains exactly the 4 entries", () => {
       expect(VALIDATED_ADDITIONS.valid).toBe(true);
       expect(VALIDATED_ADDITIONS.version).toBe(1);
-      expect(VALIDATED_ADDITIONS.entries).toHaveLength(0);
-      expect(VALIDATED_ADDITIONS.endpoints).toHaveLength(0);
-      expect(VALIDATED_ADDITIONS.contracts).toHaveLength(0);
-      expect(VALIDATED_ADDITIONS.byId.size).toBe(0);
-      expect(VALIDATED_ADDITIONS.providers.size).toBe(0);
+      expect(VALIDATED_ADDITIONS.entries).toHaveLength(4);
+      expect(VALIDATED_ADDITIONS.endpoints).toHaveLength(4);
+      expect(VALIDATED_ADDITIONS.contracts).toHaveLength(4);
+      expect(VALIDATED_ADDITIONS.byId.size).toBe(4);
+      expect(VALIDATED_ADDITIONS.providers.size).toBe(1);
       expect(VALIDATED_ADDITIONS.deniedIds.size).toBe(0);
     });
 
@@ -182,8 +183,8 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
       expect(DATA_POLICY_COUNTS.public).toBe(2993);
 
       const catalog = loadTregCatalog();
-      expect(catalog.count).toBe(3276);
-      expect(catalog.endpoints).toHaveLength(3276);
+      expect(catalog.count).toBe(3276 + 4);
+      expect(catalog.endpoints).toHaveLength(3276 + 4);
     });
   });
 
