@@ -27,7 +27,7 @@ function fixture() {
   const free = { usd: 0, unit: "call", type: "free" };
   const verdict = validateCatalogAdditions({ version: 1, entries: [
     { endpoint: { ...common, id: delivery, name: "Synthetic delivery", inputs: [input], pagination: ["offset", "limit"], cost: paid },
-      policy: "public", contract: { endpoint_id: delivery, role: "delivery", dispatch: "funded", helpers: { count, schema },
+      policy: "public", contract: { endpoint_id: delivery, role: "delivery", dispatch: "funded", serves: [capability], helpers: { count, schema },
         request: { filterKey: "criteria", filterBindings: { country: "string" }, pageSizeKey: "limit", positionKey: "offset", minPageSize: 1, maxPageSize: 10 },
         result: { rowsPath: "companies", identityKey: "domain", fields: ["domain", "name", "city"], morePath: "more", positionPath: "next", filterFields: { country: "country" } } } },
     { endpoint: { ...common, id: count, name: "Synthetic count", inputs: [input], cost: free },

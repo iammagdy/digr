@@ -10,7 +10,9 @@ import { runExecution, runPlanning, type RunnerDeps } from "../agent/src/runMiss
 import { executeTregCall } from "../src/functions/shared/tregClient";
 import { CATALOG_SNAPSHOT, VALIDATED_ADDITIONS, setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
-import { candidatesFor } from "../agent/src/llmPlanner/catalogView";
+import { candidatesFor, describeForModel } from "../agent/src/llmPlanner/catalogView";
+import { understandRequest } from "../agent/src/llmPlanner/planner";
+import { isInternalEvent } from "../src/lib/agentMission/eventText";
 import { getSellableCatalogView } from "../src/lib/servicesCatalogView";
 import { buildLiveServicesCatalog, isLiveCatalogEndpoint } from "../src/lib/liveServicesCatalog";
 import { createJobCallBudget } from "../src/lib/server/callBudget";
@@ -73,7 +75,14 @@ interface WorldOptions {
   missionId?: string;
   store?: ReturnType<typeof createMemoryStore>;
   money?: ReturnType<typeof fakeMoneyClient>;
+  /** the planner model's understanding answer, verbatim (default: one companies step) */
+  understanding?: unknown;
+  /** the planner model's tool-choice answer, verbatim (default: one option with filters, limit and offset) */
+  toolChoice?: unknown;
 }
+
+/** Every provider id the fake transport was asked for that no scenario expects (R: the fakes never answer an unknown id). */
+const UNEXPECTED: string[] = [];
 
 function activate(manifest: unknown = MANIFEST) {
   const validated = validateCatalogAdditions(manifest);
@@ -99,6 +108,7 @@ async function plan(options: WorldOptions = {}) {
     const endpoint = String(url).split("/").pop()!.split("?")[0];
     const params = init?.body ? JSON.parse(String(init.body)) : Object.fromEntries(new URL(String(url), "https://x.test").searchParams);
     sends.push({ endpoint, params, cap: new Headers(init?.headers).get("X-Treg-Route-Max-Cost") });
+    if (!IDS.includes(endpoint)) { UNEXPECTED.push(endpoint); throw new TypeError(`unexpected provider id ${endpoint}`); }
     const answer: Answer = endpoint === COUNT ? (options.count ?? { body: { total_matching: 1500 } })
       : endpoint === COLUMNS ? { body: { ok: true, columns: options.columns ?? LIVE_COLUMNS } }
       : pager(params, sends.filter((send) => send.endpoint === endpoint).length);
@@ -106,16 +116,21 @@ async function plan(options: WorldOptions = {}) {
   });
   vi.stubGlobal("fetch", fetch);
   const modelText: unknown[] = [];
+  const prompts: Array<{ tool: string; system: string; user: string }> = [];
+  const logs: string[] = [];
   const deps: RunnerDeps = {
     store, catalog, driver: createFakeDriver([]), token: "fake", call: executeTregCall, resolveAccess: async () => NOT_ADMIN,
     client: {
       ...money.client,
       from: (table: string) => ({ select: () => ({ eq: (key: string, userId: string) => Promise.resolve(table === "credit_ledger" && key === "user_id" && userId === USER_ID
         ? { data: money.ledger } : { error: { message: "unavailable" } }) }) }),
-    }, recorder: costs.recorder, commit: costs.commit, models: { planning: "fake-model", execution: "fake-model" },
+    }, recorder: costs.recorder, commit: costs.commit, models: { planning: "fake-model", execution: "fake-model" }, log: (line) => logs.push(line),
     plannerModel: async ({ tool, system, user }) => {
       modelText.push(system, user);
+      prompts.push({ tool: tool.name, system, user });
       const enrich = (options.endpointId ?? SEARCH) === ENRICH;
+      if (tool.name === "request_plan" && options.understanding !== undefined) return { input: options.understanding, costUsd: 0 };
+      if (tool.name === "tool_choice" && options.toolChoice !== undefined) return { input: options.toolChoice, costUsd: 0 };
       const input = tool.name === "request_plan" ? {
         decision: "plan", understanding_ar: "جمع الشركات المطلوبة", steps: [{
           key: "companies", title_ar: "الشركات", platform: "companies", capability: enrich ? "companies.enrich" : "companies.search", deliver: true, count: { total: rows },
@@ -127,7 +142,7 @@ async function plan(options: WorldOptions = {}) {
   };
   await runPlanning(deps, mission);
   return {
-    id, store, money, costs, fetch, sends, modelText, deps,
+    id, store, money, costs, fetch, sends, modelText, prompts, logs, deps,
     mission: () => store.missions.get(id)!,
     paid: () => sends.filter((send) => send.endpoint === SEARCH || send.endpoint === ENRICH),
     setPager: (next: Pager) => { pager = next; },
@@ -176,6 +191,7 @@ async function deliveredDomains(world: World): Promise<string[]> {
 }
 
 afterEach(() => {
+  expect(UNEXPECTED.splice(0)).toEqual([]);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -254,41 +270,211 @@ function answerOnce(answer: Answer) {
   return fetch;
 }
 
-describe("candidate order (D-0284)", () => {
+const FIXTURE_COLUMNS = JSON.parse(readFileSync("tests/fixtures/company-tools/columns-l0.json", "utf-8")) as { columns: Array<Record<string, unknown>> };
+const FIXTURE_VALUES = JSON.parse(readFileSync("tests/fixtures/company-tools/values-l0.json", "utf-8")) as Record<string, { values: string[] }>;
+const sha = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const option = (params: Row, extra: Row = {}) => ({ endpoint_id: SEARCH, params_json: JSON.stringify(params), ...extra });
+const companiesStep = (over: Row = {}) => ({ key: "companies", title_ar: "الشركات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 }, ...over });
+const understood = (over: Row = {}, step: Row = {}) => ({ decision: "plan", understanding_ar: "جمع الشركات المطلوبة", steps: [companiesStep(step)], ...over });
+const candidatesIn = (world: World): string[] => {
+  const user = world.prompts.find((p) => p.tool === "tool_choice")?.user ?? "";
+  const listed = user.split("Candidate tools:\n")[1];
+  return listed ? (JSON.parse(listed) as Array<{ id: string }>).map(({ id }) => id) : [];
+};
+const savedScope = async (world: World) => {
+  const [file] = await world.store.listFiles(world.id, "state/funded-plan");
+  return file ? JSON.parse((await world.store.getFile(world.id, file.name))!) as { schedule: { params: { filters: Row } } } : null;
+};
+const skipOf = (world: World) => world.logs.find((line) => line.startsWith("llm_planner_funded_skip "))?.split("reason=")[1] ?? null;
+const skipEvents = (world: World) => world.store.events.filter((event) => event.mission_id === world.id && (event.counts as Row | null)?.funded_skip === 1);
+
+describe("M — the manifest owns paging (PR-4 A)", () => {
+  it.each([
+    ["T0 offset written into the first page, no cursor named", option({ filters: EGYPT_SOFTWARE, limit: 25, offset: 0 })],
+    ["T1 page size at its maximum, offset named as the cursor", option({ filters: EGYPT_SOFTWARE, limit: 5000 }, { cursor_input: "offset" })],
+    ["T2 page size at its maximum, no cursor named", option({ filters: EGYPT_SOFTWARE, limit: 5000 })],
+    ["T3 offset named as the cursor, no page size", option({ filters: EGYPT_SOFTWARE }, { cursor_input: "offset" })],
+    ["the page size named as the cursor", option({ filters: EGYPT_SOFTWARE, offset: 0 }, { cursor_input: "limit" })],
+  ])("%s → funded plan through columns, count and one sample", async (_case, choice) => {
+    const world = await plan({ toolChoice: { options: [choice] } });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.sends.map(({ endpoint }) => endpoint)).toEqual([COLUMNS, COUNT, SEARCH]);
+    expect(world.sends[2].params).toEqual({ filters: EGYPT_SOFTWARE, limit: 10, offset: 0 });
+  });
+
+  it("declares the position key first and neither paging input as required", () => {
+    const search = MANIFEST.entries[0];
+    expect(search.endpoint.pagination[0]).toBe(search.contract.request.positionKey);
+    for (const name of [search.contract.request.pageSizeKey, search.contract.request.positionKey]) {
+      expect(search.endpoint.inputs.find((input: Row) => input.name === name).required).toBe(false);
+    }
+  });
+});
+
+describe("N — the filter contract is frozen data; wire values are the verified spelling (PR-4 B)", () => {
+  it("is regenerated byte for byte from the two verified fixtures", () => {
+    expect(sha("tests/fixtures/company-tools/columns-l0.json")).toBe("cabda74745e37ef221394bb462bba505deb55ff0e831fdc0461b0eb7e62e8191");
+    expect(sha("tests/fixtures/company-tools/values-l0.json")).toBe("112916307673668a32535d14855e956a05a4861fb494dee6bb942313b618e982");
+    const request = MANIFEST.entries[0].contract.request;
+    const fields = MANIFEST.entries[0].contract.result.filterFields;
+    const expected = Object.fromEntries(Object.keys(request.filterBindings).map((key) => {
+      const column = FIXTURE_COLUMNS.columns.find((c) => (c.filter_params as string[] | undefined ?? []).includes(key) && c.clickhouse_column === fields[key])!;
+      return [key, { column: column.canonical_name, type: column.type, mode: column.filter_mode, values: FIXTURE_VALUES[key]?.values ?? null }];
+    }));
+    expect(JSON.stringify(request.filterContract)).toBe(JSON.stringify(expected));
+    const lists = Object.values(request.filterContract as Record<string, { values: string[] | null }>).flatMap(({ values }) => values ? [values] : []);
+    expect(lists.map((list) => list.length)).toEqual([441, 250, 8, 6]);
+    for (const list of lists) {
+      expect(list.every((value) => typeof value === "string" && value.trim() !== "" && value.length <= 128)).toBe(true);
+      expect(new Set(list.map((value) => value.trim().replace(/\s+/g, " ").toLowerCase())).size).toBe(list.length);
+    }
+  });
+
+  it("shows the model the verified values and the free-text keys", async () => {
+    const world = await plan();
+    const user = world.prompts.find((p) => p.tool === "tool_choice")!.user;
+    const [tool] = JSON.parse(user.split("Candidate tools:\n")[1]) as Array<{ filters_contract: Record<string, { values?: string[]; note?: string }> }>;
+    expect(tool.filters_contract.industries.values).toEqual(FIXTURE_VALUES.industries.values);
+    expect(tool.filters_contract.company_size.values).toEqual(FIXTURE_VALUES.company_size.values);
+    expect(tool.filters_contract.headquarters_cities).toEqual({ type: "text", note: "free text" });
+    expect(tool.filters_contract.domains).toEqual({ type: "text", note: "free text" });
+  });
+
+  it("sends and saves the verified spelling of the model's values", async () => {
+    const world = await plan({ toolChoice: { options: [option({ filters: { industries: ["software development"], headquarters_countries: [" egypt "], company_size: "51 TO 200" }, limit: 5000 }, { cursor_input: "offset" })] } });
+    const canonical = { industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: "51 to 200" };
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.sends[1].params).toEqual({ filters: canonical });
+    expect(world.sends[2].params).toEqual({ filters: canonical, limit: 10, offset: 0 });
+    expect((await savedScope(world))?.schedule.params.filters).toEqual(canonical);
+  });
+
+  it.each([
+    ["a word that is not a verified industry", { industries: ["Software"] }],
+    ["a size written another way", { company_size: ["51-200"] }],
+    ["a country code", { headquarters_countries: ["EG"] }],
+    ["a key outside the bindings", { country: ["Egypt"] }],
+    ["a number for a text filter", { company_size: [51] }],
+  ])("%s fails closed before any provider send", async (_case, filters) => {
+    const world = await plan({ toolChoice: { options: [option({ filters, limit: 5000 }, { cursor_input: "offset" })] } });
+    expect(world.mission().status).not.toBe("plan_ready");
+    expect(world.sends).toEqual([]);
+    expect(world.logs.some((line) => line.includes("detail=funded_filters_noncanonical"))).toBe(true);
+  });
+});
+
+describe("O — eligibility from the manifest, the delivery rows offered, the first valid one chosen (PR-4 C)", () => {
+  it("offers the model exactly the delivery rows that serve the step", async () => {
+    const world = await plan();
+    expect(candidatesIn(world)).toEqual([SEARCH]);
+  });
+
+  it("serves the other company-search capability of the index", async () => {
+    const world = await plan({ understanding: understood({}, { capability: "companies.businesses.search" }) });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.mission().plan?.stages[0]?.endpoint_id).toBe(SEARCH);
+  });
+
+  it("serves a lookup step with the enrich row", async () => {
+    const world = await plan({ endpointId: ENRICH, rows: 1, params: { domain: "stripe.com" }, request: "هات بيانات شركة stripe.com",
+      understanding: understood({}, { capability: "companies.lookup", count: { total: 1 } }),
+      sample: () => ({ body: { found: true, company: { ...company(0), org_domain: "stripe.com" } }, micros: 900 }) });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.mission().plan?.stages[0]?.endpoint_id).toBe(ENRICH);
+  });
+
+  it("drops an option outside the offered rows and takes the next valid delivery option", async () => {
+    const world = await plan({ toolChoice: { options: [{ endpoint_id: "exa.companies.search", params_json: JSON.stringify({ query: "software companies Egypt", category: "company" }) }, option({ filters: EGYPT_SOFTWARE, limit: 5000 }, { cursor_input: "offset" })] } });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.mission().plan?.stages[0]?.endpoint_id).toBe(SEARCH);
+  });
+
+  it.each([
+    ["a capability no row serves", { understanding: understood({}, { capability: "companies.funding" }) }, "no_serving_row"],
+    ["a row whose served capability is not in the index", { manifest: (() => { const copy = structuredClone(MANIFEST); copy.entries[0].contract.serves = ["companies.search", "companies.not_in_index"]; return copy; })() }, "no_serving_row"],
+    ["an empty option list", { toolChoice: { options: [] } }, "no_valid_option"],
+  ] as const)("%s hands over with a reason and sends nothing", async (_case, options, reason) => {
+    const world = await plan(options as WorldOptions);
+    expect(world.mission().status).not.toBe("plan_ready");
+    expect(world.sends).toEqual([]);
+    expect(skipOf(world)).toBe(reason);
+  });
+});
+
+describe("P — every hand-over with active rows says why, for the admin only (PR-4 D)", () => {
+  it.each([
+    ["two steps", understood({}, {}), "not_single_delivered_step", (u: Row) => ({ ...u, steps: [companiesStep(), companiesStep({ key: "more", title_ar: "شركات أخرى" })] })],
+    ["the people of the companies asked", understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }), "people_asked", (u: Row) => u],
+    ["a capability no row serves", understood({}, { capability: "companies.funding" }), "no_serving_row", (u: Row) => u],
+    ["the model's own cannot that asks for the people of companies", understood({ decision: "cannot", cannot_ar: "لا نستطيع", people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }), "model_cannot", (u: Row) => u],
+  ] as const)("%s → one internal event and one log line", async (_case, base, reason, shape) => {
+    const world = await plan({ understanding: shape(base as Row) });
+    expect(skipOf(world)).toBe(reason);
+    const events = skipEvents(world);
+    expect(events).toHaveLength(1);
+    expect(events[0].counts).toEqual({ adm_flag: 0, funded_skip: 1, [`skip_${reason}`]: 1 });
+    expect(isInternalEvent(events[0])).toBe(true);
+    const all = world.store.events.filter((event) => event.mission_id === world.id);
+    const view = (list: typeof all) => customerMissionView({ mission: world.mission() as never, requestText: world.mission().request_text, events: list as never });
+    expect(view(all)).toEqual(view(all.filter((event) => !events.includes(event))));
+    expect(world.paid()).toEqual([]);
+  });
+
+  it("writes no event and no log line with an empty manifest", async () => {
+    const world = await plan({ manifest: { version: 1, entries: [] }, understanding: understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }) });
+    expect(skipOf(world)).toBeNull();
+    expect(skipEvents(world)).toEqual([]);
+  });
+});
+
+describe("Q — ordinary prompts and candidates are unchanged (PR-4 parity)", () => {
   const capabilities = () => [...new Set(loadTregCatalog().endpoints.map((e) => `${e.platform}|${e.capability}`))].map((key) => key.split("|") as [string, string]);
   const ids = (catalog: ReturnType<typeof loadTregCatalog>, platform: string, capability: string, includeFunded: boolean) =>
     candidatesFor(catalog, NOT_ADMIN, platform, capability, 8, { includeFunded }).map(({ id }) => id);
+  const empty = () => validateCatalogAdditions({ version: 1, entries: [] });
 
-  it("(a) puts the company delivery rows in the funded candidates on the real catalog, and the funded plan is published", async () => {
-    const catalog = loadTregCatalog();
-    expect(ids(catalog, "companies", "companies.search", true)[0]).toBe(SEARCH);
-    expect(ids(catalog, "companies", "companies.enrich", true)).toContain(ENRICH);
-    const world = await plan();
-    expect(world.mission().status).toBe("plan_ready");
-    expect(world.mission().plan?.stages[0]?.endpoint_id).toBe(SEARCH);
-    expect(world.mission().plan?.stages[0]?.engine?.funded_recipe_version).toBe(1);
-  });
-
-  it("(b, c) leaves every ordinary candidate list as on main, and the empty manifest unchanged", () => {
+  it("keeps every ordinary candidate list, active or empty", () => {
     const active = loadTregCatalog();
-    const main = loadTregCatalog({ additions: validateCatalogAdditions({ version: 1, entries: [] }) });
     const ordinary = capabilities().map(([platform, capability]) => ids(active, platform, capability, false));
     for (const list of ordinary) for (const id of IDS) expect(list).not.toContain(id);
-    setValidatedAdditionsForTest(validateCatalogAdditions({ version: 1, entries: [] }));
-    const onMain = capabilities().map(([platform, capability]) => ids(main, platform, capability, false));
-    const onMainFunded = capabilities().map(([platform, capability]) => ids(main, platform, capability, true));
-    expect(onMainFunded).toEqual(onMain);
-    setValidatedAdditionsForTest(null);
-    expect(ordinary).toEqual(onMain);
+    setValidatedAdditionsForTest(empty());
+    const main = loadTregCatalog({ additions: empty() });
+    expect(capabilities().map(([platform, capability]) => ids(main, platform, capability, true))).toEqual(capabilities().map(([platform, capability]) => ids(main, platform, capability, false)));
+    expect(ordinary).toEqual(capabilities().map(([platform, capability]) => ids(main, platform, capability, false)));
   });
 
-  it("(d) never promotes a count or columns helper", () => {
-    const catalog = loadTregCatalog();
-    for (const capability of ["companies.search.count", "companies.search.columns", "companies.search"]) {
-      const list = ids(catalog, "companies", capability, true);
-      expect(list).not.toContain(COUNT);
-      expect(list).not.toContain(COLUMNS);
+  it("describes every ordinary endpoint the same, and only the funded delivery row with filter input carries a filter contract", () => {
+    const active = loadTregCatalog();
+    const withRows = active.endpoints.map((e) => [e.id, JSON.stringify(describeForModel(e, active))] as const);
+    expect(withRows.filter(([, text]) => text.includes("filters_contract")).map(([id]) => id)).toEqual([SEARCH]);
+    setValidatedAdditionsForTest(empty());
+    const main = loadTregCatalog({ additions: empty() });
+    const ordinary = new Map(main.endpoints.map((e) => [e.id, JSON.stringify(describeForModel(e, main))]));
+    for (const [id, text] of withRows) if (!IDS.includes(id)) expect(text).toBe(ordinary.get(id));
+  });
+
+  it("changes the understanding prompt only by the index counts of the funded delivery rows", async () => {
+    const promptOf = async (additions: ReturnType<typeof validateCatalogAdditions>, funded: boolean) => {
+      setValidatedAdditionsForTest(additions);
+      let system = "";
+      await understandRequest({ words: ["عايز تعليقات يوتيوب"], earlier: [], request: "عايز تعليقات يوتيوب", question: null, answer: null, exchanges: [] } as never,
+        { model: async ({ system: text }: { system: string }) => { system = text; return { input: null, costUsd: 0 }; }, catalog: loadTregCatalog({ additions }), access: NOT_ADMIN,
+          ...(funded ? { fundedProbe: async () => ({ ok: false }) as never } : {}) } as never);
+      return system;
+    };
+    const activeAdditions = validateCatalogAdditions(MANIFEST);
+    const active = await promptOf(activeAdditions, true);
+    const main = await promptOf(empty(), false);
+    const delivery = activeAdditions.entries.filter((entry) => entry.contract.role === "delivery").map((entry) => entry.endpoint);
+    let expected = main;
+    for (const endpoint of delivery) {
+      const short = String(endpoint.capability).slice(String(endpoint.platform).length + 1);
+      const line = expected.split("\n").find((l) => l.startsWith(`${endpoint.platform}: `))!;
+      const bumped = line.replace(new RegExp(`(^|, | )${short.replace(/\./g, "\\.")}\\((\\d+)\\)`), (_m, lead, n) => `${lead}${short}(${Number(n) + 1})`);
+      expect(bumped).not.toBe(line);
+      expected = expected.replace(line, bumped);
     }
+    expect(active).toBe(expected);
   });
 });
 
