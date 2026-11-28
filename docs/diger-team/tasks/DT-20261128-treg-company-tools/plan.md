@@ -38,7 +38,15 @@
   5. `tests/treg-catalog-additions.test.ts` (NEW unit test suite covering validation, boundaries, and empty manifest)
   6. `docs/diger-team/tasks/DT-20261128-treg-company-tools/plan.md` (NEW task record)
 - **PR-2 (Lead Architect / ARCHITECT):** G2 + G3 funded worker and engine routing (12 files, manifest remains empty).
-- **PR-3 (separate CTO GO required):** A activation of the 4 approved entries (3 files).
+- **PR-3 (Lead Architect, D-0283/D-0284):** activation of the 4 approved entries (10 files, §7).
+
+### PR-3 live test (R2b, D-0283) — after merge, sequential, no live code and no global caps
+- Per-run proven bound **W = TREG planning 0.20 + web planning 0.20 + funded delivery cap (ceil(rows/10) × 0.009) + any allowed continuation**, in USD.
+- **S** = all TREG and web spend of the test account since the window opened. CTO reconciles S before every run, read-only, from three sources: `mission_calls` cost IDs, the private phase journals and receipts, and `provider_costs`. Unresolved holds count at their reserved amount. If anything cannot be proven, the test stops.
+- A run starts only if **S < 0.40 and S + W ≤ 0.50**. Before a funded quote is approved, CTO rechecks that **S + the remaining delivery cap ≤ 0.50**.
+- Each run must be terminal with no open claim before the next run starts. L0 and L2 are CTO zero-ceiling helper calls (max-cost 0). QA cancels any quote that is not the funded company route.
+- Measure per run: the count shown before approval, the route, provider requests with wire limit/offset, USD per call, returned vs delivered rows, the row-match yield per filter, delivered rows matching every filter (must be 100%), points vs ceil(delivered × unit), charge records (0 for zero delivery), the hold release, the terminal phase, `checkCustomerText` on every customer line, and any freezes.
+- Any failed criterion: stop, then CTO orders the one-file rollback (empty manifest).
 
 ## 5. Rollback Plan
 - Reverting additions: Emptying `data/treg/sellable_additions.json` returns effective runtime to base 3,276 endpoints immediately with zero code changes.
@@ -51,3 +59,21 @@
 - A tagged paid request needs a funded preflight and a strict persisted reservation before dispatch. The transport permit is single-use. Unprovable journal exposure leaves zero paid capacity for funded, legacy, and web routes in that phase. A proven-empty journal preserves ordinary routing.
 - Company search estimates use validated free helpers. Funded delivery uses the trusted adapter contract and canonical domain identity. Fixtures cover delivered-only settlement and full release when nothing is delivered.
 - The manifest remains empty. The company phone endpoint is disabled. Activation requires a separate CTO GO.
+
+## 7. PR-3 activation (plan v3 + CTO addendum v2, D-0281–D-0284)
+
+| # | File | Change |
+|---|---|---|
+| 1 | `tests/treg-company-admission.test.ts` | Blocks A–L and the candidate-order pins (a–d) on the active manifest. |
+| 2 | `data/treg/sellable_additions.json` | The four company rows. Search binds six filters as `text` (the live column type), and each filter has a `filterFields` proof field. Phone stays out (D-0263). |
+| 3 | `agent/src/llmPlanner/planner.ts` | `text` is checked like `string`. A filter with no proof field is refused (`funded_filters_invalid`) before any paid send. |
+| 4 | `agent/src/gateway.ts` | `filterFields` on the result descriptor. A fail-closed row match in `projectFundedResult`: a row is delivered only if it matches an approved value on every bound filter (trim, collapse whitespace, case-fold; the identity field by canonical domain). Provider spend is still committed. |
+| 5 | `tests/treg-catalog-additions-planning.test.ts` | The legacy funded fixture gains its proof mapping and the returned field. All original assertions are kept. |
+| 6 | `agent/src/llmPlanner/catalogView.ts` | D-0284: when `includeFunded` is set, manifest delivery rows come first in `tregCandidatesFor`. Without this, the new rows (no observed history) never reached the top 8 of the 40 bundled company-search tools, and activation was inert. Ordinary candidate lists are unchanged. |
+| 7 | this record | §4 live procedure (R2b) and this section. |
+| 8 | `tests/treg-catalog-additions.test.ts` | D-0286: the checked-in state now pins the four active rows (4 entries, 1 provider, loaded catalog 3276 + 4). The snapshot and write-action SHA-256 and the base counts are unchanged. |
+| 9 | `tests/treg-catalog-data.test.ts` | D-0286: loaded catalog count 3276 + 4. |
+| 10 | `tests/dt-0119-09-route-cap.test.ts` | D-0286: the whole-catalog ordinary route-cap property skips the reviewed funded rows, because they never take the ordinary route. A guard asserts that the skipped ids are exactly the four manifest ids. |
+
+- Known fail-closed limits (CTO R1/R4): country aliases, city substrings, and range labels that differ from the canonical bands are excluded, never guessed. A page whose rows all fail the match ends paging. Live L1/L3 report the yield.
+- Rollback: `{"version":1,"entries":[]}` in the manifest. Without a funded contract, the planner, gateway and candidate changes are unreachable.
