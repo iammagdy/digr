@@ -121,6 +121,7 @@ export interface FundedResultDescriptor {
   fields?: string[];
   morePath?: string;
   positionPath?: string;
+  filterFields?: Record<string, string>;
   countPath?: string;
   schemaPath?: string;
   schemaKeyPath?: string;
@@ -178,9 +179,22 @@ function projectFundedResult(data: unknown, params: Record<string, unknown>, rol
     ? valueAt(data, successPath) === true && inputDomain !== null ? [valueAt(data, objectPath)] : []
     : valueAt(data, rowsPath);
   const limit = request?.pageSizeKey ? params[request.pageSizeKey] : 1;
+  // A delivered row must match an approved value on every bound filter; a filter without a declared proof field, or a row that cannot be checked, is not delivered.
+  const filterKey = request?.filterKey;
+  const bound = filterKey ? params[filterKey] : undefined;
+  const filterCheck = !filterKey ? null : bound !== null && typeof bound === "object" && !Array.isArray(bound) && Object.keys(bound).length > 0
+    ? Object.entries(bound as Record<string, unknown>) : [];
+  const fold = (value: unknown, field: string): string | null => field === identityKey ? canonicalFundedDomain(value)
+    : typeof value === "string" && value.trim() ? value.trim().replace(/\s+/g, " ").toLowerCase() : null;
+  const rowMatches = (row: unknown): boolean => filterCheck === null || (filterCheck.length > 0 && filterCheck.every(([key, wanted]) => {
+    const field = descriptor.filterFields?.[key];
+    if (!field || !Object.hasOwn(descriptor.filterFields!, key)) return false;
+    const actual = fold(valueAt(row, field), field);
+    return actual !== null && (Array.isArray(wanted) ? wanted : [wanted]).some((value) => fold(value, field) === actual);
+  }));
   const rows = (Array.isArray(inputRows) && isMicroAmount(limit) ? inputRows.slice(0, limit) : []).flatMap((row) => {
     const domain = canonicalFundedDomain(valueAt(row, identityKey));
-    if (!domain || !identityKey || (matchInput && domain !== inputDomain)) return [];
+    if (!domain || !identityKey || (matchInput && domain !== inputDomain) || !rowMatches(row)) return [];
     const values = (fields ?? []).flatMap((field) => {
       const value = projectedFundedValue(valueAt(row, field));
       return value === undefined ? [] : [[field, value] as const];
