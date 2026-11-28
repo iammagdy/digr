@@ -896,7 +896,7 @@ export function fundedEstimateNote(count: unknown): string | null {
 function supportedFundedFilter(value: unknown, type: string): boolean {
   if (Array.isArray(value)) return value.length > 0 && value.length <= 40
     && value.every((entry) => !Array.isArray(entry) && supportedFundedFilter(entry, type));
-  if (type === "string" || type === "text") return typeof value === "string" && value.trim().length > 0 && value.length <= 128;
+  if (type === "string") return typeof value === "string" && value.trim().length > 0 && value.length <= 128;
   if (type === "boolean") return typeof value === "boolean";
   if (type === "integer") return typeof value === "number" && Number.isSafeInteger(value);
   if (type === "number") return typeof value === "number" && Number.isFinite(value);
@@ -973,7 +973,7 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     const filters = params[filterKey];
     if (!isObj(filters) || Object.entries(filters).some(([key, value]) => {
       const type = Object.hasOwn(request.filterBindings!, key) ? request.filterBindings![key] : undefined;
-      return !type || !Object.hasOwn(result.filterFields ?? {}, key) || !supportedFundedFilter(value, type) || !schema.some((column: unknown) => isObj(column)
+      return !type || !supportedFundedFilter(value, type) || !schema.some((column: unknown) => isObj(column)
         && column.searchable === true && column.type === type
         && (column.key === key || (Array.isArray(column.bindings) && column.bindings.includes(key))));
     })) return fail("funded_filters_invalid");
