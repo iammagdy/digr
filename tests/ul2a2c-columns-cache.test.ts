@@ -330,7 +330,7 @@ describe("P2 / T2: savedResultColumns cache, timeout, size check, and structural
     expect(dlSpec).toBe(2);
   });
 
-  it("G1-G: with timeoutMs=0, joining a hung not-yet-stale entry waits at most remaining age (30s - age) then starts a fresh read", async () => {
+  it("T6 + G1-S6: with timeoutMs=0, joining a hung entry waits <= 5s (not 30s) then N joiners share ONE fresh read", async () => {
     vi.useFakeTimers();
     const dataset = JSON.stringify({ rows: [{ company_name: "نيل", city: "القاهرة" }], metadata: {} });
     const supabase = fakeSupabase({
@@ -341,6 +341,15 @@ describe("P2 / T2: savedResultColumns cache, timeout, size check, and structural
       },
     });
     let downloads = 0;
+    const makeOk = () =>
+      Promise.resolve({
+        data: {
+          size: Buffer.byteLength(dataset, "utf8"),
+          text: async () => dataset,
+          arrayBuffer: async () => Buffer.from(dataset).buffer,
+        },
+        error: null,
+      });
     const hungAdmin = {
       downloads: () => downloads,
       from: (t: string) => supabase.from(t),
@@ -349,14 +358,7 @@ describe("P2 / T2: savedResultColumns cache, timeout, size check, and structural
           download: () => {
             downloads++;
             if (downloads === 1) return new Promise(() => {}); // Hung permanently
-            return Promise.resolve({
-              data: {
-                size: Buffer.byteLength(dataset, "utf8"),
-                text: async () => dataset,
-                arrayBuffer: async () => Buffer.from(dataset).buffer,
-              },
-              error: null,
-            });
+            return makeOk();
           },
         }),
       },
@@ -369,25 +371,50 @@ describe("P2 / T2: savedResultColumns cache, timeout, size check, and structural
     expect(r1).toEqual({ jobId: null, columns: [] });
     expect(downloads).toBe(1);
 
-    // At t=20_000 (age ~ 20_015ms <= 30_000ms), Call 2 arrives with timeoutMs=0 (shaping turn)
+    // At t=20_000 (age ~ 20_015ms <= 30_000ms), N=3 shaping callers arrive together with timeoutMs=0
     await vi.advanceTimersByTimeAsync(20_000);
-    let settled = false;
-    const p2 = loadLatestResultColumns(hungAdmin, { conversationId: "c_g1g", userId: "u1" }, { timeoutMs: 0 }).then((v) => {
-      settled = true;
-      return v;
-    });
+    let settledCount = 0;
+    const joiners = [0, 1, 2].map(() =>
+      loadLatestResultColumns(hungAdmin, { conversationId: "c_g1g", userId: "u1" }, { timeoutMs: 0 }).then((v) => {
+        settledCount++;
+        return v;
+      }),
+    );
 
-    // At t=25_000 (still before 30s remaining age): waits on #1, no second download yet
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(settled).toBe(false);
+    // At +4s: still waiting on #1, no second download yet
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(settledCount).toBe(0);
     expect(downloads).toBe(1);
 
-    // At t=30_050 (past remaining age): races out and triggers fresh download #2 -> settles with columns
-    await vi.advanceTimersByTimeAsync(5_050);
-    expect(settled).toBe(true);
+    // At +5.1s: capped join wait expires, all 3 callers settle and share ONE fresh download (#2)
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(settledCount).toBe(3);
     expect(downloads).toBe(2);
-    const r2 = await p2;
-    expect(r2.jobId).toBe("job_g1g");
-    expect(r2.columns.some((c) => c.key === "company_name")).toBe(true);
+    const results = await Promise.all(joiners);
+    for (const res of results) {
+      expect(res.jobId).toBe("job_g1g");
+      expect(res.columns.some((c) => c.key === "company_name")).toBe(true);
+    }
+
+    // Fresh early-arrival test (caller arrives at t ~ 20ms, NOT waiting 30s)
+    clearSavedResultColumnsCacheForTesting();
+    downloads = 0;
+    const early1 = loadLatestResultColumns(hungAdmin, { conversationId: "c_g1g", userId: "u1" }, { timeoutMs: 15 });
+    await vi.advanceTimersByTimeAsync(20);
+    await early1;
+    expect(downloads).toBe(1);
+
+    let earlySettled = false;
+    const early2 = loadLatestResultColumns(hungAdmin, { conversationId: "c_g1g", userId: "u1" }, { timeoutMs: 0 }).then((v) => {
+      earlySettled = true;
+      return v;
+    });
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(earlySettled).toBe(false);
+    expect(downloads).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(earlySettled).toBe(true);
+    expect(downloads).toBe(2);
+    expect((await early2).jobId).toBe("job_g1g");
   });
 });

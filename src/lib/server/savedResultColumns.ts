@@ -21,6 +21,7 @@ const COLUMNS_CACHE_MAX_JOBS = 100;
 const COLUMNS_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_COLUMNS_READ_TIMEOUT_MS = 3_000;
 const INFLIGHT_MAX_AGE_MS = 30_000;
+const INFLIGHT_JOIN_MAX_WAIT_MS = 5_000;
 const INFLIGHT_TIMED_OUT = Symbol("inflight_timed_out");
 
 interface CachedResultColumns {
@@ -166,7 +167,7 @@ export async function loadLatestResultColumns(
         const age = Date.now() - existing.at;
         if (age <= INFLIGHT_MAX_AGE_MS) {
           if (hasCallerTimeout) return await existing.promise;
-          const remaining = Math.max(0, INFLIGHT_MAX_AGE_MS - age);
+          const remaining = Math.max(0, Math.min(INFLIGHT_MAX_AGE_MS - age, INFLIGHT_JOIN_MAX_WAIT_MS));
           if (remaining > 0) {
             let ageTimer: ReturnType<typeof setTimeout> | undefined;
             let raced: SavedResultColumns | typeof INFLIGHT_TIMED_OUT;
