@@ -109,6 +109,8 @@ export interface WebGatewayDeps {
   providerKey: ProviderKeyFn;
   webAvailable?: { firecrawl?: boolean; contextdev?: boolean };
   fetchFn?: FetchFn;
+  /** Phase ownership, checked immediately before each provider request: false means the request is not sent. */
+  ownsPhase?: () => Promise<boolean>;
   /** Shared with the TREG gateway: call ids continue in one sequence per mission. */
   counter: { seq: number };
   /** ROUND 62: the hard spend gate of this mission (agent/src/spendGateWiring.ts). Absent or mode "off": nothing changes. */
@@ -212,12 +214,21 @@ export function createWebGateway(deps: WebGatewayDeps) {
       if (!gated.proceed) { deps.budget.settle(reserveUsd, 0); return refuse(id, source, params, "spend_gate", gated.reason); }
       observer = observeProviderFetch(fetchFn, args.provider);
     }
+    // Phase ownership is checked immediately before the provider request; a lost lease sends nothing.
+    let ownershipLost = false;
+    let wireSends = 0;
+    const transport: FetchFn = observer ? observer.fetchFn : fetchFn;
+    const send: FetchFn = deps.ownsPhase ? async (input, init) => {
+      if (!(await deps.ownsPhase!().catch(() => false))) { ownershipLost = true; throw new Error("phase provider ownership unavailable"); }
+      wireSends += 1;
+      return transport(input, init);
+    } : transport;
     let result: T;
     // the reservation id of THIS call (the adapter reserves through the recorder before it sends): read back so the call row names its provider_costs row; the recorder itself is unchanged
     let costId: number | null = null;
     const recorder: CallRecorder = { reserve: async (a) => { const r = await deps.recorder.reserve(a); if (r.allowed && typeof r.costId === "number") costId = r.costId; return r; }, commit: (id2, record) => deps.recorder.commit(id2, record) };
     try {
-      result = await args.run({ apiKey: key, fetchFn: observer ? observer.fetchFn : fetchFn, recorder, jobId: deps.jobId, ...(deps.now ? { now: deps.now } : {}) });
+      result = await args.run({ apiKey: key, fetchFn: send, recorder, jobId: deps.jobId, ...(deps.now ? { now: deps.now } : {}) });
     } catch {
       if (gated) await gateAfter(deps.spendGate, gated, observer!.sent() ? null : 0);
       // the call may have gone out: its estimate stays counted
@@ -228,6 +239,7 @@ export function createWebGateway(deps: WebGatewayDeps) {
     }
     // settled once, with what the provider reported (a call the daily cap stopped was never sent: 0)
     if (gated) await gateAfter(deps.spendGate, gated, observer!.chargeUsd());
+    if (ownershipLost && wireSends === 0) { deps.budget.settle(reserveUsd, 0); return { ok: false, call_id: id, refused: "recording_unavailable", message: REFUSAL_TEXT.recording_unavailable }; }
     if ((result as any).errorCode === "cap_reached") { deps.budget.settle(reserveUsd, 0); return refuse(id, source, params, "daily_cap", args.provider); }
     if (result.httpStatus === 402 || (result as any).errorCode === "credit_exhaustion") {
       cb.recordFailure(source, 402);

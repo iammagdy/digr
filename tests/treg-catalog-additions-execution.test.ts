@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGateway, readFundedExposure, type FundedSchedule } from "../agent/src/gateway";
+import { createGateway, readFundedExposure, recordPhaseSpendClaim, type FundedSchedule } from "../agent/src/gateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 
 import { bindFundedTregTransport, executeControlProbe, executeTregCall } from "../src/functions/shared/tregClient";
@@ -150,7 +150,7 @@ function phaseFixture(withHelper = false) {
     const web = exposure.web(createWebGateway({
       store, missionId, jobId: null, phase: "planning", budget, counter,
       recorder: exposure.recorder(costs.recorder), providerKey: async () => "fake",
-      webAvailable: { firecrawl: true, contextdev: false }, fetchFn: exposure.transport(webFetch),
+      webAvailable: { firecrawl: true, contextdev: false }, fetchFn: webFetch, ownsPhase: exposure.ownsPhase,
     }));
     return { budget, gateway, web };
   }
@@ -365,4 +365,96 @@ it.each([
   expect(response).toMatchObject({ ok: true, rows_in_page: rows, charge_usd: chargedMicros / 1_000_000 });
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(JSON.stringify([...store.files.values()])).not.toContain("DO_NOT_STORE");
+});
+
+describe("phase spend recovery after a lost call row", () => {
+  const grant = { ...schedule, pageSize: 6, maxPerCallMicros: 6_000, maxTotalMicros: 12_000 };
+  const secondGrant = { ...grant, params: { criteria: { name: "Other" } } };
+  const ordinary = { endpoint_id: POSTS_ENDPOINT, params: { query: "synthetic", max_results: 1 } };
+
+  it.each([
+    ["saved-row control", false],
+    ["failed-row case", true],
+  ] as const)("counts ordinary provider spend after owner takeover: %s", async (_scenario, failRow) => {
+    const { store, costs, phase } = phaseFixture();
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ companies: [{ website: "firm.example" }] })));
+    for (const micros of [4_000, 100, 6_000]) {
+      fetch.mockImplementationOnce(async () => new Response(JSON.stringify({ companies: [{ website: "firm.example" }] }), {
+        headers: { "x-treg-cost-micro": String(micros) },
+      }));
+    }
+    vi.stubGlobal("fetch", fetch);
+    const first = await phase(0.01);
+    expect(await first.gateway.fundedCaller(grant)({ endpoint_id: endpointId, params: { ...params, limit: grant.pageSize } })).toMatchObject({ ok: true });
+
+    const add = store.addCall;
+    if (failRow) {
+      store.addCall = async (row) => {
+        if (row.endpoint_id === POSTS_ENDPOINT && row.status !== "refused") throw new Error("call row unavailable");
+        return add(row);
+      };
+      await expect(first.gateway.tregCall(ordinary)).rejects.toThrow("call row unavailable");
+    } else {
+      expect(await first.gateway.tregCall(ordinary)).toMatchObject({ ok: true });
+    }
+    store.addCall = add;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(Number(new Headers(fetch.mock.calls[1]?.[1]?.headers).get("X-Treg-Route-Max-Cost"))).toBeGreaterThanOrEqual(0.0001);
+
+    await store.updateMission(missionId, { worker_id: "next-owner" });
+    const next = await phase(0.01, "next-owner");
+    expect(await next.gateway.fundedCaller(secondGrant)({ endpoint_id: endpointId, params: { ...params, ...secondGrant.params, limit: grant.pageSize } }))
+      .toMatchObject({ ok: false });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const committed = costs.rows.reduce((sum, row) => sum + Math.round((row.committedUsd ?? row.reservedUsd) * 1_000_000), 0);
+    expect(committed).toBe(4_100);
+    expect((await readFundedExposure(store, missionId, "planning", await store.listCalls(missionId))).totalMicros).toBe(4_100);
+  });
+
+  it.each([
+    ["an unsettled ordinary reservation", "ledger"],
+    ["a spend checkpoint above every recorded charge", "checkpoint"],
+  ] as const)("sends nothing on tagged, ordinary or web routes after %s", async (_scenario, cause) => {
+    const { store, phase, webFetch } = phaseFixture();
+    if (cause === "ledger") {
+      expect(await recordPhaseSpendClaim(store, missionId, "planning", { callId: "call_0001", costId: 7, reservedMicros: 300 })).not.toBeNull();
+    } else {
+      await store.updateMission(missionId, { planning_treg_usd: 0.0003 });
+    }
+    expect(await readFundedExposure(store, missionId, "planning", [])).toMatchObject({ proven: false, taggedAllowed: false });
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ companies: [{ website: "firm.example" }] }), { headers: { "x-treg-cost-micro": "100" } }));
+    vi.stubGlobal("fetch", fetch);
+    const restarted = await phase(0.05);
+    expect(restarted.budget.ceilingUsd).toBe(0);
+    expect(await restarted.gateway.fundedCaller(schedule)({ endpoint_id: endpointId, params })).toMatchObject({ ok: false });
+    expect(await restarted.gateway.tregCall(ordinary)).toMatchObject({ ok: false });
+    expect(await restarted.web.webSearch(webRequest)).toMatchObject({ ok: false });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(webFetch).not.toHaveBeenCalled();
+  });
+});
+
+it.each(["planning", "execution"] as const)("sends no web request after the %s lease is lost before the transport", async (phase) => {
+  const costs = fakeRecorder();
+  const store = createMemoryStore([newMission({ id: missionId, user_id: "synthetic-user", status: phase === "planning" ? "planning" : "executing" })]);
+  const webFetch = vi.fn(async () => new Response(JSON.stringify({ success: true, data: [] })));
+  const gateway = (owned: boolean) => {
+    const budget = createJobCallBudget({ ceilingUsd: 0.05, spentUsd: 0 });
+    const ownsPhase = vi.fn(async () => owned);
+    const web = createWebGateway({
+      store, missionId, jobId: phase === "planning" ? null : "synthetic-job", phase, budget, counter: { seq: 0 },
+      recorder: costs.recorder, providerKey: async () => "fake", webAvailable: { firecrawl: true, contextdev: false }, fetchFn: webFetch, ownsPhase,
+    });
+    return { web, budget, ownsPhase };
+  };
+  const lost = gateway(false);
+  expect(await lost.web.webSearch(webRequest)).toMatchObject({ ok: false, refused: "recording_unavailable" });
+  expect(lost.ownsPhase).toHaveBeenCalled();
+  expect(webFetch).not.toHaveBeenCalled();
+  expect(lost.budget.spentUsd()).toBe(0);
+  expect(costs.rows.every((row) => row.committedUsd === 0)).toBe(true);
+
+  const owned = gateway(true);
+  await owned.web.webSearch(webRequest);
+  expect(webFetch).toHaveBeenCalledTimes(1);
 });

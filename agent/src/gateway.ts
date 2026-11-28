@@ -236,6 +236,8 @@ export interface GatewayDeps {
   providerAdmission?: {
     run: (call: () => Promise<GatewayCallResult>) => Promise<GatewayCallResult>;
     ownsPhase: () => Promise<boolean>;
+    /** True while this phase keeps a durable record of every ordinary provider charge. */
+    recordsSpend?: () => boolean;
   };
 }
 
@@ -466,6 +468,53 @@ function parseJournalObject(content: string | null): unknown {
   return content === null ? null : JSON.parse(content);
 }
 
+/** A durable record of one ordinary or web provider reservation, written before the send so a lost call row cannot erase its charge. */
+export interface PhaseSpendClaim {
+  version: 1;
+  phase: CallPhase;
+  key: string;
+  callId: string | null;
+  costId: number | null;
+  reservedMicros: number;
+}
+const spendFolder = (phase: CallPhase) => `phase-spend/${phase}`;
+const spendPath = (phase: CallPhase, key: string, kind: "claim" | "receipt") => `${spendFolder(phase)}/${key}.${kind}.json`;
+const SPEND_KEY = /^[0-9a-f-]{36}$/;
+
+function validSpendClaim(value: unknown, phase: CallPhase, key: string): value is PhaseSpendClaim {
+  if (!value || typeof value !== "object") return false;
+  const claim = value as Partial<PhaseSpendClaim>;
+  return claim.version === 1 && claim.phase === phase && claim.key === key && SPEND_KEY.test(key)
+    && (claim.callId === null || (typeof claim.callId === "string" && /^call_[0-9]{4,12}$/.test(claim.callId)))
+    && (claim.costId === null || (isMicroAmount(claim.costId) && claim.costId > 0))
+    && isMicroAmount(claim.reservedMicros);
+}
+
+export async function recordPhaseSpendClaim(store: AgentStore, missionId: string, phase: CallPhase,
+  entry: { callId: string | null; costId: number | null; reservedMicros: number }): Promise<PhaseSpendClaim | null> {
+  const claim: PhaseSpendClaim = { version: 1, phase, key: randomUUID(), ...entry };
+  if (!validSpendClaim(claim, phase, claim.key)) return null;
+  try {
+    const written = await store.putNewStrict(missionId, spendPath(phase, claim.key, "claim"), JSON.stringify(claim), "application/json");
+    return written?.created === true ? claim : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The settled charge of a recorded reservation; false when it could not be written (recovery then counts the reservation and freezes the phase). */
+export async function recordPhaseSpendReceipt(store: AgentStore, missionId: string, claim: PhaseSpendClaim, chargedUsd: number): Promise<boolean> {
+  const chargedMicros = Math.round(chargedUsd * 1_000_000);
+  if (!isMicroAmount(chargedMicros)) return false;
+  try {
+    const written = await store.putNewStrict(missionId, spendPath(claim.phase, claim.key, "receipt"),
+      JSON.stringify({ ...claim, chargedMicros }), "application/json");
+    return written?.created === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Exposure absent from the existing phase call rows. An incomplete or conflicting journal buys no paid capacity. */
 export async function readFundedExposure(store: AgentStore, missionId: string, phase: CallPhase, calls: readonly CallRow[]) {
   const claims: Array<{ claim: FundedClaim; receipt: FundedReceipt | null }> = [];
@@ -474,6 +523,7 @@ export async function readFundedExposure(store: AgentStore, missionId: string, p
   let phaseMicros = 0;
   let proven = true;
   let taggedAllowed = true;
+  let spendEntries = 0;
   try {
     if (calls.length >= 100_000) throw new Error("phase call listing limit");
     for (const row of calls) {
@@ -544,6 +594,48 @@ export async function readFundedExposure(store: AgentStore, missionId: string, p
     }
     if (calls.some((row) => row.phase === phase && row.params_digest?._funded === 1
       && !ids.has(row.id.slice(missionId.length + 1)))) proven = false;
+
+    // Ordinary and web reservations: a charge whose call row was never saved still counts; an unsettled one freezes the phase.
+    const spendListed = await store.listFiles(missionId, spendFolder(phase));
+    if (spendListed.length >= 100_000) throw new Error("spend listing limit");
+    const spendNames = new Set(spendListed.map(({ name }) => name));
+    if (spendNames.size !== spendListed.length) throw new Error("duplicate spend entry");
+    for (const name of spendNames) {
+      const match = /\/([0-9a-f-]{36})\.(claim|receipt)\.json$/.exec(name);
+      if (!match || !name.startsWith(`${spendFolder(phase)}/`)) throw new Error("invalid spend path");
+      if (match[2] === "receipt" && !spendNames.has(spendPath(phase, match[1], "claim"))) throw new Error("orphan spend receipt");
+      if (match[2] !== "claim") continue;
+      spendEntries += 1;
+      const claim = parseJournalObject(await store.getFile(missionId, name));
+      if (!validSpendClaim(claim, phase, match[1])) throw new Error("invalid spend claim");
+      let chargedMicros: number | null = null;
+      if (spendNames.has(spendPath(phase, claim.key, "receipt"))) {
+        const receipt = parseJournalObject(await store.getFile(missionId, spendPath(phase, claim.key, "receipt"))) as (PhaseSpendClaim & { chargedMicros?: unknown }) | null;
+        if (!validSpendClaim(receipt, phase, claim.key) || receipt.callId !== claim.callId || receipt.costId !== claim.costId
+          || receipt.reservedMicros !== claim.reservedMicros || !isMicroAmount(receipt.chargedMicros)) throw new Error("invalid spend receipt");
+        chargedMicros = receipt.chargedMicros;
+      }
+      const rows = calls.filter((row) => row.phase === phase && row.status !== "refused" && (claim.costId !== null
+        ? row.provider_cost_id === claim.costId
+        : claim.callId !== null && row.id === `${missionId}:${claim.callId}`));
+      if (rows.length > 1) proven = false;
+      const rowMicros = rows.length === 1 ? Math.round(Number(rows[0].cost_usd) * 1_000_000) : 0;
+      if (!isMicroAmount(rowMicros)) throw new Error("invalid spend row");
+      if (rows.length === 1) additionalMicros += Math.max(0, (chargedMicros ?? 0) - rowMicros);
+      else if (chargedMicros !== null) additionalMicros += chargedMicros;
+      else {
+        proven = false;
+        additionalMicros += claim.reservedMicros;
+      }
+      if (!Number.isSafeInteger(additionalMicros)) throw new Error("spend amount overflow");
+    }
+
+    // The phase's durable spend checkpoint above every reconciled charge means a charge left no record: no paid capacity.
+    if (getValidatedAdditions().byId.size > 0 || claims.length > 0 || spendEntries > 0) {
+      const mission = await store.getMission(missionId);
+      const checkpointMicros = Math.round(Number(mission?.[phase === "planning" ? "planning_treg_usd" : "execution_treg_usd"] ?? 0) * 1_000_000);
+      if (!isMicroAmount(checkpointMicros) || checkpointMicros > phaseMicros + additionalMicros + 1) proven = false;
+    }
   } catch {
     proven = false;
   }
@@ -950,13 +1042,25 @@ export function createGateway(deps: GatewayDeps) {
       // what the call may be billed, all attempts together: reserved on every ledger, and kept for a call whose charge is unknown (timeout, no charge reported)
       const reservedUsd = chosen.aggregate;
 
+      // An ordinary charge is recorded for the phase before the send, so a lost call row cannot hide it from recovery.
+      let spendClaim: PhaseSpendClaim | null = null;
+      const settleSpendRecord = async (usd: number) => {
+        if (spendClaim) await recordPhaseSpendReceipt(deps.store, deps.missionId, spendClaim, usd);
+      };
       async function refuseBeforeSend() {
         settleHeld(held, 0);
         if (gated) await gateAfter(deps.spendGate, gated, 0);
+        await settleSpendRecord(0);
         await commit(deps.client, { costId: reservation.costId, costUsd: 0, units: 0, capabilityId, status: "failed", durationMs: 0, jobId: deps.jobId });
         return fundedRefusal("recording_unavailable");
       }
       if (deps.providerAdmission && !(await deps.providerAdmission.ownsPhase())) return refuseBeforeSend();
+      if (!funded && deps.providerAdmission?.recordsSpend?.()) {
+        spendClaim = await recordPhaseSpendClaim(deps.store, deps.missionId, deps.phase, {
+          callId: id, costId: reservation.costId ?? null, reservedMicros: Math.round(reservedUsd * 1_000_000),
+        });
+        if (!spendClaim) return refuseBeforeSend();
+      }
 
       let claim: FundedClaim | null = null;
       if (fundedState) {
@@ -1029,6 +1133,7 @@ export function createGateway(deps: GatewayDeps) {
       if (!outcome.ok) {
         // what this call reserved must not stay open: it was never sent, so it is given back (zero) and committed at zero as a failed call
         settleHeld(held, 0);
+        await settleSpendRecord(0);
         await commit(deps.client, { costId: reservation.costId, costUsd: 0, units: 0, capabilityId, status: "failed", durationMs: 0, jobId: deps.jobId });
         void sensitiveRefusalAr; // the Arabic sentence is for the customer's screen, not for the model
         return reject(id, endpointId, trace, outcome.refused as SensitiveRefusal, "sensitive");
@@ -1038,6 +1143,7 @@ export function createGateway(deps: GatewayDeps) {
       const result = res as TregCallResult | null;
       // THIS call's reservation is settled once: its known charge (zero stays zero, never clipped), or the whole reserved amount when the charge is unknown
       settleHeld(held, knownChargeUsd());
+      await settleSpendRecord(actualUsd);
       const chargeFacts = { charge_usd: knownChargeUsd(), reserved_usd: reservedUsd };
       // the model reads the whole result: the money facts are for the stage only, so they are NOT enumerable (JSON.stringify and the model never see them)
       const withFacts = <T extends object>(r: T): T => { for (const [k, v] of Object.entries(chargeFacts)) Object.defineProperty(r, k, { value: v, enumerable: false }); return r; };

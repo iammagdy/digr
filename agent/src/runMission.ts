@@ -38,7 +38,7 @@ import { holdValueUsd } from "../../src/lib/server/callBudget";
 import { AcceptedCompanies, COMPANY_UNCERTAIN_KEY, qualityResultLineAr, storedCompanyEvidence } from "../../src/lib/agentMission/companyQuality";
 import { executionPageReuse } from "./pageReuse";
 import type { ModelDriver } from "./driver";
-import { createGateway, paramsSignature, readFundedExposure, tregCallBoundOf, type FundedSchedule, type GatewayCallResult } from "./gateway";
+import { createGateway, paramsSignature, readFundedExposure, recordPhaseSpendClaim, recordPhaseSpendReceipt, tregCallBoundOf, type FundedSchedule, type GatewayCallResult, type PhaseSpendClaim } from "./gateway";
 import { ceilToMicroUsd } from "../../src/lib/server/spendGate/bounds";
 import { createWebGateway, type ProviderKeyFn, type WebCallResult } from "./webGateway";
 import type { WorkerSpendGate } from "./spendGateWiring";
@@ -437,6 +437,8 @@ export async function phaseProviderExposure(
   let uncertain = !journal.proven;
   let tail = Promise.resolve();
 
+  const recordsSpend = () => affected || getValidatedAdditions().byId.size > 0;
+
   async function ownsPhase() {
     if (!affected && !getValidatedAdditions().byId.size) return true;
     try {
@@ -496,22 +498,41 @@ export async function phaseProviderExposure(
     ...journal,
     get spentUsd() { return affected ? shared.spentUsd() : spentUsd; },
     get affected() { return affected; },
-    gateway: { run: (call: () => Promise<GatewayCallResult>) => run(call, gatewayRefusal), ownsPhase },
+    gateway: { run: (call: () => Promise<GatewayCallResult>) => run(call, gatewayRefusal), ownsPhase, recordsSpend },
+    ownsPhase,
     enableFunded() { affected = true; },
     web(gateway: ReturnType<typeof createWebGateway>) {
       const wrap = <A>(call: (input: A) => Promise<WebCallResult>) => (input: A) => run(() => call(input), webRefusal);
       return { parsePage: wrap(gateway.parsePage), webSearch: wrap(gateway.webSearch), webScrape: wrap(gateway.webScrape), peopleSearch: wrap(gateway.peopleSearch), siteMap: wrap(gateway.siteMap) };
     },
-    transport(dispatch: FetchFn): FetchFn {
-      return async (input, init) => {
-        if (!(await ownsPhase())) throw new Error("phase provider ownership unavailable");
-        return dispatch(input, init);
-      };
-    },
     recorder(recorder: CallRecorder): CallRecorder {
+      // Web reservations are recorded for the phase before the adapter sends, and settled with the committed charge.
+      const open = new Map<number | null, PhaseSpendClaim>();
       return {
-        reserve: async (input) => await ownsPhase() ? recorder.reserve(input) : { allowed: false, costId: null, reason: "error" },
-        commit: (id, entry) => recorder.commit(id, entry),
+        reserve: async (input) => {
+          if (!(await ownsPhase())) return { allowed: false, costId: null, reason: "error" };
+          const reservation = await recorder.reserve(input);
+          if (!reservation.allowed || !recordsSpend()) return reservation;
+          const costId = typeof reservation.costId === "number" ? reservation.costId : null;
+          const claim = await recordPhaseSpendClaim(store, missionId, phase, {
+            callId: null, costId, reservedMicros: Math.ceil(Math.max(0, input.estimatedUsd) * 1_000_000 - 1e-7),
+          });
+          if (!claim) {
+            await recorder.commit(reservation.costId, { provider: input.provider, capabilityId: input.capabilityId, status: "failed", units: 0, costUsd: 0, durationMs: 0, jobId: input.jobId })
+              .catch(() => undefined);
+            return { allowed: false, costId: null, reason: "error" };
+          }
+          open.set(costId, claim);
+          return reservation;
+        },
+        commit: async (id, entry) => {
+          const claim = open.get(typeof id === "number" ? id : null);
+          if (claim) {
+            open.delete(claim.costId);
+            await recordPhaseSpendReceipt(store, missionId, claim, entry.costUsd);
+          }
+          return recorder.commit(id, entry);
+        },
       };
     },
     budget(ceilingUsd: number) {
@@ -840,7 +861,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const webForBudget = providerKey && anyWebAvailable(webAvailable)
     ? (budget: ReturnType<typeof createJobCallBudget>) => providerExposure.web(createWebGateway({
         store, missionId: mission.id, jobId: null, phase: "planning", budget,
-        recorder: providerExposure.recorder(deps.recorder), providerKey, webAvailable, fetchFn: providerExposure.transport(deps.fetchFn ?? globalThis.fetch), counter,
+        recorder: providerExposure.recorder(deps.recorder), providerKey, webAvailable, fetchFn: deps.fetchFn, ownsPhase: providerExposure.ownsPhase, counter,
         ...spendGateOf(deps, mission.id),
       }))
     : undefined;
@@ -1513,7 +1534,7 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
   counter.seq = Math.max(counter.seq, providerExposure.lastSequence, planningJournal.lastSequence);
   const gateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: mission.job_id, phase: "execution", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, ...spendGateOf(deps, mission.id) });
   const webAvailable = deps.providerKey ? await resolveWebAvailability(deps.providerKey) : NO_WEB;
-  const web = deps.providerKey && anyWebAvailable(webAvailable) ? providerExposure.web(createWebGateway({ store, missionId: mission.id, jobId: mission.job_id, phase: "execution", budget, recorder: providerExposure.recorder(deps.recorder), providerKey: deps.providerKey, webAvailable, fetchFn: providerExposure.transport(deps.fetchFn ?? globalThis.fetch), counter, pageReuse: executionPageReuse(mission, plan, () => items), ...spendGateOf(deps, mission.id) })) : undefined;
+  const web = deps.providerKey && anyWebAvailable(webAvailable) ? providerExposure.web(createWebGateway({ store, missionId: mission.id, jobId: mission.job_id, phase: "execution", budget, recorder: providerExposure.recorder(deps.recorder), providerKey: deps.providerKey, webAvailable, fetchFn: deps.fetchFn, ownsPhase: providerExposure.ownsPhase, counter, pageReuse: executionPageReuse(mission, plan, () => items), ...spendGateOf(deps, mission.id) })) : undefined;
   const state = newRunState(await lastOut(store, mission.id));
   // THE REVIEW of uncertain rows: a small model request per batch, within 20% of the mission's revenue (rows beyond it are not delivered and not charged); its tokens and cost are counted from the API's own answer
   const reviewBudgetUsd = plan.price.reviewBudgetUsd ?? reviewBudgetUsdFor(plan.price.maxChargePoints);
