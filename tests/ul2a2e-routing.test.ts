@@ -19,7 +19,7 @@ import {
   buildUnclearShapeReply,
   routeFileTurn,
 } from "../src/lib/shapeTurn";
-import type { DatasetColumn } from "../src/lib/fileSpec";
+import { resolveShapeAnswer, validateFileSpec, type DatasetColumn } from "../src/lib/fileSpec";
 import { createMemoryDb } from "./helpers/memoryDb";
 
 const COLUMNS: DatasetColumn[] = [
@@ -183,5 +183,23 @@ describe("UL2a-2e P2: generic shaping sentences & routeFileTurn with request", (
       unclear: false,
       by: "model",
     });
+  });
+});
+
+describe("UL2a-2e P3: generic fileSpec error sentences", () => {
+  it("T4 (P3): validateFileSpec & resolveShapeAnswer errorAr contain no fixed column words and pass checkCustomerText", () => {
+    const banned = ["محافظة", "المدينة", "مدينة", "التاريخ"];
+    const specErr = validateFileSpec(5, COLUMNS);
+    expect(specErr.ok).toBe(false);
+    if (!specErr.ok) {
+      for (const word of banned) expect(specErr.errorAr, word).not.toContain(word);
+      expect(checkCustomerText(specErr.errorAr).issues).toEqual([]);
+    }
+    const ansErr = resolveShapeAnswer({ questionId: "shape_sort_asc_required", value: "x", columns: COLUMNS });
+    expect(ansErr.ok).toBe(false);
+    if (!ansErr.ok) {
+      for (const word of banned) expect(ansErr.errorAr, word).not.toContain(word);
+      expect(checkCustomerText(ansErr.errorAr).issues).toEqual([]);
+    }
   });
 });
