@@ -621,7 +621,13 @@ export async function readFundedExposure(store: AgentStore, missionId: string, p
       if (rows.length > 1) proven = false;
       const rowMicros = rows.length === 1 ? Math.round(Number(rows[0].cost_usd) * 1_000_000) : 0;
       if (!isMicroAmount(rowMicros)) throw new Error("invalid spend row");
-      if (rows.length === 1) additionalMicros += Math.max(0, (chargedMicros ?? 0) - rowMicros);
+      // A call row of a request the provider never answered is not settlement: without a receipt its reservation stays unresolved.
+      const unanswered = rows.length === 1 && chargedMicros === null
+        && rows[0].params_digest?.charge_unknown === true;
+      if (unanswered) {
+        proven = false;
+        additionalMicros += Math.max(0, claim.reservedMicros - rowMicros);
+      } else if (rows.length === 1) additionalMicros += Math.max(0, (chargedMicros ?? 0) - rowMicros);
       else if (chargedMicros !== null) additionalMicros += chargedMicros;
       else {
         proven = false;

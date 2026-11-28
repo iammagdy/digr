@@ -105,7 +105,10 @@ export interface WebGatewayDeps {
   jobId: string | null;
   phase: CallPhase;
   budget: JobCallBudget;
-  recorder: CallRecorder;
+  recorder: CallRecorder & {
+    /** Called before the commit of a request whose transport was invoked and rejected: the provider never answered, so its charge is unknown and stays unresolved. */
+    chargeUnknown?: (costId: number | null) => void;
+  };
   providerKey: ProviderKeyFn;
   webAvailable?: { firecrawl?: boolean; contextdev?: boolean };
   fetchFn?: FetchFn;
@@ -217,16 +220,23 @@ export function createWebGateway(deps: WebGatewayDeps) {
     // Phase ownership is checked immediately before the provider request; a lost lease sends nothing.
     let ownershipLost = false;
     let wireSends = 0;
+    let unanswered = false;
     const transport: FetchFn = observer ? observer.fetchFn : fetchFn;
-    const send: FetchFn = deps.ownsPhase ? async (input, init) => {
-      if (!(await deps.ownsPhase!().catch(() => false))) { ownershipLost = true; throw new Error("phase provider ownership unavailable"); }
+    const send: FetchFn = deps.ownsPhase || deps.recorder.chargeUnknown ? async (input, init) => {
+      if (deps.ownsPhase && !(await deps.ownsPhase().catch(() => false))) { ownershipLost = true; throw new Error("phase provider ownership unavailable"); }
       wireSends += 1;
-      return transport(input, init);
+      try {
+        return await transport(input, init);
+      } catch (error) {
+        // the request may have reached the provider: no answer is not a zero charge
+        unanswered = true;
+        throw error;
+      }
     } : transport;
     let result: T;
     // the reservation id of THIS call (the adapter reserves through the recorder before it sends): read back so the call row names its provider_costs row; the recorder itself is unchanged
     let costId: number | null = null;
-    const recorder: CallRecorder = { reserve: async (a) => { const r = await deps.recorder.reserve(a); if (r.allowed && typeof r.costId === "number") costId = r.costId; return r; }, commit: (id2, record) => deps.recorder.commit(id2, record) };
+    const recorder: CallRecorder = { reserve: async (a) => { const r = await deps.recorder.reserve(a); if (r.allowed && typeof r.costId === "number") costId = r.costId; return r; }, commit: (id2, record) => { if (unanswered) deps.recorder.chargeUnknown?.(id2); return deps.recorder.commit(id2, record); } };
     try {
       result = await args.run({ apiKey: key, fetchFn: send, recorder, jobId: deps.jobId, ...(deps.now ? { now: deps.now } : {}) });
     } catch {

@@ -458,3 +458,75 @@ it.each(["planning", "execution"] as const)("sends no web request after the %s l
   await owned.web.webSearch(webRequest);
   expect(webFetch).toHaveBeenCalledTimes(1);
 });
+
+describe("unanswered web send with a failed spend checkpoint", () => {
+  const grant = { ...schedule, pageSize: 6, maxPerCallMicros: 6_000, maxTotalMicros: 12_000 };
+  const secondGrant = { ...grant, params: { criteria: { name: "Other" } } };
+  const ordinary = { endpoint_id: POSTS_ENDPOINT, params: { query: "synthetic", max_results: 1 } };
+
+  async function webSendThenTakeover(answer: () => Promise<Response>, failCheckpoint = true) {
+    const fixture = phaseFixture();
+    const { store, costs, phase, webFetch } = fixture;
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ companies: [{ website: "firm.example" }] }), { headers: { "x-treg-cost-micro": "4000" } }));
+    vi.stubGlobal("fetch", fetch);
+    const first = await phase(0.05);
+    expect(await first.gateway.fundedCaller(grant)({ endpoint_id: endpointId, params: { ...params, limit: grant.pageSize } })).toMatchObject({ ok: true });
+
+    webFetch.mockImplementationOnce(answer);
+    const update = store.updateMission;
+    let failed = false;
+    store.updateMission = async (id, patch) => {
+      if (failCheckpoint && !failed && "planning_treg_usd" in patch) { failed = true; throw new Error("checkpoint unavailable"); }
+      return update(id, patch);
+    };
+    if (failCheckpoint) await expect(first.web.webSearch(webRequest)).rejects.toThrow("checkpoint unavailable");
+    else expect(await first.web.webSearch(webRequest)).toMatchObject({ ok: false });
+    store.updateMission = update;
+    expect(webFetch).toHaveBeenCalledTimes(1);
+    const web = costs.rows.find((row) => row.provider === "firecrawl");
+    expect(web?.reservedUsd).toBeGreaterThan(0);
+    expect(store.calls.filter((row) => row.endpoint_id !== endpointId)).toHaveLength(failCheckpoint ? 0 : 1);
+
+    await store.updateMission(missionId, { worker_id: "next-owner" });
+    fetch.mockImplementation(async () => new Response(JSON.stringify({ companies: [{ website: "other.example" }] }), { headers: { "x-treg-cost-micro": "6000" } }));
+    const next = await phase(0.05, "next-owner");
+    return { ...fixture, fetch, next, web };
+  }
+
+  it.each([
+    ["the checkpoint write fails", true],
+    ["a zero charge_unknown call row is saved", false],
+  ] as const)("keeps the claim unresolved after restart and sends nothing on any route when %s", async (_scenario, failCheckpoint) => {
+    const { store, fetch, next, webFetch, web } = await webSendThenTakeover(async () => { throw new TypeError("connection reset after send"); }, failCheckpoint);
+    expect(web?.committedUsd).toBe(0);
+    expect(await readFundedExposure(store, missionId, "planning", await store.listCalls(missionId))).toMatchObject({ proven: false, taggedAllowed: false });
+    expect(next.budget.ceilingUsd).toBe(0);
+    expect(await next.gateway.fundedCaller(secondGrant)({ endpoint_id: endpointId, params: { ...params, ...secondGrant.params, limit: grant.pageSize } }))
+      .toMatchObject({ ok: false });
+    expect(await next.gateway.tregCall(ordinary)).toMatchObject({ ok: false });
+    expect(await next.web.webSearch(webRequest)).toMatchObject({ ok: false });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(webFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not treat a zero charge_unknown web row as settlement", async () => {
+    const { store } = phaseFixture();
+    expect(await recordPhaseSpendClaim(store, missionId, "planning", { callId: null, costId: 9, reservedMicros: 500 })).not.toBeNull();
+    const row = { id: `${missionId}:call_0001`, phase: "planning", endpoint_id: "web.firecrawl.search", status: "failed", cost_usd: 0, provider_cost_id: 9, http_status: null };
+    expect(await readFundedExposure(store, missionId, "planning", [{ ...row, params_digest: { charge_unknown: true } }] as never))
+      .toMatchObject({ proven: false, totalMicros: 500 });
+    expect(await readFundedExposure(store, missionId, "planning", [{ ...row, http_status: 400, params_digest: {} }] as never))
+      .toMatchObject({ proven: true, totalMicros: 0 });
+  });
+
+  it.each([
+    ["a known charge", async () => new Response(JSON.stringify({ success: true, data: [], creditsUsed: 1 }))],
+    ["a confirmed unbilled answer", async () => new Response(JSON.stringify({ success: false, error: "bad request" }), { status: 400 })],
+  ] as const)("settles the web send after %s and lets the phase continue", async (_scenario, answer) => {
+    const { store, fetch, next } = await webSendThenTakeover(answer);
+    expect(await readFundedExposure(store, missionId, "planning", await store.listCalls(missionId))).toMatchObject({ proven: true });
+    expect(await next.gateway.fundedCaller(secondGrant)({ endpoint_id: endpointId, params: { ...params, ...secondGrant.params, limit: grant.pageSize } }))
+      .toMatchObject({ ok: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});

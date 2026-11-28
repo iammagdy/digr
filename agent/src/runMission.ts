@@ -505,10 +505,13 @@ export async function phaseProviderExposure(
       const wrap = <A>(call: (input: A) => Promise<WebCallResult>) => (input: A) => run(() => call(input), webRefusal);
       return { parsePage: wrap(gateway.parsePage), webSearch: wrap(gateway.webSearch), webScrape: wrap(gateway.webScrape), peopleSearch: wrap(gateway.peopleSearch), siteMap: wrap(gateway.siteMap) };
     },
-    recorder(recorder: CallRecorder): CallRecorder {
+    recorder(recorder: CallRecorder): CallRecorder & { chargeUnknown(costId: number | null): void } {
       // Web reservations are recorded for the phase before the adapter sends, and settled with the committed charge.
+      // A request the provider never answered keeps its reservation unresolved: its zero commit is not a known charge.
       const open = new Map<number | null, PhaseSpendClaim>();
+      const unknown = new Set<number | null>();
       return {
+        chargeUnknown: (id) => { unknown.add(typeof id === "number" ? id : null); },
         reserve: async (input) => {
           if (!(await ownsPhase())) return { allowed: false, costId: null, reason: "error" };
           const reservation = await recorder.reserve(input);
@@ -527,10 +530,12 @@ export async function phaseProviderExposure(
         },
         commit: async (id, entry) => {
           const claim = open.get(typeof id === "number" ? id : null);
+          const key = typeof id === "number" ? id : null;
           if (claim) {
             open.delete(claim.costId);
-            await recordPhaseSpendReceipt(store, missionId, claim, entry.costUsd);
+            if (!unknown.has(key)) await recordPhaseSpendReceipt(store, missionId, claim, entry.costUsd);
           }
+          unknown.delete(key);
           return recorder.commit(id, entry);
         },
       };
