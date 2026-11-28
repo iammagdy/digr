@@ -29,9 +29,14 @@ interface CachedResultColumns {
 
 /** Bounded memo of immutable delivered-file column headers (never holds rows; caches permanent outcomes only). */
 const savedColumnsCache = new Map<string, CachedResultColumns>();
+/** In-flight column reads per jobId so concurrent or timed-out turns never start duplicate storage reads/parses. */
+const inflightColumnReads = new Map<string, Promise<SavedResultColumns>>();
+let cacheGeneration = 0;
 
 export function clearSavedResultColumnsCacheForTesting(): void {
+  cacheGeneration++;
   savedColumnsCache.clear();
+  inflightColumnReads.clear();
 }
 
 function setCachedColumns(jobId: string, entry: CachedResultColumns): void {
@@ -89,13 +94,12 @@ export async function loadLatestResultColumns(
   const none: SavedResultColumns = { jobId: null, columns: [] };
   if (!admin || typeof admin.from !== "function") return none;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_COLUMNS_READ_TIMEOUT_MS;
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const epoch = cacheGeneration;
 
   const work = (async (): Promise<SavedResultColumns> => {
     try {
       const job = await latestDeliveredJob(admin, scope);
-      if (!job?.id || timedOut) return none;
+      if (!job?.id) return none;
 
       const hit = savedColumnsCache.get(job.id);
       if (hit && Date.now() - hit.at < COLUMNS_CACHE_TTL_MS) {
@@ -103,53 +107,63 @@ export async function loadLatestResultColumns(
       }
       if (hit) savedColumnsCache.delete(job.id);
 
-      const text = await readJobDatasetText(admin, job);
-      if (timedOut) return none;
-      if (!text) {
-        if (job.endpoint_id === "agent-mission") {
-          const res = await deliveredColumnsFor(admin, job);
-          if (timedOut) return none;
-          if (res.permanent) {
-            setCachedColumns(job.id, { at: Date.now(), columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) });
+      const existing = inflightColumnReads.get(job.id);
+      if (existing) return await existing;
+
+      const readPromise = (async (): Promise<SavedResultColumns> => {
+        try {
+          const text = await readJobDatasetText(admin, job);
+          if (!text) {
+            if (job.endpoint_id === "agent-mission") {
+              const res = await deliveredColumnsFor(admin, job);
+              if (res.permanent && epoch === cacheGeneration) {
+                setCachedColumns(job.id, { at: Date.now(), columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) });
+              }
+              return { jobId: job.id, columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) };
+            }
+            return { jobId: job.id, columns: [] };
           }
-          return { jobId: job.id, columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) };
+
+          if (Buffer.byteLength(text, "utf8") > DELIVERED_SHAPE_MAX_BYTES) {
+            if (epoch === cacheGeneration) setCachedColumns(job.id, { at: Date.now(), columns: [] });
+            return { jobId: job.id, columns: [] };
+          }
+
+          const parsed = JSON.parse(text);
+          parsed.metadata = parsed.metadata && typeof parsed.metadata === "object" ? parsed.metadata : {};
+          const normalized = normalizeDataset(parsed, {
+            platform: job.platform || undefined,
+            title: parsed.metadata?.title || "نتائج",
+            jobId: job.id,
+            socialKind: inferSocialRowKind(job.endpoint_id, job.template_slug, job.capability_slug, job.platform),
+          });
+          const columns = (normalized.columns || []).slice(0, 60).map((key: string) => ({
+            key,
+            titleAr: normalized.codebook?.find((c: any) => c.field === key)?.titleAr || key,
+          }));
+          if (epoch === cacheGeneration) setCachedColumns(job.id, { at: Date.now(), columns });
+          return { jobId: job.id, columns };
+        } catch {
+          return none;
         }
-        return { jobId: job.id, columns: [] };
-      }
-
-      if (Buffer.byteLength(text, "utf8") > DELIVERED_SHAPE_MAX_BYTES) {
-        setCachedColumns(job.id, { at: Date.now(), columns: [] });
-        return { jobId: job.id, columns: [] };
-      }
-
-      const parsed = JSON.parse(text);
-      parsed.metadata = parsed.metadata && typeof parsed.metadata === "object" ? parsed.metadata : {};
-      const normalized = normalizeDataset(parsed, {
-        platform: job.platform || undefined,
-        title: parsed.metadata?.title || "نتائج",
-        jobId: job.id,
-        socialKind: inferSocialRowKind(job.endpoint_id, job.template_slug, job.capability_slug, job.platform),
+      })().finally(() => {
+        if (inflightColumnReads.get(job.id) === readPromise) inflightColumnReads.delete(job.id);
       });
-      const columns = (normalized.columns || []).slice(0, 60).map((key: string) => ({
-        key,
-        titleAr: normalized.codebook?.find((c: any) => c.field === key)?.titleAr || key,
-      }));
-      if (!timedOut) setCachedColumns(job.id, { at: Date.now(), columns });
-      return { jobId: job.id, columns };
+
+      inflightColumnReads.set(job.id, readPromise);
+      return await readPromise;
     } catch {
       return none;
     }
   })();
 
   if (!(timeoutMs > 0 && Number.isFinite(timeoutMs))) return work;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       work,
       new Promise<SavedResultColumns>((resolve) => {
-        timer = setTimeout(() => {
-          timedOut = true;
-          resolve(none);
-        }, timeoutMs);
+        timer = setTimeout(() => resolve(none), timeoutMs);
       }),
     ]);
   } finally {

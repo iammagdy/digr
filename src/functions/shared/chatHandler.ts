@@ -1942,7 +1942,11 @@ export class ChatHandler {
     }
     if ((looksShaping || this.agentChat?.enabled) && shapingColumns.length === 0 && sb && !input.isGuest && !testScenario) {
       awaitsCount++;
-      const saved = await loadLatestResultColumns(sb, { conversationId, userId });
+      const saved = await loadLatestResultColumns(
+        sb,
+        { conversationId, userId },
+        looksShaping ? { timeoutMs: 0 } : undefined,
+      );
       shapingColumns = saved.columns;
       deliveredResultJobId = saved.jobId;
       shapingSheet = saved.sheet ?? null;

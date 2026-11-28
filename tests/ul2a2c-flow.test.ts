@@ -36,6 +36,7 @@ function createFlowWorld(opts: {
   legacyPayload?: Record<string, any> | null;
   workbookBytes?: Buffer | null;
   storageError?: any;
+  downloadDelayMs?: number;
   decide?: (input: ChatModelInput) => Record<string, unknown> | "fail";
   shape?: (input: ChatModelInput) => Record<string, unknown> | "fail";
   pageColumns?: Array<{ key: string; titleAr: string }>;
@@ -117,6 +118,7 @@ function createFlowWorld(opts: {
 
   const supabase = fakeSupabase({ tables });
   const baseChatDb = createChatDb();
+  let storageDownloads = 0;
   const db: any = {
     ...baseChatDb,
     from: (t: string) => {
@@ -131,6 +133,8 @@ function createFlowWorld(opts: {
     storage: {
       from: (bucket: string) => ({
         download: async (path: string) => {
+          storageDownloads++;
+          if (opts.downloadDelayMs) await new Promise((r) => setTimeout(r, opts.downloadDelayMs));
           if (opts.storageError) return { data: null, error: opts.storageError };
           const f = storageFiles[`${bucket}/${path}`];
           if (!f) return { data: null, error: { message: "not found", status: 404 } };
@@ -193,7 +197,7 @@ function createFlowWorld(opts: {
 
   const shapingCalls = () => calls.filter((c) => c.system.includes(SHAPING_MARK));
   const decideCalls = () => calls.filter((c) => !c.system.includes(SHAPING_MARK));
-  return { ask, tables, supabase, calls, legacyLlm, assertNothingCharged, shapingCalls, decideCalls, jobId: legacyJobId };
+  return { ask, tables, supabase, calls, legacyLlm, assertNothingCharged, shapingCalls, decideCalls, jobId: legacyJobId, downloads: () => storageDownloads };
 }
 
 const FIVE_COMPANIES_LEGACY = {
@@ -441,5 +445,61 @@ describe("P4 / T4: full chatHandler shaping flow (M1–M6, C1–C6, E1, E4/SF11,
     const { data: u2 } = await wErr.supabase.from("llm_usage").select("*");
     expect(JSON.stringify(u1)).not.toContain(secretCell);
     expect(JSON.stringify(u2)).not.toContain(secretCell);
+  });
+
+  it("FIX1 F1: slow storage (3.5s) + shaping text «رتب الملف حسب اسم الشركة» shapes with 0 missions and 0 quotes/jobs", async () => {
+    const w = createFlowWorld({
+      legacyPayload: FIVE_COMPANIES_LEGACY,
+      downloadDelayMs: 3500,
+      decide: () => ({ type: "other", file_turn: "shape" }),
+    });
+    const res = await w.ask("رتب الملف حسب اسم الشركة");
+    expect(res.outputType).not.toBe("agent_mission");
+    expect(res.fileShape?.spec?.sortBy).toEqual([{ column: "company_name", direction: "asc" }]);
+    expect(w.decideCalls()).toHaveLength(1);
+    expect(w.shapingCalls()).toHaveLength(0);
+    await w.assertNothingCharged(res);
+  }, 15_000);
+
+  it("FIX1 F2: speculative S4 timeout on non-shaping turn omits OPEN_RESULT; late read fills memo so next turn gets OPEN_RESULT with 0 new storage reads", async () => {
+    const w = createFlowWorld({
+      legacyPayload: FIVE_COMPANIES_LEGACY,
+      downloadDelayMs: 3100,
+      decide: (input) =>
+        JSON.stringify(input.messages).includes("رتب الملف")
+          ? { type: "other", file_turn: "shape" }
+          : { type: "data_request", file_turn: null },
+    });
+    const r1 = await w.ask("عايز ٣٠ شركة مقاولات في دبي");
+    expect(r1.outputType).toBe("agent_mission");
+    expect(w.decideCalls()).toHaveLength(1);
+    expect(w.decideCalls()[0]!.system).not.toContain("OPEN_RESULT");
+    expect(w.downloads()).toBe(1);
+
+    await new Promise((r) => setTimeout(r, 250));
+    const r2 = await w.ask("عايز ٢٠ شركة مقاولات في جدة");
+    expect(r2.outputType).toBe("agent_mission");
+    expect(w.decideCalls()).toHaveLength(2);
+    expect(w.decideCalls()[1]!.system).toContain("OPEN_RESULT");
+    expect(w.downloads()).toBe(1);
+
+    const r3 = await w.ask("رتب الملف حسب اسم الشركة");
+    expect(r3.outputType).not.toBe("agent_mission");
+    expect(r3.fileShape?.spec?.sortBy).toEqual([{ column: "company_name", direction: "asc" }]);
+  }, 15_000);
+
+  it("FIX1 F2: two concurrent turns on the same job do ONE storage download", async () => {
+    const w = createFlowWorld({
+      legacyPayload: FIVE_COMPANIES_LEGACY,
+      downloadDelayMs: 80,
+      decide: () => ({ type: "data_request", file_turn: null }),
+    });
+    const [r1, r2] = await Promise.all([
+      w.ask("عايز ٣٠ شركة في دبي"),
+      w.ask("عايز ٢٠ شركة في مصر"),
+    ]);
+    expect(r1.outputType).toBe("agent_mission");
+    expect(r2.outputType).toBe("agent_mission");
+    expect(w.downloads()).toBe(1);
   });
 });

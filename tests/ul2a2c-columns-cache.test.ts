@@ -140,7 +140,7 @@ describe("P2 / T2: savedResultColumns cache, timeout, size check, and structural
     expect(res2.sheet).toEqual({ name: "البيانات", count: 1 });
   });
 
-  it("SF5: rejects oversized data.json before JSON.parse and returns empty on hard timeout without caching", async () => {
+  it("SF5 + F2: rejects oversized data.json before JSON.parse; timed-out slow read fills memo once settled without caching transient errors", async () => {
     const huge = "{bad json" + "x".repeat(DELIVERED_SHAPE_MAX_BYTES + 10);
     const overAdmin = createFakeAdmin({
       jobs: [{ id: "job_huge", user_id: "u1", conversation_id: "c_huge", status: "completed" }],
@@ -157,6 +157,54 @@ describe("P2 / T2: savedResultColumns cache, timeout, size check, and structural
     });
     const rSlow = await loadLatestResultColumns(slowAdmin, { conversationId: "c_slow", userId: "u1" }, { timeoutMs: 15 });
     expect(rSlow).toEqual({ jobId: null, columns: [] });
+
+    // Late read finishes in background and fills the memo; next call hits cache with zero new storage read
+    await new Promise((r) => setTimeout(r, 120));
+    const dlBefore = slowAdmin.downloads();
+    const rSlowAfter = await loadLatestResultColumns(slowAdmin, { conversationId: "c_slow", userId: "u1" });
+    expect(rSlowAfter.jobId).toBe("job_slow");
+    expect(rSlowAfter.columns.some((c) => c.key === "company_name")).toBe(true);
+    expect(slowAdmin.downloads()).toBe(dlBefore);
+
+    // SF4 preserved on timed-out transient error: never cached after late completion
+    const slowErrAdmin = createFakeAdmin({
+      jobs: [{ id: "job_slow_err", user_id: "u1", conversation_id: "c_slow_err", status: "completed", endpoint_id: "agent-mission" }],
+      missions: [{ id: "msn_slow_err", user_id: "u1", job_id: "job_slow_err", files: [{ name: "result.xlsx", path: "result/result.xlsx", kind: "xlsx" }] }],
+      storageError: { message: "transient 500", status: 500 },
+      downloadDelayMs: 80,
+    });
+    const rErr = await loadLatestResultColumns(slowErrAdmin, { conversationId: "c_slow_err", userId: "u1" }, { timeoutMs: 15 });
+    expect(rErr).toEqual({ jobId: null, columns: [] });
+    await new Promise((r) => setTimeout(r, 120));
+    const errDl = slowErrAdmin.downloads();
+    await loadLatestResultColumns(slowErrAdmin, { conversationId: "c_slow_err", userId: "u1" });
+    expect(slowErrAdmin.downloads()).toBeGreaterThan(errDl);
+  });
+
+  it("F2: two concurrent calls on same job do ONE storage download; timeoutMs=0 waits without timing out", async () => {
+    const dataset = JSON.stringify({ rows: [{ company_name: "نيل", city: "القاهرة" }], metadata: {} });
+    const concAdmin = createFakeAdmin({
+      jobs: [{ id: "job_conc", user_id: "u1", conversation_id: "c_conc", status: "completed" }],
+      files: { "results/u1/job_conc/data.json": dataset },
+      downloadDelayMs: 60,
+    });
+    const [a, b] = await Promise.all([
+      loadLatestResultColumns(concAdmin, { conversationId: "c_conc", userId: "u1" }),
+      loadLatestResultColumns(concAdmin, { conversationId: "c_conc", userId: "u1" }),
+    ]);
+    expect(a.jobId).toBe("job_conc");
+    expect(b).toEqual(a);
+    expect(concAdmin.downloads()).toBe(1);
+
+    clearSavedResultColumnsCacheForTesting();
+    const slowAdmin = createFakeAdmin({
+      jobs: [{ id: "job_no_to", user_id: "u1", conversation_id: "c_no_to", status: "completed" }],
+      files: { "results/u1/job_no_to/data.json": dataset },
+      downloadDelayMs: 60,
+    });
+    const res = await loadLatestResultColumns(slowAdmin, { conversationId: "c_no_to", userId: "u1" }, { timeoutMs: 0 });
+    expect(res.jobId).toBe("job_no_to");
+    expect(res.columns.length).toBeGreaterThan(0);
   });
 
   it("S7: agent file with col_1..col_5 (phone/email/url/id/city) offers ONLY city when groupable is passed; legacy keys unchanged without groupable", async () => {
