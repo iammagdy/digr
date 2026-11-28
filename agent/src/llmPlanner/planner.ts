@@ -911,8 +911,9 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
   const step = understanding.steps[0];
   const probe = deps.fundedProbe;
   if (!probe) return { skip: "no_probe" };
-  if (understanding.steps.length !== 1 || !step?.deliver || step.parent) return { skip: "not_single_delivered_step" };
+  // the people of the companies asked is the first reason: such a request may also carry a people step, and it is never a funded company list
   if (understanding.people_of_companies?.asked) return { skip: "people_asked" };
+  if (understanding.steps.length !== 1 || !step?.deliver || step.parent) return { skip: "not_single_delivered_step" };
   const manifest = getValidatedAdditions();
   // the rows that serve this step: declared by the manifest (`serves`), each served capability one the catalog index knows on this platform
   const known = capabilitiesOf(deps.catalog, deps.access, step.platform, true);

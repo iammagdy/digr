@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { anthropicPlannerModel } from "../agent/src/llmPlanner/model";
 import { LLM_PLANNER_MODEL } from "../agent/src/llmPlanner/run";
 import {
-  CAPS, ModelCapError, ORACLE, admittedModelFetch, evaluate, fakeProvider, newLedger, replayOne, runCampaign, sendBoundUsd, startRun, type OracleRun,
+  CAPS, ModelCapError, ORACLE, admittedModelFetch, evaluate, fakeProvider, newLedger, priorSpendUsd, replayOne, runCampaign, sendBoundUsd, startRun, type OracleRun,
 } from "../scripts/capabilities/replay-funded-planning";
 
 /**
@@ -152,6 +152,16 @@ describe("the model cap at the transport seam", () => {
     expect(ledger.campaignReservedUsd).toBeGreaterThan(0);
     expect(ledger.campaignActualUsd).toBe(0);
     expect(ledger.stopped).toMatch(/invalid usage/);
+  });
+
+  it("counts an earlier campaign's spend against the same total", async () => {
+    expect(priorSpendUsd(undefined)).toBe(0);
+    expect(priorSpendUsd("0.6006")).toBeCloseTo(0.6006, 10);
+    for (const bad of ["-1", "abc", "Infinity"]) expect(() => priorSpendUsd(bad)).toThrow(ModelCapError);
+    const ledger = Object.assign(newLedger(), { campaignActualUsd: priorSpendUsd("2.70") });
+    const { model, api } = modelOf({ understanding: companies, count: 100 }, ledger);
+    expect(await send(model)).toBeNull();
+    expect(api.seen.filter((s) => s.url.endsWith("/v1/messages"))).toHaveLength(0);
   });
 
   it("a failed token count means no send", async () => {

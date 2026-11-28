@@ -405,6 +405,8 @@ describe("P — every hand-over with active rows says why, for the admin only (P
   it.each([
     ["two steps", understood({}, {}), "not_single_delivered_step", (u: Row) => ({ ...u, steps: [companiesStep(), companiesStep({ key: "more", title_ar: "شركات أخرى" })] })],
     ["the people of the companies asked", understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }), "people_asked", (u: Row) => u],
+    ["the people of the companies asked with a people child step", understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "مديري التسويق" } }), "people_asked",
+      (u: Row) => ({ ...u, steps: [companiesStep({ count: { total: 10 } }), { key: "managers", title_ar: "مديرو التسويق", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { per_parent: 1 } }] })],
     ["a capability no row serves", understood({}, { capability: "companies.funding" }), "no_serving_row", (u: Row) => u],
     ["the model's own cannot that asks for the people of companies", understood({ decision: "cannot", cannot_ar: "لا نستطيع", people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }), "model_cannot", (u: Row) => u],
   ] as const)("%s → one internal event and one log line", async (_case, base, reason, shape) => {

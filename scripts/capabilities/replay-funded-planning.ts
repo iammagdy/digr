@@ -60,7 +60,7 @@ export const ORACLE: OracleRun[] = [
   })),
   ...[10, 11].map((n) => ({
     id: `R${n}`, required: true, request: "عايز مديري التسويق في ١٠ شركات برمجيات في مصر",
-    expect: { kind: "handover" as const, reasons: ["people_asked", "no_serving_row"] },
+    expect: { kind: "handover" as const, reasons: ["people_asked"] },
   })),
 ];
 
@@ -366,6 +366,14 @@ export async function runCampaign(outDir: string, model: JsonModel, ledger: Camp
   return { runs, stoppedAt };
 }
 
+/** The spend of earlier campaigns under the same approval: a finite non-negative number, else the campaign does not start. */
+export function priorSpendUsd(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return 0;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) throw new ModelCapError(`invalid REPLAY_PRIOR_USD ${raw}`);
+  return value;
+}
+
 async function main() {
   const outDir = process.argv[2];
   const key = process.env.ANTHROPIC_API_KEY;
@@ -373,6 +381,8 @@ async function main() {
   // the real transport is captured once, before any run replaces the global fetch with the fake provider; only the admission seam holds it
   const realFetch = globalThis.fetch.bind(globalThis) as RealFetch;
   const ledger = newLedger();
+  // an earlier campaign's real spend counts against the same approved total (REPLAY_PRIOR_USD, a plain non-negative number)
+  ledger.campaignActualUsd = priorSpendUsd(process.env.REPLAY_PRIOR_USD);
   const model = anthropicPlannerModel(key, LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(realFetch, ledger) as never });
   const out = await runCampaign(outDir, model, ledger);
   for (const r of out.runs) console.log(`${r.id} ${r.verdict.pass ? "PASS" : "FAIL"} usd=${r.usd.actual.toFixed(4)} reserved=${r.usd.reserved.toFixed(4)} ${r.verdict.failures.join("; ")}`);
