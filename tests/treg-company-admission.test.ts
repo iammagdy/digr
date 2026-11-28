@@ -361,6 +361,30 @@ describe("N — the filter contract is frozen data; wire values are the verified
     expect(world.sends).toEqual([]);
     expect(world.logs.some((line) => line.includes("detail=funded_filters_noncanonical"))).toBe(true);
   });
+
+  const toolShown = (world: World) => (JSON.parse(world.prompts.find((p) => p.tool === "tool_choice")!.user.split("Candidate tools:\n")[1]) as Array<{ filters_rule?: string }>)[0];
+
+  it("tells the model, beside the contract, to use only the values the customer named and to offer widening instead (D-0299)", async () => {
+    const rule = toolShown(await plan()).filters_rule;
+    expect(rule).toBe("Use only the filter values that match what the customer named (every matching value when the customer names several or a broad group) and never add neighbouring or related values the customer did not ask for; if results may be short, offer widening to the customer as an option instead of applying it.");
+    const vocabulary = Object.values(FIXTURE_VALUES as Record<string, { values?: string[] }>).flatMap(({ values }) => values ?? []);
+    expect(vocabulary.filter((value) => new RegExp(`\\b${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(rule!))).toEqual([]);
+  });
+
+  it("a customer who names one industry gets exactly that value sent and saved", async () => {
+    const world = await plan({ toolChoice: { options: [option({ filters: { industries: ["Software Development"] }, limit: 5000 }, { cursor_input: "offset" })] } });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.sends[1].params).toEqual({ filters: { industries: ["Software Development"] } });
+    expect((await savedScope(world))?.schedule.params.filters).toEqual({ industries: ["Software Development"] });
+  });
+
+  it("a customer who names several industries (example) keeps every matching value; the rule does not forbid multi-value filters", async () => {
+    const several = ["Software Development", "IT Services and IT Consulting"];
+    const world = await plan({ toolChoice: { options: [option({ filters: { industries: several }, limit: 5000 }, { cursor_input: "offset" })] } });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.sends[1].params).toEqual({ filters: { industries: several } });
+    expect((await savedScope(world))?.schedule.params.filters).toEqual({ industries: several });
+  });
 });
 
 describe("O — eligibility from the manifest, the delivery rows offered, the first valid one chosen (PR-4 C)", () => {

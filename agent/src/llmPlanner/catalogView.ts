@@ -347,12 +347,14 @@ const clip = (s: unknown, n: number): string => { const t = String(s ?? "").repl
 
 /** One endpoint as the model reads it to choose and fill it: what it does, every input with its type, limits and note, how it pages, what an item carries, what one call costs. */
 /** A reviewed funded delivery row's filter contract, read from the manifest: the keys its filter input takes, each with its type and, when the provider fixes the vocabulary, the verified values. Absent for every other endpoint. */
-function fundedFiltersContract(e: CatalogEndpoint): { filters_contract?: Record<string, unknown> } {
+/** D-0299: one general rule beside the contract; no word lists, no industry or provider names. */
+export const FUNDED_FILTERS_RULE = "Use only the filter values that match what the customer named (every matching value when the customer names several or a broad group) and never add neighbouring or related values the customer did not ask for; if results may be short, offer widening to the customer as an option instead of applying it.";
+function fundedFiltersContract(e: CatalogEndpoint): { filters_rule?: string; filters_contract?: Record<string, unknown> } {
   const contract = getValidatedAdditions().byId.get(e.id)?.contract;
   const request = contract?.role === "delivery" ? contract.request as { filterKey?: string; filterBindings?: Record<string, string>; filterContract?: Record<string, { type?: string; values?: string[] | null }> } | undefined : undefined;
   if (!request?.filterKey || !request.filterBindings) return {};
   const keys = Object.keys(request.filterBindings);
-  return { filters_contract: Object.fromEntries(keys.map((key) => {
+  return { filters_rule: FUNDED_FILTERS_RULE, filters_contract: Object.fromEntries(keys.map((key) => {
     const entry = request.filterContract?.[key];
     const values = Array.isArray(entry?.values) ? entry!.values : null;
     return [key, values ? { type: request.filterBindings![key], values } : { type: request.filterBindings![key], note: "free text" }];
