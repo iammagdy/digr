@@ -37,17 +37,6 @@ export function contentFromPlanQuote(quote: Parameters<typeof stagesOfPlanQuote>
   return { title: PANEL_TITLE_AR, steps, currentLineAr: currentLineAr(steps), live: false };
 }
 
-export interface PlanningResponse { steps?: PanelStep[]; currentLineAr?: string; finished?: "plan" | "asked" | "stopped" | null }
-
-/** The planning steps, shown only once the planner has begun to look for sources (a plain question never opens the panel) and not after it answered with a question or gave up. */
-export function contentFromPlanning(response: PlanningResponse | null | undefined, startedAt?: number): MissionPanelContent | null {
-  if (!response?.steps || response.steps.length === 0) return null;
-  if (response.finished === "asked" || response.finished === "stopped") return null;
-  const began = response.steps.some((s) => s.id === "plan-2" && s.state === "done");
-  if (!began) return null;
-  return { title: PANEL_TITLE_AR, steps: response.steps, currentLineAr: response.currentLineAr || currentLineAr(response.steps), live: response.finished !== "plan", startedAt };
-}
-
 export interface MissionStatusResponse {
   mission?: boolean;
   phase?: string;

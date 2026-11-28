@@ -15,7 +15,7 @@ import { asksForMethodology, methodologyAnswerAr, methodologyNoDataAr, methodolo
 import { isMethodologyPurchased, jobHasSavedData } from "../../lib/server/methodologyPurchase";
 import { stripMissingValueWords } from "../../lib/quoteScopeGaps";
 import { isInternalColumnKey, looksLikeFileShapingRequest } from "../../lib/fileSpec";
-import { REVISION_UNAVAILABLE_AR, SHAPE_NOT_UNDERSTOOD_AR, buildCodeShapeOutputs, buildUnclearShapeReply, editArtifactAsShape, isFileShapingTurnFor, isShapingQuestionCard, neverAPlanAnswer, parseShapeSpec, readShapingTurn, routeFileTurn, runClosestColumns, runShapeModel, sanitizeResultColumns, shapeFileReply, shapingBlockedReplyFor, validateShapedOutput } from "../../lib/shapeTurn";
+import { REVISION_UNAVAILABLE_AR, SHAPE_NOT_UNDERSTOOD_AR, buildCodeShapeOutputs, buildUnclearShapeReply, editArtifactAsShape, emptyFilterReply, foldColumnName, isFileShapingTurnFor, isShapingQuestionCard, neverAPlanAnswer, parseShapeSpec, readShapingTurn, routeFileTurn, runClosestColumns, runShapeModel, sanitizeResultColumns, shapeFileReply, shapingBlockedReplyFor, validateShapedOutput } from "../../lib/shapeTurn";
 import { explorationOffer, explorationOfferLineAr, isExplorationCandidate } from "../../lib/exploration";
 import { planExplanationLinesAr, recordNounAr, unitPriceLineAr } from "../../lib/planExplanation";
 import { companyParamsFromIntent, extractRequestIntent, missingInputsForIntent, peopleParamsFromIntent, unsupportedConstraintsNoteAr, type RequestIntent } from "../../lib/requestIntent";
@@ -23,7 +23,8 @@ import { identityAnswerAr, identityQuestionKind, scrubAssistantIdentity } from "
 import { logProviderCost } from "./providerCosts";
 import { ID, Query, TablesDB } from "./dbCompat";
 import { FAKE_MODEL_LITERALS, LlmClient, LlmTurnOutput, type LlmCallResult } from "./llmClient";
-import { loadLatestResultColumns, loadLatestResultValues } from "../../lib/server/savedResultColumns";
+import { loadLatestResultColumns } from "../../lib/server/savedResultColumns";
+import { columnProfile, distinctValues, groupableKeys, loadLatestResultTable, sampleValues, tableMatchesColumns, type ResultTable } from "../../lib/server/resultTable";
 import { detectTopicGathering, hasTopicResearchService, studiesUnavailableReplyAr, topicSourceQuestion } from "./topicGathering";
 import { noteLocalLlmSpend } from "./rateLimits";
 import { MIN_MODEL_CALL_BUDGET_MS, SLOW_TURN_INTRO_AR, TURN_BUDGET_MS, compactHistoryForModel, isPlanAnnouncementOnly, turnBudgetLeftMs } from "./turnGuards";
@@ -1926,6 +1927,7 @@ export class ChatHandler {
     const { shapingText, shapeAnswer, looksShaping } = readShapingTurn(message);
     let shapingColumns = sanitizeResultColumns(input.resultColumns);
     let deliveredResultJobId: string | null = null;
+    let shapingSheet: { name: string; count: number } | null = null;
     // A request for the methodology document, in a conversation that has a delivered job: answered by code (where to press, what it costs).
     const asksMethodology = !looksShaping && !shapeAnswer && asksForMethodology(shapingText) && !isStandaloneResearchRequest(shapingText);
     let methodologyJobId: string | null = null;
@@ -1938,12 +1940,24 @@ export class ChatHandler {
       if (methodologyJobId) methodologyBought = await isMethodologyPurchased(sb, { userId, jobId: methodologyJobId });
       if (methodologyJobId && !methodologyBought) methodologyNoData = (await jobHasSavedData(sb, { userId, jobId: methodologyJobId })) === false;
     }
-    if (looksShaping && shapingColumns.length === 0 && sb) {
+    if ((looksShaping || this.agentChat?.enabled) && shapingColumns.length === 0 && sb && !input.isGuest && !testScenario) {
       awaitsCount++;
-      const saved = await loadLatestResultColumns(sb, { conversationId, userId });
+      const saved = await loadLatestResultColumns(
+        sb,
+        { conversationId, userId },
+        looksShaping ? { timeoutMs: 0 } : undefined,
+      );
       shapingColumns = saved.columns;
       deliveredResultJobId = saved.jobId;
+      shapingSheet = saved.sheet ?? null;
     }
+    let resultTablePromise: Promise<ResultTable | null> | null = null;
+    const getResultTable = (): Promise<ResultTable | null> => {
+      if (!sb || shapingColumns.length === 0) return Promise.resolve(null);
+      return (resultTablePromise ??= loadLatestResultTable(sb, { conversationId, userId })
+        .then((t) => (t && tableMatchesColumns(t, shapingColumns) ? t : null))
+        .catch(() => null));
+    };
     // Only a message about the file, with a delivered result to shape; a research request that merely names a layout ("... ملف لكل منصة") is not one.
     // The answer to a shaping question is about the file whatever else is known (its id proves the context); any other message
     // needs a delivered result to shape.
@@ -2917,8 +2931,13 @@ export class ChatHandler {
       const { shapeSpec, shapeAnswerOutput, shapeIgnoredNames, fileEditOutput } = shapeBuilt;
       let shapeQuestionIssued = false;
       // UL2a-2b: the model said the message is about the file but not what is wanted: ONE question (it comes last in `codeBuiltOutput`: anything code can read or answer wins) with options built from the real columns (or a plain sentence when it was asked just before)
+      const unclearTable = unclearFileTurn ? await getResultTable() : null;
       const unclearBuilt = unclearFileTurn
-        ? buildUnclearShapeReply({ columns: shapingColumns, previousAssistantText: preparedAgentTurn?.assistantQuestion ?? null })
+        ? buildUnclearShapeReply({
+            columns: shapingColumns,
+            previousAssistantText: preparedAgentTurn?.assistantQuestion ?? null,
+            groupable: unclearTable ? groupableKeys(columnProfile(unclearTable)) : undefined,
+          })
         : null;
       const methodologyOutput: any = asksMethodology && !isTestSearchScenario && !testScenario
         ? { type: "answer_question", answerAr: methodologyJobId ? (methodologyBought ? methodologyPurchasedAr() : methodologyNoData ? methodologyNoDataAr() : methodologyAnswerAr()) : methodologyUnavailableAr() }
@@ -2926,7 +2945,10 @@ export class ChatHandler {
       const codeBuiltOutput: any = shapeAnswerOutput ?? fileEditOutput ?? methodologyOutput ?? fastPlanOutput ?? (shapeSpec ? { type: "shape_file", replyAr: "تمام", spec: shapeSpec } : null) ?? unclearBuilt?.output ?? null;
       // A shaping request the code could not read is answered by the ONE constrained shaping call (src/lib/shapeTurn.ts): a file spec, one short sentence, or «cannot». The legacy planning model
       // is never asked about a turn on the delivered file, so such a turn can never plan, search, quote or start a job.
-      const shapeModelRun = !codeBuiltOutput && isFileShapingTurn ? await runShapeModel({ text: shapingText, columns: shapingColumns }) : null;
+      const shapeTable = !codeBuiltOutput && isFileShapingTurn ? await getResultTable() : null;
+      const shapeModelRun = !codeBuiltOutput && isFileShapingTurn
+        ? await runShapeModel({ text: shapingText, columns: shapingColumns, samples: shapeTable ? sampleValues(shapeTable) : undefined })
+        : null;
       if (!codeBuiltOutput) modelCallCount++;
       const resolvedDisplayName =
         (userProfile?.name && String(userProfile.name).trim()) ||
@@ -3244,12 +3266,19 @@ export class ChatHandler {
       // 7f. File shaping: the spec is checked against the real columns of the delivered result. An unknown column is never
       // guessed: the customer is told which columns exist and asked ONE question.
       {
-        let checkedShape = validateShapedOutput(output as any, shapingColumns);
-        // UL2a-2b B5: a term the shaping model called a missing column may be a VALUE in the file's own cells («فلتر النتائج على القاهرة»): the cells are read (only on a turn that has such a term) and the check runs again with them.
-        if (checkedShape && checkedShape.kind !== "ok" && checkedShape.namedProblem && sb) {
-          const values = await loadLatestResultValues(sb, { conversationId, userId });
-          if (values) checkedShape = validateShapedOutput(output as any, shapingColumns, { values });
-        }
+        const tableForShape = (output as any)?.type === "shape_file" && shapingColumns.length > 0 && sb ? await getResultTable() : null;
+        const valuesForShape = tableForShape ? distinctValues(tableForShape) : undefined;
+        const groupableForShape = tableForShape ? groupableKeys(columnProfile(tableForShape)) : undefined;
+        const tableApi = tableForShape
+          ? { has: (key: string, foldedTerm: string) => tableForShape.rows.some((r) => foldColumnName(String(r?.[key] ?? "")).includes(foldedTerm)) }
+          : undefined;
+        const shapeOpts = {
+          ...(valuesForShape ? { values: valuesForShape } : {}),
+          ...(tableApi ? { table: tableApi } : {}),
+          ...(groupableForShape ? { groupable: groupableForShape } : {}),
+          customerText: shapingText,
+        };
+        let checkedShape = validateShapedOutput(output as any, shapingColumns, shapeOpts);
         // UL2a-2b (C5): a column the file does not have is said by name; when the columns nearest to it are not known yet (a request read by code) ONE small model call finds them
         // (a failure keeps the list as it was). Its tokens are added to this turn's usage row (the model name replaces «deterministic» only when it really spent tokens); nothing is charged to the customer.
         // For a request that CODE read, and for a named-column problem the shaping model found but gave no nearest columns for (a request the shaping model read otherwise asks for them in its own answer).
@@ -3264,10 +3293,21 @@ export class ChatHandler {
             if (llmResult.model === "deterministic") llmResult = { ...llmResult, model: closestRun.model };
             turn.model = turn.model || closestRun.model;
           }
-          if (closestRun.closest.length > 0) checkedShape = validateShapedOutput(output as any, shapingColumns, { closest: closestRun.closest });
+          if (closestRun.closest.length > 0) checkedShape = validateShapedOutput(output as any, shapingColumns, { ...shapeOpts, closest: closestRun.closest });
         }
         if (checkedShape?.kind === "ok") {
-          (output as any).spec = checkedShape.spec;
+          const empty = tableForShape ? emptyFilterReply({ spec: checkedShape.spec, columns: shapingColumns, table: tableForShape }) : null;
+          if (empty) {
+            if (empty.kind === "question") {
+              shapeQuestionIssued = true;
+              clarificationItemsList = [empty.item];
+              clarificationQuestionsList = empty.questions;
+            }
+            finalContentAr = empty.finalContentAr;
+            output = empty.output;
+          } else {
+            (output as any).spec = checkedShape.spec;
+          }
         } else if (checkedShape?.kind === "question") {
           shapeQuestionIssued = true;
           clarificationItemsList = [checkedShape.item];
@@ -4447,7 +4487,14 @@ export class ChatHandler {
             awaitsCount++;
             shapedJobId = (await latestDeliveredJob(sb, { conversationId, userId }))?.id ?? null;
           }
-          const shapeReply = shapeFileReply({ spec: parsedSpec, columns: shapingColumns, jobId: shapedJobId, ignoredNames: shapeIgnoredNames });
+          const replyTable = shapingSheet ? null : await getResultTable();
+          const shapeReply = shapeFileReply({
+            spec: parsedSpec,
+            columns: shapingColumns,
+            jobId: shapedJobId,
+            ignoredNames: shapeIgnoredNames,
+            sheet: shapingSheet ?? replyTable?.sheet,
+          });
           fileShapeData = shapeReply.fileShapeData;
           finalContentAr = shapeReply.finalContentAr;
         }

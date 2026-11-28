@@ -130,7 +130,7 @@ describe("full chains on the live conversation: free, no country question, no mo
     const q1 = await send("رتب الملف حسب المحافظة"); replies.push(q1);
     replies.push(await send(answer("shape_sort_asc_required", q1.clarificationItems[0].options[0])));
     const q2 = await send("فلتر الملف على المحافظة يساوي القاهرة"); replies.push(q2);
-    replies.push(await send(answer("shape_filter_column_required", q2.clarificationItems[0].options[0])));
+    replies.push(await send(answer("shape_filter_column_required", "المدينة")));
     const q3 = await send("سيب الأعمدة الاسم والمحافظة"); replies.push(q3);
     replies.push(await send(answer("shape_columns_required", q3.clarificationItems[0].options[0])));
     replies.push(await send("احذف التكرار من الملف"));
