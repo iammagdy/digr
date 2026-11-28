@@ -3,8 +3,8 @@ import { normalizeDataset } from "./normalizationPipeline";
 import { inferSocialRowKind } from "./socialRows";
 import { isInternalColumnKey, resolveColumn, type DatasetColumn } from "../fileSpec";
 import { groupPartDataset } from "./multiProvider/groupPartDataset";
-import { readDeliveredWorkbook } from "../agentMission/deliveredWorkbook";
-import { deliveredColumnsOf, readDeliveredTable } from "../agentMission/deliveredTable";
+import { DELIVERED_SHAPE_MAX_BYTES, readDeliveredWorkbook } from "../agentMission/deliveredWorkbook";
+import { readDeliveredTable } from "../agentMission/deliveredTable";
 
 /**
  * The columns of the customer's latest delivered result, read from the saved data (never from the provider).
@@ -14,8 +14,34 @@ export interface SavedResultColumns {
   /** the latest delivered job of this conversation, or null when there is none */
   jobId: string | null;
   columns: DatasetColumn[];
+  sheet?: { name: string; count: number };
 }
 
+const COLUMNS_CACHE_MAX_JOBS = 100;
+const COLUMNS_CACHE_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_COLUMNS_READ_TIMEOUT_MS = 3_000;
+
+interface CachedResultColumns {
+  at: number;
+  columns: DatasetColumn[];
+  sheet?: { name: string; count: number };
+}
+
+/** Bounded memo of immutable delivered-file column headers (never holds rows; caches permanent outcomes only). */
+const savedColumnsCache = new Map<string, CachedResultColumns>();
+
+export function clearSavedResultColumnsCacheForTesting(): void {
+  savedColumnsCache.clear();
+}
+
+function setCachedColumns(jobId: string, entry: CachedResultColumns): void {
+  if (savedColumnsCache.has(jobId)) savedColumnsCache.delete(jobId);
+  else if (savedColumnsCache.size >= COLUMNS_CACHE_MAX_JOBS) {
+    const oldest = savedColumnsCache.keys().next().value;
+    if (oldest !== undefined) savedColumnsCache.delete(oldest);
+  }
+  savedColumnsCache.set(jobId, entry);
+}
 
 export async function readJobDatasetText(admin: any, job: { id: string; user_id: string }): Promise<string> {
   const group = await groupPartDataset(admin, job);
@@ -27,101 +53,107 @@ export async function readJobDatasetText(admin: any, job: { id: string; user_id:
     if (!bucket || typeof bucket.download !== "function") continue;
     for (const path of candidatePaths) {
       const { data: blob, error } = await bucket.download(path);
-      if (!error && blob) return await blob.text();
+      if (!error && blob) {
+        if (typeof (blob as any).size === "number" && (blob as any).size > DELIVERED_SHAPE_MAX_BYTES) return "";
+        return await blob.text();
+      }
     }
   }
   return "";
 }
 
-async function deliveredColumnsFor(admin: any, job: any): Promise<DatasetColumn[]> {
+async function deliveredColumnsFor(
+  admin: any,
+  job: any,
+): Promise<{ columns: DatasetColumn[]; sheet?: { name: string; count: number }; permanent: boolean }> {
   try {
     const wb = await readDeliveredWorkbook(admin, { job });
-    if (!wb.ok) return [];
-    const cols = await deliveredColumnsOf(wb.bytes);
-    return cols.slice(0, 60);
+    if (!wb.ok) return { columns: [], permanent: wb.reason !== "storage" };
+    const table = await readDeliveredTable(wb.bytes, { headerOnly: true });
+    if ("error" in table) return { columns: [], permanent: true };
+    return {
+      columns: table.columns.slice(0, 60),
+      sheet: { name: table.sheetName, count: table.sheetCount },
+      permanent: true,
+    };
   } catch {
-    return [];
+    return { columns: [], permanent: false };
   }
 }
 
 export async function loadLatestResultColumns(
   admin: any,
   scope: { conversationId: string; userId: string },
+  options?: { timeoutMs?: number },
 ): Promise<SavedResultColumns> {
   const none: SavedResultColumns = { jobId: null, columns: [] };
   if (!admin || typeof admin.from !== "function") return none;
-  try {
-    const job = await latestDeliveredJob(admin, scope);
-    if (!job?.id) return none;
-    const text = await readJobDatasetText(admin, job);
-    if (!text) {
-      const columns = job.endpoint_id === "agent-mission" ? await deliveredColumnsFor(admin, job) : [];
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_COLUMNS_READ_TIMEOUT_MS;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const work = (async (): Promise<SavedResultColumns> => {
+    try {
+      const job = await latestDeliveredJob(admin, scope);
+      if (!job?.id || timedOut) return none;
+
+      const hit = savedColumnsCache.get(job.id);
+      if (hit && Date.now() - hit.at < COLUMNS_CACHE_TTL_MS) {
+        return { jobId: job.id, columns: hit.columns, ...(hit.sheet ? { sheet: hit.sheet } : {}) };
+      }
+      if (hit) savedColumnsCache.delete(job.id);
+
+      const text = await readJobDatasetText(admin, job);
+      if (timedOut) return none;
+      if (!text) {
+        if (job.endpoint_id === "agent-mission") {
+          const res = await deliveredColumnsFor(admin, job);
+          if (timedOut) return none;
+          if (res.permanent) {
+            setCachedColumns(job.id, { at: Date.now(), columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) });
+          }
+          return { jobId: job.id, columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) };
+        }
+        return { jobId: job.id, columns: [] };
+      }
+
+      if (Buffer.byteLength(text, "utf8") > DELIVERED_SHAPE_MAX_BYTES) {
+        setCachedColumns(job.id, { at: Date.now(), columns: [] });
+        return { jobId: job.id, columns: [] };
+      }
+
+      const parsed = JSON.parse(text);
+      parsed.metadata = parsed.metadata && typeof parsed.metadata === "object" ? parsed.metadata : {};
+      const normalized = normalizeDataset(parsed, {
+        platform: job.platform || undefined,
+        title: parsed.metadata?.title || "نتائج",
+        jobId: job.id,
+        socialKind: inferSocialRowKind(job.endpoint_id, job.template_slug, job.capability_slug, job.platform),
+      });
+      const columns = (normalized.columns || []).slice(0, 60).map((key: string) => ({
+        key,
+        titleAr: normalized.codebook?.find((c: any) => c.field === key)?.titleAr || key,
+      }));
+      if (!timedOut) setCachedColumns(job.id, { at: Date.now(), columns });
       return { jobId: job.id, columns };
+    } catch {
+      return none;
     }
-    const parsed = JSON.parse(text);
-    parsed.metadata = parsed.metadata && typeof parsed.metadata === "object" ? parsed.metadata : {};
-    const normalized = normalizeDataset(parsed, {
-      platform: job.platform || undefined,
-      title: parsed.metadata?.title || "نتائج",
-      jobId: job.id,
-      socialKind: inferSocialRowKind(job.endpoint_id, job.template_slug, job.capability_slug, job.platform),
-    });
-    const columns = (normalized.columns || []).slice(0, 60).map((key: string) => ({
-      key,
-      titleAr: normalized.codebook?.find((c: any) => c.field === key)?.titleAr || key,
-    }));
-    return { jobId: job.id, columns };
-  } catch {
-    return none;
-  }
-}
+  })();
 
-/** UL2a-2b B5: the distinct short cell values of each column of the latest delivered result, by column key (the keys the columns above carry). Read only when a request names a term that is not a column. */
-export const RESULT_VALUES_MAX_ROWS = 20_000;
-export const RESULT_VALUES_MAX_PER_COLUMN = 2_000;
-export const RESULT_VALUE_MAX_CHARS = 80;
-function distinctValues(rows: Array<Record<string, any>>, keys: string[]): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  for (const key of keys) {
-    if (isInternalColumnKey(key)) continue;
-    const seen = new Set<string>();
-    for (const row of rows.slice(0, RESULT_VALUES_MAX_ROWS)) {
-      const v = row?.[key];
-      if (v === null || v === undefined || typeof v === "object") continue;
-      const text = String(v).trim();
-      if (text && text.length <= RESULT_VALUE_MAX_CHARS) seen.add(text);
-      if (seen.size >= RESULT_VALUES_MAX_PER_COLUMN) break;
-    }
-    out[key] = [...seen];
-  }
-  return out;
-}
-
-export async function loadLatestResultValues(admin: any, scope: { conversationId: string; userId: string }): Promise<Record<string, string[]> | null> {
-  if (!admin || typeof admin.from !== "function") return null;
+  if (!(timeoutMs > 0 && Number.isFinite(timeoutMs))) return work;
   try {
-    const job = await latestDeliveredJob(admin, scope);
-    if (!job?.id) return null;
-    const text = await readJobDatasetText(admin, job);
-    if (!text) {
-      if (job.endpoint_id !== "agent-mission") return null;
-      const wb = await readDeliveredWorkbook(admin, { job });
-      if (!wb.ok) return null;
-      const table = await readDeliveredTable(wb.bytes, { maxRows: RESULT_VALUES_MAX_ROWS });
-      if ("error" in table) return null;
-      return distinctValues(table.rows, table.columns.map((c) => c.key));
-    }
-    const parsed = JSON.parse(text);
-    parsed.metadata = parsed.metadata && typeof parsed.metadata === "object" ? parsed.metadata : {};
-    const normalized = normalizeDataset(parsed, {
-      platform: job.platform || undefined,
-      title: parsed.metadata?.title || "نتائج",
-      jobId: job.id,
-      socialKind: inferSocialRowKind(job.endpoint_id, job.template_slug, job.capability_slug, job.platform),
-    });
-    return distinctValues(normalized.rows as Array<Record<string, any>>, (normalized.columns || []).slice(0, 60));
-  } catch {
-    return null;
+    return await Promise.race([
+      work,
+      new Promise<SavedResultColumns>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve(none);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -129,15 +161,24 @@ export async function loadLatestResultValues(admin: any, scope: { conversationId
 const NOT_A_GROUPING_COLUMN = /(?:^|_)(?:phone|email|url|website|linkedin|id)(?:_|$)|_status$/;
 
 /**
- * One question's worth of choices: the columns a customer can actually split or sort by, longest text fields last. With `forGrouping` the contact, link, id and status columns are left out. The product's own fields
- * (`isInternalColumnKey`) are never offered. `preferred` (titles of real columns, the ones closest to what the customer asked for) come FIRST, so a cut at `limit` never drops them; a title that is not a real offered column is ignored.
+ * One question's worth of choices: the columns a customer can actually split or sort by, longest text fields last. With `forGrouping` the contact, link, id and status columns are left out
+ * (or filtered structurally by `groupable` when supplied). The product's own fields (`isInternalColumnKey`) are never offered. `preferred` (titles of real columns, the ones closest to what the customer asked for) come FIRST.
  */
-export function columnChoicesAr(columns: DatasetColumn[], limit = 8, forGrouping = false, preferred: string[] = []): string[] {
+export function columnChoicesAr(
+  columns: DatasetColumn[],
+  limit = 8,
+  forGrouping = false,
+  preferred: string[] = [],
+  groupable?: ReadonlySet<string>,
+): string[] {
   const long = /^(?:text|comment_text|description|bio|methodology)$/;
   const visible = columns.filter((c) => !isInternalColumnKey(c.key));
-  const usable = forGrouping ? visible.filter((c) => !NOT_A_GROUPING_COLUMN.test(c.key)) : visible;
+  const useGroupable = forGrouping && Boolean(groupable && groupable.size > 0);
+  const usable = forGrouping
+    ? (useGroupable ? visible.filter((c) => groupable!.has(c.key)) : visible.filter((c) => !NOT_A_GROUPING_COLUMN.test(c.key)))
+    : visible;
   const ordered = [...usable.filter((c) => !long.test(c.key)), ...usable.filter((c) => long.test(c.key))];
   const titles = [...new Set(ordered.map((c) => c.titleAr))];
-  const first = preferred.map((p) => resolveColumn(p, usable)?.titleAr).filter((t): t is string => Boolean(t));
+  const first = preferred.map((p) => resolveColumn(p, useGroupable ? visible : usable)?.titleAr).filter((t): t is string => Boolean(t));
   return [...new Set([...first, ...titles])].slice(0, limit);
 }
