@@ -110,6 +110,8 @@ export interface FundedRequestDescriptor {
   exactlyOne?: boolean;
   filterKey?: string;
   filterBindings?: Record<string, string>;
+  /** per bound filter: the live column it binds to and, for an enumerated filter, the verified values (frozen from the provider's free values answer) */
+  filterContract?: Record<string, { column?: string; type?: string; mode?: string; values?: string[] | null }>;
 }
 
 export interface FundedResultDescriptor {

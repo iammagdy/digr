@@ -324,8 +324,7 @@ function tregCandidatesFor(catalog: TregCatalog, access: AccountAccess | null, p
   const usable = catalog.endpoints.filter((e) => e.platform === platform && usableEndpoint(e, catalog, access, options.includeFunded) && cb.isAvailable(e.id));
   const exact = usable.filter((e) => capabilityOf(e) === capability);
   const rank = (a: CatalogEndpoint, b: CatalogEndpoint): number => reliabilityOf(b) - reliabilityOf(a) || callUsdOf(a, catalog) - callUsdOf(b, catalog);
-  const funded = (e: CatalogEndpoint): number => options.includeFunded && getValidatedAdditions().byId.get(e.id)?.contract.role === "delivery" ? 1 : 0;
-  const chosen = [...exact].sort((a, b) => funded(b) - funded(a) || rank(a, b)).slice(0, max);
+  const chosen = [...exact].sort(rank).slice(0, max);
   if (chosen.length >= 3 && !options.alsoSearch && !options.hasSource) return chosen;
   // when a step has a source or alsoSearch: put all usable endpoints of the step's operation / fallback_group in front of the model
   if (options.alsoSearch || options.hasSource) {
@@ -347,6 +346,19 @@ function tregCandidatesFor(catalog: TregCatalog, access: AccountAccess | null, p
 const clip = (s: unknown, n: number): string => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
 /** One endpoint as the model reads it to choose and fill it: what it does, every input with its type, limits and note, how it pages, what an item carries, what one call costs. */
+/** A reviewed funded delivery row's filter contract, read from the manifest: the keys its filter input takes, each with its type and, when the provider fixes the vocabulary, the verified values. Absent for every other endpoint. */
+function fundedFiltersContract(e: CatalogEndpoint): { filters_contract?: Record<string, unknown> } {
+  const contract = getValidatedAdditions().byId.get(e.id)?.contract;
+  const request = contract?.role === "delivery" ? contract.request as { filterKey?: string; filterBindings?: Record<string, string>; filterContract?: Record<string, { type?: string; values?: string[] | null }> } | undefined : undefined;
+  if (!request?.filterKey || !request.filterBindings) return {};
+  const keys = Object.keys(request.filterBindings);
+  return { filters_contract: Object.fromEntries(keys.map((key) => {
+    const entry = request.filterContract?.[key];
+    const values = Array.isArray(entry?.values) ? entry!.values : null;
+    return [key, values ? { type: request.filterBindings![key], values } : { type: request.filterBindings![key], note: "free text" }];
+  })) };
+}
+
 export function describeForModel(e: CatalogEndpoint, catalog?: TregCatalog): Record<string, unknown> {
   const cat = catalog && typeof catalog === "object" && "byId" in catalog ? catalog : undefined;
   const o = e.observed ?? {};
@@ -372,6 +384,7 @@ export function describeForModel(e: CatalogEndpoint, catalog?: TregCatalog): Rec
     cost_unit: e.cost?.unit ?? null,
     ...(PROVEN.has(e.id) ? { proven_in_production: true } : {}),
     measured: { ok_rate: num(o.ok_rate), returns_rows_rate: num(o.hit_rate), p50_ms: num(o.p50_ms) },
+    ...fundedFiltersContract(e),
   };
 }
 

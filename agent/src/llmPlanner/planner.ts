@@ -30,7 +30,7 @@ import { countAr, itemNounOf, itemNounFromCapability, coerceItemNoun, GENERIC_IT
 import { countSupportedByMessage, countWrittenIn, isCountOfOtherNoun, isSingularPerParentCitation, tokensOf, wordNumbersIn, writtenElsewhere } from "../../../src/lib/agentMission/numberWords";
 import { effectiveChargeUsd } from "../asyncTreg";
 import { canonicalFundedDomain, estimateCallUsd, fundedCallMicros, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
-import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, describeForModel, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
+import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
 import { validateInputShape } from "../tools";
 import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
 import { REVIEW_SYSTEM, reviewPrompt, formatJudgeRowText } from "../review";
@@ -149,7 +149,10 @@ export interface Understanding {
 export type LlmPlanResult =
   | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule }
   | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[] }
-  | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string };
+  | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason };
+
+/** Why the funded company route was not taken; every hand-over with an active manifest carries one. */
+export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "people_asked" | "no_serving_row" | "no_valid_option" | "model_cannot";
 
 /** Asked when the model's own question cannot be shown as it wrote it. */
 export const GENERIC_QUESTION_AR = "ممكن توضّح طلبك أكثر: من أي منصة، وما الذي نجمعه بالضبط، وعن أي موضوع أو من أي حساب، وكم عددًا تريد؟";
@@ -744,8 +747,8 @@ export function withCheckedCompaniesCount(u: Understanding, said: ReadonlyArray<
 }
 
 /** 2. CHOOSE: the model's options for one step, checked against its candidates. */
-export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
-  const allCandidates = candidatesFor(deps.catalog, deps.access, step.platform, step.capability, 8, { includeFunded, alsoSearch: Boolean(step.source && step.topic && !step.parent), hasSource: Boolean(step.source && !step.parent), ...(deps.webTools && deps.webTools.length > 0 ? { web: deps.webTools } : {}) });
+export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
+  const allCandidates = candidatesOverride ? [...candidatesOverride] : candidatesFor(deps.catalog, deps.access, step.platform, step.capability, 8, { includeFunded, alsoSearch: Boolean(step.source && step.topic && !step.parent), hasSource: Boolean(step.source && !step.parent), ...(deps.webTools && deps.webTools.length > 0 ? { web: deps.webTools } : {}) });
   const candidates = allCandidates.filter((c) => !needsMissingSession(c));
   if (candidates.length === 0) return { candidates, options: [] };
   const choice = await asker(deps, cost)(TOOL_CHOICE_SYSTEM, toolChoicePrompt(step, candidates, deps.today, parentSample, deps.catalog), { name: TOOL_CHOICE_TOOL, description: "The tool and its inputs for this step.", schema: TOOL_CHOICE_SCHEMA }, 3000);
@@ -904,18 +907,26 @@ function supportedFundedFilter(value: unknown, type: string): boolean {
 }
 
 /** A selected funded choice is final for this turn. No ordinary probe or alternative inherits its authority. */
-async function planFundedCompany(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | null> {
+async function planFundedCompany(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason }> {
   const step = understanding.steps[0];
   const probe = deps.fundedProbe;
-  if (!probe || understanding.steps.length !== 1 || !step?.deliver || step.parent || understanding.people_of_companies?.asked) return null;
+  if (!probe) return { skip: "no_probe" };
+  if (understanding.steps.length !== 1 || !step?.deliver || step.parent) return { skip: "not_single_delivered_step" };
+  if (understanding.people_of_companies?.asked) return { skip: "people_asked" };
   const manifest = getValidatedAdditions();
-  const eligible = candidatesFor(deps.catalog, deps.access, step.platform, step.capability, 8, { includeFunded: true })
-    .some((endpoint) => endpoint.platform === step.platform && endpoint.capability === step.capability && manifest.byId.get(endpoint.id)?.contract.role === "delivery");
-  if (!eligible) return null;
-  const { options } = await chooseTools(step, null, deps, cost, true);
-  const selected = options[0];
+  // the rows that serve this step: declared by the manifest (`serves`), each served capability one the catalog index knows on this platform
+  const known = capabilitiesOf(deps.catalog, deps.access, step.platform, true);
+  const eligible = deps.catalog.endpoints.filter((endpoint) => {
+    const contract = manifest.byId.get(endpoint.id)?.contract;
+    const serves = contract?.role === "delivery" && Array.isArray(contract.serves) ? contract.serves : [];
+    return endpoint.platform === step.platform && serves.includes(step.capability) && serves.every((capability) => known.has(capability))
+      && usableEndpoint(endpoint, deps.catalog, deps.access, true);
+  });
+  if (eligible.length === 0) return { skip: "no_serving_row" };
+  const { options } = await chooseTools(step, null, deps, cost, true, eligible);
+  const selected = options.find((option) => manifest.byId.get(option.endpoint.id)?.contract.role === "delivery");
   const contract = selected && manifest.byId.get(selected.endpoint.id)?.contract;
-  if (!selected || contract?.role !== "delivery") return null;
+  if (!selected || contract?.role !== "delivery") return { skip: "no_valid_option" };
   const fail = (detail: string): LlmPlanResult => ({ kind: "cannot", detail, reason_ar: "", understanding, costUsd: cost.usd });
   const request = contract.request as FundedRequestDescriptor | undefined;
   const result = contract.result as FundedResultDescriptor | undefined;
@@ -934,6 +945,9 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     if (Object.keys(params).some((key) => key !== sizeKey && key !== offsetKey && key !== filterKey)) return fail("funded_scope_invalid");
     delete params[sizeKey];
     delete params[offsetKey];
+    const canonical = canonicalFundedFilters(params[filterKey] as Record<string, unknown>, request);
+    if (!canonical) return fail("funded_filters_noncanonical");
+    params[filterKey] = canonical;
   } else {
     const inputKey = result.matchInput;
     const domain = inputKey ? canonicalFundedDomain(params[inputKey]) : null;
@@ -1040,6 +1054,33 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
   return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule };
 }
 
+/** The verified spelling of every enumerated filter value (manifest `filterContract`); null when a key is unbound or a value is not one of the verified values. Free-text keys pass unchanged. */
+function canonicalFundedFilters(filters: Record<string, unknown>, request: FundedRequestDescriptor): Record<string, unknown> | null {
+  const fold = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(filters)) {
+    if (!request.filterBindings || !Object.hasOwn(request.filterBindings, key)) return null;
+    const entry = request.filterContract && Object.hasOwn(request.filterContract, key) ? request.filterContract[key] : undefined;
+    const verified = Array.isArray(entry?.values) ? entry.values : null;
+    if (!verified) { out[key] = value; continue; }
+    const one = (item: unknown): string | null => {
+      if (typeof item !== "string") return null;
+      const matches = verified.filter((candidate) => fold(candidate) === fold(item));
+      return matches.length === 1 ? matches[0] : null;
+    };
+    if (Array.isArray(value)) {
+      const mapped = value.map(one);
+      if (mapped.length === 0 || mapped.some((item) => item === null)) return null;
+      out[key] = mapped;
+    } else {
+      const mapped = one(value);
+      if (mapped === null) return null;
+      out[key] = mapped;
+    }
+  }
+  return out;
+}
+
 export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps): Promise<LlmPlanResult> {
   const cost = { usd: 0 };
   const ask = asker(deps, cost);
@@ -1051,10 +1092,11 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const said = customerSaidOf(input);
   if (u.decision === "ask") return { kind: "question", question_ar: customerSafe(u.question_ar, 400, said) ?? GENERIC_QUESTION_AR, options_ar: (u.options_ar ?? []).map((o) => customerSafe(o, 80, said)).filter((o): o is string => o !== null), understanding: u, costUsd };
   // a «cannot» (live: «لم يثبت أي مصدر متاح…») is not the answer when the caller's other path serves what was understood: the people of the companies the catalog can give (DT-20261118-08)
-  if (u.decision === "cannot") return deps.accept && !deps.accept(u) ? { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "handed_over" } : { kind: "cannot", reason_ar: customerSafe(u.cannot_ar ?? u.understanding_ar, 400, said) ?? "", understanding: u, costUsd, detail: "model_cannot" };
+  if (u.decision === "cannot") return deps.accept && !deps.accept(u) ? { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "handed_over", ...(deps.fundedProbe ? { fundedSkip: "model_cannot" as const } : {}) } : { kind: "cannot", reason_ar: customerSafe(u.cannot_ar ?? u.understanding_ar, 400, said) ?? "", understanding: u, costUsd, detail: "model_cannot" };
   if (deps.accept && !deps.accept(u)) {
     const funded = await planFundedCompany(input, u, deps, cost);
-    return funded ?? { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over" };
+    if (!("skip" in funded)) return funded;
+    return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip };
   }
   deps.onUnderstanding?.(u);
   const say = async (line: string | null): Promise<void> => { if (line && deps.onProgress) await deps.onProgress(line).catch(() => undefined); };

@@ -157,6 +157,11 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       ...(input.log ? { log: input.log } : {}),
     },
   );
+  // a request that did not enter the funded route while reviewed paid rows are active says why (admin only: the event carries an internal count key, never customer text)
+  if (result.kind === "cannot" && result.fundedSkip && getValidatedAdditions().byId.size > 0) {
+    input.log?.(`llm_planner_funded_skip ${mission.id} reason=${result.fundedSkip}`);
+    await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: الطلب لم يدخل مسار الشركات المدفوع.", counts: { adm_flag: 0, funded_skip: 1, [`skip_${result.fundedSkip}`]: 1 } }).catch(() => undefined);
+  }
   if (result.kind === "question") {
     // a question beyond the limit is not asked: the planner is told to plan with sensible assumptions (one more understanding call)
     if (!result.scout && state.asked.filter((a) => !a.scout).length >= MAX_PLANNER_QUESTIONS) return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: state.asked.length };
