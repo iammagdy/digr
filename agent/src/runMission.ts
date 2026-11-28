@@ -1,3 +1,4 @@
+import { getValidatedAdditions } from "../../src/lib/treg/blockList";
 import { isCompanyStage } from "../../src/lib/agentMission/entities";
 import { getBalance } from "../../src/lib/supabase/ledger";
 import { createJobCallBudget } from "../../src/lib/server/callBudget";
@@ -37,9 +38,9 @@ import { holdValueUsd } from "../../src/lib/server/callBudget";
 import { AcceptedCompanies, COMPANY_UNCERTAIN_KEY, qualityResultLineAr, storedCompanyEvidence } from "../../src/lib/agentMission/companyQuality";
 import { executionPageReuse } from "./pageReuse";
 import type { ModelDriver } from "./driver";
-import { createGateway, tregCallBoundOf } from "./gateway";
+import { createGateway, paramsSignature, readFundedExposure, recordPhaseSpendClaim, recordPhaseSpendReceipt, tregCallBoundOf, type FundedSchedule, type GatewayCallResult, type PhaseSpendClaim } from "./gateway";
 import { ceilToMicroUsd } from "../../src/lib/server/spendGate/bounds";
-import { createWebGateway, type ProviderKeyFn } from "./webGateway";
+import { createWebGateway, type ProviderKeyFn, type WebCallResult } from "./webGateway";
 import type { WorkerSpendGate } from "./spendGateWiring";
 import { spendGateOf, withMissionSpendGate } from "./spendGateKeys";
 import { loadSystemPrompt } from "./prompt";
@@ -419,8 +420,171 @@ async function executionResearchSpec(deps: RunnerDeps, store: AgentStore, missio
 
 /** The least time the contact finder steps may take after the stages, even when the stages used the mission's whole wall time (a lookup is about a second per person). */
 const CONTACT_STEP_MIN_WALL_MS = 5 * 60_000;
-const sum = (calls: CallRow[], phase: CallRow["phase"]) => calls.filter((c) => c.phase === phase).reduce((n, c) => n + (Number(c.cost_usd) || 0), 0);
 const lastSeq = (calls: CallRow[]) => calls.reduce((n, c) => Math.max(n, Number(/call_(\d+)$/.exec(c.id)?.[1] ?? 0)), 0);
+
+export async function phaseProviderExposure(
+  deps: Pick<RunnerDeps, "store" | "ownerId" | "leaseLost" | "revokeOwnership">,
+  missionId: string,
+  phase: CallRow["phase"],
+  calls: CallRow[],
+  counter: { seq: number },
+) {
+  const { store } = deps;
+  const journal = await readFundedExposure(store, missionId, phase, calls);
+  const spentUsd = journal.totalMicros / 1_000_000;
+  const shared = createJobCallBudget({ ceilingUsd: Number.MAX_SAFE_INTEGER, spentUsd });
+  let affected = journal.claims.length > 0 || !journal.proven;
+  let uncertain = !journal.proven;
+  let tail = Promise.resolve();
+
+  const recordsSpend = () => affected || getValidatedAdditions().byId.size > 0;
+
+  async function ownsPhase() {
+    if (!affected && !getValidatedAdditions().byId.size) return true;
+    try {
+      await ensureOwned(deps, missionId);
+      if (!deps.ownerId) return true;
+      const row = await store.getMission(missionId);
+      return !deps.leaseLost?.() && row?.worker_id === deps.ownerId
+        && row.status === (phase === "planning" ? "planning" : "executing");
+    } catch {
+      return false;
+    }
+  }
+
+  async function reconcile() {
+    try {
+      const calls = await store.listCalls(missionId);
+      const fresh = await readFundedExposure(store, missionId, phase, calls);
+      counter.seq = Math.max(counter.seq, lastSeq(calls), fresh.lastSequence);
+      affected ||= fresh.claims.length > 0 || !fresh.proven;
+      if (!fresh.proven) return false;
+      if (!affected) return true;
+      const difference = fresh.totalMicros / 1_000_000 - shared.spentUsd();
+      // Held amounts are local. Reconcile only durable spend and fail closed on an unaccounted completed call.
+      if (difference < -1e-9) return false;
+      if (difference > 0) shared.settle(0, difference);
+      return true;
+    } catch {
+      affected = true;
+      return false;
+    }
+  }
+
+  function run<T>(call: () => Promise<T>, refusal: T): Promise<T> {
+    const next = tail.then(async () => {
+      const trackOwnership = affected || getValidatedAdditions().byId.size > 0;
+      if (uncertain || (trackOwnership && !(await ownsPhase())) || !(await reconcile())
+        || (!trackOwnership && affected && (!(await ownsPhase()) || !(await reconcile())))) {
+        uncertain = true;
+        return refusal;
+      }
+      try {
+        const result = await call();
+        if (affected && !(await reconcile())) uncertain = true;
+        return result;
+      } catch (error) {
+        if (affected) uncertain = true;
+        throw error;
+      }
+    });
+    tail = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  const gatewayRefusal: GatewayCallResult = { ok: false, call_id: "", refused: "over_budget", message: "this phase has no verified provider capacity" };
+  const webRefusal: WebCallResult = { ok: false, call_id: "", refused: "over_budget", message: "this phase has no verified provider capacity" };
+  return {
+    ...journal,
+    get spentUsd() { return affected ? shared.spentUsd() : spentUsd; },
+    get affected() { return affected; },
+    gateway: { run: (call: () => Promise<GatewayCallResult>) => run(call, gatewayRefusal), ownsPhase, recordsSpend },
+    ownsPhase,
+    enableFunded() { affected = true; },
+    web(gateway: ReturnType<typeof createWebGateway>) {
+      const wrap = <A>(call: (input: A) => Promise<WebCallResult>) => (input: A) => run(() => call(input), webRefusal);
+      return { parsePage: wrap(gateway.parsePage), webSearch: wrap(gateway.webSearch), webScrape: wrap(gateway.webScrape), peopleSearch: wrap(gateway.peopleSearch), siteMap: wrap(gateway.siteMap) };
+    },
+    recorder(recorder: CallRecorder): CallRecorder & { chargeUnknown(costId: number | null): void } {
+      // Web reservations are recorded for the phase before the adapter sends, and settled with the committed charge.
+      // A request the provider never answered keeps its reservation unresolved: its zero commit is not a known charge.
+      const open = new Map<number | null, PhaseSpendClaim>();
+      const unknown = new Set<number | null>();
+      return {
+        chargeUnknown: (id) => { unknown.add(typeof id === "number" ? id : null); },
+        reserve: async (input) => {
+          if (!(await ownsPhase())) return { allowed: false, costId: null, reason: "error" };
+          const reservation = await recorder.reserve(input);
+          if (!reservation.allowed || !recordsSpend()) return reservation;
+          const costId = typeof reservation.costId === "number" ? reservation.costId : null;
+          const claim = await recordPhaseSpendClaim(store, missionId, phase, {
+            callId: null, costId, reservedMicros: Math.ceil(Math.max(0, input.estimatedUsd) * 1_000_000 - 1e-7),
+          });
+          if (!claim) {
+            await recorder.commit(reservation.costId, { provider: input.provider, capabilityId: input.capabilityId, status: "failed", units: 0, costUsd: 0, durationMs: 0, jobId: input.jobId })
+              .catch(() => undefined);
+            return { allowed: false, costId: null, reason: "error" };
+          }
+          open.set(costId, claim);
+          return reservation;
+        },
+        commit: async (id, entry) => {
+          const claim = open.get(typeof id === "number" ? id : null);
+          const key = typeof id === "number" ? id : null;
+          if (claim) {
+            open.delete(claim.costId);
+            if (!unknown.has(key)) await recordPhaseSpendReceipt(store, missionId, claim, entry.costUsd);
+          }
+          unknown.delete(key);
+          return recorder.commit(id, entry);
+        },
+      };
+    },
+    budget(ceilingUsd: number) {
+      const ordinary = createJobCallBudget({ ceilingUsd, spentUsd });
+      let refused = 0;
+      const ceiling = () => uncertain ? 0 : ceilingUsd;
+      return {
+        get ceilingUsd() { return ceiling(); },
+        reserve(usd: number) {
+          if (!affected && !uncertain) return ordinary.reserve(usd);
+          if (!uncertain && shared.rehold(0, usd, ceiling())) return true;
+          refused += 1;
+          return false;
+        },
+        rehold: (from: number, to: number, cap: number | null = null) =>
+          affected || uncertain ? shared.rehold(from, to, Math.min(ceiling(), cap ?? ceiling())) : ordinary.rehold(from, to, cap),
+        leftUsd: (held = 0, cap: number | null = null) =>
+          affected || uncertain ? shared.leftUsd(held, Math.min(ceiling(), cap ?? ceiling())) : ordinary.leftUsd(held, cap),
+        settle(from: number, actual: number | null) {
+          if (affected || uncertain) shared.settle(from, actual);
+          else {
+            ordinary.settle(from, actual);
+            shared.settle(0, actual ?? from);
+          }
+        },
+        spentUsd: () => affected || uncertain ? shared.spentUsd() : ordinary.spentUsd(),
+        stopped: () => ordinary.stopped() || refused > 0,
+        refusals: () => ordinary.refusals() + refused,
+      };
+    },
+  };
+}
+
+const FUNDED_PLAN_PATH = "state/funded-plan";
+function fundedPlanScope(plan: PricedPlan, userId: string): string {
+  return paramsSignature({ userId, stages: plan.stages.map(({ key, endpoint_id, planned_rows, parent_key, deliver, columns, filters, engine, max_pages }) =>
+    ({ key, endpoint_id, planned_rows, parent_key, deliver, columns, filters, engine, max_pages })),
+    unit: plan.price.unitPricePoints, reserve: plan.price.reservePoints });
+}
+
+function ordinaryCatalog(catalog: TregCatalog): TregCatalog {
+  const managed = getValidatedAdditions().byId;
+  if (!managed.size) return catalog;
+  const endpoints = catalog.endpoints.filter(({ id }) => !managed.has(id));
+  return { ...catalog, endpoints, count: endpoints.length, byId: new Map(endpoints.map((endpoint) => [endpoint.id, endpoint])) };
+}
+
 const lastOut = async (store: AgentStore, missionId: string): Promise<number> => {
   // outputs continue their numbering after a restart: the highest number in the mission's own `out/` folder (the listing reads the database, so it is exact right after a write)
   const listed = await store.listFiles(missionId, "out").catch(() => []);
@@ -686,6 +850,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   let calls = await store.listCalls(mission.id);
   const access = await deps.resolveAccess(mission.user_id);
   const counter = { seq: lastSeq(calls) };
+  let providerExposure = await phaseProviderExposure(deps, mission.id, "planning", calls, counter);
+  counter.seq = Math.max(counter.seq, providerExposure.lastSequence);
   // Source ranking uses the same measured calls and clock for both planning paths.
   const planningNow = Date.now();
   const sourceStats = statsFromCalls(await store.recentCalls(planningNow - AGENT_SOURCE_MEASURE_WINDOW_MS).catch(() => []));
@@ -698,11 +864,11 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   if (deps.providerKey) await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي للمشرف: توفر مصادر الويب لهذا التخطيط.", counts: { adm_web_firecrawl: webAvailable.firecrawl ? 1 : 0, adm_web_contextdev: webAvailable.contextdev ? 1 : 0 } }).catch(() => undefined);
   const providerKey = deps.providerKey;
   const webForBudget = providerKey && anyWebAvailable(webAvailable)
-    ? (budget: ReturnType<typeof createJobCallBudget>) => createWebGateway({
+    ? (budget: ReturnType<typeof createJobCallBudget>) => providerExposure.web(createWebGateway({
         store, missionId: mission.id, jobId: null, phase: "planning", budget,
-        recorder: deps.recorder, providerKey, webAvailable, fetchFn: deps.fetchFn, counter,
+        recorder: providerExposure.recorder(deps.recorder), providerKey, webAvailable, fetchFn: deps.fetchFn, ownsPhase: providerExposure.ownsPhase, counter,
         ...spendGateOf(deps, mission.id),
-      })
+      }))
     : undefined;
   const state = newRunState(await lastOut(store, mission.id));
   const pricingSettings = normalizeMissionPricingSettings(settings[MISSION_PRICING_SETTING_KEY]);
@@ -722,13 +888,18 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     let r: Awaited<ReturnType<typeof runLlmPlanning>> | null = null;
     try {
       // its own planning budget (the cap of every planning), not the word-sized stage reserves of the earlier paths: the model decides the steps
-      const llmGateway = createGateway({ maxSamplesPerSource: LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: createJobCallBudget({ ceilingUsd: AGENT_PLANNING_BUDGET_CAP_USD, spentUsd: sum(calls, "planning") }), recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
+      const llmGateway = createGateway({ maxSamplesPerSource: LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(AGENT_PLANNING_BUDGET_CAP_USD), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
       r = await runLlmPlanning({ mission, store, gateway: llmGateway, ...(webForBudget ? {
         webAvailable,
-        createWebForUnderstanding: (u: Understanding) => webForBudget(createJobCallBudget({
-          ceilingUsd: webPlanningCeilingUsd(u, budgetContext), spentUsd: sum(calls, "planning"),
-        })),
-      } : {}), catalog: deps.catalog, access, model: deps.plannerModel, words, pricingSettings, availablePoints: async () => { const balance = await getBalance(deps.client, mission.user_id).catch(() => null); return typeof balance === "number" && Number.isFinite(balance) ? Math.max(0, Math.floor(balance)) : null; }, now: Date.now(), ...(deps.log ? { log: deps.log } : {}) });
+        createWebForUnderstanding: (u: Understanding) => webForBudget(providerExposure.budget(webPlanningCeilingUsd(u, budgetContext))),
+      } : {}), catalog: deps.catalog, access, model: deps.plannerModel, words, pricingSettings,
+        ...(deps.engine !== false && getValidatedAdditions().byId.size > 0 ? {
+          fundedCaller: (schedule: FundedSchedule) => {
+            providerExposure.enableFunded();
+            return llmGateway.fundedCaller(schedule);
+          },
+        } : {}),
+        availablePoints: async () => { const balance = await getBalance(deps.client, mission.user_id).catch(() => null); return typeof balance === "number" && Number.isFinite(balance) ? Math.max(0, Math.floor(balance)) : null; }, now: Date.now(), ...(deps.log ? { log: deps.log } : {}) });
     } catch (e) {
       deps.log?.(`llm_planner_error ${mission.id} ${String((e as Error)?.message ?? e).slice(0, 200)}`);
     }
@@ -763,6 +934,23 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
       const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
       plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
+      if (r.fundedSchedule) {
+        const digest = fundedPlanScope(plan, mission.user_id);
+        const path = `${FUNDED_PLAN_PATH}/${digest}.json`;
+        const body = JSON.stringify({ version: 1, digest, schedule: r.fundedSchedule });
+        const persisted = await (async () => {
+          try {
+            const written = await store.putNewStrict(mission.id, path, body, "application/json");
+            return typeof written?.created === "boolean" && await store.getFile(mission.id, path) === body;
+          } catch { return false; }
+        })();
+        if (!persisted) {
+          const summary_ar = "تعذّر تجهيز الخطة الآن ولم يُخصم منك شيء. ابعت طلبك تاني بعد شوية.";
+          await store.updateMission(mission.id, { planning_llm_usd: llmUsd, ...clear, status: "unserved", summary_ar });
+          await store.addEvent(mission.id, { kind: "result", message_ar: summary_ar });
+          return;
+        }
+      }
       await store.updateMission(mission.id, { planning_llm_usd: llmUsd, ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
@@ -784,15 +972,21 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     // handed over to B2B company/people path: proceeds with planning cost recorded
     await store.updateMission(mission.id, { planning_llm_usd: llmUsd }).catch(() => undefined);
   }
-  if (plannerRan) calls = await store.listCalls(mission.id);
-  const spentUsd = sum(calls, "planning");
+  if (plannerRan) {
+    calls = await store.listCalls(mission.id);
+    if (!providerExposure.affected) providerExposure = await phaseProviderExposure(deps, mission.id, "planning", calls, counter);
+    counter.seq = Math.max(counter.seq, lastSeq(calls), providerExposure.lastSequence);
+  }
+  deps = { ...deps, catalog: ordinaryCatalog(deps.catalog) };
+  budgetContext.catalog = deps.catalog;
+  const spentUsd = providerExposure.spentUsd;
   const budgetFacts = planningBudgetFacts(plannerUnderstanding, {
     ...budgetContext, ceilToMicroUsd, defaultAdmissionUsdOf: (id) => tregCallBoundOf(id, {}, deps.catalog),
   }, spentUsd);
-  const budget = createJobCallBudget({ ceilingUsd: budgetFacts.budgetUsd, spentUsd });
+  const budget = providerExposure.budget(budgetFacts.budgetUsd);
   const childReserves = budgetFacts.stages.filter((stage) => stage.role === "child").map((stage) => stage.reserveUsd);
   deps.log?.(`planning_budget ${mission.id} base=${budgetFacts.baseUsd} budget=${budgetFacts.budgetUsd} cap=${budgetFacts.capUsd} stages=${budgetFacts.stages.map((s) => `${s.role}:${s.sourceId ?? "none"}:${s.callUsd.toFixed(5)}:reserve=${s.reserveUsd}`).join("|")}`);
-  const gateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, stageBudget: { stages: budgetFacts.stages.length, budgetUsd: budgetFacts.budgetUsd, reservesUsd: childReserves.length > 0 ? childReserves : [0] }, ...spendGateOf(deps, mission.id) });
+  const gateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, stageBudget: { stages: budgetFacts.stages.length, budgetUsd: budgetFacts.budgetUsd, reservesUsd: childReserves.length > 0 ? childReserves : [0] }, ...spendGateOf(deps, mission.id) });
   const web = webForBudget?.(budget);
   // THE REDESIGN FLAGS (S1 item 0.1): read once at the start of the run; every one is off unless the owner switched it
   const redesign = { flags: readRedesignFlags(settings), isTest: await accountIsTest(store, mission.user_id), platformFlags: readPlatformFlagsOf(settings), platform: buildRequestContract(mission.request_text, mission.answer_text, { semantic }).platform };
@@ -1272,6 +1466,42 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
     await settleExecution(deps, mission, plan, reserve, { llm: Number(mission.execution_llm_usd ?? 0), executionTregUsd: Number(mission.execution_treg_usd ?? 0), summary: null, outputError: `admin: approved_scope_changed ${scope.issues.slice(0, 6).join(",")}`.slice(0, 300) });
     return;
   }
+  const activeAdditions = getValidatedAdditions().byId;
+  const fundedStages = plan.stages.filter((stage) => stage.engine?.funded_recipe_version === 1
+    || [stage.endpoint_id, stage.engine?.endpoint_id, ...(stage.engine?.alternatives ?? []).map((route) => route.endpoint_id)]
+      .some((id) => id && activeAdditions.has(id)));
+  let fundedRecipe: { stageKey: string; schedule: FundedSchedule } | undefined;
+  if (fundedStages.length) {
+    const stage = fundedStages[0];
+    const digest = fundedPlanScope(plan, mission.user_id);
+    const proof = await (async () => {
+      try {
+        const raw = await store.getFile(mission.id, `${FUNDED_PLAN_PATH}/${digest}.json`);
+        return raw === null ? null : JSON.parse(raw) as { version: 1; digest: string; schedule: FundedSchedule };
+      } catch { return null; }
+    })();
+    const entry = activeAdditions.get(stage.endpoint_id);
+    const recipe = stage.engine;
+    const schedule = proof?.schedule;
+    if (fundedStages.length === 1 && plan.stages.length === 1 && deps.engine !== false && deps.catalog.byId.has(stage.endpoint_id)
+      && recipe?.funded_recipe_version === 1 && recipe.endpoint_id === stage.endpoint_id && !recipe.alternatives?.length
+      && entry?.contract.role === "delivery" && proof?.version === 1 && proof.digest === digest
+      && schedule?.endpointId === recipe.endpoint_id && stage.parent_key === null && stage.deliver
+      && schedule.maxPages === stage.max_pages && Number.isSafeInteger(schedule.maxPages) && schedule.maxPages > 0
+      && Number.isSafeInteger(schedule.maxTotalMicros) && Number.isSafeInteger(schedule.maxPerCallMicros)
+      && schedule.maxPerCallMicros > 0 && schedule.maxPages * schedule.maxPerCallMicros === schedule.maxTotalMicros
+      && reserve >= plan.price.reservePoints && unit === plan.price.unitPricePoints
+      && executionBudgetUsd(reserve) >= schedule.maxTotalMicros / 1_000_000
+      && tregCallBoundOf(recipe.endpoint_id, recipe.params, deps.catalog) === schedule.maxPerCallMicros / 1_000_000) {
+      fundedRecipe = { stageKey: stage.key, schedule };
+    } else {
+      await settleExecution(deps, mission, plan, reserve, {
+        llm: Number(mission.execution_llm_usd ?? 0), executionTregUsd: Number(mission.execution_treg_usd ?? 0),
+        summary: null, outputError: "admin: funded_scope_unavailable",
+      });
+      return;
+    }
+  }
   // PHASE 5.3: a plan approved WITH the customer's exclusion list never runs without exactly that list (whatever the switch says now): a missing or altered copy stops here, nothing is called, and the hold is released
   // whole by the existing settlement
   let exclusion: ExclusionMatcher | undefined;
@@ -1299,11 +1529,17 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
   await store.addEvent(mission.id, { kind: "system", message_ar: "اعتُمدت الخطة وبدأ الوكيل التنفيذ." });
   const calls = await store.listCalls(mission.id);
   const access = await deps.resolveAccess(mission.user_id);
-  const budget = createJobCallBudget({ ceilingUsd: executionBudgetUsd(reserve), spentUsd: sum(calls, "execution") });
   const counter = { seq: lastSeq(calls) };
-  const gateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: mission.job_id, phase: "execution", access, catalog: deps.catalog, budget, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, ...spendGateOf(deps, mission.id) });
+  const [providerExposure, planningJournal] = await Promise.all([
+    phaseProviderExposure(deps, mission.id, "execution", calls, counter),
+    readFundedExposure(store, mission.id, "planning", calls),
+  ]);
+  if (fundedRecipe) providerExposure.enableFunded();
+  const budget = providerExposure.budget(executionBudgetUsd(reserve));
+  counter.seq = Math.max(counter.seq, providerExposure.lastSequence, planningJournal.lastSequence);
+  const gateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: mission.job_id, phase: "execution", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, ...spendGateOf(deps, mission.id) });
   const webAvailable = deps.providerKey ? await resolveWebAvailability(deps.providerKey) : NO_WEB;
-  const web = deps.providerKey && anyWebAvailable(webAvailable) ? createWebGateway({ store, missionId: mission.id, jobId: mission.job_id, phase: "execution", budget, recorder: deps.recorder, providerKey: deps.providerKey, webAvailable, fetchFn: deps.fetchFn, counter, pageReuse: executionPageReuse(mission, plan, () => items), ...spendGateOf(deps, mission.id) }) : undefined;
+  const web = deps.providerKey && anyWebAvailable(webAvailable) ? providerExposure.web(createWebGateway({ store, missionId: mission.id, jobId: mission.job_id, phase: "execution", budget, recorder: providerExposure.recorder(deps.recorder), providerKey: deps.providerKey, webAvailable, fetchFn: deps.fetchFn, ownsPhase: providerExposure.ownsPhase, counter, pageReuse: executionPageReuse(mission, plan, () => items), ...spendGateOf(deps, mission.id) })) : undefined;
   const state = newRunState(await lastOut(store, mission.id));
   // THE REVIEW of uncertain rows: a small model request per batch, within 20% of the mission's revenue (rows beyond it are not delivered and not charged); its tokens and cost are counted from the API's own answer
   const reviewBudgetUsd = plan.price.reviewBudgetUsd ?? reviewBudgetUsdFor(plan.price.maxChargePoints);
@@ -1351,7 +1587,8 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
     // THE MODEL PLANNED, CODE EXECUTES: every stage has a recipe the plan check proved, so no model session is started at all (the only model call left is the small review of items the rule cannot decide)
     const tracked = trackRun(mission.id);
     try {
-      const outcome = await runEngine({ items, store, plan: withPromiseCaps(plan), missionId: mission.id, gateway, ...(exclusion ? { exclusion } : {}), ...(priorDelivered ? { priorDelivered } : {}), sandbox: deps.sandbox ?? ((code, inputs) => runInSandbox(code, inputs)), reviewer, addEvent: live ? (e) => live.addEvent(e, () => store.addEvent(mission.id, e)) : (e) => store.addEvent(mission.id, e), deadlineMs, shouldStop: () => tracked.reason.value, ...(redesignStages.size > 0 ? { redesignStages } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}), log: deps.log, ...(sources ? { sources, provenance: true } : {}), ...(engineStages ? { onlyStages: engineStages } : {}) });
+      const outcome = await runEngine({ items, store, plan: withPromiseCaps(plan), missionId: mission.id, gateway,
+        ...(fundedRecipe ? { fundedDispatch: new Map([[fundedRecipe.stageKey, gateway.fundedCaller(fundedRecipe.schedule)]]) } : {}), ...(exclusion ? { exclusion } : {}), ...(priorDelivered ? { priorDelivered } : {}), sandbox: deps.sandbox ?? ((code, inputs) => runInSandbox(code, inputs)), reviewer, addEvent: live ? (e) => live.addEvent(e, () => store.addEvent(mission.id, e)) : (e) => store.addEvent(mission.id, e), deadlineMs, shouldStop: () => tracked.reason.value, ...(redesignStages.size > 0 ? { redesignStages } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}), log: deps.log, ...(sources ? { sources, provenance: true } : {}), ...(engineStages ? { onlyStages: engineStages } : {}) });
       output = { llmCostUsd: 0, turns: 0, stop: outcome.aborted ?? "end" };
     } finally {
       untrackRun(tracked);
