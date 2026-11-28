@@ -20,6 +20,8 @@ import {
   routeFileTurn,
 } from "../src/lib/shapeTurn";
 import { resolveShapeAnswer, validateFileSpec, type DatasetColumn } from "../src/lib/fileSpec";
+import { FOLLOW_UP_STARTED_AR, REVISION_JOINER_AR, REVISION_TOO_LONG_AR } from "../src/lib/agentMission/chatTurn";
+import * as chatTurnMod from "../src/lib/agentMission/chatTurn";
 import { createMemoryDb } from "./helpers/memoryDb";
 
 const COLUMNS: DatasetColumn[] = [
@@ -200,6 +202,245 @@ describe("UL2a-2e P3: generic fileSpec error sentences", () => {
     if (!ansErr.ok) {
       for (const word of banned) expect(ansErr.errorAr, word).not.toContain(word);
       expect(checkCustomerText(ansErr.errorAr).issues).toEqual([]);
+    }
+  });
+});
+
+const SHAPE_MARK = "You turn a customer's request about HOW";
+const ENDED_ID = "msn_abcdefgh12345678";
+const ENDED_TEXT = "عايز ٣٠ تعليق من يوتيوب عن الذهب";
+
+function routingWorld(opts: {
+  decide: (text: string) => Record<string, unknown>;
+  shape?: Record<string, unknown>;
+  endedMission?: {
+    id?: string;
+    user_id?: string;
+    status?: string;
+    request_text?: string;
+    plan?: Record<string, unknown>;
+  } | null;
+}) {
+  const db: any = createMemoryDb();
+  db.seed("conversations", [{ id: "conv1", user_id: "u1", title: "x", status: "active" }]);
+  db.seed("profiles", [{ id: "u1", email: "a@example.com" }]);
+  db.seed("credit_ledger", [{ user_id: "u1", delta: 11676 }]);
+  for (const t of ["plans_quotes", "jobs", "missions", "messages"]) db.seed(t, []);
+
+  if (opts.endedMission) {
+    const id = opts.endedMission.id ?? ENDED_ID;
+    db.seed("missions", [
+      {
+        id,
+        user_id: opts.endedMission.user_id ?? "u1",
+        status: opts.endedMission.status ?? "completed",
+        request_text: opts.endedMission.request_text ?? ENDED_TEXT,
+        plan: opts.endedMission.plan ?? {},
+      },
+    ]);
+    db.seed("messages", [
+      {
+        id: "msg_prev_card",
+        conversation_id: "conv1",
+        user_id: opts.endedMission.user_id ?? "u1",
+        role: "assistant",
+        content_ar: "بطاقة الطلب السابق",
+        plan: { agentMissionId: id },
+        created_at: "2026-11-28T00:00:00Z",
+      },
+    ]);
+  }
+
+  const calls: ChatModelInput[] = [];
+  setChatModelForTesting((async (input: ChatModelInput) => {
+    calls.push(input);
+    if (input.system.includes(SHAPE_MARK)) {
+      return {
+        ok: true,
+        text: JSON.stringify(opts.shape ?? { kind: "cant" }),
+        usage: { inputTokens: 5, outputTokens: 5 },
+      };
+    }
+    const text = input.messages[input.messages.length - 1]?.content ?? "";
+    return {
+      ok: true,
+      text: JSON.stringify({ type: "other", reason: "t", reply: "", count: null, ...opts.decide(text) }),
+      usage: { inputTokens: 7, outputTokens: 4 },
+    };
+  }) as ChatModelCall);
+
+  const handler = new ChatHandler(db);
+  (handler as any).llm.executeTurn = vi.fn(async () => {
+    throw new Error("the legacy planning model must never run");
+  });
+  handler.agentChat = { enabled: true };
+  const ledger0 = JSON.stringify(db.rows("credit_ledger"));
+  const initialMissions = db.rows("missions").length;
+
+  const ask = (message: string, columns = true) =>
+    handler.handleUserMessage({
+      userId: "u1",
+      conversationId: "conv1",
+      message,
+      userBalance: 40_000,
+      ...(columns ? { resultColumns: COLUMNS } : {}),
+    } as any) as Promise<any>;
+
+  const assertNothingCharged = () => {
+    expect(db.rows("jobs")).toHaveLength(0);
+    expect(db.rows("plans_quotes")).toHaveLength(0);
+    expect(JSON.stringify(db.rows("credit_ledger"))).toBe(ledger0);
+  };
+  const newMissions = () => db.rows("missions").slice(initialMissions);
+  const shapeCalls = () => calls.filter((c) => c.system.includes(SHAPE_MARK)).length;
+
+  return { db, ask, assertNothingCharged, newMissions, calls, shapeCalls };
+}
+
+describe("UL2a-2e P4: request-change routing through ChatHandler (A1, T3a-e, G1-S1, G1-S6)", () => {
+  beforeEach(() => {
+    clearBriefCacheForTesting();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("no network in this test");
+      }),
+    );
+  });
+  afterEach(() => {
+    setChatModelForTesting(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("A1: pins exact REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR constant and checks 0 customer-text issues", () => {
+    const exact =
+      "هذا الملف سُلّم من طلب سابق، ولا أستطيع تعديل ذلك الطلب من هنا. اكتب الطلب كاملًا بموضوعه ومنصته وعدده الجديد، فأجهّز لك خطة بسعرها قبل أي خصم، ولن يُخصم شيء قبل موافقتك.";
+    const actual = (chatTurnMod as any).REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR;
+    expect(actual).toBe(exact);
+    expect(checkCustomerText(actual).issues).toEqual([]);
+  });
+
+  it("T3a (M2): agent delivery + file_turn=request starts continuation mission from old text + joiner + change, 0 shaping calls, 0 charges", async () => {
+    for (const [status, msg] of [
+      ["completed", "عدّل الطلب خليه ٥٠٠"],
+      ["unserved", "عدّل الطلب خليه ٥٠٠"],
+      ["completed", "خليه ٥٠٠ تعليق من تيك توك"],
+    ] as const) {
+      const w = routingWorld({
+        endedMission: { status },
+        decide: () => ({ type: "edit_of_open_request", file_turn: "request", refers_to_open_request: false }),
+      });
+      const r = await w.ask(msg);
+      expect(r.outputType, `${status}:${msg}`).toBe("agent_mission");
+      expect(r.contentAr, `${status}:${msg}`).toBe(FOLLOW_UP_STARTED_AR);
+      expect(r.contentAr, `${status}:${msg}`).not.toContain("لم أفهم");
+      expect(r.fileShape, `${status}:${msg}`).toBeUndefined();
+      expect(w.shapeCalls(), `${status}:${msg}`).toBe(0);
+      const created = w.newMissions();
+      expect(created, `${status}:${msg}`).toHaveLength(1);
+      expect(created[0].request_text.startsWith(ENDED_TEXT)).toBe(true);
+      expect(created[0].request_text).toContain(REVISION_JOINER_AR);
+      expect(created[0].request_text).toContain(msg);
+      w.assertNothingCharged();
+    }
+  });
+
+  it("T3b (M3): legacy delivery (no mission) + file_turn=request replies REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR with 0 missions and 0 charges", async () => {
+    const w = routingWorld({
+      endedMission: null,
+      decide: () => ({ type: "edit_of_open_request", file_turn: "request", refers_to_open_request: false }),
+    });
+    const r = await w.ask("عدّل الطلب خليه ٥٠٠");
+    expect(r.outputType).toBe("answer_question");
+    expect(r.contentAr).toBe((chatTurnMod as any).REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR);
+    expect(r.fileShape).toBeUndefined();
+    expect(w.newMissions()).toHaveLength(0);
+    expect(w.shapeCalls()).toBe(0);
+    w.assertNothingCharged();
+  });
+
+  it("T3c (M4): fallback empty-spec shaping routes produce generic text with no banned fixed column words and no file", async () => {
+    for (const decideAnswer of [
+      { type: "other", file_turn: "shape" },
+      { type: "edit_of_open_request", refers_to_open_request: false },
+    ]) {
+      const w = routingWorld({
+        endedMission: null,
+        decide: () => decideAnswer,
+        shape: { kind: "shape", spec: {} },
+      });
+      const r = await w.ask("عدّل الطلب خليه ٥٠٠");
+      expect(r.outputType).not.toBe("agent_mission");
+      expect(r.fileShape).toBeUndefined();
+      expect(w.newMissions()).toHaveLength(0);
+      for (const word of ["محافظة", "المدينة", "مدينة", "التاريخ"]) {
+        expect(r.contentAr).not.toContain(word);
+      }
+      w.assertNothingCharged();
+    }
+  });
+
+  it("T3d (counter C2): new standalone research request with result open and ended mission keeps its own request_text alone (no joiner)", async () => {
+    const w = routingWorld({
+      endedMission: { status: "completed" },
+      decide: () => ({ type: "data_request", file_turn: null, refers_to_open_request: false }),
+    });
+    const r = await w.ask("عايز ٣٠ شركة مقاولات في دبي");
+    expect(r.outputType).toBe("agent_mission");
+    const created = w.newMissions();
+    expect(created).toHaveLength(1);
+    expect(created[0].request_text).toBe("عايز ٣٠ شركة مقاولات في دبي");
+    expect(created[0].request_text).not.toContain(REVISION_JOINER_AR);
+    expect(w.shapeCalls()).toBe(0);
+    w.assertNothingCharged();
+  });
+
+  it("T3e (counter C1): service_question with file_turn=null returns service answer, 0 missions, 0 shaping calls", async () => {
+    const reply = "ديجر خدمة لجمع بيانات البحث وتسليمها في ملف منظم.";
+    const w = routingWorld({
+      endedMission: null,
+      decide: () => ({ type: "service_question", file_turn: null, reply }),
+    });
+    const r = await w.ask("ديجر بتجيب البيانات منين؟");
+    expect(r.contentAr).toBe(reply);
+    expect(w.newMissions()).toHaveLength(0);
+    expect(w.shapeCalls()).toBe(0);
+    w.assertNothingCharged();
+  });
+
+  it("G1-S1: file_turn=request + ended mission + combined text > REVISION_MAX_CHARS replies REVISION_TOO_LONG_AR with 0 new missions", async () => {
+    const w = routingWorld({
+      endedMission: { status: "completed", request_text: "أ".repeat(3890) },
+      decide: () => ({ type: "other", file_turn: "request", refers_to_open_request: false }),
+    });
+    const r = await w.ask("عدّل الطلب خليه ٥٠٠");
+    expect(r.outputType).toBe("answer_question");
+    expect(r.contentAr).toBe(REVISION_TOO_LONG_AR);
+    expect(w.newMissions()).toHaveLength(0);
+    expect(w.shapeCalls()).toBe(0);
+    w.assertNothingCharged();
+  });
+
+  it("G1-S6: foreign user mission, cancelled/failed/running statuses, and addon missions (completed or plan_ready) reply honest line with 0 new missions", async () => {
+    const honest = (chatTurnMod as any).REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR;
+    const cases: Array<{ label: string; endedMission: NonNullable<Parameters<typeof routingWorld>[0]["endedMission"]> }> = [
+      { label: "other user completed mission", endedMission: { user_id: "u_other", status: "completed" } },
+      { label: "cancelled mission", endedMission: { status: "cancelled" } },
+      { label: "failed mission", endedMission: { status: "failed" } },
+      { label: "running mission", endedMission: { status: "running" } },
+      { label: "addon completed mission", endedMission: { status: "completed", plan: { addon: { kind: "review" } } } },
+      { label: "addon plan_ready mission", endedMission: { status: "plan_ready", plan: { addon: { kind: "review" } } } },
+    ];
+    for (const c of cases) {
+      const w = routingWorld({
+        endedMission: c.endedMission,
+        decide: () => ({ type: "edit_of_open_request", file_turn: "request", refers_to_open_request: false }),
+      });
+      const r = await w.ask("عدّل الطلب خليه ٥٠٠");
+      expect(r.outputType, c.label).toBe("answer_question");
+      expect(r.contentAr, c.label).toBe(honest);
+      expect(w.newMissions(), c.label).toHaveLength(0);
+      w.assertNothingCharged();
     }
   });
 });
