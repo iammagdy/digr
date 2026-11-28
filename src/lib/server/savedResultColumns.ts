@@ -20,6 +20,8 @@ export interface SavedResultColumns {
 const COLUMNS_CACHE_MAX_JOBS = 100;
 const COLUMNS_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_COLUMNS_READ_TIMEOUT_MS = 3_000;
+const INFLIGHT_MAX_AGE_MS = 30_000;
+const INFLIGHT_TIMED_OUT = Symbol("inflight_timed_out");
 
 interface CachedResultColumns {
   at: number;
@@ -27,10 +29,15 @@ interface CachedResultColumns {
   sheet?: { name: string; count: number };
 }
 
+interface InflightColumnEntry {
+  promise: Promise<SavedResultColumns>;
+  at: number;
+}
+
 /** Bounded memo of immutable delivered-file column headers (never holds rows; caches permanent outcomes only). */
 const savedColumnsCache = new Map<string, CachedResultColumns>();
 /** In-flight column reads per jobId so concurrent or timed-out turns never start duplicate storage reads/parses. */
-const inflightColumnReads = new Map<string, Promise<SavedResultColumns>>();
+const inflightColumnReads = new Map<string, InflightColumnEntry>();
 let cacheGeneration = 0;
 
 export function clearSavedResultColumnsCacheForTesting(): void {
@@ -94,6 +101,7 @@ export async function loadLatestResultColumns(
   const none: SavedResultColumns = { jobId: null, columns: [] };
   if (!admin || typeof admin.from !== "function") return none;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_COLUMNS_READ_TIMEOUT_MS;
+  const hasCallerTimeout = timeoutMs > 0 && Number.isFinite(timeoutMs);
   const epoch = cacheGeneration;
 
   const work = (async (): Promise<SavedResultColumns> => {
@@ -107,57 +115,91 @@ export async function loadLatestResultColumns(
       }
       if (hit) savedColumnsCache.delete(job.id);
 
-      const existing = inflightColumnReads.get(job.id);
-      if (existing) return await existing;
-
-      const readPromise = (async (): Promise<SavedResultColumns> => {
-        try {
-          const text = await readJobDatasetText(admin, job);
-          if (!text) {
-            if (job.endpoint_id === "agent-mission") {
-              const res = await deliveredColumnsFor(admin, job);
-              if (res.permanent && epoch === cacheGeneration) {
-                setCachedColumns(job.id, { at: Date.now(), columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) });
+      const startFresh = (): Promise<SavedResultColumns> => {
+        let entry!: InflightColumnEntry;
+        const promise = (async (): Promise<SavedResultColumns> => {
+          try {
+            const text = await readJobDatasetText(admin, job);
+            if (!text) {
+              if (job.endpoint_id === "agent-mission") {
+                const res = await deliveredColumnsFor(admin, job);
+                if (res.permanent && epoch === cacheGeneration) {
+                  setCachedColumns(job.id, { at: Date.now(), columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) });
+                }
+                return { jobId: job.id, columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) };
               }
-              return { jobId: job.id, columns: res.columns, ...(res.sheet ? { sheet: res.sheet } : {}) };
+              return { jobId: job.id, columns: [] };
             }
-            return { jobId: job.id, columns: [] };
-          }
 
-          if (Buffer.byteLength(text, "utf8") > DELIVERED_SHAPE_MAX_BYTES) {
-            if (epoch === cacheGeneration) setCachedColumns(job.id, { at: Date.now(), columns: [] });
-            return { jobId: job.id, columns: [] };
-          }
+            if (Buffer.byteLength(text, "utf8") > DELIVERED_SHAPE_MAX_BYTES) {
+              if (epoch === cacheGeneration) setCachedColumns(job.id, { at: Date.now(), columns: [] });
+              return { jobId: job.id, columns: [] };
+            }
 
-          const parsed = JSON.parse(text);
-          parsed.metadata = parsed.metadata && typeof parsed.metadata === "object" ? parsed.metadata : {};
-          const normalized = normalizeDataset(parsed, {
-            platform: job.platform || undefined,
-            title: parsed.metadata?.title || "نتائج",
-            jobId: job.id,
-            socialKind: inferSocialRowKind(job.endpoint_id, job.template_slug, job.capability_slug, job.platform),
-          });
-          const columns = (normalized.columns || []).slice(0, 60).map((key: string) => ({
-            key,
-            titleAr: normalized.codebook?.find((c: any) => c.field === key)?.titleAr || key,
-          }));
-          if (epoch === cacheGeneration) setCachedColumns(job.id, { at: Date.now(), columns });
-          return { jobId: job.id, columns };
-        } catch {
-          return none;
+            const parsed = JSON.parse(text);
+            parsed.metadata = parsed.metadata && typeof parsed.metadata === "object" ? parsed.metadata : {};
+            const normalized = normalizeDataset(parsed, {
+              platform: job.platform || undefined,
+              title: parsed.metadata?.title || "نتائج",
+              jobId: job.id,
+              socialKind: inferSocialRowKind(job.endpoint_id, job.template_slug, job.capability_slug, job.platform),
+            });
+            const columns = (normalized.columns || []).slice(0, 60).map((key: string) => ({
+              key,
+              titleAr: normalized.codebook?.find((c: any) => c.field === key)?.titleAr || key,
+            }));
+            if (epoch === cacheGeneration) setCachedColumns(job.id, { at: Date.now(), columns });
+            return { jobId: job.id, columns };
+          } catch {
+            return none;
+          }
+        })().finally(() => {
+          if (inflightColumnReads.get(job.id) === entry) inflightColumnReads.delete(job.id);
+        });
+        entry = { promise, at: Date.now() };
+        inflightColumnReads.set(job.id, entry);
+        return promise;
+      };
+
+      const existing = inflightColumnReads.get(job.id);
+      if (existing) {
+        const age = Date.now() - existing.at;
+        if (age <= INFLIGHT_MAX_AGE_MS) {
+          if (hasCallerTimeout) return await existing.promise;
+          const remaining = Math.max(0, INFLIGHT_MAX_AGE_MS - age);
+          if (remaining > 0) {
+            let ageTimer: ReturnType<typeof setTimeout> | undefined;
+            let raced: SavedResultColumns | typeof INFLIGHT_TIMED_OUT;
+            try {
+              raced = await Promise.race([
+                existing.promise,
+                new Promise<typeof INFLIGHT_TIMED_OUT>((resolve) => {
+                  ageTimer = setTimeout(() => resolve(INFLIGHT_TIMED_OUT), remaining);
+                }),
+              ]);
+            } finally {
+              if (ageTimer !== undefined) clearTimeout(ageTimer);
+            }
+            if (raced !== INFLIGHT_TIMED_OUT) return raced;
+            const afterHit = savedColumnsCache.get(job.id);
+            if (afterHit && Date.now() - afterHit.at < COLUMNS_CACHE_TTL_MS) {
+              return { jobId: job.id, columns: afterHit.columns, ...(afterHit.sheet ? { sheet: afterHit.sheet } : {}) };
+            }
+            const current = inflightColumnReads.get(job.id);
+            if (current && current !== existing && Date.now() - current.at <= INFLIGHT_MAX_AGE_MS) {
+              return await current.promise;
+            }
+          }
         }
-      })().finally(() => {
-        if (inflightColumnReads.get(job.id) === readPromise) inflightColumnReads.delete(job.id);
-      });
+      }
 
-      inflightColumnReads.set(job.id, readPromise);
-      return await readPromise;
+      return await startFresh();
     } catch {
       return none;
     }
   })();
 
-  if (!(timeoutMs > 0 && Number.isFinite(timeoutMs))) return work;
+  if (!hasCallerTimeout) return work;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

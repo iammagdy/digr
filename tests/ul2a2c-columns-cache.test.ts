@@ -244,4 +244,130 @@ describe("P2 / T2: savedResultColumns cache, timeout, size check, and structural
       ),
     ).toEqual(["المدينة"]);
   });
+
+  it("FIX1-N1 + G1-F: stale hung in-flight entry (>30s) is replaced; stale read settling late never deletes new entry so 3rd caller shares it", async () => {
+    vi.useFakeTimers();
+    const dataset = JSON.stringify({ rows: [{ company_name: "نيل", city: "القاهرة" }], metadata: {} });
+    const pending: Array<{ resolve: (res: any) => void; reject: (err: any) => void }> = [];
+    const supabase = fakeSupabase({
+      tables: {
+        jobs: [{ id: "job_inflight", user_id: "u1", conversation_id: "c_inf", status: "completed" }],
+        [MISSION_TABLE]: [],
+        messages: [],
+      },
+    });
+    let downloads = 0;
+    const deferredAdmin = {
+      downloads: () => downloads,
+      from: (t: string) => supabase.from(t),
+      storage: {
+        from: () => ({
+          download: () =>
+            new Promise((resolve, reject) => {
+              downloads++;
+              pending.push({ resolve, reject });
+            }),
+        }),
+      },
+    };
+    const makeOkBlob = () => ({
+      data: {
+        size: Buffer.byteLength(dataset, "utf8"),
+        text: async () => dataset,
+        arrayBuffer: async () => Buffer.from(dataset).buffer,
+      },
+      error: null,
+    });
+
+    // Call 1 hangs (download #1 pending at t=0)
+    const p1 = loadLatestResultColumns(deferredAdmin, { conversationId: "c_inf", userId: "u1" }, { timeoutMs: 0 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(downloads).toBe(1);
+
+    // At t=31s (> 30s INFLIGHT_MAX_AGE_MS), Call 2 starts a NEW read (#2) and replaces entry1
+    await vi.advanceTimersByTimeAsync(31_000);
+    const p2 = loadLatestResultColumns(deferredAdmin, { conversationId: "c_inf", userId: "u1" }, { timeoutMs: 0 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(downloads).toBe(2);
+
+    // Stale read #1 settles late (rejects without extra candidate-path downloads) while read #2 is STILL pending -> must NOT delete entry2!
+    pending[0]!.reject(new Error("late timeout"));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Call 3 joins while #2 is still pending -> MUST share #2 (downloads stays 2!)
+    const p3 = loadLatestResultColumns(deferredAdmin, { conversationId: "c_inf", userId: "u1" }, { timeoutMs: 0 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(downloads).toBe(2);
+
+    // Finish #2 with valid data -> both Call 2 and Call 3 receive columns
+    pending[1]!.resolve(makeOkBlob());
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(r1.columns).toEqual([]);
+    expect(r2.jobId).toBe("job_inflight");
+    expect(r2.columns.some((c) => c.key === "company_name")).toBe(true);
+    expect(r3).toEqual(r2);
+  });
+
+  it("G1-G: with timeoutMs=0, joining a hung not-yet-stale entry waits at most remaining age (30s - age) then starts a fresh read", async () => {
+    vi.useFakeTimers();
+    const dataset = JSON.stringify({ rows: [{ company_name: "نيل", city: "القاهرة" }], metadata: {} });
+    const supabase = fakeSupabase({
+      tables: {
+        jobs: [{ id: "job_g1g", user_id: "u1", conversation_id: "c_g1g", status: "completed" }],
+        [MISSION_TABLE]: [],
+        messages: [],
+      },
+    });
+    let downloads = 0;
+    const hungAdmin = {
+      downloads: () => downloads,
+      from: (t: string) => supabase.from(t),
+      storage: {
+        from: () => ({
+          download: () => {
+            downloads++;
+            if (downloads === 1) return new Promise(() => {}); // Hung permanently
+            return Promise.resolve({
+              data: {
+                size: Buffer.byteLength(dataset, "utf8"),
+                text: async () => dataset,
+                arrayBuffer: async () => Buffer.from(dataset).buffer,
+              },
+              error: null,
+            });
+          },
+        }),
+      },
+    };
+
+    // Call 1 starts hung download #1 at t=0 (speculative timeoutMs=15 returns empty quickly, entry remains)
+    const p1 = loadLatestResultColumns(hungAdmin, { conversationId: "c_g1g", userId: "u1" }, { timeoutMs: 15 });
+    await vi.advanceTimersByTimeAsync(20);
+    const r1 = await p1;
+    expect(r1).toEqual({ jobId: null, columns: [] });
+    expect(downloads).toBe(1);
+
+    // At t=20_000 (age ~ 20_015ms <= 30_000ms), Call 2 arrives with timeoutMs=0 (shaping turn)
+    await vi.advanceTimersByTimeAsync(20_000);
+    let settled = false;
+    const p2 = loadLatestResultColumns(hungAdmin, { conversationId: "c_g1g", userId: "u1" }, { timeoutMs: 0 }).then((v) => {
+      settled = true;
+      return v;
+    });
+
+    // At t=25_000 (still before 30s remaining age): waits on #1, no second download yet
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(settled).toBe(false);
+    expect(downloads).toBe(1);
+
+    // At t=30_050 (past remaining age): races out and triggers fresh download #2 -> settles with columns
+    await vi.advanceTimersByTimeAsync(5_050);
+    expect(settled).toBe(true);
+    expect(downloads).toBe(2);
+    const r2 = await p2;
+    expect(r2.jobId).toBe("job_g1g");
+    expect(r2.columns.some((c) => c.key === "company_name")).toBe(true);
+  });
 });

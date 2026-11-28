@@ -6,7 +6,7 @@ import { AGENT_BUCKET, MISSION_TABLE } from "../src/lib/agentMission/constants";
 import { deliveredShapedCsv, deliveredShapedXlsx, readDeliveredTable } from "../src/lib/agentMission/deliveredTable";
 import { readDeliveredWorkbook } from "../src/lib/agentMission/deliveredWorkbook";
 import { PROVIDER_LABELS } from "../src/lib/agentMission/providerLabels";
-import { encodeFileSpec } from "../src/lib/fileSpec";
+import { applySpecToRows, encodeFileSpec } from "../src/lib/fileSpec";
 import { NO_RELEASABLE_RESULT_AR } from "../src/lib/producedFormats";
 import { parseCsv } from "../src/lib/server/excelFromCsv";
 import { loadLatestResultTable } from "../src/lib/server/resultTable";
@@ -52,7 +52,10 @@ vi.mock("@/lib/supabase/server", () => {
             const bytes = state.objects.get(`${bucket}/${path}`);
             return bytes ? { data: new Blob([new Uint8Array(bytes)]) } : { error: { status: 404, message: "not found" } };
           },
-          upload: async () => ({ data: { path: "ok" }, error: null }),
+          upload: async (path: string, body: Buffer) => {
+            if (Buffer.isBuffer(body)) state.objects.set(`${bucket}/${path}`, body);
+            return { data: { path: "ok" }, error: null };
+          },
           createSignedUrl: async (path: string) => ({ data: { signedUrl: `https://fixture.example/${path}` } }),
         }),
       },
@@ -229,5 +232,66 @@ describe("P8 / T7: S8 security, scoping, zero-billable, and duplicate-row pins",
     const outWb = new ExcelJS.Workbook();
     await outWb.xlsx.load(xlsxBuf as unknown as ArrayBuffer);
     expect(outWb.worksheets[0]!.rowCount).toBe(3);
+  });
+
+  it("(8) G2-N2 legacy company-job contains parity: loadLatestResultTable + applySpecToRows equals /download CSV", async () => {
+    const payload = {
+      metadata: { entityType: "companies", title: "شركات" },
+      rows: [
+        { company_name: "ألفا", city: "القاهرة الجديدة" },
+        { company_name: "بيتا", city: "الجيزة" },
+        { company_name: "دلتا", city: "القاهرة" },
+      ],
+    };
+    const jobId = "job_g2n2_company";
+    state.job = { id: jobId, user_id: "u_pin", endpoint_id: "icypeas.companies.search", platform: "companies", status: "completed", charged_credits: 5, delivered_units: 3 };
+    state.mission = {};
+    state.objects.set(`results/u_pin/${jobId}/data.json`, Buffer.from(JSON.stringify(payload), "utf8"));
+
+    const supabase = fakeSupabase({
+      tables: {
+        jobs: [{ ...state.job, conversation_id: "c_g2n2" }],
+        messages: [],
+        missions: [],
+      },
+    });
+    const admin = {
+      from: (t: string) => supabase.from(t),
+      storage: {
+        from: (bucket: string) => ({
+          download: async (path: string) => {
+            const buf = state.objects.get(`${bucket}/${path}`);
+            if (!buf) return { data: null, error: { message: "not found", status: 404 } };
+            return { data: { size: buf.length, text: async () => buf.toString("utf8"), arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) }, error: null };
+          },
+        }),
+      },
+    };
+    const table = await loadLatestResultTable(admin, { conversationId: "c_g2n2", userId: "u_pin" });
+    expect(table).not.toBeNull();
+    const spec = { version: 1 as const, columns: ["company_name", "city"], filters: [{ column: "city", op: "contains" as const, value: "القاهرة" }] };
+    const chatRows = applySpecToRows(table!.rows, spec);
+    expect(chatRows).toHaveLength(2);
+
+    const specParam = encodeFileSpec(spec);
+    vi.stubGlobal("fetch", async (url: unknown) => {
+      const u = String(url);
+      const path = u.replace(/^https:\/\/fixture\.example\//, "");
+      const buf = state.objects.get(`results/${path}`);
+      if (!buf) return new Response("not found", { status: 404 });
+      return new Response(new Uint8Array(buf), { status: 200 });
+    });
+    try {
+      const dlRes = await GET(new NextRequest(`https://diger.test/api/jobs/${jobId}/download?stream=1&spec=${specParam}`), { params: Promise.resolve({ id: jobId }) });
+      expect(dlRes.status).toBe(200);
+      const outWb = new ExcelJS.Workbook();
+      await outWb.xlsx.load(await dlRes.arrayBuffer());
+      const ws = outWb.worksheets[0]!;
+      expect(ws.rowCount).toBe(chatRows.length + 1);
+      const col1 = Array.from({ length: ws.rowCount - 1 }, (_, i) => String(ws.getRow(i + 2).getCell(1).value));
+      expect(col1).toEqual(["ألفا", "دلتا"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
