@@ -137,7 +137,13 @@ describe("P1 / T1: resultTable", () => {
     expect(samples.email).toBeUndefined();
     expect(samples.phone).toBeUndefined();
     expect(samples.url).toBeUndefined();
-    expect(samples.desc).toBeUndefined();
+    expect(samples.desc).toBeDefined();
+    expect(samples.desc!.length).toBeLessThanOrEqual(2);
+    for (const s of samples.desc!) {
+      expect(s.length).toBeLessThanOrEqual(31);
+      expect(s.endsWith("…")).toBe(true);
+      expect(/[\u0000-\u001f\u007f«»]/.test(s)).toBe(false);
+    }
     expect(samples._relevance_reason).toBeUndefined();
   });
 

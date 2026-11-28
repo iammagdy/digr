@@ -9,7 +9,8 @@ import { AGENT_BUCKET, MISSION_TABLE } from "../src/lib/agentMission/constants";
 import { applySpecToRows, SHAPE_CHOICE_QUESTION_ID } from "../src/lib/fileSpec";
 import { readDeliveredTable } from "../src/lib/agentMission/deliveredTable";
 import { clearSavedResultColumnsCacheForTesting } from "../src/lib/server/savedResultColumns";
-import { NO_ROW_MATCHED_VALUES_AR, SHAPE_UNCLEAR_AR } from "../src/lib/shapeTurn";
+import { NO_ROW_MATCHED_VALUES_AR, SHAPE_UNCLEAR_AR, SORT_COLUMN_UNSURE_AR } from "../src/lib/shapeTurn";
+import * as resultTableMod from "../src/lib/server/resultTable";
 import { createChatDb } from "./helpers/chatSession";
 import { fakeSupabase } from "./helpers/fakeSupabase";
 
@@ -410,11 +411,12 @@ describe("P4 / T4: full chatHandler shaping flow (M1–M6, C1–C6, E1, E4/SF11,
     expect(wFail.supabase.writes.filter((x) => x.table === "missions" && x.op === "insert")).toHaveLength(1);
   });
 
-  it("E4 / SF11: logger spy + DB rows never contain cell/sample values (on samples path and failing-read path)", async () => {
+  it("E4 / SF11: logger spy + DB rows never contain cell/sample values (on short + long-text samples path and failing-read path)", async () => {
     const secretCell = "قيمةعميلسرية٩٨٧٦";
+    const secretLong = "قيمةنصسريةطويلة٥٤٣٢";
     const payload = {
       metadata: { entityType: "companies", title: "شركات" },
-      rows: [{ company_name: secretCell, city: "القاهرة", location: "Cairo" }],
+      rows: [{ company_name: secretCell, city: "القاهرة", location: "Cairo", description: `${secretLong} ` + "تفصيل ".repeat(20) }],
     };
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
@@ -429,6 +431,7 @@ describe("P4 / T4: full chatHandler shaping flow (M1–M6, C1–C6, E1, E4/SF11,
     await w.ask("رتبهم زي ما تحب");
     expect(w.shapingCalls()).toHaveLength(1);
     expect(w.shapingCalls()[0]!.system).toContain(secretCell);
+    expect(w.shapingCalls()[0]!.system).toContain(secretLong);
 
     // Also failing storage read path
     const wErr = createFlowWorld({
@@ -441,9 +444,11 @@ describe("P4 / T4: full chatHandler shaping flow (M1–M6, C1–C6, E1, E4/SF11,
       .flatMap((s) => s.mock.calls.flat().map((x) => (typeof x === "string" ? x : JSON.stringify(x))))
       .join("\n");
     expect(allLogged).not.toContain(secretCell);
+    expect(allLogged).not.toContain(secretLong);
     const { data: u1 } = await w.supabase.from("llm_usage").select("*");
     const { data: u2 } = await wErr.supabase.from("llm_usage").select("*");
     expect(JSON.stringify(u1)).not.toContain(secretCell);
+    expect(JSON.stringify(u1)).not.toContain(secretLong);
     expect(JSON.stringify(u2)).not.toContain(secretCell);
   });
 
@@ -502,4 +507,150 @@ describe("P4 / T4: full chatHandler shaping flow (M1–M6, C1–C6, E1, E4/SF11,
     expect(r2.outputType).toBe("agent_mission");
     expect(w.downloads()).toBe(1);
   });
+});
+
+const WIDE_19_TITLES = [
+  "النص", "الحساب", "الرابط", "تاريخ النشر", "الإعجابات", "التعليقات",
+  "المشاركات", "المشاهدات", "النوع", "اللغة", "الدولة", "المدينة",
+  "التصنيف", "الكلمات المفتاحية", "المصدر", "المتابعين", "التوثيق", "اسم الشركة", "الوصف المختصر",
+];
+
+async function makeWide19Workbook(): Promise<Buffer> {
+  const post1 = "منشور تفصيلي أول عن خدمات الشحن الدولي والتخليص الجمركي للشركات والمصانع في المنطقة ";
+  const post2 = "تقرير ثانٍ حول حلول التخزين المبرد وإدارة سلاسل الإمداد والتوزيع اليومي في مصر ";
+  const makeRow = (post: string, acct: string, date: string, city: string) => [
+    post + post, acct, "https://example.com/p", date, 10, 2, 1, 100, "منشور", "العربية", "مصر", city, "تجارة", "شحن", "موقع", 500, "نعم", acct, "وصف قصير",
+  ];
+  return makeWorkbook([
+    {
+      name: "المنشورات",
+      rows: [
+        WIDE_19_TITLES,
+        makeRow(post1, "حساب١", "2026-11-01", "القاهرة"),
+        makeRow(post1, "حساب٢", "2026-11-02", "الجيزة"),
+        makeRow(post2, "حساب٣", "2026-11-03", "القاهرة"),
+        makeRow(post2, "حساب٤", "2026-11-04", "الجيزة"),
+        makeRow(post1, "حساب٥", "2026-11-05", "القاهرة"),
+        makeRow(post2, "حساب٦", "2026-11-06", "الجيزة"),
+      ],
+    },
+  ]);
+}
+
+describe("UL2a-2d wide file (T2: W1–W4, G1-H)", () => {
+  beforeEach(() => {
+    clearBriefCacheForTesting();
+    clearSavedResultColumnsCacheForTesting();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no network in test"); }));
+  });
+  afterEach(() => {
+    setChatModelForTesting(null);
+    clearSavedResultColumnsCacheForTesting();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("W1 + W4 + G1-H: wide 19-col file shows [long text] + «…» + 3 prompt lines, accepts groupBy:null, and calls columnProfile once", async () => {
+    const wb = await makeWide19Workbook();
+    const profileSpy = vi.spyOn(resultTableMod, "columnProfile");
+    const w = createFlowWorld({
+      workbookBytes: wb,
+      decide: () => ({ type: "other", file_turn: "shape" }),
+      shape: (input) => {
+        expect(input.system).toContain("- النص [long text]: «");
+        expect(input.system).toContain("…»");
+        expect(input.system).toContain("A column marked [long text] holds free text");
+        expect(input.system).toContain('Put "columns" in spec only when the customer asked to keep only some columns');
+        expect(input.system).toContain("Sort by the column the customer named, never by a different one");
+        return {
+          kind: "shape",
+          spec: {
+            columns: WIDE_19_TITLES,
+            filters: [],
+            sortBy: [{ column: "النص", direction: "desc" }],
+            groupBy: null,
+          },
+          named: [{ said: "النص", column: "النص", use: "column" }],
+        };
+      },
+    });
+    const res = await w.ask("ممكن تطلعلي الملف مترتب على حسب النص من الآخر للأول؟");
+    expect(res.fileShape).toBeDefined();
+    expect(res.fileShape.spec.sortBy).toEqual([{ column: "col_1", direction: "desc" }]);
+    expect(res.contentAr).not.toContain("لم أفهم");
+    expect(w.decideCalls()).toHaveLength(1);
+    expect(w.shapingCalls()).toHaveLength(1);
+    expect(profileSpy).toHaveBeenCalledTimes(1);
+    await w.assertNothingCharged(res);
+  });
+
+  it("W2 & W2b: repairs 1x1 sort mismatch (تاريخ النشر -> النص desc); asks ONE card on ambiguous 2-named sort conflict", async () => {
+    const wb = await makeWide19Workbook();
+    const wRepair = createFlowWorld({
+      workbookBytes: wb,
+      decide: () => ({ type: "other", file_turn: "shape" }),
+      shape: () => ({
+        kind: "shape",
+        spec: { sortBy: [{ column: "تاريخ النشر", direction: "desc" }] },
+        named: [{ said: "النص", column: "النص", use: "column" }],
+      }),
+    });
+    const rRepair = await wRepair.ask("ممكن تطلعلي الملف مترتب على حسب النص من الآخر للأول؟");
+    expect(rRepair.fileShape?.spec?.sortBy).toEqual([{ column: "col_1", direction: "desc" }]);
+    expect(wRepair.decideCalls()).toHaveLength(1);
+    expect(wRepair.shapingCalls()).toHaveLength(1);
+    await wRepair.assertNothingCharged(rRepair);
+
+    const wAsk = createFlowWorld({
+      workbookBytes: wb,
+      decide: () => ({ type: "other", file_turn: "shape" }),
+      shape: () => ({
+        kind: "shape",
+        spec: { sortBy: [{ column: "تاريخ النشر", direction: "desc" }] },
+        named: [
+          { said: "النص", column: "النص", use: "column" },
+          { said: "المدينة", column: "المدينة", use: "column" },
+        ],
+      }),
+    });
+    const rAsk = await wAsk.ask("ممكن تطلعلي الملف مترتب من الآخر للأول على حسب النص أو المدينة؟");
+    expect(rAsk.fileShape).toBeUndefined();
+    expect(rAsk.outputType).toBe("ask_clarification");
+    expect(rAsk.contentAr).toBe(SORT_COLUMN_UNSURE_AR);
+    expect(rAsk.clarificationItems[0].options.slice(0, 2)).toEqual(["النص", "المدينة"]);
+    expect(wAsk.decideCalls()).toHaveLength(1);
+    expect(wAsk.shapingCalls()).toHaveLength(1);
+    await wAsk.assertNothingCharged(rAsk);
+  });
+
+  it("W3: vague text never offers «قسّم الملف شيت لكل النص»; over-cap header-only agent file offers no split option", async () => {
+    const wb = await makeWide19Workbook();
+    const wWide = createFlowWorld({
+      workbookBytes: wb,
+      decide: () => ({ type: "other", file_turn: "unclear" }),
+    });
+    const rWide = await wWide.ask("رتبهم زي ما تحب");
+    expect(rWide.outputType).toBe("ask_clarification");
+    const optsWide: string[] = rWide.clarificationItems[0].options;
+    expect(optsWide.some((o) => o.includes("قسّم الملف شيت لكل النص"))).toBe(false);
+    expect(optsWide.some((o) => o.includes("قسّم الملف شيت لكل"))).toBe(true);
+    await wWide.assertNothingCharged(rWide);
+
+    // Header-only agent file (20,001 rows exceeds row cap in loadLatestResultTable -> table null, shapingSheet present)
+    const manyRows: Array<Array<string | number>> = [
+      ["النص", "المدينة"],
+      ...Array.from({ length: resultTableMod.RESULT_VALUES_MAX_ROWS + 1 }, (_, i) => [`بوست ${i}`, "القاهرة"]),
+    ];
+    const overCapWb = await makeWorkbook([{ name: "المنشورات", rows: manyRows }]);
+    const wOver = createFlowWorld({
+      workbookBytes: overCapWb,
+      decide: () => ({ type: "other", file_turn: "unclear" }),
+    });
+    const rOver = await wOver.ask("رتبهم زي ما تحب");
+    expect(rOver.outputType).toBe("ask_clarification");
+    const optsOver: string[] = rOver.clarificationItems[0].options;
+    expect(optsOver.some((o) => o.startsWith("قسّم"))).toBe(false);
+    expect(optsOver).toEqual(["رتب الملف حسب النص", "رتب الملف حسب المدينة"]);
+    await wOver.assertNothingCharged(rOver);
+  }, 15_000);
 });

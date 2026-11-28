@@ -11,7 +11,8 @@ export const RESULT_VALUES_MAX_PER_COLUMN = 2_000;
 export const RESULT_VALUE_MAX_CHARS = 80;
 export const SAMPLE_VALUE_MAX_CHARS = 30;
 export const SAMPLE_VALUES_MAX_PER_COLUMN = 4;
-const LONG_TEXT_P90_CHARS = 80;
+export const LONG_TEXT_P90_CHARS = 80;
+const LONG_TEXT_SAMPLES_MAX_PER_COLUMN = 2;
 
 export type ValueForm = "url" | "email" | "number" | "text";
 
@@ -26,6 +27,7 @@ export interface ColumnProfileEntry {
   nonEmpty: number;
   distinct: number;
   form: ValueForm;
+  p90Len: number;
 }
 
 /**
@@ -114,7 +116,7 @@ export function distinctValues(table: Pick<ResultTable, "columns" | "rows">): Re
   return out;
 }
 
-/** Structural profile per visible column: non-empty count, distinct value count, and dominant value form. */
+/** Structural profile per visible column: non-empty count, distinct value count, dominant value form, and trimmed p90 length. */
 export function columnProfile(table: Pick<ResultTable, "columns" | "rows">): Record<string, ColumnProfileEntry> {
   const profile: Record<string, ColumnProfileEntry> = {};
   const rows = table.rows.slice(0, RESULT_VALUES_MAX_ROWS);
@@ -122,6 +124,7 @@ export function columnProfile(table: Pick<ResultTable, "columns" | "rows">): Rec
     if (isInternalColumnKey(col.key)) continue;
     let nonEmpty = 0;
     const seen = new Set<string>();
+    const lengths: number[] = [];
     const forms: Record<ValueForm, number> = { url: 0, email: 0, number: 0, text: 0 };
     for (const row of rows) {
       const v = row?.[col.key];
@@ -129,6 +132,7 @@ export function columnProfile(table: Pick<ResultTable, "columns" | "rows">): Rec
       const s = String(v).trim();
       if (!s) continue;
       nonEmpty++;
+      lengths.push(s.length);
       seen.add(s);
       forms[valueForm(typeof v === "number" ? v : s)]++;
     }
@@ -137,18 +141,21 @@ export function columnProfile(table: Pick<ResultTable, "columns" | "rows">): Rec
       const ranked = (["url", "email", "number", "text"] as ValueForm[]).sort((a, b) => forms[b] - forms[a]);
       if (ranked[0] !== "text" && forms[ranked[0]] * 2 >= nonEmpty) form = ranked[0];
     }
-    profile[col.key] = { nonEmpty, distinct: seen.size, form };
+    lengths.sort((a, b) => a - b);
+    const p90Len = lengths.length === 0 ? 0 : (lengths[Math.min(lengths.length - 1, Math.floor(0.9 * (lengths.length - 1)))] ?? 0);
+    profile[col.key] = { nonEmpty, distinct: seen.size, form, p90Len };
   }
   return profile;
 }
 
-/** Keys structurally suitable for sheet-per-value splitting: text form, 2..maxSheets distinct values, <= ceil(0.8 * nonEmpty). */
+/** Keys structurally suitable for sheet-per-value splitting: short text form (p90Len <= 80), 2..maxSheets distinct values, <= ceil(0.8 * nonEmpty). */
 export function groupableKeys(profile: Record<string, ColumnProfileEntry>): Set<string> {
   const keys = new Set<string>();
   for (const [key, entry] of Object.entries(profile)) {
     if (isInternalColumnKey(key)) continue;
     if (
       entry.form === "text" &&
+      entry.p90Len <= LONG_TEXT_P90_CHARS &&
       entry.nonEmpty >= 2 &&
       entry.distinct >= 2 &&
       entry.distinct <= FILE_SPEC_LIMITS.maxSheets &&
@@ -160,43 +167,85 @@ export function groupableKeys(profile: Record<string, ColumnProfileEntry>): Set<
   return keys;
 }
 
-function cleanSampleValue(raw: unknown): string {
+/** Visible text keys whose trimmed p90 length exceeds LONG_TEXT_P90_CHARS (excluding internal, email, url, number/phone columns). */
+export function longTextKeys(profile: Record<string, ColumnProfileEntry>): Set<string> {
+  const keys = new Set<string>();
+  for (const [key, entry] of Object.entries(profile)) {
+    if (isInternalColumnKey(key)) continue;
+    if (entry.nonEmpty > 0 && entry.form === "text" && entry.p90Len > LONG_TEXT_P90_CHARS) {
+      keys.add(key);
+    }
+  }
+  return keys;
+}
+
+function normalizeSampleText(raw: unknown): string {
   return String(raw ?? "")
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/[«»]/g, "")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, SAMPLE_VALUE_MAX_CHARS)
     .trim();
 }
 
+function cleanSampleValue(raw: unknown): string {
+  return normalizeSampleText(raw).slice(0, SAMPLE_VALUE_MAX_CHARS).trim();
+}
+
+function cleanLongSampleValue(raw: string): string {
+  const normalized = normalizeSampleText(raw);
+  if (!normalized) return "";
+  if (normalized.length <= SAMPLE_VALUE_MAX_CHARS) return normalized;
+  const cut = normalized.slice(0, SAMPLE_VALUE_MAX_CHARS).trim();
+  return cut ? `${cut}…` : "";
+}
+
+function hasUnsafeLongTextSample(raw: string): boolean {
+  return raw.includes("@") || raw.includes("://") || /[\d\u0660-\u0669]{7,}/.test(raw);
+}
+
 /**
- * Most frequent sanitized sample values per eligible visible column (up to 4 per column, <= 30 chars each).
- * Excludes internal columns, email/url/number/phone-form columns, and long-text columns (p90 > 80 chars).
+ * Sample values per eligible visible column:
+ * - Short text columns (p90 <= 80): up to 4 most frequent cleaned values (<= 30 chars each).
+ * - Long-text columns (p90 > 80): first 2 distinct non-empty safe cells in row order (skipping @, ://, or 7+ digits; <= 30 chars + "…").
+ * Excludes internal columns and email/url/number/phone-form columns.
  */
-export function sampleValues(table: Pick<ResultTable, "columns" | "rows">): Record<string, string[]> {
-  const profile = columnProfile(table);
+export function sampleValues(
+  table: Pick<ResultTable, "columns" | "rows">,
+  existingProfile?: Record<string, ColumnProfileEntry>,
+): Record<string, string[]> {
+  const profile = existingProfile ?? columnProfile(table);
   const rows = table.rows.slice(0, RESULT_VALUES_MAX_ROWS);
   const out: Record<string, string[]> = {};
   for (const col of table.columns) {
     if (isInternalColumnKey(col.key)) continue;
     const prof = profile[col.key];
     if (!prof || prof.nonEmpty === 0 || prof.form !== "text") continue;
-    const lengths: number[] = [];
+    if (prof.p90Len > LONG_TEXT_P90_CHARS) {
+      const seen = new Set<string>();
+      const picked: string[] = [];
+      for (const row of rows) {
+        const v = row?.[col.key];
+        if (v === null || v === undefined || typeof v === "object") continue;
+        const raw = String(v).trim();
+        if (!raw || hasUnsafeLongTextSample(raw)) continue;
+        const cleaned = cleanLongSampleValue(raw);
+        if (!cleaned || seen.has(cleaned)) continue;
+        seen.add(cleaned);
+        picked.push(cleaned);
+        if (picked.length >= LONG_TEXT_SAMPLES_MAX_PER_COLUMN) break;
+      }
+      if (picked.length > 0) out[col.key] = picked;
+      continue;
+    }
     const counts = new Map<string, number>();
     for (const row of rows) {
       const v = row?.[col.key];
       if (v === null || v === undefined || typeof v === "object") continue;
       const raw = String(v).trim();
       if (!raw) continue;
-      lengths.push(raw.length);
       const cleaned = cleanSampleValue(raw);
       if (cleaned) counts.set(cleaned, (counts.get(cleaned) ?? 0) + 1);
     }
-    if (lengths.length === 0) continue;
-    lengths.sort((a, b) => a - b);
-    const p90 = lengths[Math.min(lengths.length - 1, Math.floor(0.9 * (lengths.length - 1)))]!;
-    if (p90 > LONG_TEXT_P90_CHARS) continue;
     const sorted = [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, SAMPLE_VALUES_MAX_PER_COLUMN)
