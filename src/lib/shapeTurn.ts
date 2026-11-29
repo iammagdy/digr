@@ -20,8 +20,10 @@ import {
   shapeQuestionForSpec,
   unsupportedFileEdit,
   validateFileSpec,
+  SHAPE_QUESTION_IDS,
   type DatasetColumn,
   type FileSpec,
+  type PendingShapeSpec,
 } from "./fileSpec";
 import { columnChoicesAr } from "./server/savedResultColumns";
 import { LONG_TEXT_P90_CHARS, valueForm, type ColumnProfileEntry, type ResultTable } from "./server/resultTable";
@@ -140,12 +142,14 @@ export function isFileShapingTurnFor(input: { shapeAnswer: ShapeAnswer; looksSha
 }
 
 // ---------------------------------------------------------------------------------------------------------------- UL2a-2b: who decides that a turn is about the open file
-export interface FileTurnDecision { source: string; fileTurn?: "shape" | "unclear" | "request" }
+export interface FileTurnDecision { source: string; fileTurn?: "shape" | "unclear" | "request" | "ask" }
 export interface FileTurnRoute {
   /** the turn is about the open result file (the shaping branch of the handler takes it) */
   shaping: boolean;
   /** the model could not tell what is wanted: ONE question with options built from the real columns */
   unclear: boolean;
+  /** UL2a-2h: present (true) only when the message is a question about the open file itself (how many results, which columns): answered by code from the file's own facts */
+  ask?: true;
   by: "model" | "reader";
 }
 
@@ -159,6 +163,7 @@ export function routeFileTurn(input: { readerSaysShaping: boolean; decision: Fil
   if (!d || d.source !== "model") return { shaping: input.readerSaysShaping, unclear: false, by: "reader" };
   if (d.fileTurn === "shape") return { shaping: true, unclear: false, by: "model" };
   if (d.fileTurn === "unclear") return { shaping: true, unclear: true, by: "model" };
+  if (d.fileTurn === "ask") return { shaping: true, unclear: false, ask: true, by: "model" };
   return { shaping: false, unclear: false, by: "model" };
 }
 
@@ -207,6 +212,40 @@ export function buildUnclearShapeReply(input: { columns: DatasetColumn[]; previo
   };
 }
 
+// ---------------------------------------------------------------------------------------------------------------- UL2a-2h: a question about the open file, answered from the file
+/** The number of columns in correct Arabic («عمود واحد»، «عمودان»، «٥ أعمدة»، «١١ عمودًا»). */
+export function columnsCountAr(n: number): string {
+  if (n === 1) return "عمود واحد";
+  if (n === 2) return "عمودان";
+  if (n >= 3 && n <= 10) return `${toArabicDigits(n)} أعمدة`;
+  return `${toArabicDigits(n)} عمودًا`;
+}
+
+/**
+ * The answer to a question about the open file itself («الملف فيه كام نتيجة؟»): every number is counted by code from the file (the rows of the delivered table, the visible columns), never written by a model and never a price.
+ * `table` is null when the rows could not be read: the count is then not said, only the columns. `customBuilt` marks a conversation where a custom file was already built, referring to the original delivered file.
+ */
+export function fileFactsAnswerAr(input: { table: Pick<ResultTable, "rows" | "sheet"> | null; columns: DatasetColumn[]; customBuilt?: boolean }): string {
+  const visible = input.columns.filter((c) => !isInternalColumnKey(c.key));
+  // a title the product's own text check refuses (a Latin word, «سجل» or «صف») is not quoted; it still counts
+  const titles = columnChoicesAr(visible, 10).filter((t) => checkCustomerText(t, { maxChars: 80 }).issues.length === 0).map((t) => `«${t}»`).join("، ");
+  const tail = "ويمكنني ترتيبه أو تصفيته أو تقسيمه إلى شيتات أو الاحتفاظ بأعمدة معينة منه، ولن يُخصم أي رصيد.";
+  const columnsPart = `${columnsCountAr(new Set(visible.map((c) => c.titleAr)).size)}${titles ? `، منها: ${titles}` : ""}`;
+  if (!input.table) return `لا أستطيع عدّ النتائج في ${input.customBuilt ? "الملف الأصلي" : "ملفك"} الآن. فيه ${columnsPart}. ${tail}`;
+  const sheetNote = input.table.sheet && input.table.sheet.count > 1 ? SHEET_SENTENCE_AR(input.table.sheet.name, input.table.sheet.count) : "";
+  const fileLead = input.customBuilt ? "الملف الأصلي فيه" : "ملفك فيه";
+  return `${fileLead} ${resultsCountAr(input.table.rows.length)}، و${columnsPart}.${sheetNote} ${tail}`;
+}
+
+/** UL2a-2h: the spec kept with a question card (`plan.shapePending` of the card's message row), or null when the row holds none or a malformed one. The strict schema re-checks it; the column names are checked again when the answer is built. */
+export function shapePendingFromPlan(plan: unknown): PendingShapeSpec | null {
+  const stored = (plan as { shapePending?: { questionId?: unknown; spec?: unknown; replace?: unknown } } | null | undefined)?.shapePending;
+  if (!stored || typeof stored.questionId !== "string" || !(SHAPE_QUESTION_IDS as readonly string[]).includes(stored.questionId) || stored.questionId === "shape_choice_required") return null;
+  const replace = typeof stored.replace === "string" ? stored.replace.trim().slice(0, FILE_SPEC_LIMITS.maxColumnNameLength) : "";
+  const spec = FileSpecSchema.safeParse(stored.spec);
+  return spec.success && replace ? { questionId: stored.questionId as PendingShapeSpec["questionId"], spec: spec.data, replace } : null;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- S3: columns unreadable
 /** The fixed reply of a shaping turn whose result's columns cannot be read (null: the turn goes on). */
 export function shapingBlockedReplyFor(input: { isTestSearchScenario: boolean; isFileShapingTurn: boolean; columnCount: number }): string | null {
@@ -235,6 +274,8 @@ export function buildCodeShapeOutputs(input: {
   shapeAnswer: ShapeAnswer;
   message: string;
   rawUserHistoryTexts: string[];
+  /** UL2a-2h: the spec kept with the question card this message answers (null: none) */
+  previousShapePending?: PendingShapeSpec | null;
 }): CodeShapeOutputs {
   const { shapingText, shapingColumns, shapeAnswer } = input;
   // «Sheet per X» about a delivered file is read by code against the file's REAL columns: no model call and no guessing.
@@ -249,7 +290,7 @@ export function buildCodeShapeOutputs(input: {
   if (shapeAnswer && !input.isTestSearchScenario && !input.testScenario) {
     const originalText = [...input.rawUserHistoryTexts].reverse().find((text) => text && text !== input.message && !shapeAnswerFromMessage(text) && isFileShapingMessage(formatClarificationMessageForAssistant(text)));
     const resolution = shapingColumns.length > 0
-      ? resolveShapeAnswer({ questionId: shapeAnswer.questionId, value: shapeAnswer.value, originalText, columns: shapingColumns })
+      ? resolveShapeAnswer({ questionId: shapeAnswer.questionId, value: shapeAnswer.value, originalText, columns: shapingColumns, pending: input.previousShapePending ?? null })
       : { ok: false as const, errorAr: SHAPE_ANSWER_NO_COLUMNS_AR };
     if (resolution.ok) {
       shapeAnswerOutput = { type: "shape_file", replyAr: "تمام", spec: resolution.spec };
@@ -433,7 +474,7 @@ export function resolveValueTerms(input: {
 
 export type ShapedOutputCheck =
   | { kind: "ok"; spec: FileSpec }
-  | { kind: "question"; output: any; finalContentAr: string; item: any; questions: string[]; missing: string[]; closestUsed: boolean; namedProblem: boolean }
+  | { kind: "question"; output: any; finalContentAr: string; item: any; questions: string[]; missing: string[]; closestUsed: boolean; namedProblem: boolean; /** UL2a-2h: the model's spec, kept with the card (see PendingShapeSpec) */ pending?: PendingShapeSpec }
   | { kind: "answer"; output: any; finalContentAr: string; missing: string[]; closestUsed: boolean; namedProblem: boolean };
 
 /** Builds verified «فلتر الملف على <title> يساوي <value>» options that round-trip cleanly through the deterministic reader. */
@@ -530,6 +571,56 @@ function questionForSubstitutedColumn(spec: unknown, title: string, columns: Dat
   return null;
 }
 
+/** Unicode code points for the single-letter Arabic proclitics (waw, ba, lam, fa, kaf) used in S1 and S6 prefix folding. */
+const JOINED_PREFIX_CODES = new Set([0x0648, 0x0628, 0x0644, 0x0641, 0x0643]);
+const stripOneJoinedPrefix = (token: string, minLength: number): string =>
+  token.length >= minLength && JOINED_PREFIX_CODES.has(token.charCodeAt(0)) ? foldColumnName(token.slice(1)) : "";
+
+/** True when the folded text holds the folded title as a whole word or phrase (including after S1 one-letter joined prefix stripping). Spelling only: no list of words. */
+function textMentionsTitle(foldedText: string, foldedTitle: string): boolean {
+  if (!foldedTitle) return false;
+  if (foldedTitle.includes(" ")) {
+    if (` ${foldedText} `.includes(` ${foldedTitle} `)) return true;
+    const stripped = foldedText.split(" ").map((token) => stripOneJoinedPrefix(token, 3) || token).join(" ");
+    return ` ${stripped} `.includes(` ${foldedTitle} `);
+  }
+  return foldedText
+    .split(" ")
+    .some((token) => token === foldedTitle || (token.length - foldedTitle.length <= 3 && token.length > foldedTitle.length && token.endsWith(foldedTitle)));
+}
+
+/** The keys of the visible columns the CUSTOMER named: the model's own `named` entries (use «column») and every column whose title is a whole word or phrase of the customer's text. */
+export function customerNamedColumnKeys(input: { named: NamedColumn[] | undefined; columns: DatasetColumn[]; customerText?: string }): Set<string> {
+  const visible = input.columns.filter((c) => !isInternalColumnKey(c.key));
+  const keys = new Set<string>();
+  for (const entry of input.named ?? []) {
+    if (entry.use === "value" || entry.use === "file") continue;
+    const resolved = (entry.column ? resolveColumn(entry.column, visible) : null) ?? resolveColumn(entry.said, visible);
+    if (resolved) keys.add(resolved.key);
+  }
+  const text = input.customerText ? foldColumnName(input.customerText) : "";
+  if (text) for (const c of visible) if (textMentionsTitle(text, foldColumnName(c.titleAr))) keys.add(c.key);
+  return keys;
+}
+
+/**
+ * UL2a-2h (3b): a column selection the shaping MODEL wrote is kept only when the customer named at least one of the columns it keeps (their own words or the model's `named`, resolved to real columns). «أول ٣» alone is a limit:
+ * a model that also keeps 5 of the file's columns has removed data nobody asked to remove. An empty list and a list of every column change nothing. Returns the spec without `columns` when the selection is not the customer's.
+ */
+export function dropUnrequestedColumns(input: { spec: unknown; named: NamedColumn[] | undefined; columns: DatasetColumn[]; customerText?: string }): { spec: unknown; dropped: boolean } {
+  const parsed = FileSpecSchema.safeParse(input.spec);
+  if (!parsed.success || parsed.data.columns === undefined) return { spec: input.spec, dropped: false };
+  const visible = input.columns.filter((c) => !isInternalColumnKey(c.key));
+  // a name the file does not have is not a selection of real columns: it stays, and the usual question about the missing column follows
+  if (parsed.data.columns.some((c) => !resolveColumn(c, visible))) return { spec: input.spec, dropped: false };
+  const selected = new Set(parsed.data.columns.map((c) => resolveColumn(c, visible)?.key).filter((k): k is string => Boolean(k)));
+  const named = customerNamedColumnKeys({ named: input.named, columns: visible, customerText: input.customerText });
+  const requested = [...selected].some((k) => named.has(k));
+  if (selected.size > 0 && selected.size < visible.length && requested) return { spec: input.spec, dropped: false };
+  const { columns: _omit, ...rest } = parsed.data;
+  return { spec: rest, dropped: true };
+}
+
 export type SortAlignment =
   | { kind: "same" }
   | { kind: "repaired"; spec: FileSpec }
@@ -602,6 +693,8 @@ export function validateShapedOutput(
     table?: { has(key: string, foldedTerm: string): boolean };
     groupable?: ReadonlySet<string>;
     customerText?: string;
+    /** UL2a-2h: the output was written by the shaping MODEL (not read by code): its column selection is checked against the customer's words */
+    modelBuilt?: boolean;
   } = {},
 ): ShapedOutputCheck | null {
   if (output.type !== "shape_file" || shapingColumns.length === 0) return null;
@@ -621,7 +714,9 @@ export function validateShapedOutput(
       })
     : null;
   const named = valued ? valued.named : output.named;
-  const specIn = valued ? valued.spec : output.spec;
+  const specValued = valued ? valued.spec : output.spec;
+  const trimmed = opts.modelBuilt ? dropUnrequestedColumns({ spec: specValued, named, columns: visible, customerText: opts.customerText }) : { spec: specValued, dropped: false };
+  const specIn = trimmed.spec;
   const problems = namedColumnProblems(named, visible);
   const checked = validateFileSpec(specIn, visible);
   if (problems.length === 0 && checked.ok) {
@@ -650,7 +745,7 @@ export function validateShapedOutput(
         checked.spec.groupBy ||
         checked.spec.limit !== undefined,
     );
-    if (valued?.droppedFileTerm && !changesSomething) {
+    if ((valued?.droppedFileTerm || trimmed.dropped) && !changesSomething) {
       return {
         kind: "answer",
         finalContentAr: SHAPE_NOT_UNDERSTOOD_AR,
@@ -682,6 +777,8 @@ export function validateShapedOutput(
     const choices = columnChoicesAr(visible, 8, shapeQuestion.id === "shape_column_required", preferred, opts.groupable);
     const question = { id: shapeQuestion.id, text: shapeQuestion.textAr, question: shapeQuestion.textAr, type: "single" as const, options: choices, allowOther: false };
     const finalContentAr = lineAr ? `${lineAr} اختر من الأعمدة الأقرب له في الخيارات أدناه.` : `${withoutChooseTail((checked as { errorAr: string }).errorAr)} الأعمدة المتاحة في ملفك مذكورة أدناه، ولن يُخصم أي رصيد.`;
+    const replace = problems.length > 0 ? substituted?.column ?? null : (shapeQuestionForSpec(specIn as any, visible)?.unknownName ?? null);
+    const pending = parsedSpec.success && replace && (SHAPE_QUESTION_IDS as readonly string[]).includes(shapeQuestion.id) ? { questionId: shapeQuestion.id as PendingShapeSpec["questionId"], spec: parsedSpec.data, replace } : null;
     return {
       kind: "question",
       item: question,
@@ -691,6 +788,7 @@ export function validateShapedOutput(
       missing: missingNames,
       closestUsed,
       namedProblem: problems.length > 0,
+      ...(pending ? { pending } : {}),
     };
   }
   const listed = columnChoicesAr(visible, 10, false, preferred).map((c) => `«${c}»`).join("، ");
@@ -790,6 +888,28 @@ export function resultsCountAr(n: number): string {
   return `${toArabicDigits(n)} نتيجة`;
 }
 
+/** UL2a-2h: more than half of the column's non-empty cells are one token that carries a digit: a code, an identifier or a reference, never a place or a status. */
+export function isCodeLikeColumn(rows: Array<Record<string, any>>, key: string): boolean {
+  let cells = 0;
+  let codes = 0;
+  for (const row of rows) {
+    const v = row?.[key];
+    if (v === null || v === undefined || typeof v === "object") continue;
+    const text = String(v).trim();
+    if (!text) continue;
+    cells++;
+    let digit = false;
+    let space = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if ((c >= 0x30 && c <= 0x39) || (c >= 0x660 && c <= 0x669)) digit = true;
+      else if (c === 0x20 || c === 0x09 || c === 0xa0) space = true;
+    }
+    if (digit && !space) codes++;
+  }
+  return cells > 0 && codes * 2 > cells;
+}
+
 function foldCellForPrefixCheck(value: string): string {
   return String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 }
@@ -802,15 +922,19 @@ export function applyWidenedTextFilters(input: {
   rows: Array<Record<string, any>>;
   profile: Record<string, ColumnProfileEntry> | null;
   columns: DatasetColumn[];
+  /** UL2a-2h: the shaping model says the customer asked for an exact match: nothing is widened */
+  exact?: boolean;
 }): { spec: FileSpec; widened: WidenedFilterInfo[] } {
   const filters = input.spec.filters;
-  if (!filters?.length || !input.profile) return { spec: input.spec, widened: [] };
+  if (!filters?.length || !input.profile || input.exact === true) return { spec: input.spec, widened: [] };
   const widened: WidenedFilterInfo[] = [];
   const next = filters.map((f) => {
     if (f.op !== "equals" || typeof f.value !== "string" || valueForm(f.value) !== "text") return f;
     const col = resolveColumn(f.column, input.columns);
     const entry = col ? input.profile![col.key] : undefined;
     if (!col || !entry || entry.form !== "text" || entry.p90Len > LONG_TEXT_P90_CHARS || entry.distinct >= entry.nonEmpty) return f;
+    // UL2a-2h: a column of codes («A1» next to «A10») is matched exactly: read from its own cells, not from its name
+    if (isCodeLikeColumn(input.rows, col.key)) return f;
     const wanted = foldCellForPrefixCheck(f.value);
     if (!wanted) return f;
     let allStartWith = true;
@@ -888,6 +1012,11 @@ export function isShapingQuestionCard(isFileShapingTurn: boolean, outputType: st
 
 // ---------------------------------------------------------------------------------------------------------------- D1: the ONE constrained shaping call
 export const SHAPE_MODEL_MAX_TOKENS = 500;
+/** The model's own answer is Form 2 (a question): its JSON says kind «answer» (the fixed sentences of the code are not). */
+const isFormTwoText = (text: unknown): boolean => /"kind"\s*:\s*"answer"/.test(String(text ?? ""));
+/** UL2a-2h: the note added to the system prompt of the one retry when the model asked which column although the customer named it (the titles go between the two parts). */
+const NAMED_COLUMN_RETRY_PREFIX = "Note: the customer's text names these columns of the list:";
+const NAMED_COLUMN_RETRY_SUFFIX = "Do not ask which column: answer in Form 1 using it. Use Form 2 only when something other than the column is missing.";
 /** Longest customer text handed to the model (the rest is not needed to say how a file should look). */
 export const SHAPE_MODEL_TEXT_MAX = 400;
 
@@ -955,7 +1084,11 @@ export function shapeSystemPrompt(
     'Put "columns" in spec only when the customer asked to keep only some columns; leave out every part of spec the customer did not ask for, and never write null or an empty list.',
     'A "limit" in spec is a whole number N that keeps only the first N rows after the filters and the sort. Write it only when the customer asks for a number of ROWS of this file: the first N, the top N or the N largest by a column (sortBy that column desc plus limit N), the N smallest (asc plus limit N). A number inside a filter (more than 100 likes) is a filter, never a limit; a number of items to collect is not a limit. For "the last N" with no sort column that makes the last rows clear, answer with form 2. When the customer asks for the first or top N and names no column, use Form 1 with a sensible listed column in sortBy plus the limit (the reply already says which column, so the customer can change it); do not ask.',
     "Sort by the column the customer named, never by a different one; if they name no column, choose a sensible listed one.",
+    "When the customer's text names a column of the list, never ask which column: use it in Form 1. Ask in Form 2 only about something else that is missing.",
+    'Write "columns" in spec only when the customer names the columns to keep; a first-N or top-N request alone keeps every column, so leave "columns" out.',
+    'When the customer asks for an exact match (for example the whole value, exactly, nothing else), write "exact": true next to "spec" (never inside it); otherwise leave "exact" out.',
     "Write answerAr in the customer's own Arabic: the dialect of the customer's text when it is dialect, plain Modern Standard Arabic when it is plain or you are not sure; never in a dialect the customer did not write in.",
+    "In answerAr reuse the verbs and question words of the customer's own text; a word that belongs to another dialect than the customer's is never acceptable. When answerAr repeats a number from the customer's text, keep it inside the customer's own words, and never write it next to a price, points or money word.",
     'A word the customer puts in brackets next to a column name only says what that column or the file holds: it is not a value to filter by and not a request to keep fewer columns. Write "filters" or "columns" in spec only when the customer asked for them.',
     'Form 1 must always include "named": write [] when the customer names no column.',
     "Answer with ONE JSON object and nothing else, in one of these three forms:",
@@ -970,7 +1103,7 @@ export function shapeSystemPrompt(
 
 /** UL2a-2b (C5): a column the customer named in the text (`said`, their own words) and the real column the model says it is (`column`, null: the file has none). */
 export interface NamedColumn { said: string; column: string | null; /** what the model says the term is: a column name, a value inside a column, or the delivered file itself (absent: a column name) */ use?: "column" | "value" | "file" }
-export type ShapeModelOutput = { type: "shape_file"; replyAr: string; spec: unknown; named?: NamedColumn[]; closest?: string[]; namedOmitted?: boolean } | { type: "answer_question"; answerAr: string };
+export type ShapeModelOutput = { type: "shape_file"; replyAr: string; spec: unknown; named?: NamedColumn[]; closest?: string[]; namedOmitted?: boolean; /** UL2a-2h: the model says the customer asked for an exact match */ exact?: boolean } | { type: "answer_question"; answerAr: string };
 
 // ---------------------------------------------------------------------------------------------------------------- UL2a-2b (C5): a column the customer names is never replaced by another one
 /**
@@ -1081,12 +1214,13 @@ function pruneObjectFields(obj: Record<string, unknown>, preserveKeys?: Readonly
 
 const SORT_PRESERVE_KEYS = new Set(["direction"]);
 
-/** Purely strips null/undefined/"" fields from top-level spec, filters/sortBy entries (keeping sortBy.direction), and groupBy without mutating input. */
+/** Purely strips null/undefined/"" and empty-array fields from top-level spec, filters/sortBy entries (keeping sortBy.direction), and groupBy without mutating input. */
 export function pruneEmptySpecFields(raw: unknown): unknown {
   if (!isPlainSpecObject(raw)) return raw;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
-    if (v === null || v === undefined || v === "") continue;
+    // UL2a-2h: an empty list is the same as no list (live: «columns»: [] next to a sort)
+    if (v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) continue;
     let next: unknown = v;
     if (k === "filters" && Array.isArray(v)) {
       next = v.map((item) => (isPlainSpecObject(item) ? pruneObjectFields(item) : item));
@@ -1117,6 +1251,30 @@ function normalizeModelSpec(raw: unknown): unknown {
   return copy;
 }
 
+const PUNCTUATION_EDGE = /^[\s\p{P}]+|[\s\p{P}]+$/gu;
+
+/**
+ * UL2a-2h (3c + S6): a number the answer repeats from the customer's text must stand in the customer's own words: the word before it and the word after it are words of the customer's text (including after removing one leading joined letter),
+ * or the product's own noun for the items (the words of «أول ١٠ نتائج» and «١٠ نتيجة» that the product itself writes for that number). A number next to any other word is refused. Spelling only: no list of words.
+ */
+export function numberNextToForeignWord(answer: string, customerText: string): boolean {
+  const own = new Set(foldColumnName(customerText).split(" ").filter(Boolean));
+  const tokens = String(answer ?? "").split(/\s+/).map((t) => t.replace(PUNCTUATION_EDGE, "")).filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    const runs = extractDigitRuns(tokens[i]!);
+    if (runs.length === 0) continue;
+    const productWords = new Set(runs.flatMap((n) => [firstResultsAr(Number(n)), resultsCountAr(Number(n))]).flatMap((phrase) => foldColumnName(phrase).split(" ")));
+    const matchesAllowed = (w: string) => Boolean(w) && (own.has(w) || productWords.has(w));
+    for (const neighbour of [tokens[i - 1], tokens[i + 1]]) {
+      if (!neighbour || extractDigitRuns(neighbour).length > 0) continue;
+      const word = foldColumnName(neighbour);
+      const stripped = stripOneJoinedPrefix(neighbour, 2);
+      if (word && !matchesAllowed(word) && !matchesAllowed(stripped)) return true;
+    }
+  }
+  return false;
+}
+
 /** Reads the model's text into one of the three allowed outputs; anything else is «not usable» (null). */
 export function parseShapeModelAnswer(text: string, customerText?: string): ShapeModelOutput | null {
   const raw = String(text ?? "");
@@ -1136,14 +1294,21 @@ export function parseShapeModelAnswer(text: string, customerText?: string): Shap
     const hasTopClosest = Object.prototype.hasOwnProperty.call(data, "closest");
     let rawNamed = data.named;
     let rawClosest = data.closest;
+    let rawExact = data.exact;
     if (isPlainSpecObject(rawSpec)) {
       if (Object.prototype.hasOwnProperty.call(rawSpec, "named")) {
+        // UL2a-2h (G2r2 N1): for `named`, both lists are merged (top first); `closest` keeps top-level wins
         if (!hasTopNamed) rawNamed = rawSpec.named;
+        else if (Array.isArray(rawNamed) && Array.isArray(rawSpec.named)) rawNamed = [...rawNamed, ...rawSpec.named];
         delete rawSpec.named;
       }
       if (Object.prototype.hasOwnProperty.call(rawSpec, "closest")) {
         if (!hasTopClosest) rawClosest = rawSpec.closest;
         delete rawSpec.closest;
+      }
+      if (Object.prototype.hasOwnProperty.call(rawSpec, "exact")) {
+        if (rawExact === undefined) rawExact = rawSpec.exact;
+        delete rawSpec.exact;
       }
     }
     const spec = FileSpecSchema.safeParse(normalizeModelSpec(rawSpec));
@@ -1156,7 +1321,7 @@ export function parseShapeModelAnswer(text: string, customerText?: string): Shap
     const hasProblem = named.some((n) => n.column === null);
     if (!spec.success) return { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
     return changesSomething || hasProblem
-      ? { type: "shape_file", replyAr: "تمام", spec: spec.data, ...(named.length > 0 ? { named } : {}), ...(closest.length > 0 ? { closest } : {}), ...(namedOmitted ? { namedOmitted: true } : {}) }
+      ? { type: "shape_file", replyAr: "تمام", spec: spec.data, ...(named.length > 0 ? { named } : {}), ...(closest.length > 0 ? { closest } : {}), ...(namedOmitted ? { namedOmitted: true } : {}), ...(rawExact === true ? { exact: true } : {}) }
       : { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
   }
   if (data.kind === "answer") {
@@ -1164,8 +1329,8 @@ export function parseShapeModelAnswer(text: string, customerText?: string): Shap
     const checked = checkCustomerText(data.answerAr, { maxChars: 300 });
     const allowedDigits = new Set(extractDigitRuns(customerText ?? ""));
     const hasUnaskedDigit = extractDigitRuns(checked.text).some((n) => !allowedDigits.has(n));
-    // a shaping answer may repeat a number the customer typed, never invent a price, point count, or unasked number
-    if (checked.issues.length > 0 || hasUnaskedDigit) return { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
+    // a shaping answer may repeat a number the customer typed, never invent a price, point count, or unasked number; UL2a-2h: and never put it next to a unit the customer did not write
+    if (checked.issues.length > 0 || hasUnaskedDigit || numberNextToForeignWord(checked.text, customerText ?? "")) return { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
     return { type: "answer_question", answerAr: checked.text };
   }
   if (data.kind === "cant") return { type: "answer_question", answerAr: SHAPING_NEVER_A_PLAN_AR };
@@ -1180,6 +1345,8 @@ export interface ShapeModelRun {
   model: string;
   /** false: no model was asked (no columns to shape) */
   asked: boolean;
+  /** UL2a-2h: the model asked which column although the customer's text names one, so it was asked once more (its tokens are in the totals) */
+  retried?: boolean;
 }
 
 const modelLabel = (): string => chatModelName();
@@ -1200,25 +1367,43 @@ export async function runShapeModel(input: { text: string; columns: DatasetColum
   const columns = input.columns.slice(0, 60);
   const text = String(input.text ?? "").trim().slice(0, SHAPE_MODEL_TEXT_MAX);
   if (columns.length === 0 || text === "") return failed(false);
+  const callModel = async (system: string) => (input.model ?? getChatModel())({ system, messages: [{ role: "user", content: text }], maxTokens: SHAPE_MODEL_MAX_TOKENS, timeoutMs: CHAT_MODEL_TIMEOUT_MS });
+  const basePrompt = shapeSystemPrompt(columns, input.samples, input.longKeys);
   let result;
   try {
-    result = await (input.model ?? getChatModel())({
-      system: shapeSystemPrompt(columns, input.samples, input.longKeys),
-      messages: [{ role: "user", content: text }],
-      maxTokens: SHAPE_MODEL_MAX_TOKENS,
-      timeoutMs: CHAT_MODEL_TIMEOUT_MS,
-    });
+    result = await callModel(basePrompt);
   } catch {
     return failed(true);
   }
   if (!result.ok) return failed(true);
-  const tokens = { inputTokens: Math.max(0, Number(result.usage?.inputTokens) || 0), outputTokens: Math.max(0, Number(result.usage?.outputTokens) || 0) };
+  let tokens = { inputTokens: Math.max(0, Number(result.usage?.inputTokens) || 0), outputTokens: Math.max(0, Number(result.usage?.outputTokens) || 0) };
   if (result.truncated) return failed(true, tokens);
   let output: ShapeModelOutput | null = null;
   try {
     output = parseShapeModelAnswer(result.text, text);
   } catch {
     output = null;
+  }
+  // UL2a-2h (3a): the model asked WHICH COLUMN (Form 2) although the customer's own text names a column of the file: ONE more call with a short note naming it (same pattern as the format retry); a second question is shown as it is
+  let retried = false;
+  if (output && output.type === "answer_question" && isFormTwoText(result.text)) {
+    const namedKeys = customerNamedColumnKeys({ named: [], columns, customerText: text });
+    const titles = columns.filter((c) => namedKeys.has(c.key)).map((c) => `«${c.titleAr}»`);
+    if (titles.length > 0) {
+      retried = true;
+      try {
+        const again = await callModel(`${basePrompt}\n${NAMED_COLUMN_RETRY_PREFIX} ${titles.join("، ")} ${NAMED_COLUMN_RETRY_SUFFIX}`);
+        if (again.ok && !again.truncated) {
+          tokens = { inputTokens: tokens.inputTokens + Math.max(0, Number(again.usage?.inputTokens) || 0), outputTokens: tokens.outputTokens + Math.max(0, Number(again.usage?.outputTokens) || 0) };
+          const second = parseShapeModelAnswer(again.text, text);
+          if (second) output = second;
+        } else if (again.ok) {
+          tokens = { inputTokens: tokens.inputTokens + Math.max(0, Number(again.usage?.inputTokens) || 0), outputTokens: tokens.outputTokens + Math.max(0, Number(again.usage?.outputTokens) || 0) };
+        }
+      } catch {
+        /* the first answer is shown */
+      }
+    }
   }
   if (!output) return failed(true, tokens);
   if (output.type === "shape_file" && output.namedOmitted === true) {
@@ -1231,5 +1416,6 @@ export async function runShapeModel(input: { text: string; columns: DatasetColum
     costUsd: plannerCostUsd({ inputTokens: tokens.inputTokens, outputTokens: tokens.outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 }),
     model: modelLabel(),
     asked: true,
+    ...(retried ? { retried: true } : {}),
   };
 }
