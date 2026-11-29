@@ -12,6 +12,7 @@
  *        [--plans <json>]          approved plans to check: [{ "ref": "...", "endpointIds": ["..."], "usdPerRow": { "<id>": 0.01 } }]
  *        [--baseline <file>]       the last known-good metadata (default data/capabilities/provider-metadata.json)
  *        [--write-baseline]        write the NEW known-good metadata to the baseline file (the only file this script may write besides --out and --save)
+ *        [--values <json>]         a saved answer of the reviewed rows' values listing ({ "<filter>": { "values": [...] } }): its difference with the frozen vocabulary is reported (PR-5)
  *
  * A request that FAILED (time-out, 5xx, 429, unreadable answer, a refused address) is «unverified»: the last known-good metadata is kept and nothing is concluded. Only a clear «unknown endpoint» answer is evidence of a removal,
  * and a wave of them (more than a fifth of the ids asked) is treated as an outage.
@@ -354,6 +355,68 @@ export function renderReport(r: SyncReport): string {
 // ------------------------------------------------------------------------------------------------ the command line
 function arg(name: string, argv: string[]): string | undefined { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 
+// ------------------------------------------------------------------------------------------------ PR-5 (E4): the reviewed company rows and their frozen filter vocabulary
+export interface FundedDrift {
+  /** the reviewed rows checked against TREG's public `/catalog/endpoints/{id}`: a removed row, a renamed or removed input, a changed type (the row's own reviewed endpoint is the «before») */
+  changes: DriftChange[];
+  /** rows whose metadata could not be read: unverified, nothing concluded */
+  failed: Array<{ id: string; why: string }>;
+  /** per enumerated filter of a delivery row, the values a saved values answer adds or no longer lists (offline: `--values <file>`) */
+  values: Array<{ id: string; key: string; added: string[]; removed: string[] }>;
+}
+
+/** The reviewed rows (data/treg/sellable_additions.json `entries`) against the live public metadata: the same contract diff as every other TREG id, so a renamed or removed input is a breaking change. */
+export async function fundedRowDrift(entries: Record<string, { endpoint?: Record<string, any>; contract?: Record<string, any> }>, fetchText: Fetcher, savedValues: Record<string, unknown> | null = null): Promise<FundedDrift> {
+  const before = new Map<string, EndpointContract>();
+  const after = new Map<string, EndpointContract>();
+  const failed: Array<{ id: string; why: string }> = [];
+  for (const [key, entry] of Object.entries(entries ?? {})) {
+    const id = String(entry?.endpoint?.id ?? key);
+    if (!entry?.endpoint) continue;
+    before.set(id, contractFromSnapshot(entry.endpoint));
+    const r = await fetchText(URLS.tregEndpoint(id));
+    if (!r.ok) { failed.push({ id, why: r.error }); continue; }
+    const j = parseJson(r.text);
+    if (r.status === 200) {
+      const c = j && typeof j === "object" ? contractFromLive(j) : null;
+      if (!c || c.id !== id) { failed.push({ id, why: "answer unreadable" }); continue; }
+      after.set(id, c);
+    } else if (!(r.status === 404 && typeof j?.detail?.error === "string" && /^unknown endpoint\b/i.test(j.detail.error))) failed.push({ id, why: `HTTP ${r.status}` });
+  }
+  // a row TREG answered «unknown endpoint» for is removed; a row whose read failed is unverified (never removed)
+  const unverified = new Set(failed.map((f) => f.id));
+  const changes = diffContracts(before, after, { complete: true, failed: unverified, checked: new Set(before.keys()) }).filter((c) => !unverified.has(c.id));
+  const values: FundedDrift["values"] = [];
+  if (savedValues && typeof savedValues === "object") {
+    for (const [key, entry] of Object.entries(entries ?? {})) {
+      const contract = entry?.contract?.request?.filterContract as Record<string, { values?: unknown }> | undefined;
+      if (!contract) continue;
+      const id = String(entry?.endpoint?.id ?? key);
+      for (const [filter, rule] of Object.entries(contract)) {
+        if (!Array.isArray(rule?.values)) continue;
+        const saved = (savedValues as Record<string, { values?: unknown } | unknown>)[filter];
+        const list = Array.isArray(saved) ? saved : Array.isArray((saved as { values?: unknown })?.values) ? (saved as { values: unknown[] }).values : null;
+        if (!list) continue;
+        const frozen = new Set(rule.values.map(String));
+        const now = new Set(list.map(String));
+        const added = [...now].filter((v) => !frozen.has(v)).sort();
+        const removed = [...frozen].filter((v) => !now.has(v)).sort();
+        if (added.length || removed.length) values.push({ id, key: filter, added, removed });
+      }
+    }
+  }
+  return { changes, failed, values };
+}
+
+export function renderFundedDrift(d: FundedDrift): string {
+  const lines = ["## Reviewed company rows (PR-5 drift)", ""];
+  if (!d.changes.length && !d.failed.length && !d.values.length) lines.push("No change in the reviewed rows or their frozen filter values.");
+  for (const c of d.changes) lines.push(`- ${BREAKING_KINDS.has(c.kind) ? "**breaking** " : ""}${c.id}: ${c.kind} — ${c.detail}`);
+  for (const f of d.failed) lines.push(`- unverified ${f.id}: ${f.why}`);
+  for (const v of d.values) lines.push(`- ${v.id} \`${v.key}\`: ${v.added.length} value(s) added (${v.added.slice(0, 10).join(", ")}), ${v.removed.length} removed (${v.removed.slice(0, 10).join(", ")})`);
+  return lines.join("\n");
+}
+
 export async function main(argv: string[], fetchOverride?: Fetcher): Promise<number> {
   const date = arg("--date", argv) ?? new Date().toISOString().slice(0, 10);
   const offline = arg("--offline", argv);
@@ -370,11 +433,15 @@ export async function main(argv: string[], fetchOverride?: Fetcher): Promise<num
   const plansPath = arg("--plans", argv);
   const plans: PlanRef[] = plansPath ? (JSON.parse(readFileSync(path.resolve(plansPath), "utf8")) as Array<{ ref: string; endpointIds: string[]; usdPerRow?: Record<string, number> }>).map((p) => ({ ref: p.ref, endpointIds: p.endpointIds, usdPerRowOf: (id: string) => (typeof p.usdPerRow?.[id] === "number" ? p.usdPerRow[id] : null) })) : [];
   const report = await runProviderSync({ registry, snapshot: snap.endpoints, writeIds: new Set(writes.map((w) => w.id)), baseline, fetchText, date, plans });
-  const markdown = renderReport(report);
+  // PR-5 (E4): the reviewed company rows and, with --values <saved answer>, their frozen filter vocabulary
+  const manifest = JSON.parse(readFileSync(path.join(ROOT, "data/treg/sellable_additions.json"), "utf8")) as { entries?: Record<string, { endpoint?: Record<string, any>; contract?: Record<string, any> }> };
+  const valuesPath = arg("--values", argv);
+  const funded = await fundedRowDrift(manifest.entries ?? {}, fetchText, valuesPath ? JSON.parse(readFileSync(path.resolve(valuesPath), "utf8")) as Record<string, unknown> : null);
+  const markdown = `${renderReport(report)}\n\n${renderFundedDrift(funded)}\n`;
   if (out) { mkdirSync(path.dirname(path.resolve(out)), { recursive: true }); writeFileSync(path.resolve(out), markdown); console.log(`wrote ${out}`); } else console.log(markdown);
   if (argv.includes("--write-baseline")) { writeFileSync(baselinePath, JSON.stringify(report.baselineNext, null, 1) + "\n"); console.log(`wrote ${path.relative(ROOT, baselinePath)}`); }
   const breaking = [...report.rows, ...report.webRows].filter((x) => BREAKING_KINDS.has(x.change.kind)).length;
-  console.log(`checked ${report.treg.checked} TREG ids (${report.treg.live} answered, ${report.treg.gone.length} unknown, ${report.treg.failed.length} unverified); breaking changes: ${breaking}`);
+  console.log(`checked ${report.treg.checked} TREG ids (${report.treg.live} answered, ${report.treg.gone.length} unknown, ${report.treg.failed.length} unverified); breaking changes: ${breaking}; reviewed company rows: ${funded.changes.length} change(s), ${funded.values.length} vocabulary change(s), ${funded.failed.length} unverified`);
   return 0;
 }
 
