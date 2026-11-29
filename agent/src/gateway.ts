@@ -841,8 +841,9 @@ export function createGateway(deps: GatewayDeps) {
             deps.counter.seq = Math.max(deps.counter.seq, maxSeen) + 1;
             id = callIdOf(deps.counter.seq);
           }
-          requestDigest = paramsSignature({ phase: deps.phase, endpointId, params });
           grantDigest = paramsSignature({ userId: deps.userId, jobId: deps.jobId, schedule });
+          // PR-5 (D-0308 R1): a free helper (schema, count) of a NEW schedule in the same planning (the customer's widening pick) is a new request, not a replay of the earlier schedule's helper
+          requestDigest = paramsSignature({ phase: deps.phase, endpointId, params, ...(role !== "delivery" ? { grantDigest } : {}) });
           const existing = fundedState.claims.find(({ claim }) => claim.requestDigest === requestDigest);
           if (existing) {
             if (existing.claim.grantDigest !== grantDigest || !existing.receipt?.projection) return fundedRefusal("recording_unavailable");

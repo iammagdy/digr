@@ -20,6 +20,7 @@ import { approveMission } from "../src/lib/agentMission/lifecycle";
 import { settlementCharge } from "../src/lib/agentMission/price";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { customerMissionView } from "../src/lib/agentMission/customerView";
+import { PR5_COPY, fillCopy } from "../src/lib/agentMission/refusal";
 import { startMissionPolling } from "../src/lib/missionPoller";
 import { NOT_ADMIN, USER_ID, fakeRecorder } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
@@ -58,6 +59,29 @@ const company = (i: number, over: Row = {}): Row => ({
   personal_email: "DO_NOT_STORE", ...over,
 });
 
+/**
+ * PR-5 (D-0308 R1): the funded tool choice ties every filter value to the customer's words. Test data only: the words a scripted model quotes for a value of these scenarios (a value with no entry quotes nothing).
+ */
+const SAID: Record<string, { said: string; label_ar: string }> = {
+  "egypt": { said: "مصر", label_ar: "مصر" },
+  "software development": { said: "برمجيات", label_ar: "تطوير البرمجيات" },
+  "51 to 200": { said: "من ٥١ لـ ٢٠٠", label_ar: "من ٥١ إلى ٢٠٠" },
+  "saudi arabia": { said: "السعودية", label_ar: "السعودية" },
+  "it services and it consulting": { said: "خدمات تقنية", label_ar: "خدمات واستشارات تقنية" },
+  "$10m to <$50m": { said: "إيراداتها من ١٠ لـ ٥٠ مليون", label_ar: "إيرادات متوسطة" },
+};
+const tiesOf = (filters: unknown) => Object.entries(filters && typeof filters === "object" ? filters as Record<string, unknown> : {}).flatMap(([key, value]) =>
+  (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string").map((v) => ({ key, value: v, said: SAID[v.trim().toLowerCase()]?.said ?? "", label_ar: SAID[v.trim().toLowerCase()]?.label_ar ?? "" })));
+/** Adds the ties a scripted funded answer must carry to every option that has none. */
+const withTies = (choice: unknown): unknown => {
+  if (!choice || typeof choice !== "object" || !Array.isArray((choice as { options?: unknown }).options)) return choice;
+  return { ...(choice as object), options: ((choice as { options: Array<Record<string, unknown>> }).options).map((o) => {
+    if (!o || typeof o !== "object" || Array.isArray(o.filter_ties)) return o;
+    const params = (o.params ?? (typeof o.params_json === "string" ? (() => { try { return JSON.parse(o.params_json as string); } catch { return {}; } })() : {})) as Record<string, unknown>;
+    return { ...o, filter_ties: tiesOf(params.filters) };
+  }) };
+};
+
 interface Answer { status?: number; body: unknown; micros?: number }
 type Pager = (params: Row, call: number) => Answer;
 const page = (rows: Row[], more: boolean, next?: number): Answer =>
@@ -79,8 +103,15 @@ interface WorldOptions {
   money?: ReturnType<typeof fakeMoneyClient>;
   /** the planner model's understanding answer, verbatim (default: one companies step) */
   understanding?: unknown;
-  /** the planner model's tool-choice answer, verbatim (default: one option with filters, limit and offset) */
+  /** the planner model's tool-choice answer, verbatim (default: one option with filters, limit and offset); options without `filter_ties` get the test ties */
   toolChoice?: unknown;
+  /** the customer's answer to the planner's last question (a second planning of the same mission) */
+  answer?: string;
+  /** the old path's scripted planning model (default: it does nothing) and its direct web tools */
+  steps?: Parameters<typeof createFakeDriver>[0];
+  web?: Record<string, unknown>;
+  /** the provider-cost recorder of an earlier planning of the same mission (its cost ids stay unique, as in the database) */
+  costs?: ReturnType<typeof fakeRecorder>;
 }
 
 /** Every provider id the fake transport was asked for that no scenario expects (R: the fakes never answer an unknown id). */
@@ -99,11 +130,11 @@ async function plan(options: WorldOptions = {}) {
   const rows = options.rows ?? 25;
   const filters = options.filters ?? EGYPT_SOFTWARE;
   const id = options.missionId ?? "msn_company_tools";
-  const mission = newMission({ id, user_id: USER_ID, status: "planning", request_text: options.request ?? `عايز ${rows} شركة برمجيات في مصر عدد موظفيها من ٥١ لـ ٢٠٠` });
+  const mission = newMission({ id, user_id: USER_ID, status: "planning", request_text: options.request ?? `عايز ${rows} شركة برمجيات في مصر عدد موظفيها من ٥١ لـ ٢٠٠`, ...(options.answer ? { answer_text: options.answer } : {}) });
   const store = options.store ?? createMemoryStore();
   store.missions.set(id, mission);
   const money = options.money ?? fakeMoneyClient({ balance: options.balance });
-  const costs = fakeRecorder();
+  const costs = options.costs ?? fakeRecorder();
   const sends: Array<{ endpoint: string; params: Row; cap: string | null }> = [];
   let pager: Pager = options.sample ?? ((params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(i)), true, 10));
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -121,7 +152,8 @@ async function plan(options: WorldOptions = {}) {
   const prompts: Array<{ tool: string; system: string; user: string }> = [];
   const logs: string[] = [];
   const deps: RunnerDeps = {
-    store, catalog, driver: createFakeDriver([]), token: "fake", call: executeTregCall, resolveAccess: async () => NOT_ADMIN,
+    store, catalog, driver: createFakeDriver(options.steps ?? []), token: "fake", call: executeTregCall, resolveAccess: async () => NOT_ADMIN,
+    ...(options.web ? { web: options.web as never, webAvailable: { firecrawl: true, contextdev: true } } : {}),
     client: {
       ...money.client,
       from: (table: string) => ({ select: () => ({ eq: (key: string, userId: string) => Promise.resolve(table === "credit_ledger" && key === "user_id" && userId === USER_ID
@@ -132,12 +164,12 @@ async function plan(options: WorldOptions = {}) {
       prompts.push({ tool: tool.name, system, user });
       const enrich = (options.endpointId ?? SEARCH) === ENRICH;
       if (tool.name === "request_plan" && options.understanding !== undefined) return { input: options.understanding, costUsd: 0 };
-      if (tool.name === "tool_choice" && options.toolChoice !== undefined) return { input: options.toolChoice, costUsd: 0 };
+      if (tool.name === "tool_choice" && options.toolChoice !== undefined) return { input: withTies(options.toolChoice), costUsd: 0 };
       const input = tool.name === "request_plan" ? {
         decision: "plan", understanding_ar: "جمع الشركات المطلوبة", steps: [{
           key: "companies", title_ar: "الشركات", platform: "companies", capability: enrich ? "companies.enrich" : "companies.search", deliver: true, count: { total: rows },
         }],
-      } : tool.name === "tool_choice" ? { options: [{ endpoint_id: options.endpointId ?? SEARCH, params: options.params ?? { filters, limit: rows, offset: 0 } }] }
+      } : tool.name === "tool_choice" ? withTies({ options: [{ endpoint_id: options.endpointId ?? SEARCH, params: options.params ?? { filters, limit: rows, offset: 0 } }] })
         : { fields: { id: ["org_domain"], name: ["co_name"] }, extra: [{ key: "industry", title_ar: "الصناعة", path: ["current_company_industry"] }] };
       return { input, costUsd: 0 };
     },
@@ -360,11 +392,12 @@ describe("N — the filter contract is frozen data; wire values are the verified
     ["a country code", { headquarters_countries: ["EG"] }],
     ["a key outside the bindings", { country: ["Egypt"] }],
     ["a number for a text filter", { company_size: [51] }],
-  ])("%s fails closed before any provider send", async (_case, filters) => {
+  ])("%s fails closed before any provider send and HANDS OVER (PR-5 C1, must-pass b): closed options, never a refusal", async (_case, filters) => {
     const world = await plan({ toolChoice: { options: [option({ filters, limit: 5000 }, { cursor_input: "offset" })] } });
-    expect(world.mission().status).not.toBe("plan_ready");
+    expect(world.mission().status).toBe("needs_input");
     expect(world.sends).toEqual([]);
-    expect(world.logs.some((line) => line.includes("detail=funded_filters_noncanonical"))).toBe(true);
+    expect(world.logs.some((line) => line.includes("llm_planner_funded_skip") && line.includes("reason=filter_unverified"))).toBe(true);
+    expect(world.store.events.some((e) => e.mission_id === world.id && e.kind === "result")).toBe(false);
   });
 
   const toolShown = (world: World) => (JSON.parse(world.prompts.find((p) => p.tool === "tool_choice")!.user.split("Candidate tools:\n")[1]) as Array<{ filters_rule?: string }>)[0];
@@ -383,12 +416,13 @@ describe("N — the filter contract is frozen data; wire values are the verified
     expect((await savedScope(world))?.schedule.params.filters).toEqual({ industries: ["Software Development"] });
   });
 
-  it("a customer who names several industries (example) keeps every matching value; the rule does not forbid multi-value filters", async () => {
+  it("D-0308 R1: several proposed industries → exactly ONE sent and saved; the other is held and named on the card", async () => {
     const several = ["Software Development", "IT Services and IT Consulting"];
     const world = await plan({ toolChoice: { options: [option({ filters: { industries: several }, limit: 5000 }, { cursor_input: "offset" })] } });
     expect(world.mission().status).toBe("plan_ready");
-    expect(world.sends[1].params).toEqual({ filters: { industries: several } });
-    expect((await savedScope(world))?.schedule.params.filters).toEqual({ industries: several });
+    expect(world.sends[1].params).toEqual({ filters: { industries: ["Software Development"] } });
+    expect((await savedScope(world))?.schedule.params.filters).toEqual({ industries: ["Software Development"] });
+    expect(world.mission().plan!.notes_ar).toContain(fillCopy(PR5_COPY.CARD_NOTE_HELD_INDUSTRIES_TEMPLATE, { sent: "برمجيات", held: "خدمات واستشارات تقنية" }));
   });
 });
 
@@ -607,7 +641,7 @@ describe("D — every delivered row matches the approved filters (P0-1)", () => 
 
   it("a wrong revenue band delivers nothing", async () => {
     const filters = { ...EGYPT_SOFTWARE, revenue: ["$10M to <$50M"] };
-    const world = await plan({ filters, sample: () => page([company(0, { org_revenue_range: "$10M to <$50M" })], true, 10) });
+    const world = await plan({ filters, request: "عايز ٢٥ شركة برمجيات في مصر عدد موظفيها من ٥١ لـ ٢٠٠ إيراداتها من ١٠ لـ ٥٠ مليون", sample: () => page([company(0, { org_revenue_range: "$10M to <$50M" })], true, 10) });
     await execute(world, () => page([company(1, { org_revenue_range: "$1M to <$10M" })], false));
     expect(world.mission().delivered_units ?? 0).toBe(0);
     expect(charges(world)).toHaveLength(0);
@@ -625,9 +659,20 @@ describe("D — every delivered row matches the approved filters (P0-1)", () => 
     expect(charges(world).map((row) => -row.delta)).toEqual([charge.chargedPoints]);
   });
 
-  it("an array filter matches any of its values", async () => {
+  it("an array filter matches any of its values (two countries, the second released by the customer's exact widening pick: D-0308 R1)", async () => {
     const filters = { headquarters_countries: ["Egypt", "Saudi Arabia"] };
-    const world = await plan({ filters });
+    const request = "عايز ٢٥ شركة في مصر والسعودية";
+    const short = () => page([company(0)], false);
+    const store = createMemoryStore();
+    const first = await plan({ filters, request, store, sample: short });
+    expect(first.mission().status).toBe("needs_input");
+    const offered = (first.mission().plan_public as { question_options: string[] }).question_options;
+    expect(offered).toEqual(["سلّمني الموجود", fillCopy(PR5_COPY.B6_OPTION_WIDEN_HELD_TEMPLATE, { held: "السعودية" })]);
+    expect(first.paid().map((send) => send.params.filters)).toEqual([{ headquarters_countries: ["Egypt"] }]);
+    const world = await plan({ filters, request, store, costs: first.costs, answer: offered[1], sample: () => page([company(0), company(1, { company_hq_country: "Saudi Arabia" })], false),
+      understanding: { decision: "plan", understanding_ar: "شركات", accepts_available: true, steps: [{ key: "companies", title_ar: "الشركات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 } }] } });
+    expect(world.mission().status, world.logs.join("\n") + JSON.stringify(world.mission().summary_ar)).toBe("plan_ready");
+    expect(world.paid().map((send) => send.params.filters)).toEqual([{ headquarters_countries: ["Egypt", "Saudi Arabia"] }]);
     await execute(world, () => page([company(0), company(1, { company_hq_country: "Saudi Arabia" }), company(2, { company_hq_country: "Jordan" })], false));
     expect(world.mission().delivered_units).toBe(2);
   });
@@ -915,5 +960,165 @@ describe("services page (D-0288)", () => {
     expect(isLiveCatalogEndpoint(catalog.byId.get(COLUMNS)!, catalog)).toBe(false);
     expect(isLiveCatalogEndpoint(catalog.byId.get(SEARCH)!, catalog)).toBe(true);
     expect(isLiveCatalogEndpoint(catalog.byId.get(ENRICH)!, catalog)).toBe(true);
+  });
+});
+
+
+/* ───────────── PR-5 (D-0308 R1, D-0304 C1/C2) ───────────── */
+import { TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, FUNDED_TIES_RULE } from "../agent/src/llmPlanner/prompts";
+import { REQUESTED_CONDITIONS_PATH } from "../agent/src/companyPeopleRecovery";
+import { LLM_PLANNER_STATE_FILE } from "../agent/src/llmPlanner/run";
+
+const EXACT = "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+const IT_SERVICES = "IT Services and IT Consulting";
+const CUSTOM = "IT System Custom Software Development";
+const tie = (key: string, value: string, said: string, label_ar = "مجال قريب") => ({ key, value, said, label_ar });
+const funded = (filters: Row, filter_ties: unknown[]) => ({ options: [{ endpoint_id: SEARCH, params: { filters, limit: 25, offset: 0 }, filter_ties }] });
+const softwareUnderstanding = { decision: "plan", understanding_ar: "شركات برمجيات في مصر", steps: [{ key: "companies", title_ar: "شركات البرمجيات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 }, search_terms: ["برمجيات"], country: "مصر" }] };
+const sentFilters = (world: World) => world.paid().map((send) => send.params.filters as Row);
+const exactBase = [tie("headquarters_countries", "Egypt", "مصر", "مصر"), tie("company_size", "51 to 200", "من ٥١ لـ٢٠٠ موظف", "من ٥١ إلى ٢٠٠")];
+
+describe("D-0308 R1: the first paid send carries exactly ONE value per enumerated filter", () => {
+  it("pin: the live sentence with citations «برمجيات»/«عايز»/«موظف» → ONE industry on the wire and in the saved scope (the planner's own words win: never IT Services)", async () => {
+    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, toolChoice: funded({ industries: [IT_SERVICES, "Software Development", CUSTOM], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+      [tie("industries", IT_SERVICES, "عايز", "خدمات تقنية"), tie("industries", "Software Development", "برمجيات", "برمجيات"), tie("industries", CUSTOM, "موظف", "برمجيات مخصصة"), ...exactBase]) });
+    expect(world.mission().status, world.logs.join("\n")).toBe("plan_ready");
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }]);
+    expect(((await savedScope(world))?.schedule.params.filters as Row).industries).toEqual(["Software Development"]);
+    expect(JSON.stringify(world.sends)).not.toContain(IT_SERVICES);
+  });
+
+  it("the same citations with no anchor in the understanding → still exactly ONE industry (the hard cap does not depend on the anchor)", async () => {
+    const echo: Pager = (params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(i, { current_company_industry: ((params.filters as Row).industries as string[])[0] })), true, 10);
+    const world = await plan({ request: EXACT, sample: echo, toolChoice: funded({ industries: [IT_SERVICES, "Software Development", CUSTOM], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+      [tie("industries", IT_SERVICES, "عايز"), tie("industries", "Software Development", "برمجيات"), tie("industries", CUSTOM, "موظف"), ...exactBase]) });
+    expect(sentFilters(world)).toHaveLength(1);
+    expect(sentFilters(world).every((f) => (f.industries as string[]).length === 1)).toBe(true);
+    expect(((await savedScope(world))?.schedule.params.filters as Row).industries as string[]).toHaveLength(1);
+    // «موظف» overlaps the size's own words: that industry is never the one sent
+    expect(JSON.stringify(sentFilters(world))).not.toContain(CUSTOM);
+  });
+
+  it("pin: an industry tied to «مصر» (the country's words) → held, never on the wire or in the saved scope", async () => {
+    const world = await plan({ request: EXACT, toolChoice: funded({ industries: [IT_SERVICES, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+      [tie("industries", IT_SERVICES, "مصر", "خدمات تقنية"), tie("industries", "Software Development", "برمجيات", "برمجيات"), ...exactBase]) });
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }]);
+    expect(((await savedScope(world))?.schedule.params.filters as Row).industries).toEqual(["Software Development"]);
+    expect(world.mission().plan!.notes_ar).toContain(fillCopy(PR5_COPY.CARD_NOTE_HELD_INDUSTRIES_TEMPLATE, { sent: "برمجيات", held: "خدمات تقنية" }));
+  });
+
+  it("an industry tied ONLY to another filter's words → no industry can be sent → hand-over (filter_untied), no provider send", async () => {
+    const world = await plan({ request: EXACT, toolChoice: funded({ industries: [IT_SERVICES], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", IT_SERVICES, "مصر"), ...exactBase]) });
+    expect(world.sends).toEqual([]);
+    expect(world.logs.some((l) => l.includes("reason=filter_untied"))).toBe(true);
+  });
+
+  it("a tie whose words are not in the customer's text is held (never the value sent)", async () => {
+    const world = await plan({ request: EXACT, toolChoice: funded({ industries: [CUSTOM, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", CUSTOM, "برمجة مخصصة"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    expect((sentFilters(world)[0].industries as string[])).toEqual(["Software Development"]);
+  });
+
+  it("overlapping quotes «برمجيات» / «شركة برمجيات» / «برمجيات في مصر» → 1 sent, 2 held; IT Services never sent", async () => {
+    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, toolChoice: funded({ industries: [IT_SERVICES, CUSTOM, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+      [tie("industries", IT_SERVICES, "برمجيات في مصر"), tie("industries", CUSTOM, "شركة برمجيات"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    expect((sentFilters(world)[0].industries as string[])).toHaveLength(1);
+    expect(JSON.stringify(world.sends)).not.toContain(IT_SERVICES);
+  });
+
+  it("extra labels the model adds to a tie (a breadth group, «related asked») change nothing: still one value", async () => {
+    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, toolChoice: funded({ industries: ["Software Development", CUSTOM, IT_SERVICES], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+      [{ ...tie("industries", "Software Development", "برمجيات"), breadth: "group" }, { ...tie("industries", CUSTOM, "برمجيات"), breadth: "related_asked" }, { ...tie("industries", IT_SERVICES, "برمجيات"), breadth: "group" }, ...exactBase]) });
+    expect((sentFilters(world)[0].industries as string[])).toEqual(["Software Development"]);
+  });
+
+  it("R13 shape: two named industries → 1 sent, the other held and offered BY NAME on the card", async () => {
+    const request = "عايز ٢٥ شركة برمجيات وشركات خدمات مالية في مصر";
+    const world = await plan({ request, toolChoice: funded({ industries: ["Software Development", "Financial Services"], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات", "برمجيات"), tie("industries", "Financial Services", "خدمات مالية", "الخدمات المالية"), tie("headquarters_countries", "Egypt", "مصر", "مصر")]) });
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"] }]);
+    expect(world.mission().plan!.notes_ar).toContain(fillCopy(PR5_COPY.CARD_NOTE_HELD_INDUSTRIES_TEMPLATE, { sent: "برمجيات", held: "الخدمات المالية" }));
+    const state = JSON.parse((await world.store.getFile(world.id, LLM_PLANNER_STATE_FILE))!);
+    expect(state.fundedOffer.held).toEqual({ industries: ["Financial Services"] });
+  });
+
+  it("R14 shape: a broad group («تكنولوجيا») → 1 sent and ≥1 held", async () => {
+    const request = "عايز ٢٥ شركة تكنولوجيا في مصر";
+    const world = await plan({ request, toolChoice: funded({ industries: ["Software Development", IT_SERVICES, CUSTOM], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "تكنولوجيا"), tie("industries", IT_SERVICES, "تكنولوجيا"), tie("industries", CUSTOM, "تكنولوجيا"), tie("headquarters_countries", "Egypt", "مصر")]) });
+    expect((sentFilters(world)[0].industries as string[])).toHaveLength(1);
+    const state = JSON.parse((await world.store.getFile(world.id, LLM_PLANNER_STATE_FILE))!);
+    expect(state.fundedOffer.held.industries.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("a held label that fails the customer-text check is shown with the generic copy, never the raw value", async () => {
+    const world = await plan({ toolChoice: funded({ industries: ["Software Development", IT_SERVICES], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات", "برمجيات"), tie("industries", IT_SERVICES, "", "IT Services"), tie("headquarters_countries", "Egypt", "مصر"), tie("company_size", "51 to 200", "من ٥١ لـ ٢٠٠")]) });
+    expect(world.mission().plan!.notes_ar).toContain(fillCopy(PR5_COPY.CARD_NOTE_HELD_INDUSTRIES_TEMPLATE, { sent: "برمجيات", held: PR5_COPY.HELD_VALUE_GENERIC }));
+  });
+
+  it("widening is released ONLY by the exact option text: an unrelated answer releases nothing; a changed offer (digest no longer matches) releases nothing", async () => {
+    const filters = { headquarters_countries: ["Egypt", "Saudi Arabia"] };
+    const request = "عايز ٢٥ شركة في مصر والسعودية";
+    const short = () => page([company(0)], false);
+    const accepts = { decision: "plan", understanding_ar: "شركات", accepts_available: true, steps: [{ key: "companies", title_ar: "الشركات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 } }] };
+    const store = createMemoryStore();
+    const first = await plan({ filters, request, store, sample: short });
+    const unrelated = await plan({ filters, request, store, costs: first.costs, answer: "تمام كده", sample: short, understanding: accepts });
+    expect(unrelated.paid().map((send) => send.params.filters)).toEqual([]);
+    expect((((await savedScope(unrelated))?.schedule.params.filters) as Row).headquarters_countries).toEqual(["Egypt"]);
+    // a tampered offer: same option text, other values
+    const store2 = createMemoryStore();
+    const a = await plan({ filters, request, store: store2, sample: short });
+    const label = (a.mission().plan_public as { question_options: string[] }).question_options[1];
+    const state = JSON.parse((await store2.getFile(a.id, LLM_PLANNER_STATE_FILE))!);
+    state.fundedOffer.held = { headquarters_countries: ["Jordan"] };
+    await store2.putFile(a.id, LLM_PLANNER_STATE_FILE, JSON.stringify(state), "application/json");
+    const b = await plan({ filters, request, store: store2, costs: a.costs, answer: label, sample: short, understanding: accepts });
+    expect(JSON.stringify(b.sends)).not.toContain("Jordan");
+    expect(JSON.stringify(b.paid().map((send) => send.params.filters))).not.toContain("Saudi Arabia");
+  });
+
+  it("the funded tool choice alone asks for the ties; the ordinary schema and system are unchanged", async () => {
+    const world = await plan();
+    const choice = world.prompts.find((p) => p.tool === "tool_choice")!;
+    expect(choice.system).toContain(FUNDED_TIES_RULE);
+    const optionsOf = (schema: Record<string, unknown>) => ((schema.properties as Record<string, { items: { required: string[]; properties: Record<string, unknown> } }>).options.items);
+    expect(optionsOf(TOOL_CHOICE_SCHEMA_FUNDED).required).toContain("filter_ties");
+    expect(optionsOf(TOOL_CHOICE_SCHEMA).properties).not.toHaveProperty("filter_ties");
+    expect(JSON.stringify(TOOL_CHOICE_SCHEMA)).not.toContain("filter_ties");
+  });
+
+  it("the conditions the funded tool choice mapped are kept for the old path when it hands over", async () => {
+    const world = await plan({ toolChoice: funded({ industries: ["software"], headquarters_countries: ["Egypt"] }, [tie("industries", "software", "برمجيات"), tie("headquarters_countries", "Egypt", "مصر")]) });
+    expect(world.logs.some((l) => l.includes("reason=filter_unverified"))).toBe(true);
+    const saved = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!);
+    expect(saved.conditions.map((c: { key: string }) => c.key)).toEqual(["industries", "headquarters_countries"]);
+    expect(saved.conditions[0].names).toContain("industries");
+  });
+});
+
+describe("D-0304 C2 + D-0308 C2: a paid sample that serves nothing hands over with its spend carried; unprovable exposure refuses every new send", () => {
+  it("one paid sample with ZERO matching rows → hand-over (no_step_served), spend recorded and carried into the phase, no customer hold or charge, an honest closed question (never «تعذّر» as an end)", async () => {
+    const before = fakeMoneyClient();
+    const world = await plan({ money: before, sample: () => page([{ co_name: "no identity" }], true, 10) });
+    expect(world.logs.some((l) => l.includes("reason=no_step_served"))).toBe(true);
+    expect(world.paid()).toHaveLength(1);
+    const exposure = await readFundedExposure(world.store, world.id, "planning", await world.store.listCalls(world.id));
+    expect(exposure.proven).toBe(true);
+    expect(exposure.totalMicros).toBeGreaterThan(0);
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
+    expect(world.mission().status).toBe("needs_input");
+    expect(world.store.events.some((e) => e.mission_id === world.id && e.kind === "result")).toBe(false);
+  });
+
+  it("pin (C2): an UNRESOLVED receipt in the phase → the hand-over cannot reopen capacity: the old path's TREG call AND its direct web call are refused before any send", async () => {
+    const store = createMemoryStore();
+    expect(await freeze(store, "msn_company_tools", "planning")).not.toBeNull();
+    const webSearch = vi.fn(async () => ({ ok: true, call_id: "w1", rows_in_page: 1, first_rows: [] }));
+    const world = await plan({ store, toolChoice: funded({ industries: ["software"] }, [tie("industries", "software", "برمجيات")]),
+      steps: [{ tool: "treg_call", args: { endpoint_id: "tomba.companies.search.reveal", params: { filters: { industry: { include: ["software development"] } }, page: 1 }, why: "the cheaper source does not carry the filter" } },
+        { tool: "web_search", args: { provider: "firecrawl", query: "software companies egypt", why: "the cheaper source does not carry the filter" } }],
+      web: { webSearch, webScrape: vi.fn(), parsePage: vi.fn(), peopleSearch: vi.fn() } });
+    expect(world.sends).toEqual([]);
+    expect(UNEXPECTED).toEqual([]);
+    expect(webSearch).not.toHaveBeenCalled();
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
   });
 });
