@@ -628,3 +628,198 @@ describe("UL2a-2g P1 & prompt pins / T10, T11", () => {
     expect(d.fileTurn).toBe(wantTurn);
   });
 });
+
+describe("UL2a-2g FIX1 (D-0310 / F1–F5): lift spec.named/closest, Form 1 prompt, Form 2 echoed-digit guard, F4, and D-0309 N1/N2", () => {
+  beforeEach(() => {
+    clearBriefCacheForTesting();
+    clearSavedResultColumnsCacheForTesting();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no network"); }));
+  });
+  afterEach(() => {
+    setChatModelForTesting(null);
+    clearSavedResultColumnsCacheForTesting();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("F1: lifts named/closest out of spec (top level wins), runs verbatim Giza diag raws through handler, keeps strict for other keys and missing columns", async () => {
+    const rawGizaWithValue =
+      '{"kind":"shape","spec":{"filters":[{"column":"المدينة","op":"contains","value":"الجيزة"}],"named":[{"said":"الجيزة","column":null,"closest":["المدينة","المقر والنطاق الجغرافي"],"use":"value"}]}}';
+    const rawGizaEmptyNamed =
+      '{"kind":"shape","spec":{"filters":[{"column":"المدينة","op":"contains","value":"الجيزة"}],"named":[]}}';
+    const rawMainTopLevel =
+      '{"kind":"shape","spec":{"filters":[{"column":"المدينة","op":"contains","value":"الجيزة"}]},"named":[{"said":"النتائج","column":null,"closest":[],"use":"file"}]}';
+
+    const p1 = parseShapeModelAnswer(rawGizaWithValue, "فلتر على الجيزة");
+    expect(p1).toMatchObject({
+      type: "shape_file",
+      spec: { filters: [{ column: "المدينة", op: "contains", value: "الجيزة" }] },
+      named: [{ said: "الجيزة", column: null, use: "value" }],
+    });
+
+    const p2 = parseShapeModelAnswer(rawGizaEmptyNamed, "فلتر على الجيزة");
+    expect(p2).toMatchObject({
+      type: "shape_file",
+      spec: { filters: [{ column: "المدينة", op: "contains", value: "الجيزة" }] },
+    });
+
+    const pMain = parseShapeModelAnswer(rawMainTopLevel, "فلتر النتائج على الجيزة");
+    expect(pMain).toMatchObject({
+      type: "shape_file",
+      spec: { filters: [{ column: "المدينة", op: "contains", value: "الجيزة" }] },
+      named: [{ said: "النتائج", column: null, use: "file" }],
+    });
+
+    // Top level wins when both top-level and inside-spec carry named/closest
+    const rawBoth =
+      '{"kind":"shape","spec":{"filters":[{"column":"المدينة","op":"contains","value":"الجيزة"}],"named":[{"said":"خطأ","column":null}],"closest":["المعرف"]},"named":[],"closest":[]}';
+    const pBoth = parseShapeModelAnswer(rawBoth, "خطأ في الجيزة");
+    expect(pBoth).toMatchObject({ type: "shape_file", spec: { filters: [{ column: "المدينة", op: "contains", value: "الجيزة" }] } });
+    if (pBoth?.type === "shape_file") {
+      expect(pBoth.named).toBeUndefined();
+      expect(pBoth.closest).toBeUndefined();
+    }
+
+    // Counter-case 1: other unknown key in spec still refused by .strict()
+    expect(parseShapeModelAnswer('{"kind":"shape","spec":{"filters":[{"column":"المدينة","op":"contains","value":"الجيزة"}],"foo":1}}')).toEqual({
+      type: "answer_question",
+      answerAr: shapeTurnMod.SHAPE_NOT_UNDERSTOOD_AR,
+    });
+
+    // Counter-case 2: spec.named with missing column (use: "column") still triggers missing-column question (L-S path), not dropped
+    const rawMissingCol =
+      '{"kind":"shape","spec":{"sortBy":[],"named":[{"said":"المشاهدات","column":null,"use":"column"}],"closest":["الإعجابات"]}}';
+    const pMissing = parseShapeModelAnswer(rawMissingCol, "رتبهم على المشاهدات");
+    expect(pMissing?.type).toBe("shape_file");
+    const checkedMissing = validateShapedOutput(pMissing as any, COLS, { customerText: "رتبهم على المشاهدات" });
+    expect(checkedMissing?.kind).toBe("answer");
+    if (checkedMissing?.kind === "answer") {
+      expect(checkedMissing.missing).toContain("المشاهدات");
+      expect(checkedMissing.namedProblem).toBe(true);
+      expect(checkedMissing.finalContentAr).toContain("الإعجابات");
+    }
+
+    // End-to-end handler on FIVE_COMPANIES_LEGACY with verbatim diag raws -> 1 row (Giza), 0 charge
+    for (const rawText of [rawGizaWithValue, rawGizaEmptyNamed]) {
+      const w = createFlowWorld({
+        legacyPayload: FIVE_COMPANIES_LEGACY,
+        decide: () => ({ type: "other", file_turn: "shape" }),
+        shape: () => JSON.parse(rawText),
+      });
+      const r = await w.ask("فلتر على الجيزة");
+      expect(r.fileShape?.spec?.filters).toEqual([{ column: "city", op: "contains", value: "الجيزة" }]);
+      expect(applySpecToRows(FIVE_COMPANIES_LEGACY.rows, r.fileShape.spec)).toHaveLength(1);
+      expect(r.contentAr).toContain("تصفية بشرط واحد");
+      await w.assertNothingCharged(r);
+    }
+  });
+
+  it("F2 & F4: shapeSystemPrompt puts named outside spec with explicit rule and includes F4 no-column limit rule", () => {
+    const sPrompt = shapeSystemPrompt(COLS);
+    expect(sPrompt).toContain('{"kind":"shape","spec":{...},"named":[...]}');
+    expect(sPrompt).toContain('"named" and "closest" go next to "spec", never inside it.');
+    expect(sPrompt).toContain(
+      "When the customer asks for the first or top N and names no column, use Form 1 with a sensible listed column in sortBy plus the limit (the reply already says which column, so the customer can change it); do not ask.",
+    );
+  });
+
+  it("F3: Form 2 answerAr allows normalized digit runs echoed from customerText, refuses unasked digits and unsafe text", () => {
+    const okMsg = "بأي عمود تحب أرتبهم؟ مثلاً: رتبهم حسب النص واديني أول ١٠.";
+    expect(parseShapeModelAnswer(JSON.stringify({ kind: "answer", answerAr: okMsg }), "رتبهم واديني أول ١٠")).toEqual({
+      type: "answer_question",
+      answerAr: okMsg,
+    });
+    // Cross-script equivalence: customer ASCII "10", answer Arabic-Indic "١٠" -> allowed
+    expect(parseShapeModelAnswer(JSON.stringify({ kind: "answer", answerAr: okMsg }), "رتبهم واديني أول 10")).toEqual({
+      type: "answer_question",
+      answerAr: okMsg,
+    });
+
+    // Counter: same customer text, answer with unasked numbers («٥ نقاط», «٢٠») -> refused
+    for (const badAnswer of [
+      "العملية تحتاج ٥ نقاط إضافية.",
+      "بأي عمود تحب أرتب أول ٢٠؟",
+      "بأي صفوف تحب أرتب أول ١٠؟",
+    ]) {
+      expect(parseShapeModelAnswer(JSON.stringify({ kind: "answer", answerAr: badAnswer }), "رتبهم واديني أول ١٠"), badAnswer).toEqual({
+        type: "answer_question",
+        answerAr: shapeTurnMod.SHAPE_NOT_UNDERSTOOD_AR,
+      });
+    }
+
+    // Counter: customer text without digits + answer with digit -> refused
+    expect(
+      parseShapeModelAnswer(JSON.stringify({ kind: "answer", answerAr: okMsg }), "رتبهم من فضلك"),
+    ).toEqual({
+      type: "answer_question",
+      answerAr: shapeTurnMod.SHAPE_NOT_UNDERSTOOD_AR,
+    });
+    expect(parseShapeModelAnswer(JSON.stringify({ kind: "answer", answerAr: okMsg }))).toEqual({
+      type: "answer_question",
+      answerAr: shapeTurnMod.SHAPE_NOT_UNDERSTOOD_AR,
+    });
+  });
+
+  it("F5 N2: widenedFiltersSentenceAr skips toArabicDigits inside quoted value and uses «ما طلبته» when value has Latin letters", () => {
+    const rCairo = (shapeFileReply as any)({
+      spec: { version: 1, filters: [{ column: "city", op: "contains", value: "Cairo" }] },
+      columns: COLS,
+      jobId: "j1",
+      ignoredNames: [],
+      widenedFilters: [{ column: "city", columnTitleAr: "المدينة", value: "Cairo" }],
+    });
+    expect(rCairo.finalContentAr).toContain("وشملت التصفية كل القيم التي تبدأ بما طلبته في «المدينة».");
+    expect(rCairo.finalContentAr).not.toContain("Cairo");
+    expect(checkCustomerText(rCairo.finalContentAr).issues).toEqual([]);
+
+    const rA1 = (shapeFileReply as any)({
+      spec: { version: 1, filters: [{ column: "code", op: "contains", value: "A1" }] },
+      columns: COLS,
+      jobId: "j1",
+      ignoredNames: [],
+      widenedFilters: [{ column: "code", columnTitleAr: "المعرف", value: "A1" }],
+    });
+    expect(rA1.finalContentAr).toContain("وشملت التصفية كل القيم التي تبدأ بما طلبته في «المعرف».");
+    expect(rA1.finalContentAr).not.toContain("A١");
+    expect(rA1.finalContentAr).not.toContain("A1");
+    expect(checkCustomerText(rA1.finalContentAr).issues).toEqual([]);
+
+    // No toArabicDigits inside quoted Arabic+digit value
+    const rQuotedDigit = (shapeFileReply as any)({
+      spec: { version: 1, filters: [{ column: "city", op: "contains", value: "القاهرة 1" }] },
+      columns: COLS,
+      jobId: "j1",
+      ignoredNames: [],
+      widenedFilters: [{ column: "city", columnTitleAr: "المدينة", value: "القاهرة 1" }],
+    });
+    expect(rQuotedDigit.finalContentAr).toContain("كل القيم التي تبدأ بـ«القاهرة 1» في «المدينة»");
+  });
+
+  it("F5 N1: repeating long-text column with prefix-matching values does NOT widen (pins p90Len guard)", () => {
+    const widenWithInfo = (shapeTurnMod as any).applyWidenedTextFilters as (input: {
+      spec: FileSpec;
+      rows: Array<Record<string, any>>;
+      profile: Record<string, ColumnProfileEntry> | null;
+      columns: DatasetColumn[];
+    }) => { spec: FileSpec; widened: Array<{ column: string; columnTitleAr: string; value: string }> };
+
+    const cols: DatasetColumn[] = [{ key: "bio", titleAr: "الوصف" }];
+    const rows = [
+      { bio: "القاهرة " + "ط".repeat(95) },
+      { bio: "القاهرة الكبرى " + "ط".repeat(95) },
+      { bio: "الجيزة " + "ط".repeat(95) },
+      { bio: "الجيزة " + "ط".repeat(95) },
+    ];
+    const profile: Record<string, ColumnProfileEntry> = {
+      bio: { nonEmpty: 4, distinct: 3, form: "text", p90Len: LONG_TEXT_P90_CHARS + 20 },
+    };
+    const res = widenWithInfo({
+      spec: { version: 1, filters: [{ column: "bio", op: "equals", value: "القاهرة" }] },
+      rows,
+      profile,
+      columns: cols,
+    });
+    expect(res.spec.filters![0]!.op).toBe("equals");
+    expect(res.widened).toEqual([]);
+  });
+});
