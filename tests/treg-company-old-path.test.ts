@@ -538,7 +538,7 @@ describe("D-0327: size requests never reach a paid search; the fallback card, re
     expect(first.sent.some((endpoint) => endpoint.startsWith("getleadsio."))).toBe(false);
     // the funded route really ran and handed over by a D-0327 stop (never an untested path)
     const skip = first.events.map((e) => Object.keys((e as { counts?: Record<string, number> }).counts ?? {}).find((k) => k.startsWith("skip_"))).find(Boolean);
-    expect(["skip_number_unexplained", "skip_range_condition"]).toContain(skip);
+    expect(["skip_number_unexplained", "skip_filter_denied"]).toContain(skip);
     const stored = JSON.parse((await first.store.getFile(id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[]; unverified?: boolean }>;
     expect(stored.find((s) => s.key === "company_size")).toMatchObject({ values: [], unverified: true });
     expect(first.mission.status).toBe("needs_input");
@@ -565,5 +565,71 @@ describe("D-0327: size requests never reach a paid search; the fallback card, re
     const settled = done.plan as { stages: Array<{ recovery_conditions?: { applied: string[] } }> } | null;
     expect(settled?.stages[0]?.recovery_conditions?.applied ?? []).not.toContain("company_size");
     expect(JSON.stringify(done)).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+  });
+});
+
+/* ───────────── PR-7 (D-0330): default-deny — revenue and an unmarked filter go to the old path; the fallback card, recipe, approval and settlement never mark them applied ───────────── */
+import { readFileSync } from "node:fs";
+import { setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
+describe("D-0330: a non-sendable condition (revenue, an unmarked filter) never reaches a paid search; the fallback chain never marks it applied", () => {
+  const ind = { key: "industries", values: ["Software Development"], said: "برمجيات" };
+  const eg = { key: "headquarters_countries", values: ["Egypt"], said: "مصر" };
+  const fundedChoice = (filters: Record<string, unknown>) => ({ options: [{ endpoint_id: "getleadsio.companies.search", params: { filters, limit: 25, offset: 0 },
+    filter_ties: Object.entries(filters).flatMap(([key, values]) => (values as string[]).map((value) => ({ key, value, said: key === "industries" ? "برمجيات" : key === "headquarters_countries" ? "مصر" : "إيراداتها", label_ar: "شرط" }))) }] });
+  const WORDS = "إيراداتها من مليون لأقل من عشرة مليون دولار";
+  const DIGITS = "إيراداتها من ١ لـ١٠ مليون دولار";
+  const unmarked = () => {
+    const copy = JSON.parse(readFileSync("data/treg/sellable_additions.json", "utf-8"));
+    delete copy.entries[0].contract.request.filterContract.industries.kind;
+    const validated = validateCatalogAdditions(copy);
+    expect(validated.valid).toBe(true);
+    return validated;
+  };
+  const cases: Array<[string, { request: string; asked: unknown; toolChoice: unknown; key: string; label: string; skip: string; manifest?: () => ReturnType<typeof validateCatalogAdditions> }]> = [
+    ["RV-w revenue in words, both answers «$10M to <$50M»", { request: `عايز ٢٥ شركة برمجيات في مصر ${WORDS}`, asked: { conditions: [ind, eg, { key: "revenue", values: ["$10M to <$50M"], said: WORDS }] },
+      toolChoice: fundedChoice({ industries: ["Software Development"], headquarters_countries: ["Egypt"], revenue: ["$10M to <$50M"] }), key: "revenue", label: PR5_COPY.KIND_OTHER, skip: "skip_filter_denied" }],
+    ["RV-d revenue in digits with a wrong band", { request: `عايز ٢٥ شركة برمجيات في مصر ${DIGITS}`, asked: { conditions: [ind, eg, { key: "revenue", values: ["$10M to <$50M"], said: DIGITS }] },
+      toolChoice: fundedChoice({ industries: ["Software Development"], headquarters_countries: ["Egypt"], revenue: ["$10M to <$50M"] }), key: "revenue", label: PR5_COPY.KIND_OTHER, skip: "skip_number_unexplained" }],
+    ["DD-1 industries unmarked in the reviewed catalog", { request: "عايز ٢٥ شركة برمجيات في مصر", asked: { conditions: [ind, eg] },
+      toolChoice: fundedChoice({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }), key: "industries", label: PR5_COPY.KINDS.industry, skip: "skip_filter_denied", manifest: unmarked }],
+  ];
+  afterEach(() => { setValidatedAdditionsForTest(null); });
+  it.each(cases)("refuse %s → 0 funded sends; stored unverified with no value; card «مش متأكدين منه»; recipe, approval and settlement never apply it", async (name, c) => {
+    if (c.manifest) setValidatedAdditionsForTest(c.manifest());
+    const id = `msn_d0330_${name.slice(0, 4).replace(/\W/g, "")}`;
+    // the old path's own search carries the SAME condition (industry, and the revenue band): it is still never marked applied from our mapping
+    const filters = { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, revenue: { include: ["10M-50M"] } };
+    const first = await oldPath({ id, request: c.request, asked: c.asked, toolChoice: c.toolChoice, conditions: null,
+      steps: [tombaCall(filters)], answers: { [TOMBA]: () => tregResult(companiesPage("Rev"), 0.000178) } });
+    expect(first.sent.some((endpoint) => endpoint.startsWith("getleadsio."))).toBe(false);
+    const skip = first.events.map((e) => Object.keys((e as { counts?: Record<string, number> }).counts ?? {}).find((k) => k.startsWith("skip_"))).find(Boolean);
+    expect(skip).toBe(c.skip);
+    const file = (await first.store.getFile(id, REQUESTED_CONDITIONS_PATH))!;
+    expect((JSON.parse(file).conditions as Array<{ key: string }>).find((s) => s.key === c.key)).toMatchObject({ values: [], unverified: true });
+    if (c.key === "revenue") expect(file).not.toContain("$10M");
+    expect(first.mission.status).toBe("needs_input");
+    expect(first.mission.question_ar).toContain(`${c.label}: ${PR5_COPY.B6_STATUS_UNCERTAIN}`);
+    expect(first.mission.question_ar).not.toContain(`${c.label}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+    const choice = JSON.parse((await first.store.getFile(id, RECOVERY_CHOICE_PATH))!);
+    expect(choice.options[0].applied).not.toContain(c.key);
+    expect(choice.options[0].waived).toContain(c.key);
+    const view = customerMissionView({ mission: first.mission as never, requestText: first.mission.request_text, events: [] });
+    const after = await oldPath({ store: first.store, id, answer: view.questionOptionsAr[0], steps: [], answers: { [TOMBA]: () => tregResult(companiesPage("Rev"), 0.000178) } });
+    expect(after.mission.status).toBe("plan_ready");
+    const plan = after.mission.plan as { stages: Array<{ recovery_conditions?: { applied: string[]; waived: string[] } }> };
+    expect(plan.stages[0].recovery_conditions?.applied).not.toContain(c.key);
+    const approval = await approveMission(after.money.client, { id, user_id: USER_ID, plan: after.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    await after.store.updateMission(id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    after.money.bindDeliveryMissions({ get: (mid) => after.store.missions.get(mid), park: (mid, due) => Object.assign(after.store.missions.get(mid)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await after.store.claimMission(`worker-${id}`, 120);
+    if (!claimed) throw new Error("worker did not claim");
+    await runExecution(after.deps as never, claimed);
+    const done = (await after.store.getMission(id))!;
+    expect(done.status).toBe("completed");
+    expect(after.sent.some((endpoint) => endpoint.startsWith("getleadsio."))).toBe(false);
+    const settled = done.plan as { stages: Array<{ recovery_conditions?: { applied: string[] } }> } | null;
+    expect(settled?.stages[0]?.recovery_conditions?.applied ?? []).not.toContain(c.key);
+    expect(JSON.stringify(done)).not.toContain(`${c.label}: ${PR5_COPY.B6_STATUS_APPLIED}`);
   });
 });

@@ -25,7 +25,8 @@ import { loadTregCatalog } from "../../src/lib/treg/catalog";
 import { setValidatedAdditionsForTest, validateCatalogAdditions } from "../../src/lib/treg/blockList";
 
 /** The reviewed company rows the replay proves: test data until the activation PR ships them (the shipped manifest is empty). */
-export const REPLAY_MANIFEST = "tests/fixtures/company-tools/manifest-pr4.json";
+/** D-0330: the reviewed rows as shipped, with their categorical markers (the activation manifest stays empty until the activation PR). */
+export const REPLAY_MANIFEST = "data/treg/sellable_additions.json";
 import type { CallRecorder } from "../../src/lib/server/multiProvider/adapterTypes";
 import { fakeMoneyClient } from "../../tests/helpers/agentMoney";
 
@@ -78,7 +79,7 @@ export const ORACLE: OracleRun[] = [
   {
     id: "R12", required: true, request: "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف",
     // D-0327: the exact live wording carries a size → the old path, 0 funded sends
-    expect: { kind: "handover" as const, reasons: ["number_unexplained", "range_condition"] },
+    expect: { kind: "handover" as const, reasons: ["number_unexplained", "filter_denied"] },
   },
   {
     id: "R13", required: true, request: "عايز ٢٥ شركة برمجيات وشركات خدمات مالية في مصر",
@@ -99,7 +100,7 @@ export const ORACLE: OracleRun[] = [
 /** The frozen industry vocabulary of the reviewed rows (the replay manifest): R14's sent value must be one of it. */
 function FROZEN_INDUSTRIES(root = process.cwd()): string[] {
   try {
-    const manifest = JSON.parse(readFileSync(path.join(root, "tests/fixtures/company-tools/manifest-pr4.json"), "utf-8")) as { entries: Record<string, { contract?: { request?: { filterContract?: Record<string, { values?: string[] }> } } }> };
+    const manifest = JSON.parse(readFileSync(path.join(root, REPLAY_MANIFEST), "utf-8")) as { entries: Record<string, { contract?: { request?: { filterContract?: Record<string, { values?: string[] }> } } }> };
     for (const entry of Object.values(manifest.entries)) { const values = entry.contract?.request?.filterContract?.industries?.values; if (Array.isArray(values)) return values; }
   } catch { /* no vocabulary: R14 fails closed */ }
   return [];

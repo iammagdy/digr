@@ -72,8 +72,8 @@ const synthetic = {
 };
 const contract = {
   endpoint_id: endpointId, role: "delivery", dispatch: "funded",
-  request: { pageSizeKey: "limit", positionKey: "offset", minPageSize: 1, maxPageSize: 10 },
-  result: { rowsPath: "companies", identityKey: "website", fields: ["website", "name"], morePath: "more", positionPath: "next" },
+  request: { filterKey: "criteria", filterBindings: { name: "string" }, filterContract: { name: { kind: "categorical" } }, pageSizeKey: "limit", positionKey: "offset", minPageSize: 1, maxPageSize: 10 },
+  result: { rowsPath: "companies", identityKey: "website", fields: ["website", "name"], morePath: "more", positionPath: "next", filterFields: { name: "name" } },
 };
 const schedule: FundedSchedule = {
   endpointId, params: { criteria: { name: "Acme" } }, pageSize: 5, maxPages: 2, maxPerCallMicros: 5_000, maxTotalMicros: 10_000,

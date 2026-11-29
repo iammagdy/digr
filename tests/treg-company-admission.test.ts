@@ -30,8 +30,8 @@ const COUNT = `${SEARCH}.count`;
 const COLUMNS = `${SEARCH}.columns`;
 const ENRICH = "getleadsio.companies.enrich";
 const IDS = [SEARCH, COUNT, COLUMNS, ENRICH];
-// fallback (D-0300 rule 5): the shipped manifest is empty; the reviewed rows are test data until the activation PR
-const MANIFEST = JSON.parse(readFileSync("tests/fixtures/company-tools/manifest-pr4.json", "utf-8"));
+// D-0330: the reviewed rows as shipped (with the categorical markers); the activation manifest stays empty until the activation PR
+const MANIFEST = JSON.parse(readFileSync("data/treg/sellable_additions.json", "utf-8"));
 const ACTIVE = validateCatalogAdditions(MANIFEST);
 
 /** A trimmed copy of the live columns answer (types exactly as live). */
@@ -386,13 +386,25 @@ describe("N — the filter contract is frozen data; wire values are the verified
       const column = FIXTURE_COLUMNS.columns.find((c) => (c.filter_params as string[] | undefined ?? []).includes(key) && c.clickhouse_column === fields[key])!;
       return [key, { column: column.canonical_name, type: column.type, mode: column.filter_mode, values: FIXTURE_VALUES[key]?.values ?? null }];
     }));
-    expect(JSON.stringify(request.filterContract)).toBe(JSON.stringify(expected));
+    // D-0335 GO 3: byte for byte except the reviewed `kind` marker, which is pinned exactly below
+    const withoutKind = Object.fromEntries(Object.entries(request.filterContract as Record<string, Record<string, unknown>>).map(([key, entry]) => [key, Object.fromEntries(Object.entries(entry).filter(([field]) => field !== "kind"))]));
+    expect(JSON.stringify(withoutKind)).toBe(JSON.stringify(expected));
+    // the whole shipped manifest minus the markers is the frozen PR-4 manifest, key order included
+    const stripped = JSON.parse(readFileSync("data/treg/sellable_additions.json", "utf-8"));
+    for (const entry of stripped.entries) for (const filter of Object.values((entry.contract?.request?.filterContract ?? {}) as Record<string, Record<string, unknown>>)) delete filter.kind;
+    expect(JSON.stringify(stripped)).toBe(JSON.stringify(JSON.parse(readFileSync("tests/fixtures/company-tools/manifest-pr4.json", "utf-8"))));
     const lists = Object.values(request.filterContract as Record<string, { values: string[] | null }>).flatMap(({ values }) => values ? [values] : []);
     expect(lists.map((list) => list.length)).toEqual([441, 250, 8, 6]);
     for (const list of lists) {
       expect(list.every((value) => typeof value === "string" && value.trim() !== "" && value.length <= 128)).toBe(true);
       expect(new Set(list.map((value) => value.trim().replace(/\s+/g, " ").toLowerCase())).size).toBe(list.length);
     }
+  });
+
+  it("D-0335 GO 3: the shipped manifest marks EXACTLY industries + headquarters_countries categorical, and nothing else carries a kind", () => {
+    const marked = (JSON.parse(readFileSync("data/treg/sellable_additions.json", "utf-8")).entries as Array<{ endpoint: { id: string }; contract?: { request?: { filterContract?: Record<string, { kind?: unknown }> } } }>).flatMap((entry) =>
+      Object.entries(entry.contract?.request?.filterContract ?? {}).filter(([, filter]) => "kind" in filter).map(([key, filter]) => `${entry.endpoint.id}:${key}=${String(filter.kind)}`));
+    expect(marked).toEqual([`${SEARCH}:industries=categorical`, `${SEARCH}:headquarters_countries=categorical`]);
   });
 
   it("shows the model the verified values and the free-text keys", async () => {
@@ -672,13 +684,14 @@ describe("D — every delivered row matches the approved filters (P0-1)", () => 
     expect(world.costs.rows.some((row) => (row.committedUsd ?? 0) > 0)).toBe(true);
   });
 
-  it("a wrong revenue band delivers nothing", async () => {
-    const filters = { ...EGYPT_SOFTWARE, revenue: ["$10M to <$50M"] };
-    // D-0327 Rule 2: revenue words with digits would stop the funded route; the revenue band is named in words
-    const world = await plan({ filters, request: "عايز ٢٥ شركة برمجيات في مصر إيراداتها متوسطة", sample: () => page([company(0, { org_revenue_range: "$10M to <$50M" })], true, 10) });
-    await execute(world, () => page([company(1, { org_revenue_range: "$1M to <$10M" })], false));
+  it("a row in a neighbouring category of the approved filter delivers nothing (D-0335 GO 4: re-pinned on a categorical filter; revenue is never sent)", async () => {
+    const world = await plan();
+    const { sends } = await execute(world, () => page([company(1, { current_company_industry: "IT Services and IT Consulting" })], false));
+    expect(sends.map((send) => send.params.filters)).toEqual([EGYPT_SOFTWARE]);
     expect(world.mission().delivered_units ?? 0).toBe(0);
+    expect(world.mission().charged_points ?? 0).toBe(0);
     expect(charges(world)).toHaveLength(0);
+    expect(releases(world)).toHaveLength(1);
   });
 
   it("a mixed page delivers only the k matching rows and charges ceil(k × unit) once", async () => {
@@ -1240,21 +1253,22 @@ describe("D-0313 P0-1: the asked conditions come apart from the tool choice and 
     expect(((await savedScope(world))?.schedule.params.filters as Row).headquarters_countries).toEqual(["Egypt"]);
   });
 
-  it("pin (D-0327 Rule 1, the wire check): the tool choice ADDS a size the customer never named → range_condition hand-over, 0 provider sends", async () => {
+  it("pin P2 (D-0330 point 2): the tool choice ADDS a size the customer never named → choice_denied hand-over, 0 provider sends", async () => {
     const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: askedAll,
       toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase, tie("company_size", "51 to 200", "برمجيات")]) });
     expect(world.sends).toEqual([]);
-    expect(world.logs.some((l) => l.includes("reason=range_condition"))).toBe(true);
+    expect(world.logs.some((l) => l.includes("reason=choice_denied"))).toBe(true);
     expect(world.mission().plan ?? null).toBeNull();
   });
 
   it("must-pass (3): the model invents a condition whose words are not in the customer's text → hand-over with the condition kept, 0 paid sends, nothing charged", async () => {
-    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: { conditions: [...askedAll.conditions, { key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] },
+    // D-0335 GO 5: the invented condition sits on a SENDABLE key (industries), so it reaches the locate check (a denied key stops earlier, filter_denied)
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: { conditions: [...askedAll.conditions, { key: "industries", values: ["Financial Services"], said: "خدمات مالية" }] },
       toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect(world.paid()).toEqual([]);
     expect(world.logs.some((l) => l.includes("reason=condition_unlocated"))).toBe(true);
     const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string }>;
-    expect(kept.map((c) => c.key)).toContain("revenue");
+    expect(kept.map((c) => c.key)).toContain("industries");
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
   });
 
@@ -1320,7 +1334,7 @@ describe("D-0327: no number-range filter in a paid search (Rule 1), a number bey
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
     expect(await keptSize(world)).toMatchObject({ values: [], unverified: true });
   };
-  const STOPS = ["number_unexplained", "range_condition"];
+  const STOPS = ["number_unexplained", "filter_denied"];
 
   it("must-pass: «عايز ٢٥ شركة برمجيات في مصر» (no size) → the funded route proceeds normally, no size on the wire", async () => {
     const world = await plan({ request: EXACT_NS, understanding: withCount(25), conditions: { conditions: [ind, eg] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) });
@@ -1342,8 +1356,8 @@ describe("D-0327: no number-range filter in a paid search (Rule 1), a number bey
       sample: (params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(i, { employee_count_range: "201 to 500" })), true, 10) }), STOPS);
   });
 
-  it("pin Rule 1: digit-free size words go to the old path (range_condition), size unverified", async () => {
-    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["11 to 50"] }, [indTie, egTie, tie("company_size", "11 to 50", "صغيرة")]) }), ["range_condition"]);
+  it("pin Rule 1: digit-free size words go to the old path (filter_denied, point 1), size unverified", async () => {
+    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["11 to 50"] }, [indTie, egTie, tie("company_size", "11 to 50", "صغيرة")]) }), ["filter_denied"]);
   });
   it("pin Rule 2: the size omitted by both calls while 51 and 200 are in the text → number_unexplained, the size ADDED unverified", async () => {
     await refused(await plan({ request: EXACT, understanding: withCount(25), conditions: { conditions: [ind, eg] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) }), ["number_unexplained"]);
@@ -1354,12 +1368,13 @@ describe("D-0327: no number-range filter in a paid search (Rule 1), a number bey
 
   // kept from PR-6 (D-0320): P4a, P6b, P6c
   it("pin P4a (item 4): an invented condition whose words are not in the customer's text is stored unverified with no value; the reader never turns a stored unverified value into proof", async () => {
-    const world = await plan({ request: EXACT_NS, understanding: withCount(25), conditions: { conditions: [ind, eg, { key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) });
+    // D-0335 GO 5: invented on a SENDABLE key (industries) so the condition_unlocated branch stays pinned
+    const world = await plan({ request: EXACT_NS, understanding: withCount(25), conditions: { conditions: [ind, eg, { key: "industries", values: ["Financial Services"], said: "خدمات مالية" }] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) });
     expect(world.logs.some((l) => l.includes("reason=condition_unlocated"))).toBe(true);
     expect(world.sends).toEqual([]);
     const file = (await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!;
-    expect((JSON.parse(file).conditions as Array<{ key: string }>).find((c) => c.key === "revenue")).toMatchObject({ values: [], unverified: true });
-    expect(file).not.toContain("$10M to <$50M");
+    expect((JSON.parse(file).conditions as Array<{ key: string }>).find((c) => c.key === "industries")).toMatchObject({ values: [], unverified: true });
+    expect(file).not.toContain("Financial Services");
     await world.store.putFile(world.id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: [{ key: "company_size", names: ["company_size", "employee_count_range"], values: ["201 to 500"], unverified: true }] }), "application/json");
     const read = await readRequestedConditions(world.store, world.id);
     expect(read[0]).toMatchObject({ values: [], unverified: true });
@@ -1396,10 +1411,10 @@ describe("D-0327: no number-range filter in a paid search (Rule 1), a number bey
 
   // Rule 3, one pin per hand-over branch (each reachable with a size condition only when the earlier stops are off: the mutants turn them off)
   it("pin Rule 3 / condition_unbound: the tool choice drops the country, a digit-free size on it → the stored size is unverified", async () => {
-    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: funded({ industries: ["Software Development"], company_size: ["11 to 50"] }, [indTie, tie("company_size", "11 to 50", "صغيرة")]) }), ["range_condition", "condition_unbound"]);
+    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: funded({ industries: ["Software Development"], company_size: ["11 to 50"] }, [indTie, tie("company_size", "11 to 50", "صغيرة")]) }), ["filter_denied", "condition_unbound"]);
   });
   it("pin Rule 3 / no_valid_option: no usable option, a digit-free size asked → the stored size is unverified", async () => {
-    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: null }), ["range_condition", "no_valid_option"]);
+    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: null }), ["filter_denied", "no_valid_option"]);
   });
   it("pin Rule 3 / conditions_unavailable: the conditions call fails while 51 and 200 are in the text → the size ADDED unverified", async () => {
     await refused(await plan({ request: EXACT, understanding: withCount(25), conditions: "unreadable", toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) }), ["number_unexplained", "conditions_unavailable"]);
@@ -1410,5 +1425,196 @@ describe("D-0327: no number-range filter in a paid search (Rule 1), a number bey
     expect(world.mission().plan ?? null).toBeNull();
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
     expect(await keptSize(world)).toMatchObject({ values: [], unverified: true });
+  });
+});
+
+/* ───────────── PR-7 (D-0330 / D-0332 / D-0335): default-deny — a funded search sends ONLY catalog-marked categorical filters, at planning (points 1–4) and at the funded dispatch (point 5) ───────────── */
+import { fundedOfferDigest } from "../agent/src/llmPlanner/planner";
+describe("D-0330 default-deny: only catalog-marked categorical filters reach a funded send", () => {
+  const ind = { key: "industries", values: ["Software Development"], said: "برمجيات" };
+  const eg = { key: "headquarters_countries", values: ["Egypt"], said: "مصر" };
+  const indTie = tie("industries", "Software Development", "برمجيات");
+  const egTie = tie("headquarters_countries", "Egypt", "مصر", "مصر");
+  const base = { request: EXACT_NS, understanding: softwareUnderstanding, conditions: { conditions: [ind, eg] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) };
+  const manifestWith = (edit: (copy: { entries: Array<{ contract: { request: Record<string, unknown> & { filterContract: Record<string, Record<string, unknown>> } } }> }) => void) => {
+    const copy = JSON.parse(readFileSync("data/treg/sellable_additions.json", "utf-8"));
+    edit(copy);
+    return copy;
+  };
+  const unmarkedIndustries = () => manifestWith((copy) => { delete copy.entries[0].contract.request.filterContract.industries.kind; });
+  const kept = async (world: World) => JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[]; unverified?: boolean }>;
+  /** 0 provider requests (paid AND auxiliary), no plan, no job, 0 ledger rows, by the named stop; the denied condition kept with no value. */
+  const refusedOn = async (world: World, reasons: string[], key: string) => {
+    const reason = world.logs.find((l) => l.includes("llm_planner_funded_skip"))?.match(/reason=(\w+)/)?.[1];
+    expect(reasons, world.logs.join("\n")).toContain(reason);
+    expect(world.sends).toEqual([]);
+    expect(world.mission().status).not.toBe("plan_ready");
+    expect(world.mission().plan ?? null).toBeNull();
+    expect(world.mission().job_id ?? null).toBeNull();
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
+    expect((await kept(world)).find((c) => c.key === key)).toMatchObject({ values: [], unverified: true });
+  };
+  const execFiles = (world: World) => [...world.store.files.keys()].filter((k) => /funded-journal\/execution\/|phase-spend\/execution\//.test(k) && /\.(claim|receipt)\.json$/.test(k));
+  const execCostRows = (world: World) => world.costs.rows.filter((row) => row.jobId != null && row.jobId === world.mission().job_id);
+
+  it("MP1: «عايز ٢٥ شركة برمجيات في مصر» → funded plan_ready, rows 25, exactly industries + countries sent, IT Services never sent", async () => {
+    const world = await plan(base);
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.mission().plan?.stages[0]?.endpoint_id).toBe(SEARCH);
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"] }]);
+    // point 5 classifies the count helper's filters against the DELIVERY row's contract (the count row has filterKey only): industries + countries go out, not refused
+    expect(world.sends.filter((send) => send.endpoint === COUNT).map((send) => send.params)).toEqual([{ filters: { industries: ["Software Development"], headquarters_countries: ["Egypt"] } }]);
+    expect(JSON.stringify(world.sends)).not.toContain("IT Services and IT Consulting");
+  });
+
+  it("RV-w: revenue in words, both answers «$10M to <$50M» → filter_denied (point 1), revenue kept unverified, never sent or stored", async () => {
+    const said = "إيراداتها من مليون لأقل من عشرة مليون دولار";
+    const world = await plan({ request: `عايز ٢٥ شركة برمجيات في مصر ${said}`, understanding: softwareUnderstanding, conditions: { conditions: [ind, eg, { key: "revenue", values: ["$10M to <$50M"], said }] },
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], revenue: ["$10M to <$50M"] }, [indTie, egTie, tie("revenue", "$10M to <$50M", said)]) });
+    await refusedOn(world, ["filter_denied"], "revenue");
+    expect((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).not.toContain("$10M");
+  });
+
+  it("RV-d: revenue in digits with a wrong band → number_unexplained (Rule 2), revenue stored unverified with no band", async () => {
+    const said = "إيراداتها من ١ لـ١٠ مليون دولار";
+    const world = await plan({ request: `عايز ٢٥ شركة برمجيات في مصر ${said}`, understanding: softwareUnderstanding, conditions: { conditions: [ind, eg, { key: "revenue", values: ["$10M to <$50M"], said }] },
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], revenue: ["$10M to <$50M"] }, [indTie, egTie, tie("revenue", "$10M to <$50M", said)]) });
+    await refusedOn(world, ["number_unexplained"], "revenue");
+    expect((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).not.toContain("$10M");
+  });
+
+  it("DD-1 (default-deny): the marker REMOVED from industries → MP1's request is refused filter_denied, industries kept unverified", async () => {
+    await refusedOn(await plan({ ...base, manifest: unmarkedIndustries() }), ["filter_denied"], "industries");
+  });
+
+  it("DD-2: industries marked with another kind («range») → refused filter_denied", async () => {
+    await refusedOn(await plan({ ...base, manifest: manifestWith((copy) => { copy.entries[0].contract.request.filterContract.industries.kind = "range"; }) }), ["filter_denied"], "industries");
+  });
+
+  it("P2: the tool choice ADDS revenue nobody asked → choice_denied (point 2), 0 provider requests", async () => {
+    const world = await plan({ ...base, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], revenue: ["$10M to <$50M"] }, [indTie, egTie, tie("revenue", "$10M to <$50M", "برمجيات")]) });
+    expect(world.logs.some((l) => l.includes("reason=choice_denied")), world.logs.join("\n")).toBe(true);
+    expect(world.sends).toEqual([]);
+    expect(world.mission().plan ?? null).toBeNull();
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
+  });
+
+  it("P3: a persisted widening offer (valid digest) whose held set carries company_size, picked by its exact label → wire_denied (point 3), 0 provider requests", async () => {
+    const filters = { headquarters_countries: ["Egypt", "Saudi Arabia"] };
+    const request = "عايز ٢٥ شركة في مصر والسعودية";
+    const store = createMemoryStore();
+    const first = await plan({ filters, request, store, sample: () => page([company(0)], false) });
+    const label = (first.mission().plan_public as { question_options: string[] }).question_options[1];
+    const state = JSON.parse((await store.getFile(first.id, LLM_PLANNER_STATE_FILE))!);
+    state.fundedOffer.held = { company_size: ["51 to 200"] };
+    state.fundedOffer.digest = fundedOfferDigest(state.fundedOffer.held);
+    await store.putFile(first.id, LLM_PLANNER_STATE_FILE, JSON.stringify(state), "application/json");
+    const before = first.sends.length;
+    const world = await plan({ filters, request, store, costs: first.costs, answer: label, sample: () => page([company(0)], false),
+      understanding: { decision: "plan", understanding_ar: "شركات", accepts_available: true, steps: [{ key: "companies", title_ar: "الشركات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 } }] } });
+    expect(world.logs.some((l) => l.includes("reason=wire_denied")), world.logs.join("\n")).toBe(true);
+    expect(world.sends.slice(before)).toEqual([]);
+    expect(JSON.stringify(world.sends)).not.toContain("51 to 200");
+  });
+
+  it("CITY: a city asked → filter_denied (free text is unmarked), the city kept unverified", async () => {
+    const city = { key: "headquarters_cities", values: ["Cairo"], said: "القاهرة" };
+    await refusedOn(await plan({ ...base, request: "عايز ٢٥ شركة برمجيات في مصر في القاهرة", conditions: { conditions: [ind, eg, city] } }), ["filter_denied"], "headquarters_cities");
+  });
+
+  // ── point 5: the funded DISPATCH, re-checked on the manifest loaded NOW (D-0332), every object param classified (D-0335 N1) ──
+  it("EX2 (control): the manifest unchanged → execution delivers and charges as today", async () => {
+    const world = await plan(base);
+    const { sends } = await execute(world, threePages);
+    expect(sends.length).toBeGreaterThan(0);
+    expect(world.mission().delivered_units).toBeGreaterThan(0);
+    expect(charges(world)).toHaveLength(1);
+  });
+
+  it.each([
+    ["EX1: a valid manifest without industries.kind (endpoint still active)", unmarkedIndustries],
+    ["EX5: a valid manifest that REMOVES request.filterKey", () => manifestWith((copy) => { delete copy.entries[0].contract.request.filterKey; })],
+    ["EX5: a valid manifest that RENAMES request.filterKey", () => manifestWith((copy) => { copy.entries[0].contract.request.filterKey = "criteria"; })],
+  ] as const)("%s after approval → resumed execution: 0 sends, 0 delivered, 0 charge rows, 1 release, no claim/receipt file, 0 cost rows", async (_case, next) => {
+    const world = await plan(base);
+    const { claimed } = await approve(world);
+    world.setPager(threePages);
+    const swapped = validateCatalogAdditions(next());
+    expect(swapped.valid, JSON.stringify(swapped)).toBe(true);
+    expect(swapped.byId.has(SEARCH)).toBe(true);
+    setValidatedAdditionsForTest(swapped);
+    const before = world.sends.length;
+    await runExecution(world.deps, claimed);
+    expect(world.sends.slice(before)).toEqual([]);
+    expect(world.mission().delivered_units ?? 0).toBe(0);
+    expect(world.mission().charged_points ?? 0).toBe(0);
+    expect(charges(world)).toHaveLength(0);
+    expect(releases(world)).toHaveLength(1);
+    expect(execFiles(world)).toEqual([]);
+    expect(execCostRows(world)).toEqual([]);
+    expect(world.mission().execution_treg_usd ?? 0).toBe(0);
+  });
+
+  it("EX3: single-domain enrichment under a manifest with NO markers at all plans and executes unchanged (no object param)", async () => {
+    const bare = manifestWith((copy) => { for (const entry of copy.entries) for (const filter of Object.values(entry.contract?.request?.filterContract ?? {})) delete (filter as Record<string, unknown>).kind; });
+    const world = await plan({ manifest: bare, endpointId: ENRICH, rows: 1, params: { domain: "stripe.com" }, request: "هات بيانات شركة stripe.com",
+      sample: () => ({ body: { found: true, company: { ...company(0), org_domain: "stripe.com" } }, micros: 900 }) });
+    expect(world.mission().status).toBe("plan_ready");
+    const { sends } = await execute(world, () => ({ body: { found: true, company: { ...company(0), org_domain: "stripe.com" } }, micros: 900 }));
+    expect(sends.map((send) => send.endpoint)).toEqual([ENRICH]);
+    expect(world.mission().delivered_units).toBe(1);
+  });
+
+  it("EX4: the marker disappears between pages → the next page is refused before transport; only delivered rows are charged, the rest released", async () => {
+    const world = await plan(base);
+    const { claimed, approval } = await approve(world);
+    world.setPager((params, n) => { if (Number(params.offset) > 0) setValidatedAdditionsForTest(validateCatalogAdditions(unmarkedIndustries())); return threePages(params, n); });
+    const before = world.sends.length;
+    await runExecution(world.deps, claimed);
+    const sends = world.sends.slice(before);
+    // page 1 is sent; the swap happens while page 2 is answered, so page 3 is refused before transport
+    expect(sends.length).toBe(2);
+    const delivered = world.mission().delivered_units ?? 0;
+    expect(delivered).toBeGreaterThan(0);
+    expect(delivered).toBeLessThan(25);
+    const charge = settlementCharge({ deliveredUnits: delivered, unitPricePoints: approval.unitPricePoints, reservedPoints: approval.reservePoints });
+    expect(world.mission().charged_points).toBe(charge.chargedPoints);
+    expect(charges(world).map((row) => -row.delta)).toEqual([charge.chargedPoints]);
+    expect(releases(world)).toHaveLength(1);
+  });
+
+  it("AUX: at the gateway, a funded call carrying a denied key (delivery AND count helper) or a non-object filters (null, array, string) is refused before transport: 0 fetches, 0 calls, 0 claim files, 0 cost rows", async () => {
+    const fetch = answerOnce({ body: { total_matching: 10 } });
+    const { gateway, store, costs } = gatewayOf();
+    const call = gateway.fundedCaller(searchSchedule());
+    const outcomes = [
+      await call({ endpoint_id: SEARCH, params: { filters: { ...EGYPT_SOFTWARE, company_size: ["51 to 200"] }, limit: 10, offset: 0 } }),
+      await call({ endpoint_id: COUNT, params: { filters: { ...EGYPT_SOFTWARE, revenue: ["$10M to <$50M"] } } }),
+      await call({ endpoint_id: COUNT, params: { filters: null } }),
+      await call({ endpoint_id: COUNT, params: { filters: [] } }),
+      await call({ endpoint_id: SEARCH, params: { filters: [EGYPT_SOFTWARE], limit: 10, offset: 0 } }),
+      await call({ endpoint_id: COUNT, params: { filters: EGYPT_SOFTWARE, extra: { industries: ["Software Development"] } } }),
+    ];
+    for (const outcome of outcomes) expect(outcome).toMatchObject({ ok: false, refused: "blocked" });
+    const text = await call({ endpoint_id: COUNT, params: { filters: "Egypt" } });
+    expect(text.ok).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await store.listCalls("msn_gateway")).toEqual([]);
+    expect([...store.files.keys()].filter((k) => /\.(claim|receipt)\.json$/.test(k))).toEqual([]);
+    expect(costs.rows).toEqual([]);
+    // control: the same helper with only categorical keys goes out
+    expect(await call({ endpoint_id: COUNT, params: { filters: EGYPT_SOFTWARE } })).toMatchObject({ ok: true });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("the point-5 refusal logs one value-free line (reason filter_not_sendable): no customer values, no params", async () => {
+    answerOnce({ body: { total_matching: 10 } });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { gateway } = gatewayOf();
+      await gateway.fundedCaller(searchSchedule())({ endpoint_id: COUNT, params: { filters: { ...EGYPT_SOFTWARE, company_size: ["51 to 200"] } } });
+      const lines = spy.mock.calls.map((args) => args.join(" "));
+      expect(lines).toEqual([`[agent] treg_funded_refused reason=filter_not_sendable endpoint=${COUNT}`]);
+    } finally { spy.mockRestore(); }
   });
 });

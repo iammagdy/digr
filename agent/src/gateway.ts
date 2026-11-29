@@ -111,8 +111,15 @@ export interface FundedRequestDescriptor {
   filterKey?: string;
   filterBindings?: Record<string, string>;
   /** per bound filter: the live column it binds to and, for an enumerated filter, the verified values (frozen from the provider's free values answer) */
-  filterContract?: Record<string, { column?: string; type?: string; mode?: string; values?: string[] | null }>;
+  filterContract?: Record<string, { column?: string; type?: string; mode?: string; values?: string[] | null; kind?: string }>;
 }
+
+/** D-0330 DEFAULT-DENY: a filter is sendable in a funded search ONLY when the reviewed catalog marks it categorical (exact values). Unmarked, any other kind, or an unknown key → false. Reads catalog data only (no name list). */
+export const sendableFilter = (request: FundedRequestDescriptor | undefined, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(request?.filterContract ?? {}, key) && request?.filterContract?.[key]?.kind === "categorical";
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 
 export interface FundedResultDescriptor {
   rowsPath?: string;
@@ -808,6 +815,16 @@ export function createGateway(deps: GatewayDeps) {
       if (funded) {
         if (!member || !resultDescriptor || (deps.phase === "execution" && !deps.jobId)) return fundedRefusal("blocked");
         const { schedule, role } = funded;
+        // D-0332 point 5 + D-0335 N1: the same classification on the manifest loaded NOW, on the actual params of EVERY funded send (planning sample, helpers, execution of a saved schedule),
+        // before any recording, reservation or transport. EVERY object-valued param is classified (not only the one the current manifest names), so a manifest that drops or renames filterKey cannot let saved filters through.
+        const delivery = getValidatedAdditions().byId.get(schedule.endpointId)?.contract.request as FundedRequestDescriptor | undefined;
+        for (const [name, value] of Object.entries(params)) {
+          if (value === undefined || (value !== null && typeof value !== "object")) continue;
+          if (name !== delivery?.filterKey || !isPlainObject(value) || Object.keys(value).some((key) => !sendableFilter(delivery, key))) {
+            console.error(`[agent] treg_funded_refused reason=filter_not_sendable endpoint=${endpointId}`);
+            return fundedRefusal("blocked");
+          }
+        }
         const stableParams = { ...params };
         const sizeKey = requestDescriptor?.pageSizeKey;
         const positionKey = requestDescriptor?.positionKey;

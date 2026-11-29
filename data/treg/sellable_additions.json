@@ -558,7 +558,8 @@
         "Wood Product Manufacturing",
         "Writing and Editing",
         "Zoos and Botanical Gardens"
-       ]
+       ],
+       "kind": "categorical"
       },
       "headquarters_countries": {
        "column": "company_hq_country",
@@ -815,7 +816,8 @@
         "Norfolk Island",
         "Tokelau",
         "Christmas Island"
-       ]
+       ],
+       "kind": "categorical"
       },
       "headquarters_cities": {
        "column": "company_hq_city",

@@ -366,8 +366,8 @@ describe("PR-5: the campaign's exit code and the required runs", () => {
 
 /* ───────────── PR-6 fix 1 (D-0327): the size and revenue-with-digits replays expect the old path ───────────── */
 describe("D-0327: the shipped oracle sends the size requests and the revenue-with-digits request to the old path", () => {
-  it("R12 hands over (number_unexplained or range_condition); R6–R7 hand over (number_unexplained); R1–R5 (no number, D-0328), R8, R9, R13, R14 stay funded", () => {
-    expect(ORACLE.find((r) => r.id === "R12")!.expect).toEqual({ kind: "handover", reasons: ["number_unexplained", "range_condition"] });
+  it("R12 hands over (number_unexplained or filter_denied); R6–R7 hand over (number_unexplained); R1–R5 (no number, D-0328), R8, R9, R13, R14 stay funded", () => {
+    expect(ORACLE.find((r) => r.id === "R12")!.expect).toEqual({ kind: "handover", reasons: ["number_unexplained", "filter_denied"] });
     for (const id of ["R1", "R2", "R3", "R4", "R5"]) { const run = ORACLE.find((r) => r.id === id)!; expect(run.request, id).toBe("عايز ٢٥ شركة برمجيات في مصر"); expect(run.required, id).toBe(true); expect(run.expect.kind, id).toBe("funded"); }
     for (const id of ["R6", "R7"]) expect(ORACLE.find((r) => r.id === id)!.expect, id).toEqual({ kind: "handover", reasons: ["number_unexplained"] });
     for (const id of ["R8", "R9", "R13", "R14"]) expect(ORACLE.find((r) => r.id === id)!.expect.kind, id).toBe("funded");

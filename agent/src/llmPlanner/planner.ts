@@ -29,7 +29,7 @@ import { ownTitleWords, sameNounStem } from "../../../src/lib/agentMission/quant
 import { countAr, itemNounOf, itemNounFromCapability, coerceItemNoun, GENERIC_ITEM_NOUN, itemNounStored, unitNounBySingular } from "../../../src/lib/agentMission/itemNoun";
 import { countSupportedByMessage, countWrittenIn, isCountOfOtherNoun, isSingularPerParentCitation, tokensOf, wordNumbersIn, writtenElsewhere } from "../../../src/lib/agentMission/numberWords";
 import { effectiveChargeUsd } from "../asyncTreg";
-import { canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
+import { sendableFilter, canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
 import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
 import { validateInputShape } from "../tools";
 import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, CONDITIONS_SYSTEM, CONDITIONS_TOOL, conditionsSchema, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
@@ -141,7 +141,7 @@ export interface LlmPlannerInput {
 /** D-0308 R1: the values held on the first paid send, offered to the customer by name; the digest binds the exact offered set. */
 export interface FundedOffer { label: string; held: Record<string, string[]>; digest: string }
 /** D-0304 C: the conditions the customer asked for, as the funded tool choice mapped them onto the reviewed filters (key + the catalog's own names), for the old path's closed question. */
-export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0320 item 4 / D-0327: asked, but its value is not ours to claim (a number-range condition, words not in the customer's text, or a number the customer wrote that is not the count): no value, never proof of «اتطبق» */ unverified?: true }
+export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0320 item 4 / D-0327: asked, but its value is not ours to claim (a condition on a non-sendable filter, words not in the customer's text, or a number the customer wrote that is not the count): no value, never proof of «اتطبق» */ unverified?: true }
 export const fundedOfferDigest = (held: Record<string, string[]>): string =>
   paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
@@ -167,8 +167,8 @@ export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "peopl
   | "filter_unverified" | "filter_invalid" | "count_unavailable" | "filter_untied" | "sample_unavailable" | "no_step_served"
   /* D-0313 P0-1: a condition the customer asked for is not bound to the paid send, or the conditions could not be read */
   | "condition_unbound" | "conditions_unavailable" | "condition_unlocated"
-  /* D-0327 Rule 1: a condition on a number-range filter (a paid company search never carries one) */
-  | "range_condition"
+  /* D-0330 default-deny: a filter the reviewed catalog does not mark categorical — asked (point 1), added by the tool choice (point 2), or on the final wire (point 3) */
+  | "filter_denied" | "choice_denied" | "wire_denied"
   /* D-0327 Rule 2: a number the customer wrote other than ONE occurrence of the structured count */
   | "number_unexplained";
 
@@ -934,13 +934,13 @@ function supportedFundedFilter(value: unknown, type: string): boolean {
 
 /** A selected funded choice is final for this turn. No ordinary probe or alternative inherits its authority. */
 /**
- * D-0327 Rule 3: EVERY hand-over of the funded route (whatever its branch) keeps a number-range condition with no value (unverified), and adds the size that way when the customer wrote a number
+ * D-0327 Rule 3 / D-0330 point 4 (the hand-over sanitizer): EVERY hand-over of the funded route (whatever its branch) keeps a condition on a non-sendable filter with no value (unverified), and adds the size that way when the customer wrote a number
  * other than one occurrence of the count; the fallback option, saved recipe, resume card, approval and settlement can then never mark it applied from our mapping.
  */
 async function planFundedCompany(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
   const routed = await fundedCompanyRoute(input, understanding, deps, cost);
   if (!("skip" in routed) || routed.requestedConditions === undefined) return routed;
-  return { ...routed, requestedConditions: unverifiedRangesOnHandOver(input, understanding.steps[0], routed.requestedConditions) };
+  return { ...routed, requestedConditions: deniedOnHandOver(input, understanding.steps[0], routed.requestedConditions) };
 }
 
 async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
@@ -966,8 +966,8 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   if (filterRequest) {
     // D-0327 Rule 2 (a stop, not a proof): any number the customer wrote other than ONE occurrence of the count → the old path, 0 provider requests
     if (numbersBeyondCount(customerSaidOf(input), step.count.total)) return { skip: "number_unexplained", requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) };
-    // D-0327 Rule 1: a condition on a number-range filter (digit-free size words included) → the old path, 0 provider requests
-    if (asked?.conditions.some((c) => rangeKeysOf(filterRequest).includes(c.key))) return { skip: "range_condition", requestedConditions: asked.conditions };
+    // D-0330 point 1: an asked condition on a filter the catalog does not mark categorical (size, revenue, city, words included) → the old path, 0 provider requests
+    if (asked?.conditions.some((c) => !sendableFilter(filterRequest, c.key))) return { skip: "filter_denied", requestedConditions: asked.conditions };
   }
   const { options } = await chooseTools(step, null, deps, cost, true, eligible, true);
   const selected = options.find((option) => manifest.byId.get(option.endpoint.id)?.contract.role === "delivery");
@@ -1002,8 +1002,8 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
     if (asked.unlocated) return { skip: "condition_unlocated", requestedConditions };
     const canonical = canonicalFundedFilters(params[filterKey] as Record<string, unknown>, request);
     if (!canonical) return { skip: "filter_unverified", requestedConditions };
-    // D-0327 Rule 1: a paid company search never carries a number-range filter, even one the tool choice added on its own
-    if (Object.keys(canonical).some((key) => rangeKeysOf(request).includes(key))) return { skip: "range_condition", requestedConditions };
+    // D-0330 point 2: the tool choice's filters are all catalog-marked categorical, even one it added on its own
+    if (deniedKeysOf(request, Object.keys(canonical)).length) return { skip: "choice_denied", requestedConditions };
     // D-0308 R1: exactly ONE value per enumerated filter on the first paid send; every other value is held and offered by name
     const tied = tieFundedFilters(canonical, selected.ties ?? [], customerSaidOf(input), request, [step.title_ar, step.topic ?? "", step.country ?? "", ...(step.search_terms ?? [])],
       [step.title_ar, step.topic ?? "", ...(step.search_terms ?? [])]);
@@ -1024,8 +1024,8 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
     }
     // D-0313 P0-1: EVERY asked condition is bound to the paid send (its filter carries an asked value) before any paid sample; one unbound → hand over, the condition kept
     if (!conditionsBound(requestedConditions, sentFilters, released ?? {})) return { skip: "condition_unbound", requestedConditions };
-    // D-0327 Rule 1, last check before the wire: no number-range filter (a widening pick included)
-    if (Object.keys(sentFilters).some((key) => rangeKeysOf(request).includes(key))) return { skip: "range_condition", requestedConditions };
+    // D-0330 point 3, last check before the wire: every sent filter is catalog-marked categorical (a widening pick included)
+    if (deniedKeysOf(request, Object.keys(sentFilters)).length) return { skip: "wire_denied", requestedConditions };
     params[filterKey] = sentFilters;
   } else {
     const inputKey = result.matchInput;
@@ -1331,8 +1331,8 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
   return { conditions: [...out.values()], unlocated };
 }
 
-/** The number-range filters of a reviewed row (every allowed value a plain number range). */
-const rangeKeysOf = (request: FundedRequestDescriptor): string[] => Object.keys(request.filterBindings ?? {}).filter((key) => rangeValuesOf(request.filterContract?.[key]?.values) !== null);
+/** D-0330: the keys a funded search may not send (the ONE classification, sendableFilter). */
+const deniedKeysOf = (request: FundedRequestDescriptor, keys: Iterable<string>): string[] => [...keys].filter((key) => !sendableFilter(request, key));
 
 /** D-0327 Rule 2: a number in the customer's words (shared digit normalizer) other than ONE occurrence of the structured count. Numbers only: no words are read, no bounds are kept. */
 function numbersBeyondCount(said: ReadonlyArray<string>, total: number | null): boolean {
@@ -1342,35 +1342,23 @@ function numbersBeyondCount(said: ReadonlyArray<string>, total: number | null): 
   return numbers.length > 0;
 }
 
-/** D-0327: the number-range filters of the reviewed delivery rows (catalog metadata only), each with its catalog names. */
-function reviewedRangeFilters(): Map<string, string[]> {
+/** D-0330: the non-sendable filters of the reviewed delivery rows (catalog marker only), each with its catalog names. */
+function reviewedDeniedFilters(): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const member of getValidatedAdditions().byId.values()) {
     const request = member.contract?.role === "delivery" ? member.contract.request as FundedRequestDescriptor | undefined : undefined;
-    if (request?.filterBindings) for (const key of rangeKeysOf(request)) if (!out.has(key)) out.set(key, conditionNamesOf(key, request));
+    if (request?.filterBindings) for (const key of deniedKeysOf(request, Object.keys(request.filterBindings))) if (!out.has(key)) out.set(key, conditionNamesOf(key, request));
   }
   return out;
 }
 
-/** D-0327 Rule 3: a number-range condition keeps its identity with no value (unverified); with none asked and a number beyond the count in the customer's words, the size is added that way. */
-function unverifiedRangesOnHandOver(input: LlmPlannerInput, step: UnderstoodStep | undefined, conditions: ReadonlyArray<FundedCondition>): FundedCondition[] {
-  const ranges = reviewedRangeFilters();
-  const out: FundedCondition[] = conditions.map((c) => (ranges.has(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const } : c));
-  if (!out.some((c) => ranges.has(c.key)) && numbersBeyondCount(customerSaidOf(input), step?.count.total ?? null)) {
-    const size = [...ranges.keys()].find((key) => CONDITION_KIND_OF_FILTER[key] === "company_size");
-    if (size) out.push({ key: size, names: ranges.get(size)!, values: [], unverified: true });
-  }
-  return out;
-}
-
-/** The number range of every reviewed value of a filter ("51 to 200" → [51, 200], "10001+" → [10001, ∞]); null when the filter has no fixed list or one of its values is not a plain number range (it is then not a number-range filter). Reads the reviewed catalog values only. */
-function rangeValuesOf(values: unknown): Map<string, [number, number]> | null {
-  if (!Array.isArray(values) || values.length === 0) return null;
-  const out = new Map<string, [number, number]>();
-  for (const value of values) {
-    const m = typeof value === "string" ? /^\s*(\d+)\s*(?:to\s*(\d+)|(\+))\s*$/.exec(value) : null;
-    if (!m) return null;
-    out.set(value, [Number(m[1]), m[3] ? Number.POSITIVE_INFINITY : Number(m[2])]);
+/** D-0327 Rule 3 / D-0330 point 4: a condition on a non-sendable filter keeps its identity with no value (unverified); with none listed and a number beyond the count in the customer's words, the size is added that way. */
+function deniedOnHandOver(input: LlmPlannerInput, step: UnderstoodStep | undefined, conditions: ReadonlyArray<FundedCondition>): FundedCondition[] {
+  const denied = reviewedDeniedFilters();
+  const out: FundedCondition[] = conditions.map((c) => (denied.has(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const } : c));
+  if (!out.some((c) => denied.has(c.key)) && numbersBeyondCount(customerSaidOf(input), step?.count.total ?? null)) {
+    const size = [...denied.keys()].find((key) => CONDITION_KIND_OF_FILTER[key] === "company_size");
+    if (size) out.push({ key: size, names: denied.get(size)!, values: [], unverified: true });
   }
   return out;
 }
