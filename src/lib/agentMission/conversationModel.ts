@@ -499,11 +499,13 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
   }
 
   let type = answer.type;
-  // UL2a-2b fix (replay of PR 721, F1): with a delivered result open and NO open request, an edit-type answer cannot be an edit of a request (there is none): it is a change of the DELIVERED FILE (filter, sort, split, columns), so it
-  // is a file turn, never a new mission. A real new research request is typed data_request by the model and stays one.
+  // UL2a-2b fix (replay of PR 721, F1): with a delivered result open and NO open request, an edit-type answer cannot be an edit of a request (there is none). A real new research request is typed data_request by the model and stays one.
+  // UL2a-2f D-0301: an edit-type answer without a file_turn is now a request change; only a file_turn the model wrote makes it a file turn.
   const hasResult = Boolean(ctx.openResult && ctx.openResult.columns.length > 0);
-  // UL2a-2e: the model says the message changes the REQUEST that produced the delivered file (only while no request is open)
-  const requestChange = hasResult && !ctx.open && answer.file_turn === "request" && FILE_TURN_TYPES.has(type);
+  // UL2a-2f D-0301: with a result open and NO open request, an edit-type answer WITHOUT a file_turn is the model's own claim that the message changes the request that produced this file
+  // (live G0 + probe731: «عدّل الطلب خليه ٥٠٠», «غيّر المنصة لإنستجرام», «خليهم ٥٠ بس» → edit_of_open_request + file_turn null). A file_turn the model wrote (shape/unclear/request) is never overruled.
+  const modelEditsRequest = hasResult && !ctx.open && type === "edit_of_open_request" && answer.file_turn === undefined;
+  const requestChange = hasResult && !ctx.open && (answer.file_turn === "request" || modelEditsRequest) && FILE_TURN_TYPES.has(type);
   const fileEdit = !requestChange && type === "edit_of_open_request" && !ctx.open && hasResult;
   if (fileEdit) type = "other";
   if (requestChange) type = "data_request";

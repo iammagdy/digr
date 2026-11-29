@@ -17,7 +17,10 @@ import {
   SHAPE_UNCLEAR_AGAIN_AR,
   SHAPING_NEVER_A_PLAN_AR,
   buildUnclearShapeReply,
+  parseShapeModelAnswer,
   routeFileTurn,
+  runShapeModel,
+  shapeSystemPrompt,
 } from "../src/lib/shapeTurn";
 import { resolveShapeAnswer, validateFileSpec, type DatasetColumn } from "../src/lib/fileSpec";
 import { FOLLOW_UP_STARTED_AR, REVISION_JOINER_AR, REVISION_TOO_LONG_AR } from "../src/lib/agentMission/chatTurn";
@@ -143,13 +146,14 @@ describe("UL2a-2e P1: prompt ability/unquoted rule, field order, schema guard, a
     }
   });
 
-  it("T2d (counter F1 kept): edit_of_open_request with NO file_turn keeps fileTurn=shape; unclear stays unclear", async () => {
+  it("T2d: edit_of_open_request with NO file_turn routes to request path; unclear stays unclear", async () => {
+    // UL2a-2f D-0301: current prompt writes file_turn shape for file sentences (G0 3/3); an edit without file_turn is a request change
     const f1 = await decision(
       { type: "edit_of_open_request", refers_to_open_request: false },
       { open: null, openResult: { columns: TITLES }, message: "فلتر النتائج على القاهرة" },
     );
-    expect(f1.type).toBe("other");
-    expect(f1.fileTurn).toBe("shape");
+    expect(f1.type).toBe("data_request");
+    expect(f1.fileTurn).toBe("request");
 
     const unclear = await decision(
       { type: "other", file_turn: "unclear", refers_to_open_request: false },
@@ -441,6 +445,299 @@ describe("UL2a-2e P4: request-change routing through ChatHandler (A1, T3a-e, G1-
       expect(r.contentAr, c.label).toBe(honest);
       expect(w.newMissions(), c.label).toHaveLength(0);
       w.assertNothingCharged();
+    }
+  });
+});
+
+const RAW_L3 = { type: "edit_of_open_request", count: 500, count_text: "٥٠٠", refers_to_open_request: true };
+const RAW_F1_CURRENT = { file_turn: "shape", type: "other", count: null, refers_to_open_request: false };
+
+describe("UL2a-2f P1: D-0301 edit_of_open_request without file_turn → request routing (T1, T2, S2, S4)", () => {
+  it.each([
+    { label: "L3 (refers true, count 500)", message: "عدّل الطلب خليه ٥٠٠", answer: RAW_L3 },
+    {
+      label: "L3 (refers false, count 500)",
+      message: "عدّل الطلب خليه ٥٠٠",
+      answer: { type: "edit_of_open_request", count: 500, count_text: "٥٠٠", refers_to_open_request: false },
+    },
+    {
+      label: "platform change (count null, refers true)",
+      message: "غيّر المنصة لإنستجرام",
+      answer: { type: "edit_of_open_request", count: null, refers_to_open_request: true },
+    },
+    {
+      label: "platform change (count null, refers false — D-0301)",
+      message: "غيّر المنصة لإنستجرام",
+      answer: { type: "edit_of_open_request", count: null, refers_to_open_request: false },
+    },
+    {
+      label: "count limit phrasing (count 50, refers false)",
+      message: "خليهم ٥٠ بس",
+      answer: { type: "edit_of_open_request", count: 50, count_text: "٥٠", refers_to_open_request: false },
+    },
+  ])("T1: $label → type data_request, fileTurn request, reply null", async ({ message, answer }) => {
+    const d = await decision(answer, { open: null, openResult: { columns: TITLES }, message });
+    expect(d.type).toBe("data_request");
+    expect(d.fileTurn).toBe("request");
+    expect(d.reply).toBeNull();
+  });
+
+  it("T2a: current live filter raw (file_turn shape, type other) keeps fileTurn shape", async () => {
+    const d = await decision(RAW_F1_CURRENT, {
+      open: null,
+      openResult: { columns: TITLES },
+      message: "فلتر النتائج على القاهرة",
+    });
+    expect(d.type).toBe("other");
+    expect(d.fileTurn).toBe("shape");
+  });
+
+  it("T2b & T2c (S2): edit_of_open_request WITH file_turn shape/unclear keeps fileTurn and never enters request path", async () => {
+    const shapeTurn = await decision(
+      { type: "edit_of_open_request", file_turn: "shape", count: 10, count_text: "١٠", refers_to_open_request: true },
+      { open: null, openResult: { columns: TITLES }, message: "رتبهم واديني أول ١٠" },
+    );
+    expect(shapeTurn.type).not.toBe("data_request");
+    expect(shapeTurn.fileTurn).toBe("shape");
+
+    const unclearTurn = await decision(
+      { type: "edit_of_open_request", file_turn: "unclear", count: 10, count_text: "١٠", refers_to_open_request: true },
+      { open: null, openResult: { columns: TITLES }, message: "ظبطهم" },
+    );
+    expect(unclearTurn.type).not.toBe("data_request");
+    expect(unclearTurn.fileTurn).toBe("unclear");
+  });
+
+  it("T2e/T2f/T2g (counters): OPEN plan_ready + RAW_L3, standalone data_request, and service_question never misroute", async () => {
+    const openReq = await decision(RAW_L3, { open: OPEN, openResult: { columns: TITLES }, message: "عدّل الطلب خليه ٥٠٠" });
+    expect(openReq.type).toBe("edit_of_open_request");
+    expect(openReq.count).toBe(500);
+    expect(openReq.fileTurn).toBeUndefined();
+
+    const newReq = await decision(
+      { type: "data_request", refers_to_open_request: false },
+      { open: null, openResult: { columns: TITLES }, message: "عايز ٥٠ تعليق من إنستجرام عن الذهب" },
+    );
+    expect(newReq.type).toBe("data_request");
+    expect(newReq.fileTurn).toBeUndefined();
+
+    const svc = await decision(
+      { type: "service_question", refers_to_open_request: true, reply: "البيانات من مصادر عامة." },
+      { open: null, openResult: { columns: TITLES }, message: "ديجر بتجيب البيانات منين؟" },
+    );
+    expect(svc.type).toBe("service_question");
+    expect(svc.fileTurn).toBeUndefined();
+  });
+
+  it("S4 pin (accepted D-0301 S4): edit_of_open_request with invalid file_turn string parses to absent and routes to request path", async () => {
+    // accepted D-0301 S4
+    const d = await decision(
+      { type: "edit_of_open_request", file_turn: "filter", refers_to_open_request: false },
+      { open: null, openResult: { columns: TITLES }, message: "غيّر المنصة" },
+    );
+    expect(d.type).toBe("data_request");
+    expect(d.fileTurn).toBe("request");
+  });
+});
+
+describe("UL2a-2f handler end-to-end (T3, T4, T5, T5b, T6)", () => {
+  beforeEach(() => {
+    clearBriefCacheForTesting();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("no network in this test");
+      }),
+    );
+  });
+  afterEach(() => {
+    setChatModelForTesting(null);
+    vi.unstubAllGlobals();
+  });
+
+  it.each(["completed", "unserved"] as const)(
+    "T3 (M1): RAW_L3 on %s agent delivery creates FOLLOW_UP_STARTED_AR mission, 0 shaping calls, 0 charges",
+    async (status) => {
+      const w = routingWorld({ endedMission: { status }, decide: () => RAW_L3 });
+      const r = await w.ask("عدّل الطلب خليه ٥٠٠");
+      expect(r.outputType).toBe("agent_mission");
+      expect(r.contentAr).toBe(FOLLOW_UP_STARTED_AR);
+      expect(r.fileShape).toBeUndefined();
+      expect(w.shapeCalls()).toBe(0);
+      const created = w.newMissions();
+      expect(created).toHaveLength(1);
+      expect(created[0].request_text.startsWith(ENDED_TEXT)).toBe(true);
+      expect(created[0].request_text).toContain(REVISION_JOINER_AR);
+      expect(created[0].request_text).toContain("عدّل الطلب خليه ٥٠٠");
+      w.assertNothingCharged();
+    },
+  );
+
+  it("T4 (M1b): RAW_L3 on legacy delivery (no ended mission) returns REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR, 0 missions", async () => {
+    const w = routingWorld({ endedMission: null, decide: () => RAW_L3 });
+    const r = await w.ask("عدّل الطلب خليه ٥٠٠");
+    expect(r.contentAr).toBe((chatTurnMod as any).REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR);
+    expect(w.newMissions()).toHaveLength(0);
+    expect(w.shapeCalls()).toBe(0);
+    w.assertNothingCharged();
+  });
+
+  it("T5: topic change with {edit, count null, refers true} starts continuation mission on agent delivery", async () => {
+    const msg = "غيّر الموضوع لشركات التطوير";
+    const w = routingWorld({
+      endedMission: { status: "completed" },
+      decide: () => ({ type: "edit_of_open_request", count: null, refers_to_open_request: true }),
+    });
+    const r = await w.ask(msg);
+    expect(r.outputType).toBe("agent_mission");
+    expect(r.contentAr).toBe(FOLLOW_UP_STARTED_AR);
+    const created = w.newMissions();
+    expect(created).toHaveLength(1);
+    expect(created[0].request_text.startsWith(ENDED_TEXT)).toBe(true);
+    expect(created[0].request_text).toContain(REVISION_JOINER_AR);
+    expect(created[0].request_text).toContain(msg);
+    expect(w.shapeCalls()).toBe(0);
+    w.assertNothingCharged();
+  });
+
+  it("T5b: raw {edit_of_open_request, count null, refers false} (no file_turn) + platform change routes to request path on agent & legacy", async () => {
+    const msg = "غيّر المنصة لإنستجرام";
+    const rawPlatform = { type: "edit_of_open_request", count: null, refers_to_open_request: false };
+
+    const wAgent = routingWorld({ endedMission: { status: "completed" }, decide: () => rawPlatform });
+    const rAgent = await wAgent.ask(msg);
+    expect(rAgent.outputType).toBe("agent_mission");
+    expect(rAgent.contentAr).toBe(FOLLOW_UP_STARTED_AR);
+    const created = wAgent.newMissions();
+    expect(created).toHaveLength(1);
+    expect(created[0].request_text).toBe(`${ENDED_TEXT} ${REVISION_JOINER_AR} ${msg}`);
+    expect(wAgent.shapeCalls()).toBe(0);
+    wAgent.assertNothingCharged();
+
+    const wLegacy = routingWorld({ endedMission: null, decide: () => rawPlatform });
+    const rLegacy = await wLegacy.ask(msg);
+    expect(rLegacy.contentAr).toBe((chatTurnMod as any).REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR);
+    expect(wLegacy.newMissions()).toHaveLength(0);
+    expect(wLegacy.shapeCalls()).toBe(0);
+    wLegacy.assertNothingCharged();
+  });
+
+  it("T6 (counters): (i) live filter raw -> 1 filter; (ii) shape limit phrase -> sorted file, 0 missions; (iii) standalone request -> own text only", async () => {
+    const wFilter = routingWorld({
+      endedMission: null,
+      decide: () => RAW_F1_CURRENT,
+      shape: {
+        kind: "shape",
+        spec: { filters: [{ column: "المدينة", op: "contains", value: "القاهرة" }] },
+        named: [{ said: "المدينة", column: "المدينة", use: "column" }],
+      },
+    });
+    const rFilter = await wFilter.ask("فلتر النتائج على القاهرة");
+    expect(rFilter.fileShape?.spec?.filters).toHaveLength(1);
+    expect(wFilter.newMissions()).toHaveLength(0);
+    expect(rFilter.contentAr).not.toContain(REVISION_JOINER_AR);
+    wFilter.assertNothingCharged();
+
+    const wLimit = routingWorld({
+      endedMission: { status: "completed" },
+      decide: () => ({ type: "edit_of_open_request", file_turn: "shape", count: 10, count_text: "١٠", refers_to_open_request: true }),
+      shape: {
+        kind: "shape",
+        spec: { sortBy: [{ column: "النص", direction: "desc" }] },
+        named: [{ said: "النص", column: "النص", use: "column" }],
+      },
+    });
+    const rLimit = await wLimit.ask("رتبهم واديني أول ١٠");
+    expect(rLimit.outputType).not.toBe("agent_mission");
+    expect(rLimit.fileShape?.spec?.sortBy).toEqual([{ column: "text", direction: "desc" }]);
+    expect(wLimit.newMissions()).toHaveLength(0);
+    wLimit.assertNothingCharged();
+
+    const wNew = routingWorld({
+      endedMission: { status: "completed" },
+      decide: () => ({ type: "data_request", refers_to_open_request: false }),
+    });
+    const rNew = await wNew.ask("عايز ٥٠ تعليق من إنستجرام عن الذهب");
+    expect(rNew.outputType).toBe("agent_mission");
+    const created = wNew.newMissions();
+    expect(created).toHaveLength(1);
+    expect(created[0].request_text).toBe("عايز ٥٠ تعليق من إنستجرام عن الذهب");
+    expect(created[0].request_text).not.toContain(REVISION_JOINER_AR);
+    wNew.assertNothingCharged();
+  });
+});
+
+describe("UL2a-2f P2: shapeSystemPrompt D1/P1/N1 lines & namedOmitted logging (T7, T8, S6)", () => {
+  const D1 =
+    "Write answerAr in the customer's own Arabic: the dialect of the customer's text when it is dialect, plain Modern Standard Arabic when it is plain or you are not sure; never in a dialect the customer did not write in.";
+  const P1 =
+    'A word the customer puts in brackets next to a column name only says what that column or the file holds: it is not a value to filter by and not a request to keep fewer columns. Write "filters" or "columns" in spec only when the customer asked for them.';
+  const N1 = 'Form 1 must always include "named": write [] when the customer names no column.';
+
+  it("T7: shapeSystemPrompt contains exact D1, P1, N1 lines after samples anchor, preserves Sort rule, and has no provider names", () => {
+    const prompt = shapeSystemPrompt(COLUMNS, { text: ["عينة ١"] });
+    const anchor = prompt.indexOf("A filter by a name");
+    expect(anchor).toBeGreaterThan(-1);
+    for (const line of [D1, P1, N1]) {
+      expect(prompt).toContain(line);
+      expect(prompt.indexOf(line)).toBeGreaterThan(anchor);
+    }
+    expect(prompt).toContain("Sort by the column the customer named");
+    expect(PROVIDER_NAME_PATTERN.test(prompt)).toBe(false);
+  });
+
+  it("T8 & S6: parseShapeModelAnswer detects missing named key; runShapeModel logs value-free shape_named_omitted iff named is omitted", async () => {
+    const omitted = parseShapeModelAnswer(JSON.stringify({ kind: "shape", spec: { sortBy: [{ column: "النص", direction: "desc" }] } }));
+    expect(omitted?.type).toBe("shape_file");
+    if (omitted?.type === "shape_file") expect((omitted as any).namedOmitted).toBe(true);
+
+    const emptyNamed = parseShapeModelAnswer(
+      JSON.stringify({ kind: "shape", spec: { sortBy: [{ column: "النص", direction: "desc" }] }, named: [] }),
+    );
+    expect(emptyNamed?.type).toBe("shape_file");
+    if (emptyNamed?.type === "shape_file") expect((emptyNamed as any).namedOmitted).toBeUndefined();
+
+    const nullNamed = parseShapeModelAnswer(
+      JSON.stringify({ kind: "shape", spec: { sortBy: [{ column: "النص", direction: "desc" }] }, named: null }),
+    );
+    expect(nullNamed?.type).toBe("shape_file");
+    if (nullNamed?.type === "shape_file") expect((nullNamed as any).namedOmitted).toBeUndefined();
+
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const secretText = "رتب حسب النص عمود سري";
+      await runShapeModel({
+        text: secretText,
+        columns: COLUMNS,
+        model: (async () => ({
+          ok: true,
+          text: JSON.stringify({ kind: "shape", spec: { sortBy: [{ column: "النص", direction: "desc" }] } }),
+          usage: { inputTokens: 1, outputTokens: 1 },
+        })) as ChatModelCall,
+      });
+      const tagCalls = infoSpy.mock.calls.filter((c) => String(c[0]).includes("shape_named_omitted"));
+      expect(tagCalls).toHaveLength(1);
+      expect(tagCalls[0]![0]).toBe('{"tag":"shape_named_omitted"}');
+      for (const call of infoSpy.mock.calls) {
+        const str = call.map(String).join(" ");
+        expect(str).not.toContain(secretText);
+        expect(str).not.toContain("النص");
+      }
+
+      // S6: runShapeModel with named: [] must NOT log shape_named_omitted
+      infoSpy.mockClear();
+      await runShapeModel({
+        text: secretText,
+        columns: COLUMNS,
+        model: (async () => ({
+          ok: true,
+          text: JSON.stringify({ kind: "shape", spec: { sortBy: [{ column: "النص", direction: "desc" }] }, named: [] }),
+          usage: { inputTokens: 1, outputTokens: 1 },
+        })) as ChatModelCall,
+      });
+      expect(infoSpy.mock.calls.some((c) => String(c[0]).includes("shape_named_omitted"))).toBe(false);
+    } finally {
+      infoSpy.mockRestore();
     }
   });
 });
