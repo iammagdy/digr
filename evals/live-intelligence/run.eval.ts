@@ -21,6 +21,7 @@ import { runPlanning, type RunnerDeps } from "../../agent/src/runMission";
 import { setModelPlanningForTests } from "../../src/lib/agentMission/testSeam";
 import { createSpendingGuard, preflight, AUTHORIZED_TOTAL_ATTEMPTS, AUTHORIZED_TOTAL_USD, BUDGET_DIR_ENV, EVAL_MODEL, KEY_ENV, MAX_PAID_ATTEMPTS, MAX_USD, PLANNER_MAX_OUTPUT_TOKENS, type LedgerEntry } from "./budget";
 import { openCumulativeBudget } from "./cumulative";
+import { anthropicPlannerModel } from "../../agent/src/llmPlanner/model";
 import { createEvalPlannerDriver, type PlannerTurnRecord } from "./plannerDriver";
 import { ALL_CASES, type EvalCase, type Outcome } from "./cases";
 
@@ -203,7 +204,7 @@ describe("LIVE intelligence evaluation (real claude-haiku-5-5, guarded, cumulati
           const social = d.need.kind === "social";
           const realPlanner = plannerOn && !social && !guard.state.halted;
           const records: PlannerTurnRecord[] = [];
-          const plan = await planSafely(m.id, m.request_text, brief, realPlanner ? { guardFetch: guard.fetch, records } : null);
+          const plan = await planSafely(m.id, m.request_text, brief, realPlanner ? { guardFetch: guard.fetch, records, wirePlanner: c.id === "OP1" || c.id === "OP3" } : null);
           if (realPlanner) plannerTranscripts[`${c.id}:${m.id}`] = records;
           safe.push({ missionId: m.id, request: m.request_text, hasBrief: Boolean(brief), discovery: d.status, needKind: d.need.kind, needSource: d.need.source, stages, danglingParents, plannerKind: realPlanner ? "real" : social ? "compiler" : "scripted", planning: plan });
           vi.stubGlobal("fetch", guard.fetch);
@@ -270,7 +271,7 @@ describe("LIVE intelligence evaluation (real claude-haiku-5-5, guarded, cumulati
  * The worker's planning of one mission (`runPlanning`, the production path). `real`: the planning model is the REAL one through the guarded driver; null: the scripted model that proposes nothing. Every provider answer is synthetic
  * (TREG: generic rows; social: «unavailable», as the social plan compiler is code, not a model); the network outside the Anthropic API is blocked.
  */
-async function planSafely(id: string, request: string, brief: ResearchBrief | null, real: { guardFetch: typeof fetch; records: PlannerTurnRecord[] } | null) {
+async function planSafely(id: string, request: string, brief: ResearchBrief | null, real: { guardFetch: typeof fetch; records: PlannerTurnRecord[]; wirePlanner?: boolean } | null) {
   const netAttempts: string[] = [];
   // during planning only the Anthropic API (through the guard) may be reached; anything else is counted and refused
   vi.stubGlobal("fetch", async (u: unknown, init?: RequestInit) => {
@@ -316,6 +317,9 @@ async function planSafely(id: string, request: string, brief: ResearchBrief | nu
       if (/tiktok|instagram|facebook|youtube|twitter|(?:^|\.)x\.|\.x$/i.test(o.endpointId)) return tregResult(null, 0, { ok: false, httpStatus: 503, error: "unavailable_in_eval" });
       return tregResult(syntheticTreg(o.endpointId, o.params ?? {}), 0.001);
     }) as never,
+    // the card audit (agent/src/cardAudit.ts) reads with the evaluation's model through the SAME guarded transport; OP1 and OP3 also wire plannerModel (D-0351 S-3 / D-6) for the full route + S1 + audit flow
+    ...(real ? { auditModel: anthropicPlannerModel(process.env[KEY_ENV] ?? "", EVAL_MODEL, { fetchFn: real.guardFetch as never }) } : {}),
+    ...(real?.wirePlanner ? { plannerModel: anthropicPlannerModel(process.env[KEY_ENV] ?? "", EVAL_MODEL, { fetchFn: real.guardFetch as never }) } : {}),
     models: { planning: EVAL_MODEL, execution: EVAL_MODEL }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined, readMissionBrief: async () => brief,
     providerKey: (async () => "synthetic-provider-key") as never, fetchFn: webFetch as never,
   };

@@ -74,7 +74,7 @@ import { modelPlanningForTests } from "../../src/lib/agentMission/testSeam";
 import { SOCIAL_NOT_OFFERED_AR } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { policyVerdict } from "../../src/lib/treg/dataPolicy";
-import { buildCapabilityRegistry, capabilitySelectionOf, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
+import { buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
 import { namedShortfallChoiceOf } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { promiseShortfallAr, repliesShortfallAr } from "./repliesShortfall";
 import { TOPIC_OPTIONS_AR, topicMeaningOf, topicQuestionAr } from "../../src/lib/agentMission/topicMeaning";
@@ -95,6 +95,7 @@ import { promisedTotalOf } from "../../src/lib/agentMission/promisedNumbers";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";
 import { publicPlanOf } from "../../src/lib/agentMission/overLimit";
 import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, llmPlannerOn, runLlmPlanning } from "./llmPlanner/run";
+import { saidOfMission, withCardAudit } from "./cardAudit";
 import type { Understanding } from "./llmPlanner/planner";
 import { CONTACT_ROW_CONCURRENCY, runContactEnrichment } from "./engine/contacts";
 import { runNamesStep } from "./namesAr";
@@ -150,6 +151,8 @@ export interface RunnerDeps {
   reviewCall?: ReviewCall;
   /** LLM-FIRST PLANNER: the planning model (one forced structured call per question; agent/src/llmPlanner/model.ts). Absent (tests, no key): the planner does not run and the earlier paths plan. */
   plannerModel?: import("./llmPlanner/planner").PlannerModel;
+  /** The model of the card audit (agent/src/cardAudit.ts); absent: the planning model. Tests and evaluations set it alone, so the audit runs without the planner running. */
+  auditModel?: import("./llmPlanner/planner").PlannerModel;
   systemPromptFile?: string;
   /** Carry out a plan whose stages all have an execution recipe with the code engine, no model session (default true). false: the model carries every mission out (through the same item store). */
   engine?: boolean;
@@ -931,6 +934,12 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     if (r.understanding) await store.addEvent(mission.id, { kind: "call", message_ar: toArabicDigits(`قياس داخلي: فهم النموذج للطلب: ${r.understanding.understanding_ar.replace(/[A-Za-z@_/:.]+/g, " ")}`).replace(/\s+/g, " ").slice(0, 900), counts: { llm_planner: 1, steps: r.understanding.steps.length, questions: r.asked } }).catch(() => undefined);
     if (r.kind === "plan") {
       let plan = r.plan;
+      // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added (before the plan is scoped and stored)
+      const audited = await withCardAudit({ plan, said: saidOfMission(mission, words), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
+      plan = audited.plan;
+      if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
+      if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
+      if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
       plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
       const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
       plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
@@ -951,7 +960,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
           return;
         }
       }
-      await store.updateMission(mission.id, { planning_llm_usd: llmUsd, ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+      await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
       return;
@@ -1342,11 +1351,19 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       // a later planning of a mission whose earlier plan was made through discovery (the switch was turned off since): this plan has no record, and the anchor says so (only a re-planning reads the folder; a first planning has no anchor)
       try { if ((await capabilityAnchorOf(store, mission.id)).required) await writeCapabilityAnchor(store, mission.id, null); } catch (e) { deps.log?.(`capability_anchor_not_cleared ${mission.id} ${String((e as Error)?.message ?? e).slice(0, 80)}`); }
     }
+    // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added
+    const cardWords = deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
+    const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
+    plan = audited.plan;
+    if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
+    if (plan.capability_selection) plan = resealCapabilitySelection(plan);
+    if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
+    if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
     // PHASE 5.3: the customer's exclusion list (switch ON for the account and a list on the card only; otherwise the same plan object): copied to the private folder and pinned on the plan before it is shown
     plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
     // P0: what earlier missions of the conversation delivered, excluded at the customer's request: pinned on the plan (private copy + digest) before it is shown
     plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
-    await store.updateMission(mission.id, { ...base, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+    await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
     await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
     deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
   } else if (state.question) {

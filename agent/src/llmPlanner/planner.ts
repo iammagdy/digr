@@ -1,4 +1,5 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
+import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
 import { knownColumnTitleAr } from "../../../src/lib/agentMission/taskContracts";
@@ -143,6 +144,7 @@ export interface UnderstoodStep {
   entity?: string | null;
 }
 export interface Understanding {
+  /** How many of the first `assumptions_ar` lines the MODEL wrote (code appends its own after them): the card audit drops only those on an outage. Absent: all of them. */ modelAssumptionsN?: number;
   decision: "plan" | "ask" | "cannot"; understanding_ar: string; /** the essential inputs an «ask» says are missing (DT-20261119-03); only the valid kinds */ missing?: string[]; question_ar?: string; options_ar?: string[]; cannot_ar?: string; assumptions_ar?: string[]; no_repeat?: boolean; /** the customer's answer to a question about what the search found accepted what exists */ accepts_available?: boolean; /** the required answer: the people of the companies were asked (DT-20261118-08); present only when asked */ people_of_companies?: PeopleOfCompaniesAsk; /** the companies' count the customer's own words support, set by code (withCheckedCompaniesCount); never the model's total */ companies_count?: number; steps: UnderstoodStep[];
 }
 
@@ -325,6 +327,7 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
   const decision = u.decision === "ask" || u.decision === "cannot" ? u.decision : "plan";
   const understanding_ar = str(u.understanding_ar);
   const base = { decision, understanding_ar, assumptions_ar: Array.isArray(u.assumptions_ar) ? u.assumptions_ar.map(str).filter(Boolean).slice(0, 8) : [], no_repeat: u.no_repeat === true, ...(u.accepts_available === true ? { accepts_available: true } : {}), ...(peopleOfCompaniesAskOf(u.people_of_companies).asked ? { people_of_companies: peopleOfCompaniesAskOf(u.people_of_companies) } : {}) } as Understanding;
+  base.modelAssumptionsN = base.assumptions_ar?.length ?? 0;
   if (decision === "ask") {
     const q = str(u.question_ar);
     if (!q) return { ok: false, error: "decision ask needs question_ar" };
@@ -1094,6 +1097,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   if (u.decision === "ask") return { kind: "question", question_ar: customerSafe(u.question_ar, 400, said) ?? GENERIC_QUESTION_AR, options_ar: (u.options_ar ?? []).map((o) => customerSafe(o, 80, said)).filter((o): o is string => o !== null), understanding: u, costUsd };
   // a «cannot» (live: «لم يثبت أي مصدر متاح…») is not the answer when the caller's other path serves what was understood: the people of the companies the catalog can give (DT-20261118-08)
   if (u.decision === "cannot") return deps.accept && !deps.accept(u) ? { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "handed_over", ...(deps.fundedProbe ? { fundedSkip: "model_cannot" as const } : {}) } : { kind: "cannot", reason_ar: customerSafe(u.cannot_ar ?? u.understanding_ar, 400, said) ?? "", understanding: u, costUsd, detail: "model_cannot" };
+  // ROUTE CHECK (DT-20261129-route-card-truth): a one-step request the general planner would plan is offered the company search too; the model decides and the choice is logged
+  await withRoutedStep(u, said, deps, ask, (text, maxChars) => customerSafe(text, maxChars, said));
   if (deps.accept && !deps.accept(u)) {
     const funded = await planFundedCompany(input, u, deps, cost);
     if (!("skip" in funded)) return funded;
@@ -3054,7 +3059,9 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): numb
 export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
   const stages: PricedStage[] = [];
   const notes: string[] = [];
-  const assumptions = (u.assumptions_ar ?? []).map((a) => customerSafe(a, 300, said)).filter((a): a is string => a !== null);
+  const safeLines = (u.assumptions_ar ?? []).map((a, i) => ({ text: customerSafe(a, 300, said), model: i < (u.modelAssumptionsN ?? Number.MAX_SAFE_INTEGER) })).filter((x): x is { text: string; model: boolean } => x.text !== null);
+  const assumptions = safeLines.map((x) => x.text);
+  const modelAssumptions = safeLines.filter((x) => x.model).map((x) => x.text);
   const plannedOf = new Map<string, number>();
   for (const b of steps) {
     const s = b.step;
@@ -3177,6 +3184,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     summary_ar: summary,
     notes_ar: notes,
     ...(assumptions.length > 0 ? { assumptions_ar: assumptions } : {}),
+    ...(modelAssumptions.length > 0 ? { model_assumptions_ar: modelAssumptions } : {}),
     stages,
     price,
     ...(unserved.length > 0 ? { unserved_steps: unserved.map((x) => ({ ...x })) } : {}),

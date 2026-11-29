@@ -331,4 +331,49 @@ export const P0_CASES: EvalCase[] = [
   },
 ];
 
-export const ALL_CASES: EvalCase[] = [...CASES, ...EXPANDED, ...HELDOUT, ...P0_CASES];
+export const OLDPATH_REGRESSION_CASES: EvalCase[] = [
+  {
+    id: "OP1", category: "P0", set: "p0",
+    title: "live size-word companies request (51-200 employees): companies only, never refused",
+    turns: ["عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف"],
+    plannedCalls: 1, legitimate: true, acceptable: ["UNDERSTOOD"],
+    ops: ["companies.discover"], forbidOps: ["people.discover"],
+  },
+  {
+    id: "OP2a", category: "P0", set: "p0",
+    title: "marketing managers in 10 companies + employee size words (explicit people ask kept)",
+    turns: ["عايز ١٠ شركات تسويق في مصر من ٥١ لـ٢٠٠ موظف ومن كل شركة ٢ مديرين"],
+    plannedCalls: 2, legitimate: true, acceptable: ["UNDERSTOOD"],
+    ops: ["companies.discover", "people.discover"],
+  },
+  {
+    id: "OP2b", category: "P0", set: "p0",
+    title: "10 companies with decision makers by title (people stage kept)",
+    turns: ["عايز ١٠ شركات تسويق في مصر ومعاهم صناع القرار: اسم المدير والمسمى الوظيفي"],
+    plannedCalls: 2, legitimate: true, acceptable: ["UNDERSTOOD"],
+    ops: ["companies.discover", "people.discover"],
+  },
+  {
+    id: "OP2c", category: "P0", set: "p0",
+    title: "companies with managers, no number and no size condition (people stage kept)",
+    turns: ["عايز شركات تسويق في مصر ومعاها المديرين"],
+    plannedCalls: 2, legitimate: true, acceptable: ["UNDERSTOOD"],
+    ops: ["companies.discover", "people.discover"],
+  },
+  {
+    id: "OP2d", category: "P0", set: "p0",
+    title: "companies with size words AND managers with no number (people stage or closed question, never silent drop)",
+    turns: ["عايز ٢٠ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف ومعاهم المديرين"],
+    plannedCalls: 2, legitimate: true, acceptable: ["UNDERSTOOD", "CLARIFY"],
+    ops: ["companies.discover", "people.discover"],
+  },
+  {
+    id: "OP3", category: "P0", set: "p0",
+    title: "plain companies request without people or size words",
+    turns: ["عايز ٢٥ شركة برمجيات في مصر"],
+    plannedCalls: 1, legitimate: true, acceptable: ["UNDERSTOOD"],
+    ops: ["companies.discover"], forbidOps: ["people.discover"],
+  },
+];
+
+export const ALL_CASES: EvalCase[] = [...CASES, ...EXPANDED, ...HELDOUT, ...P0_CASES, ...OLDPATH_REGRESSION_CASES];
