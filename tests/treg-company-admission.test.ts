@@ -1596,8 +1596,8 @@ describe("D-0330 default-deny: only catalog-marked categorical filters reach a f
       await call({ endpoint_id: COUNT, params: { filters: EGYPT_SOFTWARE, extra: { industries: ["Software Development"] } } }),
     ];
     for (const outcome of outcomes) expect(outcome).toMatchObject({ ok: false, refused: "blocked" });
-    const text = await call({ endpoint_id: COUNT, params: { filters: "Egypt" } });
-    expect(text.ok).toBe(false);
+    // D-0340: a string filters is refused by the shape check itself (blocked), not by a later input check
+    expect(await call({ endpoint_id: COUNT, params: { filters: "Egypt" } })).toMatchObject({ ok: false, refused: "blocked" });
     expect(fetch).not.toHaveBeenCalled();
     expect(await store.listCalls("msn_gateway")).toEqual([]);
     expect([...store.files.keys()].filter((k) => /\.(claim|receipt)\.json$/.test(k))).toEqual([]);
@@ -1605,6 +1605,29 @@ describe("D-0330 default-deny: only catalog-marked categorical filters reach a f
     // control: the same helper with only categorical keys goes out
     expect(await call({ endpoint_id: COUNT, params: { filters: EGYPT_SOFTWARE } })).toMatchObject({ ok: true });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  // D-0340 (Gate 2 r1 P0): the SAME malformed filters in the trusted schedule AND in the call, so the schedule equality check cannot be what refuses it
+  it.each([
+    ["a JSON string", JSON.stringify({ revenue: ["$10M to <$50M"] })],
+    ["a number", 7],
+    ["a boolean", true],
+    ["null", null],
+    ["an array", [EGYPT_SOFTWARE]],
+  ] as const)("SCALAR: a schedule whose filters is %s, sent with the same input to the delivery row AND the count helper → blocked: 0 fetches, 0 calls, 0 claim files, 0 reservations, 0 cost rows", async (_case, filters) => {
+    const fetch = answerOnce({ body: { total_matching: 10 } });
+    const { gateway, store, costs } = gatewayOf();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const call = gateway.fundedCaller(searchSchedule(filters as unknown as Row));
+      expect(await call({ endpoint_id: SEARCH, params: { filters, limit: 10, offset: 0 } })).toMatchObject({ ok: false, refused: "blocked" });
+      expect(await call({ endpoint_id: COUNT, params: { filters } })).toMatchObject({ ok: false, refused: "blocked" });
+      expect(spy.mock.calls.map((args) => args.join(" "))).toEqual([SEARCH, COUNT].map((id) => `[agent] treg_funded_refused reason=filter_not_sendable endpoint=${id}`));
+    } finally { spy.mockRestore(); }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await store.listCalls("msn_gateway")).toEqual([]);
+    expect([...store.files.keys()].filter((k) => /\.(claim|receipt)\.json$/.test(k))).toEqual([]);
+    expect(costs.rows).toEqual([]);
   });
 
   it("the point-5 refusal logs one value-free line (reason filter_not_sendable): no customer values, no params", async () => {

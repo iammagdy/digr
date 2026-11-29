@@ -817,9 +817,14 @@ export function createGateway(deps: GatewayDeps) {
         const { schedule, role } = funded;
         // D-0332 point 5 + D-0335 N1: the same classification on the manifest loaded NOW, on the actual params of EVERY funded send (planning sample, helpers, execution of a saved schedule),
         // before any recording, reservation or transport. EVERY object-valued param is classified (not only the one the current manifest names), so a manifest that drops or renames filterKey cannot let saved filters through.
+        // D-0340: a filter param (the delivery row's filterKey, or any input the called endpoint declares as an object) must be a plain object BEFORE any scalar is skipped:
+        // a string, number, boolean, null or array there is refused even when the trusted schedule carries the same value. Legit scalars (paging, the enrich domain) stay untouched.
         const delivery = getValidatedAdditions().byId.get(schedule.endpointId)?.contract.request as FundedRequestDescriptor | undefined;
+        const objectInputs = new Set((member.endpoint.inputs ?? []).filter((input) => input?.type === "object").map((input) => input.name));
         for (const [name, value] of Object.entries(params)) {
-          if (value === undefined || (value !== null && typeof value !== "object")) continue;
+          if (value === undefined) continue;
+          const filterParam = name === delivery?.filterKey || objectInputs.has(name);
+          if (!filterParam && value !== null && typeof value !== "object") continue;
           if (name !== delivery?.filterKey || !isPlainObject(value) || Object.keys(value).some((key) => !sendableFilter(delivery, key))) {
             console.error(`[agent] treg_funded_refused reason=filter_not_sendable endpoint=${endpointId}`);
             return fundedRefusal("blocked");
