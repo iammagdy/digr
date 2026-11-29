@@ -38,7 +38,15 @@
   5. `tests/treg-catalog-additions.test.ts` (NEW unit test suite covering validation, boundaries, and empty manifest)
   6. `docs/diger-team/tasks/DT-20261128-treg-company-tools/plan.md` (NEW task record)
 - **PR-2 (Lead Architect / ARCHITECT):** G2 + G3 funded worker and engine routing (12 files, manifest remains empty).
-- **PR-3 (separate CTO GO required):** A activation of the 4 approved entries (3 files).
+- **PR-3 (Lead Architect, D-0283/D-0284):** activation of the 4 approved entries (10 files, §7).
+
+### PR-3 live test (R2b, D-0283) — after merge, sequential, no live code and no global caps
+- Per-run proven bound **W = TREG planning 0.20 + web planning 0.20 + funded delivery cap (ceil(rows/10) × 0.009) + any allowed continuation**, in USD.
+- **S** = all TREG and web spend of the test account since the window opened. CTO reconciles S before every run, read-only, from three sources: `mission_calls` cost IDs, the private phase journals and receipts, and `provider_costs`. Unresolved holds count at their reserved amount. If anything cannot be proven, the test stops.
+- A run starts only if **S < 0.40 and S + W ≤ 0.50**. Before a funded quote is approved, CTO rechecks that **S + the remaining delivery cap ≤ 0.50**.
+- Each run must be terminal with no open claim before the next run starts. L0 and L2 are CTO zero-ceiling helper calls (max-cost 0). QA cancels any quote that is not the funded company route.
+- Measure per run: the count shown before approval, the route, provider requests with wire limit/offset, USD per call, returned vs delivered rows, the row-match yield per filter, delivered rows matching every filter (must be 100%), points vs ceil(delivered × unit), charge records (0 for zero delivery), the hold release, the terminal phase, `checkCustomerText` on every customer line, and any freezes.
+- Any failed criterion: stop, then CTO orders the one-file rollback (empty manifest).
 
 ## 5. Rollback Plan
 - Reverting additions: Emptying `data/treg/sellable_additions.json` returns effective runtime to base 3,276 endpoints immediately with zero code changes.
@@ -51,3 +59,55 @@
 - A tagged paid request needs a funded preflight and a strict persisted reservation before dispatch. The transport permit is single-use. Unprovable journal exposure leaves zero paid capacity for funded, legacy, and web routes in that phase. A proven-empty journal preserves ordinary routing.
 - Company search estimates use validated free helpers. Funded delivery uses the trusted adapter contract and canonical domain identity. Fixtures cover delivered-only settlement and full release when nothing is delivered.
 - The manifest remains empty. The company phone endpoint is disabled. Activation requires a separate CTO GO.
+
+## 7. PR-3 activation (plan v3 + CTO addendum v2, D-0281–D-0284)
+
+| # | File | Change |
+|---|---|---|
+| 1 | `tests/treg-company-admission.test.ts` | Blocks A–L and the candidate-order pins (a–d) on the active manifest. |
+| 2 | `data/treg/sellable_additions.json` | The four company rows. Search binds six filters as `text` (the live column type), and each filter has a `filterFields` proof field. Phone stays out (D-0263). |
+| 3 | `agent/src/llmPlanner/planner.ts` | `text` is checked like `string`. A filter with no proof field is refused (`funded_filters_invalid`) before any paid send. |
+| 4 | `agent/src/gateway.ts` | `filterFields` on the result descriptor. A fail-closed row match in `projectFundedResult`: a row is delivered only if it matches an approved value on every bound filter (trim, collapse whitespace, case-fold; the identity field by canonical domain). Provider spend is still committed. |
+| 5 | `tests/treg-catalog-additions-planning.test.ts` | The legacy funded fixture gains its proof mapping and the returned field. All original assertions are kept. |
+| 6 | `agent/src/llmPlanner/catalogView.ts` | D-0284: when `includeFunded` is set, manifest delivery rows come first in `tregCandidatesFor`. Without this, the new rows (no observed history) never reached the top 8 of the 40 bundled company-search tools, and activation was inert. Ordinary candidate lists are unchanged. |
+| 7 | this record | §4 live procedure (R2b) and this section. |
+| 8 | `tests/treg-catalog-additions.test.ts` | D-0286: the checked-in state now pins the four active rows (4 entries, 1 provider, loaded catalog 3276 + 4). The snapshot and write-action SHA-256 and the base counts are unchanged. |
+| 9 | `tests/treg-catalog-data.test.ts` | D-0286: loaded catalog count 3276 + 4. |
+| 10 | `tests/dt-0119-09-route-cap.test.ts` | D-0286: the whole-catalog ordinary route-cap property skips the reviewed funded rows, because they never take the ordinary route. A guard asserts that the skipped ids are exactly the four manifest ids. |
+
+- Known fail-closed limits (CTO R1/R4): country aliases, city substrings, and range labels that differ from the canonical bands are excluded, never guessed. A page whose rows all fail the match ends paging. Live L1/L3 report the yield.
+- Rollback: `{"version":1,"entries":[]}` in the manifest. Without a funded contract, the planner, gateway and candidate changes are unreachable.
+
+## 8. PR-4: the real planner selects the funded route (plan v2 + D-0294/D-0295)
+
+PR-3 was reverted after live L1 (D-0291): the production planner handed the request to the old path before any funded send. PR-4 re-applies the reviewed PR-3 content and adds:
+
+- **A, paging owned by the manifest (data):** the search row lists `offset` first and neither paging input is required. The planner already sets its own page schedule.
+- **B, frozen verified filter values (data):** `filterContract` holds the industries (441), size bands (8), revenue bands (6) and countries (250) from the CTO's $0 values answer (`tests/fixtures/company-tools/values-l0.json`, sha256 `11291630…e982`), with the column facts from `columns-l0.json` (sha256 `cabda747…8191`). It is pinned byte-equal by the admission test. The model sees the values in the tool-choice prompt. The wire and the saved scope carry the verified spelling, and a non-canonical value fails closed before any send. There is no runtime values call. Vocabulary drift is listed for the next PR.
+- **C, served rows:** the manifest `serves` names the understood capabilities each delivery row answers, checked against the catalog index. The funded tool choice is offered only those rows, and the first valid delivery option is taken. The D-0284 funded-first sort is removed (superseded).
+- **D, reasons:** every hand-over with active rows logs `llm_planner_funded_skip … reason=` and writes one internal event (`adm_flag:0`, never shown to the customer). The reasons are `no_probe`, `not_single_delivered_step`, `people_asked`, `no_serving_row`, `no_valid_option` and `model_cannot`.
+- **Parity:** with the empty manifest, prompts and candidates are byte-identical to main. With the active manifest, the understanding prompt differs only by the companies index counts of the funded delivery rows.
+- **Merge proof:** `scripts/capabilities/replay-funded-planning.ts` runs the production planning entry point with the production model, prompts and adapter against a fake provider (0 provider calls). An independent oracle checks the raw option, the sample request and the saved scope; each model send is admitted against $0.30 per run and $3.00 total before dispatch. R1–R5 must pass 5/5 and R10–R11 2/2.
+- **D-0298:** `people_asked` is reported before the shape check, because a people request can also carry a people child step (found by the first real-model R10). The replay oracle expects `people_asked` for R10–R11, and an earlier campaign's spend counts against the same $3.00 approval (`REPLAY_PRIOR_USD`). All of R1–R11 are re-run on the final head.
+- **Paid-path registry (D-0296):** the replay harness is listed under `scripts.live` (excluded from the campaign).
+- **Next PR:** the managers question on the old path (`companyPeopleRecovery.ts:741`), and drift coverage for the frozen vocabulary and the funded rows.
+- **D-0299:** one general rule (`filters_rule`, beside `filters_contract`, funded search row only): only the values the customer named, every matching value when several or a broad group are named, never neighbouring or related values; widening is offered, not applied.
+- **D-0300:** the replay oracle accepts the customer's own term for R1–R5 industries («شركة برمجيات»): `Software Development` required, `IT System Custom Software Development` allowed, nothing else. This is test oracle data only; every other key stays exact.
+
+### 8.1 Fallback shipped (D-0300 rule 5)
+
+The final real-model campaign (head `f9b7e57e`) failed R4: R1–R3 passed, R4 widened industries to the triple with `IT Services and IT Consulting`. Model spend over four campaigns was $1.0043 of $3.00.
+So this PR ships **with the manifest empty** (`{"version":1,"entries":[]}`, byte-equal to main). The funded route is unreachable, and prompts, candidates and the registry are byte-identical to main.
+- The reviewed company rows move to `tests/fixtures/company-tools/manifest-pr4.json` (test data). The admission test and the replay harness activate them in-process only.
+- Tests that pinned the active checked-in state are back to main's version (registry, catalog counts, drift baseline, route-cap property, discovery snapshot, stage4).
+
+**Failures for the next PR (activation):**
+1. Industry widening by the model, about 1 in 4 to 1 in 6 R1-type runs, even with the D-0299 rule: it adds `IT Services and IT Consulting` and/or `IT System Custom Software Development` for «شركة برمجيات». Campaign evidence: campaign 2 R1 (triple), campaign 3 R1 (pair), campaign 4 R4 (triple).
+2. Not yet covered by a real-model campaign: R5–R11 on the final code. R6–R9 and R10 passed on earlier heads; R11 has never run.
+3. Carried over: the managers question on the old path, and drift coverage for the frozen vocabulary and the funded rows.
+
+### 8.2 Fix 1 (Gate 2 r1 P0, PR #733)
+
+The replay CLI refuses before it captures the transport or writes anything: a non-zero exit (3) when `CI` is truthy, `NODE_ENV=production`, or `VERCEL`, `VERCEL_ENV` or `DYNO` is set. A live campaign needs both `REPLAY_LIVE=1` and `REPLAY_ANTHROPIC_API_KEY`; `ANTHROPIC_API_KEY` is never read.
+- Pinned: CI, production, VERCEL, DYNO, no opt-in, and opt-in with only the deployed key each give a non-zero exit, no transport, 0 model attempts and no output. The local opt-in with the replay key is admitted, and the deployed key is never sent.
+- The offline entry points are unchanged. Next PR: a non-zero exit when a required run fails.

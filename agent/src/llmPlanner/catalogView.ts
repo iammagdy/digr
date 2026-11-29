@@ -346,6 +346,21 @@ function tregCandidatesFor(catalog: TregCatalog, access: AccountAccess | null, p
 const clip = (s: unknown, n: number): string => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
 /** One endpoint as the model reads it to choose and fill it: what it does, every input with its type, limits and note, how it pages, what an item carries, what one call costs. */
+/** A reviewed funded delivery row's filter contract, read from the manifest: the keys its filter input takes, each with its type and, when the provider fixes the vocabulary, the verified values. Absent for every other endpoint. */
+/** D-0299: one general rule beside the contract; no word lists, no industry or provider names. */
+export const FUNDED_FILTERS_RULE = "Use only the filter values that match what the customer named (every matching value when the customer names several or a broad group) and never add neighbouring or related values the customer did not ask for; if results may be short, offer widening to the customer as an option instead of applying it.";
+function fundedFiltersContract(e: CatalogEndpoint): { filters_rule?: string; filters_contract?: Record<string, unknown> } {
+  const contract = getValidatedAdditions().byId.get(e.id)?.contract;
+  const request = contract?.role === "delivery" ? contract.request as { filterKey?: string; filterBindings?: Record<string, string>; filterContract?: Record<string, { type?: string; values?: string[] | null }> } | undefined : undefined;
+  if (!request?.filterKey || !request.filterBindings) return {};
+  const keys = Object.keys(request.filterBindings);
+  return { filters_rule: FUNDED_FILTERS_RULE, filters_contract: Object.fromEntries(keys.map((key) => {
+    const entry = request.filterContract?.[key];
+    const values = Array.isArray(entry?.values) ? entry!.values : null;
+    return [key, values ? { type: request.filterBindings![key], values } : { type: request.filterBindings![key], note: "free text" }];
+  })) };
+}
+
 export function describeForModel(e: CatalogEndpoint, catalog?: TregCatalog): Record<string, unknown> {
   const cat = catalog && typeof catalog === "object" && "byId" in catalog ? catalog : undefined;
   const o = e.observed ?? {};
@@ -371,6 +386,7 @@ export function describeForModel(e: CatalogEndpoint, catalog?: TregCatalog): Rec
     cost_unit: e.cost?.unit ?? null,
     ...(PROVEN.has(e.id) ? { proven_in_production: true } : {}),
     measured: { ok_rate: num(o.ok_rate), returns_rows_rate: num(o.hit_rate), p50_ms: num(o.p50_ms) },
+    ...fundedFiltersContract(e),
   };
 }
 
