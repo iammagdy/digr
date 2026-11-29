@@ -392,19 +392,46 @@ export function priorSpendUsd(raw: string | undefined): number {
   return value;
 }
 
-async function main() {
-  const outDir = process.argv[2];
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!outDir || !key) { console.error("usage: ANTHROPIC_API_KEY=… npx tsx scripts/capabilities/replay-funded-planning.ts <out-dir>"); process.exit(2); }
-  // the real transport is captured once, before any run replaces the global fetch with the fake provider; only the admission seam holds it
-  const realFetch = globalThis.fetch.bind(globalThis) as RealFetch;
-  const ledger = newLedger();
-  // an earlier campaign's real spend counts against the same approved total (REPLAY_PRIOR_USD, a plain non-negative number)
-  ledger.campaignActualUsd = priorSpendUsd(process.env.REPLAY_PRIOR_USD);
-  const model = anthropicPlannerModel(key, LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(realFetch, ledger) as never });
-  const out = await runCampaign(outDir, model, ledger);
-  for (const r of out.runs) console.log(`${r.id} ${r.verdict.pass ? "PASS" : "FAIL"} usd=${r.usd.actual.toFixed(4)} reserved=${r.usd.reserved.toFixed(4)} ${r.verdict.failures.join("; ")}`);
-  console.log(`total=${ledger.campaignActualUsd.toFixed(4)} reserved=${ledger.campaignReservedUsd.toFixed(4)} count_calls=${ledger.countCalls} stopped=${out.stoppedAt ?? "no"}`);
+/** Markers of a deployed or CI shell: a live campaign never starts there. */
+const DEPLOYED_MARKERS = ["CI", "NODE_ENV", "VERCEL", "VERCEL_ENV", "DYNO"] as const;
+const truthy = (value: string | undefined) => value !== undefined && !["", "0", "false", "no", "off"].includes(value.trim().toLowerCase());
+
+/**
+ * Why a live campaign must not start in this environment, or null with the replay-only key when it may.
+ * Refused: CI truthy, NODE_ENV=production, VERCEL or VERCEL_ENV set, DYNO set, no REPLAY_LIVE=1, or no REPLAY_ANTHROPIC_API_KEY.
+ * ANTHROPIC_API_KEY is never read.
+ */
+export function liveReplayGate(env: Record<string, string | undefined>): { refused: string } | { key: string } {
+  if (truthy(env.CI)) return { refused: "CI is set" };
+  if ((env.NODE_ENV ?? "").trim().toLowerCase() === "production") return { refused: "NODE_ENV=production" };
+  for (const marker of ["VERCEL", "VERCEL_ENV", "DYNO"] as const) if (env[marker] !== undefined) return { refused: `${marker} is set` };
+  if (env.REPLAY_LIVE !== "1") return { refused: "REPLAY_LIVE=1 is not set" };
+  const key = env.REPLAY_ANTHROPIC_API_KEY;
+  if (!key || key.trim() === "") return { refused: "REPLAY_ANTHROPIC_API_KEY is not set (ANTHROPIC_API_KEY is never used)" };
+  return { key };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) void main();
+/** The CLI: refuses before the transport is captured or anything is written; returns the exit code. */
+export async function runReplayCli(argv: string[], env: Record<string, string | undefined>, captureTransport: () => RealFetch, log: (line: string) => void = console.log): Promise<number> {
+  const gate = liveReplayGate(env);
+  if ("refused" in gate) {
+    log(`replay refused: ${gate.refused}. A live campaign runs only locally with REPLAY_LIVE=1 and REPLAY_ANTHROPIC_API_KEY, never in CI or a deployed shell (${DEPLOYED_MARKERS.join(", ")}).`);
+    return 3;
+  }
+  const outDir = argv[2];
+  if (!outDir) { log("usage: REPLAY_LIVE=1 REPLAY_ANTHROPIC_API_KEY=… npx tsx scripts/capabilities/replay-funded-planning.ts <out-dir>"); return 2; }
+  // the real transport is captured once, before any run replaces the global fetch with the fake provider; only the admission seam holds it
+  const realFetch = captureTransport();
+  const ledger = newLedger();
+  // an earlier campaign's real spend counts against the same approved total (REPLAY_PRIOR_USD, a plain non-negative number)
+  ledger.campaignActualUsd = priorSpendUsd(env.REPLAY_PRIOR_USD);
+  const model = anthropicPlannerModel(gate.key, LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(realFetch, ledger) as never });
+  const out = await runCampaign(outDir, model, ledger);
+  for (const r of out.runs) log(`${r.id} ${r.verdict.pass ? "PASS" : "FAIL"} usd=${r.usd.actual.toFixed(4)} reserved=${r.usd.reserved.toFixed(4)} ${r.verdict.failures.join("; ")}`);
+  log(`total=${ledger.campaignActualUsd.toFixed(4)} reserved=${ledger.campaignReservedUsd.toFixed(4)} count_calls=${ledger.countCalls} stopped=${out.stoppedAt ?? "no"}`);
+  return 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  void runReplayCli(process.argv, process.env, () => globalThis.fetch.bind(globalThis) as RealFetch).then((code) => { process.exitCode = code; });
+}

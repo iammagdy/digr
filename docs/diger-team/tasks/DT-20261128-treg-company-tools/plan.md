@@ -105,3 +105,9 @@ So this PR ships **with the manifest empty** (`{"version":1,"entries":[]}`, byte
 1. Industry widening by the model, about 1 in 4 to 1 in 6 R1-type runs, even with the D-0299 rule: it adds `IT Services and IT Consulting` and/or `IT System Custom Software Development` for «شركة برمجيات». Campaign evidence: campaign 2 R1 (triple), campaign 3 R1 (pair), campaign 4 R4 (triple).
 2. Not yet covered by a real-model campaign: R5–R11 on the final code. R6–R9 and R10 passed on earlier heads; R11 has never run.
 3. Carried over: the managers question on the old path, and drift coverage for the frozen vocabulary and the funded rows.
+
+### 8.2 Fix 1 (Gate 2 r1 P0, PR #733)
+
+The replay CLI refuses before it captures the transport or writes anything: a non-zero exit (3) when `CI` is truthy, `NODE_ENV=production`, or `VERCEL`, `VERCEL_ENV` or `DYNO` is set. A live campaign needs both `REPLAY_LIVE=1` and `REPLAY_ANTHROPIC_API_KEY`; `ANTHROPIC_API_KEY` is never read.
+- Pinned: CI, production, VERCEL, DYNO, no opt-in, and opt-in with only the deployed key each give a non-zero exit, no transport, 0 model attempts and no output. The local opt-in with the replay key is admitted, and the deployed key is never sent.
+- The offline entry points are unchanged. Next PR: a non-zero exit when a required run fails.

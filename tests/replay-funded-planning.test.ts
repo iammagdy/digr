@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { anthropicPlannerModel } from "../agent/src/llmPlanner/model";
 import { LLM_PLANNER_MODEL } from "../agent/src/llmPlanner/run";
 import {
-  CAPS, ModelCapError, ORACLE, admittedModelFetch, evaluate, fakeProvider, newLedger, priorSpendUsd, replayOne, runCampaign, sendBoundUsd, startRun, type OracleRun,
+  CAPS, ModelCapError, ORACLE, admittedModelFetch, runReplayCli, evaluate, fakeProvider, newLedger, priorSpendUsd, replayOne, runCampaign, sendBoundUsd, startRun, type OracleRun,
 } from "../scripts/capabilities/replay-funded-planning";
 
 /**
@@ -248,4 +248,46 @@ it("writes no key value into any output file", async () => {
   const files = readdirSync(out);
   expect(files.sort()).toEqual(["R1.json", "R10.json", "summary.json"]);
   for (const file of files) expect(readFileSync(path.join(out, file), "utf-8")).not.toContain(KEY);
+});
+
+describe("the live CLI refuses CI and deployed shells, and needs the replay opt-in and the replay-only key (Gate 2 r1 P0)", () => {
+  const REPLAY_KEY = "sk-replay-test-NEVER-WRITTEN";
+  const DEPLOYED_KEY = "sk-deployed-NEVER-USED";
+  const live = { REPLAY_LIVE: "1", REPLAY_ANTHROPIC_API_KEY: REPLAY_KEY };
+  const cli = async (env: Record<string, string | undefined>) => {
+    const out = path.join(mkdtempSync(path.join(os.tmpdir(), "replay-cli-")), "out");
+    const api = fakeModelApi({ understanding: companies, toolChoice: choice(EGYPT) });
+    const capture = vi.fn(() => api.realFetch as never);
+    const lines: string[] = [];
+    const code = await runReplayCli(["node", "replay-funded-planning.ts", out], env, capture, (line) => lines.push(line));
+    return { code, out, capture, attempts: api.realFetch.mock.calls, lines };
+  };
+
+  it.each([
+    ["CI=true", { ...live, CI: "true" }],
+    ["NODE_ENV=production", { ...live, NODE_ENV: "production" }],
+    ["VERCEL=1", { ...live, VERCEL: "1" }],
+    ["DYNO set", { ...live, DYNO: "web.1" }],
+    ["no opt-in", { REPLAY_ANTHROPIC_API_KEY: REPLAY_KEY }],
+    ["opt-in with ANTHROPIC_API_KEY but no replay key", { REPLAY_LIVE: "1", ANTHROPIC_API_KEY: DEPLOYED_KEY }],
+  ])("refuses with %s: non-zero exit, no transport captured, 0 model attempts, no output", async (_case, env) => {
+    const run = await cli(env);
+    expect(run.code).not.toBe(0);
+    expect(run.capture).not.toHaveBeenCalled();
+    expect(run.attempts).toHaveLength(0);
+    expect(existsSync(run.out)).toBe(false);
+    expect(run.lines.join(" ")).toMatch(/^replay refused: /);
+  });
+
+  it("admits a local shell with REPLAY_LIVE=1 and the replay key, and never sends the deployed key", async () => {
+    const run = await cli({ ...live, ANTHROPIC_API_KEY: DEPLOYED_KEY, NODE_ENV: "development" });
+    expect(run.code).toBe(0);
+    expect(run.capture).toHaveBeenCalledTimes(1);
+    expect(run.attempts.length).toBeGreaterThan(0);
+    expect(run.attempts.some(([url]) => String(url).endsWith("/v1/messages/count_tokens"))).toBe(true);
+    const sent = JSON.stringify(run.attempts.map(([, init]) => (init as RequestInit).headers));
+    expect(sent).toContain(REPLAY_KEY);
+    expect(sent).not.toContain(DEPLOYED_KEY);
+    expect(readdirSync(run.out)).toContain("summary.json");
+  }, 60000);
 });
