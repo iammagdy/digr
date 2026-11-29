@@ -149,6 +149,11 @@ export interface TregCallResult {
   costUnreported?: boolean;
   /** costHeaderInvalid: the cost header was present but is not a plain non-negative integer, so costMicro is not a report. Absent for a well-formed or absent header. */
   costHeaderInvalid?: true;
+  /**
+   * DT-20261128-treg-company-tools PR-5 (D-0308 R4): set by this client ONLY when the provider's own answer proves the request's inputs failed validation: a real HTTP 422, or a real HTTP 400 whose
+   * JSON body is a structured validation report (a list of per-field errors). Never set for an HTTP 200 body with an error string (the effective 400), an untyped 400, a 402, 404, 429 or 5xx.
+   */
+  validationFailure?: true;
   /** The call was NOT made: the endpoint is on the hard block list (never callable) ... */
   blocked?: string;
   /** ... or the job's USD budget would have been passed. */
@@ -792,6 +797,8 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
   );
 
   const effectiveOk = response.ok && !isBusinessError;
+  // D-0308 R4: a positive, structured validation class (typed here, read by the gateway's repeat-validation memo); a synthetic 400 (HTTP 200 with an error string) is a business error, never this
+  const validationFailure = !response.ok && !role && (response.status === 422 || (response.status === 400 && isStructuredValidationBody(responseBody)));
   const effectiveStatus = isBusinessError
     ? (typeof responseBody.code === "number" ? responseBody.code : typeof responseBody.status_code === "number" ? responseBody.status_code : 400)
     : response.status;
@@ -858,7 +865,25 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
     // an answer that carries NO charge at all (no cost header, no `_treg.charged_micro`, no estimate): `costMicro` above is a placeholder 0, not a report (the spend gate settles it UNKNOWN)
     ...(headerMicro === null && bodyMicro === null && !costIsEstimate ? { costUnreported: true } : {}),
     ...(costHeaderInvalid ? { costHeaderInvalid: true as const } : {}),
+    ...(validationFailure ? { validationFailure: true as const } : {}),
   };
+}
+
+/**
+ * D-0308 R4: an HTTP 400 body that is a STRUCTURED validation report: a non-empty list of per-field error objects (each names its field: `loc`, `field`, `path`, `param` or `pointer`), at the top level as
+ * `errors` or `detail`. A plain message, a string `error`, or an object without a per-field list is NOT one (untyped: never memoized).
+ */
+export function isStructuredValidationBody(body: unknown): boolean {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const named = (entry: unknown): boolean => Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
+    && ["loc", "field", "path", "param", "pointer"].some((key) => {
+      const v = (entry as Record<string, unknown>)[key];
+      return (typeof v === "string" && v.trim() !== "") || (Array.isArray(v) && v.length > 0);
+    });
+  return ["errors", "detail"].some((key) => {
+    const list = (body as Record<string, unknown>)[key];
+    return Array.isArray(list) && list.length > 0 && list.every(named);
+  });
 }
 
 export async function executeControlProbe(
