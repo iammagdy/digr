@@ -182,7 +182,7 @@ describe("UL2a-2d P3 / T1: prune, wide prompt, alignSortWithNamed, unclear optio
 
     for (const bad of [
       { sortBy: [{ column: "النص", direction: "asc" }], price: 1 },
-      { sortBy: [{ column: "النص", direction: "asc" }], limit: 10 },
+      { sortBy: [{ column: "النص", direction: "asc" }], offset: 10 },
       { format: null, groupBy: null, filters: [] },
     ]) {
       expect(shapeTurn.parseShapeModelAnswer(JSON.stringify({ kind: "shape", spec: bad }))).toEqual({
