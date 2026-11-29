@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replay } from "./helpers/agentReplay";
 import { CLAIM, QUOTE, REQUEST, answers, planFlow } from "./helpers/routeCardFlow";
-import { OUTAGE_LINE_AR } from "../agent/src/cardAudit";
+import { FALLBACK_STAGE_TITLE_AR, OUTAGE_LINE_AR } from "../agent/src/cardAudit";
 import { newestCustomerWords } from "../src/lib/agentMission/customerWords";
+import { CAPABILITY_DISCOVERY_FLAG_KEY, verifyApprovedScope } from "../src/lib/agentMission/capabilities";
+import { capabilityAnchorOf, runPlanning } from "../agent/src/runMission";
 import { COMPANIES } from "./helpers/a1World";
 import { fakeRecorder, NOT_ADMIN } from "./helpers/agentHarness";
 import type { FakeStep } from "../agent/src/fakeDriver";
@@ -76,7 +78,6 @@ import { LLM_PLANNER_MODEL } from "../agent/src/llmPlanner/run";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { validateCatalogAdditions, setValidatedAdditionsForTest } from "../src/lib/treg/blockList";
 import { createMemoryStore as createAgentStore, newMission as newAgentMission } from "../agent/src/memoryStore";
-import { runPlanning } from "../agent/src/runMission";
 import { executeTregCall } from "../src/functions/shared/tregClient";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { fakeMoneyClient } from "./helpers/agentMoney";
@@ -241,5 +242,80 @@ describe("the planner's path under an audit OUTAGE (D-0348 R5): the funded card 
     expect(plan.assumptions_ar ?? []).not.toContain(CLAIM);
     expect(plan.notes_ar).toContain(OUTAGE_LINE_AR);
     expect(plan.notes_ar!.join(" ")).not.toContain(briefParaphrase);
+  });
+
+  it("E8 (D-0359 P0): FX2 deliver-stage title fallback with capability_discovery_v1 ON reseals capability_selection so verifyApprovedScope passes (and counter-cases)", async () => {
+    const limitsFlow = (titleAr: string, summaryAr: string): FakeStep[] =>
+      planFlow().map((s) =>
+        s.tool !== "propose_plan"
+          ? s
+          : {
+              ...s,
+              args: (res: Results) => {
+                const a = (s.args as (r: Results) => any)(res);
+                return { ...a, summary_ar: summaryAr, stages: a.stages.map((st: any) => ({ ...st, title_ar: titleAr })) };
+              },
+            });
+    const catalog = loadTregCatalog();
+    const withDiscovery = () => { const s = createMemoryStore(); Object.assign(s.settings, { [CAPABILITY_DISCOVERY_FLAG_KEY]: true }); return s; };
+    const withoutDiscovery = () => { const s = createMemoryStore(); Object.assign(s.settings, { [CAPABILITY_DISCOVERY_FLAG_KEY]: false }); return s; };
+
+    // Pin: capability record exists + unbacked condition + deliver-stage title writes all limits -> fallback title + resealed params_digest -> verifyApprovedScope ok
+    const rPin = await replay({
+      request: REQUEST,
+      planning: limitsFlow("شركات كهروميكانيكا إيراداتها بين ١٠ و٥٠ مليون", "ستحصل على الشركات."),
+      execution: () => [],
+      answers: answers() as any,
+      makeStore: withDiscovery,
+      deps: (b: any) => ({ ...b, readMissionWords: wordsFromClient(b.client), auditModel: auditModel([]) }),
+      stopAfterPlan: true,
+    } as any);
+    const planPin = rPin.mission.plan as any;
+    expect(planPin.capability_selection).toBeTruthy();
+    expect(planPin.stages[0].title_ar).toBe(FALLBACK_STAGE_TITLE_AR);
+    expect(verifyApprovedScope(planPin, catalog, await capabilityAnchorOf(rPin.store, rPin.missionId))).toEqual({ ok: true, checked: true });
+
+    // Counter (a): plan WITHOUT a capability record behaves identically as before
+    const rNoRec = await replay({
+      request: REQUEST,
+      planning: limitsFlow("شركات كهروميكانيكا إيراداتها بين ١٠ و٥٠ مليون", "ستحصل على الشركات."),
+      execution: () => [],
+      answers: answers() as any,
+      makeStore: withoutDiscovery,
+      deps: (b: any) => ({ ...b, readMissionWords: wordsFromClient(b.client), auditModel: auditModel([]) }),
+      stopAfterPlan: true,
+    } as any);
+    const planNoRec = rNoRec.mission.plan as any;
+    expect(planNoRec.capability_selection).toBeUndefined();
+    expect(planNoRec.stages[0].title_ar).toBe(FALLBACK_STAGE_TITLE_AR);
+    expect(verifyApprovedScope(planNoRec, catalog, await capabilityAnchorOf(rNoRec.store, rNoRec.missionId))).toEqual({ ok: true, checked: false });
+
+    // Counter (b): clean title with discovery ON stays unchanged and verifies
+    const rClean = await replay({
+      request: REQUEST,
+      planning: limitsFlow("شركات الكهروميكانيكا في مصر", "ستحصل على الشركات."),
+      execution: () => [],
+      answers: answers() as any,
+      makeStore: withDiscovery,
+      deps: (b: any) => ({ ...b, readMissionWords: wordsFromClient(b.client), auditModel: auditModel([]) }),
+      stopAfterPlan: true,
+    } as any);
+    const planClean = rClean.mission.plan as any;
+    expect(planClean.capability_selection).toBeTruthy();
+    expect(planClean.stages[0].title_ar).toBe("شركات الكهروميكانيكا في مصر");
+    expect(verifyApprovedScope(planClean, catalog, await capabilityAnchorOf(rClean.store, rClean.missionId))).toEqual({ ok: true, checked: true });
+
+    // Counter (c): flags-off (discovery OFF, llm_planner OFF, no auditModel) stays unchanged & byte-identical
+    const rFlagsOff = await replay({
+      request: REQUEST,
+      planning: planFlow(),
+      execution: () => [],
+      answers: answers() as any,
+      makeStore: () => { const s = createMemoryStore(); Object.assign(s.settings, { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: false }); return s; },
+      stopAfterPlan: true,
+    } as any);
+    expect((rFlagsOff.mission.plan as any).capability_selection).toBeUndefined();
+    expect((rFlagsOff.mission.plan as any).model_assumptions_ar).toBeUndefined();
+    expect((rFlagsOff.mission.plan as any).assumptions_ar).toContain(CLAIM);
   });
 });

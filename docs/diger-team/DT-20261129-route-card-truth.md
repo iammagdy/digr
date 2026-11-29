@@ -117,3 +117,18 @@
    - `npx vitest related --run agent/src/llmPlanner/routeCheck.ts agent/src/cardAudit.ts tests/dt-20261129-route-card-truth.test.ts tests/dt-20261129-route-card-truth-e2e.test.ts tests/dt-20261129-route-card-s1.test.ts`: **Test Files `195 passed | 1 skipped (196)` | Tests `3127 passed | 1 skipped (3128)` | `0 failed`** (الملف المتخطى بدون مفتاح حي: `tests/b2b-understanding-real-model.test.ts`)
    - الحزم الثماني الصريحة: **Test Files `8 passed (8)` | Tests `79 passed (79)` | `0 failed`**
    - طفرات `EX1` الست في نسخة معزولة: **`6 / 6 KILLED`** (`M-FX1`, `M-FX2a`, `M-FX2b`, `M-FX2c`, `M-FX3a`, `M-FX3b`).
+
+---
+
+## ٧. دفعة P0 1/1: إعادة ختم `capability_selection` بعد تدقيق الكارت (`ORDER 738-P0`, `D-0359`)
+
+1. **الخلل المكتشف**: استبدال `stages[].title_ar` في `applyAudit` (عند `FX2`) كان يقع بعد ختم `capability_selection.params_digest` في `runPlanning` (`agent/src/runMission.ts:1345`) دون إعادة الختم، مما يسبب رفض `verifyApprovedScope` عند التنفيذ (`runMission.ts:1479`) بالخطأ `approved_parameters_changed` عند تفعيل `capability_discovery_v1`.
+2. **الإصلاح (`agent/src/runMission.ts`)**: استيراد `resealCapabilitySelection` من `capabilities` وإعادة الختم فورًا بعد `plan = audited.plan;` وسطر إزالة وسم `skipped` وقبل حفظ أو عرض الخطة (`if (plan.capability_selection) plan = resealCapabilitySelection(plan);`).
+3. **التثبيت والطفر والـ D-0274**:
+   - **Pin (`E8` في `tests/dt-20261129-route-card-truth-e2e.test.ts`)**: خطة بسجل `capability_selection` وعنوان مرحلة تسليم يكتب جميع حدود الشرط غير المدعوم ← `runPlanning` يطبق `applyAudit` (`FALLBACK_STAGE_TITLE_AR`: «شركات وبياناتها المتاحة») ويعيد الختم، ويمر `verifyApprovedScope` بنجاح (`{ ok: true, checked: true }`)، مع الحالات العكسية: (a) بلا سجل، (b) عنوان نظيف مع التفعيل، (c) الأعلام المعطّلة متطابقة بايتًا لبايت.
+   - **قتل الطفرة**: حذف سطر `resealCapabilitySelection(plan)` في نسخة معزولة أفشل `E8` بالخطأ المتوقع `approved_parameters_changed` (**`1 / 1 KILLED`**).
+   - **بوابة الدفع (`flock /srv/diger-team/shared/heavy.lock`)**:
+     - `npx tsc --noEmit -p .`: **0 errors**
+     - `npm run agent:typecheck`: **0 errors**
+     - `npx vitest related --run agent/src/runMission.ts tests/dt-20261129-route-card-truth-e2e.test.ts`: **Test Files `168 passed (168)` | Tests `2720 passed (2720)` | `0 failed`**
+     - الحزم الثماني الصريحة (`EX1`): **Test Files `8 passed (8)` | Tests `80 passed (80)` | `0 failed`**.
