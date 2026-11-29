@@ -1430,7 +1430,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       postRunState.peopleRecoveryAsked === true &&
       (isPeopleRetryChoice(mission.answer_text) || isCompaniesOnlyChoice(mission.answer_text));
     // D-0306 B6 + D-0308 R2: a COMPANIES request (the planner read companies and no people) never ends in a refusal: the closed question built from the saved company calls, or the honest sentence with closed alternatives
-    const companiesRequest = plannerRan && !understoodPeople && (plannerUnderstanding?.steps.some((s) => !s.parent && s.platform === "companies") ?? false);
+    // ...and only when this planning really searched companies (a call to a companies tool of the catalog): a planning that read other sources keeps its own honest end
+    const searchedCompanies = planningCalls.some((c) => (c.phase ?? "planning") === "planning" && deps.catalog.byId.get(c.endpoint_id)?.platform === "companies");
+    const companiesRequest = plannerRan && !understoodPeople && searchedCompanies && (plannerUnderstanding?.steps.some((s) => !s.parent && s.platform === "companies") ?? false);
     if (!honestRetryOrCompaniesEnd && companiesRequest) {
       const inspection = await inspectSavedCompanyAndPeople({ mission, store, catalog: deps.catalog, calls: planningCalls, callParams: state.callParams, stagesIn: state.lastRootStages ?? [] }).catch(() => null);
       const peopleOffer = companyOnlyIntent && perParentQuantities(askedTextOf(mission)).some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));

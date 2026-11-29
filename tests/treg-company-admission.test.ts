@@ -392,12 +392,13 @@ describe("N — the filter contract is frozen data; wire values are the verified
     ["a country code", { headquarters_countries: ["EG"] }],
     ["a key outside the bindings", { country: ["Egypt"] }],
     ["a number for a text filter", { company_size: [51] }],
-  ])("%s fails closed before any provider send and HANDS OVER (PR-5 C1, must-pass b): closed options, never a refusal", async (_case, filters) => {
+  ])("%s fails closed before any provider send and HANDS OVER to the old path (PR-5 C1, must-pass b; its closed question is pinned in treg-company-old-path)", async (_case, filters) => {
     const world = await plan({ toolChoice: { options: [option({ filters, limit: 5000 }, { cursor_input: "offset" })] } });
-    expect(world.mission().status).toBe("needs_input");
+    expect(world.mission().status).not.toBe("plan_ready");
     expect(world.sends).toEqual([]);
     expect(world.logs.some((line) => line.includes("llm_planner_funded_skip") && line.includes("reason=filter_unverified"))).toBe(true);
-    expect(world.store.events.some((e) => e.mission_id === world.id && e.kind === "result")).toBe(false);
+    expect(world.logs.some((line) => line.includes("detail=funded_filters_noncanonical"))).toBe(false);
+    expect(world.logs.some((line) => line.startsWith(`planning_budget ${world.id}`))).toBe(true);
   });
 
   const toolShown = (world: World) => (JSON.parse(world.prompts.find((p) => p.tool === "tool_choice")!.user.split("Candidate tools:\n")[1]) as Array<{ filters_rule?: string }>)[0];
@@ -1095,7 +1096,7 @@ describe("D-0308 R1: the first paid send carries exactly ONE value per enumerate
 });
 
 describe("D-0304 C2 + D-0308 C2: a paid sample that serves nothing hands over with its spend carried; unprovable exposure refuses every new send", () => {
-  it("one paid sample with ZERO matching rows → hand-over (no_step_served), spend recorded and carried into the phase, no customer hold or charge, an honest closed question (never «تعذّر» as an end)", async () => {
+  it("one paid sample with ZERO matching rows → hand-over (no_step_served), spend recorded and carried into the phase, no customer hold or charge, the old path plans next", async () => {
     const before = fakeMoneyClient();
     const world = await plan({ money: before, sample: () => page([{ co_name: "no identity" }], true, 10) });
     expect(world.logs.some((l) => l.includes("reason=no_step_served"))).toBe(true);
@@ -1104,8 +1105,9 @@ describe("D-0304 C2 + D-0308 C2: a paid sample that serves nothing hands over wi
     expect(exposure.proven).toBe(true);
     expect(exposure.totalMicros).toBeGreaterThan(0);
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
-    expect(world.mission().status).toBe("needs_input");
-    expect(world.store.events.some((e) => e.mission_id === world.id && e.kind === "result")).toBe(false);
+    // the old path planned (its budget opened after the funded spend); its end is its own (the closed question when it searched companies: treg-company-old-path)
+    expect(world.logs.some((line) => line.startsWith(`planning_budget ${world.id}`))).toBe(true);
+    expect(world.mission().status).not.toBe("plan_ready");
   });
 
   it("pin (C2): an UNRESOLVED receipt in the phase → the hand-over cannot reopen capacity: the old path's TREG call AND its direct web call are refused before any send", async () => {

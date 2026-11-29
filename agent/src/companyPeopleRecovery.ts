@@ -853,6 +853,8 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
       ...makeLookup(evMap),
       peopleEstimate: undefined,
       understoodPeople: undefined,
+      // this builder states the people step as unserved itself (as before PR-5): the implied-people offer of the agent's own proposals does not apply here
+      companyOnlyIntent: undefined,
       childStepSources: () => [],
     };
     const checked = validateAndPricePlan(

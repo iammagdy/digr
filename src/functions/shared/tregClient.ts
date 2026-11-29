@@ -873,13 +873,13 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
  * D-0308 R4: an HTTP 400 body that is a STRUCTURED validation report: a non-empty list of per-field error objects (each names its field: `loc`, `field`, `path`, `param` or `pointer`), at the top level as
  * `errors` or `detail`. A plain message, a string `error`, or an object without a per-field list is NOT one (untyped: never memoized).
  */
+/** The key a per-field validation entry names its field with (the common validation-report formats: pydantic `loc`, JSON:API `pointer`, and `field` / `path` / `param`). */
+const PER_FIELD_KEY = /^(?:loc|field|path|param|pointer)$/;
 export function isStructuredValidationBody(body: unknown): boolean {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
   const named = (entry: unknown): boolean => Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)
-    && ["loc", "field", "path", "param", "pointer"].some((key) => {
-      const v = (entry as Record<string, unknown>)[key];
-      return (typeof v === "string" && v.trim() !== "") || (Array.isArray(v) && v.length > 0);
-    });
+    && Object.entries(entry as Record<string, unknown>).some(([key, v]) => PER_FIELD_KEY.test(key)
+      && ((typeof v === "string" && v.trim() !== "") || (Array.isArray(v) && v.length > 0)));
   return ["errors", "detail"].some((key) => {
     const list = (body as Record<string, unknown>)[key];
     return Array.isArray(list) && list.length > 0 && list.every(named);

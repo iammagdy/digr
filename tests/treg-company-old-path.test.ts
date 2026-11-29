@@ -246,6 +246,19 @@ describe("D-0308 R3: the people veto applies only on PROVEN company-only intent"
   });
 });
 
+describe("D-0306 B2 (ii): after proven company-only intent a saved people candidate never makes the people «requested»", () => {
+  it("a people page saved earlier in this planning + a company-only understanding → the companies closed question, never the people recovery", async () => {
+    const store = createMemoryStore();
+    const id = "msn_old_path_saved_people";
+    await store.addCall({ id: `${id}:call_0009`, mission_id: id, phase: "planning", endpoint_id: PEOPLE_TREG, params_digest: { query: { currentCompanyWebsite: { include: ["towebia0.example"] } } }, status: "ok", refused_reason: null, http_status: 200, rows_returned: 1, cost_usd: 0.01, estimate_usd: 0.01, provider_cost_id: 99, storage_path: "raw/call_0009.json", duration_ms: 10 } as never);
+    await store.putFile(id, "raw/call_0009.json", JSON.stringify(peoplePage), "application/json");
+    const w = await oldPath({ store, id, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.mission.status).toBe("needs_input");
+    expect(w.mission.question_ar!.startsWith(PR5_COPY.B6_QUESTION_TITLE_PARTIAL) || w.mission.question_ar!.startsWith(PR5_COPY.B6_QUESTION_TITLE_ALL_APPLIED)).toBe(true);
+    expect(w.mission.plan ?? null).toBeNull();
+  });
+});
+
 describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, never «تعذّر»", () => {
   it("(a)/(b) old path, the planning ends with no plan → the closed question: one option per saved call, the generic people offer (D-0307: never the parser's noun), «عدّل الطلب»", async () => {
     const w = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
