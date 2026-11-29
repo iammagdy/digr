@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replay } from "./helpers/agentReplay";
 import { CLAIM, QUOTE, REQUEST, answers, planFlow } from "./helpers/routeCardFlow";
 import { OUTAGE_LINE_AR } from "../agent/src/cardAudit";
+import { newestCustomerWords } from "../src/lib/agentMission/customerWords";
 import { COMPANIES } from "./helpers/a1World";
+import { fakeRecorder, NOT_ADMIN } from "./helpers/agentHarness";
+import type { FakeStep } from "../agent/src/fakeDriver";
+import type { Results } from "./helpers/agentFakeWorld";
 import type { PlannerModel } from "../agent/src/llmPlanner/planner";
 import { createMemoryStore } from "../agent/src/memoryStore";
 import { LLM_PLANNER_SETTING_KEY } from "../src/lib/agentMission/llmPlannerFlag";
@@ -19,6 +23,10 @@ const auditModel = (seen: string[]): PlannerModel => async ({ user }) => {
 };
 
 const planOff = () => { const store = createMemoryStore(); const read = store.readSettings.bind(store); store.readSettings = async () => ({ ...(await read()), [LLM_PLANNER_SETTING_KEY]: false }); return store; };
+const wordsFromClient = (client: any) => async (missionId: string, userId: string) => {
+  const { data } = await client.from("messages").select("plan,created_at").eq("user_id", userId).eq("role", "assistant").order("created_at", { ascending: false }).limit(20);
+  return newestCustomerWords(Array.isArray(data) ? data.filter((r: any) => r?.plan?.agentMissionId === missionId) : []);
+};
 const base = () => replay({ request: REQUEST, planning: planFlow(), execution: () => [], answers: answers() as any, stopAfterPlan: true } as any);
 
 describe("the worker's old path: the stored company card", () => {
@@ -28,7 +36,7 @@ describe("the worker's old path: the stored company card", () => {
   it("E1 with the audit wired: the claim line is not on the stored plan, the honest line is, and the audit's cost (and only it) is added to the planning cost", async () => {
     const seen: string[] = [];
     const without = await base();
-    const r = await replay({ request: REQUEST, planning: planFlow(), execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, auditModel: auditModel(seen) }), stopAfterPlan: true } as any);
+    const r = await replay({ request: REQUEST, planning: planFlow(), execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, readMissionWords: wordsFromClient(b.client), auditModel: auditModel(seen) }), stopAfterPlan: true } as any);
     const plan = r.mission.plan as any;
     expect(plan.stages[0].endpoint_id).toBe(COMPANIES);
     expect(seen).toHaveLength(1);
@@ -204,5 +212,34 @@ describe("the planner's path under an audit OUTAGE (D-0348 R5): the funded card 
     const rWithAudit = await runWithAuditCost(0.011);
     expect(rWithAudit.m.status, `${rWithAudit.logs.join(" | ")} || calls=${JSON.stringify(rWithAudit.calls.map((c) => [c.endpoint_id, c.status, c.refused_reason]))}`).toBe("plan_ready");
     expect(Number(rWithAudit.m.planning_llm_usd) - Number(rZero.m.planning_llm_usd)).toBeCloseTo(0.011, 6);
+  });
+
+  it("E7 (D-0356 FX3): runPlanning with mission.request_text brief paraphrase and no stored customerWords keeps said=[] so audit never trusts request_text and adds OUTAGE_LINE_AR", async () => {
+    const briefParaphrase = "بإيرادات بين ٥١ و٢٠٠ مليون";
+    const flow: FakeStep[] = planFlow().map((s) =>
+      s.tool !== "propose_plan"
+        ? s
+        : { ...s, args: (res: Results) => ({ ...(s.args as (r: Results) => any)(res), summary_ar: "قائمة شركات كهروميكانيكا بإيرادات من ٥١ لـ٢٠٠ مليون." }) });
+    const r = await replay({
+      request: `عايز ٣ شركات كهروميكانيكا في مصر ${briefParaphrase}`,
+      planning: flow,
+      execution: () => [],
+      answers: answers() as any,
+      deps: (b: any) => ({
+        ...b,
+        readMissionWords: async () => null,
+        auditModel: (async ({ user }: { user: string }) => {
+          const claim = user.split("\n").filter((l) => /^\d+: /.test(l)).findIndex((l) => l.includes("تُستبعد"));
+          return { input: { conditions: [{ quote: briefParaphrase, column: "revenue", kind: "between", min: 51, max: 200 }], claim_lines: claim >= 0 ? [claim] : [] }, costUsd: 0.004 };
+        }) as PlannerModel,
+      }),
+      stopAfterPlan: true,
+    } as any);
+    const plan = r.mission.plan as any;
+    expect(plan).toBeTruthy();
+    expect(plan.summary_ar).toBe("قائمة شركات الكهروميكانيكا في مصر.");
+    expect(plan.assumptions_ar ?? []).not.toContain(CLAIM);
+    expect(plan.notes_ar).toContain(OUTAGE_LINE_AR);
+    expect(plan.notes_ar!.join(" ")).not.toContain(briefParaphrase);
   });
 });

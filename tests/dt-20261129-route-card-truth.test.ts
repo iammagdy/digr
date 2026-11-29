@@ -15,7 +15,7 @@ const REQUEST = "عايز ٢٥ شركة برمجيات في مصر";
 
 /** What a model writes for the kind and the conditions of the live request (English terms; the model's output, not code's). */
 const TERMS_COMPANIES = { kind: ["company", "business", "organization"], conditions: [{ name: "industry", synonyms: ["sector", "category", "keyword"] }, { name: "country", synonyms: ["location", "region", "nation"] }] };
-const TERMS_PLACES = { kind: ["restaurant", "business", "place"], conditions: [{ name: "location", synonyms: ["city", "neighborhood", "area"] }] };
+const TERMS_PLACES = { kind: ["restaurant", "cafe", "dining"], conditions: [{ name: "location", synonyms: ["city", "neighborhood", "area"] }] };
 
 interface Seen { tool: string; user: string }
 type Opt = { understanding?: Record<string, any>; terms?: unknown | "none"; route?: unknown | "none" | ((user: string) => unknown) };
@@ -139,7 +139,16 @@ describe("ROUTE CHECK v2 — the offer is DERIVED from the catalog and the model
     expect(wordsOf("employeeCount_range")).toEqual(["employee", "count", "range"]);
   });
 
-  it("A4e counter-cases (D-0351 S-2, strictly-more filter rule): places («مطاعم في المعادي») gives 0 offers; jobs and social-posts requests never offer or move to a company route", async () => {
+  it("A4e counter-cases + FX1 tie rule (D-0356): tied coverage (industry + location == type + location + country on r1-understanding-maps) offers companies.search; places with no company kind give 0 offers; jobs/social-posts never offer companies or people unless kind matches", async () => {
+    // FX1 tie pin using real r1-understanding-maps.json fixture: map inputs include type/location/country, so industry+location ties 2==2 and companies route MUST still be offered
+    const tiedTerms = { kind: ["company", "business"], conditions: [{ name: "industry", synonyms: ["type", "sector"] }, { name: "location", synonyms: ["country", "city"] }] };
+    const tiedOffers = routeOffersFor(catalog, NOT_ADMIN, { platform: "google", capability: "google.serp.maps" }, tiedTerms);
+    expect(tiedOffers[0]).toEqual({ platform: "companies", capability: "companies.search" });
+    const wTie = world({ understanding: MAPS_UNDERSTANDING, terms: tiedTerms, route: OFFERED });
+    const rTie = await planWithLlm({ words: [REQUEST], request: REQUEST }, wTie.deps);
+    expect(rTie).toMatchObject({ kind: "cannot", detail: "handed_over" });
+    expect((rTie as any).understanding.steps[0].capability).toBe("companies.search");
+
     const places = { ...MAPS_UNDERSTANDING, steps: [{ ...MAPS_UNDERSTANDING.steps[0], title_ar: "المطاعم", topic: "مطاعم في المعادي", search_terms: ["مطاعم المعادي"] }] };
     const w = world({ understanding: places, terms: TERMS_PLACES, route: OFFERED });
     const r = await planWithLlm({ words: ["مطاعم في المعادي"], request: "مطاعم في المعادي" }, w.deps);
@@ -149,11 +158,12 @@ describe("ROUTE CHECK v2 — the offer is DERIVED from the catalog and the model
     expect(routeLines(w.logs)[0]).toBe("llm_planner_route step=companies from=google.serp.maps offers=0");
     expect(w.seen.some((s) => s.tool === "route_check")).toBe(false);
 
-    // Jobs counter (S-2): «عايز ١٠ وظائف مطورين في القاهرة» on linkedin.search.jobs
+    // Jobs counter (S-2): «عايز ١٠ وظائف مطورين في القاهرة» on linkedin.search.jobs — never offers companies.search; a vacancy-only kind never matches people either
     const jobsStep = { ...MAPS_UNDERSTANDING, steps: [{ ...MAPS_UNDERSTANDING.steps[0], key: "jobs", platform: "linkedin", capability: "linkedin.search.jobs", title_ar: "وظائف مطورين", topic: "وظائف مطورين في القاهرة", search_terms: ["وظائف مطور"] }] };
     const jobsTerms = { kind: ["job", "vacancy"], conditions: [{ name: "location", synonyms: ["city"] }] };
     const jobsOffers = routeOffersFor(catalog, NOT_ADMIN, { platform: "linkedin", capability: "linkedin.search.jobs" }, jobsTerms);
-    expect(jobsOffers.every((o) => o.platform !== "companies")).toBe(true);
+    expect(jobsOffers.every((o) => o.capability !== "companies.search")).toBe(true);
+    expect(routeOffersFor(catalog, NOT_ADMIN, { platform: "linkedin", capability: "linkedin.search.jobs" }, { kind: ["position", "hiring"], conditions: [{ name: "location", synonyms: ["city"] }] }).every((o) => o.platform !== "companies" && o.platform !== "people")).toBe(true);
     const wJobs = world({ understanding: jobsStep, terms: jobsTerms, route: CURRENT });
     const rJobs = await planWithLlm({ words: ["عايز ١٠ وظائف مطورين في القاهرة"], request: "عايز ١٠ وظائف مطورين في القاهرة" }, wJobs.deps);
     expect(rJobs.kind === "cannot" && rJobs.detail === "handed_over").toBe(false);
@@ -163,7 +173,7 @@ describe("ROUTE CHECK v2 — the offer is DERIVED from the catalog and the model
     const socialStep = { ...MAPS_UNDERSTANDING, steps: [{ ...MAPS_UNDERSTANDING.steps[0], key: "posts", platform: "facebook", capability: "facebook.search.posts", title_ar: "منشورات الطاقة الشمسية", topic: "الطاقة الشمسية", search_terms: ["الطاقة الشمسية"], country: null }] };
     const socialTerms = { kind: ["post", "update"], conditions: [{ name: "topic", synonyms: ["keyword"] }] };
     const socialOffers = routeOffersFor(catalog, NOT_ADMIN, { platform: "facebook", capability: "facebook.search.posts" }, socialTerms);
-    expect(socialOffers.every((o) => o.platform !== "companies")).toBe(true);
+    expect(socialOffers.every((o) => o.platform !== "companies" && !o.capability.includes("people"))).toBe(true);
     const wSocial = world({ understanding: socialStep, terms: socialTerms, route: CURRENT });
     const rSocial = await planWithLlm({ words: ["عايز آخر ١٠ منشورات عن الطاقة الشمسية"], request: "عايز آخر ١٠ منشورات عن الطاقة الشمسية" }, wSocial.deps);
     expect(rSocial.kind === "cannot" && rSocial.detail === "handed_over").toBe(false);
@@ -222,7 +232,7 @@ describe("ROUTE CHECK v2 — the offer is DERIVED from the catalog and the model
 });
 
 // ───────────────────────────────────────────────────────────── CARD AUDIT ─────────────────────────────────────────────────────────────
-import { applyAudit, backingOf, checkAudit, hasNumberToken, NOT_SURE_AR, notSureLineAr, OUTAGE_LINE_AR, withCardAudit, withoutModelClaims, type Checked, type RangeCondition } from "../agent/src/cardAudit";
+import { applyAudit, backingOf, checkAudit, FALLBACK_HEADLINE_AR, FALLBACK_STAGE_TITLE_AR, hasNumberToken, NOT_SURE_AR, notSureLineAr, OUTAGE_LINE_AR, saidOfMission, withCardAudit, withoutModelClaims, writesAllLimits, type Checked, type RangeCondition } from "../agent/src/cardAudit";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import type { PricedPlan } from "../src/lib/agentMission/plan";
 
@@ -282,7 +292,7 @@ describe("CARD AUDIT — a numeric condition is stated as applied only when the 
     const ok = checkAudit(answerOf([raw(SIZE)], [2]), SAID, 4, cols)!;
     expect(ok.conditions).toEqual([SIZE]);
     expect(checkAudit(answerOf([{ ...raw(SIZE), quote: "من عشرة لمية موظف" }], []), SAID, 4, cols)!.conditions).toEqual([]);
-    expect(checkAudit(answerOf([{ ...raw(SIZE), quote: "بين ٥١ و٢٠٠ موظف" }], []), SAID, 4, cols)!.conditions).toEqual([]); // its numbers are right but these are not the customer's words
+    expect(checkAudit(answerOf([{ ...raw(SIZE), quote: "بين ٥١ و٢٠٠ موظف" }], []), SAID, 4, cols)!.conditions).toEqual([{ ...SIZE, quote: "", matched: false }]); // FX3: valid limits kept as unmatched (not discarded silently)
     expect(checkAudit(answerOf([{ ...raw(SIZE), max: 300 }], []), SAID, 4, cols)!.conditions).toEqual([]);
     expect(checkAudit(answerOf([{ ...raw(SIZE), kind: "around" }], []), SAID, 4, cols)!.conditions).toEqual([]);
     expect(checkAudit(answerOf([{ ...raw(SIZE), column: "revenue" }], [9, -1, 1.5, 2, 2]), SAID, 4, cols)).toEqual({ conditions: [{ ...SIZE, column: "" }], claimLines: [2] });
@@ -420,6 +430,80 @@ describe("CARD AUDIT — a numeric condition is stated as applied only when the 
     expect(assembled.assumptions_ar).toEqual(["الهدف في مصر", codeAssump]);
     expect(assembled.model_assumptions_ar).toEqual(["الهدف في مصر"]);
     expect(withoutModelClaims(assembled).assumptions_ar).toEqual([codeAssump]);
+  });
+
+  it("B17 (D-0356 FX2): verbatim Designer fallback constants + limit-writing backstop drops model headline/assumptions/deliver-titles when claim_lines omits them, never touches code or count lines or backed conditions (pins a–e)", () => {
+    // Verbatim Designer strings (D-0356)
+    expect(FALLBACK_HEADLINE_AR).toBe("قائمة بالشركات المطلوبة وبياناتها المتاحة.");
+    expect(FALLBACK_STAGE_TITLE_AR).toBe("شركات وبياناتها المتاحة");
+    expect(checkCustomerText(FALLBACK_HEADLINE_AR, { maxChars: 200 }).issues).toEqual([]);
+    expect(checkCustomerText(FALLBACK_STAGE_TITLE_AR, { maxChars: 200 }).issues).toEqual([]);
+
+    // Pin (a): summary writes 51 & 200, claim_lines=[], clean stage title -> neutralSummaryAr from stage title
+    const pA = planOf({ summary: "قائمة شركات البرمجيات المصرية من ٥١ لـ٢٠٠ موظف." });
+    const outA = applyAudit(pA, checkedOf([SIZE], []), catalog);
+    expect(outA.plan.summary_ar).toBe("قائمة شركات البرمجيات في مصر.");
+    expect(outA.plan.stages[0].title_ar).toBe("شركات البرمجيات في مصر");
+
+    // Pin (b) & CTO unapplied size condition test: deliver stage title ALSO writes 51 & 200 -> Designer headline + stage title verbatim, no digits and no condition text
+    const pBBase = planOf({ summary: "قائمة شركات البرمجيات المصرية من ٥١ لـ٢٠٠ موظف." });
+    const pB = { ...pBBase, stages: pBBase.stages.map((s) => ({ ...s, title_ar: "شركات برمجيات من ٥١ لـ٢٠٠ موظف" })) };
+    const outB = applyAudit(pB, checkedOf([SIZE], []), catalog);
+    expect(outB.plan.summary_ar).toBe("قائمة بالشركات المطلوبة وبياناتها المتاحة.");
+    expect(outB.plan.stages[0].title_ar).toBe("شركات وبياناتها المتاحة");
+    expect(outB.plan.summary_ar).not.toMatch(/[0-9٠-٩]|51|200|٥١|٢٠٠|موظف/);
+    expect(outB.plan.stages[0].title_ar).not.toMatch(/[0-9٠-٩]|51|200|٥١|٢٠٠|موظف/);
+
+    // Pin (c): model assumption line writes limits (and Arabic number-word condition), claim_lines=[] -> dropped by FX2 backstop
+    const pC = { ...planOf({ assumptions: ["الهدف في مصر", "نجمع الشركات من ٥١ لـ٢٠٠ موظف فقط."] }), model_assumptions_ar: ["الهدف في مصر", "نجمع الشركات من ٥١ لـ٢٠٠ موظف فقط."] };
+    const outC = applyAudit(pC, checkedOf([SIZE], []), catalog);
+    expect(outC.plan.assumptions_ar).toEqual(["الهدف في مصر"]);
+    const wordCond: RangeCondition = { quote: "أكثر من عشرة موظفين", column: "employees", kind: "at_least", min: 10, max: null };
+    expect(writesAllLimits("الشركات أكبر من عشر موظفين", { ...wordCond, quote: "عشر موظفين" })).toBe(true);
+    const pCWords = { ...planOf({ assumptions: ["نجمع شركات أكثر من عشرة موظفين فقط."] }), model_assumptions_ar: ["نجمع شركات أكثر من عشرة موظفين فقط."] };
+    expect(applyAudit(pCWords, checkedOf([wordCond], []), catalog).plan.assumptions_ar).toBeUndefined();
+
+    // Pin (d): code-written line writing 51 & 200, count line «هنجيب ٢٥ شركة», and partial-limit model line (writes only 200, not 51 & 200) are NEVER dropped
+    const codeWithLimits = "هذه الخطة تعرض الطلب من ٥١ لـ٢٠٠ بدون خصم إضافي.";
+    const countLine = "هنجيب ٢٥ شركة من المصدر.";
+    const partialLine = "الحد الأعلى ٢٠٠ موظف فقط.";
+    const pD = { ...planOf({ assumptions: [countLine, partialLine, codeWithLimits] }), model_assumptions_ar: [countLine, partialLine] };
+    const outD = applyAudit(pD, checkedOf([SIZE], []), catalog);
+    expect(outD.plan.assumptions_ar).toEqual([countLine, partialLine, codeWithLimits]);
+
+    // Pin (e): backed condition -> headline, title, assumptions completely untouched
+    const pBackedBase = planOf({ summary: "قائمة شركات البرمجيات المصرية من ٥١ لـ٢٠٠ موظف.", employees: [57, 64] });
+    const pBacked = { ...pBackedBase, stages: pBackedBase.stages.map((s) => ({ ...s, title_ar: "شركات برمجيات من ٥١ لـ٢٠٠ موظف" })) };
+    expect(applyAudit(pBacked, checkedOf([SIZE], [0, 2]), catalog).plan).toBe(pBacked);
+  });
+
+  it("B18 (D-0356 FX3): said uses customer messages only (never mission.request_text brief rewrite); unmatched valid condition quote is never silently discarded (pins f–h)", async () => {
+    // Pin (f): saidOfMission ignores mission.request_text (brief summary) and uses stored customerWords (+ answer_text) only; empty when none exist
+    expect(saidOfMission({ request_text: "شركات برمجيات عدد موظفيها من ٥١ إلى ٢٠٠ موظف", answer_text: null }, null)).toEqual([]);
+    expect(saidOfMission({ request_text: "brief rewrite", answer_text: "  " }, { current: [] })).toEqual([]);
+    expect(saidOfMission({ request_text: "brief rewrite", answer_text: "في مصر" }, { current: ["عايز شركات من ٥١ لـ٢٠٠ موظف"] })).toEqual(["عايز شركات من ٥١ لـ٢٠٠ موظف", "في مصر"]);
+
+    // Pin (g): paraphrased quote not in said (and also said=[]) -> NOT discarded; model claims & limit-writing headline/title/assumptions dropped + OUTAGE_LINE_AR once (no paraphrase leaked)
+    const paraphrase = "عدد موظفيها من ٥١ إلى ٢٠٠ موظف";
+    const pBase = planOf({ summary: "قائمة شركات البرمجيات من ٥١ لـ٢٠٠ موظف.", assumptions: [OP1_ASSUMPTIONS[0], "نستبعد الشركات خارج ٥١ إلى ٢٠٠ موظف"] });
+    const pTitle = { ...pBase, stages: pBase.stages.map((s) => ({ ...s, title_ar: "شركات برمجيات من ٥١ لـ٢٠٠ موظف" })) };
+    const modelParaphrase = modelOf([{ conditions: [{ quote: paraphrase, column: "employees", kind: "between", min: 51, max: 200 }], claim_lines: [] }]);
+    for (const saidInput of [[SIZE_REQUEST], []]) {
+      const run = await withCardAudit({ plan: pTitle, said: saidInput, catalog, model: modelParaphrase });
+      expect(run.outcome).toBe("fixed");
+      expect(run.unbacked).toBe(1);
+      expect(run.plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
+      expect(run.plan.stages[0].title_ar).toBe(FALLBACK_STAGE_TITLE_AR);
+      expect(run.plan.assumptions_ar).toEqual([OP1_ASSUMPTIONS[0]]);
+      expect(run.plan.notes_ar).toEqual([OUTAGE_LINE_AR]);
+      expect(run.plan.notes_ar!.join(" ")).not.toContain(paraphrase);
+    }
+
+    // Pin (h): backed condition with unmatched quote -> clean untouched; matched quote when unbacked -> emits notSureLineAr(quote)
+    const backedRun = await withCardAudit({ plan: planOf({ employees: [57, 64] }), said: [], catalog, model: modelParaphrase });
+    expect(backedRun).toMatchObject({ outcome: "clean", unbacked: 0 });
+    const matchedRun = await withCardAudit({ plan: planOf(), said: [SIZE_REQUEST], catalog, model: modelOf([answerOf([raw(SIZE)], [2])]) });
+    expect(matchedRun.plan.notes_ar).toEqual([notSureLineAr(SIZE.quote)]);
   });
 });
 

@@ -90,3 +90,30 @@
    - `npm run agent:typecheck`: **0 errors**
    - `npx vitest related --run agent/src/cardAudit.ts agent/src/runMission.ts tests/dt-20261129-route-card-truth.test.ts tests/dt-20261129-route-card-truth-e2e.test.ts`: **169 ملفًا (`169 passed`), 2755 اختبارًا (`2755 passed`), 0 فشل**.
    - الحزم الثماني الصريحة (`design-guards`, `stage3-planning-wiring`, `stage3-flags-off`, `flags-off-byte-identical`, والحزم الأربع للمهمة): **8 ملفات (`8 passed`), 76 اختبارًا (`76 passed`), 0 فشل**.
+
+---
+
+## ٦. دفعة الاستثناء 1/1 (`ORDER 738-EX1`, `D-0356` + `D-0358`)
+
+1. **`FX1` قاعدة التعادل في `routeOffersFor` (`agent/src/llmPlanner/routeCheck.ts`)**:
+   - تعديل الشرط من `r.covered > currentCovered` إلى `r.covered >= currentCovered` (مع الإبقاء على `r.covered >= 1` وبوابة `isKind` وترتيب `covered` ثم `kindShare` ثم `inputCount`). عند مطابقة الخريطة `type`/`location`/`country` وتساويها مع `companies.search` (`2 == 2`) يُعرض مسار الشركات، مع تثبيت عكس الحالات (`A4e`: مطاعم بلا نوع شركات ← `0` عروض، وظائف ومنشورات بلا عروض شركات عامة).
+
+2. **`FX2` حارس الحدود الرقمية والنص المعتمد من المصمم (`agent/src/cardAudit.ts`)**:
+   - تعريف `writesAllLimits` باستخدام نفس قارئ الأرقام في `numbersOfQuote` (الأرقام والأرقام الهندية وكلمات الأرقام العربية) للتحقق من كتابة **جميع** الحدود غير الصفرية للشرط غير المدعوم (`min` و/أو `max`).
+   - داخل `applyAudit`: إذا كتب العنوان (`summary_ar`) أو أي سطر موسوم في `model_assumptions_ar` أو عنوان مرحلة تسليم (`stages[i].deliver && title_ar`) كل الحدود غير الصفرية لشرط غير مدعوم:
+     - تُضاف الفهارس الموسومة تلقائيًا لمجموعة الحذف حتى مع فراغ `claim_lines`.
+     - يُستبدل عنوان مرحلة التسليم (`title_ar` المكشوف للعميل في `src/lib/agentMission/customerView.ts:200` و`src/components/mission/AgentMissionCard.tsx:571`) بالنص المعتمد من المصمم (`FALLBACK_STAGE_TITLE_AR`: «شركات وبياناتها المتاحة»).
+     - عند حذف العنوان الرئيسي وبقاء كل الحدود في `neutralSummaryAr(plan)`، يُستبدل بالنص المعتمد (`FALLBACK_HEADLINE_AR`: «قائمة بالشركات المطلوبة وبياناتها المتاحة.»).
+     - لا تُمس سطور الكود (غير الموجودة في `model_assumptions_ar`)، ولا سطور العدد، ولا الشروط المدعومة.
+
+3. **`FX3` حصر `said` في رسائل العميل وعدم إسقاط الاقتباس غير المطابق (`agent/src/cardAudit.ts`)**:
+   - فحص مسار المحادثة أثبت أن `mission.request_text` يحمل إعادة صياغة نموذج المحادثة/الملخص (`src/lib/agentMission/chatTurn.ts:455,461,808,1073,1184` عبر `createCustomerMission` في `src/lib/agentMission/customerActions.ts:74`) بينما تُحفظ كلمات العميل الفعلية في `messages.plan.customerWords` (`chatTurn.ts:476,485,1101,1110`).
+   - تعديل `saidOfMission` ليعيد `stored?.current` و`mission.answer_text` فقط ولا يقرأ `mission.request_text` أبدًا (فارغ `[]` عند غياب الرسائل المحفوظة).
+   - داخل `checkAudit` و`applyAudit`: عدم تجاهل الشرط الرقمي ذي الحدود الصالحة عند عدم مطابقة اقتباسه في `said` (أو فراغ `said`)، بل إلحاقه كشرط غير مطابق (`matched: false`) يُدقَّق في `backingOf` وإذا كان غير مدعوم تُحذف ادعاءاته ويُضاف `OUTAGE_LINE_AR` مرة واحدة دون تسريب صياغة النموذج.
+
+4. **تحقق `EX1` بعد آخر تعديل (`D-0274`, تحت `flock /srv/diger-team/shared/heavy.lock`)**:
+   - `npx tsc --noEmit -p .`: **0 errors**
+   - `npm run agent:typecheck`: **0 errors**
+   - `npx vitest related --run agent/src/llmPlanner/routeCheck.ts agent/src/cardAudit.ts tests/dt-20261129-route-card-truth.test.ts tests/dt-20261129-route-card-truth-e2e.test.ts tests/dt-20261129-route-card-s1.test.ts`: **Test Files `195 passed | 1 skipped (196)` | Tests `3127 passed | 1 skipped (3128)` | `0 failed`** (الملف المتخطى بدون مفتاح حي: `tests/b2b-understanding-real-model.test.ts`)
+   - الحزم الثماني الصريحة: **Test Files `8 passed (8)` | Tests `79 passed (79)` | `0 failed`**
+   - طفرات `EX1` الست في نسخة معزولة: **`6 / 6 KILLED`** (`M-FX1`, `M-FX2a`, `M-FX2b`, `M-FX2c`, `M-FX3a`, `M-FX3b`).

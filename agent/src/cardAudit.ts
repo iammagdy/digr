@@ -17,12 +17,15 @@ import { B2B_PLATFORMS } from "./llmPlanner/run";
 export const AUDIT_TOOL = "card_audit";
 /** The approved wording (Designer, D-0348 R3, Approach A): ONE line per unconfirmed numeric condition, the customer's own words inside «». */
 export const NOT_SURE_AR = "مش متأكدين منه ولا نقدر نضمنه";
-/** Final outage wording (D-0350 addendum §3): shown once when the audit fails twice and tagged model lines are dropped. */
+/** Final outage wording (D-0350 addendum §3): shown once when the audit fails twice and tagged model lines are dropped, or when a condition has no verified customer quote. */
 export const OUTAGE_LINE_AR = "شروط الأرقام في طلبك: مش متأكدين منها ولا نقدر نضمنها.";
+/** Approved Designer fallback copy (D-0356 / ORDER 738-EX1) when an unbacked condition remains in the headline or deliver-stage title: never carries digits or condition text. */
+export const FALLBACK_HEADLINE_AR = "قائمة بالشركات المطلوبة وبياناتها المتاحة.";
+export const FALLBACK_STAGE_TITLE_AR = "شركات وبياناتها المتاحة";
 const DEFAULT_PAGINATION_KEYS = new Set(["size", "limit", "offset", "page", "per_page", "perPage", "pageSize", "page_size", "cursor", "after", "before", "count", "Count", "num", "display_limit", "display_offset", "next_offset", "start", "startingRow"]);
 const MAX_CONDITIONS = 4;
 
-export interface RangeCondition { quote: string; column: string; kind: "between" | "at_least" | "at_most"; min: number | null; max: number | null }
+export interface RangeCondition { quote: string; column: string; kind: "between" | "at_least" | "at_most"; min: number | null; max: number | null; matched?: boolean }
 
 export const AUDIT_SYSTEM = `You audit the plan card a customer is about to read. You get the customer's own messages, the numbered lines of the card (the headline sentence, the assumptions, the notes) and the columns of each delivered stage.
 
@@ -54,16 +57,24 @@ const fold = (text: string): string => foldSeparatorMarks(foldArabicIndicDigits(
 /** Whether the number is written as a whole number token in the text (digits folded). */
 export const hasNumberToken = (text: string, n: number): boolean => new RegExp(`(?<![0-9.])${String(n).replace(".", "\\.")}(?![0-9])`).test(fold(text));
 
-/** The numbers a quote writes, as digits or as number words. */
+/** The numbers a text writes, as digits or as number words. */
 function numbersOfQuote(quote: string): Set<number> {
   const out = new Set<number>((fold(quote).match(/\d+(?:\.\d+)?/g) ?? []).map(Number));
   for (const token of fold(quote).split(/[\s\u060C,]+/)) { const w = numberOfToken(token); if (w !== null) out.add(w); }
   return out;
 }
 
+/** Whether text writes ALL non-zero numeric limits (min and/or max) of a condition, using the same digit/Arabic-digit/number-word reader as numbersOfQuote. */
+export function writesAllLimits(text: string, c: RangeCondition): boolean {
+  const limits = [c.min, c.max].filter((n): n is number => n !== null && n !== 0);
+  if (limits.length === 0) return false;
+  const written = numbersOfQuote(text);
+  return limits.every((n) => written.has(n));
+}
+
 export interface Checked { conditions: RangeCondition[]; claimLines: number[] }
 
-/** The model's answer made safe: a condition stands only when its quote is in the customer's words and every limit it uses is a number its quote writes; line numbers must be real lines. Null when the answer has not the shape. */
+/** The model's answer made safe: every condition whose quote writes its finite limits stays; quotes missing from what the customer said stay as unmatched conditions without a customer quote instead of being silently discarded; line numbers must be real lines. Null when the answer has not the shape. */
 export function checkAudit(answer: unknown, said: ReadonlyArray<string>, lineCount: number, columnKeys: ReadonlySet<string>): Checked | null {
   if (typeof answer !== "object" || answer === null) return null;
   const a = answer as Record<string, unknown>;
@@ -75,14 +86,15 @@ export function checkAudit(answer: unknown, said: ReadonlyArray<string>, lineCou
     const c = raw as Record<string, unknown>;
     const quote = typeof c.quote === "string" ? c.quote.trim() : "";
     const kind = c.kind === "between" || c.kind === "at_least" || c.kind === "at_most" ? c.kind : null;
-    if (quote.length < 3 || !kind || !allSaid.includes(fold(quote))) continue;
+    if (quote.length < 3 || !kind) continue;
     const min = kind !== "at_most" && typeof c.min === "number" && Number.isFinite(c.min) ? c.min : null;
     const max = kind !== "at_least" && typeof c.max === "number" && Number.isFinite(c.max) ? c.max : null;
     if ((kind === "between" && (min === null || max === null || min > max)) || (kind === "at_least" && min === null) || (kind === "at_most" && max === null)) continue;
     const written = numbersOfQuote(quote);
     if (![min, max].filter((n): n is number => n !== null).every((n) => written.has(n))) continue;
     const column = typeof c.column === "string" && columnKeys.has(c.column) ? c.column : "";
-    conditions.push({ quote, column, kind, min, max });
+    const matched = allSaid.includes(fold(quote));
+    conditions.push({ quote: matched ? quote : "", column, kind, min, max, ...(matched ? {} : { matched: false }) });
   }
   const claimLines = [...new Set(a.claim_lines.filter((n): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < lineCount))];
   return { conditions, claimLines };
@@ -148,31 +160,46 @@ export function neutralSummaryAr(plan: PricedPlan): string | null {
   return line && checkCustomerText(line, { maxChars: 200 }).issues.length === 0 ? line : null;
 }
 
-/** Applies a checked audit: ONLY model-tagged assumption/note lines (or model summary headline) that claim an unbacked condition leave the card, and each unbacked condition gets its honest line. Code-written lines and backed conditions never change. */
+/** Applies a checked audit: model-tagged assumption/note lines, model summary headline, and deliver-stage titles that claim or write ALL limits of an unbacked condition leave the card; each unbacked condition gets its honest line (or the generic outage line when the quote was not verified in what the customer said). Code-written lines and backed conditions never change. */
 export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCatalog): { plan: PricedPlan; unbacked: RangeCondition[]; dropped: number } {
   const unbacked = checked.conditions.filter((c) => !backingOf(c, plan.stages, catalog).backed);
   if (unbacked.length === 0) return { plan, unbacked, dropped: 0 };
   const drop = new Set(checked.claimLines);
+  if (unbacked.some((c) => writesAllLimits(plan.summary_ar, c))) drop.add(0);
   const model = new Set(plan.model_assumptions_ar ?? []);
   const nA = (plan.assumptions_ar ?? []).length;
   const out: PricedPlan = { ...plan };
   let removedLines = 0;
   if (plan.assumptions_ar) {
     out.assumptions_ar = plan.assumptions_ar.filter((l, i) => {
-      const doDrop = drop.has(1 + i) && model.has(l);
+      const doDrop = model.has(l) && (drop.has(1 + i) || unbacked.some((c) => writesAllLimits(l, c)));
       if (doDrop) removedLines += 1;
       return !doDrop;
     });
   }
   const notes = (plan.notes_ar ?? []).filter((l, i) => {
-    const doDrop = drop.has(1 + nA + i) && model.has(l);
+    const doDrop = model.has(l) && (drop.has(1 + nA + i) || unbacked.some((c) => writesAllLimits(l, c)));
     if (doDrop) removedLines += 1;
     return !doDrop;
   });
-  for (const c of unbacked) { const line = notSureLineAr(c.quote); if (!notes.includes(line)) notes.push(line); }
+  for (const c of unbacked) {
+    const line = c.matched === false ? OUTAGE_LINE_AR : notSureLineAr(c.quote);
+    if (!notes.includes(line)) notes.push(line);
+  }
   out.notes_ar = notes;
   if (out.assumptions_ar?.length === 0) delete out.assumptions_ar;
-  if (drop.has(0)) { const neutral = neutralSummaryAr(plan); if (neutral && neutral !== plan.summary_ar) { out.summary_ar = neutral; removedLines += 1; } }
+  let stageChanged = false;
+  const nextStages = plan.stages.map((s) => {
+    if (!s.deliver || s.title_ar === FALLBACK_STAGE_TITLE_AR || !unbacked.some((c) => writesAllLimits(s.title_ar, c))) return s;
+    stageChanged = true;
+    return { ...s, title_ar: FALLBACK_STAGE_TITLE_AR };
+  });
+  if (stageChanged) { out.stages = nextStages; removedLines += 1; }
+  if (drop.has(0)) {
+    const neutral = neutralSummaryAr(plan);
+    const nextSummary = neutral && !unbacked.some((c) => writesAllLimits(neutral, c)) ? neutral : FALLBACK_HEADLINE_AR;
+    if (nextSummary !== plan.summary_ar) { out.summary_ar = nextSummary; removedLines += 1; }
+  }
   return { plan: out, unbacked, dropped: removedLines };
 }
 
@@ -188,9 +215,9 @@ export function withoutModelClaims(plan: PricedPlan): PricedPlan {
 
 export interface AuditRun { plan: PricedPlan; outcome: "skipped" | "clean" | "fixed" | "unverified"; unbacked: number; costUsd: number }
 
-/** The customer's words of the mission: the stored current messages (or the request text) and the last answer. */
-export const saidOfMission = (mission: { request_text: string; answer_text?: string | null }, stored: { current: string[] } | null): string[] =>
-  [...(stored && stored.current.length > 0 ? stored.current : [mission.request_text]), ...(typeof mission.answer_text === "string" && mission.answer_text.trim() !== "" ? [mission.answer_text.trim()] : [])];
+/** The customer's own words of the mission: stored customer messages (`customerWords.current`) and optional customer answer (`answer_text`) only; never `mission.request_text` (model brief summary). Empty when none exist. */
+export const saidOfMission = (mission: { request_text?: string | null; answer_text?: string | null }, stored: { current: string[] } | null): string[] =>
+  [...(stored?.current ?? []), ...(typeof mission.answer_text === "string" && mission.answer_text.trim() !== "" ? [mission.answer_text.trim()] : [])];
 
 /**
  * The audit of one card before it is stored. Runs only for a plan that delivers a company stage (catalog structure), when a model is wired (a compiled funded plan too: its assumption lines are the model's); a plan without one passes unchanged (planner off = main). One retry on an unusable answer; when the

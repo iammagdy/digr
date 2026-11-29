@@ -80,7 +80,7 @@ export function routeOffersFor(catalog: TregCatalog, access: AccountAccess | nul
   const ranked = [...profiles.entries()]
     .filter(([key, p]) => key !== currentKey && p.tools.some((t) => t.list_path && t.list_path !== "NOT FOUND") && isKind(p, terms))
     .map(([, p]) => ({ p, covered: coveredBy(p, terms), share: kindShare(p, terms) }))
-    .filter((r) => r.covered >= 1 && r.covered > currentCovered)
+    .filter((r) => r.covered >= 1 && r.covered >= currentCovered)
     .sort((a, b) => b.covered - a.covered || b.share - a.share || b.p.inputCount - a.p.inputCount || (`${a.p.platform}.${a.p.capability}` < `${b.p.platform}.${b.p.capability}` ? -1 : 1));
   return ranked.slice(0, MAX_OFFERS).map((r) => ({ platform: r.p.platform, capability: r.p.capability }));
 }

@@ -15,6 +15,7 @@ import { answers, planFlow } from "./helpers/routeCardFlow";
  */
 import { askedPerParent, planningDecidedNoPeople, PEOPLE_DROPPED_NOTE_AR, BEST_EFFORT_NOTE_AR, CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR } from "../agent/src/tools";
 import { OUTAGE_LINE_AR } from "../agent/src/cardAudit";
+import { newestCustomerWords } from "../src/lib/agentMission/customerWords";
 import { isPeopleNoun } from "../src/lib/agentMission/childSources";
 import { newMission } from "../agent/src/memoryStore";
 import { CAPABILITY_DISCOVERY_FLAG_KEY } from "../src/lib/agentMission/capabilities";
@@ -69,7 +70,14 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
   afterEach(() => { vi.useRealTimers(); });
   it("E5 the planner found no people: «من ٥١ لـ٢٠٠ موظف» is not a people step (the plan is accepted), and the card's claim about the range leaves it for the honest line", async () => {
     const seen: string[] = [];
-    const r = await replay({ request: E5_REQUEST, planning: sizeFlow(), execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, plannerModel: plannerOf(seen) }), stopAfterPlan: true } as any);
+    const r = await replay({ request: E5_REQUEST, planning: sizeFlow(), execution: () => [], answers: answers() as any, deps: (b: any) => ({
+      ...b,
+      readMissionWords: async (missionId: string, userId: string) => {
+        const { data } = await b.client.from("messages").select("plan,created_at").eq("user_id", userId).eq("role", "assistant").order("created_at", { ascending: false }).limit(20);
+        return newestCustomerWords(Array.isArray(data) ? data.filter((m: any) => m?.plan?.agentMissionId === missionId) : []);
+      },
+      plannerModel: plannerOf(seen),
+    }), stopAfterPlan: true } as any);
     const plan = r.mission.plan as any;
     expect(plan.stages.map((st: any) => st.parent_key)).toEqual([null]);
     expect(seen).toHaveLength(1);
