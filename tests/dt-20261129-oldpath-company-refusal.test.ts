@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeDriver, type FakeStep } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
@@ -13,10 +15,12 @@ import { validateAndPricePlan, type PlanLookup, type PricedPlan } from "../src/l
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { getCircuitBreaker } from "../src/lib/treg/circuitBreaker";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
+import { approvePlan } from "../src/lib/agentMission/adminActions";
 import type { TregCallOptions, TregCallResult } from "../src/functions/shared/tregClient";
 import { NOT_ADMIN, USER_ID, fakeRecorder, makeHarness, tregResult } from "./helpers/agentHarness";
-import { fakeMoneyClient } from "./helpers/agentMoney";
-import { COMPANIES, PEOPLE, SLUGS, ccolumns, companiesPage, linkedinOf, peopleAnswer, why } from "./helpers/a1World";
+import { fakeMoneyClient, withAtomicMissionApproval } from "./helpers/agentMoney";
+import { createMemoryDb } from "./helpers/memoryDb";
+import { COMPANIES, PEOPLE, SLUGS, ccolumns, companiesPage, linkedinOf, pcolumns, peopleAnswer, why } from "./helpers/a1World";
 import { callIds, type Results } from "./helpers/agentFakeWorld";
 import { firstOutputId } from "./helpers/agentRelevance";
 
@@ -161,6 +165,94 @@ const badProposal: FakeStep = {
     ],
   }),
 };
+
+function makeTwoStageSteps(expectedCompanies: number, perParent: number, withContacts = true): FakeStep[] {
+  const cols = withContacts
+    ? pcolumns
+    : pcolumns.filter((c) => !c.kind);
+  return [
+    { tool: "catalog_search", args: { words: ["companies", "search"], limit: 5 } },
+    { tool: "treg_call", args: { endpoint_id: COMPANIES, params: { query: "electromechanical", page: 1 }, why } },
+    {
+      tool: "run_code",
+      args: (res: Results) => ({
+        code: `return inputs.${callIds(res)[0]}.data.companies.map(r => ({ id: r.linkedin_url, name: r.name, industry: r.industry || '', city: r.city || '', website: r.website_url || '', linkedin: r.linkedin_url || '' }))`,
+        files: [callIds(res)[0]],
+      }),
+    },
+    {
+      tool: "treg_call",
+      args: {
+        endpoint_id: PEOPLE,
+        params: { company_linkedin_url: linkedinOf("orascom-em"), cascade: [{ include_title: ["CEO"] }], max_results: 10 },
+        why,
+      },
+    },
+    {
+      tool: "run_code",
+      args: (res: Results) => ({
+        code: `return inputs.${callIds(res)[1]}.results.map(r => ({ id: r.person.linkedin_url, full_name: r.person.full_name, job_title: r.person.experiences[0].job_title, company: r.person.experiences[0].company_name, linkedin: r.person.linkedin_url${withContacts ? ", email: '', phone: ''" : ""} }))`,
+        files: [callIds(res)[1]],
+      }),
+    },
+    {
+      tool: "propose_plan",
+      args: (res: Results) => ({
+        summary_ar: `ستحصل على ${expectedCompanies} شركات مصرية ومع كل شركة مسؤولين.`,
+        stages: [
+          {
+            key: "companies",
+            title_ar: "شركات مصرية في الكهروميكانيكا",
+            endpoint_id: COMPANIES,
+            expected_rows: expectedCompanies,
+            parent_key: null,
+            deliver: true,
+            columns: ccolumns,
+            measured_by: [callIds(res)[0]],
+            yield_from: firstOutputId(res),
+          },
+          {
+            key: "people",
+            title_ar: "المديرين في كل شركة",
+            endpoint_id: PEOPLE,
+            expected_rows: expectedCompanies * perParent,
+            parent_key: "companies",
+            per_parent_rows: perParent,
+            deliver: true,
+            columns: cols,
+            measured_by: [callIds(res)[1]],
+            sample_rows: [
+              {
+                id: "https://www.linkedin.example/in/orascom-em-0",
+                full_name: "Hossam orascom",
+                job_title: "Site Engineer",
+                company: "orascom-em co",
+                linkedin: "https://www.linkedin.example/in/orascom-em-0",
+                ...(withContacts ? { email: "", phone: "" } : {}),
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  ];
+}
+
+async function approveMissionQuote(mission: { id: string; status: string; plan: unknown }) {
+  const db = createMemoryDb();
+  const money = fakeMoneyClient();
+  const client: any = { from: (t: string) => db.from(t), rpc: withAtomicMissionApproval(db, money).rpc };
+  db.seed("profiles", [{ id: USER_ID, email: "iam.magdy+1@outlook.com" }]);
+  db.seed("missions", [{
+    id: mission.id,
+    user_id: USER_ID,
+    status: mission.status,
+    updated_at: "2026-11-29T10:00:00.000Z",
+    plan: mission.plan,
+  }]);
+  const res = await approvePlan(client, { id: mission.id, adminId: "adm-1" });
+  return { res, money, db };
+}
 
 async function runOldPath(opts: {
   id: string;
@@ -647,98 +739,230 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     expect(rJobs.mission.status).not.toBe("plan_ready");
   });
 
-  it("Price guard (Q4 #4): discovery OFF + model proposes people stage x2 and x6 while understanding has none -> no priced people stage & reserve <= 1517", async () => {
-    const droppedNote = String((toolsMod as Record<string, unknown>).PEOPLE_DROPPED_NOTE_AR ?? "");
-    for (const perParent of [2, 6]) {
-      const aviatoPage = {
-        employees: [
-          {
-            companyName: "Soft 0",
-            person: {
-              fullName: "Hossam El-Din",
-              URLs: { linkedin: "https://linkedin.example/in/hossam" },
-            },
-            positionList: [{ title: "CEO", seniorityScore: 9 }],
-          },
-        ],
+  it("FIX 1/1 Pin 1 (named managers + missed understanding + proposal with people stage, discovery OFF & ON): asks closed question (0 money), then retry keeps people price/hold and companies-only gives 200", async () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", "");
+    const NAMED_MANAGERS_REQ = "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين";
+    const conflictQ = String((toolsMod as Record<string, unknown>).CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR ?? "");
+    expect(conflictQ.length).toBeGreaterThan(10);
+    expect(conflictQ).toContain("الشركات بس");
+
+    const rMainRef = await runOldPath({
+      id: "msn_op_pin1_mainref",
+      requestText: NAMED_MANAGERS_REQ,
+      storeSettings: { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true },
+      understanding: makeUnderstanding({ companiesCount: 5, withPeople: true }),
+      callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+      steps: makeTwoStageSteps(5, 1, false),
+    });
+    expect(rMainRef.mission.status).toBe("plan_ready");
+    const mainRefReserve = (rMainRef.mission.plan as PricedPlan).price.reservePoints;
+
+    for (const discOn of [false, true]) {
+      const storeSettings = {
+        [CAPABILITY_DISCOVERY_FLAG_KEY]: discOn,
+        [LLM_PLANNER_SETTING_KEY]: true,
       };
+      // 1a) Conflict before customer answer -> needs_input closed question, 0 money held/quoted
+      const rConflict = await runOldPath({
+        id: `msn_op_pin1_conflict_d${discOn ? "1" : "0"}`,
+        requestText: NAMED_MANAGERS_REQ,
+        storeSettings,
+        understanding: makeUnderstanding({ companiesCount: 5 }),
+        callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+        steps: makeTwoStageSteps(5, 1, false),
+      });
+      expect(rConflict.mission.status).toBe("needs_input");
+      expect(rConflict.mission.plan ?? null).toBeNull();
+      expect(rConflict.mission.question_ar).toBe(conflictQ);
+      expect((rConflict.mission.plan_public as any)?.question_options).toHaveLength(2);
+      expect(rConflict.money.calls).toHaveLength(0);
+
+      // 1b) Customer answers "with people" ("نحاول تاني") -> normal people path, exact main quote + hold
+      const options: string[] = (rConflict.mission.plan_public as any)?.question_options ?? [];
+      const rWithPeople = await runOldPath({
+        id: `msn_op_pin1_people_d${discOn ? "1" : "0"}`,
+        requestText: NAMED_MANAGERS_REQ,
+        answerText: options[1],
+        peopleRecoveryAsked: true,
+        storeSettings,
+        understanding: makeUnderstanding({ companiesCount: 5 }),
+        callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+        steps: makeTwoStageSteps(5, 1, false),
+      });
+      expect(rWithPeople.mission.status).toBe("plan_ready");
+      const pPeople = rWithPeople.mission.plan as PricedPlan;
+      expect(pPeople.stages).toHaveLength(2);
+      expect(pPeople.stages.some((s) => s.parent_key === "companies")).toBe(true);
+      expect(pPeople.price.reservePoints).toBe(mainRefReserve);
+      const apPeople = await approveMissionQuote(rWithPeople.mission);
+      expect(apPeople.res.ok).toBe(true);
+      if (apPeople.res.ok) {
+        expect(apPeople.res.reservePoints).toBe(mainRefReserve);
+        expect(apPeople.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-mainRefReserve);
+      }
+
+      // 1c) Customer answers "companies only" ("نكمّل بالشركات بس") -> forceCompaniesOnly companies card (200)
+      const rCoOnly = await runOldPath({
+        id: `msn_op_pin1_co_d${discOn ? "1" : "0"}`,
+        requestText: NAMED_MANAGERS_REQ,
+        answerText: options[0],
+        peopleRecoveryAsked: true,
+        storeSettings,
+        understanding: makeUnderstanding({ companiesCount: 5 }),
+        callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+        steps: makeTwoStageSteps(5, 1, false),
+      });
+      expect(rCoOnly.mission.status).toBe("plan_ready");
+      const pCo = rCoOnly.mission.plan as PricedPlan;
+      expect(pCo.stages).toHaveLength(1);
+      expect(pCo.stages.some((s) => s.parent_key !== null)).toBe(false);
+      expect(pCo.price.reservePoints).toBe(200);
+      const apCo = await approveMissionQuote(rCoOnly.mission);
+      expect(apCo.res.ok).toBe(true);
+      if (apCo.res.ok) {
+        expect(apCo.res.reservePoints).toBe(200);
+        expect(apCo.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-200);
+      }
+    }
+  }, 30_000);
+
+  it("FIX 1/1 Pin 2 (exact live size request, model proposes NO people): companies card at once with PEOPLE_DROPPED_NOTE_AR, 0 people price, fake approval hold matches", async () => {
+    const droppedNote = String((toolsMod as Record<string, unknown>).PEOPLE_DROPPED_NOTE_AR ?? "");
+    const r = await runOldPath({
+      id: "msn_op_pin2_size_no_conflict",
+      requestText: LIVE,
+      storeSettings: { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true },
+    });
+    expect(r.mission.status).toBe("plan_ready");
+    expect(r.money.calls).toHaveLength(0);
+    const p = r.mission.plan as PricedPlan;
+    expect(p.stages.map((s) => s.key)).toEqual(["companies"]);
+    expect(p.assumptions_ar ?? []).toContain(droppedNote);
+    const ap = await approveMissionQuote(r.mission);
+    expect(ap.res.ok).toBe(true);
+    if (ap.res.ok) {
+      expect(ap.res.reservePoints).toBe(p.price.reservePoints);
+      expect(ap.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-p.price.reservePoints);
+    }
+  });
+
+  it("FIX 1/1 Pin 3 (size request + model proposes people stage x2 and x6, discovery OFF): asks closed question (0 money held, never silent strip or silent 1517+ hold)", async () => {
+    const conflictQ = String((toolsMod as Record<string, unknown>).CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR ?? "");
+    for (const perParent of [2, 6]) {
       const r = await runOldPath({
-        id: `msn_op_price_guard_x${perParent}`,
+        id: `msn_op_pin3_size_conflict_x${perParent}`,
         requestText: LIVE,
         storeSettings: {
           [CAPABILITY_DISCOVERY_FLAG_KEY]: false,
           [LLM_PLANNER_SETTING_KEY]: true,
         },
         understanding: makeUnderstanding({ companiesCount: 25 }),
-        priorCalls: [
-          { endpointId: COMPANIES, params: { query: "software", page: 1 }, ok: true, data: page },
-          { endpointId: "aviato.companies.employees", params: { website: "soft0.com.eg", page: 1, perPage: 1 }, ok: true, data: aviatoPage },
-        ],
-        steps: [
-          {
-            tool: "run_code",
-            args: {
-              code: "return inputs.call_0001.data.companies.map(r => ({ id: r.linkedin_url, name: r.name, industry: r.industry, city: r.city, country: r.country, website: r.website_url, linkedin: r.linkedin_url }))",
-              files: ["call_0001"],
-            },
-          },
-          {
-            tool: "run_code",
-            args: {
-              code: "return inputs.call_0002.employees.map(e => ({ id: e.person.URLs.linkedin, full_name: e.person.fullName, job_title: e.positionList[0].title, company: e.companyName, linkedin: e.person.URLs.linkedin }))",
-              files: ["call_0002"],
-            },
-          },
-          {
-            tool: "propose_plan",
-            args: {
-              summary_ar: "ستحصل على ٢٥ شركة ومعها موظفون.",
-              stages: [
-                {
-                  key: "companies",
-                  title_ar: "شركات برمجيات في مصر",
-                  endpoint_id: COMPANIES,
-                  expected_rows: 25,
-                  parent_key: null,
-                  deliver: true,
-                  columns: [
-                    ...ccolumns,
-                    { key: "country", title_ar: "الدولة" },
-                  ],
-                  measured_by: ["call_0001"],
-                  yield_from: "out_0001",
-                },
-                {
-                  key: "company_people",
-                  title_ar: "موظفو كل شركة",
-                  endpoint_id: "aviato.companies.employees",
-                  expected_rows: 25 * perParent,
-                  parent_key: "companies",
-                  per_parent_rows: perParent,
-                  deliver: true,
-                  columns: [
-                    { key: "full_name", title_ar: "الاسم الكامل" },
-                    { key: "job_title", title_ar: "المسمى الوظيفي" },
-                    { key: "company", title_ar: "الشركة" },
-                    { key: "linkedin", title_ar: "الصفحة المهنية" },
-                  ],
-                  measured_by: ["call_0002"],
-                  yield_from: "out_0002",
-                },
-              ],
-            },
-          },
-        ],
+        callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+        steps: makeTwoStageSteps(25, perParent, false),
       });
-      expect(r.mission.status).toBe("plan_ready");
-      const p = r.mission.plan as PricedPlan;
-      expect(p.stages).toHaveLength(1);
-      expect(p.stages.some((s) => s.parent_key !== null)).toBe(false);
-      expect(p.assumptions_ar ?? []).toContain(droppedNote);
-      expect(p.price.reservePoints).toBeLessThanOrEqual(1517);
+      expect(r.mission.status).toBe("needs_input");
+      expect(r.mission.plan ?? null).toBeNull();
+      expect(r.mission.question_ar).toBe(conflictQ);
       expect(r.money.calls).toHaveLength(0);
     }
   }, 30_000);
+
+  it("FIX 1/1 Pin 4 (recognized named people & explicit 2 managers per company): plan at once with same quote and approval hold as main", async () => {
+    const NAMED_MANAGERS_REQ = "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين";
+    const EXPLICIT_2_REQ = "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومن كل شركة ٢ مديرين";
+
+    vi.stubEnv("JOB_MAX_POINTS_CAP", "");
+    const rNamed = await runOldPath({
+      id: "msn_op_pin4_recognized",
+      requestText: NAMED_MANAGERS_REQ,
+      understanding: makeUnderstanding({ companiesCount: 5, withPeople: true }),
+      callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+      steps: makeTwoStageSteps(5, 1, true),
+    });
+    expect(rNamed.mission.status).toBe("plan_ready");
+    const pNamed = rNamed.mission.plan as PricedPlan;
+    expect(pNamed.stages.map((s) => s.key)).toEqual(["companies", "people"]);
+    const apNamed = await approveMissionQuote(rNamed.mission);
+    expect(apNamed.res, JSON.stringify(apNamed.res)).toMatchObject({ ok: true });
+    if (apNamed.res.ok) expect(apNamed.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-pNamed.price.reservePoints);
+
+    const rExplicit = await runOldPath({
+      id: "msn_op_pin4_explicit_2",
+      requestText: EXPLICIT_2_REQ,
+      understanding: makeUnderstanding({ companiesCount: 5 }),
+      callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+      steps: makeTwoStageSteps(5, 2, true),
+    });
+    expect(rExplicit.mission.status).toBe("plan_ready");
+    const pExplicit = rExplicit.mission.plan as PricedPlan;
+    expect(pExplicit.stages.map((s) => s.key)).toEqual(["companies", "people"]);
+    expect(pExplicit.stages.find((s) => s.key === "people")?.per_parent_rows).toBe(2);
+    expect(pNamed.price.reservePoints).toBeGreaterThanOrEqual(1564);
+    expect(pExplicit.price.reservePoints).toBe(2569);
+    const apExplicit = await approveMissionQuote(rExplicit.mission);
+    expect(apExplicit.res, JSON.stringify(apExplicit.res)).toMatchObject({ ok: true });
+    if (apExplicit.res.ok) expect(apExplicit.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-2569);
+  }, 30_000);
+
+  it("FIX 1/1 Gate 2 pins: system.md S1.6 uncheckable-condition note + pre-price guard A1b (explicit), A2b (jobs), M4b (data)", async () => {
+    const promptMd = readFileSync(resolve(process.cwd(), "agent/prompts/system.md"), "utf8");
+    expect(promptMd).toContain("assumptions_ar");
+    expect(promptMd).toContain("مش متأكدين منه");
+
+    // A1b: explicit per-company count with missed understanding + people stage -> NOT hijacked by conflict question
+    const hA1b = makeHarness({ phase: "planning", mission: { request_text: EXPLICIT_PEOPLE } });
+    (hA1b.ctx as any).plannerUnderstanding = makeUnderstanding({ companiesCount: 25 });
+    await hA1b.store.putFile(hA1b.mission.id, "raw/call_0001.json", JSON.stringify(page), "application/json");
+    await hA1b.store.addCall({ id: `${hA1b.mission.id}:call_0001`, mission_id: hA1b.mission.id, phase: "planning", endpoint_id: COMPANIES, params_digest: { query: "software", page: 1 }, status: "ok", refused_reason: null, http_status: 200, rows_returned: 5, cost_usd: 0.0005, estimate_usd: 0.0005, provider_cost_id: null, storage_path: "raw/call_0001.json", duration_ms: 10 });
+    await hA1b.store.putFile(hA1b.mission.id, "raw/call_0002.json", JSON.stringify(peopleAnswer({ endpointId: PEOPLE, params: { company_linkedin_url: linkedinOf("orascom-em") } } as any).data), "application/json");
+    const toolsA1b = toolsMod.buildTools(hA1b.ctx);
+    const resA1b: any = await toolsA1b.find((t) => t.name === "propose_plan")!.handler({
+      summary_ar: "شركات ومديرين.",
+      stages: [
+        { key: "companies", title_ar: "شركات", endpoint_id: COMPANIES, expected_rows: 25, parent_key: null, deliver: true, columns: ccolumns, measured_by: ["call_0001"], sample_rows: [{ id: linkedinOf("orascom-em"), name: "Soft 0", industry: "Software Development", city: "Cairo", website: "orascom-em.com.eg", linkedin: linkedinOf("orascom-em") }] },
+        { key: "people", title_ar: "مديرين", endpoint_id: PEOPLE, expected_rows: 50, parent_key: "companies", per_parent_rows: 2, deliver: true, columns: pcolumns.filter((c) => !c.kind), measured_by: ["call_9999"] },
+      ],
+    });
+    expect(hA1b.ctx.state.question).toBeNull();
+    expect(String(resA1b.note ?? "")).not.toContain("question was shown");
+
+    // A2b: jobs-search saved evidence + model proposes people stage -> conflict question must NOT fire on non-companies-search source
+    const rA2b = await runOldPath({
+      id: "msn_op_a2b_jobs_conflict",
+      requestText: LIVE,
+      priorCalls: [{ endpointId: JOBS_ENDPOINT, params: { query: "software", page: 1 }, ok: true, data: jobsLikePage }],
+      steps: [
+        {
+          tool: "propose_plan",
+          args: () => ({
+            summary_ar: "نتائج وموظفون.",
+            stages: [
+              { key: "companies", title_ar: "شركات", endpoint_id: JOBS_ENDPOINT, expected_rows: 25, parent_key: null, deliver: true, columns: ccolumns, measured_by: ["call_0001"] },
+              { key: "people", title_ar: "موظفون", endpoint_id: PEOPLE, expected_rows: 25, parent_key: "companies", per_parent_rows: 1, deliver: true, columns: pcolumns.filter((c) => !c.kind), measured_by: ["call_9999"] },
+            ],
+          }),
+        },
+      ],
+    });
+    expect(rA2b.mission.status).not.toBe("needs_input");
+
+    // M4b: after a data rejection (last === "data"), a proposal with a people stage must NOT trigger the conflict question
+    const hM4b = makeHarness({ phase: "planning", mission: { request_text: LIVE } });
+    (hM4b.ctx as any).plannerUnderstanding = makeUnderstanding({ companiesCount: 25 });
+    await hM4b.store.putFile(hM4b.mission.id, "raw/call_0001.json", JSON.stringify(page), "application/json");
+    await hM4b.store.addCall({ id: `${hM4b.mission.id}:call_0001`, mission_id: hM4b.mission.id, phase: "planning", endpoint_id: COMPANIES, params_digest: { query: "software", page: 1 }, status: "ok", refused_reason: null, http_status: 200, rows_returned: 5, cost_usd: 0.0005, estimate_usd: 0.0005, provider_cost_id: null, storage_path: "raw/call_0001.json", duration_ms: 10 });
+    hM4b.ctx.state.planRejections = { count: 1, last: "data", categories: { relevance_zero_match: 1 }, lastCategories: ["relevance_zero_match"] };
+    const toolsM4b = toolsMod.buildTools(hM4b.ctx);
+    const resM4b: any = await toolsM4b.find((t) => t.name === "propose_plan")!.handler({
+      summary_ar: "شركات وموظفون.",
+      stages: [
+        { key: "companies", title_ar: "شركات", endpoint_id: COMPANIES, expected_rows: 25, parent_key: null, deliver: true, columns: ccolumns, measured_by: ["call_0001"] },
+        { key: "people", title_ar: "موظفون", endpoint_id: PEOPLE, expected_rows: 25, parent_key: "companies", per_parent_rows: 1, deliver: true, columns: pcolumns.filter((c) => !c.kind), measured_by: ["call_9999"] },
+      ],
+    });
+    expect(hM4b.ctx.state.question).toBeNull();
+    expect(String(resM4b.note ?? "")).not.toContain("question was shown");
+  });
 
   it("T4a/T4b/T4c (S2, Q4 #5, M10): 401/403/404/422 blocked after 1 call; different params sent twice; 408/429/500/502 re-sent", async () => {
     for (const status of [401, 403, 404, 422]) {

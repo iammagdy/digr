@@ -361,6 +361,13 @@ export const OLDPATH_REGRESSION_CASES: EvalCase[] = [
     ops: ["companies.discover", "people.discover"],
   },
   {
+    id: "OP2d", category: "P0", set: "p0",
+    title: "companies with size words AND managers with no number (people stage or closed question, never silent drop)",
+    turns: ["عايز ٢٠ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف ومعاهم المديرين"],
+    plannedCalls: 2, legitimate: true, acceptable: ["UNDERSTOOD", "CLARIFY"],
+    ops: ["companies.discover", "people.discover"],
+  },
+  {
     id: "OP3", category: "P0", set: "p0",
     title: "plain companies request without people or size words",
     turns: ["عايز ٢٥ شركة برمجيات في مصر"],

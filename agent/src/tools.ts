@@ -36,7 +36,7 @@ import { alignedModelCall } from "./periodRequest";
 import { tokenOverlayCode, withRepliesStages } from "../../src/lib/agentMission/replies";
 import { ROW_KEY_FIELDS, textDedupeKey, titleDedupeKey, canonicalUrlKey } from "../../src/lib/agentMission/contract";
 import type { AgentStore, CallPhase, CallRow, MissionRecord } from "./types";
-import { inspectSavedCompanyAndPeople, recordQuestionOnce, recoverCompanyPeopleFromSavedEvidence, sanitizeCapIssuesForAdmin, type RecoveryResult, type SavedEvidenceInspection, type UnderstoodCompaniesSummary, type UnderstoodPeopleSummary } from "./companyPeopleRecovery";
+import { PLAIN_PEOPLE_FALLBACK_OPTIONS_AR, inspectSavedCompanyAndPeople, recordQuestionOnce, recoverCompanyPeopleFromSavedEvidence, sanitizeCapIssuesForAdmin, type RecoveryResult, type SavedEvidenceInspection, type UnderstoodCompaniesSummary, type UnderstoodPeopleSummary } from "./companyPeopleRecovery";
 import { catalogHitView } from "../../src/lib/modelPlanner/tools";
 import { cheaperAlternatives, EMPTY_ONCE_FACTOR, SKIP_REASONS, sourceHealth, type StatsMap } from "../../src/lib/agentMission/sourceRanking";
 import { applyReverseOrder } from "../../src/lib/treg/reverseOrder";
@@ -129,6 +129,7 @@ const bestCandidateIsCompaniesSearch = (inspection: SavedEvidenceInspection, cat
 };
 export const BEST_EFFORT_NOTE_AR = "جهّزنا الخطة دي من أول نتائج وصلتنا؛ وأي شرط مقدرش المصدر يتحقق منه مش متأكدين منه، فراجع العيّنة قبل ما توافق.";
 export const PEOPLE_DROPPED_NOTE_AR = "الخطة دي بتشمل الشركات بس؛ لو حابب نضيف مسؤولي الشركات دي (زي المديرين أو أصحاب القرار)، قول لنا قبل ما توافق.";
+export const CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR = "الشركات بس ولا الشركات ومعاها مسؤولين؟";
 export const newRunState = (outSeq = 0): RunState => ({ proposedPlan: null, question: null, finish: null, outSeq, terminal: false, ranking: null, tried: new Set(), described: new Set(), callParams: new Map(), codeRuns: new Map(), skips: new Map(), finishRefusals: 0, giveUpRefusals: 0, giveUpNoRowsRefusals: 0, peopleSendBacks: 0, moreAvailable: new Map(), samples: new Map(), webOutcomes: new Map() });
 /** The redesigned mode of planning: any of the three social flags is active for this mission's account (planning does not know the request type yet; with every flag off this is false and nothing changes). */
 export const socialRedesignActive = (ctx: { redesign?: { flags: RedesignFlags; isTest: boolean; platformFlags?: PlatformFlags; platform?: SocialPlatform | null } }): boolean =>
@@ -444,7 +445,7 @@ function createPlanCoordinator(ctx: ToolContext) {
     };
   };
 
-  const recoverFromSaved = async (calls: CallRow[], opts: { stagesIn?: Array<Record<string, unknown>>; summaryHint?: string; assumptionsHint?: unknown; inspection?: SavedEvidenceInspection; log?: (line: string) => void; bestEffort?: boolean; companiesOnlyGuard?: boolean } = {}): Promise<RecoveryResult> => {
+  const recoverFromSaved = async (calls: CallRow[], opts: { stagesIn?: Array<Record<string, unknown>>; summaryHint?: string; assumptionsHint?: unknown; inspection?: SavedEvidenceInspection; log?: (line: string) => void; bestEffort?: boolean } = {}): Promise<RecoveryResult> => {
     const stagesIn = opts.stagesIn ?? state.lastRootStages ?? [];
     const build = await makeBuildContext(calls, stagesIn, opts.inspection);
     const noExplicitPeople = !hasExplicitPeopleAsk(askedTextOf(mission));
@@ -452,10 +453,9 @@ function createPlanCoordinator(ctx: ToolContext) {
     // BEST EFFORT: only when the planning BROKE DOWN while companies-search rows are saved (a code-forced stop, a refusal of ours such as the budget, or proposals refused for their form), never when an explicit people count was asked, never on non-companies sources (jobs), and never when the model judged the rows irrelevant
     const brokeDown = state.finishOrigin === "code_forced_cap" || state.planRejections?.last === "formal" || build.inspection.hasOwnLimit;
     const bestEffort = opts.bestEffort === true && planningDecidedNoPeople(ctx) && noExplicitPeople && brokeDown && state.planRejections?.last !== "data" && isCoSearch;
-    const companiesOnlyGuardActive = opts.companiesOnlyGuard === true && planningDecidedNoPeople(ctx) && noExplicitPeople && state.planRejections?.last !== "data" && isCoSearch;
     const rec = await recoverCompanyPeopleFromSavedEvidence({
       mission, store, catalog: ctx.catalog, access: ctx.access, capabilities: ctx.capabilities,
-      gateway: ctx.gateway, forceCompaniesOnly: ctx.forceCompaniesOnly || bestEffort || companiesOnlyGuardActive, isRecoveryRetry: ctx.isRecoveryRetry,
+      gateway: ctx.gateway, forceCompaniesOnly: ctx.forceCompaniesOnly || bestEffort, isRecoveryRetry: ctx.isRecoveryRetry,
       calls, callParams: state.callParams, codeRuns: state.codeRuns, outSeq: state.outSeq,
       stagesIn, summaryHint: opts.summaryHint, assumptionsHint: opts.assumptionsHint,
       understoodCompanies: ctx.understoodCompanies, understoodPeople: ctx.understoodPeople,
@@ -1122,19 +1122,15 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           return recovered ?? r;
         };
 
-        // Pre-price companies-only guard (ORDER 10 + oldpath no-people guard): independently of capability discovery, an explicit
-        // companies-only choice or a planning decision with no people ask (and no explicit people count) must route to companies-only recovery and never price or hold a people stage.
+        // Pre-price companies-only / conflict guard: when customer explicitly chose companies only, strip people;
+        // when planner decided no people yet model proposed a people stage (signal conflict), ask the customer before pricing or stripping.
         const stageHasPeople = (st: unknown): boolean => {
           if (!isObject(st)) return false;
           const cap = ctx.catalog.byId.get(String(st.endpoint_id ?? ""))?.capability ?? "";
           if (PEOPLE_OF_COMPANY_CAPABILITIES.has(cap)) return true;
           return st.parent_key !== null && st.parent_key !== undefined && st.parent_key !== "";
         };
-        const companiesOnlyNoPeople =
-          planningDecidedNoPeople(ctx) &&
-          !hasExplicitPeopleAsk(askedTextOf(mission)) &&
-          bestCandidateIsCompaniesSearch(build.inspection, ctx.catalog);
-        if ((ctx.forceCompaniesOnly || companiesOnlyNoPeople) && stagesIn.some(stageHasPeople)) {
+        if (ctx.forceCompaniesOnly && stagesIn.some(stageHasPeople)) {
           const recovered = await applyRecoveryResult(
             await coord.recoverFromSaved(calls, {
               stagesIn: stagesIn.filter((st) => !stageHasPeople(st)),
@@ -1142,10 +1138,31 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
               assumptionsHint: a.assumptions_ar,
               inspection: build.inspection,
               log: ctx.log,
-              companiesOnlyGuard: !ctx.forceCompaniesOnly,
             }),
           );
           return recovered ?? err("the customer chose companies only; propose a companies-only plan with no people stage");
+        }
+        if (
+          planningDecidedNoPeople(ctx) &&
+          !hasExplicitPeopleAsk(askedTextOf(mission)) &&
+          state.planRejections?.last !== "data" &&
+          bestCandidateIsCompaniesSearch(build.inspection, ctx.catalog) &&
+          stagesIn.some(stageHasPeople)
+        ) {
+          const asked = await recordQuestionOnce({
+            store,
+            missionId: mission.id,
+            question_ar: CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR,
+            options_ar: [...PLAIN_PEOPLE_FALLBACK_OPTIONS_AR],
+            log: ctx.log,
+          });
+          if (asked) {
+            state.finish = null;
+            delete state.finishOrigin;
+            state.question = CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR;
+            state.terminal = true;
+            return { ok: true, note: "the question was shown to the customer; stop now" };
+          }
         }
 
         // UNIFIED CAPABILITY DISCOVERY: every stage reads one of the capabilities code validated for this request (inputs, outputs, availability, policy, price); the model recommends, code decides
