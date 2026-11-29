@@ -82,6 +82,7 @@ async function replay(options: { rows?: number; balance?: number; unavailable?: 
           key: "companies", title_ar: "الشركات", platform: "companies", capability, deliver: true, count: { total: rows },
         }],
       } : tool.name === "tool_choice" ? { options: [{ endpoint_id: delivery, params: { criteria } }] }
+        : tool.name === "requested_conditions" ? { conditions: [] } // D-0314: the funded route's own conditions call (the request states none)
         : { fields: { id: ["domain"] }, extra: [{ key: "city", title_ar: "المدينة", path: ["city"] }] };
       return { input, costUsd: 0 };
     },

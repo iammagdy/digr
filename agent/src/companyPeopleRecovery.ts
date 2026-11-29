@@ -3,6 +3,7 @@ import { PEOPLE_OF_COMPANY_CAPABILITIES } from "../../src/lib/agentMission/child
 import { isContactSource, requestWantsContacts } from "../../src/lib/agentMission/contacts";
 import { firstSentenceAr, validateAndPricePlan, type PricedPlan, type SavedEndpointCallDetail } from "../../src/lib/agentMission/plan";
 import { askedTextOf } from "../../src/lib/agentMission/requestContract";
+import { normalizeDigits } from "../../src/lib/arabicDigits";
 import { namesRoleAr, neutralPeopleTitleAr, roleDefOf, roleOfNoun, titleRoleVerdict, titleTierOf, type RoleKey } from "../../src/lib/agentMission/roles";
 import { checkCustomerText } from "../../src/lib/agentMission/text";
 import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../src/lib/agentMission/refusal";
@@ -1383,7 +1384,7 @@ function comparatorValuesOf(node: unknown): string[] | null {
   if (lists.length !== 1 || !Array.isArray(lists[0][1]) || !(lists[0][1] as unknown[]).every(scalar)) return null;
   return (lists[0][1] as Array<string | number>).map(String);
 }
-const digitsOf = (text: string): string => text.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+const digitsOf = (text: string): string => normalizeDigits(text);
 const lettersAndDigits = (text: string): string => digitsOf(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const numbersIn = (text: string): string[] => digitsOf(text).match(/\d+/g) ?? [];
 /** The same value: the same letters and digits, or (when both carry numbers) the same numbers in the same order. */
