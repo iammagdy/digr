@@ -57,7 +57,7 @@ export const hasNumberToken = (text: string, n: number): boolean => new RegExp(`
 /** The numbers a quote writes, as digits or as number words. */
 function numbersOfQuote(quote: string): Set<number> {
   const out = new Set<number>((fold(quote).match(/\d+(?:\.\d+)?/g) ?? []).map(Number));
-  for (const token of fold(quote).split(/[\s،,]+/)) { const w = numberOfToken(token); if (w !== null) out.add(w); }
+  for (const token of fold(quote).split(/[\s\u060C,]+/)) { const w = numberOfToken(token); if (w !== null) out.add(w); }
   return out;
 }
 

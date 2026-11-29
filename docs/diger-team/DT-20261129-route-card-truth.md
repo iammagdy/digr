@@ -64,3 +64,29 @@
   - **D-1**: تصفية النطاقات داخل محرك التنفيذ نفسه (`StageFilter` kind = `range`).
   - **D-3 / D-4**: التوجيه التلقائي لطلبات متعددة الخطوات أو تدقيق كروت غير الشركات.
 - **التراجع (`Rollback`)**: عكس هذا الـ PR بأمان تام؛ لا توجد أي هجرات قاعدة بيانات (`migrations`) أو تعديل على جداول الأسعار أو المحفظة.
+
+---
+
+## ٥. إصلاح الدفعة 1/1 (`ORDER D-0352`, بعد `54ccfa13`)
+
+1. **إصلاحات `B1` و`B2`**:
+   - **`B1` (`agent/src/cardAudit.ts`)**: استبدال `/[\s،,]+/` بالصيغة `/[\s\u060C,]+/` داخل `numbersOfQuote` لتمرير فحص `design-guards` (`arabic_regex`).
+   - **`B2` (`agent/src/runMission.ts`)**: حذف `model_assumptions_ar` عند `audited.outcome === "skipped"` بعد استدعاء `withCardAudit` في كلا المسارين حتى تبقى حزم الأعلام المعطّلة مطابقة للقاعدة بايتًا لبايت.
+
+2. **تثبيت وقتل طفرات المراجع الخمس (`5/5 KILLED`, اختبارات فقط)**:
+   - **`S5c`** → `B15` (`tests/dt-20261129-route-card-truth.test.ts`): تمرير `catalog` داخل `applyAudit` إلى `backingOf` عبر `wiza.companies.search` ومفتاح الترقيم `page_token`.
+   - **`S6a`** → `B16` (`tests/dt-20261129-route-card-truth.test.ts`): عدم حذف أي افتراض مكتوب بالكود داخل `assumptions_ar` مهما شملته `claim_lines`.
+   - **`S4c`** → `B16` (`tests/dt-20261129-route-card-truth.test.ts`): وسم أول `modelAssumptionsN` فقط في `assemblePlan` وبقاء السطور المضافة بالكود عند التعطل.
+   - **`L1`** → `B12b` (`tests/dt-20261129-route-card-truth.test.ts`): تثبيت النص المعتمد حرفيًا (`"شروط الأرقام في طلبك: مش متأكدين منها ولا نقدر نضمنها."`).
+   - **`H2`** → `H2` (`tests/dt-20261129-route-card-truth-e2e.test.ts`): إضافة تكلفة التدقيق (`audited.costUsd`) إلى `planning_llm_usd` في مسار المخطط الذكي (`runPlanning`).
+
+3. **متطلب البث الحي لبوابة الدمج (`§8` — بدون تشغيل مدفوع محليًا)**:
+   - حالتا **`RJ1`** (طلب الوظائف: «عايز ١٠ وظائف مطورين في القاهرة») و**`RS1`** (طلب منشورات السوشيال: «عايز آخر ١٠ منشورات عن الطاقة الشمسية») في `scripts/capabilities/replay-route-card.ts` **إلزاميتان (`REQUIRED`)** ضمن مجموعة التحقق بالنموذج الحي لبوابة الدمج، ولا تدخلان قائمة الإسقاط (`drop list`).
+   - معيار النجاح لكلتيهما: البقاء على المسار الحالي (`choice=current` أو `offers=0`) مع حظر الانتقال لمنصة الشركات (`forbidPlatforms: ["companies"]`).
+   - ملاحظة فحص `S-2`: حسب مراجعة المراجع، طلبات الوظائف/السوشيال قد تعرض عليها مسارات أخرى في بعض صياغات الشروط وتعتمد على قرار النموذج بالبقاء على `current`؛ لذا يثبت `RJ1`/`RS1` السلوك الفعلي للنموذج عند تشغيل بوابة الدمج.
+
+4. **بوابة الدفع `D-0274` على التعديل النهائي**:
+   - `npx tsc --noEmit -p .`: **0 errors**
+   - `npm run agent:typecheck`: **0 errors**
+   - `npx vitest related --run agent/src/cardAudit.ts agent/src/runMission.ts tests/dt-20261129-route-card-truth.test.ts tests/dt-20261129-route-card-truth-e2e.test.ts`: **169 ملفًا (`169 passed`), 2755 اختبارًا (`2755 passed`), 0 فشل**.
+   - الحزم الثماني الصريحة (`design-guards`, `stage3-planning-wiring`, `stage3-flags-off`, `flags-off-byte-identical`, والحزم الأربع للمهمة): **8 ملفات (`8 passed`), 76 اختبارًا (`76 passed`), 0 فشل**.

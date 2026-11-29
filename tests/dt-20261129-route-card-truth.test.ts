@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { acceptOf } from "../agent/src/llmPlanner/run";
-import { planWithLlm, type LlmPlannerDeps, type PlannerModel } from "../agent/src/llmPlanner/planner";
+import { assemblePlan, planWithLlm, type LlmPlannerDeps, type PlannerModel } from "../agent/src/llmPlanner/planner";
 import { routeOffersFor, wordsOf } from "../agent/src/llmPlanner/routeCheck";
 import { NOT_ADMIN } from "./helpers/agentHarness";
 
@@ -342,12 +342,13 @@ describe("CARD AUDIT — a numeric condition is stated as applied only when the 
     }
   });
 
-  it("B12b the outage line passes the customer-text check; a plan with no model lines tagged loses nothing; the line is added once", async () => {
+  it("B12b the outage line passes the customer-text check; a plan with no model lines tagged loses nothing; the line is added once; exact approved outage wording (L1)", async () => {
+    expect(OUTAGE_LINE_AR).toBe("شروط الأرقام في طلبك: مش متأكدين منها ولا نقدر نضمنها.");
     expect(checkCustomerText(OUTAGE_LINE_AR, { maxChars: 200 }).issues).toEqual([]);
     const untagged = { ...planOf(), model_assumptions_ar: undefined } as PricedPlan;
     const run = await withCardAudit({ plan: untagged, said: SAID, catalog, model: modelOf([null, null]) });
     expect(run.plan.assumptions_ar).toEqual(untagged.assumptions_ar);
-    expect(run.plan.notes_ar).toEqual([OUTAGE_LINE_AR]);
+    expect(run.plan.notes_ar).toEqual(["شروط الأرقام في طلبك: مش متأكدين منها ولا نقدر نضمنها."]);
   });
 
   it("B14 THE APPROVED HONEST LINE, exact text (Designer, Approach A): one line per unconfirmed numeric condition; two conditions = two separate lines", () => {
@@ -369,21 +370,29 @@ describe("CARD AUDIT — a numeric condition is stated as applied only when the 
     expect(seen).toHaveLength(0);
   });
 
-  it("B15 (D-0351 S-5): pagination size/offset/limit inputs from catalog metadata NEVER count as backing a claim", () => {
+  it("B15 (D-0351 S-5 + S5c): pagination size/offset/limit and catalog-specific paging inputs NEVER count as backing a claim (including through applyAudit)", () => {
     const atLeast10: RangeCondition = { quote: "أكثر من ١٠ موظفين", column: "", kind: "at_least", min: 10, max: null };
     expect(backingOf(atLeast10, planOf({ params: { account: { industry: { include: ["x"] } }, page: 0, size: 10 } }).stages, catalog)).toEqual({ backed: false, why: "no_mechanism" });
     const between5_25: RangeCondition = { quote: "من ٥ لـ٢٥ موظف", column: "employees", kind: "between", min: 5, max: 25 };
     expect(backingOf(between5_25, planOf({ employees: [10, 12, 14], params: { size: 25, page: 5, limit: 25, offset: 5 } }).stages, catalog)).toEqual({ backed: false, why: "no_mechanism" });
+    // S5c: wiza.companies.search has catalog pagination key «page_token» (not in DEFAULT_PAGINATION_KEYS) — applyAudit must pass catalog to backingOf
+    const atLeast25: RangeCondition = { quote: "أكثر من ٢٥ موظف", column: "employees", kind: "at_least", min: 25, max: null };
+    const wizaPlan = planOf({ endpoint: "wiza.companies.search", employees: [30, 40, 50], params: { page_token: 25 } });
+    const outWiza = applyAudit(wizaPlan, checkedOf([atLeast25], [2]), catalog);
+    expect(outWiza.unbacked).toHaveLength(1);
+    expect(outWiza.dropped).toBe(1);
+    expect(outWiza.plan.notes_ar).toContain("شرط «أكثر من ٢٥ موظف»: مش متأكدين منه ولا نقدر نضمنه.");
   });
 
-  it("B16 (D-0351 S-6 & S-7 N4/N5/N8): only model-tagged lines can be dropped; code notes stay intact; honest & outage lines deduplicate; claim index 0 neutralizes headline and tagged note drops cleanly", () => {
-    // S-6: PA2 code-written note in notes_ar (not in model_assumptions_ar) is NEVER dropped even if claim_lines names its index
+  it("B16 (D-0351 S-6/S6a/S4c & S-7 N4/N5/N8): only model-tagged lines can be dropped; code assumptions & notes stay intact; honest & outage lines deduplicate; claim index 0 neutralizes headline; assemblePlan tags only modelAssumptionsN", () => {
+    // S-6 / S6a: PA2 code-written note in notes_ar AND code-written assumption in assumptions_ar are NEVER dropped even when claim_lines names them
     const codeNote = "العدد المتاح أقل من المطلوب.";
-    const pCode = planOf({ notes: ["الأسعار تقديرية وقد تتغير حسب العدد الفعلي.", codeNote] });
+    const codeAssump = "هذه الأرقام تقديرية قبل الفحص، وتدفع فقط مقابل ما يُسلَّم فعلًا.";
+    const pCode = planOf({ code: [codeAssump], notes: ["الأسعار تقديرية وقد تتغير حسب العدد الفعلي.", codeNote] });
     const linesCode = [pCode.summary_ar, ...pCode.assumptions_ar!, ...pCode.notes_ar!];
-    const outCode = applyAudit(pCode, checkedOf([SIZE], [linesCode.indexOf(codeNote), 2]), catalog);
+    const outCode = applyAudit(pCode, checkedOf([SIZE], [linesCode.indexOf(codeAssump), linesCode.indexOf(codeNote), 2]), catalog);
     expect(outCode.plan.notes_ar).toContain(codeNote);
-    expect(outCode.plan.assumptions_ar).toEqual([OP1_ASSUMPTIONS[0]]);
+    expect(outCode.plan.assumptions_ar).toEqual([OP1_ASSUMPTIONS[0], codeAssump]);
 
     // S-7 N4: duplicate honest line prevented when notes_ar already has it
     const honest = notSureLineAr(SIZE.quote);
@@ -403,6 +412,14 @@ describe("CARD AUDIT — a numeric condition is stated as applied only when the 
     expect(outN8.plan.summary_ar).toBe("قائمة شركات البرمجيات في مصر.");
     expect(outN8.plan.notes_ar).toContain(codeNote);
     expect(outN8.plan.notes_ar).not.toContain(OP1_ASSUMPTIONS[1]);
+
+    // S4c: assemblePlan tags only first modelAssumptionsN lines as model_assumptions_ar; code-appended lines survive outage
+    const step = { key: "companies", title_ar: "شركات البرمجيات", platform: "companies", capability: "companies.search", parent: "", deliver: true, count: { total: 2, all: false }, search_terms: ["برمجيات"] };
+    const built = [{ step: { ...step, parent: null, source: null }, option: { endpoint: { id: "anyapi.dummy", inputs: [], pagination: [] } as any, params: {}, cursor: "cursor", parent: null, more: [], notCarried: [] }, mapCode: "return []", columns: [{ key: "id", title_ar: "ID" }], carryKeys: [], sampleRows: [], rowsPerPage: 2, callIds: [], hasMore: true }];
+    const assembled = assemblePlan({ decision: "plan", understanding_ar: "شركات برمجيات في مصر", assumptions_ar: ["الهدف في مصر", codeAssump], modelAssumptionsN: 1, steps: [{ ...step, parent: null, source: null }] } as any, built as any, []);
+    expect(assembled.assumptions_ar).toEqual(["الهدف في مصر", codeAssump]);
+    expect(assembled.model_assumptions_ar).toEqual(["الهدف في مصر"]);
+    expect(withoutModelClaims(assembled).assumptions_ar).toEqual([codeAssump]);
   });
 });
 

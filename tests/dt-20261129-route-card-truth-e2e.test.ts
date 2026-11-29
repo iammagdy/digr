@@ -65,7 +65,14 @@ describe("the worker's old path: the stored company card", () => {
 import { readFileSync } from "node:fs";
 import { anthropicPlannerModel } from "../agent/src/llmPlanner/model";
 import { LLM_PLANNER_MODEL } from "../agent/src/llmPlanner/run";
-import { ORACLE, admittedModelFetch, newLedger, replayOne } from "../scripts/capabilities/replay-funded-planning";
+import { loadTregCatalog } from "../src/lib/treg/catalog";
+import { validateCatalogAdditions, setValidatedAdditionsForTest } from "../src/lib/treg/blockList";
+import { createMemoryStore as createAgentStore, newMission as newAgentMission } from "../agent/src/memoryStore";
+import { runPlanning } from "../agent/src/runMission";
+import { executeTregCall } from "../src/functions/shared/tregClient";
+import { createFakeDriver } from "../agent/src/fakeDriver";
+import { fakeMoneyClient } from "./helpers/agentMoney";
+import { ORACLE, PROVIDER_BASE, REPLAY_MANIFEST, SYNTHETIC_PROVIDER_TOKEN, admittedModelFetch, fakeProvider, newLedger, replayOne, startRun } from "../scripts/capabilities/replay-funded-planning";
 
 const MAPS_UNDERSTANDING = JSON.parse(readFileSync(new URL("./fixtures/route-card/r1-understanding-maps.json", import.meta.url), "utf8"));
 const FUNDED_R1 = ORACLE.find((run) => run.id === "R1")!;
@@ -148,5 +155,54 @@ describe("the planner's path under an audit OUTAGE (D-0348 R5): the funded card 
     const src = readFileSync(new URL("../evals/live-intelligence/run.eval.ts", import.meta.url), "utf8");
     expect(src).toContain('wirePlanner: c.id === "OP1" || c.id === "OP3"');
     expect(src).toContain("real?.wirePlanner ? { plannerModel:");
+  });
+
+  it("H2 llm-path accounting: audit cost is added to planning_llm_usd when storing the LLM-planned card", async () => {
+    const additions = validateCatalogAdditions(JSON.parse(readFileSync(REPLAY_MANIFEST, "utf8")));
+    if (!additions.valid) throw new Error("replay manifest invalid");
+    const runWithAuditCost = async (auditCostUsd: number) => {
+      const ledger = newLedger();
+      startRun(ledger, `H2_${auditCostUsd}`);
+      const api = fakeApi({ route: "offered" });
+      const plannerModel = anthropicPlannerModel("sk-test-NEVER-WRITTEN", LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(api.realFetch as never, ledger) as never });
+      const provider = fakeProvider(FUNDED_R1);
+      const prevFetch = globalThis.fetch;
+      const prevBase = process.env.TREG_BASE_URL;
+      process.env.TREG_BASE_URL = PROVIDER_BASE;
+      globalThis.fetch = provider.fetch as typeof fetch;
+      setValidatedAdditionsForTest(additions);
+      let costSeq = 0;
+      const m = newAgentMission({ id: `msn_h2_${String(auditCostUsd).replace(".", "_")}`, user_id: "00000000-0000-0000-0000-0000000000aa", status: "planning", request_text: FUNDED_R1.request });
+      const store = createAgentStore([m]);
+      try {
+        const money = fakeMoneyClient();
+        const logs: string[] = [];
+        await runPlanning({
+          store,
+          catalog: loadTregCatalog({ additions }),
+          driver: createFakeDriver([]),
+          token: SYNTHETIC_PROVIDER_TOKEN,
+          call: executeTregCall,
+          resolveAccess: async () => ({ isAdmin: false, verifiedBusiness: false }),
+          client: { ...money.client, from: () => ({ select: () => ({ eq: () => Promise.resolve({ data: money.ledger }) }) }) } as never,
+          recorder: { async reserve() { costSeq += 1; return { allowed: true, costId: costSeq }; }, async commit() {} } as never,
+          commit: (async () => undefined) as never,
+          models: { planning: LLM_PLANNER_MODEL, execution: LLM_PLANNER_MODEL },
+          log: (l) => logs.push(l),
+          plannerModel,
+          auditModel: (async () => ({ input: { conditions: [], claim_lines: [] }, costUsd: auditCostUsd })) as PlannerModel,
+        }, m);
+        const calls = await store.listCalls(m.id);
+        return { m: store.missions.get(m.id)!, logs, calls };
+      } finally {
+        globalThis.fetch = prevFetch;
+        setValidatedAdditionsForTest(null);
+        if (prevBase === undefined) delete process.env.TREG_BASE_URL; else process.env.TREG_BASE_URL = prevBase;
+      }
+    };
+    const rZero = await runWithAuditCost(0);
+    const rWithAudit = await runWithAuditCost(0.011);
+    expect(rWithAudit.m.status, `${rWithAudit.logs.join(" | ")} || calls=${JSON.stringify(rWithAudit.calls.map((c) => [c.endpoint_id, c.status, c.refused_reason]))}`).toBe("plan_ready");
+    expect(Number(rWithAudit.m.planning_llm_usd) - Number(rZero.m.planning_llm_usd)).toBeCloseTo(0.011, 6);
   });
 });
