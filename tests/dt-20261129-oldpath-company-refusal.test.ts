@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeDriver, type FakeStep } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { runPlanning } from "../agent/src/runMission";
-import { updateRunState } from "../agent/src/runState";
+import { readRunState, updateRunState } from "../agent/src/runState";
 import * as toolsMod from "../agent/src/tools";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
 import { capabilitiesOf } from "../agent/src/llmPlanner/catalogView";
@@ -748,7 +748,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
 
     const rMainRef = await runOldPath({
       id: "msn_op_pin1_mainref",
-      requestText: NAMED_MANAGERS_REQ,
+      requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
       storeSettings: { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true },
       understanding: makeUnderstanding({ companiesCount: 5, withPeople: true }),
       callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
@@ -765,7 +765,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
       // 1a) Conflict before customer answer -> needs_input closed question, 0 money held/quoted
       const rConflict = await runOldPath({
         id: `msn_op_pin1_conflict_d${discOn ? "1" : "0"}`,
-        requestText: NAMED_MANAGERS_REQ,
+        requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
         storeSettings,
         understanding: makeUnderstanding({ companiesCount: 5 }),
         callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
@@ -781,7 +781,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
       const options: string[] = (rConflict.mission.plan_public as any)?.question_options ?? [];
       const rWithPeople = await runOldPath({
         id: `msn_op_pin1_people_d${discOn ? "1" : "0"}`,
-        requestText: NAMED_MANAGERS_REQ,
+        requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
         answerText: options[1],
         peopleRecoveryAsked: true,
         storeSettings,
@@ -804,7 +804,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
       // 1c) Customer answers "companies only" ("نكمّل بالشركات بس") -> forceCompaniesOnly companies card (200)
       const rCoOnly = await runOldPath({
         id: `msn_op_pin1_co_d${discOn ? "1" : "0"}`,
-        requestText: NAMED_MANAGERS_REQ,
+        requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
         answerText: options[0],
         peopleRecoveryAsked: true,
         storeSettings,
@@ -874,7 +874,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     vi.stubEnv("JOB_MAX_POINTS_CAP", "");
     const rNamed = await runOldPath({
       id: "msn_op_pin4_recognized",
-      requestText: NAMED_MANAGERS_REQ,
+      requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
       understanding: makeUnderstanding({ companiesCount: 5, withPeople: true }),
       callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
       steps: makeTwoStageSteps(5, 1, true),
@@ -902,6 +902,149 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     const apExplicit = await approveMissionQuote(rExplicit.mission);
     expect(apExplicit.res, JSON.stringify(apExplicit.res)).toMatchObject({ ok: true });
     if (apExplicit.res.ok) expect(apExplicit.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-2569);
+  }, 30_000);
+
+  it("P0 FIX (D-0343): interrupted question publication requeues at 0 money; second worker claim stays needs_input idempotently (no 1920 hold, approval impossible)", async () => {
+    const conflictQ = String((toolsMod as Record<string, unknown>).CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR ?? "");
+    const store = createMemoryStore();
+    Object.assign(store.settings, {
+      [CAPABILITY_DISCOVERY_FLAG_KEY]: false,
+      [LLM_PLANNER_SETTING_KEY]: true,
+    });
+    const m = newMission({ id: "msn_op_p0_interrupt", user_id: USER_ID, status: "queued", request_text: LIVE });
+    store.missions.set(m.id, m);
+
+    const claimed1 = await store.claimMission("worker_1", 120);
+    expect(claimed1?.id).toBe(m.id);
+
+    // Interrupt with SIGTERM on the first write of plan_public.question_options after peopleRecoveryAsked is persisted.
+    const origUpdate = store.updateMission.bind(store);
+    let injectedThrow = false;
+    store.updateMission = (async (id, patch) => {
+      if (!injectedThrow && patch && typeof patch === "object" && "plan_public" in patch && (patch.plan_public as any)?.question_options) {
+        injectedThrow = true;
+        throw new Error("SIGTERM");
+      }
+      return origUpdate(id, patch);
+    }) as typeof store.updateMission;
+
+    const u = makeUnderstanding({ companiesCount: 25 });
+    const runWith = async (claimed: NonNullable<typeof claimed1>) => {
+      const money = fakeMoneyClient();
+      const rec = fakeRecorder();
+      await runPlanning(
+        {
+          store,
+          client: money.client,
+          catalog,
+          driver: createFakeDriver(makeTwoStageSteps(25, 2, false)),
+          recorder: rec.recorder,
+          commit: rec.commit,
+          call: (async (o: TregCallOptions) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o))) as never,
+          plannerModel: (async ({ tool }: { tool: { name: string } }) =>
+            tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(u)), costUsd: 0.001 } : null) as never,
+          models: { planning: "claude-haiku-5-5", execution: "claude-haiku-5-5" },
+          resolveAccess: async () => NOT_ADMIN,
+          notify: async () => undefined,
+          log: () => undefined,
+        },
+        claimed,
+      );
+      return { money };
+    };
+
+    const w1 = await runWith(claimed1!);
+    expect(injectedThrow).toBe(true);
+    expect(w1.money.calls).toHaveLength(0);
+    const mAfterW1 = store.missions.get(m.id)!;
+    expect(mAfterW1.status).toBe("queued");
+    expect(mAfterW1.worker_id).toBeNull();
+    expect(mAfterW1.plan ?? null).toBeNull();
+    const rsAfterW1 = await readRunState(store, m.id);
+    expect(rsAfterW1.peopleRecoveryAsked).toBe(true);
+    expect(rsAfterW1.questionsAsked).toBe(1);
+
+    // Same mission claimed by a second worker with the exact same transcript and NO customer answer
+    const claimed2 = await store.claimMission("worker_2", 120);
+    expect(claimed2?.id).toBe(m.id);
+    const w2 = await runWith(claimed2!);
+    expect(w2.money.calls).toHaveLength(0);
+
+    const mAfterW2 = store.missions.get(m.id)!;
+    expect(mAfterW2.status).toBe("needs_input");
+    expect(mAfterW2.plan ?? null).toBeNull();
+    expect(mAfterW2.question_ar).toBe(conflictQ);
+    expect((mAfterW2.plan_public as any)?.question_options).toHaveLength(2);
+    const rsAfterW2 = await readRunState(store, m.id);
+    expect(rsAfterW2.questionsAsked).toBe(1);
+
+    const ap = await approveMissionQuote(mAfterW2);
+    expect(ap.res.ok).toBe(false);
+    expect(ap.money.calls).toHaveLength(0);
+
+    // Non-restart entry with peopleRecoveryAsked already true and NO customer answer -> ALSO stays needs_input, never prices.
+    const rPreAsked = await runOldPath({
+      id: "msn_op_preasked_no_answer",
+      requestText: LIVE,
+      peopleRecoveryAsked: true,
+      storeSettings: { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true },
+      understanding: makeUnderstanding({ companiesCount: 25 }),
+      callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+      steps: makeTwoStageSteps(25, 2, false),
+    });
+    expect(rPreAsked.money.calls).toHaveLength(0);
+    expect(rPreAsked.mission.status).toBe("needs_input");
+    expect(rPreAsked.mission.plan ?? null).toBeNull();
+    expect(rPreAsked.mission.question_ar).toBe(conflictQ);
+    expect((rPreAsked.mission.plan_public as any)?.question_options).toHaveLength(2);
+    const apPreAsked = await approveMissionQuote(rPreAsked.mission);
+    expect(apPreAsked.res.ok).toBe(false);
+  }, 30_000);
+
+  it("Gate 2 r2 N3 pins: conflict block sets state.terminal and PEOPLE_DROPPED omits child-stage plans", async () => {
+    const conflictSettings = { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true };
+    // (a) state.terminal = true stops a subsequent companies-only proposal from winning over the conflict question
+    const rTerminal = await runOldPath({
+      id: "msn_op_n3_terminal",
+      requestText: LIVE,
+      storeSettings: conflictSettings,
+      understanding: makeUnderstanding({ companiesCount: 25 }),
+      callHandler: async (o) => (o.endpointId === COMPANIES ? tregResult(companiesPage, 0.0005) : peopleAnswer(o)),
+      steps: [...makeTwoStageSteps(25, 2, false), proposal],
+    });
+    expect(rTerminal.mission.status).toBe("needs_input");
+    expect(rTerminal.mission.plan ?? null).toBeNull();
+
+    // (b) 2-stage plan reaching finalizeAcceptedPlan while droppedImpliedPeopleAsk is true must NOT receive PEOPLE_DROPPED_NOTE_AR
+    const hChild = makeHarness({
+      phase: "planning",
+      mission: { request_text: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين", answer_text: "أه معاهم المديرين" },
+    });
+    (hChild.ctx as any).plannerUnderstanding = makeUnderstanding({ companiesCount: 5 });
+    await updateRunState(hChild.store, hChild.mission.id, (s) => ({ ...s, peopleRecoveryAsked: true }));
+    const pData = peopleAnswer({ endpointId: PEOPLE, params: { company_linkedin_url: linkedinOf("orascom-em") } } as any).data;
+    await hChild.store.putFile(hChild.mission.id, "raw/call_0001.json", JSON.stringify(companiesPage), "application/json");
+    await hChild.store.addCall({ id: `${hChild.mission.id}:call_0001`, mission_id: hChild.mission.id, phase: "planning", endpoint_id: COMPANIES, params_digest: { query: "electromechanical", page: 1 }, status: "ok", refused_reason: null, http_status: 200, rows_returned: 5, cost_usd: 0.0005, estimate_usd: 0.0005, provider_cost_id: null, storage_path: "raw/call_0001.json", duration_ms: 10 });
+    await hChild.store.putFile(hChild.mission.id, "raw/call_0002.json", JSON.stringify(pData), "application/json");
+    await hChild.store.addCall({ id: `${hChild.mission.id}:call_0002`, mission_id: hChild.mission.id, phase: "planning", endpoint_id: PEOPLE, params_digest: { company_linkedin_url: linkedinOf("orascom-em"), max_results: 10 }, status: "ok", refused_reason: null, http_status: 200, rows_returned: 5, cost_usd: 0.005, estimate_usd: 0.005, provider_cost_id: null, storage_path: "raw/call_0002.json", duration_ms: 10 });
+    const toolsChild = toolsMod.buildTools(hChild.ctx);
+    const outChild: any = await toolsChild.find((t) => t.name === "run_code")!.handler({
+      code: "return inputs.call_0001.data.companies.map(r => ({ id: r.linkedin_url, name: r.name, industry: r.industry || '', city: r.city || '', website: r.website_url || '', linkedin: r.linkedin_url || '' }))",
+      files: ["call_0001"],
+    });
+    const resChild: any = await toolsChild.find((t) => t.name === "propose_plan")!.handler({
+      summary_ar: "ستحصل على 5 شركات مصرية ومع كل شركة مسؤولين.",
+      stages: [
+        { key: "companies", title_ar: "شركات مصرية في الكهروميكانيكا", endpoint_id: COMPANIES, expected_rows: 5, parent_key: null, deliver: true, columns: ccolumns, measured_by: ["call_0001"], yield_from: outChild.output_id },
+        { key: "people", title_ar: "المديرين في كل شركة", endpoint_id: PEOPLE, expected_rows: 5, parent_key: "companies", per_parent_rows: 1, deliver: true, columns: pcolumns.filter((c) => !c.kind), measured_by: ["call_0002"], sample_rows: [{ id: "https://www.linkedin.example/in/orascom-em-0", full_name: "Hossam orascom", job_title: "Site Engineer", company: "orascom-em co", linkedin: "https://www.linkedin.example/in/orascom-em-0" }] },
+      ],
+    });
+    expect(resChild, JSON.stringify(resChild)).toMatchObject({ ok: true });
+    const childPlan = (await hChild.store.getMission(hChild.mission.id))!.plan as PricedPlan;
+    expect(childPlan.stages.map((s) => s.key)).toEqual(["companies", "people"]);
+    const droppedNote = String((toolsMod as Record<string, unknown>).PEOPLE_DROPPED_NOTE_AR ?? "");
+    expect(droppedNote.length).toBeGreaterThan(10);
+    expect(childPlan.assumptions_ar ?? []).not.toContain(droppedNote);
   }, 30_000);
 
   it("FIX 1/1 Gate 2 pins: system.md S1.6 uncheckable-condition note + pre-price guard A1b (explicit), A2b (jobs), M4b (data)", async () => {

@@ -1156,7 +1156,15 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
             options_ar: [...PLAIN_PEOPLE_FALLBACK_OPTIONS_AR],
             log: ctx.log,
           });
-          if (asked) {
+          const noCustomerAnswer = !mission.answer_text || String(mission.answer_text).trim() === "";
+          if (asked || noCustomerAnswer) {
+            if (!asked) {
+              // Worker interrupted after peopleRecoveryAsked marker persisted before options/needs_input committed: re-publish idempotently without incrementing questionsAsked.
+              await store.updateMission(mission.id, { plan_public: { question_options: [...PLAIN_PEOPLE_FALLBACK_OPTIONS_AR] } as any });
+              if ((await store.getMission(mission.id))?.question_ar !== CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR) {
+                await store.addEvent(mission.id, { kind: "question", message_ar: CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR });
+              }
+            }
             state.finish = null;
             delete state.finishOrigin;
             state.question = CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR;

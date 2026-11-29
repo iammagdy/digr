@@ -16,7 +16,7 @@ When the planner is off (`!ctx.plannerUnderstanding`), the live request is still
    - Replaced all 4 `perParentQuantities(askedTextOf(mission))` call sites in `tools.ts` with `askedPerParent(ctx, askedTextOf(mission))` (`catalog_search` site 1, `treg_call` sites 2/3, and `over_budget` / `stage_reserved` site 4).
    - Passed `plannerDecidedNoPeople: true` in `makeLookup`.
    - Appended `PEOPLE_DROPPED_NOTE_AR` once (deduplicated) in `finalizeAcceptedPlan` when `droppedImpliedPeopleAsk(ctx, askedTextOf(mission))` holds and the finalized plan has no child stage (no conflict case: S1 builds companies card + `PEOPLE_DROPPED_NOTE_AR`).
-   - **D-0341 Conflict Guard (`propose_plan`)**: When signals conflict (`planningDecidedNoPeople(ctx)` is true AND the model's proposal contains a people stage, gated by `!hasExplicitPeopleAsk(...)`, `state.planRejections?.last !== "data"`, and `bestCandidateIsCompaniesSearch(...)`), `tools.ts` neither strips the people stage silently nor prices it silently. Instead it calls `recordQuestionOnce` with `CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR` and `PLAIN_PEOPLE_FALLBACK_OPTIONS_AR`, yielding `needs_input` (`0` quote/hold before answer). Answering to retry with people runs the normal people path at main pricing; answering companies-only triggers `ctx.forceCompaniesOnly` -> companies-only card (`200`).
+   - **D-0341 / D-0343 Conflict Guard (`propose_plan`)**: When signals conflict (`planningDecidedNoPeople(ctx)` is true AND the model's proposal contains a people stage, gated by `!hasExplicitPeopleAsk(...)`, `state.planRejections?.last !== "data"`, and `bestCandidateIsCompaniesSearch(...)`), `tools.ts` neither strips the people stage silently nor prices it silently. Instead it calls `recordQuestionOnce` with `CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR` and `PLAIN_PEOPLE_FALLBACK_OPTIONS_AR`, yielding `needs_input` (`0` quote/hold before answer). If an interrupted run persisted `peopleRecoveryAsked: true` before `plan_public.question_options` / `needs_input` finished saving and the mission resumes with no customer answer (`!mission.answer_text`), `tools.ts` idempotently re-publishes the question options/event without incrementing `questionsAsked` and stops (`needs_input`), never falling through to pricing. Answering to retry with people runs the normal people path at main pricing; answering companies-only triggers `ctx.forceCompaniesOnly` -> companies-only card (`200`).
    - **A1 explicit people guard**: Explicit per-company people numbers (`hasExplicitPeopleAsk`) keep main behavior in S1, pre-price guard, and S3 (`bestEffort`); `isRecoveryRetry` (`«نحاول تاني»`) preserves `planningDecidedNoPeople(ctx) === false`.
    - **S2 failed call-shape dedup**: `RunState.failedShapes` records `(endpointId, sortedParams)` after client 4xx failures (`400..499` excluding `408` and `429`), blocking identical repeats in planning (`refused: "repeat_failed_shape"`) while allowing different parameters and allowing transient `408`/`429`/`5xx` retries.
    - **S3 (`bestEffort`) + A2 capability check + S6 logging**: Enabled `bestEffort: true` on `rejectOrRecover` and `recoverCompanyPeoplePlan`, gated strictly by `planningDecidedNoPeople(ctx) && !hasExplicitPeopleAsk(...) && brokeDown && state.planRejections?.last !== "data" && bestCandidateIsCompaniesSearch(...)`. Appends `BEST_EFFORT_NOTE_AR` once when triggered. `rejectOrRecover` logs counts/categories only (`state.planRejections?.lastCategories`), never raw issue text.
@@ -27,11 +27,12 @@ When the planner is off (`!ctx.plannerUnderstanding`), the live request is still
 
 ## Verification Summary
 - **PR r1 TDD Fail-First (`3ada58e1`)**: `tests/dt-20261129-oldpath-company-refusal.test.ts` — `7 failed | 5 passed (12)`.
-- **FIX 1/1 Conflict Pins Fail-First (`f7ff82d7`)**: `tests/dt-20261129-oldpath-company-refusal.test.ts` — `4 failed | 12 passed (16)` (`Pin 3` size-conflict silently produced `plan_ready` instead of `needs_input`; `Pin 1` lacked conflict question constant).
+- **FIX 1/1 Conflict Pins Fail-First (`f7ff82d7`)**: `tests/dt-20261129-oldpath-company-refusal.test.ts` — `4 failed | 12 passed (16)`.
+- **P0 Interruption Pin Fail-First (`1fe7d679`)**: `tests/dt-20261129-oldpath-company-refusal.test.ts` — `1 failed | 17 passed (18)` (`P0 FIX (D-0343)` reproduced fall-through to `plan_ready` on second worker resume).
 - **T5 / M4 (`last !== "data"`) & `M4b`**: Verified directly via real `DATA_REJECTION` (`exclude_terms`) + `hasOwnLimit: true`, and via pre-price guard pin `M4b`.
-- **Suite Pass**: `tests/dt-20261129-oldpath-company-refusal.test.ts` (`17/17`) + all 22 named suites + `tests/intelligence-final-acceptance.test.ts`.
+- **Suite Pass**: `tests/dt-20261129-oldpath-company-refusal.test.ts` (`19/19`) + all 22 named suites + `tests/intelligence-final-acceptance.test.ts`.
 
-## Mutant Kill Table (17/17 Killed)
+## Mutant Kill Table (20/20 Killed)
 | Mutant | Mutation | Killing Test | Result |
 | --- | --- | --- | --- |
 | `M1` | Revert `askedPerParent` filter in `tools.ts` | `T6` | KILLED (RED) |
@@ -51,6 +52,9 @@ When the planner is off (`!ctx.plannerUnderstanding`), the live request is still
 | `A1b` | Remove `!hasExplicitPeopleAsk` from pre-price conflict guard | `Gate 2 pins (A1b)` | KILLED (RED) |
 | `A2b` | Remove `bestCandidateIsCompaniesSearch` from pre-price conflict guard | `Gate 2 pins (A2b)` | KILLED (RED) |
 | `M4b` | Remove `state.planRejections?.last !== "data"` from pre-price conflict guard | `Gate 2 pins (M4b)` | KILLED (RED) |
+| `P0_fallthrough` | Revert `if (asked || noCustomerAnswer)` back to `if (asked)` | `P0 FIX (D-0343)` | KILLED (RED) |
+| `N3_conflict_terminal` | Remove `state.terminal = true` in conflict block | `Gate 2 r2 N3 pins` | KILLED (RED) |
+| `N3_dropped_child_stage` | Remove child-stage condition on `PEOPLE_DROPPED_NOTE_AR` | `Gate 2 r2 N3 pins` | KILLED (RED) |
 
 ## Rollback
 Revert the PR commits on this branch (no database migrations, feature flags, or external state changes required).
