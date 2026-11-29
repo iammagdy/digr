@@ -1006,7 +1006,7 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
     if (deniedKeysOf(request, Object.keys(canonical)).length) return { skip: "choice_denied", requestedConditions };
     // D-0308 R1: exactly ONE value per enumerated filter on the first paid send; every other value is held and offered by name
     const tied = tieFundedFilters(canonical, selected.ties ?? [], customerSaidOf(input), request, [step.title_ar, step.topic ?? "", step.country ?? "", ...(step.search_terms ?? [])],
-      [step.title_ar, step.topic ?? "", ...(step.search_terms ?? [])]);
+      [step.title_ar, step.topic ?? "", ...(step.search_terms ?? [])], asked.ties);
     if ("untied" in tied) return { skip: "filter_untied", requestedConditions };
     held = tied.held;
     sentLabels = tied.sentLabels;
@@ -1180,7 +1180,9 @@ const overlaps = (a: [number, number], b: [number, number]): boolean => a[0] < b
  */
 export function tieFundedFilters(filters: Record<string, unknown>, ties: ReadonlyArray<FilterTie>, said: ReadonlyArray<string>, request: FundedRequestDescriptor, anchors: ReadonlyArray<string> = [],
   /** D-0313 P0-2: the planner's own industry/topic words for the step (its title, topic and search terms); an industry value is admitted ONLY with a quote inside one of them */
-  industryAnchors: ReadonlyArray<string> = []):
+  industryAnchors: ReadonlyArray<string> = [],
+  /** D-0344: the conditions call's LOCATED (key, verified value, said): a fallback tie for a tool-choice value whose own tie is not located, ranked after the tool choice's own located ties */
+  conditionTies: ReadonlyArray<FilterTie> = []):
   { sent: Record<string, unknown>; held: Record<string, string[]>; sentLabels: Record<string, string>; heldLabels: Record<string, string[]> } | { untied: string } {
   const text = said.map(foldForSpan).join("\u0001");
   const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
@@ -1200,6 +1202,21 @@ export function tieFundedFilters(filters: Record<string, unknown>, ties: Readonl
   type Pick = { value: string; said: string; span: [number, number] };
   // each filter's candidates, best first: a located quote anchored in the planner's own understanding of the step (its title, topic, country or search terms: a separate model answer), then any located
   // quote; within each, the option's own order of values
+  const fallback = conditionTies.map((t) => ({ tie: t, spans: spansOf(text, t.said) }));
+  // D-0344: a value whose OWN tie (the tool choice's) is located never takes a conditions-call tie
+  const ownLocated = (key: string, v: string) => located.some((l) => l.tie.key === key && fold(l.tie.value) === fold(v) && l.spans.length > 0);
+  // D-0344: the conditions call's located tie for the SAME key and the SAME value (one of its verified values), after every own candidate of the filter
+  const fallbackOf = (key: string, admit: (said: string) => boolean): Pick[] => {
+    const out: Pick[] = [];
+    for (const v of valuesOf(key)) {
+      if (ownLocated(key, v)) continue;
+      for (const f of fallback) {
+        if (f.tie.key !== key || fold(f.tie.value) !== fold(v) || !admit(f.tie.said)) continue;
+        for (const span of f.spans) out.push({ value: v, said: f.tie.said.trim(), span });
+      }
+    }
+    return out;
+  };
   const optionsOf = (key: string): Pick[] => {
     const out: Pick[] = [];
     if (CONDITION_KIND_OF_FILTER[key] === "industry") {
@@ -1208,7 +1225,7 @@ export function tieFundedFilters(filters: Record<string, unknown>, ties: Readonl
         if (l.tie.key !== key || fold(l.tie.value) !== fold(v) || !insideIndustry(l.tie.said)) continue;
         for (const span of l.spans) out.push({ value: v, said: l.tie.said.trim(), span });
       }
-      return out;
+      return [...out, ...fallbackOf(key, insideIndustry)];
     }
     for (const pass of [true, false]) {
       for (const v of valuesOf(key)) {
@@ -1218,6 +1235,7 @@ export function tieFundedFilters(filters: Record<string, unknown>, ties: Readonl
         }
       }
     }
+    for (const pass of [true, false]) out.push(...fallbackOf(key, (said) => anchored(said) === pass));
     return out;
   };
   // ONE value per filter, and no two sent values citing overlapping words: the first such assignment in the filters' order (a quote of unrelated words for one value, «موظف» inside the size's own
@@ -1300,9 +1318,10 @@ function understoodConditionsOf(step: UnderstoodStep, request: FundedRequestDesc
  * D-0313 P0-1: THE ASKED CONDITIONS, read apart from the tool choice: one structured answer over the reviewed filters only. A condition is kept only when its words are located in the customer's own
  * text; an enumerated value is kept only in its reviewed spelling. The understanding's own country is always a condition. Null when the answer is unreadable (the request hands over).
  */
-async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodStep, request: FundedRequestDescriptor, deps: LlmPlannerDeps, cost: { usd: number }): Promise<{ conditions: FundedCondition[]; unlocated: boolean } | null> {
+async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodStep, request: FundedRequestDescriptor, deps: LlmPlannerDeps, cost: { usd: number }):
+  Promise<{ conditions: FundedCondition[]; unlocated: boolean; ties: FilterTie[] } | null> {
   const keys = Object.keys(request.filterBindings ?? {});
-  if (keys.length === 0) return { conditions: [], unlocated: false };
+  if (keys.length === 0) return { conditions: [], unlocated: false, ties: [] };
   const said = customerSaidOf(input);
   const filters = Object.fromEntries(keys.map((key) => {
     const values = request.filterContract?.[key]?.values;
@@ -1316,19 +1335,23 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
   let unlocated = false;
   // D-0320 item 4: a key with ANY mention whose words are not located keeps its identity but no value (sticky)
   const rejected = new Set<string>();
+  // D-0344: each LOCATED condition's (key, verified value, said): the second tie source of tieFundedFilters
+  const ties: FilterTie[] = [];
   for (const c of answer.conditions) {
     if (!isObj(c) || typeof c.key !== "string" || !keys.includes(c.key)) return null;
     // a condition whose words are not in the customer's text is never dropped silently: it is kept and the request hands over
-    if (typeof c.said !== "string" || spansOf(text, c.said).length === 0) { unlocated = true; rejected.add(c.key); }
+    const located = typeof c.said === "string" && spansOf(text, c.said).length > 0;
+    if (!located) { unlocated = true; rejected.add(c.key); }
     const verified = request.filterContract?.[c.key]?.values;
     const values = (Array.isArray(c.values) ? c.values : []).filter((v): v is string => typeof v === "string" && v.trim() !== "")
       .flatMap((v) => (Array.isArray(verified) ? verified.filter((x) => fold(x) === fold(v)) : [v.trim()]));
+    if (located && Array.isArray(verified)) for (const value of values) ties.push({ key: c.key, value, said: (c.said as string).trim(), label_ar: "" });
     const prior = out.get(c.key);
     out.set(c.key, { key: c.key, names: conditionNamesOf(c.key, request), values: [...new Set([...(prior?.values ?? []), ...values])] });
   }
   for (const key of rejected) out.set(key, { key, names: conditionNamesOf(key, request), values: [], unverified: true });
   for (const u of understoodConditionsOf(step, request)) if (!out.has(u.key)) out.set(u.key, u);
-  return { conditions: [...out.values()], unlocated };
+  return { conditions: [...out.values()], unlocated, ties: ties.filter((t) => !rejected.has(t.key)) };
 }
 
 /** D-0330: the keys a funded search may not send (the ONE classification, sendableFilter). */

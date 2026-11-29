@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createGateway, readFundedExposure, recordPhaseSpendClaim } from "../agent/src/gateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
-import { fundedEstimateNote } from "../agent/src/llmPlanner/planner";
+import { fundedEstimateNote, tieFundedFilters } from "../agent/src/llmPlanner/planner";
 import { runExecution, runPlanning, type RunnerDeps } from "../agent/src/runMission";
 import { executeTregCall } from "../src/functions/shared/tregClient";
 import { CATALOG_SNAPSHOT, setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
@@ -1639,5 +1639,77 @@ describe("D-0330 default-deny: only catalog-marked categorical filters reach a f
       const lines = spy.mock.calls.map((args) => args.join(" "));
       expect(lines).toEqual([`[agent] treg_funded_refused reason=filter_not_sendable endpoint=${COUNT}`]);
     } finally { spy.mockRestore(); }
+  });
+});
+
+/* ───────────── PR-7 P0 push (D-0344): the conditions call's located tie is a second tie source, ranked after the tool choice's own ───────────── */
+describe("D-0344: a tool-choice value whose own tie is not located may use the conditions call's located tie for the same key and value", () => {
+  // campaign 1 R1, the production planning model's three answers VERBATIM (the tool choice tied the industry to its own plural topic wording «شركات برمجيات»)
+  const R1_REQUEST = "عايز ٢٥ شركة برمجيات في مصر";
+  const R1_UNDERSTANDING = {"decision":"plan","missing":[],"understanding_ar":"قائمة بخمس وعشرين شركة برمجيات في مصر مع بياناتها الأساسية المتاحة.","question_ar":"","options_ar":[],"cannot_ar":"","assumptions_ar":["سيتم جمع الشركات من قاعدة بيانات الشركات مع تحديد الدولة مصر والنشاط برمجيات","لم تُطلب بيانات الأشخاص العاملين في الشركات، لذلك لن تُضاف"],"no_repeat":false,"accepts_available":false,"people_of_companies":{"asked":false,"title_ar":"","per_company":0,"per_company_text":"","companies_text":"٢٥ شركة","contact_kinds":[]},"steps":[{"key":"companies","title_ar":"شركات البرمجيات","platform":"companies","capability":"companies.search","deliver":true,"count":{"total":25,"all":false},"topic":"شركات برمجيات في مصر","search_terms":["شركة برمجيات","تطوير برمجيات","تطوير تطبيقات","حلول برمجية","software company","software development"],"country":"مصر","order":"any"}]};
+  const R1_CONDITIONS = {"conditions":[{"key":"industries","values":["Software Development"],"said":"شركة برمجيات"},{"key":"headquarters_countries","values":["Egypt"],"said":"في مصر"}]};
+  const R1_TOOL_CHOICE = {"options":[{"endpoint_id":"getleadsio.companies.search","params_json":"{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"Software Development\"]},\"limit\":5000}","cursor_input":"offset","more_params_json":["{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"IT System Custom Software Development\"]},\"limit\":5000}","{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"Mobile Computing Software Products\"]},\"limit\":5000}","{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"IT Services and IT Consulting\"]},\"limit\":5000}"],"conditions_not_carried":[],"why":"بحث الشركات حسب الدولة (مصر) وقطاع تطوير البرمجيات، ثم قطاعات قريبة لاستكمال العدد المطلوب.","filter_ties":[{"key":"headquarters_countries","value":"Egypt","said":"في مصر","label_ar":"مصر"},{"key":"industries","value":"Software Development","said":"شركات برمجيات","label_ar":"تطوير البرمجيات"}]}],"unit_noun":"شركة"};
+  const REQ = MANIFEST.entries[0].contract.request;
+  const step = R1_UNDERSTANDING.steps[0];
+  const anchors = [step.title_ar, step.topic, step.country, ...step.search_terms];
+  const industryAnchors = [step.title_ar, step.topic, ...step.search_terms];
+  const ownEG = tie("headquarters_countries", "Egypt", "في مصر", "مصر");
+  const ownSWPlural = tie("industries", "Software Development", "شركات برمجيات", "تطوير البرمجيات");
+  const condEG = tie("headquarters_countries", "Egypt", "في مصر", "");
+  const condSW = tie("industries", "Software Development", "شركة برمجيات", "");
+  const tieWith = (filters: Row, ties: ReturnType<typeof tie>[], conditionTies: ReturnType<typeof tie>[]) => tieFundedFilters(filters, ties, [R1_REQUEST], REQ, anchors, industryAnchors, conditionTies);
+
+  it("(1) the exact R1 transcript replayed offline → plan_ready, exactly 1 paid send with {Egypt, Software Development}, the same filters in the saved scope", async () => {
+    const world = await plan({ request: R1_REQUEST, understanding: R1_UNDERSTANDING, conditions: R1_CONDITIONS, toolChoice: R1_TOOL_CHOICE });
+    expect(world.mission().status, world.logs.join("\n")).toBe("plan_ready");
+    expect(sentFilters(world)).toEqual([{ headquarters_countries: ["Egypt"], industries: ["Software Development"] }]);
+    expect((await savedScope(world))?.schedule.params.filters).toEqual({ headquarters_countries: ["Egypt"], industries: ["Software Development"] });
+    expect(skipOf(world)).toBeNull();
+  });
+
+  it("(1) pure: the R1 ties + the conditions call's located ties → {Egypt, Software Development}, the industry labelled with the customer's own words", () => {
+    expect(tieWith({ headquarters_countries: ["Egypt"], industries: ["Software Development"] }, [ownEG, ownSWPlural], [condSW, condEG]))
+      .toEqual({ sent: { headquarters_countries: ["Egypt"], industries: ["Software Development"] }, held: {}, sentLabels: { headquarters_countries: "في مصر", industries: "شركة برمجيات" }, heldLabels: {} });
+  });
+
+  it("(2) the tool choice ADDS an industry the conditions call never stated (IT Services, first in its list, own tie not located) → never sent, only held; Software Development sent", async () => {
+    const choice = { options: [{ ...R1_TOOL_CHOICE.options[0], params_json: JSON.stringify({ filters: { headquarters_countries: ["Egypt"], industries: [IT_SERVICES, "Software Development"] }, limit: 5000 }),
+      filter_ties: [...R1_TOOL_CHOICE.options[0].filter_ties, tie("industries", IT_SERVICES, "شركات تقنية", "خدمات تقنية")] }] };
+    const world = await plan({ request: R1_REQUEST, understanding: R1_UNDERSTANDING, conditions: R1_CONDITIONS, toolChoice: choice });
+    expect(sentFilters(world)).toEqual([{ headquarters_countries: ["Egypt"], industries: ["Software Development"] }]);
+    expect(JSON.stringify(world.sends)).not.toContain(IT_SERVICES);
+    expect(tieWith({ headquarters_countries: ["Egypt"], industries: [IT_SERVICES, "Software Development"] }, [ownEG, tie("industries", IT_SERVICES, "شركات تقنية"), ownSWPlural], [condSW, condEG]))
+      .toMatchObject({ sent: { industries: ["Software Development"] }, held: { industries: [IT_SERVICES] } });
+  });
+
+  it("(3) a conditions-call value that differs from the tool-choice value (IT Services vs Software Development) → no admission: untied", () => {
+    expect(tieWith({ headquarters_countries: ["Egypt"], industries: ["Software Development"] }, [ownEG, ownSWPlural], [tie("industries", IT_SERVICES, "شركة برمجيات", ""), condEG]))
+      .toEqual({ untied: "industries" });
+  });
+
+  it("(4) a conditions-call said that is not located (the plural wording) → condition_unlocated hand-over, unchanged: 0 provider sends, nothing charged", async () => {
+    const conditions = { conditions: [{ key: "industries", values: ["Software Development"], said: "شركات برمجيات" }, R1_CONDITIONS.conditions[1]] };
+    const world = await plan({ request: R1_REQUEST, understanding: R1_UNDERSTANDING, conditions, toolChoice: R1_TOOL_CHOICE });
+    expect(skipOf(world)).toBe("condition_unlocated");
+    expect(world.sends).toEqual([]);
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
+  });
+
+  it("(5) an industry fallback quote located in the customer's text but outside the industry anchors («عايز») → not admitted: untied", () => {
+    expect(tieWith({ headquarters_countries: ["Egypt"], industries: ["Software Development"] }, [ownEG, ownSWPlural], [tie("industries", "Software Development", "عايز", ""), condEG]))
+      .toEqual({ untied: "industries" });
+  });
+
+  it("(6) a fallback quote overlapping the country's span («برمجيات في مصر» vs «في مصر») → the overlap rule holds: untied", () => {
+    expect(tieWith({ headquarters_countries: ["Egypt"], industries: ["Software Development"] }, [ownEG, ownSWPlural], [tie("industries", "Software Development", "برمجيات في مصر", ""), condEG]))
+      .toHaveProperty("untied");
+  });
+
+  it("(7) a located own tie wins over an earlier value's fallback: the same pick as with no conditions ties (Software Development, never the fallback's Custom Software)", () => {
+    const filters = { headquarters_countries: ["Egypt"], industries: [CUSTOM, "Software Development"] };
+    const ties = [ownEG, tie("industries", CUSTOM, "برمجة مخصصة", "برمجيات مخصصة"), tie("industries", "Software Development", "برمجيات", "برمجيات")];
+    const before = tieWith(filters, ties, []);
+    expect(before).toMatchObject({ sent: { industries: ["Software Development"] }, held: { industries: [CUSTOM] } });
+    expect(tieWith(filters, ties, [tie("industries", CUSTOM, "شركة برمجيات", ""), condEG])).toEqual(before);
   });
 });
