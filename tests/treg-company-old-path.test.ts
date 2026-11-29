@@ -156,6 +156,8 @@ const peoplePage = { data: { people: [{ full_name: "Person One", job_title: "CTO
 interface OldPathWorld {
   request?: string; answer?: string | null; understanding?: unknown; steps: Parameters<typeof createFakeDriver>[0];
   answers?: Record<string, (o: TregCallOptions) => TregCallResult>; conditions?: unknown[] | null; store?: ReturnType<typeof createMemoryStore>; id?: string; failReserve?: boolean;
+  /** D-0327: the planner's conditions answer and funded tool-choice answer, verbatim (default: derived from `conditions`; no tool choice) */
+  asked?: unknown; toolChoice?: unknown;
 }
 async function oldPath(w: OldPathWorld) {
   const store = w.store ?? createMemoryStore();
@@ -179,7 +181,8 @@ async function oldPath(w: OldPathWorld) {
   const asked = (w.conditions === null ? null : (w.conditions ?? CONDITIONS) as Array<{ key: string; values?: string[] }>);
   const conditionsAnswer = asked ? { conditions: asked.map((c) => ({ key: c.key, values: c.values ?? [], said: SAID_OF[c.key] ?? "", ...(c.key === "company_size" ? { min: 51, max: 200 } : {}) })) } : null;
   const model = vi.fn(async ({ tool }: { tool: { name: string } }) => (tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(w.understanding ?? understandingOf())), costUsd: 0.001 }
-    : tool.name === "requested_conditions" && conditionsAnswer ? { input: conditionsAnswer, costUsd: 0 } : null));
+    : tool.name === "requested_conditions" && (w.asked !== undefined || conditionsAnswer) ? { input: w.asked !== undefined ? w.asked : conditionsAnswer, costUsd: 0 }
+    : tool.name === "tool_choice" && w.toolChoice !== undefined ? { input: w.toolChoice, costUsd: 0 } : null));
   const deps = {
     store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps), recorder: rec.recorder, commit: rec.commit, call: call as never,
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
@@ -278,8 +281,9 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
     expect(w.mission.question_ar).not.toContain("موظف");
     expect(w.mission.summary_ar ?? "").not.toContain("تعذّر");
     expect(w.events.some((e) => e.kind === "result")).toBe(false);
-    // the tomba call carries the size input by its catalog name; industry and country inputs carry other names → «مش متأكدين منه», never assumed
-    expect(w.mission.question_ar).toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+    // D-0327 Rule 3: the size the customer wrote is a number-range condition, kept unverified by the funded hand-over → «مش متأكدين منه» even when the saved call carries the same size;
+    // industry and country inputs carry other names → «مش متأكدين منه», never assumed
+    expect(w.mission.question_ar).toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_UNCERTAIN}`);
     expect(w.mission.question_ar).toContain(`${PR5_COPY.KINDS.industry}: ${PR5_COPY.B6_STATUS_UNCERTAIN}`);
     expect(w.mission.question_ar!.startsWith(PR5_COPY.B6_QUESTION_TITLE_PARTIAL)).toBe(true);
   });
@@ -316,7 +320,8 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
   });
 
   it.each([
-    ["matching size", { include: ["51-200"] }, PR5_COPY.B6_STATUS_APPLIED],
+    // D-0327 Rule 3: our size mapping is never proof, so even a matching saved size shows «مش متأكدين منه»
+    ["matching size", { include: ["51-200"] }, PR5_COPY.B6_STATUS_UNCERTAIN],
     ["wrong size (201–500)", { include: ["201-500"] }, PR5_COPY.B6_STATUS_UNCERTAIN],
     ["missing size", null, PR5_COPY.B6_STATUS_UNCERTAIN],
   ])("pin (D-0313 P0-3) through planning → render → answer → card: %s shows the true status, and the recipe carries the same status", async (_case, sizeFilter, status) => {
@@ -327,7 +332,9 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
     const after = await oldPath({ store: first.store, id: first.mission.id, answer: view.questionOptionsAr[0], steps: [], answers: {} });
     expect(after.mission.status).toBe("plan_ready");
     const stage = (after.mission.plan as { stages: Array<{ recovery_conditions?: { applied: string[]; waived: string[] } }> }).stages[0];
-    expect(status === PR5_COPY.B6_STATUS_APPLIED ? stage.recovery_conditions?.applied : stage.recovery_conditions?.waived).toContain("company_size");
+    // D-0327: every case is «مش متأكدين منه», so the size is always in the recipe's waived list, never applied
+    expect(stage.recovery_conditions?.waived).toContain("company_size");
+    expect(stage.recovery_conditions?.applied ?? []).not.toContain("company_size");
   });
 
   it("pin (D-0317 P0-B) the reviewer's chain: an EXCLUSION-ONLY size wire → option text, resume card recovery_conditions, approval, execution and settlement never show «اتطبق» for size nor applied=[\"company_size\"]", async () => {
@@ -501,5 +508,62 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
     const choice = JSON.parse((await w.store.getFile(w.mission.id, RECOVERY_CHOICE_PATH))!);
     expect(view.questionOptionsAr.map((t) => t.replace(/\s+/g, " ").trim())).toEqual(choice.options.map((o: { label: string }) => o.label));
     expect(buildRecoveryChoice).toBeTypeOf("function");
+  });
+});
+
+/* ───────────── PR-6 fix 1 (D-0327): no number-range filter in a paid search; every hand-over keeps the size unverified; the fallback never claims it ───────────── */
+describe("D-0327: size requests never reach a paid search; the fallback card, recipe, approval and settlement never mark the size applied", () => {
+  const ind = { key: "industries", values: ["Software Development"], said: "برمجيات" };
+  const eg = { key: "headquarters_countries", values: ["Egypt"], said: "مصر" };
+  const counted = (total: number) => understandingOf([{ ...companiesStep, count: { total, all: false } }]);
+  const fundedChoice = (filters: Record<string, unknown>, ties: unknown[]) => ({ options: [{ endpoint_id: "getleadsio.companies.search", params: { filters, limit: 25, offset: 0 }, filter_ties: ties }] });
+  const cases: Array<[string, { request: string; asked: unknown; count?: number; toolChoice?: unknown; wire: string }]> = [
+    ["(a) PR-5 51–200 with BOTH answers 201–500", { request: EXACT, asked: { conditions: [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١ لـ٢٠٠ موظف" }] },
+      toolChoice: fundedChoice({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [{ key: "company_size", value: "201 to 500", said: "من ٥١ لـ٢٠٠ موظف", label_ar: "حجم" }]), wire: "201-500" }],
+    ["(b) min 51 / max null (the model's lower-only reading)", { request: EXACT, asked: { conditions: [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١ لـ٢٠٠ موظف", min: 51, max: null }] }, wire: "201-500" }],
+    ["(c) the split records («من ٥١» + «لـ٢٠٠ موظف»)", { request: EXACT, asked: { conditions: [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١", min: 51, max: null }, { key: "company_size", values: ["201 to 500"], said: "لـ٢٠٠ موظف", min: 200, max: null }] }, wire: "201-500" }],
+    ["(d) the clipped «من ٥١»", { request: EXACT, asked: { conditions: [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١", min: 51, max: null }] }, wire: "201-500" }],
+    ["(e) «٥٠ شركة … من ١١ لـ٥٠» clipped «من ١١»", { request: "عايز ٥٠ شركة برمجيات في مصر من ١١ لـ٥٠ موظف", count: 50, asked: { conditions: [ind, eg, { key: "company_size", values: ["51 to 200"], said: "من ١١", min: 11, max: null }] }, wire: "51-200" }],
+    ["(f) condition_unbound + the clipped size (the tool choice drops the country)", { request: EXACT, asked: { conditions: [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١", min: 51, max: null }] },
+      toolChoice: fundedChoice({ industries: ["Software Development"], company_size: ["201 to 500"] }, [{ key: "industries", value: "Software Development", said: "برمجيات", label_ar: "برمجيات" }, { key: "company_size", value: "201 to 500", said: "من ٥١", label_ar: "حجم" }]), wire: "201-500" }],
+    ["(g) size omitted by BOTH calls while 51 and 200 are in the text", { request: EXACT, asked: { conditions: [ind, eg] },
+      toolChoice: fundedChoice({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [{ key: "industries", value: "Software Development", said: "برمجيات", label_ar: "برمجيات" }, { key: "headquarters_countries", value: "Egypt", said: "مصر", label_ar: "مصر" }]), wire: "51-200" }],
+    ["(h) «شركات صغيرة» (digit-free size words)", { request: "عايز ٢٥ شركة برمجيات صغيرة في مصر", asked: { conditions: [ind, eg, { key: "company_size", values: ["11 to 50"], said: "صغيرة" }] }, wire: "11-50" }],
+  ];
+  it.each(cases)("refuse %s → 0 funded sends; the size stored unverified; the card shows «حجم الشركة: مش متأكدين منه»; recipe, resume card, approval and settlement never apply it", async (name, c) => {
+    const id = `msn_d0327_${name.slice(1, 2)}`;
+    const filters = { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, company_size: { include: [c.wire] } };
+    const first = await oldPath({ id, request: c.request, understanding: c.count ? counted(c.count) : undefined, asked: c.asked, toolChoice: c.toolChoice, conditions: null,
+      steps: [tombaCall(filters)], answers: { [TOMBA]: () => tregResult(companiesPage("Sized"), 0.000178) } });
+    expect(first.sent.some((endpoint) => endpoint.startsWith("getleadsio."))).toBe(false);
+    // the funded route really ran and handed over by a D-0327 stop (never an untested path)
+    const skip = first.events.map((e) => Object.keys((e as { counts?: Record<string, number> }).counts ?? {}).find((k) => k.startsWith("skip_"))).find(Boolean);
+    expect(["skip_number_unexplained", "skip_range_condition"]).toContain(skip);
+    const stored = JSON.parse((await first.store.getFile(id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[]; unverified?: boolean }>;
+    expect(stored.find((s) => s.key === "company_size")).toMatchObject({ values: [], unverified: true });
+    expect(first.mission.status).toBe("needs_input");
+    expect(first.mission.question_ar).toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_UNCERTAIN}`);
+    expect(first.mission.question_ar).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+    const choice = JSON.parse((await first.store.getFile(id, RECOVERY_CHOICE_PATH))!);
+    expect(choice.options[0].applied).not.toContain("company_size");
+    expect(choice.options[0].waived).toContain("company_size");
+    const view = customerMissionView({ mission: first.mission as never, requestText: first.mission.request_text, events: [] });
+    const after = await oldPath({ store: first.store, id, answer: view.questionOptionsAr[0], steps: [], answers: { [TOMBA]: () => tregResult(companiesPage("Sized"), 0.000178) } });
+    expect(after.mission.status).toBe("plan_ready");
+    const plan = after.mission.plan as { stages: Array<{ recovery_conditions?: { applied: string[]; waived: string[] } }> };
+    expect(plan.stages[0].recovery_conditions?.applied).not.toContain("company_size");
+    const approval = await approveMission(after.money.client, { id, user_id: USER_ID, plan: after.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    await after.store.updateMission(id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    after.money.bindDeliveryMissions({ get: (mid) => after.store.missions.get(mid), park: (mid, due) => Object.assign(after.store.missions.get(mid)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await after.store.claimMission(`worker-${id}`, 120);
+    if (!claimed) throw new Error("worker did not claim");
+    await runExecution(after.deps as never, claimed);
+    const done = (await after.store.getMission(id))!;
+    expect(done.status).toBe("completed");
+    expect(after.sent.some((endpoint) => endpoint.startsWith("getleadsio."))).toBe(false);
+    const settled = done.plan as { stages: Array<{ recovery_conditions?: { applied: string[] } }> } | null;
+    expect(settled?.stages[0]?.recovery_conditions?.applied ?? []).not.toContain("company_size");
+    expect(JSON.stringify(done)).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
   });
 });

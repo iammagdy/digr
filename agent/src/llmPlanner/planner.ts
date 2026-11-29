@@ -32,7 +32,7 @@ import { effectiveChargeUsd } from "../asyncTreg";
 import { canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
 import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
 import { validateInputShape } from "../tools";
-import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, CONDITIONS_RANGE_NOTE, CONDITIONS_SYSTEM, CONDITIONS_TOOL, conditionsSchema, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
+import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, CONDITIONS_SYSTEM, CONDITIONS_TOOL, conditionsSchema, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
 import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../../src/lib/agentMission/refusal";
 import { REVIEW_SYSTEM, reviewPrompt, formatJudgeRowText } from "../review";
 import { getCircuitBreaker } from "../../../src/lib/treg/circuitBreaker";
@@ -141,9 +141,7 @@ export interface LlmPlannerInput {
 /** D-0308 R1: the values held on the first paid send, offered to the customer by name; the digest binds the exact offered set. */
 export interface FundedOffer { label: string; held: Record<string, string[]>; digest: string }
 /** D-0304 C: the conditions the customer asked for, as the funded tool choice mapped them onto the reviewed filters (key + the catalog's own names), for the old path's closed question. */
-export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0317 P0-A: a number-range condition proven against the digits of its own quote: the tool choice must carry exactly `values` */ rangeProven?: boolean;
-  /** D-0320 item 4: asked, but its value is not proven (a failed range proof, words not in the customer's text, or a number left unexplained): no value, never proof of «اتطبق» */ unverified?: true;
-  /** D-0323 (planner only, never persisted): the non-null min/max of a PROVEN number-range condition, each one occurrence it accounts for */ provenBounds?: number[] }
+export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0320 item 4 / D-0327: asked, but its value is not ours to claim (a number-range condition, words not in the customer's text, or a number the customer wrote that is not the count): no value, never proof of «اتطبق» */ unverified?: true }
 export const fundedOfferDigest = (held: Record<string, string[]>): string =>
   paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
@@ -169,9 +167,9 @@ export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "peopl
   | "filter_unverified" | "filter_invalid" | "count_unavailable" | "filter_untied" | "sample_unavailable" | "no_step_served"
   /* D-0313 P0-1: a condition the customer asked for is not bound to the paid send, or the conditions could not be read */
   | "condition_unbound" | "conditions_unavailable" | "condition_unlocated"
-  /* D-0317 P0-A: a number-range condition whose chosen values are not proven to mean the customer's own numbers */
-  | "condition_range_unproven"
-  /* D-0323 + D-0325 A1: a number the customer wrote that no count, proven range bound or sent value accounts for (every occurrence counted) */
+  /* D-0327 Rule 1: a condition on a number-range filter (a paid company search never carries one) */
+  | "range_condition"
+  /* D-0327 Rule 2: a number the customer wrote other than ONE occurrence of the structured count */
   | "number_unexplained";
 
 /** Asked when the model's own question cannot be shown as it wrote it. */
@@ -935,7 +933,17 @@ function supportedFundedFilter(value: unknown, type: string): boolean {
 }
 
 /** A selected funded choice is final for this turn. No ordinary probe or alternative inherits its authority. */
+/**
+ * D-0327 Rule 3: EVERY hand-over of the funded route (whatever its branch) keeps a number-range condition with no value (unverified), and adds the size that way when the customer wrote a number
+ * other than one occurrence of the count; the fallback option, saved recipe, resume card, approval and settlement can then never mark it applied from our mapping.
+ */
 async function planFundedCompany(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
+  const routed = await fundedCompanyRoute(input, understanding, deps, cost);
+  if (!("skip" in routed) || routed.requestedConditions === undefined) return routed;
+  return { ...routed, requestedConditions: unverifiedRangesOnHandOver(input, understanding.steps[0], routed.requestedConditions) };
+}
+
+async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
   const step = understanding.steps[0];
   const probe = deps.fundedProbe;
   if (!probe) return { skip: "no_probe" };
@@ -955,11 +963,17 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
   // D-0313 P0-1 / D-0314: the asked conditions are read BEFORE the tool choice, in a call of their own over the reviewed filters of the serving row (never from the tool's answer)
   const filterRequest = eligible.map((e) => manifest.byId.get(e.id)?.contract.request as FundedRequestDescriptor | undefined).find((r) => Boolean(r?.filterKey && r.filterBindings));
   const asked = filterRequest ? await requestedConditionsOf(input, step, filterRequest, deps, cost) : null;
+  if (filterRequest) {
+    // D-0327 Rule 2 (a stop, not a proof): any number the customer wrote other than ONE occurrence of the count → the old path, 0 provider requests
+    if (numbersBeyondCount(customerSaidOf(input), step.count.total)) return { skip: "number_unexplained", requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) };
+    // D-0327 Rule 1: a condition on a number-range filter (digit-free size words included) → the old path, 0 provider requests
+    if (asked?.conditions.some((c) => rangeKeysOf(filterRequest).includes(c.key))) return { skip: "range_condition", requestedConditions: asked.conditions };
+  }
   const { options } = await chooseTools(step, null, deps, cost, true, eligible, true);
   const selected = options.find((option) => manifest.byId.get(option.endpoint.id)?.contract.role === "delivery");
   const contract = selected && manifest.byId.get(selected.endpoint.id)?.contract;
   // D-0320 6c: the conditions were read before the tool choice; a hand-over with no usable option keeps them (or the understanding's own when that call failed)
-  if (!selected || contract?.role !== "delivery") return { skip: "no_valid_option", ...(filterRequest ? { requestedConditions: handOverConditionsOf(input, step, asked?.conditions ?? understoodConditionsOf(step, filterRequest), filterRequest) } : {}) };
+  if (!selected || contract?.role !== "delivery") return { skip: "no_valid_option", ...(filterRequest ? { requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) } : {}) };
   const fail = (detail: string): LlmPlanResult => ({ kind: "cannot", detail, reason_ar: "", understanding, costUsd: cost.usd });
   let requestedConditions: FundedCondition[] = [];
   let held: Record<string, string[]> = {};
@@ -983,14 +997,13 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     delete params[sizeKey];
     delete params[offsetKey];
     // D-0313 P0-1 / D-0314: fail closed with 0 paid sends: an unreadable answer, a condition whose words are not in the customer's text, or (below) any unbound condition hands over, every condition kept
-    if (!asked || request !== filterRequest) return { skip: "conditions_unavailable", requestedConditions: handOverConditionsOf(input, step, understoodConditionsOf(step, request), request) };
+    if (!asked || request !== filterRequest) return { skip: "conditions_unavailable", requestedConditions: understoodConditionsOf(step, request) };
     requestedConditions = asked.conditions;
     if (asked.unlocated) return { skip: "condition_unlocated", requestedConditions };
-    if (asked.rangeUnproven) return { skip: "condition_range_unproven", requestedConditions };
     const canonical = canonicalFundedFilters(params[filterKey] as Record<string, unknown>, request);
     if (!canonical) return { skip: "filter_unverified", requestedConditions };
-    // D-0317 P0-A (iii): the tool choice carries EXACTLY the proven values of a number-range condition
-    if (!requestedConditions.every((c) => !c.rangeProven || sameValueSet(canonical[c.key], c.values ?? []))) return { skip: "condition_range_unproven", requestedConditions };
+    // D-0327 Rule 1: a paid company search never carries a number-range filter, even one the tool choice added on its own
+    if (Object.keys(canonical).some((key) => rangeKeysOf(request).includes(key))) return { skip: "range_condition", requestedConditions };
     // D-0308 R1: exactly ONE value per enumerated filter on the first paid send; every other value is held and offered by name
     const tied = tieFundedFilters(canonical, selected.ties ?? [], customerSaidOf(input), request, [step.title_ar, step.topic ?? "", step.country ?? "", ...(step.search_terms ?? [])],
       [step.title_ar, step.topic ?? "", ...(step.search_terms ?? [])]);
@@ -1011,10 +1024,8 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     }
     // D-0313 P0-1: EVERY asked condition is bound to the paid send (its filter carries an asked value) before any paid sample; one unbound → hand over, the condition kept
     if (!conditionsBound(requestedConditions, sentFilters, released ?? {})) return { skip: "condition_unbound", requestedConditions };
-    // D-0323 + D-0325 A1: every number OCCURRENCE the customer wrote is consumed by the count, a proven range bound or a sent value, before ANY provider send; one left → hand over, the size unverified
-    if (!numbersAccountedFor(customerSaidOf(input), step.count.total, requestedConditions, sentFilters, rangeKeysOf(request))) {
-      return { skip: "number_unexplained", requestedConditions: unverifiedRangesOf(requestedConditions, request) };
-    }
+    // D-0327 Rule 1, last check before the wire: no number-range filter (a widening pick included)
+    if (Object.keys(sentFilters).some((key) => rangeKeysOf(request).includes(key))) return { skip: "range_condition", requestedConditions };
     params[filterKey] = sentFilters;
   } else {
     const inputKey = result.matchInput;
@@ -1289,23 +1300,21 @@ function understoodConditionsOf(step: UnderstoodStep, request: FundedRequestDesc
  * D-0313 P0-1: THE ASKED CONDITIONS, read apart from the tool choice: one structured answer over the reviewed filters only. A condition is kept only when its words are located in the customer's own
  * text; an enumerated value is kept only in its reviewed spelling. The understanding's own country is always a condition. Null when the answer is unreadable (the request hands over).
  */
-async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodStep, request: FundedRequestDescriptor, deps: LlmPlannerDeps, cost: { usd: number }): Promise<{ conditions: FundedCondition[]; unlocated: boolean; rangeUnproven: boolean } | null> {
+async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodStep, request: FundedRequestDescriptor, deps: LlmPlannerDeps, cost: { usd: number }): Promise<{ conditions: FundedCondition[]; unlocated: boolean } | null> {
   const keys = Object.keys(request.filterBindings ?? {});
-  if (keys.length === 0) return { conditions: [], unlocated: false, rangeUnproven: false };
-  const rangeKeys = rangeKeysOf(request);
+  if (keys.length === 0) return { conditions: [], unlocated: false };
   const said = customerSaidOf(input);
   const filters = Object.fromEntries(keys.map((key) => {
     const values = request.filterContract?.[key]?.values;
     return [key, { column: request.filterContract?.[key]?.column ?? null, ...(Array.isArray(values) ? { values } : { free_text: true }) }];
   }));
-  const answer = await asker(deps, cost)(rangeKeys.length ? `${CONDITIONS_SYSTEM} ${CONDITIONS_RANGE_NOTE(rangeKeys)}` : CONDITIONS_SYSTEM, JSON.stringify({ customer_words: said, filters }), { name: CONDITIONS_TOOL, description: "The conditions the customer stated, on the listed filters.", schema: conditionsSchema(keys, rangeKeys) }, 1500);
+  const answer = await asker(deps, cost)(CONDITIONS_SYSTEM, JSON.stringify({ customer_words: said, filters }), { name: CONDITIONS_TOOL, description: "The conditions the customer stated, on the listed filters.", schema: conditionsSchema(keys) }, 1500);
   if (!isObj(answer) || !Array.isArray(answer.conditions)) return null;
   const text = said.map(foldForSpan).join("\u0001");
   const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
   const out = new Map<string, FundedCondition>();
   let unlocated = false;
-  let rangeUnproven = false;
-  // D-0320 item 4: a key with ANY rejected mention (range proof failed, or words not located) keeps its identity but no value (sticky over a proven mention)
+  // D-0320 item 4: a key with ANY mention whose words are not located keeps its identity but no value (sticky)
   const rejected = new Set<string>();
   for (const c of answer.conditions) {
     if (!isObj(c) || typeof c.key !== "string" || !keys.includes(c.key)) return null;
@@ -1315,57 +1324,42 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
     const values = (Array.isArray(c.values) ? c.values : []).filter((v): v is string => typeof v === "string" && v.trim() !== "")
       .flatMap((v) => (Array.isArray(verified) ? verified.filter((x) => fold(x) === fold(v)) : [v.trim()]));
     const prior = out.get(c.key);
-    // D-0317 P0-A: a number-range filter: the chosen values must mean the customer's own numbers (proven without words)
-    const range = rangeKeys.includes(c.key) && typeof c.said === "string" ? rangeProofOf(c.said, c.min, c.max, values, rangeValuesOf(verified)!) : "none";
-    if (range === "unproven") { rangeUnproven = true; rejected.add(c.key); }
-    const bounds = range === "proven" ? [c.min, c.max].filter((b): b is number => typeof b === "number" && Number.isFinite(b)) : [];
-    out.set(c.key, { key: c.key, names: conditionNamesOf(c.key, request), values: [...new Set([...(prior?.values ?? []), ...values])],
-      ...(range === "proven" || prior?.rangeProven ? { rangeProven: true, provenBounds: [...(prior?.provenBounds ?? []), ...bounds] } : {}) });
+    out.set(c.key, { key: c.key, names: conditionNamesOf(c.key, request), values: [...new Set([...(prior?.values ?? []), ...values])] });
   }
   for (const key of rejected) out.set(key, { key, names: conditionNamesOf(key, request), values: [], unverified: true });
   for (const u of understoodConditionsOf(step, request)) if (!out.has(u.key)) out.set(u.key, u);
-  return { conditions: [...out.values()], unlocated, rangeUnproven };
-}
-
-/** The same set of reviewed values (a single string counts as a one-value list). */
-function sameValueSet(sent: unknown, values: ReadonlyArray<string>): boolean {
-  const list = (Array.isArray(sent) ? sent : sent === undefined ? [] : [sent]).filter((x): x is string => typeof x === "string");
-  const a = new Set(list), b = new Set(values);
-  return list.length > 0 && a.size === b.size && [...a].every((x) => b.has(x));
+  return { conditions: [...out.values()], unlocated };
 }
 
 /** The number-range filters of a reviewed row (every allowed value a plain number range). */
 const rangeKeysOf = (request: FundedRequestDescriptor): string[] => Object.keys(request.filterBindings ?? {}).filter((key) => rangeValuesOf(request.filterContract?.[key]?.values) !== null);
 
-/**
- * D-0323 + D-0325 A1: every number OCCURRENCE in the customer's text (the same list the quotes are located in; shared digit normalizer) is consumed, each by ONE role:
- * the structured count consumes one occurrence of `count.total`; a PROVEN number-range condition one occurrence of each of its bounds; a bound non-range filter as many occurrences of a number
- * as that number appears in the values actually SENT for it. Any occurrence left → false (hand over). Numbers only: no words are read.
- */
-function numbersAccountedFor(said: ReadonlyArray<string>, total: number | null, conditions: ReadonlyArray<FundedCondition>, sent: Record<string, unknown>, rangeKeys: ReadonlyArray<string>): boolean {
-  const numbersOf = (text: string): number[] => (normalizeDigits(text).match(/\d+/g) ?? []).map(Number);
-  const left = new Map<number, number>();
-  for (const n of said.flatMap(numbersOf)) left.set(n, (left.get(n) ?? 0) + 1);
-  const consume = (n: number) => { const k = left.get(n) ?? 0; if (k <= 1) left.delete(n); else left.set(n, k - 1); };
-  if (typeof total === "number" && Number.isSafeInteger(total) && total > 0) consume(total);
-  for (const c of conditions) {
-    if (rangeKeys.includes(c.key)) { if (c.rangeProven) for (const b of c.provenBounds ?? []) consume(b); continue; }
-    const v = sent[c.key];
-    for (const x of (Array.isArray(v) ? v : v === undefined ? [] : [v])) if (typeof x === "string") for (const n of numbersOf(x)) consume(n);
-  }
-  return left.size === 0;
+/** D-0327 Rule 2: a number in the customer's words (shared digit normalizer) other than ONE occurrence of the structured count. Numbers only: no words are read, no bounds are kept. */
+function numbersBeyondCount(said: ReadonlyArray<string>, total: number | null): boolean {
+  const numbers = said.flatMap((text) => (normalizeDigits(text).match(/\d+/g) ?? []).map(Number));
+  const at = typeof total === "number" && Number.isSafeInteger(total) && total > 0 ? numbers.indexOf(total) : -1;
+  if (at >= 0) numbers.splice(at, 1);
+  return numbers.length > 0;
 }
 
-/** D-0323 on a hand-over before the tool's values are known (no option, conditions unreadable): a number the customer wrote that no count or proven bound accounts for keeps the size as an unverified condition (never dropped silently). */
-const handOverConditionsOf = (input: LlmPlannerInput, step: UnderstoodStep, conditions: FundedCondition[], request: FundedRequestDescriptor): FundedCondition[] =>
-  numbersAccountedFor(customerSaidOf(input), step.count.total, conditions, {}, rangeKeysOf(request)) ? conditions : unverifiedRangesOf(conditions, request);
+/** D-0327: the number-range filters of the reviewed delivery rows (catalog metadata only), each with its catalog names. */
+function reviewedRangeFilters(): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const member of getValidatedAdditions().byId.values()) {
+    const request = member.contract?.role === "delivery" ? member.contract.request as FundedRequestDescriptor | undefined : undefined;
+    if (request?.filterBindings) for (const key of rangeKeysOf(request)) if (!out.has(key)) out.set(key, conditionNamesOf(key, request));
+  }
+  return out;
+}
 
-/** D-0323: on an unexplained number every number-range condition keeps its identity with no value (unverified); with none asked, the size filter is added that way. */
-function unverifiedRangesOf(conditions: ReadonlyArray<FundedCondition>, request: FundedRequestDescriptor): FundedCondition[] {
-  const rangeKeys = rangeKeysOf(request);
-  const out = conditions.map((c) => (rangeKeys.includes(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const } : c));
-  const size = Object.keys(request.filterBindings ?? {}).find((k) => CONDITION_KIND_OF_FILTER[k] === "company_size");
-  if (!out.some((c) => rangeKeys.includes(c.key)) && size) out.push({ key: size, names: conditionNamesOf(size, request), values: [], unverified: true });
+/** D-0327 Rule 3: a number-range condition keeps its identity with no value (unverified); with none asked and a number beyond the count in the customer's words, the size is added that way. */
+function unverifiedRangesOnHandOver(input: LlmPlannerInput, step: UnderstoodStep | undefined, conditions: ReadonlyArray<FundedCondition>): FundedCondition[] {
+  const ranges = reviewedRangeFilters();
+  const out: FundedCondition[] = conditions.map((c) => (ranges.has(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const } : c));
+  if (!out.some((c) => ranges.has(c.key)) && numbersBeyondCount(customerSaidOf(input), step?.count.total ?? null)) {
+    const size = [...ranges.keys()].find((key) => CONDITION_KIND_OF_FILTER[key] === "company_size");
+    if (size) out.push({ key: size, names: ranges.get(size)!, values: [], unverified: true });
+  }
   return out;
 }
 
@@ -1379,28 +1373,6 @@ function rangeValuesOf(values: unknown): Map<string, [number, number]> | null {
     out.set(value, [Number(m[1]), m[3] ? Number.POSITIVE_INFINITY : Number(m[2])]);
   }
   return out;
-}
-
-/**
- * D-0317 P0-A: proves, without reading any word, that a number-range condition's chosen values mean the customer's own numbers.
- * "none": the quote carries no digit (the model mapping stands). "proven": (i) every non-null min/max is one of the numbers in the quote (shared digit normalizer),
- * at least one of them is given; D-0320: by the count of DISTINCT numbers in the quote: one → that number bounds one side; two → BOTH bounds, exactly those two, low below high; three or more → unproven; and (ii) every chosen value (none chosen: "none", the bind check hands over) lies inside [min−1, max+1] (an open side has no bound). Anything else is "unproven" (hand-over, the condition kept).
- */
-function rangeProofOf(said: string, min: unknown, max: unknown, values: ReadonlyArray<string>, ranges: ReadonlyMap<string, [number, number]>): "none" | "proven" | "unproven" {
-  const quoted = [...new Set((normalizeDigits(said).match(/\d+/g) ?? []).map(Number))];
-  if (quoted.length === 0) return "none";
-  // no reviewed value: nothing is sent for it, the bind check hands over (condition_unbound)
-  if (values.length === 0) return "none";
-  const bound = (v: unknown): number | null | undefined => (v === null || v === undefined ? null : typeof v === "number" && Number.isFinite(v) ? v : undefined);
-  const lo = bound(min), hi = bound(max);
-  if (lo === undefined || hi === undefined || (lo === null && hi === null) || quoted.length > 2) return "unproven";
-  if ((lo !== null && !quoted.includes(lo)) || (hi !== null && !quoted.includes(hi))) return "unproven";
-  // D-0320 items 1/2: a quote with two distinct numbers is proven only by BOTH bounds, each one of them, low below high (no partial proof)
-  if (quoted.length === 2 && (lo === null || hi === null || lo >= hi)) return "unproven";
-  return values.every((value) => {
-    const r = ranges.get(value);
-    return Boolean(r) && (lo === null || r![0] >= lo - 1) && (hi === null || r![1] <= hi + 1);
-  }) ? "proven" : "unproven";
 }
 
 /** Every asked condition is bound: its filter is on the paid send and every value sent for it is one the customer asked for (at least one). */
@@ -1457,8 +1429,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   if (deps.accept && !deps.accept(u)) {
     const funded = await planFundedCompany(input, u, deps, cost);
     if (!("skip" in funded)) return funded;
-    // D-0323: the planner-only bounds never leave the planner
-    const kept = (funded.requestedConditions ?? []).map(({ provenBounds: _bounds, ...c }) => c);
+    const kept = funded.requestedConditions ?? [];
     return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip, ...(kept.length > 0 ? { requestedConditions: kept } : {}) };
   }
   deps.onUnderstanding?.(u);

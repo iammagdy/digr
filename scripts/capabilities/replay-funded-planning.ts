@@ -52,17 +52,19 @@ export interface OracleRun {
 
 /** THE ORACLE: written before any run, independent of what the model answers. */
 export const ORACLE: OracleRun[] = [
+  // D-0328: R1–R5 stay a five-in-a-row FUNDED proof on the same request with no number (D-0327: a size request is never served by the paid route; R12 pins it)
   ...[1, 2, 3, 4, 5].map((n) => ({
-    id: `R${n}`, required: true, request: "عايز ٢٥ شركة برمجيات في مصر عدد موظفيها من ٥١ لـ ٢٠٠",
+    id: `R${n}`, required: true, request: "عايز ٢٥ شركة برمجيات في مصر",
     expect: { kind: "funded" as const, route: "getleadsio.companies.search", rows: 25,
-      filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] },
+      filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"] },
       // D-0300: «شركة برمجيات» is the customer's general word for software companies; custom-software firms are software companies.
-      accept: { industries: { required: ["Software Development"], allowed: ["Software Development", "IT System Custom Software Development"] } } },
+      accept: { industries: { required: ["Software Development"], allowed: ["Software Development", "IT System Custom Software Development"] } },
+      never: { industries: ["IT Services and IT Consulting"] } },
   })),
+  // D-0327: the revenue-with-digits request and the size request (R12) go to the old path with 0 funded sends
   ...[6, 7].map((n) => ({
     id: `R${n}`, required: false, request: "عايز ١٥ شركة خدمات مالية في السعودية في الرياض إيراداتها من ١٠ لـ ٥٠ مليون دولار",
-    expect: { kind: "funded" as const, route: "getleadsio.companies.search", rows: 15,
-      filters: { headquarters_countries: ["Saudi Arabia"], industries: ["Financial Services"], headquarters_cities: ["Riyadh"], revenue: ["$10M to <$50M"] } },
+    expect: { kind: "handover" as const, reasons: ["number_unexplained"] },
   })),
   ...[8, 9].map((n) => ({
     id: `R${n}`, required: false, request: "هات بيانات شركة stripe.com",
@@ -75,10 +77,8 @@ export const ORACLE: OracleRun[] = [
   // PR-5 (D-0305, D-0306, D-0308 R1): REQUIRED single real runs
   {
     id: "R12", required: true, request: "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف",
-    expect: { kind: "funded" as const, route: "getleadsio.companies.search", rows: 25,
-      filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] },
-      accept: { industries: { required: ["Software Development"], allowed: ["Software Development", "IT System Custom Software Development"] } },
-      sentCount: { industries: 1 }, never: { industries: ["IT Services and IT Consulting"] } },
+    // D-0327: the exact live wording carries a size → the old path, 0 funded sends
+    expect: { kind: "handover" as const, reasons: ["number_unexplained", "range_condition"] },
   },
   {
     id: "R13", required: true, request: "عايز ٢٥ شركة برمجيات وشركات خدمات مالية في مصر",

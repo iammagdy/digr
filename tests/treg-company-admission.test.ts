@@ -51,7 +51,8 @@ const LIVE_COLUMNS = [
   column("company_founded_year", "co_founded", "date", ["founded_year_min"]),
 ];
 
-const EGYPT_SOFTWARE = { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] };
+// D-0327: a paid company search never carries a number-range filter (company_size); the scenarios search by country and industry only
+const EGYPT_SOFTWARE = { headquarters_countries: ["Egypt"], industries: ["Software Development"] };
 type Row = Record<string, unknown>;
 const company = (i: number, over: Row = {}): Row => ({
   org_domain: `firm-${i}.example`, co_name: `Firm ${i}`, current_company_industry: "Software Development",
@@ -68,7 +69,7 @@ const SAID: Record<string, { said: string; label_ar: string; min?: number | null
   "51 to 200": { said: "من ٥١ لـ ٢٠٠", label_ar: "من ٥١ إلى ٢٠٠", min: 51, max: 200 },
   "saudi arabia": { said: "السعودية", label_ar: "السعودية" },
   "it services and it consulting": { said: "خدمات تقنية", label_ar: "خدمات واستشارات تقنية" },
-  "$10m to <$50m": { said: "إيراداتها من ١٠ لـ ٥٠ مليون", label_ar: "إيرادات متوسطة" },
+  "$10m to <$50m": { said: "إيراداتها متوسطة", label_ar: "إيرادات متوسطة" },
 };
 const tiesOf = (filters: unknown) => Object.entries(filters && typeof filters === "object" ? filters as Record<string, unknown> : {}).flatMap(([key, value]) =>
   (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string").map((v) => ({ key, value: v, said: SAID[v.trim().toLowerCase()]?.said ?? "", label_ar: SAID[v.trim().toLowerCase()]?.label_ar ?? "" })));
@@ -155,7 +156,7 @@ async function plan(options: WorldOptions = {}) {
   const rows = options.rows ?? 25;
   const filters = options.filters ?? EGYPT_SOFTWARE;
   const id = options.missionId ?? "msn_company_tools";
-  const mission = newMission({ id, user_id: USER_ID, status: "planning", request_text: options.request ?? `عايز ${rows} شركة برمجيات في مصر عدد موظفيها من ٥١ لـ ٢٠٠`, ...(options.answer ? { answer_text: options.answer } : {}) });
+  const mission = newMission({ id, user_id: USER_ID, status: "planning", request_text: options.request ?? `عايز ${rows} شركة برمجيات في مصر`, ...(options.answer ? { answer_text: options.answer } : {}) });
   const store = options.store ?? createMemoryStore();
   store.missions.set(id, mission);
   const money = options.money ?? fakeMoneyClient({ balance: options.balance });
@@ -405,8 +406,8 @@ describe("N — the filter contract is frozen data; wire values are the verified
   });
 
   it("sends and saves the verified spelling of the model's values", async () => {
-    const world = await plan({ toolChoice: { options: [option({ filters: { industries: ["software development"], headquarters_countries: [" egypt "], company_size: "51 TO 200" }, limit: 5000 }, { cursor_input: "offset" })] } });
-    const canonical = { industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: "51 to 200" };
+    const world = await plan({ toolChoice: { options: [option({ filters: { industries: ["software development"], headquarters_countries: [" egypt "] }, limit: 5000 }, { cursor_input: "offset" })] } });
+    const canonical = { industries: ["Software Development"], headquarters_countries: ["Egypt"] };
     expect(world.mission().status).toBe("plan_ready");
     expect(world.sends[1].params).toEqual({ filters: canonical });
     expect(world.sends[2].params).toEqual({ filters: canonical, limit: 10, offset: 0 });
@@ -657,7 +658,7 @@ describe("D — every delivered row matches the approved filters (P0-1)", () => 
   it.each([
     ["the reviewer's Jordan replay", { company_hq_country: "Jordan" }],
     ["a wrong industry", { current_company_industry: "Hospitals and Health Care" }],
-    ["a wrong size", { employee_count_range: "51-200" }],
+    // D-0327: no number-range filter is ever sent, so a size mismatch is no longer a delivery case
     ["a missing field", { company_hq_country: undefined }],
   ] as const)("%s delivers 0 rows and charges 0 points, with the provider spend still recorded", async (_case, wrong) => {
     const world = await plan();
@@ -673,7 +674,8 @@ describe("D — every delivered row matches the approved filters (P0-1)", () => 
 
   it("a wrong revenue band delivers nothing", async () => {
     const filters = { ...EGYPT_SOFTWARE, revenue: ["$10M to <$50M"] };
-    const world = await plan({ filters, request: "عايز ٢٥ شركة برمجيات في مصر عدد موظفيها من ٥١ لـ ٢٠٠ إيراداتها من ١٠ لـ ٥٠ مليون", sample: () => page([company(0, { org_revenue_range: "$10M to <$50M" })], true, 10) });
+    // D-0327 Rule 2: revenue words with digits would stop the funded route; the revenue band is named in words
+    const world = await plan({ filters, request: "عايز ٢٥ شركة برمجيات في مصر إيراداتها متوسطة", sample: () => page([company(0, { org_revenue_range: "$10M to <$50M" })], true, 10) });
     await execute(world, () => page([company(1, { org_revenue_range: "$1M to <$10M" })], false));
     expect(world.mission().delivered_units ?? 0).toBe(0);
     expect(charges(world)).toHaveLength(0);
@@ -681,7 +683,7 @@ describe("D — every delivered row matches the approved filters (P0-1)", () => 
 
   it("a mixed page delivers only the k matching rows and charges ceil(k × unit) once", async () => {
     const world = await plan();
-    const mixed = [company(0), company(1, { company_hq_country: "Jordan" }), company(2, { company_hq_country: " egypt " }), company(3, { employee_count_range: "201 to 500" })];
+    const mixed = [company(0), company(1, { company_hq_country: "Jordan" }), company(2, { company_hq_country: " egypt " }), company(3, { current_company_industry: "Hospitals and Health Care" })];
     const { approval } = await execute(world, () => page(mixed, false));
     expect(world.mission().delivered_units).toBe(2);
     expect(await deliveredDomains(world)).toEqual(["firm-0.example", "firm-2.example"]);
@@ -1008,66 +1010,68 @@ const tie = (key: string, value: string, said: string, label_ar = "مجال قر
 const funded = (filters: Row, filter_ties: unknown[]) => ({ options: [{ endpoint_id: SEARCH, params: { filters, limit: 25, offset: 0 }, filter_ties }] });
 const softwareUnderstanding = { decision: "plan", understanding_ar: "شركات برمجيات في مصر", steps: [{ key: "companies", title_ar: "شركات البرمجيات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 }, search_terms: ["برمجيات"], country: "مصر" }] };
 const sentFilters = (world: World) => world.paid().map((send) => send.params.filters as Row);
-const exactBase = [tie("headquarters_countries", "Egypt", "مصر", "مصر"), tie("company_size", "51 to 200", "من ٥١ لـ٢٠٠ موظف", "من ٥١ إلى ٢٠٠")];
+// D-0327: the funded scenarios carry no size (a number-range filter is never sent paid; the size requests are pinned in the PR-6 block)
+const EXACT_NS = "عايز ٢٥ شركة برمجيات في مصر";
+const exactBase = [tie("headquarters_countries", "Egypt", "مصر", "مصر")];
 
 describe("D-0308 R1: the first paid send carries exactly ONE value per enumerated filter", () => {
   it("pin: the live sentence with citations «برمجيات»/«عايز»/«موظف» → ONE industry on the wire and in the saved scope (the planner's own words win: never IT Services)", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, toolChoice: funded({ industries: [IT_SERVICES, "Software Development", CUSTOM], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, toolChoice: funded({ industries: [IT_SERVICES, "Software Development", CUSTOM], headquarters_countries: ["Egypt"] },
       [tie("industries", IT_SERVICES, "عايز", "خدمات تقنية"), tie("industries", "Software Development", "برمجيات", "برمجيات"), tie("industries", CUSTOM, "موظف", "برمجيات مخصصة"), ...exactBase]) });
     expect(world.mission().status, world.logs.join("\n")).toBe("plan_ready");
-    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }]);
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"] }]);
     expect(((await savedScope(world))?.schedule.params.filters as Row).industries).toEqual(["Software Development"]);
     expect(JSON.stringify(world.sends)).not.toContain(IT_SERVICES);
   });
 
   it("pin (D-0313 P0-2): the reviewer's NO-ANCHOR fixture («عايز»→IT Services, «برمجيات»→Software, generic title, no industry/topic words) → no industry is admitted: 0 paid sends, hand-over with the industry, country and size conditions kept", async () => {
     const generic = { decision: "plan", understanding_ar: "قائمة شركات", steps: [{ key: "companies", title_ar: "الشركات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 }, search_terms: [] }] };
-    const world = await plan({ request: EXACT, understanding: generic, toolChoice: funded({ industries: [IT_SERVICES, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+    const world = await plan({ request: EXACT_NS, understanding: generic, toolChoice: funded({ industries: [IT_SERVICES, "Software Development"], headquarters_countries: ["Egypt"] },
       [tie("industries", IT_SERVICES, "عايز"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect(world.paid()).toEqual([]);
     expect(JSON.stringify(world.sends)).not.toContain(IT_SERVICES);
     expect(world.logs.some((l) => l.includes("reason=filter_untied"))).toBe(true);
     const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions.map((c: { key: string }) => c.key).sort();
-    expect(kept).toEqual(["company_size", "headquarters_countries", "industries"]);
+    expect(kept).toEqual(["headquarters_countries", "industries"]);
   });
 
   it("pin (D-0313 P0-2): the same fixture WITH the planner's own industry words → Software Development on the wire; size and country kept on the wire and in the saved scope; IT Services never sent", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, toolChoice: funded({ industries: [IT_SERVICES, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, toolChoice: funded({ industries: [IT_SERVICES, "Software Development"], headquarters_countries: ["Egypt"] },
       [tie("industries", IT_SERVICES, "عايز"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
-    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }]);
-    expect((await savedScope(world))?.schedule.params.filters).toEqual({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] });
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"] }]);
+    expect((await savedScope(world))?.schedule.params.filters).toEqual({ industries: ["Software Development"], headquarters_countries: ["Egypt"] });
     expect(JSON.stringify(world.sends)).not.toContain(IT_SERVICES);
   });
 
   it("pin: an industry tied to «مصر» (the country's words) → held, never on the wire or in the saved scope", async () => {
-    const world = await plan({ request: EXACT, toolChoice: funded({ industries: [IT_SERVICES, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+    const world = await plan({ request: EXACT_NS, toolChoice: funded({ industries: [IT_SERVICES, "Software Development"], headquarters_countries: ["Egypt"] },
       [tie("industries", IT_SERVICES, "مصر", "خدمات تقنية"), tie("industries", "Software Development", "برمجيات", "برمجيات"), ...exactBase]) });
-    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }]);
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"] }]);
     expect(((await savedScope(world))?.schedule.params.filters as Row).industries).toEqual(["Software Development"]);
     expect(world.mission().plan!.notes_ar).toContain(fillCopy(PR5_COPY.CARD_NOTE_HELD_INDUSTRIES_TEMPLATE, { sent: "برمجيات", held: "خدمات تقنية" }));
   });
 
   it("an industry tied ONLY to another filter's words → no industry can be sent → hand-over (filter_untied), no provider send", async () => {
-    const world = await plan({ request: EXACT, toolChoice: funded({ industries: [IT_SERVICES], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", IT_SERVICES, "مصر"), ...exactBase]) });
+    const world = await plan({ request: EXACT_NS, toolChoice: funded({ industries: [IT_SERVICES], headquarters_countries: ["Egypt"] }, [tie("industries", IT_SERVICES, "مصر"), ...exactBase]) });
     expect(world.sends).toEqual([]);
     expect(world.logs.some((l) => l.includes("reason=filter_untied"))).toBe(true);
   });
 
   it("a tie whose words are not in the customer's text is held (never the value sent)", async () => {
-    const world = await plan({ request: EXACT, conditions: { conditions: [{ key: "industries", values: [CUSTOM, "Software Development"], said: "برمجيات" }, { key: "headquarters_countries", values: ["Egypt"], said: "مصر" }, { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف", min: 51, max: 200 }] },
-      toolChoice: funded({ industries: [CUSTOM, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", CUSTOM, "برمجة مخصصة"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    const world = await plan({ request: EXACT_NS, conditions: { conditions: [{ key: "industries", values: [CUSTOM, "Software Development"], said: "برمجيات" }, { key: "headquarters_countries", values: ["Egypt"], said: "مصر" }] },
+      toolChoice: funded({ industries: [CUSTOM, "Software Development"], headquarters_countries: ["Egypt"] }, [tie("industries", CUSTOM, "برمجة مخصصة"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect((sentFilters(world)[0].industries as string[])).toEqual(["Software Development"]);
   });
 
   it("overlapping quotes «برمجيات» / «شركة برمجيات» / «برمجيات في مصر» → 1 sent, 2 held; IT Services never sent", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, toolChoice: funded({ industries: [IT_SERVICES, CUSTOM, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, toolChoice: funded({ industries: [IT_SERVICES, CUSTOM, "Software Development"], headquarters_countries: ["Egypt"] },
       [tie("industries", IT_SERVICES, "برمجيات في مصر"), tie("industries", CUSTOM, "شركة برمجيات"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect((sentFilters(world)[0].industries as string[])).toHaveLength(1);
     expect(JSON.stringify(world.sends)).not.toContain(IT_SERVICES);
   });
 
   it("extra labels the model adds to a tie (a breadth group, «related asked») change nothing: still one value", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, toolChoice: funded({ industries: ["Software Development", CUSTOM, IT_SERVICES], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] },
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, toolChoice: funded({ industries: ["Software Development", CUSTOM, IT_SERVICES], headquarters_countries: ["Egypt"] },
       [{ ...tie("industries", "Software Development", "برمجيات"), breadth: "group" }, { ...tie("industries", CUSTOM, "برمجيات"), breadth: "related_asked" }, { ...tie("industries", IT_SERVICES, "برمجيات"), breadth: "group" }, ...exactBase]) });
     expect((sentFilters(world)[0].industries as string[])).toEqual(["Software Development"]);
   });
@@ -1090,7 +1094,7 @@ describe("D-0308 R1: the first paid send carries exactly ONE value per enumerate
   });
 
   it("a held label that fails the customer-text check is shown with the generic copy, never the raw value", async () => {
-    const world = await plan({ toolChoice: funded({ industries: ["Software Development", IT_SERVICES], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات", "برمجيات"), tie("industries", IT_SERVICES, "", "IT Services"), tie("headquarters_countries", "Egypt", "مصر"), tie("company_size", "51 to 200", "من ٥١ لـ ٢٠٠")]) });
+    const world = await plan({ toolChoice: funded({ industries: ["Software Development", IT_SERVICES], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات", "برمجيات"), tie("industries", IT_SERVICES, "", "IT Services"), tie("headquarters_countries", "Egypt", "مصر")]) });
     expect(world.mission().plan!.notes_ar).toContain(fillCopy(PR5_COPY.CARD_NOTE_HELD_INDUSTRIES_TEMPLATE, { sent: "برمجيات", held: PR5_COPY.HELD_VALUE_GENERIC }));
   });
 
@@ -1160,7 +1164,7 @@ describe("D-0304 C2 + D-0308 C2: a paid sample that serves nothing hands over wi
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
     expect(world.mission().reserved_points ?? 0).toBe(0);
     const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string }>;
-    expect(kept.map((c) => c.key)).toContain("company_size");
+    expect(kept.map((c) => c.key).sort()).toEqual(["headquarters_countries", "industries"]);
   });
 
   it("pin P6a: ZERO usable rows + the old path's funded try → exactly 1 funded send, 0 ledger rows, the funded call never a closed-question option", async () => {
@@ -1212,43 +1216,41 @@ describe("D-0308 C2: our own refusal (unprovable exposure) stays a refusal, neve
 });
 
 describe("D-0313 P0-1: the asked conditions come apart from the tool choice and are bound before any paid sample", () => {
+  // D-0327: the asked conditions here are the non-numeric ones (a number-range condition never reaches the bind check: it hands over first)
   const askedAll = { conditions: [
     { key: "industries", values: ["Software Development"], said: "برمجيات" },
     { key: "headquarters_countries", values: ["Egypt"], said: "مصر" },
-    { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف", min: 51, max: 200 },
   ] };
-  const outOfRange: Pager = (params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(i, { employee_count_range: "201 to 500" })), true, 10);
 
-  it("pin: the tool choice OMITS company_size → 0 paid sends on the funded route, hand-over with the size kept (51–200), no plan, nothing held or charged, 0 out-of-range rows delivered", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll, sample: outOfRange,
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات"), tie("headquarters_countries", "Egypt", "مصر")]) });
+  it("pin: the tool choice OMITS an asked condition (the country) → 0 paid sends, hand-over (condition_unbound) with the country kept, no plan, nothing held or charged", async () => {
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: askedAll,
+      toolChoice: funded({ industries: ["Software Development"] }, [tie("industries", "Software Development", "برمجيات")]) });
     expect(world.paid()).toEqual([]);
-    expect(world.logs.some((l) => l.includes("reason=condition_range_unproven"))).toBe(true); // D-0317 (iii): the tool choice does not carry the proven size
+    expect(world.logs.some((l) => l.includes("reason=condition_unbound"))).toBe(true);
     const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[] }>;
-    expect(kept.find((c) => c.key === "company_size")?.values).toEqual(["51 to 200"]);
-    expect(world.mission().status).not.toBe("plan_ready");
+    expect(kept.find((c) => c.key === "headquarters_countries")?.values).toEqual(["Egypt"]);
     expect(world.mission().plan ?? null).toBeNull();
-    expect(world.mission().delivered_units ?? 0).toBe(0);
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
   });
 
-  it("control: the same request with the size on the tool choice → the size is on the paid wire and in the saved scope (bound)", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll,
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
-    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }]);
-    expect(((await savedScope(world))?.schedule.params.filters as Row).company_size).toEqual(["51 to 200"]);
+  it("control: the same request with every asked condition on the tool choice → both on the paid wire and in the saved scope (bound)", async () => {
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: askedAll,
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"] }]);
+    expect(((await savedScope(world))?.schedule.params.filters as Row).headquarters_countries).toEqual(["Egypt"]);
   });
 
-  it("a size on the wire other than the asked one is not bound (201–500 for 51–200) → hand-over", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll,
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [tie("industries", "Software Development", "برمجيات"), tie("headquarters_countries", "Egypt", "مصر"), tie("company_size", "201 to 500", "من ٥١ لـ٢٠٠ موظف")]) });
-    expect(world.paid()).toEqual([]);
-    expect(world.logs.some((l) => l.includes("reason=condition_range_unproven"))).toBe(true); // D-0317 (iii)
+  it("pin (D-0327 Rule 1, the wire check): the tool choice ADDS a size the customer never named → range_condition hand-over, 0 provider sends", async () => {
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: askedAll,
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase, tie("company_size", "51 to 200", "برمجيات")]) });
+    expect(world.sends).toEqual([]);
+    expect(world.logs.some((l) => l.includes("reason=range_condition"))).toBe(true);
+    expect(world.mission().plan ?? null).toBeNull();
   });
 
   it("must-pass (3): the model invents a condition whose words are not in the customer's text → hand-over with the condition kept, 0 paid sends, nothing charged", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: { conditions: [...askedAll.conditions, { key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] },
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: { conditions: [...askedAll.conditions, { key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] },
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect(world.paid()).toEqual([]);
     expect(world.logs.some((l) => l.includes("reason=condition_unlocated"))).toBe(true);
     const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string }>;
@@ -1274,21 +1276,21 @@ describe("D-0313 P0-1: the asked conditions come apart from the tool choice and 
   });
 
   it("an asked condition with no reviewed value stays unbound (hand-over); an unreadable answer hands over", async () => {
-    const unreviewed = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: { conditions: [askedAll.conditions[0], askedAll.conditions[1], { key: "company_size", values: ["51-200 employees"], said: "من ٥١ لـ٢٠٠ موظف" }] },
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    const unreviewed = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: { conditions: [{ key: "industries", values: ["Softwares"], said: "برمجيات" }, askedAll.conditions[1]] },
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect(unreviewed.paid()).toEqual([]);
     expect(unreviewed.logs.some((l) => l.includes("reason=condition_unbound"))).toBe(true);
-    const unreadable = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: "unreadable",
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    const unreadable = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: "unreadable",
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect(unreadable.paid()).toEqual([]);
     expect(unreadable.logs.some((l) => l.includes("reason=conditions_unavailable"))).toBe(true);
   });
 
   it("the conditions call is its own model call, BEFORE the tool choice: it sees the customer's words and the reviewed filters, never the tool choice's answer", async () => {
-    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll });
+    const world = await plan({ request: EXACT_NS, understanding: softwareUnderstanding, conditions: askedAll });
     const call = world.prompts.find((p) => p.tool === "requested_conditions")!;
     expect(call).toBeDefined();
-    expect(JSON.parse(call.user).customer_words).toEqual([EXACT]);
+    expect(JSON.parse(call.user).customer_words).toEqual([EXACT_NS]);
     expect(Object.keys(JSON.parse(call.user).filters).sort()).toEqual(["company_size", "domains", "headquarters_cities", "headquarters_countries", "industries", "revenue"]);
     expect(call.user).not.toContain("filter_ties");
     expect(call.user).not.toContain("limit");
@@ -1297,95 +1299,20 @@ describe("D-0313 P0-1: the asked conditions come apart from the tool choice and 
   });
 });
 
-describe("D-0317 P0-A: a number-range condition is proven against the digits of its own quote before any paid sample", () => {
-  const base = [{ key: "industries", values: ["Software Development"], said: "برمجيات" }, { key: "headquarters_countries", values: ["Egypt"], said: "مصر" }];
-  const baseTies = [tie("industries", "Software Development", "برمجيات"), tie("headquarters_countries", "Egypt", "مصر", "مصر")];
-  const sized = (request: string, said: string, values: string[], min: unknown, max: unknown, chosen = values) => plan({
-    request, understanding: softwareUnderstanding,
-    conditions: { conditions: [...base, { key: "company_size", values, said, min, max }] },
-    toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: chosen }, [...baseTies, ...chosen.map((v) => tie("company_size", v, said, "حجم الشركة"))]),
-    // the provider returns companies of the size it was sent
-    sample: (params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(i, { employee_count_range: ((params.filters as Row).company_size as string[])[0] })), true, 10),
-  });
-  const handedOver = (world: Awaited<ReturnType<typeof plan>>) => {
-    expect(world.paid()).toEqual([]);
-    expect(world.logs.some((l) => l.includes("reason=condition_range_unproven"))).toBe(true);
-    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
-  };
-
-  it("D-0317 must-pass A1: «من ٥١ لـ٢٠٠ موظف» + 51–200 (min 51, max 200) → the funded route proceeds", async () => {
-    const world = await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], 51, 200);
-    expect(world.mission().status).toBe("plan_ready");
-    expect(sentFilters(world)[0]).toMatchObject({ company_size: ["51 to 200"] });
-  });
-
-  it("D-0317 must-pass A2: the reviewer repro, 201–500 in BOTH answers for «من ٥١ لـ٢٠٠ موظف» → 0 paid sends, 0 charge, the size kept", async () => {
-    // the true numbers of the quote: 201–500 lies outside [50, 201]
-    handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["201 to 500"], 51, 200));
-    // numbers that follow the wrong value: not in the quote
-    handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["201 to 500"], 201, 500));
-    // no numbers at all for a quote that has digits: nothing is proven
-    const none = await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["201 to 500"], null, null);
-    handedOver(none);
-    const kept = JSON.parse((await none.store.getFile(none.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string }>;
-    expect(kept.map((c) => c.key)).toContain("company_size");
-  });
-
-  it("D-0317 must-pass A3: «أكتر من ٥٠٠ موظف» (min 500, max open) + the 501+ values → the funded route proceeds", async () => {
-    const over = ["501 to 1000", "1001 to 5000", "5001 to 10000", "10001+"];
-    const world = await sized("عايز ٢٥ شركة برمجيات في مصر أكتر من ٥٠٠ موظف", "أكتر من ٥٠٠ موظف", over, 500, null);
-    expect(world.mission().status).toBe("plan_ready");
-    const sent = sentFilters(world)[0] as { company_size: string[] };
-    expect(sent.company_size.every((v) => over.includes(v))).toBe(true);
-  });
-
-  it("D-0317 must-pass A4: «من ١٠٠ لـ٣٠٠» with only wider values (51–200, 201–500) → hand-over, never a charge on a widened range", async () => {
-    handedOver(await sized("عايز ٢٥ شركة برمجيات في مصر من ١٠٠ لـ٣٠٠ موظف", "من ١٠٠ لـ٣٠٠", ["51 to 200", "201 to 500"], 100, 300));
-  });
-
-  it("D-0317 must-pass A5: min/max numbers that are not in the quote → hand-over", async () => {
-    handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], 50, 200));
-    handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], 51, 250));
-  });
-
-  it("D-0317 must-pass A6: a digit-free quote → unchanged, the model mapping stands (min/max ignored)", async () => {
-    const world = await sized("عايز ٢٥ شركة برمجيات صغيرة في مصر", "صغيرة", ["11 to 50"], null, null);
-    expect(world.mission().status).toBe("plan_ready");
-    expect(sentFilters(world)[0]).toMatchObject({ company_size: ["11 to 50"] });
-  });
-
-  it("D-0317 (iii): the tool choice must carry EXACTLY the proven values (a proven 501+ set, the tool choice sends a subset) → hand-over", async () => {
-    handedOver(await sized("عايز ٢٥ شركة برمجيات في مصر أكتر من ٥٠٠ موظف", "أكتر من ٥٠٠ موظف", ["501 to 1000", "1001 to 5000"], 500, null, ["501 to 1000"]));
-  });
-
-  it("D-0317: the range note and min/max reach the conditions call only for a number-range filter", async () => {
-    const world = await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], 51, 200);
-    const call = world.prompts.find((p) => p.tool === "requested_conditions")!;
-    expect(call.system).toContain("company_size (number ranges)");
-    expect(call.system).not.toContain("revenue (number ranges)");
-  });
-});
-
-/* ───────────── DT-20261128-treg-company-tools PR-6 (D-0320, D-0321, D-0323, D-0325 A1) ───────────── */
-describe("PR-6 P0-A: both bounds proven; every number occurrence accounted for; a rejected size is kept UNVERIFIED", () => {
-  const base = [{ key: "industries", values: ["Software Development"], said: "برمجيات" }, { key: "headquarters_countries", values: ["Egypt"], said: "مصر" }];
-  const baseTies = [tie("industries", "Software Development", "برمجيات"), tie("headquarters_countries", "Egypt", "مصر", "مصر")];
+/* ───────────── PR-6 fix 1 (D-0327): a paid company search never carries a number-range filter; any number beyond the count stops it; every hand-over keeps the size unverified ───────────── */
+describe("D-0327: no number-range filter in a paid search (Rule 1), a number beyond the count stops it (Rule 2), every hand-over keeps the size unverified (Rule 3)", () => {
+  const ind = { key: "industries", values: ["Software Development"], said: "برمجيات" };
+  const eg = { key: "headquarters_countries", values: ["Egypt"], said: "مصر" };
+  const indTie = tie("industries", "Software Development", "برمجيات");
+  const egTie = tie("headquarters_countries", "Egypt", "مصر", "مصر");
   const withCount = (total: number) => ({ ...softwareUnderstanding, steps: [{ ...softwareUnderstanding.steps[0], count: { total } }] });
-  /** One funded planning: the conditions call answers size with (said, min, max, values); the tool choice sends `chosen`; the provider returns companies of the size it was sent. */
-  const sized = (request: string, said: string, values: string[], min: unknown, max: unknown, opts: { chosen?: string[]; count?: number; extra?: unknown[]; noSize?: boolean } = {}) => {
-    const chosen = opts.chosen ?? values;
-    const size = opts.noSize ? [] : [{ key: "company_size", values, said, min, max }];
-    return plan({
-      request, understanding: withCount(opts.count ?? 25), balance: 1_000_000,
-      conditions: { conditions: [...base, ...size, ...(opts.extra ?? [])] },
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], ...(opts.noSize ? {} : { company_size: chosen }) }, [...baseTies, ...(opts.noSize ? [] : chosen.map((v) => tie("company_size", v, said, "حجم الشركة")))]),
-      sample: (params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(i, { employee_count_range: ((params.filters as Row).company_size as string[] | undefined)?.[0] ?? "51 to 200" })), true, 10),
-    });
-  };
+  const SMALL = "عايز ٢٥ شركة برمجيات صغيرة في مصر";
+  const small = { key: "company_size", values: ["11 to 50"], said: "صغيرة" };
   const keptSize = async (world: World) => (JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[]; unverified?: boolean }>).find((c) => c.key === "company_size");
-  /** Nothing reached any provider, nothing was planned, held, delivered or charged; the size is kept with no value. */
-  const handedOver = async (world: World, reason: string) => {
-    expect(world.logs.some((l) => l.includes(`reason=${reason}`)), world.logs.filter((l) => l.includes("reason=")).join("\n")).toBe(true);
+  /** 0 provider requests (paid AND auxiliary), no plan, nothing held or charged, the size kept with no value, by the named stop. */
+  const refused = async (world: World, reasons: string[]) => {
+    const reason = world.logs.find((l) => l.includes("llm_planner_funded_skip"))?.match(/reason=(\w+)/)?.[1];
+    expect(reasons, world.logs.join("\n")).toContain(reason);
     expect(world.sends).toEqual([]);
     expect(world.mission().status).not.toBe("plan_ready");
     expect(world.mission().plan ?? null).toBeNull();
@@ -1393,126 +1320,95 @@ describe("PR-6 P0-A: both bounds proven; every number occurrence accounted for; 
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
     expect(await keptSize(world)).toMatchObject({ values: [], unverified: true });
   };
-  /** Funded proceeds: a plan, and every size value sent is one of the proven values (D-0308 R1 may send one and hold the rest). */
-  const proceeds = (world: World, sent: string[]) => {
-    expect(world.mission().status, world.logs.filter((l) => l.includes("reason=") || l.includes("detail=")).join("\n")).toBe("plan_ready");
-    const size = (sentFilters(world)[0] as { company_size?: string[] }).company_size ?? [];
-    expect(size.length).toBeGreaterThan(0);
-    expect(size.every((v) => sent.includes(v))).toBe(true);
-  };
-  const OVER = ["501 to 1000", "1001 to 5000", "5001 to 10000", "10001+"];
+  const STOPS = ["number_unexplained", "range_condition"];
 
-  // item 1
-  it("pin P1 (item 1): the reviewer repro on the FULL quote, min 51 / max null, 201–500 in both answers → 0 provider sends, never plan_ready, 0 delivered, 0 ledger rows, size unverified", async () => {
-    await handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["201 to 500"], 51, null), "condition_range_unproven");
-  });
-  // item 2
-  it("pin P2 (item 2): partial proofs on a two-number quote never pass, even when the value fits (51/null, null/200, swapped, 51/51, three numbers)", async () => {
-    await handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], 51, null), "condition_range_unproven");
-    await handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], null, 200), "condition_range_unproven");
-    await handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], 200, 51), "condition_range_unproven");
-    await handedOver(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], 51, 51), "condition_range_unproven");
-    await handedOver(await sized("عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف أو ٣٠٠", "من ٥١ لـ٢٠٠ موظف أو ٣٠٠", ["51 to 200"], 51, 200), "condition_range_unproven");
-  });
-  // item 3
-  it("pin P3 (item 3): one vs two numbers is the count of DISTINCT numbers in the quote (shared digit normalizer): a repeated 500 is one number; mixed digits are two", async () => {
-    // the same number twice INSIDE the quote is one number (D = 1); its second occurrence is the count (D-0325 A1: each occurrence one role)
-    const over50 = ["51 to 200", "201 to 500", ...OVER];
-    proceeds(await sized("عايز ٥٠ شركة، أكتر من ٥٠ موظف، برمجيات في مصر", "٥٠ شركة، أكتر من ٥٠ موظف", over50, 50, null, { count: 50 }), over50);
-    // the same number repeated with nothing to consume it fails closed (D-0325 A1, R-f)
-    await handedOver(await sized("عايز ٢٥ شركة برمجيات في مصر أكتر من ٥٠٠ موظف، ٥٠٠ وفوق", "أكتر من ٥٠٠ موظف، ٥٠٠ وفوق", OVER, 500, null), "number_unexplained");
-    proceeds(await sized("عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ200 موظف", "من ٥١ لـ200 موظف", ["51 to 200"], 51, 200), ["51 to 200"]);
-    await handedOver(await sized("عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ200 موظف", "من ٥١ لـ200 موظف", ["51 to 200"], 51, null), "condition_range_unproven");
+  it("must-pass: «عايز ٢٥ شركة برمجيات في مصر» (no size) → the funded route proceeds normally, no size on the wire", async () => {
+    const world = await plan({ request: EXACT_NS, understanding: withCount(25), conditions: { conditions: [ind, eg] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) });
+    expect(world.mission().status, world.logs.join("\n")).toBe("plan_ready");
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"] }]);
   });
 
-  // item 4
-  it("pin P4a (item 4): true bounds 51/200 + canonical 201–500 → 0 sends; the persisted size has NO value and is unverified (201–500 nowhere in the file); an invented (unlocated) condition is unverified too", async () => {
-    const world = await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["201 to 500"], 51, 200, { extra: [{ key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] });
-    await handedOver(world, "condition_unlocated");
+  it.each([
+    ["(a) PR-5 51–200 with BOTH answers 201–500", EXACT, 25, [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١ لـ٢٠٠ موظف" }], { industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [indTie, egTie, tie("company_size", "201 to 500", "من ٥١ لـ٢٠٠ موظف")]],
+    ["(b) min 51 / max null", EXACT, 25, [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١ لـ٢٠٠ موظف", min: 51, max: null }], { industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [indTie, egTie, tie("company_size", "201 to 500", "من ٥١ لـ٢٠٠ موظف")]],
+    ["(c) the split records", EXACT, 25, [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١", min: 51, max: null }, { key: "company_size", values: ["201 to 500"], said: "لـ٢٠٠ موظف", min: 200, max: null }], { industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [indTie, egTie, tie("company_size", "201 to 500", "من ٥١")]],
+    ["(d) the clipped «من ٥١»", EXACT, 25, [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١", min: 51, max: null }], { industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [indTie, egTie, tie("company_size", "201 to 500", "من ٥١")]],
+    ["(e) «٥٠ شركة … من ١١ لـ٥٠» clipped", "عايز ٥٠ شركة برمجيات في مصر من ١١ لـ٥٠ موظف", 50, [ind, eg, { key: "company_size", values: ["51 to 200"], said: "من ١١", min: 11, max: null }], { industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [indTie, egTie, tie("company_size", "51 to 200", "من ١١")]],
+    ["(f) condition_unbound + the clipped size", EXACT, 25, [ind, eg, { key: "company_size", values: ["201 to 500"], said: "من ٥١", min: 51, max: null }], { industries: ["Software Development"], company_size: ["201 to 500"] }, [indTie, tie("company_size", "201 to 500", "من ٥١")]],
+    ["(g) size omitted by BOTH calls while 51 and 200 are in the text", EXACT, 25, [ind, eg], { industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]],
+    ["(h) «شركات صغيرة» (digit-free size words)", SMALL, 25, [ind, eg, small], { industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["11 to 50"] }, [indTie, egTie, tie("company_size", "11 to 50", "صغيرة")]],
+  ] as const)("refuse %s → 0 provider requests, no plan, 0 ledger rows, size unverified", async (_name, request, count, conditions, filters, ties) => {
+    await refused(await plan({ request, understanding: withCount(count), balance: 1_000_000, conditions: { conditions: [...conditions] }, toolChoice: funded({ ...filters }, [...ties]),
+      sample: (params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(i, { employee_count_range: "201 to 500" })), true, 10) }), STOPS);
+  });
+
+  it("pin Rule 1: digit-free size words go to the old path (range_condition), size unverified", async () => {
+    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["11 to 50"] }, [indTie, egTie, tie("company_size", "11 to 50", "صغيرة")]) }), ["range_condition"]);
+  });
+  it("pin Rule 2: the size omitted by both calls while 51 and 200 are in the text → number_unexplained, the size ADDED unverified", async () => {
+    await refused(await plan({ request: EXACT, understanding: withCount(25), conditions: { conditions: [ind, eg] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) }), ["number_unexplained"]);
+  });
+  it("pin Rule 2: an unrelated number (a year) → number_unexplained (fail closed), 0 provider requests", async () => {
+    await refused(await plan({ request: "عايز ٢٥ شركة برمجيات في مصر اتأسست ٢٠١٥", understanding: withCount(25), conditions: { conditions: [ind, eg] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) }), ["number_unexplained"]);
+  });
+
+  // kept from PR-6 (D-0320): P4a, P6b, P6c
+  it("pin P4a (item 4): an invented condition whose words are not in the customer's text is stored unverified with no value; the reader never turns a stored unverified value into proof", async () => {
+    const world = await plan({ request: EXACT_NS, understanding: withCount(25), conditions: { conditions: [ind, eg, { key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) });
+    expect(world.logs.some((l) => l.includes("reason=condition_unlocated"))).toBe(true);
+    expect(world.sends).toEqual([]);
     const file = (await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!;
-    expect(file).not.toContain("201 to 500");
-    expect(file).not.toContain("provenBounds");
     expect((JSON.parse(file).conditions as Array<{ key: string }>).find((c) => c.key === "revenue")).toMatchObject({ values: [], unverified: true });
-    // the reader never turns a stored unverified value into proof
+    expect(file).not.toContain("$10M to <$50M");
     await world.store.putFile(world.id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: [{ key: "company_size", names: ["company_size", "employee_count_range"], values: ["201 to 500"], unverified: true }] }), "application/json");
     const read = await readRequestedConditions(world.store, world.id);
     expect(read[0]).toMatchObject({ values: [], unverified: true });
     expect(conditionAppliedBy({ filters: { company_size: { include: ["201-500"] } } }, read[0])).toBe(false);
   });
-
-  // D-0323 + D-0325 A1: every number OCCURRENCE accounted for
-  it("must-pass C1/C2/C3 (D-0323): the exact request (count 25 + full quote 51/200), «أكتر من ٥٠٠» (count 25), digit-free «صغيرة» (count 25) → funded proceeds", async () => {
-    proceeds(await sized(EXACT, "من ٥١ لـ٢٠٠ موظف", ["51 to 200"], 51, 200), ["51 to 200"]);
-    proceeds(await sized("عايز ٢٥ شركة برمجيات في مصر أكتر من ٥٠٠ موظف", "أكتر من ٥٠٠ موظف", OVER, 500, null), OVER);
-    proceeds(await sized("عايز ٢٥ شركة برمجيات صغيرة في مصر", "صغيرة", ["11 to 50"], null, null), ["11 to 50"]);
-  });
-  it("must-pass A1 (D-0325): a number written twice for two roles is consumed once per role: «عايز ٥٠ شركة … من ١١ لـ٥٠ موظف» 11/50 (count 50) and «عايز ٥٠٠ شركة … أكتر من ٥٠٠ موظف» 500/null (count 500) → proceeds", async () => {
-    proceeds(await sized("عايز ٥٠ شركة برمجيات في مصر من ١١ لـ٥٠ موظف", "من ١١ لـ٥٠ موظف", ["11 to 50"], 11, 50, { count: 50 }), ["11 to 50"]);
-    // 500 companies: the number rule and the range proof pass (no hand-over); the plan then stops only at the separate per-job points cap (500 rows exceed it), never at the number check
-    const big = await sized("عايز ٥٠٠ شركة برمجيات في مصر أكتر من ٥٠٠ موظف", "أكتر من ٥٠٠ موظف", OVER, 500, null, { count: 500 });
-    expect(big.logs.some((l) => l.startsWith("llm_planner_funded_skip")), big.logs.join("\n")).toBe(false);
-    expect(big.logs.some((l) => l.includes("detail=funded_wallet_or_cap"))).toBe(true);
-    expect(big.sends).toEqual([]);
-  });
-  it("pin P1′ (D-0323, Gate 1 r1): the CLIPPED quote «من ٥١», 51/null, 201–500 in both answers (count 25) → number_unexplained: 0 provider sends, never plan_ready, 0 delivered, 0 ledger rows, size unverified", async () => {
-    await handedOver(await sized(EXACT, "من ٥١", ["201 to 500"], 51, null), "number_unexplained");
-  });
-  it("pin P1′-A1 (D-0325, Gate 1 r2): the clipped quote «من ١١», 11/null, 51–200, with the count 50 also written as the omitted bound → number_unexplained (the count consumes ONE 50): 0 sends, never plan_ready, 0 ledger rows, size unverified", async () => {
-    await handedOver(await sized("عايز ٥٠ شركة برمجيات في مصر من ١١ لـ٥٠ موظف", "من ١١", ["51 to 200"], 11, null, { count: 50 }), "number_unexplained");
-  });
-  it("pin C4 (D-0323): BOTH calls leave size out while 51 and 200 are in the text → number_unexplained, 0 sends, the size added unverified", async () => {
-    await handedOver(await sized(EXACT, "", [], null, null, { noSize: true }), "number_unexplained");
-  });
-  it("pin C5 (D-0323, R-f): an unrelated number (a year) left unexplained → number_unexplained, 0 sends (fail closed); a count written twice fails closed too", async () => {
-    await handedOver(await sized("عايز ٢٥ شركة برمجيات صغيرة في مصر اتأسست ٢٠١٥", "صغيرة", ["11 to 50"], null, null), "number_unexplained");
-    await handedOver(await sized("عايز ٢٥ شركة برمجيات صغيرة في مصر، ٢٥ شركة بس", "صغيرة", ["11 to 50"], null, null), "number_unexplained");
-  });
-  it("pin C6 (D-0323): the size numbers copied into an INDUSTRY quote never explain them (only SENT values do) → number_unexplained", async () => {
-    const world = await plan({
-      request: EXACT, understanding: withCount(25), balance: 1_000_000,
-      conditions: { conditions: [{ key: "industries", values: ["Software Development"], said: "برمجيات في مصر من ٥١ لـ٢٠٠" }, base[1], { key: "company_size", values: ["201 to 500"], said: "من ٥١", min: 51, max: null }] },
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [tie("industries", "Software Development", "برمجيات"), baseTies[1], tie("company_size", "201 to 500", "من ٥١", "حجم الشركة")]),
-    });
-    await handedOver(world, "number_unexplained");
-  });
-  it("must-pass C7 (D-0323): multi-turn: the count is in the customer's ANSWER (the same words the quotes are located in) → proceeds", async () => {
-    const world = await plan({
-      request: "عايز شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف", answer: "٢٥", understanding: withCount(25), balance: 1_000_000,
-      conditions: { conditions: [...base, { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف", min: 51, max: 200 }] },
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [...baseTies, tie("company_size", "51 to 200", "من ٥١ لـ٢٠٠ موظف", "حجم الشركة")]),
-    });
-    proceeds(world, ["51 to 200"]);
-  });
-
-  // carried 6b / 6c
-  it("pin P6b (6b): store.listCalls fails once the funded route handed over → planning resolves, the honest unserved end, nothing sent after, 0 ledger rows", async () => {
+  it("pin P6b (6b): store.listCalls fails once the funded route handed over → planning resolves, the honest unserved end, nothing sent, 0 ledger rows", async () => {
     const store = createMemoryStore();
     const listCalls = store.listCalls.bind(store);
     let handed = false;
     store.listCalls = (async (id: string) => { if (handed) throw new Error("storage outage"); return listCalls(id); }) as typeof store.listCalls;
     const addEvent = store.addEvent.bind(store);
     store.addEvent = (async (id: string, e: { counts?: Record<string, number> }) => { if (e.counts?.funded_skip) handed = true; return addEvent(id, e as never); }) as typeof store.addEvent;
-    const world = await plan({ store, request: EXACT, understanding: withCount(25), conditions: { conditions: [...base, { key: "company_size", values: ["201 to 500"], said: "من ٥١ لـ٢٠٠ موظف", min: 51, max: 200 }] },
-      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [...baseTies, tie("company_size", "201 to 500", "من ٥١ لـ٢٠٠ موظف", "حجم الشركة")]) });
+    const world = await plan({ store, request: EXACT_NS, understanding: withCount(25), conditions: { conditions: [ind, eg] }, toolChoice: funded({ industries: ["Software Development"] }, [indTie]) });
     expect(handed).toBe(true);
     expect(world.mission().status).toBe("unserved");
     expect(world.sends).toEqual([]);
     expect(world.logs.some((l) => l.startsWith(`planning_budget ${world.id}`))).toBe(false);
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
   });
-  it("pin P6c (6c): the tool choice gives NO usable option → no_valid_option keeps the conditions already read (industry, country, size 51–200), 0 sends", async () => {
-    const world = await plan({ request: EXACT, understanding: withCount(25), conditions: { conditions: [...base, { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف", min: 51, max: 200 }] }, toolChoice: null });
+  it("pin P6c (6c): the tool choice gives NO usable option → no_valid_option keeps the conditions already read (industry, country), 0 sends", async () => {
+    const world = await plan({ request: EXACT_NS, understanding: withCount(25), conditions: { conditions: [ind, eg] }, toolChoice: null });
     expect(world.logs.some((l) => l.includes("reason=no_valid_option"))).toBe(true);
     expect(world.paid()).toEqual([]);
     const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[] }>;
-    expect(kept.map((c) => [c.key, c.values])).toEqual([["industries", ["Software Development"]], ["headquarters_countries", ["Egypt"]], ["company_size", ["51 to 200"]]]);
+    expect(kept.map((c) => [c.key, c.values])).toEqual([["industries", ["Software Development"]], ["headquarters_countries", ["Egypt"]]]);
   });
-  it("pin P6c (6c): the conditions call ALSO fails → the understanding's country kept and the written size numbers kept as an unverified size (never dropped), 0 sends", async () => {
-    const world = await plan({ request: EXACT, understanding: withCount(25), conditions: "unreadable", toolChoice: null });
+  it("pin P6c (6c): the conditions call ALSO fails → the understanding's country kept with no value, 0 sends", async () => {
+    const world = await plan({ request: EXACT_NS, understanding: withCount(25), conditions: "unreadable", toolChoice: null });
     expect(world.logs.some((l) => l.includes("reason=no_valid_option"))).toBe(true);
     expect(world.paid()).toEqual([]);
-    const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[]; unverified?: boolean }>;
+    const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[] }>;
     expect(kept.find((c) => c.key === "headquarters_countries")).toMatchObject({ values: [] });
-    expect(kept.find((c) => c.key === "company_size")).toMatchObject({ values: [], unverified: true });
+  });
+
+  // Rule 3, one pin per hand-over branch (each reachable with a size condition only when the earlier stops are off: the mutants turn them off)
+  it("pin Rule 3 / condition_unbound: the tool choice drops the country, a digit-free size on it → the stored size is unverified", async () => {
+    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: funded({ industries: ["Software Development"], company_size: ["11 to 50"] }, [indTie, tie("company_size", "11 to 50", "صغيرة")]) }), ["range_condition", "condition_unbound"]);
+  });
+  it("pin Rule 3 / no_valid_option: no usable option, a digit-free size asked → the stored size is unverified", async () => {
+    await refused(await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: null }), ["range_condition", "no_valid_option"]);
+  });
+  it("pin Rule 3 / conditions_unavailable: the conditions call fails while 51 and 200 are in the text → the size ADDED unverified", async () => {
+    await refused(await plan({ request: EXACT, understanding: withCount(25), conditions: "unreadable", toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egTie]) }), ["number_unexplained", "conditions_unavailable"]);
+  });
+  it("pin Rule 3 / sample_unavailable: the paid sample fails with a digit-free size asked → the stored size is unverified", async () => {
+    const world = await plan({ request: SMALL, understanding: withCount(25), conditions: { conditions: [ind, eg, small] }, toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["11 to 50"] }, [indTie, egTie, tie("company_size", "11 to 50", "صغيرة")]),
+      sample: () => ({ status: 500, body: { error: "upstream failure" } }) });
+    expect(world.mission().plan ?? null).toBeNull();
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
+    expect(await keptSize(world)).toMatchObject({ values: [], unverified: true });
   });
 });

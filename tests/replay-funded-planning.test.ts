@@ -15,7 +15,7 @@ import {
 const KEY = "sk-test-NEVER-WRITTEN-0123456789";
 const R1 = ORACLE.find((run) => run.id === "R1")!;
 const R10 = ORACLE.find((run) => run.id === "R10")!;
-const EGYPT = { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] };
+const EGYPT = { headquarters_countries: ["Egypt"], industries: ["Software Development"] };
 
 interface ModelScript { understanding: unknown; toolChoice?: unknown; usage?: unknown; count?: number | null; status?: number }
 /** A fake model API: count_tokens answers a fixed count; messages answer by the schema the production adapter asked for. */
@@ -99,13 +99,16 @@ describe("the oracle", () => {
     const verdict = judged({ ...EGYPT, industries });
     expect(verdict.pass).toBe(pass);
     // the sample and the saved scope fail; the raw option may propose values code holds (D-0308 R1), so it fails only when it lacks a value that was sent
-    if (!pass) expect(verdict.failures).toHaveLength(2);
+    // D-0328: R1–R5 also never send IT Services and IT Consulting (sample + saved scope), so the triple carries those two failures too
+    if (!pass) expect(verdict.failures).toHaveLength(industries.includes("IT Services and IT Consulting") ? 4 : 2);
+    if (industries.includes("IT Services and IT Consulting")) expect(verdict.failures.join(" ")).toContain("forbidden value");
   });
 
   it("keeps every other R1–R5 key exact under the accepted pair, and R6–R11 carry no accepted set", () => {
     expect(judged({ ...EGYPT, industries: PAIR, headquarters_countries: ["Egypt", "Jordan"] }).pass).toBe(false);
     expect(judged({ ...EGYPT, industries: PAIR, company_size: ["51 to 200", "201 to 500"] }).pass).toBe(false);
-    expect(judged({ headquarters_countries: ["Egypt"], industries: PAIR }).pass).toBe(false);
+    // a key of the oracle missing (D-0327: the harness oracle is country + industry) fails
+    expect(judged({ industries: PAIR }).pass).toBe(false);
     for (const run of ORACLE) if (/^R([6-9]|1[01])$/.test(run.id)) expect(run.expect.kind === "funded" ? run.expect.accept : undefined, run.id).toBeUndefined();
   });
 
@@ -336,7 +339,10 @@ describe("PR-5: the campaign's exit code and the required runs", () => {
       .concat([{ endpoint: "getleadsio.companies.search", params: { filters: sent, limit: 10, offset: 0 }, cap: "0.009" }]),
     usd: { actual: 0, reserved: 0 }, held,
   }) as never;
-  const R12 = ORACLE.find((r) => r.id === "R12")!;
+  const R12: OracleRun = { id: "R12", required: true, request: "عايز ٢٥ شركة برمجيات في مصر",
+    expect: { kind: "funded", route: "getleadsio.companies.search", rows: 25, filters: EGYPT,
+      accept: { industries: { required: ["Software Development"], allowed: ["Software Development", "IT System Custom Software Development"] } },
+      sentCount: { industries: 1 }, never: { industries: ["IT Services and IT Consulting"] } } };
   const R13 = ORACLE.find((r) => r.id === "R13")!;
   const R14 = ORACLE.find((r) => r.id === "R14")!;
   it("R12 (the exact live wording): ONE industry sent, D-0300 oracle; IT Services and IT Consulting never sent", () => {
@@ -355,5 +361,22 @@ describe("PR-5: the campaign's exit code and the required runs", () => {
     expect(evaluate(R14, record(R14, sent, { industries: ["IT Services and IT Consulting"] }, { ...sent, industries: ["Software Development", "IT Services and IT Consulting"] }), []).pass).toBe(true);
     expect(evaluate(R14, record(R14, sent, null), []).pass).toBe(false);
     expect(evaluate(R14, record(R14, { ...sent, industries: ["Not In The List"] }, { industries: ["Software Development"] }), []).pass).toBe(false);
+  });
+});
+
+/* ───────────── PR-6 fix 1 (D-0327): the size and revenue-with-digits replays expect the old path ───────────── */
+describe("D-0327: the shipped oracle sends the size requests and the revenue-with-digits request to the old path", () => {
+  it("R12 hands over (number_unexplained or range_condition); R6–R7 hand over (number_unexplained); R1–R5 (no number, D-0328), R8, R9, R13, R14 stay funded", () => {
+    expect(ORACLE.find((r) => r.id === "R12")!.expect).toEqual({ kind: "handover", reasons: ["number_unexplained", "range_condition"] });
+    for (const id of ["R1", "R2", "R3", "R4", "R5"]) { const run = ORACLE.find((r) => r.id === id)!; expect(run.request, id).toBe("عايز ٢٥ شركة برمجيات في مصر"); expect(run.required, id).toBe(true); expect(run.expect.kind, id).toBe("funded"); }
+    for (const id of ["R6", "R7"]) expect(ORACLE.find((r) => r.id === id)!.expect, id).toEqual({ kind: "handover", reasons: ["number_unexplained"] });
+    for (const id of ["R8", "R9", "R13", "R14"]) expect(ORACLE.find((r) => r.id === id)!.expect.kind, id).toBe("funded");
+  });
+  it("the exact live wording (R12) replayed with a model that maps the size → passes as a hand-over with 0 funded sends", async () => {
+    const R1shipped = ORACLE.find((r) => r.id === "R12")!;
+    const { model, ledger } = modelOf({ understanding: companies, toolChoice: choice({ ...EGYPT, company_size: ["51 to 200"] }) });
+    const record = await replayOne(R1shipped, model, ledger);
+    expect(record.verdict).toEqual({ pass: true, failures: [] });
+    expect(record.providerSends.filter((s) => s.endpoint.startsWith("getleadsio."))).toEqual([]);
   });
 });
