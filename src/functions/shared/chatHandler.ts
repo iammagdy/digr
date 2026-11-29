@@ -14,8 +14,8 @@ import { latestDeliveredJob } from "../../lib/server/conversationJobs";
 import { asksForMethodology, methodologyAnswerAr, methodologyNoDataAr, methodologyPurchasedAr, methodologyUnavailableAr } from "../../lib/methodologyOffer";
 import { isMethodologyPurchased, jobHasSavedData } from "../../lib/server/methodologyPurchase";
 import { stripMissingValueWords } from "../../lib/quoteScopeGaps";
-import { isInternalColumnKey, looksLikeFileShapingRequest } from "../../lib/fileSpec";
-import { REVISION_UNAVAILABLE_AR, SHAPE_NOT_UNDERSTOOD_AR, applyWidenedTextFilters, buildCodeShapeOutputs, buildUnclearShapeReply, editArtifactAsShape, emptyFilterReply, foldColumnName, isFileShapingTurnFor, isShapingQuestionCard, neverAPlanAnswer, parseShapeSpec, readShapingTurn, routeFileTurn, runClosestColumns, runShapeModel, sanitizeResultColumns, shapeFileReply, shapingBlockedReplyFor, validateShapedOutput, type WidenedFilterInfo } from "../../lib/shapeTurn";
+import { isInternalColumnKey, looksLikeFileShapingRequest, type PendingShapeSpec } from "../../lib/fileSpec";
+import { REVISION_UNAVAILABLE_AR, SHAPE_NOT_UNDERSTOOD_AR, applyWidenedTextFilters, buildCodeShapeOutputs, buildUnclearShapeReply, editArtifactAsShape, emptyFilterReply, fileFactsAnswerAr, foldColumnName, isFileShapingTurnFor, isShapingQuestionCard, neverAPlanAnswer, parseShapeSpec, readShapingTurn, routeFileTurn, runClosestColumns, runShapeModel, sanitizeResultColumns, shapeFileReply, shapePendingFromPlan, shapingBlockedReplyFor, validateShapedOutput, type WidenedFilterInfo } from "../../lib/shapeTurn";
 import { explorationOffer, explorationOfferLineAr, isExplorationCandidate } from "../../lib/exploration";
 import { planExplanationLinesAr, recordNounAr, unitPriceLineAr } from "../../lib/planExplanation";
 import { companyParamsFromIntent, extractRequestIntent, missingInputsForIntent, peopleParamsFromIntent, unsupportedConstraintsNoteAr, type RequestIntent } from "../../lib/requestIntent";
@@ -2112,6 +2112,8 @@ export class ChatHandler {
     // the model's call failed (today's behaviour). A card answer to one of our shaping questions is code, never asked.
     let preparedAgentTurn: PreparedAgentTurn | null = null;
     let unclearFileTurn = false;
+    /** UL2a-2h: the model says the message is a question about the content of the open file: answered by code from the file's own facts */
+    let askFileTurn = false;
     /** The chat model's name when its decision was logged on this turn (the usage row then names it, even when the answer was built by code). */
     let decisionModel: string | null = null;
     if (this.agentChat?.enabled && sb && !isTestSearchScenario && !shapeAnswer && shapingColumns.length > 0) {
@@ -2120,6 +2122,7 @@ export class ChatHandler {
         const routed = routeFileTurn({ readerSaysShaping: isFileShapingTurn, decision: preparedAgentTurn.decision });
         isFileShapingTurn = routed.shaping;
         unclearFileTurn = routed.unclear;
+        askFileTurn = routed.ask === true;
         isGeneralQuestion = greetingOrGeneral.isGeneralQuestion || isFileShapingTurn;
         // the tokens of the decision belong to the turn only when it ends as a file turn (a data request or a question keeps today's accounting: the agent's turn)
         const decided = preparedAgentTurn.decision;
@@ -2930,10 +2933,14 @@ export class ChatHandler {
         ? buildDeterministicPlanFromIntent(fastIntent, conversationRequestText, brief, allCatalogCapabilities as Capability[], skippedQuestionIds)
         : null;
       // What code builds without a model for a turn about the delivered file: a one-step request read against the real columns, the answer to a shaping question, an edit that is not offered.
-      const shapeBuilt = buildCodeShapeOutputs({ isFileShapingTurn, isCardAnswer, isTestSearchScenario, testScenario, shapingText, shapingColumns, shapeAnswer, message, rawUserHistoryTexts });
+      // UL2a-2h: the spec kept with the question card this message answers (the latest assistant message of the conversation)
+      const previousShapePending = shapeAnswer ? shapePendingFromPlan([...messagesContext].reverse().find((m) => m.role === "assistant")?.plan) : null;
+      const shapeBuilt = buildCodeShapeOutputs({ isFileShapingTurn, isCardAnswer, isTestSearchScenario, testScenario, shapingText, shapingColumns, shapeAnswer, message, rawUserHistoryTexts, previousShapePending });
       const { shapeSpec, shapeAnswerOutput, shapeIgnoredNames, fileEditOutput } = shapeBuilt;
       let widenedFilters: WidenedFilterInfo[] = [];
       let shapeQuestionIssued = false;
+      /** UL2a-2h: the model's spec kept with the question card, so the answer completes it */
+      let shapePendingToStore: PendingShapeSpec | null = null;
       // UL2a-2b: the model said the message is about the file but not what is wanted: ONE question (it comes last in `codeBuiltOutput`: anything code can read or answer wins) with options built from the real columns (or a plain sentence when it was asked just before)
       const unclearProfile = unclearFileTurn ? await getTableProfile() : null;
       const unclearBuilt = unclearFileTurn
@@ -2943,10 +2950,13 @@ export class ChatHandler {
             groupable: unclearProfile ? groupableKeys(unclearProfile) : shapingSheet ? new Set<string>() : undefined,
           })
         : null;
+      // UL2a-2h: a question about the open file's content: the count and the columns come from the file (the delivered table), never from a model; read only, free (S5: note when a custom file was already built)
+      const hasCustomBuiltFile = messagesContext.some((m) => m.role === "assistant" && Boolean((m.plan as { fileShape?: unknown } | null | undefined)?.fileShape));
+      const askFacts = askFileTurn && !shapeAnswer ? fileFactsAnswerAr({ table: await getResultTable(), columns: shapingColumns, customBuilt: hasCustomBuiltFile }) : null;
       const methodologyOutput: any = asksMethodology && !isTestSearchScenario && !testScenario
         ? { type: "answer_question", answerAr: methodologyJobId ? (methodologyBought ? methodologyPurchasedAr() : methodologyNoData ? methodologyNoDataAr() : methodologyAnswerAr()) : methodologyUnavailableAr() }
         : null;
-      const codeBuiltOutput: any = shapeAnswerOutput ?? fileEditOutput ?? methodologyOutput ?? fastPlanOutput ?? (shapeSpec ? { type: "shape_file", replyAr: "تمام", spec: shapeSpec } : null) ?? unclearBuilt?.output ?? null;
+      const codeBuiltOutput: any = shapeAnswerOutput ?? fileEditOutput ?? methodologyOutput ?? fastPlanOutput ?? (shapeSpec ? { type: "shape_file", replyAr: "تمام", spec: shapeSpec } : null) ?? unclearBuilt?.output ?? (askFacts ? { type: "answer_question", answerAr: askFacts } : null) ?? null;
       // A shaping request the code could not read is answered by the ONE constrained shaping call (src/lib/shapeTurn.ts): a file spec, one short sentence, or «cannot». The legacy planning model
       // is never asked about a turn on the delivered file, so such a turn can never plan, search, quote or start a job.
       const shapeTable = !codeBuiltOutput && isFileShapingTurn ? await getResultTable() : null;
@@ -3288,6 +3298,7 @@ export class ChatHandler {
           ...(tableApi ? { table: tableApi } : {}),
           ...(groupableForShape ? { groupable: groupableForShape } : {}),
           customerText: shapingText,
+          ...(shapeModelRun ? { modelBuilt: true } : {}),
         };
         let checkedShape = validateShapedOutput(output as any, shapingColumns, shapeOpts);
         // UL2a-2b (C5): a column the file does not have is said by name; when the columns nearest to it are not known yet (a request read by code) ONE small model call finds them
@@ -3309,7 +3320,7 @@ export class ChatHandler {
         if (checkedShape?.kind === "ok") {
           // UL2a-2g (S1): an `equals` the SHAPING MODEL wrote on a repeating text column (never one code read from an explicit «يساوي») is widened to prefix-safe `contains` when cells show it would miss longer values starting with the same text, and disclosed to the customer
           if (tableForShape && shapeModelRun) {
-            const widened = applyWidenedTextFilters({ spec: checkedShape.spec, rows: tableForShape.rows, profile: profileForShape, columns: shapingColumns });
+            const widened = applyWidenedTextFilters({ spec: checkedShape.spec, rows: tableForShape.rows, profile: profileForShape, columns: shapingColumns, exact: (output as any).exact === true });
             checkedShape = { ...checkedShape, spec: widened.spec };
             widenedFilters = widened.widened;
           }
@@ -3327,6 +3338,7 @@ export class ChatHandler {
           }
         } else if (checkedShape?.kind === "question") {
           shapeQuestionIssued = true;
+          if (checkedShape.pending) shapePendingToStore = checkedShape.pending;
           clarificationItemsList = [checkedShape.item];
           clarificationQuestionsList = checkedShape.questions;
           finalContentAr = checkedShape.finalContentAr;
@@ -4535,7 +4547,7 @@ export class ChatHandler {
             content_ar: finalContentAr,
             clarification_items: clarificationItemsList ?? null,
             // A custom file is kept with its message (no new column): the download action survives a reload.
-            plan: planQuoteData ? { items: planQuoteData.items, summaryAr: planQuoteData.summaryAr } : fileShapeData ? { fileShape: fileShapeData } : null,
+            plan: (planQuoteData ? { items: planQuoteData.items, summaryAr: planQuoteData.summaryAr } : fileShapeData ? { fileShape: fileShapeData } : null) ?? (shapePendingToStore ? { shapePending: shapePendingToStore } : null),
             quote: planQuoteData ?? null,
           })
           .eq("id", assistantMsgId);
@@ -4551,6 +4563,7 @@ export class ChatHandler {
             promptVersion: llmResult.promptVersion || "2.0.0",
             ...(planQuoteData ? { planQuoteId: planQuoteData.quoteId } : {}),
             ...(fileShapeData ? { plan: { fileShape: fileShapeData } } : {}),
+            ...(shapePendingToStore && !fileShapeData ? { plan: { shapePending: shapePendingToStore } } : {}),
           },
         });
       }

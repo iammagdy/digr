@@ -295,6 +295,23 @@ export function resolveGroupColumn(name: string, columns: DatasetColumn[]): Data
   return (wanted && columns.find((c) => fold(c.titleAr) === wanted || fold(c.key) === wanted)) || null;
 }
 
+const hasDigitChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if ((c >= 0x30 && c <= 0x39) || (c >= 0x660 && c <= 0x669)) return true;
+  }
+  return false;
+};
+
+/** A name read out of a sentence is the customer's WHOLE name for a column only when it is a real column, or when nothing in it hints at a second part (no digit, no real column in its first words). */
+function isWholeColumnWord(name: string, columns: DatasetColumn[]): boolean {
+  if (resolveGroupColumn(name, columns)) return true;
+  if (hasDigitChar(name)) return false;
+  const words = name.split(/\s+/);
+  for (let k = words.length - 1; k >= 1; k--) if (resolveGroupColumn(words.slice(0, k).join(" "), columns)) return false;
+  return true;
+}
+
 const FILLER_TAIL = /\s*(?:لو\s+سمحت|من\s+فضلك|please)\s*$/iu;
 const FILE_WORDS = "(?:(?:ال)?(?:ملف|شيت|اكسل|إكسل|نتايج|نتائج|سجلات|بيانات)\\s+)?";
 const SORT_PHRASE = new RegExp(`رتّ?ب(?:ها|ه|لي|لنا)?\\s+${FILE_WORDS}(?:حسب|بحسب|على\\s+حسب)\\s+([^،,.!؟?\\n]+)`, "u");
@@ -318,6 +335,7 @@ function sortSpec(text: string, columns: DatasetColumn[]): FileSpec | null {
   if (DESC_WORDS.test(text) && ASC_WORDS.test(text)) return null;
   const name = hit[1].replace(DESC_WORDS, "").replace(ASC_WORDS, "").replace(FILLER_TAIL, "").replace(/[\u064B-\u0652]/g, "").trim();
   if (!name || name.length > FILE_SPEC_LIMITS.maxColumnNameLength || /(?:^|\s)(?:و|ثم)\s/u.test(` ${name} `) || name.split(/\s+/).length > 3) return null;
+  if (!isWholeColumnWord(name, columns)) return null;
   const column = resolveGroupColumn(name, columns);
   return { version: 1, sortBy: [{ column: column ? column.key : name, direction }] };
 }
@@ -341,6 +359,7 @@ function filterSpec(text: string, columns: DatasetColumn[]): FileSpec | null {
     const name = parts[1].trim();
     const raw = parts[2].trim();
     if (!name || name.split(/\s+/).length > 3 || !raw || raw.length > FILE_SPEC_LIMITS.maxTextLength) return null;
+    if (!isWholeColumnWord(name, columns)) return null;
     const column = resolveGroupColumn(name, columns);
     const value: string | number = op === "gt" || op === "lt" ? Number(num(raw) ?? NaN) : raw;
     if ((op === "gt" || op === "lt") && !Number.isFinite(value)) return null;
@@ -356,6 +375,7 @@ function columnsSpec(text: string, columns: DatasetColumn[]): FileSpec | null {
   const list = hit[1].replace(/\s*(?:بس|فقط)\s*$/u, "").replace(FILLER_TAIL, "").trim();
   const names = list.split(/\s*(?:،|,|\sو\s|\sو(?=\S)|\sثم\s)\s*/u).map((n) => n.replace(/^و(?=\p{L}{3,})/u, "").trim()).filter(Boolean);
   if (names.length === 0 || names.length > 12 || names.some((n) => n.split(/\s+/).length > 3 || n.length > FILE_SPEC_LIMITS.maxColumnNameLength)) return null;
+  if (names.some((n) => !isWholeColumnWord(n, columns))) return null;
   return { version: 1, columns: names.map((n) => resolveGroupColumn(n, columns)?.key ?? n) };
 }
 
@@ -504,11 +524,35 @@ const SHAPE_ANSWER_FAILED_AR = "لم أستطع تحديد الشكل المطل
  * the spec, validated against the REAL columns. A split and a sort carry their step in the question id; a filter and a
  * column choice recover theirs (operator, value, the other columns) from the customer's original request. No model, no price.
  */
+/**
+ * UL2a-2h: the spec the shaping model built for a request whose column the file does not have, kept with the question card (the card's own message row) so that the customer's answer completes THAT spec
+ * (its limit, filters, direction and split stay) instead of building a new one from the column alone. `replace` is the column as the spec wrote it (or the real title the model put in its place).
+ */
+export interface PendingShapeSpec { questionId: ShapeQuestionId; spec: FileSpec; replace: string }
+
+/** The pending spec with the column the customer chose in place of the one asked about, in the step the question belongs to; null when nothing in that step used that column. */
+function completePendingSpec(pending: PendingShapeSpec, chosenKey: string, columns: DatasetColumn[]): FileSpec | null {
+  const same = (name: string) => name === pending.replace || arabicWordKey(name) === arabicWordKey(pending.replace) || resolveColumn(name, columns)?.titleAr === pending.replace;
+  const spec = pending.spec;
+  switch (pending.questionId) {
+    case "shape_column_required":
+      return spec.groupBy && same(spec.groupBy.column) ? { ...spec, groupBy: { ...spec.groupBy, column: chosenKey } } : null;
+    case "shape_sort_asc_required":
+    case "shape_sort_desc_required":
+      return spec.sortBy?.some((e) => same(e.column)) ? { ...spec, sortBy: spec.sortBy.map((e) => (same(e.column) ? { ...e, column: chosenKey } : e)) } : null;
+    case "shape_filter_column_required":
+      return spec.filters?.some((e) => same(e.column)) ? { ...spec, filters: spec.filters.map((e) => (same(e.column) ? { ...e, column: chosenKey } : e)) } : null;
+    case "shape_columns_required":
+      return spec.columns?.some(same) ? { ...spec, columns: [...new Set(spec.columns.map((c) => (same(c) ? chosenKey : c)))] } : null;
+  }
+}
+
 export function resolveShapeAnswer(input: {
   questionId: ShapeAnswerQuestionId;
   value: string;
   originalText?: string;
   columns: DatasetColumn[];
+  pending?: PendingShapeSpec | null;
 }): ShapeAnswerResolution {
   const failed: ShapeAnswerResolution = { ok: false, errorAr: SHAPE_ANSWER_FAILED_AR };
   // UL2a-2b: the chosen option IS an instruction in the words the code reads; read it against the real columns
@@ -519,6 +563,12 @@ export function resolveShapeAnswer(input: {
   }
   const chosen = input.value ? resolveGroupColumn(input.value, input.columns) : null;
   if (!chosen) return failed;
+  // UL2a-2h: the question came from a spec the model built: the answer completes that spec
+  if (input.pending && input.pending.questionId === input.questionId) {
+    const completed = completePendingSpec(input.pending, chosen.key, input.columns);
+    const checkedPending = completed ? validateFileSpec(completed, input.columns) : null;
+    if (checkedPending?.ok) return { ok: true, spec: checkedPending.spec, ignored: [] };
+  }
   let spec: FileSpec | null = null;
   const ignored: string[] = [];
   switch (input.questionId) {

@@ -70,13 +70,13 @@ export interface ParsedAnswer {
   open_plan_question_kind?: PlanQuestionKind;
   refers_to_open_request?: boolean;
   brief?: unknown;
-  /** UL2a-2b/2e: only when the prompt asked for it (an open result): the message is about the shape of the open file (`shape`), about it but not clear what is wanted (`unclear`), or changes the request that produced the file (`request`). */
+  /** UL2a-2b/2e/2h: only when the prompt asked for it (an open result): the message is about the shape of the open file (`shape`), about it but not clear what is wanted (`unclear`), changes the request that produced the file (`request`), or asks about the content of the open file itself (`ask`). */
   file_turn?: FileTurn;
 }
 
-/** UL2a-2b/2e: what the chat model says about a message while a delivered result file is open. */
-export type FileTurn = "shape" | "unclear" | "request";
-const FILE_TURNS: readonly FileTurn[] = ["shape", "unclear", "request"];
+/** UL2a-2b/2e/2h: what the chat model says about a message while a delivered result file is open. */
+export type FileTurn = "shape" | "unclear" | "request" | "ask";
+const FILE_TURNS: readonly FileTurn[] = ["shape", "unclear", "request", "ask"];
 /** The types a message about the open file may carry (the model keeps its own type; a type with its own handling — a greeting, an account question, a cancellation, a methodology request — is never turned into a file turn). */
 const FILE_TURN_TYPES: ReadonlySet<ChatType> = new Set<ChatType>(["data_request", "other", "service_question", "edit_of_open_request", "open_request_question"]);
 
@@ -168,8 +168,11 @@ export const FORMAT_REMINDER_AR = "تذكير أخير: رسائل المساع�
 export const FORMAT_RETRY_AR = "تنبيه: محاولتك السابقة للرد على هذه الرسالة لم تكن سطر JSON. ردك الآن سطر JSON واحد فقط بالشكل المطلوب، بلا أي نص قبله أو بعده.";
 
 /** UL2a-2b: the open result's section of the prompt: the real columns as data and the one extra field of the answer. */
-export function openResultPromptLines(columns: string[]): string[] {
+export function openResultPromptLines(columns: string[], opts: { includeAsk?: boolean } = {}): string[] {
   const titles = columns.slice(0, 60).map((c) => `«${oneLine(c, 60)}»`).join("، ");
+  const askLine = opts.includeAsk !== false
+    ? ["وإذا كانت الرسالة سؤالًا عن محتوى هذا الملف الموجود نفسه (كم فيه من نتيجة، كم عمودًا، ما أعمدته، ماذا يحتوي) وليست طلبًا لتغيير شكله ولا سؤالًا عن الخدمة أو السعر أو النقاط أو الحساب، فاكتب file_turn بالقيمة \"ask\" واترك reply فارغًا: النظام يعدّ من الملف نفسه ويجيب، فلا تكتب أنت عددًا. أما السؤال عن سعر النقطة أو الرصيد أو طريقة عمل الخدمة فيبقى نوعه وfile_turn بالقيمة null حتى مع وجود الملف."]
+    : [];
   return [
     "",
     "النتيجة المفتوحة (ملف بيانات سُلّم للعميل وهو أمامه الآن):",
@@ -180,6 +183,7 @@ export function openResultPromptLines(columns: string[]): string[] {
     "وإذا كانت الرسالة عن هذا الملف لكنك لا تستطيع أن تعرف ما المطلوب منه فاكتب file_turn بالقيمة \"unclear\".",
     "وتغيير نتائج هذا الملف الموجود (فلترة أو ترتيب أو تقسيم أو اختيار أعمدة) هو file_turn بالقيمة \"shape\" وليس edit_of_open_request، فلا يوجد طلب مفتوح يُعدَّل.",
     "وإذا كانت الرسالة تغيّر الطلب نفسه الذي جُمع منه هذا الملف (عدد العناصر أو الموضوع أو المنصة أو الفترة أو المصدر، مثل «خليه ٥٠٠» أو «زوّد العدد» أو «غيّر الفترة») وليست عن شكل الملف، فاكتب file_turn بالقيمة \"request\". أما السؤال العام عن الخدمة (من أين تأتي البيانات، السعر، طريقة العمل) فيبقى service_question وfile_turn بالقيمة null حتى مع وجود الملف.",
+    ...askLine,
     "النتيجة المفتوحة موجودة فعلًا الآن أمام العميل في الصفحة، فلا تقل له أبدًا إنه لا يوجد ملف مفتوح، ولا تعامل رسالة عن هذا الملف على أنها خارج نطاق الخدمة.",
     "ورسالة قصيرة عن ترتيب الملف أو اتجاه الترتيب أو تصفيته أو تقسيمه أو عدد الصفوف التي يريدها منه تخص هذا الملف المفتوح حتى لو لم تذكر كلمة «الملف» ولا اسم عمود (مثل «اعكس الترتيب» أو «الأكبر فوق» أو «أول ١٥ بس»)، فاكتب file_turn بالقيمة \"shape\". وعدد يصف كم صفًا من هذا الملف يريده (الأول أو الأعلى أو الأكبر) هو \"shape\"، أما عدد يصف كم عنصرًا يجمعه الطلب فهو \"request\".",
     "وإذا طلب العميل ترتيبًا أو تصفية أو تقسيمًا بعمود ليس بين أعمدة الملف المذكورة أعلاه، فالرسالة ما زالت عن هذا الملف: اكتب file_turn بالقيمة \"shape\"، فالنظام يخبره بأعمدة ملفه الحقيقية ويسأله عن العمود المقصود، إلا إذا طلبت الرسالة جمع بيانات جديدة، فهي data_request.",
@@ -218,7 +222,7 @@ export function buildSystemPrompt(input: { balancePoints: number | null; open: O
   } else {
     lines.push("OPEN_REQUEST: none", "لا يوجد طلب مفتوح، فلا تستعمل edit_of_open_request واجعل refers_to_open_request false.");
   }
-  if (input.openResult && input.openResult.columns.length > 0) lines.push(...openResultPromptLines(input.openResult.columns));
+  if (input.openResult && input.openResult.columns.length > 0) lines.push(...openResultPromptLines(input.openResult.columns, { includeAsk: !input.open }));
   lines.push(
     "",
     "مهمتك: اقرأ آخر رسالة من العميل (والمحادثة قبلها) وأجب بسطر واحد فقط من JSON، بلا أي كلام قبله أو بعده:",
@@ -528,7 +532,8 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     if (alone.type !== "data_request") return alone;
   }
   // UL2a-2b/2e/2g: a file turn only while an open result is on the page (the prompt asked for the field only then), only on the types that have no handling of their own, and only when the model explicitly returned `shape` or `unclear`
-  const shapeTurn = answer.file_turn === "request" ? undefined : answer.file_turn;
+  // UL2a-2h: «ask» (a question about the content of the open file) exists only while NO request is open: with a plan on the card a question about «how many» is a question about the plan
+  const shapeTurn = answer.file_turn === "request" || (answer.file_turn === "ask" && ctx.open) ? undefined : answer.file_turn;
   const fileTurn: FileTurn | undefined = requestChange ? "request" : hasResult && shapeTurn && FILE_TURN_TYPES.has(type) ? shapeTurn : undefined;
   const model_ = (reply: string | null, guarded: boolean, count: number | null): Decision => ({
     type,
@@ -542,6 +547,8 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     ...(ctx.openResult ? { usage: { ...usage } } : {}),
   });
   const allowed = { message: ctx.message, balancePoints: ctx.balancePoints, extraAr: [...(ctx.brief?.numbersAr ?? []), ...planNumbersAr(ctx.open?.facts ?? null), ...(ctx.open?.state === "needs_input" ? numbersIn(String(ctx.open.questionAr ?? "")) : [])], facts: ctx.open?.facts ?? null };
+  // UL2a-2h: a question about the open file is answered by code from the file: the model's reply (and any number in it) is never read, guarded or regenerated
+  if (fileTurn === "ask") return model_(null, false, null);
   if (ctx.brief?.enabled === true && (type === "data_request" || type === "edit_of_open_request")) {
     // brief mode: the model's discovery question or short note is shown only when the guard passes it; the brief is checked against the schema here and against the conversation by the caller
     const brief = answer.brief === undefined ? null : parseBrief(answer.brief);
