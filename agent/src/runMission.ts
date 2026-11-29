@@ -1011,7 +1011,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     // handed over to B2B company/people path: proceeds with planning cost recorded
     await store.updateMission(mission.id, { planning_llm_usd: llmUsd }).catch(() => undefined);
     // D-0313 (D-0308 C2): a hand-over never reaches the model fallback while this phase's provider exposure is unprovable: the same honest end as a refused funded route
-    const exposureNow = await readFundedExposure(store, mission.id, "planning", await store.listCalls(mission.id)).catch(() => null);
+    // D-0320 6b: a storage failure while reading the calls is the same unprovable exposure: the honest end, never a crash or a send
+    const exposureNow = await (async () => { try { return await readFundedExposure(store, mission.id, "planning", await store.listCalls(mission.id)); } catch { return null; } })();
     if (!exposureNow?.proven) {
       const customerText = "تعذّر تجهيز الخطة الآن ولم يُخصم منك شيء. ابعت طلبك تاني بعد شوية.";
       await store.updateMission(mission.id, { planning_llm_usd: llmUsd, ...clear, status: "unserved", summary_ar: customerText });

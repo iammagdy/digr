@@ -127,7 +127,7 @@ import { runExecution, runPlanning } from "../agent/src/runMission";
 import { approveMission } from "../src/lib/agentMission/lifecycle";
 import { settlementCharge } from "../src/lib/agentMission/price";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
-import { REQUESTED_CONDITIONS_PATH, RECOVERY_CHOICE_PATH, buildRecoveryChoice, conditionAppliedBy, conditionsDetailLineOf } from "../agent/src/companyPeopleRecovery";
+import { REQUESTED_CONDITIONS_PATH, RECOVERY_CHOICE_PATH, buildRecoveryChoice, conditionAppliedBy, conditionsDetailLineOf, readRequestedConditions } from "../agent/src/companyPeopleRecovery";
 import { buildTools, companyOnlyIntentOf, newRunState, type ToolContext } from "../agent/src/tools";
 import { customerMissionView } from "../src/lib/agentMission/customerView";
 import { answerForCustomer } from "../src/lib/agentMission/customerActions";
@@ -148,6 +148,8 @@ const CONDITIONS = [
   { key: "headquarters_countries", names: ["headquarters_countries", "company_hq_country"], values: ["Egypt"] },
   { key: "company_size", names: ["company_size", "employee_count_range"], values: ["51 to 200"] },
 ];
+/** Test data: the customer's own words for each seeded condition in EXACT. */
+const SAID_OF: Record<string, string> = { industries: "برمجيات", headquarters_countries: "مصر", company_size: "من ٥١ لـ٢٠٠ موظف" };
 const companiesPage = (prefix: string, n = 10) => ({ data: { companies: Array.from({ length: n }, (_, i) => ({ name: `${prefix} ${i}`, website_url: `${prefix.toLowerCase()}${i}.example`, linkedin_url: `https://linkedin.com/company/${prefix.toLowerCase()}-${i}`, city: "Cairo", country: "EG", industry: "Software Development", company_size: "51-200" })) } });
 const peoplePage = { data: { people: [{ full_name: "Person One", job_title: "CTO", company: "towebia.com", linkedin: "https://linkedin.com/in/p1" }] } };
 
@@ -173,7 +175,11 @@ async function oldPath(w: OldPathWorld) {
   const web = { parsePage: vi.fn(), webSearch: vi.fn(), webScrape: vi.fn(), peopleSearch };
   const rec = fakeRecorder({ failReserve: w.failReserve });
   const money = fakeMoneyClient();
-  const model = vi.fn(async ({ tool }: { tool: { name: string } }) => (tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(w.understanding ?? understandingOf())), costUsd: 0.001 } : null));
+  // the planner's own conditions call reads the same conditions this world seeds (production writes the file from it; D-0320 6c keeps them on the no-option hand-over)
+  const asked = (w.conditions === null ? null : (w.conditions ?? CONDITIONS) as Array<{ key: string; values?: string[] }>);
+  const conditionsAnswer = asked ? { conditions: asked.map((c) => ({ key: c.key, values: c.values ?? [], said: SAID_OF[c.key] ?? "", ...(c.key === "company_size" ? { min: 51, max: 200 } : {}) })) } : null;
+  const model = vi.fn(async ({ tool }: { tool: { name: string } }) => (tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(w.understanding ?? understandingOf())), costUsd: 0.001 }
+    : tool.name === "requested_conditions" && conditionsAnswer ? { input: conditionsAnswer, costUsd: 0 } : null));
   const deps = {
     store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps), recorder: rec.recorder, commit: rec.commit, call: call as never,
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
@@ -344,6 +350,53 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
     await after.store.updateMission(after.mission.id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
     after.money.bindDeliveryMissions({ get: (id) => after.store.missions.get(id), park: (id, due) => Object.assign(after.store.missions.get(id)!, { status: "approved", worker_id: null, lease_until: due }) });
     const claimed = await after.store.claimMission("worker-exclusion", 120);
+    if (!claimed) throw new Error("worker did not claim");
+    await runExecution(after.deps as never, claimed);
+    const done = (await after.store.getMission(claimed.id))!;
+    expect(done.status).toBe("completed");
+    expect(done.charged_points).toBe(settlementCharge({ deliveredUnits: done.delivered_units ?? 0, unitPricePoints: approval.unitPricePoints, reservedPoints: approval.reservePoints }).chargedPoints);
+    const settled = done.plan as { stages: Array<{ recovery_conditions?: { applied: string[] } }> } | null;
+    expect(settled?.stages[0]?.recovery_conditions?.applied ?? []).not.toContain("company_size");
+    expect(JSON.stringify(done)).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+  });
+
+  it("pin P4b (D-0320 item 4): an UNVERIFIED condition is never «اتطبق», whatever the call sent; the reader drops its stored value; a verified match still applies", async () => {
+    const size = CONDITIONS[2];
+    expect(conditionAppliedBy({ filters: { company_size: { include: ["201-500"] } } }, { ...size, values: ["201 to 500"], unverified: true })).toBe(false);
+    expect(conditionAppliedBy({ filters: { company_size: { include: ["201-500"] } } }, { ...size, values: ["201 to 500"] })).toBe(true);
+    const store = createMemoryStore();
+    await store.putFile("msn_p4b", REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: [{ ...size, values: ["201 to 500"], unverified: true }, CONDITIONS[0]] }), "application/json");
+    const read = await readRequestedConditions(store, "msn_p4b");
+    expect(read[0]).toMatchObject({ key: "company_size", values: [], unverified: true });
+    expect(read[1]).toMatchObject({ key: "industries", values: ["Software Development"] });
+  });
+
+  it("pin P4c (D-0320 item 4) the full chain: true bounds 51/200 mapped to 201–500 → 0 funded sends; a saved company call with company_size include 201–500 → the option, recovery-choice, resume card recovery_conditions, approval, execution and settlement never show «اتطبق» for size nor applied company_size", async () => {
+    const wrong = [CONDITIONS[0], CONDITIONS[1], { ...CONDITIONS[2], values: ["201 to 500"] }];
+    const filters = { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, company_size: { include: ["201-500"] } };
+    const first = await oldPath({ id: "msn_p4c", conditions: wrong, steps: [tombaCall(filters)], answers: { [TOMBA]: () => tregResult(companiesPage("Wide"), 0.000178) } });
+    expect(first.sent.some((id) => id.startsWith("getleadsio."))).toBe(false);
+    const stored = JSON.parse((await first.store.getFile(first.mission.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[]; unverified?: boolean }>;
+    expect(stored.find((c) => c.key === "company_size")).toMatchObject({ values: [], unverified: true });
+    expect(first.mission.status).toBe("needs_input");
+    expect(first.mission.question_ar).toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_UNCERTAIN}`);
+    expect(first.mission.question_ar).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+    expect(first.mission.question_ar).not.toContain(PR5_COPY.B6_QUESTION_TITLE_ALL_APPLIED);
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    expect(choice.options[0].applied).not.toContain("company_size");
+    expect(choice.options[0].waived).toContain("company_size");
+    const view = customerMissionView({ mission: first.mission as never, requestText: first.mission.request_text, events: [] });
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: view.questionOptionsAr[0], steps: [], answers: { [TOMBA]: () => tregResult(companiesPage("Wide"), 0.000178) } });
+    expect(after.mission.status).toBe("plan_ready");
+    const plan = after.mission.plan as { stages: Array<{ recovery_conditions?: { applied: string[]; waived: string[] } }> };
+    expect(plan.stages[0].recovery_conditions?.applied).not.toContain("company_size");
+    expect(plan.stages[0].recovery_conditions?.waived).toContain("company_size");
+    expect(JSON.stringify(plan)).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+    const approval = await approveMission(after.money.client, { id: after.mission.id, user_id: USER_ID, plan: after.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    await after.store.updateMission(after.mission.id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    after.money.bindDeliveryMissions({ get: (id) => after.store.missions.get(id), park: (id, due) => Object.assign(after.store.missions.get(id)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await after.store.claimMission("worker-p4c", 120);
     if (!claimed) throw new Error("worker did not claim");
     await runExecution(after.deps as never, claimed);
     const done = (await after.store.getMission(claimed.id))!;

@@ -1323,6 +1323,8 @@ export interface RequestedCondition {
   names: string[];
   /** D-0313 P0-3: the value(s) the customer asked for (reviewed spelling); absent or empty: the status can never be «اتطبق» */
   values?: string[];
+  /** D-0320 item 4: asked, but its value was not proven (the planner rejected its mapping): never «اتطبق», whatever a call sent */
+  unverified?: boolean;
 }
 export interface RecoveryChoiceOption {
   label: string;
@@ -1358,6 +1360,8 @@ export function wireInputNamesOf(params: Record<string, unknown> | null | undefi
  * value or any other value → «مش متأكدين منه». No comparison with other calls.
  */
 export const conditionAppliedBy = (params: Record<string, unknown> | null | undefined, condition: RequestedCondition): boolean => {
+  // D-0320 item 4: a rejected mapping is never proof
+  if (condition.unverified === true) return false;
   const wanted = (condition.values ?? []).filter((v) => typeof v === "string" && v.trim() !== "");
   if (wanted.length === 0) return false;
   const names = new Set(condition.names.map((n) => n.toLowerCase()));
@@ -1503,6 +1507,7 @@ export async function readRequestedConditions(store: AgentStore, missionId: stri
   try {
     const text = await store.getFile(missionId, REQUESTED_CONDITIONS_PATH);
     const v = text ? JSON.parse(text) as { conditions?: unknown } : null;
-    return Array.isArray(v?.conditions) ? (v!.conditions as RequestedCondition[]).filter((c) => typeof c?.key === "string" && Array.isArray(c.names)) : [];
+    // D-0320 item 4: an unverified condition is read with no value (a stored value can never become proof)
+    return Array.isArray(v?.conditions) ? (v!.conditions as RequestedCondition[]).filter((c) => typeof c?.key === "string" && Array.isArray(c.names)).map((c) => (c.unverified === true ? { ...c, values: [] } : c)) : [];
   } catch { return []; }
 }
