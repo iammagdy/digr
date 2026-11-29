@@ -12,6 +12,8 @@ export const FILE_SPEC_LIMITS = {
   maxSorts: 3,
   maxSheets: 25,
   maxTextLength: 100,
+  /** the most rows a customer can ask for («أول N»); the delivered table itself is capped at 20 000 rows */
+  maxLimit: 20_000,
   maxColumnNameLength: 80,
   /** a spec travels in a download link, so it stays small */
   maxEncodedLength: 3000,
@@ -47,6 +49,8 @@ export const FileSpecSchema = z
       .optional(),
     /** one sheet per distinct value of the column (Excel only) */
     groupBy: z.object({ column: columnName, mode: z.literal("sheets").default("sheets") }).strict().optional(),
+    /** keep only the first N rows, after the filters and the sort (applied before any split into sheets) */
+    limit: z.number().int().min(1).max(FILE_SPEC_LIMITS.maxLimit).optional(),
   })
   .strict();
 
@@ -108,6 +112,7 @@ export function validateFileSpec(raw: unknown, columns: DatasetColumn[]): SpecVa
   }
   if (spec.sortBy) out.sortBy = spec.sortBy.map((s) => ({ column: key(s.column), direction: s.direction }));
   if (spec.groupBy) out.groupBy = { column: key(spec.groupBy.column), mode: "sheets" };
+  if (spec.limit !== undefined) out.limit = spec.limit;
   if (unknown.length > 0) {
     return { ok: false, errorAr: `لا أجد في بياناتك: ${[...new Set(unknown)].map((c) => `«${c}»`).join("، ")}. اختر من الأعمدة الموجودة في الملف.` };
   }
@@ -146,7 +151,7 @@ function matches(row: Record<string, any>, f: NonNullable<FileSpec["filters"]>[n
 
 const collator = new Intl.Collator("ar", { numeric: true, sensitivity: "base" });
 
-/** Filters, then sorts. Pure; never mutates the input. Grouping and column choice are applied by the builders. */
+/** Filters, sorts, then keeps the first `limit` rows. Pure; never mutates the input. Grouping and column choice are applied by the builders. */
 export function applySpecToRows<T extends Record<string, any>>(rows: T[], spec: FileSpec): T[] {
   let out = rows.filter((row) => (spec.filters || []).every((f) => matches(row, f)));
   if (spec.sortBy?.length) {
@@ -161,6 +166,7 @@ export function applySpecToRows<T extends Record<string, any>>(rows: T[], spec: 
       return 0;
     });
   }
+  if (spec.limit !== undefined) out = out.slice(0, spec.limit);
   return out;
 }
 
@@ -550,6 +556,12 @@ export function resolveShapeAnswer(input: {
   return checked.ok ? { ok: true, spec: checked.spec, ignored } : failed;
 }
 
+/** The customer's row limit («أول نتيجة»، «أول نتيجتين»، «أول ١٠ نتائج»، «أول ٣٦ نتيجة») in the words of the product («نتائج»: «صف» and «سجل» are never said to a customer, DIGER-TRUTH §6). */
+export function firstResultsAr(n: number): string {
+  const nAr = String(n).replace(/\d/g, (x) => "٠١٢٣٤٥٦٧٨٩"[Number(x)]!);
+  return n === 1 ? "أول نتيجة" : n === 2 ? "أول نتيجتين" : n <= 10 ? `أول ${nAr} نتائج` : `أول ${nAr} نتيجة`;
+}
+
 /** Plain-Arabic description of what the spec will do, shown to the customer before they download. */
 export function describeFileSpecAr(spec: FileSpec, columns: DatasetColumn[]): string {
   const title = (key: string) => columns.find((c) => c.key === key)?.titleAr || key;
@@ -558,5 +570,9 @@ export function describeFileSpecAr(spec: FileSpec, columns: DatasetColumn[]): st
   if (spec.filters?.length) parts.push(`تصفية ${spec.filters.length === 1 ? "بشرط واحد" : "بـ" + spec.filters.length + " شروط"}`.replace(/\d+/g, (d) => d.replace(/\d/g, (x) => "٠١٢٣٤٥٦٧٨٩"[Number(x)])));
   if (spec.sortBy?.length) parts.push(`ترتيب حسب «${spec.sortBy.map((s) => title(s.column)).join("» ثم «")}»`);
   if (spec.columns?.length) parts.push(`الأعمدة المختارة فقط`);
+  if (spec.limit !== undefined) {
+    const what = firstResultsAr(spec.limit);
+    parts.push(`${what}${spec.groupBy ? " من إجمالي الملف" : ""}${spec.sortBy?.length ? " بعد الترتيب" : spec.filters?.length ? " بعد التصفية" : ""}`);
+  }
   return parts.length ? parts.join("، ") : "الملف بالتنسيق المعتاد";
 }
