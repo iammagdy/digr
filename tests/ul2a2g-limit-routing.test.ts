@@ -385,7 +385,7 @@ describe("UL2a-2g P2 / T3, T4, S4, S7, T8: shapeFileReply, parseShapeModelAnswer
     });
     expect(wId.spec.filters![0]!.op).toBe("equals");
 
-    // S4 Z13: repeating numeric column with STRING value "5" -> stays equals (never widens number column)
+    // S4 Z13: repeating numeric column with STRING value "5" AND mixed text token on a number-profile column -> both stay equals (never widens number column)
     const wNumStr = widenWithInfo({
       spec: { version: 1, filters: [{ column: "score", op: "equals", value: "5" }] },
       rows,
@@ -393,6 +393,19 @@ describe("UL2a-2g P2 / T3, T4, S4, S7, T8: shapeFileReply, parseShapeModelAnswer
       columns: cols,
     });
     expect(wNumStr.spec.filters![0]!.op).toBe("equals");
+
+    const wNumMixed = widenWithInfo({
+      spec: { version: 1, filters: [{ column: "score", op: "equals", value: "5x" }] },
+      rows: [
+        { score: "5x" },
+        { score: "5x بلس" },
+        { score: 20 },
+        { score: 20 },
+      ],
+      profile: { ...profile, score: { nonEmpty: 4, distinct: 3, form: "number", p90Len: 6 } },
+      columns: cols,
+    });
+    expect(wNumMixed.spec.filters![0]!.op).toBe("equals");
 
     // not_equals, profile: null, long text -> stay exact
     expect(
