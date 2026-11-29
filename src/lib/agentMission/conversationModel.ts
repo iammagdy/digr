@@ -180,6 +180,9 @@ export function openResultPromptLines(columns: string[]): string[] {
     "وإذا كانت الرسالة عن هذا الملف لكنك لا تستطيع أن تعرف ما المطلوب منه فاكتب file_turn بالقيمة \"unclear\".",
     "وتغيير نتائج هذا الملف الموجود (فلترة أو ترتيب أو تقسيم أو اختيار أعمدة) هو file_turn بالقيمة \"shape\" وليس edit_of_open_request، فلا يوجد طلب مفتوح يُعدَّل.",
     "وإذا كانت الرسالة تغيّر الطلب نفسه الذي جُمع منه هذا الملف (عدد العناصر أو الموضوع أو المنصة أو الفترة أو المصدر، مثل «خليه ٥٠٠» أو «زوّد العدد» أو «غيّر الفترة») وليست عن شكل الملف، فاكتب file_turn بالقيمة \"request\". أما السؤال العام عن الخدمة (من أين تأتي البيانات، السعر، طريقة العمل) فيبقى service_question وfile_turn بالقيمة null حتى مع وجود الملف.",
+    "النتيجة المفتوحة موجودة فعلًا الآن أمام العميل في الصفحة، فلا تقل له أبدًا إنه لا يوجد ملف مفتوح، ولا تعامل رسالة عن هذا الملف على أنها خارج نطاق الخدمة.",
+    "ورسالة قصيرة عن ترتيب الملف أو اتجاه الترتيب أو تصفيته أو تقسيمه أو عدد الصفوف التي يريدها منه تخص هذا الملف المفتوح حتى لو لم تذكر كلمة «الملف» ولا اسم عمود (مثل «اعكس الترتيب» أو «الأكبر فوق» أو «أول ١٥ بس»)، فاكتب file_turn بالقيمة \"shape\". وعدد يصف كم صفًا من هذا الملف يريده (الأول أو الأعلى أو الأكبر) هو \"shape\"، أما عدد يصف كم عنصرًا يجمعه الطلب فهو \"request\".",
+    "وإذا طلب العميل ترتيبًا أو تصفية أو تقسيمًا بعمود ليس بين أعمدة الملف المذكورة أعلاه، فالرسالة ما زالت عن هذا الملف: اكتب file_turn بالقيمة \"shape\"، فالنظام يخبره بأعمدة ملفه الحقيقية ويسأله عن العمود المقصود، إلا إذا طلبت الرسالة جمع بيانات جديدة، فهي data_request.",
     "وفي كل حالة أخرى اكتب file_turn بالقيمة null: طلب جمع بيانات جديدة هو data_request حتى لو ذكر كلمة «ملف» أو «شيت» أو «عمود»، والسؤال العام عن الخدمة أو الحساب أو غير ذلك يبقى نوعه الذي اخترته، ولا تعتبر رسالة عن الملف إلا إذا كانت عن هذا الملف الموجود فعلًا.",
   ];
 }
@@ -524,13 +527,9 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     if (alone === null) return keywordDecision(ctx, "recheck_unavailable");
     if (alone.type !== "data_request") return alone;
   }
-  // UL2a-2b/2e: a file turn only while an open result is on the page (the prompt asked for the field only then), and only on the types that have no handling of their own
+  // UL2a-2b/2e/2g: a file turn only while an open result is on the page (the prompt asked for the field only then), only on the types that have no handling of their own, and only when the model explicitly returned `shape` or `unclear`
   const shapeTurn = answer.file_turn === "request" ? undefined : answer.file_turn;
-  const fileTurn: FileTurn | undefined = requestChange
-    ? "request"
-    : hasResult && (shapeTurn ?? (fileEdit ? "shape" : undefined)) && FILE_TURN_TYPES.has(type)
-      ? (shapeTurn ?? "shape")
-      : undefined;
+  const fileTurn: FileTurn | undefined = requestChange ? "request" : hasResult && shapeTurn && FILE_TURN_TYPES.has(type) ? shapeTurn : undefined;
   const model_ = (reply: string | null, guarded: boolean, count: number | null): Decision => ({
     type,
     reply,

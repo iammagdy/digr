@@ -10,6 +10,7 @@ import {
   applySpecToRows,
   describeFileSpecAr,
   deterministicShapeSpec,
+  firstResultsAr,
   fileEditAnswerAr,
   isInternalColumnKey,
   resolveColumn,
@@ -23,7 +24,7 @@ import {
   type FileSpec,
 } from "./fileSpec";
 import { columnChoicesAr } from "./server/savedResultColumns";
-import { valueForm, type ResultTable } from "./server/resultTable";
+import { LONG_TEXT_P90_CHARS, valueForm, type ColumnProfileEntry, type ResultTable } from "./server/resultTable";
 import { formatClarificationMessageForAssistant } from "../functions/shared/clarification";
 import { isFileShapingMessage, isStandaloneResearchRequest } from "../functions/shared/requestScope";
 
@@ -291,13 +292,23 @@ export function editArtifactAsShape(output: { type: string; action?: string; par
 const CHOOSE_FROM_COLUMNS_TAIL_AR = " اختر من الأعمدة الموجودة في الملف.";
 const withoutChooseTail = (text: string): string => (text.endsWith(CHOOSE_FROM_COLUMNS_TAIL_AR) ? text.slice(0, text.length - CHOOSE_FROM_COLUMNS_TAIL_AR.length) : text);
 
-/** True when the text holds a digit (Latin or Arabic-Indic). */
-const hasDigit = (text: string): boolean => {
+/** Digit runs normalized across ASCII and Arabic-Indic numerals so a Form 2 answer may repeat numbers the customer typed. */
+const extractDigitRuns = (text: string): string[] => {
+  const runs: string[] = [];
+  let cur = "";
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
-    if ((c >= 0x30 && c <= 0x39) || (c >= 0x660 && c <= 0x669)) return true;
+    if (c >= 0x30 && c <= 0x39) {
+      cur += String(c - 0x30);
+    } else if (c >= 0x660 && c <= 0x669) {
+      cur += String(c - 0x660);
+    } else if (cur) {
+      runs.push(cur.replace(/^0+(?=\d)/, ""));
+      cur = "";
+    }
   }
-  return false;
+  if (cur) runs.push(cur.replace(/^0+(?=\d)/, ""));
+  return runs;
 };
 
 // ---------------------------------------------------------------------------------------------------------------- UL2a-2b B5: a value of the file's own cells is not a missing column
@@ -633,7 +644,11 @@ export function validateShapedOutput(
       };
     }
     const changesSomething = Boolean(
-      checked.spec.columns?.length || checked.spec.filters?.length || checked.spec.sortBy?.length || checked.spec.groupBy,
+      checked.spec.columns?.length ||
+        checked.spec.filters?.length ||
+        checked.spec.sortBy?.length ||
+        checked.spec.groupBy ||
+        checked.spec.limit !== undefined,
     );
     if (valued?.droppedFileTerm && !changesSomething) {
       return {
@@ -761,6 +776,87 @@ export interface ShapeFileReply {
   fileShapeData: { spec: FileSpec; descriptionAr: string; jobId?: string };
 }
 
+export interface WidenedFilterInfo {
+  column: string;
+  columnTitleAr: string;
+  value: string;
+}
+
+/** A count of results («نتيجة واحدة»، «نتيجتان»، «٨ نتائج»، «٣٦ نتيجة») in correct Arabic (the file's items are named «نتائج»: «صف» and «سجل» are never said to a customer, DIGER-TRUTH §6). */
+export function resultsCountAr(n: number): string {
+  if (n === 1) return "نتيجة واحدة";
+  if (n === 2) return "نتيجتان";
+  if (n >= 3 && n <= 10) return `${toArabicDigits(n)} نتائج`;
+  return `${toArabicDigits(n)} نتيجة`;
+}
+
+function foldCellForPrefixCheck(value: string): string {
+  return String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/**
+ * UL2a-2g (S1): widens a model-written `equals` filter on a repeating text column to `contains` only when every cell containing the target value also starts with it and more rows contain than equal it. Returns both the updated spec and metadata for customer disclosure.
+ */
+export function applyWidenedTextFilters(input: {
+  spec: FileSpec;
+  rows: Array<Record<string, any>>;
+  profile: Record<string, ColumnProfileEntry> | null;
+  columns: DatasetColumn[];
+}): { spec: FileSpec; widened: WidenedFilterInfo[] } {
+  const filters = input.spec.filters;
+  if (!filters?.length || !input.profile) return { spec: input.spec, widened: [] };
+  const widened: WidenedFilterInfo[] = [];
+  const next = filters.map((f) => {
+    if (f.op !== "equals" || typeof f.value !== "string" || valueForm(f.value) !== "text") return f;
+    const col = resolveColumn(f.column, input.columns);
+    const entry = col ? input.profile![col.key] : undefined;
+    if (!col || !entry || entry.form !== "text" || entry.p90Len > LONG_TEXT_P90_CHARS || entry.distinct >= entry.nonEmpty) return f;
+    const wanted = foldCellForPrefixCheck(f.value);
+    if (!wanted) return f;
+    let allStartWith = true;
+    for (const row of input.rows) {
+      const cellNorm = foldCellForPrefixCheck(String(row?.[col.key] ?? ""));
+      if (cellNorm.includes(wanted) && !cellNorm.startsWith(wanted)) {
+        allStartWith = false;
+        break;
+      }
+    }
+    if (!allStartWith) return f;
+    const exact = applySpecToRows(input.rows, { version: 1, filters: [f] }).length;
+    const inside = applySpecToRows(input.rows, { version: 1, filters: [{ ...f, op: "contains" }] }).length;
+    if (inside <= exact) return f;
+    widened.push({ column: col.key, columnTitleAr: col.titleAr || col.key, value: f.value });
+    return { ...f, op: "contains" as const };
+  });
+  return widened.length > 0 ? { spec: { ...input.spec, filters: next }, widened } : { spec: input.spec, widened: [] };
+}
+
+/** Backwards-compatible wrapper returning only the widened FileSpec. */
+export function widenExactTextFilters(input: {
+  spec: FileSpec;
+  rows: Array<Record<string, any>>;
+  profile: Record<string, ColumnProfileEntry> | null;
+  columns: DatasetColumn[];
+}): FileSpec {
+  return applyWidenedTextFilters(input).spec;
+}
+
+function cleanQuotedFragment(value: string): string {
+  return String(value ?? "").replace(/[«»\r\n]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+const hasLatinLetter = (value: string): boolean => /[A-Za-z]/.test(value);
+
+function widenedFiltersSentenceAr(widened: WidenedFilterInfo[] | undefined): string {
+  if (!widened?.length) return "";
+  const clauses = widened.map((w) => {
+    const title = cleanQuotedFragment(w.columnTitleAr);
+    if (hasLatinLetter(w.value)) return `كل القيم التي تبدأ بما طلبته في «${title}»`;
+    return `كل القيم التي تبدأ بـ«${cleanQuotedFragment(w.value)}» في «${title}»`;
+  });
+  return ` وشملت التصفية ${clauses.join(" و")}.`;
+}
+
 /** The reply and the data the page draws its «تحميل الملف المخصص» button from. The job the file is made from travels with it, so a reloaded page can offer the download. */
 export function shapeFileReply(input: {
   spec: FileSpec;
@@ -768,11 +864,19 @@ export function shapeFileReply(input: {
   jobId: string | null;
   ignoredNames: string[];
   sheet?: { name: string; count: number } | null;
+  /** the file's own rows (when known): lets the reply say honestly that fewer rows exist than were asked for */
+  rows?: Array<Record<string, any>>;
+  /** filters automatically widened from equals to prefix-safe contains for customer disclosure */
+  widenedFilters?: WidenedFilterInfo[];
 }): ShapeFileReply {
-  const descriptionAr = describeFileSpecAr(input.spec, input.columns);
+  const available = input.spec.limit !== undefined && input.rows ? applySpecToRows(input.rows, { ...input.spec, limit: undefined }).length : null;
+  const limitCoversAll = available !== null && input.spec.limit !== undefined && input.spec.limit > available;
+  const descriptionAr = describeFileSpecAr(limitCoversAll ? { ...input.spec, limit: undefined } : input.spec, input.columns);
   const fileShapeData = { spec: input.spec, descriptionAr, ...(input.jobId ? { jobId: input.jobId } : {}) };
   const sheetNote = input.sheet && input.sheet.count > 1 ? SHEET_SENTENCE_AR(input.sheet.name, input.sheet.count) : "";
-  const finalContentAr = `جهزت لك الملف بالشكل المطلوب: ${descriptionAr}. اضغط «تحميل الملف المخصص» أدناه. لا يُخصم أي رصيد لأن الملف يُبنى من بياناتك المحفوظة دون جمع جديد.${input.ignoredNames.length ? ` لم أجد في ملفك: ${input.ignoredNames.map((name) => `«${name}»`).join("، ")} فتجاهلتها.` : ""}${sheetNote}`;
+  const widenedNote = widenedFiltersSentenceAr(input.widenedFilters);
+  const limitNote = limitCoversAll ? ` ملاحظة: طلبت ${firstResultsAr(input.spec.limit!)}، لكن الملف فيه ${resultsCountAr(available!)} فقط، فجهزت لك الملف كله.` : "";
+  const finalContentAr = `جهزت لك الملف بالشكل المطلوب: ${descriptionAr}. اضغط «تحميل الملف المخصص» أدناه. لا يُخصم أي رصيد لأن الملف يُبنى من بياناتك المحفوظة دون جمع جديد.${input.ignoredNames.length ? ` لم أجد في ملفك: ${input.ignoredNames.map((name) => `«${name}»`).join("، ")} فتجاهلتها.` : ""}${widenedNote}${limitNote}${sheetNote}`;
   return { finalContentAr, fileShapeData };
 }
 
@@ -845,15 +949,17 @@ export function shapeSystemPrompt(
     list,
     ...sampleLines,
     "A filter by a name or word the customer typed goes on the column whose real cell values hold it; look at the value samples before choosing the column.",
+    "When the sample values of a text column hold the customer's word inside longer values (for example a place followed by its country), the customer means all of them: use contains. Keep equals for identifiers, links, numbers, or an explicit request for an exact match.",
     "Use op contains for a text value unless the customer explicitly asks for an exact match; use equals only then.",
     "A column marked [long text] holds free text: it can be sorted, filtered with op contains, or kept like any other column. Its sample values are its first rows, not the most frequent.",
     'Put "columns" in spec only when the customer asked to keep only some columns; leave out every part of spec the customer did not ask for, and never write null or an empty list.',
+    'A "limit" in spec is a whole number N that keeps only the first N rows after the filters and the sort. Write it only when the customer asks for a number of ROWS of this file: the first N, the top N or the N largest by a column (sortBy that column desc plus limit N), the N smallest (asc plus limit N). A number inside a filter (more than 100 likes) is a filter, never a limit; a number of items to collect is not a limit. For "the last N" with no sort column that makes the last rows clear, answer with form 2. When the customer asks for the first or top N and names no column, use Form 1 with a sensible listed column in sortBy plus the limit (the reply already says which column, so the customer can change it); do not ask.',
     "Sort by the column the customer named, never by a different one; if they name no column, choose a sensible listed one.",
     "Write answerAr in the customer's own Arabic: the dialect of the customer's text when it is dialect, plain Modern Standard Arabic when it is plain or you are not sure; never in a dialect the customer did not write in.",
     'A word the customer puts in brackets next to a column name only says what that column or the file holds: it is not a value to filter by and not a request to keep fewer columns. Write "filters" or "columns" in spec only when the customer asked for them.',
     'Form 1 must always include "named": write [] when the customer names no column.',
     "Answer with ONE JSON object and nothing else, in one of these three forms:",
-    '1) {"kind":"shape","spec":{...}} when you can say how the file should look. spec may hold only: "columns" (array of column titles to keep, in order), "filters" (array of {"column","op","value"}; op is one of ' + FILTER_OPERATORS.join(", ") + '), "sortBy" (array of {"column","direction":"asc"|"desc"}), "groupBy" ({"column","mode":"sheets"} one sheet per value). If the customer leaves the choice to you, choose a sensible one using only the listed columns.',
+    '1) {"kind":"shape","spec":{...},"named":[...]} when you can say how the file should look. "named" and "closest" go next to "spec", never inside it. spec may hold only: "columns" (array of column titles to keep, in order), "filters" (array of {"column","op","value"}; op is one of ' + FILTER_OPERATORS.join(", ") + '), "sortBy" (array of {"column","direction":"asc"|"desc"}), "groupBy" ({"column","mode":"sheets"} one sheet per value), "limit" (a whole number, see the line about limit). If the customer leaves the choice to you, choose a sensible one using only the listed columns.',
     // UL2a-2b (C5): the model says which columns the CUSTOMER named, and the code checks each against the real columns: a named column the file does not have is never replaced by another one
     '   Form 1 also carries "named": an array with one {"said","column"} for EVERY column the customer names in the text (a column, never a value to filter by or a sheet name). "said" is the customer\'s own words for it, copied exactly from the text. "column" is the exact title from the list that it IS, or null when the list has no such column. If the list has no column with that name, "column" is null: never put a different column in its place, even a similar one, and never choose another column for it in "spec". If the customer names no column (for example "as you like"), "named" is []. For every null, "closest" is an array of up to 3 titles from the list that are nearest in meaning to what the customer asked for (most likely first); otherwise "closest" is []. Each entry also has "use": "column" when the customer uses the term as the NAME of a column, "value" when it is a value to look for inside a column (for example the thing to filter by), "file" when it only refers to the delivered file or its results as a whole. A term of use "value" or "file" is not a missing column.',
     '2) {"kind":"answer","answerAr":"..."} when the request is unclear: ONE short Arabic sentence that asks what they want, with a short example. Plain Arabic, no digits, no prices, no points, no source or tool names, never a list.',
@@ -994,6 +1100,23 @@ export function pruneEmptySpecFields(raw: unknown): unknown {
   return out;
 }
 
+function normalizeModelSpec(raw: unknown): unknown {
+  const pruned = pruneEmptySpecFields(raw);
+  if (!pruned || typeof pruned !== "object" || Array.isArray(pruned)) return pruned;
+  const obj = pruned as Record<string, unknown>;
+  if (typeof obj.limit !== "string") return obj;
+  const ascii = [...obj.limit.trim()]
+    .map((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 0x0660 && code <= 0x0669 ? String(code - 0x0660) : ch;
+    })
+    .join("");
+  if (/^[0-9]+$/.test(ascii)) return { ...obj, limit: Number(ascii) };
+  const copy = { ...obj };
+  delete copy.limit;
+  return copy;
+}
+
 /** Reads the model's text into one of the three allowed outputs; anything else is «not usable» (null). */
 export function parseShapeModelAnswer(text: string, customerText?: string): ShapeModelOutput | null {
   const raw = String(text ?? "");
@@ -1008,12 +1131,27 @@ export function parseShapeModelAnswer(text: string, customerText?: string): Shap
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   if (data.kind === "shape") {
-    const spec = FileSpecSchema.safeParse(pruneEmptySpecFields(data.spec));
-    // a spec that changes nothing (no columns, no filter, no sort, no split) is not a way the file should look
-    const changesSomething = spec.success && Boolean(spec.data.columns?.length || spec.data.filters?.length || spec.data.sortBy?.length || spec.data.groupBy);
-    const namedOmitted = !Object.prototype.hasOwnProperty.call(data, "named");
-    const named = parseNamedColumns(data.named, customerText);
-    const closest = parseClosestTitles(data.closest);
+    const rawSpec = isPlainSpecObject(data.spec) ? { ...data.spec } : data.spec;
+    const hasTopNamed = Object.prototype.hasOwnProperty.call(data, "named");
+    const hasTopClosest = Object.prototype.hasOwnProperty.call(data, "closest");
+    let rawNamed = data.named;
+    let rawClosest = data.closest;
+    if (isPlainSpecObject(rawSpec)) {
+      if (Object.prototype.hasOwnProperty.call(rawSpec, "named")) {
+        if (!hasTopNamed) rawNamed = rawSpec.named;
+        delete rawSpec.named;
+      }
+      if (Object.prototype.hasOwnProperty.call(rawSpec, "closest")) {
+        if (!hasTopClosest) rawClosest = rawSpec.closest;
+        delete rawSpec.closest;
+      }
+    }
+    const spec = FileSpecSchema.safeParse(normalizeModelSpec(rawSpec));
+    // a spec that changes nothing (no columns, no filter, no sort, no split, no limit) is not a way the file should look
+    const changesSomething = spec.success && Boolean(spec.data.columns?.length || spec.data.filters?.length || spec.data.sortBy?.length || spec.data.groupBy || spec.data.limit !== undefined);
+    const namedOmitted = !hasTopNamed && rawNamed === undefined;
+    const named = parseNamedColumns(rawNamed, customerText);
+    const closest = parseClosestTitles(rawClosest);
     // a column the customer named that the file does not have is the answer, even when the rest of the request leaves nothing to build (a spec of {} with a missing column is a question, not «not understood»)
     const hasProblem = named.some((n) => n.column === null);
     if (!spec.success) return { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
@@ -1024,8 +1162,10 @@ export function parseShapeModelAnswer(text: string, customerText?: string): Shap
   if (data.kind === "answer") {
     if (typeof data.answerAr !== "string") return null;
     const checked = checkCustomerText(data.answerAr, { maxChars: 300 });
-    // a shaping answer needs no number: a digit in it (a price, a count of points) is never shown
-    if (checked.issues.length > 0 || hasDigit(checked.text)) return { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
+    const allowedDigits = new Set(extractDigitRuns(customerText ?? ""));
+    const hasUnaskedDigit = extractDigitRuns(checked.text).some((n) => !allowedDigits.has(n));
+    // a shaping answer may repeat a number the customer typed, never invent a price, point count, or unasked number
+    if (checked.issues.length > 0 || hasUnaskedDigit) return { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
     return { type: "answer_question", answerAr: checked.text };
   }
   if (data.kind === "cant") return { type: "answer_question", answerAr: SHAPING_NEVER_A_PLAN_AR };
