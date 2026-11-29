@@ -27,7 +27,7 @@ function fakeModelApi(script: ModelScript) {
     seen.push({ url, redirect: init.redirect, schemaKeys });
     if (url.endsWith("/count_tokens")) return script.count === null ? new Response("{}", { status: 500 }) : new Response(JSON.stringify({ input_tokens: script.count ?? 1000 }));
     const conditionsOf = (choice: unknown) => ({ conditions: Object.values(((choice as { options?: Array<{ filter_ties?: Array<{ key: string; value: string; said: string }> }> })?.options?.[0]?.filter_ties ?? [])
-      .reduce((m, t) => { const e = m[t.key] ?? { key: t.key, values: [] as string[], said: "" }; e.values.push(t.value); if (!e.said) e.said = t.said; m[t.key] = e; return m; }, {} as Record<string, { key: string; values: string[]; said: string }>)).filter((c) => c.said) });
+      .reduce((m, t) => { const e = m[t.key] ?? { key: t.key, values: [] as string[], said: "" }; e.values.push(t.value); if (!e.said) e.said = t.said; if (RANGE[t.value]) Object.assign(e, RANGE[t.value]); m[t.key] = e; return m; }, {} as Record<string, { key: string; values: string[]; said: string }>)).filter((c) => c.said) });
     const answer = schemaKeys.includes("decision") ? script.understanding
       : schemaKeys.includes("conditions") ? conditionsOf(script.toolChoice)
       : schemaKeys.includes("options") ? script.toolChoice
@@ -40,6 +40,8 @@ function fakeModelApi(script: ModelScript) {
 const companies = { decision: "plan", understanding_ar: "قائمة شركات برمجيات في مصر", steps: [{ key: "companies", title_ar: "شركات برمجيات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 } }] };
 /** Test data only (D-0308 R1): the customer's words a scripted model quotes for each value of these scenarios. */
 const SAID: Record<string, string> = { "Egypt": "مصر", "Software Development": "برمجيات", "51 to 200": "من ٥١ لـ ٢٠٠", "IT System Custom Software Development": "برمجيات", "IT Services and IT Consulting": "برمجيات", "Financial Services": "خدمات مالية", "Jordan": "الأردن" };
+/** Test data only (D-0317 P0-A): the numbers of a size value's quote. */
+const RANGE: Record<string, { min: number | null; max: number | null }> = { "51 to 200": { min: 51, max: 200 } };
 const tiesOf = (filters: Record<string, unknown>) => Object.entries(filters).flatMap(([key, value]) => (Array.isArray(value) ? value : [value]).map((v) => ({ key, value: String(v), said: SAID[String(v)] ?? "", label_ar: "مجال" })));
 const choice = (filters: Record<string, unknown>) => ({ options: [{ endpoint_id: "getleadsio.companies.search", params_json: JSON.stringify({ filters, limit: 5000 }), cursor_input: "offset", filter_ties: tiesOf(filters) }] });
 const modelOf = (script: ModelScript, ledger = newLedger(), timeoutMs?: number) => {

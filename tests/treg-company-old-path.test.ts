@@ -123,7 +123,9 @@ describe("D-0308 R4: only a typed validation failure is remembered", () => {
 
 /* ───────────── the old path end to end (runPlanning with a scripted planning model and fake providers) ───────────── */
 import { createFakeDriver } from "../agent/src/fakeDriver";
-import { runPlanning } from "../agent/src/runMission";
+import { runExecution, runPlanning } from "../agent/src/runMission";
+import { approveMission } from "../src/lib/agentMission/lifecycle";
+import { settlementCharge } from "../src/lib/agentMission/price";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
 import { REQUESTED_CONDITIONS_PATH, RECOVERY_CHOICE_PATH, buildRecoveryChoice, conditionAppliedBy, conditionsDetailLineOf } from "../agent/src/companyPeopleRecovery";
 import { buildTools, companyOnlyIntentOf, newRunState, type ToolContext } from "../agent/src/tools";
@@ -172,13 +174,14 @@ async function oldPath(w: OldPathWorld) {
   const rec = fakeRecorder({ failReserve: w.failReserve });
   const money = fakeMoneyClient();
   const model = vi.fn(async ({ tool }: { tool: { name: string } }) => (tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(w.understanding ?? understandingOf())), costUsd: 0.001 } : null));
-  await runPlanning({
+  const deps = {
     store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps), recorder: rec.recorder, commit: rec.commit, call: call as never,
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
     models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined,
-  } as never, m as never);
+  };
+  await runPlanning(deps as never, m as never);
   const mission = store.missions.get(id)!;
-  return { store, mission, sent, call, peopleSearch, events: store.events.filter((e) => e.mission_id === id) };
+  return { store, mission, sent, call, peopleSearch, money, deps, events: store.events.filter((e) => e.mission_id === id) };
 }
 const WHY = "the cheaper source does not carry the size filter";
 const tombaCall = (filters: Record<string, unknown>) => ({ tool: "treg_call", args: { endpoint_id: TOMBA, params: { filters, page: 1 }, why: WHY } });
@@ -296,6 +299,16 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
     expect(conditionAppliedBy({ company_size: ["51 to 200"] }, size)).toBe(true);
   });
 
+  it("pin (D-0317 P0-B): the status reads the operator: only a reviewed positive comparator (include/equals) with the requested value → «اتطبق»; exclusion-only, an unknown operator or mixed operators → «مش متأكدين منه»", () => {
+    const size = CONDITIONS[2];
+    expect(conditionAppliedBy({ filters: { company_size: { exclude: ["51-200"] } } }, size)).toBe(false);
+    expect(conditionAppliedBy({ filters: { company_size: { not_in: ["51-200"] } } }, size)).toBe(false);
+    expect(conditionAppliedBy({ filters: { company_size: { exclude: ["51-200"], include: [] } } }, size)).toBe(false);
+    expect(conditionAppliedBy({ filters: { company_size: { equals: "51-200" } } }, size)).toBe(true);
+    expect(conditionAppliedBy({ filters: { company_size: { include: ["51-200"] } } }, size)).toBe(true);
+    expect(conditionsDetailLineOf({ filters: { company_size: { exclude: ["51-200"] } } }, CONDITIONS)).toMatchObject({ applied: [], waived: ["industries", "headquarters_countries", "company_size"] });
+  });
+
   it.each([
     ["matching size", { include: ["51-200"] }, PR5_COPY.B6_STATUS_APPLIED],
     ["wrong size (201–500)", { include: ["201-500"] }, PR5_COPY.B6_STATUS_UNCERTAIN],
@@ -309,6 +322,36 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
     expect(after.mission.status).toBe("plan_ready");
     const stage = (after.mission.plan as { stages: Array<{ recovery_conditions?: { applied: string[]; waived: string[] } }> }).stages[0];
     expect(status === PR5_COPY.B6_STATUS_APPLIED ? stage.recovery_conditions?.applied : stage.recovery_conditions?.waived).toContain("company_size");
+  });
+
+  it("pin (D-0317 P0-B) the reviewer's chain: an EXCLUSION-ONLY size wire → option text, resume card recovery_conditions, approval, execution and settlement never show «اتطبق» for size nor applied=[\"company_size\"]", async () => {
+    const filters = { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, company_size: { exclude: ["51-200"] } };
+    const first = await oldPath({ id: "msn_exclusion_only", steps: [tombaCall(filters)], answers: { [TOMBA]: () => tregResult(companiesPage("Excluded"), 0.000178) } });
+    expect(first.mission.question_ar).toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_UNCERTAIN}`);
+    expect(first.mission.question_ar).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    expect(choice.options[0].applied).not.toContain("company_size");
+    expect(choice.options[0].waived).toContain("company_size");
+    const view = customerMissionView({ mission: first.mission as never, requestText: first.mission.request_text, events: [] });
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: view.questionOptionsAr[0], steps: [], answers: { [TOMBA]: () => tregResult(companiesPage("Excluded"), 0.000178) } });
+    expect(after.mission.status).toBe("plan_ready");
+    const plan = after.mission.plan as { stages: Array<{ recovery_conditions?: { applied: string[]; waived: string[] } }>; notes_ar?: string };
+    expect(plan.stages[0].recovery_conditions?.applied).not.toContain("company_size");
+    expect(plan.stages[0].recovery_conditions?.waived).toContain("company_size");
+    expect(JSON.stringify(plan)).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+    const approval = await approveMission(after.money.client, { id: after.mission.id, user_id: USER_ID, plan: after.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    await after.store.updateMission(after.mission.id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    after.money.bindDeliveryMissions({ get: (id) => after.store.missions.get(id), park: (id, due) => Object.assign(after.store.missions.get(id)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await after.store.claimMission("worker-exclusion", 120);
+    if (!claimed) throw new Error("worker did not claim");
+    await runExecution(after.deps as never, claimed);
+    const done = (await after.store.getMission(claimed.id))!;
+    expect(done.status).toBe("completed");
+    expect(done.charged_points).toBe(settlementCharge({ deliveredUnits: done.delivered_units ?? 0, unitPricePoints: approval.unitPricePoints, reservedPoints: approval.reservePoints }).chargedPoints);
+    const settled = done.plan as { stages: Array<{ recovery_conditions?: { applied: string[] } }> } | null;
+    expect(settled?.stages[0]?.recovery_conditions?.applied ?? []).not.toContain("company_size");
+    expect(JSON.stringify(done)).not.toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
   });
 
   it("the per-call status reads ONLY that call's own wire inputs (no set subtraction across calls)", () => {

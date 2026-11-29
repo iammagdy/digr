@@ -1374,15 +1374,23 @@ export const conditionAppliedBy = (params: Record<string, unknown> | null | unde
   const sent = comparatorValuesOf(found[0]);
   return sent !== null && sent.length > 0 && sent.every((v) => wanted.some((w) => sameConditionValue(v, w)));
 };
-/** The values one comparator sends: a scalar, a list, or an object whose only non-empty list is its inclusion list; anything else (an exclusion, a range object, nested filters) is ambiguous → null. */
+/** D-0317 P0-B: the reviewed positive comparators (the provider wire operators that keep ONLY the listed values). */
+const POSITIVE_COMPARATORS: ReadonlySet<string> = new Set(["include", "equals"]);
+/**
+ * The values one comparator keeps: a bare scalar or list (equality), or an object whose ONLY non-empty entry is a reviewed positive comparator (include/equals) holding a list or a scalar.
+ * D-0317 P0-B: the operator is read: an exclusion-only object, an unknown operator, mixed operators, a range object or nested filters are ambiguous → null («مش متأكدين منه»).
+ */
 function comparatorValuesOf(node: unknown): string[] | null {
   const scalar = (v: unknown): v is string | number => typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
   if (scalar(node)) return [String(node)];
   if (Array.isArray(node)) return node.every(scalar) ? node.map(String) : null;
   if (!node || typeof node !== "object") return null;
   const lists = Object.entries(node as Record<string, unknown>).filter(([, v]) => !(Array.isArray(v) && v.length === 0) && v !== null && v !== undefined && v !== "");
-  if (lists.length !== 1 || !Array.isArray(lists[0][1]) || !(lists[0][1] as unknown[]).every(scalar)) return null;
-  return (lists[0][1] as Array<string | number>).map(String);
+  if (lists.length !== 1 || !POSITIVE_COMPARATORS.has(lists[0][0].toLowerCase())) return null;
+  const kept = lists[0][1];
+  if (scalar(kept)) return [String(kept)];
+  if (!Array.isArray(kept) || !kept.every(scalar)) return null;
+  return (kept as Array<string | number>).map(String);
 }
 const digitsOf = (text: string): string => normalizeDigits(text);
 const lettersAndDigits = (text: string): string => digitsOf(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");

@@ -248,14 +248,17 @@ export const TOOL_CHOICE_SCHEMA_FUNDED: Record<string, unknown> = {
  */
 export const CONDITIONS_TOOL = "requested_conditions";
 export const CONDITIONS_SYSTEM = `You list the conditions a customer's request puts on the companies they want, using ONLY the filters listed below (each with its allowed values when it has a fixed list). For every condition the customer stated: key = the filter it belongs to, values = the allowed value(s) that express exactly what the customer named (for a filter with a fixed list, copy values from that list; never add neighbouring values), said = the customer's exact words for it, copied character for character. List nothing the customer did not state (no defaults, no guesses). A request may state no condition.`;
-export const conditionsSchema = (keys: ReadonlyArray<string>): Record<string, unknown> => ({
+/** D-0317 P0-A: the sentence added for a filter whose allowed values are number ranges (only then). */
+export const CONDITIONS_RANGE_NOTE = (keys: ReadonlyArray<string>): string => `For ${keys.join(", ")} (number ranges) also give min and max: the smallest and largest number the customer's own words allow, written as plain numbers, null for an open side or when the customer's words carry no number.`;
+export const conditionsSchema = (keys: ReadonlyArray<string>, rangeKeys: ReadonlyArray<string> = []): Record<string, unknown> => ({
   type: "object",
   properties: {
     conditions: {
       type: "array",
       items: {
         type: "object",
-        properties: { key: { type: "string", enum: [...keys] }, values: { type: "array", items: { type: "string" } }, said: { type: "string" } },
+        properties: { key: { type: "string", enum: [...keys] }, values: { type: "array", items: { type: "string" } }, said: { type: "string" },
+          ...(rangeKeys.length ? { min: { type: ["number", "null"], description: `Only for ${rangeKeys.join(", ")}.` }, max: { type: ["number", "null"], description: `Only for ${rangeKeys.join(", ")}.` } } : {}) },
         required: ["key", "values", "said"],
       },
     },
