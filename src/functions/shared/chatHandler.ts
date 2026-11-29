@@ -15,7 +15,7 @@ import { asksForMethodology, methodologyAnswerAr, methodologyNoDataAr, methodolo
 import { isMethodologyPurchased, jobHasSavedData } from "../../lib/server/methodologyPurchase";
 import { stripMissingValueWords } from "../../lib/quoteScopeGaps";
 import { isInternalColumnKey, looksLikeFileShapingRequest } from "../../lib/fileSpec";
-import { REVISION_UNAVAILABLE_AR, SHAPE_NOT_UNDERSTOOD_AR, buildCodeShapeOutputs, buildUnclearShapeReply, editArtifactAsShape, emptyFilterReply, foldColumnName, isFileShapingTurnFor, isShapingQuestionCard, neverAPlanAnswer, parseShapeSpec, readShapingTurn, routeFileTurn, runClosestColumns, runShapeModel, sanitizeResultColumns, shapeFileReply, shapingBlockedReplyFor, validateShapedOutput } from "../../lib/shapeTurn";
+import { REVISION_UNAVAILABLE_AR, SHAPE_NOT_UNDERSTOOD_AR, applyWidenedTextFilters, buildCodeShapeOutputs, buildUnclearShapeReply, editArtifactAsShape, emptyFilterReply, foldColumnName, isFileShapingTurnFor, isShapingQuestionCard, neverAPlanAnswer, parseShapeSpec, readShapingTurn, routeFileTurn, runClosestColumns, runShapeModel, sanitizeResultColumns, shapeFileReply, shapingBlockedReplyFor, validateShapedOutput, type WidenedFilterInfo } from "../../lib/shapeTurn";
 import { explorationOffer, explorationOfferLineAr, isExplorationCandidate } from "../../lib/exploration";
 import { planExplanationLinesAr, recordNounAr, unitPriceLineAr } from "../../lib/planExplanation";
 import { companyParamsFromIntent, extractRequestIntent, missingInputsForIntent, peopleParamsFromIntent, unsupportedConstraintsNoteAr, type RequestIntent } from "../../lib/requestIntent";
@@ -2932,6 +2932,7 @@ export class ChatHandler {
       // What code builds without a model for a turn about the delivered file: a one-step request read against the real columns, the answer to a shaping question, an edit that is not offered.
       const shapeBuilt = buildCodeShapeOutputs({ isFileShapingTurn, isCardAnswer, isTestSearchScenario, testScenario, shapingText, shapingColumns, shapeAnswer, message, rawUserHistoryTexts });
       const { shapeSpec, shapeAnswerOutput, shapeIgnoredNames, fileEditOutput } = shapeBuilt;
+      let widenedFilters: WidenedFilterInfo[] = [];
       let shapeQuestionIssued = false;
       // UL2a-2b: the model said the message is about the file but not what is wanted: ONE question (it comes last in `codeBuiltOutput`: anything code can read or answer wins) with options built from the real columns (or a plain sentence when it was asked just before)
       const unclearProfile = unclearFileTurn ? await getTableProfile() : null;
@@ -3306,6 +3307,12 @@ export class ChatHandler {
           if (closestRun.closest.length > 0) checkedShape = validateShapedOutput(output as any, shapingColumns, { ...shapeOpts, closest: closestRun.closest });
         }
         if (checkedShape?.kind === "ok") {
+          // UL2a-2g (S1): an `equals` the SHAPING MODEL wrote on a repeating text column (never one code read from an explicit «يساوي») is widened to prefix-safe `contains` when cells show it would miss longer values starting with the same text, and disclosed to the customer
+          if (tableForShape && shapeModelRun) {
+            const widened = applyWidenedTextFilters({ spec: checkedShape.spec, rows: tableForShape.rows, profile: profileForShape, columns: shapingColumns });
+            checkedShape = { ...checkedShape, spec: widened.spec };
+            widenedFilters = widened.widened;
+          }
           const empty = tableForShape ? emptyFilterReply({ spec: checkedShape.spec, columns: shapingColumns, table: tableForShape }) : null;
           if (empty) {
             if (empty.kind === "question") {
@@ -4504,6 +4511,8 @@ export class ChatHandler {
             jobId: shapedJobId,
             ignoredNames: shapeIgnoredNames,
             sheet: shapingSheet ?? replyTable?.sheet,
+            ...(replyTable ? { rows: replyTable.rows } : {}),
+            ...(widenedFilters.length > 0 ? { widenedFilters } : {}),
           });
           fileShapeData = shapeReply.fileShapeData;
           finalContentAr = shapeReply.finalContentAr;
