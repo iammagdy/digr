@@ -92,7 +92,9 @@ const conditionsFrom = (choice: unknown): unknown => {
     if (!entry.said && t.said) entry.said = t.said;
     byKey.set(t.key, entry);
   }
-  return { conditions: [...byKey.values()].filter((c) => c.said) };
+  // a structured answer only names the reviewed filters (its schema's enum)
+  const reviewed = new Set(["industries", "headquarters_countries", "company_size", "revenue", "headquarters_cities", "domains"]);
+  return { conditions: [...byKey.values()].filter((c) => c.said && reviewed.has(c.key)) };
 };
 
 interface Answer { status?: number; body: unknown; micros?: number }
@@ -988,7 +990,7 @@ describe("services page (D-0288)", () => {
 
 
 /* ───────────── PR-5 (D-0308 R1, D-0304 C1/C2) ───────────── */
-import { TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, FUNDED_TIES_RULE } from "../agent/src/llmPlanner/prompts";
+import { TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, FUNDED_TIES_RULE } from "../agent/src/llmPlanner/prompts";
 import { REQUESTED_CONDITIONS_PATH } from "../agent/src/companyPeopleRecovery";
 import { LLM_PLANNER_STATE_FILE } from "../agent/src/llmPlanner/run";
 
@@ -1045,7 +1047,8 @@ describe("D-0308 R1: the first paid send carries exactly ONE value per enumerate
   });
 
   it("a tie whose words are not in the customer's text is held (never the value sent)", async () => {
-    const world = await plan({ request: EXACT, toolChoice: funded({ industries: [CUSTOM, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", CUSTOM, "برمجة مخصصة"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    const world = await plan({ request: EXACT, conditions: { conditions: [{ key: "industries", values: [CUSTOM, "Software Development"], said: "برمجيات" }, { key: "headquarters_countries", values: ["Egypt"], said: "مصر" }, { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف" }] },
+      toolChoice: funded({ industries: [CUSTOM, "Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", CUSTOM, "برمجة مخصصة"), tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect((sentFilters(world)[0].industries as string[])).toEqual(["Software Development"]);
   });
 
@@ -1214,10 +1217,34 @@ describe("D-0313 P0-1: the asked conditions come apart from the tool choice and 
     expect(world.logs.some((l) => l.includes("reason=condition_unbound"))).toBe(true);
   });
 
-  it("a condition whose words are not in the customer's text is not kept; an asked condition with no reviewed value stays unbound (hand-over); an unreadable answer hands over", async () => {
-    const extra = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: { conditions: [...askedAll.conditions, { key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] },
+  it("must-pass (3): the model invents a condition whose words are not in the customer's text → hand-over with the condition kept, 0 paid sends, nothing charged", async () => {
+    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: { conditions: [...askedAll.conditions, { key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] },
       toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
-    expect(extra.mission().status).toBe("plan_ready");
+    expect(world.paid()).toEqual([]);
+    expect(world.logs.some((l) => l.includes("reason=condition_unlocated"))).toBe(true);
+    const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string }>;
+    expect(kept.map((c) => c.key)).toContain("revenue");
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
+  });
+
+  it("must-pass (1): no size in the request → no size condition, and the funded route proceeds (plan card, size never on the wire)", async () => {
+    const request = "عايز ٢٥ شركة برمجيات في مصر";
+    const world = await plan({ request, understanding: softwareUnderstanding, filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"] } });
+    const call = world.prompts.find((p) => p.tool === "requested_conditions");
+    expect(call).toBeDefined();
+    expect(world.mission().status).toBe("plan_ready");
+    expect(sentFilters(world)).toEqual([{ headquarters_countries: ["Egypt"], industries: ["Software Development"] }]);
+  });
+
+  it("must-pass (4): an ordinary non-companies request makes no conditions call and its tool choice is the ordinary one", async () => {
+    const catalog = loadTregCatalog();
+    const comments = catalog.endpoints.find((e) => e.platform === "youtube" && /comments/.test(String(e.capability)))!;
+    const world = await plan({ request: "عايز ١٠ تعليقات يوتيوب عن الكورة", understanding: { decision: "plan", understanding_ar: "تعليقات", steps: [{ key: "comments", title_ar: "التعليقات", platform: "youtube", capability: comments.capability, deliver: true, count: { total: 10 }, search_terms: ["الكورة"] }] } });
+    expect(world.prompts.map((p) => p.tool)).not.toContain("requested_conditions");
+    for (const p of world.prompts.filter((x) => x.tool === "tool_choice")) expect(p.system).toBe(TOOL_CHOICE_SYSTEM);
+  });
+
+  it("an asked condition with no reviewed value stays unbound (hand-over); an unreadable answer hands over", async () => {
     const unreviewed = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: { conditions: [askedAll.conditions[0], askedAll.conditions[1], { key: "company_size", values: ["51-200 employees"], said: "من ٥١ لـ٢٠٠ موظف" }] },
       toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
     expect(unreviewed.paid()).toEqual([]);
@@ -1228,7 +1255,7 @@ describe("D-0313 P0-1: the asked conditions come apart from the tool choice and 
     expect(unreadable.logs.some((l) => l.includes("reason=conditions_unavailable"))).toBe(true);
   });
 
-  it("the conditions call is its own model call: it sees the customer's words and the reviewed filters, never the tool choice's answer", async () => {
+  it("the conditions call is its own model call, BEFORE the tool choice: it sees the customer's words and the reviewed filters, never the tool choice's answer", async () => {
     const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll });
     const call = world.prompts.find((p) => p.tool === "requested_conditions")!;
     expect(call).toBeDefined();
@@ -1236,5 +1263,7 @@ describe("D-0313 P0-1: the asked conditions come apart from the tool choice and 
     expect(Object.keys(JSON.parse(call.user).filters).sort()).toEqual(["company_size", "domains", "headquarters_cities", "headquarters_countries", "industries", "revenue"]);
     expect(call.user).not.toContain("filter_ties");
     expect(call.user).not.toContain("limit");
+    const tools = world.prompts.map((p) => p.tool);
+    expect(tools.indexOf("requested_conditions")).toBeLessThan(tools.indexOf("tool_choice"));
   });
 });

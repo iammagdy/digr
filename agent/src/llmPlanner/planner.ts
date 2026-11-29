@@ -166,7 +166,7 @@ export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "peopl
   /* D-0304 C1/C2 (PR-5): a fit failure before the paid send, or a sample that serves nothing, hands over to the old path instead of refusing */
   | "filter_unverified" | "filter_invalid" | "count_unavailable" | "filter_untied" | "sample_unavailable" | "no_step_served"
   /* D-0313 P0-1: a condition the customer asked for is not bound to the paid send, or the conditions could not be read */
-  | "condition_unbound" | "conditions_unavailable";
+  | "condition_unbound" | "conditions_unavailable" | "condition_unlocated";
 
 /** Asked when the model's own question cannot be shown as it wrote it. */
 export const GENERIC_QUESTION_AR = "ممكن توضّح طلبك أكثر: من أي منصة، وما الذي نجمعه بالضبط، وعن أي موضوع أو من أي حساب، وكم عددًا تريد؟";
@@ -946,6 +946,9 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
       && usableEndpoint(endpoint, deps.catalog, deps.access, true);
   });
   if (eligible.length === 0) return { skip: "no_serving_row" };
+  // D-0313 P0-1 / D-0314: the asked conditions are read BEFORE the tool choice, in a call of their own over the reviewed filters of the serving row (never from the tool's answer)
+  const filterRequest = eligible.map((e) => manifest.byId.get(e.id)?.contract.request as FundedRequestDescriptor | undefined).find((r) => Boolean(r?.filterKey && r.filterBindings));
+  const asked = filterRequest ? await requestedConditionsOf(input, step, filterRequest, deps, cost) : null;
   const { options } = await chooseTools(step, null, deps, cost, true, eligible, true);
   const selected = options.find((option) => manifest.byId.get(option.endpoint.id)?.contract.role === "delivery");
   const contract = selected && manifest.byId.get(selected.endpoint.id)?.contract;
@@ -972,10 +975,10 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     if (Object.keys(params).some((key) => key !== sizeKey && key !== offsetKey && key !== filterKey)) return fail("funded_scope_invalid");
     delete params[sizeKey];
     delete params[offsetKey];
-    // D-0313 P0-1: the conditions the customer asked for come from their own words and the understanding, in a call of their own that never sees the tool's inputs
-    const asked = await requestedConditionsOf(input, step, request, deps, cost);
-    if (!asked) return { skip: "conditions_unavailable", requestedConditions: understoodConditionsOf(step, request) };
-    requestedConditions = asked;
+    // D-0313 P0-1 / D-0314: fail closed with 0 paid sends: an unreadable answer, a condition whose words are not in the customer's text, or (below) any unbound condition hands over, every condition kept
+    if (!asked || request !== filterRequest) return { skip: "conditions_unavailable", requestedConditions: understoodConditionsOf(step, request) };
+    requestedConditions = asked.conditions;
+    if (asked.unlocated) return { skip: "condition_unlocated", requestedConditions };
     const canonical = canonicalFundedFilters(params[filterKey] as Record<string, unknown>, request);
     if (!canonical) return { skip: "filter_unverified", requestedConditions };
     // D-0308 R1: exactly ONE value per enumerated filter on the first paid send; every other value is held and offered by name
@@ -1256,20 +1259,25 @@ const conditionNamesOf = (key: string, request: FundedRequestDescriptor): string
   return [key, ...(typeof column === "string" && column ? [column] : [])];
 };
 
-/** The conditions the understanding itself states (its country): a filter whose kind is the place, with no bound value yet. */
+/** The conditions the understanding itself states (D-0314): its country (the place filter) and its industry/topic (the industry filter), with no bound value of their own. */
 function understoodConditionsOf(step: UnderstoodStep, request: FundedRequestDescriptor): FundedCondition[] {
-  if (!step.country || !request.filterBindings) return [];
-  const key = Object.keys(request.filterBindings).find((k) => CONDITION_KIND_OF_FILTER[k] === "location");
-  return key ? [{ key, names: conditionNamesOf(key, request), values: [] }] : [];
+  if (!request.filterBindings) return [];
+  const keyOf = (kind: string) => Object.keys(request.filterBindings!).find((k) => CONDITION_KIND_OF_FILTER[k] === kind);
+  const out: FundedCondition[] = [];
+  const place = step.country ? keyOf("location") : undefined;
+  if (place) out.push({ key: place, names: conditionNamesOf(place, request), values: [] });
+  const industry = (step.topic ?? "").trim() !== "" ? keyOf("industry") : undefined;
+  if (industry) out.push({ key: industry, names: conditionNamesOf(industry, request), values: [] });
+  return out;
 }
 
 /**
  * D-0313 P0-1: THE ASKED CONDITIONS, read apart from the tool choice: one structured answer over the reviewed filters only. A condition is kept only when its words are located in the customer's own
  * text; an enumerated value is kept only in its reviewed spelling. The understanding's own country is always a condition. Null when the answer is unreadable (the request hands over).
  */
-async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodStep, request: FundedRequestDescriptor, deps: LlmPlannerDeps, cost: { usd: number }): Promise<FundedCondition[] | null> {
+async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodStep, request: FundedRequestDescriptor, deps: LlmPlannerDeps, cost: { usd: number }): Promise<{ conditions: FundedCondition[]; unlocated: boolean } | null> {
   const keys = Object.keys(request.filterBindings ?? {});
-  if (keys.length === 0) return [];
+  if (keys.length === 0) return { conditions: [], unlocated: false };
   const said = customerSaidOf(input);
   const filters = Object.fromEntries(keys.map((key) => {
     const values = request.filterContract?.[key]?.values;
@@ -1280,8 +1288,11 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
   const text = said.map(foldForSpan).join("\u0001");
   const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
   const out = new Map<string, FundedCondition>();
+  let unlocated = false;
   for (const c of answer.conditions) {
-    if (!isObj(c) || typeof c.key !== "string" || !keys.includes(c.key) || typeof c.said !== "string" || spansOf(text, c.said).length === 0) continue;
+    if (!isObj(c) || typeof c.key !== "string" || !keys.includes(c.key)) return null;
+    // a condition whose words are not in the customer's text is never dropped silently: it is kept and the request hands over
+    if (typeof c.said !== "string" || spansOf(text, c.said).length === 0) unlocated = true;
     const verified = request.filterContract?.[c.key]?.values;
     const values = (Array.isArray(c.values) ? c.values : []).filter((v): v is string => typeof v === "string" && v.trim() !== "")
       .flatMap((v) => (Array.isArray(verified) ? verified.filter((x) => fold(x) === fold(v)) : [v.trim()]));
@@ -1289,7 +1300,7 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
     out.set(c.key, { key: c.key, names: conditionNamesOf(c.key, request), values: [...new Set([...(prior?.values ?? []), ...values])] });
   }
   for (const u of understoodConditionsOf(step, request)) if (!out.has(u.key)) out.set(u.key, u);
-  return [...out.values()];
+  return { conditions: [...out.values()], unlocated };
 }
 
 /** Every asked condition is bound: its filter is on the paid send and every value sent for it is one the customer asked for (at least one). */
