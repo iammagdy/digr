@@ -26,7 +26,10 @@ function fakeModelApi(script: ModelScript) {
     const schemaKeys = Object.keys(body.output_config?.format?.schema?.properties ?? {});
     seen.push({ url, redirect: init.redirect, schemaKeys });
     if (url.endsWith("/count_tokens")) return script.count === null ? new Response("{}", { status: 500 }) : new Response(JSON.stringify({ input_tokens: script.count ?? 1000 }));
+    const conditionsOf = (choice: unknown) => ({ conditions: Object.values(((choice as { options?: Array<{ filter_ties?: Array<{ key: string; value: string; said: string }> }> })?.options?.[0]?.filter_ties ?? [])
+      .reduce((m, t) => { const e = m[t.key] ?? { key: t.key, values: [] as string[], said: "" }; e.values.push(t.value); if (!e.said) e.said = t.said; m[t.key] = e; return m; }, {} as Record<string, { key: string; values: string[]; said: string }>)).filter((c) => c.said) });
     const answer = schemaKeys.includes("decision") ? script.understanding
+      : schemaKeys.includes("conditions") ? conditionsOf(script.toolChoice)
       : schemaKeys.includes("options") ? script.toolChoice
         : { fields: { id: ["org_domain"], name: ["co_name"] }, extra: [] };
     return new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }], stop_reason: "end_turn",

@@ -241,3 +241,24 @@ export const TOOL_CHOICE_SCHEMA_FUNDED: Record<string, unknown> = {
     },
   },
 };
+
+/**
+ * DT-20261128-treg-company-tools PR-5 fix 1 (D-0313 P0-1): THE CONDITIONS THE CUSTOMER ASKED FOR, read once, separately from the tool choice (the funded route only). Code keeps a condition only when its words
+ * are in the customer's own text, and every kept condition must be bound to the paid send before any paid sample; the tool's inputs never decide which conditions were asked.
+ */
+export const CONDITIONS_TOOL = "requested_conditions";
+export const CONDITIONS_SYSTEM = `You list the conditions a customer's request puts on the companies they want, using ONLY the filters listed below (each with its allowed values when it has a fixed list). For every condition the customer stated: key = the filter it belongs to, values = the allowed value(s) that express exactly what the customer named (for a filter with a fixed list, copy values from that list; never add neighbouring values), said = the customer's exact words for it, copied character for character. List nothing the customer did not state (no defaults, no guesses). A request may state no condition.`;
+export const conditionsSchema = (keys: ReadonlyArray<string>): Record<string, unknown> => ({
+  type: "object",
+  properties: {
+    conditions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { key: { type: "string", enum: [...keys] }, values: { type: "array", items: { type: "string" } }, said: { type: "string" } },
+        required: ["key", "values", "said"],
+      },
+    },
+  },
+  required: ["conditions"],
+});

@@ -32,7 +32,7 @@ import { effectiveChargeUsd } from "../asyncTreg";
 import { canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
 import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
 import { validateInputShape } from "../tools";
-import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
+import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, CONDITIONS_SYSTEM, CONDITIONS_TOOL, conditionsSchema, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
 import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../../src/lib/agentMission/refusal";
 import { REVIEW_SYSTEM, reviewPrompt, formatJudgeRowText } from "../review";
 import { getCircuitBreaker } from "../../../src/lib/treg/circuitBreaker";
@@ -141,7 +141,7 @@ export interface LlmPlannerInput {
 /** D-0308 R1: the values held on the first paid send, offered to the customer by name; the digest binds the exact offered set. */
 export interface FundedOffer { label: string; held: Record<string, string[]>; digest: string }
 /** D-0304 C: the conditions the customer asked for, as the funded tool choice mapped them onto the reviewed filters (key + the catalog's own names), for the old path's closed question. */
-export interface FundedCondition { key: string; names: string[] }
+export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[] }
 export const fundedOfferDigest = (held: Record<string, string[]>): string =>
   paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
@@ -164,7 +164,9 @@ export type LlmPlanResult =
 /** Why the funded company route was not taken; every hand-over with an active manifest carries one. */
 export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "people_asked" | "no_serving_row" | "no_valid_option" | "model_cannot"
   /* D-0304 C1/C2 (PR-5): a fit failure before the paid send, or a sample that serves nothing, hands over to the old path instead of refusing */
-  | "filter_unverified" | "filter_invalid" | "count_unavailable" | "filter_untied" | "sample_unavailable" | "no_step_served";
+  | "filter_unverified" | "filter_invalid" | "count_unavailable" | "filter_untied" | "sample_unavailable" | "no_step_served"
+  /* D-0313 P0-1: a condition the customer asked for is not bound to the paid send, or the conditions could not be read */
+  | "condition_unbound" | "conditions_unavailable";
 
 /** Asked when the model's own question cannot be shown as it wrote it. */
 export const GENERIC_QUESTION_AR = "ممكن توضّح طلبك أكثر: من أي منصة، وما الذي نجمعه بالضبط، وعن أي موضوع أو من أي حساب، وكم عددًا تريد؟";
@@ -970,8 +972,11 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     if (Object.keys(params).some((key) => key !== sizeKey && key !== offsetKey && key !== filterKey)) return fail("funded_scope_invalid");
     delete params[sizeKey];
     delete params[offsetKey];
+    // D-0313 P0-1: the conditions the customer asked for come from their own words and the understanding, in a call of their own that never sees the tool's inputs
+    const asked = await requestedConditionsOf(input, step, request, deps, cost);
+    if (!asked) return { skip: "conditions_unavailable", requestedConditions: understoodConditionsOf(step, request) };
+    requestedConditions = asked;
     const canonical = canonicalFundedFilters(params[filterKey] as Record<string, unknown>, request);
-    requestedConditions = fundedConditionsOf(params[filterKey] as Record<string, unknown>, request);
     if (!canonical) return { skip: "filter_unverified", requestedConditions };
     // D-0308 R1: exactly ONE value per enumerated filter on the first paid send; every other value is held and offered by name
     const tied = tieFundedFilters(canonical, selected.ties ?? [], customerSaidOf(input), request, [step.title_ar, step.topic ?? "", step.country ?? "", ...(step.search_terms ?? [])],
@@ -991,6 +996,8 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
         if (held[key]) { held[key] = held[key].filter((v) => !values.includes(v)); if (held[key].length === 0) delete held[key]; }
       }
     }
+    // D-0313 P0-1: EVERY asked condition is bound to the paid send (its filter carries an asked value) before any paid sample; one unbound → hand over, the condition kept
+    if (!conditionsBound(requestedConditions, sentFilters, released ?? {})) return { skip: "condition_unbound", requestedConditions };
     params[filterKey] = sentFilters;
   } else {
     const inputKey = result.matchInput;
@@ -1243,11 +1250,57 @@ function releasedOffer(input: LlmPlannerInput, request: FundedRequestDescriptor)
   return canonicalFundedFilters(offer.held, request) as Record<string, string[]> | null;
 }
 
-/** The conditions of the funded option (its filter keys and the catalog's own names of each: the key and its column). */
-function fundedConditionsOf(filters: Record<string, unknown>, request: FundedRequestDescriptor): FundedCondition[] {
-  return Object.keys(filters ?? {}).filter((key) => request.filterBindings && Object.hasOwn(request.filterBindings, key)).map((key) => {
-    const column = request.filterContract?.[key]?.column;
-    return { key, names: [key, ...(typeof column === "string" && column ? [column] : [])] };
+/** The catalog's own names of a reviewed filter: its key and its column. */
+const conditionNamesOf = (key: string, request: FundedRequestDescriptor): string[] => {
+  const column = request.filterContract?.[key]?.column;
+  return [key, ...(typeof column === "string" && column ? [column] : [])];
+};
+
+/** The conditions the understanding itself states (its country): a filter whose kind is the place, with no bound value yet. */
+function understoodConditionsOf(step: UnderstoodStep, request: FundedRequestDescriptor): FundedCondition[] {
+  if (!step.country || !request.filterBindings) return [];
+  const key = Object.keys(request.filterBindings).find((k) => CONDITION_KIND_OF_FILTER[k] === "location");
+  return key ? [{ key, names: conditionNamesOf(key, request), values: [] }] : [];
+}
+
+/**
+ * D-0313 P0-1: THE ASKED CONDITIONS, read apart from the tool choice: one structured answer over the reviewed filters only. A condition is kept only when its words are located in the customer's own
+ * text; an enumerated value is kept only in its reviewed spelling. The understanding's own country is always a condition. Null when the answer is unreadable (the request hands over).
+ */
+async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodStep, request: FundedRequestDescriptor, deps: LlmPlannerDeps, cost: { usd: number }): Promise<FundedCondition[] | null> {
+  const keys = Object.keys(request.filterBindings ?? {});
+  if (keys.length === 0) return [];
+  const said = customerSaidOf(input);
+  const filters = Object.fromEntries(keys.map((key) => {
+    const values = request.filterContract?.[key]?.values;
+    return [key, { column: request.filterContract?.[key]?.column ?? null, ...(Array.isArray(values) ? { values } : { free_text: true }) }];
+  }));
+  const answer = await asker(deps, cost)(CONDITIONS_SYSTEM, JSON.stringify({ customer_words: said, filters }), { name: CONDITIONS_TOOL, description: "The conditions the customer stated, on the listed filters.", schema: conditionsSchema(keys) }, 1500);
+  if (!isObj(answer) || !Array.isArray(answer.conditions)) return null;
+  const text = said.map(foldForSpan).join("\u0001");
+  const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+  const out = new Map<string, FundedCondition>();
+  for (const c of answer.conditions) {
+    if (!isObj(c) || typeof c.key !== "string" || !keys.includes(c.key) || typeof c.said !== "string" || spansOf(text, c.said).length === 0) continue;
+    const verified = request.filterContract?.[c.key]?.values;
+    const values = (Array.isArray(c.values) ? c.values : []).filter((v): v is string => typeof v === "string" && v.trim() !== "")
+      .flatMap((v) => (Array.isArray(verified) ? verified.filter((x) => fold(x) === fold(v)) : [v.trim()]));
+    const prior = out.get(c.key);
+    out.set(c.key, { key: c.key, names: conditionNamesOf(c.key, request), values: [...new Set([...(prior?.values ?? []), ...values])] });
+  }
+  for (const u of understoodConditionsOf(step, request)) if (!out.has(u.key)) out.set(u.key, u);
+  return [...out.values()];
+}
+
+/** Every asked condition is bound: its filter is on the paid send and every value sent for it is one the customer asked for (at least one). */
+function conditionsBound(conditions: ReadonlyArray<FundedCondition>, sent: Record<string, unknown>, picked: Record<string, string[]>): boolean {
+  const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+  return conditions.every((c) => {
+    // the values the customer picked on the widening offer are theirs too
+    const asked = [...(c.values ?? []), ...(picked[c.key] ?? [])].map(fold);
+    const v = sent[c.key];
+    const list = (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is string => typeof x === "string");
+    return asked.length > 0 && list.length > 0 && list.every((x) => asked.includes(fold(x)));
   });
 }
 

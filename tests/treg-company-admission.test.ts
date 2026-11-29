@@ -82,6 +82,19 @@ const withTies = (choice: unknown): unknown => {
   }) };
 };
 
+/** D-0313 P0-1 test data: the asked-conditions answer of a model that reads the same request as its tool choice (one entry per filter, from the choice's own ties). A pin that needs them apart passes `conditions`. */
+const conditionsFrom = (choice: unknown): unknown => {
+  const options = (choice as { options?: Array<{ filter_ties?: Array<{ key: string; value: string; said: string }> }> } | null)?.options ?? [];
+  const byKey = new Map<string, { key: string; values: string[]; said: string }>();
+  for (const t of options[0]?.filter_ties ?? []) {
+    const entry = byKey.get(t.key) ?? { key: t.key, values: [], said: "" };
+    entry.values.push(t.value);
+    if (!entry.said && t.said) entry.said = t.said;
+    byKey.set(t.key, entry);
+  }
+  return { conditions: [...byKey.values()].filter((c) => c.said) };
+};
+
 interface Answer { status?: number; body: unknown; micros?: number }
 type Pager = (params: Row, call: number) => Answer;
 const page = (rows: Row[], more: boolean, next?: number): Answer =>
@@ -105,6 +118,8 @@ interface WorldOptions {
   understanding?: unknown;
   /** the planner model's tool-choice answer, verbatim (default: one option with filters, limit and offset); options without `filter_ties` get the test ties */
   toolChoice?: unknown;
+  /** D-0313 P0-1: the asked-conditions answer, verbatim (default: the same conditions as the tool choice's ties) */
+  conditions?: unknown;
   /** the planner's own search terms for the step (D-0313 P0-2: an industry is admitted only with a quote inside its own industry/topic words); default ["برمجيات"] */
   searchTerms?: string[];
   /** the customer's answer to the planner's last question (a second planning of the same mission) */
@@ -170,6 +185,7 @@ async function plan(options: WorldOptions = {}) {
       const enrich = (options.endpointId ?? SEARCH) === ENRICH;
       if (tool.name === "request_plan" && options.understanding !== undefined) return { input: options.understanding, costUsd: 0 };
       if (tool.name === "tool_choice" && options.toolChoice !== undefined) return { input: withTies(options.toolChoice), costUsd: 0 };
+      if (tool.name === "requested_conditions") return { input: options.conditions ?? conditionsFrom(withTies(options.toolChoice ?? { options: [{ endpoint_id: options.endpointId ?? SEARCH, params: options.params ?? { filters, limit: rows, offset: 0 } }] })), costUsd: 0 };
       const input = tool.name === "request_plan" ? {
         decision: "plan", understanding_ar: "جمع الشركات المطلوبة", steps: [{
           key: "companies", title_ar: "الشركات", platform: "companies", capability: enrich ? "companies.enrich" : "companies.search", deliver: true, count: { total: rows }, search_terms: options.searchTerms ?? ["برمجيات"],
@@ -1160,5 +1176,65 @@ describe("D-0308 C2: our own refusal (unprovable exposure) stays a refusal, neve
     expect(world.logs.some((l) => l.includes("detail=funded_filters_invalid"))).toBe(true);
     expect(world.logs.some((l) => l.startsWith("llm_planner_funded_skip"))).toBe(false);
     expect(world.mission().status).toBe("unserved");
+  });
+});
+
+describe("D-0313 P0-1: the asked conditions come apart from the tool choice and are bound before any paid sample", () => {
+  const askedAll = { conditions: [
+    { key: "industries", values: ["Software Development"], said: "برمجيات" },
+    { key: "headquarters_countries", values: ["Egypt"], said: "مصر" },
+    { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف" },
+  ] };
+  const outOfRange: Pager = (params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(i, { employee_count_range: "201 to 500" })), true, 10);
+
+  it("pin: the tool choice OMITS company_size → 0 paid sends on the funded route, hand-over with the size kept (51–200), no plan, nothing held or charged, 0 out-of-range rows delivered", async () => {
+    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll, sample: outOfRange,
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [tie("industries", "Software Development", "برمجيات"), tie("headquarters_countries", "Egypt", "مصر")]) });
+    expect(world.paid()).toEqual([]);
+    expect(world.logs.some((l) => l.includes("reason=condition_unbound"))).toBe(true);
+    const kept = JSON.parse((await world.store.getFile(world.id, REQUESTED_CONDITIONS_PATH))!).conditions as Array<{ key: string; values: string[] }>;
+    expect(kept.find((c) => c.key === "company_size")?.values).toEqual(["51 to 200"]);
+    expect(world.mission().status).not.toBe("plan_ready");
+    expect(world.mission().plan ?? null).toBeNull();
+    expect(world.mission().delivered_units ?? 0).toBe(0);
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
+  });
+
+  it("control: the same request with the size on the tool choice → the size is on the paid wire and in the saved scope (bound)", async () => {
+    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll,
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    expect(sentFilters(world)).toEqual([{ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }]);
+    expect(((await savedScope(world))?.schedule.params.filters as Row).company_size).toEqual(["51 to 200"]);
+  });
+
+  it("a size on the wire other than the asked one is not bound (201–500 for 51–200) → hand-over", async () => {
+    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll,
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["201 to 500"] }, [tie("industries", "Software Development", "برمجيات"), tie("headquarters_countries", "Egypt", "مصر"), tie("company_size", "201 to 500", "من ٥١ لـ٢٠٠ موظف")]) });
+    expect(world.paid()).toEqual([]);
+    expect(world.logs.some((l) => l.includes("reason=condition_unbound"))).toBe(true);
+  });
+
+  it("a condition whose words are not in the customer's text is not kept; an asked condition with no reviewed value stays unbound (hand-over); an unreadable answer hands over", async () => {
+    const extra = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: { conditions: [...askedAll.conditions, { key: "revenue", values: ["$10M to <$50M"], said: "إيرادات كبيرة" }] },
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    expect(extra.mission().status).toBe("plan_ready");
+    const unreviewed = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: { conditions: [askedAll.conditions[0], askedAll.conditions[1], { key: "company_size", values: ["51-200 employees"], said: "من ٥١ لـ٢٠٠ موظف" }] },
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    expect(unreviewed.paid()).toEqual([]);
+    expect(unreviewed.logs.some((l) => l.includes("reason=condition_unbound"))).toBe(true);
+    const unreadable = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: "unreadable",
+      toolChoice: funded({ industries: ["Software Development"], headquarters_countries: ["Egypt"], company_size: ["51 to 200"] }, [tie("industries", "Software Development", "برمجيات"), ...exactBase]) });
+    expect(unreadable.paid()).toEqual([]);
+    expect(unreadable.logs.some((l) => l.includes("reason=conditions_unavailable"))).toBe(true);
+  });
+
+  it("the conditions call is its own model call: it sees the customer's words and the reviewed filters, never the tool choice's answer", async () => {
+    const world = await plan({ request: EXACT, understanding: softwareUnderstanding, conditions: askedAll });
+    const call = world.prompts.find((p) => p.tool === "requested_conditions")!;
+    expect(call).toBeDefined();
+    expect(JSON.parse(call.user).customer_words).toEqual([EXACT]);
+    expect(Object.keys(JSON.parse(call.user).filters).sort()).toEqual(["company_size", "domains", "headquarters_cities", "headquarters_countries", "industries", "revenue"]);
+    expect(call.user).not.toContain("filter_ties");
+    expect(call.user).not.toContain("limit");
   });
 });
