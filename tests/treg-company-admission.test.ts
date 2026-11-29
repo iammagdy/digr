@@ -1124,3 +1124,15 @@ describe("D-0304 C2 + D-0308 C2: a paid sample that serves nothing hands over wi
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
   });
 });
+
+describe("D-0308 C2: our own refusal (unprovable exposure) stays a refusal, never a hand-over", () => {
+  it("frozen planning phase → the funded route refuses (funded_filters_invalid), no hand-over, no send", async () => {
+    const store = createMemoryStore();
+    expect(await freeze(store, "msn_company_tools", "planning")).not.toBeNull();
+    const world = await plan({ store });
+    expect(world.sends).toEqual([]);
+    expect(world.logs.some((l) => l.includes("detail=funded_filters_invalid"))).toBe(true);
+    expect(world.logs.some((l) => l.startsWith("llm_planner_funded_skip"))).toBe(false);
+    expect(world.mission().status).toBe("unserved");
+  });
+});
