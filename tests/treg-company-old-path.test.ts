@@ -120,3 +120,244 @@ describe("D-0308 R4: only a typed validation failure is remembered", () => {
     expect(isStructuredValidationBody({ errors: [] })).toBe(false);
   });
 });
+
+/* ───────────── the old path end to end (runPlanning with a scripted planning model and fake providers) ───────────── */
+import { createFakeDriver } from "../agent/src/fakeDriver";
+import { runPlanning } from "../agent/src/runMission";
+import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
+import { REQUESTED_CONDITIONS_PATH, RECOVERY_CHOICE_PATH, buildRecoveryChoice, conditionsDetailLineOf } from "../agent/src/companyPeopleRecovery";
+import { buildTools, companyOnlyIntentOf, newRunState, type ToolContext } from "../agent/src/tools";
+import { customerMissionView } from "../src/lib/agentMission/customerView";
+import { answerForCustomer } from "../src/lib/agentMission/customerActions";
+import { PR5_COPY, SOURCES_FAILED_AR, EMPTY_SOURCE_AR } from "../src/lib/agentMission/refusal";
+import type { TregCallOptions } from "../src/functions/shared/tregClient";
+import { fakeMoneyClient } from "./helpers/agentMoney";
+
+const EXACT = "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+const TOMBA = "tomba.companies.search.reveal";
+const QUICK = "quickenrich.companies.search";
+const PEOPLE_TREG = "icypeas.people.search";
+const companiesStep = { key: "companies", title_ar: "شركات البرمجيات في مصر", platform: "companies", capability: "companies.search", parent: "", deliver: true, count: { total: 25, all: false }, search_terms: ["برمجيات"], country: "مصر" };
+const noPeople = { asked: false, title_ar: "", per_company: 0, per_company_text: "", companies_text: "", contact_kinds: [] };
+const understandingOf = (steps: unknown[] = [companiesStep], people = noPeople) => ({ decision: "plan", missing: [], understanding_ar: "شركات برمجيات في مصر", steps, accepts_available: false, people_of_companies: people });
+/** The conditions the funded tool choice mapped (written by the planner run in production; seeded here). */
+const CONDITIONS = [
+  { key: "industries", names: ["industries", "current_company_industry"] },
+  { key: "headquarters_countries", names: ["headquarters_countries", "company_hq_country"] },
+  { key: "company_size", names: ["company_size", "employee_count_range"] },
+];
+const companiesPage = (prefix: string, n = 10) => ({ data: { companies: Array.from({ length: n }, (_, i) => ({ name: `${prefix} ${i}`, website_url: `${prefix.toLowerCase()}${i}.example`, linkedin_url: `https://linkedin.com/company/${prefix.toLowerCase()}-${i}`, city: "Cairo", country: "EG", industry: "Software Development", company_size: "51-200" })) } });
+const peoplePage = { data: { people: [{ full_name: "Person One", job_title: "CTO", company: "towebia.com", linkedin: "https://linkedin.com/in/p1" }] } };
+
+interface OldPathWorld {
+  request?: string; answer?: string | null; understanding?: unknown; steps: Parameters<typeof createFakeDriver>[0];
+  answers?: Record<string, (o: TregCallOptions) => TregCallResult>; conditions?: unknown[] | null; store?: ReturnType<typeof createMemoryStore>; id?: string;
+}
+async function oldPath(w: OldPathWorld) {
+  const store = w.store ?? createMemoryStore();
+  const id = w.id ?? "msn_old_path";
+  const existing = store.missions.get(id);
+  const m = existing ? { ...existing, status: "planning", ...(w.answer !== undefined ? { answer_text: w.answer } : {}) } : newMission({ id, user_id: USER_ID, status: "planning", request_text: w.request ?? EXACT, ...(w.answer ? { answer_text: w.answer } : {}) });
+  store.missions.set(id, m as never);
+  if (!existing && w.conditions !== null) await store.putFile(id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: w.conditions ?? CONDITIONS }), "application/json");
+  const sent: string[] = [];
+  const call = vi.fn(async (o: TregCallOptions) => {
+    sent.push(o.endpointId);
+    const answer = w.answers?.[o.endpointId];
+    if (!answer) throw new Error(`no fake answer for ${o.endpointId}`);
+    return answer(o);
+  });
+  const peopleSearch = vi.fn(async () => ({ ok: true, call_id: "w1", rows_in_page: 1, first_rows: [{ name: "x" }] }));
+  const web = { parsePage: vi.fn(), webSearch: vi.fn(), webScrape: vi.fn(), peopleSearch };
+  const rec = fakeRecorder();
+  const money = fakeMoneyClient();
+  const model = vi.fn(async ({ tool }: { tool: { name: string } }) => (tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(w.understanding ?? understandingOf())), costUsd: 0.001 } : null));
+  await runPlanning({
+    store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps), recorder: rec.recorder, commit: rec.commit, call: call as never,
+    web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
+    models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined,
+  } as never, m as never);
+  const mission = store.missions.get(id)!;
+  return { store, mission, sent, call, peopleSearch, events: store.events.filter((e) => e.mission_id === id) };
+}
+const WHY = "the cheaper source does not carry the size filter";
+const tombaCall = (filters: Record<string, unknown>) => ({ tool: "treg_call", args: { endpoint_id: TOMBA, params: { filters, page: 1 }, why: WHY } });
+const FULL_FILTERS = { industry: { include: ["software development"] }, company_size: { include: ["51-200"] }, location_country: { include: ["EG"] } };
+
+describe("D-0308 R3: the people veto applies only on PROVEN company-only intent", () => {
+  it("company-only intent: no people ask, no people step, no explicit per-company people number (an implied one is not proof)", () => {
+    expect(companyOnlyIntentOf(understandingOf() as never, EXACT)).toBe(true);
+    expect(companyOnlyIntentOf(understandingOf() as never, "عايز ٥ شركات ومعاهم صناع القرار")).toBe(true);
+    // an explicit per-company number the customer wrote: not proven company-only, the people stay a step
+    expect(companyOnlyIntentOf(understandingOf() as never, "عايز ٥ شركات برمجيات في مصر ومن كل شركة ٢ مدير")).toBe(false);
+    expect(companyOnlyIntentOf(understandingOf([companiesStep], { ...noPeople, asked: true, title_ar: "المديرون" }) as never, EXACT)).toBe(false);
+    expect(companyOnlyIntentOf(understandingOf([{ ...companiesStep, platform: "people", capability: "people.search" }]) as never, "عايز ١٠ مديرين تسويق في مصر")).toBe(false);
+    expect(companyOnlyIntentOf(null, EXACT)).toBe(false);
+  });
+
+  it("pin: the exact size request → 0 TREG people calls AND 0 direct people_search calls, both refused before reserve", async () => {
+    const w = await oldPath({
+      steps: [tombaCall(FULL_FILTERS), { tool: "treg_call", args: { endpoint_id: PEOPLE_TREG, params: { query: { currentCompanyWebsite: { include: ["towebia.com"] } }, pagination: { size: 2 } }, why: WHY } }, { tool: "people_search", args: { query: "employees of software companies in Egypt", country: "EG", why: WHY } }],
+      answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178), [PEOPLE_TREG]: () => tregResult(peoplePage, 0.01) },
+    });
+    expect(w.sent).toEqual([TOMBA]);
+    expect(w.peopleSearch).not.toHaveBeenCalled();
+    const calls = await w.store.listCalls(w.mission.id);
+    expect(calls.map((c) => c.endpoint_id)).toEqual([TOMBA]);
+  });
+
+  it("pin: a STANDALONE people request (a people root step) → the people call happens", async () => {
+    const w = await oldPath({
+      request: "عايز ١٠ مديرين تقنية في شركات برمجيات مصرية",
+      understanding: understandingOf([{ ...companiesStep, key: "people", title_ar: "مديرو التقنية", platform: "people", capability: "people.search", count: { total: 10, all: false } }]),
+      steps: [{ tool: "treg_call", args: { endpoint_id: PEOPLE_TREG, params: { query: { currentJobTitle: { include: ["CTO"] } }, pagination: { size: 2 } }, why: WHY } }],
+      answers: { [PEOPLE_TREG]: () => tregResult(peoplePage, 0.01) },
+      conditions: null,
+    });
+    expect(w.sent).toContain(PEOPLE_TREG);
+  });
+
+  it("pin: the managers request (people asked, a child people step) → the people call happens and recovery treats the people as asked", async () => {
+    const w = await oldPath({
+      request: "عايز ٥ شركات برمجيات في مصر ومن كل شركة ٢ مدير",
+      understanding: understandingOf([{ ...companiesStep, count: { total: 5, all: false } }, { key: "managers", title_ar: "المديرون", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { per_parent: 2, all: false }, search_terms: [] }], { ...noPeople, asked: true, title_ar: "المديرون", per_company: 2, per_company_text: "٢ مدير" }),
+      steps: [tombaCall(FULL_FILTERS), { tool: "treg_call", args: { endpoint_id: PEOPLE_TREG, params: { query: { currentCompanyWebsite: { include: ["towebia0.example"] } }, pagination: { size: 2 } }, why: WHY } }],
+      answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178), [PEOPLE_TREG]: () => tregResult(peoplePage, 0.01) },
+    });
+    expect(w.sent).toEqual([TOMBA, PEOPLE_TREG]);
+    // a people request keeps its own path: never the companies closed question
+    expect(w.mission.question_ar ?? "").not.toContain(PR5_COPY.B6_OPTION_DELIVER_FOUND_BUTTON);
+  });
+
+  it("the tool handlers themselves: with company-only intent both people tools refuse and call nothing; without it they call", async () => {
+    const peopleSearch = vi.fn(async () => ({ ok: true, call_id: "w1", rows_in_page: 0, first_rows: [] }));
+    const base = { phase: "planning" as const, mission: newMission({ id: "msn_tools", user_id: USER_ID, request_text: EXACT, status: "planning" }), plan: null, store: createMemoryStore(), catalog: loadTregCatalog(), access: NOT_ADMIN, state: newRunState(), web: { peopleSearch } as never, webAvailable: { firecrawl: false, contextdev: true } };
+    const tregCall = vi.fn(async () => ({ ok: true }));
+    const gateway = { tregCall } as never;
+    const vetoed: ToolContext = { ...base, gateway, companyOnlyIntent: true };
+    const tools = buildTools(vetoed);
+    expect(await tools.find((t) => t.name === "people_search")!.handler({ query: "x" })).toMatchObject({ ok: false, refused: "people_not_asked" });
+    expect(await tools.find((t) => t.name === "treg_call")!.handler({ endpoint_id: PEOPLE_TREG, params: {} })).toMatchObject({ ok: false, refused: "people_not_asked" });
+    expect(peopleSearch).not.toHaveBeenCalled();
+    expect(tregCall).not.toHaveBeenCalled();
+    const open = buildTools({ ...base, gateway, state: newRunState() });
+    await open.find((t) => t.name === "people_search")!.handler({ query: "x" });
+    expect(peopleSearch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, never «تعذّر»", () => {
+  it("(a)/(b) old path, the planning ends with no plan → the closed question: one option per saved call, the generic people offer (D-0307: never the parser's noun), «عدّل الطلب»", async () => {
+    const w = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.mission.status).toBe("needs_input");
+    const options = (w.mission.plan_public as { question_options: string[] }).question_options;
+    expect(options).toEqual([PR5_COPY.B6_OPTION_DELIVER_FOUND_BUTTON, PR5_COPY.B6_OPTION_PEOPLE, PR5_COPY.B6_OPTION_EDIT]);
+    expect(w.mission.question_ar).toContain(PR5_COPY.B6_OPTION_DELIVER_FOUND_BUTTON);
+    expect(w.mission.question_ar).not.toContain("موظف");
+    expect(w.mission.summary_ar ?? "").not.toContain("تعذّر");
+    expect(w.events.some((e) => e.kind === "result")).toBe(false);
+    // the tomba call carries the size input by its catalog name; industry and country inputs carry other names → «مش متأكدين منه», never assumed
+    expect(w.mission.question_ar).toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+    expect(w.mission.question_ar).toContain(`${PR5_COPY.KINDS.industry}: ${PR5_COPY.B6_STATUS_UNCERTAIN}`);
+    expect(w.mission.question_ar!.startsWith(PR5_COPY.B6_QUESTION_TITLE_PARTIAL)).toBe(true);
+  });
+
+  it("pin: ONE broad saved call with no comparator (the incident's quickenrich page: services + country only) → size shown «مش متأكدين منه»", async () => {
+    const w = await oldPath({
+      steps: [{ tool: "treg_call", args: { endpoint_id: QUICK, params: { services: { exclude: [], include: ["Software"] }, country_code: { exclude: [], include: ["EG"] }, per_page: 10, page: 1 }, why: WHY } }],
+      answers: { [QUICK]: () => tregResult(companiesPage("Broad"), 0.04834) },
+    });
+    expect(w.mission.status).toBe("needs_input");
+    expect(w.mission.question_ar).toContain(`${PR5_COPY.KINDS.company_size}: ${PR5_COPY.B6_STATUS_UNCERTAIN}`);
+    expect(w.mission.question_ar).not.toContain(PR5_COPY.B6_STATUS_APPLIED);
+  });
+
+  it("the per-call status reads ONLY that call's own wire inputs (no set subtraction across calls)", () => {
+    expect(conditionsDetailLineOf({ filters: { company_size: { include: ["51-200"] } } }, CONDITIONS).applied).toEqual(["company_size"]);
+    expect(conditionsDetailLineOf({ services: { include: ["Software"] } }, CONDITIONS).waived).toEqual(["industries", "headquarters_countries", "company_size"]);
+    expect(conditionsDetailLineOf({ filters: { company_size: { include: [] } }, _company_size: "x" }, CONDITIONS).applied).toEqual([]);
+    expect(conditionsDetailLineOf({}, []).line).toBe(PR5_COPY.B6_OTHER_CONDITIONS_UNCERTAIN);
+  });
+
+  it("pin: a look-alike pair of distinct calls → distinct buttons; one real render → click → answer storage → the INTENDED call's card, with its conditions in the recipe", async () => {
+    const first = await oldPath({
+      steps: [tombaCall(FULL_FILTERS), tombaCall({ industry: { include: ["software development"] }, location_country: { include: ["EG"] } })],
+      answers: { [TOMBA]: (o) => tregResult(companiesPage(o.params && JSON.stringify(o.params).includes("51-200") ? "Sized" : "Wide"), 0.000178) },
+    });
+    const options = (first.mission.plan_public as { question_options: string[] }).question_options;
+    expect(options.slice(0, 2)).toEqual([...PR5_COPY.B6_OPTION_DELIVER_LOOKALIKE]);
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    const second = choice.options[1];
+    expect(second.callId).not.toBe(choice.options[0].callId);
+    // the card the customer sees, and the text its button sends
+    const view = customerMissionView({ mission: first.mission as never, requestText: first.mission.request_text, events: [] });
+    const pressed = view.questionOptionsAr[1];
+    // the answer endpoint stores it (a fake database over the same mission row)
+    const row = first.store.missions.get(first.mission.id)!;
+    const client = {
+      from: (table: string) => ({
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: table.includes("mission") ? { ...row, user_id: USER_ID } : null }) }) }),
+        update: (patch: Record<string, unknown>) => ({ eq: () => ({ eq: async () => { Object.assign(row, patch); return { error: null }; } }) }),
+        insert: async () => ({ error: null }),
+      }),
+    };
+    expect(await answerForCustomer(client, { id: row.id, userId: USER_ID, text: ` ${pressed}  ` })).toMatchObject({ ok: true });
+    expect(row.answer_text).toBe(options[1]);
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: row.answer_text as string, steps: [], answers: {} });
+    expect(after.mission.status).toBe("plan_ready");
+    const stage = (after.mission.plan as { stages: Array<{ measured_by?: string[]; recovery_conditions?: { call_id: string; applied: string[]; waived: string[] } }> }).stages[0];
+    expect(stage.recovery_conditions?.call_id).toBe(second.callId);
+    expect(stage.measured_by).toEqual([second.callId]);
+    expect(stage.recovery_conditions?.waived).toContain("company_size");
+    expect((after.mission.plan as { assumptions_ar?: string[] }).assumptions_ar).toContain(second.noteAr);
+    expect(after.sent).toEqual([]);
+  });
+
+  it("a generic answer selects nothing (the request is planned again), and the choice is used once", async () => {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: "تمام", steps: [], answers: {} });
+    expect(after.mission.status).toBe("needs_input");
+    expect(after.mission.plan ?? null).toBeNull();
+    expect(after.mission.question_ar!.startsWith(PR5_COPY.B6_QUESTION_TITLE_PARTIAL)).toBe(true);
+  });
+
+  it("the chosen call is no longer usable → the same closed question again, never another call's card and never a card without its note", async () => {
+    const first = await oldPath({
+      steps: [tombaCall(FULL_FILTERS), tombaCall({ industry: { include: ["software development"] }, location_country: { include: ["EG"] } })],
+      answers: { [TOMBA]: (o) => tregResult(companiesPage(JSON.stringify(o.params).includes("51-200") ? "Sized" : "Wide"), 0.000178) },
+    });
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    await first.store.putFile(first.mission.id, `raw/${choice.options[1].callId}.json`, "not json", "application/json");
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: choice.options[1].label, steps: [], answers: {} });
+    expect(after.mission.status).toBe("needs_input");
+    expect(after.mission.question_ar).toBe(choice.question);
+    expect(after.mission.plan ?? null).toBeNull();
+  });
+
+  it("«عدّل الطلب» ends the mission with nothing held or charged", async () => {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: PR5_COPY.B6_OPTION_EDIT, steps: [], answers: {} });
+    expect(after.mission.status).toBe("cancelled");
+  });
+
+  it("(e) every source answered EMPTY → the honest «not found» line with closed alternatives, never a fake plan", async () => {
+    const w = await oldPath({ steps: [tombaCall(FULL_FILTERS), { tool: "finish", args: { outcome: "cannot_serve", kind: "empty", summary_ar: "لم نجد شركات مطابقة." } }], answers: { [TOMBA]: () => tregResult({ data: { companies: [] } }, 0) } });
+    expect(w.mission.status).toBe("needs_input");
+    expect(w.mission.question_ar).toBe(EMPTY_SOURCE_AR);
+    expect((w.mission.plan_public as { question_options: string[] }).question_options).toEqual([PR5_COPY.B6_OPTION_PEOPLE, PR5_COPY.B6_OPTION_EDIT]);
+  });
+
+  it("(e) every source FAILED → the source-failure line (never «empty»), with closed alternatives", async () => {
+    const w = await oldPath({ steps: [tombaCall(FULL_FILTERS), { tool: "finish", args: { outcome: "cannot_serve", kind: "unsupported", summary_ar: "لم نصل إلى المصادر." } }], answers: { [TOMBA]: () => tregResult(null, 0, { ok: false, httpStatus: 503, error: "http_503" }) } });
+    expect(w.mission.status).toBe("needs_input");
+    expect(w.mission.question_ar).toBe(SOURCES_FAILED_AR);
+  });
+
+  it("the option texts are persisted exactly as the card renders them (the same normalizer as the customer view and the answer endpoint)", async () => {
+    const w = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const view = customerMissionView({ mission: w.mission as never, requestText: w.mission.request_text, events: [] });
+    const choice = JSON.parse((await w.store.getFile(w.mission.id, RECOVERY_CHOICE_PATH))!);
+    expect(view.questionOptionsAr.map((t) => t.replace(/\s+/g, " ").trim())).toEqual(choice.options.map((o: { label: string }) => o.label));
+    expect(buildRecoveryChoice).toBeTypeOf("function");
+  });
+});

@@ -1,3 +1,4 @@
+import { PR5_COPY } from "./refusal";
 import { getValidatedAdditions } from "../treg/blockList";
 import { sampleCellText } from "./sampleLinks";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX, AGENT_PEOPLE_PAGES_DEFAULT, AGENT_PEOPLE_PAGES_MAX, MAX_COLUMNS_PER_STAGE, MAX_PLAN_STAGES, MAX_SAMPLE_ROWS_PER_STAGE, NAMES_STEP_USD_PER_PERSON } from "./constants";
@@ -203,6 +204,11 @@ export interface PlanLookup {
   /** THE REQUEST'S STRUCTURE as the planning model understood it (a people step under a companies step), read from its understanding, never from the words: the people of the companies are asked for whatever the customer's wording, so the check below treats them as a step. */
   understoodPeople?: { noun_ar: string; parent_ar: string; per_parent: number | null; contact_kinds?: Array<"email" | "phone">; companies?: number };
   /**
+   * DT-20261128-treg-company-tools PR-5 (D-0306 B2 iii, D-0307, D-0308 R3): the planner's understanding PROVED a company-only request. A people ask the word reader only IMPLIES (no number the customer wrote) is then
+   * never a step of the plan and never «unserved»: the card carries the generic optional people offer instead (never the parser's noun). An explicit per-company number is unchanged.
+   */
+  companyOnlyIntent?: boolean;
+  /**
    * DT-20261119-01: present ONLY when code proved, from the calls of this planning, that a people source ANSWERED EMPTY for the companies, no people source gave a row, and the estimate table (peopleEstimate.ts) has a source left: a delivered
    * people stage under the companies' stage that cites no measured call is then priced by `costPerPersonUsd` (its `estimated` flag set), on one of `endpointIds`. Absent: a stage must cite a measured call with rows, as always.
    */
@@ -222,6 +228,8 @@ export interface PlanLookup {
 }
 
 export interface PricedStage extends ProposedStage {
+  /** DT-20261128-treg-company-tools PR-5 (D-0308 R2): a stage built from the saved company call the customer chose in the closed question: that call, the conditions it applied and, explicitly, the ones it waived. */
+  recovery_conditions?: { call_id: string; applied: string[]; waived: string[] };
   /** Rows the stage will collect at most (the agent's estimate, checked against its parent). */
   planned_rows: number;
   /** Measured cost per row of this stage, USD (internal). */
@@ -578,7 +586,9 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const bound = bound0 ?? (perSourceAsk && perSourceStage >= 0 ? { index: perSourceStage, value: perSourceAsk.value * accountValuesOf(stagesIn[perSourceStage]), named: true } : null) ?? (handedStage >= 0 ? { index: handedStage, value: handed!, named: false } : null);
   let quantity: PlanQuantity | undefined;
   // what the request asks PER PARENT item (the steps that hang on another step): read by code, never by the model
-  const perParentAsks = perParentQuantities(`${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
+  const readAsks = perParentQuantities(`${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
+  const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
+  const perParentAsks = impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks;
   if (lookup.understoodPeople) {
     const u = lookup.understoodPeople;
     const peopleIdx = perParentAsks.findIndex((q) => isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? ""));
@@ -1086,6 +1096,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // an estimated people stage says so on the card, in the code's own words (peopleEstimate.ts)
   if (priced.some((st) => st.estimated === true) && !assumptions.includes(PEOPLE_ESTIMATE_NOTE_AR)) assumptions.push(PEOPLE_ESTIMATE_NOTE_AR);
   notes.push(...languageOffNotes);
+  if (impliedPeopleOffer && !notes.includes(PR5_COPY.CARD_NOTE_PEOPLE_GENERIC)) notes.push(PR5_COPY.CARD_NOTE_PEOPLE_GENERIC);
   const plan: PricedPlan = { summary_ar: summaryText, stages: priced, price, ...(contactSteps.length ? { contact_steps: contactSteps } : {}), ...(notes.length ? { notes_ar: notes } : {}), ...(assumptions.length ? { assumptions_ar: assumptions } : {}), ...(quantity ? { quantity } : {}), ...(unserved.length ? { unserved_steps: unserved } : {}) };
   if (price.overCap) return {
     ok: false,

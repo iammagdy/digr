@@ -13,6 +13,8 @@ import { makeHarness } from "./helpers/agentHarness";
 import { tregResult } from "./helpers/agentFakeWorld";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { stagePriceInputs } from "../src/lib/agentMission/plan";
+import { PR5_COPY } from "../src/lib/agentMission/refusal";
+import { checkCustomerText } from "../src/lib/agentMission/text";
 const readingAlone = (plan: { stages: any[]; price: { settings?: any } }): number => priceMissionByCode(stagePriceInputs(plan.stages, undefined, { withoutDepth: true }), { settings: plan.price.settings }).reservePoints;
 
 /**
@@ -407,5 +409,48 @@ describe("the price of «5 Egyptian electromechanical companies + decision maker
     expect(checked.plan.price.deliveredRows).toBe(rows);
     expect(checked.plan.price.reservePoints).toBe(hold);
     expect(checked.plan.price.maxChargePoints).toBe(max);
+  });
+});
+
+/**
+ * DT-20261128-treg-company-tools PR-5 (D-0306 B2 iii, D-0307, D-0308 R3): when the planner PROVED a company-only request, a people ask the word reader only IMPLIES (no number written) is never a step and never «unserved»:
+ * the card carries the generic optional people offer (never the parser's noun). The DT-08 guard: the offer is never dropped silently. An explicit per-company number and a planner-understood people step are unchanged.
+ */
+describe("PR-5: a proven company-only request turns an implied people ask into the generic offer", () => {
+  const EXACT = "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+  const companiesOnly = { key: "companies", title_ar: "شركات البرمجيات في مصر", endpoint_id: "tomba.companies.search.reveal", expected_rows: 25, parent_key: null, deliver: true, columns: [{ key: "name", title_ar: "اسم الشركة" }, { key: "website", title_ar: "الموقع" }], sample_rows: [{ id: "towebia.com", name: "Towebia", website: "https://towebia.com" }], measured_by: ["call_0001"] };
+  const lookup = (requestText: string, companyOnlyIntent: boolean): PlanLookup => ({
+    call: (id) => (id === "call_0001" ? { id, endpointId: "tomba.companies.search.reveal", ok: true, costUsd: 0.000178, rows: 50, params: { query: "software" } } : null),
+    evidenceText: () => "towebia.com https://towebia.com Towebia", endpointAllowed: () => true, requestText,
+    childStepSources: (noun) => childStepSourcesFor(noun, catalog, allowed),
+    endpointsCalled: () => new Map([["tomba.companies.search.reveal", { rows: 50 }]]),
+    isContactSource: (id) => /email/i.test(id),
+    ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}),
+  });
+  it("the exact live request: the parser implies «موظف» (unchanged), and without proof the companies-only plan is refused as before", () => {
+    expect(perParentQuantities(EXACT)).toEqual([expect.objectContaining({ noun: "موظف", implied: true })]);
+    expect(validateAndPricePlan({ summary_ar: "٢٥ شركة برمجيات في مصر.", stages: [companiesOnly] }, lookup(EXACT, false)).ok).toBe(false);
+  });
+  it("pin (D-0307): with proven company-only intent → a card of the companies, with the GENERIC people offer, no people step, and never the parser's noun", () => {
+    const checked = validateAndPricePlan({ summary_ar: "٢٥ شركة برمجيات في مصر.", stages: [companiesOnly] }, lookup(EXACT, true));
+    expect(checked.ok, JSON.stringify(checked)).toBe(true);
+    if (!checked.ok) return;
+    expect(checked.plan.stages.map((s) => s.key)).toEqual(["companies"]);
+    expect(checked.plan.notes_ar).toContain(PR5_COPY.CARD_NOTE_PEOPLE_GENERIC);
+    expect((checked.plan.notes_ar ?? []).join(" ")).not.toContain("موظف");
+    expect(checked.plan.unserved_steps ?? []).toEqual([]);
+  });
+  it("DT-08 guard: «…ومعاهم صناع القرار» with a model that answered asked:false → the card carries the people offer (not dropped silently, not a step)", () => {
+    const checked = validateAndPricePlan({ summary_ar: "٥ شركات.", stages: [{ ...companiesOnly, expected_rows: 5 }] }, lookup("عايز ٥ شركات برمجيات في مصر ومعاهم صناع القرار", true));
+    expect(checked.ok, JSON.stringify(checked)).toBe(true);
+    if (checked.ok) expect(checked.plan.notes_ar).toContain(PR5_COPY.CARD_NOTE_PEOPLE_GENERIC);
+  });
+  it("no implied people ask → no offer line (the offer is never added to a plain companies request)", () => {
+    const checked = validateAndPricePlan({ summary_ar: "٢٥ شركة برمجيات في مصر.", stages: [companiesOnly] }, lookup("عايز ٢٥ شركة برمجيات في مصر", true));
+    expect(checked.ok).toBe(true);
+    if (checked.ok) expect(checked.plan.notes_ar ?? []).not.toContain(PR5_COPY.CARD_NOTE_PEOPLE_GENERIC);
+  });
+  it("the offer passes the customer-text check", () => {
+    expect(checkCustomerText(PR5_COPY.CARD_NOTE_PEOPLE_GENERIC).issues).toEqual([]);
   });
 });

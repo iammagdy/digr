@@ -49,8 +49,10 @@ import { PLANNING_NUDGE } from "./nudge";
 import { readRunState, updateRunState, type RunState } from "./runState";
 import { MAILBOX_LISTER_CAPABILITIES, PEOPLE_OF_COMPANY_CAPABILITIES, isPeopleOfCompanyStep, understoodPeopleOf } from "../../src/lib/agentMission/childSources";
 import { isContactSource } from "../../src/lib/agentMission/contacts";
-import { buildTools, newRunState, recoverCompanyPeoplePlan, socialRedesignActive, type ToolContext, type ToolSpec } from "./tools";
-import { getLastRecoveryDiagnostic, isCompaniesOnlyChoice, isPeopleRetryChoice, sanitizeCapIssuesForAdmin, type RecoveryDiagnostic, type UnderstoodCompaniesSummary } from "./companyPeopleRecovery";
+import { buildTools, companyOnlyIntentOf, newRunState, recoverCompanyPeoplePlan, socialRedesignActive, type ToolContext, type ToolSpec } from "./tools";
+import { RECOVERY_CHOICE_PATH, buildRecoveryChoice, getLastRecoveryDiagnostic, inspectSavedCompanyAndPeople, isCompaniesOnlyChoice, isPeopleRetryChoice, readRecoveryChoice, readRequestedConditions, sanitizeCapIssuesForAdmin, selectedRecoveryOption, type RecoveryChoice, type RecoveryDiagnostic, type UnderstoodCompaniesSummary } from "./companyPeopleRecovery";
+import { perParentQuantities } from "../../src/lib/agentMission/quantity";
+import { isPeopleNoun } from "../../src/lib/agentMission/childSources";
 import { applySnapshot, readPlanningState, resumeNoteOf, snapshotOf, writePlanningState } from "./planningState";
 import { ItemStore, newWriterId, type ItemSnapshot, type StopReason } from "./items/itemStore";
 import { createLiveWriter, liveSheetOn, writeDoneSnapshotSafely } from "./stage2/liveWriter";
@@ -813,6 +815,13 @@ export function shortfallReasonAr(checked: { pending: number; stop: "budget" | "
 
 const shortMessage = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 120);
 
+/** D-0306 B6: the closed question is persisted (option texts exactly as shown, each with its call) BEFORE it is shown; a question that cannot be persisted is not shown. */
+async function askRecoveryChoice(store: RunnerDeps["store"], mission: MissionRecord, choice: RecoveryChoice): Promise<void> {
+  await store.putFile(mission.id, RECOVERY_CHOICE_PATH, JSON.stringify(choice), "application/json");
+  await store.updateMission(mission.id, { ...clear, status: "needs_input", question_ar: choice.question, plan_public: { question_options: choice.options.map((o) => o.label) } as any });
+  await store.addEvent(mission.id, { kind: "question", message_ar: choice.question });
+}
+
 /** The planning run of a compiled plan: no model was asked, nothing was spent on one. */
 const COMPILED_RUN: Awaited<ReturnType<ModelDriver["run"]>> = { llmCostUsd: 0, turns: 0, stop: "end" };
 
@@ -872,6 +881,36 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     : undefined;
   const state = newRunState(await lastOut(store, mission.id));
   const pricingSettings = normalizeMissionPricingSettings(settings[MISSION_PRICING_SETTING_KEY]);
+  let recoveryChoiceUnpicked = false;
+  // DT-20261128-treg-company-tools PR-5 (D-0306 B6, D-0308 R2): THE ANSWER TO THE CLOSED QUESTION of an earlier run. Only an answer whose normalized text equals one stored option selects it; the question is used once.
+  {
+    const choice = mission.answer_text ? await readRecoveryChoice(store, mission.id) : null;
+    const picked = selectedRecoveryOption(choice, mission.answer_text);
+    // an answer that picked no saved call (a generic answer, or the people offer) never turns into a silent companies-only card: the planning runs again and ends with a card it proves or the question again
+    recoveryChoiceUnpicked = Boolean(choice) && picked?.kind !== "deliver";
+    if (choice) await store.putFile(mission.id, RECOVERY_CHOICE_PATH, "{}", "application/json").catch(() => undefined);
+    if (choice && picked?.kind === "edit") {
+      await store.updateMission(mission.id, { status: "cancelled", ...clear });
+      await store.addEvent(mission.id, { kind: "result", message_ar: "أُلغيت هذه المهمة ولم يُخصم شيء؛ اكتب طلبك المعدّل في رسالة جديدة." });
+      return;
+    }
+    if (choice && picked?.kind === "deliver" && picked.callId && picked.noteAr) {
+      const pickedGateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(0), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
+      const pickedCtx: ToolContext = { phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
+      const rec = await recoverCompanyPeoplePlan(pickedCtx, deps.log);
+      if (rec.kind === "plan" && pickedCtx.state.proposedPlan) {
+        let plan = await withCustomerExclusion({ plan: pickedCtx.state.proposedPlan, mission, store, settings, read: deps.readMissionExclusion });
+        const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
+        plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
+        await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+        await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
+        return;
+      }
+      // never a card without the chosen call's conditions: the same closed question again
+      await askRecoveryChoice(store, mission, choice);
+      return;
+    }
+  }
   // LLM-FIRST PLANNER (owner direction, 15 Nov 2026; agent/src/llmPlanner): the planning model reads the customer's own words, chooses the catalog's tools and writes their inputs; code checks them against the catalog,
   // reads one real page per step and prices. It runs BEFORE every word rule below, for every platform the catalog serves; company and people research goes on to its own live-proven path. Switch `llm_planner_v1` (on unless set false).
   // (with the hard spend gate active for this mission the planner does not run: its long structured requests are not on the gate's reviewed call path; production runs with the gate unset)
@@ -1007,6 +1046,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const initialRunState = await readRunState(store, mission.id);
   const isRecoveryRetry = initialRunState.peopleRecoveryAsked === true && isPeopleRetryChoice(mission.answer_text);
   const plannerDecidedCompaniesOnly =
+    !recoveryChoiceUnpicked &&
     Boolean(mission.answer_text) &&
     !isRecoveryRetry &&
     plannerRan &&
@@ -1103,8 +1143,10 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     : forceCompaniesOnly
       ? "\n\nThe customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage."
       : "";
+  // D-0308 R3: the planner PROVED a company-only request (no people ask, no people step, no explicit per-company people number in the customer's words)
+  const companyOnlyIntent = plannerRan && companyOnlyIntentOf(plannerUnderstanding, askedTextOf(planMission));
   const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery)}` : "") + retryGuidance;
-  const ctx: ToolContext = { redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
+  const ctx: ToolContext = { redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
   if (socialRedesignActive(ctx) && !mission.answer_text) {
@@ -1387,6 +1429,19 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     const honestRetryOrCompaniesEnd =
       postRunState.peopleRecoveryAsked === true &&
       (isPeopleRetryChoice(mission.answer_text) || isCompaniesOnlyChoice(mission.answer_text));
+    // D-0306 B6 + D-0308 R2: a COMPANIES request (the planner read companies and no people) never ends in a refusal: the closed question built from the saved company calls, or the honest sentence with closed alternatives
+    const companiesRequest = plannerRan && !understoodPeople && (plannerUnderstanding?.steps.some((s) => !s.parent && s.platform === "companies") ?? false);
+    if (!honestRetryOrCompaniesEnd && companiesRequest) {
+      const inspection = await inspectSavedCompanyAndPeople({ mission, store, catalog: deps.catalog, calls: planningCalls, callParams: state.callParams, stagesIn: state.lastRootStages ?? [] }).catch(() => null);
+      const peopleOffer = companyOnlyIntent && perParentQuantities(askedTextOf(mission)).some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
+      const choice = inspection ? buildRecoveryChoice({ mission, inspection, calls: planningCalls, callParams: state.callParams, conditions: await readRequestedConditions(store, mission.id), catalog: deps.catalog, access, peopleOffer, ...(understoodCompanies ? { understoodCompanies } : {}), honestAr: noCardSentenceAr(verdict) }) : null;
+      if (choice) {
+        await store.updateMission(mission.id, { planning_llm_usd: base.planning_llm_usd });
+        await askRecoveryChoice(store, mission, choice);
+        await store.addEvent(mission.id, { kind: "call", message_ar: "علامة للمشرف: انتهى التخطيط بلا خطة، وعُرض على العميل سؤال بخيارات بدل الاعتذار.", counts: { adm_flag: 1, [`finish_${finishOrigin}`]: 1, [`class_${verdict.cls}`]: 1, recovery_choice: choice.options.filter((o) => o.kind === "deliver").length } }).catch(() => undefined);
+        return;
+      }
+    }
     if (honestRetryOrCompaniesEnd) {
       const honestSentence = "جُرّبت مصادر المديرين المتاحة حاليًا ولم تتوفر بيانات كافية؛ ولم يُحجز أو يُخصم أي رصيد.";
       await store.updateMission(mission.id, { ...base, status: "unserved", summary_ar: honestSentence });
