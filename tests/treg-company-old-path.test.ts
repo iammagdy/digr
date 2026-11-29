@@ -125,7 +125,7 @@ describe("D-0308 R4: only a typed validation failure is remembered", () => {
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { runPlanning } from "../agent/src/runMission";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
-import { REQUESTED_CONDITIONS_PATH, RECOVERY_CHOICE_PATH, buildRecoveryChoice, conditionsDetailLineOf } from "../agent/src/companyPeopleRecovery";
+import { REQUESTED_CONDITIONS_PATH, RECOVERY_CHOICE_PATH, buildRecoveryChoice, conditionAppliedBy, conditionsDetailLineOf } from "../agent/src/companyPeopleRecovery";
 import { buildTools, companyOnlyIntentOf, newRunState, type ToolContext } from "../agent/src/tools";
 import { customerMissionView } from "../src/lib/agentMission/customerView";
 import { answerForCustomer } from "../src/lib/agentMission/customerActions";
@@ -142,16 +142,16 @@ const noPeople = { asked: false, title_ar: "", per_company: 0, per_company_text:
 const understandingOf = (steps: unknown[] = [companiesStep], people = noPeople) => ({ decision: "plan", missing: [], understanding_ar: "شركات برمجيات في مصر", steps, accepts_available: false, people_of_companies: people });
 /** The conditions the funded tool choice mapped (written by the planner run in production; seeded here). */
 const CONDITIONS = [
-  { key: "industries", names: ["industries", "current_company_industry"] },
-  { key: "headquarters_countries", names: ["headquarters_countries", "company_hq_country"] },
-  { key: "company_size", names: ["company_size", "employee_count_range"] },
+  { key: "industries", names: ["industries", "current_company_industry"], values: ["Software Development"] },
+  { key: "headquarters_countries", names: ["headquarters_countries", "company_hq_country"], values: ["Egypt"] },
+  { key: "company_size", names: ["company_size", "employee_count_range"], values: ["51 to 200"] },
 ];
 const companiesPage = (prefix: string, n = 10) => ({ data: { companies: Array.from({ length: n }, (_, i) => ({ name: `${prefix} ${i}`, website_url: `${prefix.toLowerCase()}${i}.example`, linkedin_url: `https://linkedin.com/company/${prefix.toLowerCase()}-${i}`, city: "Cairo", country: "EG", industry: "Software Development", company_size: "51-200" })) } });
 const peoplePage = { data: { people: [{ full_name: "Person One", job_title: "CTO", company: "towebia.com", linkedin: "https://linkedin.com/in/p1" }] } };
 
 interface OldPathWorld {
   request?: string; answer?: string | null; understanding?: unknown; steps: Parameters<typeof createFakeDriver>[0];
-  answers?: Record<string, (o: TregCallOptions) => TregCallResult>; conditions?: unknown[] | null; store?: ReturnType<typeof createMemoryStore>; id?: string;
+  answers?: Record<string, (o: TregCallOptions) => TregCallResult>; conditions?: unknown[] | null; store?: ReturnType<typeof createMemoryStore>; id?: string; failReserve?: boolean;
 }
 async function oldPath(w: OldPathWorld) {
   const store = w.store ?? createMemoryStore();
@@ -169,7 +169,7 @@ async function oldPath(w: OldPathWorld) {
   });
   const peopleSearch = vi.fn(async () => ({ ok: true, call_id: "w1", rows_in_page: 1, first_rows: [{ name: "x" }] }));
   const web = { parsePage: vi.fn(), webSearch: vi.fn(), webScrape: vi.fn(), peopleSearch };
-  const rec = fakeRecorder();
+  const rec = fakeRecorder({ failReserve: w.failReserve });
   const money = fakeMoneyClient();
   const model = vi.fn(async ({ tool }: { tool: { name: string } }) => (tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(w.understanding ?? understandingOf())), costUsd: 0.001 } : null));
   await runPlanning({
@@ -285,6 +285,32 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
     expect(w.mission.question_ar).not.toContain(PR5_COPY.B6_STATUS_APPLIED);
   });
 
+  it("pin (D-0313 P0-3): the status compares the requested value with THAT call's own comparator: matching size → «اتطبق»; wrong size (201–500) → «مش متأكدين منه»; missing size → «مش متأكدين منه»; two values or an exclusion → «مش متأكدين منه»", () => {
+    const size = CONDITIONS[2];
+    expect(conditionAppliedBy({ filters: { company_size: { include: ["51-200"] } } }, size)).toBe(true);
+    expect(conditionAppliedBy({ filters: { company_size: { include: ["201-500"] } } }, size)).toBe(false);
+    expect(conditionAppliedBy({ filters: { industry: { include: ["software"] } } }, size)).toBe(false);
+    expect(conditionAppliedBy({ filters: { company_size: { include: ["51-200", "201-500"] } } }, size)).toBe(false);
+    expect(conditionAppliedBy({ filters: { company_size: { include: ["51-200"], exclude: ["11-50"] } } }, size)).toBe(false);
+    expect(conditionAppliedBy({ filters: { company_size: { include: ["51-200"] } } }, { ...size, values: [] })).toBe(false);
+    expect(conditionAppliedBy({ company_size: ["51 to 200"] }, size)).toBe(true);
+  });
+
+  it.each([
+    ["matching size", { include: ["51-200"] }, PR5_COPY.B6_STATUS_APPLIED],
+    ["wrong size (201–500)", { include: ["201-500"] }, PR5_COPY.B6_STATUS_UNCERTAIN],
+    ["missing size", null, PR5_COPY.B6_STATUS_UNCERTAIN],
+  ])("pin (D-0313 P0-3) through planning → render → answer → card: %s shows the true status, and the recipe carries the same status", async (_case, sizeFilter, status) => {
+    const filters = { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, ...(sizeFilter ? { company_size: sizeFilter } : {}) };
+    const first = await oldPath({ id: `msn_size_${String(status).length}_${sizeFilter ? JSON.stringify(sizeFilter).length : 0}`, steps: [tombaCall(filters)], answers: { [TOMBA]: () => tregResult(companiesPage("Sized"), 0.000178) } });
+    expect(first.mission.question_ar).toContain(`${PR5_COPY.KINDS.company_size}: ${status}`);
+    const view = customerMissionView({ mission: first.mission as never, requestText: first.mission.request_text, events: [] });
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: view.questionOptionsAr[0], steps: [], answers: {} });
+    expect(after.mission.status).toBe("plan_ready");
+    const stage = (after.mission.plan as { stages: Array<{ recovery_conditions?: { applied: string[]; waived: string[] } }> }).stages[0];
+    expect(status === PR5_COPY.B6_STATUS_APPLIED ? stage.recovery_conditions?.applied : stage.recovery_conditions?.waived).toContain("company_size");
+  });
+
   it("the per-call status reads ONLY that call's own wire inputs (no set subtraction across calls)", () => {
     expect(conditionsDetailLineOf({ filters: { company_size: { include: ["51-200"] } } }, CONDITIONS).applied).toEqual(["company_size"]);
     expect(conditionsDetailLineOf({ services: { include: ["Software"] } }, CONDITIONS).waived).toEqual(["industries", "headquarters_countries", "company_size"]);
@@ -351,6 +377,13 @@ describe("D-0306 B6 + D-0308 R2: a companies request ends in a closed question, 
     const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
     const after = await oldPath({ store: first.store, id: first.mission.id, answer: PR5_COPY.B6_OPTION_EDIT, steps: [], answers: {} });
     expect(after.mission.status).toBe("cancelled");
+  });
+
+  it("D-0313: a company call refused BEFORE any send (the cost reservation failed) is no evidence of a search: no closed question, the existing honest end", async () => {
+    const w = await oldPath({ failReserve: true, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.sent).toEqual([]);
+    expect(w.mission.status).not.toBe("needs_input");
+    expect(w.mission.question_ar ?? "").not.toContain(PR5_COPY.B6_OPTION_EDIT);
   });
 
   it("(e) every source answered EMPTY → the honest «not found» line with closed alternatives, never a fake plan", async () => {

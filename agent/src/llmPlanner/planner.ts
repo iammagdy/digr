@@ -33,7 +33,7 @@ import { canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignatu
 import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
 import { validateInputShape } from "../tools";
 import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
-import { PR5_COPY, fillCopy } from "../../../src/lib/agentMission/refusal";
+import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../../src/lib/agentMission/refusal";
 import { REVIEW_SYSTEM, reviewPrompt, formatJudgeRowText } from "../review";
 import { getCircuitBreaker } from "../../../src/lib/treg/circuitBreaker";
 import { sessionRestriction } from "../../../src/lib/agentMission/sources";
@@ -974,7 +974,8 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     requestedConditions = fundedConditionsOf(params[filterKey] as Record<string, unknown>, request);
     if (!canonical) return { skip: "filter_unverified", requestedConditions };
     // D-0308 R1: exactly ONE value per enumerated filter on the first paid send; every other value is held and offered by name
-    const tied = tieFundedFilters(canonical, selected.ties ?? [], customerSaidOf(input), request, [step.title_ar, step.topic ?? "", step.country ?? "", ...(step.search_terms ?? [])]);
+    const tied = tieFundedFilters(canonical, selected.ties ?? [], customerSaidOf(input), request, [step.title_ar, step.topic ?? "", step.country ?? "", ...(step.search_terms ?? [])],
+      [step.title_ar, step.topic ?? "", ...(step.search_terms ?? [])]);
     if ("untied" in tied) return { skip: "filter_untied", requestedConditions };
     held = tied.held;
     sentLabels = tied.sentLabels;
@@ -1142,7 +1143,9 @@ const overlaps = (a: [number, number], b: [number, number]): boolean => a[0] < b
  * that do NOT overlap words another filter's tie cites (no exception for identical quotes). Every other value of that filter is held. A filter with no such value → `untied` (the request hands over).
  * Free-text filters (no verified vocabulary) are sent as given. Pure.
  */
-export function tieFundedFilters(filters: Record<string, unknown>, ties: ReadonlyArray<FilterTie>, said: ReadonlyArray<string>, request: FundedRequestDescriptor, anchors: ReadonlyArray<string> = []):
+export function tieFundedFilters(filters: Record<string, unknown>, ties: ReadonlyArray<FilterTie>, said: ReadonlyArray<string>, request: FundedRequestDescriptor, anchors: ReadonlyArray<string> = [],
+  /** D-0313 P0-2: the planner's own industry/topic words for the step (its title, topic and search terms); an industry value is admitted ONLY with a quote inside one of them */
+  industryAnchors: ReadonlyArray<string> = []):
   { sent: Record<string, unknown>; held: Record<string, string[]>; sentLabels: Record<string, string>; heldLabels: Record<string, string[]> } | { untied: string } {
   const text = said.map(foldForSpan).join("\u0001");
   const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
@@ -1156,11 +1159,22 @@ export function tieFundedFilters(filters: Record<string, unknown>, ties: Readonl
   const keys = Object.keys(filters).filter(enumerated);
   const valuesOf = (key: string) => (Array.isArray(filters[key]) ? filters[key] as unknown[] : [filters[key]]).filter((v): v is string => typeof v === "string");
   const anchored = (said: string) => { const q = foldForSpan(said).trim(); return q.length >= 2 && folded.some((a) => a.length >= 2 && (a.includes(q) || q.includes(a))); };
+  const industryFolded = industryAnchors.map((a) => foldForSpan(String(a ?? "")).trim()).filter((a) => a.length >= 2);
+  // D-0313 P0-2: an industry-specific tie: the quote sits INSIDE the understanding's own industry/topic words (never a generic quote such as «عايز»)
+  const insideIndustry = (said: string) => { const q = foldForSpan(said).trim(); return q.length >= 2 && industryFolded.some((a) => a.includes(q)); };
   type Pick = { value: string; said: string; span: [number, number] };
   // each filter's candidates, best first: a located quote anchored in the planner's own understanding of the step (its title, topic, country or search terms: a separate model answer), then any located
   // quote; within each, the option's own order of values
   const optionsOf = (key: string): Pick[] => {
     const out: Pick[] = [];
+    if (CONDITION_KIND_OF_FILTER[key] === "industry") {
+      // no anchor, or no quote inside it: no industry is admitted (the request hands over with its industry condition kept)
+      for (const v of valuesOf(key)) for (const l of located) {
+        if (l.tie.key !== key || fold(l.tie.value) !== fold(v) || !insideIndustry(l.tie.said)) continue;
+        for (const span of l.spans) out.push({ value: v, said: l.tie.said.trim(), span });
+      }
+      return out;
+    }
     for (const pass of [true, false]) {
       for (const v of valuesOf(key)) {
         for (const l of located) {

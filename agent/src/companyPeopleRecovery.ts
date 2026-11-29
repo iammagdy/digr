@@ -1320,6 +1320,8 @@ export interface RequestedCondition {
   key: string;
   /** the catalog's own names of that condition: the key itself and its catalog column */
   names: string[];
+  /** D-0313 P0-3: the value(s) the customer asked for (reviewed spelling); absent or empty: the status can never be «اتطبق» */
+  values?: string[];
 }
 export interface RecoveryChoiceOption {
   label: string;
@@ -1349,10 +1351,46 @@ export function wireInputNamesOf(params: Record<string, unknown> | null | undefi
   return out;
 }
 
-/** D-0308 R2: «اتطبق» only when THIS call's own wire params carry an input the catalog names for the condition; every other case is «مش متأكدين منه». No comparison with other calls. */
+/**
+ * D-0313 P0-3: «اتطبق» only when THIS call's own comparator for the condition (its wire input the catalog names for it) holds exactly the requested value(s): every value it sends matches a requested
+ * value (the same letters and digits, or the same numbers in the same order: «51-200» = «51 to 200», never «201-500»). No such input, two inputs for it, an exclusion beside it, an unknown requested
+ * value or any other value → «مش متأكدين منه». No comparison with other calls.
+ */
 export const conditionAppliedBy = (params: Record<string, unknown> | null | undefined, condition: RequestedCondition): boolean => {
-  const names = wireInputNamesOf(params);
-  return condition.names.some((n) => names.has(n.toLowerCase()));
+  const wanted = (condition.values ?? []).filter((v) => typeof v === "string" && v.trim() !== "");
+  if (wanted.length === 0) return false;
+  const names = new Set(condition.names.map((n) => n.toLowerCase()));
+  const found: unknown[] = [];
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== "object" || Array.isArray(node)) return;
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (k.startsWith("_")) continue;
+      if (names.has(k.toLowerCase())) found.push(v); else walk(v);
+    }
+  };
+  walk(params ?? {});
+  if (found.length !== 1) return false;
+  const sent = comparatorValuesOf(found[0]);
+  return sent !== null && sent.length > 0 && sent.every((v) => wanted.some((w) => sameConditionValue(v, w)));
+};
+/** The values one comparator sends: a scalar, a list, or an object whose only non-empty list is its inclusion list; anything else (an exclusion, a range object, nested filters) is ambiguous → null. */
+function comparatorValuesOf(node: unknown): string[] | null {
+  const scalar = (v: unknown): v is string | number => typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
+  if (scalar(node)) return [String(node)];
+  if (Array.isArray(node)) return node.every(scalar) ? node.map(String) : null;
+  if (!node || typeof node !== "object") return null;
+  const lists = Object.entries(node as Record<string, unknown>).filter(([, v]) => !(Array.isArray(v) && v.length === 0) && v !== null && v !== undefined && v !== "");
+  if (lists.length !== 1 || !Array.isArray(lists[0][1]) || !(lists[0][1] as unknown[]).every(scalar)) return null;
+  return (lists[0][1] as Array<string | number>).map(String);
+}
+const digitsOf = (text: string): string => text.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+const lettersAndDigits = (text: string): string => digitsOf(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+const numbersIn = (text: string): string[] => digitsOf(text).match(/\d+/g) ?? [];
+/** The same value: the same letters and digits, or (when both carry numbers) the same numbers in the same order. */
+export const sameConditionValue = (a: string, b: string): boolean => {
+  if (lettersAndDigits(a) !== "" && lettersAndDigits(a) === lettersAndDigits(b)) return true;
+  const na = numbersIn(a), nb = numbersIn(b);
+  return na.length > 0 && na.length === nb.length && na.every((n, i) => Number(n) === Number(nb[i]));
 };
 
 const kindLabelOf = (key: string): string => {
