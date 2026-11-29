@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { replay } from "./helpers/agentReplay";
+import { CLAIM, QUOTE, REQUEST, answers, planFlow } from "./helpers/routeCardFlow";
+import { OUTAGE_LINE_AR } from "../agent/src/cardAudit";
+import { COMPANIES } from "./helpers/a1World";
+import type { PlannerModel } from "../agent/src/llmPlanner/planner";
+import { createMemoryStore } from "../agent/src/memoryStore";
+import { LLM_PLANNER_SETTING_KEY } from "../src/lib/agentMission/llmPlannerFlag";
+
+/**
+ * THE WORKER'S OWN PATH (runPlanning → the stored plan, the customer's card): the model-planned company card says the companies outside the size range are excluded while the plan does not back it. The audit model is wired through `auditModel` ALONE
+ * (the planner is not wired), so the old planning path runs as on main and only the audit differs.
+ */
+const auditModel = (seen: string[]): PlannerModel => async ({ user }) => {
+  seen.push(user);
+  const lines = user.split("\n").filter((l) => /^\d+: /.test(l));
+  const claim = lines.findIndex((l) => l.includes("تُستبعد"));
+  return { input: { conditions: [{ quote: QUOTE, column: "revenue", kind: "between", min: 10, max: 50 }], claim_lines: claim >= 0 ? [claim] : [] }, costUsd: 0.004 };
+};
+
+const planOff = () => { const store = createMemoryStore(); const read = store.readSettings.bind(store); store.readSettings = async () => ({ ...(await read()), [LLM_PLANNER_SETTING_KEY]: false }); return store; };
+const base = () => replay({ request: REQUEST, planning: planFlow(), execution: () => [], answers: answers() as any, stopAfterPlan: true } as any);
+
+describe("the worker's old path: the stored company card", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-29T10:00:00Z"), shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("E1 with the audit wired: the claim line is not on the stored plan, the honest line is, and the audit's cost (and only it) is added to the planning cost", async () => {
+    const seen: string[] = [];
+    const without = await base();
+    const r = await replay({ request: REQUEST, planning: planFlow(), execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, auditModel: auditModel(seen) }), stopAfterPlan: true } as any);
+    const plan = r.mission.plan as any;
+    expect(plan.stages[0].endpoint_id).toBe(COMPANIES);
+    expect(seen).toHaveLength(1);
+    expect(plan.assumptions_ar ?? []).not.toContain(CLAIM);
+    expect(plan.notes_ar).toContain(`شرط «${QUOTE}»: مش متأكدين منه ولا نقدر نضمنه.`);
+    expect(Number((r.mission as any).planning_llm_usd) - Number((without.mission as any).planning_llm_usd)).toBeCloseTo(0.004, 6);
+  });
+
+  it("E2 counter, no model wired (planner off = main): the stored plan is exactly what the model proposed (the claim line stays) and no honest line is added", async () => {
+    const plan = (await base()).mission.plan as any;
+    expect(plan.assumptions_ar).toContain(CLAIM);
+    expect((plan.notes_ar ?? []).some((l: string) => l.includes("مش متأكدين منه"))).toBe(false);
+  });
+
+  it("E6 OUTAGE (D-0348 R5 pin): the audit model gives no usable answer (twice) + the real card → no «تُستبعد» line, the generic honest line present, code's own lines intact, and the admin event counts «card_audit_unverified»", async () => {
+    const r = await replay({ request: REQUEST, planning: planFlow(), execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, auditModel: (async () => ({ input: "not an answer", costUsd: 0.004 })) as PlannerModel }), stopAfterPlan: true } as any);
+    const plan = r.mission.plan as any;
+    expect(plan.assumptions_ar ?? []).not.toContain(CLAIM);
+    expect((plan.assumptions_ar ?? []).some((l: string) => l.includes("تُستبعد"))).toBe(false);
+    expect(plan.notes_ar).toContain(OUTAGE_LINE_AR);
+    expect(plan.model_assumptions_ar).toContain(CLAIM);
+    expect((r.store as any).events.some((e: any) => e.counts?.card_audit_unverified === 1)).toBe(true);
+  });
+
+  it("E3 counter, the planning model is wired but the owner switched the planner off (llm_planner_v1 false) and no audit model is set: the audit does not run", async () => {
+    const seen: string[] = [];
+    const r = await replay({ request: REQUEST, planning: planFlow(), execution: () => [], answers: answers() as any, makeStore: planOff, deps: (b: any) => ({ ...b, plannerModel: auditModel(seen) }), stopAfterPlan: true } as any);
+    expect(seen).toHaveLength(0);
+    expect((r.mission.plan as any).assumptions_ar).toContain(CLAIM);
+  });
+});
+
+// ─────────────────────────── THE LLM PLANNER'S OWN PATH (route check → the funded company route → the stored card), through the production replay harness ───────────────────────────
+import { readFileSync } from "node:fs";
+import { anthropicPlannerModel } from "../agent/src/llmPlanner/model";
+import { LLM_PLANNER_MODEL } from "../agent/src/llmPlanner/run";
+import { ORACLE, admittedModelFetch, newLedger, replayOne } from "../scripts/capabilities/replay-funded-planning";
+
+const MAPS_UNDERSTANDING = JSON.parse(readFileSync(new URL("./fixtures/route-card/r1-understanding-maps.json", import.meta.url), "utf8"));
+const FUNDED_R1 = ORACLE.find((run) => run.id === "R1")!;
+const FILTERS = { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] };
+const TERMS = { kind: ["company", "business", "organization"], conditions: [{ name: "industry", synonyms: ["sector", "category"] }, { name: "country", synonyms: ["location", "region"] }] };
+const MODEL_LINE = "النطاق الجغرافي هو مصر كلها دون تحديد مدينة";
+const routeAnswer = (choice: "current" | "offered") => ({ choice: choice === "offered" ? "A" : "current", why: "test", understanding_ar: choice === "offered" ? "قائمة بخمس وعشرين شركة برمجيات في مصر." : "", assumptions_ar: choice === "offered" ? [MODEL_LINE] : [] });
+
+/** A fake model API: the answer follows the schema the production adapter was asked for (the real adapter, the real admission seam; nothing leaves the process). */
+function fakeApi(script: { route: "current" | "offered"; audit?: unknown; outage?: boolean }) {
+  const UNBACKED = { conditions: [{ quote: "٢٥ شركة", column: "", kind: "at_least", min: 25, max: 0 }], claim_lines: [] };
+  const asked: string[][] = [];
+  const realFetch = async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { output_config?: { format?: { schema?: { properties?: Record<string, unknown> } } } };
+    const keys = Object.keys(body.output_config?.format?.schema?.properties ?? {});
+    if (url.endsWith("/count_tokens")) return new Response(JSON.stringify({ input_tokens: 1000 }));
+    asked.push(keys);
+    const answer: unknown = keys.includes("decision") ? MAPS_UNDERSTANDING
+      : keys.includes("kind") ? TERMS
+      : keys.includes("choice") ? routeAnswer(script.route)
+        : keys.length === 1 && keys[0] === "conditions" ? { conditions: [{ key: "headquarters_countries", values: ["Egypt"], said: "مصر" }, { key: "industries", values: ["Software Development"], said: "برمجيات" }, { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ ٢٠٠" }] } // (only a branch that has the conditions call, #735's; unused on main)
+        : keys.includes("claim_lines") ? (script.outage ? "not an answer" : (script.audit ?? UNBACKED))
+          : keys.includes("options") ? { options: [{ endpoint_id: "getleadsio.companies.search", params_json: JSON.stringify({ filters: FILTERS, limit: 5000 }), cursor_input: "offset" }] }
+            : { fields: { id: ["org_domain"], name: ["co_name"] }, extra: [] };
+    return new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }], stop_reason: "end_turn", usage: { input_tokens: 900, output_tokens: 100 } }), { status: 200 });
+  };
+  return { asked, realFetch };
+}
+
+describe("the planner's path: a company request the understanding put on the map route", () => {
+  it("E4 route «offered» → the request reaches the funded company route with the oracle's filters (the live must-pass), the audit runs on that card; route «current» → it does not (counter)", async () => {
+    const ledger = newLedger();
+    const api = fakeApi({ route: "offered" });
+    const model = anthropicPlannerModel("sk-test-NEVER-WRITTEN", LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(api.realFetch as never, ledger) as never });
+    const rec = await replayOne(FUNDED_R1, model, ledger);
+    expect(rec.logs.filter((l) => l.startsWith("llm_planner_route"))).toEqual([expect.stringMatching(/^llm_planner_route step=companies from=google\.serp\.maps offers=3 choice=offered to=/)]);
+    // the funded route was ENTERED (a map step cannot enter it: planner.ts «no_serving_row»); on main it then ends in the oracle's plan, on a branch with stricter funded checks (#735) in that branch's own verdict
+    expect(rec.fundedSkip).not.toBe("no_serving_row");
+    if (rec.fundedSkip === null) {
+      expect(rec.verdict).toEqual({ pass: true, failures: [] });
+      expect(rec.plan.fundedRecipe).toBe(1);
+      expect(api.asked.some((k) => k.includes("claim_lines"))).toBe(true);
+      expect(rec.logs.some((l) => l.startsWith("card_audit "))).toBe(true);
+      // the llm-planner-path hook STORES the audited card (D-0348: the gap of v1): an unbacked condition → the honest line is on the stored plan
+      const notesOf = (logs: string[]) => Number(logs.find((l) => l.startsWith("card_audit_stored "))?.match(/notes=(\d+)/)?.[1] ?? NaN);
+      const ledgerClean = newLedger();
+      const apiClean = fakeApi({ route: "offered", audit: { conditions: [], claim_lines: [] } });
+      const recClean = await replayOne(FUNDED_R1, anthropicPlannerModel("sk-test-NEVER-WRITTEN", LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(apiClean.realFetch as never, ledgerClean) as never }), ledgerClean);
+      expect(notesOf(rec.logs)).toBe(notesOf(recClean.logs) + 1);
+    }
+
+    const ledger2 = newLedger();
+    const api2 = fakeApi({ route: "current" });
+    const model2 = anthropicPlannerModel("sk-test-NEVER-WRITTEN", LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(api2.realFetch as never, ledger2) as never });
+    const rec2 = await replayOne(FUNDED_R1, model2, ledger2);
+    expect(rec2.logs).toContain("llm_planner_route step=companies from=google.serp.maps offers=3 choice=current");
+    expect(rec2.fundedSkip).toBeNull(); // a map step never enters the funded route (campaign 2 R1: «fundedSkip none»)
+    expect(rec2.verdict.pass).toBe(false);
+    expect(rec2.plan.fundedRecipe).toBeNull();
+  });
+});
+
+describe("the planner's path under an audit OUTAGE (D-0348 R5): the funded card keeps code's lines and loses the model's", () => {
+  it("E4b outage: the model-written assumption line leaves the stored card, the generic honest line is added, code's own lines stay (compared with a clean audit of the same plan)", async () => {
+    const run = async (script: Parameters<typeof fakeApi>[0]) => {
+      const ledger = newLedger();
+      const api = fakeApi(script);
+      return replayOne(FUNDED_R1, anthropicPlannerModel("sk-test-NEVER-WRITTEN", LLM_PLANNER_MODEL, { fetchFn: admittedModelFetch(api.realFetch as never, ledger) as never }), ledger);
+    };
+    const num = (logs: string[], k: string) => Number(logs.find((l) => l.startsWith("card_audit_stored "))?.match(new RegExp(`${k}=(\\d+)`))?.[1] ?? NaN);
+    const clean = await run({ route: "offered", audit: { conditions: [], claim_lines: [] } });
+    if (clean.fundedSkip !== null) return; // a branch with stricter funded checks (#735): its own verdict
+    const outage = await run({ route: "offered", outage: true });
+    expect(num(outage.logs, "assumptions")).toBe(num(clean.logs, "assumptions") - 1);
+    expect(num(outage.logs, "notes")).toBe(num(clean.logs, "notes") + 1);
+    expect(outage.logs.some((l) => l === "card_audit unverified")).toBe(true);
+  });
+
+  it("S-3 harness B: run.eval.ts wires plannerModel alongside auditModel for OP1 and OP3", () => {
+    const src = readFileSync(new URL("../evals/live-intelligence/run.eval.ts", import.meta.url), "utf8");
+    expect(src).toContain('wirePlanner: c.id === "OP1" || c.id === "OP3"');
+    expect(src).toContain("real?.wirePlanner ? { plannerModel:");
+  });
+});
