@@ -849,6 +849,9 @@ export function shapeSystemPrompt(
     "A column marked [long text] holds free text: it can be sorted, filtered with op contains, or kept like any other column. Its sample values are its first rows, not the most frequent.",
     'Put "columns" in spec only when the customer asked to keep only some columns; leave out every part of spec the customer did not ask for, and never write null or an empty list.',
     "Sort by the column the customer named, never by a different one; if they name no column, choose a sensible listed one.",
+    "Write answerAr in the customer's own Arabic: the dialect of the customer's text when it is dialect, plain Modern Standard Arabic when it is plain or you are not sure; never in a dialect the customer did not write in.",
+    'A word the customer puts in brackets next to a column name only says what that column or the file holds: it is not a value to filter by and not a request to keep fewer columns. Write "filters" or "columns" in spec only when the customer asked for them.',
+    'Form 1 must always include "named": write [] when the customer names no column.',
     "Answer with ONE JSON object and nothing else, in one of these three forms:",
     '1) {"kind":"shape","spec":{...}} when you can say how the file should look. spec may hold only: "columns" (array of column titles to keep, in order), "filters" (array of {"column","op","value"}; op is one of ' + FILTER_OPERATORS.join(", ") + '), "sortBy" (array of {"column","direction":"asc"|"desc"}), "groupBy" ({"column","mode":"sheets"} one sheet per value). If the customer leaves the choice to you, choose a sensible one using only the listed columns.',
     // UL2a-2b (C5): the model says which columns the CUSTOMER named, and the code checks each against the real columns: a named column the file does not have is never replaced by another one
@@ -861,7 +864,7 @@ export function shapeSystemPrompt(
 
 /** UL2a-2b (C5): a column the customer named in the text (`said`, their own words) and the real column the model says it is (`column`, null: the file has none). */
 export interface NamedColumn { said: string; column: string | null; /** what the model says the term is: a column name, a value inside a column, or the delivered file itself (absent: a column name) */ use?: "column" | "value" | "file" }
-export type ShapeModelOutput = { type: "shape_file"; replyAr: string; spec: unknown; named?: NamedColumn[]; closest?: string[] } | { type: "answer_question"; answerAr: string };
+export type ShapeModelOutput = { type: "shape_file"; replyAr: string; spec: unknown; named?: NamedColumn[]; closest?: string[]; namedOmitted?: boolean } | { type: "answer_question"; answerAr: string };
 
 // ---------------------------------------------------------------------------------------------------------------- UL2a-2b (C5): a column the customer names is never replaced by another one
 /**
@@ -1008,12 +1011,15 @@ export function parseShapeModelAnswer(text: string, customerText?: string): Shap
     const spec = FileSpecSchema.safeParse(pruneEmptySpecFields(data.spec));
     // a spec that changes nothing (no columns, no filter, no sort, no split) is not a way the file should look
     const changesSomething = spec.success && Boolean(spec.data.columns?.length || spec.data.filters?.length || spec.data.sortBy?.length || spec.data.groupBy);
+    const namedOmitted = !Object.prototype.hasOwnProperty.call(data, "named");
     const named = parseNamedColumns(data.named, customerText);
     const closest = parseClosestTitles(data.closest);
     // a column the customer named that the file does not have is the answer, even when the rest of the request leaves nothing to build (a spec of {} with a missing column is a question, not «not understood»)
     const hasProblem = named.some((n) => n.column === null);
     if (!spec.success) return { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
-    return changesSomething || hasProblem ? { type: "shape_file", replyAr: "تمام", spec: spec.data, ...(named.length > 0 ? { named } : {}), ...(closest.length > 0 ? { closest } : {}) } : { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
+    return changesSomething || hasProblem
+      ? { type: "shape_file", replyAr: "تمام", spec: spec.data, ...(named.length > 0 ? { named } : {}), ...(closest.length > 0 ? { closest } : {}), ...(namedOmitted ? { namedOmitted: true } : {}) }
+      : { type: "answer_question", answerAr: SHAPE_NOT_UNDERSTOOD_AR };
   }
   if (data.kind === "answer") {
     if (typeof data.answerAr !== "string") return null;
@@ -1075,6 +1081,9 @@ export async function runShapeModel(input: { text: string; columns: DatasetColum
     output = null;
   }
   if (!output) return failed(true, tokens);
+  if (output.type === "shape_file" && output.namedOmitted === true) {
+    console.info(JSON.stringify({ tag: "shape_named_omitted" }));
+  }
   return {
     output,
     inputTokens: tokens.inputTokens,

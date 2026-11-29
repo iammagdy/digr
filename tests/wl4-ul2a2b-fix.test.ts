@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatHandler } from "../src/functions/shared/chatHandler";
 import { clearBriefCacheForTesting } from "../src/functions/shared/briefManager";
 import { setChatModelForTesting, type ChatModelCall, type ChatModelInput } from "../src/lib/agentMission/chatModel";
+import { REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR } from "../src/lib/agentMission/chatTurn";
 import { decideTurn, type OpenRequest } from "../src/lib/agentMission/conversationModel";
-import { SHAPING_NEVER_A_PLAN_AR } from "../src/lib/shapeTurn";
 import type { DatasetColumn } from "../src/lib/fileSpec";
 import { createMemoryDb } from "./helpers/memoryDb";
 
@@ -47,25 +47,26 @@ const OPEN: OpenRequest = { id: "m1", state: "plan_ready", requestText: "هات 
 const decision = async (answer: Record<string, unknown>, ctx: { open: OpenRequest | null; openResult?: { columns: string[] } }) =>
   decideTurn({ message: FILTER_TEXT, balancePoints: 100, open: ctx.open, ...(ctx.openResult ? { openResult: ctx.openResult } : {}) }, (async () => ({ ok: true, text: JSON.stringify({ type: "other", reason: "t", reply: "", count: null, ...answer }), usage: { inputTokens: 1, outputTokens: 1 } })) as ChatModelCall);
 
-describe("(1) F1: result open, no open request, the model says edit_of_open_request → a file turn, 0 missions", () => {
-  it("decideTurn: the decision is a file turn (shape), not a data_request", async () => {
+describe("(1) D-0301: result open, no open request, edit_of_open_request without file_turn → request path (file_turn shape/unclear stays file turn)", () => {
+  it("decideTurn: edit_of_open_request without file_turn routes to request path (data_request, fileTurn request)", async () => {
+    // UL2a-2f D-0301: current prompt writes file_turn shape for file sentences (G0 3/3); an edit without file_turn is a request change
     const d = await decision(EDIT_NO_FILE_TURN, { open: null, openResult: { columns: TITLES } });
     expect(d.source).toBe("model");
-    expect(d.type).not.toBe("data_request");
-    expect(d.type).not.toBe("edit_of_open_request");
-    expect(d.fileTurn).toBe("shape");
+    expect(d.type).toBe("data_request");
+    expect(d.fileTurn).toBe("request");
   });
   it("the model's own file_turn is kept when it gave one (unclear stays unclear)", async () => {
     const d = await decision({ ...EDIT_NO_FILE_TURN, file_turn: "unclear" }, { open: null, openResult: { columns: TITLES } });
     expect(d.fileTurn).toBe("unclear");
   });
-  it("through the real handler: the shaping call is made, no mission, no job, no quote, the ledger untouched", async () => {
+  it("through the real handler (legacy, no mission): honest REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR, 0 missions, 0 shaping calls", async () => {
+    // UL2a-2f D-0301: current prompt writes file_turn shape for file sentences (G0 3/3); an edit without file_turn is a request change
     const w = world(() => EDIT_NO_FILE_TURN);
     const r = await w.ask(FILTER_TEXT);
     expect(r.agentMission).toBeUndefined();
     expect(r.outputType).not.toBe("agent_mission");
-    expect(r.contentAr).toBe(SHAPING_NEVER_A_PLAN_AR);
-    expect(w.shapeCalls()).toBe(1);
+    expect(r.contentAr).toBe(REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR);
+    expect(w.shapeCalls()).toBe(0);
     w.nothingStarted();
   });
   it("the decision prompt says that changing the delivered results is a file turn, not an edit of a request (only with a result open)", async () => {
