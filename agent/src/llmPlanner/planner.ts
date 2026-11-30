@@ -142,7 +142,7 @@ export interface LlmPlannerInput {
 /** D-0308 R1: the values held on the first paid send, offered to the customer by name; the digest binds the exact offered set. */
 export interface FundedOffer { label: string; held: Record<string, string[]>; digest: string }
 /** D-0304 C: the conditions the customer asked for, as the funded tool choice mapped them onto the reviewed filters (key + the catalog's own names), for the old path's closed question. */
-export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0320 item 4 / D-0327: asked, but its value is not ours to claim (a condition on a non-sendable filter, words not in the customer's text, or a number the customer wrote that is not the count): no value, never proof of «اتطبق» */ unverified?: true; /** D-0371 A2: the located quote of the ONE company_size condition; provenance only, never proof of «اتطبق» */ said?: string }
+export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0320 item 4 / D-0327: asked, but its value is not ours to claim (a condition on a non-sendable filter, words not in the customer's text, or a number the customer wrote that is not the count): no value, never proof of «اتطبق» */ unverified?: true; /** D-0371 A2: the located quote of the ONE company_size condition; provenance only, never proof of «اتطبق» */ said?: string; /** D-0371 FIX-1 F3: the conditions call's values for that quoted condition (reviewed spelling); the size range must agree with them */ said_values?: string[] }
 export const fundedOfferDigest = (held: Record<string, string[]>): string =>
   paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
@@ -1366,7 +1366,8 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
   const distinctSize = [...new Map(sizeSaids.map((s) => [foldForSpan(s.quote).trim(), s])).values()];
   if (distinctSize.length === 1 && !rejected.has(distinctSize[0].key)) {
     const hit = out.get(distinctSize[0].key);
-    if (hit) hit.said = distinctSize[0].quote;
+    // D-0371 FIX-1 F3: the conditions call's own values for that condition (reviewed spelling) go with the quote: the range is enforced only when they agree with it (sizeEnforce.ts)
+    if (hit) { hit.said = distinctSize[0].quote; if ((hit.values ?? []).length > 0) hit.said_values = [...hit.values!]; }
   }
   for (const u of understoodConditionsOf(step, request)) if (!out.has(u.key)) out.set(u.key, u);
   return { conditions: [...out.values()], unlocated, ties: ties.filter((t) => !rejected.has(t.key)) };
@@ -1396,7 +1397,7 @@ function reviewedDeniedFilters(): Map<string, string[]> {
 /** D-0327 Rule 3 / D-0330 point 4: a condition on a non-sendable filter keeps its identity with no value (unverified); with none listed and a number beyond the count in the customer's words, the size is added that way. */
 function deniedOnHandOver(input: LlmPlannerInput, step: UnderstoodStep | undefined, conditions: ReadonlyArray<FundedCondition>): FundedCondition[] {
   const denied = reviewedDeniedFilters();
-  const out: FundedCondition[] = conditions.map((c) => (denied.has(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const, ...(c.said ? { said: c.said } : {}) } : c));
+  const out: FundedCondition[] = conditions.map((c) => (denied.has(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const, ...(c.said ? { said: c.said, ...(c.said_values ? { said_values: c.said_values } : {}) } : {}) } : c));
   if (!out.some((c) => denied.has(c.key)) && numbersBeyondCount(customerSaidOf(input), step?.count.total ?? null)) {
     const size = [...denied.keys()].find((key) => CONDITION_KIND_OF_FILTER[key] === "company_size");
     if (size) out.push({ key: size, names: denied.get(size)!, values: [], unverified: true });

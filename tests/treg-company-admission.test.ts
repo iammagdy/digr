@@ -2267,4 +2267,22 @@ describe("D-0371: fallback tie admission + A2 size provenance (T1–T7)", () => 
     expect(world.sends).toEqual([]);
     expect(sizeAskOf(await readRequestedConditions(world.store, world.id), [request])).toBeNull();
   });
+
+  it("FIX-1 F3: «أقل من ٥٠ أو أكتر من ٢٠٠ موظف» stated as ONE size quote with its disjoint values → stored with its values, no size range (never 50–200)", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر أقل من ٥٠ أو أكتر من ٢٠٠ موظف";
+    const world = await plan({
+      request,
+      understanding: { ...MP1_2_UNDERSTANDING, steps: [{ ...MP1_2_UNDERSTANDING.steps[0], count: { total: 10, all: false }, search_terms: ["شركة برمجيات"], country: "مصر" }] },
+      conditions: { conditions: [
+        { key: "company_size", values: ["1 to 10", "11 to 50", "201 to 500"], said: "أقل من ٥٠ أو أكتر من ٢٠٠ موظف" },
+        { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+        { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+      ] },
+    });
+    expect(skipOf(world)).toBe("number_unexplained");
+    expect(world.sends).toEqual([]);
+    const stored = await readRequestedConditions(world.store, world.id);
+    expect(stored.find((c) => c.key === "company_size")).toMatchObject({ said: "أقل من ٥٠ أو أكتر من ٢٠٠ موظف", said_values: ["1 to 10", "11 to 50", "201 to 500"] });
+    expect(sizeAskOf(stored, [request])).toBeNull();
+  });
 });

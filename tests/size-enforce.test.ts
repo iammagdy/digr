@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { headcountSpanOf } from "../src/lib/agentMission/sizeWire";
 import { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeStage } from "../src/lib/agentMission/plan";
 import { DECLARED_SIZE_INPUTS, declaredSizeInputOf } from "../src/lib/treg/catalog";
-import { sizeAskOf, sizeCardOf } from "../agent/src/sizeEnforce";
+import { sizeAskOf, sizeCardOf, valuesFormRange } from "../agent/src/sizeEnforce";
 import overlay from "../data/treg/endpoint_metadata_overlay.json";
 import { markedSizeRangeOf, syntheticTreg } from "../evals/live-intelligence/synthetic";
 
@@ -11,7 +11,8 @@ import { markedSizeRangeOf, syntheticTreg } from "../evals/live-intelligence/syn
  * D-0371 size enforcement (DT-20261130-size-enforce), the pure units: provenance (A2), the closed-integer buckets and the exact typed wire (A4), the proof over every recipe (A1/G2), the one issue (A3), and the reviewed markers.
  */
 
-const SIZE_KEY = { key: "company_size", names: ["company_size", "employee_count_range"] };
+/** FIX-1 F3: the conditions call's values for the quoted size condition travel with it (reviewed spelling) */
+const SIZE_KEY = { key: "company_size", names: ["company_size", "employee_count_range"], said_values: ["51 to 200"] };
 const REQ = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
 
 describe("D-0371 A2: the range comes only from the located quote of the one stated size condition", () => {
@@ -204,5 +205,32 @@ describe("D-0371 FIX-1 F1: the headcount cell and its declared place", () => {
     const withCell = Object.entries(DECLARED_SIZE_INPUTS).filter(([, m]) => m.headcount).map(([id, m]) => `${id}|${m.headcount!.list_path.join(".")}|${m.headcount!.path.join(".")}`).sort();
     expect(withCell).toEqual(["aiark.companies.search|content|employee_count", "icypeas.companies.search|leads|numberOfEmployees", "quickenrich.companies.search|data|employee_count"]);
     expect(validateSizeInput({ form: "min_max", min_path: ["a"], max_path: ["b"], value_type: "number", headcount: { list_path: [], path: ["x"] } })).toBeNull();
+  });
+});
+
+describe("D-0371 FIX-1 F3: the range is enforced only when the conditions call's own values for that condition form exactly it", () => {
+  const SZ = { key: "company_size", names: ["company_size", "employee_count_range"] };
+  const INVERTED = "أقل من ٥٠ أو أكتر من ٢٠٠ موظف";
+  it("F3-1 «من ٥١ لـ٢٠٠» + [\"51 to 200\"] → 51–200 enforced; a contiguous union of vocabulary values also agrees", () => {
+    expect(sizeAskOf([{ ...SZ, said: "من ٥١ لـ٢٠٠ موظف", said_values: ["51 to 200"] }], [REQ])).toEqual({ quote: "من ٥١ لـ٢٠٠ موظف", min: 51, max: 200 });
+    expect(sizeAskOf([{ ...SZ, said: "من ١١ لـ٢٠٠ موظف", said_values: ["51 to 200", "11 to 50"] }], ["عايز ١٠ شركات من ١١ لـ٢٠٠ موظف"])).toEqual({ quote: "من ١١ لـ٢٠٠ موظف", min: 11, max: 200 });
+  });
+  it("F3-2 the inverted ask («less than 50 or more than 200») with its disjoint values → null (never 50–200)", () => {
+    expect(sizeAskOf([{ ...SZ, said: INVERTED, said_values: ["1 to 10", "11 to 50", "201 to 500"] }], [`عايز ١٠ شركات ${INVERTED}`])).toBeNull();
+    expect(sizeAskOf([{ ...SZ, said: INVERTED, said_values: ["1-10", "11-50", "201-500"] }], [`عايز ١٠ شركات ${INVERTED}`])).toBeNull();
+  });
+  it("F3-3 quote 51–200 with values [\"201 to 500\"] (mismatch) → null; an open value → null", () => {
+    expect(sizeAskOf([{ ...SZ, said: "من ٥١ لـ٢٠٠ موظف", said_values: ["201 to 500"] }], [REQ])).toBeNull();
+    expect(sizeAskOf([{ ...SZ, said: "من ٥١ لـ٢٠٠ موظف", said_values: ["51 to 200", "10001+"] }], [REQ])).toBeNull();
+  });
+  it("F3-4 values absent or empty → null", () => {
+    expect(sizeAskOf([{ ...SZ, said: "من ٥١ لـ٢٠٠ موظف" }], [REQ])).toBeNull();
+    expect(sizeAskOf([{ ...SZ, said: "من ٥١ لـ٢٠٠ موظف", said_values: [] }], [REQ])).toBeNull();
+  });
+  it("valuesFormRange: holes, wrong ends and non-range labels fail", () => {
+    expect(valuesFormRange(["51 to 200", "201 to 500"], 51, 500)).toBe(true);
+    expect(valuesFormRange(["11 to 50", "201 to 500"], 11, 500)).toBe(false);
+    expect(valuesFormRange(["51 to 200"], 50, 200)).toBe(false);
+    expect(valuesFormRange(["Not Available"], 51, 200)).toBe(false);
   });
 });

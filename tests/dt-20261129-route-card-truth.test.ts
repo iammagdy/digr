@@ -549,7 +549,7 @@ import { sizeCardOf, type SizeCard } from "../agent/src/sizeEnforce";
 import { declaredSizeInputOf } from "../src/lib/treg/catalog";
 
 describe("D-0371 card proof: in strict size mode the size counts only with its exact marked wire on every recipe, and an unproven size fails the card copy closed", () => {
-  const STORED = [{ key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: SIZE_QUOTE }];
+  const STORED = [{ key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: SIZE_QUOTE, said_values: ["51 to 200"] }];
   const ARK_OK = { account: { location: { include: ["Egypt"] }, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
   const cardFor = (plan: ReturnType<typeof planOf>, stored: unknown[] = STORED): SizeCard => sizeCardOf(stored as never, SAID, plan.stages, declaredSizeInputOf)!;
   const modelOf = (answers: unknown[]): PlannerModel => { let i = 0; return async () => { const a = answers[Math.min(i, answers.length - 1)]; i += 1; return a === null ? null : { input: a, costUsd: 0.004 }; }; };

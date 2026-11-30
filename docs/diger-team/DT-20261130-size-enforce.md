@@ -41,7 +41,7 @@
 - الكتابة زي الـaccept العادي: `{ plan }` وبعدين `plan_ready` بسعر الخطة نفسها؛ مفيش hold ولا خصم قبل الموافقة.
 
 ### 4) صدق الكارت (A1 + G1)
-- **strict mode:** لو الشروط المحفوظة فيها `company_size` (quote أو placeholder)، أي شرط رقمي بيتحسب «اتبعت» **بس** لو الـwire المتعلَّم بالظبط موجود في كل recipe ممكن يجيب صفوف (primary + sources + alternatives). أرقام في الـparams أو في الـmap code أو sample جوه الـrange مابتثبتش حاجة.
+- **strict mode (F4):** بيشتغل كل ما يكون فيه شرط `company_size` محفوظ في الشروط (quote متحدد **أو** الـplaceholder بتاع D-0327 من غير quote — متثبت في A1-4)، مش بس لما العميل يطلب حجم بالأرقام. أي شرط رقمي بيتحسب «اتبعت» **بس** لو الـwire المتعلَّم بالظبط موجود في كل recipe ممكن يجيب صفوف (primary + sources + alternatives). أرقام في الـparams أو في الـmap code أو sample جوه الـrange مابتثبتش حاجة.
 - **fail-closed (G1):** لو الحجم مش مثبت → الـheadline المحايد (`FALLBACK_HEADLINE_AR`)، عنوان مرحلة الشركات المحايد (`FALLBACK_STAGE_TITLE_AR`)، شيل كل سطر assumption كتبه الموديل، والجملة الأمينة «شرط «…»: مش متأكدين منه ولا نقدر نضمنه.» — من غير ما نعتمد على أرقام سطور الـaudit أو مطابقة الأرقام، في الـaudit الفاضي والـskipped والـoutage.
 - الحجم المثبت بيسيب الكارت زي النهارده.
 - نتيجة مقصودة: شرط رقمي تاني (سنة تأسيس) في طلب فيه حجم بياخد الجملة الأمينة كمان (أصدق، مش ادعاء).
@@ -75,7 +75,8 @@
   - التناقض: رقم برّه الـrange، أو bucket مالوش تداخل أو تداخله جزئي، أو bucket مفتوح (">10000"). خانة فاضية أو صفر أو نص → مفيش تناقض.
   - fixture الاختبار بتاع aiark بقى بشكل الـcatalog الحقيقي (`content[].employee_count`).
 - **F2 — رقم جوه رقم أطول:** `spansOf` في `planner.ts` (الحفظ والـties) و `sizeAskOf` (القراءة) بيرفضوا أي match بيقطع سلسلة أرقام من أي ناحية (ASCII و ٠-٩ و ۰-۹ بعد الـfold). «٥١» جوه «١٥١» → مش متحدد → hand-over `number_unexplained`، صفر sends، و `sizeAskOf` = null. نفس الحكم على quote بيقص الحد الأعلى («٢٠٠» من «٢٠٠٠»). الـstop flag والـtie والسعر والـledger زي ما هم.
-- طفرتين: شيل فحص التناقض → F1-1 و G2 money counter (wire contradicts sample) حمر؛ شيل فحص الحدود → F2-1 و F2-2 و G2 quote boundary و G2 money counter (partial digit) حمر.
+- **F3 — رينج عكس الطلب:** «أقل من ٥٠ أو أكتر من ٢٠٠ موظف» كـquote واحد كان بيدي 50–200. دلوقتي الـrange بيتفرض بس لو قيم الـconditions call لنفس الشرط (`said_values`، بالـspelling المراجَع، بتتحفظ مع الـquote في الـhand-over) بتعمل range واحد متصل مقفول أطرافه = رقمين الـquote (نفس grammar الـbuckets، و«A to B» بتاع الـvocabulary = «A-B»). قيم منفصلة أو مفتوحة أو مش مطابقة أو مش موجودة → null → جملة أمينة. مفيش word lists ولا regex لكلمات الاتجاه.
+- ثلاث طفرات: شيل فحص التناقض → F1-1 و G2 money counter (wire contradicts sample) حمر؛ شيل فحص الحدود → F2-1 و F2-2 و G2 quote boundary و G2 money counter (partial digit) حمر؛ شيل فحص الاتفاق (F3) → F3-2 و F3-3 و F3-4 والـfunded F3 حمر.
 
 ## الاختبارات والطفرات
 - `tests/size-enforce.test.ts` (S0, C7, C8)، `tests/dt-20261129-route-card-truth.test.ts -t "D-0371"` (A1, G1)، `tests/treg-company-old-path.test.ts -t "D-0371"` (S1–S15).

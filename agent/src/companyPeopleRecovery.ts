@@ -1332,6 +1332,8 @@ export interface RequestedCondition {
   unverified?: boolean;
   /** D-0371 A2: the located quote of the ONE company_size condition the conditions call stated; provenance of the size range only, never proof of «اتطبق» */
   said?: string;
+  /** D-0371 FIX-1 F3: the conditions call's own values for that quoted size condition (reviewed spelling); the enforced range must agree with them */
+  said_values?: string[];
 }
 export interface RecoveryChoiceOption {
   label: string;

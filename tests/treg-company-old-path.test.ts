@@ -746,7 +746,7 @@ describe("D-0371 size enforcement", () => {
   const QUOTE = "من ٥١ لـ٢٠٠ موظف";
   const HONEST = notSureLineAr(QUOTE);
   /** the stored conditions with the located size quote (production: the planner's hand-over, P12) */
-  const SAID_SIZE = [CONDITIONS[0], CONDITIONS[1], { key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: QUOTE }];
+  const SAID_SIZE = [CONDITIONS[0], CONDITIONS[1], { key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: QUOTE, said_values: ["51 to 200"] }];
   const ARK_BASE = { account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] } }, page: 0, size: 1 };
   const ARK_EXACT = { account: { ...ARK_BASE.account, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
   const ARK_WRONG = { account: { ...ARK_BASE.account, employee_count: { min: 51, max: 200 } }, page: 0, size: 1 };

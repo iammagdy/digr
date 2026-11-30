@@ -1,6 +1,6 @@
 import { normalizeDigits } from "../../src/lib/arabicDigits";
 import { CONDITION_KIND_OF_FILTER } from "../../src/lib/agentMission/refusal";
-import { sampleContradicts, samplePagesOf, sizeProofOf, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
+import { bucketRangeOf, sampleContradicts, samplePagesOf, sizeProofOf, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
 import type { RequestedCondition } from "./companyPeopleRecovery";
 import { foldForSpan, spansOf } from "./llmPlanner/planner";
 
@@ -23,7 +23,26 @@ export function sizeAskOf(conditions: ReadonlyArray<RequestedCondition>, said: R
   if (folded.length < 2 || spansOf(said.map(foldForSpan).join("\u0001"), quote).length === 0) return null;
   const nums = (normalizeDigits(quote).match(/\d+/g) ?? []).map(Number);
   if (nums.length !== 2 || !nums.every((n) => Number.isSafeInteger(n) && n > 0) || nums[0] === nums[1]) return null;
-  return { quote, min: Math.min(nums[0], nums[1]), max: Math.max(nums[0], nums[1]) };
+  const min = Math.min(nums[0], nums[1]);
+  const max = Math.max(nums[0], nums[1]);
+  // D-0371 FIX-1 F3: the range must agree with the conditions call's own values for that condition (no direction words are read)
+  const values = conditions.filter((c) => isSizeKey(c.key) && typeof c.said === "string" && foldForSpan(c.said).trim() === folded).flatMap((c) => c.said_values ?? []);
+  return valuesFormRange(values, min, max) ? { quote, min, max } : null;
+}
+
+/** A value label of the size vocabulary as a closed range: the existing bucket grammar (sizeWire.ts bucketRangeOf), with the vocabulary's «A to B» spelling read as «A-B». */
+const valueRangeOf = (value: string): { lo: number; hi: number | null } | null => bucketRangeOf(normalizeDigits(value).replace(/,/g, "").replace(/\s+to\s+/gi, "-"));
+
+/** Whether the values form ONE contiguous closed range [min, max]: every value a closed range, no hole, no open bucket, ends equal to the quote's two numbers. No values → false. */
+export function valuesFormRange(values: ReadonlyArray<string>, min: number, max: number): boolean {
+  if (values.length === 0) return false;
+  const ranges = values.map(valueRangeOf);
+  if (ranges.some((r) => r === null || r.hi === null)) return false;
+  const sorted = (ranges as Array<{ lo: number; hi: number }>).sort((a, b) => a.lo - b.lo || a.hi - b.hi);
+  if (sorted[0].lo !== min) return false;
+  let reach = sorted[0].hi;
+  for (const r of sorted.slice(1)) { if (r.lo > reach + 1) return false; reach = Math.max(reach, r.hi); }
+  return reach === max;
 }
 
 /** Whether the stored conditions hold a size identity at all (a located quote or the D-0327 placeholder): the card then runs in strict size mode (A1). */
