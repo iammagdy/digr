@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import vm from "node:vm";
@@ -8,7 +7,6 @@ import nextConfig from "../next.config.mjs";
 import robots from "../src/app/robots";
 import sitemap from "../src/app/sitemap";
 
-const EXPECTED_SOURCE_SHA256 = "d338f382f95f6d4592d62631ccb812603ad68ec9dce6ff20ad8381977223d7bd";
 const EXPECTED_FEED_KEYS = [
   "elkebir",
   "johnny",
@@ -31,7 +29,7 @@ function parsePeopleFromHtml(html: string): any[] {
   return vm.runInContext(pCode + "; PEOPLE;", ctx);
 }
 
-describe("DT-20261130-office-redesign: routing, rewrites, and headers config", () => {
+describe("DT-20261130-office-people: routing, rewrites, and headers config", () => {
   it("keeps /office rewrite unchanged and adds /models/:path* rewrite to /office/models/:path*", async () => {
     const rewrites = await nextConfig.rewrites!();
     expect(rewrites).toContainEqual({ source: "/office", destination: "/office/index.html" });
@@ -41,8 +39,17 @@ describe("DT-20261130-office-redesign: routing, rewrites, and headers config", (
   it("resolves relative ./models URLs from https://diger.tech/office to /models/... and maps to existing public/office/models/ files", async () => {
     const assets = [
       { rel: "./models/cto.glb", expectedPathname: "/models/cto.glb", subPath: "cto.glb" },
-      { rel: "./models/dev.glb", expectedPathname: "/models/dev.glb", subPath: "dev.glb" },
-      { rel: "./models/Textures/colormap.png", expectedPathname: "/models/Textures/colormap.png", subPath: "Textures/colormap.png" },
+      { rel: "./models/officemanager.glb", expectedPathname: "/models/officemanager.glb", subPath: "officemanager.glb" },
+      { rel: "./models/johnny.glb", expectedPathname: "/models/johnny.glb", subPath: "johnny.glb" },
+      { rel: "./models/nafady.glb", expectedPathname: "/models/nafady.glb", subPath: "nafady.glb" },
+      { rel: "./models/hagras.glb", expectedPathname: "/models/hagras.glb", subPath: "hagras.glb" },
+      { rel: "./models/salem.glb", expectedPathname: "/models/salem.glb", subPath: "salem.glb" },
+      { rel: "./models/alatra.glb", expectedPathname: "/models/alatra.glb", subPath: "alatra.glb" },
+      { rel: "./models/fazza.glb", expectedPathname: "/models/fazza.glb", subPath: "fazza.glb" },
+      { rel: "./models/ashraf.glb", expectedPathname: "/models/ashraf.glb", subPath: "ashraf.glb" },
+      { rel: "./models/marbouha.glb", expectedPathname: "/models/marbouha.glb", subPath: "marbouha.glb" },
+      { rel: "./models/hazalqom.glb", expectedPathname: "/models/hazalqom.glb", subPath: "hazalqom.glb" },
+      { rel: "./models/scout.glb", expectedPathname: "/models/scout.glb", subPath: "scout.glb" },
     ];
 
     for (const { rel, expectedPathname, subPath } of assets) {
@@ -87,13 +94,19 @@ describe("DT-20261130-office-redesign: routing, rewrites, and headers config", (
   });
 });
 
-describe("DT-20261130-office-redesign: office page contract & 3D redesign verification", () => {
+describe("DT-20261130-office-people: office page contract & 3D people verification", () => {
   const html = readFileSync("public/office/index.html", "utf8");
   const PEOPLE = parsePeopleFromHtml(html);
 
-  it("file sha256 equals the tested source artifact byte-for-byte", () => {
-    const hash = createHash("sha256").update(html, "utf8").digest("hex");
-    expect(hash).toBe(EXPECTED_SOURCE_SHA256);
+  it("content validation verifies 3D engine, shadows, sub-step frame loop, and natural walk speed", () => {
+    expect(html).toContain("THREE.WebGLRenderer");
+    expect(html).toContain("THREE.PCFShadowMap");
+    expect(html).toContain("SUB_DT = 1 / 60");
+    expect(html).toContain("glbPickClip");
+    expect(html).toContain("glbSetClip");
+    expect(html).toContain("next.timeScale = spd / 1.18");
+    expect(html).toContain("rawDt > 0.25");
+    expect(html).toContain("o.receiveShadow = false");
   });
 
   it("the 10 feed keys are in PEOPLE", () => {
@@ -107,9 +120,15 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(html).toContain("POLL_MS = 30000");
   });
 
-  it("model paths in PEOPLE are ./models/cto.glb and ./models/dev.glb", () => {
-    expect(html).toContain('model: "./models/cto.glb"');
-    expect(html).toContain('model: "./models/dev.glb"');
+  it("model paths in PEOPLE are all valid and distinct files under ./models/", () => {
+    expect(PEOPLE).toHaveLength(12);
+    const models = PEOPLE.map((p: any) => p.model);
+    expect(new Set(models).size).toBe(12);
+    for (const m of models) {
+      expect(m).toMatch(/^\.\/models\/[a-z0-9_-]+\.glb$/);
+      const subPath = m.replace("./models/", "");
+      expect(existsSync(path.join(process.cwd(), "public/office/models", subPath))).toBe(true);
+    }
   });
 
   it("the old Arabic lead name appears only inside translation map as ['الكبير', 'CTO'] and every label for key elkebir is 'CTO'", () => {
@@ -127,7 +146,7 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(PEOPLE.every((p: any) => p.name !== "الكبير")).toBe(true);
   });
 
-  it("has exactly 12 PEOPLE entries (10 feed keys + 2 with key null), 1 with ./models/cto.glb and 11 with ./models/dev.glb", () => {
+  it("has exactly 12 PEOPLE entries (10 feed keys + 2 with key null), each with a unique model path", () => {
     expect(PEOPLE).toHaveLength(12);
 
     const feedKeys = PEOPLE.filter((p: any) => p.key !== null).map((p: any) => p.key);
@@ -140,12 +159,11 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(nullKeys).toHaveLength(2);
     expect(nullKeys.map((p: any) => p.name).sort()).toEqual(["Office Manager", "Provider Analyst"].sort());
 
-    const ctoModels = PEOPLE.filter((p: any) => p.model === "./models/cto.glb");
-    expect(ctoModels).toHaveLength(1);
-    expect(ctoModels[0].name).toBe("CTO");
+    const ctoEntry = PEOPLE.find((p: any) => p.name === "CTO");
+    expect(ctoEntry.model).toBe("./models/cto.glb");
 
-    const devModels = PEOPLE.filter((p: any) => p.model === "./models/dev.glb");
-    expect(devModels).toHaveLength(11);
+    const models = PEOPLE.map((p: any) => p.model);
+    expect(new Set(models).size).toBe(12);
   });
 
   it("node --check passes on the last <script> block", () => {

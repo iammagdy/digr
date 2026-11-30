@@ -571,17 +571,17 @@
            pos = [x, z] on the 3D floor, rotY = facing, shirt = character colours (Diger family only). */
         var PEOPLE = [
           { key: "elkebir",  name: "CTO",                role: "Team leader and technical lead",                 room: "cto",  pos: [11.5, -7.6], rotY: Math.PI, shirt: 0x0F3A45, skin: 0xC68863, hair: 0x2A2320, big: true, model: "./models/cto.glb" },
-          { key: null,       name: "Office Manager",     role: "Draws and maintains the office page",                  room: "cto",  pos: [8.2, 0.8],   rotY: Math.PI, shirt: 0xC8963E, skin: 0xA66A42, hair: 0x1E1A16, deskTask: "Drawing the office page and keeping its layout tidy", model: "./models/dev.glb" },
-          { key: "johnny",   name: "Lead Architect",     role: "Planner — the only one who writes money code",     room: "hall", pos: [-12.6, -8.9], rotY: Math.PI, shirt: 0x175263, skin: 0x8A5432, hair: 0x141210, model: "./models/dev.glb" },
-          { key: "nafady",   name: "Technical Planner",  role: "Second planner, for work unrelated to money", room: "hall", pos: [-6.3, -8.9], rotY: Math.PI, shirt: 0x3A4A50, skin: 0xD9A077, hair: 0x3A2A1C, model: "./models/dev.glb" },
-          { key: "hagras",   name: "Senior Developer",   role: "First implementer",                              room: "hall", pos: [0, -8.9], rotY: Math.PI, shirt: 0x1D5C6B, skin: 0xC68863, hair: 0x241C14, model: "./models/dev.glb" },
-          { key: "salem",    name: "Developer",          role: "Second implementer",                             room: "hall", pos: [-12.6, -4.5], rotY: Math.PI, shirt: 0xEFE7D3, skin: 0xA66A42, hair: 0x191512, model: "./models/dev.glb" },
-          { key: "alatra",   name: "Software Engineer",  role: "Third implementer",                             room: "hall", pos: [-6.3, -4.5], rotY: Math.PI, shirt: 0x2C6E5E, skin: 0x8A5432, hair: 0x0F0D0B, model: "./models/dev.glb" },
-          { key: "fazza",    name: "Head of Code Review", role: "Bug hunter, for money and critical issues",     room: "hall", pos: [0, -4.5], rotY: Math.PI, shirt: 0x0F3A45, skin: 0xD9A077, hair: 0x2E2118, model: "./models/dev.glb" },
-          { key: "ashraf",   name: "Code Reviewer",      role: "Second bug hunter, for work unrelated to money", room: "hall", pos: [-12.6, -0.1], rotY: Math.PI, shirt: 0x5A6B71, skin: 0xC68863, hair: 0x3A2A1C, model: "./models/dev.glb" },
-          { key: "marbouha", name: "QA Engineer",        role: "Quality and testing",                           room: "hall", pos: [-6.3, -0.1], rotY: Math.PI, shirt: 0x8A6D3B, skin: 0xA66A42, hair: 0x241A10, model: "./models/dev.glb" },
-          { key: "hazalqom", name: "UI/UX Designer",     role: "Designer",                                     room: "hall", pos: [0, -0.1], rotY: Math.PI, shirt: 0x7A8B74, skin: 0xD9A077, hair: 0x1E1A16, model: "./models/dev.glb" },
-          { key: null,       name: "Provider Analyst",   role: "Monitors the data providers",                     room: "server", pos: [-15.2, -2.6], rotY: Math.PI, shirt: 0x175263, skin: 0x8A5432, hair: 0x141210, deskTask: "Monitoring data provider status and alerts", model: "./models/dev.glb" }
+          { key: null,       name: "Office Manager",     role: "Draws and maintains the office page",                  room: "cto",  pos: [8.2, 0.8],   rotY: Math.PI, shirt: 0xC8963E, skin: 0xA66A42, hair: 0x1E1A16, deskTask: "Drawing the office page and keeping its layout tidy", model: "./models/officemanager.glb" },
+          { key: "johnny",   name: "Lead Architect",     role: "Planner — the only one who writes money code",     room: "hall", pos: [-12.6, -8.9], rotY: Math.PI, shirt: 0x175263, skin: 0x8A5432, hair: 0x141210, model: "./models/johnny.glb" },
+          { key: "nafady",   name: "Technical Planner",  role: "Second planner, for work unrelated to money", room: "hall", pos: [-6.3, -8.9], rotY: Math.PI, shirt: 0x3A4A50, skin: 0xD9A077, hair: 0x3A2A1C, model: "./models/nafady.glb" },
+          { key: "hagras",   name: "Senior Developer",   role: "First implementer",                              room: "hall", pos: [0, -8.9], rotY: Math.PI, shirt: 0x1D5C6B, skin: 0xC68863, hair: 0x241C14, model: "./models/hagras.glb" },
+          { key: "salem",    name: "Developer",          role: "Second implementer",                             room: "hall", pos: [-12.6, -4.5], rotY: Math.PI, shirt: 0xEFE7D3, skin: 0xA66A42, hair: 0x191512, model: "./models/salem.glb" },
+          { key: "alatra",   name: "Software Engineer",  role: "Third implementer",                             room: "hall", pos: [-6.3, -4.5], rotY: Math.PI, shirt: 0x2C6E5E, skin: 0x8A5432, hair: 0x0F0D0B, model: "./models/alatra.glb" },
+          { key: "fazza",    name: "Head of Code Review", role: "Bug hunter, for money and critical issues",     room: "hall", pos: [0, -4.5], rotY: Math.PI, shirt: 0x0F3A45, skin: 0xD9A077, hair: 0x2E2118, model: "./models/fazza.glb" },
+          { key: "ashraf",   name: "Code Reviewer",      role: "Second bug hunter, for work unrelated to money", room: "hall", pos: [-12.6, -0.1], rotY: Math.PI, shirt: 0x5A6B71, skin: 0xC68863, hair: 0x3A2A1C, model: "./models/ashraf.glb" },
+          { key: "marbouha", name: "QA Engineer",        role: "Quality and testing",                           room: "hall", pos: [-6.3, -0.1], rotY: Math.PI, shirt: 0x8A6D3B, skin: 0xA66A42, hair: 0x241A10, model: "./models/marbouha.glb" },
+          { key: "hazalqom", name: "UI/UX Designer",     role: "Designer",                                     room: "hall", pos: [0, -0.1], rotY: Math.PI, shirt: 0x7A8B74, skin: 0xD9A077, hair: 0x1E1A16, model: "./models/hazalqom.glb" },
+          { key: null,       name: "Provider Analyst",   role: "Monitors the data providers",                     room: "server", pos: [-15.2, -2.6], rotY: Math.PI, shirt: 0x175263, skin: 0x8A5432, hair: 0x141210, deskTask: "Monitoring data provider status and alerts", model: "./models/scout.glb" }
         ];
 
         /* Old feed names -> new names, so no old name is ever displayed. */
@@ -1202,7 +1202,7 @@
         var renderer = new THREE.WebGLRenderer({ antialias: true });
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.shadowMap.enabled = true;
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.shadowMap.type = THREE.PCFShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.02;
         if (THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -2027,7 +2027,7 @@
                water), the rest drift off one by one over the next
                couple of minutes */
             nextBreak: performance.now() / 1000 + (i === 0 ? 6 : 14 + i * 6 + Math.random() * 11),
-            speed: 1.9 + Math.random() * 0.6
+            speed: 1.38 + (i % 3) * 0.05
           };
         });
         /* ================= Optional .glb characters =================
@@ -2056,6 +2056,12 @@
           var next = inst.mixer.clipAction(clip);
           if (/sitdown/i.test(clip.name)) { next.setLoop(THREE.LoopOnce, 1); next.clampWhenFinished = true; }
           else next.setLoop(THREE.LoopRepeat, Infinity);
+          if (/walk|run/i.test(clip.name)) {
+            var spd = (inst.pid && walk[inst.pid] && walk[inst.pid].speed) ? walk[inst.pid].speed : 1.4;
+            next.timeScale = spd / 1.18;
+          } else {
+            next.timeScale = 1.0;
+          }
           if (inst.current) inst.current.fadeOut(0.3);
           next.reset().fadeIn(0.3).play();
           inst.current = next;
@@ -2074,7 +2080,7 @@
           var c = new THREE.Vector3(); box.getCenter(c);
           root.position.x -= c.x; root.position.z -= c.z;
           root.position.y -= box.min.y;
-          root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+          root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
           return holder;
         }
         function glbSyncClips() {
@@ -2101,32 +2107,17 @@
           glbSyncClips();
           names.forEach(function (name) {
             var rec = glbChars[name];
-            if (rec.seated && rec.seated.mixer) rec.seated.mixer.update(dt);
-            if (rec.walker && rec.walker.mixer) rec.walker.mixer.update(dt);
+            var isAtDesk = !O.sim[name] || O.sim[name].mode === "desk";
+            if (isAtDesk) {
+              if (rec.seated && rec.seated.mixer) rec.seated.mixer.update(dt);
+            } else {
+              if (rec.walker && rec.walker.mixer) rec.walker.mixer.update(dt);
+            }
           });
         }
-        /* Subtle per-person tint so employees sharing one .glb still look
-           distinct. Clothing materials take the person's shirt colour;
-           skin / face / head / helmet are never tinted. */
+        /* Distinct realistic models have authentic clothing textures; bypass flat shirt tint */
         function glbTint(root, p) {
-          var shirt = new THREE.Color(p.shirt);
-          root.traverse(function (o) {
-            if (!o.isMesh || !o.material) return;
-            var mName = (o.material.name || "").toLowerCase();
-            var meshName = (o.name || "").toLowerCase();
-            var amt = 0;
-            if (/head|face|skin|helmet|hair|eye/.test(mName + " " + meshName)) amt = 0;
-            else if (/shirt|jacket|uniform|cloth|torso|main|darkgreen|coat|suit/.test(mName)) amt = 0.6;
-            else if (/body/.test(meshName)) amt = 0.35;
-            if (!amt) return;
-            var mats = Array.isArray(o.material) ? o.material : [o.material];
-            mats.forEach(function (m, i) {
-              if (!m || !m.color) return;
-              var nm = m.clone(); nm.color.lerp(shirt, amt);
-              if (Array.isArray(o.material)) { var arr = o.material.slice(); arr[i] = nm; o.material = arr; }
-              else o.material = nm;
-            });
-          });
+          return;
         }
         /* One network load per .glb file; every employee gets its own
            SkeletonUtils clone so skeletons (and animations) stay
@@ -2172,7 +2163,7 @@
             holder.traverse(function (o) { o.userData.pid = p.name; });
             var mixer = (gltf.animations && gltf.animations.length) ? new THREE.AnimationMixer(clone) : null;
             glbChars[p.name] = glbChars[p.name] || {};
-            glbChars[p.name][slot] = { group: holder, mixer: mixer, clips: gltf.animations || [], current: null };
+            glbChars[p.name][slot] = { group: holder, mixer: mixer, clips: gltf.animations || [], current: null, pid: p.name, slot: slot };
             glbSyncClips();
           };
           var entry = glbGetModel(url);
@@ -2186,6 +2177,7 @@
           });
         }
         initGLBModels();
+        O.glbChars = glbChars;
 
         var activePos = {};   // name -> {hx,hy,hz,fx,fz} for the overlay layer
         O.activePos = activePos;
@@ -3432,6 +3424,7 @@
           glbPickClip: glbPickClip,
           chars: chars,
           walkers: walkers,
+          walk: walk,
           
           setState: function (name, st) { states[name] = st; },
           setSelected: function (name, sel) {
@@ -3467,16 +3460,29 @@
         /* ----- render loop: gentle life, never frantic ----- */
         var t0 = performance.now();
         var lastFrameT = 0;
+        var subAcc = 0;
+        var SUB_DT = 1 / 60;
         function frame() {
           requestAnimationFrame(frame);
           try {
             frameNo++;
             var t = (performance.now() - t0) / 1000;
-            var dt = Math.min(0.05, Math.max(0.001, t - lastFrameT));
+            var rawDt = lastFrameT > 0 ? Math.max(0.001, t - lastFrameT) : 0.016;
             lastFrameT = t;
-            updateLife(dt, t);
+            // Cap rawDt to 0.25s to prevent runaway catch-up after 30min background tab
+            if (rawDt > 0.25) rawDt = 0.25;
+
+            subAcc += rawDt;
+            var maxSteps = 8;
+            while (subAcc >= SUB_DT && maxSteps > 0) {
+              updateLife(SUB_DT, t);
+              subAcc -= SUB_DT;
+              maxSteps--;
+            }
+            if (maxSteps === 0) subAcc = 0;
+
             updateMonitorGlow();
-            glbTick(dt);
+            glbTick(rawDt);
             var tracked = O.getTracked ? O.getTracked() : null;
             if (tracked && activePos[tracked]) {
               goal.tx += (Math.max(-11, Math.min(11, activePos[tracked].fx)) - goal.tx) * 0.08;
