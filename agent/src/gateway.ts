@@ -71,7 +71,7 @@ const LIMIT_PARAM_NAMES = ["limit", "count", "page_size", "per_page", "size", "n
 
 export type RefusalCode =
   | "not_sellable" | "blocked" | "sensitive_not_allowed" | "purpose_required" | "daily_limit" | "audit_unavailable"
-  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate";
+  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed";
 
 export type GatewayCallResult =
   | { ok: true; call_id: string; charge_usd?: number | null; reserved_usd?: number; http_status: number; rows_in_page: number; has_more: boolean | null; next_cursor: string | null; shape: unknown; first_rows: unknown[]; warnings: string[]; saved: string; funded_auxiliary?: unknown; /** the JavaScript expression that reads this page's rows in run_code */ rows_in_code?: string; stop_reason?: string }
@@ -111,8 +111,15 @@ export interface FundedRequestDescriptor {
   filterKey?: string;
   filterBindings?: Record<string, string>;
   /** per bound filter: the live column it binds to and, for an enumerated filter, the verified values (frozen from the provider's free values answer) */
-  filterContract?: Record<string, { column?: string; type?: string; mode?: string; values?: string[] | null }>;
+  filterContract?: Record<string, { column?: string; type?: string; mode?: string; values?: string[] | null; kind?: string }>;
 }
+
+/** D-0330 DEFAULT-DENY: a filter is sendable in a funded search ONLY when the reviewed catalog marks it categorical (exact values). Unmarked, any other kind, or an unknown key → false. Reads catalog data only (no name list). */
+export const sendableFilter = (request: FundedRequestDescriptor | undefined, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(request?.filterContract ?? {}, key) && request?.filterContract?.[key]?.kind === "categorical";
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 
 export interface FundedResultDescriptor {
   rowsPath?: string;
@@ -682,7 +689,18 @@ const REFUSAL_TEXT: Record<RefusalCode, string> = {
   needs_login: "this source refuses this kind of search without the customer's own login, so it was NOT called and cost nothing; sample the next source of the ranking",
   contact_sample: "this contact-finder sample was NOT made (the planning budget is for the stages of the plan)",
   spend_gate: "the owner's spending gate has no approved room for this call, so it was NOT made and cost nothing; work with what is already saved or stop and explain honestly",
+  repeat_validation_failed: "these exact inputs already failed the source's input validation in this planning, so the same call was NOT made again and cost nothing: change the inputs the error named, or sample another source",
 };
+
+/**
+ * DT-20261128-treg-company-tools PR-5 (D-0308 R4): THE SAME INPUTS THAT FAILED VALIDATION ARE NOT SENT AGAIN. A call is remembered only when the client typed its answer as a validation failure
+ * (`validationFailure`: a real HTTP 422, or a real HTTP 400 with a structured per-field report); the record carries the class and the signature of the wire inputs (no "_" key is on the wire).
+ * An untyped 400, a 400 made from an HTTP 200 error string, 401/402/403/404/408/429 and 5xx are never remembered.
+ */
+export const VALIDATION_CLASS_KEY = "_validation_class";
+export const VALIDATION_SIG_KEY = "_validation_sig";
+export const validationSignature = (endpointId: string, wire: Record<string, unknown>): string =>
+  paramsSignature({ endpointId, params: Object.fromEntries(Object.entries(wire).filter(([k]) => !k.startsWith("_"))) });
 
 const FINDER_CAPABILITIES: Record<ContactFinderKind, ReadonlySet<string>> = { email: EMAIL_FINDER_CAPABILITIES, phone: PHONE_CAPABILITIES };
 
@@ -703,9 +721,12 @@ export function createGateway(deps: GatewayDeps) {
   const contactPending = new Set<ContactFinderKind>();
   const sourceKeyOf = (endpoint: CatalogEndpoint, params: Record<string, unknown>): string | null => deps.phase === "planning" && isListingEndpoint(endpoint) ? `${endpoint.id}|${String(params[sourceInputOf(endpoint) ?? ""] ?? "").trim().toLowerCase()}` : null;
   // REBUILT FROM THE RECORD: this gateway is created again after the customer answers a question (and after a restart), and the planning budget it shares among the stages is already partly spent
+  const failedValidation = new Set<string>();
   if (deps.phase === "planning") {
     for (const row of deps.priorCalls ?? []) {
       if ((row.phase ?? "planning") !== "planning") continue;
+      const digest = row.params_digest ?? {};
+      if (row.status === "failed" && digest[VALIDATION_CLASS_KEY] === "validation" && typeof digest[VALIDATION_SIG_KEY] === "string") failedValidation.add(String(digest[VALIDATION_SIG_KEY]));
       const endpoint = deps.catalog.byId.get(row.endpoint_id);
       if (!endpoint || row.status === "refused") continue;
       const kind = contactFinderKind(endpoint.capability);
@@ -731,7 +752,7 @@ export function createGateway(deps: GatewayDeps) {
     await deps.store.addCall({
       id: `${deps.missionId}:${row.id}`, mission_id: deps.missionId, phase: deps.phase, endpoint_id: row.endpoint_id,
       // parameter NAMES and short values; never a token (the call carries none in its params)
-      params_digest: { ...Object.fromEntries(Object.entries(row.params).slice(0, 20).map(([k, v]) => [k, typeof v === "string" ? clip(v, k.startsWith("_") ? 300 : 80) : v])), [PARAMS_SIG_KEY]: paramsSignature(Object.fromEntries(Object.entries(row.params).filter(([k]) => k !== "_why" && k !== "_failure"))) },
+      params_digest: { ...Object.fromEntries(Object.entries(row.params).slice(0, 20).map(([k, v]) => [k, typeof v === "string" ? clip(v, k.startsWith("_") ? 300 : 80) : v])), [PARAMS_SIG_KEY]: paramsSignature(Object.fromEntries(Object.entries(row.params).filter(([k]) => k !== "_why" && k !== "_failure" && k !== VALIDATION_CLASS_KEY && k !== VALIDATION_SIG_KEY))) },
       status: row.status, refused_reason: row.refused_reason ?? null, http_status: row.http_status ?? null, rows_returned: row.rows ?? null,
       cost_usd: row.cost_usd ?? 0, estimate_usd: row.estimate_usd ?? 0, provider_cost_id: row.provider_cost_id ?? null, storage_path: row.storage_path ?? null, duration_ms: row.duration_ms ?? null,
     });
@@ -794,6 +815,21 @@ export function createGateway(deps: GatewayDeps) {
       if (funded) {
         if (!member || !resultDescriptor || (deps.phase === "execution" && !deps.jobId)) return fundedRefusal("blocked");
         const { schedule, role } = funded;
+        // D-0332 point 5 + D-0335 N1: the same classification on the manifest loaded NOW, on the actual params of EVERY funded send (planning sample, helpers, execution of a saved schedule),
+        // before any recording, reservation or transport. EVERY object-valued param is classified (not only the one the current manifest names), so a manifest that drops or renames filterKey cannot let saved filters through.
+        // D-0340: a filter param (the delivery row's filterKey, or any input the called endpoint declares as an object) must be a plain object BEFORE any scalar is skipped:
+        // a string, number, boolean, null or array there is refused even when the trusted schedule carries the same value. Legit scalars (paging, the enrich domain) stay untouched.
+        const delivery = getValidatedAdditions().byId.get(schedule.endpointId)?.contract.request as FundedRequestDescriptor | undefined;
+        const objectInputs = new Set((member.endpoint.inputs ?? []).filter((input) => input?.type === "object").map((input) => input.name));
+        for (const [name, value] of Object.entries(params)) {
+          if (value === undefined) continue;
+          const filterParam = name === delivery?.filterKey || objectInputs.has(name);
+          if (!filterParam && value !== null && typeof value !== "object") continue;
+          if (name !== delivery?.filterKey || !isPlainObject(value) || Object.keys(value).some((key) => !sendableFilter(delivery, key))) {
+            console.error(`[agent] treg_funded_refused reason=filter_not_sendable endpoint=${endpointId}`);
+            return fundedRefusal("blocked");
+          }
+        }
         const stableParams = { ...params };
         const sizeKey = requestDescriptor?.pageSizeKey;
         const positionKey = requestDescriptor?.positionKey;
@@ -827,8 +863,9 @@ export function createGateway(deps: GatewayDeps) {
             deps.counter.seq = Math.max(deps.counter.seq, maxSeen) + 1;
             id = callIdOf(deps.counter.seq);
           }
-          requestDigest = paramsSignature({ phase: deps.phase, endpointId, params });
           grantDigest = paramsSignature({ userId: deps.userId, jobId: deps.jobId, schedule });
+          // PR-5 (D-0308 R1): a free helper (schema, count) of a NEW schedule in the same planning (the customer's widening pick) is a new request, not a replay of the earlier schedule's helper
+          requestDigest = paramsSignature({ phase: deps.phase, endpointId, params, ...(role !== "delivery" ? { grantDigest } : {}) });
           const existing = fundedState.claims.find(({ claim }) => claim.requestDigest === requestDigest);
           if (existing) {
             if (existing.claim.grantDigest !== grantDigest || !existing.receipt?.projection) return fundedRefusal("recording_unavailable");
@@ -922,6 +959,9 @@ export function createGateway(deps: GatewayDeps) {
           return { ...refused, message: contactSampleMessage(why, finderKind, cheapestId) } as GatewayCallResult;
         }
       }
+      // D-0308 R4: an identical repeat of a typed validation failure is refused BEFORE anything is reserved (0 provider calls)
+      const validationSig = !funded && deps.phase === "planning" ? validationSignature(endpointId, params) : null;
+      if (validationSig !== null && failedValidation.has(validationSig)) return reject(id, endpointId, trace, "repeat_validation_failed");
       if (!isFreePoll && !deps.budget.reserve(estimate)) return reject(id, endpointId, trace, "over_budget", `${deps.phase}`);
       // what this call holds on the job's money: its estimate now, the money it may take once step 6 has reserved it (DT-20261119-11 D1)
       let held = isFreePoll ? 0 : estimate;
@@ -1253,7 +1293,9 @@ export function createGateway(deps: GatewayDeps) {
       // why a call failed is kept in the trace for the admin (the provider's own words, shortened): the model sees the same text in its answer
       // a 402 the key pool checked against the key's own balance (healthy): THIS source refused payment, and the trace says so (source health demotes it, never the key)
       const failure = result.ok ? null : clip(`${result.paymentScope === "endpoint" ? "endpoint_payment_refused: " : result.isRouteMaxCost ? "route_max_cost: " : ""}${result.errorDetails || result.detail || result.error || "the source answered with an error"}`, 160);
-      await logCall({ id, endpoint_id: endpointId, params: failure ? { ...trace, _failure: failure, ...(result.isRouteMaxCost ? { _failure_kind: "price_cap" } : result.paymentScope === "endpoint" ? { _failure_kind: "endpoint_payment" } : {}) } : trace, status: status === "success" ? "ok" : status, http_status: result.httpStatus, rows, cost_usd: actualUsd, estimate_usd: estimate, provider_cost_id: reservation.costId, storage_path: storagePath, duration_ms: durationMs });
+      const typedValidation = !result.ok && result.validationFailure === true && validationSig !== null;
+      if (typedValidation) failedValidation.add(validationSig!);
+      await logCall({ id, endpoint_id: endpointId, params: failure ? { ...(typedValidation ? { [VALIDATION_CLASS_KEY]: "validation", [VALIDATION_SIG_KEY]: validationSig } : {}), ...trace, _failure: failure, ...(result.isRouteMaxCost ? { _failure_kind: "price_cap" } : result.paymentScope === "endpoint" ? { _failure_kind: "endpoint_payment" } : {}) } : trace, status: status === "success" ? "ok" : status, http_status: result.httpStatus, rows, cost_usd: actualUsd, estimate_usd: estimate, provider_cost_id: reservation.costId, storage_path: storagePath, duration_ms: durationMs });
 
       if (!result.ok) {
         return withFacts({ ok: false, call_id: id, failed: true, http_status: result.httpStatus, message: clip(result.errorDetails || result.detail || result.error || "the source answered with an error", 240) } as GatewayCallResult);

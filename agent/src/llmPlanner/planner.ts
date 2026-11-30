@@ -20,7 +20,7 @@ import { researchRelevanceOf } from "../../../src/lib/agentMission/foundation/co
 import { textDedupeKey, titleDedupeKey, canonicalUrlKey, ROW_KEY_FIELDS, deriveItemId } from "../../../src/lib/agentMission/contract";
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
 import type { ToolCard } from "../../../src/lib/agentMission/foundation/toolCards/types";
-import { toArabicDigits } from "../../../src/lib/arabicDigits";
+import { normalizeDigits, toArabicDigits } from "../../../src/lib/arabicDigits";
 import { checkCustomerText } from "../../../src/lib/agentMission/text";
 import { SOURCE_LABEL_FALLBACK_AR, foreignLatinIn, labelWrittenBy, writtenLatinWords } from "../../../src/lib/agentMission/shownWords";
 import { PLATFORM_AR } from "../../../src/lib/agentMission/platformLabels";
@@ -30,10 +30,11 @@ import { ownTitleWords, sameNounStem } from "../../../src/lib/agentMission/quant
 import { countAr, itemNounOf, itemNounFromCapability, coerceItemNoun, GENERIC_ITEM_NOUN, itemNounStored, unitNounBySingular } from "../../../src/lib/agentMission/itemNoun";
 import { countSupportedByMessage, countWrittenIn, isCountOfOtherNoun, isSingularPerParentCitation, tokensOf, wordNumbersIn, writtenElsewhere } from "../../../src/lib/agentMission/numberWords";
 import { effectiveChargeUsd } from "../asyncTreg";
-import { canonicalFundedDomain, estimateCallUsd, fundedCallMicros, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
+import { sendableFilter, canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
 import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
 import { validateInputShape } from "../tools";
-import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
+import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, CONDITIONS_SYSTEM, CONDITIONS_TOOL, conditionsSchema, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
+import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../../src/lib/agentMission/refusal";
 import { REVIEW_SYSTEM, reviewPrompt, formatJudgeRowText } from "../review";
 import { getCircuitBreaker } from "../../../src/lib/treg/circuitBreaker";
 import { sessionRestriction } from "../../../src/lib/agentMission/sources";
@@ -134,7 +135,16 @@ export interface LlmPlannerInput {
   scoutAllowed?: boolean;
   /** Amendment A2: Scoped single-use snapshot from Round 1, restored only when answering the last scout question of this request. */
   priorScout?: PriorScoutStepSnapshot[];
+  /** D-0308 R1: the widening offer this planner persisted with its last short-result question (held values, their option text, digest); released only by the exact option answer. */
+  fundedOffer?: FundedOffer | null;
 }
+
+/** D-0308 R1: the values held on the first paid send, offered to the customer by name; the digest binds the exact offered set. */
+export interface FundedOffer { label: string; held: Record<string, string[]>; digest: string }
+/** D-0304 C: the conditions the customer asked for, as the funded tool choice mapped them onto the reviewed filters (key + the catalog's own names), for the old path's closed question. */
+export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0320 item 4 / D-0327: asked, but its value is not ours to claim (a condition on a non-sendable filter, words not in the customer's text, or a number the customer wrote that is not the count): no value, never proof of «اتطبق» */ unverified?: true }
+export const fundedOfferDigest = (held: Record<string, string[]>): string =>
+  paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
 export interface UnderstoodStep {
   key: string; title_ar: string; /** The singular unit word the planning model wrote for ONE row of this step, in the answer of its tool choice (a noun of the closed table); absent until the tool is chosen, and when the model wrote none or one outside the table. */ unit_noun?: string | null; platform: string; capability: string; parent: string | null; deliver: boolean;
@@ -149,12 +159,20 @@ export interface Understanding {
 }
 
 export type LlmPlanResult =
-  | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule }
-  | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[] }
-  | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason };
+  | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule; /** D-0308 R1: the held values offered on the card */ fundedOffer?: FundedOffer }
+  | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer }
+  | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason; /** the conditions the funded tool choice mapped before it handed over */ requestedConditions?: FundedCondition[] };
 
 /** Why the funded company route was not taken; every hand-over with an active manifest carries one. */
-export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "people_asked" | "no_serving_row" | "no_valid_option" | "model_cannot";
+export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "people_asked" | "no_serving_row" | "no_valid_option" | "model_cannot"
+  /* D-0304 C1/C2 (PR-5): a fit failure before the paid send, or a sample that serves nothing, hands over to the old path instead of refusing */
+  | "filter_unverified" | "filter_invalid" | "count_unavailable" | "filter_untied" | "sample_unavailable" | "no_step_served"
+  /* D-0313 P0-1: a condition the customer asked for is not bound to the paid send, or the conditions could not be read */
+  | "condition_unbound" | "conditions_unavailable" | "condition_unlocated"
+  /* D-0330 default-deny: a filter the reviewed catalog does not mark categorical — asked (point 1), added by the tool choice (point 2), or on the final wire (point 3) */
+  | "filter_denied" | "choice_denied" | "wire_denied"
+  /* D-0327 Rule 2: a number the customer wrote other than ONE occurrence of the structured count */
+  | "number_unexplained";
 
 /** Asked when the model's own question cannot be shown as it wrote it. */
 export const GENERIC_QUESTION_AR = "ممكن توضّح طلبك أكثر: من أي منصة، وما الذي نجمعه بالضبط، وعن أي موضوع أو من أي حساب، وكم عددًا تريد؟";
@@ -371,7 +389,8 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
 // 2. CHOOSE
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-export interface ToolOption { endpoint: CatalogEndpoint; params: Record<string, unknown>; cursor: string | null; parent: { param: string; from: string } | null; more: Array<Record<string, unknown>>; notCarried: string[] }
+export interface ToolOption { endpoint: CatalogEndpoint; params: Record<string, unknown>; cursor: string | null; parent: { param: string; from: string } | null; more: Array<Record<string, unknown>>; notCarried: string[]; /** D-0308 R1: the funded tool choice's ties of each filter value to the customer's words (funded route only) */ ties?: FilterTie[] }
+export interface FilterTie { key: string; value: string; said: string; label_ar: string }
 
 /** The model's options checked against the catalog: the id is a candidate, every input is the tool's own (others are dropped), an enum value is one of its values, nothing paging is in the first page. */
 export function checkOptions(answer: unknown, candidates: ReadonlyArray<CatalogEndpoint>, isChild: boolean): ToolOption[] {
@@ -750,12 +769,19 @@ export function withCheckedCompaniesCount(u: Understanding, said: ReadonlyArray<
 }
 
 /** 2. CHOOSE: the model's options for one step, checked against its candidates. */
-export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
+export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>, funded = false): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
   const allCandidates = candidatesOverride ? [...candidatesOverride] : candidatesFor(deps.catalog, deps.access, step.platform, step.capability, 8, { includeFunded, alsoSearch: Boolean(step.source && step.topic && !step.parent), hasSource: Boolean(step.source && !step.parent), ...(deps.webTools && deps.webTools.length > 0 ? { web: deps.webTools } : {}) });
   const candidates = allCandidates.filter((c) => !needsMissingSession(c));
   if (candidates.length === 0) return { candidates, options: [] };
-  const choice = await asker(deps, cost)(TOOL_CHOICE_SYSTEM, toolChoicePrompt(step, candidates, deps.today, parentSample, deps.catalog), { name: TOOL_CHOICE_TOOL, description: "The tool and its inputs for this step.", schema: TOOL_CHOICE_SCHEMA }, 3000);
+  const choice = await asker(deps, cost)(funded ? TOOL_CHOICE_SYSTEM_FUNDED : TOOL_CHOICE_SYSTEM, toolChoicePrompt(step, candidates, deps.today, parentSample, deps.catalog), { name: TOOL_CHOICE_TOOL, description: "The tool and its inputs for this step.", schema: funded ? TOOL_CHOICE_SCHEMA_FUNDED : TOOL_CHOICE_SCHEMA }, 3000);
   const options = checkOptions(choice, candidates, parentSample !== null);
+  if (funded && isObj(choice) && Array.isArray(choice.options)) {
+    for (const option of options) {
+      const raw = (choice.options as unknown[]).find((o) => isObj(o) && str(o.endpoint_id) === option.endpoint.id);
+      const ties = isObj(raw) && Array.isArray(raw.filter_ties) ? raw.filter_ties : [];
+      option.ties = ties.filter(isObj).map((t) => ({ key: str(t.key), value: str(t.value), said: typeof t.said === "string" ? t.said : "", label_ar: typeof t.label_ar === "string" ? t.label_ar : "" })).filter((t) => t.key !== "" && t.value !== "");
+    }
+  }
   // the model's unit noun for this step: kept only when it is EXACTLY a noun of the closed table (never guessed, never read from the customer's words); a later answer without one keeps an earlier valid one
   const unit = unitNounBySingular(isObj(choice) ? choice.unit_noun : null);
   if (unit) step.unit_noun = unit.singular;
@@ -910,7 +936,17 @@ function supportedFundedFilter(value: unknown, type: string): boolean {
 }
 
 /** A selected funded choice is final for this turn. No ordinary probe or alternative inherits its authority. */
-async function planFundedCompany(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason }> {
+/**
+ * D-0327 Rule 3 / D-0330 point 4 (the hand-over sanitizer): EVERY hand-over of the funded route (whatever its branch) keeps a condition on a non-sendable filter with no value (unverified), and adds the size that way when the customer wrote a number
+ * other than one occurrence of the count; the fallback option, saved recipe, resume card, approval and settlement can then never mark it applied from our mapping.
+ */
+async function planFundedCompany(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
+  const routed = await fundedCompanyRoute(input, understanding, deps, cost);
+  if (!("skip" in routed) || routed.requestedConditions === undefined) return routed;
+  return { ...routed, requestedConditions: deniedOnHandOver(input, understanding.steps[0], routed.requestedConditions) };
+}
+
+async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
   const step = understanding.steps[0];
   const probe = deps.fundedProbe;
   if (!probe) return { skip: "no_probe" };
@@ -927,11 +963,25 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
       && usableEndpoint(endpoint, deps.catalog, deps.access, true);
   });
   if (eligible.length === 0) return { skip: "no_serving_row" };
-  const { options } = await chooseTools(step, null, deps, cost, true, eligible);
+  // D-0313 P0-1 / D-0314: the asked conditions are read BEFORE the tool choice, in a call of their own over the reviewed filters of the serving row (never from the tool's answer)
+  const filterRequest = eligible.map((e) => manifest.byId.get(e.id)?.contract.request as FundedRequestDescriptor | undefined).find((r) => Boolean(r?.filterKey && r.filterBindings));
+  const asked = filterRequest ? await requestedConditionsOf(input, step, filterRequest, deps, cost) : null;
+  if (filterRequest) {
+    // D-0327 Rule 2 (a stop, not a proof): any number the customer wrote other than ONE occurrence of the count → the old path, 0 provider requests
+    if (numbersBeyondCount(customerSaidOf(input), step.count.total)) return { skip: "number_unexplained", requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) };
+    // D-0330 point 1: an asked condition on a filter the catalog does not mark categorical (size, revenue, city, words included) → the old path, 0 provider requests
+    if (asked?.conditions.some((c) => !sendableFilter(filterRequest, c.key))) return { skip: "filter_denied", requestedConditions: asked.conditions };
+  }
+  const { options } = await chooseTools(step, null, deps, cost, true, eligible, true);
   const selected = options.find((option) => manifest.byId.get(option.endpoint.id)?.contract.role === "delivery");
   const contract = selected && manifest.byId.get(selected.endpoint.id)?.contract;
-  if (!selected || contract?.role !== "delivery") return { skip: "no_valid_option" };
+  // D-0320 6c: the conditions were read before the tool choice; a hand-over with no usable option keeps them (or the understanding's own when that call failed)
+  if (!selected || contract?.role !== "delivery") return { skip: "no_valid_option", ...(filterRequest ? { requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) } : {}) };
   const fail = (detail: string): LlmPlanResult => ({ kind: "cannot", detail, reason_ar: "", understanding, costUsd: cost.usd });
+  let requestedConditions: FundedCondition[] = [];
+  let held: Record<string, string[]> = {};
+  let sentLabels: Record<string, string> = {};
+  let heldLabels: Record<string, string[]> = {};
   const request = contract.request as FundedRequestDescriptor | undefined;
   const result = contract.result as FundedResultDescriptor | undefined;
   if (!request || !result?.identityKey || selected.notCarried.length || step.count.all) return fail("funded_scope_invalid");
@@ -949,9 +999,37 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     if (Object.keys(params).some((key) => key !== sizeKey && key !== offsetKey && key !== filterKey)) return fail("funded_scope_invalid");
     delete params[sizeKey];
     delete params[offsetKey];
+    // D-0313 P0-1 / D-0314: fail closed with 0 paid sends: an unreadable answer, a condition whose words are not in the customer's text, or (below) any unbound condition hands over, every condition kept
+    if (!asked || request !== filterRequest) return { skip: "conditions_unavailable", requestedConditions: understoodConditionsOf(step, request) };
+    requestedConditions = asked.conditions;
+    if (asked.unlocated) return { skip: "condition_unlocated", requestedConditions };
     const canonical = canonicalFundedFilters(params[filterKey] as Record<string, unknown>, request);
-    if (!canonical) return fail("funded_filters_noncanonical");
-    params[filterKey] = canonical;
+    if (!canonical) return { skip: "filter_unverified", requestedConditions };
+    // D-0330 point 2: the tool choice's filters are all catalog-marked categorical, even one it added on its own
+    if (deniedKeysOf(request, Object.keys(canonical)).length) return { skip: "choice_denied", requestedConditions };
+    // D-0308 R1: exactly ONE value per enumerated filter on the first paid send; every other value is held and offered by name
+    const tied = tieFundedFilters(canonical, selected.ties ?? [], customerSaidOf(input), request, [step.title_ar, step.topic ?? "", step.country ?? "", ...(step.search_terms ?? [])],
+      [step.title_ar, step.topic ?? "", ...(step.search_terms ?? [])], asked.ties);
+    if ("untied" in tied) return { skip: "filter_untied", requestedConditions };
+    held = tied.held;
+    sentLabels = tied.sentLabels;
+    heldLabels = tied.heldLabels;
+    let sentFilters = tied.sent;
+    // the widening the customer picked by its exact option text: ONLY the values of that offer (its digest intact), on top of the one value per filter
+    const released = releasedOffer(input, request);
+    if (released) {
+      sentFilters = { ...sentFilters };
+      for (const [key, values] of Object.entries(released)) {
+        const now = Array.isArray(sentFilters[key]) ? sentFilters[key] as string[] : typeof sentFilters[key] === "string" ? [sentFilters[key] as string] : [];
+        sentFilters[key] = [...new Set([...now, ...values])];
+        if (held[key]) { held[key] = held[key].filter((v) => !values.includes(v)); if (held[key].length === 0) delete held[key]; }
+      }
+    }
+    // D-0313 P0-1: EVERY asked condition is bound to the paid send (its filter carries an asked value) before any paid sample; one unbound → hand over, the condition kept
+    if (!conditionsBound(requestedConditions, sentFilters, released ?? {})) return { skip: "condition_unbound", requestedConditions };
+    // D-0330 point 3, last check before the wire: every sent filter is catalog-marked categorical (a widening pick included)
+    if (deniedKeysOf(request, Object.keys(sentFilters)).length) return { skip: "wire_denied", requestedConditions };
+    params[filterKey] = sentFilters;
   } else {
     const inputKey = result.matchInput;
     const domain = inputKey ? canonicalFundedDomain(params[inputKey]) : null;
@@ -987,6 +1065,8 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
   let estimate: string | null = null;
   if (filterKey && helpers?.schema && helpers.count && request.filterBindings) {
     const schemaProbe = await probe(planningSchedule, helpers.schema, {});
+    // our own refusal (the phase's exposure is unprovable, no capacity) stays an honest refusal: it is never handed over to spend elsewhere (D-0308 C2)
+    if (!schemaProbe.ok && "refused" in schemaProbe) return fail("funded_filters_invalid");
     const schema = schemaProbe.ok && Array.isArray(schemaProbe.funded_auxiliary) ? schemaProbe.funded_auxiliary : [];
     const filters = params[filterKey];
     if (!isObj(filters) || Object.entries(filters).some(([key, value]) => {
@@ -994,16 +1074,16 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
       return !type || !Object.hasOwn(result.filterFields ?? {}, key) || !supportedFundedFilter(value, type) || !schema.some((column: unknown) => isObj(column)
         && column.searchable === true && column.type === type
         && (column.key === key || (Array.isArray(column.bindings) && column.bindings.includes(key))));
-    })) return fail("funded_filters_invalid");
+    })) return { skip: "filter_invalid", requestedConditions };
     const countMember = manifest.byId.get(helpers.count);
-    if (!countMember) return fail("funded_count_invalid");
+    if (!countMember) return { skip: "count_unavailable", requestedConditions };
     const counted = await probe(planningSchedule, helpers.count, params);
     estimate = counted.ok ? fundedEstimateNote(counted.funded_auxiliary) : null;
   }
 
   const firstParams = sizeKey && offsetKey ? { ...params, [sizeKey]: pageSize, [offsetKey]: 0 } : params;
   const first = await probe(planningSchedule, schedule.endpointId, firstParams);
-  if (!first.ok) return fail("funded_sample_unavailable");
+  if (!first.ok) return "refused" in first ? fail("funded_sample_unavailable") : { skip: "sample_unavailable", requestedConditions };
   const page = await deps.readPage(first.call_id);
   const seen = new Set<string>();
   const sampleRows = isObj(page) && Array.isArray(page.rows) ? page.rows.flatMap((item: unknown) => {
@@ -1013,10 +1093,14 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
     seen.add(id);
     return [{ ...item, id }];
   }) : [];
-  if (!sampleRows.length) return fail("no_step_served");
+  if (!sampleRows.length) return { skip: "no_step_served", requestedConditions };
+  const offer = heldOfferOf(held, heldLabels);
   if ((!first.has_more || first.next_cursor === null) && sampleRows.length < rows) {
     if (!understanding.accepts_available) {
-      return { kind: "question", question_ar: "تحب نسلّمك الموجود، ولا نوسّع البحث؟", options_ar: ["سلّمني الموجود", "وسّع البحث"], understanding, costUsd: cost.usd };
+      // D-0308 R1: with held values the widening option names them exactly and is persisted with its digest; with none the question is today's
+      return offer
+        ? { kind: "question", question_ar: "تحب نسلّمك الموجود، ولا نوسّع البحث؟", options_ar: ["سلّمني الموجود", offer.label], understanding, costUsd: cost.usd, fundedOffer: offer }
+        : { kind: "question", question_ar: "تحب نسلّمك الموجود، ولا نوسّع البحث؟", options_ar: ["سلّمني الموجود", "وسّع البحث"], understanding, costUsd: cost.usd };
     }
     rows = sampleRows.length;
     maxPages = pageSize === null ? 1 : Math.ceil(rows / pageSize);
@@ -1055,7 +1139,266 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
   plan.price = priceMissionByCode(stagePriceInputs(plan.stages), { settings, capPoints: cap });
   if (!funded(plan.price, await deps.availablePoints?.())) return fail("funded_wallet_or_cap");
   if (estimate) plan.notes_ar = [...(plan.notes_ar ?? []), estimate];
-  return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule };
+  // D-0308 R1: the card names the one value sent and the held ones, before any charge
+  const heldNote = offer ? heldNoteOf(sentLabels, heldLabels, customerSaidOf(input)) : null;
+  if (heldNote) plan.notes_ar = [...(plan.notes_ar ?? []), heldNote];
+  return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule, ...(offer ? { fundedOffer: offer } : {}) };
+}
+
+/** Arabic letters, digits and spaces folded the same way on both sides, so a quote is located in the customer's text whatever its spelling variant; positions are positions in the folded text. */
+export function foldForSpan(text: string): string {
+  let out = "";
+  let space = false;
+  for (const ch of String(text ?? "")) {
+    const code = ch.codePointAt(0)!;
+    if ((code >= 0x064b && code <= 0x065f) || code === 0x0670 || code === 0x0640 || (code >= 0x200b && code <= 0x200f) || code === 0xfeff) continue;
+    let c = ch;
+    if (code >= 0x0660 && code <= 0x0669) c = String(code - 0x0660);
+    else if (code >= 0x06f0 && code <= 0x06f9) c = String(code - 0x06f0);
+    else if ("أإآٱ".includes(ch)) c = "ا";
+    else if (ch === "ى") c = "ي";
+    else if (ch === "ة") c = "ه";
+    c = c.toLowerCase();
+    if (/\s/.test(c)) { if (!space && out !== "") out += " "; space = true; continue; }
+    space = false;
+    out += c;
+  }
+  return out.trimEnd();
+}
+
+/** Every [start, end) of a quote in the folded customer text; none for a quote of fewer than two letters. */
+function spansOf(text: string, quote: string): Array<[number, number]> {
+  const q = foldForSpan(quote).trim();
+  if (q.length < 2) return [];
+  const out: Array<[number, number]> = [];
+  for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + 1)) out.push([at, at + q.length]);
+  return out;
+}
+const overlaps = (a: [number, number], b: [number, number]): boolean => a[0] < b[1] && b[0] < a[1];
+
+/**
+ * D-0308 R1 (hard cap): THE FIRST PAID SEND CARRIES EXACTLY ONE VALUE PER ENUMERATED FILTER. The value sent is the first value of the option whose tie quotes words that code LOCATES in the customer's own text and
+ * that do NOT overlap words another filter's tie cites (no exception for identical quotes). Every other value of that filter is held. A filter with no such value → `untied` (the request hands over).
+ * Free-text filters (no verified vocabulary) are sent as given. Pure.
+ */
+export function tieFundedFilters(filters: Record<string, unknown>, ties: ReadonlyArray<FilterTie>, said: ReadonlyArray<string>, request: FundedRequestDescriptor, anchors: ReadonlyArray<string> = [],
+  /** D-0313 P0-2: the planner's own industry/topic words for the step (its title, topic and search terms); an industry value is admitted ONLY with a quote inside one of them */
+  industryAnchors: ReadonlyArray<string> = [],
+  /** D-0344: the conditions call's LOCATED (key, verified value, said): a fallback tie for a tool-choice value whose own tie is not located, ranked after the tool choice's own located ties */
+  conditionTies: ReadonlyArray<FilterTie> = []):
+  { sent: Record<string, unknown>; held: Record<string, string[]>; sentLabels: Record<string, string>; heldLabels: Record<string, string[]> } | { untied: string } {
+  const text = said.map(foldForSpan).join("\u0001");
+  const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+  const enumerated = (key: string) => Array.isArray(request.filterContract?.[key]?.values);
+  const located = ties.map((t) => ({ tie: t, spans: spansOf(text, t.said) }));
+  const folded = anchors.map((a) => foldForSpan(String(a ?? "")).trim()).filter(Boolean);
+  const sent: Record<string, unknown> = {};
+  const held: Record<string, string[]> = {};
+  const sentLabels: Record<string, string> = {};
+  const heldLabels: Record<string, string[]> = {};
+  const keys = Object.keys(filters).filter(enumerated);
+  const valuesOf = (key: string) => (Array.isArray(filters[key]) ? filters[key] as unknown[] : [filters[key]]).filter((v): v is string => typeof v === "string");
+  const anchored = (said: string) => { const q = foldForSpan(said).trim(); return q.length >= 2 && folded.some((a) => a.length >= 2 && (a.includes(q) || q.includes(a))); };
+  const industryFolded = industryAnchors.map((a) => foldForSpan(String(a ?? "")).trim()).filter((a) => a.length >= 2);
+  // D-0313 P0-2: an industry-specific tie: the quote sits INSIDE the understanding's own industry/topic words (never a generic quote such as «عايز»)
+  const insideIndustry = (said: string) => { const q = foldForSpan(said).trim(); return q.length >= 2 && industryFolded.some((a) => a.includes(q)); };
+  type Pick = { value: string; said: string; span: [number, number] };
+  // each filter's candidates, best first: a located quote anchored in the planner's own understanding of the step (its title, topic, country or search terms: a separate model answer), then any located
+  // quote; within each, the option's own order of values
+  const fallback = conditionTies.map((t) => ({ tie: t, spans: spansOf(text, t.said) }));
+  // D-0344: a value whose OWN tie (the tool choice's) is located never takes a conditions-call tie
+  const ownLocated = (key: string, v: string) => located.some((l) => l.tie.key === key && fold(l.tie.value) === fold(v) && l.spans.length > 0);
+  // D-0344: the conditions call's located tie for the SAME key and the SAME value (one of its verified values), after every own candidate of the filter
+  const fallbackOf = (key: string, admit: (said: string) => boolean): Pick[] => {
+    const out: Pick[] = [];
+    for (const v of valuesOf(key)) {
+      if (ownLocated(key, v)) continue;
+      for (const f of fallback) {
+        if (f.tie.key !== key || fold(f.tie.value) !== fold(v) || !admit(f.tie.said)) continue;
+        for (const span of f.spans) out.push({ value: v, said: f.tie.said.trim(), span });
+      }
+    }
+    return out;
+  };
+  const optionsOf = (key: string): Pick[] => {
+    const out: Pick[] = [];
+    if (CONDITION_KIND_OF_FILTER[key] === "industry") {
+      // no anchor, or no quote inside it: no industry is admitted (the request hands over with its industry condition kept)
+      for (const v of valuesOf(key)) for (const l of located) {
+        if (l.tie.key !== key || fold(l.tie.value) !== fold(v) || !insideIndustry(l.tie.said)) continue;
+        for (const span of l.spans) out.push({ value: v, said: l.tie.said.trim(), span });
+      }
+      return [...out, ...fallbackOf(key, insideIndustry)];
+    }
+    for (const pass of [true, false]) {
+      for (const v of valuesOf(key)) {
+        for (const l of located) {
+          if (l.tie.key !== key || fold(l.tie.value) !== fold(v) || anchored(l.tie.said) !== pass) continue;
+          for (const span of l.spans) out.push({ value: v, said: l.tie.said.trim(), span });
+        }
+      }
+    }
+    for (const pass of [true, false]) out.push(...fallbackOf(key, (said) => anchored(said) === pass));
+    return out;
+  };
+  // ONE value per filter, and no two sent values citing overlapping words: the first such assignment in the filters' order (a quote of unrelated words for one value, «موظف» inside the size's own
+  // words, never disqualifies another filter; a value that only shares another filter's words is never sent)
+  const candidates = keys.map(optionsOf);
+  const picks = new Map<string, Pick>();
+  const search = (i: number): boolean => {
+    if (i === keys.length) return true;
+    for (const option of candidates[i]) {
+      if ([...picks.values()].some((p) => overlaps(p.span, option.span))) continue;
+      picks.set(keys[i], option);
+      if (search(i + 1)) return true;
+      picks.delete(keys[i]);
+    }
+    return false;
+  };
+  if (!search(0)) return { untied: keys.find((k, i) => candidates[i].length === 0) ?? keys[0] };
+  for (const [key, value] of Object.entries(filters)) {
+    if (!enumerated(key)) { sent[key] = value; continue; }
+    const chosen = picks.get(key)!;
+    sent[key] = Array.isArray(value) ? [chosen.value] : chosen.value;
+    sentLabels[key] = chosen.said;
+    const rest = valuesOf(key).filter((v) => v !== chosen.value);
+    if (rest.length > 0) {
+      held[key] = rest;
+      heldLabels[key] = rest.map((v) => {
+        const label = ties.find((t) => t.key === key && fold(t.value) === fold(v))?.label_ar ?? "";
+        const checked = checkCustomerText(label, { maxChars: 40 });
+        return label.trim() !== "" && checked.issues.length === 0 && !/[A-Za-z]/.test(label) ? checked.text : PR5_COPY.HELD_VALUE_GENERIC;
+      });
+    }
+  }
+  return { sent, held, sentLabels, heldLabels };
+}
+
+/** D-0308 R1: the widening offer of the held values: its option names them exactly (the DESIGNER template), its digest binds that exact set. Null when nothing is held. */
+function heldOfferOf(held: Record<string, string[]>, labels: Record<string, string[]>): FundedOffer | null {
+  if (Object.keys(held).length === 0) return null;
+  const names = [...new Set(Object.keys(held).sort().flatMap((key) => labels[key] ?? []))];
+  return { label: fillCopy(PR5_COPY.B6_OPTION_WIDEN_HELD_TEMPLATE, { held: names.join("، ") }), held: structuredClone(held), digest: fundedOfferDigest(held) };
+}
+
+/** The card line: the one value sent (the customer's own words for it) and the held ones (their checked names). */
+function heldNoteOf(sentLabels: Record<string, string>, heldLabels: Record<string, string[]>, said: ReadonlyArray<string>): string | null {
+  const keys = Object.keys(heldLabels).sort();
+  const sentText = keys.map((k) => sentLabels[k]).filter(Boolean).join("، ");
+  const heldText = [...new Set(keys.flatMap((k) => heldLabels[k]))].join("، ");
+  return customerSafe(fillCopy(PR5_COPY.CARD_NOTE_HELD_INDUSTRIES_TEMPLATE, { sent: sentText, held: heldText }), 300, said);
+}
+
+/** D-0308 R1: the values the customer released by answering the persisted offer with its exact option text; null for any other answer or a changed offer. */
+function releasedOffer(input: LlmPlannerInput, request: FundedRequestDescriptor): Record<string, string[]> | null {
+  const offer = input.fundedOffer;
+  const answer = input.answer ?? null;
+  if (!offer || !answer || fundedOfferDigest(offer.held) !== offer.digest) return null;
+  const picked = answer.split(" | ").some((a) => foldForSpan(a) === foldForSpan(offer.label));
+  if (!picked) return null;
+  return canonicalFundedFilters(offer.held, request) as Record<string, string[]> | null;
+}
+
+/** The catalog's own names of a reviewed filter: its key and its column. */
+const conditionNamesOf = (key: string, request: FundedRequestDescriptor): string[] => {
+  const column = request.filterContract?.[key]?.column;
+  return [key, ...(typeof column === "string" && column ? [column] : [])];
+};
+
+/** The conditions the understanding itself states (D-0314): its country (the place filter) and its industry/topic (the industry filter), with no bound value of their own. */
+function understoodConditionsOf(step: UnderstoodStep, request: FundedRequestDescriptor): FundedCondition[] {
+  if (!request.filterBindings) return [];
+  const keyOf = (kind: string) => Object.keys(request.filterBindings!).find((k) => CONDITION_KIND_OF_FILTER[k] === kind);
+  const out: FundedCondition[] = [];
+  const place = step.country ? keyOf("location") : undefined;
+  if (place) out.push({ key: place, names: conditionNamesOf(place, request), values: [] });
+  const industry = (step.topic ?? "").trim() !== "" ? keyOf("industry") : undefined;
+  if (industry) out.push({ key: industry, names: conditionNamesOf(industry, request), values: [] });
+  return out;
+}
+
+/**
+ * D-0313 P0-1: THE ASKED CONDITIONS, read apart from the tool choice: one structured answer over the reviewed filters only. A condition is kept only when its words are located in the customer's own
+ * text; an enumerated value is kept only in its reviewed spelling. The understanding's own country is always a condition. Null when the answer is unreadable (the request hands over).
+ */
+async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodStep, request: FundedRequestDescriptor, deps: LlmPlannerDeps, cost: { usd: number }):
+  Promise<{ conditions: FundedCondition[]; unlocated: boolean; ties: FilterTie[] } | null> {
+  const keys = Object.keys(request.filterBindings ?? {});
+  if (keys.length === 0) return { conditions: [], unlocated: false, ties: [] };
+  const said = customerSaidOf(input);
+  const filters = Object.fromEntries(keys.map((key) => {
+    const values = request.filterContract?.[key]?.values;
+    return [key, { column: request.filterContract?.[key]?.column ?? null, ...(Array.isArray(values) ? { values } : { free_text: true }) }];
+  }));
+  const answer = await asker(deps, cost)(CONDITIONS_SYSTEM, JSON.stringify({ customer_words: said, filters }), { name: CONDITIONS_TOOL, description: "The conditions the customer stated, on the listed filters.", schema: conditionsSchema(keys) }, 1500);
+  if (!isObj(answer) || !Array.isArray(answer.conditions)) return null;
+  const text = said.map(foldForSpan).join("\u0001");
+  const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+  const out = new Map<string, FundedCondition>();
+  let unlocated = false;
+  // D-0320 item 4: a key with ANY mention whose words are not located keeps its identity but no value (sticky)
+  const rejected = new Set<string>();
+  // D-0344: each LOCATED condition's (key, verified value, said): the second tie source of tieFundedFilters
+  const ties: FilterTie[] = [];
+  for (const c of answer.conditions) {
+    if (!isObj(c) || typeof c.key !== "string" || !keys.includes(c.key)) return null;
+    // a condition whose words are not in the customer's text is never dropped silently: it is kept and the request hands over
+    const located = typeof c.said === "string" && spansOf(text, c.said).length > 0;
+    if (!located) { unlocated = true; rejected.add(c.key); }
+    const verified = request.filterContract?.[c.key]?.values;
+    const values = (Array.isArray(c.values) ? c.values : []).filter((v): v is string => typeof v === "string" && v.trim() !== "")
+      .flatMap((v) => (Array.isArray(verified) ? verified.filter((x) => fold(x) === fold(v)) : [v.trim()]));
+    if (located && Array.isArray(verified)) for (const value of values) ties.push({ key: c.key, value, said: (c.said as string).trim(), label_ar: "" });
+    const prior = out.get(c.key);
+    out.set(c.key, { key: c.key, names: conditionNamesOf(c.key, request), values: [...new Set([...(prior?.values ?? []), ...values])] });
+  }
+  for (const key of rejected) out.set(key, { key, names: conditionNamesOf(key, request), values: [], unverified: true });
+  for (const u of understoodConditionsOf(step, request)) if (!out.has(u.key)) out.set(u.key, u);
+  return { conditions: [...out.values()], unlocated, ties: ties.filter((t) => !rejected.has(t.key)) };
+}
+
+/** D-0330: the keys a funded search may not send (the ONE classification, sendableFilter). */
+const deniedKeysOf = (request: FundedRequestDescriptor, keys: Iterable<string>): string[] => [...keys].filter((key) => !sendableFilter(request, key));
+
+/** D-0327 Rule 2: a number in the customer's words (shared digit normalizer) other than ONE occurrence of the structured count. Numbers only: no words are read, no bounds are kept. */
+function numbersBeyondCount(said: ReadonlyArray<string>, total: number | null): boolean {
+  const numbers = said.flatMap((text) => (normalizeDigits(text).match(/\d+/g) ?? []).map(Number));
+  const at = typeof total === "number" && Number.isSafeInteger(total) && total > 0 ? numbers.indexOf(total) : -1;
+  if (at >= 0) numbers.splice(at, 1);
+  return numbers.length > 0;
+}
+
+/** D-0330: the non-sendable filters of the reviewed delivery rows (catalog marker only), each with its catalog names. */
+function reviewedDeniedFilters(): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const member of getValidatedAdditions().byId.values()) {
+    const request = member.contract?.role === "delivery" ? member.contract.request as FundedRequestDescriptor | undefined : undefined;
+    if (request?.filterBindings) for (const key of deniedKeysOf(request, Object.keys(request.filterBindings))) if (!out.has(key)) out.set(key, conditionNamesOf(key, request));
+  }
+  return out;
+}
+
+/** D-0327 Rule 3 / D-0330 point 4: a condition on a non-sendable filter keeps its identity with no value (unverified); with none listed and a number beyond the count in the customer's words, the size is added that way. */
+function deniedOnHandOver(input: LlmPlannerInput, step: UnderstoodStep | undefined, conditions: ReadonlyArray<FundedCondition>): FundedCondition[] {
+  const denied = reviewedDeniedFilters();
+  const out: FundedCondition[] = conditions.map((c) => (denied.has(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const } : c));
+  if (!out.some((c) => denied.has(c.key)) && numbersBeyondCount(customerSaidOf(input), step?.count.total ?? null)) {
+    const size = [...denied.keys()].find((key) => CONDITION_KIND_OF_FILTER[key] === "company_size");
+    if (size) out.push({ key: size, names: denied.get(size)!, values: [], unverified: true });
+  }
+  return out;
+}
+
+/** Every asked condition is bound: its filter is on the paid send and every value sent for it is one the customer asked for (at least one). */
+function conditionsBound(conditions: ReadonlyArray<FundedCondition>, sent: Record<string, unknown>, picked: Record<string, string[]>): boolean {
+  const fold = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+  return conditions.every((c) => {
+    // the values the customer picked on the widening offer are theirs too
+    const asked = [...(c.values ?? []), ...(picked[c.key] ?? [])].map(fold);
+    const v = sent[c.key];
+    const list = (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is string => typeof x === "string");
+    return asked.length > 0 && list.length > 0 && list.every((x) => asked.includes(fold(x)));
+  });
 }
 
 /** The verified spelling of every enumerated filter value (manifest `filterContract`); null when a key is unbound or a value is not one of the verified values. Free-text keys pass unchanged. */
@@ -1102,7 +1445,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   if (deps.accept && !deps.accept(u)) {
     const funded = await planFundedCompany(input, u, deps, cost);
     if (!("skip" in funded)) return funded;
-    return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip };
+    const kept = funded.requestedConditions ?? [];
+    return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip, ...(kept.length > 0 ? { requestedConditions: kept } : {}) };
   }
   deps.onUnderstanding?.(u);
   const say = async (line: string | null): Promise<void> => { if (line && deps.onProgress) await deps.onProgress(line).catch(() => undefined); };
@@ -3055,6 +3399,21 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): numb
   throw new Error(`unpriceable endpoint: ${endpoint.id}`);
 }
 
+/** True only when `b` is a code-built funded categorical stage whose catalog contract binds >=1 sendable filter verified per row via `result.filterFields`. */
+function isFundedCategoricalCheckedStage(b: BuiltStep): boolean {
+  if (b.mapCode !== "" || !b.option.endpoint.id) return false;
+  const contract = getValidatedAdditions().byId.get(b.option.endpoint.id)?.contract;
+  if (!contract || contract.role !== "delivery" || contract.dispatch !== "funded") return false;
+  const req = contract.request as FundedRequestDescriptor | undefined;
+  const res = contract.result as FundedResultDescriptor | undefined;
+  const filterKey = req?.filterKey;
+  if (!filterKey || !req?.filterContract || !res?.filterFields) return false;
+  const bound = b.option.params[filterKey];
+  if (!isObj(bound)) return false;
+  const keys = Object.keys(bound);
+  return keys.length > 0 && keys.every((k) => sendableFilter(req, k) && Object.hasOwn(res.filterFields!, k) && Boolean(res.filterFields![k]));
+}
+
 /** The plan in the shape every later part already reads (the card, the price, approval, the engine, the file, settlement). */
 export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
   const stages: PricedStage[] = [];
@@ -3119,7 +3478,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       topic: s.topic ?? "",
       brief: u.understanding_ar ?? "",
     };
-    const baseRelevance = askTopic ? (researchRelevanceOf(askTopic, textCols.length > 0 ? textCols : ["text"], criterionObj) ?? undefined) : undefined;
+    const textColumnsForRelevance = isFundedCategoricalCheckedStage(b) ? textCols : (textCols.length > 0 ? textCols : ["text"]);
+    const baseRelevance = askTopic ? (researchRelevanceOf(askTopic, textColumnsForRelevance, criterionObj) ?? undefined) : undefined;
     const relevance = baseRelevance
       ? {
           ...baseRelevance,

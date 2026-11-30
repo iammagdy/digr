@@ -15,7 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { anthropicPlannerModel } from "../../agent/src/llmPlanner/model";
-import { LLM_PLANNER_MODEL } from "../../agent/src/llmPlanner/run";
+import { LLM_PLANNER_MODEL, LLM_PLANNER_STATE_FILE } from "../../agent/src/llmPlanner/run";
 import { llmCostFromUsage, MODEL_PRICES } from "../../agent/src/llmCost";
 import { createFakeDriver } from "../../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../../agent/src/memoryStore";
@@ -25,7 +25,8 @@ import { loadTregCatalog } from "../../src/lib/treg/catalog";
 import { setValidatedAdditionsForTest, validateCatalogAdditions } from "../../src/lib/treg/blockList";
 
 /** The reviewed company rows the replay proves: test data until the activation PR ships them (the shipped manifest is empty). */
-export const REPLAY_MANIFEST = "tests/fixtures/company-tools/manifest-pr4.json";
+/** D-0330: the reviewed rows as shipped, with their categorical markers (the activation manifest stays empty until the activation PR). */
+export const REPLAY_MANIFEST = "data/treg/sellable_additions.json";
 import type { CallRecorder } from "../../src/lib/server/multiProvider/adapterTypes";
 import { fakeMoneyClient } from "../../tests/helpers/agentMoney";
 
@@ -44,23 +45,27 @@ export interface OracleRun {
   request: string;
   required: boolean;
   expect:
-    | { kind: "funded"; route: string; rows: number; filters?: Filters; accept?: Accept; params?: Record<string, string> }
+    | { kind: "funded"; route: string; rows: number; filters?: Filters; accept?: Accept; params?: Record<string, string>;
+        /** PR-5 (D-0308 R1): how many values of a key the paid send carries (exactly), the fewest held values of a key, values a key never sends, and values the sent ∪ held set must cover */
+        sentCount?: Record<string, number>; heldMin?: Record<string, number>; never?: Record<string, string[]>; cover?: Record<string, string[]> }
     | { kind: "handover"; reasons: string[] };
 }
 
 /** THE ORACLE: written before any run, independent of what the model answers. */
 export const ORACLE: OracleRun[] = [
+  // D-0328: R1–R5 stay a five-in-a-row FUNDED proof on the same request with no number (D-0327: a size request is never served by the paid route; R12 pins it)
   ...[1, 2, 3, 4, 5].map((n) => ({
-    id: `R${n}`, required: true, request: "عايز ٢٥ شركة برمجيات في مصر عدد موظفيها من ٥١ لـ ٢٠٠",
+    id: `R${n}`, required: true, request: "عايز ٢٥ شركة برمجيات في مصر",
     expect: { kind: "funded" as const, route: "getleadsio.companies.search", rows: 25,
-      filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] },
+      filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"] },
       // D-0300: «شركة برمجيات» is the customer's general word for software companies; custom-software firms are software companies.
-      accept: { industries: { required: ["Software Development"], allowed: ["Software Development", "IT System Custom Software Development"] } } },
+      accept: { industries: { required: ["Software Development"], allowed: ["Software Development", "IT System Custom Software Development"] } },
+      never: { industries: ["IT Services and IT Consulting"] } },
   })),
+  // D-0327: the revenue-with-digits request and the size request (R12) go to the old path with 0 funded sends
   ...[6, 7].map((n) => ({
     id: `R${n}`, required: false, request: "عايز ١٥ شركة خدمات مالية في السعودية في الرياض إيراداتها من ١٠ لـ ٥٠ مليون دولار",
-    expect: { kind: "funded" as const, route: "getleadsio.companies.search", rows: 15,
-      filters: { headquarters_countries: ["Saudi Arabia"], industries: ["Financial Services"], headquarters_cities: ["Riyadh"], revenue: ["$10M to <$50M"] } },
+    expect: { kind: "handover" as const, reasons: ["number_unexplained"] },
   })),
   ...[8, 9].map((n) => ({
     id: `R${n}`, required: false, request: "هات بيانات شركة stripe.com",
@@ -70,7 +75,36 @@ export const ORACLE: OracleRun[] = [
     id: `R${n}`, required: true, request: "عايز مديري التسويق في ١٠ شركات برمجيات في مصر",
     expect: { kind: "handover" as const, reasons: ["people_asked"] },
   })),
+  // PR-5 (D-0305, D-0306, D-0308 R1): REQUIRED single real runs
+  {
+    id: "R12", required: true, request: "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف",
+    // D-0327: the exact live wording carries a size → the old path, 0 funded sends
+    expect: { kind: "handover" as const, reasons: ["number_unexplained", "filter_denied"] },
+  },
+  {
+    id: "R13", required: true, request: "عايز ٢٥ شركة برمجيات وشركات خدمات مالية في مصر",
+    expect: { kind: "funded" as const, route: "getleadsio.companies.search", rows: 25,
+      filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"] },
+      accept: { industries: { required: [], allowed: ["Software Development", "Financial Services"] } },
+      sentCount: { industries: 1 }, heldMin: { industries: 1 }, cover: { industries: ["Software Development", "Financial Services"] } },
+  },
+  {
+    id: "R14", required: true, request: "عايز ٢٥ شركة تكنولوجيا في مصر",
+    expect: { kind: "funded" as const, route: "getleadsio.companies.search", rows: 25,
+      filters: { headquarters_countries: ["Egypt"], industries: [] },
+      accept: { industries: { required: [], allowed: FROZEN_INDUSTRIES() } },
+      sentCount: { industries: 1 }, heldMin: { industries: 1 } },
+  },
 ];
+
+/** The frozen industry vocabulary of the reviewed rows (the replay manifest): R14's sent value must be one of it. */
+function FROZEN_INDUSTRIES(root = process.cwd()): string[] {
+  try {
+    const manifest = JSON.parse(readFileSync(path.join(root, REPLAY_MANIFEST), "utf-8")) as { entries: Record<string, { contract?: { request?: { filterContract?: Record<string, { values?: string[] }> } } }> };
+    for (const entry of Object.values(manifest.entries)) { const values = entry.contract?.request?.filterContract?.industries?.values; if (Array.isArray(values)) return values; }
+  } catch { /* no vocabulary: R14 fails closed */ }
+  return [];
+}
 
 /** Keys whose values are free text: compared to the oracle, never to the frozen vocabulary. */
 const FREE_TEXT = new Set(["headquarters_cities", "domains"]);
@@ -193,7 +227,13 @@ export function fakeProvider(run: OracleRun, root = process.cwd()): FakeProvider
   const violations: string[] = [];
   const columns = readFileSync(path.join(root, COLUMNS_FIXTURE), "utf-8");
   const expected = run.expect.kind === "funded" ? run.expect : null;
-  const first = (key: string, fallback: string) => expected?.filters?.[key]?.[0] ?? fallback;
+  let sentFilters: Record<string, unknown> = {};
+  // the sample rows carry the values the paid send asked for (its first value of each filter), else the oracle's: a row never decides a verdict, the sent values do
+  const first = (key: string, fallback: string) => {
+    const sent = sentFilters[key];
+    const value = Array.isArray(sent) ? sent[0] : sent;
+    return typeof value === "string" ? value : expected?.filters?.[key]?.[0] ?? fallback;
+  };
   const row = (n: number) => ({
     org_domain: `replay-${n}.example`, co_name: `Replay company ${n}`, current_company_industry: first("industries", "Software Development"),
     employee_count_range: first("company_size", "51 to 200"), company_hq_country: first("headquarters_countries", "Egypt"),
@@ -211,6 +251,7 @@ export function fakeProvider(run: OracleRun, root = process.cwd()): FakeProvider
       if (endpoint === "getleadsio.companies.search.columns") return new Response(columns, { headers: { "x-treg-cost-micro": "0" } });
       if (endpoint === "getleadsio.companies.search.count") return json({ total_matching: 1500, synthetic: true });
       if (endpoint === "getleadsio.companies.search") {
+        sentFilters = params.filters && typeof params.filters === "object" ? params.filters as Record<string, unknown> : {};
         const limit = Math.min(Number(params.limit) || 10, 10);
         const offset = Number(params.offset) || 0;
         return new Response(JSON.stringify({ companies: Array.from({ length: limit }, (_, i) => row(offset + i)), has_more: true, next_offset: offset + limit }), { headers: { "x-treg-cost-micro": String(limit * 900) } });
@@ -231,6 +272,8 @@ export interface RunRecord {
   id: string; request: string; status: string | null; modelCalls: Array<{ tool: string; input: unknown; output: unknown; costUsd: number | null }>;
   fundedSkip: string | null; logs: string[]; providerSends: ProviderSend[]; violations: string[]; savedScope: unknown; plan: { endpoint: string | null; rows: number | null; fundedRecipe: number | null };
   usd: { actual: number; reserved: number }; verdict: { pass: boolean; failures: string[] };
+  /** PR-5 (D-0308 R1): the values held on the first paid send (the planner's persisted offer) */
+  held?: Record<string, string[]> | null;
 }
 
 type JsonModel = NonNullable<RunnerDeps["plannerModel"]>;
@@ -281,6 +324,8 @@ export async function replayOne(run: OracleRun, model: JsonModel, ledger: Campai
   const mission = store.missions.get(id)!;
   const [scopeFile] = await store.listFiles(id, "state/funded-plan");
   const savedScope = scopeFile ? JSON.parse((await store.getFile(id, scopeFile.name))!) : null;
+  const plannerState = await store.getFile(id, LLM_PLANNER_STATE_FILE).catch(() => null);
+  const held = (() => { try { return plannerState ? (JSON.parse(plannerState) as { fundedOffer?: { held?: Record<string, string[]> } }).fundedOffer?.held ?? null : null; } catch { return null; } })();
   const stage = mission.plan?.stages?.[0] as { endpoint_id?: string; planned_rows?: number; engine?: { funded_recipe_version?: number } } | undefined;
   const record: RunRecord = {
     id: run.id, request: run.request, status: mission.status ?? null, modelCalls,
@@ -289,6 +334,7 @@ export async function replayOne(run: OracleRun, model: JsonModel, ledger: Campai
     plan: { endpoint: stage?.endpoint_id ?? null, rows: stage?.planned_rows ?? null, fundedRecipe: stage?.engine?.funded_recipe_version ?? null },
     usd: { actual: ledger.runActualUsd, reserved: ledger.runReservedUsd },
     verdict: { pass: false, failures: [] },
+    held,
   };
   record.verdict = evaluate(run, record, store.events.filter((e) => e.mission_id === id).map((e) => e.counts as Record<string, number> | null));
   return record;
@@ -344,13 +390,31 @@ export function evaluate(run: OracleRun, record: Omit<RunRecord, "verdict">, eve
   if (expect.filters) {
     const order = funded.map((s) => s.endpoint);
     if (JSON.stringify(order) !== JSON.stringify(["getleadsio.companies.search.columns", "getleadsio.companies.search.count", expect.route])) failures.push(`sends ${JSON.stringify(order)}`);
-    const r = rawParams ? sameFilters(rawParams.filters, expect.filters, false, expect.accept) : null;
-    if (r) failures.push(`raw option: ${r}`);
+    // D-0308 R1: the raw option may propose values code then holds; every value SENT must come from it
+    const sentList = (sample[0]?.params.filters ?? {}) as Record<string, unknown>;
+    const rawFilters = (rawParams?.filters ?? {}) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(sentList)) {
+      const raw = (Array.isArray(rawFilters[key]) ? rawFilters[key] : [rawFilters[key]]) as unknown[];
+      for (const v of (Array.isArray(value) ? value : [value]) as unknown[]) if (!raw.some((x) => typeof x === "string" && typeof v === "string" && fold(x) === fold(v))) failures.push(`raw option: ${key} lacks ${String(v)}`);
+    }
     const s = sample[0] ? sameFilters(sample[0].params.filters, expect.filters, true, expect.accept) : "no sample";
     if (s) failures.push(`sample: ${s}`);
     if (sample[0] && (sample[0].params.offset !== 0 || typeof sample[0].params.limit !== "number")) failures.push("sample paging");
     const k = scopeParams ? sameFilters(scopeParams.filters, expect.filters, true, expect.accept) : "no scope params";
     if (k) failures.push(`saved scope: ${k}`);
+    const listOf = (filters: unknown, key: string): string[] => { const v = (filters as Record<string, unknown> | undefined)?.[key]; return (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is string => typeof x === "string"); };
+    for (const [key, n] of Object.entries(expect.sentCount ?? {})) {
+      if (listOf(sample[0]?.params.filters, key).length !== n) failures.push(`sent ${key} count ${listOf(sample[0]?.params.filters, key).length} ≠ ${n}`);
+      if (listOf(scopeParams?.filters, key).length !== n) failures.push(`saved ${key} count ${listOf(scopeParams?.filters, key).length} ≠ ${n}`);
+    }
+    for (const [key, n] of Object.entries(expect.heldMin ?? {})) if ((record.held?.[key] ?? []).length < n) failures.push(`held ${key} ${JSON.stringify(record.held?.[key] ?? [])} < ${n}`);
+    for (const [key, values] of Object.entries(expect.never ?? {})) {
+      for (const where of [listOf(sample[0]?.params.filters, key), listOf(scopeParams?.filters, key)]) if (where.some((v) => values.includes(v))) failures.push(`${key} sent a forbidden value ${JSON.stringify(where)}`);
+    }
+    for (const [key, values] of Object.entries(expect.cover ?? {})) {
+      const all = [...listOf(sample[0]?.params.filters, key), ...(record.held?.[key] ?? [])];
+      if (!values.every((v) => all.includes(v))) failures.push(`${key} sent ∪ held ${JSON.stringify(all)} does not cover ${JSON.stringify(values)}`);
+    }
   } else if (expect.params) {
     if (funded.length !== 1 || funded[0].endpoint !== expect.route) failures.push(`sends ${JSON.stringify(funded.map((s) => s.endpoint))}`);
     for (const [key, value] of Object.entries(expect.params)) {
@@ -373,7 +437,7 @@ export async function runCampaign(outDir: string, model: JsonModel, ledger: Camp
     const record = await replayOne(run, model, ledger, root);
     runs.push(record);
     writeFileSync(path.join(outDir, `${run.id}.json`), JSON.stringify(record, null, 1));
-    if (run.required && !record.verdict.pass) { stoppedAt = `${run.id}: required run failed`; break; }
+    // PR-5 (E2): a failed required run no longer stops the campaign (R11 must run); the caps still stop it, and the CLI exits 4 when any required run failed or did not run
   }
   const summary = {
     model: LLM_PLANNER_MODEL, caps: CAPS, stoppedAt, campaignActualUsd: ledger.campaignActualUsd, campaignReservedUsd: ledger.campaignReservedUsd, countTokenCalls: ledger.countCalls,
@@ -429,7 +493,12 @@ export async function runReplayCli(argv: string[], env: Record<string, string | 
   const out = await runCampaign(outDir, model, ledger);
   for (const r of out.runs) log(`${r.id} ${r.verdict.pass ? "PASS" : "FAIL"} usd=${r.usd.actual.toFixed(4)} reserved=${r.usd.reserved.toFixed(4)} ${r.verdict.failures.join("; ")}`);
   log(`total=${ledger.campaignActualUsd.toFixed(4)} reserved=${ledger.campaignReservedUsd.toFixed(4)} count_calls=${ledger.countCalls} stopped=${out.stoppedAt ?? "no"}`);
-  return 0;
+  return campaignExitCode(ORACLE, out.runs);
+}
+
+/** PR-5 (E1): 0 only when every required run ran and passed; 4 when a required run failed or never ran (a cap stop). */
+export function campaignExitCode(oracle: ReadonlyArray<OracleRun>, runs: ReadonlyArray<Pick<RunRecord, "id" | "verdict">>): number {
+  return oracle.filter((r) => r.required).every((r) => runs.find((x) => x.id === r.id)?.verdict.pass === true) ? 0 : 4;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

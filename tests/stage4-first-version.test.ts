@@ -80,8 +80,19 @@ describe("flag on: version 1 equals the delivered file", () => {
     const names = (r: typeof on) => [...r.store.files.keys()].map((k) => k.replace(r.missionId, "<mission>").replace(r.mission.job_id!, "<job>"))
       .filter((k) => !k.includes("/versions/") && !/\/(items|state|rows)\//.test(k))
       .map((k) => k.replace(/\/settlement\/candidate-[a-f0-9-]{36}\.xlsx$/, "/settlement/candidate.xlsx")
-        .replace(/\/sealed\/[a-f0-9]{64}\//, "/sealed/<sha>/")).sort();
+        .replace(/\/sealed\/[a-f0-9]{64}\//, "/sealed/<sha>/")
+        // the phase-spend journal names each claim with a generated key: normalize only that key
+        .replace(/\/phase-spend\/(planning|execution)\/[0-9a-f-]{36}\.(claim|receipt)\.json$/, "/phase-spend/$1/<key>.$2.json")).sort();
     expect(names(on)).toEqual(names(off));
+    // every claim keeps its own receipt in both runs (the pairing, not just the counts)
+    const pairs = (r: typeof on) => {
+      const keys = [...r.store.files.keys()].flatMap((k) => k.match(/\/phase-spend\/(planning|execution)\/([0-9a-f-]{36})\.(claim|receipt)\.json$/)?.slice(1) ?? []);
+      const claims = [...r.store.files.keys()].flatMap((k) => /\/phase-spend\/[a-z]+\/[0-9a-f-]{36}\.claim\.json$/.test(k) ? [k] : []);
+      for (const claim of claims) expect(r.store.files.has(claim.replace(/\.claim\.json$/, ".receipt.json")), claim).toBe(true);
+      return { claims: claims.length, entries: keys.length };
+    };
+    expect(pairs(on).claims).toBeGreaterThan(0);
+    expect(pairs(on)).toEqual(pairs(off));
   }, 120_000);
 
   it("a mission delivered twice (the settlement code run again) leaves version 1 as it was: create-only", async () => {

@@ -28,7 +28,7 @@ function fixture() {
   const verdict = validateCatalogAdditions({ version: 1, entries: [
     { endpoint: { ...common, id: delivery, name: "Synthetic delivery", inputs: [input], pagination: ["offset", "limit"], cost: paid },
       policy: "public", contract: { endpoint_id: delivery, role: "delivery", dispatch: "funded", serves: [capability], helpers: { count, schema },
-        request: { filterKey: "criteria", filterBindings: { country: "string" }, pageSizeKey: "limit", positionKey: "offset", minPageSize: 1, maxPageSize: 10 },
+        request: { filterKey: "criteria", filterBindings: { country: "string" }, filterContract: { country: { kind: "categorical" } }, pageSizeKey: "limit", positionKey: "offset", minPageSize: 1, maxPageSize: 10 },
         result: { rowsPath: "companies", identityKey: "domain", fields: ["domain", "name", "city"], morePath: "more", positionPath: "next", filterFields: { country: "country" } } } },
     { endpoint: { ...common, id: count, name: "Synthetic count", inputs: [input], cost: free },
       policy: "public", contract: { endpoint_id: count, role: "count", result: { countPath: "estimatedCount" } } },
@@ -82,6 +82,7 @@ async function replay(options: { rows?: number; balance?: number; unavailable?: 
           key: "companies", title_ar: "الشركات", platform: "companies", capability, deliver: true, count: { total: rows },
         }],
       } : tool.name === "tool_choice" ? { options: [{ endpoint_id: delivery, params: { criteria } }] }
+        : tool.name === "requested_conditions" ? { conditions: [] } // D-0314: the funded route's own conditions call (the request states none)
         : { fields: { id: ["domain"] }, extra: [{ key: "city", title_ar: "المدينة", path: ["city"] }] };
       return { input, costUsd: 0 };
     },

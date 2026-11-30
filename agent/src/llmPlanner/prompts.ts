@@ -214,3 +214,51 @@ export const UNDERSTAND_SCHEMA_NO_ASK: Record<string, unknown> = {
 };
 /** What the model is told when its «ask» named no missing essential input. */
 export const DECIDE_IT_AR_EN = "Your previous answer asked the customer a question but listed nothing in `missing`: the request is understood, so decide it. Use decision plan (or cannot when no tool of the index can serve it). State every choice or default in assumptions_ar; the customer changes it on the plan card. Put any detail of the data (a date, a format, a contact kind) in the plan's columns or assumptions, never in a question. Keep EVERYTHING the customer asked: every kind of item and every contact kind, answering people_of_companies as the request says; a worry about sensitivity or availability is not a reason to drop any of it, and what no source can give is said later by the plan as an unserved step, never by leaving it out of your answer.";
+
+/**
+ * DT-20261128-treg-company-tools PR-5 (D-0304 D1, D-0308 R1): THE FUNDED TOOL CHOICE ONLY. Each option ties every filter value it sends to the customer's own words, so code can send exactly one value per
+ * filter on the first paid send and hold the rest for the customer to pick. The ordinary schema and system above are unchanged (byte-identical for every other request).
+ */
+export const FUNDED_TIES_RULE = `- "filter_ties" (required): one entry for EVERY value you put in a filter: key = the filter name, value = that exact value, said = the SHORTEST exact words of the customer's message that ask for this value (copied character for character, never translated, never a word that belongs to another filter), label_ar = a short Arabic name of the value for the customer (no Latin letters). A value with no words of its own still gets an entry with said empty.`;
+export const TOOL_CHOICE_SYSTEM_FUNDED = `${TOOL_CHOICE_SYSTEM}\n${FUNDED_TIES_RULE}`;
+const FILTER_TIES_PROPERTY = {
+  type: "array",
+  description: "one entry per filter value you send: the customer's exact words for it and its Arabic name",
+  items: {
+    type: "object",
+    properties: { key: { type: "string" }, value: { type: "string" }, said: { type: "string" }, label_ar: { type: "string" } },
+    required: ["key", "value", "said", "label_ar"],
+  },
+};
+const ORDINARY_OPTION = ((TOOL_CHOICE_SCHEMA.properties as Record<string, { items: { properties: Record<string, unknown>; required: string[] } }>).options).items;
+export const TOOL_CHOICE_SCHEMA_FUNDED: Record<string, unknown> = {
+  ...TOOL_CHOICE_SCHEMA,
+  properties: {
+    ...(TOOL_CHOICE_SCHEMA.properties as Record<string, unknown>),
+    options: {
+      type: "array",
+      items: { ...ORDINARY_OPTION, properties: { ...ORDINARY_OPTION.properties, filter_ties: FILTER_TIES_PROPERTY }, required: [...ORDINARY_OPTION.required, "filter_ties"] },
+    },
+  },
+};
+
+/**
+ * DT-20261128-treg-company-tools PR-5 fix 1 (D-0313 P0-1): THE CONDITIONS THE CUSTOMER ASKED FOR, read once, separately from the tool choice (the funded route only). Code keeps a condition only when its words
+ * are in the customer's own text, and every kept condition must be bound to the paid send before any paid sample; the tool's inputs never decide which conditions were asked.
+ */
+export const CONDITIONS_TOOL = "requested_conditions";
+export const CONDITIONS_SYSTEM = `You list the conditions a customer's request puts on the companies they want, using ONLY the filters listed below (each with its allowed values when it has a fixed list). For every condition the customer stated: key = the filter it belongs to, values = the allowed value(s) that express exactly what the customer named (for a filter with a fixed list, copy values from that list; never add neighbouring values), said = the customer's exact words for it, copied character for character. List nothing the customer did not state (no defaults, no guesses). A request may state no condition.`;
+export const conditionsSchema = (keys: ReadonlyArray<string>): Record<string, unknown> => ({
+  type: "object",
+  properties: {
+    conditions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { key: { type: "string", enum: [...keys] }, values: { type: "array", items: { type: "string" } }, said: { type: "string" } },
+        required: ["key", "values", "said"],
+      },
+    },
+  },
+  required: ["conditions"],
+});

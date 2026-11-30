@@ -71,3 +71,41 @@ export const PEOPLE_UNAVAILABLE_AR = "تعذّر الوصول إلى مصدر ب
 export const SOURCES_FAILED_AR = "تعذّر الوصول إلى المصادر المناسبة لطلبك الآن، وليس لأن النتائج غير موجودة. لم نجهّز خطة ولم يُخصم منك شيء. جرّب الطلب مرة أخرى بعد قليل.";
 /** The sentence of a no-card end: the people sentence when the reason is about the people sources, the source-failure sentence when every source failed, else the class's own. */
 export const noCardSentenceAr = (v: { cls: RefusalClass; reason: string }): string => (v.cls === "internal" && /^people_sources_/.test(v.reason) ? PEOPLE_UNAVAILABLE_AR : v.cls === "internal" && v.reason === "sources_failed" ? SOURCES_FAILED_AR : refusalSentenceAr(v.cls as Exclude<RefusalClass, "needs_detail">));
+
+/**
+ * DT-20261128-treg-company-tools PR-5 CUSTOMER COPY (D-0306, D-0307, D-0308), keyed by the DESIGNER's copy ids (handoff customer-copy-v2.md / copy-v2.json). Code builds every customer string of the
+ * closed question, the widening offer and the people offer from these templates only: no catalog description and no raw catalog value is ever shown. `PLACEHOLDER` marks the ids the DESIGNER set does not cover yet.
+ */
+export const PR5_COPY = {
+  KINDS: { location: "البلد", city: "المدينة", industry: "مجال العمل", company_size: "حجم الشركة", count: "العدد" },
+  B6_QUESTION_TITLE_PARTIAL: "لقينا شركات ببعض الشروط المطلوبة، تحب نكمّل إزاي؟",
+  B6_QUESTION_TITLE_ALL_APPLIED: "لقينا شركات بالشروط اللي طلبتها، تحب نكمّل إزاي؟",
+  B6_OPTION_DELIVER_FOUND_BUTTON: "سلّمني الشركات اللي لقيتوها",
+  B6_OPTION_DELIVER_LOOKALIKE: ["سلّمني الشركات اللي لقيتوها (الخيار الأول)", "سلّمني الشركات اللي لقيتوها (الخيار الثاني)"],
+  B6_STATUS_APPLIED: "اتطبق",
+  B6_STATUS_UNCERTAIN: "مش متأكدين منه",
+  B6_OPTION_WIDEN_HELD_TEMPLATE: "وسّع لـ: {held}",
+  B6_OPTION_WIDEN_GENERIC: "وسّع البحث",
+  B6_OPTION_EDIT: "عدّل الطلب",
+  B6_OPTION_PEOPLE: "ضيف مسؤولي الشركات",
+  CARD_NOTE_HELD_INDUSTRIES_TEMPLATE: "بعتنا: {sent}، ونقدر نوسّع لـ: {held}.",
+  CARD_NOTE_PEOPLE_GENERIC: "لو حابب نضيف مسؤولي الشركات دي (زي المديرين أو أصحاب القرار)، عرفنا قبل ما توافق على الخطة.",
+  /** PLACEHOLDER (not in the DESIGNER set yet): a requested condition whose kind has no label of its own (revenue, websites). */
+  KIND_OTHER: "شرط تاني من طلبك",
+  /** PLACEHOLDER: the requested conditions are not known for this request (no structured answer named them). */
+  B6_OTHER_CONDITIONS_UNCERTAIN: "باقي الشروط اللي طلبتها: مش متأكدين منه",
+  /** PLACEHOLDER: a held value whose checked label failed the customer-text check. */
+  HELD_VALUE_GENERIC: "مجال قريب من طلبك",
+  /** PLACEHOLDER: the line of the closed question that names an option before its conditions. */
+  B6_OPTION_DETAIL_PREFIX: "{option}:",
+} as const;
+
+/** The condition kind of a filter of the reviewed company rows (their `filterContract` keys); null: no kind label of its own (shown with `KIND_OTHER`). */
+export const CONDITION_KIND_OF_FILTER: Readonly<Record<string, keyof typeof PR5_COPY.KINDS>> = {
+  headquarters_countries: "location",
+  headquarters_cities: "city",
+  industries: "industry",
+  company_size: "company_size",
+};
+
+export const fillCopy = (template: string, slots: Record<string, string>): string => template.replace(/\{(\w+)\}/g, (_m, key: string) => slots[key] ?? "");

@@ -10,8 +10,9 @@ import {
   type EndpointContract, type DriftOptions,
 } from "../src/lib/agentMission/capabilities/providerDrift";
 import { PARSERS } from "../src/lib/agentMission/sources";
+import { VALIDATED_ADDITIONS } from "../src/lib/treg/blockList";
 import {
-  createLiveFetcher, createOfflineFetcher, CONTEXTDEV_PARSER_ENUM, main, metadataUrls, renderReport, runProviderSync, storedAnswer, USED_WEB_CALLS, BASELINE_FILE_NAME,
+  createLiveFetcher, createOfflineFetcher, CONTEXTDEV_PARSER_ENUM, fundedRowDrift, main, metadataUrls, renderFundedDrift, renderReport, runProviderSync, storedAnswer, USED_WEB_CALLS, BASELINE_FILE_NAME,
   type Fetcher, type ProviderBaseline, type SyncInput,
 } from "../scripts/capabilities/sync-providers";
 
@@ -23,7 +24,10 @@ afterEach(() => { vi.unstubAllGlobals(); });
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(path.join(ROOT, p), "utf8");
 const sha = (p: string) => createHash("sha256").update(readFileSync(path.join(ROOT, p))).digest("hex");
-const registry = JSON.parse(read("data/capabilities/registry.json")) as RegistryArtifact;
+const committedRegistry = JSON.parse(read("data/capabilities/registry.json")) as RegistryArtifact;
+// the reviewed funded additions (PR-3) are not in the provider snapshot this baseline was built from; the drift sync covers the snapshot's TREG ids
+const fundedIds = committedRegistry.capabilities.filter((entry) => VALIDATED_ADDITIONS.byId.has(entry.id)).map((entry) => entry.id).sort();
+const registry: RegistryArtifact = { ...committedRegistry, capabilities: committedRegistry.capabilities.filter((entry) => !VALIDATED_ADDITIONS.byId.has(entry.id)) };
 const snapshot = (JSON.parse(read("data/treg/treg_catalog_sellable.json")) as { endpoints: Array<Record<string, any>> }).endpoints;
 const writeIds = new Set((JSON.parse(read("data/treg/treg_write_actions.json")) as Array<{ id: string }>).map((w) => w.id));
 const baseline = JSON.parse(read("data/capabilities/provider-metadata.json")) as ProviderBaseline;
@@ -358,6 +362,10 @@ describe("impact on the capabilities and the approved plans", () => {
 
 // ------------------------------------------------------------------------------------------------ 4. the whole sync on stored answers
 describe("the committed baseline and the pinned data", () => {
+  it("leaves out exactly the two reviewed funded delivery rows, never an ordinary id", () => {
+    expect(fundedIds).toEqual(["getleadsio.companies.enrich", "getleadsio.companies.search"]);
+    expect(fundedIds.every((id) => VALIDATED_ADDITIONS.byId.get(id)?.contract.role === "delivery")).toBe(true);
+  });
   it("the baseline covers exactly the registry's TREG ids and states its sources", () => {
     expect(baseline.version).toBe(1);
     expect(Object.keys(baseline.treg.contracts).sort()).toEqual(tregIds);
@@ -791,5 +799,56 @@ describe("the data-policy rules the sync uses", () => {
     const differing = tregIds.filter((id) => baseline.treg.contracts[id].policy !== policy.endpoints[id]);
     // a difference can only come from a live descriptive field that changed (name, summary, scope); it is shown, never hidden
     expect(differing.length).toBeLessThan(tregIds.length * 0.05);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ PR-5 (E4): the reviewed company rows and their frozen vocabulary
+describe("PR-5 drift coverage of the reviewed company rows", () => {
+  const manifest = JSON.parse(read("data/treg/sellable_additions.json")) as { entries: Record<string, { endpoint: Record<string, any>; contract: Record<string, any> }> };
+  const rowIds = Object.values(manifest.entries).map((e) => String(e.endpoint.id)).sort();
+  /** TREG's public answer for a row, built from the reviewed endpoint itself (a row that did not change). */
+  const liveOf = (e: Record<string, any>, inputs?: Array<Record<string, any>>) => JSON.stringify({ endpoint: { id: e.id, provider: e.provider, capability: e.capability, input: { body: Object.fromEntries((inputs ?? e.inputs ?? []).map((i: Record<string, any>) => [i.name, { type: i.type, required: Boolean(i.required) }])) }, cost: e.cost, list_path: e.list_path, cursor_path: e.cursor_path, item_fields: e.item_fields } });
+  const fetcher = (over: Record<string, () => { ok: true; status: number; text: string } | { ok: false; error: string }> = {}): Fetcher => async (url) => {
+    const id = decodeURIComponent(url.split("/catalog/endpoints/")[1] ?? "");
+    if (over[id]) return over[id]() as never;
+    const entry = Object.values(manifest.entries).find((e) => e.endpoint.id === id);
+    return (entry ? { ok: true, status: 200, text: liveOf(entry.endpoint) } : { ok: true, status: 404, text: JSON.stringify({ detail: { error: "unknown endpoint x" } }) }) as never;
+  };
+  const search = Object.values(manifest.entries).find((e) => e.contract.role === "delivery" && e.contract.request?.filterContract)!;
+
+  it("checks every reviewed row through the same public metadata address only", async () => {
+    const asked: string[] = [];
+    const base = fetcher();
+    await fundedRowDrift(manifest.entries, async (url) => { asked.push(url); expect(isMetadataUrl(url)).toBe(true); return base(url); });
+    expect(asked.map((u) => decodeURIComponent(u.split("/catalog/endpoints/")[1])).sort()).toEqual(rowIds);
+  });
+
+  it("an unchanged row reports nothing", async () => {
+    const d = await fundedRowDrift(manifest.entries, fetcher());
+    expect(d).toEqual({ changes: [], failed: [], values: [] });
+  });
+
+  it("a renamed input of a reviewed row is flagged as breaking", async () => {
+    const e = search.endpoint;
+    const renamed = (e.inputs as Array<Record<string, any>>).map((i, n) => (n === 0 ? { ...i, name: `${i.name}_renamed` } : i));
+    const d = await fundedRowDrift(manifest.entries, fetcher({ [e.id]: () => ({ ok: true, status: 200, text: liveOf(e, renamed) }) }));
+    expect(d.changes.filter((c) => c.id === e.id && BREAKING_KINDS.has(c.kind)).length).toBeGreaterThan(0);
+    expect(renderFundedDrift(d)).toContain("**breaking**");
+  });
+
+  it("a removed row («unknown endpoint») is flagged; a failed read is unverified, never removed", async () => {
+    const e = search.endpoint;
+    const gone = await fundedRowDrift(manifest.entries, fetcher({ [e.id]: () => ({ ok: true, status: 404, text: JSON.stringify({ detail: { error: "unknown endpoint" } }) }) }));
+    expect(gone.changes.some((c) => c.id === e.id && c.kind === "removed")).toBe(true);
+    const down = await fundedRowDrift(manifest.entries, fetcher({ [e.id]: () => ({ ok: false, error: "timeout" }) }));
+    expect(down.changes.some((c) => c.id === e.id)).toBe(false);
+    expect(down.failed).toEqual([{ id: e.id, why: "timeout" }]);
+  });
+
+  it("a saved values answer: a value added or removed from a frozen list is reported (offline, no request)", async () => {
+    const frozen = search.contract.request.filterContract.industries.values as string[];
+    const saved = { industries: { values: [...frozen.slice(1), "A New Industry"] }, company_size: { values: search.contract.request.filterContract.company_size.values } };
+    const d = await fundedRowDrift(manifest.entries, fetcher(), saved);
+    expect(d.values).toEqual([{ id: search.endpoint.id, key: "industries", added: ["A New Industry"], removed: [frozen[0]] }]);
   });
 });

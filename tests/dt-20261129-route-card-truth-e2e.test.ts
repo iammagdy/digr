@@ -85,7 +85,8 @@ import { ORACLE, PROVIDER_BASE, REPLAY_MANIFEST, SYNTHETIC_PROVIDER_TOKEN, admit
 
 const MAPS_UNDERSTANDING = JSON.parse(readFileSync(new URL("./fixtures/route-card/r1-understanding-maps.json", import.meta.url), "utf8"));
 const FUNDED_R1 = ORACLE.find((run) => run.id === "R1")!;
-const FILTERS = { headquarters_countries: ["Egypt"], industries: ["Software Development"], company_size: ["51 to 200"] };
+// D-0364 R1: the request (FUNDED_R1, «عايز ٢٥ شركة برمجيات في مصر») states no size, so no size is in the funded filters or the conditions answer (a paid search never sends a size the customer never wrote, D-0330)
+const FILTERS = { headquarters_countries: ["Egypt"], industries: ["Software Development"] };
 const TERMS = { kind: ["company", "business", "organization"], conditions: [{ name: "industry", synonyms: ["sector", "category"] }, { name: "country", synonyms: ["location", "region"] }] };
 const MODEL_LINE = "النطاق الجغرافي هو مصر كلها دون تحديد مدينة";
 const routeAnswer = (choice: "current" | "offered") => ({ choice: choice === "offered" ? "A" : "current", why: "test", understanding_ar: choice === "offered" ? "قائمة بخمس وعشرين شركة برمجيات في مصر." : "", assumptions_ar: choice === "offered" ? [MODEL_LINE] : [] });
@@ -102,7 +103,7 @@ function fakeApi(script: { route: "current" | "offered"; audit?: unknown; outage
     const answer: unknown = keys.includes("decision") ? MAPS_UNDERSTANDING
       : keys.includes("kind") ? TERMS
       : keys.includes("choice") ? routeAnswer(script.route)
-        : keys.length === 1 && keys[0] === "conditions" ? { conditions: [{ key: "headquarters_countries", values: ["Egypt"], said: "مصر" }, { key: "industries", values: ["Software Development"], said: "برمجيات" }, { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ ٢٠٠" }] } // (only a branch that has the conditions call, #735's; unused on main)
+        : keys.length === 1 && keys[0] === "conditions" ? { conditions: [{ key: "headquarters_countries", values: ["Egypt"], said: "مصر" }, { key: "industries", values: ["Software Development"], said: "برمجيات" } ] } // (only a branch that has the conditions call, #735's; unused on main)
         : keys.includes("claim_lines") ? (script.outage ? "not an answer" : (script.audit ?? UNBACKED))
           : keys.includes("options") ? { options: [{ endpoint_id: "getleadsio.companies.search", params_json: JSON.stringify({ filters: FILTERS, limit: 5000 }), cursor_input: "offset" }] }
             : { fields: { id: ["org_domain"], name: ["co_name"] }, extra: [] };

@@ -1,10 +1,15 @@
+import { operationOfCapability } from "../../src/lib/agentMission/capabilities";
 import platformHostsRaw from "../../data/capabilities/platform-hosts.json";
 import { PEOPLE_OF_COMPANY_CAPABILITIES } from "../../src/lib/agentMission/childSources";
 import { isContactSource, requestWantsContacts } from "../../src/lib/agentMission/contacts";
 import { firstSentenceAr, validateAndPricePlan, type PricedPlan, type SavedEndpointCallDetail } from "../../src/lib/agentMission/plan";
 import { askedTextOf } from "../../src/lib/agentMission/requestContract";
+import { normalizeDigits } from "../../src/lib/arabicDigits";
 import { namesRoleAr, neutralPeopleTitleAr, roleDefOf, roleOfNoun, titleRoleVerdict, titleTierOf, type RoleKey } from "../../src/lib/agentMission/roles";
 import { checkCustomerText } from "../../src/lib/agentMission/text";
+import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../src/lib/agentMission/refusal";
+import { customerMissionView } from "../../src/lib/agentMission/customerView";
+import { paramsSignature } from "./gateway";
 import { planStageIssues, type CapabilityDiscovery } from "../../src/lib/agentMission/capabilities";
 import { FIELD_LABEL_AR, uncoveredFields, usefulFieldsOfPage, type FieldClass, type SourceField } from "../../src/lib/agentMission/fields";
 import { requestNamesSector } from "../../src/lib/agentMission/entities";
@@ -18,6 +23,9 @@ import { codeRunPath, parentBinding, type CodeRun } from "./engine/spec";
 import type { SandboxResult } from "./sandbox";
 import { readRunState, updateRunState } from "./runState";
 import type { AgentStore, CallRow, MissionRecord } from "./types";
+
+/** D-0364: a saved call can back a companies option or card only when its catalog operation is a companies search (the same operation check as tools.ts bestCandidateIsCompaniesSearch). */
+const isCompaniesSearchEndpoint = (endpointId: string, catalog: TregCatalog): boolean => operationOfCapability(catalog.byId.get(endpointId)?.capability) === "companies.discover";
 
 export const PLAIN_PEOPLE_FALLBACK_QUESTION_AR =
   "لقينا الشركات، بس بيانات المديرين في العينة مش كفاية. تحب نكمّل بالشركات بس، ولا نحاول تاني؟";
@@ -700,6 +708,12 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
   understoodCompanies?: UnderstoodCompaniesSummary;
   understoodPeople?: UnderstoodPeopleSummary;
   peopleRoleTitleAr?: string | null;
+  /** D-0306 B2 (ii), D-0308 R3: the planner proved a company-only request: a saved people candidate or a discovery people stage never makes the people «requested». */
+  companyOnlyIntent?: boolean;
+  /** D-0306 B6: the closed question was answered without picking a saved call: no companies-only card from saved calls. */
+  recoveryChoiceUnpicked?: boolean;
+  /** D-0308 R2: the customer picked this saved company call in the closed question: the companies-only plan is built from THIS call, and its conditions note is mandatory. */
+  selectedCompanyCall?: { callId: string; noteAr: string; applied: string[]; waived: string[] };
   runSandbox: (code: string, inputs: Record<string, unknown>) => Promise<SandboxResult>;
   loadEvidenceMap: (stagesList: Array<Record<string, unknown>>) => Promise<Map<string, string | null>>;
   makeLookup: (evMap: Map<string, string | null>) => Parameters<typeof validateAndPricePlan>[1];
@@ -708,7 +722,8 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
   inspection?: SavedEvidenceInspection;
   log?: (line: string) => void;
 }): Promise<RecoveryResult> {
-  const { mission, store, catalog, access, capabilities, gateway, forceCompaniesOnly, isRecoveryRetry, callParams, codeRuns, stagesIn = [], summaryHint, assumptionsHint, understoodCompanies, understoodPeople, peopleRoleTitleAr, runSandbox, loadEvidenceMap, makeLookup, finalizePlan, log } = params;
+  const { mission, store, catalog, access, capabilities, gateway, isRecoveryRetry, callParams, codeRuns, stagesIn = [], summaryHint, assumptionsHint, understoodCompanies, understoodPeople, peopleRoleTitleAr, runSandbox, loadEvidenceMap, makeLookup, finalizePlan, log, companyOnlyIntent, selectedCompanyCall } = params;
+  const forceCompaniesOnly = params.forceCompaniesOnly || Boolean(selectedCompanyCall);
   let calls = params.calls;
   let inspection = params.inspection ?? await inspectSavedCompanyAndPeople({ mission, store, catalog, calls, callParams, stagesIn });
 
@@ -733,12 +748,13 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
   );
   const companiesOnlyAfterAnswer =
     Boolean(forceCompaniesOnly) ||
-    (hasAnswer && !isRecoveryRetry && !isPeopleRetryChoice(mission.answer_text) && !understoodPeople && !proposalHasChild);
+    (hasAnswer && !params.recoveryChoiceUnpicked && !isRecoveryRetry && !isPeopleRetryChoice(mission.answer_text) && !understoodPeople && !proposalHasChild);
   // Discover validated stages + eligible endpoints FROM capability discovery when enabled
   const discoveryPeopleStage = capabilities
     ? capabilities.stages.find((s) => s.stage.operation === "people.discover" && s.stage.parentKey !== null) ?? null
     : null;
-  const peopleRequested = !companiesOnlyAfterAnswer && (Boolean(understoodPeople) || Boolean(discoveryPeopleStage) || inspection.peopleCandidates.length > 0);
+  // D-0306 B2 (ii): after a planner that PROVED company-only intent, the people are requested only by its understanding (never by a saved people candidate or a discovery people stage)
+  const peopleRequested = !companiesOnlyAfterAnswer && (companyOnlyIntent === true ? false : (Boolean(understoodPeople) || Boolean(discoveryPeopleStage) || inspection.peopleCandidates.length > 0));
   if (!peopleRequested && !companiesOnlyAfterAnswer) return finishDiag("none", "not_people_request");
   const discoveryRootStage = capabilities
     ? (discoveryPeopleStage?.stage.parentKey
@@ -764,8 +780,10 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
 
   let seq = params.outSeq;
   const buildCompaniesOnlyPlan = async (noteAr?: string): Promise<RecoveryResult | null> => {
-    const allowedCompanies = usableCompanies.filter((co) => co.rawJson !== null && isStageAllowed(co.endpointId, catalog, access) && (!eligibleRootIds || eligibleRootIds.has(co.endpointId)));
-    const coCandidate = allowedCompanies[0];
+    // D-0364 R3(c): the selected (or default) call backs a priced companies card only when it is a companies search by the catalog operation: never a jobs-backed card or hold
+    const allowedCompanies = usableCompanies.filter((co) => co.rawJson !== null && isStageAllowed(co.endpointId, catalog, access) && (!eligibleRootIds || eligibleRootIds.has(co.endpointId)) && isCompaniesSearchEndpoint(co.endpointId, catalog));
+    // D-0308 R2: the customer's chosen call, never another one that looks like it
+    const coCandidate = selectedCompanyCall ? allowedCompanies.find((co) => co.callId === selectedCompanyCall.callId) : allowedCompanies[0];
     if (!coCandidate) return null;
     const rawCoText = typeof coCandidate.rawJson === "string" ? coCandidate.rawJson : JSON.stringify(coCandidate.rawJson);
     const coFields = usefulFieldsOfPage(rawCoText);
@@ -841,6 +859,8 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
       ...makeLookup(evMap),
       peopleEstimate: undefined,
       understoodPeople: undefined,
+      // this builder states the people step as unserved itself (as before PR-5): the implied-people offer of the agent's own proposals does not apply here
+      companyOnlyIntent: undefined,
       childStepSources: () => [],
     };
     const checked = validateAndPricePlan(
@@ -853,7 +873,8 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
       },
       coLookup,
     );
-    const chosenChecked = checked.ok || !noteAr
+    // D-0308 R2: a chosen call's conditions note is never dropped to pass the check (no note-less card): no plan, and the caller asks the same closed question again
+    const chosenChecked = checked.ok || !noteAr || selectedCompanyCall
       ? checked
       : validateAndPricePlan(
           {
@@ -873,6 +894,12 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
       log?.(`company_people_recovery_co_finalize_failed ${mission.id} ${(fin.issues ?? fin.advice ?? []).slice(0, 3).join("; ")}`);
       return null;
     }
+    if (selectedCompanyCall) {
+      // the executable recipe carries the conditions the chosen call applied and, explicitly, the ones it waived
+      const root = fin.plan.stages.find((st) => st.key === rootStageKey) ?? fin.plan.stages[0];
+      if (!root || !(fin.plan.assumptions_ar ?? []).includes(selectedCompanyCall.noteAr)) return null;
+      root.recovery_conditions = { call_id: selectedCompanyCall.callId, applied: [...selectedCompanyCall.applied], waived: [...selectedCompanyCall.waived] };
+    }
     clearDiag();
     return { kind: "plan", plan: fin.plan, outSeq: seq };
   };
@@ -886,7 +913,7 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
   };
 
   if (companiesOnlyAfterAnswer) {
-    const coPlan = await buildCompaniesOnlyPlan();
+    const coPlan = await buildCompaniesOnlyPlan(selectedCompanyCall?.noteAr);
     if (coPlan) return coPlan;
     return finishDiag("none", "companies_only_no_company_evidence");
   }
@@ -1285,4 +1312,208 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
       ? lastFailReason
       : lastFailReason;
   return finishDiag("none", finalReason, collectedIssueCodes, collectedCapIssues);
+}
+
+/* ───────────── DT-20261128-treg-company-tools PR-5 (D-0306 B6, D-0307, D-0308 R2): THE CLOSED QUESTION INSTEAD OF «تعذّر» ───────────── */
+
+/** The conditions the customer asked for, as the funded tool choice mapped them onto the reviewed company filters (manifest keys and their catalog column names). Written by the planner run. */
+export const REQUESTED_CONDITIONS_PATH = "state/requested-conditions.json";
+/** The closed question this planning asked, with each option's exact (normalized) text and the saved call it selects. */
+export const RECOVERY_CHOICE_PATH = "state/recovery-choice.json";
+
+export interface RequestedCondition {
+  /** the filter key of the reviewed company rows (`filterContract`) */
+  key: string;
+  /** the catalog's own names of that condition: the key itself and its catalog column */
+  names: string[];
+  /** D-0313 P0-3: the value(s) the customer asked for (reviewed spelling); absent or empty: the status can never be «اتطبق» */
+  values?: string[];
+  /** D-0320 item 4: asked, but its value was not proven (the planner rejected its mapping): never «اتطبق», whatever a call sent */
+  unverified?: boolean;
+}
+export interface RecoveryChoiceOption {
+  label: string;
+  kind: "deliver" | "people" | "edit";
+  callId?: string;
+  endpointId?: string;
+  applied?: string[];
+  waived?: string[];
+  noteAr?: string;
+}
+export interface RecoveryChoice { version: 1; question: string; options: RecoveryChoiceOption[]; digest: string; understoodCompanies?: UnderstoodCompaniesSummary }
+
+/** The input names of a call's own wire params (nested objects walked; "_" keys and empty values are not on the wire). */
+export function wireInputNamesOf(params: Record<string, unknown> | null | undefined): Set<string> {
+  const out = new Set<string>();
+  const filled = (v: unknown): boolean => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0)
+    && !(typeof v === "object" && !Array.isArray(v) && Object.values(v as Record<string, unknown>).every((x) => !filled(x)));
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== "object" || Array.isArray(node)) return;
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (k.startsWith("_") || !filled(v)) continue;
+      out.add(k.toLowerCase());
+      walk(v);
+    }
+  };
+  walk(params ?? {});
+  return out;
+}
+
+/**
+ * D-0313 P0-3: «اتطبق» only when THIS call's own comparator for the condition (its wire input the catalog names for it) holds exactly the requested value(s): every value it sends matches a requested
+ * value (the same letters and digits, or the same numbers in the same order: «51-200» = «51 to 200», never «201-500»). No such input, two inputs for it, an exclusion beside it, an unknown requested
+ * value or any other value → «مش متأكدين منه». No comparison with other calls.
+ */
+export const conditionAppliedBy = (params: Record<string, unknown> | null | undefined, condition: RequestedCondition): boolean => {
+  // D-0320 item 4: a rejected mapping is never proof
+  if (condition.unverified === true) return false;
+  const wanted = (condition.values ?? []).filter((v) => typeof v === "string" && v.trim() !== "");
+  if (wanted.length === 0) return false;
+  const names = new Set(condition.names.map((n) => n.toLowerCase()));
+  const found: unknown[] = [];
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== "object" || Array.isArray(node)) return;
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (k.startsWith("_")) continue;
+      if (names.has(k.toLowerCase())) found.push(v); else walk(v);
+    }
+  };
+  walk(params ?? {});
+  if (found.length !== 1) return false;
+  const sent = comparatorValuesOf(found[0]);
+  return sent !== null && sent.length > 0 && sent.every((v) => wanted.some((w) => sameConditionValue(v, w)));
+};
+/** D-0317 P0-B: the reviewed positive comparators (the provider wire operators that keep ONLY the listed values). */
+const POSITIVE_COMPARATORS: ReadonlySet<string> = new Set(["include", "equals"]);
+/**
+ * The values one comparator keeps: a bare scalar or list (equality), or an object whose ONLY non-empty entry is a reviewed positive comparator (include/equals) holding a list or a scalar.
+ * D-0317 P0-B: the operator is read: an exclusion-only object, an unknown operator, mixed operators, a range object or nested filters are ambiguous → null («مش متأكدين منه»).
+ */
+function comparatorValuesOf(node: unknown): string[] | null {
+  const scalar = (v: unknown): v is string | number => typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
+  if (scalar(node)) return [String(node)];
+  if (Array.isArray(node)) return node.every(scalar) ? node.map(String) : null;
+  if (!node || typeof node !== "object") return null;
+  const lists = Object.entries(node as Record<string, unknown>).filter(([, v]) => !(Array.isArray(v) && v.length === 0) && v !== null && v !== undefined && v !== "");
+  if (lists.length !== 1 || !POSITIVE_COMPARATORS.has(lists[0][0].toLowerCase())) return null;
+  const kept = lists[0][1];
+  if (scalar(kept)) return [String(kept)];
+  if (!Array.isArray(kept) || !kept.every(scalar)) return null;
+  return (kept as Array<string | number>).map(String);
+}
+const digitsOf = (text: string): string => normalizeDigits(text);
+const lettersAndDigits = (text: string): string => digitsOf(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+const numbersIn = (text: string): string[] => digitsOf(text).match(/\d+/g) ?? [];
+/** The same value: the same letters and digits, or (when both carry numbers) the same numbers in the same order. */
+export const sameConditionValue = (a: string, b: string): boolean => {
+  if (lettersAndDigits(a) !== "" && lettersAndDigits(a) === lettersAndDigits(b)) return true;
+  const na = numbersIn(a), nb = numbersIn(b);
+  return na.length > 0 && na.length === nb.length && na.every((n, i) => Number(n) === Number(nb[i]));
+};
+
+const kindLabelOf = (key: string): string => {
+  const kind = CONDITION_KIND_OF_FILTER[key];
+  return kind ? PR5_COPY.KINDS[kind] : PR5_COPY.KIND_OTHER;
+};
+
+/** The per-option detail line: EVERY requested condition with this call's own status (or the line saying the conditions are not known). */
+export function conditionsDetailLineOf(params: Record<string, unknown> | null | undefined, conditions: ReadonlyArray<RequestedCondition>): { line: string; applied: string[]; waived: string[] } {
+  if (conditions.length === 0) return { line: PR5_COPY.B6_OTHER_CONDITIONS_UNCERTAIN, applied: [], waived: [] };
+  const applied: string[] = [];
+  const waived: string[] = [];
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const c of conditions) {
+    const ok = conditionAppliedBy(params, c);
+    (ok ? applied : waived).push(c.key);
+    const part = `${kindLabelOf(c.key)}: ${ok ? PR5_COPY.B6_STATUS_APPLIED : PR5_COPY.B6_STATUS_UNCERTAIN}`;
+    if (!seen.has(part)) { seen.add(part); parts.push(part); }
+  }
+  return { line: parts.join(" · "), applied, waived };
+}
+
+/** The answer endpoint's own normalization of a customer's answer (customerActions.answerForCustomer). */
+export const normalizeAnswerText = (text: unknown): string => String(text ?? "").replace(/\s+/g, " ").trim();
+
+/**
+ * The option texts EXACTLY as the customer's card shows and sends them: rendered by the real customer view (customerMissionView) of a question with these options, then normalized as the answer endpoint does.
+ * Null when the view drops or merges an option (an option the customer cannot press, or two that would read the same).
+ */
+export function renderedOptionsOf(mission: MissionRecord, question: string, labels: ReadonlyArray<string>): string[] | null {
+  const view = customerMissionView({ mission: { ...mission, status: "needs_input", question_ar: question, plan: null, plan_public: { question_options: [...labels] } } as never, requestText: mission.request_text, events: [] });
+  const shown = view.questionOptionsAr.map(normalizeAnswerText);
+  if (shown.length !== labels.length || new Set(shown).size !== shown.length || shown.some((x) => x === "")) return null;
+  return shown;
+}
+
+/**
+ * D-0306 B6 + D-0308 R2: the closed question a companies request gets instead of a refusal. One option per usable saved company call (max 2, in call order), each with a detail line in the question body
+ * headed by its exact button text; the generic people offer when the parser implied people (D-0307); and «عدّل الطلب». Null when no usable saved company call exists (the caller keeps its honest end).
+ */
+export function buildRecoveryChoice(input: {
+  mission: MissionRecord;
+  inspection: SavedEvidenceInspection;
+  calls: ReadonlyArray<CallRow>;
+  callParams: ReadonlyMap<string, Record<string, unknown>>;
+  conditions: ReadonlyArray<RequestedCondition>;
+  catalog: TregCatalog;
+  access: AccountAccess;
+  peopleOffer: boolean;
+  understoodCompanies?: UnderstoodCompaniesSummary;
+  /** counter (e): with NO usable saved company call, the honest sentence of the end (empty source, sources failed, not served) heads the question and only closed alternatives follow; absent: null */
+  honestAr?: string;
+}): RecoveryChoice | null {
+  const usable = input.inspection.companyCandidates
+    // D-0364 R3(b): EACH option is a companies search by the catalog operation (a jobs call next to a real companies search is never offered as companies)
+    .filter((c) => c.usable && c.rawJson !== null && isStageAllowed(c.endpointId, input.catalog, input.access) && isCompaniesSearchEndpoint(c.endpointId, input.catalog))
+    .sort((a, b) => a.callId.localeCompare(b.callId))
+    .slice(0, 2);
+  if (usable.length === 0 && !input.honestAr) return null;
+  const deliver = usable.map((c, i) => {
+    const row = input.calls.find((r) => r.id === `${input.mission.id}:${c.callId}`);
+    const params = input.callParams.get(c.callId) ?? (row?.params_digest as Record<string, unknown> | undefined) ?? {};
+    const detail = conditionsDetailLineOf(params, input.conditions);
+    const label = usable.length > 1 ? PR5_COPY.B6_OPTION_DELIVER_LOOKALIKE[i] : PR5_COPY.B6_OPTION_DELIVER_FOUND_BUTTON;
+    return { label, kind: "deliver" as const, callId: c.callId, endpointId: c.endpointId, applied: detail.applied, waived: detail.waived, noteAr: detail.line };
+  });
+  const allApplied = input.conditions.length > 0 && deliver.every((d) => d.waived.length === 0);
+  const options: RecoveryChoiceOption[] = [
+    ...deliver,
+    ...(input.peopleOffer ? [{ label: PR5_COPY.B6_OPTION_PEOPLE, kind: "people" as const }] : []),
+    { label: PR5_COPY.B6_OPTION_EDIT, kind: "edit" },
+  ];
+  const title = deliver.length === 0 ? input.honestAr! : allApplied ? PR5_COPY.B6_QUESTION_TITLE_ALL_APPLIED : PR5_COPY.B6_QUESTION_TITLE_PARTIAL;
+  const question = [title, ...deliver.map((d) => `${fillCopy(PR5_COPY.B6_OPTION_DETAIL_PREFIX, { option: d.label })} ${d.noteAr}`)].join("\n");
+  const shown = renderedOptionsOf(input.mission, question, options.map((o) => o.label));
+  if (!shown) return null;
+  const normalized = options.map((o, i) => ({ ...o, label: shown[i] }));
+  const digest = paramsSignature({ question, options: normalized.map((o) => [o.label, o.kind, o.callId ?? ""]) });
+  return { version: 1, question, options: normalized, digest, ...(input.understoodCompanies ? { understoodCompanies: input.understoodCompanies } : {}) };
+}
+
+/** The persisted closed question of this mission, when it is intact (its digest still matches what it holds). */
+export async function readRecoveryChoice(store: AgentStore, missionId: string): Promise<RecoveryChoice | null> {
+  try {
+    const text = await store.getFile(missionId, RECOVERY_CHOICE_PATH);
+    if (!text) return null;
+    const v = JSON.parse(text) as RecoveryChoice;
+    if (v?.version !== 1 || !Array.isArray(v.options) || typeof v.question !== "string") return null;
+    return paramsSignature({ question: v.question, options: v.options.map((o) => [o.label, o.kind, o.callId ?? ""]) }) === v.digest ? v : null;
+  } catch { return null; }
+}
+
+/** The option the customer's stored answer selects: normalized answer text equal to a normalized option text; anything else selects nothing. */
+export const selectedRecoveryOption = (choice: RecoveryChoice | null, answer: unknown): RecoveryChoiceOption | null => {
+  if (!choice) return null;
+  const said = normalizeAnswerText(answer);
+  return said === "" ? null : choice.options.find((o) => o.label === said) ?? null;
+};
+
+export async function readRequestedConditions(store: AgentStore, missionId: string): Promise<RequestedCondition[]> {
+  try {
+    const text = await store.getFile(missionId, REQUESTED_CONDITIONS_PATH);
+    const v = text ? JSON.parse(text) as { conditions?: unknown } : null;
+    // D-0320 item 4: an unverified condition is read with no value (a stored value can never become proof)
+    return Array.isArray(v?.conditions) ? (v!.conditions as RequestedCondition[]).filter((c) => typeof c?.key === "string" && Array.isArray(c.names)).map((c) => (c.unverified === true ? { ...c, values: [] } : c)) : [];
+  } catch { return []; }
 }

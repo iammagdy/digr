@@ -5,7 +5,7 @@ import type { MissionPricingSettings } from "../../src/lib/missionPricing";
 import { isContactSource } from "../../src/lib/agentMission/contacts";
 import { contactVerificationQuestionIssue } from "../../src/lib/agentMission/contactQuestion";
 import { peopleAnswersOf, peopleEstimateOf } from "../../src/lib/agentMission/peopleEstimate";
-import { PEOPLE_FALLBACK_LINE_AR, PEOPLE_PLATFORM, acceptedLinks, childStepSourcesFor, identifierTier, isPeopleNoun, linkableCompanySources, peopleSourcesForCompanies, rankedPeopleSources, PEOPLE_OF_COMPANY_CAPABILITIES } from "../../src/lib/agentMission/childSources";
+import { PEOPLE_FALLBACK_LINE_AR, PEOPLE_PLATFORM, acceptedLinks, isPeopleOfCompanyStep, childStepSourcesFor, identifierTier, isPeopleNoun, linkableCompanySources, peopleSourcesForCompanies, rankedPeopleSources, PEOPLE_OF_COMPANY_CAPABILITIES } from "../../src/lib/agentMission/childSources";
 import { peopleAndContactAdvice, phoneSourcesOf } from "../../src/lib/agentMission/peopleCheck";
 import { alternateFinderSourcesOf, companyPhoneSourcesOf, finderSourcesOf, mailboxListerSourcesOf, profileLookupSourcesOf, validatorSourcesOf, verifierSourcesOf, withContactColumns } from "../../src/lib/agentMission/contactFinders";
 import { bindCompanySteps, withContractColumns } from "../../src/lib/agentMission/taskContracts";
@@ -143,6 +143,16 @@ export const PEOPLE_SEND_BACKS_MAX = 3;
 
 export interface ToolContext {
   plannerUnderstanding?: GiveUpUnderstandingInput | null;
+  /**
+   * DT-20261128-treg-company-tools PR-5 (D-0306 B2, D-0308 R3): PROVEN company-only intent: the planner ran, its understanding has no people ask and no standalone or child people step, and the existing
+   * parser finds no explicit per-company people number in the customer's words (companyOnlyIntentOf). Only then are the people sources (the catalog's people tools AND the direct people search) refused before
+   * anything is reserved, an implied people ask is an optional offer instead of a step, and recovery never reads a saved people candidate as a request.
+   */
+  companyOnlyIntent?: boolean;
+  /** D-0306 B6: this planning answers the closed question with no saved call picked (a generic answer or the people offer): no companies-only card is built from saved calls silently. */
+  recoveryChoiceUnpicked?: boolean;
+  /** D-0308 R2: the saved company call the customer picked in the closed question (the plan is built from it, with its conditions note). */
+  selectedCompanyCall?: { callId: string; noteAr: string; applied: string[]; waived: string[] };
   /** The planner ran for this mission (it understood the request, or could not be read, or kept asking): the customer is NOT asked anything by this path (DT-20261119-03 R2). */
   plannerRan?: boolean;
   /** The planner understood a people step under a companies step (DT-20261118-03 PR-7): catalog_search offers the people sources of a company whatever words are typed. */
@@ -202,6 +212,20 @@ export const EXCLUDED_PATH = (stageKey: string) => `excluded/${stageKey}.json`;
 const outId = (n: number) => `out_${String(n).padStart(4, "0")}`;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const err = (error: string, extra: Record<string, unknown> = {}) => ({ ok: false, error, ...extra });
+/**
+ * D-0308 R3: company-only intent is PROVEN only when the planner's understanding asked no people (people_of_companies.asked is not true), wrote no step that is a people step (a standalone people root or a
+ * people-of-company child), and the customer's words hold no explicit per-company people number the existing parser reads (an implied one is an offer, never proof of a people ask).
+ */
+export function companyOnlyIntentOf(u: { steps: ReadonlyArray<{ platform: string; capability?: string | null }>; people_of_companies?: { asked?: boolean } | null } | null | undefined, customerText: string): boolean {
+  if (!u || u.steps.length === 0) return false;
+  if (u.people_of_companies?.asked === true) return false;
+  if (u.steps.some((step) => isPeopleOfCompanyStep(step))) return false;
+  return !perParentQuantities(customerText).some((q) => q.implied !== true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
+}
+/** D-0308 R3: a people source of the catalog (a people platform tool or a people-of-company capability, by the catalog's own metadata). */
+const isPeopleEndpoint = (endpoint: { platform: string; capability?: string | null } | undefined): boolean => Boolean(endpoint) && isPeopleOfCompanyStep(endpoint!);
+export const PEOPLE_NOT_ASKED_MESSAGE = "the customer did not ask for people: plan the companies only (this people source was NOT called, nothing was reserved or charged)";
+
 /** A refusal that is about the DATA (no sampled row matches the stage's own rule), not about the plan's form. */
 const DATA_REJECTION = /none of the \d+ rows of the sample matches your relevance rule/;
 const UNSERVED_PEOPLE_REPAIR_MAX = 1;
@@ -295,7 +319,7 @@ function createPlanCoordinator(ctx: ToolContext) {
     const proposalCompaniesOnlyAfterAnswer = (() => {
       if (ctx.forceCompaniesOnly) return true;
       const hasAnswer = Boolean(mission.answer_text && String(mission.answer_text).trim() !== "");
-      if (!hasAnswer || ctx.isRecoveryRetry) return false;
+      if (!hasAnswer || ctx.isRecoveryRetry || ctx.recoveryChoiceUnpicked) return false;
       const proposalHasChild = stagesIn.some(
         (st) => isObject(st) && st.parent_key !== null && st.parent_key !== undefined && st.parent_key !== "",
       );
@@ -317,6 +341,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       pricingSettings: ctx.pricingSettings,
       holdCapPoints: effectiveJobPointsCap(),
       ...(ctx.understoodPeople ? { understoodPeople: ctx.understoodPeople } : {}),
+      ...(ctx.companyOnlyIntent === true ? { companyOnlyIntent: true } : {}),
       ...(planningDecidedNoPeople(ctx) ? { plannerDecidedNoPeople: true } : {}),
       childStepSources: (noun: string) => { if (proposalCompaniesOnlyAfterAnswer) return []; const ok = (id: string) => isSellable(id, ctx.catalog) && !blockedEndpointReason(id) && policyVerdict(id, ctx.access).allowed; return ctx.understoodPeople ? peopleSourcesForCompanies(ctx.catalog, ok) : childStepSourcesFor(noun, ctx.catalog, ok); },
       contactFinders: (kind: "email" | "phone") => finderSourcesOf(kind, ctx.catalog, (id: string) => isSellable(id, ctx.catalog) && !blockedEndpointReason(id) && policyVerdict(id, ctx.access).allowed, ctx.stats),
@@ -460,6 +485,9 @@ function createPlanCoordinator(ctx: ToolContext) {
       stagesIn, summaryHint: opts.summaryHint, assumptionsHint: opts.assumptionsHint,
       understoodCompanies: ctx.understoodCompanies, understoodPeople: ctx.understoodPeople,
       peopleRoleTitleAr: ctx.peopleRoleTitleAr,
+      ...(ctx.companyOnlyIntent === true ? { companyOnlyIntent: true } : {}),
+      ...(ctx.selectedCompanyCall ? { selectedCompanyCall: ctx.selectedCompanyCall } : {}),
+      ...(ctx.recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}),
       runSandbox, loadEvidenceMap, makeLookup: build.makeLookup,
       finalizePlan: (p, ev, o) => build.finalizeAcceptedPlan(p, ev, { ...o, persist: false }),
       onCallsRefreshed: build.refreshCalls,
@@ -853,6 +881,8 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         const id = String(a.endpoint_id ?? "").trim();
         // a WEB PROVIDER's id is not a catalog endpoint (round 51, live evaluation): the refusal names the tool that calls it, so the planner does not drop that provider
         if (isAgentSourceId(id)) return err(`«${id}» is a web provider source, not a catalog endpoint: call it with ${toolHint(id) ?? "its own tool"} (nothing was called, nothing was charged)`);
+        // D-0308 R3: proven company-only intent → a people source is refused before any check, reserve or call
+        if (ctx.phase === "planning" && ctx.companyOnlyIntent === true && isPeopleEndpoint(ctx.catalog.byId.get(id))) return { ok: false, refused: "people_not_asked", message: PEOPLE_NOT_ASKED_MESSAGE };
         const refusal = cheapestFirstMessage(state, id, a.why);
         if (refusal) return { ok: false, refused: "choose_cheapest", message: refusal };
         const sick = unhealthyMessage(ctx, id);
@@ -867,7 +897,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         }
         // C5: small planning samples for a child (people) stage using catalog metadata size input = asked per-parent count (default 1)
         const hasPeopleStructure = ctx.understoodPeople !== undefined || ctx.peopleOfCompanies === true;
-        const textAsksPeople = askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
+        const textAsksPeople = ctx.companyOnlyIntent !== true && askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
         const isChildPeopleCall =
           ctx.phase === "planning" &&
           Boolean(endpoint?.capability && PEOPLE_OF_COMPANY_CAPABILITIES.has(endpoint.capability) && acceptedLinks(endpoint).length > 0) &&
@@ -902,7 +932,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         // ONE OVER-BUDGET REFUSAL IS NOT THE END OF THE SEARCH (live, 2026-10-31: the only people call was a source dearer than the planning budget; it was refused once and the planner stopped, dropping the decision makers): the answer
         // names the cheapest sources that can do the step (the people sources of a company when the request asks for people), and says the search goes on
         if (ctx.phase === "planning" && "refused" in result && (result.refused === "over_budget" || result.refused === "stage_reserved")) {
-          const wantsPeople = askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
+          const wantsPeople = ctx.companyOnlyIntent !== true && askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
           const allowedSource = (x: string): boolean => policyVerdict(x, ctx.access).allowed && !blockedEndpointReason(x) && isSellable(x, ctx.catalog);
           const next = (wantsPeople ? peopleSourcesForCompanies(ctx.catalog, allowedSource).map((p) => p.id) : untriedSources(state, id, 6)).filter((x) => x !== id && !state.tried.has(x)).slice(0, 3);
           return { ...result, next_sources: next, next_step: "this call costs more than the planning budget that is left, so it was NOT made. One refusal does not end the search: sample the cheapest of next_sources (cheapest first) for this step, and give the step up only after two sources were really tried and gave no rows" };
@@ -1422,7 +1452,8 @@ function webTools(ctx: ToolContext): ToolSpec[] {
       description: "Find professionals from a plain-language description (Context.dev people search): name, role, company, location and public profile links, 10 per page. It returns NO e-mail and NO phone: use a contact source for those. Page with the next_cursor it returns.",
       phases: ["planning", "execution"],
       params: { query: { type: "string", description: "For example \"VPs of sales at solar companies in California\" (up to 500 characters)" }, country: { type: "string", description: "Two-letter country code", optional: true }, cursor: { type: "string", description: "The next_cursor of the previous page", optional: true }, why },
-      handler: async (a) => guard("contextdev.people.search", a.why) ?? done("contextdev.people.search", await web.peopleSearch({ query: a.query, country: a.country, cursor: a.cursor, why: a.why }) as Record<string, any>),
+      // D-0308 R3: proven company-only intent → the direct people search is refused before the web gateway (0 calls, nothing reserved)
+      handler: async (a) => (ctx.phase === "planning" && ctx.companyOnlyIntent === true ? { ok: false, refused: "people_not_asked", message: PEOPLE_NOT_ASKED_MESSAGE } : null) ?? guard("contextdev.people.search", a.why) ?? done("contextdev.people.search", await web.peopleSearch({ query: a.query, country: a.country, cursor: a.cursor, why: a.why }) as Record<string, any>),
     },
   ];
   // a tool whose provider has no key is not offered at all: the parsers and the people search are Context.dev's, the search and the scrape need either provider

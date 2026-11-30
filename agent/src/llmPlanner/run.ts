@@ -11,7 +11,8 @@ import type { AgentStore, MissionRecord } from "../types";
 import type { StoredCustomerWords } from "../../../src/lib/agentMission/customerWords";
 import type { TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
-import { planWithLlm, type LlmPlanResult, type PlannerModel, type Understanding, type PriorScoutStepSnapshot } from "./planner";
+import { fundedOfferDigest, planWithLlm, type FundedOffer, type LlmPlanResult, type PlannerModel, type Understanding, type PriorScoutStepSnapshot } from "./planner";
+import { REQUESTED_CONDITIONS_PATH } from "../companyPeopleRecovery";
 
 /**
  * THE LLM PLANNER INSIDE THE WORKER: the model, the customer's words and the question it asked, and which requests it plans. The switch is `llm_planner_v1` (src/lib/agentMission/llmPlannerFlag.ts).
@@ -38,15 +39,19 @@ export function acceptOf(catalog: TregCatalog, access: AccountAccess | null): (u
 interface PlannerState {
   asked: Array<{ question_ar: string; answer: string | null; scout?: boolean }>;
   scoutSnapshot?: PriorScoutStepSnapshot[];
+  /** D-0308 R1: the held values offered with the last funded card or short-result question (released only by the exact option answer). */
+  fundedOffer?: FundedOffer;
 }
 
 export async function readPlannerState(store: AgentStore, missionId: string): Promise<PlannerState> {
   try {
     const text = await store.getFile(missionId, LLM_PLANNER_STATE_FILE);
-    const v = text ? (JSON.parse(text) as { asked?: unknown; scoutSnapshot?: unknown }) : null;
+    const v = text ? (JSON.parse(text) as { asked?: unknown; scoutSnapshot?: unknown; fundedOffer?: unknown }) : null;
     const asked = Array.isArray(v?.asked) ? (v!.asked as Array<{ question_ar?: unknown; answer?: unknown; scout?: unknown }>).filter((a) => typeof a?.question_ar === "string").map((a) => ({ question_ar: String(a.question_ar), answer: typeof a.answer === "string" ? a.answer : null, ...(a.scout === true ? { scout: true as const } : {}) })) : [];
     const scoutSnapshot = Array.isArray(v?.scoutSnapshot) ? (v!.scoutSnapshot as PriorScoutStepSnapshot[]) : undefined;
-    return { asked, ...(scoutSnapshot ? { scoutSnapshot } : {}) };
+    const offer = v?.fundedOffer as FundedOffer | undefined;
+    const fundedOffer = offer && typeof offer.label === "string" && offer.held && typeof offer.held === "object" && offer.digest === fundedOfferDigest(offer.held) ? offer : undefined;
+    return { asked, ...(scoutSnapshot ? { scoutSnapshot } : {}), ...(fundedOffer ? { fundedOffer } : {}) };
   } catch { return { asked: [] }; }
 }
 export async function writePlannerState(store: AgentStore, missionId: string, state: PlannerState): Promise<void> {
@@ -137,6 +142,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       exchanges: qa.map((a) => ({ question: a.question_ar, answer: String(a.answer) })),
       scoutAllowed: state.asked.filter((a) => a.scout).length < MAX_SCOUT_QUESTIONS,
       ...(priorScoutForTurn ? { priorScout: priorScoutForTurn } : {}),
+      ...(state.fundedOffer ? { fundedOffer: state.fundedOffer } : {}),
     },
     {
       model: input.model,
@@ -161,6 +167,16 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
   if (result.kind === "cannot" && result.fundedSkip && getValidatedAdditions().byId.size > 0) {
     input.log?.(`llm_planner_funded_skip ${mission.id} reason=${result.fundedSkip}`);
     await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: الطلب لم يدخل مسار الشركات المدفوع.", counts: { adm_flag: 0, funded_skip: 1, [`skip_${result.fundedSkip}`]: 1 } }).catch(() => undefined);
+  }
+  // D-0308 R1: the offer of THIS result replaces the last one (any change of the offered set is a new offer); no offer: none is kept
+  const offer = result.kind === "plan" || result.kind === "question" ? result.fundedOffer : undefined;
+  if (offer || state.fundedOffer) {
+    if (offer) state.fundedOffer = offer; else delete state.fundedOffer;
+    if (result.kind !== "question") await writePlannerState(store, mission.id, state);
+  }
+  // D-0304 C: the conditions the funded tool choice mapped before it handed over, for the old path's closed question
+  if (result.kind === "cannot" && result.requestedConditions && result.requestedConditions.length > 0) {
+    await store.putFile(mission.id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: result.requestedConditions }), "application/json").catch(() => undefined);
   }
   if (result.kind === "question") {
     // a question beyond the limit is not asked: the planner is told to plan with sensible assumptions (one more understanding call)
