@@ -134,6 +134,7 @@ import { answerForCustomer } from "../src/lib/agentMission/customerActions";
 import { PR5_COPY, SOURCES_FAILED_AR, EMPTY_SOURCE_AR } from "../src/lib/agentMission/refusal";
 import type { TregCallOptions } from "../src/functions/shared/tregClient";
 import { fakeMoneyClient } from "./helpers/agentMoney";
+import { LLM_PLANNER_SETTING_KEY } from "../src/lib/agentMission/llmPlannerFlag";
 
 const EXACT = "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
 const TOMBA = "tomba.companies.search.reveal";
@@ -158,6 +159,10 @@ interface OldPathWorld {
   answers?: Record<string, (o: TregCallOptions) => TregCallResult>; conditions?: unknown[] | null; store?: ReturnType<typeof createMemoryStore>; id?: string; failReserve?: boolean;
   /** D-0327: the planner's conditions answer and funded tool-choice answer, verbatim (default: derived from `conditions`; no tool choice) */
   asked?: unknown; toolChoice?: unknown;
+  /** D-0371 (B3): the worker's stored customer words (the size range and the card audit read them); the nudge run's script; the card audit model; the planner switched off */
+  words?: boolean; nudge?: Parameters<typeof createFakeDriver>[0]; auditModel?: unknown; plannerOff?: boolean;
+  /** D-0371: the seeded conditions file stands for the planner's own hand-over record (with the located size quote, P12; its own storing is pinned in treg-company-admission T6): the planner's rewrite of it is not applied */
+  pinConditions?: boolean;
 }
 async function oldPath(w: OldPathWorld) {
   const store = w.store ?? createMemoryStore();
@@ -173,6 +178,7 @@ async function oldPath(w: OldPathWorld) {
     if (!answer) throw new Error(`no fake answer for ${o.endpointId}`);
     return answer(o);
   });
+  const logs: string[] = [];
   const peopleSearch = vi.fn(async () => ({ ok: true, call_id: "w1", rows_in_page: 1, first_rows: [{ name: "x" }] }));
   const web = { parsePage: vi.fn(), webSearch: vi.fn(), webScrape: vi.fn(), peopleSearch };
   const rec = fakeRecorder({ failReserve: w.failReserve });
@@ -184,13 +190,22 @@ async function oldPath(w: OldPathWorld) {
     : tool.name === "requested_conditions" && (w.asked !== undefined || conditionsAnswer) ? { input: w.asked !== undefined ? w.asked : conditionsAnswer, costUsd: 0 }
     : tool.name === "tool_choice" && w.toolChoice !== undefined ? { input: w.toolChoice, costUsd: 0 } : null));
   const deps = {
-    store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps), recorder: rec.recorder, commit: rec.commit, call: call as never,
+    store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps, w.nudge ? { nudgeScript: w.nudge } : {}), recorder: rec.recorder, commit: rec.commit, call: call as never,
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
     models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined,
+    log: (line: string) => { logs.push(line); },
+    ...(w.words ? { readMissionWords: async () => ({ current: [w.request ?? EXACT], earlier: [] }) } : {}),
+    ...(w.auditModel ? { auditModel: w.auditModel } : {}),
   };
+  if (w.pinConditions) { const put = store.putFile.bind(store); store.putFile = (async (mid: string, path: string, ...rest: unknown[]) => (path === REQUESTED_CONDITIONS_PATH && mid === id ? undefined : (put as any)(mid, path, ...rest))) as never; }
+  if (w.plannerOff) { const read = store.readSettings.bind(store); store.readSettings = async () => ({ ...(await read()), [LLM_PLANNER_SETTING_KEY]: false }); }
+  const runs = vi.spyOn(deps.driver, "run");
+  const updates: Array<Record<string, unknown>> = [];
+  const update = store.updateMission.bind(store);
+  store.updateMission = (async (mid: string, patch: Record<string, unknown>) => { if (mid === id) updates.push(patch); return update(mid, patch as never); }) as never;
   await runPlanning(deps as never, m as never);
   const mission = store.missions.get(id)!;
-  return { store, mission, sent, call, peopleSearch, money, deps, rec, events: store.events.filter((e) => e.mission_id === id) };
+  return { store, mission, sent, call, peopleSearch, money, deps, rec, logs, runs, updates, events: store.events.filter((e) => e.mission_id === id) };
 }
 const WHY = "the cheaper source does not carry the size filter";
 const tombaCall = (filters: Record<string, unknown>) => ({ tool: "treg_call", args: { endpoint_id: TOMBA, params: { filters, page: 1 }, why: WHY } });
@@ -718,5 +733,180 @@ describe("D-0364 R3: only a companies SEARCH (catalog operation companies.discov
     const w = await oldPath({ steps: [enrichCall, tombaCall(FULL_FILTERS)], answers: { [ENRICH]: enrichAnswer, [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
     expect(w.mission.status).toBe("needs_input");
     expect(await deliverEndpoints(w)).toEqual([TOMBA]);
+  });
+});
+
+/* ───────────── D-0371 (DT-20261130-size-enforce): the old path enforces the customer's stated size on a marked source, once, and never claims an unproven size ───────────── */
+import { callIds, lastOutputId } from "./helpers/agentFakeWorld";
+import { columnsOf } from "./helpers/a1World";
+import { FALLBACK_HEADLINE_AR, FALLBACK_STAGE_TITLE_AR, notSureLineAr } from "../agent/src/cardAudit";
+
+describe("D-0371 size enforcement", () => {
+  const ARK = "aiark.companies.search";
+  const QUOTE = "من ٥١ لـ٢٠٠ موظف";
+  const HONEST = notSureLineAr(QUOTE);
+  /** the stored conditions with the located size quote (production: the planner's hand-over, P12) */
+  const SAID_SIZE = [CONDITIONS[0], CONDITIONS[1], { key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: QUOTE }];
+  const ARK_BASE = { account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] } }, page: 0, size: 1 };
+  const ARK_EXACT = { account: { ...ARK_BASE.account, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
+  const ARK_WRONG = { account: { ...ARK_BASE.account, employee_count: { min: 51, max: 200 } }, page: 0, size: 1 };
+  const arkPage = (employees: number[]) => ({ data: employees.map((e, i) => ({ company_id: `ark${i}`, name: `Ark ${i}`, domain: `ark${i}.example`, industry: "Software Development", country: "EG", employees: e })) });
+  const cols = columnsOf(["name", "اسم الشركة"], ["domain", "الموقع"], ["industry", "القطاع والنشاط"], ["country", "الدولة"], ["employees", "عدد الموظفين"]);
+  const MODEL_LINE = "الشركات خارج نطاق حجم الموظفين المطلوب تُستبعد بعد الجلب";
+  /** sample (call #n of the run) → map → propose */
+  const sampleAndPropose = (endpoint: string, params: Record<string, unknown>, n: number, title = "شركات البرمجيات في مصر") => [
+    { tool: "treg_call", args: { endpoint_id: endpoint, params, why: WHY } },
+    { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const d = inputs.${callIds(r)[n]}.data; return (Array.isArray(d) ? d : (d && d.companies) || []).map(r => ({ id: r.company_id || r.linkedin_url, name: r.name, domain: r.domain || r.website_url, industry: r.industry, country: r.country, employees: r.employees || r.company_size }));`, files: [callIds(r)[n]] }) },
+    { tool: "propose_plan", args: (r: Parameters<typeof callIds>[0]) => ({ summary_ar: "قائمة بشركات برمجيات في مصر بحجم الموظفين المطلوب.", assumptions_ar: [MODEL_LINE], stages: [{ key: "companies", title_ar: title, endpoint_id: endpoint, expected_rows: 25, parent_key: null, deliver: true, columns: cols, measured_by: [callIds(r)[n]], yield_from: lastOutputId(r) }] }) },
+  ];
+  const inRange = () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001);
+  const describeArk = { tool: "describe_endpoint", args: { id: ARK } };
+  const sizeLogs = (logs: string[]) => logs.filter((l) => l.startsWith("size_enforce_"));
+
+  it("S1 must-pass (51–200 on a marked source): proposal 1 without the size → ONE send-back naming the exact wire (no formal rejection); proposal 2 with it → plan_ready, the wire on the stage, the card keeps its copy", async () => {
+    const w = await oldPath({ id: "msn_s1", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0), ...sampleAndPropose(ARK, ARK_EXACT, 1)], answers: { [ARK]: inRange } });
+    expect(sizeLogs(w.logs)).toEqual([expect.stringMatching(/^size_enforce_reject msn_s1 recipes=1$/)]);
+    expect(w.mission.status).toBe("plan_ready");
+    const plan = w.mission.plan as any;
+    expect(plan.stages[0].engine.params.account.employeeSize).toEqual({ type: "RANGE", range: [{ start: 51, end: 200 }] });
+    expect(plan.notes_ar ?? []).not.toContain(HONEST);
+    expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
+  });
+
+  const issuesOf = (w: { deps: { driver: unknown } }) => ((w.deps.driver as { results: Array<{ tool: string; result: Record<string, unknown> }> }).results.filter((x) => x.tool === "propose_plan").map((x) => x.result));
+  const closed = (plan: any) => {
+    expect(plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
+    expect(plan.assumptions_ar ?? []).not.toContain(MODEL_LINE);
+    expect(plan.stages[0].title_ar).toBe(FALLBACK_STAGE_TITLE_AR);
+  };
+  const SIZE_AUDIT = async () => ({ input: { conditions: [{ quote: QUOTE, column: "employees", kind: "between", min: 51, max: 200 }], claim_lines: [1] }, costUsd: 0.001 });
+
+  it("S2 counter + G2 pin: tomba (NOT marked: its query mode overrides filters) with query + an exact-looking filters.size → accepted at once (no send-back); the card fails closed with the honest line", async () => {
+    const tombaBoth = { query: "software companies in Egypt", filters: { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, size: { include: ["51-250"] } }, page: 1 };
+    const w = await oldPath({ id: "msn_s2", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: TOMBA } }, ...sampleAndPropose(TOMBA, tombaBoth, 0)], answers: { [TOMBA]: () => tregResult(companiesPage("Wide"), 0.000178) } });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(w.mission.status).toBe("plan_ready");
+    closed(w.mission.plan);
+    expect((w.mission.plan as any).notes_ar).toContain(HONEST);
+  });
+
+  it("S3 counter: 51–200 on quickenrich (its real buckets have no exact union) → accepted at once + the honest line", async () => {
+    const w = await oldPath({ id: "msn_s3", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: QUICK } }, ...sampleAndPropose(QUICK, { industry: { include: ["Software Development"] }, country_code: { include: ["EG"] } }, 0)], answers: { [QUICK]: inRange } });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(w.mission.status).toBe("plan_ready");
+    expect((w.mission.plan as any).notes_ar).toContain(HONEST);
+  });
+
+  it("S4 counter (B3): two numbers beyond the count (founding years) and NO size condition → nothing forced, the card audit gets no size", async () => {
+    const request = "عايز ٢٥ شركة برمجيات في مصر تأسست من ٢٠١٠ لـ٢٠١٥";
+    const w = await oldPath({ id: "msn_s4", request, words: true, pinConditions: true, conditions: [CONDITIONS[0], CONDITIONS[1]], steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0)], answers: { [ARK]: inRange } });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(w.mission.status).toBe("plan_ready");
+    expect((w.mission.plan as any).summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
+  });
+
+  it("S5 + S14: proposal 2 (stage renamed) still without the size → accepted; exactly ONE send-back in the run; the card fails closed", async () => {
+    const w = await oldPath({ id: "msn_s5", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0), ...sampleAndPropose(ARK, ARK_BASE, 1, "شركات برمجيات مصرية")].map((st, i) => (i === 6 ? { ...st, args: (r: any) => { const a = (st.args as any)(r); a.stages[0].key = "companies_v2"; return a; } } : st)), answers: { [ARK]: inRange } });
+    expect(sizeLogs(w.logs).filter((l) => l.startsWith("size_enforce_reject"))).toHaveLength(1);
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([false, true]);
+    expect(w.mission.status).toBe("plan_ready");
+    closed(w.mission.plan);
+    expect((w.mission.plan as any).notes_ar).toContain(HONEST);
+  });
+
+  it("S6 (G3): after the send-back the run stops silently → ONE driver invocation, zero nudges, the fallback at once; writes exactly {plan} then plan_ready at the fallback's own price; no hold, no debit before approval", async () => {
+    const w = await oldPath({ id: "msn_s6", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0)], nudge: [...sampleAndPropose(ARK, ARK_EXACT, 0)], answers: { [ARK]: inRange } });
+    expect(w.runs).toHaveBeenCalledTimes(1);
+    expect(sizeLogs(w.logs)).toEqual([expect.stringMatching(/^size_enforce_reject /), "size_enforce_fallback msn_s6"]);
+    const planWrites = w.updates.filter((u) => "plan" in u);
+    expect(planWrites).toHaveLength(2);
+    expect(Object.keys(planWrites[0])).toEqual(["plan"]);
+    expect(planWrites[1]).toMatchObject({ status: "plan_ready" });
+    const fallback = planWrites[0].plan as any;
+    expect(planWrites[1].reserved_points).toBe(fallback.price.reservePoints);
+    expect(planWrites[1].unit_price_points).toBe(fallback.price.unitPricePoints);
+    expect(w.money.ledger).toHaveLength(1);
+    expect(w.mission.status).toBe("plan_ready");
+    closed(w.mission.plan);
+  });
+
+  it("S6b: after the send-back the model finishes cannot_serve → the fallback card, never planning_failed", async () => {
+    const w = await oldPath({ id: "msn_s6b", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0), { tool: "finish", args: { outcome: "cannot_serve", kind: "unsupported", summary_ar: "لا نقدر." } }], answers: { [ARK]: inRange } });
+    expect(w.mission.status).toBe("plan_ready");
+    expect(w.logs).toContain("size_enforce_fallback msn_s6b");
+  });
+
+  it("S7: wrong numbers on icypeas ({>=:50, <=:200}) → sent back once naming query.headcount.>= = 51; the corrected proposal is accepted with the exact wire", async () => {
+    const ICY = "icypeas.companies.search";
+    const icy = (headcount: Record<string, number>) => ({ query: { industry: { include: ["Software Development"] }, location: { include: ["Egypt"] }, headcount } });
+    const w = await oldPath({ id: "msn_s7", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: ICY } }, ...sampleAndPropose(ICY, icy({ ">=": 50, "<=": 200 }), 0), ...sampleAndPropose(ICY, icy({ ">=": 51, "<=": 200 }), 1)], answers: { [ICY]: inRange } });
+    const first = issuesOf(w)[0];
+    expect(first.ok).toBe(false);
+    expect(JSON.stringify(first.issues)).toContain("query.headcount.>= = 51, query.headcount.<= = 200");
+    expect(w.mission.status).toBe("plan_ready");
+    expect((w.mission.plan as any).stages[0].engine.params.query.headcount).toEqual({ ">=": 51, "<=": 200 });
+  });
+
+  it("S8: aiark's wrong shape (account.employee_count) → sent back once naming account.employeeSize.range and its fixed type", async () => {
+    const w = await oldPath({ id: "msn_s8", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [describeArk, ...sampleAndPropose(ARK, ARK_WRONG, 0), ...sampleAndPropose(ARK, ARK_EXACT, 1)], answers: { [ARK]: inRange } });
+    expect(JSON.stringify(issuesOf(w)[0].issues)).toContain('account.employeeSize.range = [{\\"start\\":51,\\"end\\":200}], account.employeeSize.type = \\"RANGE\\"');
+    expect(w.mission.status).toBe("plan_ready");
+  });
+
+  it("S10 (B3): the planner switched off WITH a seeded size-quote file → nothing read, nothing forced, the card untouched (main)", async () => {
+    // (a quote the planner-off word parser does not read as people per company: with the planner off the old parser runs)
+    const quote = "حجمها من ٥١ لـ٢٠٠";
+    const w = await oldPath({ id: "msn_s10", request: `عايز ٢٥ شركة برمجيات في مصر ${quote}`, words: true, pinConditions: true, plannerOff: true, conditions: [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said: quote }], steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0)], answers: { [ARK]: inRange } });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(w.mission.status).toBe("plan_ready");
+    expect((w.mission.plan as any).assumptions_ar).toContain(MODEL_LINE);
+    expect((w.mission.plan as any).notes_ar ?? []).not.toContain(HONEST);
+  });
+
+  it("S12 (A5, the P0-1 reproduction, re-proposal): wrong path twice + in-range samples + an audit that lists the size and its claim line → the card fails closed; approved and executed broad, it settles at the approved card's price with no size promised", async () => {
+    const answers: Record<string, () => TregCallResult> = { [ARK]: inRange };
+    const id = "msn_s12";
+    const w = await oldPath({ id, words: true, pinConditions: true, conditions: SAID_SIZE, auditModel: SIZE_AUDIT, steps: [describeArk, ...sampleAndPropose(ARK, ARK_WRONG, 0), ...sampleAndPropose(ARK, ARK_WRONG, 1)], answers });
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([false, true]);
+    expect(w.mission.status).toBe("plan_ready");
+    const card = w.mission.plan as any;
+    closed(card);
+    expect(card.notes_ar).toContain(HONEST);
+    // the provider ignores the wrong path: broad rows (12 and 900 employees) at execution
+    answers[ARK] = () => tregResult(arkPage([12, 900, 57, 64, 300, 1500, 75, 18, 220, 99]), 0.001);
+    const approval = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    expect(approval.reservePoints).toBe(card.price.reservePoints);
+    await w.store.updateMission(id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    w.money.bindDeliveryMissions({ get: (mid) => w.store.missions.get(mid), park: (mid, due) => Object.assign(w.store.missions.get(mid)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await w.store.claimMission(`worker-${id}`, 120);
+    if (!claimed) throw new Error("worker did not claim");
+    await runExecution(w.deps as never, claimed);
+    const done = (await w.store.getMission(id))!;
+    expect(["completed", "partial"]).toContain(done.status);
+    expect(done.charged_points).toBe(settlementCharge({ deliveredUnits: done.delivered_units ?? 0, unitPricePoints: approval.unitPricePoints, reservedPoints: approval.reservePoints }).chargedPoints);
+    const settled = done.plan as any;
+    expect(settled.summary_ar).toBe(FALLBACK_HEADLINE_AR);
+    expect(settled.notes_ar).toContain(HONEST);
+    expect(settled.assumptions_ar ?? []).not.toContain(MODEL_LINE);
+    // the customer's surfaces never carry it (the model-line tag is internal)
+    expect(JSON.stringify((done as any).plan_public ?? {})).not.toContain(MODEL_LINE);
+    expect(JSON.stringify(customerMissionView({ mission: done as never, requestText: done.request_text, events: [] }))).not.toContain(MODEL_LINE);
+  });
+
+  it("S12b (A5, silent-stop fallback): wrong path once, then a silent stop → the fallback card fails closed the same way", async () => {
+    const w = await oldPath({ id: "msn_s12b", words: true, pinConditions: true, conditions: SAID_SIZE, auditModel: SIZE_AUDIT, steps: [describeArk, ...sampleAndPropose(ARK, ARK_WRONG, 0)], answers: { [ARK]: inRange } });
+    expect(w.logs).toContain("size_enforce_fallback msn_s12b");
+    closed(w.mission.plan);
+    expect((w.mission.plan as any).notes_ar).toContain(HONEST);
+  });
+
+  it("S15 (B3): a digit-free size word + two founding years with the D-0327 placeholder only → nothing forced; the card's honest line stays", async () => {
+    const request = "عايز ٢٥ شركة برمجيات صغيرة في مصر تأسست من ٢٠١٠ لـ٢٠١٥";
+    const w = await oldPath({ id: "msn_s15", request, words: true, pinConditions: true, conditions: [CONDITIONS[0], CONDITIONS[1], { key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true }], steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0)], answers: { [ARK]: inRange } });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([true]);
+    const notes = ((w.mission.plan as any).notes_ar ?? []) as string[];
+    expect(notes.some((l) => l.includes("مش متأكدين"))).toBe(true);
   });
 });
