@@ -196,3 +196,18 @@ Plan v2 (sha256 `ac2bf351…6893`) plus the D-0308 addenda, which win where they
      - `npm run agent:typecheck`: **0 errors**
      - `npx vitest related --run agent/src/llmPlanner/planner.ts tests/treg-company-admission.test.ts`: **Test Files `196 passed | 1 skipped (197)` | Tests `3272 passed | 1 skipped (3273)` | `0 failed`** (`tests/b2b-understanding-real-model.test.ts` بدون مفتاح حي)
      - حزم البوابة الـ12 + `tests/flags-off-byte-identical.test.ts`: **Test Files `13 passed (13)` | Tests `492 passed (492)` | `0 failed`**.
+
+### 14. PR #735 P0 Push 1/1 (`ORDER 735-P0`, `D-0369`)
+
+- **الخلل المكتشف (`Gate 2 r2 money RED`, `google.serp.maps`):** تعميم تمرير `textCols` دون حصر سمح لمرحلة خرائط عادية بلا عمود نص (`columns: ["link", "x_name", "x_category"]`) بالعبور دون `relevance` وتوصيل صف غير مطابق (صيدلية في طلب كافيهات) وخصم `215` نقطة.
+- **الإصلاح (`agent/src/llmPlanner/planner.ts`):** حصر إلغاء افتراض `["text"]` فقط عبر `isFundedCategoricalCheckedStage(b)` (مرحلة مبنية برمجيًا `mapCode === ""`, `contract.role === "delivery"`, `contract.dispatch === "funded"`, وكل مفاتيح الفلتر المربوطة `sendableFilter` ولها مقابل في `result.filterFields` يفحصه `agent/src/gateway.ts:191-206` صفًا بصف)، مع عودة كل مرحلة أخرى (بما فيها `maps`) إلى افتراض `["text"]` المطابق لـ `main 382351f9`.
+- **التثبيت والطفر (`tests/treg-company-admission.test.ts`):**
+  1. اختبار `Gate 2 R2 Maps`: طلب كافيهات على الخرائط يسلم `0` صفوف خارج الموضوع ويخصم `0` نقطة.
+  2. تضييق تثبيت `MP1_SCRIPTED`: توصيل `25`، حجز `253`، خصم `220`، صف `release` واحد وصف `charge` واحد.
+  3. اختبار `D-0369 P0 (3)` المختلط: استبعاد صفوف الدولة الخاطئة والصناعة المجاورة والدولة الناقصة وتوصيل `2` فقط وخصم الصحيح.
+  4. تثبيت عدم تغير `relevance` للمراحل النصية، والحالة العكسية لعودة المراحل غير الممولة بلا عمود نص إلى `text_columns: ["text"]`.
+  5. **قتل الطفرتين (`2 / 2 KILLED`):** (أ) إزالة حارس النطاق الممول في `planner.ts` أفشل `Gate 2 R2 Maps` (`215 !== 0`)؛ (ب) إزالة فحص `!rowMatches(row)` في `agent/src/gateway.ts:206` أفشل `D-0369 P0 (3)` (`5 !== 2`).
+- **بوابة الدفع (`flock /srv/diger-team/shared/heavy.lock`):**
+  - `npx tsc --noEmit -p .`: **0 errors** | `npm run agent:typecheck`: **0 errors**
+  - حزم البوابة الـ12 + `flags-off-byte-identical` + `design-guards`: **Test Files `14 passed (14)` | Tests `502 passed (502)` | `0 failed`**
+  - `npx vitest related --run agent/src/llmPlanner/planner.ts tests/treg-company-admission.test.ts`: **Test Files `196 passed | 1 skipped (197)` | Tests `3275 passed | 1 skipped (3276)` | `0 failed`** (`b2b-understanding-real-model` بدون مفتاح حي).

@@ -1777,7 +1777,9 @@ describe("D-0367: a stage with no text column gets no relevance text gate (MP1_S
     await runExecution(world.deps, claimed);
     const done = world.mission();
     expect(done.status).toBe("completed");
-    expect(Number(done.delivered_units)).toBeGreaterThan(0);
+    expect(done.delivered_units).toBe(25);
+    expect(approval.reservePoints).toBe(253);
+    expect(done.charged_points).toBe(220);
     expect((planned.plan!.stages[0] as any).relevance).toBeUndefined();
     expect((await deliveredDomains(world)).length).toBe(done.delivered_units);
     const expected = settlementCharge({
@@ -1860,5 +1862,127 @@ describe("D-0367: a stage with no text column gets no relevance text gate (MP1_S
     ]);
     expect(r.newlyAccepted).toBe(1);
     expect(items.counts("posts")).toMatchObject({ accepted: 1, excluded: 1, excludedRelevance: 1 });
+  });
+
+  it("Gate 2 R2 Maps: never charge a pharmacy for a coffee shop request", async () => {
+    const request = "عايز ٢ كافيه في المعادي";
+    const id = "msn_r2_maps";
+    const maps = "anyapi.google.serp.maps";
+    const store = createMemoryStore([newMission({ id, user_id: USER_ID, status: "planning", request_text: request })]);
+    const money = fakeMoneyClient();
+    const rec = fakeRecorder();
+    const logs: string[] = [];
+    const ordinaryCalls: string[] = [];
+    const item = (n: number, name: string, category: string) => ({
+      placeId: `local-place-${n}`, name, category, address: "المعادي، القاهرة", url: `https://maps.example/place/${n}`,
+    });
+    const good = [item(1, "مقهى النخيل", "Coffee shop"), item(2, "مقهى الندى", "Coffee shop")];
+    const wrong = [item(3, "صيدلية النيل", "Pharmacy")];
+    const deps: RunnerDeps = {
+      store, catalog: loadTregCatalog(), client: money.client, driver: createFakeDriver([]),
+      recorder: rec.recorder, commit: rec.commit, resolveAccess: async () => NOT_ADMIN,
+      models: { planning: "fake", execution: "fake" }, log: (line) => logs.push(line),
+      call: vi.fn(async ({ endpointId }) => {
+        expect(endpointId).toBe(maps);
+        ordinaryCalls.push(endpointId);
+        const items = ordinaryCalls.length === 1 ? good : wrong;
+        return { ok: true, data: { output: { found: true, data: { items } } }, httpStatus: 200, costUsd: 0.002, durationMs: 1 } as never;
+      }),
+      plannerModel: async ({ tool }) => {
+        const answer = tool.name === "request_plan" ? {
+          decision: "plan", understanding_ar: "كافيهات في المعادي",
+          steps: [{ key: "places", title_ar: "كافيهات في المعادي", platform: "google", capability: "google.serp.maps", deliver: true, count: { total: 2 }, topic: "كافيهات", search_terms: ["كافيهات"] }],
+        } : tool.name === "tool_choice" ? {
+          options: [{ endpoint_id: maps, params_json: JSON.stringify({ query: "coffee shops", location: "Maadi, Cairo", limit: 2 }) }],
+        } : tool.name === "field_map" ? {
+          fields: { id: ["placeId"], link: ["url"] }, extra: [{ key: "name", title_ar: "الاسم", path: ["name"] }, { key: "category", title_ar: "النشاط", path: ["category"] }],
+        } : null;
+        return answer === null ? null : { input: answer, costUsd: 0 };
+      },
+    };
+    await runPlanning(deps, store.missions.get(id)!);
+    const m = store.missions.get(id)!;
+    expect(m.status, logs.join("\n")).toBe("plan_ready");
+    expect(m.plan!.stages[0].endpoint_id).toBe(maps);
+    expect(m.plan!.stages[0].columns.map((c) => c.key)).toEqual(["link", "x_name", "x_category"]);
+    const approval = await approveMission(money.client, { id, user_id: USER_ID, plan: m.plan! });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    await store.updateMission(id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    money.bindDeliveryMissions({ get: (missionId) => store.missions.get(missionId), park: (missionId, due) => Object.assign(store.missions.get(missionId)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await store.claimMission("maps-worker", 120);
+    if (!claimed) throw new Error("no claim");
+    await runExecution(deps, claimed);
+    const done = store.missions.get(id)!;
+    expect(ordinaryCalls).toEqual([maps, maps]);
+    const probe = { status: done.status, relevance: m.plan!.stages[0].relevance, delivered: done.delivered_units, charged: done.charged_points, ledger: money.ledger.map(({ type, delta }) => [type, delta]) };
+    expect(done.charged_points ?? 0, JSON.stringify(probe)).toBe(0);
+    expect(done.delivered_units ?? 0, JSON.stringify(probe)).toBe(0);
+  });
+
+  it("D-0369 P0 (3): mixed MP1 replay excludes wrong country, neighbouring industry, and missing country rows and never charges them", async () => {
+    let callNo = 0;
+    const world = await plan({
+      request: "عايز ٢٥ شركة برمجيات في مصر",
+      balance: 500,
+      understanding: MP1_UNDERSTANDING,
+      conditions: MP1_CONDITIONS,
+      toolChoice: MP1_TOOL_CHOICE,
+      sample: (params) => {
+        callNo += 1;
+        if (callNo === 1) {
+          return page(Array.from({ length: Number(params.limit) || 10 }, (_, i) => company(i)), true, 10);
+        }
+        return page([
+          company(101),
+          company(102),
+          company(103, { company_hq_country: "Jordan" }),
+          company(104, { current_company_industry: "IT Services and IT Consulting" }),
+          company(105, { company_hq_country: "" }),
+        ], false);
+      },
+    });
+    const planned = world.mission();
+    expect(planned.status, world.logs.join("\n")).toBe("plan_ready");
+    const { approval, claimed } = await approve(world);
+    await runExecution(world.deps, claimed);
+    const done = world.mission();
+    expect(done.delivered_units).toBe(2);
+    expect(await deliveredDomains(world)).toEqual(["firm-101.example", "firm-102.example"]);
+    const expected = settlementCharge({
+      deliveredUnits: 2,
+      unitPricePoints: approval.unitPricePoints,
+      reservedPoints: approval.reservePoints,
+      maxChargePoints: planned.plan!.price.maxChargePoints,
+    });
+    expect(done.charged_points).toBe(expected.chargedPoints);
+    expect(releases(world)).toHaveLength(1);
+    expect(releases(world)[0].delta).toBe(approval.reservePoints);
+    expect(charges(world)).toHaveLength(1);
+    expect(-charges(world)[0].delta).toBe(expected.chargedPoints);
+    const receipt = world.money.receipts.get(approval.jobId);
+    expect(receipt?.refunded_credits).toBe(approval.reservePoints - expected.chargedPoints);
+  });
+
+  it("D-0369 P0 (5) counter-case: non-funded stage without text column keeps the [\"text\"] relevance default as on main 382351f9", () => {
+    const catalog = loadTregCatalog({ additions: ACTIVE });
+    const builtNonFunded = {
+      step: { key: "places", title_ar: "كافيهات في المعادي", platform: "google", capability: "google.serp.maps", parent: null, deliver: true, count: { total: 2, all: false }, topic: "كافيهات", search_terms: ["كافيهات"], country: "مصر", order: "any" },
+      option: { endpoint: catalog.byId.get("anyapi.google.serp.maps")!, params: { query: "coffee shops" }, cursor: null, parent: null, more: [], notCarried: [] },
+      mapCode: "return []",
+      columns: [{ key: "link", title_ar: "الرابط" }, { key: "x_name", title_ar: "الاسم" }],
+      carryKeys: [],
+      sampleRows: [{ id: "p1", link: "https://maps.example/p1", x_name: "كافيه" }],
+      rowsPerPage: 2,
+      callIds: ["call_0001"],
+      hasMore: false,
+    };
+    const out = assemblePlan({
+      decision: "plan",
+      understanding_ar: "كافيهات في المعادي",
+      assumptions_ar: [],
+      steps: [builtNonFunded.step],
+      people_of_companies: { asked: false, title_ar: "", per_company: 0, per_company_text: "", companies_text: "", contact_kinds: [] },
+    } as any, [builtNonFunded] as any, [], undefined, ["عايز ٢ كافيه في المعادي"], undefined, catalog);
+    expect(out.stages[0].relevance?.text_columns).toEqual(["text"]);
   });
 });

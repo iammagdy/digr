@@ -3399,6 +3399,21 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): numb
   throw new Error(`unpriceable endpoint: ${endpoint.id}`);
 }
 
+/** True only when `b` is a code-built funded categorical stage whose catalog contract binds >=1 sendable filter verified per row via `result.filterFields`. */
+function isFundedCategoricalCheckedStage(b: BuiltStep): boolean {
+  if (b.mapCode !== "" || !b.option.endpoint.id) return false;
+  const contract = getValidatedAdditions().byId.get(b.option.endpoint.id)?.contract;
+  if (!contract || contract.role !== "delivery" || contract.dispatch !== "funded") return false;
+  const req = contract.request as FundedRequestDescriptor | undefined;
+  const res = contract.result as FundedResultDescriptor | undefined;
+  const filterKey = req?.filterKey;
+  if (!filterKey || !req?.filterContract || !res?.filterFields) return false;
+  const bound = b.option.params[filterKey];
+  if (!isObj(bound)) return false;
+  const keys = Object.keys(bound);
+  return keys.length > 0 && keys.every((k) => sendableFilter(req, k) && Object.hasOwn(res.filterFields!, k) && Boolean(res.filterFields![k]));
+}
+
 /** The plan in the shape every later part already reads (the card, the price, approval, the engine, the file, settlement). */
 export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
   const stages: PricedStage[] = [];
@@ -3463,7 +3478,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       topic: s.topic ?? "",
       brief: u.understanding_ar ?? "",
     };
-    const baseRelevance = askTopic ? (researchRelevanceOf(askTopic, textCols, criterionObj) ?? undefined) : undefined;
+    const textColumnsForRelevance = isFundedCategoricalCheckedStage(b) ? textCols : (textCols.length > 0 ? textCols : ["text"]);
+    const baseRelevance = askTopic ? (researchRelevanceOf(askTopic, textColumnsForRelevance, criterionObj) ?? undefined) : undefined;
     const relevance = baseRelevance
       ? {
           ...baseRelevance,
