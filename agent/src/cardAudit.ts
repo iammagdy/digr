@@ -170,10 +170,7 @@ export function neutralSummaryAr(plan: PricedPlan): string | null {
 
 /** Applies a checked audit: model-tagged assumption/note lines, model summary headline, and deliver-stage titles that claim or write ALL limits of an unbacked condition leave the card; each unbacked condition gets its honest line (or the generic outage line when the quote was not verified in what the customer said). Code-written lines and backed conditions never change. */
 export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCatalog, size?: SizeCard | null): { plan: PricedPlan; unbacked: RangeCondition[]; dropped: number } {
-  // D-0371 A1: the size the customer said (A2 range) is always audited, also when the audit model did not list it
-  const ask = size?.strict ? size.ask : null;
-  const conditions = ask && !checked.conditions.some((c) => c.min === ask.min && c.max === ask.max) ? [...checked.conditions, { quote: ask.quote, column: "", kind: "between" as const, min: ask.min, max: ask.max }] : checked.conditions;
-  const unbacked = conditions.filter((c) => !backingOf(c, plan.stages, catalog, size).backed);
+  const unbacked = checked.conditions.filter((c) => !backingOf(c, plan.stages, catalog, size).backed);
   if (unbacked.length === 0) return { plan, unbacked, dropped: 0 };
   const drop = new Set(checked.claimLines);
   if (unbacked.some((c) => writesAllLimits(plan.summary_ar, c))) drop.add(0);
@@ -258,7 +255,7 @@ export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArr
   const sizeOpen = size !== null && (!size.ask || !size.proofOf(size.ask.min, size.ask.max));
   const company = plan.stages.some((s) => s.deliver && B2B_PLATFORMS.has(catalog.byId.get(s.endpoint_id)?.platform ?? ""));
   if (!model || !company) {
-    if (size && sizeOpen) { log?.("card_audit size_unproven skipped"); return { plan: sizeFailClosed(applyAudit(plan, { conditions: [], claimLines: [] }, catalog, size).plan, size), outcome: "fixed", unbacked: 1, costUsd: 0 }; }
+    if (size && sizeOpen) { log?.("card_audit size_unproven skipped"); return { plan: sizeFailClosed(plan, size), outcome: "fixed", unbacked: 1, costUsd: 0 }; }
     return { plan, outcome: "skipped", unbacked: 0, costUsd: 0 };
   }
   const lines = linesOf(plan);
@@ -283,6 +280,6 @@ export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArr
     return { plan: failClosed ? sizeFailClosed(applied.plan, size!) : applied.plan, outcome: applied.unbacked.length > 0 || failClosed ? "fixed" : "clean", unbacked: Math.max(applied.unbacked.length, failClosed ? 1 : 0), costUsd };
   }
   log?.("card_audit unverified");
-  if (size && sizeOpen) return { plan: sizeFailClosed(applyAudit(withoutModelClaims(plan), { conditions: [], claimLines: [] }, catalog, size).plan, size), outcome: "unverified", unbacked: 0, costUsd };
+  if (size && sizeOpen) return { plan: sizeFailClosed(withoutModelClaims(plan), size), outcome: "unverified", unbacked: 0, costUsd };
   return { plan: withoutModelClaims(plan), outcome: "unverified", unbacked: 0, costUsd };
 }
