@@ -320,6 +320,8 @@ async function planSafely(id: string, request: string, brief: ResearchBrief | nu
     // the card audit (agent/src/cardAudit.ts) reads with the evaluation's model through the SAME guarded transport; OP1 and OP3 also wire plannerModel (D-0351 S-3 / D-6) for the full route + S1 + audit flow
     ...(real ? { auditModel: anthropicPlannerModel(process.env[KEY_ENV] ?? "", EVAL_MODEL, { fetchFn: real.guardFetch as never }) } : {}),
     ...(real?.wirePlanner ? { plannerModel: anthropicPlannerModel(process.env[KEY_ENV] ?? "", EVAL_MODEL, { fetchFn: real.guardFetch as never }) } : {}),
+    // D-0371 C8 (the 738-FINAL finding): the card audit and the size range read the customer's own words, as the worker does from the stored messages
+    readMissionWords: async () => ({ current: [request], earlier: [] }),
     models: { planning: EVAL_MODEL, execution: EVAL_MODEL }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined, readMissionBrief: async () => brief,
     providerKey: (async () => "synthetic-provider-key") as never, fetchFn: webFetch as never,
   };
