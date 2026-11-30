@@ -19,7 +19,7 @@ import { isSellable, type CatalogEndpoint, type TregCatalog } from "../../src/li
 import { validateInputShape } from "../../src/lib/treg/inputShape";
 export { validateInputShape };
 import { policyVerdict, type AccountAccess } from "../../src/lib/treg/dataPolicy";
-import { planStageIssues, type CapabilityDiscovery } from "../../src/lib/agentMission/capabilities";
+import { operationOfCapability, planStageIssues, type CapabilityDiscovery } from "../../src/lib/agentMission/capabilities";
 import { toolHint } from "../../src/lib/agentMission/capabilities/prompt";
 import { digestValue } from "../../src/lib/modelPlanner/digest";
 import type { Gateway } from "./gateway";
@@ -36,7 +36,7 @@ import { alignedModelCall } from "./periodRequest";
 import { tokenOverlayCode, withRepliesStages } from "../../src/lib/agentMission/replies";
 import { ROW_KEY_FIELDS, textDedupeKey, titleDedupeKey, canonicalUrlKey } from "../../src/lib/agentMission/contract";
 import type { AgentStore, CallPhase, CallRow, MissionRecord } from "./types";
-import { inspectSavedCompanyAndPeople, recordQuestionOnce, recoverCompanyPeopleFromSavedEvidence, type RecoveryResult, type SavedEvidenceInspection, type UnderstoodCompaniesSummary, type UnderstoodPeopleSummary } from "./companyPeopleRecovery";
+import { PLAIN_PEOPLE_FALLBACK_OPTIONS_AR, inspectSavedCompanyAndPeople, recordQuestionOnce, recoverCompanyPeopleFromSavedEvidence, sanitizeCapIssuesForAdmin, type RecoveryResult, type SavedEvidenceInspection, type UnderstoodCompaniesSummary, type UnderstoodPeopleSummary } from "./companyPeopleRecovery";
 import { catalogHitView } from "../../src/lib/modelPlanner/tools";
 import { cheaperAlternatives, EMPTY_ONCE_FACTOR, SKIP_REASONS, sourceHealth, type StatsMap } from "../../src/lib/agentMission/sourceRanking";
 import { applyReverseOrder } from "../../src/lib/treg/reverseOrder";
@@ -110,7 +110,26 @@ export interface RunState {
   rowsAt?: Map<string, { rows: number; expr: string }>;
   /** Last root stage array seen from propose_plan in this run so finish(cannot_serve)/sdk_stop recovery can reuse it if valid. */
   lastRootStages?: Array<Record<string, unknown>>;
+  /** Planning: the calls (endpoint + exact inputs) a provider already answered with a client-side failure (4xx other than 408/429): the same call is never sent again. */
+  failedShapes?: Set<string>;
 }
+/** The request's per-parent asks are read by words only when the planning model did NOT read the request; once it did, an implied people step comes from its understanding alone (a size condition such as «من ٥١ لـ٢٠٠ موظف» is not people). */
+export const planningDecidedNoPeople = (ctx: { plannerUnderstanding?: unknown; understoodPeople?: unknown; forceCompaniesOnly?: boolean; isRecoveryRetry?: boolean }): boolean =>
+  Boolean(ctx.plannerUnderstanding) && !ctx.understoodPeople && !ctx.forceCompaniesOnly && !ctx.isRecoveryRetry;
+export const askedPerParent = (ctx: Parameters<typeof planningDecidedNoPeople>[0], text: string): ReturnType<typeof perParentQuantities> =>
+  perParentQuantities(text).filter((q) => !(planningDecidedNoPeople(ctx) && q.implied === true));
+const hasExplicitPeopleAsk = (text: string): boolean =>
+  perParentQuantities(text).some((q) => isPeopleNoun(q.noun ?? "") && q.implied !== true);
+const droppedImpliedPeopleAsk = (ctx: Parameters<typeof planningDecidedNoPeople>[0], text: string): boolean =>
+  planningDecidedNoPeople(ctx) && !hasExplicitPeopleAsk(text) && perParentQuantities(text).some((q) => isPeopleNoun(q.noun ?? "") && q.implied === true);
+const bestCandidateIsCompaniesSearch = (inspection: SavedEvidenceInspection, catalog: TregCatalog): boolean => {
+  const best = inspection.companyCandidates.find((c) => c.usable && c.rawJson !== null);
+  if (!best) return false;
+  return operationOfCapability(catalog.byId.get(best.endpointId)?.capability) === "companies.discover";
+};
+export const BEST_EFFORT_NOTE_AR = "جهّزنا الخطة دي من أول نتائج وصلتنا؛ وأي شرط مقدرش المصدر يتحقق منه مش متأكدين منه، فراجع العيّنة قبل ما توافق.";
+export const PEOPLE_DROPPED_NOTE_AR = "الخطة دي بتشمل الشركات بس؛ لو حابب نضيف مسؤولي الشركات دي (زي المديرين أو أصحاب القرار)، قول لنا قبل ما توافق.";
+export const CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR = "الشركات بس ولا الشركات ومعاها مسؤولين؟";
 export const newRunState = (outSeq = 0): RunState => ({ proposedPlan: null, question: null, finish: null, outSeq, terminal: false, ranking: null, tried: new Set(), described: new Set(), callParams: new Map(), codeRuns: new Map(), skips: new Map(), finishRefusals: 0, giveUpRefusals: 0, giveUpNoRowsRefusals: 0, peopleSendBacks: 0, moreAvailable: new Map(), samples: new Map(), webOutcomes: new Map() });
 /** The redesigned mode of planning: any of the three social flags is active for this mission's account (planning does not know the request type yet; with every flag off this is false and nothing changes). */
 export const socialRedesignActive = (ctx: { redesign?: { flags: RedesignFlags; isTest: boolean; platformFlags?: PlatformFlags; platform?: SocialPlatform | null } }): boolean =>
@@ -323,6 +342,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       holdCapPoints: effectiveJobPointsCap(),
       ...(ctx.understoodPeople ? { understoodPeople: ctx.understoodPeople } : {}),
       ...(ctx.companyOnlyIntent === true ? { companyOnlyIntent: true } : {}),
+      ...(planningDecidedNoPeople(ctx) ? { plannerDecidedNoPeople: true } : {}),
       childStepSources: (noun: string) => { if (proposalCompaniesOnlyAfterAnswer) return []; const ok = (id: string) => isSellable(id, ctx.catalog) && !blockedEndpointReason(id) && policyVerdict(id, ctx.access).allowed; return ctx.understoodPeople ? peopleSourcesForCompanies(ctx.catalog, ok) : childStepSourcesFor(noun, ctx.catalog, ok); },
       contactFinders: (kind: "email" | "phone") => finderSourcesOf(kind, ctx.catalog, (id: string) => isSellable(id, ctx.catalog) && !blockedEndpointReason(id) && policyVerdict(id, ctx.access).allowed, ctx.stats),
       mailboxListers: () => mailboxListerSourcesOf(ctx.catalog, (id: string) => isSellable(id, ctx.catalog) && !blockedEndpointReason(id) && policyVerdict(id, ctx.access).allowed, ctx.stats),
@@ -424,6 +444,13 @@ function createPlanCoordinator(ctx: ToolContext) {
         if (finalized.assumptions_ar.length === 0) delete finalized.assumptions_ar;
         if (!(finalized.notes_ar ?? []).includes(PEOPLE_FALLBACK_LINE_AR)) finalized.notes_ar = [...(finalized.notes_ar ?? []), PEOPLE_FALLBACK_LINE_AR];
       }
+      if (
+        droppedImpliedPeopleAsk(ctx, askedTextOf(mission)) &&
+        finalized.stages.every((st) => st.parent_key === null || st.parent_key === undefined || st.parent_key === "") &&
+        !(finalized.assumptions_ar ?? []).includes(PEOPLE_DROPPED_NOTE_AR)
+      ) {
+        finalized.assumptions_ar = [...(finalized.assumptions_ar ?? []), PEOPLE_DROPPED_NOTE_AR];
+      }
       if (options.persist !== false) {
         state.proposedPlan = finalized;
         state.terminal = true;
@@ -443,12 +470,17 @@ function createPlanCoordinator(ctx: ToolContext) {
     };
   };
 
-  const recoverFromSaved = async (calls: CallRow[], opts: { stagesIn?: Array<Record<string, unknown>>; summaryHint?: string; assumptionsHint?: unknown; inspection?: SavedEvidenceInspection; log?: (line: string) => void } = {}): Promise<RecoveryResult> => {
+  const recoverFromSaved = async (calls: CallRow[], opts: { stagesIn?: Array<Record<string, unknown>>; summaryHint?: string; assumptionsHint?: unknown; inspection?: SavedEvidenceInspection; log?: (line: string) => void; bestEffort?: boolean } = {}): Promise<RecoveryResult> => {
     const stagesIn = opts.stagesIn ?? state.lastRootStages ?? [];
     const build = await makeBuildContext(calls, stagesIn, opts.inspection);
-    return recoverCompanyPeopleFromSavedEvidence({
+    const noExplicitPeople = !hasExplicitPeopleAsk(askedTextOf(mission));
+    const isCoSearch = bestCandidateIsCompaniesSearch(build.inspection, ctx.catalog);
+    // BEST EFFORT: only when the planning BROKE DOWN while companies-search rows are saved (a code-forced stop, a refusal of ours such as the budget, or proposals refused for their form), never when an explicit people count was asked, never on non-companies sources (jobs), and never when the model judged the rows irrelevant
+    const brokeDown = state.finishOrigin === "code_forced_cap" || state.planRejections?.last === "formal" || build.inspection.hasOwnLimit;
+    const bestEffort = opts.bestEffort === true && planningDecidedNoPeople(ctx) && noExplicitPeople && brokeDown && state.planRejections?.last !== "data" && isCoSearch;
+    const rec = await recoverCompanyPeopleFromSavedEvidence({
       mission, store, catalog: ctx.catalog, access: ctx.access, capabilities: ctx.capabilities,
-      gateway: ctx.gateway, forceCompaniesOnly: ctx.forceCompaniesOnly, isRecoveryRetry: ctx.isRecoveryRetry,
+      gateway: ctx.gateway, forceCompaniesOnly: ctx.forceCompaniesOnly || bestEffort, isRecoveryRetry: ctx.isRecoveryRetry,
       calls, callParams: state.callParams, codeRuns: state.codeRuns, outSeq: state.outSeq,
       stagesIn, summaryHint: opts.summaryHint, assumptionsHint: opts.assumptionsHint,
       understoodCompanies: ctx.understoodCompanies, understoodPeople: ctx.understoodPeople,
@@ -461,6 +493,18 @@ function createPlanCoordinator(ctx: ToolContext) {
       onCallsRefreshed: build.refreshCalls,
       inspection: build.inspection, log: opts.log,
     });
+    const hintLines = (Array.isArray(opts.assumptionsHint) ? opts.assumptionsHint : []).map((l) => checkCustomerText(String(l), { maxChars: 160 }).text);
+    if (rec.kind === "plan") {
+      const recPlan = bestEffort && !(rec.plan.assumptions_ar ?? []).includes(BEST_EFFORT_NOTE_AR)
+        ? { ...rec.plan, assumptions_ar: [...(rec.plan.assumptions_ar ?? []), BEST_EFFORT_NOTE_AR] }
+        : rec.plan;
+      const modelHint = hintLines.filter((l) => (recPlan.assumptions_ar ?? []).includes(l));
+      if (modelHint.length > 0) {
+        return { ...rec, plan: { ...recPlan, model_assumptions_ar: [...new Set([...(recPlan.model_assumptions_ar ?? []), ...modelHint])] } };
+      }
+      return { ...rec, plan: recPlan };
+    }
+    return rec;
   };
 
   return { loadEvidenceMap, makeBuildContext, recoverFromSaved, excludedParentAssumptions };
@@ -470,7 +514,7 @@ function createPlanCoordinator(ctx: ToolContext) {
 export async function recoverCompanyPeoplePlan(ctx: ToolContext, log?: (line: string) => void): Promise<RecoveryResult> {
   const calls = await ctx.store.listCalls(ctx.mission.id);
   const coord = createPlanCoordinator(ctx);
-  const rec = await coord.recoverFromSaved(calls, { log });
+  const rec = await coord.recoverFromSaved(calls, { log, bestEffort: true });
   if (rec.kind === "plan") {
     ctx.state.outSeq = rec.outSeq;
     ctx.state.proposedPlan = rec.plan;
@@ -779,7 +823,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           ...webRanked.map(({ c, health, effective }) => ({ id: c.id, effective, view: { id: c.id, name: c.id, platform: c.platform, capability: c.kind, summary: c.summary.slice(0, 140), price: `about ${c.usd_per_call.toFixed(5)} USD a call, up to ${c.rows_per_call} rows`, costPerRecordUsd: Number(effective.toFixed(7)), expected_usd_per_item: Number(c.usd_per_row.toFixed(7)), requiredInputs: [], inputs: [c.inputs], ...(health.state === "demoted" ? { health: "demoted: recent failures on its inputs" } : {}) } })),
         ].sort((x, y) => x.effective - y.effective || x.id.localeCompare(y.id));
         // THE PEOPLE OF EACH COMPANY («ومن كل شركة اتنين من المديرين»): a company source whose rows a people source can take as input (the website, the page link, the name) ranks first; one that feeds none is demoted and says so
-        if (perParentQuantities(askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""))) {
+        if (askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""))) {
           const allowed = (id: string): boolean => isSellable(id, ctx.catalog) && !blockedEndpointReason(id) && policyVerdict(id, ctx.access).allowed;
           const linkable = new Map(linkableCompanySources(ctx.catalog, allowed, now).map((l) => [l.id, l]));
           for (const m of merged) {
@@ -853,13 +897,13 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         }
         // C5: small planning samples for a child (people) stage using catalog metadata size input = asked per-parent count (default 1)
         const hasPeopleStructure = ctx.understoodPeople !== undefined || ctx.peopleOfCompanies === true;
-        const textAsksPeople = ctx.companyOnlyIntent !== true && perParentQuantities(askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
+        const textAsksPeople = ctx.companyOnlyIntent !== true && askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
         const isChildPeopleCall =
           ctx.phase === "planning" &&
           Boolean(endpoint?.capability && PEOPLE_OF_COMPANY_CAPABILITIES.has(endpoint.capability) && acceptedLinks(endpoint).length > 0) &&
           (hasPeopleStructure || textAsksPeople);
         if (isChildPeopleCall) {
-          const explicitPer = perParentQuantities(askedTextOf(mission)).find((q) => isPeopleNoun(q.noun ?? "") && q.implied !== true)?.value;
+          const explicitPer = askedPerParent(ctx, askedTextOf(mission)).find((q) => isPeopleNoun(q.noun ?? "") && q.implied !== true)?.value;
           const perParentSample = ctx.understoodPeople?.per_parent ?? explicitPer ?? 1;
           sent = smallChildPlanningSampleParams(endpoint, sent, {
             perParent: perParentSample,
@@ -868,6 +912,8 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         }
         const shapeIssue = validateInputShape(endpoint, sent);
         if (shapeIssue) return { ok: false, refused: "invalid_params", message: shapeIssue };
+        const shapeKey = `${id}|${JSON.stringify(Object.entries((sent ?? {}) as Record<string, unknown>).sort(([x], [y]) => x.localeCompare(y)))}`;
+        if (ctx.phase === "planning" && state.failedShapes?.has(shapeKey)) return { ok: false, refused: "repeat_failed_shape", message: "the source already answered this exact request with an error (nothing was sent again, nothing was charged): change the inputs the error names, or sample the next source" };
         const result = await callTregWithAsync(
           { catalog: ctx.catalog, store, missionId: mission.id },
           (endpoint_id, params) => gateway.tregCall({ endpoint_id, params, purpose: a.purpose, why: [a.why, sameJob.recorded].filter(Boolean).join(" | ") || undefined }),
@@ -877,12 +923,16 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         // the full inputs of this call, kept for the plan's execution recipe (the call log keeps short values only)
         if (isObject(sent) && typeof result.call_id === "string") state.callParams.set(result.call_id, { ...(sent as Record<string, unknown>) });
         if (result.ok === true && typeof result.rows_in_code === "string") (state.rowsAt ??= new Map()).set(result.call_id, { rows: Number(result.rows_in_page ?? 0) || 0, expr: result.rows_in_code });
+        if (ctx.phase === "planning" && "failed" in result && result.failed === true) {
+          const st = Number((result as { http_status?: unknown }).http_status);
+          if (st >= 400 && st < 500 && st !== 408 && st !== 429) (state.failedShapes ??= new Set()).add(shapeKey);
+        }
         if (!("refused" in result) || result.refused === "needs_login") state.tried.add(id);
         if (ctx.phase === "planning" && result.ok === true && isObject(a.params)) { const list = state.samples.get(id) ?? []; list.push({ rows: Number(result.rows_in_page ?? 0) || 0, key: JSON.stringify(Object.entries(a.params).filter(([k]) => !/^(?:limit|count|page|cursor|page_size|per_page)$/i.test(k)).sort(([x], [y]) => x.localeCompare(y)))}); state.samples.set(id, list); }
         // ONE OVER-BUDGET REFUSAL IS NOT THE END OF THE SEARCH (live, 2026-10-31: the only people call was a source dearer than the planning budget; it was refused once and the planner stopped, dropping the decision makers): the answer
         // names the cheapest sources that can do the step (the people sources of a company when the request asks for people), and says the search goes on
         if (ctx.phase === "planning" && "refused" in result && (result.refused === "over_budget" || result.refused === "stage_reserved")) {
-          const wantsPeople = ctx.companyOnlyIntent !== true && perParentQuantities(askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
+          const wantsPeople = ctx.companyOnlyIntent !== true && askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
           const allowedSource = (x: string): boolean => policyVerdict(x, ctx.access).allowed && !blockedEndpointReason(x) && isSellable(x, ctx.catalog);
           const next = (wantsPeople ? peopleSourcesForCompanies(ctx.catalog, allowedSource).map((p) => p.id) : untriedSources(state, id, 6)).filter((x) => x !== id && !state.tried.has(x)).slice(0, 3);
           return { ...result, next_sources: next, next_step: "this call costs more than the planning budget that is left, so it was NOT made. One refusal does not end the search: sample the cheapest of next_sources (cheapest first) for this step, and give the step up only after two sources were really tried and gave no rows" };
@@ -1096,18 +1146,22 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         const rejectOrRecover = async (message: string, issues: ReadonlyArray<string>, hasSavedPeople = false) => {
           const r = rejectPlan(state, message, issues, evidenceDigest, hasSavedPeople);
           if (!state.terminal) return r;
+          ctx.log?.(
+            `oldpath_recover_trigger count=${state.planRejections?.count ?? 0} last=${state.planRejections?.last ?? ""} categories=${(state.planRejections?.lastCategories ?? []).join(",")}`,
+          );
           const recovered = await applyRecoveryResult(await coord.recoverFromSaved(calls, {
             stagesIn,
             summaryHint: typeof a.summary_ar === "string" ? a.summary_ar : undefined,
             assumptionsHint: a.assumptions_ar,
             inspection: build.inspection,
             log: ctx.log,
+            bestEffort: true,
           }));
           return recovered ?? r;
         };
 
-        // Pre-price companies-only guard (ORDER 10): independently of capability discovery, an explicit
-        // companies-only choice must route to companies-only recovery and never price or hold a people stage.
+        // Pre-price companies-only / conflict guard: when customer explicitly chose companies only, strip people;
+        // when planner decided no people yet model proposed a people stage (signal conflict), ask the customer before pricing or stripping.
         const stageHasPeople = (st: unknown): boolean => {
           if (!isObject(st)) return false;
           const cap = ctx.catalog.byId.get(String(st.endpoint_id ?? ""))?.capability ?? "";
@@ -1125,6 +1179,36 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
             }),
           );
           return recovered ?? err("the customer chose companies only; propose a companies-only plan with no people stage");
+        }
+        if (
+          planningDecidedNoPeople(ctx) &&
+          !hasExplicitPeopleAsk(askedTextOf(mission)) &&
+          state.planRejections?.last !== "data" &&
+          bestCandidateIsCompaniesSearch(build.inspection, ctx.catalog) &&
+          stagesIn.some(stageHasPeople)
+        ) {
+          const asked = await recordQuestionOnce({
+            store,
+            missionId: mission.id,
+            question_ar: CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR,
+            options_ar: [...PLAIN_PEOPLE_FALLBACK_OPTIONS_AR],
+            log: ctx.log,
+          });
+          const noCustomerAnswer = !mission.answer_text || String(mission.answer_text).trim() === "";
+          if (asked || noCustomerAnswer) {
+            if (!asked) {
+              // Worker interrupted after peopleRecoveryAsked marker persisted before options/needs_input committed: re-publish idempotently without incrementing questionsAsked.
+              await store.updateMission(mission.id, { plan_public: { question_options: [...PLAIN_PEOPLE_FALLBACK_OPTIONS_AR] } as any });
+              if ((await store.getMission(mission.id))?.question_ar !== CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR) {
+                await store.addEvent(mission.id, { kind: "question", message_ar: CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR });
+              }
+            }
+            state.finish = null;
+            delete state.finishOrigin;
+            state.question = CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR;
+            state.terminal = true;
+            return { ok: true, note: "the question was shown to the customer; stop now" };
+          }
         }
 
         // UNIFIED CAPABILITY DISCOVERY: every stage reads one of the capabilities code validated for this request (inputs, outputs, availability, policy, price); the model recommends, code decides
@@ -1163,6 +1247,9 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         if (!candidate) {
           return rejectOrRecover("the plan was not accepted; fix these and propose again", checked.ok ? [] : checked.issues, build.inspection.peopleCandidates.length > 0);
         }
+        // THE LINES THE MODEL WROTE are tagged on the plan (the card audit drops only these on an outage; code's own assumption lines, such as the ones a recovery writes, stay)
+        const modelLines = assumptionsIn.map((l) => checkCustomerText(String(l), { maxChars: 160 }).text).filter((l) => (candidate.assumptions_ar ?? []).includes(l));
+        if (modelLines.length > 0) candidate.model_assumptions_ar = modelLines;
         const finalized = await build.finalizeAcceptedPlan(candidate, evidence);
         if (!finalized.ok) {
           if (finalized.advice) {

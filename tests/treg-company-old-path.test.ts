@@ -190,7 +190,7 @@ async function oldPath(w: OldPathWorld) {
   };
   await runPlanning(deps as never, m as never);
   const mission = store.missions.get(id)!;
-  return { store, mission, sent, call, peopleSearch, money, deps, events: store.events.filter((e) => e.mission_id === id) };
+  return { store, mission, sent, call, peopleSearch, money, deps, rec, events: store.events.filter((e) => e.mission_id === id) };
 }
 const WHY = "the cheaper source does not carry the size filter";
 const tombaCall = (filters: Record<string, unknown>) => ({ tool: "treg_call", args: { endpoint_id: TOMBA, params: { filters, page: 1 }, why: WHY } });
@@ -631,5 +631,92 @@ describe("D-0330: a non-sendable condition (revenue, an unmarked filter) never r
     const settled = done.plan as { stages: Array<{ recovery_conditions?: { applied: string[] } }> } | null;
     expect(settled?.stages[0]?.recovery_conditions?.applied ?? []).not.toContain(c.key);
     expect(JSON.stringify(done)).not.toContain(`${c.label}: ${PR5_COPY.B6_STATUS_APPLIED}`);
+  });
+});
+
+/* ───────────── D-0364 PLAN-735-merge (db6133e3): #735 on top of #738 — R2 retry keeps people, R3 a companies option/card is a companies SEARCH by catalog operation ───────────── */
+import { paramsSignature } from "../agent/src/gateway";
+import { updateRunState } from "../agent/src/runState";
+const JOBS = "blitzapi.jobs.search";
+const ENRICH = "blitzapi.companies.enrich";
+const jobsPage = { results: [{ title: "Software Engineer", company: { name: "Example Company" }, url: "https://example.com/jobs/engineer-1" }] };
+const jobsCall = { tool: "treg_call", args: { endpoint_id: JOBS, params: { query: "software", page: 1 }, why: WHY } };
+const enrichCall = { tool: "treg_call", args: { endpoint_id: ENRICH, params: { company_linkedin_url: "https://linkedin.com/company/towebia" }, why: WHY } };
+const enrichAnswer = () => tregResult({ data: { name: "Towebia", domain: "towebia.com", industry: "Software Development" } }, 0.001);
+const deliverEndpoints = async (w: { store: ReturnType<typeof createMemoryStore>; mission: { id: string } }) =>
+  (JSON.parse((await w.store.getFile(w.mission.id, RECOVERY_CHOICE_PATH))!).options as Array<{ kind: string; endpointId?: string }>).filter((o) => o.kind === "deliver").map((o) => o.endpointId);
+/** A saved older closed question whose first deliver option points at the jobs call, with a valid digest (what an earlier build could have stored). */
+async function forgeJobsOption(w: { store: ReturnType<typeof createMemoryStore>; mission: { id: string } }) {
+  const choice = JSON.parse((await w.store.getFile(w.mission.id, RECOVERY_CHOICE_PATH))!);
+  const jobsCallId = w.store.calls.filter((c) => c.mission_id === w.mission.id && c.endpoint_id === JOBS).map((c) => c.id.split(":").pop())[0];
+  expect(jobsCallId).toBeTruthy();
+  const forged = { ...choice, options: choice.options.map((o: Record<string, unknown>, i: number) => (i === 0 ? { ...o, callId: jobsCallId, endpointId: JOBS } : o)) };
+  forged.digest = paramsSignature({ question: forged.question, options: forged.options.map((o: { label: string; kind: string; callId?: string }) => [o.label, o.kind, o.callId ?? ""]) });
+  await w.store.putFile(w.mission.id, RECOVERY_CHOICE_PATH, JSON.stringify(forged), "application/json");
+  return forged.options[0].label as string;
+}
+
+describe("D-0364 R2: the customer's retry answer asks for the people again", () => {
+  it("R2-c: pass 1 (company-only) refuses the people source before any send or reserve; pass 2 (retry «نحاول تاني») sends it", async () => {
+    const peopleCall = { tool: "treg_call", args: { endpoint_id: PEOPLE_TREG, params: { query: { currentCompanyWebsite: { include: ["towebia.com"] } }, pagination: { size: 2 } }, why: WHY } };
+    const w1 = await oldPath({ id: "msn_r2c", steps: [tombaCall(FULL_FILTERS), peopleCall], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178), [PEOPLE_TREG]: () => tregResult(peoplePage, 0.01) } });
+    expect(w1.sent).toEqual([TOMBA]);
+    expect(JSON.stringify((w1.deps.driver as unknown as { results: unknown[] }).results)).toContain("people_not_asked");
+    expect(w1.rec.rows.filter((r) => String(r.capabilityId ?? "").includes(PEOPLE_TREG))).toHaveLength(0);
+    expect(w1.mission.status).toBe("needs_input");
+    await updateRunState(w1.store, w1.mission.id, (r) => ({ ...r, peopleRecoveryAsked: true }));
+    const w2 = await oldPath({ id: "msn_r2c", store: w1.store, answer: "نحاول تاني", steps: [peopleCall], answers: { [PEOPLE_TREG]: () => tregResult(peoplePage, 0.01) } });
+    expect(w2.sent).toContain(PEOPLE_TREG);
+    expect(JSON.stringify((w2.deps.driver as unknown as { results: unknown[] }).results)).not.toContain("people_not_asked");
+    expect(w2.rec.rows.filter((r) => String(r.capabilityId ?? "").includes(PEOPLE_TREG)).length).toBeGreaterThan(0);
+  });
+});
+
+describe("D-0364 R3: only a companies SEARCH (catalog operation companies.discover) makes the closed question, an option or a priced companies card", () => {
+  it("R3-P0 mixed: a companies search and a jobs search in one planning → only the companies option; an older saved jobs option → no card, no hold", async () => {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS), jobsCall], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178), [JOBS]: () => tregResult(jobsPage, 0.00495) } });
+    expect(first.sent).toEqual([TOMBA, JOBS]);
+    expect(first.mission.status).toBe("needs_input");
+    expect(await deliverEndpoints(first)).toEqual([TOMBA]);
+    const label = await forgeJobsOption(first);
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: label, steps: [], answers: {} });
+    expect(after.mission.status).not.toBe("plan_ready");
+    expect(after.mission.reserved_points ?? 0).toBe(0);
+    expect(after.money.ledger).toHaveLength(1);
+    expect(after.sent).toEqual([]);
+  });
+
+  it("R3-P0 resume, the reviewer's shape (no industry/country, size only): an older saved jobs option never builds a jobs-backed card or a hold", async () => {
+    const step = { ...companiesStep, title_ar: "شركات", search_terms: [], country: "" };
+    const first = await oldPath({ request: "عايز ٢٥ شركة من ٥١ لـ٢٠٠ موظف", understanding: understandingOf([step]), conditions: [CONDITIONS[2]],
+      steps: [tombaCall({ company_size: { include: ["51-200"] } }), jobsCall], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178), [JOBS]: () => tregResult(jobsPage, 0.00495) } });
+    expect(first.mission.status).toBe("needs_input");
+    const label = await forgeJobsOption(first);
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: label, steps: [], answers: {} });
+    expect(after.mission.status).not.toBe("plan_ready");
+    expect(after.mission.plan ?? null).toBeNull();
+    expect(after.mission.reserved_points ?? 0).toBe(0);
+    expect(after.money.ledger).toHaveLength(1);
+    expect(after.sent).toEqual([]);
+  });
+
+  it("R3-c: an enrichment-only companies call (operation company.enrich, really sent) is no companies search → no closed question", async () => {
+    const w = await oldPath({ steps: [enrichCall], answers: { [ENRICH]: enrichAnswer } });
+    expect(w.sent).toEqual([ENRICH]);
+    expect(w.mission.status).not.toBe("needs_input");
+  });
+
+  for (const [count, params] of [["companyenrich.companies.search.count", { query: "software" }], ["limadata.companies.count", { query: "software" }], ["dropleads.companies.search.count", { filters: { industry: ["software"] } }]] as const) {
+    it(`R3-c: a count-only companies call (${count}, really sent) is no companies search → no closed question`, async () => {
+      const w = await oldPath({ steps: [{ tool: "treg_call", args: { endpoint_id: count, params, why: WHY } }], answers: { [count]: () => tregResult({ data: { count: 120 } }, 0.001) } });
+      expect(w.sent).toEqual([count]);
+      expect(w.mission.status).not.toBe("needs_input");
+    });
+  }
+
+  it("R3-c counter: the same enrichment call + one companies search → the closed question, with the companies call as the only option", async () => {
+    const w = await oldPath({ steps: [enrichCall, tombaCall(FULL_FILTERS)], answers: { [ENRICH]: enrichAnswer, [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.mission.status).toBe("needs_input");
+    expect(await deliverEndpoints(w)).toEqual([TOMBA]);
   });
 });

@@ -1,3 +1,4 @@
+import { operationOfCapability } from "../../src/lib/agentMission/capabilities";
 import platformHostsRaw from "../../data/capabilities/platform-hosts.json";
 import { PEOPLE_OF_COMPANY_CAPABILITIES } from "../../src/lib/agentMission/childSources";
 import { isContactSource, requestWantsContacts } from "../../src/lib/agentMission/contacts";
@@ -22,6 +23,9 @@ import { codeRunPath, parentBinding, type CodeRun } from "./engine/spec";
 import type { SandboxResult } from "./sandbox";
 import { readRunState, updateRunState } from "./runState";
 import type { AgentStore, CallRow, MissionRecord } from "./types";
+
+/** D-0364: a saved call can back a companies option or card only when its catalog operation is a companies search (the same operation check as tools.ts bestCandidateIsCompaniesSearch). */
+const isCompaniesSearchEndpoint = (endpointId: string, catalog: TregCatalog): boolean => operationOfCapability(catalog.byId.get(endpointId)?.capability) === "companies.discover";
 
 export const PLAIN_PEOPLE_FALLBACK_QUESTION_AR =
   "لقينا الشركات، بس بيانات المديرين في العينة مش كفاية. تحب نكمّل بالشركات بس، ولا نحاول تاني؟";
@@ -776,7 +780,8 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
 
   let seq = params.outSeq;
   const buildCompaniesOnlyPlan = async (noteAr?: string): Promise<RecoveryResult | null> => {
-    const allowedCompanies = usableCompanies.filter((co) => co.rawJson !== null && isStageAllowed(co.endpointId, catalog, access) && (!eligibleRootIds || eligibleRootIds.has(co.endpointId)));
+    // D-0364 R3(c): the selected (or default) call backs a priced companies card only when it is a companies search by the catalog operation: never a jobs-backed card or hold
+    const allowedCompanies = usableCompanies.filter((co) => co.rawJson !== null && isStageAllowed(co.endpointId, catalog, access) && (!eligibleRootIds || eligibleRootIds.has(co.endpointId)) && isCompaniesSearchEndpoint(co.endpointId, catalog));
     // D-0308 R2: the customer's chosen call, never another one that looks like it
     const coCandidate = selectedCompanyCall ? allowedCompanies.find((co) => co.callId === selectedCompanyCall.callId) : allowedCompanies[0];
     if (!coCandidate) return null;
@@ -1459,7 +1464,8 @@ export function buildRecoveryChoice(input: {
   honestAr?: string;
 }): RecoveryChoice | null {
   const usable = input.inspection.companyCandidates
-    .filter((c) => c.usable && c.rawJson !== null && isStageAllowed(c.endpointId, input.catalog, input.access))
+    // D-0364 R3(b): EACH option is a companies search by the catalog operation (a jobs call next to a real companies search is never offered as companies)
+    .filter((c) => c.usable && c.rawJson !== null && isStageAllowed(c.endpointId, input.catalog, input.access) && isCompaniesSearchEndpoint(c.endpointId, input.catalog))
     .sort((a, b) => a.callId.localeCompare(b.callId))
     .slice(0, 2);
   if (usable.length === 0 && !input.honestAr) return null;

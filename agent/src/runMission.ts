@@ -76,7 +76,7 @@ import { modelPlanningForTests } from "../../src/lib/agentMission/testSeam";
 import { SOCIAL_NOT_OFFERED_AR } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { policyVerdict } from "../../src/lib/treg/dataPolicy";
-import { buildCapabilityRegistry, capabilitySelectionOf, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
+import { operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
 import { namedShortfallChoiceOf } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { promiseShortfallAr, repliesShortfallAr } from "./repliesShortfall";
 import { TOPIC_OPTIONS_AR, topicMeaningOf, topicQuestionAr } from "../../src/lib/agentMission/topicMeaning";
@@ -97,6 +97,7 @@ import { promisedTotalOf } from "../../src/lib/agentMission/promisedNumbers";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";
 import { publicPlanOf } from "../../src/lib/agentMission/overLimit";
 import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, llmPlannerOn, runLlmPlanning } from "./llmPlanner/run";
+import { saidOfMission, withCardAudit } from "./cardAudit";
 import type { Understanding } from "./llmPlanner/planner";
 import { CONTACT_ROW_CONCURRENCY, runContactEnrichment } from "./engine/contacts";
 import { runNamesStep } from "./namesAr";
@@ -152,6 +153,8 @@ export interface RunnerDeps {
   reviewCall?: ReviewCall;
   /** LLM-FIRST PLANNER: the planning model (one forced structured call per question; agent/src/llmPlanner/model.ts). Absent (tests, no key): the planner does not run and the earlier paths plan. */
   plannerModel?: import("./llmPlanner/planner").PlannerModel;
+  /** The model of the card audit (agent/src/cardAudit.ts); absent: the planning model. Tests and evaluations set it alone, so the audit runs without the planner running. */
+  auditModel?: import("./llmPlanner/planner").PlannerModel;
   systemPromptFile?: string;
   /** Carry out a plan whose stages all have an execution recipe with the code engine, no model session (default true). false: the model carries every mission out (through the same item store). */
   engine?: boolean;
@@ -970,6 +973,12 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     if (r.understanding) await store.addEvent(mission.id, { kind: "call", message_ar: toArabicDigits(`قياس داخلي: فهم النموذج للطلب: ${r.understanding.understanding_ar.replace(/[A-Za-z@_/:.]+/g, " ")}`).replace(/\s+/g, " ").slice(0, 900), counts: { llm_planner: 1, steps: r.understanding.steps.length, questions: r.asked } }).catch(() => undefined);
     if (r.kind === "plan") {
       let plan = r.plan;
+      // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added (before the plan is scoped and stored)
+      const audited = await withCardAudit({ plan, said: saidOfMission(mission, words), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
+      plan = audited.plan;
+      if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
+      if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
+      if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
       plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
       const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
       plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
@@ -990,7 +999,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
           return;
         }
       }
-      await store.updateMission(mission.id, { planning_llm_usd: llmUsd, ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+      await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
       return;
@@ -1154,7 +1163,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       ? "\n\nThe customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage."
       : "";
   // D-0308 R3: the planner PROVED a company-only request (no people ask, no people step, no explicit per-company people number in the customer's words)
-  const companyOnlyIntent = plannerRan && companyOnlyIntentOf(plannerUnderstanding, askedTextOf(planMission));
+  // D-0364 R2: the customer's own retry answer («نحاول تاني») asks for the people again: company-only intent never applies on it
+  const companyOnlyIntent = plannerRan && !isRecoveryRetry && companyOnlyIntentOf(plannerUnderstanding, askedTextOf(planMission));
   const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery)}` : "") + retryGuidance;
   const ctx: ToolContext = { redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
@@ -1394,11 +1404,19 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       // a later planning of a mission whose earlier plan was made through discovery (the switch was turned off since): this plan has no record, and the anchor says so (only a re-planning reads the folder; a first planning has no anchor)
       try { if ((await capabilityAnchorOf(store, mission.id)).required) await writeCapabilityAnchor(store, mission.id, null); } catch (e) { deps.log?.(`capability_anchor_not_cleared ${mission.id} ${String((e as Error)?.message ?? e).slice(0, 80)}`); }
     }
+    // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added
+    const cardWords = deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
+    const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
+    plan = audited.plan;
+    if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
+    if (plan.capability_selection) plan = resealCapabilitySelection(plan);
+    if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
+    if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
     // PHASE 5.3: the customer's exclusion list (switch ON for the account and a list on the card only; otherwise the same plan object): copied to the private folder and pinned on the plan before it is shown
     plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
     // P0: what earlier missions of the conversation delivered, excluded at the customer's request: pinned on the plan (private copy + digest) before it is shown
     plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
-    await store.updateMission(mission.id, { ...base, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+    await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
     await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
     deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
   } else if (state.question) {
@@ -1441,8 +1459,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       (isPeopleRetryChoice(mission.answer_text) || isCompaniesOnlyChoice(mission.answer_text));
     // D-0306 B6 + D-0308 R2: a COMPANIES request (the planner read companies and no people) never ends in a refusal: the closed question built from the saved company calls, or the honest sentence with closed alternatives
     // ...and only when this planning really searched companies (a call to a companies tool of the catalog): a planning that read other sources keeps its own honest end
+    // D-0364 R3(a): ...and a COMPANIES SEARCH by the catalog operation (companies.discover): a jobs, enrichment or count call on the companies platform is no companies search
     // D-0313: evidence that a company transport really ran (a call that was sent: answered, empty or failed at the provider), never a call refused before any send
-    const searchedCompanies = planningCalls.some((c) => (c.phase ?? "planning") === "planning" && c.status !== "refused" && deps.catalog.byId.get(c.endpoint_id)?.platform === "companies");
+    const searchedCompanies = planningCalls.some((c) => (c.phase ?? "planning") === "planning" && c.status !== "refused" && deps.catalog.byId.get(c.endpoint_id)?.platform === "companies" && operationOfCapability(deps.catalog.byId.get(c.endpoint_id)?.capability) === "companies.discover");
     const companiesRequest = plannerRan && !understoodPeople && searchedCompanies && (plannerUnderstanding?.steps.some((s) => !s.parent && s.platform === "companies") ?? false);
     if (!honestRetryOrCompaniesEnd && companiesRequest) {
       const inspection = await inspectSavedCompanyAndPeople({ mission, store, catalog: deps.catalog, calls: planningCalls, callParams: state.callParams, stagesIn: state.lastRootStages ?? [] }).catch(() => null);

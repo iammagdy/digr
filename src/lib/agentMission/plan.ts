@@ -202,6 +202,8 @@ export interface PlanLookup {
   /** The catalog sources that can carry out a step the request asks per parent (the people of a company), cheapest first: a plan may not call such a step «unserved» while one of them was never tried. */
   childStepSources?(noun: string): Array<{ id: string; accepts: string[] }>;
   /** THE REQUEST'S STRUCTURE as the planning model understood it (a people step under a companies step), read from its understanding, never from the words: the people of the companies are asked for whatever the customer's wording, so the check below treats them as a step. */
+  /** The planning model read the request and decided it asks for NO people (and the customer made no choice about them): an implied people step read from the words is then dropped. Set by the planning tools only. */
+  plannerDecidedNoPeople?: boolean;
   understoodPeople?: { noun_ar: string; parent_ar: string; per_parent: number | null; contact_kinds?: Array<"email" | "phone">; companies?: number };
   /**
    * DT-20261128-treg-company-tools PR-5 (D-0306 B2 iii, D-0307, D-0308 R3): the planner's understanding PROVED a company-only request. A people ask the word reader only IMPLIES (no number the customer wrote) is then
@@ -289,6 +291,8 @@ export interface PricedPlan {
   notes_ar?: string[];
   /** What the agent assumed, one plain Arabic line each (the intended meaning of the request first). */
   assumptions_ar?: string[];
+  /** The lines of `assumptions_ar` the MODEL wrote (the rest are code's own): the card audit drops only these when it cannot check them. Absent: none known to be the model's. */
+  model_assumptions_ar?: string[];
   stages: PricedStage[];
   price: MissionPriceResult;
   /** THE CUSTOMER'S QUANTITY, read by code from their words (or set by them in the plan editor): the target of the stage that counts it. `target` equals `requested` unless the model proposed fewer, with a reason the card shows. */
@@ -588,7 +592,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // what the request asks PER PARENT item (the steps that hang on another step): read by code, never by the model
   const readAsks = perParentQuantities(`${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
   const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
-  const perParentAsks = impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks;
+  const perParentAsks = (impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks).filter((q) => !(lookup.plannerDecidedNoPeople === true && q.implied === true));
   if (lookup.understoodPeople) {
     const u = lookup.understoodPeople;
     const peopleIdx = perParentAsks.findIndex((q) => isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? ""));

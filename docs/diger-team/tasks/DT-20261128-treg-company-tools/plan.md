@@ -156,3 +156,28 @@ Plan v2 (sha256 `ac2bf351…6893`) plus the D-0308 addenda, which win where they
 - **Removed:** the number-range classifier (`rangeValuesOf`, `rangeKeysOf`, `reviewedRangeFilters`, skip `range_condition`). **Kept:** Rule 2 (any number beyond one count occurrence → old path), P0-B operator status, 6a–6c, P4a–c.
 - **Consequence (ruled):** the funded route serves country + industry only; size, revenue, city and domain-filter requests are served by the old path.
 - **Fix 1 (Gate 2 r1, D-0340):** point 5 checks the shape of a filter param (the delivery row's filter key, or any input the called endpoint declares as an object) before any scalar is skipped: a string, number, boolean, null or array there is refused even when the trusted schedule carries the same value. Paging inputs and the enrich domain stay untouched.
+
+### 12. Rebase on #738 (D-0357)
+- **How:** origin/main 382351f9 (#736 + #738) MERGED into this branch (merge commit, no history rewrite, no force push). The merge-base was cc23fa12; the branch still differs from main in the same 27 files.
+- **Conflicts (4 hunks, both sides kept, no new logic):** #735's company-only intent and #738's "planner decided no people" both filter the per-parent people asks.
+  - agent/src/tools.ts lookup: both flags passed (`companyOnlyIntent`, `plannerDecidedNoPeople`).
+  - agent/src/tools.ts `textAsksPeople` and the over-budget `wantsPeople`: `ctx.companyOnlyIntent !== true && askedPerParent(ctx, …)`, i.e. #735's guard on #738's reader.
+  - src/lib/agentMission/plan.ts: `impliedPeopleOffer` is still read on the unfiltered asks (#735 exactly); `perParentAsks` applies #735's filter, then #738's filter.
+- **Clashes found by the push gate (5 #738 pins) and the rules that settle them (PLAN-735-merge db6133e3, Gate 1 GREEN, GO D-0365):**
+  - **R1 (H2):** no product change. #735's catalog-marker filter gate stays. H2's fixture no longer carries a size the request never states (route-card-truth-e2e.test.ts `FILTERS` and the fake conditions answer).
+  - **R2 (M2b, Pin 1, N3):** runMission.ts `companyOnlyIntent` never applies on the customer's own retry answer (`!isRecoveryRetry`). Pin R2-c: pass 1 refuses the people source (0 sends, 0 reserve rows); pass 2 sends it.
+  - **R3 (A2b + the Gate 1 P0):** one catalog test, operation `companies.discover` (the same as tools.ts `bestCandidateIsCompaniesSearch`), at three points:
+    - (a) the closed-question gate (`searchedCompanies`);
+    - (b) EACH option (`buildRecoveryChoice`);
+    - (c) the selected or default call before a priced card (`buildCompaniesOnlyPlan`).
+    - A jobs, enrichment or count call is never offered, priced or held as companies.
+    - (a) and (b) run only after the planner ran. (c) is NOT behind `plannerRan`: on any path it only removes a non-search call as a card's base.
+    - Pins: R3-P0 mixed, R3-P0 resume (reviewer shape), R3-c enrichment, R3-c count-only ×3, R3-c counter.
+  - **Mutants, each a real red run:**
+    - R2 removed → 4 red;
+    - R3(a) removed → 5 red;
+    - R3(a) "any operation" → 1 red;
+    - R3(b) removed → 2 red;
+    - R3(c) removed → 1 red (the 865-point jobs card);
+    - R1 fixture reverted → 1 red.
+- **Auto-merged unchanged:** #738's route check before the funded route (planner.ts), card audit + capability_selection reseal (runMission.ts), and #735's money logic. Every line #738 added is still present, except the three composed conflict lines.

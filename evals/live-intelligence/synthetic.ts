@@ -10,6 +10,43 @@ export const NAMES = ["النخبة", "الريادة", "الأفق", "المر�
 export const LATIN = ["alnokhba", "alreyada", "alofok", "almorgan", "alwaha", "loloat-albahr", "golden-star", "alsafwa", "albayan", "almadar", "alshorouk", "alyasmin"];
 /** Twelve different review texts (round 52: four or five repeated texts with authors «مستخدم ١…٢٠» were rightly read by the planner as placeholder reviews, Z35). */
 export const REVIEW_TEXTS = ["الخدمة ممتازة والموظفين محترمين", "المكان نظيف بس الأسعار عالية شوية", "تجربة متوسطة والانتظار كان طويل", "أنصح بيه جدًا للعائلات", "التطبيق سهل وسريع في التحويلات", "بيعلق وقت الضغط ومحتاج تحديث", "الرسائل بتتأخر ساعات أحيانًا", "التحديث الأخير حلّ مشكلة الدخول", "خدمة العملاء ردّت بسرعة وحلّت المشكلة", "التوصيل اتأخر بس الأكل وصل سخن", "الأسعار مناسبة والعروض كويسة", "واجهة الاستخدام محتاجة تبقى أوضح"];
+/**
+ * A HEADCOUNT RANGE THE PLANNER SENT (EVALUATION ONLY: it reads the NAMES of the inputs the planner wrote, never a customer's words). `{min, max}` or `{range: {min, max}}` under an input named like a company size, or a text range like "51-200".
+ * A source that honours the filter answers rows inside it; with LIVE_EVAL_SYNTHETIC_FILTERS=ignore the rows ignore it, VISIBLY (the real run: a source answered 15, 22 and 29 employees to a 51-200 filter).
+ */
+export function sizeRangeOf(params: unknown, onUnrecognised?: (key: string) => void): [number, number] | null {
+  const SIZE_KEY = /^(?:employees?|employee_?count|headcount|company_?size|size|num_?employees|staff_?count)$/i;
+  const SIZE_LIKE_KEY = /(?:employee|headcount|staff_?count|company_?size)/i;
+  const nums = (v: unknown): number[] => typeof v === "number" && Number.isFinite(v) ? [v] : typeof v === "string" ? (v.match(/\d+/g) ?? []).map(Number) : [];
+  const read = (v: unknown, depth: number): [number, number] | null => {
+    if (depth > 4 || v === null || v === undefined) return null;
+    if (Array.isArray(v)) { const all = v.flatMap((x) => nums(x)); return all.length >= 1 ? [Math.min(...all), Math.max(...all)] : null; }
+    if (typeof v === "object") {
+      const o = v as Record<string, unknown>;
+      if (typeof o.min === "number" && typeof o.max === "number") return [o.min, o.max];
+      for (const x of Object.values(o)) { const r = read(x, depth + 1); if (r) return r; }
+      return null;
+    }
+    const all = nums(v);
+    return all.length === 2 ? [Math.min(...all), Math.max(...all)] : null;
+  };
+  const walk = (v: unknown, depth: number): [number, number] | null => {
+    if (depth > 5 || v === null || typeof v !== "object") return null;
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (SIZE_KEY.test(k)) {
+        const r = read(x, 0);
+        if (r && r[1] > r[0]) return r;
+        if (SIZE_LIKE_KEY.test(k)) (onUnrecognised ?? ((key: string) => console.warn(`[syntheticTreg] unrecognised_size_key:${key}`)))(k);
+      } else if (SIZE_LIKE_KEY.test(k)) {
+        (onUnrecognised ?? ((key: string) => console.warn(`[syntheticTreg] unrecognised_size_key:${key}`)))(k);
+      }
+      const inner = walk(x, depth + 1);
+      if (inner) return inner;
+    }
+    return null;
+  };
+  return walk(params, 0);
+}
 export function syntheticTreg(endpointId: string, params: Record<string, unknown>): unknown {
   // (round 52: the inputs are read at ANY depth. Structured filters ({filters: {industry: {include: [...]}, location_country: {include: ["AE"]}}}, {job_title: [...]}) were ignored, so a Dubai marketing search returned generic Cairo rows
   // «السوق المحلي» and the real planner rightly gave up (J3, G2, Z16 of round 51): a real source answers the filters it was given)
@@ -34,6 +71,7 @@ export function syntheticTreg(endpointId: string, params: Record<string, unknown
   const companyName = (i: number): string => (latin ? `${cap(LATIN[i])} ${cap(sector)}` : `${NAMES[i]} ${sector.startsWith("ال") ? `لل${sector.slice(2)}` : `ل${sector}`}`);
   const id = endpointId.toLowerCase();
   const n = 10;
+  const sizeRange = process.env.LIVE_EVAL_SYNTHETIC_FILTERS === "ignore" ? null : sizeRangeOf(params);
   // (round 51: the place and the country of the synthetic rows follow the planner's own query, for every city of the corpus: rows from «القاهرة» for a Sharm El-Sheikh or Dubai search were rightly refused by the planner as not matching)
   const allText = `${q} ${texts.map(([, v]) => v).join(" ")}`;
   const PLACES: Array<[RegExp, string, string]> = [[/شرم|sharm/i, "شرم الشيخ", "EG"], [/غردق|hurghada/i, "الغردقة", "EG"], [/اقصر|أقصر|luxor/i, "الأقصر", "EG"], [/اسكندري|إسكندري|alexandria/i, "الإسكندرية", "EG"], [/معادي|maadi/i, "المعادي، القاهرة", "EG"], [/زمالك|zamalek/i, "الزمالك، القاهرة", "EG"], [/مهندسين|mohandes/i, "المهندسين، الجيزة", "EG"], [/دبي|dubai/i, "دبي", "AE"], [/رياض|riyadh/i, "الرياض", "SA"], [/جدة|jeddah/i, "جدة", "SA"]];
@@ -56,7 +94,7 @@ export function syntheticTreg(endpointId: string, params: Record<string, unknown
   else if (/maps|places|local|apple_maps|business/.test(id) && !/compan/.test(id)) rows = Array.from({ length: n }, (_, i) => ({ place_id: `pl_${i}`, name: `${NAMES[i]} — ${q}`, address: `شارع ${NAMES[(i + 3) % 12]}، ${cityOf}`, city: cityOf, rating: 3.6 + (i % 4) / 5, reviews_count: 40 + i * 13, phone: `+2010${String(2000000 + i * 3571).slice(0, 7)}`, website: `https://${LATIN[i]}.com`, maps_url: `https://maps.google.com/?cid=${1000 + i}`, category: q }));
   else if (/employee|people|linkedin|person|contact\.search/.test(id)) rows = Array.from({ length: n }, (_, i) => ({ person_id: `p${i}`, full_name: AUTHORS[i], title: ["مدير التسويق", "مديرة التسويق الرقمي", "رئيس قسم المبيعات", "مديرة العلامة التجارية"][i % 4], company: companyName(i), company_domain: `${LATIN[i]}.com`, location: cityOf, profile_url: `https://www.linkedin.com/in/${LATIN[i]}-${i}` }));
   else if (/email|phone/.test(id)) rows = Array.from({ length: 3 }, (_, i) => ({ value: ["info@", "sales@", "contact@"][i] + `${LATIN[0]}.com`, type: "generic", source_page: `https://${LATIN[0]}.com/contact` }));
-  else if (/compan|organization|firm|openmart/.test(id)) rows = Array.from({ length: n }, (_, i) => ({ company_id: `c${i}`, name: companyName(i), website: `https://${LATIN[i]}.com`, domain: `${LATIN[i]}.com`, industry: sector, city: cityOf, country: countryOf, employees: 15 + i * 7, description: `${companyName(i)}: شركة متخصصة في ${sector}، تأسست في ${2008 + i}` }));
+  else if (/compan|organization|firm|openmart/.test(id)) rows = Array.from({ length: n }, (_, i) => ({ company_id: `c${i}`, name: companyName(i), website: `https://${LATIN[i]}.com`, domain: `${LATIN[i]}.com`, industry: sector, city: cityOf, country: countryOf, employees: sizeRange ? sizeRange[0] + Math.floor((i * (sizeRange[1] - sizeRange[0])) / (n - 1)) : 15 + i * 7, description: `${companyName(i)}: شركة متخصصة في ${sector}، تأسست في ${2008 + i}` }));
   else if (/scrape|extract|contents|fetch|read/.test(id)) rows = [{ url: String(params?.url ?? `https://${LATIN[1]}-news.com/a1`), title: `${q}: تطورات جديدة`, text: `يتناول هذا المقال ${q} من عدة زوايا، ويعرض آراء المختصين وأحدث الأرقام المنشورة رسميًا.`, published_at: day(1) }];
   else rows = Array.from({ length: n }, (_, i) => ({ title: [`${q}: تطورات جديدة هذا الأسبوع`, `خبراء يعلّقون على ${q}`, `أرقام رسمية حول ${q}`, `${q} بين التحديات والفرص`][i % 4], url: `https://${LATIN[i]}-news.com/${2026}/11/article-${i + 1}`, snippet: `تقرير عن ${q} يتناول آخر المستجدات وآراء المختصين.`, source: `${NAMES[i]} نيوز`, date: day(i), position: i + 1 }));
   return { data: rows, results: rows, items: rows, next_cursor: null };

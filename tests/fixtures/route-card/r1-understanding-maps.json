@@ -1,0 +1,47 @@
+{
+ "decision": "plan",
+ "missing": [],
+ "understanding_ar": "قائمة بخمس وعشرين شركة برمجيات في مصر مع بياناتها الأساسية",
+ "question_ar": "",
+ "options_ar": [],
+ "cannot_ar": "",
+ "assumptions_ar": [
+  "سيتم جمع بيانات الشركات الأساسية مثل الاسم والموقع الإلكتروني والعنوان وبيانات التواصل المتاحة",
+  "النطاق الجغرافي هو مصر كلها دون تحديد مدينة"
+ ],
+ "no_repeat": false,
+ "accepts_available": false,
+ "people_of_companies": {
+  "asked": false,
+  "title_ar": "",
+  "per_company": 0,
+  "per_company_text": "",
+  "companies_text": "",
+  "contact_kinds": []
+ },
+ "steps": [
+  {
+   "key": "companies",
+   "title_ar": "شركات البرمجيات",
+   "platform": "google",
+   "capability": "google.serp.maps",
+   "deliver": true,
+   "count": {
+    "total": 25,
+    "all": false
+   },
+   "topic": "شركات برمجيات في مصر",
+   "search_terms": [
+    "شركة برمجيات",
+    "شركات برمجيات في مصر",
+    "شركة تطوير برمجيات",
+    "شركة تطوير تطبيقات",
+    "شركة حلول برمجية",
+    "software company Egypt",
+    "software development company Egypt"
+   ],
+   "country": "مصر",
+   "order": "any"
+  }
+ ]
+}

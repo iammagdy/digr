@@ -670,14 +670,24 @@ describe("UL2a-2g FIX1 (D-0310 / F1–F5): lift spec.named/closest, Form 1 promp
       named: [{ said: "النتائج", column: null, use: "file" }],
     });
 
-    // Top level wins when both top-level and inside-spec carry named/closest
+    // UL2a-2h (G2r2 N1): for `named`, both lists are merged (top first); `closest` keeps top-level wins
     const rawBoth =
       '{"kind":"shape","spec":{"filters":[{"column":"المدينة","op":"contains","value":"الجيزة"}],"named":[{"said":"خطأ","column":null}],"closest":["المعرف"]},"named":[],"closest":[]}';
     const pBoth = parseShapeModelAnswer(rawBoth, "خطأ في الجيزة");
     expect(pBoth).toMatchObject({ type: "shape_file", spec: { filters: [{ column: "المدينة", op: "contains", value: "الجيزة" }] } });
     if (pBoth?.type === "shape_file") {
-      expect(pBoth.named).toBeUndefined();
+      expect(pBoth.named).toEqual([{ said: "خطأ", column: null }]);
       expect(pBoth.closest).toBeUndefined();
+    }
+    const rawBothNonEmpty =
+      '{"kind":"shape","spec":{"filters":[{"column":"المدينة","op":"contains","value":"الجيزة"}],"named":[{"said":"خطأ","column":null}],"closest":["المعرف"]},"named":[{"said":"المدينة","column":"المدينة","use":"column"}],"closest":["النص"]}';
+    const pBothNonEmpty = parseShapeModelAnswer(rawBothNonEmpty, "المدينة خطأ في الجيزة");
+    if (pBothNonEmpty?.type === "shape_file") {
+      expect(pBothNonEmpty.named).toEqual([
+        { said: "المدينة", column: "المدينة", use: "column" },
+        { said: "خطأ", column: null },
+      ]);
+      expect(pBothNonEmpty.closest).toEqual(["النص"]);
     }
 
     // Counter-case 1: other unknown key in spec still refused by .strict()
