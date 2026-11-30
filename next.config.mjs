@@ -32,6 +32,7 @@ const nextConfig = {
     // Returning an array uses afterFiles so Next.js trailingSlash normalization (/office/ -> 308 /office) runs cleanly.
     return [
       { source: "/office", destination: "/office/index.html" },
+      { source: "/models/:path*", destination: "/office/models/:path*" },
     ];
   },
   async redirects() {
@@ -63,6 +64,15 @@ const nextConfig = {
       { source: "/(verify|reset|forgot)", headers: noindex },
       { source: "/office", headers: noindex },
       { source: "/office/:path*", headers: noindex },
+      { source: "/models/:path*", headers: noindex },
+      {
+        source: "/office/models/:path*.glb",
+        headers: [{ key: "Content-Type", value: "model/gltf-binary" }],
+      },
+      {
+        source: "/models/:path*.glb",
+        headers: [{ key: "Content-Type", value: "model/gltf-binary" }],
+      },
     ];
   },
   webpack: (config) => {
