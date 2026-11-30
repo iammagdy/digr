@@ -67,6 +67,16 @@
 - S1 على aiark (leadmagic مش متعلَّم بعد G2). S13 مغطّى بـpins بتوع D-0327 الموجودة (الـrecovery card عمرها ما بتعلّم الحجم «اتطبق»). S9 مغطّى بـD-0327 + فحص إن مفيش funded endpoint متعلَّم. S14: رسالة فيها كل recipe في S0، وتغيير اسم المرحلة في S5.
 - عالم الاختبار `oldPath`: `pinConditions` بيثبّت ملف الشروط المزروع (بيمثّل حفظ P12؛ حفظه الحقيقي متثبت في T6).
 
+## FIX-1 (Gate 2 r1، Head of Code Review، 2 P0)
+- **F1 — الـsample بيكذّب الـwire:** الحجم بيتحسب مثبت = الـwire المتعلَّم بالظبط على كل recipe **و** مفيش تناقض في الصفحة المقاسة (`raw/<map_file_id>.json` بتاعة الـprimary وكل alternative). نفس الإثبات في الـaudit الفاضي والـskipped والـoutage، ومابيعتمدش على اللي الموديل كتبه.
+  - مكان خانة عدد الموظفين بييجي **بس** من علامة الـcatalog: `size_input.headcount = { list_path, path }` (من `list_path` و `item_fields` في الـcatalog). مفيش أسماء أعمدة ولا providers ولا word lists في الكود.
+  - متعلَّم بخانة: aiark (`content` / `employee_count`)، icypeas (`leads` / `numberOfEmployees`)، quickenrich (`data` / `employee_count`).
+  - **علامة من غير خانة → مفيش فحص sample** (الـwire لوحده بيقرر): enrichlayer و predictleads و harvestapi (الـcatalog مابيوثّقش خانة عدد الموظفين بتاعتهم).
+  - التناقض: رقم برّه الـrange، أو bucket مالوش تداخل أو تداخله جزئي، أو bucket مفتوح (">10000"). خانة فاضية أو صفر أو نص → مفيش تناقض.
+  - fixture الاختبار بتاع aiark بقى بشكل الـcatalog الحقيقي (`content[].employee_count`).
+- **F2 — رقم جوه رقم أطول:** `spansOf` في `planner.ts` (الحفظ والـties) و `sizeAskOf` (القراءة) بيرفضوا أي match بيقطع سلسلة أرقام من أي ناحية (ASCII و ٠-٩ و ۰-۹ بعد الـfold). «٥١» جوه «١٥١» → مش متحدد → hand-over `number_unexplained`، صفر sends، و `sizeAskOf` = null. نفس الحكم على quote بيقص الحد الأعلى («٢٠٠» من «٢٠٠٠»). الـstop flag والـtie والسعر والـledger زي ما هم.
+- طفرتين: شيل فحص التناقض → F1-1 و G2 money counter (wire contradicts sample) حمر؛ شيل فحص الحدود → F2-1 و F2-2 و G2 quote boundary و G2 money counter (partial digit) حمر.
+
 ## الاختبارات والطفرات
 - `tests/size-enforce.test.ts` (S0, C7, C8)، `tests/dt-20261129-route-card-truth.test.ts -t "D-0371"` (A1, G1)، `tests/treg-company-old-path.test.ts -t "D-0371"` (S1–S15).
 - 17 طفرة متعمدة، كلها حمرا (النتايج في فولدر شغل Lead Architect، برّه الريبو).

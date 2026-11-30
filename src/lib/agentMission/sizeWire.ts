@@ -6,10 +6,12 @@
  */
 
 export interface SizeFixed { path: string[]; value: string | number | boolean }
+/** D-0371 FIX-1 (F1): where the source's RESPONSE gives one company's headcount, as the catalog documents it: the item list of the page and the cell inside one item. Absent: no sample check for the endpoint (the wire proof alone decides). */
+export interface SizeHeadcount { list_path: string[]; path: string[] }
 export type SizeInput =
-  | { form: "min_max"; min_path: string[]; max_path: string[]; value_type: "number" | "string"; fixed?: SizeFixed[] }
-  | { form: "buckets"; path: string[]; encoding: "array" | "csv" | "single"; buckets: string[]; fixed?: SizeFixed[] }
-  | { form: "range_objects"; list_path: string[]; start_key: string; end_key: string; fixed?: SizeFixed[] };
+  | { form: "min_max"; min_path: string[]; max_path: string[]; value_type: "number" | "string"; fixed?: SizeFixed[]; headcount?: SizeHeadcount }
+  | { form: "buckets"; path: string[]; encoding: "array" | "csv" | "single"; buckets: string[]; fixed?: SizeFixed[]; headcount?: SizeHeadcount }
+  | { form: "range_objects"; list_path: string[]; start_key: string; end_key: string; fixed?: SizeFixed[]; headcount?: SizeHeadcount };
 export interface SizeRange { min: number; max: number }
 /** One value the wire must hold: the path in the params and the exact value. `encoding` is set on a bucket list. */
 export interface SizeWireEntry { path: string[]; value: unknown; encoding?: "array" | "csv" | "single" }
@@ -51,7 +53,13 @@ export function validateSizeInput(raw: unknown): SizeInput | null {
       fixed.push({ path: [...(f as SizeFixed).path], value: (f as SizeFixed).value });
     }
   }
-  const withFixed = fixed && fixed.length > 0 ? { fixed } : {};
+  let headcount: SizeHeadcount | undefined;
+  if (r.headcount !== undefined) {
+    const h = r.headcount as Record<string, unknown> | null;
+    if (typeof h !== "object" || h === null || Array.isArray(h) || !isPath(h.list_path) || !isPath(h.path)) return null;
+    headcount = { list_path: [...h.list_path], path: [...h.path] };
+  }
+  const withFixed = { ...(fixed && fixed.length > 0 ? { fixed } : {}), ...(headcount ? { headcount } : {}) };
   if (r.form === "min_max") {
     if (!isPath(r.min_path) || !isPath(r.max_path) || (r.value_type !== "number" && r.value_type !== "string")) return null;
     return { form: "min_max", min_path: [...r.min_path], max_path: [...r.max_path], value_type: r.value_type, ...withFixed };
@@ -139,7 +147,7 @@ export interface SizeStage {
   endpoint_id: string;
   deliver?: boolean;
   parent_key?: string | null;
-  engine?: { params?: unknown; sources?: Array<{ params?: unknown }>; alternatives?: Array<{ endpoint_id: string; params?: unknown }> } | null;
+  engine?: { params?: unknown; map_file_id?: string; sources?: Array<{ params?: unknown }>; alternatives?: Array<{ endpoint_id: string; params?: unknown; map_file_id?: string }> } | null;
 }
 export interface SizeRecipe { stageKey: string; endpointId: string; params: unknown; via: "primary" | `source ${number}` | `alternative ${number}` }
 
@@ -161,6 +169,43 @@ export function deliveryRecipesOf(stages: ReadonlyArray<SizeStage>): SizeRecipe[
     (s.engine?.alternatives ?? []).forEach((alt, i) => out.push({ stageKey: s.key, endpointId: alt.endpoint_id, params: alt.params, via: `alternative ${i}` }));
   }
   return out;
+}
+
+/** One headcount cell read as a closed integer range: a positive whole number, or a bucket label («51-200», «>10000», «1,001-5,000»). Null: no usable value (missing, zero, text): it never contradicts. */
+export function headcountSpanOf(cell: unknown): { lo: number; hi: number | null } | null {
+  if (typeof cell === "number") return Number.isSafeInteger(cell) && cell > 0 ? { lo: cell, hi: cell } : null;
+  if (typeof cell !== "string") return null;
+  const span = bucketRangeOf(cell.replace(/,/g, ""));
+  return span && (span.hi === null || span.hi > 0) ? span : null;
+}
+
+/** The measured pages the size sample check reads: each root delivery stage's primary page and each alternative's own page, with the endpoint that answered it. */
+export function samplePagesOf(stages: ReadonlyArray<SizeStage>): Array<{ endpointId: string; fileId: string }> {
+  const roots = new Set(deliveryRecipesOf(stages).map((r) => r.stageKey));
+  const out: Array<{ endpointId: string; fileId: string }> = [];
+  for (const s of stages) {
+    if (!roots.has(s.key)) continue;
+    if (typeof s.engine?.map_file_id === "string" && s.engine.map_file_id !== "") out.push({ endpointId: s.endpoint_id, fileId: s.engine.map_file_id });
+    for (const alt of s.engine?.alternatives ?? []) if (typeof alt.map_file_id === "string" && alt.map_file_id !== "") out.push({ endpointId: alt.endpoint_id, fileId: alt.map_file_id });
+  }
+  return out;
+}
+
+/**
+ * D-0371 FIX-1 (F1): whether a measured page CONTRADICTS the range: one of its items, at the headcount cell the reviewed marker declares, is not fully inside [min, max] (a number outside, a bucket with no or only
+ * partial overlap, an open bucket). A missing or unreadable cell says nothing. A marker without a declared headcount, or a page that is not there, gives no contradiction. No column or provider name is read.
+ */
+export function sampleContradicts(stages: ReadonlyArray<SizeStage>, range: SizeRange, markerOf: (endpointId: string) => SizeInput | null, pageOf: (fileId: string) => unknown): boolean {
+  return samplePagesOf(stages).some(({ endpointId, fileId }) => {
+    const hc = markerOf(endpointId)?.headcount;
+    if (!hc) return false;
+    const items = valueAt(pageOf(fileId), hc.list_path);
+    if (!Array.isArray(items)) return false;
+    return items.some((item) => {
+      const span = headcountSpanOf(valueAt(item, hc.path));
+      return span !== null && (span.hi === null || span.lo < range.min || span.hi > range.max);
+    });
+  });
 }
 
 export interface SizeProof { proven: boolean; missing: Array<SizeRecipe & { wire: SizeWireEntry[] }> }

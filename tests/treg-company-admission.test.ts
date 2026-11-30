@@ -2234,4 +2234,37 @@ describe("D-0371: fallback tie admission + A2 size provenance (T1–T7)", () => 
     expect(sz?.said).toBeUndefined();
     expect(sizeAskOf(stored, [request])).toBeNull();
   });
+
+  it("G2 quote boundary: the funded hand-over must not authorize a partial size number", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر من ١٥١ لـ٢٠٠ موظف";
+    const world = await plan({
+      request,
+      understanding: { ...MP1_2_UNDERSTANDING, steps: [{ ...MP1_2_UNDERSTANDING.steps[0], count: { total: 10, all: false }, search_terms: ["شركة برمجيات"], country: "مصر" }] },
+      conditions: { conditions: [
+        { key: "company_size", values: ["51 to 200"], said: "٥١ لـ٢٠٠ موظف" },
+        { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+        { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+      ] },
+    });
+    expect(skipOf(world)).toBe("number_unexplained");
+    expect(world.sends).toEqual([]);
+    const stored = await readRequestedConditions(world.store, world.id);
+    expect(sizeAskOf(stored, [request]), JSON.stringify(stored)).toBeNull();
+  });
+
+  it("FIX-1 F2-2: a quote clipping the customer's upper bound («٢٠٠» of «٢٠٠٠») is not located: hand-over, 0 sends, no size range", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠٠ موظف";
+    const world = await plan({
+      request,
+      understanding: { ...MP1_2_UNDERSTANDING, steps: [{ ...MP1_2_UNDERSTANDING.steps[0], count: { total: 10, all: false }, search_terms: ["شركة برمجيات"], country: "مصر" }] },
+      conditions: { conditions: [
+        { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠" },
+        { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+        { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+      ] },
+    });
+    expect(skipOf(world)).toBe("number_unexplained");
+    expect(world.sends).toEqual([]);
+    expect(sizeAskOf(await readRequestedConditions(world.store, world.id), [request])).toBeNull();
+  });
 });

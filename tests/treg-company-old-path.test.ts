@@ -750,13 +750,14 @@ describe("D-0371 size enforcement", () => {
   const ARK_BASE = { account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] } }, page: 0, size: 1 };
   const ARK_EXACT = { account: { ...ARK_BASE.account, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
   const ARK_WRONG = { account: { ...ARK_BASE.account, employee_count: { min: 51, max: 200 } }, page: 0, size: 1 };
-  const arkPage = (employees: number[]) => ({ data: employees.map((e, i) => ({ company_id: `ark${i}`, name: `Ark ${i}`, domain: `ark${i}.example`, industry: "Software Development", country: "EG", employees: e })) });
+  /** the catalog's documented AI Ark page (list_path «content», headcount «employee_count»: the size marker's declared projection, FIX-1 F1) */
+  const arkPage = (employees: number[]) => ({ content: employees.map((e, i) => ({ id: `ark${i}`, name: `Ark ${i}`, domain: `ark${i}.example`, industry: "Software Development", country: "EG", employee_count: e })) });
   const cols = columnsOf(["name", "اسم الشركة"], ["domain", "الموقع"], ["industry", "القطاع والنشاط"], ["country", "الدولة"], ["employees", "عدد الموظفين"]);
   const MODEL_LINE = "الشركات خارج نطاق حجم الموظفين المطلوب تُستبعد بعد الجلب";
   /** sample (call #n of the run) → map → propose */
   const sampleAndPropose = (endpoint: string, params: Record<string, unknown>, n: number, title = "شركات البرمجيات في مصر", columns = cols) => [
     { tool: "treg_call", args: { endpoint_id: endpoint, params, why: WHY } },
-    { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const d = inputs.${callIds(r)[n]}.data; return (Array.isArray(d) ? d : (d && d.companies) || []).map(r => ({ id: r.company_id || r.linkedin_url, name: r.name, domain: r.domain || r.website_url, industry: r.industry, country: r.country, employees: r.employees || r.company_size, linkedin: r.linkedin_url || '' }));`, files: [callIds(r)[n]] }) },
+    { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const p = inputs.${callIds(r)[n]}; const d = p.content || p.data; return (Array.isArray(d) ? d : (d && d.companies) || []).map(r => ({ id: r.id || r.company_id || r.linkedin_url, name: r.name, domain: r.domain || r.website_url, industry: r.industry, country: r.country, employees: r.employee_count || r.employees || r.company_size, linkedin: r.linkedin_url || '' }));`, files: [callIds(r)[n]] }) },
     { tool: "propose_plan", args: (r: Parameters<typeof callIds>[0]) => ({ summary_ar: "قائمة بشركات برمجيات في مصر بحجم الموظفين المطلوب.", assumptions_ar: [MODEL_LINE], stages: [{ key: "companies", title_ar: title, endpoint_id: endpoint, expected_rows: 25, parent_key: null, deliver: true, columns, measured_by: [callIds(r)[n]], yield_from: lastOutputId(r) }] }) },
   ];
   const inRange = () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001);
@@ -912,5 +913,39 @@ describe("D-0371 size enforcement", () => {
     expect(issuesOf(w).map((r) => r.ok)).toEqual([true]);
     const notes = ((w.mission.plan as any).notes_ar ?? []) as string[];
     expect(notes.some((l) => l.includes("مش متأكدين"))).toBe(true);
+  });
+
+  it.each([
+    ["wire contradicts sample", EXACT, QUOTE, [900, 57, 64, 88, 150], [900, 901, 902, 903, 904]],
+    ["partial digit quote broadens size", "عايز ٢٥ شركة برمجيات في مصر من ١٥١ لـ٢٠٠ موظف", "٥١ لـ٢٠٠ موظف", [151, 158, 168, 177, 190], [57, 64, 76, 88, 120]],
+  ] as const)("G2 money counter: %s must not publish an enforced-size claim and bill the bad rows", async (_label, request, said, observed, execution) => {
+    const id = observed[0] === 900 ? "msn_review_conflict" : "msn_review_boundary";
+    const answers: Record<string, () => TregCallResult> = {
+      [ARK]: () => tregResult(arkPage([...observed]), 0.001),
+    };
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said }];
+    const steps = observed[0] === 900
+      ? [describeArk, ...sampleAndPropose(ARK, ARK_EXACT, 0)]
+      : [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0), ...sampleAndPropose(ARK, ARK_EXACT, 1)];
+    const w = await oldPath({
+      id, request, words: true, pinConditions: true, conditions, steps, answers,
+      auditModel: async () => ({ input: { conditions: [], claim_lines: [] }, costUsd: 0 }),
+    });
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    const plan = w.mission.plan as any;
+    if (observed[0] === 900) expect(plan.stages[0].sample_rows.some((row: { employees: number }) => row.employees === 900)).toBe(true);
+    answers[ARK] = () => tregResult(arkPage([...execution]), 0.001);
+    const approval = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    await w.store.updateMission(id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    w.money.bindDeliveryMissions({ get: (mid) => w.store.missions.get(mid), park: (mid, due) => Object.assign(w.store.missions.get(mid)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await w.store.claimMission(`worker-${id}`, 120);
+    if (!claimed) throw new Error("worker did not claim");
+    await runExecution(w.deps as never, claimed);
+    const done = (await w.store.getMission(id))!;
+    const publicCard = customerMissionView({ mission: w.mission as never, requestText: request, events: [] });
+    const actual = { displayedClaim: JSON.stringify(publicCard).includes(MODEL_LINE), charged: done.charged_points, delivered: done.delivered_units, sample: plan.stages[0].sample_rows.map((row: { employees: number }) => row.employees), note: plan.notes_ar, issue: issuesOf(w)[0] };
+    const falseClaimAndDebit = actual.displayedClaim && Number(actual.charged) > 0;
+    expect(falseClaimAndDebit, JSON.stringify(actual)).toBe(false);
   });
 });

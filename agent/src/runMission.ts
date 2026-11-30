@@ -10,7 +10,7 @@ import type { CallRecorder, FetchFn } from "../../src/lib/server/multiProvider/a
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import type { commitTregSpend } from "../../src/lib/server/tregCallRecord";
 import { declaredSizeInputOf, type TregCatalog } from "../../src/lib/treg/catalog";
-import { sizeAskOf, sizeCardOf } from "./sizeEnforce";
+import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeSampleFilesOf } from "./sizeEnforce";
 import type { AccountAccess } from "../../src/lib/treg/dataPolicy";
 import {
   AGENT_ERROR_REQUEUES_MAX, AGENT_EXECUTION_LLM_BUDGET_FLOOR_USD, AGENT_EXECUTION_LLM_BUDGET_SHARE, AGENT_MEMORY_REQUEUES_MAX, AGENT_PHASE_STARTS_MAX, AGENT_RESTART_REQUEUES_MAX, AGENT_EXECUTION_MAX_TURNS, AGENT_EXECUTION_WALL_MS, AGENT_PLANNING_LLM_BUDGET_USD,
@@ -1420,7 +1420,14 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added
     const cardWords = deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
     // D-0371 A1/G1: strict size mode when the stored conditions hold a size identity: the size counts only with its exact marked wire on every recipe, else the copy fails closed
-    const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf) : null;
+    // D-0371 FIX-1 (F1): the measured pages of the size-marked recipes are read once (a page that cannot be read gives no contradiction)
+    const sizePages = new Map<string, unknown>();
+    if (plannerRan && sizeAskedIn(sizeConditions)) {
+      for (const fileId of sizeSampleFilesOf(plan.stages, declaredSizeInputOf)) {
+        try { const body = await store.getFile(mission.id, `raw/${fileId}.json`); if (typeof body === "string") sizePages.set(fileId, JSON.parse(body)); } catch { /* no page: no contradiction */ }
+      }
+    }
+    const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf, (fileId) => sizePages.get(fileId)) : null;
     const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log, ...(sizeCard ? { size: sizeCard } : {}) });
     plan = audited.plan;
     if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }

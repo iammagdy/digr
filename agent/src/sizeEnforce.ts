@@ -1,8 +1,8 @@
 import { normalizeDigits } from "../../src/lib/arabicDigits";
 import { CONDITION_KIND_OF_FILTER } from "../../src/lib/agentMission/refusal";
-import { sizeProofOf, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
+import { sampleContradicts, samplePagesOf, sizeProofOf, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
 import type { RequestedCondition } from "./companyPeopleRecovery";
-import { foldForSpan } from "./llmPlanner/planner";
+import { foldForSpan, spansOf } from "./llmPlanner/planner";
 
 /**
  * D-0371 SIZE ENFORCEMENT (DT-20261130-size-enforce), provenance (A2). The range is read ONLY from the located quote of the ONE `company_size` condition the
@@ -19,7 +19,8 @@ export function sizeAskOf(conditions: ReadonlyArray<RequestedCondition>, said: R
   if (distinct.length !== 1) return null;
   const quote = distinct[0];
   const folded = foldForSpan(quote).trim();
-  if (folded.length < 2 || !said.map(foldForSpan).join("\u0001").includes(folded)) return null;
+  // D-0371 FIX-1 (F2): located as a WHOLE numeric span only (the shared planner locator: never inside a longer digit run at either end)
+  if (folded.length < 2 || spansOf(said.map(foldForSpan).join("\u0001"), quote).length === 0) return null;
   const nums = (normalizeDigits(quote).match(/\d+/g) ?? []).map(Number);
   if (nums.length !== 2 || !nums.every((n) => Number.isSafeInteger(n) && n > 0) || nums[0] === nums[1]) return null;
   return { quote, min: Math.min(nums[0], nums[1]), max: Math.max(nums[0], nums[1]) };
@@ -31,7 +32,15 @@ export const sizeAskedIn = (conditions: ReadonlyArray<RequestedCondition>): bool
 /** What the card audit needs in strict size mode: the customer's range when A2 gives one, and the deterministic proof of a range over every recipe of the final plan. */
 export interface SizeCard { strict: true; ask: SizeAsk | null; proofOf: (min: number, max: number) => boolean }
 
-export function sizeCardOf(conditions: ReadonlyArray<RequestedCondition>, said: ReadonlyArray<string>, stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null): SizeCard | null {
+/**
+ * D-0371 FIX-1 (F1): the size is proven only by the exact marked wire on every recipe AND no contradiction in the plan's measured pages (read at the headcount cell the marker declares). The same proof serves every
+ * audit outcome (valid, valid-empty, skipped, outage): it never depends on what the audit model listed.
+ */
+export function sizeCardOf(conditions: ReadonlyArray<RequestedCondition>, said: ReadonlyArray<string>, stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null, pageOf: (fileId: string) => unknown = () => undefined): SizeCard | null {
   if (!sizeAskedIn(conditions)) return null;
-  return { strict: true, ask: sizeAskOf(conditions, said), proofOf: (min, max) => sizeProofOf(stages, { min, max }, markerOf).proven };
+  return { strict: true, ask: sizeAskOf(conditions, said), proofOf: (min, max) => sizeProofOf(stages, { min, max }, markerOf).proven && !sampleContradicts(stages, { min, max }, markerOf, pageOf) };
 }
+
+/** The measured pages the sample check may read (only of endpoints whose marker declares a headcount cell); the caller loads them once before the card audit. */
+export const sizeSampleFilesOf = (stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null): string[] =>
+  [...new Set(samplePagesOf(stages).filter((p) => markerOf(p.endpointId)?.headcount).map((p) => p.fileId))];

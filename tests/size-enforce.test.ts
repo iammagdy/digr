@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { headcountSpanOf } from "../src/lib/agentMission/sizeWire";
 import { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeStage } from "../src/lib/agentMission/plan";
 import { DECLARED_SIZE_INPUTS, declaredSizeInputOf } from "../src/lib/treg/catalog";
 import { sizeAskOf, sizeCardOf } from "../agent/src/sizeEnforce";
@@ -167,5 +168,41 @@ describe("D-0371 C7/C8: the campaign harness", () => {
   it("C8: run.eval.ts wires the customer's words to planSafely", () => {
     const src = readFileSync(new URL("../evals/live-intelligence/run.eval.ts", import.meta.url), "utf8");
     expect(src).toMatch(/readMissionWords/);
+  });
+});
+
+describe("D-0371 FIX-1 F2: a size quote is located only as a WHOLE numeric span (never inside a longer digit run)", () => {
+  it("F2-1 a clipped lower bound inside a longer customer number → null (Arabic-Indic, Persian, ASCII)", () => {
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "٥١ لـ٢٠٠ موظف" }], ["عايز ١٠ شركات من ١٥١ لـ٢٠٠ موظف"])).toBeNull();
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "۵۱ لـ۲۰۰ موظف" }], ["عايز ١٠ شركات من ۱۵۱ لـ۲۰۰ موظف"])).toBeNull();
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "51 to 200 employees" }], ["10 companies with 151 to 200 employees"])).toBeNull();
+  });
+  it("F2-2 a clipped upper bound → null", () => {
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "من ٥١ لـ٢٠٠" }], ["عايز شركات من ٥١ لـ٢٠٠٠ موظف"])).toBeNull();
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "51 to 200" }], ["companies with 51 to 2000 employees"])).toBeNull();
+  });
+  it("F2-3 the exact full quote → enforced (Arabic-Indic, Persian, ASCII, mixed digits)", () => {
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "من ٥١ لـ٢٠٠ موظف" }], [REQ])).toEqual({ quote: "من ٥١ لـ٢٠٠ موظف", min: 51, max: 200 });
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "از ۵۱ تا ۲۰۰ کارمند" }], ["۱۰ شرکت از ۵۱ تا ۲۰۰ کارمند"])).toEqual({ quote: "از ۵۱ تا ۲۰۰ کارمند", min: 51, max: 200 });
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "51 to 200 employees" }], ["10 companies with 51 to 200 employees"])).toEqual({ quote: "51 to 200 employees", min: 51, max: 200 });
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "من 51 لـ٢٠٠ موظف" }], ["عايز ١٠ شركات من ٥١ لـ200 موظف"])).toEqual({ quote: "من 51 لـ٢٠٠ موظف", min: 51, max: 200 });
+  });
+  it("F2-4 a whole-token match elsewhere in the customer's text is accepted (the cut occurrence is skipped, not the quote)", () => {
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "٥١ لـ٢٠٠ موظف" }], ["عندهم من ١٥١ لـ٢٠٠ موظف فرع، وعايز شركات ٥١ لـ٢٠٠ موظف"])).toEqual({ quote: "٥١ لـ٢٠٠ موظف", min: 51, max: 200 });
+  });
+});
+
+describe("D-0371 FIX-1 F1: the headcount cell and its declared place", () => {
+  it("headcountSpanOf: a positive whole number or a bucket label; zero, text and other types give nothing", () => {
+    expect(headcountSpanOf(57)).toEqual({ lo: 57, hi: 57 });
+    expect(headcountSpanOf("51-200")).toEqual({ lo: 51, hi: 200 });
+    expect(headcountSpanOf("1,001-5,000")).toEqual({ lo: 1001, hi: 5000 });
+    expect(headcountSpanOf(">10000")).toEqual({ lo: 10001, hi: null });
+    for (const v of [0, -3, 1.5, "unknown", "", null, undefined, {}]) expect(headcountSpanOf(v)).toBeNull();
+  });
+  it("the reviewed markers declare the headcount cell only where the catalog documents it (aiark, icypeas, quickenrich); a bad declaration drops the marker", () => {
+    const withCell = Object.entries(DECLARED_SIZE_INPUTS).filter(([, m]) => m.headcount).map(([id, m]) => `${id}|${m.headcount!.list_path.join(".")}|${m.headcount!.path.join(".")}`).sort();
+    expect(withCell).toEqual(["aiark.companies.search|content|employee_count", "icypeas.companies.search|leads|numberOfEmployees", "quickenrich.companies.search|data|employee_count"]);
+    expect(validateSizeInput({ form: "min_max", min_path: ["a"], max_path: ["b"], value_type: "number", headcount: { list_path: [], path: ["x"] } })).toBeNull();
   });
 });

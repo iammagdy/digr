@@ -3058,6 +3058,15 @@
         }
       ],
       "source": "https://docs.ai-ark.com/reference/company-search-1",
+      "headcount": {
+        "list_path": [
+          "content"
+        ],
+        "path": [
+          "employee_count"
+        ],
+        "source": "catalog list_path + item_fields (treg_catalog_sellable.json)"
+      },
       "reviewed": "2026-11-30 Provider Analyst (P00) + Lead Architect"
     }
   },
@@ -3226,6 +3235,15 @@
       ],
       "value_type": "number",
       "source": "https://api-doc.icypeas.com/reference/find-companies",
+      "headcount": {
+        "list_path": [
+          "leads"
+        ],
+        "path": [
+          "numberOfEmployees"
+        ],
+        "source": "catalog list_path + item_fields (treg_catalog_sellable.json)"
+      },
       "reviewed": "2026-11-30 Provider Analyst (P00) + Lead Architect"
     }
   },
@@ -3368,6 +3386,15 @@
         "Not Available"
       ],
       "source": "https://app.quickenrich.io/api/lookups/employee-ranges",
+      "headcount": {
+        "list_path": [
+          "data"
+        ],
+        "path": [
+          "employee_count"
+        ],
+        "source": "catalog list_path + item_fields (treg_catalog_sellable.json)"
+      },
       "reviewed": "2026-11-30 Provider Analyst (P00) + Lead Architect"
     }
   },

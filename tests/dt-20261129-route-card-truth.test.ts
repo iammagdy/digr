@@ -632,4 +632,48 @@ describe("D-0371 card proof: in strict size mode the size counts only with its e
     const outage = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([null, null]), size: card });
     expect(outage.plan).toEqual(withoutModelClaims(plan));
   });
+
+  // ── D-0371 FIX-1 F1 (Gate 2 r1 P0-1): the measured page, read at the headcount cell the marker declares (catalog metadata), can contradict a proven wire, on every audit outcome ──
+  const pageOf = (cells: unknown[]) => ({ content: cells.map((e, i) => ({ id: `c${i}`, name: `n${i}`, ...(e === undefined ? {} : { employee_count: e }) })) });
+  const pagedCard = (plan: ReturnType<typeof planOf>, cells: unknown[], stored: unknown[] = STORED, markerOf = declaredSizeInputOf) => sizeCardOf(stored as never, SAID, plan.stages, markerOf, (id) => (id === "call_0001" ? pageOf(cells) : undefined));
+
+  it("FIX-1 F1-1/F1-5 exact wire + measured page [900, 57, 64] → unproven; the copy fails closed on the valid-empty, the skipped and the outage audit", async () => {
+    const plan = planOf({ params: ARK_OK, employees: [900, 57, 64] });
+    const card = pagedCard(plan, [900, 57, 64])!;
+    expect(card.proofOf(51, 200)).toBe(false);
+    for (const model of [modelOf([answerOf([], [])]), undefined, modelOf([null, null])]) expectClosed((await withCardAudit({ plan, said: SAID, catalog, model, size: card })).plan);
+  });
+
+  it("FIX-1 F1-2 in-range control: exact wire + measured page [57, 64, 120] → proven, today's copy kept on a valid-empty audit", async () => {
+    const plan = planOf({ params: ARK_OK, employees: [57, 64, 120] });
+    const card = pagedCard(plan, [57, 64, 120])!;
+    expect(card.proofOf(51, 200)).toBe(true);
+    expect((await withCardAudit({ plan, said: SAID, catalog, model: modelOf([answerOf([], [])]), size: card })).plan).toBe(plan);
+  });
+
+  it("FIX-1 F1-3 a missing, zero or unreadable headcount cell gives no contradiction", () => {
+    const plan = planOf({ params: ARK_OK, employees: [57, 64] });
+    expect(pagedCard(plan, [57, undefined, null, 0, "unknown", 120])!.proofOf(51, 200)).toBe(true);
+  });
+
+  it("FIX-1 F1-4 bucket labels: fully inside → ok; no overlap, partial overlap or an open bucket → contradiction", () => {
+    const plan = planOf({ params: ARK_OK, employees: [57] });
+    expect(pagedCard(plan, ["51-200", "51 - 200", 120])!.proofOf(51, 200)).toBe(true);
+    expect(pagedCard(plan, ["201-500"])!.proofOf(51, 200)).toBe(false);
+    expect(pagedCard(plan, ["11-200"])!.proofOf(51, 200)).toBe(false);
+    expect(pagedCard(plan, [">10000"])!.proofOf(51, 200)).toBe(false);
+    expect(pagedCard(plan, ["1,001-5,000"])!.proofOf(51, 200)).toBe(false);
+  });
+
+  it("FIX-1 F1 a marker WITHOUT a declared headcount cell → no sample check (the wire proof alone decides)", () => {
+    const plan = planOf({ params: ARK_OK, employees: [900] });
+    const noCell = (id: string) => { const m = declaredSizeInputOf(id); if (!m) return null; const { headcount: _h, ...rest } = m; return rest as typeof m; };
+    expect(pagedCard(plan, [900], STORED, noCell)!.proofOf(51, 200)).toBe(true);
+  });
+
+  it("FIX-1 F1-6 size not asked → no strict card even with a contradicting page; the card is untouched", async () => {
+    const plan = planOf({ params: ARK_OK, employees: [900] });
+    expect(pagedCard(plan, [900], [])).toBeNull();
+    expect((await withCardAudit({ plan, said: SAID, catalog, model: undefined })).plan).toBe(plan);
+  });
 });
