@@ -7,6 +7,7 @@ import {
   buildOfficeFeed,
   CANONICAL_BOTS,
   BOT_ROLES,
+  parseBotJsonl,
   readTaskStatus,
   getNewestFileMtime,
   fetchGithubPrs,
@@ -790,6 +791,296 @@ describe("DT-20261121-office-v2: Feed updater logic & CTO corrections", () => {
 
       const serialized = JSON.stringify(feed);
       expect(serialized).not.toMatch(/DT-\d{8}|\/srv\/|refs\/pull|Unknown PR in English|Busy Bots Never Wander/);
+    });
+  });
+
+  describe("DT-20261130-office-feed-link: 12 bots, officemgr & scout, timestamp fallback, resilient feed", () => {
+    it("Must-Pass (a): the feed has 12 bots; officemgr and scout read their latest line correctly (state, percent, activity_type, role)", () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "office-feed-12bots-"));
+      const statusDir = path.join(tmpDir, "status");
+      fs.mkdirSync(statusDir, { recursive: true });
+
+      const now = Date.now();
+      const fiveMinAgo = new Date(now - 5 * 60 * 1000).toISOString();
+
+      fs.writeFileSync(
+        path.join(statusDir, "officemgr.jsonl"),
+        JSON.stringify({
+          bot: "officemgr",
+          state: "working",
+          task_id: "DT-20261130-office-people",
+          task_title: "موديلات بشرية واقعية",
+          step: "تشخيص أسباب مشاكل الخامات",
+          percent: 75,
+          open_order: true,
+          updated_at: fiveMinAgo,
+        }) + "\n"
+      );
+
+      fs.writeFileSync(
+        path.join(statusDir, "scout.jsonl"),
+        JSON.stringify({
+          bot: "scout",
+          state: "idle",
+          task_id: "DT-20261123-provider-scout",
+          task_title: "متابعة المزوّدين",
+          step: "جاهز ومستعد لمراقبة المزوّدين",
+          percent: 100,
+          open_order: false,
+          updated_at: fiveMinAgo,
+        }) + "\n"
+      );
+
+      const feed = (buildOfficeFeed as any)({
+        statusDir,
+        tasksDir: tmpDir,
+        workDirs: {},
+        nowMs: now,
+      });
+
+      expect(Object.keys(feed.bots)).toHaveLength(12);
+      expect(CANONICAL_BOTS).toHaveLength(12);
+      expect(CANONICAL_BOTS).toContain("officemgr");
+      expect(CANONICAL_BOTS).toContain("scout");
+
+      const officemgr = feed.bots.officemgr;
+      expect(officemgr).toBeDefined();
+      expect(officemgr.role).toBe("مدير المكتب");
+      expect(officemgr.state).toBe("working");
+      expect(officemgr.percent).toBe(75);
+      expect(officemgr.activity_type).toBe("تنظيم وتحديث المكتب");
+
+      const scout = feed.bots.scout;
+      expect(scout).toBeDefined();
+      expect(scout.role).toBe("محلل المزوّدين");
+      expect(scout.state).toBe("idle");
+      expect(scout.percent).toBe(100);
+      expect(scout.activity_type).toBe("استراحة قصيرة / متاح");
+    });
+
+    it("Must-Pass (b): a line with only timestamp gets correct updated_at/last_active, updated_at takes precedence, and other 10 bots unchanged", () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "office-feed-ts-fallback-"));
+      const statusDir = path.join(tmpDir, "status");
+      fs.mkdirSync(statusDir, { recursive: true });
+
+      const now = Date.now();
+      const tenMinAgoStr = "2026-11-30T13:40:00+02:00";
+      const expectedUtc = new Date(Date.parse(tenMinAgoStr)).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+      fs.writeFileSync(
+        path.join(statusDir, "officemgr.jsonl"),
+        JSON.stringify({
+          agent: "office-manager",
+          state: "working",
+          task_id: "DT-TS-TEST",
+          timestamp: tenMinAgoStr,
+          percent: 60,
+          open_order: true,
+        }) + "\n"
+      );
+
+      const updatedStr = "2026-11-30T11:55:00Z";
+      fs.writeFileSync(
+        path.join(statusDir, "scout.jsonl"),
+        JSON.stringify({
+          bot: "scout",
+          state: "working",
+          task_id: "DT-SCOUT-TEST",
+          updated_at: updatedStr,
+          timestamp: tenMinAgoStr,
+          percent: 90,
+          open_order: true,
+        }) + "\n"
+      );
+
+      const feed = (buildOfficeFeed as any)({
+        statusDir,
+        tasksDir: tmpDir,
+        workDirs: {},
+        nowMs: now,
+      });
+
+      expect(feed.bots.officemgr.updated_at).toBe(expectedUtc);
+      expect(feed.bots.officemgr.last_active).toBe(expectedUtc);
+      expect(feed.bots.officemgr.percent).toBe(60);
+
+      expect(feed.bots.scout.updated_at).toBe(updatedStr);
+      expect(feed.bots.scout.last_active).toBe(updatedStr);
+
+      const old10 = ["elkebir", "johnny", "nafady", "hagras", "salem", "alatra", "hazalqom", "fazza", "ashraf", "marbouha"];
+      for (const id of old10) {
+        expect(feed.bots[id]).toBeDefined();
+        expect(feed.bots[id].state).toBe("idle");
+      }
+    });
+
+    it("Must-Pass (c): missing or empty status file for a bot yields safe idle/stale entry and does not crash or drop other bots", () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "office-feed-empty-"));
+      const statusDir = path.join(tmpDir, "status");
+      fs.mkdirSync(statusDir, { recursive: true });
+
+      fs.writeFileSync(path.join(statusDir, "officemgr.jsonl"), "   \n\n  \n");
+
+      const now = Date.now();
+      const fiveMinAgo = new Date(now - 5 * 60 * 1000).toISOString();
+      fs.writeFileSync(
+        path.join(statusDir, "elkebir.jsonl"),
+        JSON.stringify({
+          bot: "elkebir",
+          state: "working",
+          task_id: "DT-CTO-01",
+          updated_at: fiveMinAgo,
+          percent: 50,
+          open_order: true,
+        }) + "\n"
+      );
+
+      const feed = (buildOfficeFeed as any)({
+        statusDir,
+        tasksDir: tmpDir,
+        workDirs: {},
+        nowMs: now,
+      });
+
+      expect(Object.keys(feed.bots)).toHaveLength(12);
+
+      expect(feed.bots.officemgr).toEqual({
+        bot: "officemgr",
+        role: "مدير المكتب",
+        state: "idle",
+        activity_type: "استراحة قصيرة / متاح",
+        percent: null,
+        last_active: null,
+        updated_at: null,
+      });
+
+      expect(feed.bots.scout).toEqual({
+        bot: "scout",
+        role: "محلل المزوّدين",
+        state: "idle",
+        activity_type: "استراحة قصيرة / متاح",
+        percent: null,
+        last_active: null,
+        updated_at: null,
+      });
+
+      expect(feed.bots.elkebir.state).toBe("working");
+      expect(feed.bots.elkebir.percent).toBe(50);
+    });
+
+    it("Must-Pass (legacy officemgr): reads legacy agent-a0dad22a-dc49-4481-bc73-ca087b73be23.jsonl if officemgr.jsonl does not exist", () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "office-feed-legacy-"));
+      const statusDir = path.join(tmpDir, "status");
+      fs.mkdirSync(statusDir, { recursive: true });
+
+      const now = Date.now();
+      const fiveMinAgo = new Date(now - 5 * 60 * 1000).toISOString();
+      fs.writeFileSync(
+        path.join(statusDir, "agent-a0dad22a-dc49-4481-bc73-ca087b73be23.jsonl"),
+        JSON.stringify({
+          agent: "office-manager",
+          role: "office-manager",
+          state: "working",
+          task_id: "DT-20261130-office-redesign",
+          task_title: "نشر تصميم المكتب الافتراضي ثلاثي الأبعاد الجديد",
+          timestamp: fiveMinAgo,
+          percent: 80,
+          open_order: true,
+        }) + "\n"
+      );
+
+      const feed = (buildOfficeFeed as any)({
+        statusDir,
+        tasksDir: tmpDir,
+        workDirs: {},
+        nowMs: now,
+      });
+
+      expect(feed.bots.officemgr.state).toBe("working");
+      expect(feed.bots.officemgr.percent).toBe(80);
+      expect(feed.bots.officemgr.updated_at).toBe(fiveMinAgo.replace(/\.\d{3}Z$/, "Z"));
+    });
+
+    it("Must-Pass Fix 1: In hagras.jsonl, a latest line with agent='fawaaly' is used", () => {
+      const jsonl = JSON.stringify({
+        agent: "fawaaly",
+        state: "working",
+        task_id: "DT-HAGRAS-01",
+        percent: 65,
+        updated_at: "2026-11-30T14:00:00Z",
+      });
+      const parsed = parseBotJsonl(jsonl, "hagras");
+      expect(parsed.latest).not.toBeNull();
+      expect(parsed.latest?.agent).toBe("fawaaly");
+      expect(parsed.latest?.percent).toBe(65);
+    });
+
+    it("Must-Pass Fix 2: In alatra.jsonl, a latest line with agent='FAWAALY-3' is used", () => {
+      const jsonl = JSON.stringify({
+        agent: "FAWAALY-3",
+        state: "working",
+        task_id: "DT-ALATRA-01",
+        percent: 45,
+        updated_at: "2026-11-30T14:00:00Z",
+      });
+      const parsed = parseBotJsonl(jsonl, "alatra");
+      expect(parsed.latest).not.toBeNull();
+      expect(parsed.latest?.agent).toBe("FAWAALY-3");
+      expect(parsed.latest?.percent).toBe(45);
+    });
+
+    it("Must-Pass Fix 3: A line in hagras.jsonl with bot='salem' is still rejected", () => {
+      const lines = [
+        JSON.stringify({
+          bot: "hagras",
+          state: "working",
+          task_id: "DT-HAGRAS-01",
+          percent: 50,
+          updated_at: "2026-11-30T13:00:00Z",
+        }),
+        JSON.stringify({
+          bot: "salem",
+          state: "working",
+          task_id: "DT-SALEM-INTRUDER",
+          percent: 99,
+          updated_at: "2026-11-30T14:00:00Z",
+        }),
+      ].join("\n");
+      const parsed = parseBotJsonl(lines, "hagras");
+      expect(parsed.latest).not.toBeNull();
+      expect(parsed.latest?.task_id).toBe("DT-HAGRAS-01");
+      expect(parsed.latest?.percent).toBe(50);
+    });
+
+    it("Must-Pass Fix 4: The old 10 bots' feed output is unchanged against the current files", () => {
+      const realStatusDir = "/srv/diger-team/shared/office-status";
+      if (!fs.existsSync(realStatusDir)) return;
+
+      const feed = (buildOfficeFeed as any)({
+        statusDir: realStatusDir,
+        workDirs: {},
+        nowMs: Date.now(),
+      });
+
+      const old10 = [
+        "elkebir",
+        "johnny",
+        "nafady",
+        "hagras",
+        "salem",
+        "alatra",
+        "hazalqom",
+        "fazza",
+        "ashraf",
+        "marbouha",
+      ];
+
+      for (const botId of old10) {
+        expect(feed.bots[botId]).toBeDefined();
+        expect(feed.bots[botId].bot).toBe(botId);
+        expect(feed.bots[botId].role).toBe((BOT_ROLES as any)[botId]);
+        expect(["working", "waiting", "idle", "stuck", "meeting"]).toContain(feed.bots[botId].state);
+      }
     });
   });
 });

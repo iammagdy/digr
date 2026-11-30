@@ -25,6 +25,8 @@ export const CANONICAL_BOTS = [
   "fazza",
   "ashraf",
   "marbouha",
+  "officemgr",
+  "scout",
 ];
 
 export const BOT_ROLES = {
@@ -38,6 +40,8 @@ export const BOT_ROLES = {
   fazza: "صائد الأخطاء (الفلوس والمشاكل الخطيرة)",
   ashraf: "صائد الأخطاء التاني",
   marbouha: "الجودة والاختبار",
+  officemgr: "مدير المكتب",
+  scout: "محلل المزوّدين",
 };
 
 export const DEFAULT_BOT_WORK_DIRS = {
@@ -51,6 +55,8 @@ export const DEFAULT_BOT_WORK_DIRS = {
   fazza: "/srv/diger-team/bughunter/work",
   ashraf: "/srv/diger-team/bughunter2/work",
   marbouha: "/srv/diger-team/qa/work",
+  officemgr: "/var/lib/openbot/OpenBot/Agents/agent-a0dad22a-dc49-4481-bc73-ca087b73be23/work",
+  scout: "/srv/diger-team/scout",
 };
 
 export const STALE_AFTER_MINUTES = 45;
@@ -69,6 +75,8 @@ export const BOT_ARABIC_NAMES = {
   fazza: "فزاع",
   ashraf: "أشرف",
   marbouha: "مربوحة",
+  officemgr: "مدير المكتب",
+  scout: "الكشاف",
 };
 
 const BOT_ALIASES = Object.entries(BOT_ARABIC_NAMES);
@@ -77,6 +85,9 @@ for (const [id, ar] of BOT_ALIASES) {
   BOT_ALIAS_MAP.set(id, id);
   BOT_ALIAS_MAP.set(ar, id);
 }
+BOT_ALIAS_MAP.set("الكشّاف", "scout");
+BOT_ALIAS_MAP.set("محلل المزوّدين", "scout");
+BOT_ALIAS_MAP.set("office-manager", "officemgr");
 
 export function cleanArabicTitle(raw) {
   if (!raw || typeof raw !== "string") return "";
@@ -390,7 +401,19 @@ export function parseBotJsonl(rawText, botId) {
     if (!trimmed) continue;
     try {
       const obj = JSON.parse(trimmed);
-      if (obj && typeof obj === "object" && (!obj.bot || obj.bot === botId)) {
+      if (obj && typeof obj === "object") {
+        const rawBot = obj.bot || obj.agent;
+        if (rawBot) {
+          const str = String(rawBot).trim();
+          const mappedBot =
+            BOT_ALIAS_MAP.get(str) ||
+            BOT_ALIAS_MAP.get(str.toLowerCase()) ||
+            (CANONICAL_BOTS.includes(str.toLowerCase()) ? str.toLowerCase() : null);
+          // Reject only when it maps to a DIFFERENT known canonical bot
+          if (mappedBot && mappedBot !== botId) {
+            continue;
+          }
+        }
         entries.push(obj);
       }
     } catch {
@@ -423,6 +446,10 @@ export function resolveActivityType(botId, state) {
       return "فحص جودة واختبارات";
     case "hazalqom":
       return "تصميم واجهات وتجربة";
+    case "officemgr":
+      return "تنظيم وتحديث المكتب";
+    case "scout":
+      return "متابعة واستكشاف المزوّدين";
     default:
       return "تطوير ومتابعة فنية";
   }
@@ -455,6 +482,11 @@ export function buildOfficeFeed({
     try {
       if (fs.existsSync(filePath)) {
         raw = fs.readFileSync(filePath, "utf8");
+      } else if (botId === "officemgr") {
+        const legacyPath = path.join(statusDir, "agent-a0dad22a-dc49-4481-bc73-ca087b73be23.jsonl");
+        if (fs.existsSync(legacyPath)) {
+          raw = fs.readFileSync(legacyPath, "utf8");
+        }
       }
     } catch {
       raw = "";
@@ -476,7 +508,7 @@ export function buildOfficeFeed({
       continue;
     }
 
-    const rawUpdatedAt = latest.updated_at ?? latest.ts;
+    const rawUpdatedAt = latest.updated_at ?? latest.ts ?? latest.timestamp;
     const updatedAt = normalizeIsoUtc(rawUpdatedAt);
     const jsonlUpdatedMs = updatedAt ? Date.parse(updatedAt) : 0;
     const workDir = workDirs
