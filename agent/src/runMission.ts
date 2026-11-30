@@ -9,7 +9,8 @@ import { markStage2TestAccount } from "./stage2/testMarker";
 import type { CallRecorder, FetchFn } from "../../src/lib/server/multiProvider/adapterTypes";
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import type { commitTregSpend } from "../../src/lib/server/tregCallRecord";
-import type { TregCatalog } from "../../src/lib/treg/catalog";
+import { declaredSizeInputOf, type TregCatalog } from "../../src/lib/treg/catalog";
+import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeSampleFilesOf } from "./sizeEnforce";
 import type { AccountAccess } from "../../src/lib/treg/dataPolicy";
 import {
   AGENT_ERROR_REQUEUES_MAX, AGENT_EXECUTION_LLM_BUDGET_FLOOR_USD, AGENT_EXECUTION_LLM_BUDGET_SHARE, AGENT_MEMORY_REQUEUES_MAX, AGENT_PHASE_STARTS_MAX, AGENT_RESTART_REQUEUES_MAX, AGENT_EXECUTION_MAX_TURNS, AGENT_EXECUTION_WALL_MS, AGENT_PLANNING_LLM_BUDGET_USD,
@@ -1166,7 +1167,11 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // D-0364 R2: the customer's own retry answer («نحاول تاني») asks for the people again: company-only intent never applies on it
   const companyOnlyIntent = plannerRan && !isRecoveryRetry && companyOnlyIntentOf(plannerUnderstanding, askedTextOf(planMission));
   const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery)}` : "") + retryGuidance;
-  const ctx: ToolContext = { redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
+  // D-0371 A2: the customer's size range, ONLY from the located quote of the one size condition the planner stored with its hand-over (planner off: nothing is read)
+  const sizeConditions = plannerRan ? await readRequestedConditions(store, mission.id) : [];
+  const sizeWords = sizeConditions.length > 0 && deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
+  const sizeAsk = sizeConditions.length > 0 ? sizeAskOf(sizeConditions, saidOfMission(mission, sizeWords)) : null;
+  const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
   if (socialRedesignActive(ctx) && !mission.answer_text) {
@@ -1344,12 +1349,20 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   if (!compiled && !b2b?.ok) await recordTokens(deps, mission.id, 0, output.usage, { inputTokens: 0, outputTokens: 0, calls: 0 }, output.llmCostUsd);
   // A RUN THAT ENDED WITH NO PLAN, NO QUESTION AND NO ENDING while the sources gave it real rows (live 2026-10-29: Facebook videos, after the customer answered the question, the planner tried two unavailable web searches and stopped): it is asked once more, told to
   // build the plan from what it holds. Never a limit of ours: the run's stop was a plain end, with no budget, turn or time limit reached.
-  for (let nudge = 0; nudge < AGENT_PLANNING_NUDGES_MAX && endedSilently(output, state); nudge += 1) {
+  // D-0371 A3: once the run holds a size fallback plan, no nudge turn is spent: the fallback is used at once below
+  for (let nudge = 0; nudge < AGENT_PLANNING_NUDGES_MAX && !state.sizeFallbackPlan && endedSilently(output, state); nudge += 1) {
     llmBase += output.llmCostUsd;
     const fresh = await store.listCalls(mission.id);
     if (!fresh.some((c) => (c.phase ?? "planning") === "planning" && c.status === "ok" && Number(c.rows_returned ?? 0) > 0)) break;
     output = await runOnce(`${planningPrompt(planMission, fresh, resumeNote)}${capabilityPrompt}\n\n${PLANNING_NUDGE}`);
     await recordTokens(deps, mission.id, 0, output.usage, { inputTokens: 0, outputTokens: 0, calls: 0 }, output.llmCostUsd);
+  }
+  // D-0371 A3: the run ended (a silent end, a finish, a memory or restart stop) with no plan and no question after its one size send-back: the kept plan is used at once, written as a normal accept writes it (tools.ts), BEFORE the requeue and recovery checks
+  if (!state.proposedPlan && !state.question && state.sizeFallbackPlan) {
+    state.proposedPlan = state.sizeFallbackPlan;
+    state.terminal = true;
+    await store.updateMission(mission.id, { plan: state.proposedPlan as any });
+    deps.log?.(`size_enforce_fallback ${mission.id}`);
   }
   const llm = Number(llmBase + output.llmCostUsd);
   const base = { planning_llm_usd: Number(llm.toFixed(6)), ...clear };
@@ -1406,7 +1419,20 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added
     const cardWords = deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
-    const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
+    // D-0371 A1/G1: strict size mode when the stored conditions hold a size identity: the size counts only with its exact marked wire on every recipe, else the copy fails closed
+    // D-0371 FIX-1 (F1): the measured pages of the size-marked recipes are read once (a page that cannot be read gives no contradiction)
+    const sizePages = new Map<string, unknown>();
+    // P0-FIX: the call records of the cited pages (endpoint, status, inputs) decide whether a cited page measured the exact size wire
+    const sizeCalls = new Map<string, { endpointId: string; ok: boolean; params: unknown }>();
+    if (plannerRan && sizeAskedIn(sizeConditions)) {
+      const files = sizeSampleFilesOf(plan.stages, declaredSizeInputOf);
+      if (files.length > 0) for (const c of await store.listCalls(mission.id).catch(() => [])) { const local = c.id.startsWith(`${mission.id}:`) ? c.id.slice(mission.id.length + 1) : c.id; if (files.includes(local)) sizeCalls.set(local, { endpointId: c.endpoint_id, ok: c.status === "ok", params: c.params_digest }); }
+      for (const fileId of files) {
+        try { const body = await store.getFile(mission.id, `raw/${fileId}.json`); if (typeof body === "string") sizePages.set(fileId, JSON.parse(body)); } catch { /* no page: no contradiction */ }
+      }
+    }
+    const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf, (fileId) => sizePages.get(fileId), (fileId) => sizeCalls.get(fileId)) : null;
+    const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log, ...(sizeCard ? { size: sizeCard } : {}) });
     plan = audited.plan;
     if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
     if (plan.capability_selection) plan = resealCapabilitySelection(plan);

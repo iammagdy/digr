@@ -511,11 +511,15 @@ describe("CARD AUDIT — a numeric condition is stated as applied only when the 
 import { sizeRangeOf, syntheticTreg } from "../evals/live-intelligence/synthetic";
 
 describe("the evaluation's synthetic company rows honour a size filter, or visibly ignore it", () => {
-  const employeesOf = (params: Record<string, unknown>) => (syntheticTreg("aiark.companies.search", params) as { data: Array<{ employees: number }> }).data.map((r) => r.employees);
+  // D-0371 C7: aiark now carries a reviewed size marker, so it honours ONLY its exact wire; the old key reading is pinned on an unmarked company source
+  const employeesOf = (params: Record<string, unknown>, endpoint = "companyenrich.companies.search") => (syntheticTreg(endpoint, params) as { data: Array<{ employees: number }> }).data.map((r) => r.employees);
   it("Y1 a {range:{min,max}} the planner sent (the live shape) → every row inside it; a text range → inside; no size filter → the old spread", () => {
     expect(employeesOf(OP1_PARAMS).every((e) => e >= 51 && e <= 200)).toBe(true);
     expect(employeesOf({ filters: { company_size: { include: ["51-200"] } } }).every((e) => e >= 51 && e <= 200)).toBe(true);
     expect(employeesOf({ account: { location: { include: ["Egypt"] } } })).toEqual([15, 22, 29, 36, 43, 50, 57, 64, 71, 78]);
+    // D-0371 C7 contract change: on the MARKED aiark the live wrong path is ignored (the old spread), its exact wire is honoured
+    expect(employeesOf(OP1_PARAMS, "aiark.companies.search")).toEqual([15, 22, 29, 36, 43, 50, 57, 64, 71, 78]);
+    expect(employeesOf({ account: { employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 }, "aiark.companies.search").every((e) => e >= 51 && e <= 200)).toBe(true);
   });
   it("Y2 LIVE_EVAL_SYNTHETIC_FILTERS=ignore → the rows ignore the filter, visibly (some outside the range)", () => {
     vi.stubEnv("LIVE_EVAL_SYNTHETIC_FILTERS", "ignore");
@@ -537,5 +541,154 @@ describe("the evaluation's synthetic company rows honour a size filter, or visib
     } finally {
       warnSpy.mockRestore();
     }
+  });
+});
+
+// ─────────────────────────── D-0371 (DT-20261130-size-enforce): strict size mode — proof only by the exact marked wire (A1), the copy fails closed (G1) ───────────────────────────
+import { sizeCardOf, type SizeCard } from "../agent/src/sizeEnforce";
+import { declaredSizeInputOf } from "../src/lib/treg/catalog";
+
+describe("D-0371 card proof: in strict size mode the size counts only with its exact marked wire on every recipe, and an unproven size fails the card copy closed", () => {
+  const STORED = [{ key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: SIZE_QUOTE, said_values: ["51 to 200"] }];
+  const ARK_OK = { account: { location: { include: ["Egypt"] }, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
+  const cardFor = (plan: ReturnType<typeof planOf>, stored: unknown[] = STORED): SizeCard => sizeCardOf(stored as never, SAID, plan.stages, declaredSizeInputOf)!;
+  const modelOf = (answers: unknown[]): PlannerModel => { let i = 0; return async () => { const a = answers[Math.min(i, answers.length - 1)]; i += 1; return a === null ? null : { input: a, costUsd: 0.004 }; }; };
+  const HONEST = notSureLineAr(SIZE_QUOTE);
+  const expectClosed = (plan: ReturnType<typeof planOf>) => {
+    expect(plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
+    expect(plan.summary_ar).not.toBe(OP1_SUMMARY);
+    for (const line of OP1_ASSUMPTIONS) expect(plan.assumptions_ar ?? []).not.toContain(line);
+    expect(plan.stages[0].title_ar).toBe(FALLBACK_STAGE_TITLE_AR);
+    expect(plan.notes_ar).toContain(HONEST);
+  };
+
+  it("A1-1 the round-one probe: wrong path {account.employee_count 51–200} + in-range sample (57, 64, 120) → size_unproven; without the strict card the old reading is unchanged", () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    expect(backingOf(SIZE, plan.stages, catalog, cardFor(plan))).toEqual({ backed: false, why: "size_unproven" });
+    expect(backingOf(SIZE, plan.stages, catalog)).toEqual({ backed: true, how: "sent" });
+  });
+
+  it("A1-2 strict mode switches the code mechanism off: numbers in the mapping code + an in-range sample → size_unproven", () => {
+    const plan = planOf({ params: { account: {}, page: 0, size: 1 }, mapCode: "return rows.filter(r => r.employees >= 51 && r.employees <= 200)", employees: [57, 64] });
+    expect(backingOf(SIZE, plan.stages)).toEqual({ backed: true, how: "code" });
+    expect(backingOf(SIZE, plan.stages, catalog, cardFor(plan))).toEqual({ backed: false, why: "size_unproven" });
+  });
+
+  it("A1-3 proven wire: an in-range sample → sent; a sample row of 900 → sample_violates; a one-sided condition is never proven", () => {
+    const ok = planOf({ params: ARK_OK, employees: [57, 64, 120] });
+    expect(backingOf(SIZE, ok.stages, catalog, cardFor(ok))).toEqual({ backed: true, how: "sent" });
+    const bad = planOf({ params: ARK_OK, employees: [57, 900] });
+    expect(backingOf(SIZE, bad.stages, catalog, cardFor(bad))).toEqual({ backed: false, why: "sample_violates" });
+    expect(backingOf({ ...SIZE, kind: "at_least", max: null }, ok.stages, catalog, cardFor(ok))).toEqual({ backed: false, why: "size_unproven" });
+  });
+
+  it("G1 valid-EMPTY audit (no condition, no claim line) on the number-free OP1 card → neutral headline and stage title, the model's OP1 lines gone, the honest line", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([answerOf([], [])]), size: cardFor(plan) });
+    expect(run.outcome).toBe("fixed");
+    expectClosed(run.plan);
+  });
+
+  it("G1 SKIPPED audit (no model) on the OP1 card → the same fail-closed copy", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: undefined, size: cardFor(plan) });
+    expectClosed(run.plan);
+    // counter: no strict card → skipped, the card untouched (main)
+    expect((await withCardAudit({ plan, said: SAID, catalog, model: undefined })).plan).toBe(plan);
+  });
+
+  it("G1 OUTAGE (the audit model fails twice) on the OP1 card → the same fail-closed copy, with the outage line too", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([null, null]), size: cardFor(plan) });
+    expect(run.outcome).toBe("unverified");
+    expectClosed(run.plan);
+    expect(run.plan.notes_ar).toContain(OUTAGE_LINE_AR);
+  });
+
+  it("G1 the audit lists the size but names NO claim line → still fails closed (independent of claim-line indexes)", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([answerOf([raw(SIZE)], [])]), size: cardFor(plan) });
+    expectClosed(run.plan);
+  });
+
+  it("A1-4 placeholder only (strict, no range) + skipped audit → fail closed with the generic honest line", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const card = cardFor(plan, [{ key: "company_size", names: ["company_size"], values: [], unverified: true }]);
+    expect(card.ask).toBeNull();
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: undefined, size: card });
+    expect(run.plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
+    expect(run.plan.notes_ar).toContain(OUTAGE_LINE_AR);
+  });
+
+  it("positive control: the exact wire on the recipe (proven) → today's copy in the valid-empty, the size-listed and the outage branches", async () => {
+    const plan = planOf({ params: ARK_OK, employees: [57, 64, 120] });
+    const card = cardFor(plan);
+    expect(card.proofOf(51, 200)).toBe(true);
+    expect((await withCardAudit({ plan, said: SAID, catalog, model: modelOf([answerOf([], [])]), size: card })).plan).toBe(plan);
+    const listed = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([answerOf([raw(SIZE)], [2])]), size: card });
+    expect(listed.outcome).toBe("clean");
+    expect(listed.plan.summary_ar).toBe(OP1_SUMMARY);
+    expect(listed.plan.assumptions_ar).toEqual(OP1_ASSUMPTIONS);
+    const outage = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([null, null]), size: card });
+    expect(outage.plan).toEqual(withoutModelClaims(plan));
+  });
+
+  // ── D-0371 FIX-1 F1 (Gate 2 r1 P0-1): the measured page, read at the headcount cell the marker declares (catalog metadata), can contradict a proven wire, on every audit outcome ──
+  const pageOf = (cells: unknown[]) => ({ content: cells.map((e, i) => ({ id: `c${i}`, name: `n${i}`, ...(e === undefined ? {} : { employee_count: e }) })) });
+  const pagedCard = (plan: ReturnType<typeof planOf>, cells: unknown[], stored: unknown[] = STORED, markerOf = declaredSizeInputOf) => sizeCardOf(stored as never, SAID, plan.stages, markerOf, (id) => (id === "call_0001" ? pageOf(cells) : undefined));
+
+  it("FIX-1 F1-1/F1-5 exact wire + measured page [900, 57, 64] → unproven; the copy fails closed on the valid-empty, the skipped and the outage audit", async () => {
+    const plan = planOf({ params: ARK_OK, employees: [900, 57, 64] });
+    const card = pagedCard(plan, [900, 57, 64])!;
+    expect(card.proofOf(51, 200)).toBe(false);
+    for (const model of [modelOf([answerOf([], [])]), undefined, modelOf([null, null])]) expectClosed((await withCardAudit({ plan, said: SAID, catalog, model, size: card })).plan);
+  });
+
+  it("FIX-1 F1-2 in-range control: exact wire + measured page [57, 64, 120] → proven, today's copy kept on a valid-empty audit", async () => {
+    const plan = planOf({ params: ARK_OK, employees: [57, 64, 120] });
+    const card = pagedCard(plan, [57, 64, 120])!;
+    expect(card.proofOf(51, 200)).toBe(true);
+    expect((await withCardAudit({ plan, said: SAID, catalog, model: modelOf([answerOf([], [])]), size: card })).plan).toBe(plan);
+  });
+
+  it("FIX-1 F1-3 a missing, zero or unreadable headcount cell gives no contradiction", () => {
+    const plan = planOf({ params: ARK_OK, employees: [57, 64] });
+    expect(pagedCard(plan, [57, undefined, null, 0, "unknown", 120])!.proofOf(51, 200)).toBe(true);
+  });
+
+  it("FIX-1 F1-4 bucket labels: fully inside → ok; no overlap, partial overlap or an open bucket → contradiction", () => {
+    const plan = planOf({ params: ARK_OK, employees: [57] });
+    expect(pagedCard(plan, ["51-200", "51 - 200", 120])!.proofOf(51, 200)).toBe(true);
+    expect(pagedCard(plan, ["201-500"])!.proofOf(51, 200)).toBe(false);
+    expect(pagedCard(plan, ["11-200"])!.proofOf(51, 200)).toBe(false);
+    expect(pagedCard(plan, [">10000"])!.proofOf(51, 200)).toBe(false);
+    expect(pagedCard(plan, ["1,001-5,000"])!.proofOf(51, 200)).toBe(false);
+  });
+
+  it("FIX-1 F1 a marker WITHOUT a declared headcount cell → no sample check (the wire proof alone decides)", () => {
+    const plan = planOf({ params: ARK_OK, employees: [900] });
+    const noCell = (id: string) => { const m = declaredSizeInputOf(id); if (!m) return null; const { headcount: _h, ...rest } = m; return rest as typeof m; };
+    expect(pagedCard(plan, [900], STORED, noCell)!.proofOf(51, 200)).toBe(true);
+  });
+
+  it("FIX-1 F1-6 size not asked → no strict card even with a contradicting page; the card is untouched", async () => {
+    const plan = planOf({ params: ARK_OK, employees: [900] });
+    expect(pagedCard(plan, [900], [])).toBeNull();
+    expect((await withCardAudit({ plan, said: SAID, catalog, model: undefined })).plan).toBe(plan);
+  });
+
+  it("P0-FIX (4): a contradiction on an ALTERNATIVE's cited exact-wire page → unproven, the copy fails closed; the same page from a call without the wire, or failed, counts for nothing", async () => {
+    const base = planOf({ params: ARK_OK, employees: [57, 64, 120] });
+    const ALT = "icypeas.companies.search";
+    const ALT_WIRE = { query: { headcount: { ">=": 51, "<=": 200 } } };
+    const plan = { ...base, stages: [{ ...base.stages[0], measured_by: ["call_0001", "call_0002", "call_0003"], engine: { ...base.stages[0].engine!, alternatives: [{ endpoint_id: ALT, params: ALT_WIRE, cursor_param: null, map_code: "return []", map_file_id: "call_0002" }] } }] } as typeof base;
+    const pages: Record<string, unknown> = { call_0001: pageOf([57, 64, 120]), call_0002: { leads: [{ numberOfEmployees: 80 }] }, call_0003: { leads: [{ numberOfEmployees: 900 }] } };
+    const cardWith = (call3: { endpointId: string; ok: boolean; params: unknown }) => sizeCardOf(STORED as never, SAID, plan.stages, declaredSizeInputOf, (id) => pages[id], (id) => (id === "call_0003" ? call3 : undefined))!;
+    const contradicting = cardWith({ endpointId: ALT, ok: true, params: ALT_WIRE });
+    expect(contradicting.proofOf(51, 200)).toBe(false);
+    for (const model of [modelOf([answerOf([], [])]), undefined, modelOf([null, null])]) expectClosed((await withCardAudit({ plan, said: SAID, catalog, model, size: contradicting })).plan);
+    expect(cardWith({ endpointId: ALT, ok: true, params: { query: {} } }).proofOf(51, 200)).toBe(true);
+    expect(cardWith({ endpointId: ALT, ok: false, params: ALT_WIRE }).proofOf(51, 200)).toBe(true);
+    expect(cardWith({ endpointId: "predictleads.companies.discover", ok: true, params: { sizes: ["51-200"] } }).proofOf(51, 200)).toBe(true);
   });
 });

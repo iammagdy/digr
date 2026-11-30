@@ -5,6 +5,8 @@ import { foldArabicIndicDigits, foldSeparatorMarks } from "../../src/lib/arabicN
 import { numberOfToken } from "../../src/lib/agentMission/arabicNumberWords";
 import type { PlannerModel } from "./llmPlanner/planner";
 import { B2B_PLATFORMS } from "./llmPlanner/run";
+import { deliveryRecipesOf } from "../../src/lib/agentMission/sizeWire";
+import type { SizeCard } from "./sizeEnforce";
 
 /**
  * CARD AUDIT (DT-20261129-route-card-truth, problem 2). A company card said «الشركات خارج نطاق ٥١ لـ٢٠٠ موظف تُستبعد» while the plan neither filtered nor kept the rows in range (live replay: the source ignored the headcount filter,
@@ -117,7 +119,7 @@ function insideOf(c: RangeCondition, value: unknown): boolean | null {
   return r[0] >= lo && r[1] <= hi ? true : null;
 }
 
-export type Backing = { backed: true; how: "sent" | "code" } | { backed: false; why: "no_mechanism" | "sample_violates" | "unproven_code" };
+export type Backing = { backed: true; how: "sent" | "code" } | { backed: false; why: "no_mechanism" | "sample_violates" | "unproven_code" | "size_unproven" };
 
 function paramsWithoutPagination(params: unknown, endpointId: string, catalog?: TregCatalog): Record<string, unknown> {
   if (!params || typeof params !== "object" || Array.isArray(params)) return {};
@@ -132,7 +134,13 @@ function paramsWithoutPagination(params: unknown, endpointId: string, catalog?: 
 }
 
 /** Whether the plan backs the condition (see the header). Deterministic; reads only the plan's stages. */
-export function backingOf(c: RangeCondition, stages: ReadonlyArray<PricedStage>, catalog?: TregCatalog): Backing {
+export function backingOf(c: RangeCondition, stages: ReadonlyArray<PricedStage>, catalog?: TregCatalog, size?: SizeCard | null): Backing {
+  // D-0371 A1 (strict size mode: the customer's request holds a size identity): a numeric condition is SENT only when the exact marked wire is on EVERY recipe that can supply rows; numbers anywhere in the params, the mapping code or an in-range sample prove nothing
+  if (size?.strict) {
+    if (c.kind !== "between" || c.min === null || c.max === null || !size.proofOf(c.min, c.max)) return { backed: false, why: "size_unproven" };
+    const inColumn = c.column ? stages.filter((s) => s.deliver && s.columns.some((col) => col.key === c.column)) : [];
+    return inColumn.some((s) => s.sample_rows.some((row) => insideOf(c, row[c.column]) === false)) ? { backed: false, why: "sample_violates" } : { backed: true, how: "sent" };
+  }
   const limits = [c.min, c.max].filter((n): n is number => n !== null);
   const delivered = stages.filter((s) => s.deliver);
   const sent = delivered.some((s) => s.engine && limits.every((n) => hasNumberToken(JSON.stringify(paramsWithoutPagination(s.engine!.params, s.endpoint_id, catalog)), n)));
@@ -161,8 +169,8 @@ export function neutralSummaryAr(plan: PricedPlan): string | null {
 }
 
 /** Applies a checked audit: model-tagged assumption/note lines, model summary headline, and deliver-stage titles that claim or write ALL limits of an unbacked condition leave the card; each unbacked condition gets its honest line (or the generic outage line when the quote was not verified in what the customer said). Code-written lines and backed conditions never change. */
-export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCatalog): { plan: PricedPlan; unbacked: RangeCondition[]; dropped: number } {
-  const unbacked = checked.conditions.filter((c) => !backingOf(c, plan.stages, catalog).backed);
+export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCatalog, size?: SizeCard | null): { plan: PricedPlan; unbacked: RangeCondition[]; dropped: number } {
+  const unbacked = checked.conditions.filter((c) => !backingOf(c, plan.stages, catalog, size).backed);
   if (unbacked.length === 0) return { plan, unbacked, dropped: 0 };
   const drop = new Set(checked.claimLines);
   if (unbacked.some((c) => writesAllLimits(plan.summary_ar, c))) drop.add(0);
@@ -203,6 +211,23 @@ export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCat
   return { plan: out, unbacked, dropped: removedLines };
 }
 
+/**
+ * D-0371 G1 (CTO ruling after Gate 1 r2): in strict size mode with a failed size proof the card copy FAILS CLOSED, whatever the audit said about which lines claim it and whatever numbers they write:
+ * the existing neutral headline, the existing neutral title on every company stage that supplies the rows, no assumption line the model wrote, and the existing honest line. No new customer text.
+ */
+export function sizeFailClosed(plan: PricedPlan, size: SizeCard): PricedPlan {
+  const model = new Set(plan.model_assumptions_ar ?? []);
+  const out: PricedPlan = { ...plan, summary_ar: FALLBACK_HEADLINE_AR };
+  if (plan.assumptions_ar) { out.assumptions_ar = plan.assumptions_ar.filter((l) => !model.has(l)); if (out.assumptions_ar.length === 0) delete out.assumptions_ar; }
+  const rowStages = new Set(deliveryRecipesOf(plan.stages).map((r) => r.stageKey));
+  if (plan.stages.some((s) => rowStages.has(s.key) && s.title_ar !== FALLBACK_STAGE_TITLE_AR)) out.stages = plan.stages.map((s) => (rowStages.has(s.key) ? { ...s, title_ar: FALLBACK_STAGE_TITLE_AR } : s));
+  const notes = [...(plan.notes_ar ?? [])];
+  const honest = size.ask ? notSureLineAr(size.ask.quote) : notes.some((l) => l.includes(NOT_SURE_AR)) || notes.includes(OUTAGE_LINE_AR) ? null : OUTAGE_LINE_AR;
+  if (honest && !notes.includes(honest)) notes.push(honest);
+  out.notes_ar = notes;
+  return out;
+}
+
 /** The audit could not run (after its one retry): no line the MODEL wrote about the items reaches the customer unaudited. The model's assumption lines (tagged `model_assumptions_ar` where the card is built) leave; code's own lines stay; one generic honest line says the extra conditions could not be checked. */
 export function withoutModelClaims(plan: PricedPlan): PricedPlan {
   const model = new Set(plan.model_assumptions_ar ?? []);
@@ -223,10 +248,16 @@ export const saidOfMission = (mission: { request_text?: string | null; answer_te
  * The audit of one card before it is stored. Runs only for a plan that delivers a company stage (catalog structure), when a model is wired (a compiled funded plan too: its assumption lines are the model's); a plan without one passes unchanged (planner off = main). One retry on an unusable answer; when the
  * model still gives none (D-0348 R5: never fail open) the model-written assumption lines leave the card, code's own stay, one generic honest line is added, and the outcome «unverified» is logged and counted for the admin.
  */
-export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArray<string>; model: PlannerModel | undefined; catalog: TregCatalog; log?: (line: string) => void }): Promise<AuditRun> {
+export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArray<string>; model: PlannerModel | undefined; catalog: TregCatalog; log?: (line: string) => void; size?: SizeCard | null }): Promise<AuditRun> {
   const { plan, said, model, catalog, log } = input;
+  const size = input.size?.strict ? input.size : null;
+  // D-0371 G1: strict size mode with no proven size (no A2 range, or its exact wire is not on every recipe) → the copy fails closed on a skipped and an unavailable audit
+  const sizeOpen = size !== null && (!size.ask || !size.proofOf(size.ask.min, size.ask.max));
   const company = plan.stages.some((s) => s.deliver && B2B_PLATFORMS.has(catalog.byId.get(s.endpoint_id)?.platform ?? ""));
-  if (!model || !company) return { plan, outcome: "skipped", unbacked: 0, costUsd: 0 };
+  if (!model || !company) {
+    if (size && sizeOpen) { log?.("card_audit size_unproven skipped"); return { plan: sizeFailClosed(plan, size), outcome: "fixed", unbacked: 1, costUsd: 0 }; }
+    return { plan, outcome: "skipped", unbacked: 0, costUsd: 0 };
+  }
   const lines = linesOf(plan);
   const columns = plan.stages.filter((s) => s.deliver).map((s) => ({ stage: s.key, columns: s.columns.map((c) => ({ key: c.key, title_ar: c.title_ar })) }));
   const columnKeys = new Set(plan.stages.filter((s) => s.deliver).flatMap((s) => s.columns.map((c) => c.key)));
@@ -242,10 +273,13 @@ export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArr
     if (got) costUsd += Math.max(0, Number(got.costUsd) || 0);
     const checked = got && got.refused !== true ? checkAudit(got.input, said, lines.length, columnKeys) : null;
     if (!checked) continue;
-    const applied = applyAudit(plan, checked, catalog);
+    const applied = applyAudit(plan, checked, catalog, size);
     log?.(`card_audit conditions=${checked.conditions.length} unbacked=${applied.unbacked.length} dropped=${applied.dropped}`);
-    return { plan: applied.plan, outcome: applied.unbacked.length > 0 ? "fixed" : "clean", unbacked: applied.unbacked.length, costUsd };
+    // D-0371 G1: in strict size mode an unbacked condition (or an unproven size) fails the copy closed, independent of the claim lines the audit named
+    const failClosed = size !== null && (sizeOpen || applied.unbacked.length > 0);
+    return { plan: failClosed ? sizeFailClosed(applied.plan, size!) : applied.plan, outcome: applied.unbacked.length > 0 || failClosed ? "fixed" : "clean", unbacked: Math.max(applied.unbacked.length, failClosed ? 1 : 0), costUsd };
   }
   log?.("card_audit unverified");
+  if (size && sizeOpen) return { plan: sizeFailClosed(withoutModelClaims(plan), size), outcome: "unverified", unbacked: 0, costUsd };
   return { plan: withoutModelClaims(plan), outcome: "unverified", unbacked: 0, costUsd };
 }

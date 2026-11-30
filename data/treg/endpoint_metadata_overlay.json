@@ -3037,6 +3037,37 @@
       "plural": "شركات",
       "tamyiz": "شركة",
       "feminine": true
+    },
+    "size_input": {
+      "form": "range_objects",
+      "list_path": [
+        "account",
+        "employeeSize",
+        "range"
+      ],
+      "start_key": "start",
+      "end_key": "end",
+      "fixed": [
+        {
+          "path": [
+            "account",
+            "employeeSize",
+            "type"
+          ],
+          "value": "RANGE"
+        }
+      ],
+      "source": "https://docs.ai-ark.com/reference/company-search-1",
+      "headcount": {
+        "list_path": [
+          "content"
+        ],
+        "path": [
+          "employee_count"
+        ],
+        "source": "catalog list_path + item_fields (treg_catalog_sellable.json)"
+      },
+      "reviewed": "2026-11-30 Provider Analyst (P00) + Lead Architect"
     }
   },
   "akta.companies.search": {
@@ -3157,6 +3188,18 @@
       "plural": "شركات",
       "tamyiz": "شركة",
       "feminine": true
+    },
+    "size_input": {
+      "form": "min_max",
+      "min_path": [
+        "employee_count_min"
+      ],
+      "max_path": [
+        "employee_count_max"
+      ],
+      "value_type": "string",
+      "source": "catalog inputs employee_count_min / employee_count_max (string)",
+      "reviewed": "2026-11-30 Lead Architect"
     }
   },
   "exa.companies.search": {
@@ -3177,6 +3220,31 @@
       "plural": "شركات",
       "tamyiz": "شركة",
       "feminine": true
+    },
+    "size_input": {
+      "form": "min_max",
+      "min_path": [
+        "query",
+        "headcount",
+        ">="
+      ],
+      "max_path": [
+        "query",
+        "headcount",
+        "<="
+      ],
+      "value_type": "number",
+      "source": "https://api-doc.icypeas.com/reference/find-companies",
+      "headcount": {
+        "list_path": [
+          "leads"
+        ],
+        "path": [
+          "numberOfEmployees"
+        ],
+        "source": "catalog list_path + item_fields (treg_catalog_sellable.json)"
+      },
+      "reviewed": "2026-11-30 Provider Analyst (P00) + Lead Architect"
     }
   },
   "limadata.companies.search": {
@@ -3257,6 +3325,26 @@
       "plural": "شركات",
       "tamyiz": "شركة",
       "feminine": true
+    },
+    "size_input": {
+      "form": "buckets",
+      "path": [
+        "sizes"
+      ],
+      "encoding": "array",
+      "buckets": [
+        "1",
+        "2-10",
+        "11-50",
+        "51-200",
+        "201-500",
+        "501-1000",
+        "1001-5000",
+        "5001-10000",
+        "10001+"
+      ],
+      "source": "https://predictleads.com/discovery",
+      "reviewed": "2026-11-30 Provider Analyst (P00) + Lead Architect"
     }
   },
   "prospeo.companies.search": {
@@ -3277,6 +3365,37 @@
       "plural": "شركات",
       "tamyiz": "شركة",
       "feminine": true
+    },
+    "size_input": {
+      "form": "buckets",
+      "path": [
+        "number_of_employees",
+        "include"
+      ],
+      "encoding": "array",
+      "buckets": [
+        "< 5",
+        "5 - 19",
+        "20 - 99",
+        "100 - 249",
+        "250 - 499",
+        "500 - 999",
+        "1000 - 4999",
+        "5000 - 9999",
+        ">10000",
+        "Not Available"
+      ],
+      "source": "https://app.quickenrich.io/api/lookups/employee-ranges",
+      "headcount": {
+        "list_path": [
+          "data"
+        ],
+        "path": [
+          "employee_count"
+        ],
+        "source": "catalog list_path + item_fields (treg_catalog_sellable.json)"
+      },
+      "reviewed": "2026-11-30 Provider Analyst (P00) + Lead Architect"
     }
   },
   "tomba.companies.search.reveal": {
@@ -15077,6 +15196,25 @@
       "plural": "شركات",
       "tamyiz": "شركة",
       "feminine": true
+    },
+    "size_input": {
+      "form": "buckets",
+      "path": [
+        "companySize"
+      ],
+      "encoding": "csv",
+      "buckets": [
+        "1-10",
+        "11-50",
+        "51-200",
+        "201-500",
+        "501-1000",
+        "1001-5000",
+        "5001-10000",
+        "10001+"
+      ],
+      "source": "catalog input note companySize (one value or comma-separated)",
+      "reviewed": "2026-11-30 Lead Architect"
     }
   },
   "harvestapi.linkedin.group.search": {

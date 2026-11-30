@@ -142,7 +142,7 @@ export interface LlmPlannerInput {
 /** D-0308 R1: the values held on the first paid send, offered to the customer by name; the digest binds the exact offered set. */
 export interface FundedOffer { label: string; held: Record<string, string[]>; digest: string }
 /** D-0304 C: the conditions the customer asked for, as the funded tool choice mapped them onto the reviewed filters (key + the catalog's own names), for the old path's closed question. */
-export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0320 item 4 / D-0327: asked, but its value is not ours to claim (a condition on a non-sendable filter, words not in the customer's text, or a number the customer wrote that is not the count): no value, never proof of «اتطبق» */ unverified?: true }
+export interface FundedCondition { key: string; names: string[]; /** D-0313: the value(s) the customer asked for (reviewed spelling); empty: asked but not bound */ values?: string[]; /** D-0320 item 4 / D-0327: asked, but its value is not ours to claim (a condition on a non-sendable filter, words not in the customer's text, or a number the customer wrote that is not the count): no value, never proof of «اتطبق» */ unverified?: true; /** D-0371 A2: the located quote of the ONE company_size condition; provenance only, never proof of «اتطبق» */ said?: string; /** D-0371 FIX-1 F3: the conditions call's values for that quoted condition (reviewed spelling); the size range must agree with them */ said_values?: string[] }
 export const fundedOfferDigest = (held: Record<string, string[]>): string =>
   paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
@@ -1166,12 +1166,18 @@ export function foldForSpan(text: string): string {
   return out.trimEnd();
 }
 
-/** Every [start, end) of a quote in the folded customer text; none for a quote of fewer than two letters. */
-function spansOf(text: string, quote: string): Array<[number, number]> {
+/** Every [start, end) of a quote in the folded customer text; none for a quote of fewer than two letters.
+ * D-0371 FIX-1 (F2): a match never cuts into a digit run: a quote that starts (ends) with a digit is not located where the text has a digit just before (after) it, so «٥١» is never found inside «١٥١» and «٢٠٠» never inside «٢٠٠٠» (the fold turns Arabic-Indic and Persian digits into ASCII first). */
+const DIGIT = /[0-9]/;
+export function spansOf(text: string, quote: string): Array<[number, number]> {
   const q = foldForSpan(quote).trim();
   if (q.length < 2) return [];
   const out: Array<[number, number]> = [];
-  for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + 1)) out.push([at, at + q.length]);
+  for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + 1)) {
+    if (DIGIT.test(q[0]) && at > 0 && DIGIT.test(text[at - 1])) continue;
+    if (DIGIT.test(q[q.length - 1]) && at + q.length < text.length && DIGIT.test(text[at + q.length])) continue;
+    out.push([at, at + q.length]);
+  }
   return out;
 }
 const overlaps = (a: [number, number], b: [number, number]): boolean => a[0] < b[1] && b[0] < a[1];
@@ -1228,7 +1234,8 @@ export function tieFundedFilters(filters: Record<string, unknown>, ties: Readonl
         if (l.tie.key !== key || fold(l.tie.value) !== fold(v) || !insideIndustry(l.tie.said)) continue;
         for (const span of l.spans) out.push({ value: v, said: l.tie.said.trim(), span });
       }
-      return [...out, ...fallbackOf(key, insideIndustry)];
+      // D-0371: a conditions-call industry tie is admitted without the anchor test (two answers agree on the verified value, the said is located, the overlap rule holds); the tool choice's own ties keep the anchor
+      return [...out, ...fallbackOf(key, () => true)];
     }
     for (const pass of [true, false]) {
       for (const v of valuesOf(key)) {
@@ -1340,11 +1347,14 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
   const rejected = new Set<string>();
   // D-0344: each LOCATED condition's (key, verified value, said): the second tie source of tieFundedFilters
   const ties: FilterTie[] = [];
+  // D-0371 A2: located quotes of company_size mentions; preserved only when there is one distinct located quote and the key was never unlocated
+  const sizeSaids: Array<{ key: string; quote: string }> = [];
   for (const c of answer.conditions) {
     if (!isObj(c) || typeof c.key !== "string" || !keys.includes(c.key)) return null;
     // a condition whose words are not in the customer's text is never dropped silently: it is kept and the request hands over
     const located = typeof c.said === "string" && spansOf(text, c.said).length > 0;
     if (!located) { unlocated = true; rejected.add(c.key); }
+    if (located && CONDITION_KIND_OF_FILTER[c.key] === "company_size") sizeSaids.push({ key: c.key, quote: (c.said as string).trim() });
     const verified = request.filterContract?.[c.key]?.values;
     const values = (Array.isArray(c.values) ? c.values : []).filter((v): v is string => typeof v === "string" && v.trim() !== "")
       .flatMap((v) => (Array.isArray(verified) ? verified.filter((x) => fold(x) === fold(v)) : [v.trim()]));
@@ -1353,6 +1363,12 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
     out.set(c.key, { key: c.key, names: conditionNamesOf(c.key, request), values: [...new Set([...(prior?.values ?? []), ...values])] });
   }
   for (const key of rejected) out.set(key, { key, names: conditionNamesOf(key, request), values: [], unverified: true });
+  const distinctSize = [...new Map(sizeSaids.map((s) => [foldForSpan(s.quote).trim(), s])).values()];
+  if (distinctSize.length === 1 && !rejected.has(distinctSize[0].key)) {
+    const hit = out.get(distinctSize[0].key);
+    // D-0371 FIX-1 F3: the conditions call's own values for that condition (reviewed spelling) go with the quote: the range is enforced only when they agree with it (sizeEnforce.ts)
+    if (hit) { hit.said = distinctSize[0].quote; if ((hit.values ?? []).length > 0) hit.said_values = [...hit.values!]; }
+  }
   for (const u of understoodConditionsOf(step, request)) if (!out.has(u.key)) out.set(u.key, u);
   return { conditions: [...out.values()], unlocated, ties: ties.filter((t) => !rejected.has(t.key)) };
 }
@@ -1381,7 +1397,7 @@ function reviewedDeniedFilters(): Map<string, string[]> {
 /** D-0327 Rule 3 / D-0330 point 4: a condition on a non-sendable filter keeps its identity with no value (unverified); with none listed and a number beyond the count in the customer's words, the size is added that way. */
 function deniedOnHandOver(input: LlmPlannerInput, step: UnderstoodStep | undefined, conditions: ReadonlyArray<FundedCondition>): FundedCondition[] {
   const denied = reviewedDeniedFilters();
-  const out: FundedCondition[] = conditions.map((c) => (denied.has(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const } : c));
+  const out: FundedCondition[] = conditions.map((c) => (denied.has(c.key) ? { key: c.key, names: c.names, values: [], unverified: true as const, ...(c.said ? { said: c.said, ...(c.said_values ? { said_values: c.said_values } : {}) } : {}) } : c));
   if (!out.some((c) => denied.has(c.key)) && numbersBeyondCount(customerSaidOf(input), step?.count.total ?? null)) {
     const size = [...denied.keys()].find((key) => CONDITION_KIND_OF_FILTER[key] === "company_size");
     if (size) out.push({ key: size, names: denied.get(size)!, values: [], unverified: true });

@@ -1,3 +1,5 @@
+import { declaredSizeInputOf } from "../../src/lib/treg/catalog";
+import { bucketRangeOf, sizeCarried, sizeWireFor, type SizeInput, type SizeRange } from "../../src/lib/agentMission/sizeWire";
 /**
  * THE SYNTHETIC PROVIDER ROWS of the live-intelligence evaluation (moved out of run.eval.ts in round 52 so they are tested without the paid harness). Fictional, never fetched, never real data: they only let the REAL planner be
  * measured on rows it can reason about. Nothing in production imports this file.
@@ -47,6 +49,29 @@ export function sizeRangeOf(params: unknown, onUnrecognised?: (key: string) => v
   };
   return walk(params, 0);
 }
+/** D-0371 C7: the range a marked source applies: the one whose exact wire (A4: closed buckets, every path and fixed value, type included) the params carry; none otherwise. */
+export function markedSizeRangeOf(params: unknown, marker: SizeInput): [number, number] | null {
+  const at = (path: ReadonlyArray<string>): unknown => path.reduce<unknown>((o, k) => (o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>)[k] : undefined), params);
+  let range: SizeRange | null = null;
+  if (marker.form === "min_max") {
+    const lo = at(marker.min_path); const hi = at(marker.max_path);
+    const n = (v: unknown) => (marker.value_type === "string" ? (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : NaN) : typeof v === "number" ? v : NaN);
+    if (Number.isSafeInteger(n(lo)) && Number.isSafeInteger(n(hi))) range = { min: n(lo), max: n(hi) };
+  } else if (marker.form === "range_objects") {
+    const list = at(marker.list_path);
+    const one = Array.isArray(list) && list.length === 1 ? list[0] as Record<string, unknown> : null;
+    if (one && Number.isSafeInteger(one[marker.start_key]) && Number.isSafeInteger(one[marker.end_key])) range = { min: one[marker.start_key] as number, max: one[marker.end_key] as number };
+  } else {
+    const got = at(marker.path);
+    const labels = marker.encoding === "csv" ? (typeof got === "string" ? got.split(",").map((x) => x.trim()) : []) : marker.encoding === "single" ? (typeof got === "string" ? [got] : []) : Array.isArray(got) ? got.filter((x): x is string => typeof x === "string") : [];
+    const ranges = labels.map((l) => (marker.buckets.includes(l) ? bucketRangeOf(l) : null));
+    if (ranges.length > 0 && ranges.every((r) => r !== null && r.hi !== null)) range = { min: Math.min(...ranges.map((r) => r!.lo)), max: Math.max(...ranges.map((r) => r!.hi as number)) };
+  }
+  if (!range || range.min >= range.max) return null;
+  const wire = sizeWireFor(marker, range);
+  return wire && sizeCarried(params, wire) ? [range.min, range.max] : null;
+}
+
 export function syntheticTreg(endpointId: string, params: Record<string, unknown>): unknown {
   // (round 52: the inputs are read at ANY depth. Structured filters ({filters: {industry: {include: [...]}, location_country: {include: ["AE"]}}}, {job_title: [...]}) were ignored, so a Dubai marketing search returned generic Cairo rows
   // «السوق المحلي» and the real planner rightly gave up (J3, G2, Z16 of round 51): a real source answers the filters it was given)
@@ -71,7 +96,9 @@ export function syntheticTreg(endpointId: string, params: Record<string, unknown
   const companyName = (i: number): string => (latin ? `${cap(LATIN[i])} ${cap(sector)}` : `${NAMES[i]} ${sector.startsWith("ال") ? `لل${sector.slice(2)}` : `ل${sector}`}`);
   const id = endpointId.toLowerCase();
   const n = 10;
-  const sizeRange = process.env.LIVE_EVAL_SYNTHETIC_FILTERS === "ignore" ? null : sizeRangeOf(params);
+  // D-0371 C7 (A4): a source with a reviewed size marker honours ONLY its exact marked wire, as its provider does; a wrong path or shape is ignored outright (broad rows), never read by the old key heuristic
+  const sizeMarker = declaredSizeInputOf(endpointId);
+  const sizeRange = process.env.LIVE_EVAL_SYNTHETIC_FILTERS === "ignore" ? null : sizeMarker ? markedSizeRangeOf(params, sizeMarker) : sizeRangeOf(params);
   // (round 51: the place and the country of the synthetic rows follow the planner's own query, for every city of the corpus: rows from «القاهرة» for a Sharm El-Sheikh or Dubai search were rightly refused by the planner as not matching)
   const allText = `${q} ${texts.map(([, v]) => v).join(" ")}`;
   const PLACES: Array<[RegExp, string, string]> = [[/شرم|sharm/i, "شرم الشيخ", "EG"], [/غردق|hurghada/i, "الغردقة", "EG"], [/اقصر|أقصر|luxor/i, "الأقصر", "EG"], [/اسكندري|إسكندري|alexandria/i, "الإسكندرية", "EG"], [/معادي|maadi/i, "المعادي، القاهرة", "EG"], [/زمالك|zamalek/i, "الزمالك، القاهرة", "EG"], [/مهندسين|mohandes/i, "المهندسين، الجيزة", "EG"], [/دبي|dubai/i, "دبي", "AE"], [/رياض|riyadh/i, "الرياض", "SA"], [/جدة|jeddah/i, "جدة", "SA"]];

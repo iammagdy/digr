@@ -8,6 +8,7 @@ import catalogIndex from "../../../data/treg/treg_catalog_index.json";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import { applyPriceSync } from "./priceSyncFile";
 import { CATALOG_PRICE_REV } from "./priceRev";
+import { validateSizeInput, type SizeInput } from "../agentMission/sizeWire";
 
 /**
  * The TREG catalog as DATA: a local snapshot (data/treg/treg_catalog_sellable.json, 3,276 endpoints with inputs, cost, observed stats, siblings, a test request, the
@@ -321,6 +322,23 @@ function getDeclaredInputShapes(): Record<string, Readonly<Record<string, { exam
   return map;
 }
 export const DECLARED_INPUT_SHAPES: Readonly<Record<string, Readonly<Record<string, { example?: unknown; fields?: Record<string, CatalogNestedField> }>>>> = getDeclaredInputShapes();
+
+/**
+ * D-0371 SIZE INPUTS: the reviewed exact headcount wire of a company source (`size_input` in data/treg/endpoint_metadata_overlay.json). An entry without the shape is dropped (never enforced) with a log line.
+ */
+function getDeclaredSizeInputs(): Record<string, SizeInput> {
+  const map: Record<string, SizeInput> = {};
+  for (const [id, meta] of Object.entries(endpointMetadataOverlay as Record<string, any>)) {
+    if (meta.size_input === undefined) continue;
+    const valid = validateSizeInput(meta.size_input);
+    if (valid) map[id] = valid;
+    else console.warn(`size_input_invalid ${id}`);
+  }
+  return map;
+}
+export const DECLARED_SIZE_INPUTS: Readonly<Record<string, SizeInput>> = getDeclaredSizeInputs();
+/** The reviewed size marker of an endpoint, or null (no marker: the endpoint is allowed and the card says the size is not guaranteed). */
+export const declaredSizeInputOf = (endpointId: string): SizeInput | null => (Object.prototype.hasOwnProperty.call(DECLARED_SIZE_INPUTS, endpointId) ? DECLARED_SIZE_INPUTS[endpointId] : null);
 
 function declareExtraInputs(catalog: TregCatalog): void {
   for (const [id, inputs] of Object.entries(DECLARED_EXTRA_INPUTS)) {
