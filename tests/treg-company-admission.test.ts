@@ -6,6 +6,7 @@ import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createGateway, readFundedExposure, recordPhaseSpendClaim } from "../agent/src/gateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { assemblePlan, fundedEstimateNote, tieFundedFilters } from "../agent/src/llmPlanner/planner";
+import { sizeAskOf } from "../agent/src/sizeEnforce";
 import { researchRelevanceOf } from "../src/lib/agentMission/foundation/compilePlan";
 import { ItemStore } from "../agent/src/items/itemStore";
 import { ingestRows } from "../agent/src/items/ingest";
@@ -142,6 +143,10 @@ interface WorldOptions {
   noPlanner?: boolean;
   /** the provider-cost recorder of an earlier planning of the same mission (its cost ids stay unique, as in the database) */
   costs?: ReturnType<typeof fakeRecorder>;
+  /** optional extra old-path TREG answers keyed by endpoint id */
+  extraCall?: Record<string, Answer>;
+  /** optional customer turns provider for size provenance checks */
+  readMissionWords?: RunnerDeps["readMissionWords"];
 }
 
 /** Every provider id the fake transport was asked for that no scenario expects (R: the fakes never answer an unknown id). */
@@ -171,8 +176,10 @@ async function plan(options: WorldOptions = {}) {
     const endpoint = String(url).split("/").pop()!.split("?")[0];
     const params = init?.body ? JSON.parse(String(init.body)) : Object.fromEntries(new URL(String(url), "https://x.test").searchParams);
     sends.push({ endpoint, params, cap: new Headers(init?.headers).get("X-Treg-Route-Max-Cost") });
-    if (!IDS.includes(endpoint)) { UNEXPECTED.push(endpoint); throw new TypeError(`unexpected provider id ${endpoint}`); }
-    const answer: Answer = endpoint === COUNT ? (options.count ?? { body: { total_matching: 1500 } })
+    if (!IDS.includes(endpoint) && !options.extraCall?.[endpoint]) { UNEXPECTED.push(endpoint); throw new TypeError(`unexpected provider id ${endpoint}`); }
+    const answer: Answer = options.extraCall?.[endpoint]
+      ? options.extraCall[endpoint]
+      : endpoint === COUNT ? (options.count ?? { body: { total_matching: 1500 } })
       : endpoint === COLUMNS ? { body: { ok: true, columns: options.columns ?? LIVE_COLUMNS } }
       : pager(params, sends.filter((send) => send.endpoint === endpoint).length);
     return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { "x-treg-cost-micro": String(answer.micros ?? 0) } });
@@ -183,6 +190,7 @@ async function plan(options: WorldOptions = {}) {
   const logs: string[] = [];
   const deps: RunnerDeps = {
     store, catalog, driver: createFakeDriver(options.steps ?? []), token: "fake", call: executeTregCall, resolveAccess: async () => NOT_ADMIN,
+    ...(options.readMissionWords ? { readMissionWords: options.readMissionWords } : {}),
     ...(options.providerKey ? { providerKey: options.providerKey as never, fetchFn: options.webFetch as never } : {}),
     client: {
       ...money.client,
@@ -1699,9 +1707,9 @@ describe("D-0344: a tool-choice value whose own tie is not located may use the c
     expect(world.money.ledger.filter((row) => row.user_id === USER_ID)).toEqual([]);
   });
 
-  it("(5) an industry fallback quote located in the customer's text but outside the industry anchors («عايز») → not admitted: untied", () => {
+  it("(5) D-0371: a located conditions-call quote outside the anchors IS admitted when both answers agree on the value", () => {
     expect(tieWith({ headquarters_countries: ["Egypt"], industries: ["Software Development"] }, [ownEG, ownSWPlural], [tie("industries", "Software Development", "عايز", ""), condEG]))
-      .toEqual({ untied: "industries" });
+      .toEqual({ sent: { headquarters_countries: ["Egypt"], industries: ["Software Development"] }, held: {}, sentLabels: { headquarters_countries: "في مصر", industries: "عايز" }, heldLabels: {} });
   });
 
   it("(6) a fallback quote overlapping the country's span («برمجيات في مصر» vs «في مصر») → the overlap rule holds: untied", () => {
@@ -1720,7 +1728,7 @@ describe("D-0344: a tool-choice value whose own tie is not located may use the c
 
 /* ───────────── PR #735 fix push 1/1 (D-0367): never default relevance text_columns to ["text"] when a stage has no text column ───────────── */
 describe("D-0367: a stage with no text column gets no relevance text gate (MP1_SCRIPTED offline replay + unit pins)", () => {
-  // Verbatim recorded model answers from /srv/diger-team/architect/work/735-mp1/mp1-a/MP1-1.json (MP1_SCRIPTED)
+  // Verbatim recorded model answers from 735-mp1 run 1 (MP1_SCRIPTED)
   const MP1_UNDERSTANDING = {
     decision: "plan", missing: [], understanding_ar: "قائمة بخمس وعشرين شركة برمجيات في مصر مع بياناتها الأساسية.",
     question_ar: "", options_ar: [], cannot_ar: "",
@@ -1984,5 +1992,246 @@ describe("D-0367: a stage with no text column gets no relevance text gate (MP1_S
       people_of_companies: { asked: false, title_ar: "", per_company: 0, per_company_text: "", companies_text: "", contact_kinds: [] },
     } as any, [builtNonFunded] as any, [], undefined, ["عايز ٢ كافيه في المعادي"], undefined, catalog);
     expect(out.stages[0].relevance?.text_columns).toEqual(["text"]);
+  });
+});
+
+/* ───────────── DT-20261130-size-enforce (D-0371 R7 / A2, P12–P13): fallback tie admission + located company_size quote provenance ───────────── */
+describe("D-0371: fallback tie admission + A2 size provenance (T1–T7)", () => {
+  // Verbatim recorded model answers from 735-rerun MP1 run 2 (inlined per B1; no external file reads)
+  const MP1_2_REQUEST = "عايز ٢٥ شركة برمجيات في مصر";
+  const MP1_2_UNDERSTANDING = {
+    decision: "plan",
+    missing: [],
+    understanding_ar: "قائمة بخمسة وعشرين شركة برمجيات في مصر مع بياناتها الأساسية.",
+    question_ar: "",
+    options_ar: [],
+    cannot_ar: "",
+    assumptions_ar: [
+      "تم اعتماد الشركات التي يقع مقرها أو نشاطها الرئيسي في مصر",
+      "الحقول المعروضة هي الاسم والموقع الإلكتروني والمدينة وحجم الشركة",
+    ],
+    no_repeat: false,
+    accepts_available: false,
+    people_of_companies: { asked: false, title_ar: "", per_company: 0, per_company_text: "", companies_text: "", contact_kinds: [] },
+    steps: [{
+      key: "companies",
+      title_ar: "الشركات",
+      platform: "companies",
+      capability: "companies.search",
+      deliver: true,
+      count: { total: 25, all: false },
+      topic: "شركات برمجيات في مصر",
+      search_terms: ["software company", "software development", "IT services", "software", "technology"],
+      country: "Egypt",
+      order: "any",
+      fields_wanted: ["الاسم", "الموقع الإلكتروني", "المدينة", "حجم الشركة"],
+    }],
+  };
+  const MP1_2_CONDITIONS = {
+    conditions: [
+      { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+      { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+    ],
+  };
+  const MP1_2_TOOL_CHOICE = {
+    options: [{
+      endpoint_id: "getleadsio.companies.search",
+      params_json: "{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"Software Development\",\"IT System Custom Software Development\",\"IT Services and IT Consulting\"]},\"limit\":5000}",
+      cursor_input: "offset",
+      more_params_json: ["{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"Technology; Information and Internet\"]},\"limit\":5000}"],
+      conditions_not_carried: [],
+      why: "يبحث عن الشركات المقرّها مصر في مجالات البرمجيات وخدمات تقنية المعلومات، ويُرجع الاسم والموقع والمدينة وحجم الشركة.",
+      filter_ties: [
+        { key: "headquarters_countries", value: "Egypt", said: "مصر", label_ar: "مصر" },
+        { key: "industries", value: "Software Development", said: "شركات برمجيات", label_ar: "تطوير البرمجيات" },
+        { key: "industries", value: "IT System Custom Software Development", said: "شركات برمجيات", label_ar: "تطوير برمجيات مخصصة" },
+        { key: "industries", value: "IT Services and IT Consulting", said: "شركات برمجيات", label_ar: "خدمات واستشارات تقنية المعلومات" },
+      ],
+    }],
+    unit_noun: "شركة",
+  };
+
+  it("T1: MP1 run 2 verbatim answers (English search_terms, plural own tie) → plan_ready with 1 paid send {Egypt, Software Development} and equal saved scope", async () => {
+    const world = await plan({
+      request: MP1_2_REQUEST,
+      balance: 500,
+      understanding: MP1_2_UNDERSTANDING,
+      conditions: MP1_2_CONDITIONS,
+      toolChoice: MP1_2_TOOL_CHOICE,
+    });
+    expect(world.mission().status, world.logs.join("\n")).toBe("plan_ready");
+    expect(skipOf(world)).toBeNull();
+    expect(world.paid()).toHaveLength(1);
+    expect(sentFilters(world)).toEqual([{ headquarters_countries: ["Egypt"], industries: ["Software Development"] }]);
+    expect((await savedScope(world))?.schedule.params.filters).toEqual({ headquarters_countries: ["Egypt"], industries: ["Software Development"] });
+  });
+
+  it("T2: tool-choice-only generic quote («عايز») with NO agreeing conditions tie stays untied (own ties still require industry anchors)", async () => {
+    const ownReq = MANIFEST.entries[0].contract.request;
+    const step = MP1_2_UNDERSTANDING.steps[0];
+    const anchors = [step.title_ar, step.topic, step.country, ...step.search_terms];
+    const industryAnchors = [step.title_ar, step.topic, ...step.search_terms];
+    expect(tieFundedFilters(
+      { headquarters_countries: ["Egypt"], industries: ["Software Development"] },
+      [tie("headquarters_countries", "Egypt", "في مصر", "مصر"), tie("industries", "Software Development", "عايز", "تطوير البرمجيات")],
+      [MP1_2_REQUEST],
+      ownReq,
+      anchors,
+      industryAnchors,
+      [],
+    )).toEqual({ untied: "industries" });
+
+    const choiceOnly = {
+      options: [{
+        ...MP1_2_TOOL_CHOICE.options[0],
+        params_json: "{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"Software Development\"]},\"limit\":25}",
+        filter_ties: [
+          { key: "headquarters_countries", value: "Egypt", said: "في مصر", label_ar: "مصر" },
+          { key: "industries", value: "Software Development", said: "عايز", label_ar: "تطوير البرمجيات" },
+        ],
+      }],
+    };
+    const world = await plan({
+      request: MP1_2_REQUEST,
+      understanding: MP1_2_UNDERSTANDING,
+      conditions: { conditions: [{ key: "headquarters_countries", values: ["Egypt"], said: "في مصر" }] },
+      toolChoice: choiceOnly,
+    });
+    expect(skipOf(world)).toBe("filter_untied");
+    expect(world.sends).toEqual([]);
+  });
+
+  it("T4: founding years «اتأسست بين ٢٠١٠ و٢٠٢٠» (no company_size condition) → placeholder stored WITHOUT said, sizeAskOf null, 0 size_enforce_reject in old-path world", async () => {
+    const request = "عايز ٢٥ شركة برمجيات في مصر اتأسست بين ٢٠١٠ و٢٠٢٠";
+    const ARK = "aiark.companies.search";
+    const world = await plan({
+      request,
+      balance: 500,
+      readMissionWords: async () => ({ current: [request], earlier: [] }),
+      understanding: {
+        ...MP1_2_UNDERSTANDING,
+        understanding_ar: "شركات برمجيات في مصر تأسست بين ٢٠١٠ و٢٠٢٠.",
+        steps: [{ ...MP1_2_UNDERSTANDING.steps[0], search_terms: ["شركة برمجيات"], country: "مصر" }],
+      },
+      conditions: {
+        conditions: [
+          { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+          { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+        ],
+      },
+      extraCall: {
+        [ARK]: {
+          body: { data: [{ company_id: "a1", name: "Ark 1", domain: "ark1.example", industry: "Software Development", country: "Egypt" }] },
+          micros: 1000,
+        },
+      },
+      steps: [
+        { tool: "describe_endpoint", args: { id: ARK } },
+        { tool: "treg_call", args: { endpoint_id: ARK, params: { account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] } }, page: 0, size: 1 }, why: "شركات برمجيات في مصر" } },
+        { tool: "run_code", args: (r) => {
+          const cid = String(r.find((x) => x.tool === "treg_call")!.result.call_id);
+          return { code: `const d = inputs.${cid}.data; return (Array.isArray(d) ? d : []).map(x => ({ id: x.company_id, name: x.name, domain: x.domain, industry: x.industry, country: x.country }));`, files: [cid] };
+        } },
+        { tool: "propose_plan", args: (r) => {
+          const cid = String(r.find((x) => x.tool === "treg_call")!.result.call_id);
+          const outId = String(r.find((x) => x.tool === "run_code")!.result.output_id);
+          return {
+            summary_ar: "قائمة شركات برمجيات في مصر.",
+            assumptions_ar: [],
+            stages: [{
+              key: "companies",
+              title_ar: "شركات برمجيات في مصر",
+              endpoint_id: ARK,
+              expected_rows: 25,
+              parent_key: null,
+              deliver: true,
+              columns: [{ key: "name", title_ar: "اسم الشركة" }, { key: "domain", title_ar: "الموقع" }, { key: "industry", title_ar: "القطاع" }, { key: "country", title_ar: "الدولة" }],
+              measured_by: [cid],
+              yield_from: outId,
+            }],
+          };
+        } },
+      ],
+    });
+    expect(skipOf(world)).toBe("number_unexplained");
+    const stored = await readRequestedConditions(world.store, world.id);
+    const sz = stored.find((c) => c.key === "company_size");
+    expect(sz).toMatchObject({ key: "company_size", unverified: true, values: [] });
+    expect(sz?.said).toBeUndefined();
+    expect(sizeAskOf(stored, [request])).toBeNull();
+    expect(world.mission().status, world.logs.join("\n")).toBe("plan_ready");
+    expect(world.logs.some((l) => l.startsWith("size_enforce_reject"))).toBe(false);
+    expect(JSON.stringify(world.mission().plan?.stages[0].engine)).not.toContain("employeeSize");
+  });
+
+  it("T5: one-sided size «أكتر من ٥٠ موظف اتأسست بعد ٢٠١٠» stores said («أكتر من ٥٠ موظف»), sizeAskOf returns null (no enforcement)", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر أكتر من ٥٠ موظف اتأسست بعد ٢٠١٠";
+    const world = await plan({
+      request,
+      understanding: {
+        ...MP1_2_UNDERSTANDING,
+        steps: [{ ...MP1_2_UNDERSTANDING.steps[0], count: { total: 10, all: false }, search_terms: ["شركة برمجيات"], country: "مصر" }],
+      },
+      conditions: {
+        conditions: [
+          { key: "company_size", values: ["50+"], said: "أكتر من ٥٠ موظف" },
+          { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+          { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+        ],
+      },
+    });
+    expect(skipOf(world)).toBe("number_unexplained");
+    const stored = await readRequestedConditions(world.store, world.id);
+    const sz = stored.find((c) => c.key === "company_size");
+    expect(sz).toMatchObject({ key: "company_size", unverified: true, values: [], said: "أكتر من ٥٠ موظف" });
+    expect(sizeAskOf(stored, [request])).toBeNull();
+  });
+
+  it("T6: real located size quote «من ٥١ لـ٢٠٠ موظف» is kept through deniedOnHandOver and sizeAskOf yields {51, 200}", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+    const world = await plan({
+      request,
+      understanding: {
+        ...MP1_2_UNDERSTANDING,
+        steps: [{ ...MP1_2_UNDERSTANDING.steps[0], count: { total: 10, all: false }, search_terms: ["شركة برمجيات"], country: "مصر" }],
+      },
+      conditions: {
+        conditions: [
+          { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف" },
+          { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+          { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+        ],
+      },
+    });
+    expect(skipOf(world)).toBe("number_unexplained");
+    const stored = await readRequestedConditions(world.store, world.id);
+    const sz = stored.find((c) => c.key === "company_size");
+    expect(sz).toMatchObject({ key: "company_size", unverified: true, values: [], said: "من ٥١ لـ٢٠٠ موظف" });
+    expect(sizeAskOf(stored, [request])).toEqual({ quote: "من ٥١ لـ٢٠٠ موظف", min: 51, max: 200 });
+  });
+
+  it("T7: two different located size quotes store no said on company_size and sizeAskOf returns null", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف";
+    const world = await plan({
+      request,
+      understanding: {
+        ...MP1_2_UNDERSTANDING,
+        steps: [{ ...MP1_2_UNDERSTANDING.steps[0], count: { total: 10, all: false }, search_terms: ["شركة برمجيات"], country: "مصر" }],
+      },
+      conditions: {
+        conditions: [
+          { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠" },
+          { key: "company_size", values: ["201 to 500"], said: "من ٢٠١ لـ٥٠٠" },
+          { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+          { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+        ],
+      },
+    });
+    expect(skipOf(world)).toBe("number_unexplained");
+    const stored = await readRequestedConditions(world.store, world.id);
+    const sz = stored.find((c) => c.key === "company_size");
+    expect(sz).toMatchObject({ key: "company_size", unverified: true, values: [] });
+    expect(sz?.said).toBeUndefined();
+    expect(sizeAskOf(stored, [request])).toBeNull();
   });
 });
