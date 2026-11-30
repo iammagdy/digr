@@ -63,6 +63,10 @@ const nextConfig = {
       { source: "/(verify|reset|forgot)", headers: noindex },
       { source: "/office", headers: noindex },
       { source: "/office/:path*", headers: noindex },
+      {
+        source: "/office/models/:path*.glb",
+        headers: [{ key: "Content-Type", value: "model/gltf-binary" }],
+      },
     ];
   },
   webpack: (config) => {
