@@ -12,10 +12,11 @@ import { bindCompanySteps, withContractColumns } from "../../src/lib/agentMissio
 import { describeAgentSource, isAgentSourceId, searchAgentSources, SESSION_RESTRICTED_SOURCES, WEB_SOURCES, PARSERS, type ParserName, WEB_PROVIDERS, type WebProvider } from "../../src/lib/agentMission/sources";
 import { usableSearchProvider, webSourceAvailable, type WebAvailability } from "../../src/lib/agentMission/webAvailability";
 import { smallChildPlanningSampleParams } from "../../src/lib/agentMission/pageLimit";
-import { validateAndPricePlan, type PricedPlan, type RecordedCall, type SavedEndpointCallDetail } from "../../src/lib/agentMission/plan";
+import { sizeProofOf, sizeRangeIssue, validateAndPricePlan, type PricedPlan, type RecordedCall, type SavedEndpointCallDetail } from "../../src/lib/agentMission/plan";
 import { checkCustomerText } from "../../src/lib/agentMission/text";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
-import { isSellable, type CatalogEndpoint, type TregCatalog } from "../../src/lib/treg/catalog";
+import { declaredSizeInputOf, isSellable, type CatalogEndpoint, type TregCatalog } from "../../src/lib/treg/catalog";
+import type { SizeAsk } from "./sizeEnforce";
 import { validateInputShape } from "../../src/lib/treg/inputShape";
 export { validateInputShape };
 import { policyVerdict, type AccountAccess } from "../../src/lib/treg/dataPolicy";
@@ -67,6 +68,10 @@ export interface ToolSpec {
 
 export interface RunState {
   proposedPlan: PricedPlan | null;
+  /** D-0371 A3: this planning run already sent back its ONE size-only rejection (a run flag, not a stage key the proposal controls). */
+  sizeRejected?: true;
+  /** D-0371 A3: the otherwise-valid plan kept at that rejection; used at once when the run ends with no plan and no question (never planning_failed because of the size). */
+  sizeFallbackPlan?: PricedPlan;
   question: string | null;
   finish: { outcome: "delivered" | "cannot_serve"; summary_ar: string; /** What the model says is the reason of a cannot_serve: code checks the claim and decides the class. */ kind?: "unsupported" | "empty" } | null;
   outSeq: number;
@@ -143,6 +148,8 @@ export const PEOPLE_SEND_BACKS_MAX = 3;
 
 export interface ToolContext {
   plannerUnderstanding?: GiveUpUnderstandingInput | null;
+  /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
+  sizeAsk?: SizeAsk;
   /**
    * DT-20261128-treg-company-tools PR-5 (D-0306 B2, D-0308 R3): PROVEN company-only intent: the planner ran, its understanding has no people ask and no standalone or child people step, and the existing
    * parser finds no explicit per-company people number in the customer's words (companyOnlyIntentOf). Only then are the people sources (the catalog's people tools AND the direct people search) refused before
@@ -367,7 +374,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       },
     });
 
-    const finalizeAcceptedPlan = async (planIn: PricedPlan, evMap: Map<string, string | null>, options: { skipAdvice?: boolean; persist?: boolean } = {}): Promise<{ ok: true; plan: PricedPlan; note: string } | { ok: false; advice?: string[]; issues?: string[] }> => {
+    const finalizeAcceptedPlan = async (planIn: PricedPlan, evMap: Map<string, string | null>, options: { skipAdvice?: boolean; persist?: boolean; enforceSize?: boolean } = {}): Promise<{ ok: true; plan: PricedPlan; note: string } | { ok: false; advice?: string[]; issues?: string[]; sizeOnly?: true }> => {
       if (!options.skipAdvice && state.peopleSendBacks < PEOPLE_SEND_BACKS_MAX) {
         const allowedSource = (x: string): boolean => policyVerdict(x, ctx.access).allowed && !blockedEndpointReason(x) && isSellable(x, ctx.catalog);
         const lk = makeLookup(evMap);
@@ -450,6 +457,16 @@ function createPlanCoordinator(ctx: ToolContext) {
         !(finalized.assumptions_ar ?? []).includes(PEOPLE_DROPPED_NOTE_AR)
       ) {
         finalized.assumptions_ar = [...(finalized.assumptions_ar ?? []), PEOPLE_DROPPED_NOTE_AR];
+      }
+      // D-0371 A3: ONE size-only send-back per run, naming every recipe that can filter by the customer's range and does not send it; not a formal rejection (no count, no recovery). The plan is kept as the fallback.
+      if (options.enforceSize && ctx.sizeAsk && !state.sizeRejected) {
+        const issue = sizeRangeIssue(finalized.stages, ctx.sizeAsk, declaredSizeInputOf);
+        if (issue) {
+          state.sizeRejected = true;
+          state.sizeFallbackPlan = finalized;
+          ctx.log?.(`size_enforce_reject ${mission.id} recipes=${sizeProofOf(finalized.stages, ctx.sizeAsk, declaredSizeInputOf).missing.length}`);
+          return { ok: false, issues: [issue], sizeOnly: true };
+        }
       }
       if (options.persist !== false) {
         state.proposedPlan = finalized;
@@ -1250,12 +1267,13 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         // THE LINES THE MODEL WROTE are tagged on the plan (the card audit drops only these on an outage; code's own assumption lines, such as the ones a recovery writes, stay)
         const modelLines = assumptionsIn.map((l) => checkCustomerText(String(l), { maxChars: 160 }).text).filter((l) => (candidate.assumptions_ar ?? []).includes(l));
         if (modelLines.length > 0) candidate.model_assumptions_ar = modelLines;
-        const finalized = await build.finalizeAcceptedPlan(candidate, evidence);
+        const finalized = await build.finalizeAcceptedPlan(candidate, evidence, { enforceSize: true });
         if (!finalized.ok) {
           if (finalized.advice) {
             state.peopleSendBacks += 1;
             return err("the plan was not accepted yet; fix this and propose again", { issues: finalized.advice.slice(0, 6) });
           }
+          if (finalized.sizeOnly) return err("the plan was not accepted yet; fix this and propose again", { issues: finalized.issues ?? [] });
           return rejectOrRecover("the plan was not accepted; fix these and propose again", finalized.issues ?? [], build.inspection.peopleCandidates.length > 0);
         }
         return { ok: true, note: finalized.note };
