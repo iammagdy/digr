@@ -403,14 +403,18 @@ export function parseBotJsonl(rawText, botId) {
       const obj = JSON.parse(trimmed);
       if (obj && typeof obj === "object") {
         const rawBot = obj.bot || obj.agent;
-        const mappedBot = rawBot
-          ? BOT_ALIAS_MAP.get(String(rawBot).trim()) ||
-            BOT_ALIAS_MAP.get(String(rawBot).trim().toLowerCase()) ||
-            rawBot
-          : null;
-        if (!mappedBot || mappedBot === botId) {
-          entries.push(obj);
+        if (rawBot) {
+          const str = String(rawBot).trim();
+          const mappedBot =
+            BOT_ALIAS_MAP.get(str) ||
+            BOT_ALIAS_MAP.get(str.toLowerCase()) ||
+            (CANONICAL_BOTS.includes(str.toLowerCase()) ? str.toLowerCase() : null);
+          // Reject only when it maps to a DIFFERENT known canonical bot
+          if (mappedBot && mappedBot !== botId) {
+            continue;
+          }
         }
+        entries.push(obj);
       }
     } catch {
       // Ignore malformed line

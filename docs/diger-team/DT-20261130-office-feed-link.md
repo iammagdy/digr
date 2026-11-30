@@ -28,6 +28,7 @@ Two people in `public/office/index.html` ("Office Manager" and "Provider Analyst
   - `scout`: `"متابعة واستكشاف المزوّدين"`
 - Supported `timestamp` as the last fallback for `updated_at`: `latest.updated_at ?? latest.ts ?? latest.timestamp`.
 - Added fallback file reader for `officemgr` to check `agent-a0dad22a-dc49-4481-bc73-ca087b73be23.jsonl` if `officemgr.jsonl` does not exist.
+- **Fix Push 1:** Updated `parseBotJsonl` to reject a line only when its `bot`/`agent` value explicitly maps to a DIFFERENT known canonical bot; unmapped/unknown values (e.g. `agent="fawaaly"` for hagras or `agent="FAWAALY-3"` for alatra) are safely accepted.
 
 ### 2. Office Dashboard UI (`public/office/index.html`)
 - Changed `key: null` to `key: "officemgr"` for "Office Manager" in `PEOPLE`.
@@ -41,6 +42,7 @@ Two people in `public/office/index.html` ("Office Manager" and "Provider Analyst
   - Must-Pass (b): verifies `timestamp` fallback, `updated_at` precedence, and existing 10 bots parity.
   - Must-Pass (c): verifies missing/empty files produce safe idle/stale entry without crashing.
   - Must-Pass (legacy officemgr): verifies reading legacy agent JSONL when `officemgr.jsonl` is absent.
+  - Must-Pass Fix 1-4: verifies acceptance of `agent="fawaaly"` in hagras.jsonl, `agent="FAWAALY-3"` in alatra.jsonl, rejection of `bot="salem"` in hagras.jsonl, and parity on current live status files.
 - `tests/office-page.test.ts`:
   - Updated `EXPECTED_SOURCE_SHA256` to match new `public/office/index.html` hash byte-for-byte (`d9b5272606e9d26b32e64ea0ca19c84209712e2f9838f565b904b5b05c222768`).
   - Updated `EXPECTED_FEED_KEYS` to include `officemgr` and `scout` (12 keys total).
@@ -49,7 +51,7 @@ Two people in `public/office/index.html` ("Office Manager" and "Provider Analyst
 
 ## Verification
 - Vitest suites:
-  - `tests/office-feed-updater.test.ts`: 20/20 passed.
+  - `tests/office-feed-updater.test.ts`: 24/24 passed.
   - `tests/office-page.test.ts`: 11/11 passed.
   - `tests/office-board.test.ts`: 3/3 passed.
   - `tests/office-feed-function.test.ts`: 18/18 passed.

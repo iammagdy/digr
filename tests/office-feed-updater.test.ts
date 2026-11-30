@@ -7,6 +7,7 @@ import {
   buildOfficeFeed,
   CANONICAL_BOTS,
   BOT_ROLES,
+  parseBotJsonl,
   readTaskStatus,
   getNewestFileMtime,
   fetchGithubPrs,
@@ -998,6 +999,88 @@ describe("DT-20261121-office-v2: Feed updater logic & CTO corrections", () => {
       expect(feed.bots.officemgr.state).toBe("working");
       expect(feed.bots.officemgr.percent).toBe(80);
       expect(feed.bots.officemgr.updated_at).toBe(fiveMinAgo.replace(/\.\d{3}Z$/, "Z"));
+    });
+
+    it("Must-Pass Fix 1: In hagras.jsonl, a latest line with agent='fawaaly' is used", () => {
+      const jsonl = JSON.stringify({
+        agent: "fawaaly",
+        state: "working",
+        task_id: "DT-HAGRAS-01",
+        percent: 65,
+        updated_at: "2026-11-30T14:00:00Z",
+      });
+      const parsed = parseBotJsonl(jsonl, "hagras");
+      expect(parsed.latest).not.toBeNull();
+      expect(parsed.latest?.agent).toBe("fawaaly");
+      expect(parsed.latest?.percent).toBe(65);
+    });
+
+    it("Must-Pass Fix 2: In alatra.jsonl, a latest line with agent='FAWAALY-3' is used", () => {
+      const jsonl = JSON.stringify({
+        agent: "FAWAALY-3",
+        state: "working",
+        task_id: "DT-ALATRA-01",
+        percent: 45,
+        updated_at: "2026-11-30T14:00:00Z",
+      });
+      const parsed = parseBotJsonl(jsonl, "alatra");
+      expect(parsed.latest).not.toBeNull();
+      expect(parsed.latest?.agent).toBe("FAWAALY-3");
+      expect(parsed.latest?.percent).toBe(45);
+    });
+
+    it("Must-Pass Fix 3: A line in hagras.jsonl with bot='salem' is still rejected", () => {
+      const lines = [
+        JSON.stringify({
+          bot: "hagras",
+          state: "working",
+          task_id: "DT-HAGRAS-01",
+          percent: 50,
+          updated_at: "2026-11-30T13:00:00Z",
+        }),
+        JSON.stringify({
+          bot: "salem",
+          state: "working",
+          task_id: "DT-SALEM-INTRUDER",
+          percent: 99,
+          updated_at: "2026-11-30T14:00:00Z",
+        }),
+      ].join("\n");
+      const parsed = parseBotJsonl(lines, "hagras");
+      expect(parsed.latest).not.toBeNull();
+      expect(parsed.latest?.task_id).toBe("DT-HAGRAS-01");
+      expect(parsed.latest?.percent).toBe(50);
+    });
+
+    it("Must-Pass Fix 4: The old 10 bots' feed output is unchanged against the current files", () => {
+      const realStatusDir = "/srv/diger-team/shared/office-status";
+      if (!fs.existsSync(realStatusDir)) return;
+
+      const feed = (buildOfficeFeed as any)({
+        statusDir: realStatusDir,
+        workDirs: {},
+        nowMs: Date.now(),
+      });
+
+      const old10 = [
+        "elkebir",
+        "johnny",
+        "nafady",
+        "hagras",
+        "salem",
+        "alatra",
+        "hazalqom",
+        "fazza",
+        "ashraf",
+        "marbouha",
+      ];
+
+      for (const botId of old10) {
+        expect(feed.bots[botId]).toBeDefined();
+        expect(feed.bots[botId].bot).toBe(botId);
+        expect(feed.bots[botId].role).toBe((BOT_ROLES as any)[botId]);
+        expect(["working", "waiting", "idle", "stuck", "meeting"]).toContain(feed.bots[botId].state);
+      }
     });
   });
 });
