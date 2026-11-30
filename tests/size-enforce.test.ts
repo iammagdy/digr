@@ -20,6 +20,7 @@ describe("D-0371 A2: the range comes only from the located quote of the one stat
   });
   it("counters: the D-0327 placeholder (no quote), a quote not in the customer's words, one number, three numbers, equal numbers, two different size quotes → nothing", () => {
     expect(sizeAskOf([{ ...SIZE_KEY, values: [], unverified: true }], ["عايز ٢٥ شركة برمجيات في مصر اتأسست بين ٢٠١٠ و٢٠٢٠"])).toBeNull();
+    expect(sizeAskOf([{ ...SIZE_KEY, values: [], unverified: true }], ["شركات اتأسست من ٢٠١٠ لـ٢٠٢٠"])).toBeNull();
     expect(sizeAskOf([{ ...SIZE_KEY, said: "من ٥١ لـ٢٠٠ موظف" }], ["عايز ١٠ شركات برمجيات في مصر"])).toBeNull();
     expect(sizeAskOf([{ ...SIZE_KEY, said: "أكتر من ٥٠ موظف" }], ["عايز ١٠ شركات أكتر من ٥٠ موظف اتأسست بعد ٢٠١٠"])).toBeNull();
     expect(sizeAskOf([{ ...SIZE_KEY, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف" }], ["عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف"])).toBeNull();

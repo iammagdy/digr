@@ -754,10 +754,10 @@ describe("D-0371 size enforcement", () => {
   const cols = columnsOf(["name", "اسم الشركة"], ["domain", "الموقع"], ["industry", "القطاع والنشاط"], ["country", "الدولة"], ["employees", "عدد الموظفين"]);
   const MODEL_LINE = "الشركات خارج نطاق حجم الموظفين المطلوب تُستبعد بعد الجلب";
   /** sample (call #n of the run) → map → propose */
-  const sampleAndPropose = (endpoint: string, params: Record<string, unknown>, n: number, title = "شركات البرمجيات في مصر") => [
+  const sampleAndPropose = (endpoint: string, params: Record<string, unknown>, n: number, title = "شركات البرمجيات في مصر", columns = cols) => [
     { tool: "treg_call", args: { endpoint_id: endpoint, params, why: WHY } },
-    { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const d = inputs.${callIds(r)[n]}.data; return (Array.isArray(d) ? d : (d && d.companies) || []).map(r => ({ id: r.company_id || r.linkedin_url, name: r.name, domain: r.domain || r.website_url, industry: r.industry, country: r.country, employees: r.employees || r.company_size }));`, files: [callIds(r)[n]] }) },
-    { tool: "propose_plan", args: (r: Parameters<typeof callIds>[0]) => ({ summary_ar: "قائمة بشركات برمجيات في مصر بحجم الموظفين المطلوب.", assumptions_ar: [MODEL_LINE], stages: [{ key: "companies", title_ar: title, endpoint_id: endpoint, expected_rows: 25, parent_key: null, deliver: true, columns: cols, measured_by: [callIds(r)[n]], yield_from: lastOutputId(r) }] }) },
+    { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const d = inputs.${callIds(r)[n]}.data; return (Array.isArray(d) ? d : (d && d.companies) || []).map(r => ({ id: r.company_id || r.linkedin_url, name: r.name, domain: r.domain || r.website_url, industry: r.industry, country: r.country, employees: r.employees || r.company_size, linkedin: r.linkedin_url || '' }));`, files: [callIds(r)[n]] }) },
+    { tool: "propose_plan", args: (r: Parameters<typeof callIds>[0]) => ({ summary_ar: "قائمة بشركات برمجيات في مصر بحجم الموظفين المطلوب.", assumptions_ar: [MODEL_LINE], stages: [{ key: "companies", title_ar: title, endpoint_id: endpoint, expected_rows: 25, parent_key: null, deliver: true, columns, measured_by: [callIds(r)[n]], yield_from: lastOutputId(r) }] }) },
   ];
   const inRange = () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001);
   const describeArk = { tool: "describe_endpoint", args: { id: ARK } };
@@ -783,7 +783,8 @@ describe("D-0371 size enforcement", () => {
 
   it("S2 counter + G2 pin: tomba (NOT marked: its query mode overrides filters) with query + an exact-looking filters.size → accepted at once (no send-back); the card fails closed with the honest line", async () => {
     const tombaBoth = { query: "software companies in Egypt", filters: { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, size: { include: ["51-250"] } }, page: 1 };
-    const w = await oldPath({ id: "msn_s2", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: TOMBA } }, ...sampleAndPropose(TOMBA, tombaBoth, 0)], answers: { [TOMBA]: () => tregResult(companiesPage("Wide"), 0.000178) } });
+    const w = await oldPath({ id: "msn_s2", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: TOMBA } }, ...sampleAndPropose(TOMBA, tombaBoth, 0, undefined, [...cols, ...columnsOf(["linkedin", "الرابط"])])], answers: { [TOMBA]: () => tregResult(companiesPage("Wide"), 0.000178) } });
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([true]);
     expect(sizeLogs(w.logs)).toEqual([]);
     expect(w.mission.status).toBe("plan_ready");
     closed(w.mission.plan);
@@ -792,6 +793,7 @@ describe("D-0371 size enforcement", () => {
 
   it("S3 counter: 51–200 on quickenrich (its real buckets have no exact union) → accepted at once + the honest line", async () => {
     const w = await oldPath({ id: "msn_s3", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: QUICK } }, ...sampleAndPropose(QUICK, { industry: { include: ["Software Development"] }, country_code: { include: ["EG"] } }, 0)], answers: { [QUICK]: inRange } });
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([true]);
     expect(sizeLogs(w.logs)).toEqual([]);
     expect(w.mission.status).toBe("plan_ready");
     expect((w.mission.plan as any).notes_ar).toContain(HONEST);
@@ -800,6 +802,7 @@ describe("D-0371 size enforcement", () => {
   it("S4 counter (B3): two numbers beyond the count (founding years) and NO size condition → nothing forced, the card audit gets no size", async () => {
     const request = "عايز ٢٥ شركة برمجيات في مصر تأسست من ٢٠١٠ لـ٢٠١٥";
     const w = await oldPath({ id: "msn_s4", request, words: true, pinConditions: true, conditions: [CONDITIONS[0], CONDITIONS[1]], steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0)], answers: { [ARK]: inRange } });
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([true]);
     expect(sizeLogs(w.logs)).toEqual([]);
     expect(w.mission.status).toBe("plan_ready");
     expect((w.mission.plan as any).summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
@@ -857,6 +860,7 @@ describe("D-0371 size enforcement", () => {
     // (a quote the planner-off word parser does not read as people per company: with the planner off the old parser runs)
     const quote = "حجمها من ٥١ لـ٢٠٠";
     const w = await oldPath({ id: "msn_s10", request: `عايز ٢٥ شركة برمجيات في مصر ${quote}`, words: true, pinConditions: true, plannerOff: true, conditions: [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said: quote }], steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0)], answers: { [ARK]: inRange } });
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([true]);
     expect(sizeLogs(w.logs)).toEqual([]);
     expect(w.mission.status).toBe("plan_ready");
     expect((w.mission.plan as any).assumptions_ar).toContain(MODEL_LINE);
