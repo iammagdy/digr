@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createGateway, readFundedExposure, recordPhaseSpendClaim } from "../agent/src/gateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
-import { fundedEstimateNote, tieFundedFilters } from "../agent/src/llmPlanner/planner";
+import { assemblePlan, fundedEstimateNote, tieFundedFilters } from "../agent/src/llmPlanner/planner";
+import { researchRelevanceOf } from "../src/lib/agentMission/foundation/compilePlan";
+import { ItemStore } from "../agent/src/items/itemStore";
+import { ingestRows } from "../agent/src/items/ingest";
+import { createReviewer } from "../agent/src/review";
 import { runExecution, runPlanning, type RunnerDeps } from "../agent/src/runMission";
 import { executeTregCall } from "../src/functions/shared/tregClient";
 import { CATALOG_SNAPSHOT, setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
@@ -1711,5 +1715,150 @@ describe("D-0344: a tool-choice value whose own tie is not located may use the c
     const before = tieWith(filters, ties, []);
     expect(before).toMatchObject({ sent: { industries: ["Software Development"] }, held: { industries: [CUSTOM] } });
     expect(tieWith(filters, ties, [tie("industries", CUSTOM, "شركة برمجيات", ""), condEG])).toEqual(before);
+  });
+});
+
+/* ───────────── PR #735 fix push 1/1 (D-0367): never default relevance text_columns to ["text"] when a stage has no text column ───────────── */
+describe("D-0367: a stage with no text column gets no relevance text gate (MP1_SCRIPTED offline replay + unit pins)", () => {
+  // Verbatim recorded model answers from /srv/diger-team/architect/work/735-mp1/mp1-a/MP1-1.json (MP1_SCRIPTED)
+  const MP1_UNDERSTANDING = {
+    decision: "plan", missing: [], understanding_ar: "قائمة بخمس وعشرين شركة برمجيات في مصر مع بياناتها الأساسية.",
+    question_ar: "", options_ar: [], cannot_ar: "",
+    assumptions_ar: ["البحث يشمل الشركات المقرها مصر في مجال تطوير البرمجيات", "بيانات الشركة الأساسية: الاسم والموقع الإلكتروني والمدينة والحجم"],
+    no_repeat: false, accepts_available: false,
+    people_of_companies: { asked: false, title_ar: "", per_company: 0, per_company_text: "", companies_text: "٢٥ شركة", contact_kinds: [] },
+    steps: [{ key: "companies", title_ar: "شركات البرمجيات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25, all: false }, topic: "شركات برمجيات في مصر", search_terms: ["شركة برمجيات", "تطوير البرمجيات", "شركة تقنية معلومات", "حلول برمجية", "تطوير تطبيقات"], country: "مصر", order: "any", fields_wanted: [] }],
+  };
+  const MP1_CONDITIONS = {
+    conditions: [
+      { key: "industries", values: ["Software Development"], said: "شركة برمجيات" },
+      { key: "headquarters_countries", values: ["Egypt"], said: "مصر" },
+    ],
+  };
+  const MP1_TOOL_CHOICE = {
+    options: [{
+      endpoint_id: "getleadsio.companies.search",
+      params_json: "{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"Software Development\"]},\"limit\":25}",
+      cursor_input: "offset",
+      more_params_json: [
+        "{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"IT System Custom Software Development\"]},\"limit\":25}",
+        "{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"IT Services and IT Consulting\"]},\"limit\":25}",
+        "{\"filters\":{\"headquarters_countries\":[\"Egypt\"],\"industries\":[\"Mobile Computing Software Products\"]},\"limit\":25}",
+      ],
+      conditions_not_carried: [],
+      why: "Search companies headquartered in Egypt in the software development industry; related software and IT-services industries are used as further sets if the count is short.",
+      filter_ties: [
+        { key: "headquarters_countries", value: "Egypt", said: "مصر", label_ar: "مصر" },
+        { key: "industries", value: "Software Development", said: "شركات برمجيات", label_ar: "تطوير البرمجيات" },
+        { key: "industries", value: "IT System Custom Software Development", said: "", label_ar: "تطوير برمجيات مخصصة" },
+        { key: "industries", value: "IT Services and IT Consulting", said: "", label_ar: "خدمات تقنية المعلومات" },
+        { key: "industries", value: "Mobile Computing Software Products", said: "", label_ar: "برمجيات الأجهزة المحمولة" },
+      ],
+    }],
+    unit_noun: "شركة",
+  };
+
+  it("1. MP1_SCRIPTED offline replay ($0): delivers > 0 rows, settles charge = delivered × unit <= hold with 1 release + 1 charge row, never hits chk_ex_no_text", async () => {
+    const world = await plan({
+      request: "عايز ٢٥ شركة برمجيات في مصر",
+      balance: 500,
+      understanding: MP1_UNDERSTANDING,
+      conditions: MP1_CONDITIONS,
+      toolChoice: MP1_TOOL_CHOICE,
+      sample: (params) => {
+        const offset = Number(params.offset) || 0;
+        const n = Math.min(10, Math.max(0, 30 - offset));
+        return page(Array.from({ length: n }, (_, i) => company(offset + i)), offset + n < 30, offset + n);
+      },
+    });
+    const planned = world.mission();
+    expect(planned.status, world.logs.join("\n")).toBe("plan_ready");
+    const { approval, claimed } = await approve(world);
+    await runExecution(world.deps, claimed);
+    const done = world.mission();
+    expect(done.status).toBe("completed");
+    expect(Number(done.delivered_units)).toBeGreaterThan(0);
+    expect((planned.plan!.stages[0] as any).relevance).toBeUndefined();
+    expect((await deliveredDomains(world)).length).toBe(done.delivered_units);
+    const expected = settlementCharge({
+      deliveredUnits: done.delivered_units!,
+      unitPricePoints: approval.unitPricePoints,
+      reservedPoints: approval.reservePoints,
+      maxChargePoints: planned.plan!.price.maxChargePoints,
+    });
+    expect(done.charged_points).toBe(expected.chargedPoints);
+    expect(done.charged_points!).toBeLessThanOrEqual(approval.reservePoints);
+    expect(releases(world)).toHaveLength(1);
+    expect(releases(world)[0].delta).toBe(approval.reservePoints);
+    expect(charges(world)).toHaveLength(1);
+    expect(-charges(world)[0].delta).toBe(expected.chargedPoints);
+    const net = world.money.ledger.filter((r) => r.job_id === approval.jobId).reduce((s, r) => s + r.delta, 0);
+    expect(-net).toBe(expected.chargedPoints);
+    expect(world.store.events.some((e) => e.counts?.chk_ex_no_text)).toBe(false);
+  });
+
+  it("2. unit pin: assemblePlan on a stage with a topic and NO text column produces relevance undefined (never text_columns: [\"text\"])", () => {
+    const catalog = loadTregCatalog({ additions: ACTIVE });
+    const builtStep = {
+      step: { ...MP1_UNDERSTANDING.steps[0], parent: null, source: null },
+      option: { endpoint: { id: SEARCH, inputs: [], pagination: [] } as any, params: { filters: EGYPT_SOFTWARE }, cursor: "offset", parent: null, more: [], notCarried: [] },
+      mapCode: "",
+      columns: [{ key: "org_domain", title_ar: "الموقع الإلكتروني" }, { key: "co_name", title_ar: "اسم الشركة" }],
+      carryKeys: [],
+      sampleRows: [company(0)],
+      rowsPerPage: 10,
+      callIds: ["call_0001"],
+      hasMore: false,
+    };
+    const out = assemblePlan(MP1_UNDERSTANDING as any, [builtStep] as any, [], undefined, ["عايز ٢٥ شركة برمجيات في مصر"], undefined, catalog);
+    expect((out.stages[0] as any).relevance).toBeUndefined();
+  });
+
+  it("3. counter-case (posts with text column): exact byte-for-byte relevance object kept and off-topic rows still excluded", async () => {
+    const catalog = loadTregCatalog({ additions: ACTIVE });
+    const uPosts = {
+      decision: "plan",
+      understanding_ar: "جمع منشورات عن الذكاء الاصطناعي",
+      assumptions_ar: [],
+      steps: [{ key: "posts", title_ar: "المنشورات", platform: "x", capability: "x.search.posts", parent: null, deliver: true, count: { total: 2, all: false }, topic: "الذكاء الاصطناعي", search_terms: ["الذكاء الاصطناعي"], country: null, order: "latest" }],
+      people_of_companies: { asked: false, title_ar: "", per_company: 0, per_company_text: "", companies_text: "", contact_kinds: [] },
+    };
+    const builtPosts = {
+      step: uPosts.steps[0],
+      option: { endpoint: { id: "anyapi.x.posts", inputs: [], pagination: [] } as any, params: {}, cursor: "cursor", parent: null, more: [], notCarried: [] },
+      mapCode: "return []",
+      columns: [{ key: "id", title_ar: "ID" }, { key: "text", title_ar: "النص" }],
+      carryKeys: [],
+      sampleRows: [{ id: "1", text: "تطبيقات الذكاء الاصطناعي" }],
+      rowsPerPage: 2,
+      callIds: ["call_0001"],
+      hasMore: false,
+    };
+    const out = assemblePlan(uPosts as any, [builtPosts] as any, [], undefined, ["عايز منشورات عن الذكاء الاصطناعي"], undefined, catalog);
+    const expectedRel = researchRelevanceOf(
+      { topic: { text: "الذكاء الاصطناعي", relation: "about", alternatives: ["الذكاء الاصطناعي"] }, brief: "جمع منشورات عن الذكاء الاصطناعي" },
+      ["text"],
+      { entity: "", country: "", topic: "الذكاء الاصطناعي", brief: "جمع منشورات عن الذكاء الاصطناعي" },
+    );
+    expect(out.stages[0].relevance).toEqual(expectedRel);
+    const store = createMemoryStore();
+    const items = await ItemStore.open(store, "msn_d0367_posts");
+    const reviewer = createReviewer({
+      store,
+      missionId: "msn_d0367_posts",
+      model: "claude-haiku-5-5",
+      requestText: "عايز منشورات عن الذكاء الاصطناعي",
+      budgetUsd: 1,
+      call: async ({ user }) => {
+        const lines = user.split("\n").filter((l) => /^\d+\./.test(l));
+        return { text: JSON.stringify(lines.map((l) => (l.includes("الذكاء الاصطناعي") ? 1 : 0))), usage: { input_tokens: 100, output_tokens: 5 } };
+      },
+    });
+    const r = await ingestRows({ items, plan: out, reviewer, addEvent: async () => undefined }, out.stages[0], [
+      { id: "on1", text: "تطبيقات الذكاء الاصطناعي في التعليم" },
+      { id: "off1", text: "أخبار الطقس اليوم في القاهرة" },
+    ]);
+    expect(r.newlyAccepted).toBe(1);
+    expect(items.counts("posts")).toMatchObject({ accepted: 1, excluded: 1, excludedRelevance: 1 });
   });
 });

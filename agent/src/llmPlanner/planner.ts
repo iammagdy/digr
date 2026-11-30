@@ -3463,7 +3463,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       topic: s.topic ?? "",
       brief: u.understanding_ar ?? "",
     };
-    const baseRelevance = askTopic ? (researchRelevanceOf(askTopic, textCols.length > 0 ? textCols : ["text"], criterionObj) ?? undefined) : undefined;
+    const baseRelevance = askTopic ? (researchRelevanceOf(askTopic, textCols, criterionObj) ?? undefined) : undefined;
     const relevance = baseRelevance
       ? {
           ...baseRelevance,

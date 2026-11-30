@@ -181,3 +181,18 @@ Plan v2 (sha256 `ac2bf351…6893`) plus the D-0308 addenda, which win where they
     - R3(c) removed → 1 red (the 865-point jobs card);
     - R1 fixture reverted → 1 red.
 - **Auto-merged unchanged:** #738's route check before the funded route (planner.ts), card audit + capability_selection reseal (runMission.ts), and #735's money logic. Every line #738 added is still present, except the three composed conflict lines.
+
+### 13. PR #735 Fix Push 1/1 (`ORDER 735-FIX`, `D-0367`)
+
+- **الخلل المكتشف (`MP1` 0/5 توصيل رغم سلامة التخطيط والمال):** `agent/src/llmPlanner/planner.ts:3466` كان يمرر `textCols.length > 0 ? textCols : ["text"]` إلى `researchRelevanceOf(...)`. مراحل الشركات الممولة لا تملك عمود نص (`co_name`/`org_domain` فقط ← `textCols = []`)، فكانت تحمل بوابة `relevance.text_columns: ["text"]` الوهمية؛ وعند التنفيذ تستبعد `ingest` كل الصفوف بالسبب `chk_ex_no_text` («استبعاد: بلا نص») وتنتهي المهمة `unserved` بصفر توصيل وصفر خصم.
+- **الإصلاح (`agent/src/llmPlanner/planner.ts:3466`):** تمرير `textCols` مباشرة (`researchRelevanceOf(askTopic, textCols, criterionObj)`) دون أي افتراض `["text"]`. عند غياب الأعمدة النصية ترجع `researchRelevanceOf` القيمة `null` (`textColumns.length === 0`) فتُبنى المرحلة بلا بوابة نص وتبقى الفلاتر المهيكلة كما هي؛ وعند وجود أعمدة نصية (مثل المنشورات) يبقى كائن `relevance` مطابقًا بايتًا لبايت.
+- **التثبيت والطفر والـ `D-0274` (`tests/treg-company-admission.test.ts`, `D-0367`):**
+  1. إعادة التشغيل الصامتة `$0` لإجابات `MP1-1` المسجلة (`MP1_SCRIPTED` من `735-mp1`): تمر `approve` و`runExecution` وتسلم `25 > 0` صفًا، `chk_ex_no_text = 0`، وتتم التسوية (`charged = delivered × unit ≤ hold`، صف `release` واحد وصف `charge` واحد).
+  2. تثبيت وحدوي (`assemblePlan`): مرحلة بموضوع وبلا عمود نص تنتج `relevance = undefined` ولا تكتب `["text"]`.
+  3. حالة عكسية (منشورات بعمود `text`): مطابقة بايتًا لبايت مع `researchRelevanceOf` واستبعاد الصف خارج الموضوع عبر `ingestRows`.
+  4. **الطفرة (`1 / 1 KILLED`):** استعادة الافتراض `["text"]` في نسخة معزولة أفشلت اختبار `MP1_SCRIPTED` (`unserved` بدل `completed`) والاختبار الوحدوي (`2 failed`).
+  5. **بوابة الدفع (`flock /srv/diger-team/shared/heavy.lock`):**
+     - `npx tsc --noEmit -p .`: **0 errors**
+     - `npm run agent:typecheck`: **0 errors**
+     - `npx vitest related --run agent/src/llmPlanner/planner.ts tests/treg-company-admission.test.ts`: **Test Files `196 passed | 1 skipped (197)` | Tests `3272 passed | 1 skipped (3273)` | `0 failed`** (`tests/b2b-understanding-real-model.test.ts` بدون مفتاح حي)
+     - حزم البوابة الـ12 + `tests/flags-off-byte-identical.test.ts`: **Test Files `13 passed (13)` | Tests `492 passed (492)` | `0 failed`**.
