@@ -147,6 +147,8 @@ export interface SizeStage {
   endpoint_id: string;
   deliver?: boolean;
   parent_key?: string | null;
+  /** the calls the stage cites as its measurement (P0-FIX: each one that measured a delivery endpoint of the stage with the exact size wire is sample evidence too) */
+  measured_by?: string[];
   engine?: { params?: unknown; map_file_id?: string; sources?: Array<{ params?: unknown }>; alternatives?: Array<{ endpoint_id: string; params?: unknown; map_file_id?: string }> } | null;
 }
 export interface SizeRecipe { stageKey: string; endpointId: string; params: unknown; via: "primary" | `source ${number}` | `alternative ${number}` }
@@ -179,24 +181,43 @@ export function headcountSpanOf(cell: unknown): { lo: number; hi: number | null 
   return span && (span.hi === null || span.hi > 0) ? span : null;
 }
 
-/** The measured pages the size sample check reads: each root delivery stage's primary page and each alternative's own page, with the endpoint that answered it. */
-export function samplePagesOf(stages: ReadonlyArray<SizeStage>): Array<{ endpointId: string; fileId: string }> {
+/** One recorded call as the size sample check needs it: the endpoint that answered, whether it answered ok, and its inputs. */
+export interface SizeCallInfo { endpointId: string; ok: boolean; params: unknown }
+
+/**
+ * The measured pages the size sample check reads (P0-FIX, Gate 2 r2): for each root delivery stage, its primary page and each alternative's own page, AND every call the stage cites in `measured_by`
+ * (`cited`: it counts only when it answered ok, from an endpoint that is one of the stage's recipes, with that endpoint's exact size wire; an earlier unfiltered exploration never counts).
+ */
+export function samplePagesOf(stages: ReadonlyArray<SizeStage>): Array<{ endpointId: string; fileId: string; cited?: string[] }> {
   const roots = new Set(deliveryRecipesOf(stages).map((r) => r.stageKey));
-  const out: Array<{ endpointId: string; fileId: string }> = [];
+  const out: Array<{ endpointId: string; fileId: string; cited?: string[] }> = [];
   for (const s of stages) {
     if (!roots.has(s.key)) continue;
-    if (typeof s.engine?.map_file_id === "string" && s.engine.map_file_id !== "") out.push({ endpointId: s.endpoint_id, fileId: s.engine.map_file_id });
-    for (const alt of s.engine?.alternatives ?? []) if (typeof alt.map_file_id === "string" && alt.map_file_id !== "") out.push({ endpointId: alt.endpoint_id, fileId: alt.map_file_id });
+    const maps = new Set<string>();
+    if (typeof s.engine?.map_file_id === "string" && s.engine.map_file_id !== "") { out.push({ endpointId: s.endpoint_id, fileId: s.engine.map_file_id }); maps.add(s.engine.map_file_id); }
+    for (const alt of s.engine?.alternatives ?? []) if (typeof alt.map_file_id === "string" && alt.map_file_id !== "") { out.push({ endpointId: alt.endpoint_id, fileId: alt.map_file_id }); maps.add(alt.map_file_id); }
+    const endpoints = [...new Set([s.endpoint_id, ...(s.engine?.alternatives ?? []).map((a) => a.endpoint_id)])];
+    for (const id of new Set(s.measured_by ?? [])) if (typeof id === "string" && /^call_\d{4,6}$/.test(id) && !maps.has(id)) out.push({ endpointId: "", fileId: id, cited: endpoints });
   }
   return out;
 }
 
 /**
- * D-0371 FIX-1 (F1): whether a measured page CONTRADICTS the range: one of its items, at the headcount cell the reviewed marker declares, is not fully inside [min, max] (a number outside, a bucket with no or only
+ * D-0371 FIX-1 (F1) + P0-FIX: whether a measured page CONTRADICTS the range: one of its items, at the headcount cell the reviewed marker declares, is not fully inside [min, max] (a number outside, a bucket with no or only
  * partial overlap, an open bucket). A missing or unreadable cell says nothing. A marker without a declared headcount, or a page that is not there, gives no contradiction. No column or provider name is read.
+ * A cited page counts only with its call's record: ok, from one of the stage's recipe endpoints, carrying that endpoint's exact wire for the range.
  */
-export function sampleContradicts(stages: ReadonlyArray<SizeStage>, range: SizeRange, markerOf: (endpointId: string) => SizeInput | null, pageOf: (fileId: string) => unknown): boolean {
-  return samplePagesOf(stages).some(({ endpointId, fileId }) => {
+export function sampleContradicts(stages: ReadonlyArray<SizeStage>, range: SizeRange, markerOf: (endpointId: string) => SizeInput | null, pageOf: (fileId: string) => unknown, callOf: (fileId: string) => SizeCallInfo | undefined = () => undefined): boolean {
+  return samplePagesOf(stages).some(({ endpointId: mapEndpoint, fileId, cited }) => {
+    let endpointId = mapEndpoint;
+    if (cited) {
+      const call = callOf(fileId);
+      if (!call || !call.ok || !cited.includes(call.endpointId)) return false;
+      const marker = markerOf(call.endpointId);
+      const wire = marker ? sizeWireFor(marker, range) : null;
+      if (!wire || !sizeCarried(call.params, wire)) return false;
+      endpointId = call.endpointId;
+    }
     const hc = markerOf(endpointId)?.headcount;
     if (!hc) return false;
     const items = valueAt(pageOf(fileId), hc.list_path);

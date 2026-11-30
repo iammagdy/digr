@@ -948,4 +948,78 @@ describe("D-0371 size enforcement", () => {
     const falseClaimAndDebit = actual.displayedClaim && Number(actual.charged) > 0;
     expect(falseClaimAndDebit, JSON.stringify(actual)).toBe(false);
   });
+
+  it("audit covers a contradicting second measured page", async () => {
+    const id = "msn_review_second_page";
+    const request = EXACT;
+    const said = QUOTE;
+    const observed = [57, 64, 88, 120, 150];
+    const execution = [900, 901, 902, 903, 904];
+    let call = 0;
+    const answers: Record<string, () => TregCallResult> = {
+      [ARK]: () => tregResult(arkPage(call++ === 0 ? observed : execution), 0.001),
+    };
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said }];
+    const [measure, map, propose] = sampleAndPropose(ARK, ARK_EXACT, 0);
+    const steps = [describeArk, measure, map,
+      { tool: "treg_call", args: { endpoint_id: ARK, params: { ...ARK_EXACT, page: 1 }, why: WHY } },
+      { ...propose, args: (r: Parameters<typeof callIds>[0]) => {
+        const result = (propose.args as (r: Parameters<typeof callIds>[0]) => any)(r);
+        result.stages[0].measured_by = callIds(r);
+        return result;
+      } }];
+    const w = await oldPath({
+      id, request, words: true, pinConditions: true, conditions, steps, answers,
+      auditModel: async () => ({ input: { conditions: [], claim_lines: [] }, costUsd: 0 }),
+    });
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    const plan = w.mission.plan as any;
+    expect(plan.stages[0].measured_by).toHaveLength(2);
+    expect(plan.stages[0].engine.map_file_id).toBe(plan.stages[0].measured_by[0]);
+    const second = await w.store.getFile(id, `raw/${plan.stages[0].measured_by[1]}.json`);
+    expect(JSON.parse(second!).content[0].employee_count).toBe(900);
+    answers[ARK] = () => tregResult(arkPage([...execution]), 0.001);
+    const approval = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    await w.store.updateMission(id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    w.money.bindDeliveryMissions({ get: (mid) => w.store.missions.get(mid), park: (mid, due) => Object.assign(w.store.missions.get(mid)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await w.store.claimMission(`worker-${id}`, 120);
+    if (!claimed) throw new Error("worker did not claim");
+    await runExecution(w.deps as never, claimed);
+    const done = (await w.store.getMission(id))!;
+    const publicCard = customerMissionView({ mission: w.mission as never, requestText: request, events: [] });
+    const actual = { displayedClaim: JSON.stringify(publicCard).includes(MODEL_LINE), charged: done.charged_points, delivered: done.delivered_units, sample: plan.stages[0].sample_rows.map((row: { employees: number }) => row.employees), note: plan.notes_ar, issue: issuesOf(w)[0] };
+    const falseClaimAndDebit = actual.displayedClaim && Number(actual.charged) > 0;
+    expect(falseClaimAndDebit, JSON.stringify(actual)).toBe(false);
+  });
+
+  // P0-FIX must-pass (2) and (3): the cited pages decide only when they measured the exact wire
+  const citedWorld = async (id: string, first: { params: Record<string, unknown>; rows: number[] }, second: number[]) => {
+    let call = 0;
+    const answers: Record<string, () => TregCallResult> = { [ARK]: () => tregResult(arkPage(call++ === 0 ? first.rows : second), 0.001) };
+    const [measure, map, propose] = sampleAndPropose(ARK, ARK_EXACT, 1);
+    const steps = [describeArk, { tool: "treg_call", args: { endpoint_id: ARK, params: first.params, why: WHY } }, measure, map,
+      { ...propose, args: (r: Parameters<typeof callIds>[0]) => { const result = (propose.args as (r: Parameters<typeof callIds>[0]) => any)(r); result.stages[0].measured_by = callIds(r); return result; } }];
+    return oldPath({ id, words: true, pinConditions: true, conditions: SAID_SIZE, steps, answers, auditModel: async () => ({ input: { conditions: [], claim_lines: [] }, costUsd: 0 }) });
+  };
+
+  it("P0-FIX (2): two cited exact-wire pages, both in range → proven, the card keeps its copy", async () => {
+    const w = await citedWorld("msn_p0_both_in", { params: { ...ARK_EXACT, page: 1 }, rows: [60, 70, 80, 90, 199] }, [57, 64, 88, 120, 150]);
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    const plan = w.mission.plan as any;
+    expect(plan.stages[0].measured_by).toHaveLength(2);
+    expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
+    expect(plan.notes_ar ?? []).not.toContain(HONEST);
+  });
+
+  it("P0-FIX (3): an earlier UNFILTERED exploration page with 900 employees, cited too, is no contradiction of the exact-wire recipe → the card keeps its copy", async () => {
+    const w = await citedWorld("msn_p0_explore", { params: ARK_BASE, rows: [900, 901, 902, 903, 904] }, [57, 64, 88, 120, 150]);
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    const plan = w.mission.plan as any;
+    expect(plan.stages[0].measured_by).toHaveLength(2);
+    const first = await w.store.getFile("msn_p0_explore", `raw/${plan.stages[0].measured_by[0]}.json`);
+    expect(JSON.parse(first!).content[0].employee_count).toBe(900);
+    expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
+    expect(plan.notes_ar ?? []).not.toContain(HONEST);
+  });
 });

@@ -1,6 +1,6 @@
 import { normalizeDigits } from "../../src/lib/arabicDigits";
 import { CONDITION_KIND_OF_FILTER } from "../../src/lib/agentMission/refusal";
-import { bucketRangeOf, sampleContradicts, samplePagesOf, sizeProofOf, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
+import { bucketRangeOf, sampleContradicts, samplePagesOf, sizeProofOf, type SizeCallInfo, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
 import type { RequestedCondition } from "./companyPeopleRecovery";
 import { foldForSpan, spansOf } from "./llmPlanner/planner";
 
@@ -55,11 +55,11 @@ export interface SizeCard { strict: true; ask: SizeAsk | null; proofOf: (min: nu
  * D-0371 FIX-1 (F1): the size is proven only by the exact marked wire on every recipe AND no contradiction in the plan's measured pages (read at the headcount cell the marker declares). The same proof serves every
  * audit outcome (valid, valid-empty, skipped, outage): it never depends on what the audit model listed.
  */
-export function sizeCardOf(conditions: ReadonlyArray<RequestedCondition>, said: ReadonlyArray<string>, stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null, pageOf: (fileId: string) => unknown = () => undefined): SizeCard | null {
+export function sizeCardOf(conditions: ReadonlyArray<RequestedCondition>, said: ReadonlyArray<string>, stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null, pageOf: (fileId: string) => unknown = () => undefined, callOf: (fileId: string) => SizeCallInfo | undefined = () => undefined): SizeCard | null {
   if (!sizeAskedIn(conditions)) return null;
-  return { strict: true, ask: sizeAskOf(conditions, said), proofOf: (min, max) => sizeProofOf(stages, { min, max }, markerOf).proven && !sampleContradicts(stages, { min, max }, markerOf, pageOf) };
+  return { strict: true, ask: sizeAskOf(conditions, said), proofOf: (min, max) => sizeProofOf(stages, { min, max }, markerOf).proven && !sampleContradicts(stages, { min, max }, markerOf, pageOf, callOf) };
 }
 
 /** The measured pages the sample check may read (only of endpoints whose marker declares a headcount cell); the caller loads them once before the card audit. */
 export const sizeSampleFilesOf = (stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null): string[] =>
-  [...new Set(samplePagesOf(stages).filter((p) => markerOf(p.endpointId)?.headcount).map((p) => p.fileId))];
+  [...new Set(samplePagesOf(stages).filter((p) => (p.cited ? p.cited.some((e) => markerOf(e)?.headcount) : markerOf(p.endpointId)?.headcount)).map((p) => p.fileId))];

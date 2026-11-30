@@ -676,4 +676,19 @@ describe("D-0371 card proof: in strict size mode the size counts only with its e
     expect(pagedCard(plan, [900], [])).toBeNull();
     expect((await withCardAudit({ plan, said: SAID, catalog, model: undefined })).plan).toBe(plan);
   });
+
+  it("P0-FIX (4): a contradiction on an ALTERNATIVE's cited exact-wire page → unproven, the copy fails closed; the same page from a call without the wire, or failed, counts for nothing", async () => {
+    const base = planOf({ params: ARK_OK, employees: [57, 64, 120] });
+    const ALT = "icypeas.companies.search";
+    const ALT_WIRE = { query: { headcount: { ">=": 51, "<=": 200 } } };
+    const plan = { ...base, stages: [{ ...base.stages[0], measured_by: ["call_0001", "call_0002", "call_0003"], engine: { ...base.stages[0].engine!, alternatives: [{ endpoint_id: ALT, params: ALT_WIRE, cursor_param: null, map_code: "return []", map_file_id: "call_0002" }] } }] } as typeof base;
+    const pages: Record<string, unknown> = { call_0001: pageOf([57, 64, 120]), call_0002: { leads: [{ numberOfEmployees: 80 }] }, call_0003: { leads: [{ numberOfEmployees: 900 }] } };
+    const cardWith = (call3: { endpointId: string; ok: boolean; params: unknown }) => sizeCardOf(STORED as never, SAID, plan.stages, declaredSizeInputOf, (id) => pages[id], (id) => (id === "call_0003" ? call3 : undefined))!;
+    const contradicting = cardWith({ endpointId: ALT, ok: true, params: ALT_WIRE });
+    expect(contradicting.proofOf(51, 200)).toBe(false);
+    for (const model of [modelOf([answerOf([], [])]), undefined, modelOf([null, null])]) expectClosed((await withCardAudit({ plan, said: SAID, catalog, model, size: contradicting })).plan);
+    expect(cardWith({ endpointId: ALT, ok: true, params: { query: {} } }).proofOf(51, 200)).toBe(true);
+    expect(cardWith({ endpointId: ALT, ok: false, params: ALT_WIRE }).proofOf(51, 200)).toBe(true);
+    expect(cardWith({ endpointId: "predictleads.companies.discover", ok: true, params: { sizes: ["51-200"] } }).proofOf(51, 200)).toBe(true);
+  });
 });

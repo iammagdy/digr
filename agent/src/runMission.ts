@@ -1422,12 +1422,16 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     // D-0371 A1/G1: strict size mode when the stored conditions hold a size identity: the size counts only with its exact marked wire on every recipe, else the copy fails closed
     // D-0371 FIX-1 (F1): the measured pages of the size-marked recipes are read once (a page that cannot be read gives no contradiction)
     const sizePages = new Map<string, unknown>();
+    // P0-FIX: the call records of the cited pages (endpoint, status, inputs) decide whether a cited page measured the exact size wire
+    const sizeCalls = new Map<string, { endpointId: string; ok: boolean; params: unknown }>();
     if (plannerRan && sizeAskedIn(sizeConditions)) {
-      for (const fileId of sizeSampleFilesOf(plan.stages, declaredSizeInputOf)) {
+      const files = sizeSampleFilesOf(plan.stages, declaredSizeInputOf);
+      if (files.length > 0) for (const c of await store.listCalls(mission.id).catch(() => [])) { const local = c.id.startsWith(`${mission.id}:`) ? c.id.slice(mission.id.length + 1) : c.id; if (files.includes(local)) sizeCalls.set(local, { endpointId: c.endpoint_id, ok: c.status === "ok", params: c.params_digest }); }
+      for (const fileId of files) {
         try { const body = await store.getFile(mission.id, `raw/${fileId}.json`); if (typeof body === "string") sizePages.set(fileId, JSON.parse(body)); } catch { /* no page: no contradiction */ }
       }
     }
-    const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf, (fileId) => sizePages.get(fileId)) : null;
+    const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf, (fileId) => sizePages.get(fileId), (fileId) => sizeCalls.get(fileId)) : null;
     const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log, ...(sizeCard ? { size: sizeCard } : {}) });
     plan = audited.plan;
     if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
