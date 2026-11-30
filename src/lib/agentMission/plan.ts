@@ -28,6 +28,8 @@ import { platformCostNotesAr } from "./platformNotes";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
+// D-0371 size enforcement: the pure size-wire functions (C3), kept in their own module so the catalog loader can validate markers without importing the plan module
+export { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeProof, type SizeRange, type SizeRecipe, type SizeStage, type SizeWireEntry } from "./sizeWire";
 import { APPROX_DATES_CARD_LINE_AR, APPROX_WORD_AR, approxColumnsOf, approxDayOfMs } from "./relativeDates";
 import { companyRuleTerms, isCompanyStage, isEntityStage, requestNamesSector, sectorEnglishWords, sectorWordsOf } from "./entities";
 import { placeEntry, placeKeysOfValues, placeLabelsAr, placesInText } from "./places";
