@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import path from "node:path";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import nextConfig from "../next.config.mjs";
@@ -30,11 +31,31 @@ function parsePeopleFromHtml(html: string): any[] {
   return vm.runInContext(pCode + "; PEOPLE;", ctx);
 }
 
-describe("DT-20261130-office-redesign: hidden noindex office routing and host config", () => {
-  it("keeps next.config.mjs /office rewrite + noindex headers, glb mime type, and excludes /office from sitemap/robots", async () => {
+describe("DT-20261130-office-redesign: routing, rewrites, and headers config", () => {
+  it("keeps /office rewrite unchanged and adds /models/:path* rewrite to /office/models/:path*", async () => {
     const rewrites = await nextConfig.rewrites!();
     expect(rewrites).toContainEqual({ source: "/office", destination: "/office/index.html" });
+    expect(rewrites).toContainEqual({ source: "/models/:path*", destination: "/office/models/:path*" });
+  });
 
+  it("resolves relative ./models URLs from https://diger.tech/office to /models/... and maps to existing public/office/models/ files", async () => {
+    const assets = [
+      { rel: "./models/cto.glb", expectedPathname: "/models/cto.glb", subPath: "cto.glb" },
+      { rel: "./models/dev.glb", expectedPathname: "/models/dev.glb", subPath: "dev.glb" },
+      { rel: "./models/Textures/colormap.png", expectedPathname: "/models/Textures/colormap.png", subPath: "Textures/colormap.png" },
+    ];
+
+    for (const { rel, expectedPathname, subPath } of assets) {
+      const resolved = new URL(rel, "https://diger.tech/office");
+      expect(resolved.pathname).toBe(expectedPathname);
+      expect(resolved.pathname.startsWith("/models/")).toBe(true);
+
+      const filePath = path.join(process.cwd(), "public/office/models", subPath);
+      expect(existsSync(filePath)).toBe(true);
+    }
+  });
+
+  it("sets noindex and glb Content-Type headers for both /office/models and /models routes", async () => {
     const headers = await nextConfig.headers!();
     expect(headers).toContainEqual({
       source: "/office",
@@ -45,7 +66,15 @@ describe("DT-20261130-office-redesign: hidden noindex office routing and host co
       headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
     });
     expect(headers).toContainEqual({
+      source: "/models/:path*",
+      headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+    });
+    expect(headers).toContainEqual({
       source: "/office/models/:path*.glb",
+      headers: [{ key: "Content-Type", value: "model/gltf-binary" }],
+    });
+    expect(headers).toContainEqual({
+      source: "/models/:path*.glb",
       headers: [{ key: "Content-Type", value: "model/gltf-binary" }],
     });
 
@@ -78,12 +107,12 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(html).toContain("POLL_MS = 30000");
   });
 
-  it("model paths are ./models/cto.glb and ./models/dev.glb", () => {
+  it("model paths in PEOPLE are ./models/cto.glb and ./models/dev.glb", () => {
     expect(html).toContain('model: "./models/cto.glb"');
     expect(html).toContain('model: "./models/dev.glb"');
   });
 
-  it("the old lead name appears only inside translation map and maps to CTO, and every visible label for elkebir is CTO", () => {
+  it("the old Arabic lead name appears only inside translation map as ['الكبير', 'CTO'] and every label for key elkebir is 'CTO'", () => {
     const arabicMatches = html.match(/الكبير/g);
     expect(arabicMatches).toHaveLength(1);
     expect(html).toContain('["الكبير", "CTO"]');
@@ -98,7 +127,7 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(PEOPLE.every((p: any) => p.name !== "الكبير")).toBe(true);
   });
 
-  it("has exactly 12 PEOPLE entries (10 feed keys + 2 with key null), 1 using ./models/cto.glb and 11 using ./models/dev.glb", () => {
+  it("has exactly 12 PEOPLE entries (10 feed keys + 2 with key null), 1 with ./models/cto.glb and 11 with ./models/dev.glb", () => {
     expect(PEOPLE).toHaveLength(12);
 
     const feedKeys = PEOPLE.filter((p: any) => p.key !== null).map((p: any) => p.key);
