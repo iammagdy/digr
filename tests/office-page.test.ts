@@ -8,7 +8,7 @@ import nextConfig from "../next.config.mjs";
 import robots from "../src/app/robots";
 import sitemap from "../src/app/sitemap";
 
-const EXPECTED_SOURCE_SHA256 = "d9b5272606e9d26b32e64ea0ca19c84209712e2f9838f565b904b5b05c222768";
+const EXPECTED_SOURCE_SHA256 = "94180c1fe88a6e46db09d7e7a10473766fdff8763656b8735d23df761066c0cb";
 const EXPECTED_FEED_KEYS = [
   "elkebir",
   "johnny",
@@ -41,13 +41,24 @@ describe("DT-20261130-office-redesign: routing, rewrites, and headers config", (
   });
 
   it("resolves relative ./models URLs from https://diger.tech/office to /models/... and maps to existing public/office/models/ files", async () => {
-    const assets = [
-      { rel: "./models/cto.glb", expectedPathname: "/models/cto.glb", subPath: "cto.glb" },
-      { rel: "./models/dev.glb", expectedPathname: "/models/dev.glb", subPath: "dev.glb" },
-      { rel: "./models/Textures/colormap.png", expectedPathname: "/models/Textures/colormap.png", subPath: "Textures/colormap.png" },
+    const models = [
+      "cto.glb",
+      "officemanager.glb",
+      "johnny.glb",
+      "nafady.glb",
+      "hagras.glb",
+      "salem.glb",
+      "alatra.glb",
+      "fazza.glb",
+      "ashraf.glb",
+      "marbouha.glb",
+      "hazalqom.glb",
+      "scout.glb",
     ];
 
-    for (const { rel, expectedPathname, subPath } of assets) {
+    for (const subPath of models) {
+      const rel = `./models/${subPath}`;
+      const expectedPathname = `/models/${subPath}`;
       const resolved = new URL(rel, "https://diger.tech/office");
       expect(resolved.pathname).toBe(expectedPathname);
       expect(resolved.pathname.startsWith("/models/")).toBe(true);
@@ -109,9 +120,19 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(html).toContain("POLL_MS = 30000");
   });
 
-  it("model paths in PEOPLE are ./models/cto.glb and ./models/dev.glb", () => {
+  it("model paths in PEOPLE are distinct 3D models for all 12 people", () => {
     expect(html).toContain('model: "./models/cto.glb"');
-    expect(html).toContain('model: "./models/dev.glb"');
+    expect(html).toContain('model: "./models/officemanager.glb"');
+    expect(html).toContain('model: "./models/johnny.glb"');
+    expect(html).toContain('model: "./models/nafady.glb"');
+    expect(html).toContain('model: "./models/hagras.glb"');
+    expect(html).toContain('model: "./models/salem.glb"');
+    expect(html).toContain('model: "./models/alatra.glb"');
+    expect(html).toContain('model: "./models/fazza.glb"');
+    expect(html).toContain('model: "./models/ashraf.glb"');
+    expect(html).toContain('model: "./models/marbouha.glb"');
+    expect(html).toContain('model: "./models/hazalqom.glb"');
+    expect(html).toContain('model: "./models/scout.glb"');
   });
 
   it("the old Arabic lead name appears only inside translation map as ['الكبير', 'CTO'] and every label for key elkebir is 'CTO'", () => {
@@ -129,7 +150,7 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(PEOPLE.every((p: any) => p.name !== "الكبير")).toBe(true);
   });
 
-  it("has exactly 12 PEOPLE entries (12 feed keys, 0 with key null), 1 with ./models/cto.glb and 11 with ./models/dev.glb", () => {
+  it("has exactly 12 PEOPLE entries (12 feed keys, 0 with key null), each with a unique .glb model", () => {
     expect(PEOPLE).toHaveLength(12);
 
     const feedKeys = PEOPLE.filter((p: any) => p.key !== null).map((p: any) => p.key);
@@ -145,8 +166,13 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(ctoModels).toHaveLength(1);
     expect(ctoModels[0].name).toBe("CTO");
 
-    const devModels = PEOPLE.filter((p: any) => p.model === "./models/dev.glb");
-    expect(devModels).toHaveLength(11);
+    const uniqueModels = new Set(PEOPLE.map((p: any) => p.model));
+    expect(uniqueModels.size).toBe(12);
+    for (const p of PEOPLE) {
+      expect(p.model).toMatch(/^\.\/models\/[a-z0-9_-]+\.glb$/);
+      const filePath = path.join(process.cwd(), "public/office", p.model.replace(/^\.\//, ""));
+      expect(existsSync(filePath)).toBe(true);
+    }
   });
 
   it("resolves state and percent from live feed for all 12 people including officemgr and scout", () => {
