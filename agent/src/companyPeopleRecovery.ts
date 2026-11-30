@@ -1330,6 +1330,8 @@ export interface RequestedCondition {
   values?: string[];
   /** D-0320 item 4: asked, but its value was not proven (the planner rejected its mapping): never «اتطبق», whatever a call sent */
   unverified?: boolean;
+  /** D-0371 A2: the located quote of the ONE company_size condition the conditions call stated; provenance of the size range only, never proof of «اتطبق» */
+  said?: string;
 }
 export interface RecoveryChoiceOption {
   label: string;
