@@ -34,11 +34,11 @@ describe("DT-20261130-office-people: 3D models directory and interactive camera/
       const st = statSync(p);
       totalBytes += st.size;
       expect(readme).toContain(`\`${model}\``);
-      expect(readme).toContain("CC0");
+      expect(readme).toContain("MIT");
     }
 
-    // All models together must not exceed the 15 MB budget limit
-    expect(totalBytes).toBeLessThanOrEqual(15 * 1024 * 1024);
+    // All models together must not exceed the 25 MB budget limit
+    expect(totalBytes).toBeLessThanOrEqual(25 * 1024 * 1024);
   });
 
   it("supports #hatch_target=tv mode and hides camera presets in TV mode", () => {

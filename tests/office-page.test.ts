@@ -104,7 +104,7 @@ describe("DT-20261130-office-people: office page contract & 3D people verificati
     expect(html).toContain("SUB_DT = 1 / 60");
     expect(html).toContain("glbPickClip");
     expect(html).toContain("glbSetClip");
-    expect(html).toContain("next.timeScale = spd / 1.18");
+    expect(html).toContain("next.timeScale = spd / 1.402");
     expect(html).toContain("rawDt > 0.25");
     expect(html).toContain("o.receiveShadow = false");
   });

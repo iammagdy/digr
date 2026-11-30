@@ -2058,7 +2058,7 @@
           else next.setLoop(THREE.LoopRepeat, Infinity);
           if (/walk|run/i.test(clip.name)) {
             var spd = (inst.pid && walk[inst.pid] && walk[inst.pid].speed) ? walk[inst.pid].speed : 1.4;
-            next.timeScale = spd / 1.18;
+            next.timeScale = spd / 1.402;
           } else {
             next.timeScale = 1.0;
           }
@@ -2080,7 +2080,17 @@
           var c = new THREE.Vector3(); box.getCenter(c);
           root.position.x -= c.x; root.position.z -= c.z;
           root.position.y -= box.min.y;
-          root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
+          root.traverse(function (o) {
+            if (o.isMesh) {
+              o.castShadow = true;
+              o.receiveShadow = false;
+              if (o.material) {
+                if (o.material.map) o.material.map.colorSpace = THREE.SRGBColorSpace;
+                o.material.roughness = 0.8;
+                o.material.metalness = 0.1;
+              }
+            }
+          });
           return holder;
         }
         function glbSyncClips() {
