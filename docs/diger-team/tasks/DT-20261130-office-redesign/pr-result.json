@@ -1,0 +1,14 @@
+{
+  "pr_number": 739,
+  "pr_url": "https://github.com/iammagdy/digr/pull/739",
+  "head_sha": "bb8303f70db6f38dae6c763694bc2cb6f30cd33c",
+  "runs": [
+    {
+      "id": 46403809524,
+      "name": "Tests",
+      "status": "queued",
+      "conclusion": null,
+      "html_url": "https://github.com/iammagdy/digr/actions/runs/46403809524"
+    }
+  ]
+}

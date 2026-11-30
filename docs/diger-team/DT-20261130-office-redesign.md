@@ -27,6 +27,11 @@ Megz redesigned the virtual office into a self-contained 3D experience (Three.js
    - 10 feed keys mapped in `PEOPLE`: `elkebir`, `johnny`, `nafady`, `hagras`, `salem`, `alatra`, `fazza`, `ashraf`, `marbouha`, `hazalqom`.
    - `Office Manager` and `Provider Analyst` local only (`key: null`).
 
-5. **Test Suite**:
+5. **Test Suite & Amendment**:
    - `tests/office-page.test.ts` and `tests/office-board.test.ts` updated to assert the new 3D office page specifications.
-   - `tests/office-feed-function.test.ts` and `tests/office-feed-updater.test.ts` untouched and passing.
+   - Amendment verification:
+     - The old Arabic lead name appears strictly within `NAME_MAP` translation table (`["الكبير", "CTO"]`) and maps to `"CTO"`.
+     - Every visible label for key `elkebir` is `"CTO"`.
+     - Exactly 12 `PEOPLE` entries: 10 feed keys + 2 with `key: null` (`Office Manager`, `Provider Analyst`), 1 using `./models/cto.glb` and 11 using `./models/dev.glb`.
+     - `public/office/index.html` remains byte-for-byte untouched.
+   - `tests/office-feed-function.test.ts` and `tests/office-feed-updater.test.ts` untouched and passing (34/34).
