@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -8,18 +9,18 @@ describe("DT-20261130-office-redesign: 3D models directory and interactive camer
   it("models directory contains all required 3D assets and README", () => {
     const modelsDir = path.join(process.cwd(), "public/office/models");
     const expectedModels = [
-      "cto.glb",
-      "johnny.glb",
-      "nafady.glb",
-      "hagras.glb",
-      "salem.glb",
-      "alatra.glb",
-      "fazza.glb",
-      "ashraf.glb",
-      "marbouha.glb",
-      "hazalqom.glb",
-      "officemanager.glb",
-      "scout.glb",
+      "cto.glb.gz",
+      "johnny.glb.gz",
+      "nafady.glb.gz",
+      "hagras.glb.gz",
+      "salem.glb.gz",
+      "alatra.glb.gz",
+      "fazza.glb.gz",
+      "ashraf.glb.gz",
+      "marbouha.glb.gz",
+      "hazalqom.glb.gz",
+      "officemanager.glb.gz",
+      "scout.glb.gz",
     ];
 
     for (const m of expectedModels) {
@@ -30,7 +31,11 @@ describe("DT-20261130-office-redesign: 3D models directory and interactive camer
     const totalBytes = expectedModels.reduce((acc, m) => {
       return acc + statSync(path.join(modelsDir, m)).size;
     }, 0);
-    expect(totalBytes).toBeLessThan(25 * 1024 * 1024);
+    expect(totalBytes).toBeLessThanOrEqual(4 * 1024 * 1024);
+    for (const model of expectedModels) {
+      const decompressed = gunzipSync(readFileSync(path.join(modelsDir, model)));
+      expect(decompressed.subarray(0, 4).toString("ascii")).toBe("glTF");
+    }
   });
 
   it("supports #hatch_target=tv mode and hides camera presets in TV mode", () => {

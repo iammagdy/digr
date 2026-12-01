@@ -1,34 +1,24 @@
-# models/
+# Office character models
 
-Real animated 3D human character models for the Diger office from the Microsoft Rocketbox Avatar Library (MIT licence).
+The 12 animated characters are Microsoft Rocketbox Avatar Library models (MIT). Each GLB was optimized with Meshopt geometry compression, WebP textures capped at 1024 pixels, and resampled animation before gzip packaging. The original `.glb` source files remain in this directory for provenance; the page downloads only the compressed `.glb.gz` versions.
 
-| File | Source | Licence | Size | Clips (exact names) |
-| --- | --- | --- | --- | --- |
-| `alatra.glb` | Microsoft Rocketbox Adult Male 08 | MIT | 920,428 B | Idle, Walk, Sit |
-| `ashraf.glb` | Microsoft Rocketbox Business Male 05 | MIT | 821,860 B | Idle, Walk, Sit |
-| `cto.glb` | Microsoft Rocketbox Business Male 01 | MIT | 949,872 B | Idle, Walk, Sit |
-| `fazza.glb` | Microsoft Rocketbox Business Male 04 | MIT | 820,320 B | Idle, Walk, Sit |
-| `hagras.glb` | Microsoft Rocketbox Adult Male 02 | MIT | 966,496 B | Idle, Walk, Sit |
-| `hazalqom.glb` | Microsoft Rocketbox Adult Female 04 | MIT | 1,094,204 B | Idle, Walk, Sit |
-| `johnny.glb` | Microsoft Rocketbox Business Male 02 | MIT | 894,300 B | Idle, Walk, Sit |
-| `marbouha.glb` | Microsoft Rocketbox Adult Female 01 | MIT | 1,034,000 B | Idle, Walk, Sit |
-| `nafady.glb` | Microsoft Rocketbox Adult Male 01 | MIT | 951,208 B | Idle, Walk, Sit |
-| `officemanager.glb` | Microsoft Rocketbox Business Female 01 | MIT | 1,038,096 B | Idle, Walk, Sit |
-| `salem.glb` | Microsoft Rocketbox Adult Male 05 | MIT | 959,524 B | Idle, Walk, Sit |
-| `scout.glb` | Microsoft Rocketbox Business Female 02 | MIT | 1,100,900 B | Idle, Walk, Sit |
+| File | Rocketbox source | Compressed size |
+| --- | --- | ---: |
+| `alatra.glb.gz` | Adult Male 08 | 191,497 B |
+| `ashraf.glb.gz` | Business Male 05 | 157,059 B |
+| `cto.glb.gz` | Business Male 01 | 179,544 B |
+| `fazza.glb.gz` | Business Male 04 | 146,579 B |
+| `hagras.glb.gz` | Adult Male 02 | 189,917 B |
+| `hazalqom.glb.gz` | Adult Female 04 | 232,188 B |
+| `johnny.glb.gz` | Business Male 02 | 170,127 B |
+| `marbouha.glb.gz` | Adult Female 01 | 223,642 B |
+| `nafady.glb.gz` | Adult Male 01 | 213,094 B |
+| `officemanager.glb.gz` | Business Female 01 | 193,407 B |
+| `salem.glb.gz` | Adult Male 05 | 206,252 B |
+| `scout.glb.gz` | Business Female 02 | 241,277 B |
 
-Total size: 11,551,208 B (~11.02 MB, well within 25 MB budget).
+Total compressed model payload: **2,344,583 B** (under the 4 MiB budget).
 
-Original author: Microsoft Corporation (https://github.com/microsoft/Microsoft-Rocketbox).
-Licence: MIT License (see https://github.com/microsoft/Microsoft-Rocketbox/blob/master/LICENSE.md).
+The page waits until the room's first render, then fetches and decompresses one model at a time. Meshopt geometry decoding uses the local `meshopt_decoder.mjs` module; its MIT license is in `meshoptimizer-LICENSE.md`. Model source: [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox), MIT license: [LICENSE.md](https://github.com/microsoft/Microsoft-Rocketbox/blob/master/LICENSE.md).
 
-Clip mapping in the page (case-insensitive, `glbPickClip`):
-- Walking → clip containing `walk` or `run` (`Walk`)
-- Sitting/working → clip containing `sit` or `type`, else `idle` (`Sit`)
-- Standing/break → clip containing `idle` (`Idle`)
-
-Notes:
-- The office loads each file once and clones it per employee with `THREE.SkeletonUtils.clone()`, so every employee animates independently.
-- Natural human walk speed is synchronized with `timeScale = speed / 1.402` so feet do not slide on ground.
-- Realistic skin and textures are preserved under sRGB office lighting.
-- If a file fails to load, the page falls back to procedural characters with only a console warning.
+Each model is loaded once and cloned per employee with `THREE.SkeletonUtils.clone()`, so animations remain independent. Walking speed is synchronized with `timeScale = speed / 1.402`. If a model fails to load or decode, its procedural character remains visible and the failure is logged.

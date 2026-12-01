@@ -464,6 +464,10 @@
         font-size: 14px;
         font-weight: 600;
         text-align: center;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        overflow: auto;
+        max-height: calc(100% - 100px);
       }
       .err[hidden] { display: none; }
 
@@ -570,18 +574,18 @@
         /* The 12 desks. key = id in the live feed (null = new desk, not in the feed yet).
            pos = [x, z] on the 3D floor, rotY = facing, shirt = character colours (Diger family only). */
         var PEOPLE = [
-          { key: "elkebir",  name: "CTO",                role: "Team leader and technical lead",                 room: "cto",  pos: [11.5, -7.6], rotY: Math.PI, shirt: 0x0F3A45, skin: 0xC68863, hair: 0x2A2320, big: true, model: "./models/cto.glb" },
-          { key: "officemgr", name: "Office Manager",     role: "Draws and maintains the office page",                  room: "cto",  pos: [8.2, 0.8],   rotY: Math.PI, shirt: 0xC8963E, skin: 0xA66A42, hair: 0x1E1A16, deskTask: "Drawing the office page and keeping its layout tidy", model: "./models/officemanager.glb" },
-          { key: "johnny",   name: "Lead Architect",     role: "Planner — the only one who writes money code",     room: "hall", pos: [-12.6, -8.9], rotY: Math.PI, shirt: 0x175263, skin: 0x8A5432, hair: 0x141210, model: "./models/johnny.glb" },
-          { key: "nafady",   name: "Technical Planner",  role: "Second planner, for work unrelated to money", room: "hall", pos: [-6.3, -8.9], rotY: Math.PI, shirt: 0x3A4A50, skin: 0xD9A077, hair: 0x3A2A1C, model: "./models/nafady.glb" },
-          { key: "hagras",   name: "Senior Developer",   role: "First implementer",                              room: "hall", pos: [0, -8.9], rotY: Math.PI, shirt: 0x1D5C6B, skin: 0xC68863, hair: 0x241C14, model: "./models/hagras.glb" },
-          { key: "salem",    name: "Developer",          role: "Second implementer",                             room: "hall", pos: [-12.6, -4.5], rotY: Math.PI, shirt: 0xEFE7D3, skin: 0xA66A42, hair: 0x191512, model: "./models/salem.glb" },
-          { key: "alatra",   name: "Software Engineer",  role: "Third implementer",                             room: "hall", pos: [-6.3, -4.5], rotY: Math.PI, shirt: 0x2C6E5E, skin: 0x8A5432, hair: 0x0F0D0B, model: "./models/alatra.glb" },
-          { key: "fazza",    name: "Head of Code Review", role: "Bug hunter, for money and critical issues",     room: "hall", pos: [0, -4.5], rotY: Math.PI, shirt: 0x0F3A45, skin: 0xD9A077, hair: 0x2E2118, model: "./models/fazza.glb" },
-          { key: "ashraf",   name: "Code Reviewer",      role: "Second bug hunter, for work unrelated to money", room: "hall", pos: [-12.6, -0.1], rotY: Math.PI, shirt: 0x5A6B71, skin: 0xC68863, hair: 0x3A2A1C, model: "./models/ashraf.glb" },
-          { key: "marbouha", name: "QA Engineer",        role: "Quality and testing",                           room: "hall", pos: [-6.3, -0.1], rotY: Math.PI, shirt: 0x8A6D3B, skin: 0xA66A42, hair: 0x241A10, model: "./models/marbouha.glb" },
-          { key: "hazalqom", name: "UI/UX Designer",     role: "Designer",                                     room: "hall", pos: [0, -0.1], rotY: Math.PI, shirt: 0x7A8B74, skin: 0xD9A077, hair: 0x1E1A16, model: "./models/hazalqom.glb" },
-          { key: "scout",    name: "Provider Analyst",   role: "Monitors the data providers",                     room: "server", pos: [-15.2, -2.6], rotY: Math.PI, shirt: 0x175263, skin: 0x8A5432, hair: 0x141210, deskTask: "Monitoring data provider status and alerts", model: "./models/scout.glb" }
+          { key: "elkebir",  name: "CTO",                role: "Team leader and technical lead",                 room: "cto",  pos: [11.5, -7.6], rotY: Math.PI, shirt: 0x0F3A45, skin: 0xC68863, hair: 0x2A2320, big: true, model: "./models/cto.glb.gz" },
+          { key: "officemgr", name: "Office Manager",     role: "Draws and maintains the office page",                  room: "cto",  pos: [8.2, 0.8],   rotY: Math.PI, shirt: 0xC8963E, skin: 0xA66A42, hair: 0x1E1A16, deskTask: "Drawing the office page and keeping its layout tidy", model: "./models/officemanager.glb.gz" },
+          { key: "johnny",   name: "Lead Architect",     role: "Planner — the only one who writes money code",     room: "hall", pos: [-12.6, -8.9], rotY: Math.PI, shirt: 0x175263, skin: 0x8A5432, hair: 0x141210, model: "./models/johnny.glb.gz" },
+          { key: "nafady",   name: "Technical Planner",  role: "Second planner, for work unrelated to money", room: "hall", pos: [-6.3, -8.9], rotY: Math.PI, shirt: 0x3A4A50, skin: 0xD9A077, hair: 0x3A2A1C, model: "./models/nafady.glb.gz" },
+          { key: "hagras",   name: "Senior Developer",   role: "First implementer",                              room: "hall", pos: [0, -8.9], rotY: Math.PI, shirt: 0x1D5C6B, skin: 0xC68863, hair: 0x241C14, model: "./models/hagras.glb.gz" },
+          { key: "salem",    name: "Developer",          role: "Second implementer",                             room: "hall", pos: [-12.6, -4.5], rotY: Math.PI, shirt: 0xEFE7D3, skin: 0xA66A42, hair: 0x191512, model: "./models/salem.glb.gz" },
+          { key: "alatra",   name: "Software Engineer",  role: "Third implementer",                             room: "hall", pos: [-6.3, -4.5], rotY: Math.PI, shirt: 0x2C6E5E, skin: 0x8A5432, hair: 0x0F0D0B, model: "./models/alatra.glb.gz" },
+          { key: "fazza",    name: "Head of Code Review", role: "Bug hunter, for money and critical issues",     room: "hall", pos: [0, -4.5], rotY: Math.PI, shirt: 0x0F3A45, skin: 0xD9A077, hair: 0x2E2118, model: "./models/fazza.glb.gz" },
+          { key: "ashraf",   name: "Code Reviewer",      role: "Second bug hunter, for work unrelated to money", room: "hall", pos: [-12.6, -0.1], rotY: Math.PI, shirt: 0x5A6B71, skin: 0xC68863, hair: 0x3A2A1C, model: "./models/ashraf.glb.gz" },
+          { key: "marbouha", name: "QA Engineer",        role: "Quality and testing",                           room: "hall", pos: [-6.3, -0.1], rotY: Math.PI, shirt: 0x8A6D3B, skin: 0xA66A42, hair: 0x241A10, model: "./models/marbouha.glb.gz" },
+          { key: "hazalqom", name: "UI/UX Designer",     role: "Designer",                                     room: "hall", pos: [0, -0.1], rotY: Math.PI, shirt: 0x7A8B74, skin: 0xD9A077, hair: 0x1E1A16, model: "./models/hazalqom.glb.gz" },
+          { key: "scout",    name: "Provider Analyst",   role: "Monitors the data providers",                     room: "server", pos: [-15.2, -2.6], rotY: Math.PI, shirt: 0x175263, skin: 0x8A5432, hair: 0x141210, deskTask: "Monitoring data provider status and alerts", model: "./models/scout.glb.gz" }
         ];
 
         /* Old feed names -> new names, so no old name is ever displayed. */
@@ -1199,8 +1203,12 @@
         var wrap = O.wrap;
         var container = document.getElementById("scene");
 
+        function getRenderPixelRatio() {
+          if (window.matchMedia && window.matchMedia("(max-width: 767px)").matches) return 1;
+          return Math.min(window.devicePixelRatio || 1, 1.5);
+        }
         var renderer = new THREE.WebGLRenderer({ antialias: true });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setPixelRatio(getRenderPixelRatio());
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1229,7 +1237,7 @@
         var key = new THREE.DirectionalLight(0xFFE2B0, 1.45);
         key.position.set(18, 30, 16);
         key.castShadow = true;
-        key.shadow.mapSize.set(2048, 2048);
+        key.shadow.mapSize.set(1024, 1024);
         key.shadow.camera.left = -30; key.shadow.camera.right = 30;
         key.shadow.camera.top = 30; key.shadow.camera.bottom = -30;
         key.shadow.camera.far = 95;
@@ -1611,7 +1619,11 @@
         }
 
         /* ----- a desk + a realistically proportioned seated person ----- */
+        var PICK_LAYER = 1;
         var pickables = [];
+        var pickableHitboxes = {};
+        var pickableGeometry = new THREE.BoxGeometry(0.9, 2.1, 0.9);
+        var pickableMaterial = new THREE.MeshBasicMaterial();
         var chars = {};   // name -> { torsoG, headG, elbowR, elbowL, phase, lean, baseY }
         var states = {};  // name -> working | waiting | idle | loading
         var selRings = {};   // name -> gold floor outline shown when selected
@@ -1765,8 +1777,10 @@
           var W = p.big ? 3.6 : 2.7, D = 1.35;
           aoBlob(g, W + 1.7, D + 3.1, 0, -0.5, 0.5);
           /* desk: walnut top, brushed-metal legs, drawer unit, cable panel */
-          box(g, rbox(W, 0.07, D, 0.02), woodMat, 0, 1.02, 0);
-          box(g, new THREE.BoxGeometry(W - 0.06, 0.025, D - 0.06), woodDarkMat, 0, 0.975, 0);
+          var deskTop = box(g, rbox(W, 0.07, D, 0.02), woodMat, 0, 1.02, 0);
+          markOfficeFurnitureShadow(deskTop, "desk", p.key + " desk top");
+          var deskUnderside = box(g, new THREE.BoxGeometry(W - 0.06, 0.025, D - 0.06), woodDarkMat, 0, 0.975, 0);
+          markOfficeFurnitureShadow(deskUnderside, "desk", p.key + " desk underside");
           [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (c) {
             var leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.97, 10), metalMat);
             leg.position.set(c[0] * (W / 2 - 0.16), 0.5, c[1] * (D / 2 - 0.14));
@@ -1774,7 +1788,7 @@
           });
           box(g, new THREE.BoxGeometry(W - 0.3, 0.05, 0.05), metalMat, 0, 0.18, -D / 2 + 0.14);
           var drawer = box(g, rbox(0.56, 0.6, D - 0.24, 0.02), mat(TEAL, 0.6, 0.15), W / 2 - 0.44, 0.66, 0);
-          drawer.castShadow = true;
+          markOfficeFurnitureShadow(drawer, "desk", p.key + " desk drawer");
           box(g, new THREE.BoxGeometry(0.3, 0.03, 0.02), mat(GOLD_B, 0.35, 0.7), W / 2 - 0.44, 0.82, D / 2 - 0.1);
           box(g, new THREE.BoxGeometry(0.3, 0.03, 0.02), mat(GOLD_B, 0.35, 0.7), W / 2 - 0.44, 0.52, D / 2 - 0.1);
           box(g, new THREE.BoxGeometry(W - 0.5, 0.42, 0.04), mat(0x1C424F, 0.85), 0, 0.72, -D / 2 + 0.09);
@@ -1872,6 +1886,7 @@
           buildFace(headG, skin);
           buildHair(headG, hairM, hairStyleFor(p));
           if (p.big) addGlasses(headG);
+          markOfficePersonShadow(person);
           g.add(person);
 
           /* selection outline on the floor around desk + chair (no 3D text) */
@@ -1888,7 +1903,18 @@
 
           g.traverse(function (o) { o.userData.pid = p.name; });
           world.add(g);
-          pickables.push(g);
+          var hitbox = new THREE.Mesh(pickableGeometry, pickableMaterial);
+          hitbox.layers.set(PICK_LAYER);
+          hitbox.userData.pid = p.name;
+          var personOffset = -1.08, personAngle = p.rotY || 0;
+          hitbox.position.set(
+            p.pos[0] + personOffset * Math.sin(personAngle),
+            1.05,
+            p.pos[1] + personOffset * Math.cos(personAngle)
+          );
+          world.add(hitbox);
+          pickables.push(hitbox);
+          pickableHitboxes[p.name] = hitbox;
           var screens = [];
           g.traverse(function (o) { if (o.userData.isScreen) screens.push(o); });
           chars[p.name] = { torsoG: torsoG, headG: headG, elbowR: armR.elbow, elbowL: armL.elbow, pivotR: armR.pivot, pivotL: armL.pivot, phase: Math.random() * Math.PI * 2, lean: 0, baseY: 0.6, seated: person, screens: screens, jolt: 0 };
@@ -2010,9 +2036,9 @@
           var shadowBlob = aoBlob(g, 1.1, 1.1, 0, 0, 0.4);
           shadowBlob.position.y = 0.02;
           g.visible = false;
+          markOfficePersonShadow(g);
           g.traverse(function (o) { o.userData.pid = p.name; });
           world.add(g);
-          pickables.push(g);
           return { group: g, hips: hips, torsoG: torsoG, headG: headG, legL: legL, legR: legR, armL: armL, armR: armR, cup: cup, walkPhase: Math.random() * 6 };
         }
 
@@ -2066,6 +2092,37 @@
           next.reset().fadeIn(0.3).play();
           inst.current = next;
         }
+        var OFFICE_SHADOW_FURNITURE_NAMES = new Set([
+          "desk",
+          "server-rack",
+          "meeting-table",
+          "coffee-counter",
+          "coffee-table",
+          "coffee-sofa",
+          "water-dispenser",
+          "games-sofa",
+          "games-table"
+        ]);
+        function markOfficeFurnitureShadow(mesh, name, instance) {
+          mesh.name = instance ? instance + " (" + name + ")" : name;
+          mesh.userData.officeShadowRole = "furniture";
+          mesh.userData.officeShadowName = name;
+        }
+        function markOfficePersonShadow(root) {
+          root.traverse(function (o) {
+            if (!o.isMesh) return;
+            o.userData.officeShadowRole = "person";
+            o.castShadow = true;
+          });
+        }
+        function applyOfficeShadowPolicy(root) {
+          root.traverse(function (o) {
+            if (!o.isMesh) return;
+            o.castShadow = o.userData.officeShadowRole === "person" ||
+              (o.userData.officeShadowRole === "furniture" &&
+                OFFICE_SHADOW_FURNITURE_NAMES.has(o.userData.officeShadowName));
+          });
+        }
         /* Scale the loaded model to human height, feet at y = 0, centred
            on its own holder so the caller can place the holder freely. */
         function glbFitModel(root, p) {
@@ -2077,9 +2134,10 @@
           root.scale.set(s, s, s);
           root.position.set(0, 0, 0);
           root.rotation.set(0, 0, 0);
+          holder.updateMatrixWorld(true);
+          markOfficePersonShadow(root);
           root.traverse(function (o) {
             if (o.isMesh) {
-              o.castShadow = true;
               o.receiveShadow = false;
               if (o.material) {
                 if (o.material.map) o.material.map.colorSpace = THREE.SRGBColorSpace;
@@ -2145,19 +2203,42 @@
            SkeletonUtils clone so skeletons (and animations) stay
            independent instead of sharing one rig. */
         var glbCache = {};   // url -> { gltf, failed, waiters[] }
+        var meshoptDecoderPromise = null;
+        function getMeshoptDecoder() {
+          if (!meshoptDecoderPromise) {
+            meshoptDecoderPromise = import("./models/meshopt_decoder.mjs").then(function (module) {
+              return module.MeshoptDecoder.ready.then(function () { return module.MeshoptDecoder; });
+            });
+          }
+          return meshoptDecoderPromise;
+        }
         function glbGetModel(url) {
           if (glbCache[url]) return glbCache[url];
           var entry = { gltf: null, failed: false, waiters: [] };
           glbCache[url] = entry;
-          new THREE.GLTFLoader().load(url, function (gltf) {
+          getMeshoptDecoder().then(function (decoder) {
+            if (typeof DecompressionStream === "undefined") throw new Error("gzip decompression is unavailable");
+            var loader = new THREE.GLTFLoader();
+            loader.setMeshoptDecoder(decoder);
+            return fetch(url, { cache: "force-cache" }).then(function (response) {
+              if (!response.ok) throw new Error("model request failed (" + response.status + ")");
+              return response.arrayBuffer();
+            }).then(function (compressed) {
+              var stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
+              return new Response(stream).arrayBuffer();
+            }).then(function (glb) {
+              var basePath = new URL(".", new URL(url, location.href)).href;
+              return new Promise(function (resolve, reject) {
+                loader.parse(glb, basePath, resolve, reject);
+              });
+            });
+          }).then(function (gltf) {
             entry.gltf = gltf;
-            entry.waiters.forEach(function (w) { w(gltf); });
-            entry.waiters = [];
-          }, undefined, function (e) {
+            entry.waiters.splice(0).forEach(function (w) { w(gltf); });
+          }).catch(function (e) {
             entry.failed = true;
-            if (window.console) console.warn("[office] .glb not loaded (" + url + ") — using procedural characters." + (e && e.message ? " (" + e.message + ")" : ""));
-            entry.waiters.forEach(function (w) { w(null); });
-            entry.waiters = [];
+            if (window.console) console.warn("[office] compressed model not loaded (" + url + ") — using procedural characters." + (e && e.message ? " (" + e.message + ")" : ""));
+            entry.waiters.splice(0).forEach(function (w) { w(null); });
           });
           return entry;
         }
@@ -2187,6 +2268,10 @@
             glbChars[p.name] = glbChars[p.name] || {};
             glbChars[p.name][slot] = { group: holder, mixer: mixer, clips: gltf.animations || [], current: null, pid: p.name, slot: slot };
             glbSyncClips();
+            if (O.PEOPLE.every(function (person) {
+              var loaded = glbChars[person.name];
+              return loaded && loaded.seated && loaded.walker;
+            })) fitCameraToPeople();
           };
           var entry = glbGetModel(url);
           if (entry.gltf) build(entry.gltf);
@@ -2194,11 +2279,22 @@
         }
         function initGLBModels() {
           if (!THREE.GLTFLoader) return;
-          O.PEOPLE.forEach(function (p) {
-            if (p.model) { glbLoadSlot(p, "seated"); glbLoadSlot(p, "walker"); }
-          });
+          var index = 0;
+          function loadNext() {
+            while (index < O.PEOPLE.length) {
+              var p = O.PEOPLE[index++];
+              if (!p.model) continue;
+              glbLoadSlot(p, "seated");
+              glbLoadSlot(p, "walker");
+              var entry = glbCache[p.model];
+              var next = function () { window.setTimeout(loadNext, 80); };
+              if (entry.gltf || entry.failed) next();
+              else entry.waiters.push(next);
+              return;
+            }
+          }
+          loadNext();
         }
-        initGLBModels();
         O.glbChars = glbChars;
 
         var activePos = {};   // name -> {hx,hy,hz,fx,fz} for the overlay layer
@@ -2207,6 +2303,12 @@
         function chairWorld(p) {
           var th = p.rotY || 0, oz = -1.08;
           return { x: p.pos[0] + oz * Math.sin(th), z: p.pos[1] + oz * Math.cos(th) };
+        }
+        function updatePickablePositions() {
+          Object.keys(pickableHitboxes).forEach(function (name) {
+            var ap = activePos[name];
+            if (ap) pickableHitboxes[name].position.set(ap.fx, 1.05, ap.fz);
+          });
         }
         function behindChair(p) {
           var th = p.rotY || 0, oz = -2.3;
@@ -2774,8 +2876,10 @@
         var rackLEDs = []; // { mat, phase, speed } — blinking server LEDs, animated in frame()
         function serverRack(z) {
           var g = new THREE.Group(); g.position.set(-17.1, 0, z); g.rotation.y = Math.PI / 2;
-          box(g, rbox(1.7, 3.1, 0.85, 0.03), mat(0x232D33, 0.42, 0.65), 0, 1.55, 0);
-          box(g, new THREE.BoxGeometry(1.74, 0.06, 0.89), mat(GOLD, 0.4, 0.5), 0, 3.13, 0);
+          var rackBody = box(g, rbox(1.7, 3.1, 0.85, 0.03), mat(0x232D33, 0.42, 0.65), 0, 1.55, 0);
+          markOfficeFurnitureShadow(rackBody, "server-rack", "Server rack " + z);
+          var rackCap = box(g, new THREE.BoxGeometry(1.74, 0.06, 0.89), mat(GOLD, 0.4, 0.5), 0, 3.13, 0);
+          markOfficeFurnitureShadow(rackCap, "server-rack", "Server rack cap " + z);
           for (var r = 0; r < 6; r++) {
             box(g, new THREE.BoxGeometry(1.45, 0.3, 0.03), mat(0x151F26, 0.45, 0.5), 0, 0.45 + r * 0.46, 0.44).castShadow = false;
             box(g, new THREE.BoxGeometry(0.5, 0.16, 0.015), mat(0x39434A, 0.4, 0.6), -0.32, 0.45 + r * 0.46, 0.455).castShadow = false;
@@ -2811,11 +2915,13 @@
           var g = new THREE.Group(); g.position.set(-11, 0, 7.8);
           aoBlob(g, 7.6, 5.6, 0, 0, 0.45);
           var top = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.75, 0.15, 40), woodMat);
-          top.scale.z = 0.68; top.position.y = 0.95; top.castShadow = true; top.receiveShadow = true; g.add(top);
+          top.scale.z = 0.68; top.position.y = 0.95; top.receiveShadow = true; g.add(top);
+          markOfficeFurnitureShadow(top, "meeting-table", "Meeting room table top");
           var rim = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 2.85, 0.05, 40), mat(GOLD, 0.4, 0.5));
           rim.scale.z = 0.68; rim.position.y = 0.87; g.add(rim);
           var leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.8, 12), metalMat);
-          leg.position.y = 0.45; leg.castShadow = true; g.add(leg);
+          leg.position.y = 0.45; g.add(leg);
+          markOfficeFurnitureShadow(leg, "meeting-table", "Meeting room table leg");
           var foot = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.6, 0.07, 16), metalMat);
           foot.scale.z = 0.7; foot.position.y = 0.05; g.add(foot);
           for (var i = 0; i < 12; i++) {
@@ -2864,8 +2970,10 @@
         (function () {
           var g = new THREE.Group();
           aoBlob(g, 6.4, 2.2, 1.5, 11.3, 0.4);
-          box(g, rbox(4.8, 1.0, 0.85, 0.04), mat(TEAL, 0.65), 1.5, 0.52, 11.35);
-          box(g, new THREE.BoxGeometry(5.0, 0.07, 1.0), woodMat, 1.5, 1.06, 11.35);
+          var counterBody = box(g, rbox(4.8, 1.0, 0.85, 0.04), mat(TEAL, 0.65), 1.5, 0.52, 11.35);
+          markOfficeFurnitureShadow(counterBody, "coffee-counter", "Coffee counter body");
+          var counterTop = box(g, new THREE.BoxGeometry(5.0, 0.07, 1.0), woodMat, 1.5, 1.06, 11.35);
+          markOfficeFurnitureShadow(counterTop, "coffee-counter", "Coffee counter top");
           box(g, rbox(0.78, 0.62, 0.62, 0.04), mat(0x1B2226, 0.4, 0.5), 0.1, 1.42, 11.35);
           box(g, new THREE.BoxGeometry(0.34, 0.1, 0.22), mat(GOLD, 0.4, 0.5), 0.1, 1.18, 11.05);
           box(g, new THREE.BoxGeometry(0.5, 0.34, 0.5), mat(0xEFE9DA, 0.6), 3.6, 1.28, 11.35);
@@ -2878,9 +2986,11 @@
           var ct = new THREE.Group(); ct.position.set(4.3, 0, 8.6);
           aoBlob(ct, 3.4, 3.4, 0, 0, 0.4);
           var ctop = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.07, 28), woodMat);
-          ctop.position.y = 0.78; ctop.castShadow = true; ctop.receiveShadow = true; ct.add(ctop);
+          ctop.position.y = 0.78; ctop.receiveShadow = true; ct.add(ctop);
+          markOfficeFurnitureShadow(ctop, "coffee-table", "Coffee table top");
           var cleg = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.72, 10), metalMat);
-          cleg.position.y = 0.38; cleg.castShadow = true; ct.add(cleg);
+          cleg.position.y = 0.38; ct.add(cleg);
+          markOfficeFurnitureShadow(cleg, "coffee-table", "Coffee table leg");
           var cfoot = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.38, 0.05, 16), metalMat);
           cfoot.position.y = 0.03; ct.add(cfoot);
           var ctCup = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.055, 0.12, 10), mat(GOLD, 0.4, 0.45));
@@ -2899,13 +3009,19 @@
           g.add(ct);
           var sofa = new THREE.Group(); sofa.position.set(1.5, 0, 8.3);
           aoBlob(g, 3.6, 2.0, 1.5, 8.3, 0.4);
-          box(sofa, rbox(2.7, 0.42, 1.05, 0.07), fabricLightMat, 0, 0.4, 0);
-          box(sofa, rbox(1.24, 0.16, 0.9, 0.06), mat(0x256176, 1), -0.66, 0.66, 0.02);
-          box(sofa, rbox(1.24, 0.16, 0.9, 0.06), mat(0x256176, 1), 0.66, 0.66, 0.02);
+          var sofaSeat = box(sofa, rbox(2.7, 0.42, 1.05, 0.07), fabricLightMat, 0, 0.4, 0);
+          markOfficeFurnitureShadow(sofaSeat, "coffee-sofa", "Coffee sofa seat");
+          var sofaCushionL = box(sofa, rbox(1.24, 0.16, 0.9, 0.06), mat(0x256176, 1), -0.66, 0.66, 0.02);
+          markOfficeFurnitureShadow(sofaCushionL, "coffee-sofa", "Coffee sofa cushion left");
+          var sofaCushionR = box(sofa, rbox(1.24, 0.16, 0.9, 0.06), mat(0x256176, 1), 0.66, 0.66, 0.02);
+          markOfficeFurnitureShadow(sofaCushionR, "coffee-sofa", "Coffee sofa cushion right");
           var bk = box(sofa, rbox(2.7, 0.72, 0.24, 0.07), fabricMat, 0, 0.92, -0.42);
+          markOfficeFurnitureShadow(bk, "coffee-sofa", "Coffee sofa back");
           bk.rotation.x = -0.06;
-          box(sofa, rbox(0.3, 0.42, 1.05, 0.06), fabricMat, -1.36, 0.72, 0);
-          box(sofa, rbox(0.3, 0.42, 1.05, 0.06), fabricMat, 1.36, 0.72, 0);
+          var sofaArmL = box(sofa, rbox(0.3, 0.42, 1.05, 0.06), fabricMat, -1.36, 0.72, 0);
+          markOfficeFurnitureShadow(sofaArmL, "coffee-sofa", "Coffee sofa arm left");
+          var sofaArmR = box(sofa, rbox(0.3, 0.42, 1.05, 0.06), fabricMat, 1.36, 0.72, 0);
+          markOfficeFurnitureShadow(sofaArmR, "coffee-sofa", "Coffee sofa arm right");
           var pillow = box(sofa, rbox(0.44, 0.44, 0.14, 0.05), mat(GOLD, 0.85), -0.95, 0.82, -0.3);
           pillow.rotation.set(-0.15, 0.2, 0.12);
           g.add(sofa);
@@ -2942,7 +3058,8 @@
           var bodyMat = mat(0xE9E6DC, 0.42, 0.08);
           var darkMat2 = mat(0x22333A, 0.5, 0.2);
           /* cooler body, standing on the floor */
-          box(g, rbox(0.64, 1.04, 0.6, 0.045), bodyMat, 0, 0.52, 0);
+          var coolerBody = box(g, rbox(0.64, 1.04, 0.6, 0.045), bodyMat, 0, 0.52, 0);
+          markOfficeFurnitureShadow(coolerBody, "water-dispenser", "Water dispenser body");
           box(g, new THREE.BoxGeometry(0.66, 0.07, 0.62), mat(TEAL, 0.55, 0.15), 0, 0.035, 0);
           box(g, new THREE.BoxGeometry(0.5, 0.05, 0.02), mat(GOLD, 0.4, 0.5), 0, 0.97, -0.305);
           /* recessed front panel where the taps live */
@@ -2993,17 +3110,24 @@
           var g = new THREE.Group();
           aoBlob(g, 4.0, 2.2, 12.5, 10.4, 0.4);
           var sofa = new THREE.Group(); sofa.position.set(12.5, 0, 10.4); sofa.rotation.y = Math.PI;
-          box(sofa, rbox(3.0, 0.42, 1.05, 0.07), fabricMat, 0, 0.4, 0);
-          box(sofa, rbox(1.38, 0.16, 0.9, 0.06), fabricLightMat, -0.74, 0.66, 0.02);
-          box(sofa, rbox(1.38, 0.16, 0.9, 0.06), fabricLightMat, 0.74, 0.66, 0.02);
+          var gamesSeat = box(sofa, rbox(3.0, 0.42, 1.05, 0.07), fabricMat, 0, 0.4, 0);
+          markOfficeFurnitureShadow(gamesSeat, "games-sofa", "Games sofa seat");
+          var gamesCushionL = box(sofa, rbox(1.38, 0.16, 0.9, 0.06), fabricLightMat, -0.74, 0.66, 0.02);
+          markOfficeFurnitureShadow(gamesCushionL, "games-sofa", "Games sofa cushion left");
+          var gamesCushionR = box(sofa, rbox(1.38, 0.16, 0.9, 0.06), fabricLightMat, 0.74, 0.66, 0.02);
+          markOfficeFurnitureShadow(gamesCushionR, "games-sofa", "Games sofa cushion right");
           var bk2 = box(sofa, rbox(3.0, 0.72, 0.24, 0.07), mat(0x17424E, 0.95), 0, 0.92, -0.42);
+          markOfficeFurnitureShadow(bk2, "games-sofa", "Games sofa back");
           bk2.rotation.x = -0.06;
-          box(sofa, rbox(0.3, 0.42, 1.05, 0.06), mat(0x17424E, 0.95), -1.5, 0.72, 0);
-          box(sofa, rbox(0.3, 0.42, 1.05, 0.06), mat(0x17424E, 0.95), 1.5, 0.72, 0);
+          var gamesArmL = box(sofa, rbox(0.3, 0.42, 1.05, 0.06), mat(0x17424E, 0.95), -1.5, 0.72, 0);
+          markOfficeFurnitureShadow(gamesArmL, "games-sofa", "Games sofa arm left");
+          var gamesArmR = box(sofa, rbox(0.3, 0.42, 1.05, 0.06), mat(0x17424E, 0.95), 1.5, 0.72, 0);
+          markOfficeFurnitureShadow(gamesArmR, "games-sofa", "Games sofa arm right");
           var pillow2 = box(sofa, rbox(0.44, 0.44, 0.14, 0.05), mat(0x8A6D3B, 0.9), 1.05, 0.82, -0.3);
           pillow2.rotation.set(-0.15, -0.2, -0.1);
           g.add(sofa);
-          box(g, rbox(1.5, 0.07, 0.7, 0.02), woodMat, 12.5, 0.44, 8.2);
+          var gamesTableTop = box(g, rbox(1.5, 0.07, 0.7, 0.02), woodMat, 12.5, 0.44, 8.2);
+          markOfficeFurnitureShadow(gamesTableTop, "games-table", "Games table top");
           box(g, new THREE.BoxGeometry(0.09, 0.42, 0.09), metalMat, 12.5, 0.21, 8.2);
           box(g, rbox(0.7, 0.12, 0.3, 0.02), blackMat, 12.5, 0.54, 8.2);
           var scrG = new THREE.Group(); scrG.position.set(12.5, 0, 4.6);
@@ -3035,6 +3159,20 @@
         })();
 
         /* ----- camera: damped orbit / pan / zoom, isometric start ----- */
+        function fitOfficeCameraDistance(anchors, aspect, fovY, minDistance) {
+          var safeNdc = aspect >= 1.6 ? 0.93 : 0.89;
+          var halfHeight = Math.tan(fovY / 2) * safeNdc;
+          var halfWidth = halfHeight * aspect;
+          var distance = minDistance;
+          anchors.forEach(function (anchor) {
+            distance = Math.max(
+              distance,
+              anchor.depth + Math.abs(anchor.x) / halfWidth,
+              anchor.depth + Math.abs(anchor.y) / halfHeight
+            );
+          });
+          return distance;
+        }
         function fitRadius() {
           var a = (wrap.clientWidth || 1) / (wrap.clientHeight || 1);
           if (a >= 1.6) return 33;
@@ -3046,6 +3184,50 @@
         var goal = { theta: 0.72, phi: 0.86, radius: fitRadius(), tx: 0, ty: 0, tz: -0.6 };
         var cur = { theta: goal.theta, phi: goal.phi, radius: REDUCED ? goal.radius : goal.radius * 1.32, tx: 0, ty: 0, tz: -0.6 };
         var home = { theta: goal.theta, phi: goal.phi, radius: goal.radius, tx: 0, ty: 0, tz: -0.6 };
+
+        function fitCameraToPeople() {
+          var theta = goal.theta, phi = goal.phi;
+          var sinTheta = Math.sin(theta), cosTheta = Math.cos(theta);
+          var sinPhi = Math.sin(phi), cosPhi = Math.cos(phi);
+          var towardCamera = new THREE.Vector3(sinPhi * sinTheta, cosPhi, sinPhi * cosTheta);
+          var right = new THREE.Vector3(cosTheta, 0, -sinTheta);
+          var up = new THREE.Vector3(-cosPhi * sinTheta, sinPhi, -cosPhi * cosTheta);
+          var target = new THREE.Vector3(goal.tx, goal.ty + 0.4, goal.tz);
+          var anchors = [];
+
+          O.PEOPLE.forEach(function (person) {
+            var active = activePos[person.name];
+            if (active && Number.isFinite(active.hx) && Number.isFinite(active.hy) && Number.isFinite(active.hz)) {
+              anchors.push(new THREE.Vector3(active.hx, active.hy, active.hz));
+            } else {
+              var desk = chairWorld(person);
+              anchors.push(new THREE.Vector3(desk.x, 2.1, desk.z));
+            }
+          });
+          if (!anchors.length || anchors.length !== O.PEOPLE.length) return;
+
+          var viewOffsets = anchors.map(function (anchor) {
+            var relative = anchor.sub(target);
+            return {
+              x: relative.dot(right),
+              y: relative.dot(up),
+              depth: relative.dot(towardCamera)
+            };
+          });
+          goal.radius = fitOfficeCameraDistance(
+            viewOffsets,
+            camera.aspect,
+            camera.fov * Math.PI / 180,
+            33
+          );
+          if (
+            Math.abs(goal.tx - home.tx) < 0.001 &&
+            Math.abs(goal.ty - home.ty) < 0.001 &&
+            Math.abs(goal.tz - home.tz) < 0.001
+          ) {
+            home.radius = goal.radius;
+          }
+        }
 
         var el = renderer.domElement;
         var pointers = new Map();
@@ -3115,20 +3297,32 @@
            cursor to pointer, so desks read as clickable. The orbit
            pointermove above only fires while dragging, so hover gets its
            own listener. ----- */
-        var hoverRc = new THREE.Raycaster();
+        var pickRaycaster = new THREE.Raycaster();
+        pickRaycaster.layers.set(PICK_LAYER);
+        var pointerNdc = new THREE.Vector2();
         var hoveredName = null;
-        var lastHoverT = 0;
-        function hoverPick(e) {
+        var queuedHover = null;
+        var hoverFramePending = false;
+        function queueHoverPick(e) {
+          queuedHover = { clientX: e.clientX, clientY: e.clientY };
+          if (hoverFramePending) return;
+          hoverFramePending = true;
+          requestAnimationFrame(function () {
+            hoverFramePending = false;
+            var event = queuedHover;
+            queuedHover = null;
+            if (event) hoverPick(event);
+          });
+        }
+        function pickPersonAt(e) {
           var rect = el.getBoundingClientRect();
-          var ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-          hoverRc.setFromCamera(ndc, camera);
-          var hits = hoverRc.intersectObjects(pickables, true);
-          var name = null;
-          if (hits.length) {
-            var o = hits[0].object;
-            while (o && !o.userData.pid) o = o.parent;
-            if (o) name = o.userData.pid;
-          }
+          pointerNdc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+          pickRaycaster.setFromCamera(pointerNdc, camera);
+          var hits = pickRaycaster.intersectObjects(pickables, false);
+          return hits.length ? hits[0].object.userData.pid : null;
+        }
+        function hoverPick(e) {
+          var name = pickPersonAt(e);
           if (name !== hoveredName) {
             if (hoveredName && O.plateEls[hoveredName]) O.plateEls[hoveredName].classList.remove("hovered");
             hoveredName = name;
@@ -3138,9 +3332,10 @@
         }
         el.addEventListener("pointermove", function (e) {
           if (e.pointerType !== "mouse") return;
-          if (performance.now() - lastHoverT > 90) { lastHoverT = performance.now(); hoverPick(e); }
+          queueHoverPick(e);
         });
         el.addEventListener("pointerleave", function () {
+          queuedHover = null;
           if (hoveredName && O.plateEls[hoveredName]) O.plateEls[hoveredName].classList.remove("hovered");
           hoveredName = null;
           el.style.cursor = "grab";
@@ -3154,13 +3349,8 @@
           var moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
           downPos = null;
           if (moved > 7 || pointers.size > 0) return;
-          var rect = el.getBoundingClientRect();
-          var ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-          var rc = new THREE.Raycaster();
-          rc.setFromCamera(ndc, camera);
-          var hits = rc.intersectObjects(pickables, true);
-          if (hits.length) {
-            var pid = hits[0].object.userData.pid;
+          var pid = pickPersonAt(e);
+          if (pid) {
             var person = O.PEOPLE.filter(function (x) { return x.name === pid; })[0];
             if (person) { O.selectPerson(person); return; }
           }
@@ -3315,6 +3505,9 @@
           }
           window.__labelCollisions = left;
         }
+        var layoutDirty = true;
+        var lastLayoutAt = 0;
+        var lastLayoutCamera = null;
         function layoutOverlays() {
           var W = wrap.clientWidth, H = wrap.clientHeight;
           var wrapRect = wrap.getBoundingClientRect();
@@ -3398,17 +3591,42 @@
             r.el.style.transform = "translate(" + r.cx.toFixed(1) + "px," + r.cy.toFixed(1) + "px) translate(-50%,-50%)";
           });
           O.positionBubble();
+          layoutDirty = false;
+          lastLayoutAt = performance.now() / 1000;
+          lastLayoutCamera = {
+            theta: cur.theta, phi: cur.phi, radius: cur.radius,
+            tx: cur.tx, ty: cur.ty, tz: cur.tz
+          };
+        }
+        function layoutIfNeeded(t) {
+          var moved = !lastLayoutCamera ||
+            Math.abs(cur.theta - lastLayoutCamera.theta) > 0.002 ||
+            Math.abs(cur.phi - lastLayoutCamera.phi) > 0.002 ||
+            Math.abs(cur.radius - lastLayoutCamera.radius) > 0.02 ||
+            Math.abs(cur.tx - lastLayoutCamera.tx) > 0.02 ||
+            Math.abs(cur.ty - lastLayoutCamera.ty) > 0.02 ||
+            Math.abs(cur.tz - lastLayoutCamera.tz) > 0.02;
+          var peopleMoving = O.PEOPLE.some(function (p) {
+            return O.sim[p.name] && O.sim[p.name].mode !== "desk";
+          });
+          if (!layoutDirty && !moved && !peopleMoving) return;
+          if (!layoutDirty && t - lastLayoutAt < (peopleMoving ? 0.08 : 0.06)) return;
+          layoutOverlays();
         }
 
         /* ----- resize ----- */
         function resize() {
           var w = wrap.clientWidth, h = wrap.clientHeight;
           if (!w || !h) return;
+          renderer.setPixelRatio(getRenderPixelRatio());
           renderer.setSize(w, h, false);
           camera.aspect = w / h;
           camera.updateProjectionMatrix();
+          fitCameraToPeople();
+          layoutDirty = true;
         }
         window.addEventListener("resize", resize);
+        window.addEventListener("orientationchange", resize);
         resize();
 
         /* ----- Light scene: bright cream walls and floors, teal text
@@ -3440,6 +3658,8 @@
         /* ----- state hooks used by the feed layer: character pose state
            and the selected-desk floor outline (labels themselves are
            updated by the UI layer, which owns their DOM) ----- */
+        scene.updateMatrixWorld(true);
+        applyOfficeShadowPolicy(scene);
         window.__office3d = {
           camera: camera,
           scene: scene,
@@ -3447,13 +3667,14 @@
           goal: goal,
           cur: cur,
           layoutOverlays: layoutOverlays,
+          invalidateLayout: function () { layoutDirty = true; },
           glbChars: glbChars,
           glbPickClip: glbPickClip,
           chars: chars,
           walkers: walkers,
           walk: walk,
           
-          setState: function (name, st) { states[name] = st; },
+          setState: function (name, st) { states[name] = st; layoutDirty = true; },
           setSelected: function (name, sel) {
             var r = selRings[name];
             if (r) r.visible = !!sel;
@@ -3488,17 +3709,39 @@
         applyLightScene();
 
         /* ----- render loop: gentle life, never frantic ----- */
-        var t0 = performance.now();
-        var lastFrameT = 0;
+        function reportFrameError(err) {
+          var message = err && err.message ? err.message : String(err);
+          var stack = err && err.stack ? err.stack : "";
+          var details = message + (stack ? "\n" + stack : "");
+          var isNewError = window.__officeFrameError !== details;
+          if (isNewError) {
+            window.__officeFrameError = details;
+            if (window.console && window.console.error) window.console.error("[office] 3D frame error:\n" + details);
+          }
+          var eb = document.getElementById("errBox");
+          if (eb && (isNewError || eb.hidden)) {
+            eb.hidden = false;
+            eb.textContent = "Something went wrong rendering the 3D scene:\n" + details;
+          }
+        }
+
+        var animationClock = new THREE.Clock();
         var subAcc = 0;
         var SUB_DT = 1 / 60;
-        function frame() {
+        var frameScheduled = false;
+        var modelLoadingStarted = false;
+        function scheduleFrame() {
+          if (document.hidden || frameScheduled) return;
+          frameScheduled = true;
           requestAnimationFrame(frame);
+        }
+        function frame() {
+          frameScheduled = false;
+          if (document.hidden) return;
           try {
             frameNo++;
-            var t = (performance.now() - t0) / 1000;
-            var rawDt = lastFrameT > 0 ? Math.max(0.001, t - lastFrameT) : 0.016;
-            lastFrameT = t;
+            var rawDt = Math.max(0.001, animationClock.getDelta());
+            var t = animationClock.elapsedTime;
             // Cap rawDt to 0.25s to prevent runaway catch-up after 30min background tab
             if (rawDt > 0.25) rawDt = 0.25;
 
@@ -3510,6 +3753,7 @@
               maxSteps--;
             }
             if (maxSteps === 0) subAcc = 0;
+            updatePickablePositions();
 
             updateMonitorGlow();
             glbTick(rawDt);
@@ -3541,7 +3785,7 @@
                 c.torsoG.scale.y = 1 + (st === "working" ? Math.sin(t * 1.8 + c.phase) * 0.015 : Math.sin(t * 1.2 + c.phase) * 0.008);
                 if (c.jolt > 0) {
                   /* woken from sleep: a startled jolt, leaning out of the chair */
-                  c.jolt = Math.max(0, c.jolt - dt * 1.1);
+                  c.jolt = Math.max(0, c.jolt - rawDt * 1.1);
                   c.torsoG.rotation.z = Math.sin(c.jolt * Math.PI * 3) * 0.13 * c.jolt;
                   c.torsoG.rotation.x = c.lean - Math.sin(c.jolt * Math.PI) * 0.38;
                   c.torsoG.position.z = Math.sin(c.jolt * Math.PI) * 0.2;
@@ -3587,13 +3831,23 @@
               });
             }
             renderer.render(scene, camera);
-            layoutOverlays();
+            layoutIfNeeded(t);
+            if (!modelLoadingStarted) {
+              modelLoadingStarted = true;
+              window.setTimeout(initGLBModels, 100);
+            }
           } catch (err) {
-            var eb = document.getElementById("errBox");
-            if (eb && eb.hidden) { eb.hidden = false; eb.textContent = "Something went wrong rendering the 3D scene."; }
+            reportFrameError(err);
           }
+          scheduleFrame();
         }
-        frame();
+        document.addEventListener("visibilitychange", function () {
+          if (document.hidden) return;
+          animationClock.getDelta();
+          layoutDirty = true;
+          scheduleFrame();
+        });
+        scheduleFrame();
 
         if (document.documentElement.dataset.hatchTarget === "tv") {
           var first = document.getElementById("scene");
