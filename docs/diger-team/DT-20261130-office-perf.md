@@ -42,7 +42,7 @@ Before the hitbox fix, the separate three-minute desktop check reported a 466.7 
 - Camera review regressions: 2 tests passed after each was observed failing before the fix.
 - D-0274 local gates: root `npx tsc --noEmit` and `npm run agent:typecheck` passed with zero diagnostics; `npx vitest related --run` on the changed files passed with 2 files and 25 tests; `git diff --check` passed.
 - Test-guard review of `tests/office-page.test.ts` and `tests/office-board.test.ts`: no violations found.
-- The matched desktop A/B below did not meet the original 2x median improvement threshold; CTO D-0257 waived that bar. The camera fit passed the four viewport checks below. No commit, push, or PR has been made; fresh branch review and the final commit/push/draft PR are pending.
+- The matched desktop A/B below did not meet the original 2x median improvement threshold; CTO D-0257 waived that bar. The camera fit passed the four viewport checks below. Final review found two Medium camera-control findings; both were fixed in a follow-up commit with RED→GREEN regressions. Two local commits exist; the final D-0274 rerun, one push, and draft PR remain pending.
 
 ## CTO matched desktop A/B — 2026-12-01
 
@@ -70,7 +70,7 @@ One trace around the same `hazalqom` click did not reproduce the 4,199.8 ms inte
 
 Structural checks from the branch source: desktop pixel ratio is capped at 1.5 and mobile at 1; the key-light shadow map is 1024x1024; hidden tabs stop scheduling frames; overlay layout returns early when clean, stationary, and with no walking people; frame errors retain their message and stack in the console and error box. Shadow casting now uses explicit person tags and the named furniture allowlist (`desk`, `server-rack`, `meeting-table`, `coffee-counter`, `coffee-table`, `coffee-sofa`, `water-dispenser`, `games-sofa`, `games-table`); every other mesh is disabled by the scene policy.
 
-The matched A/B did not meet the 2x median target, but CTO D-0257 waived that bar and ordered the trace, explicit shadow policy, mobile check, and D-0274 push gates. The click trace is recorded above; the shadow-policy regression test now passes. The initial mobile check failed, then the camera-fit follow-up passed at all four required viewports below. D-0274 local push-gate checks passed; final review, commit, push, and draft PR remain pending. real-GPU smoothness to be confirmed by Megz on the live page
+The matched A/B did not meet the 2x median target, but CTO D-0257 waived that bar and ordered the trace, explicit shadow policy, mobile check, and D-0274 push gates. The click trace is recorded above; the shadow-policy regression test now passes. The initial mobile check failed, then the camera-fit follow-up passed at all four required viewports below. Final review found and fixed the pinch/wheel radius clamp and stale Overview fit; the D-0274 rerun after those fixes is recorded in Validation status. One push and draft PR remain pending. real-GPU smoothness to be confirmed by Megz on the live page
 
 ## Initial CTO branch-only mobile check — 390x844 (failed)
 
