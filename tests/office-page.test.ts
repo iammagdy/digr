@@ -417,28 +417,31 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(outsideLeash).toBe(false);
   });
 
-  it("keeps separated portrait overlays clear when their anchors permit it", () => {
-    const anchors = [
+  it("pins portrait status pills to their anchor per D-0377 while keeping separated overlays clear within leashes", () => {
+    const portrait = relaxOfficeOverlays([
       { kind: "plate", name: "person-a", ax: 100, ay: 180, w: 80, h: 18 },
       { kind: "pill", name: "person-a", ax: 100, ay: 162, w: 106, h: 21 },
-      { kind: "plate", name: "person-b", ax: 290, ay: 440, w: 80, h: 18 },
+      { kind: "plate", name: "person-b", ax: 100, ay: 184, w: 80, h: 18 },
       { kind: "pill", name: "person-b", ax: 290, ay: 422, w: 106, h: 21 },
-    ];
-    const result = relaxOfficeOverlays(anchors, 390, 844, 65);
-    const insufficientGap = result.rects.some((rect, index) =>
-      result.rects.slice(index + 1).some((other) => {
-        const gapX = Math.abs(rect.cx - other.cx) - (rect.w + other.w) / 2;
-        const gapY = Math.abs(rect.cy - other.cy) - (rect.h + other.h) / 2;
-        return Math.max(gapX, gapY) < 5;
-      }),
-    );
-    const outsideLeash = result.rects.some((rect) => {
+    ], 390, 844, 65);
+    const portraitPills = portrait.rects.filter((rect) => rect.kind === "pill");
+    const portraitPlates = portrait.rects.filter((rect) => rect.kind === "plate");
+    expect(portraitPills.every((rect) => rect.cx === rect.ax && rect.cy === rect.ay)).toBe(true);
+    const plateGapY = Math.abs(portraitPlates[0].cy - portraitPlates[1].cy) - portraitPlates[0].h;
+    expect(plateGapY).toBeGreaterThanOrEqual(5);
+
+    const desktop = relaxOfficeOverlays([
+      { kind: "plate", name: "person-a", ax: 200, ay: 220, w: 80, h: 18 },
+      { kind: "pill", name: "person-a", ax: 200, ay: 202, w: 106, h: 21 },
+      { kind: "plate", name: "person-b", ax: 600, ay: 460, w: 80, h: 18 },
+      { kind: "pill", name: "person-b", ax: 600, ay: 442, w: 106, h: 21 },
+    ], 1440, 900, 65);
+    const outsideLeash = desktop.rects.some((rect) => {
       const leash = rect.kind === "plate" ? 56 : 70;
       return Math.max(Math.abs(rect.cx - rect.ax), Math.abs(rect.cy - rect.ay)) > leash;
     });
 
-    expect(result.collisions).toBe(0);
-    expect(insufficientGap).toBe(false);
+    expect(desktop.collisions).toBe(0);
     expect(outsideLeash).toBe(false);
   });
 
@@ -479,30 +482,122 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(maxChange).toBeLessThanOrEqual(8);
   });
 
-  it("keeps a displaced label in its slot instead of drifting back once the blocker leaves", () => {
+  it("returns a displaced label cleanly to offset 0 at the slew rate within 20 frames once its anchor is free", () => {
     const step = createOfficeRelaxStream(390, 844, 65);
-    const settled = step([
+    let settled = step([
       { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
       { kind: "plate", name: "blocker", ax: 195, ay: 402, w: 80, h: 18 },
     ]);
+    for (let f = 0; f < 10; f++) {
+      settled = step([
+        { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
+        { kind: "plate", name: "blocker", ax: 195, ay: 402, w: 80, h: 18 },
+      ]);
+    }
     const displaced = settled.rects
       .map((rect) => ({ rect, offset: Math.hypot(rect.cx - rect.ax, rect.cy - rect.ay) }))
       .sort((a, b) => b.offset - a.offset)[0];
     expect(displaced.offset).toBeGreaterThan(0);
     const name = displaced.rect.name;
-    const offsetBefore = { dx: displaced.rect.cx - displaced.rect.ax, dy: displaced.rect.cy - displaced.rect.ay };
 
-    // The other anchor jumps away, so the displaced label's own spot is free again.
-    const next = step([
-      { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
-      { kind: "plate", name: "blocker", ax: 195, ay: 620, w: 80, h: 18 },
+    // Blocker leaves: mover/displaced anchor spot (0, 0) is free again.
+    let offsetAfter = displaced.offset;
+    for (let f = 1; f <= 20; f++) {
+      const next = step([
+        { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
+        { kind: "plate", name: "blocker", ax: 195, ay: 620, w: 80, h: 18 },
+      ]);
+      const after = next.rects.find((rect) => rect.name === name)!;
+      offsetAfter = Math.hypot(after.cx - after.ax, after.cy - after.ay);
+      if (f === 1) expect(offsetAfter).toBeLessThan(displaced.offset);
+      if (offsetAfter === 0) break;
+    }
+
+    expect(offsetAfter).toBe(0);
+  });
+
+  it("keeps a held slot under sticky ownership when a wider or higher newcomer contests it", () => {
+    const step = createOfficeRelaxStream(390, 844, 65);
+    // z-owner establishes ownership on (195, 400) while a-newcomer is separated elsewhere.
+    const first = step([
+      { kind: "plate", name: "z-owner", ax: 195, ay: 400, w: 80, h: 18 },
+      { kind: "plate", name: "a-newcomer", ax: 195, ay: 560, w: 120, h: 18 },
     ]);
-    const after = next.rects.find((rect) => rect.name === name)!;
-    const offsetAfter = { dx: after.cx - after.ax, dy: after.cy - after.ay };
-    const drift = Math.hypot(offsetAfter.dx - offsetBefore.dx, offsetAfter.dy - offsetBefore.dy);
+    expect(first.collisions).toBe(0);
+    const ownerFirst = first.rects.find((rect) => rect.name === "z-owner")!;
+    expect(Math.hypot(ownerFirst.cx - ownerFirst.ax, ownerFirst.cy - ownerFirst.ay)).toBe(0);
 
-    expect(next.collisions).toBe(0);
-    expect(drift).toBe(0);
+    // a-newcomer moves onto z-owner's spot with larger area and smaller ay; z-owner must keep offset 0.
+    const contested = step([
+      { kind: "plate", name: "a-newcomer", ax: 195, ay: 396, w: 120, h: 18 },
+      { kind: "plate", name: "z-owner", ax: 195, ay: 400, w: 80, h: 18 },
+    ]);
+    const ownerAfter = contested.rects.find((rect) => rect.name === "z-owner")!;
+    const newcomerAfter = contested.rects.find((rect) => rect.name === "a-newcomer")!;
+    expect(Math.hypot(ownerAfter.cx - ownerAfter.ax, ownerAfter.cy - ownerAfter.ay)).toBe(0);
+    expect(Math.hypot(newcomerAfter.cx - newcomerAfter.ax, newcomerAfter.cy - newcomerAfter.ay)).toBeGreaterThan(0);
+
+    // Desktop status pills also keep sticky ownership when wider newcomers contest them.
+    const desktopStep = createOfficeRelaxStream(1440, 900, 65);
+    desktopStep([
+      { kind: "pill", name: "z-owner", ax: 400, ay: 400, w: 96, h: 21 },
+      { kind: "pill", name: "a-newcomer", ax: 400, ay: 560, w: 120, h: 21 },
+    ]);
+    const desktopContested = desktopStep([
+      { kind: "pill", name: "a-newcomer", ax: 400, ay: 396, w: 120, h: 21 },
+      { kind: "pill", name: "z-owner", ax: 400, ay: 400, w: 96, h: 21 },
+    ]);
+    const deskOwner = desktopContested.rects.find((rect) => rect.name === "z-owner")!;
+    const deskNew = desktopContested.rects.find((rect) => rect.name === "a-newcomer")!;
+    expect(Math.hypot(deskOwner.cx - deskOwner.ax, deskOwner.cy - deskOwner.ay)).toBe(0);
+    expect(Math.hypot(deskNew.cx - deskNew.ax, deskNew.cy - deskNew.ay)).toBeGreaterThan(0);
+  });
+
+  it("holds a settled non-zero slot for at least 30 frames while anchor stays blocked until blocked itself", () => {
+    const step = createOfficeRelaxStream(390, 844, 65);
+    // anchor-blocker covers (195, 400); guard covers (195, 376) so mover settles at (0, +32..40).
+    // stationary-wall waits at (195, 500) as an established slot owner from frame 0.
+    const frame = (guardY: number, moverY: number, anchorY: number) => [
+      { kind: "plate", name: "anchor-blocker", ax: 195, ay: anchorY, w: 84, h: 18 },
+      { kind: "plate", name: "guard", ax: 195, ay: guardY, w: 84, h: 18 },
+      { kind: "plate", name: "stationary-wall", ax: 195, ay: 500, w: 84, h: 18 },
+      { kind: "plate", name: "mover", ax: 195, ay: moverY, w: 80, h: 18 },
+    ];
+    let last = step(frame(374, 400, 398));
+    for (let f = 1; f < 25; f++) last = step(frame(374, 400, 398));
+    const settled = last.rects.find((rect) => rect.name === "mover")!;
+    const settledDx = settled.cx - settled.ax;
+    const settledDy = settled.cy - settled.ay;
+    expect(Math.hypot(settledDx, settledDy)).toBeGreaterThan(0);
+
+    // Even once guard clears (opening a closer slot above), anchor stays blocked so mover holds >= 30 frames.
+    for (let f = 0; f < 35; f++) {
+      const next = step(frame(700, 400, 398));
+      const m = next.rects.find((rect) => rect.name === "mover")!;
+      expect(m.cx - m.ax).toBeCloseTo(settledDx, 4);
+      expect(m.cy - m.ay).toBeCloseTo(settledDy, 4);
+    }
+
+    // Moving mover onto stationary-wall forces its held slot to collide with an established holder -> leaves early.
+    const nextMoverY = 500 - settledDy;
+    const evicted = step(frame(700, nextMoverY, nextMoverY - 2));
+    const movedOut = evicted.rects.find((rect) => rect.name === "mover")!;
+    expect(Math.hypot((movedOut.cx - movedOut.ax) - settledDx, (movedOut.cy - movedOut.ay) - settledDy)).toBeGreaterThan(0);
+  });
+
+  it("evicts an offset outside the leash in the hysteresis keep-condition even when that slot does not collide", () => {
+    const harness = createOfficeOverlayRelaxationHarness();
+    vm.runInContext('overlayOffsets["plate|mover"] = { dx: 64, dy: 0 };', harness);
+    const result = vm.runInContext(
+      '(() => { const rects = [' +
+        '{ kind: "plate", name: "blocker", ax: 195, ay: 400, w: 80, h: 18 },' +
+        '{ kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 }' +
+      '].map((r) => ({ ...r, cx: r.ax, cy: r.ay }));' +
+      'relaxOverlays(rects, 390, 844, 65); return rects; })();',
+      harness,
+    ) as Array<{ name: string; ax: number; cx: number }>;
+    const mover = result.find((rect) => rect.name === "mover")!;
+    expect(Math.abs(mover.cx - mover.ax)).toBeLessThan(64);
   });
 
   it("snaps stored offsets away on resize and on the short-viewport mode switch", () => {
@@ -1021,6 +1116,48 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     );
 
     expect(ctx.home.radius).toBeGreaterThan(33);
+  });
+
+  it("expands short-viewport radius for the fixed header bar (header-aware fit)", () => {
+    const fitStart = html.indexOf("function fitOfficeCameraDistance(");
+    const fitEnd = html.indexOf("\n        function fitRadius", fitStart);
+    const cameraFitStart = html.indexOf("function fitCameraToPeople()");
+    const cameraFitEnd = html.indexOf("\n        var el = renderer.domElement;", cameraFitStart);
+    expect(fitStart).toBeGreaterThanOrEqual(0);
+    expect(cameraFitStart).toBeGreaterThanOrEqual(0);
+
+    class Vector3 {
+      constructor(public x: number, public y: number, public z: number) {}
+      sub(other: Vector3) { this.x -= other.x; this.y -= other.y; this.z -= other.z; return this; }
+      dot(other: Vector3) { return this.x * other.x + this.y * other.y + this.z * other.z; }
+    }
+    const baseCtx = vm.createContext({
+      Math,
+      THREE: { Vector3 },
+      O: { PEOPLE: [{ name: "edge" }] },
+      activePos: { edge: { hx: 0, hy: 8.0, hz: -15.0 } },
+      camera: { aspect: 844 / 390, fov: 45 },
+      goal: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      home: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      chairWorld: () => { throw new Error("active anchor fixture should be used"); },
+    });
+    vm.runInContext(`${html.slice(fitStart, fitEnd)}\n${html.slice(cameraFitStart, cameraFitEnd)}\nfitCameraToPeople();`, baseCtx);
+
+    const shortCtx = vm.createContext({
+      Math,
+      THREE: { Vector3 },
+      O: { PEOPLE: [{ name: "edge" }] },
+      activePos: { edge: { hx: 0, hy: 8.0, hz: -15.0 } },
+      camera: { aspect: 844 / 390, fov: 45 },
+      goal: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      home: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      wrap: { clientHeight: 390, getBoundingClientRect: () => ({ top: 0 }) },
+      document: { querySelector: () => ({ getBoundingClientRect: () => ({ bottom: 61 }) }) },
+      chairWorld: () => { throw new Error("active anchor fixture should be used"); },
+    });
+    vm.runInContext(`${html.slice(fitStart, fitEnd)}\n${html.slice(cameraFitStart, cameraFitEnd)}\nfitCameraToPeople();`, shortCtx);
+
+    expect(shortCtx.goal.radius).toBeGreaterThan(baseCtx.goal.radius);
   });
 
   it("waking a sleeping person avoids the DT-20261201-office-perf missing-delta regression", () => {
