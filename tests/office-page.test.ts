@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import vm from "node:vm";
 import { gzipSync } from "node:zlib";
+import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 import nextConfig from "../next.config.mjs";
 import robots from "../src/app/robots";
@@ -30,6 +31,116 @@ function parsePeopleFromHtml(html: string): any[] {
   const pCode = html.slice(pStart, pEnd);
   const ctx = vm.createContext({ Math });
   return vm.runInContext(pCode + "; PEOPLE;", ctx);
+}
+
+function createOfficeFrameHarness() {
+  const html = readFileSync("public/office/index.html", "utf8");
+  const layoutStart = html.indexOf("function layoutIfNeeded()");
+  const layoutEnd = html.indexOf("\n        /* ----- resize ----- */", layoutStart);
+  const frameStart = html.indexOf("function scheduleFrame()");
+  const visibilityStart = html.indexOf('document.addEventListener("visibilitychange", function () {', frameStart);
+  const visibilityEnd = html.indexOf("\n        scheduleFrame();", visibilityStart);
+  if ([layoutStart, frameStart, visibilityStart].some((index) => index < 0) ||
+      layoutEnd <= layoutStart || visibilityEnd <= visibilityStart) {
+    throw new Error("office frame scheduling or overlay layout is missing");
+  }
+
+  const callbacks: Array<() => void> = [];
+  const listeners: Record<string, () => void> = {};
+  const events: string[] = [];
+  const person = { name: "person" };
+  const activePos = { person: { hx: 0, hy: 2, hz: -1, fx: 0, fz: 0 } };
+  const cur = { theta: 0, phi: 0.8, radius: 33, tx: 0, ty: 0, tz: 0 };
+  const goal = { ...cur };
+  const lastLayoutCamera = { ...cur };
+  const lastLayoutPeople = { person: { ...activePos.person } };
+  const ctx = vm.createContext({
+    document: {
+      hidden: false,
+      addEventListener: (name: string, listener: () => void) => { listeners[name] = listener; },
+    },
+    window: { setTimeout: () => undefined },
+    requestAnimationFrame: (callback: () => void) => callbacks.push(callback),
+    frameScheduled: false,
+    frameNo: 0,
+    animationClock: { getDelta: () => 0.01, elapsedTime: 1 },
+    subAcc: 0,
+    SUB_DT: 1 / 60,
+    updateLife: () => undefined,
+    updatePickablePositions: () => undefined,
+    updateMonitorGlow: () => undefined,
+    glbTick: () => undefined,
+    O: { PEOPLE: [person], sim: { person: { mode: "desk" } }, getTracked: () => null },
+    activePos,
+    cur,
+    goal,
+    camera: { position: { set: () => undefined }, lookAt: () => undefined },
+    renderer: { render: () => events.push("render") },
+    scene: {},
+    REDUCED: true,
+    modelLoadingStarted: true,
+    layoutDirty: false,
+    lastLayoutAt: 0,
+    lastLayoutCamera,
+    lastLayoutPeople,
+    layoutOverlays: () => {
+      events.push("layout");
+      ctx.layoutDirty = false;
+      Object.assign(lastLayoutCamera, cur);
+      Object.assign(lastLayoutPeople.person, activePos.person);
+    },
+    reportFrameError: (error: unknown) => { throw error; },
+    Math,
+  });
+  vm.runInContext(
+    `${html.slice(layoutStart, layoutEnd)}\n` +
+      `${html.slice(frameStart, visibilityStart)}\n` +
+      `${html.slice(visibilityStart, visibilityEnd)}`,
+    ctx,
+  );
+
+  return {
+    callbacks,
+    ctx,
+    events,
+    listeners,
+    renderFrame() {
+      const callback = callbacks.shift();
+      if (!callback) throw new Error("no animation frame was scheduled");
+      callback();
+    },
+    scheduleFrame() {
+      vm.runInContext("scheduleFrame()", ctx);
+    },
+  };
+}
+
+function createOfficeOverlayRelaxationHarness() {
+  const html = readFileSync("public/office/index.html", "utf8");
+  const start = html.indexOf("var OVERLAY_GAP =");
+  const end = html.indexOf("\n        var layoutDirty", start);
+  if (start < 0 || end <= start) throw new Error("office overlay relaxation is missing");
+  const ctx = vm.createContext({ window: {}, Math });
+  vm.runInContext(html.slice(start, end), ctx);
+  return ctx;
+}
+
+function relaxOfficeOverlays(
+  anchors: Array<{ kind: string; name: string; ax: number; ay: number; w: number; h: number }>,
+  width: number,
+  height: number,
+  minTop: number,
+) {
+  const harness = createOfficeOverlayRelaxationHarness();
+  return vm.runInContext(
+    `const rects = ${JSON.stringify(anchors)}.map((rect) => ({ ...rect, cx: rect.ax, cy: rect.ay }));` +
+      `relaxOverlays(rects, ${width}, ${height}, ${minTop});` +
+      "({ rects, collisions: window.__labelCollisions });",
+    harness,
+  ) as {
+    rects: Array<{ kind: string; name: string; ax: number; ay: number; cx: number; cy: number; w: number; h: number }>;
+    collisions: number;
+  };
 }
 
 function officeLoaderCode(html: string): string {
@@ -213,6 +324,138 @@ describe("DT-20261130-office-redesign: routing, rewrites, and headers config", (
 describe("DT-20261130-office-redesign: office page contract & 3D redesign verification", () => {
   const html = readFileSync("public/office/index.html", "utf8");
   const PEOPLE = parsePeopleFromHtml(html);
+
+  it("lays out overlays after the render on the same frame as a tiny camera move", () => {
+    const harness = createOfficeFrameHarness();
+    harness.ctx.goal.theta = 0.001;
+    harness.scheduleFrame();
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render", "layout"]);
+  });
+
+  it("skips overlay layout while the camera and people remain idle", () => {
+    const harness = createOfficeFrameHarness();
+    harness.scheduleFrame();
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render"]);
+  });
+
+  it("hides status pills and compacts desk plates at 500px height or less", () => {
+    const style = html.match(/<style[^>]*>([\s\S]*?)<\/style>/);
+    expect(style).not.toBeNull();
+    if (!style) throw new Error("office page styles are missing");
+
+    const css = postcss.parse(style[1]);
+    const shortViewport = css.nodes.find(
+      (node) => node.type === "atrule" && node.name === "media" && node.params === "(max-height: 500px)",
+    );
+    expect(shortViewport).toBeDefined();
+    if (!shortViewport || !("nodes" in shortViewport)) throw new Error("short-viewport overlay styles are missing");
+
+    const shortNodes = shortViewport.nodes ?? [];
+    const declarations = (selector: string) => {
+      const rule = shortNodes.find((node) => node.type === "rule" && node.selector === selector);
+      if (!rule || !("nodes" in rule)) return [];
+      return (rule.nodes ?? [])
+        .filter((node) => node.type === "decl")
+        .map((node) => [node.prop, node.value]);
+    };
+
+    expect(declarations(".person-label")).toContainEqual(["display", "none"]);
+    expect(declarations(".desk-plate")).toContainEqual(["font-size", "8px"]);
+    expect(declarations(".desk-plate")).toContainEqual(["padding", "1px 4px"]);
+  });
+
+  it("lets taps pass through the informational toast to the person underneath", () => {
+    const style = html.match(/<style[^>]*>([\s\S]*?)<\/style>/);
+    expect(style).not.toBeNull();
+    if (!style) throw new Error("office page styles are missing");
+
+    const css = postcss.parse(style[1]);
+    const toastRule = css.nodes.find((node) => node.type === "rule" && node.selector === ".toast");
+    expect(toastRule).toBeDefined();
+    if (!toastRule || !("nodes" in toastRule)) throw new Error("toast styles are missing");
+
+    const declarations = (toastRule.nodes ?? [])
+      .filter((node) => node.type === "decl")
+      .map((node) => [node.prop, node.value]);
+    expect(declarations).toContainEqual(["pointer-events", "none"]);
+  });
+
+  it("reports clustered portrait collisions instead of moving overlays past their leashes", () => {
+    const anchors = Array.from({ length: 12 }, (_, index) => {
+      const x = 195 + ((index % 3) - 1) * 12;
+      const y = 110 + index * 24;
+      return [
+        { kind: "plate", name: `person-${index}`, ax: x, ay: y, w: 80, h: 18 },
+        { kind: "pill", name: `person-${index}`, ax: x, ay: y - 18, w: 106, h: 21 },
+      ];
+    }).flat();
+    const result = relaxOfficeOverlays(anchors, 390, 844, 65);
+    const outsideLeash = result.rects.some((rect) => {
+      const leash = rect.kind === "plate" ? 56 : 70;
+      return Math.max(Math.abs(rect.cx - rect.ax), Math.abs(rect.cy - rect.ay)) > leash;
+    });
+
+    expect(result.collisions).toBeGreaterThan(0);
+    expect(outsideLeash).toBe(false);
+  });
+
+  it("keeps separated portrait overlays clear when their anchors permit it", () => {
+    const anchors = [
+      { kind: "plate", name: "person-a", ax: 100, ay: 180, w: 80, h: 18 },
+      { kind: "pill", name: "person-a", ax: 100, ay: 162, w: 106, h: 21 },
+      { kind: "plate", name: "person-b", ax: 290, ay: 440, w: 80, h: 18 },
+      { kind: "pill", name: "person-b", ax: 290, ay: 422, w: 106, h: 21 },
+    ];
+    const result = relaxOfficeOverlays(anchors, 390, 844, 65);
+    const insufficientGap = result.rects.some((rect, index) =>
+      result.rects.slice(index + 1).some((other) => {
+        const gapX = Math.abs(rect.cx - other.cx) - (rect.w + other.w) / 2;
+        const gapY = Math.abs(rect.cy - other.cy) - (rect.h + other.h) / 2;
+        return Math.max(gapX, gapY) < 5;
+      }),
+    );
+    const outsideLeash = result.rects.some((rect) => {
+      const leash = rect.kind === "plate" ? 56 : 70;
+      return Math.max(Math.abs(rect.cx - rect.ax), Math.abs(rect.cy - rect.ay)) > leash;
+    });
+
+    expect(result.collisions).toBe(0);
+    expect(insufficientGap).toBe(false);
+    expect(outsideLeash).toBe(false);
+  });
+
+  it("lays out overlays on the same frame as a person anchor moves", () => {
+    const harness = createOfficeFrameHarness();
+    harness.ctx.activePos.person.hx = 0.01;
+    harness.scheduleFrame();
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render", "layout"]);
+  });
+
+  it("pauses hidden frames and lays out labels on the first frame after tab return", () => {
+    const harness = createOfficeFrameHarness();
+    harness.scheduleFrame();
+    harness.ctx.document.hidden = true;
+    harness.renderFrame();
+    expect(harness.events).toEqual([]);
+    expect(harness.callbacks).toHaveLength(0);
+
+    harness.scheduleFrame();
+    expect(harness.callbacks).toHaveLength(0);
+
+    harness.ctx.document.hidden = false;
+    harness.listeners.visibilitychange();
+    harness.ctx.goal.theta = 0.001;
+    expect(harness.callbacks).toHaveLength(1);
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render", "layout"]);
+  });
 
   it("the 12 feed keys are in PEOPLE", () => {
     for (const key of EXPECTED_FEED_KEYS) {
