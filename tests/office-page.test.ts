@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import vm from "node:vm";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import nextConfig from "../next.config.mjs";
 import robots from "../src/app/robots";
@@ -29,6 +30,117 @@ function parsePeopleFromHtml(html: string): any[] {
   const pCode = html.slice(pStart, pEnd);
   const ctx = vm.createContext({ Math });
   return vm.runInContext(pCode + "; PEOPLE;", ctx);
+}
+
+function officeLoaderCode(html: string): string {
+  const start = html.indexOf("var glbCache = {};");
+  const end = html.indexOf("\n        O.glbChars = glbChars;", start);
+  if (start < 0 || end <= start) throw new Error("office GLB loader is missing");
+  return html.slice(start, end);
+}
+
+function createOfficeLoaderHarness(
+  options: {
+    responseForUrl?: (url: string) => { ok: boolean; status: number; bytes: Uint8Array };
+    throwBuildForPerson?: string;
+  } = {},
+) {
+  const validGlb = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00]);
+  const people = EXPECTED_FEED_KEYS.map((key) => ({ name: key, model: `./models/${key}.glb.gz` }));
+  const timers: Array<() => void> = [];
+  const warnings: unknown[][] = [];
+  const errorBox = { hidden: true, textContent: "" };
+  let parseCount = 0;
+  let buildFailureThrown = false;
+  const consoleStub = { warn: (...args: unknown[]) => warnings.push(args) };
+
+  class GLTFLoader {
+    setMeshoptDecoder() {}
+    parse(data: ArrayBuffer, _basePath: string, resolve: (gltf: unknown) => void, reject: (error: Error) => void) {
+      parseCount++;
+      const bytes = new Uint8Array(data);
+      if (String.fromCharCode(...bytes.slice(0, 4)) !== "glTF") {
+        reject(new Error("not a binary glTF"));
+        return;
+      }
+      resolve({ scene: { clone: () => ({}) }, animations: [] });
+    }
+  }
+
+  const defaultResponse = () => ({ ok: true, status: 200, bytes: gzipSync(validGlb) });
+  const ctx = vm.createContext({
+    Blob,
+    DecompressionStream,
+    Response,
+    URL,
+    location: { href: "https://diger.tech/office" },
+    fetch: async (url: string) => {
+      const response = options.responseForUrl?.(url) ?? defaultResponse();
+      const body = Uint8Array.from(response.bytes);
+      return {
+        ok: response.ok,
+        status: response.status,
+        arrayBuffer: async () => body.buffer,
+      };
+    },
+    console: consoleStub,
+    document: { getElementById: () => errorBox },
+    window: {
+      console: consoleStub,
+      setTimeout: (callback: () => void) => timers.push(callback),
+    },
+    THREE: {
+      GLTFLoader,
+      SkeletonUtils: { clone: (scene: unknown) => scene },
+    },
+    glbChars: {},
+    chars: Object.fromEntries(people.map((person) => [person.name, {
+      seated: { parent: { add: () => undefined }, visible: true },
+    }])),
+    walkers: Object.fromEntries(people.map((person) => [person.name, {
+      hips: { visible: true },
+      group: { add: () => undefined },
+    }])),
+    glbTint: () => undefined,
+    glbFitModel: (_root: unknown, person: { name: string }) => {
+      if (options.throwBuildForPerson === person.name && !buildFailureThrown) {
+        buildFailureThrown = true;
+        throw new Error("model build failed");
+      }
+      return {
+        position: { set: () => undefined },
+        traverse: (visit: (object: { userData: Record<string, unknown> }) => void) => visit({ userData: {} }),
+      };
+    },
+    glbSyncClips: () => undefined,
+    fitCameraToPeople: () => undefined,
+    reportFrameError: (error: unknown) => { throw error; },
+    O: { PEOPLE: people, sim: {} },
+    walk: {},
+    Set,
+  });
+
+  vm.runInContext(
+    `${officeLoaderCode(readFileSync("public/office/index.html", "utf8"))}\n` +
+      "getMeshoptDecoder = function () { return Promise.resolve({}); };",
+    ctx,
+  );
+
+  return {
+    ctx,
+    errorBox,
+    get parseCount() { return parseCount; },
+    get warnings() { return warnings; },
+    async waitFor(condition: () => boolean) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        while (timers.length) timers.shift()!();
+        if (condition()) return;
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      throw new Error("office loader did not settle");
+    },
+    validGlb,
+  };
 }
 
 describe("DT-20261130-office-redesign: routing, rewrites, and headers config", () => {
@@ -126,6 +238,67 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(html).toContain('model: "./models/marbouha.glb.gz"');
     expect(html).toContain('model: "./models/hazalqom.glb.gz"');
     expect(html).toContain('model: "./models/scout.glb.gz"');
+  });
+
+  it.each([
+    ["gzip-compressed GLB", (glb: Buffer) => gzipSync(glb)],
+    ["browser-decoded GLB", (glb: Buffer) => glb],
+  ])("loads a %s response by its content magic", async (_label, encode) => {
+    const glb = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00]);
+    const harness = createOfficeLoaderHarness({
+      responseForUrl: () => ({ ok: true, status: 200, bytes: encode(glb) }),
+    });
+
+    vm.runInContext('glbGetModel("./models/test.glb.gz")', harness.ctx);
+    const cache = harness.ctx.glbCache as Record<string, { gltf: unknown; failed: boolean }>;
+    await harness.waitFor(() => Boolean(cache["./models/test.glb.gz"]?.gltf || cache["./models/test.glb.gz"]?.failed));
+
+    const entry = cache["./models/test.glb.gz"];
+    expect(harness.warnings).toEqual([]);
+    expect(entry.gltf).toBeDefined();
+    expect(entry.failed).toBe(false);
+    expect(harness.parseCount).toBe(1);
+  });
+
+  it.each([
+    ["truncated gzip", (glb: Buffer) => gzipSync(glb).subarray(0, 12), 200],
+    ["404", () => new Uint8Array(), 404],
+    ["non-GLB response", () => Buffer.from("not a model"), 200],
+  ])("keeps one %s model failure local to that person", async (_label, makeBytes, status) => {
+    const firstModel = "./models/elkebir.glb.gz";
+    const harness = createOfficeLoaderHarness({
+      responseForUrl: (url) => url === firstModel
+        ? { ok: status !== 404, status, bytes: makeBytes(Buffer.from([0x67, 0x6c, 0x54, 0x46])) }
+        : { ok: true, status: 200, bytes: gzipSync(Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00])) },
+    });
+
+    vm.runInContext("initGLBModels()", harness.ctx);
+    await harness.waitFor(() => EXPECTED_FEED_KEYS.slice(1).every((key) => {
+      const loaded = (harness.ctx.glbChars as Record<string, { seated?: unknown; walker?: unknown }>)[key];
+      return loaded?.seated && loaded?.walker;
+    }));
+
+    const loaded = harness.ctx.glbChars as Record<string, { seated?: unknown; walker?: unknown }>;
+    expect(loaded.elkebir).toBeUndefined();
+    expect(EXPECTED_FEED_KEYS.slice(1).every((key) => loaded[key]?.seated && loaded[key]?.walker)).toBe(true);
+    expect(harness.errorBox.hidden).toBe(true);
+    expect(harness.parseCount).toBe(11);
+  });
+
+  it("continues model waiters and the next person when one model build throws", async () => {
+    const harness = createOfficeLoaderHarness({ throwBuildForPerson: "elkebir" });
+    vm.runInContext("initGLBModels()", harness.ctx);
+
+    await harness.waitFor(() => EXPECTED_FEED_KEYS.slice(1).every((key) => {
+      const loaded = (harness.ctx.glbChars as Record<string, { seated?: unknown; walker?: unknown }>)[key];
+      return loaded?.seated && loaded?.walker;
+    }));
+
+    const loaded = harness.ctx.glbChars as Record<string, { seated?: unknown; walker?: unknown }>;
+    expect(loaded.elkebir?.seated).toBeUndefined();
+    expect(loaded.elkebir?.walker).toBeDefined();
+    expect(EXPECTED_FEED_KEYS.slice(1).every((key) => loaded[key]?.seated && loaded[key]?.walker)).toBe(true);
+    expect(harness.parseCount).toBe(12);
   });
 
   it("the old Arabic lead name appears only inside translation map as ['الكبير', 'CTO'] and every label for key elkebir is 'CTO'", () => {
@@ -231,6 +404,65 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(errBox.textContent).toContain("Error: frame failure");
     expect(logs).toHaveLength(1);
     expect(String(logs[0][0])).toContain("Error: frame failure");
+  });
+
+  it("bounds Three.js error details and removes embedded data URLs", () => {
+    const reportStart = html.indexOf("function reportFrameError(err)");
+    const reportEnd = html.indexOf("\n        var animationClock =", reportStart);
+    const errBox = { hidden: true, textContent: "" };
+    const logged: string[] = [];
+    const consoleStub = { error: (message: string) => logged.push(message) };
+    const embeddedUri = "data:image/png;base64," + "A".repeat(5000);
+    const threeError = new Error("THREE.WebGLRenderer failed: " + embeddedUri);
+    threeError.stack = "Error: " + embeddedUri + "\n" + "at render (" + "B".repeat(5000) + ")";
+    const ctx = vm.createContext({
+      console: consoleStub,
+      document: { getElementById: () => errBox },
+      window: { console: consoleStub },
+      error: threeError,
+    });
+
+    vm.runInContext(
+      `${html.slice(reportStart, reportEnd)}; reportFrameError(error);`,
+      ctx,
+    );
+
+    expect(errBox.hidden).toBe(false);
+    expect(errBox.textContent).toContain("THREE.WebGLRenderer failed");
+    expect(errBox.textContent).not.toContain("data:");
+    expect(errBox.textContent).not.toContain("base64,");
+    expect(errBox.textContent.length).toBeLessThan(2200);
+    expect(logged[0]).not.toContain("data:");
+    expect(logged[0].length).toBeLessThan(2200);
+  });
+
+  it("pins created person hitboxes into the picker collection", () => {
+    const creationStart = html.indexOf("var hitbox = new THREE.Mesh(pickableGeometry, pickableMaterial)");
+    const creationEnd = html.indexOf("var screens = [];", creationStart);
+    expect(creationStart).toBeGreaterThanOrEqual(0);
+    expect(creationEnd).toBeGreaterThan(creationStart);
+    expect(html.slice(creationStart, creationEnd)).toContain("pickables.push(hitbox);");
+  });
+
+  it("pins the scene shadow policy call after scene world matrices update", () => {
+    expect(html).toMatch(/scene\.updateMatrixWorld\(true\);\s*applyOfficeShadowPolicy\(scene\);/);
+  });
+
+  it("pins camera fitting after every person model finishes loading", () => {
+    const start = html.indexOf("function glbLoadSlot(p, slot)");
+    const end = html.indexOf("\n        function initGLBModels()", start);
+    const slotLoader = html.slice(start, end);
+    expect(slotLoader).toMatch(/O\.PEOPLE\.every\([\s\S]*?\)\)\s*fitCameraToPeople\(\);/);
+  });
+
+  it("pins camera fitting inside the resize handler", () => {
+    const start = html.indexOf("function resize()");
+    const end = html.indexOf("\n        window.addEventListener(\"resize\", resize);", start);
+    expect(html.slice(start, end)).toContain("fitCameraToPeople();");
+  });
+
+  it("pins deferred model initialization to the first render frame", () => {
+    expect(html).toMatch(/modelLoadingStarted\s*=\s*true;\s*window\.setTimeout\(initGLBModels,\s*100\);/);
   });
 
   it("casts shadows only for people and explicitly named large furniture", () => {

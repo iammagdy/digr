@@ -2216,17 +2216,39 @@
           if (glbCache[url]) return glbCache[url];
           var entry = { gltf: null, failed: false, waiters: [] };
           glbCache[url] = entry;
+          function notifyWaiters(gltf) {
+            entry.waiters.splice(0).forEach(function (waiter) {
+              try {
+                waiter(gltf);
+              } catch (e) {
+                if (window.console && window.console.warn) {
+                  console.warn("[office] model waiter failed (" + url + "); continuing with remaining models.");
+                }
+              }
+            });
+          }
           getMeshoptDecoder().then(function (decoder) {
-            if (typeof DecompressionStream === "undefined") throw new Error("gzip decompression is unavailable");
             var loader = new THREE.GLTFLoader();
             loader.setMeshoptDecoder(decoder);
             return fetch(url, { cache: "force-cache" }).then(function (response) {
               if (!response.ok) throw new Error("model request failed (" + response.status + ")");
               return response.arrayBuffer();
-            }).then(function (compressed) {
-              var stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
+            }).then(function (data) {
+              var bytes = new Uint8Array(data);
+              var isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+              var isGlb = bytes.length >= 4 &&
+                bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46;
+              if (isGlb) return data;
+              if (!isGzip) throw new Error("model response is neither gzip nor binary glTF");
+              if (typeof DecompressionStream === "undefined") throw new Error("gzip decompression is unavailable");
+              var stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"));
               return new Response(stream).arrayBuffer();
             }).then(function (glb) {
+              var bytes = new Uint8Array(glb);
+              if (bytes.length < 4 ||
+                bytes[0] !== 0x67 || bytes[1] !== 0x6c || bytes[2] !== 0x54 || bytes[3] !== 0x46) {
+                throw new Error("decompressed model is not binary glTF");
+              }
               var basePath = new URL(".", new URL(url, location.href)).href;
               return new Promise(function (resolve, reject) {
                 loader.parse(glb, basePath, resolve, reject);
@@ -2234,11 +2256,11 @@
             });
           }).then(function (gltf) {
             entry.gltf = gltf;
-            entry.waiters.splice(0).forEach(function (w) { w(gltf); });
+            notifyWaiters(gltf);
           }).catch(function (e) {
             entry.failed = true;
             if (window.console) console.warn("[office] compressed model not loaded (" + url + ") — using procedural characters." + (e && e.message ? " (" + e.message + ")" : ""));
-            entry.waiters.splice(0).forEach(function (w) { w(null); });
+            notifyWaiters(null);
           });
           return entry;
         }
@@ -3707,8 +3729,11 @@
 
         /* ----- render loop: gentle life, never frantic ----- */
         function reportFrameError(err) {
-          var message = err && err.message ? err.message : String(err);
-          var stack = err && err.stack ? err.stack : "";
+          function safeErrorText(value) {
+            return String(value).replace(/data:[^\s"'<>)]*/gi, "[data URL omitted]");
+          }
+          var message = safeErrorText(err && err.message ? err.message : String(err)).slice(0, 500);
+          var stack = safeErrorText(err && err.stack ? err.stack : "").slice(0, 2000);
           var details = message + (stack ? "\n" + stack : "");
           var isNewError = window.__officeFrameError !== details;
           if (isNewError) {
