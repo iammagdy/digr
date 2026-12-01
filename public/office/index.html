@@ -3245,12 +3245,29 @@
                 depth: relative.dot(towardCamera)
               };
             });
-            return fitOfficeCameraDistance(
+            var distance = fitOfficeCameraDistance(
               viewOffsets,
               camera.aspect,
               camera.fov * Math.PI / 180,
               33
             );
+            /* On a short viewport the fixed top header bar covers the
+               first rows; shrink the usable vertical NDC band by the
+               header height so all anchors (heads/bodies) fit below it. */
+            var viewH = (typeof wrap !== "undefined" && wrap && wrap.clientHeight) || 0;
+            if (viewH > 0 && viewH <= 500) {
+              var barEl = document.querySelector(".entrance");
+              var headerBottom = barEl
+                ? Math.max(0, barEl.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top)
+                : 0;
+              /* +10 keeps the tallest head clear of the bar, not just its centre. */
+              var band = Math.max(0.45, 1 - (2 * (headerBottom + 10)) / viewH);
+              var tanHalfFov = Math.tan(camera.fov * Math.PI / 360);
+              viewOffsets.forEach(function (offset) {
+                distance = Math.max(distance, offset.depth + Math.abs(offset.y) / (tanHalfFov * band));
+              });
+            }
+            return distance;
           }
           goal.radius = fitView(goal);
           home.radius = fitView(home);
@@ -3454,6 +3471,24 @@
           "Code Reviewer": -7, "QA Engineer": 7, "UI/UX Designer": -7,
           "Provider Analyst": -7
         };
+        /* Temporal stability: the pass above is stateless, so with two
+           labels fighting for the same slot the loser flips between
+           slots as soon as the winner starts or stops blocking it — the
+           label jumps 100+ px while the person under it moves 1-2 px
+           (Megz: "labels don't stay glued"). Every overlay now keeps the
+           offset it had from its anchor last frame and keeps it while it
+           still collides with nothing (hysteresis); a new search only
+           runs once that slot is blocked, and the move toward it is
+           slew-limited to OVERLAY_SLEW px per frame. Offset 0 (pure
+           anchor) wins whenever the anchor spot is free, so the label
+           rides its person exactly during rotation. */
+        var OVERLAY_SLEW = 3;
+        var overlayOffsets = {};
+        var lastOverlayShortMode = null;
+        var lastOverlayPeopleKey = "";
+        function resetOverlayOffsets() {
+          overlayOffsets = {};
+        }
         function relaxOverlays(rects, W, H, minTop) {
           var requiredGap = OVERLAY_GAP + 1;
           var placed = [];
@@ -3509,13 +3544,54 @@
             if (area) return area;
             return a.ay - b.ay || a.ax - b.ax || a.name.localeCompare(b.name);
           });
+          var seen = {};
           ordered.forEach(function (rect) {
             var leash = OVERLAY_LEASH[rect.kind].max;
-            var position = findPosition(rect, leash, step) || findPosition(rect, leash, 1);
-            if (!position) position = { cx: rect.ax, cy: rect.ay };
-            rect.cx = position.cx;
-            rect.cy = position.cy;
+            var halfW = rect.w / 2, halfH = rect.h / 2;
+            var lowerX = halfW + 4, upperX = W - halfW - 4;
+            var lowerY = halfH + minTop, upperY = H - halfH - 4;
+            var key = rect.kind + "|" + rect.name;
+            seen[key] = true;
+            /* Offsets are measured from the raw anchor so the label rides
+               its person exactly; the viewport only bounds the search. */
+            var anchorX = rect.ax;
+            var anchorY = rect.ay;
+            var previous = overlayOffsets[key];
+            var target = null;
+            /* Hysteresis: keep last frame's offset while its slot is clear. */
+            if (previous) {
+              var pcx = anchorX + previous.dx, pcy = anchorY + previous.dy;
+              var prevOk = pcx >= lowerX && pcx <= upperX && pcy >= lowerY && pcy <= upperY &&
+                Math.abs(pcx - rect.ax) <= leash && Math.abs(pcy - rect.ay) <= leash &&
+                fits(rect, pcx, pcy);
+              if (prevOk) target = { dx: previous.dx, dy: previous.dy };
+            }
+            if (!target) {
+              var position = findPosition(rect, leash, step) || findPosition(rect, leash, 1);
+              target = position
+                ? { dx: position.cx - anchorX, dy: position.cy - anchorY }
+                : { dx: rect.ax - anchorX, dy: rect.ay - anchorY };
+            }
+            var dx = target.dx, dy = target.dy;
+            if (previous) {
+              /* Slew-limit the change so a forced slot move slides instead of jumping. */
+              var ddx = target.dx - previous.dx, ddy = target.dy - previous.dy;
+              var dist = Math.sqrt(ddx * ddx + ddy * ddy);
+              if (dist > OVERLAY_SLEW) {
+                ddx *= OVERLAY_SLEW / dist;
+                ddy *= OVERLAY_SLEW / dist;
+              }
+              dx = previous.dx + ddx;
+              dy = previous.dy + ddy;
+            }
+            rect.cx = anchorX + dx;
+            rect.cy = anchorY + dy;
+            overlayOffsets[key] = { dx: dx, dy: dy };
             placed.push(rect);
+          });
+          /* Drop offsets of overlays that left the scene, so a return is fresh. */
+          Object.keys(overlayOffsets).forEach(function (key) {
+            if (!seen[key]) delete overlayOffsets[key];
           });
 
           /* The extra pixel absorbs rounding; unresolved pairs stay visible here. */
@@ -3537,6 +3613,17 @@
           var wrapRect = wrap.getBoundingClientRect();
           var barEl = document.querySelector(".entrance");
           var minTop = barEl ? Math.max(30, barEl.getBoundingClientRect().bottom - wrapRect.top + 4) : 70;
+          /* Snap (no slew) when the short-viewport mode or the roster changes. */
+          var shortMode = H <= 500;
+          if (shortMode !== lastOverlayShortMode) {
+            lastOverlayShortMode = shortMode;
+            resetOverlayOffsets();
+          }
+          var peopleKey = O.PEOPLE.map(function (p) { return p.name; }).join("|");
+          if (peopleKey !== lastOverlayPeopleKey) {
+            lastOverlayPeopleKey = peopleKey;
+            resetOverlayOffsets();
+          }
           var rects = [];
           /* Measure every overlay live, every frame, before any
              transform is written — so the pass works off real boxes. */
@@ -3657,6 +3744,7 @@
           camera.aspect = w / h;
           camera.updateProjectionMatrix();
           fitCameraToPeople();
+          resetOverlayOffsets();
           layoutDirty = true;
         }
         window.addEventListener("resize", resize);

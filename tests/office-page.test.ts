@@ -143,6 +143,20 @@ function relaxOfficeOverlays(
   };
 }
 
+function createOfficeRelaxStream(width: number, height: number, minTop: number) {
+  const harness = createOfficeOverlayRelaxationHarness();
+  return (anchors: Array<{ kind: string; name: string; ax: number; ay: number; w: number; h: number }>) =>
+    vm.runInContext(
+      "(() => { const rects = " + JSON.stringify(anchors) + ".map((rect) => ({ ...rect, cx: rect.ax, cy: rect.ay }));" +
+        `relaxOverlays(rects, ${width}, ${height}, ${minTop});` +
+        "return { rects, collisions: window.__labelCollisions }; })();",
+      harness,
+    ) as {
+      rects: Array<{ kind: string; name: string; ax: number; ay: number; cx: number; cy: number; w: number; h: number }>;
+      collisions: number;
+    };
+}
+
 function officeLoaderCode(html: string): string {
   const start = html.indexOf("var glbCache = {};");
   const end = html.indexOf("\n        O.glbChars = glbChars;", start);
@@ -426,6 +440,119 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(result.collisions).toBe(0);
     expect(insufficientGap).toBe(false);
     expect(outsideLeash).toBe(false);
+  });
+
+  it("slew-limits label offsets so a slow drag never flips a slot in one frame", () => {
+    const base = Array.from({ length: 12 }, (_, index) => {
+      const x = 195 + ((index % 3) - 1) * 12;
+      const y = 110 + index * 24;
+      return [
+        { kind: "plate", name: `person-${index}`, ax: x, ay: y, w: 80, h: 18 },
+        { kind: "pill", name: `person-${index}`, ax: x, ay: y - 18, w: 106, h: 21 },
+      ];
+    }).flat();
+    const step = createOfficeRelaxStream(390, 844, 65);
+    let previous: Record<string, { x: number; y: number }> = {};
+    let maxChange = 0;
+    let samples = 0;
+
+    for (let frame = 0; frame < 24; frame++) {
+      const anchors = base.map((rect) => ({
+        ...rect,
+        ax: rect.ax + frame * 1.2,
+        ay: rect.ay + Math.sin(frame / 7) * 3,
+      }));
+      const result = step(anchors);
+      const current: Record<string, { x: number; y: number }> = {};
+      for (const rect of result.rects) {
+        const key = `${rect.kind}|${rect.name}`;
+        current[key] = { x: rect.cx - rect.ax, y: rect.cy - rect.ay };
+        const before = previous[key];
+        if (!before) continue;
+        maxChange = Math.max(maxChange, Math.hypot(current[key].x - before.x, current[key].y - before.y));
+        samples++;
+      }
+      previous = current;
+    }
+
+    expect(samples).toBeGreaterThan(400);
+    expect(maxChange).toBeLessThanOrEqual(8);
+  });
+
+  it("keeps a displaced label in its slot instead of drifting back once the blocker leaves", () => {
+    const step = createOfficeRelaxStream(390, 844, 65);
+    const settled = step([
+      { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
+      { kind: "plate", name: "blocker", ax: 195, ay: 402, w: 80, h: 18 },
+    ]);
+    const displaced = settled.rects
+      .map((rect) => ({ rect, offset: Math.hypot(rect.cx - rect.ax, rect.cy - rect.ay) }))
+      .sort((a, b) => b.offset - a.offset)[0];
+    expect(displaced.offset).toBeGreaterThan(0);
+    const name = displaced.rect.name;
+    const offsetBefore = { dx: displaced.rect.cx - displaced.rect.ax, dy: displaced.rect.cy - displaced.rect.ay };
+
+    // The other anchor jumps away, so the displaced label's own spot is free again.
+    const next = step([
+      { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
+      { kind: "plate", name: "blocker", ax: 195, ay: 620, w: 80, h: 18 },
+    ]);
+    const after = next.rects.find((rect) => rect.name === name)!;
+    const offsetAfter = { dx: after.cx - after.ax, dy: after.cy - after.ay };
+    const drift = Math.hypot(offsetAfter.dx - offsetBefore.dx, offsetAfter.dy - offsetBefore.dy);
+
+    expect(next.collisions).toBe(0);
+    expect(drift).toBe(0);
+  });
+
+  it("snaps stored offsets away on resize and on the short-viewport mode switch", () => {
+    const html = readFileSync("public/office/index.html", "utf8");
+    const switchReset = /if \(shortMode !== lastOverlayShortMode\) \{\s*lastOverlayShortMode = shortMode;\s*resetOverlayOffsets\(\);/.test(html);
+    const resizeReset = /camera\.updateProjectionMatrix\(\);\s*fitCameraToPeople\(\);\s*resetOverlayOffsets\(\);/.test(html);
+
+    expect({ switchReset, resizeReset }).toEqual({ switchReset: true, resizeReset: true });
+  });
+
+  it("caps every overlay offset at its leash even when its anchor leaves the viewport", () => {
+    const anchors = [
+      { kind: "plate", name: "edge", ax: -40, ay: 300, w: 80, h: 18 },
+      { kind: "plate", name: "other", ax: 120, ay: 300, w: 80, h: 18 },
+    ];
+    const result = relaxOfficeOverlays(anchors, 390, 844, 65);
+    const outsideLeash = result.rects.some((rect) => {
+      const leash = rect.kind === "plate" ? 56 : 70;
+      return Math.max(Math.abs(rect.cx - rect.ax), Math.abs(rect.cy - rect.ay)) > leash;
+    });
+
+    expect(outsideLeash).toBe(false);
+  });
+
+  it("keeps the full overlay gap between a nearly-touching pair", () => {
+    const anchors = [
+      { kind: "plate", name: "person-a", ax: 195, ay: 400, w: 80, h: 18 },
+      { kind: "plate", name: "person-b", ax: 195, ay: 404, w: 80, h: 18 },
+    ];
+    const result = relaxOfficeOverlays(anchors, 390, 844, 65);
+    const [a, b] = result.rects;
+    const gapY = Math.abs(a.cy - b.cy) - (a.h + b.h) / 2;
+
+    expect(result.collisions).toBe(0);
+    expect(gapY).toBeGreaterThanOrEqual(5);
+  });
+
+  it("lays out overlays on the first frame after tab return even with no camera or people change", () => {
+    const harness = createOfficeFrameHarness();
+    harness.scheduleFrame();
+    harness.renderFrame();
+    expect(harness.events).toEqual(["render"]);
+
+    harness.ctx.document.hidden = true;
+    harness.ctx.document.hidden = false;
+    harness.listeners.visibilitychange();
+    expect(harness.callbacks).toHaveLength(1);
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render", "render", "layout"]);
   });
 
   it("lays out overlays on the same frame as a person anchor moves", () => {
