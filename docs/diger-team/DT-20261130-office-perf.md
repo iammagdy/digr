@@ -38,8 +38,9 @@ Before the hitbox fix, the separate three-minute desktop check reported a 466.7 
 
 ## Validation status
 
-- Focused office regressions: 2 files, 23 tests passed.
-- D-0274 local gates: root `npx tsc --noEmit` passed; `npm run agent:typecheck` passed; `npx vitest related --run` on the changed files passed with 2 files and 23 tests; `git diff --check` passed.
+- Focused office regressions: 2 files, 25 tests passed.
+- Camera review regressions: 2 tests passed after each was observed failing before the fix.
+- D-0274 local gates: root `npx tsc --noEmit` and `npm run agent:typecheck` passed with zero diagnostics; `npx vitest related --run` on the changed files passed with 2 files and 25 tests; `git diff --check` passed.
 - Test-guard review of `tests/office-page.test.ts` and `tests/office-board.test.ts`: no violations found.
 - The matched desktop A/B below did not meet the original 2x median improvement threshold; CTO D-0257 waived that bar. The camera fit passed the four viewport checks below. No commit, push, or PR has been made; fresh branch review and the final commit/push/draft PR are pending.
 
@@ -77,7 +78,9 @@ The emulated viewport was 390x844 at DPR 3. All 12 compressed models loaded; the
 
 ## CTO-ordered camera fit — 2026-12-01
 
-The initial mobile failure was fixed by fitting the camera distance to the 12 active person anchors after model loading and on resize/orientation changes. All 12 model records and visible character groups loaded at each viewport. Every person center and each visible model's projected bounding box stayed within the screen frustum (NDC ±1); there were no console/page errors and the render error box stayed hidden.
+The initial mobile failure was fixed by fitting the active camera and the overview home camera independently to the 12 person anchors after model loading and on resize/orientation changes. This keeps the Overview preset valid after rotating while another view is active. Pinch and wheel zoom now allow the overview's fitted radius, avoiding the old 74-unit clamp on portrait screens. All 12 model records and visible character groups loaded at each viewport. Every person center and each visible model's projected bounding box stayed within the screen frustum (NDC ±1); there were no console/page errors and the render error box stayed hidden.
+
+An interaction follow-up selected the Dev Hall preset, resized to portrait, then selected Overview. While at the preset, the active view fit to radius 142.5155; Overview restored its independently fitted 106.4986 radius. Wheel zoom-out stayed at 106.4986 instead of snapping to 74, and zoom-in reached 94.7837. The sequence produced no browser errors.
 
 | Viewport (DPR) | Camera radius | Maximum absolute center NDC | Centers / visible models in frame |
 |---|---:|---:|---:|

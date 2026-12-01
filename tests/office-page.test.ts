@@ -334,6 +334,93 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(Math.abs(anchor.x / (distance * halfWidth))).toBeLessThanOrEqual(1);
   });
 
+  it("keeps pinch and wheel zoom within the fitted portrait overview range", () => {
+    const pointerStart = html.indexOf('el.addEventListener("pointermove", function (e) {');
+    const pointerEnd = html.indexOf("\n        });\n        function endPointer", pointerStart) + "\n        });".length;
+    const wheelStart = html.indexOf('el.addEventListener("wheel", function (e) {');
+    const wheelEnd = html.indexOf("\n        }, { passive: false });", wheelStart) + "\n        }, { passive: false });".length;
+    expect(pointerStart).toBeGreaterThanOrEqual(0);
+    expect(pointerEnd).toBeGreaterThan(pointerStart);
+    expect(wheelStart).toBeGreaterThanOrEqual(0);
+    expect(wheelEnd).toBeGreaterThan(wheelStart);
+    if (pointerStart < 0 || wheelStart < 0 || pointerEnd <= pointerStart || wheelEnd <= wheelStart) {
+      throw new Error("office zoom controls are missing");
+    }
+
+    const handlers: Record<string, (event: any) => void> = {};
+    const pointers = new Map<number, { x: number; y: number }>([
+      [1, { x: 0, y: 0 }],
+      [2, { x: 0, y: 100 }],
+    ]);
+    const goal = { radius: 106, theta: 0.72, phi: 0.86, tx: 0, ty: 0, tz: -0.6 };
+    const home = { radius: 106 };
+    const ctx = vm.createContext({
+      el: { addEventListener: (name: string, handler: (event: any) => void) => { handlers[name] = handler; } },
+      pointers,
+      lastPinch: 110,
+      lastMid: null,
+      goal,
+      home,
+      document: { querySelector: () => null },
+      panBy: () => undefined,
+      Math,
+    });
+
+    vm.runInContext(
+      `${html.slice(pointerStart, pointerEnd)}\n${html.slice(wheelStart, wheelEnd)}`,
+      ctx,
+    );
+    handlers.pointermove({ pointerId: 1, clientX: 0, clientY: 0, shiftKey: false, buttons: 0 });
+    const pinchRadius = goal.radius;
+    goal.radius = 106;
+    handlers.wheel({ deltaY: 100, preventDefault: () => undefined });
+    const wheelOutRadius = goal.radius;
+    handlers.wheel({ deltaY: -100, preventDefault: () => undefined });
+
+    expect({ pinchRadius, wheelOutRadius, wheelInRadius: goal.radius }).toEqual({
+      pinchRadius: 106,
+      wheelOutRadius: 106,
+      wheelInRadius: 94.34,
+    });
+  });
+
+  it("recomputes the overview fit when resizing away from the home view", () => {
+    const fitStart = html.indexOf("function fitOfficeCameraDistance(");
+    const fitEnd = html.indexOf("\n        function fitRadius", fitStart);
+    const cameraFitStart = html.indexOf("function fitCameraToPeople()");
+    const cameraFitEnd = html.indexOf("\n        var el = renderer.domElement;", cameraFitStart);
+    expect(fitStart).toBeGreaterThanOrEqual(0);
+    expect(fitEnd).toBeGreaterThan(fitStart);
+    expect(cameraFitStart).toBeGreaterThanOrEqual(0);
+    expect(cameraFitEnd).toBeGreaterThan(cameraFitStart);
+    if (fitStart < 0 || fitEnd <= fitStart || cameraFitStart < 0 || cameraFitEnd <= cameraFitStart) {
+      throw new Error("office camera fit logic is missing");
+    }
+
+    class Vector3 {
+      constructor(public x: number, public y: number, public z: number) {}
+      sub(other: Vector3) { this.x -= other.x; this.y -= other.y; this.z -= other.z; return this; }
+      dot(other: Vector3) { return this.x * other.x + this.y * other.y + this.z * other.z; }
+    }
+    const ctx = vm.createContext({
+      Math,
+      THREE: { Vector3 },
+      O: { PEOPLE: [{ name: "edge" }] },
+      activePos: { edge: { hx: 20, hy: 0.4, hz: -0.6 } },
+      camera: { aspect: 390 / 844, fov: 45 },
+      goal: { theta: 0.55, phi: 0.82, radius: 22, tx: -6.5, ty: 0, tz: -4.2 },
+      home: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      chairWorld: () => { throw new Error("active anchor fixture should be used"); },
+    });
+
+    vm.runInContext(
+      `${html.slice(fitStart, fitEnd)}\n${html.slice(cameraFitStart, cameraFitEnd)}\nfitCameraToPeople();`,
+      ctx,
+    );
+
+    expect(ctx.home.radius).toBeGreaterThan(33);
+  });
+
   it("waking a sleeping person avoids the DT-20261201-office-perf missing-delta regression", () => {
     const joltMatch = html.match(/if \(c\.jolt > 0\) \{([\s\S]*?)\n\s*\} else \{/);
     expect(joltMatch).not.toBeNull();

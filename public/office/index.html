@@ -3186,13 +3186,6 @@
         var home = { theta: goal.theta, phi: goal.phi, radius: goal.radius, tx: 0, ty: 0, tz: -0.6 };
 
         function fitCameraToPeople() {
-          var theta = goal.theta, phi = goal.phi;
-          var sinTheta = Math.sin(theta), cosTheta = Math.cos(theta);
-          var sinPhi = Math.sin(phi), cosPhi = Math.cos(phi);
-          var towardCamera = new THREE.Vector3(sinPhi * sinTheta, cosPhi, sinPhi * cosTheta);
-          var right = new THREE.Vector3(cosTheta, 0, -sinTheta);
-          var up = new THREE.Vector3(-cosPhi * sinTheta, sinPhi, -cosPhi * cosTheta);
-          var target = new THREE.Vector3(goal.tx, goal.ty + 0.4, goal.tz);
           var anchors = [];
 
           O.PEOPLE.forEach(function (person) {
@@ -3206,27 +3199,31 @@
           });
           if (!anchors.length || anchors.length !== O.PEOPLE.length) return;
 
-          var viewOffsets = anchors.map(function (anchor) {
-            var relative = anchor.sub(target);
-            return {
-              x: relative.dot(right),
-              y: relative.dot(up),
-              depth: relative.dot(towardCamera)
-            };
-          });
-          goal.radius = fitOfficeCameraDistance(
-            viewOffsets,
-            camera.aspect,
-            camera.fov * Math.PI / 180,
-            33
-          );
-          if (
-            Math.abs(goal.tx - home.tx) < 0.001 &&
-            Math.abs(goal.ty - home.ty) < 0.001 &&
-            Math.abs(goal.tz - home.tz) < 0.001
-          ) {
-            home.radius = goal.radius;
+          function fitView(view) {
+            var theta = view.theta, phi = view.phi;
+            var sinTheta = Math.sin(theta), cosTheta = Math.cos(theta);
+            var sinPhi = Math.sin(phi), cosPhi = Math.cos(phi);
+            var towardCamera = new THREE.Vector3(sinPhi * sinTheta, cosPhi, sinPhi * cosTheta);
+            var right = new THREE.Vector3(cosTheta, 0, -sinTheta);
+            var up = new THREE.Vector3(-cosPhi * sinTheta, sinPhi, -cosPhi * cosTheta);
+            var target = new THREE.Vector3(view.tx, view.ty + 0.4, view.tz);
+            var viewOffsets = anchors.map(function (anchor) {
+              var relative = new THREE.Vector3(anchor.x - target.x, anchor.y - target.y, anchor.z - target.z);
+              return {
+                x: relative.dot(right),
+                y: relative.dot(up),
+                depth: relative.dot(towardCamera)
+              };
+            });
+            return fitOfficeCameraDistance(
+              viewOffsets,
+              camera.aspect,
+              camera.fov * Math.PI / 180,
+              33
+            );
           }
+          goal.radius = fitView(goal);
+          home.radius = fitView(home);
         }
 
         var el = renderer.domElement;
@@ -3253,7 +3250,7 @@
             var pts = Array.from(pointers.values());
             var dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
             var mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
-            if (lastPinch > 0) goal.radius = Math.max(17, Math.min(74, goal.radius * (lastPinch / dist)));
+            if (lastPinch > 0) goal.radius = Math.max(17, Math.min(Math.max(74, home.radius), goal.radius * (lastPinch / dist)));
             if (lastMid) panBy(mid.x - lastMid.x, mid.y - lastMid.y);
             lastPinch = dist; lastMid = mid;
           }
@@ -3263,7 +3260,7 @@
         el.addEventListener("pointercancel", endPointer);
         el.addEventListener("wheel", function (e) {
           e.preventDefault();
-          goal.radius = Math.max(17, Math.min(74, goal.radius * (1 + e.deltaY * 0.0011)));
+          goal.radius = Math.max(17, Math.min(Math.max(74, home.radius), goal.radius * (1 + e.deltaY * 0.0011)));
         }, { passive: false });
         el.addEventListener("dblclick", function () { goal = { theta: home.theta, phi: home.phi, radius: home.radius, tx: home.tx, ty: home.ty, tz: home.tz }; });
 
