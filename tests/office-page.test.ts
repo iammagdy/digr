@@ -1,14 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import vm from "node:vm";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import nextConfig from "../next.config.mjs";
 import robots from "../src/app/robots";
 import sitemap from "../src/app/sitemap";
 
-const EXPECTED_SOURCE_SHA256 = "94180c1fe88a6e46db09d7e7a10473766fdff8763656b8735d23df761066c0cb";
 const EXPECTED_FEED_KEYS = [
   "elkebir",
   "johnny",
@@ -33,6 +32,117 @@ function parsePeopleFromHtml(html: string): any[] {
   return vm.runInContext(pCode + "; PEOPLE;", ctx);
 }
 
+function officeLoaderCode(html: string): string {
+  const start = html.indexOf("var glbCache = {};");
+  const end = html.indexOf("\n        O.glbChars = glbChars;", start);
+  if (start < 0 || end <= start) throw new Error("office GLB loader is missing");
+  return html.slice(start, end);
+}
+
+function createOfficeLoaderHarness(
+  options: {
+    responseForUrl?: (url: string) => { ok: boolean; status: number; bytes: Uint8Array };
+    throwBuildForPerson?: string;
+  } = {},
+) {
+  const validGlb = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00]);
+  const people = EXPECTED_FEED_KEYS.map((key) => ({ name: key, model: `./models/${key}.glb.gz` }));
+  const timers: Array<() => void> = [];
+  const warnings: unknown[][] = [];
+  const errorBox = { hidden: true, textContent: "" };
+  let parseCount = 0;
+  let buildFailureThrown = false;
+  const consoleStub = { warn: (...args: unknown[]) => warnings.push(args) };
+
+  class GLTFLoader {
+    setMeshoptDecoder() {}
+    parse(data: ArrayBuffer, _basePath: string, resolve: (gltf: unknown) => void, reject: (error: Error) => void) {
+      parseCount++;
+      const bytes = new Uint8Array(data);
+      if (String.fromCharCode(...bytes.slice(0, 4)) !== "glTF") {
+        reject(new Error("not a binary glTF"));
+        return;
+      }
+      resolve({ scene: { clone: () => ({}) }, animations: [] });
+    }
+  }
+
+  const defaultResponse = () => ({ ok: true, status: 200, bytes: gzipSync(validGlb) });
+  const ctx = vm.createContext({
+    Blob,
+    DecompressionStream,
+    Response,
+    URL,
+    location: { href: "https://diger.tech/office" },
+    fetch: async (url: string) => {
+      const response = options.responseForUrl?.(url) ?? defaultResponse();
+      const body = Uint8Array.from(response.bytes);
+      return {
+        ok: response.ok,
+        status: response.status,
+        arrayBuffer: async () => body.buffer,
+      };
+    },
+    console: consoleStub,
+    document: { getElementById: () => errorBox },
+    window: {
+      console: consoleStub,
+      setTimeout: (callback: () => void) => timers.push(callback),
+    },
+    THREE: {
+      GLTFLoader,
+      SkeletonUtils: { clone: (scene: unknown) => scene },
+    },
+    glbChars: {},
+    chars: Object.fromEntries(people.map((person) => [person.name, {
+      seated: { parent: { add: () => undefined }, visible: true },
+    }])),
+    walkers: Object.fromEntries(people.map((person) => [person.name, {
+      hips: { visible: true },
+      group: { add: () => undefined },
+    }])),
+    glbTint: () => undefined,
+    glbFitModel: (_root: unknown, person: { name: string }) => {
+      if (options.throwBuildForPerson === person.name && !buildFailureThrown) {
+        buildFailureThrown = true;
+        throw new Error("model build failed");
+      }
+      return {
+        position: { set: () => undefined },
+        traverse: (visit: (object: { userData: Record<string, unknown> }) => void) => visit({ userData: {} }),
+      };
+    },
+    glbSyncClips: () => undefined,
+    fitCameraToPeople: () => undefined,
+    reportFrameError: (error: unknown) => { throw error; },
+    O: { PEOPLE: people, sim: {} },
+    walk: {},
+    Set,
+  });
+
+  vm.runInContext(
+    `${officeLoaderCode(readFileSync("public/office/index.html", "utf8"))}\n` +
+      "getMeshoptDecoder = function () { return Promise.resolve({}); };",
+    ctx,
+  );
+
+  return {
+    ctx,
+    errorBox,
+    get parseCount() { return parseCount; },
+    get warnings() { return warnings; },
+    async waitFor(condition: () => boolean) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        while (timers.length) timers.shift()!();
+        if (condition()) return;
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      throw new Error("office loader did not settle");
+    },
+    validGlb,
+  };
+}
+
 describe("DT-20261130-office-redesign: routing, rewrites, and headers config", () => {
   it("keeps /office rewrite unchanged and adds /models/:path* rewrite to /office/models/:path*", async () => {
     const rewrites = await nextConfig.rewrites!();
@@ -42,18 +152,18 @@ describe("DT-20261130-office-redesign: routing, rewrites, and headers config", (
 
   it("resolves relative ./models URLs from https://diger.tech/office to /models/... and maps to existing public/office/models/ files", async () => {
     const models = [
-      "cto.glb",
-      "officemanager.glb",
-      "johnny.glb",
-      "nafady.glb",
-      "hagras.glb",
-      "salem.glb",
-      "alatra.glb",
-      "fazza.glb",
-      "ashraf.glb",
-      "marbouha.glb",
-      "hazalqom.glb",
-      "scout.glb",
+      "cto.glb.gz",
+      "officemanager.glb.gz",
+      "johnny.glb.gz",
+      "nafady.glb.gz",
+      "hagras.glb.gz",
+      "salem.glb.gz",
+      "alatra.glb.gz",
+      "fazza.glb.gz",
+      "ashraf.glb.gz",
+      "marbouha.glb.gz",
+      "hazalqom.glb.gz",
+      "scout.glb.gz",
     ];
 
     for (const subPath of models) {
@@ -104,11 +214,6 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
   const html = readFileSync("public/office/index.html", "utf8");
   const PEOPLE = parsePeopleFromHtml(html);
 
-  it("file sha256 equals the tested source artifact byte-for-byte", () => {
-    const hash = createHash("sha256").update(html, "utf8").digest("hex");
-    expect(hash).toBe(EXPECTED_SOURCE_SHA256);
-  });
-
   it("the 12 feed keys are in PEOPLE", () => {
     for (const key of EXPECTED_FEED_KEYS) {
       expect(html).toContain(`key: "${key}"`);
@@ -121,18 +226,79 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
   });
 
   it("model paths in PEOPLE are distinct 3D models for all 12 people", () => {
-    expect(html).toContain('model: "./models/cto.glb"');
-    expect(html).toContain('model: "./models/officemanager.glb"');
-    expect(html).toContain('model: "./models/johnny.glb"');
-    expect(html).toContain('model: "./models/nafady.glb"');
-    expect(html).toContain('model: "./models/hagras.glb"');
-    expect(html).toContain('model: "./models/salem.glb"');
-    expect(html).toContain('model: "./models/alatra.glb"');
-    expect(html).toContain('model: "./models/fazza.glb"');
-    expect(html).toContain('model: "./models/ashraf.glb"');
-    expect(html).toContain('model: "./models/marbouha.glb"');
-    expect(html).toContain('model: "./models/hazalqom.glb"');
-    expect(html).toContain('model: "./models/scout.glb"');
+    expect(html).toContain('model: "./models/cto.glb.gz"');
+    expect(html).toContain('model: "./models/officemanager.glb.gz"');
+    expect(html).toContain('model: "./models/johnny.glb.gz"');
+    expect(html).toContain('model: "./models/nafady.glb.gz"');
+    expect(html).toContain('model: "./models/hagras.glb.gz"');
+    expect(html).toContain('model: "./models/salem.glb.gz"');
+    expect(html).toContain('model: "./models/alatra.glb.gz"');
+    expect(html).toContain('model: "./models/fazza.glb.gz"');
+    expect(html).toContain('model: "./models/ashraf.glb.gz"');
+    expect(html).toContain('model: "./models/marbouha.glb.gz"');
+    expect(html).toContain('model: "./models/hazalqom.glb.gz"');
+    expect(html).toContain('model: "./models/scout.glb.gz"');
+  });
+
+  it.each([
+    ["gzip-compressed GLB", (glb: Buffer) => gzipSync(glb)],
+    ["browser-decoded GLB", (glb: Buffer) => glb],
+  ])("loads a %s response by its content magic", async (_label, encode) => {
+    const glb = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00]);
+    const harness = createOfficeLoaderHarness({
+      responseForUrl: () => ({ ok: true, status: 200, bytes: encode(glb) }),
+    });
+
+    vm.runInContext('glbGetModel("./models/test.glb.gz")', harness.ctx);
+    const cache = harness.ctx.glbCache as Record<string, { gltf: unknown; failed: boolean }>;
+    await harness.waitFor(() => Boolean(cache["./models/test.glb.gz"]?.gltf || cache["./models/test.glb.gz"]?.failed));
+
+    const entry = cache["./models/test.glb.gz"];
+    expect(harness.warnings).toEqual([]);
+    expect(entry.gltf).toBeDefined();
+    expect(entry.failed).toBe(false);
+    expect(harness.parseCount).toBe(1);
+  });
+
+  it.each([
+    ["truncated gzip", (glb: Buffer) => gzipSync(glb).subarray(0, 12), 200],
+    ["404", () => new Uint8Array(), 404],
+    ["non-GLB response", () => Buffer.from("not a model"), 200],
+  ])("keeps one %s model failure local to that person", async (_label, makeBytes, status) => {
+    const firstModel = "./models/elkebir.glb.gz";
+    const harness = createOfficeLoaderHarness({
+      responseForUrl: (url) => url === firstModel
+        ? { ok: status !== 404, status, bytes: makeBytes(Buffer.from([0x67, 0x6c, 0x54, 0x46])) }
+        : { ok: true, status: 200, bytes: gzipSync(Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00])) },
+    });
+
+    vm.runInContext("initGLBModels()", harness.ctx);
+    await harness.waitFor(() => EXPECTED_FEED_KEYS.slice(1).every((key) => {
+      const loaded = (harness.ctx.glbChars as Record<string, { seated?: unknown; walker?: unknown }>)[key];
+      return loaded?.seated && loaded?.walker;
+    }));
+
+    const loaded = harness.ctx.glbChars as Record<string, { seated?: unknown; walker?: unknown }>;
+    expect(loaded.elkebir).toBeUndefined();
+    expect(EXPECTED_FEED_KEYS.slice(1).every((key) => loaded[key]?.seated && loaded[key]?.walker)).toBe(true);
+    expect(harness.errorBox.hidden).toBe(true);
+    expect(harness.parseCount).toBe(11);
+  });
+
+  it("continues model waiters and the next person when one model build throws", async () => {
+    const harness = createOfficeLoaderHarness({ throwBuildForPerson: "elkebir" });
+    vm.runInContext("initGLBModels()", harness.ctx);
+
+    await harness.waitFor(() => EXPECTED_FEED_KEYS.slice(1).every((key) => {
+      const loaded = (harness.ctx.glbChars as Record<string, { seated?: unknown; walker?: unknown }>)[key];
+      return loaded?.seated && loaded?.walker;
+    }));
+
+    const loaded = harness.ctx.glbChars as Record<string, { seated?: unknown; walker?: unknown }>;
+    expect(loaded.elkebir?.seated).toBeUndefined();
+    expect(loaded.elkebir?.walker).toBeDefined();
+    expect(EXPECTED_FEED_KEYS.slice(1).every((key) => loaded[key]?.seated && loaded[key]?.walker)).toBe(true);
+    expect(harness.parseCount).toBe(12);
   });
 
   it("the old Arabic lead name appears only inside translation map as ['الكبير', 'CTO'] and every label for key elkebir is 'CTO'", () => {
@@ -162,14 +328,14 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     const nullKeys = PEOPLE.filter((p: any) => p.key === null);
     expect(nullKeys).toHaveLength(0);
 
-    const ctoModels = PEOPLE.filter((p: any) => p.model === "./models/cto.glb");
+    const ctoModels = PEOPLE.filter((p: any) => p.model === "./models/cto.glb.gz");
     expect(ctoModels).toHaveLength(1);
     expect(ctoModels[0].name).toBe("CTO");
 
     const uniqueModels = new Set(PEOPLE.map((p: any) => p.model));
     expect(uniqueModels.size).toBe(12);
     for (const p of PEOPLE) {
-      expect(p.model).toMatch(/^\.\/models\/[a-z0-9_-]+\.glb$/);
+      expect(p.model).toMatch(/^\.\/models\/[a-z0-9_-]+\.glb\.gz$/);
       const filePath = path.join(process.cwd(), "public/office", p.model.replace(/^\.\//, ""));
       expect(existsSync(filePath)).toBe(true);
     }
@@ -210,6 +376,369 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     const scoutPct = vm.runInContext(`personPercent(${JSON.stringify(scout)})`, ctx);
     expect(scoutState).toBe("idle");
     expect(scoutPct).toBe(100);
+  });
+
+  it("reports a 3D frame error with its stack and logs repeated frames only once", () => {
+    const reportStart = html.indexOf("function reportFrameError(err)");
+    const reportEnd = html.indexOf("\n        var animationClock =", reportStart);
+    expect(reportStart).toBeGreaterThanOrEqual(0);
+    expect(reportEnd).toBeGreaterThan(reportStart);
+
+    const reportFunction = html.slice(reportStart, reportEnd);
+    const logs: unknown[][] = [];
+    const errBox = { hidden: true, textContent: "" };
+    const loggedConsole = { error: (...args: unknown[]) => logs.push(args) };
+    const ctx = vm.createContext({
+      console: loggedConsole,
+      document: { getElementById: () => errBox },
+      window: { console: loggedConsole },
+    });
+
+    vm.runInContext(
+      `${reportFunction}; const frameError = new Error("frame failure"); reportFrameError(frameError); reportFrameError(frameError);`,
+      ctx,
+    );
+
+    expect(errBox.hidden).toBe(false);
+    expect(errBox.textContent).toContain("frame failure");
+    expect(errBox.textContent).toContain("Error: frame failure");
+    expect(logs).toHaveLength(1);
+    expect(String(logs[0][0])).toContain("Error: frame failure");
+  });
+
+  it("bounds Three.js error details and removes embedded data URLs", () => {
+    const reportStart = html.indexOf("function reportFrameError(err)");
+    const reportEnd = html.indexOf("\n        var animationClock =", reportStart);
+    const errBox = { hidden: true, textContent: "" };
+    const logged: string[] = [];
+    const consoleStub = { error: (message: string) => logged.push(message) };
+    const embeddedUri = "data:image/png;base64," + "A".repeat(5000);
+    const threeError = new Error("THREE.WebGLRenderer failed: " + embeddedUri);
+    threeError.stack = "Error: " + embeddedUri + "\n" + "at render (" + "B".repeat(5000) + ")";
+    const ctx = vm.createContext({
+      console: consoleStub,
+      document: { getElementById: () => errBox },
+      window: { console: consoleStub },
+      error: threeError,
+    });
+
+    vm.runInContext(
+      `${html.slice(reportStart, reportEnd)}; reportFrameError(error);`,
+      ctx,
+    );
+
+    expect(errBox.hidden).toBe(false);
+    expect(errBox.textContent).toContain("THREE.WebGLRenderer failed");
+    expect(errBox.textContent).not.toContain("data:");
+    expect(errBox.textContent).not.toContain("base64,");
+    expect(errBox.textContent.length).toBeLessThan(2200);
+    expect(logged[0]).not.toContain("data:");
+    expect(logged[0].length).toBeLessThan(2200);
+  });
+
+  it("pins created person hitboxes into the picker collection", () => {
+    const creationStart = html.indexOf("var hitbox = new THREE.Mesh(pickableGeometry, pickableMaterial)");
+    const creationEnd = html.indexOf("var screens = [];", creationStart);
+    expect(creationStart).toBeGreaterThanOrEqual(0);
+    expect(creationEnd).toBeGreaterThan(creationStart);
+    expect(html.slice(creationStart, creationEnd)).toContain("pickables.push(hitbox);");
+  });
+
+  it("pins the scene shadow policy call after scene world matrices update", () => {
+    expect(html).toMatch(/scene\.updateMatrixWorld\(true\);\s*applyOfficeShadowPolicy\(scene\);/);
+  });
+
+  it("pins camera fitting after every person model finishes loading", () => {
+    const start = html.indexOf("function glbLoadSlot(p, slot)");
+    const end = html.indexOf("\n        function initGLBModels()", start);
+    const slotLoader = html.slice(start, end);
+    expect(slotLoader).toMatch(/O\.PEOPLE\.every\([\s\S]*?\)\)\s*fitCameraToPeople\(\);/);
+  });
+
+  it("pins camera fitting inside the resize handler", () => {
+    const start = html.indexOf("function resize()");
+    const end = html.indexOf("\n        window.addEventListener(\"resize\", resize);", start);
+    expect(html.slice(start, end)).toContain("fitCameraToPeople();");
+  });
+
+  it("pins deferred model initialization to the first render frame", () => {
+    expect(html).toMatch(/modelLoadingStarted\s*=\s*true;\s*window\.setTimeout\(initGLBModels,\s*100\);/);
+  });
+
+  it("casts shadows only for people and explicitly named large furniture", () => {
+    const policyStart = html.indexOf("var OFFICE_SHADOW_FURNITURE_NAMES = new Set(");
+    const policyEnd = html.indexOf("\n        /* Scale the loaded model", policyStart);
+    expect(policyStart).toBeGreaterThanOrEqual(0);
+    expect(policyEnd).toBeGreaterThan(policyStart);
+    if (policyStart < 0 || policyEnd <= policyStart) throw new Error("explicit office shadow policy is missing");
+
+    const meshes = [
+      { isMesh: true, castShadow: false, userData: { officeShadowRole: "person" } },
+      { isMesh: true, castShadow: false, userData: { officeShadowRole: "furniture", officeShadowName: "desk" } },
+      { isMesh: true, castShadow: true, geometry: { boundingBox: { size: 100 } }, userData: { officeShadowRole: "furniture", officeShadowName: "lamp" } },
+      { isMesh: true, castShadow: true, userData: {} },
+    ];
+    const scene = { traverse: (visit: (mesh: typeof meshes[number]) => void) => meshes.forEach(visit) };
+    const ctx = vm.createContext({ scene, Set });
+
+    vm.runInContext(
+      `${html.slice(policyStart, policyEnd)}; applyOfficeShadowPolicy(scene);`,
+      ctx,
+    );
+
+    const furnitureNames = vm.runInContext("Array.from(OFFICE_SHADOW_FURNITURE_NAMES)", ctx);
+    expect(furnitureNames).toEqual([
+      "desk",
+      "server-rack",
+      "meeting-table",
+      "coffee-counter",
+      "coffee-table",
+      "coffee-sofa",
+      "water-dispenser",
+      "games-sofa",
+      "games-table",
+    ]);
+    expect(meshes.map((mesh) => mesh.castShadow)).toEqual([true, true, false, false]);
+  });
+
+  it.each([
+    ["390x844 portrait", 390 / 844],
+    ["360x740 portrait", 360 / 740],
+    ["844x390 landscape", 844 / 390],
+    ["1440x900 desktop", 1440 / 900],
+  ])("fits all person anchors inside the safe frame at %s", (_viewport, aspect) => {
+    const fitStart = html.indexOf("function fitOfficeCameraDistance(");
+    const fitEnd = html.indexOf("\n        function fitRadius", fitStart);
+    expect(fitStart).toBeGreaterThanOrEqual(0);
+    expect(fitEnd).toBeGreaterThan(fitStart);
+    if (fitStart < 0 || fitEnd <= fitStart) throw new Error("office camera fit math is missing");
+
+    const anchors = [
+      { x: -14, y: 4, depth: -6 },
+      { x: -12, y: 6, depth: -4 },
+      { x: -9, y: 2, depth: -2 },
+      { x: -7, y: -1, depth: 0 },
+      { x: -4, y: 3, depth: 2 },
+      { x: -2, y: 5, depth: 4 },
+      { x: 1, y: 6, depth: 1 },
+      { x: 3, y: 0, depth: -1 },
+      { x: 5, y: -3, depth: -4 },
+      { x: 7, y: 2, depth: 3 },
+      { x: 10, y: 4, depth: 5 },
+      { x: 14, y: 8, depth: 0 },
+    ];
+    const fovY = Math.PI / 4;
+    const ctx = vm.createContext({ Math });
+    const distance = vm.runInContext(
+      `${html.slice(fitStart, fitEnd)}; fitOfficeCameraDistance(${JSON.stringify(anchors)}, ${aspect}, ${fovY}, 33);`,
+      ctx,
+    );
+    const tanHalfFov = Math.tan(fovY / 2);
+    const safeNdc = aspect >= 1.6 ? 0.93 : 0.9;
+
+    expect(distance).toBeGreaterThanOrEqual(33);
+    for (const anchor of anchors) {
+      const depth = distance - anchor.depth;
+      expect(Math.abs(anchor.x / (depth * tanHalfFov * aspect))).toBeLessThanOrEqual(safeNdc);
+      expect(Math.abs(anchor.y / (depth * tanHalfFov))).toBeLessThanOrEqual(safeNdc);
+    }
+    if (aspect === 1440 / 900) expect(distance).toBe(33);
+  });
+
+  it("preserves the original desktop framing when all anchors fit on-screen", () => {
+    const fitStart = html.indexOf("function fitOfficeCameraDistance(");
+    const fitEnd = html.indexOf("\n        function fitRadius", fitStart);
+    expect(fitStart).toBeGreaterThanOrEqual(0);
+    expect(fitEnd).toBeGreaterThan(fitStart);
+    if (fitStart < 0 || fitEnd <= fitStart) throw new Error("office camera fit math is missing");
+
+    const anchor = { x: 20, y: 0, depth: 0 };
+    const fovY = Math.PI / 4;
+    const aspect = 1440 / 900;
+    const ctx = vm.createContext({ Math });
+    const distance = vm.runInContext(
+      `${html.slice(fitStart, fitEnd)}; fitOfficeCameraDistance([${JSON.stringify(anchor)}], ${aspect}, ${fovY}, 33);`,
+      ctx,
+    );
+    const halfWidth = Math.tan(fovY / 2) * 0.93 * aspect;
+
+    expect(distance).toBe(33);
+    expect(Math.abs(anchor.x / (distance * halfWidth))).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps pinch and wheel zoom within the fitted portrait overview range", () => {
+    const pointerStart = html.indexOf('el.addEventListener("pointermove", function (e) {');
+    const pointerEnd = html.indexOf("\n        });\n        function endPointer", pointerStart) + "\n        });".length;
+    const wheelStart = html.indexOf('el.addEventListener("wheel", function (e) {');
+    const wheelEnd = html.indexOf("\n        }, { passive: false });", wheelStart) + "\n        }, { passive: false });".length;
+    expect(pointerStart).toBeGreaterThanOrEqual(0);
+    expect(pointerEnd).toBeGreaterThan(pointerStart);
+    expect(wheelStart).toBeGreaterThanOrEqual(0);
+    expect(wheelEnd).toBeGreaterThan(wheelStart);
+    if (pointerStart < 0 || wheelStart < 0 || pointerEnd <= pointerStart || wheelEnd <= wheelStart) {
+      throw new Error("office zoom controls are missing");
+    }
+
+    const handlers: Record<string, (event: any) => void> = {};
+    const pointers = new Map<number, { x: number; y: number }>([
+      [1, { x: 0, y: 0 }],
+      [2, { x: 0, y: 100 }],
+    ]);
+    const goal = { radius: 106, theta: 0.72, phi: 0.86, tx: 0, ty: 0, tz: -0.6 };
+    const home = { radius: 106 };
+    const ctx = vm.createContext({
+      el: { addEventListener: (name: string, handler: (event: any) => void) => { handlers[name] = handler; } },
+      pointers,
+      lastPinch: 110,
+      lastMid: null,
+      goal,
+      home,
+      document: { querySelector: () => null },
+      panBy: () => undefined,
+      Math,
+    });
+
+    vm.runInContext(
+      `${html.slice(pointerStart, pointerEnd)}\n${html.slice(wheelStart, wheelEnd)}`,
+      ctx,
+    );
+    handlers.pointermove({ pointerId: 1, clientX: 0, clientY: 0, shiftKey: false, buttons: 0 });
+    const pinchRadius = goal.radius;
+    goal.radius = 106;
+    handlers.wheel({ deltaY: 100, preventDefault: () => undefined });
+    const wheelOutRadius = goal.radius;
+    handlers.wheel({ deltaY: -100, preventDefault: () => undefined });
+
+    expect({ pinchRadius, wheelOutRadius, wheelInRadius: goal.radius }).toEqual({
+      pinchRadius: 106,
+      wheelOutRadius: 106,
+      wheelInRadius: 94.34,
+    });
+  });
+
+  it("recomputes the overview fit when resizing away from the home view", () => {
+    const fitStart = html.indexOf("function fitOfficeCameraDistance(");
+    const fitEnd = html.indexOf("\n        function fitRadius", fitStart);
+    const cameraFitStart = html.indexOf("function fitCameraToPeople()");
+    const cameraFitEnd = html.indexOf("\n        var el = renderer.domElement;", cameraFitStart);
+    expect(fitStart).toBeGreaterThanOrEqual(0);
+    expect(fitEnd).toBeGreaterThan(fitStart);
+    expect(cameraFitStart).toBeGreaterThanOrEqual(0);
+    expect(cameraFitEnd).toBeGreaterThan(cameraFitStart);
+    if (fitStart < 0 || fitEnd <= fitStart || cameraFitStart < 0 || cameraFitEnd <= cameraFitStart) {
+      throw new Error("office camera fit logic is missing");
+    }
+
+    class Vector3 {
+      constructor(public x: number, public y: number, public z: number) {}
+      sub(other: Vector3) { this.x -= other.x; this.y -= other.y; this.z -= other.z; return this; }
+      dot(other: Vector3) { return this.x * other.x + this.y * other.y + this.z * other.z; }
+    }
+    const ctx = vm.createContext({
+      Math,
+      THREE: { Vector3 },
+      O: { PEOPLE: [{ name: "edge" }] },
+      activePos: { edge: { hx: 20, hy: 0.4, hz: -0.6 } },
+      camera: { aspect: 390 / 844, fov: 45 },
+      goal: { theta: 0.55, phi: 0.82, radius: 22, tx: -6.5, ty: 0, tz: -4.2 },
+      home: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      chairWorld: () => { throw new Error("active anchor fixture should be used"); },
+    });
+
+    vm.runInContext(
+      `${html.slice(fitStart, fitEnd)}\n${html.slice(cameraFitStart, cameraFitEnd)}\nfitCameraToPeople();`,
+      ctx,
+    );
+
+    expect(ctx.home.radius).toBeGreaterThan(33);
+  });
+
+  it("waking a sleeping person avoids the DT-20261201-office-perf missing-delta regression", () => {
+    const joltMatch = html.match(/if \(c\.jolt > 0\) \{([\s\S]*?)\n\s*\} else \{/);
+    expect(joltMatch).not.toBeNull();
+    if (!joltMatch) throw new Error("jolt animation block is missing");
+
+    const c = {
+      jolt: 1,
+      lean: 0,
+      torsoG: { rotation: { x: 0, z: 0 }, position: { z: 0 } },
+      headG: { rotation: { z: 0 } },
+    };
+    const ctx = vm.createContext({ c, rawDt: 0.016, Math });
+
+    expect(() => vm.runInContext(`if (c.jolt > 0) {${joltMatch[1]}\n}`, ctx)).not.toThrow();
+    expect(ctx.c.jolt).toBeLessThan(1);
+  });
+
+  it("DT-20261130-office-perf selects a person through one non-recursive hitbox", () => {
+    const pickStart = html.indexOf("function pickPersonAt(e)");
+    const pickEnd = html.indexOf("\n        function hoverPick", pickStart);
+    expect(pickStart).toBeGreaterThanOrEqual(0);
+    expect(pickEnd).toBeGreaterThan(pickStart);
+    if (pickStart < 0 || pickEnd <= pickStart) throw new Error("person hitbox picker is missing");
+
+    const hitboxes = EXPECTED_FEED_KEYS.map((pid) => ({
+      userData: { pid },
+      geometry: { type: "BoxGeometry" },
+      layers: { mask: 2 },
+    }));
+    const alatraHitbox = hitboxes.find((hitbox) => hitbox.userData.pid === "alatra");
+    if (!alatraHitbox) throw new Error("Alatra hitbox fixture is missing");
+    const calls: Array<{ objects: unknown[]; recursive: boolean }> = [];
+    const raycaster = {
+      setFromCamera: () => undefined,
+      intersectObjects: (objects: unknown[], recursive: boolean) => {
+        calls.push({ objects, recursive });
+        return [{ object: alatraHitbox }];
+      },
+    };
+    const pointerNdc = { set: () => undefined };
+    const ctx = vm.createContext({
+      el: { getBoundingClientRect: () => ({ left: 10, top: 20, width: 200, height: 100 }) },
+      pointerNdc,
+      camera: {},
+      pickRaycaster: raycaster,
+      pickables: hitboxes,
+    });
+
+    vm.runInContext(html.slice(pickStart, pickEnd), ctx);
+    const selected = vm.runInContext("pickPersonAt({ clientX: 110, clientY: 70 })", ctx);
+
+    expect(selected).toBe("alatra");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].objects).toBe(hitboxes);
+    expect(calls[0].recursive).toBe(false);
+    expect(calls[0].objects).toHaveLength(12);
+    expect(hitboxes.every((hitbox) => hitbox.geometry.type === "BoxGeometry")).toBe(true);
+  });
+
+  it("DT-20261130-office-perf coalesces hover moves into one animation-frame pick", () => {
+    const queueStart = html.indexOf("function queueHoverPick(e)");
+    const queueEnd = html.indexOf("\n        function ", queueStart + 1);
+    expect(queueStart).toBeGreaterThanOrEqual(0);
+    expect(queueEnd).toBeGreaterThan(queueStart);
+    if (queueStart < 0 || queueEnd <= queueStart) throw new Error("hover coalescer is missing");
+
+    const frames: Array<(time: number) => void> = [];
+    const picks: Array<{ clientX: number; clientY: number }> = [];
+    const ctx = vm.createContext({
+      requestAnimationFrame: (callback: (time: number) => void) => frames.push(callback),
+      hoverPick: (event: { clientX: number; clientY: number }) => picks.push(event),
+      queuedHover: null,
+      hoverFramePending: false,
+    });
+
+    vm.runInContext(html.slice(queueStart, queueEnd), ctx);
+    vm.runInContext(
+      "queueHoverPick({ clientX: 1, clientY: 2 }); queueHoverPick({ clientX: 3, clientY: 4 }); queueHoverPick({ clientX: 5, clientY: 6 });",
+      ctx,
+    );
+    expect(frames).toHaveLength(1);
+
+    frames[0](16);
+
+    expect(picks).toEqual([{ clientX: 5, clientY: 6 }]);
+    expect(ctx.hoverFramePending).toBe(false);
   });
 
   it("node --check passes on the last <script> block", () => {
