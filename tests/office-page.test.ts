@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import vm from "node:vm";
 import { gzipSync } from "node:zlib";
+import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 import nextConfig from "../next.config.mjs";
 import robots from "../src/app/robots";
@@ -30,6 +31,130 @@ function parsePeopleFromHtml(html: string): any[] {
   const pCode = html.slice(pStart, pEnd);
   const ctx = vm.createContext({ Math });
   return vm.runInContext(pCode + "; PEOPLE;", ctx);
+}
+
+function createOfficeFrameHarness() {
+  const html = readFileSync("public/office/index.html", "utf8");
+  const layoutStart = html.indexOf("function layoutIfNeeded()");
+  const layoutEnd = html.indexOf("\n        /* ----- resize ----- */", layoutStart);
+  const frameStart = html.indexOf("function scheduleFrame()");
+  const visibilityStart = html.indexOf('document.addEventListener("visibilitychange", function () {', frameStart);
+  const visibilityEnd = html.indexOf("\n        scheduleFrame();", visibilityStart);
+  if ([layoutStart, frameStart, visibilityStart].some((index) => index < 0) ||
+      layoutEnd <= layoutStart || visibilityEnd <= visibilityStart) {
+    throw new Error("office frame scheduling or overlay layout is missing");
+  }
+
+  const callbacks: Array<() => void> = [];
+  const listeners: Record<string, () => void> = {};
+  const events: string[] = [];
+  const person = { name: "person" };
+  const activePos = { person: { hx: 0, hy: 2, hz: -1, fx: 0, fz: 0 } };
+  const cur = { theta: 0, phi: 0.8, radius: 33, tx: 0, ty: 0, tz: 0 };
+  const goal = { ...cur };
+  const lastLayoutCamera = { ...cur };
+  const lastLayoutPeople = { person: { ...activePos.person } };
+  const ctx = vm.createContext({
+    document: {
+      hidden: false,
+      addEventListener: (name: string, listener: () => void) => { listeners[name] = listener; },
+    },
+    window: { setTimeout: () => undefined },
+    requestAnimationFrame: (callback: () => void) => callbacks.push(callback),
+    frameScheduled: false,
+    frameNo: 0,
+    animationClock: { getDelta: () => 0.01, elapsedTime: 1 },
+    subAcc: 0,
+    SUB_DT: 1 / 60,
+    updateLife: () => undefined,
+    updatePickablePositions: () => undefined,
+    updateMonitorGlow: () => undefined,
+    glbTick: () => undefined,
+    O: { PEOPLE: [person], sim: { person: { mode: "desk" } }, getTracked: () => null },
+    activePos,
+    cur,
+    goal,
+    camera: { position: { set: () => undefined }, lookAt: () => undefined },
+    renderer: { render: () => events.push("render") },
+    scene: {},
+    REDUCED: true,
+    modelLoadingStarted: true,
+    layoutDirty: false,
+    lastLayoutAt: 0,
+    lastLayoutCamera,
+    lastLayoutPeople,
+    layoutOverlays: () => {
+      events.push("layout");
+      ctx.layoutDirty = false;
+      Object.assign(lastLayoutCamera, cur);
+      Object.assign(lastLayoutPeople.person, activePos.person);
+    },
+    reportFrameError: (error: unknown) => { throw error; },
+    Math,
+  });
+  vm.runInContext(
+    `${html.slice(layoutStart, layoutEnd)}\n` +
+      `${html.slice(frameStart, visibilityStart)}\n` +
+      `${html.slice(visibilityStart, visibilityEnd)}`,
+    ctx,
+  );
+
+  return {
+    callbacks,
+    ctx,
+    events,
+    listeners,
+    renderFrame() {
+      const callback = callbacks.shift();
+      if (!callback) throw new Error("no animation frame was scheduled");
+      callback();
+    },
+    scheduleFrame() {
+      vm.runInContext("scheduleFrame()", ctx);
+    },
+  };
+}
+
+function createOfficeOverlayRelaxationHarness() {
+  const html = readFileSync("public/office/index.html", "utf8");
+  const start = html.indexOf("var OVERLAY_GAP =");
+  const end = html.indexOf("\n        var layoutDirty", start);
+  if (start < 0 || end <= start) throw new Error("office overlay relaxation is missing");
+  const ctx = vm.createContext({ window: {}, Math });
+  vm.runInContext(html.slice(start, end), ctx);
+  return ctx;
+}
+
+function relaxOfficeOverlays(
+  anchors: Array<{ kind: string; name: string; ax: number; ay: number; w: number; h: number }>,
+  width: number,
+  height: number,
+  minTop: number,
+) {
+  const harness = createOfficeOverlayRelaxationHarness();
+  return vm.runInContext(
+    `const rects = ${JSON.stringify(anchors)}.map((rect) => ({ ...rect, cx: rect.ax, cy: rect.ay }));` +
+      `relaxOverlays(rects, ${width}, ${height}, ${minTop});` +
+      "({ rects, collisions: window.__labelCollisions });",
+    harness,
+  ) as {
+    rects: Array<{ kind: string; name: string; ax: number; ay: number; cx: number; cy: number; w: number; h: number }>;
+    collisions: number;
+  };
+}
+
+function createOfficeRelaxStream(width: number, height: number, minTop: number) {
+  const harness = createOfficeOverlayRelaxationHarness();
+  return (anchors: Array<{ kind: string; name: string; ax: number; ay: number; w: number; h: number }>) =>
+    vm.runInContext(
+      "(() => { const rects = " + JSON.stringify(anchors) + ".map((rect) => ({ ...rect, cx: rect.ax, cy: rect.ay }));" +
+        `relaxOverlays(rects, ${width}, ${height}, ${minTop});` +
+        "return { rects, collisions: window.__labelCollisions }; })();",
+      harness,
+    ) as {
+      rects: Array<{ kind: string; name: string; ax: number; ay: number; cx: number; cy: number; w: number; h: number }>;
+      collisions: number;
+    };
 }
 
 function officeLoaderCode(html: string): string {
@@ -213,6 +338,346 @@ describe("DT-20261130-office-redesign: routing, rewrites, and headers config", (
 describe("DT-20261130-office-redesign: office page contract & 3D redesign verification", () => {
   const html = readFileSync("public/office/index.html", "utf8");
   const PEOPLE = parsePeopleFromHtml(html);
+
+  it("lays out overlays after the render on the same frame as a tiny camera move", () => {
+    const harness = createOfficeFrameHarness();
+    harness.ctx.goal.theta = 0.001;
+    harness.scheduleFrame();
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render", "layout"]);
+  });
+
+  it("skips overlay layout while the camera and people remain idle", () => {
+    const harness = createOfficeFrameHarness();
+    harness.scheduleFrame();
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render"]);
+  });
+
+  it("hides status pills and compacts desk plates at 500px height or less", () => {
+    const style = html.match(/<style[^>]*>([\s\S]*?)<\/style>/);
+    expect(style).not.toBeNull();
+    if (!style) throw new Error("office page styles are missing");
+
+    const css = postcss.parse(style[1]);
+    const shortViewport = css.nodes.find(
+      (node) => node.type === "atrule" && node.name === "media" && node.params === "(max-height: 500px)",
+    );
+    expect(shortViewport).toBeDefined();
+    if (!shortViewport || !("nodes" in shortViewport)) throw new Error("short-viewport overlay styles are missing");
+
+    const shortNodes = shortViewport.nodes ?? [];
+    const declarations = (selector: string) => {
+      const rule = shortNodes.find((node) => node.type === "rule" && node.selector === selector);
+      if (!rule || !("nodes" in rule)) return [];
+      return (rule.nodes ?? [])
+        .filter((node) => node.type === "decl")
+        .map((node) => [node.prop, node.value]);
+    };
+
+    expect(declarations(".person-label")).toContainEqual(["display", "none"]);
+    expect(declarations(".desk-plate")).toContainEqual(["font-size", "8px"]);
+    expect(declarations(".desk-plate")).toContainEqual(["padding", "1px 4px"]);
+  });
+
+  it("lets taps pass through the informational toast to the person underneath", () => {
+    const style = html.match(/<style[^>]*>([\s\S]*?)<\/style>/);
+    expect(style).not.toBeNull();
+    if (!style) throw new Error("office page styles are missing");
+
+    const css = postcss.parse(style[1]);
+    const toastRule = css.nodes.find((node) => node.type === "rule" && node.selector === ".toast");
+    expect(toastRule).toBeDefined();
+    if (!toastRule || !("nodes" in toastRule)) throw new Error("toast styles are missing");
+
+    const declarations = (toastRule.nodes ?? [])
+      .filter((node) => node.type === "decl")
+      .map((node) => [node.prop, node.value]);
+    expect(declarations).toContainEqual(["pointer-events", "none"]);
+  });
+
+  it("reports clustered portrait collisions instead of moving overlays past their leashes", () => {
+    const anchors = Array.from({ length: 12 }, (_, index) => {
+      const x = 195 + ((index % 3) - 1) * 12;
+      const y = 110 + index * 24;
+      return [
+        { kind: "plate", name: `person-${index}`, ax: x, ay: y, w: 80, h: 18 },
+        { kind: "pill", name: `person-${index}`, ax: x, ay: y - 18, w: 106, h: 21 },
+      ];
+    }).flat();
+    const result = relaxOfficeOverlays(anchors, 390, 844, 65);
+    const outsideLeash = result.rects.some((rect) => {
+      const leash = rect.kind === "plate" ? 56 : 70;
+      return Math.max(Math.abs(rect.cx - rect.ax), Math.abs(rect.cy - rect.ay)) > leash;
+    });
+
+    expect(result.collisions).toBeGreaterThan(0);
+    expect(outsideLeash).toBe(false);
+  });
+
+  it("pins portrait status pills to their anchor per D-0377 while keeping separated overlays clear within leashes", () => {
+    const portrait = relaxOfficeOverlays([
+      { kind: "plate", name: "person-a", ax: 100, ay: 180, w: 80, h: 18 },
+      { kind: "pill", name: "person-a", ax: 100, ay: 162, w: 106, h: 21 },
+      { kind: "plate", name: "person-b", ax: 100, ay: 184, w: 80, h: 18 },
+      { kind: "pill", name: "person-b", ax: 290, ay: 422, w: 106, h: 21 },
+    ], 390, 844, 65);
+    const portraitPills = portrait.rects.filter((rect) => rect.kind === "pill");
+    const portraitPlates = portrait.rects.filter((rect) => rect.kind === "plate");
+    expect(portraitPills.every((rect) => rect.cx === rect.ax && rect.cy === rect.ay)).toBe(true);
+    const plateGapY = Math.abs(portraitPlates[0].cy - portraitPlates[1].cy) - portraitPlates[0].h;
+    expect(plateGapY).toBeGreaterThanOrEqual(5);
+
+    const desktop = relaxOfficeOverlays([
+      { kind: "plate", name: "person-a", ax: 200, ay: 220, w: 80, h: 18 },
+      { kind: "pill", name: "person-a", ax: 200, ay: 202, w: 106, h: 21 },
+      { kind: "plate", name: "person-b", ax: 600, ay: 460, w: 80, h: 18 },
+      { kind: "pill", name: "person-b", ax: 600, ay: 442, w: 106, h: 21 },
+    ], 1440, 900, 65);
+    const outsideLeash = desktop.rects.some((rect) => {
+      const leash = rect.kind === "plate" ? 56 : 70;
+      return Math.max(Math.abs(rect.cx - rect.ax), Math.abs(rect.cy - rect.ay)) > leash;
+    });
+
+    expect(desktop.collisions).toBe(0);
+    expect(outsideLeash).toBe(false);
+  });
+
+  it("slew-limits label offsets so a slow drag never flips a slot in one frame", () => {
+    const base = Array.from({ length: 12 }, (_, index) => {
+      const x = 195 + ((index % 3) - 1) * 12;
+      const y = 110 + index * 24;
+      return [
+        { kind: "plate", name: `person-${index}`, ax: x, ay: y, w: 80, h: 18 },
+        { kind: "pill", name: `person-${index}`, ax: x, ay: y - 18, w: 106, h: 21 },
+      ];
+    }).flat();
+    const step = createOfficeRelaxStream(390, 844, 65);
+    let previous: Record<string, { x: number; y: number }> = {};
+    let maxChange = 0;
+    let samples = 0;
+
+    for (let frame = 0; frame < 24; frame++) {
+      const anchors = base.map((rect) => ({
+        ...rect,
+        ax: rect.ax + frame * 1.2,
+        ay: rect.ay + Math.sin(frame / 7) * 3,
+      }));
+      const result = step(anchors);
+      const current: Record<string, { x: number; y: number }> = {};
+      for (const rect of result.rects) {
+        const key = `${rect.kind}|${rect.name}`;
+        current[key] = { x: rect.cx - rect.ax, y: rect.cy - rect.ay };
+        const before = previous[key];
+        if (!before) continue;
+        maxChange = Math.max(maxChange, Math.hypot(current[key].x - before.x, current[key].y - before.y));
+        samples++;
+      }
+      previous = current;
+    }
+
+    expect(samples).toBeGreaterThan(400);
+    expect(maxChange).toBeLessThanOrEqual(8);
+  });
+
+  it("returns a displaced label cleanly to offset 0 at the slew rate within 20 frames once its anchor is free", () => {
+    const step = createOfficeRelaxStream(390, 844, 65);
+    let settled = step([
+      { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
+      { kind: "plate", name: "blocker", ax: 195, ay: 402, w: 80, h: 18 },
+    ]);
+    for (let f = 0; f < 10; f++) {
+      settled = step([
+        { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
+        { kind: "plate", name: "blocker", ax: 195, ay: 402, w: 80, h: 18 },
+      ]);
+    }
+    const displaced = settled.rects
+      .map((rect) => ({ rect, offset: Math.hypot(rect.cx - rect.ax, rect.cy - rect.ay) }))
+      .sort((a, b) => b.offset - a.offset)[0];
+    expect(displaced.offset).toBeGreaterThan(0);
+    const name = displaced.rect.name;
+
+    // Blocker leaves: mover/displaced anchor spot (0, 0) is free again.
+    let offsetAfter = displaced.offset;
+    for (let f = 1; f <= 20; f++) {
+      const next = step([
+        { kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 },
+        { kind: "plate", name: "blocker", ax: 195, ay: 620, w: 80, h: 18 },
+      ]);
+      const after = next.rects.find((rect) => rect.name === name)!;
+      offsetAfter = Math.hypot(after.cx - after.ax, after.cy - after.ay);
+      if (f === 1) expect(offsetAfter).toBeLessThan(displaced.offset);
+      if (offsetAfter === 0) break;
+    }
+
+    expect(offsetAfter).toBe(0);
+  });
+
+  it("keeps a held slot under sticky ownership when a wider or higher newcomer contests it", () => {
+    const step = createOfficeRelaxStream(390, 844, 65);
+    // z-owner establishes ownership on (195, 400) while a-newcomer is separated elsewhere.
+    const first = step([
+      { kind: "plate", name: "z-owner", ax: 195, ay: 400, w: 80, h: 18 },
+      { kind: "plate", name: "a-newcomer", ax: 195, ay: 560, w: 120, h: 18 },
+    ]);
+    expect(first.collisions).toBe(0);
+    const ownerFirst = first.rects.find((rect) => rect.name === "z-owner")!;
+    expect(Math.hypot(ownerFirst.cx - ownerFirst.ax, ownerFirst.cy - ownerFirst.ay)).toBe(0);
+
+    // a-newcomer moves onto z-owner's spot with larger area and smaller ay; z-owner must keep offset 0.
+    const contested = step([
+      { kind: "plate", name: "a-newcomer", ax: 195, ay: 396, w: 120, h: 18 },
+      { kind: "plate", name: "z-owner", ax: 195, ay: 400, w: 80, h: 18 },
+    ]);
+    const ownerAfter = contested.rects.find((rect) => rect.name === "z-owner")!;
+    const newcomerAfter = contested.rects.find((rect) => rect.name === "a-newcomer")!;
+    expect(Math.hypot(ownerAfter.cx - ownerAfter.ax, ownerAfter.cy - ownerAfter.ay)).toBe(0);
+    expect(Math.hypot(newcomerAfter.cx - newcomerAfter.ax, newcomerAfter.cy - newcomerAfter.ay)).toBeGreaterThan(0);
+
+    // Desktop status pills also keep sticky ownership when wider newcomers contest them.
+    const desktopStep = createOfficeRelaxStream(1440, 900, 65);
+    desktopStep([
+      { kind: "pill", name: "z-owner", ax: 400, ay: 400, w: 96, h: 21 },
+      { kind: "pill", name: "a-newcomer", ax: 400, ay: 560, w: 120, h: 21 },
+    ]);
+    const desktopContested = desktopStep([
+      { kind: "pill", name: "a-newcomer", ax: 400, ay: 396, w: 120, h: 21 },
+      { kind: "pill", name: "z-owner", ax: 400, ay: 400, w: 96, h: 21 },
+    ]);
+    const deskOwner = desktopContested.rects.find((rect) => rect.name === "z-owner")!;
+    const deskNew = desktopContested.rects.find((rect) => rect.name === "a-newcomer")!;
+    expect(Math.hypot(deskOwner.cx - deskOwner.ax, deskOwner.cy - deskOwner.ay)).toBe(0);
+    expect(Math.hypot(deskNew.cx - deskNew.ax, deskNew.cy - deskNew.ay)).toBeGreaterThan(0);
+  });
+
+  it("holds a settled non-zero slot for at least 30 frames while anchor stays blocked until blocked itself", () => {
+    const step = createOfficeRelaxStream(390, 844, 65);
+    // anchor-blocker covers (195, 400); guard covers (195, 376) so mover settles at (0, +32..40).
+    // stationary-wall waits at (195, 500) as an established slot owner from frame 0.
+    const frame = (guardY: number, moverY: number, anchorY: number) => [
+      { kind: "plate", name: "anchor-blocker", ax: 195, ay: anchorY, w: 84, h: 18 },
+      { kind: "plate", name: "guard", ax: 195, ay: guardY, w: 84, h: 18 },
+      { kind: "plate", name: "stationary-wall", ax: 195, ay: 500, w: 84, h: 18 },
+      { kind: "plate", name: "mover", ax: 195, ay: moverY, w: 80, h: 18 },
+    ];
+    let last = step(frame(374, 400, 398));
+    for (let f = 1; f < 25; f++) last = step(frame(374, 400, 398));
+    const settled = last.rects.find((rect) => rect.name === "mover")!;
+    const settledDx = settled.cx - settled.ax;
+    const settledDy = settled.cy - settled.ay;
+    expect(Math.hypot(settledDx, settledDy)).toBeGreaterThan(0);
+
+    // Even once guard clears (opening a closer slot above), anchor stays blocked so mover holds >= 30 frames.
+    for (let f = 0; f < 35; f++) {
+      const next = step(frame(700, 400, 398));
+      const m = next.rects.find((rect) => rect.name === "mover")!;
+      expect(m.cx - m.ax).toBeCloseTo(settledDx, 4);
+      expect(m.cy - m.ay).toBeCloseTo(settledDy, 4);
+    }
+
+    // Moving mover onto stationary-wall forces its held slot to collide with an established holder -> leaves early.
+    const nextMoverY = 500 - settledDy;
+    const evicted = step(frame(700, nextMoverY, nextMoverY - 2));
+    const movedOut = evicted.rects.find((rect) => rect.name === "mover")!;
+    expect(Math.hypot((movedOut.cx - movedOut.ax) - settledDx, (movedOut.cy - movedOut.ay) - settledDy)).toBeGreaterThan(0);
+  });
+
+  it("evicts an offset outside the leash in the hysteresis keep-condition even when that slot does not collide", () => {
+    const harness = createOfficeOverlayRelaxationHarness();
+    vm.runInContext('overlayOffsets["plate|mover"] = { dx: 64, dy: 0 };', harness);
+    const result = vm.runInContext(
+      '(() => { const rects = [' +
+        '{ kind: "plate", name: "blocker", ax: 195, ay: 400, w: 80, h: 18 },' +
+        '{ kind: "plate", name: "mover", ax: 195, ay: 400, w: 80, h: 18 }' +
+      '].map((r) => ({ ...r, cx: r.ax, cy: r.ay }));' +
+      'relaxOverlays(rects, 390, 844, 65); return rects; })();',
+      harness,
+    ) as Array<{ name: string; ax: number; cx: number }>;
+    const mover = result.find((rect) => rect.name === "mover")!;
+    expect(Math.abs(mover.cx - mover.ax)).toBeLessThan(64);
+  });
+
+  it("snaps stored offsets away on resize and on the short-viewport mode switch", () => {
+    const html = readFileSync("public/office/index.html", "utf8");
+    const switchReset = /if \(shortMode !== lastOverlayShortMode\) \{\s*lastOverlayShortMode = shortMode;\s*resetOverlayOffsets\(\);/.test(html);
+    const resizeReset = /camera\.updateProjectionMatrix\(\);\s*fitCameraToPeople\(\);\s*resetOverlayOffsets\(\);/.test(html);
+
+    expect({ switchReset, resizeReset }).toEqual({ switchReset: true, resizeReset: true });
+  });
+
+  it("caps every overlay offset at its leash even when its anchor leaves the viewport", () => {
+    const anchors = [
+      { kind: "plate", name: "edge", ax: -40, ay: 300, w: 80, h: 18 },
+      { kind: "plate", name: "other", ax: 120, ay: 300, w: 80, h: 18 },
+    ];
+    const result = relaxOfficeOverlays(anchors, 390, 844, 65);
+    const outsideLeash = result.rects.some((rect) => {
+      const leash = rect.kind === "plate" ? 56 : 70;
+      return Math.max(Math.abs(rect.cx - rect.ax), Math.abs(rect.cy - rect.ay)) > leash;
+    });
+
+    expect(outsideLeash).toBe(false);
+  });
+
+  it("keeps the full overlay gap between a nearly-touching pair", () => {
+    const anchors = [
+      { kind: "plate", name: "person-a", ax: 195, ay: 400, w: 80, h: 18 },
+      { kind: "plate", name: "person-b", ax: 195, ay: 404, w: 80, h: 18 },
+    ];
+    const result = relaxOfficeOverlays(anchors, 390, 844, 65);
+    const [a, b] = result.rects;
+    const gapY = Math.abs(a.cy - b.cy) - (a.h + b.h) / 2;
+
+    expect(result.collisions).toBe(0);
+    expect(gapY).toBeGreaterThanOrEqual(5);
+  });
+
+  it("lays out overlays on the first frame after tab return even with no camera or people change", () => {
+    const harness = createOfficeFrameHarness();
+    harness.scheduleFrame();
+    harness.renderFrame();
+    expect(harness.events).toEqual(["render"]);
+
+    harness.ctx.document.hidden = true;
+    harness.ctx.document.hidden = false;
+    harness.listeners.visibilitychange();
+    expect(harness.callbacks).toHaveLength(1);
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render", "render", "layout"]);
+  });
+
+  it("lays out overlays on the same frame as a person anchor moves", () => {
+    const harness = createOfficeFrameHarness();
+    harness.ctx.activePos.person.hx = 0.01;
+    harness.scheduleFrame();
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render", "layout"]);
+  });
+
+  it("pauses hidden frames and lays out labels on the first frame after tab return", () => {
+    const harness = createOfficeFrameHarness();
+    harness.scheduleFrame();
+    harness.ctx.document.hidden = true;
+    harness.renderFrame();
+    expect(harness.events).toEqual([]);
+    expect(harness.callbacks).toHaveLength(0);
+
+    harness.scheduleFrame();
+    expect(harness.callbacks).toHaveLength(0);
+
+    harness.ctx.document.hidden = false;
+    harness.listeners.visibilitychange();
+    harness.ctx.goal.theta = 0.001;
+    expect(harness.callbacks).toHaveLength(1);
+    harness.renderFrame();
+
+    expect(harness.events).toEqual(["render", "layout"]);
+  });
 
   it("the 12 feed keys are in PEOPLE", () => {
     for (const key of EXPECTED_FEED_KEYS) {
@@ -651,6 +1116,48 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     );
 
     expect(ctx.home.radius).toBeGreaterThan(33);
+  });
+
+  it("expands short-viewport radius for the fixed header bar (header-aware fit)", () => {
+    const fitStart = html.indexOf("function fitOfficeCameraDistance(");
+    const fitEnd = html.indexOf("\n        function fitRadius", fitStart);
+    const cameraFitStart = html.indexOf("function fitCameraToPeople()");
+    const cameraFitEnd = html.indexOf("\n        var el = renderer.domElement;", cameraFitStart);
+    expect(fitStart).toBeGreaterThanOrEqual(0);
+    expect(cameraFitStart).toBeGreaterThanOrEqual(0);
+
+    class Vector3 {
+      constructor(public x: number, public y: number, public z: number) {}
+      sub(other: Vector3) { this.x -= other.x; this.y -= other.y; this.z -= other.z; return this; }
+      dot(other: Vector3) { return this.x * other.x + this.y * other.y + this.z * other.z; }
+    }
+    const baseCtx = vm.createContext({
+      Math,
+      THREE: { Vector3 },
+      O: { PEOPLE: [{ name: "edge" }] },
+      activePos: { edge: { hx: 0, hy: 8.0, hz: -15.0 } },
+      camera: { aspect: 844 / 390, fov: 45 },
+      goal: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      home: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      chairWorld: () => { throw new Error("active anchor fixture should be used"); },
+    });
+    vm.runInContext(`${html.slice(fitStart, fitEnd)}\n${html.slice(cameraFitStart, cameraFitEnd)}\nfitCameraToPeople();`, baseCtx);
+
+    const shortCtx = vm.createContext({
+      Math,
+      THREE: { Vector3 },
+      O: { PEOPLE: [{ name: "edge" }] },
+      activePos: { edge: { hx: 0, hy: 8.0, hz: -15.0 } },
+      camera: { aspect: 844 / 390, fov: 45 },
+      goal: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      home: { theta: 0.72, phi: 0.86, radius: 33, tx: 0, ty: 0, tz: -0.6 },
+      wrap: { clientHeight: 390, getBoundingClientRect: () => ({ top: 0 }) },
+      document: { querySelector: () => ({ getBoundingClientRect: () => ({ bottom: 61 }) }) },
+      chairWorld: () => { throw new Error("active anchor fixture should be used"); },
+    });
+    vm.runInContext(`${html.slice(fitStart, fitEnd)}\n${html.slice(cameraFitStart, cameraFitEnd)}\nfitCameraToPeople();`, shortCtx);
+
+    expect(shortCtx.goal.radius).toBeGreaterThan(baseCtx.goal.radius);
   });
 
   it("waking a sleeping person avoids the DT-20261201-office-perf missing-delta regression", () => {

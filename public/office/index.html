@@ -219,6 +219,10 @@
         overflow: hidden;
         text-overflow: ellipsis;
         box-shadow: 0 10px 24px rgba(15, 58, 69, .22);
+        /* informational only: never swallow a tap meant for a person
+           underneath, especially in the short landscape layout where
+           the toast can sit over the desks (D-0373). */
+        pointer-events: none;
       }
       .toast[hidden] { display: none; }
       .log-panel {
@@ -286,6 +290,10 @@
         /* hint is hidden on mobile: bar goes back to the bottom, compact */
         .presets-bar { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 3px; }
         .presets-bar button { font-size: 11.5px; padding: 5px 8px; }
+      }
+      @media (max-height: 500px) {
+        .person-label { display: none !important; }
+        .desk-plate { font-size: 8px !important; padding: 1px 4px !important; line-height: 1.15; }
       }
       .desk-plate.hovered {
         background: #C8963E;
@@ -3237,12 +3245,29 @@
                 depth: relative.dot(towardCamera)
               };
             });
-            return fitOfficeCameraDistance(
+            var distance = fitOfficeCameraDistance(
               viewOffsets,
               camera.aspect,
               camera.fov * Math.PI / 180,
               33
             );
+            /* On a short viewport the fixed top header bar covers the
+               first rows; shrink the usable vertical NDC band by the
+               header height so all anchors (heads/bodies) fit below it. */
+            var viewH = (typeof wrap !== "undefined" && wrap && wrap.clientHeight) || 0;
+            if (viewH > 0 && viewH <= 500) {
+              var barEl = document.querySelector(".entrance");
+              var headerBottom = barEl
+                ? Math.max(0, barEl.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top)
+                : 0;
+              /* +10 keeps the tallest head clear of the bar, not just its centre. */
+              var band = Math.max(0.45, 1 - (2 * (headerBottom + 10)) / viewH);
+              var tanHalfFov = Math.tan(camera.fov * Math.PI / 360);
+              viewOffsets.forEach(function (offset) {
+                distance = Math.max(distance, offset.depth + Math.abs(offset.y) / (tanHalfFov * band));
+              });
+            }
+            return distance;
           }
           goal.radius = fitView(goal);
           home.radius = fitView(home);
@@ -3415,10 +3440,11 @@
            (3) every visible overlay — desk plate, status pill,
            walking name pill, room tag, speech bubble — is measured
            live every frame (never assumed sizes, so a font or text
-           change cannot break it) and relaxed together until no two
-           rects even touch: at least 8px of clear air between any
-           pair, at any viewport size, while walking, and while
-           zoomed. Plates move least so they stay on their desk front;
+           change cannot break it) and relaxed together toward at least
+           OVERLAY_GAP of clear air, without moving any label beyond its
+           leash. When spacing and leashes conflict, the remaining pairs
+           are exposed in diagnostics instead of moving a label farther.
+           Plates move least so they stay on their desk front;
            transient speech bubbles move most. Nothing is truncated:
            labels keep white-space: nowrap and their full measured
            width. ----- */
@@ -3427,7 +3453,7 @@
           plate:  { w: 0.6, max: 56 },
           pill:   { w: 1.0, max: 70 },
           walk:   { w: 1.0, max: 44 },
-          tag:    { w: 0.5, max: 18 },
+          tag:    { w: 1.5, max: 18 },
           speech: { w: 2.0, max: 140 }
         };
         /* Checkerboard stagger for desk nameplates: alternate plates
@@ -3445,93 +3471,216 @@
           "Code Reviewer": -7, "QA Engineer": 7, "UI/UX Designer": -7,
           "Provider Analyst": -7
         };
-        /* Move one rect along one axis, respecting its leash to its
-           anchor and the viewport; returns how far it actually moved. */
-        function moveCapped(r, axis, delta, capped, W, H, minTop) {
-          if (!delta) return 0;
-          var anchor = axis === "x" ? r.ax : r.ay;
-          var cur = axis === "x" ? r.cx : r.cy;
-          var after = cur + delta;
-          if (capped) {
-            var max = OVERLAY_LEASH[r.kind].max;
-            after = Math.max(anchor - max, Math.min(after, anchor + max));
-          }
-          var half = (axis === "x" ? r.w : r.h) / 2;
-          var lo = axis === "x" ? half + 4 : half + minTop;
-          var hi = (axis === "x" ? W : H) - half - 4;
-          after = Math.max(lo, Math.min(after, hi));
-          if (axis === "x") r.cx = after; else r.cy = after;
-          return after - cur;
-        }
-        /* Push two overlapping rects apart along the axis of least
-           penetration, splitting the move by weight; the partner takes
-           up the slack when one side hits its leash. Returns -1 when
-           the pair does not collide, else how far anything moved. */
-        function separatePair(A, B, capped, W, H, minTop) {
-          var ox = (A.w + B.w) / 2 + OVERLAY_GAP - Math.abs(A.cx - B.cx);
-          if (ox <= 0) return -1;
-          var oy = (A.h + B.h) / 2 + OVERLAY_GAP - Math.abs(A.cy - B.cy);
-          if (oy <= 0) return -1;
-          var wa = OVERLAY_LEASH[A.kind].w, wb = OVERLAY_LEASH[B.kind].w;
-          var axis, dir, amount;
-          if (ox < oy) { axis = "x"; amount = ox; dir = (A.cx <= B.cx) ? -1 : 1; }
-          else { axis = "y"; amount = oy; dir = (A.cy <= B.cy) ? -1 : 1; }
-          var shareA = amount * (wb / (wa + wb));
-          var shareB = amount - shareA;
-          var movedA = moveCapped(A, axis, dir * shareA, capped, W, H, minTop);
-          var movedB = moveCapped(B, axis, -dir * shareB, capped, W, H, minTop);
-          var moved = Math.abs(movedA) + Math.abs(movedB);
-          var shortA = shareA - Math.abs(movedA);
-          var shortB = shareB - Math.abs(movedB);
-          if (shortA > 0.01) moved += Math.abs(moveCapped(B, axis, -dir * shortA, capped, W, H, minTop));
-          if (shortB > 0.01) moved += Math.abs(moveCapped(A, axis, dir * shortB, capped, W, H, minTop));
-          return moved;
+        /* Temporal stability: the pass above is stateless, so with two
+           labels fighting for the same slot the loser flips between
+           slots as soon as the winner starts or stops blocking it — the
+           label jumps 100+ px while the person under it moves 1-2 px
+           (Megz: "labels don't stay glued"). Every overlay now keeps the
+           offset it had from its anchor last frame and keeps it while it
+           still collides with nothing (hysteresis); a new search only
+           runs once that slot is blocked, and the move toward it is
+           slew-limited to OVERLAY_SLEW px per frame. Offset 0 (pure
+           anchor) wins whenever the anchor spot is free, so the label
+           rides its person exactly during rotation. */
+        var OVERLAY_SLEW = 3;
+        var OVERLAY_MIN_HOLD = 30;
+        var overlayOffsets = {};
+        var nextOverlaySeq = 1;
+        var lastOverlayShortMode = null;
+        var lastOverlayPeopleKey = "";
+        function resetOverlayOffsets() {
+          overlayOffsets = {};
+          nextOverlaySeq = 1;
         }
         function relaxOverlays(rects, W, H, minTop) {
-          function clampRect(r) {
-            var hw = r.w / 2, hh = r.h / 2;
-            r.cx = Math.max(hw + 4, Math.min(r.cx, W - hw - 4));
-            r.cy = Math.max(hh + minTop, Math.min(r.cy, H - hh - 4));
+          var requiredGap = OVERLAY_GAP + 1;
+          var placed = [];
+          var step = 8;
+
+          function clamp(value, lower, upper) {
+            return Math.max(lower, Math.min(value, upper));
           }
-          rects.forEach(clampRect);
-          var passes = [
-            { capped: true, maxIter: 60 },   /* leashed: labels stay near their anchors */
-            { capped: false, maxIter: 120 }  /* safety net, leashes off: separation is guaranteed */
-          ];
-          passes.forEach(function (pass) {
-            var stuck = 0;
-            for (var iter = 0; iter < pass.maxIter; iter++) {
-              var collisions = 0, moved = 0;
-              for (var i = 0; i < rects.length; i++) {
-                for (var j = i + 1; j < rects.length; j++) {
-                  var m = separatePair(rects[i], rects[j], pass.capped, W, H, minTop);
-                  if (m >= 0) { collisions++; moved += m; }
-                }
-              }
-              if (collisions === 0) return;
-              if (moved < 0.01) { stuck++; if (stuck >= 2) return; } else stuck = 0;
+          function fitsWithGap(rect, cx, cy, minGap) {
+            for (var i = 0; i < placed.length; i++) {
+              var other = placed[i];
+              var gapX = Math.abs(cx - other.cx) - (rect.w + other.w) / 2;
+              var gapY = Math.abs(cy - other.cy) - (rect.h + other.h) / 2;
+              if (gapX < minGap && gapY < minGap) return false;
             }
+            return true;
+          }
+          function fits(rect, cx, cy) {
+            return fitsWithGap(rect, cx, cy, requiredGap);
+          }
+          function findPosition(rect, leash, searchStep, minGap) {
+            var halfH = rect.h / 2;
+            var lowerY = halfH + minTop;
+            var anchorX = rect.ax;
+            var anchorY = rect.ay;
+            var maxOffset = leash;
+            var checkGap = minGap !== undefined ? minGap : requiredGap;
+
+            function candidate(dx, dy) {
+              var cx = anchorX + dx, cy = anchorY + dy;
+              if (cy < lowerY && anchorY >= lowerY) return null;
+              if (Math.abs(cx - rect.ax) > leash || Math.abs(cy - rect.ay) > leash) return null;
+              return fitsWithGap(rect, cx, cy, checkGap) ? { cx: cx, cy: cy } : null;
+            }
+
+            var position = candidate(0, 0);
+            if (position) return position;
+            for (var radius = searchStep; radius <= maxOffset; radius += searchStep) {
+              for (var dx = -radius; dx <= radius; dx += searchStep) {
+                position = candidate(dx, -radius) || candidate(dx, radius);
+                if (position) return position;
+              }
+              for (var dy = -radius + searchStep; dy < radius; dy += searchStep) {
+                position = candidate(-radius, dy) || candidate(radius, dy);
+                if (position) return position;
+              }
+            }
+            return null;
+          }
+
+          /* Place less movable labels first; sticky ownership keeps an
+             established slot owner ahead of any newcomer contesting its spot. */
+          var ordered = rects.slice().sort(function (a, b) {
+            var weight = OVERLAY_LEASH[a.kind].w - OVERLAY_LEASH[b.kind].w;
+            if (weight) return weight;
+            var pa = overlayOffsets[a.kind + "|" + a.name];
+            var pb = overlayOffsets[b.kind + "|" + b.name];
+            var hasA = pa ? 1 : 0, hasB = pb ? 1 : 0;
+            if (hasA !== hasB) return hasB - hasA;
+            if (pa && pb) {
+              var tax = pa.tx !== undefined ? pa.tx : pa.dx;
+              var tay = pa.ty !== undefined ? pa.ty : pa.dy;
+              var tbx = pb.tx !== undefined ? pb.tx : pb.dx;
+              var tby = pb.ty !== undefined ? pb.ty : pb.dy;
+              if (pa.lcx !== undefined && pb.lcx !== undefined) {
+                var shiftA = Math.hypot((a.ax + tax) - pa.lcx, (a.ay + tay) - pa.lcy);
+                var shiftB = Math.hypot((b.ax + tbx) - pb.lcx, (b.ay + tby) - pb.lcy);
+                if (Math.abs(shiftA - shiftB) > 8) return shiftA - shiftB;
+              }
+              var holdDiff = (pb.hold || 0) - (pa.hold || 0);
+              if (holdDiff) return holdDiff;
+              if (pa.seq && pb.seq && pa.seq !== pb.seq) return pa.seq - pb.seq;
+            }
+            var area = b.w * b.h - a.w * a.h;
+            if (area) return area;
+            return a.ay - b.ay || a.ax - b.ax || a.name.localeCompare(b.name);
           });
-          /* Diagnostics for verification: pairs still touching after
-             both passes (must be 0). */
+          var seen = {};
+          ordered.forEach(function (rect) {
+            var key = rect.kind + "|" + rect.name;
+            seen[key] = true;
+            var previous = overlayOffsets[key];
+            var seq = previous && previous.seq ? previous.seq : nextOverlaySeq++;
+            /* D-0377 fallback: on narrow portrait viewports, pin status pills directly
+               to their person anchor (no relax search, overlap allowed) while desk
+               plates keep full de-overlap relaxation. */
+            if (rect.kind === "pill" && W <= 500) {
+              rect.cx = rect.ax;
+              rect.cy = rect.ay;
+              overlayOffsets[key] = { dx: 0, dy: 0, tx: 0, ty: 0, hold: 1, seq: seq, lcx: rect.cx, lcy: rect.cy };
+              return;
+            }
+            var leash = OVERLAY_LEASH[rect.kind].max;
+            /* Offsets are measured from the raw anchor so the label rides
+               its person exactly; the viewport only bounds the search. */
+            var anchorX = rect.ax;
+            var anchorY = rect.ay;
+            var prevTx = previous ? (previous.tx !== undefined ? previous.tx : previous.dx) : 0;
+            var prevTy = previous ? (previous.ty !== undefined ? previous.ty : previous.dy) : 0;
+            var prevHold = previous ? (previous.hold || 0) : 0;
+            var target = null;
+            var hold = 0;
+
+            /* Anchor first: whenever offset 0 is free, ease back to it at the slew rate. */
+            var anchorOk = fits(rect, anchorX, anchorY);
+            if (anchorOk) {
+              target = { dx: 0, dy: 0 };
+              hold = (previous && prevTx === 0 && prevTy === 0) ? prevHold + 1 : 1;
+            } else if (previous) {
+              /* Sticky hold: keep the committed target slot while it stays valid,
+                 within its leash, and unobstructed (for at least OVERLAY_MIN_HOLD frames). */
+              var pcx = anchorX + prevTx, pcy = anchorY + prevTy;
+              var prevOk = Math.abs(pcx - rect.ax) <= leash && Math.abs(pcy - rect.ay) <= leash &&
+                fits(rect, pcx, pcy);
+              if (prevOk) {
+                target = { dx: prevTx, dy: prevTy };
+                hold = Math.abs(previous.dx - prevTx) < 0.01 && Math.abs(previous.dy - prevTy) < 0.01
+                  ? Math.min(OVERLAY_MIN_HOLD, prevHold + 1)
+                  : prevHold;
+              }
+            }
+            if (!target) {
+              var position = findPosition(rect, leash, step, requiredGap + 12) ||
+                findPosition(rect, leash, step, requiredGap) ||
+                findPosition(rect, leash, 1, requiredGap);
+              if (position) {
+                target = { dx: position.cx - anchorX, dy: position.cy - anchorY };
+              } else if (previous) {
+                target = {
+                  dx: clamp(previous.dx, -leash, leash),
+                  dy: clamp(previous.dy, -leash, leash)
+                };
+              } else {
+                target = { dx: 0, dy: 0 };
+              }
+              hold = 1;
+            }
+            var dx = target.dx, dy = target.dy;
+            if (previous) {
+              /* Slew-limit the change so a forced slot move slides instead of jumping. */
+              var ddx = target.dx - previous.dx, ddy = target.dy - previous.dy;
+              var dist = Math.sqrt(ddx * ddx + ddy * ddy);
+              if (dist > OVERLAY_SLEW) {
+                ddx *= OVERLAY_SLEW / dist;
+                ddy *= OVERLAY_SLEW / dist;
+              }
+              dx = previous.dx + ddx;
+              dy = previous.dy + ddy;
+            }
+            rect.cx = anchorX + dx;
+            rect.cy = anchorY + dy;
+            overlayOffsets[key] = { dx: dx, dy: dy, tx: target.dx, ty: target.dy, hold: hold, seq: seq, lcx: rect.cx, lcy: rect.cy };
+            placed.push(rect);
+          });
+          /* Drop offsets of overlays that left the scene, so a return is fresh. */
+          Object.keys(overlayOffsets).forEach(function (key) {
+            if (!seen[key]) delete overlayOffsets[key];
+          });
+
+          /* The extra pixel absorbs rounding; unresolved pairs stay visible here. */
           var left = 0;
           for (var a = 0; a < rects.length; a++) {
             for (var b = a + 1; b < rects.length; b++) {
-              var ox = (rects[a].w + rects[b].w) / 2 - Math.abs(rects[a].cx - rects[b].cx);
-              var oy = (rects[a].h + rects[b].h) / 2 - Math.abs(rects[a].cy - rects[b].cy);
-              if (ox > 0 && oy > 0) left++;
+              var gapX = Math.abs(rects[a].cx - rects[b].cx) - (rects[a].w + rects[b].w) / 2;
+              var gapY = Math.abs(rects[a].cy - rects[b].cy) - (rects[a].h + rects[b].h) / 2;
+              if (gapX < OVERLAY_GAP && gapY < OVERLAY_GAP) left++;
             }
           }
           window.__labelCollisions = left;
         }
         var layoutDirty = true;
-        var lastLayoutAt = 0;
         var lastLayoutCamera = null;
+        var lastLayoutPeople = null;
         function layoutOverlays() {
           var W = wrap.clientWidth, H = wrap.clientHeight;
           var wrapRect = wrap.getBoundingClientRect();
           var barEl = document.querySelector(".entrance");
           var minTop = barEl ? Math.max(30, barEl.getBoundingClientRect().bottom - wrapRect.top + 4) : 70;
+          /* Snap (no slew) when the short-viewport mode or the roster changes. */
+          var shortMode = H <= 500;
+          if (shortMode !== lastOverlayShortMode) {
+            lastOverlayShortMode = shortMode;
+            resetOverlayOffsets();
+          }
+          var peopleKey = O.PEOPLE.map(function (p) { return p.name; }).join("|");
+          if (peopleKey !== lastOverlayPeopleKey) {
+            lastOverlayPeopleKey = peopleKey;
+            resetOverlayOffsets();
+          }
           var rects = [];
           /* Measure every overlay live, every frame, before any
              transform is written — so the pass works off real boxes. */
@@ -3601,35 +3750,45 @@
             tag.style.display = "";
             addRect(tag, "tag", t.title, s.x, s.y + tag.offsetHeight / 2);
           });
-          /* One pass over ALL overlays: no two rects may touch. Every
-             overlay is written centred on its relaxed position, so the
-             same transform shape serves plates, pills, walk names, tags
-             and speech bubbles. */
+          /* Relax all visible overlays together; leashes bound every move. */
           relaxOverlays(rects, W, H, minTop);
           rects.forEach(function (r) {
             r.el.style.transform = "translate(" + r.cx.toFixed(1) + "px," + r.cy.toFixed(1) + "px) translate(-50%,-50%)";
           });
           O.positionBubble();
           layoutDirty = false;
-          lastLayoutAt = performance.now() / 1000;
           lastLayoutCamera = {
             theta: cur.theta, phi: cur.phi, radius: cur.radius,
             tx: cur.tx, ty: cur.ty, tz: cur.tz
           };
-        }
-        function layoutIfNeeded(t) {
-          var moved = !lastLayoutCamera ||
-            Math.abs(cur.theta - lastLayoutCamera.theta) > 0.002 ||
-            Math.abs(cur.phi - lastLayoutCamera.phi) > 0.002 ||
-            Math.abs(cur.radius - lastLayoutCamera.radius) > 0.02 ||
-            Math.abs(cur.tx - lastLayoutCamera.tx) > 0.02 ||
-            Math.abs(cur.ty - lastLayoutCamera.ty) > 0.02 ||
-            Math.abs(cur.tz - lastLayoutCamera.tz) > 0.02;
-          var peopleMoving = O.PEOPLE.some(function (p) {
-            return O.sim[p.name] && O.sim[p.name].mode !== "desk";
+          lastLayoutPeople = {};
+          O.PEOPLE.forEach(function (person) {
+            var ap = activePos[person.name];
+            if (ap) {
+              lastLayoutPeople[person.name] = {
+                hx: ap.hx, hy: ap.hy, hz: ap.hz, fx: ap.fx, fz: ap.fz
+              };
+            }
           });
-          if (!layoutDirty && !moved && !peopleMoving) return;
-          if (!layoutDirty && t - lastLayoutAt < (peopleMoving ? 0.08 : 0.06)) return;
+        }
+        function layoutIfNeeded() {
+          var cameraChanged = !lastLayoutCamera ||
+            cur.theta !== lastLayoutCamera.theta ||
+            cur.phi !== lastLayoutCamera.phi ||
+            cur.radius !== lastLayoutCamera.radius ||
+            cur.tx !== lastLayoutCamera.tx ||
+            cur.ty !== lastLayoutCamera.ty ||
+            cur.tz !== lastLayoutCamera.tz;
+          var peopleMoved = !lastLayoutPeople || O.PEOPLE.some(function (person) {
+            var current = activePos[person.name];
+            var previous = lastLayoutPeople[person.name];
+            return (!!current !== !!previous) || (current && previous && (
+              current.hx !== previous.hx || current.hy !== previous.hy ||
+              current.hz !== previous.hz || current.fx !== previous.fx ||
+              current.fz !== previous.fz
+            ));
+          });
+          if (!layoutDirty && !cameraChanged && !peopleMoved) return;
           layoutOverlays();
         }
 
@@ -3642,6 +3801,7 @@
           camera.aspect = w / h;
           camera.updateProjectionMatrix();
           fitCameraToPeople();
+          resetOverlayOffsets();
           layoutDirty = true;
         }
         window.addEventListener("resize", resize);
@@ -3853,7 +4013,7 @@
               });
             }
             renderer.render(scene, camera);
-            layoutIfNeeded(t);
+            layoutIfNeeded();
             if (!modelLoadingStarted) {
               modelLoadingStarted = true;
               window.setTimeout(initGLBModels, 100);
