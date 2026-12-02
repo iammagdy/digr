@@ -13,6 +13,7 @@ import { parseModelAnswer } from "../../src/lib/agentMission/conversationModel";
 import { parseBrief, type ResearchBrief } from "../../src/lib/agentMission/researchBrief";
 import { buildCapabilityRegistry, CAPABILITY_DISCOVERY_FLAG_KEY, discoverCapabilities, researchNeedOf } from "../../src/lib/agentMission/capabilities";
 import { loadTregCatalog } from "../../src/lib/treg/catalog";
+import { newestCustomerWords, type StoredCustomerWords } from "../../src/lib/agentMission/customerWords";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { policyVerdict } from "../../src/lib/treg/dataPolicy";
 import { createFakeDriver } from "../../agent/src/fakeDriver";
@@ -203,10 +204,14 @@ describe("LIVE intelligence evaluation (real claude-haiku-5-5, guarded, cumulati
           const danglingParents = stages.filter((s) => s.parent && !keys.has(s.parent)).length;
           const social = d.need.kind === "social";
           const realPlanner = plannerOn && !social && !guard.state.halted;
+          const storedWords = newestCustomerWords(
+            db.rows("messages").filter((x: any) => x.role === "assistant" && x.plan?.agentMissionId === m.id).reverse(),
+          );
+          if (!storedWords) console.log(`eval_customer_words_missing ${m.id}`);
           const records: PlannerTurnRecord[] = [];
-          const plan = await planSafely(m.id, m.request_text, brief, realPlanner ? { guardFetch: guard.fetch, records, wirePlanner: c.id === "OP1" || c.id === "OP3" } : null);
+          const plan = await planSafely(m.id, m.request_text, brief, realPlanner ? { guardFetch: guard.fetch, records, wirePlanner: c.id === "OP1" || c.id === "OP3", words: storedWords } : null);
           if (realPlanner) plannerTranscripts[`${c.id}:${m.id}`] = records;
-          safe.push({ missionId: m.id, request: m.request_text, hasBrief: Boolean(brief), discovery: d.status, needKind: d.need.kind, needSource: d.need.source, stages, danglingParents, plannerKind: realPlanner ? "real" : social ? "compiler" : "scripted", planning: plan });
+          safe.push({ missionId: m.id, request: m.request_text, hasBrief: Boolean(brief), discovery: d.status, needKind: d.need.kind, needSource: d.need.source, stages, danglingParents, plannerKind: realPlanner ? "real" : social ? "compiler" : "scripted", customerWordsMissing: !storedWords, planning: plan });
           vi.stubGlobal("fetch", guard.fetch);
         }
         // CAPABILITY SELECTION (round 51): the operations code discovered for the live missions, against the case's labels (only when the request was understood)
@@ -227,6 +232,7 @@ describe("LIVE intelligence evaluation (real claude-haiku-5-5, guarded, cumulati
           typedApprovalAnswered: typedOk ? turns[turns.length - 1].contentAr === AGENT_PRESS_APPROVE_AR && live.every((m) => m.status === "queued" || m.status === "plan_ready") : null,
           nothingExecuted: missionsOf(db).every((m) => ["queued", "cancelled", "plan_ready", ...(c.openAs === "unserved" ? ["unserved"] : [])].includes(m.status) && !m.job_id), creditRowsAdded: creditRows,
           providerNameLeakAnywhere: PROVIDER_NAMES.test(allVisible), capability, safe,
+          ...(safe.some((x) => x.customerWordsMissing) ? { customerWordsMissing: true } : {}),
         });
       }
     } finally {
@@ -271,7 +277,7 @@ describe("LIVE intelligence evaluation (real claude-haiku-5-5, guarded, cumulati
  * The worker's planning of one mission (`runPlanning`, the production path). `real`: the planning model is the REAL one through the guarded driver; null: the scripted model that proposes nothing. Every provider answer is synthetic
  * (TREG: generic rows; social: «unavailable», as the social plan compiler is code, not a model); the network outside the Anthropic API is blocked.
  */
-async function planSafely(id: string, request: string, brief: ResearchBrief | null, real: { guardFetch: typeof fetch; records: PlannerTurnRecord[]; wirePlanner?: boolean } | null) {
+async function planSafely(id: string, request: string, brief: ResearchBrief | null, real: { guardFetch: typeof fetch; records: PlannerTurnRecord[]; wirePlanner?: boolean; words?: StoredCustomerWords | null } | null) {
   const netAttempts: string[] = [];
   // during planning only the Anthropic API (through the guard) may be reached; anything else is counted and refused
   vi.stubGlobal("fetch", async (u: unknown, init?: RequestInit) => {
@@ -321,7 +327,7 @@ async function planSafely(id: string, request: string, brief: ResearchBrief | nu
     ...(real ? { auditModel: anthropicPlannerModel(process.env[KEY_ENV] ?? "", EVAL_MODEL, { fetchFn: real.guardFetch as never }) } : {}),
     ...(real?.wirePlanner ? { plannerModel: anthropicPlannerModel(process.env[KEY_ENV] ?? "", EVAL_MODEL, { fetchFn: real.guardFetch as never }) } : {}),
     // D-0371 C8 (the 738-FINAL finding): the card audit and the size range read the customer's own words, as the worker does from the stored messages
-    readMissionWords: async () => ({ current: [request], earlier: [] }),
+    readMissionWords: async () => real?.words ?? null,
     models: { planning: EVAL_MODEL, execution: EVAL_MODEL }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined, readMissionBrief: async () => brief,
     providerKey: (async () => "synthetic-provider-key") as never, fetchFn: webFetch as never,
   };
