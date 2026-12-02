@@ -169,9 +169,9 @@ export function neutralSummaryAr(plan: PricedPlan): string | null {
 }
 
 /** Applies a checked audit: model-tagged assumption/note lines, model summary headline, and deliver-stage titles that claim or write ALL limits of an unbacked condition leave the card; each unbacked condition gets its honest line (or the generic outage line when the quote was not verified in what the customer said). Code-written lines and backed conditions never change. */
-export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCatalog, size?: SizeCard | null): { plan: PricedPlan; unbacked: RangeCondition[]; dropped: number } {
+export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCatalog, size?: SizeCard | null): { plan: PricedPlan; unbacked: RangeCondition[]; dropped: number; honest: string[] } {
   const unbacked = checked.conditions.filter((c) => !backingOf(c, plan.stages, catalog, size).backed);
-  if (unbacked.length === 0) return { plan, unbacked, dropped: 0 };
+  if (unbacked.length === 0) return { plan, unbacked, dropped: 0, honest: [] };
   const drop = new Set(checked.claimLines);
   if (unbacked.some((c) => writesAllLimits(plan.summary_ar, c))) drop.add(0);
   const model = new Set(plan.model_assumptions_ar ?? []);
@@ -190,9 +190,11 @@ export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCat
     if (doDrop) removedLines += 1;
     return !doDrop;
   });
+  const honest: string[] = [];
   for (const c of unbacked) {
     const line = c.matched === false ? OUTAGE_LINE_AR : notSureLineAr(c.quote);
     if (!notes.includes(line)) notes.push(line);
+    if (!honest.includes(line)) honest.push(line);
   }
   out.notes_ar = notes;
   if (out.assumptions_ar?.length === 0) delete out.assumptions_ar;
@@ -208,14 +210,14 @@ export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCat
     const nextSummary = neutral && !unbacked.some((c) => writesAllLimits(neutral, c)) ? neutral : FALLBACK_HEADLINE_AR;
     if (nextSummary !== plan.summary_ar) { out.summary_ar = nextSummary; removedLines += 1; }
   }
-  return { plan: out, unbacked, dropped: removedLines };
+  return { plan: out, unbacked, dropped: removedLines, honest };
 }
 
 /**
  * D-0371 G1 (CTO ruling after Gate 1 r2): in strict size mode with a failed size proof the card copy FAILS CLOSED, whatever the audit said about which lines claim it and whatever numbers they write:
  * the existing neutral headline, the existing neutral title on every company stage that supplies the rows, no assumption line the model wrote, and the existing honest line. No new customer text.
  */
-export function sizeFailClosed(plan: PricedPlan, size: SizeCard): PricedPlan {
+export function sizeFailClosed(plan: PricedPlan, size: SizeCard, face?: { added: ReadonlyArray<string>; sizeOpen: boolean }): PricedPlan {
   const model = new Set(plan.model_assumptions_ar ?? []);
   const out: PricedPlan = { ...plan, summary_ar: FALLBACK_HEADLINE_AR };
   if (plan.assumptions_ar) { out.assumptions_ar = plan.assumptions_ar.filter((l) => !model.has(l)); if (out.assumptions_ar.length === 0) delete out.assumptions_ar; }
@@ -224,6 +226,13 @@ export function sizeFailClosed(plan: PricedPlan, size: SizeCard): PricedPlan {
   const notes = [...(plan.notes_ar ?? [])];
   const honest = size.ask ? notSureLineAr(size.ask.quote) : notes.some((l) => l.includes(NOT_SURE_AR)) || notes.includes(OUTAGE_LINE_AR) ? null : OUTAGE_LINE_AR;
   if (honest && !notes.includes(honest)) notes.push(honest);
+  // DT-20261202-size-next (S6): while the size is NOT proven the honest lines this audit wrote also go on the card's face (code-computed, never read back from the notes); a proven size never gets the field
+  if (face?.sizeOpen) {
+    const sizeLine = size.ask ? notSureLineAr(size.ask.quote) : face.added.length > 0 ? null : OUTAGE_LINE_AR;
+    const lines = [...new Set([...face.added, ...(sizeLine ? [sizeLine] : [])])];
+    for (const l of lines) if (!notes.includes(l)) notes.push(l);
+    out.unconfirmed_ar = lines;
+  }
   out.notes_ar = notes;
   return out;
 }
@@ -255,7 +264,7 @@ export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArr
   const sizeOpen = size !== null && (!size.ask || !size.proofOf(size.ask.min, size.ask.max));
   const company = plan.stages.some((s) => s.deliver && B2B_PLATFORMS.has(catalog.byId.get(s.endpoint_id)?.platform ?? ""));
   if (!model || !company) {
-    if (size && sizeOpen) { log?.("card_audit size_unproven skipped"); return { plan: sizeFailClosed(plan, size), outcome: "fixed", unbacked: 1, costUsd: 0 }; }
+    if (size && sizeOpen) { log?.("card_audit size_unproven skipped"); return { plan: sizeFailClosed(plan, size, { added: [], sizeOpen }), outcome: "fixed", unbacked: 1, costUsd: 0 }; }
     return { plan, outcome: "skipped", unbacked: 0, costUsd: 0 };
   }
   const lines = linesOf(plan);
@@ -277,9 +286,9 @@ export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArr
     log?.(`card_audit conditions=${checked.conditions.length} unbacked=${applied.unbacked.length} dropped=${applied.dropped}`);
     // D-0371 G1: in strict size mode an unbacked condition (or an unproven size) fails the copy closed, independent of the claim lines the audit named
     const failClosed = size !== null && (sizeOpen || applied.unbacked.length > 0);
-    return { plan: failClosed ? sizeFailClosed(applied.plan, size!) : applied.plan, outcome: applied.unbacked.length > 0 || failClosed ? "fixed" : "clean", unbacked: Math.max(applied.unbacked.length, failClosed ? 1 : 0), costUsd };
+    return { plan: failClosed ? sizeFailClosed(applied.plan, size!, { added: applied.honest, sizeOpen }) : applied.plan, outcome: applied.unbacked.length > 0 || failClosed ? "fixed" : "clean", unbacked: Math.max(applied.unbacked.length, failClosed ? 1 : 0), costUsd };
   }
   log?.("card_audit unverified");
-  if (size && sizeOpen) return { plan: sizeFailClosed(withoutModelClaims(plan), size), outcome: "unverified", unbacked: 0, costUsd };
+  if (size && sizeOpen) return { plan: sizeFailClosed(withoutModelClaims(plan), size, { added: [OUTAGE_LINE_AR], sizeOpen }), outcome: "unverified", unbacked: 0, costUsd };
   return { plan: withoutModelClaims(plan), outcome: "unverified", unbacked: 0, costUsd };
 }
