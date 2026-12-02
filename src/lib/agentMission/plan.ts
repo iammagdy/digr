@@ -195,6 +195,12 @@ export interface PlanLookup {
   answerText?: string;
   /** Trusted metadata from the mission/question state: true ONLY when the planner's last question asked for item count, allowing a bare numeric reply (no phrase/noun) to override. */
   answerForQuantityQuestion?: boolean;
+  /**
+   * DT-20261202-size-next (S7, E1/E2, H1; money): present ONLY when a company-size condition with a two-number quote is stored for this mission and the customer's typed turns were read.
+   * `numbers`: the whole numbers of those quotes; `maskedWords`: the typed turns (oldest first) with every located span of those quotes blanked (agent/src/sizeEnforce.ts maskedSizeTurns);
+   * `defaultRows`: the companies planner's own no-number default (agent/src/llmPlanner/planner.ts DEFAULT_COUNT). A number of the size quote is never the customer's count of items.
+   */
+  sizeCount?: { numbers: ReadonlyArray<number>; maskedWords: ReadonlyArray<string>; defaultRows: number };
   /** Is this source one whose rows are contacts (a b2b_contact endpoint, the e-mail / phone parser)? */
   isContactSource?(endpointId: string): boolean;
   /** The markup and the minimum charge in force (the admin's settings); the defaults when absent. */
@@ -577,16 +583,24 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const nounBoundAnswer = Boolean(lookup.answerText && !HAS_ASCII_OR_ARABIC_DECIMAL.test(lookup.answerText) && bindQuantity(lookup.answerText, refs));
   const answerBoundCount = lookup.answerText && !nounBoundAnswer ? answerScalarCount(lookup.answerText, lookup.answerForQuantityQuestion === true) : null;
   const quantityText = nounBoundAnswer ? lookup.answerText! : changedQuantityText ?? lookup.requestText ?? "";
-  const rawBound0 = quantityText ? bindQuantityDetailed(quantityText, refs) : null;
+  const readBound0 = quantityText ? bindQuantityDetailed(quantityText, refs) : null;
+  // DT-20261202-size-next E1 + H1 (money): a count equal to a number of the stored size quote (named or not: a stage title may name «موظف») is not trusted; the count is the newest NAMED one of the customer's typed
+  // turns with the size quote blanked out. No named typed count → no count (E2 below). A quantity answer still wins.
+  const sc = lookup.sizeCount;
+  const isSizeNumber = (v: number): boolean => Boolean(sc && sc.numbers.includes(v));
+  const sizeTrigger = Boolean(sc) && !nounBoundAnswer && answerBoundCount === null && readBound0 !== null && isSizeNumber(readBound0.value);
+  const rawBound0 = sizeTrigger ? ([...sc!.maskedWords].reverse().map((w) => bindQuantityDetailed(w, refs)).find((b) => b !== null && b.named) ?? null) : readBound0;
   const bound0 = answerBoundCount !== null && rawBound0 ? { ...rawBound0, value: answerBoundCount } : rawBound0;
   // «٥ فيديوهات من كل قناة» with three named channels: no total in the words, a count PER NAMED SOURCE; the stage that counts that noun has its sources' count x that number as its target (read by code from the stage's own account filter)
   const accountValuesOf = (st: unknown): number => (isRecord(st) && Array.isArray(st.filters) ? st.filters.filter((f) => isRecord(f) && f.kind === "account" && f.enabled !== false && Array.isArray(f.values)).reduce((n, f) => Math.max(n, (f as { values: unknown[] }).values.length), 0) : 0);
-  const perSourceAsk = quantityText && !bound0 ? perSourceQuantities(quantityText)[0] : undefined;
+  const perSourceAsk0 = quantityText && !bound0 ? perSourceQuantities(quantityText)[0] : undefined;
+  const perSourceAsk = sizeTrigger && perSourceAsk0 && isSizeNumber(perSourceAsk0.value) ? undefined : perSourceAsk0;
   const perSourceStage = perSourceAsk ? stagesIn.findIndex((st, index) => isRecord(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === "") && accountValuesOf(st) > 0 && ownTitleWords(String(st.title_ar ?? "")).some((w) => sameNounStem(w, perSourceAsk.noun!)) && index >= 0) : -1;
   // DT-20261119-05 (F1): when the customer's words say a companies count that the word reader cannot parse (e.g. the dual «شركتين»),
   // the count the planner understood travels with the people hand-over and binds the companies stage (the root with children, else first root).
   // A count read directly from the customer's words (bound0 or per-source) always wins.
-  const handed = lookup.understoodPeople?.companies ?? null;
+  const handed0 = lookup.understoodPeople?.companies ?? null;
+  const handed = sizeTrigger && handed0 !== null && isSizeNumber(handed0) ? null : handed0;
   const rootIndexes = stagesIn.flatMap((st, i) => (isRecord(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === "") ? [i] : []));
   const handedStage = handed === null ? -1 : (rootIndexes.find((i) => stagesIn.some((c) => isRecord(c) && c.parent_key === (stagesIn[i] as Record<string, unknown>).key)) ?? rootIndexes[0] ?? -1);
   const bound = bound0 ?? (perSourceAsk && perSourceStage >= 0 ? { index: perSourceStage, value: perSourceAsk.value * accountValuesOf(stagesIn[perSourceStage]), named: true } : null) ?? (handedStage >= 0 ? { index: handedStage, value: handed!, named: false } : null);
@@ -652,6 +666,8 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
 
     const parentKey = raw.parent_key === null || raw.parent_key === undefined || raw.parent_key === "" ? null : String(raw.parent_key);
     let rowsHere = Number.isInteger(expected) ? expected : 0;
+    // DT-20261202-size-next E2 (money): no count bound and the proposal's own volume of a top stage IS a number of the size quote → never priced at it: the companies planner's no-number default
+    if (sc && bound === null && parentKey === null && Number.isInteger(expected) && expected >= 1 && isSizeNumber(expected)) { rowScale.set(key, sc.defaultRows / rowsHere); rowsHere = sc.defaultRows; }
     const reasonIn = raw.target_reason_ar === undefined || raw.target_reason_ar === null ? null : checkCustomerText(raw.target_reason_ar, { maxChars: 200 });
     // the quantity: the target IS what the customer asked for; fewer only with a reason the card shows (a sentence with no number: the card states the numbers itself)
     if (bound && bound.index === i && rowsHere >= 1) {
