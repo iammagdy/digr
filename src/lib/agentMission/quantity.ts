@@ -379,7 +379,7 @@ export function bindQuantityNoun(text: unknown, stages: ReadonlyArray<QuantitySt
 export function withoutNumbers(text: string, numbers: ReadonlyArray<number>): string {
   if (numbers.length === 0) return text;
   const set = new Set(numbers);
-  return text.replace(/([0-9\u0660-\u0669\u06F0-\u06F9]+)(\s*[^\s\d\u0660-\u0669\u06F0-\u06F9،,.؛;:!?؟]*)/g, (all, run: string) => (set.has(Number(foldArabicIndicDigits(run))) ? " ".repeat(all.length) : all));
+  return text.replace(/([0-9\u0660-\u0669\u06F0-\u06F9]+)(\s*[^\s\d\u0660-\u0669\u06F0-\u06F9\u060C,.\u061B;:!?\u061F]*)/g, (all, run: string) => (set.has(Number(foldArabicIndicDigits(run))) ? " ".repeat(all.length) : all));
 }
 
 export interface RequestedStageRef { index: number; title_ar: string; parent_key: string | null }
