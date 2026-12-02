@@ -13,6 +13,7 @@ export type CalculatorMode = "budget" | "target";
 export interface CalculatorKindPlaceholder {
   id: string;
   labelAr: string;
+  scopeAr?: string;
   nounAr: string;
 }
 
@@ -42,6 +43,7 @@ const SKELETON_COPY = {
   fallbackLine: "تعذّر تحميل أنواع البيانات حاليًا؛ جرّب التحديث بعد لحظات.",
   limitNoChatCharge: "لا يُخصم أي رصيد أثناء المحادثة أو إعداد الخطة؛ مفيش أي خصم على الشات أو تجهيز الخطة.",
   limitPayDelivered: "بتدفع بس للي يوصلك، والباقي رجع لمحفظتك.",
+  honestFooter: "الأرقام دي محسوبة بنفس معادلة السعر على طلبات حقيقية؛ السعر النهائي لطلبك بيظهر في الخطة قبل ما توافق، وبتدفع بس للي يوصلك.",
   chatLink: "عندك طلب معيّن؟ اكتبه في المحادثة وهنجهّزلك خطة بسعرها",
 } as const;
 
@@ -210,7 +212,10 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
             </div>
             {(rates?.kinds ?? []).map((kind) => (
               <div key={kind.id} className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
-                <span className="text-ink">{kind.labelAr}</span>
+                <div className="flex flex-col">
+                  <span className="text-ink">{kind.labelAr}</span>
+                  {kind.scopeAr ? <span className="text-[12px] text-mut">{kind.scopeAr}</span> : null}
+                </div>
                 <span className="text-ink2">—</span>
               </div>
             ))}
@@ -278,11 +283,14 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
         </div>
       )}
 
-      {/* Limits block */}
+      {/* Limits block + honest footer (SPEC-v3.2) */}
       <div data-testid="calculator-limits" className="flex flex-col gap-1.5 border-t border-ln pt-4 text-sm leading-[1.8] text-ink2">
         <p className="m-0">{SKELETON_COPY.limitNoChatCharge}</p>
         <p className="m-0">{SKELETON_COPY.limitPayDelivered}</p>
       </div>
+      <p data-testid="calculator-footer" className="m-0 text-xs leading-[1.7] text-mut">
+        {SKELETON_COPY.honestFooter}
+      </p>
 
       {/* Single chat link */}
       <div className="border-t border-ln pt-3">
