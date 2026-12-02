@@ -57,7 +57,7 @@ describe("D5: the sentence and its number", () => {
   });
 
   it("the pages do not type the number by hand", () => {
-    for (const file of ["src/app/pricing/page.tsx", "src/app/for/[segment]/page.tsx", "src/app/calculator/page.tsx", "src/components/calculator/MissionEstimator.tsx", "src/lib/segments.ts", "src/lib/pricingPage.ts"]) {
+    for (const file of ["src/app/pricing/page.tsx", "src/app/for/[segment]/page.tsx", "src/app/calculator/page.tsx", "src/components/calculator/Calculator.tsx", "src/lib/segments.ts", "src/lib/pricingPage.ts"]) {
       const source = readFileSync(file, "utf8");
       expect(source, file).not.toMatch(/يتسع حتى\s*[٠-٩0-9]/);
       expect(source, file).not.toMatch(/[٠-٩0-9]\s*صنّ?اع\s*قرار/);
@@ -90,12 +90,12 @@ describe("D5: where it appears", () => {
     }
   });
 
-  it("the calculator: its one result reads the sizing function (UI pass 1, item 10: the second, per-service list under the form is gone)", () => {
-    const estimator = readFileSync("src/components/calculator/MissionEstimator.tsx", "utf8");
-    expect(estimator).toContain("card.affordability");
-    expect(estimator).not.toContain("maxVolumeInOneJob");
+  it("the calculator: renders <Calculator /> and never computes the old per-capability quote", () => {
+    const calc = readFileSync("src/components/calculator/Calculator.tsx", "utf8");
+    expect(calc).not.toContain("maxVolumeInOneJob");
+    expect(calc).not.toContain("computePublicCalculatorQuote");
     const page = readFileSync("src/app/calculator/page.tsx", "utf8");
-    expect(page).toContain("<MissionEstimator />");
+    expect(page).toContain("<Calculator />");
     expect(page).not.toContain("computePublicCalculatorQuote");
   });
 });

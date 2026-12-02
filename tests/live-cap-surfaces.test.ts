@@ -6,25 +6,13 @@ const live = vi.hoisted(() => ({ value: 200 as number | undefined }));
 vi.mock("../src/lib/server/liveDailyCap", () => ({ liveDailyCapPoints: vi.fn(async () => live.value) }));
 
 import { NextRequest } from "next/server";
-import { POST as estimatePost } from "../src/app/api/calculator/estimate/route";
 import { GET as capGet } from "../src/app/api/calculator/cap/route";
 import SegmentPage from "../src/app/for/[segment]/page";
 import { SEGMENTS, segmentExample } from "../src/lib/segments";
 
-const estimateRequest = (body: unknown, ip: string) => new NextRequest("http://localhost/api/calculator/estimate", {
-  method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify(body),
-});
-
 beforeEach(() => { live.value = 200; });
 
 describe("every public surface reads the same live daily limit", () => {
-  it("the public endpoint refuses a count and budget without an owned plan", async () => {
-    const response = await estimatePost(estimateRequest({ kind: "companies", volume: 500, budgetPoints: 150 }, "10.0.0.1"));
-    expect(response.status).toBe(400);
-    expect(await response.json()).not.toHaveProperty("result");
-    expect(await (await estimatePost(estimateRequest({ kind: "companies", volume: 500 }, "10.0.0.2"))).json()).not.toHaveProperty("cards");
-  });
-
   it("the cap route returns the same number in points, never a dollar value, and null when unreadable", async () => {
     const response = await capGet(new NextRequest("http://localhost/api/calculator/cap", { headers: { "x-forwarded-for": "10.0.0.3" } }));
     expect(await response.json()).toEqual({ dailyCapPoints: 200 });

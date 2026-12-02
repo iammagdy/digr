@@ -458,13 +458,11 @@ describe("10. the calculator: three choices, one result, and the plan card's own
       expect(calculatorCardOf(view).priceFacts).toEqual(view.priceFacts);
       expect(calculatorCardOf(view).priceFacts).toContainEqual({ labelAr: "الوقت المتوقع", valueAr: view.expectedAr });
     }
-    expect(src("src/app/api/calculator/estimate/route.ts")).toContain("calculatorCardOf(result.view)");
   });
-  it("the page has one request form and no second calculator or audit table", () => {
+  it("the page renders the instant calculator and no second calculator or audit table", () => {
     const page = html(createElement(PublicCalculatorPage));
-    expect(page).toContain('id="estimate-request"');
+    expect(page).toContain('data-testid="calculator-root"');
     expect(page).not.toMatch(/capability-select|جدول التدقيق|الكمية المسلَّمة/);
-    expect(src("src/components/calculator/MissionEstimator.tsx")).toContain("card.priceFacts.map");
   });
 });
 

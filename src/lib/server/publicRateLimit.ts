@@ -57,6 +57,6 @@ export function clientKey(headers: { get(name: string): string | null }): string
  * instance (instances do not share memory): the limit is a guard against hammering, never a count of how many people are served; money
  * and chat limits are enforced in the database, not here.
  */
-export const PUBLIC_LIMITS_PER_MINUTE = { estimate: 300, cap: 600, status: 1200 } as const;
+export const PUBLIC_LIMITS_PER_MINUTE = { estimate: 300, cap: 600, status: 1200, value: 120, price: 300 } as const;
 
 export const RATE_LIMITED_MESSAGE_AR = "طلبات كثيرة في وقت قصير؛ انتظر قليلًا ثم حاول مرة أخرى.";
