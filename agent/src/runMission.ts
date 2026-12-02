@@ -9,7 +9,7 @@ import { markStage2TestAccount } from "./stage2/testMarker";
 import type { CallRecorder, FetchFn } from "../../src/lib/server/multiProvider/adapterTypes";
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import type { commitTregSpend } from "../../src/lib/server/tregCallRecord";
-import { declaredSizeInputOf, type TregCatalog } from "../../src/lib/treg/catalog";
+import { declaredConditionInputsOf, declaredSizeInputOf, type TregCatalog } from "../../src/lib/treg/catalog";
 import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeCountOf, sizeKindsOf, sizeSampleFilesOf } from "./sizeEnforce";
 import type { AccountAccess } from "../../src/lib/treg/dataPolicy";
 import {
@@ -29,7 +29,7 @@ import { executionSpecFor, readJudged, researchSpecFor, type ResearchSpec } from
 import type { StoredCustomerWords } from "../../src/lib/agentMission/customerWords";
 import { ensureOwned, isOwnershipError } from "./ownership";
 import { compensateFreeRerun } from "../../src/lib/agentMission/freeRerun";
-import { customerPlanView, namesAreWritten, requestedRowsOf, type PricedPlan } from "../../src/lib/agentMission/plan";
+import { customerPlanView, namesAreWritten, requestedRowsOf, sizeCapableFor, type PricedPlan } from "../../src/lib/agentMission/plan";
 import { topLevelFactsOf } from "../../src/lib/agentMission/repliesCard";
 import { toArabicDigits } from "../../src/lib/arabicDigits";
 import { RELEVANCE_REASON_LIST, type RelevanceReason } from "../../src/lib/agentMission/relevance";
@@ -1174,7 +1174,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const sizeCount = sizeConditions.length > 0 ? sizeCountOf(sizeConditions, sizeWords?.current) : null;
   if (sizeConditions.length > 0 && !sizeCount && sizeAskedIn(sizeConditions) && sizeConditions.some((c) => typeof c.said === "string" && c.said.trim() !== "") && !(sizeWords?.current?.length)) deps.log?.(`size_count_unread ${mission.id}`);
   const sizeKinds = sizeAsk ? sizeKindsOf(sizeConditions) : [];
-  const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery)}` : "") + retryGuidance;
+  const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery, undefined, sizeAsk ? { min: sizeAsk.min, max: sizeAsk.max, capable: (id) => sizeCapableFor(id, sizeAsk, sizeKinds, declaredSizeInputOf, declaredConditionInputsOf) } : undefined)}` : "") + retryGuidance;
   const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk, sizeKinds } : {}), ...(sizeCount ? { sizeCount } : {}), redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
