@@ -71,28 +71,32 @@ describe("DT-20261202-size-next2 RC1: conditionWireMisses (W-1..W-5, W-8)", () =
   });
 });
 
-describe("DT-20261202-size-next2 RC1-proof: conditionProofsOf + sizeCardOf (CP-1..CP-10, SC-1)", () => {
+describe("DT-20261202-size-next2 RC1-proof: conditionProofsOf + sizeCardOf (CP-0..CP-13, SC-1)", () => {
+  it("CP-0: conditionProofsOf is exported", () => {
+    expect(typeof conditionProofsOf).toBe("function");
+  });
+
   it("CP-1: aiark location ['Egypt'] vs customer Egypt -> location confirmed", () => {
     const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: { account: { location: { any: { include: ["Egypt"] } } } } } })];
-    const proofs = conditionProofsOf([cond("headquarters_countries", ["Egypt"])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("headquarters_countries", ["Egypt"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([{ kind: "location", confirmed: true, why: "confirmed" }]);
   });
 
   it("CP-2: industry ['software development'] vs 'Software Development' -> confirmed", () => {
     const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: { account: { industries: { any: { include: { content: ["software development"] } } } } } } })];
-    const proofs = conditionProofsOf([cond("industries", ["Software Development"])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("industries", ["Software Development"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([{ kind: "industry", confirmed: true, why: "confirmed" }]);
   });
 
   it("CP-3: industry missing at declared path -> why: missing", () => {
-    const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: { account: { industry: ["Software Development"] } } } })];
-    const proofs = conditionProofsOf([cond("industries", ["Software Development"])], stages, declaredConditionInputsOf);
+    const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: { account: { industry: { any: { include: ["Software Development"] } } } } } })];
+    const proofs = conditionProofsOf([cond("industries", ["Software Development"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([{ kind: "industry", confirmed: false, why: "missing" }]);
   });
 
   it("CP-4: shared path location ['Egypt'] vs customer city Riyadh + country Saudi Arabia -> both value_mismatch", () => {
     const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: { account: { location: { any: { include: ["Egypt"] } } } } } })];
-    const proofs = conditionProofsOf([cond("headquarters_cities", ["Riyadh"]), cond("headquarters_countries", ["Saudi Arabia"])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("headquarters_cities", ["Riyadh"]), cond("headquarters_countries", ["Saudi Arabia"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([
       { kind: "city", confirmed: false, why: "value_mismatch" },
       { kind: "location", confirmed: false, why: "value_mismatch" },
@@ -101,7 +105,7 @@ describe("DT-20261202-size-next2 RC1-proof: conditionProofsOf + sizeCardOf (CP-1
 
   it("CP-5: shared path location ['Riyadh'] vs customer city Riyadh + country Saudi Arabia -> both confirmed", () => {
     const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: { account: { location: { any: { include: ["Riyadh"] } } } } } })];
-    const proofs = conditionProofsOf([cond("headquarters_cities", ["Riyadh"]), cond("headquarters_countries", ["Saudi Arabia"])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("headquarters_cities", ["Riyadh"]), cond("headquarters_countries", ["Saudi Arabia"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([
       { kind: "city", confirmed: true, why: "confirmed" },
       { kind: "location", confirmed: true, why: "confirmed" },
@@ -110,7 +114,7 @@ describe("DT-20261202-size-next2 RC1-proof: conditionProofsOf + sizeCardOf (CP-1
 
   it("CP-6: shared path location ['Saudi Arabia'] vs customer city Riyadh + country Saudi Arabia -> location confirmed, city value_mismatch", () => {
     const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: { account: { location: { any: { include: ["Saudi Arabia"] } } } } } })];
-    const proofs = conditionProofsOf([cond("headquarters_cities", ["Riyadh"]), cond("headquarters_countries", ["Saudi Arabia"])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("headquarters_cities", ["Riyadh"]), cond("headquarters_countries", ["Saudi Arabia"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([
       { kind: "city", confirmed: false, why: "value_mismatch" },
       { kind: "location", confirmed: true, why: "confirmed" },
@@ -119,19 +123,19 @@ describe("DT-20261202-size-next2 RC1-proof: conditionProofsOf + sizeCardOf (CP-1
 
   it("CP-7: predictleads with city asked -> undeclared", () => {
     const stages = [stage({ key: "c", endpoint_id: "predictleads.companies.discover", engine: { params: { sizes: ["51-200"] } } })];
-    const proofs = conditionProofsOf([cond("headquarters_cities", ["Riyadh"])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("headquarters_cities", ["Riyadh"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([{ kind: "city", confirmed: false, why: "undeclared" }]);
   });
 
   it("CP-8: superset location ['Egypt', 'Jordan'] vs customer Egypt -> value_mismatch", () => {
     const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: { account: { location: { any: { include: ["Egypt", "Jordan"] } } } } } })];
-    const proofs = conditionProofsOf([cond("headquarters_countries", ["Egypt"])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("headquarters_countries", ["Egypt"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([{ kind: "location", confirmed: false, why: "value_mismatch" }]);
   });
 
   it("CP-9: stored condition without values -> no_customer_value", () => {
     const stages = [stage({ key: "c", endpoint_id: ARK_ID, engine: { params: ARK_OK_SIZE } })];
-    const proofs = conditionProofsOf([cond("headquarters_countries", [])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("headquarters_countries", [])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([{ kind: "location", confirmed: false, why: "no_customer_value" }]);
   });
 
@@ -144,18 +148,59 @@ describe("DT-20261202-size-next2 RC1-proof: conditionProofsOf + sizeCardOf (CP-1
         alternatives: [{ endpoint_id: ARK_ID, params: { account: { employeeSize: [{ start: 51, end: 200 }] } } }],
       },
     })];
-    const proofs = conditionProofsOf([cond("headquarters_countries", ["Egypt"])], stages, declaredConditionInputsOf);
+    const proofs = conditionProofsOf([cond("headquarters_countries", ["Egypt"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
     expect(proofs).toEqual([{ kind: "location", confirmed: false, why: "missing" }]);
   });
 
-  it("G2: seeded next_token override on enrichlayer unconfirms all conditions", () => {
+  it("CP-11 (G2): enrichlayer with seeded next_token unconfirms all asked kinds with query_override", () => {
     const stages = [stage({
       key: "c",
       endpoint_id: "enrichlayer.companies.search",
-      engine: { params: { country: "EG", employee_count_min: "51", employee_count_max: "200", next_token: "abc" } },
+      engine: { params: { country: "EG", city: "Cairo", industry: "Software Development", employee_count_min: "51", employee_count_max: "200", next_token: "seed" } },
     })];
-    const proofs = conditionProofsOf([cond("headquarters_countries", ["Egypt"])], stages, declaredConditionInputsOf, undefined, declaredSizeInputOf);
-    expect(proofs).toEqual([{ kind: "location", confirmed: false, why: "value_mismatch" }]);
+    const proofs = conditionProofsOf(
+      [cond("headquarters_countries", ["Egypt"]), cond("headquarters_cities", ["Cairo"]), cond("industries", ["Software Development"])],
+      stages,
+      declaredConditionInputsOf,
+      declaredSizeInputOf,
+    );
+    expect(proofs).toEqual([
+      { kind: "location", confirmed: false, why: "query_override" },
+      { kind: "city", confirmed: false, why: "query_override" },
+      { kind: "industry", confirmed: false, why: "query_override" },
+    ]);
+  });
+
+  it("CP-12 (G2 control): enrichlayer without next_token confirms matching conditions", () => {
+    const stages = [stage({
+      key: "c",
+      endpoint_id: "enrichlayer.companies.search",
+      engine: { params: { country: "EG", city: "Cairo", industry: "Software Development", employee_count_min: "51", employee_count_max: "200" } },
+    })];
+    const proofs = conditionProofsOf(
+      [cond("headquarters_countries", ["Egypt"]), cond("headquarters_cities", ["Cairo"]), cond("industries", ["Software Development"])],
+      stages,
+      declaredConditionInputsOf,
+      declaredSizeInputOf,
+    );
+    expect(proofs).toEqual([
+      { kind: "location", confirmed: true, why: "confirmed" },
+      { kind: "city", confirmed: true, why: "confirmed" },
+      { kind: "industry", confirmed: true, why: "confirmed" },
+    ]);
+  });
+
+  it("CP-13 (G2): seeded next_token only in engine.sources[0] -> all kinds query_override", () => {
+    const stages = [stage({
+      key: "c",
+      endpoint_id: "enrichlayer.companies.search",
+      engine: {
+        params: { country: "EG", employee_count_min: "51", employee_count_max: "200" },
+        sources: [{ params: { country: "EG", employee_count_min: "51", employee_count_max: "200", next_token: "seed" } }],
+      },
+    })];
+    const proofs = conditionProofsOf([cond("headquarters_countries", ["Egypt"])], stages, declaredConditionInputsOf, declaredSizeInputOf);
+    expect(proofs).toEqual([{ kind: "location", confirmed: false, why: "query_override" }]);
   });
 
   it("SC-1: sizeCardOf(..., declaredConditionInputsOf) populates openConditions; omitted without arg", () => {

@@ -149,10 +149,15 @@ const sameExact = (a: unknown, b: unknown): boolean => {
   return a === b;
 };
 
+/** DT-20261202-size-next2 G2: an overriding input of the same source is SENT with a value outside its reviewed `allowed` list (the existing H2 rule, one code path). */
+export function overrideSent(params: unknown, overrides: ReadonlyArray<SizeOverride> = []): boolean {
+  return overrides.some((o) => { const got = valueAt(params, o.path); return got !== undefined && !o.allowed.some((a) => sameExact(got, a)); });
+}
+
 /** Whether the params send EXACTLY the wire: every required path holds its value, type included; a bucket list is compared as a set (no extra, no duplicate). Other params are not read. */
 export function sizeCarried(params: unknown, wire: ReadonlyArray<SizeWireEntry>, overrides: ReadonlyArray<SizeOverride> = []): boolean {
   // DT-20261202-size-next (H2): an overriding input of the same source, sent with a value outside its reviewed `allowed` list (none allowed: it must be absent), voids the wire
-  if (overrides.some((o) => { const got = valueAt(params, o.path); return got !== undefined && !o.allowed.some((a) => sameExact(got, a)); })) return false;
+  if (overrideSent(params, overrides)) return false;
   return wire.length > 0 && wire.every((w) => {
     const got = valueAt(params, w.path);
     if (w.encoding === "array") return Array.isArray(got) && got.every((x) => typeof x === "string") && sameSet(got as string[], w.value as string[]);
