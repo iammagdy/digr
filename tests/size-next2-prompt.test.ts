@@ -213,6 +213,7 @@ describe("DT-20261202-size-next2 SD-1: wireText, capability prompt, describe_end
     expect(ca1.plan.unconfirmed_ar).toEqual(["مجال العمل: مش متأكدين منه ولا نقدر نضمنه."]);
     expect(ca1.plan.notes_ar).toContain("مجال العمل: مش متأكدين منه ولا نقدر نضمنه.");
     expect(ca1.plan.unconfirmed_ar!.some((l) => l.includes(SIZE_QUOTE))).toBe(false);
+    expect(ca1.plan.notes_ar!.some((l) => l.includes(SIZE_QUOTE))).toBe(false);
 
     // CA-2: size open + openConditions: ["location"] -> both size line and البلد line on face
     const ca2 = await withCardAudit({
@@ -254,6 +255,7 @@ describe("DT-20261202-size-next2 SD-1: wireText, capability prompt, describe_end
     expect(ca4.plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
     expect(ca4.plan.unconfirmed_ar).toEqual([OUTAGE_LINE_AR, "المدينة: مش متأكدين منه ولا نقدر نضمنه."]);
     expect(ca4.plan.unconfirmed_ar!.some((l) => l.includes(SIZE_QUOTE))).toBe(false);
+    expect(ca4.plan.notes_ar!.some((l) => l.includes(SIZE_QUOTE))).toBe(false);
 
     // G2 applied path (model returns no extra unbacked conditions, size proven, all 3 conditions unconfirmed due to seeded cursor)
     const cleanModel: PlannerModel = async () => ({ input: { conditions: [], claim_lines: [] }, costUsd: 0.002 });

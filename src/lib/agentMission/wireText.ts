@@ -21,7 +21,7 @@ const CONDITION_ORDER: readonly AskedKind[] = ["location", "industry", "city"];
 export const INPUT_PATHS_GUIDANCE =
   "INPUT PATHS: for an id marked «send conditions at: …», put the customer's asked conditions at those exact declared paths using the required type; if size appears first, include that exact size wire as well.";
 
-const joinPath = (path: ReadonlyArray<string> | string): string => (Array.isArray(path) ? path.join(".") : path);
+const joinPath = (path: ReadonlyArray<string> | string): string => (typeof path === "string" ? path : path.join("."));
 
 const formatMiss = (m: WireConditionMiss, withStage: boolean): string => {
   const typeLabel = m.value_type === "string_list" ? "a list of strings" : "a string";
