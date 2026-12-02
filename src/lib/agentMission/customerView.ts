@@ -69,6 +69,8 @@ export interface CustomerMissionView {
   summaryAr: string | null;
   /** Honest sentences next to the summary (for example why a contact the customer asked for is not in the plan). */
   notesAr: string[];
+  /** Unproven numeric conditions shown on the card face before approval; omitted when empty. */
+  unconfirmedConditionsAr?: string[];
   /** What the agent assumed where the request left a choice open («المقصود: محمد صلاح لاعب كرة القدم.»): the customer reads it on the card and may edit the request before approving. */
   assumptionsAr: string[];
   /** THE REQUEST LINE (card redesign): the platform, the topic and the period of what was asked, from the plan's understanding; empty when the plan has none (the card then draws no request line). */
@@ -689,8 +691,12 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const questionOptionsAr = minApplies
     ? [...rawQuestionOptions].sort((a, b) => (b.includes("وسّع") ? 1 : 0) - (a.includes("وسّع") ? 1 : 0))
     : rawQuestionOptions;
+  const rawUnconfirmed = Array.isArray(plan?.unconfirmed_ar) ? dedupeNearIdentical(plan.unconfirmed_ar.map(String)) : [];
+  const rawNotes = Array.isArray(plan?.notes_ar) ? dedupeNearIdentical(plan.notes_ar.map(String)) : [];
+  const filteredNotes = rawUnconfirmed.length > 0 ? rawNotes.filter((line) => !rawUnconfirmed.includes(line)) : rawNotes;
   const view: CustomerMissionView = {
-    id: mission.id, phase, summaryAr: plan?.summary_ar ? String(plan.summary_ar) : null, notesAr: Array.isArray(plan?.notes_ar) ? dedupeNearIdentical(plan.notes_ar.map(String)) : [], requestPartsAr: Array.isArray(plan?.request_parts_ar) ? plan.request_parts_ar.map(String).filter(Boolean).slice(0, 5) : [], assumptionsAr: Array.isArray(plan?.assumptions_ar) ? dedupeNearIdentical(plan.assumptions_ar.map(String)) : [], unservedAr: Array.isArray(plan?.unserved_ar) ? dedupeNearIdentical(plan.unserved_ar.map(String)) : [],
+    id: mission.id, phase, summaryAr: plan?.summary_ar ? String(plan.summary_ar) : null, notesAr: filteredNotes, requestPartsAr: Array.isArray(plan?.request_parts_ar) ? plan.request_parts_ar.map(String).filter(Boolean).slice(0, 5) : [], assumptionsAr: Array.isArray(plan?.assumptions_ar) ? dedupeNearIdentical(plan.assumptions_ar.map(String)) : [], unservedAr: Array.isArray(plan?.unserved_ar) ? dedupeNearIdentical(plan.unserved_ar.map(String)) : [],
+    ...(rawUnconfirmed.length > 0 ? { unconfirmedConditionsAr: rawUnconfirmed } : {}),
     questionOptionsAr, stages, totalRows: total, totalRowsAr: countAr(total, itemNounOfPlan(plan)), headlineCountAr: headlineCountArOf(plan, total), countLinesAr: countLinesOf(plan),
     samples: plan ? samplesView(plan) : null, fileContentsAr: plan ? fileContentsAr(plan) : null, priceLineAr: plan ? priceLineAr(plan) : null, priceFacts: plan ? priceFactsOf(plan).facts : [], priceNoteAr: plan ? priceFactsOf(plan).noteAr : null, priceExplainAr: plan ? priceExplainOf(plan) : [], questionAr: phase === "question" ? mission.question_ar : null,
     queueLineAr: q.lineAr, queuePosition: q.position, steps, currentLineAr, delayAr, remainingAr,
@@ -755,7 +761,7 @@ export function guardViewText(v: CustomerMissionView, requestText = ""): Custome
   const answers = (a: ReadonlyArray<string> | undefined): string[] => list(a).filter((x) => x !== SOURCE_LABEL_FALLBACK_AR);
   return {
     ...v,
-    summaryAr: v.summaryAr !== null && v.summaryAr.trim() !== "" ? m(v.summaryAr) || NEUTRAL_HEADLINE_AR : nm(v.summaryAr), notesAr: list(v.notesAr), requestPartsAr: list(v.requestPartsAr), assumptionsAr: list(v.assumptionsAr), unservedAr: list(v.unservedAr), questionOptionsAr: answers(v.questionOptionsAr),
+    summaryAr: v.summaryAr !== null && v.summaryAr.trim() !== "" ? m(v.summaryAr) || NEUTRAL_HEADLINE_AR : nm(v.summaryAr), notesAr: list(v.notesAr), ...(v.unconfirmedConditionsAr ? { unconfirmedConditionsAr: list(v.unconfirmedConditionsAr) } : {}), requestPartsAr: list(v.requestPartsAr), assumptionsAr: list(v.assumptionsAr), unservedAr: list(v.unservedAr), questionOptionsAr: answers(v.questionOptionsAr),
     stages: v.stages.map((s) => ({ ...s, titleAr: m(s.titleAr) || "مرحلة", noteAr: nm(s.noteAr) })),
     samples: v.samples ? { ...v.samples, stageTitleAr: m(v.samples.stageTitleAr) || "مرحلة", columns: v.samples.columns.map((c, i) => ({ ...c, titleAr: colTitle(c.titleAr, i) })) } : null,
     fileContentsAr: nm(v.fileContentsAr), priceLineAr: nm(v.priceLineAr), priceFacts: (v.priceFacts ?? []).map((f) => ({ labelAr: m(f.labelAr), valueAr: m(f.valueAr) })), priceNoteAr: nm(v.priceNoteAr), priceExplainAr: list(v.priceExplainAr), countLinesAr: list(v.countLinesAr), headlineCountAr: nm(v.headlineCountAr ?? null),
