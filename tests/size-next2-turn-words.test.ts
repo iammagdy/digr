@@ -133,7 +133,7 @@ describe("DT-20261202-size-next2 RC2: authenticated continuation of customerWord
       evidenceText: () => "1 https://acme.example Acme EG",
       endpointAllowed: () => true,
       requestText: "عايز ١٠ شركات برمجيات في مصر",
-      sizeCount: sizeCountOf([{ kind: "company_size", said: "من ٥١ لـ٢٠٠ موظف" }], cardNew.plan.customerWords) ?? undefined,
+      sizeCount: sizeCountOf([{ key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف" }], cardNew.plan.customerWords) ?? undefined,
     };
     const checked = validateAndPricePlan({
       summary_ar: "شركات برمجيات.",
@@ -203,7 +203,6 @@ describe("DT-20261202-size-next2 RC2: authenticated continuation of customerWord
       userMsgId: "u_cur",
       assistantMsgId: "a_cur",
       message: "وفي القاهرة",
-      userBalance: 40_000,
     });
     expect(r.ok).toBe(true);
     const cardNew = db.rows("messages").find((m: any) => m.id === "a_cur");
@@ -242,7 +241,6 @@ describe("DT-20261202-size-next2 RC2: authenticated continuation of customerWord
       userMsgId: "u_cur",
       assistantMsgId: "a_cur",
       message: "وزودهم ٢٠",
-      userBalance: 40_000,
     });
     expect(r.ok).toBe(true);
     const cardNew = db.rows("messages").find((m: any) => m.id === "a_cur");
@@ -287,7 +285,6 @@ describe("DT-20261202-size-next2 RC2: authenticated continuation of customerWord
       userMsgId: "u_cur",
       assistantMsgId: "a_cur",
       message: "وفي القاهرة",
-      userBalance: 40_000,
     });
     expect(r.ok).toBe(true);
     const cardNew = db.rows("messages").find((m: any) => m.id === "a_cur");

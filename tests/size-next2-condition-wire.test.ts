@@ -3,17 +3,17 @@ import { conditionWireMisses, type SizeStage } from "../src/lib/agentMission/siz
 import { declaredConditionInputsOf, declaredSizeInputOf, loadTregCatalog } from "../src/lib/treg/catalog";
 import { declaredInputsText, wireIssueText, wireNoteText } from "../src/lib/agentMission/wireText";
 import { conditionProofsOf, sizeCardOf } from "../agent/src/sizeEnforce";
-import { buildTools, type RunState, type ToolContext } from "../agent/src/tools";
+import { buildTools, newRunState, type ToolContext } from "../agent/src/tools";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { runPlanning } from "../agent/src/runMission";
 import { fakeRecorder, NOT_ADMIN, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
-import { conditionNotSureLineAr, withCardAudit, type PlannerModel } from "../agent/src/cardAudit";
+import { conditionNotSureLineAr, withCardAudit } from "../agent/src/cardAudit";
 import { createGateway } from "../agent/src/gateway";
 import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
-import { LLM_PLANNER_SETTING_KEY } from "../agent/src/llmPlanner/planner";
+import { LLM_PLANNER_SETTING_KEY } from "../src/lib/agentMission/llmPlannerFlag";
 import { REQUESTED_CONDITIONS_PATH } from "../agent/src/companyPeopleRecovery";
 import type { RequestedCondition } from "../agent/src/companyPeopleRecovery";
 
@@ -21,7 +21,7 @@ const ARK_ID = "aiark.companies.search";
 const ARK_OK_SIZE = { account: { employeeSize: [{ start: 51, end: 200 }], location: { any: { include: ["Egypt"] } }, industries: { any: { include: { content: ["software development"] } } } } };
 
 const stage = (over: Partial<SizeStage> & { key: string; endpoint_id: string }): SizeStage => ({ deliver: true, parent_key: null, ...over });
-const cond = (key: string, values: string[], said?: string): RequestedCondition => ({ key, label_ar: key, values, ...(said ? { said } : {}) });
+const cond = (key: string, values: string[], said?: string): RequestedCondition => ({ key, values, ...(said ? { said } : {}) });
 
 describe("DT-20261202-size-next2 RC1: conditionWireMisses (W-1..W-5, W-8)", () => {
   it("W-1: aiark primary with account.industry.any.include instead of declared path -> 1 miss with sentNear", () => {
@@ -296,7 +296,7 @@ describe("DT-20261202-size-next2 RC1 tools + runMission wiring (T-1..T-6)", () =
     const rec = fakeRecorder({ dailyCapUsd: 5 });
     const logs: string[] = [];
     let callCount = 0;
-    const state: RunState = { spentUsd: 0, calls: 0, samples: new Map(), ranking: [], tried: new Set(), skipped: [], callParams: new Map() };
+    const state = newRunState();
     const money = fakeMoneyClient();
     const budget = createJobCallBudget({ ceilingUsd: 1, spentUsd: 0 });
     const gateway = createGateway({
@@ -326,8 +326,6 @@ describe("DT-20261202-size-next2 RC1 tools + runMission wiring (T-1..T-6)", () =
       plan: null,
       store,
       gateway,
-      web: { contextDev: false, firecrawl: false },
-      webAvailable: false,
       catalog,
       access: NOT_ADMIN,
       state,
