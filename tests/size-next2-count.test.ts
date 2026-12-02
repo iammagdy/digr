@@ -1,0 +1,193 @@
+import { describe, expect, it } from "vitest";
+import { customerPlanView, validateAndPricePlan, type PlanLookup } from "../src/lib/agentMission/plan";
+import { approveMission } from "../src/lib/agentMission/lifecycle";
+import { bindQuantityDetailed, bindQuantityNoun } from "../src/lib/agentMission/quantity";
+import { REVISION_JOINER_AR } from "../src/lib/agentMission/revisionText";
+import { fakeMoneyClient } from "./helpers/agentMoney";
+import { sizeCountOf } from "../agent/src/sizeEnforce";
+import overlay from "../data/treg/endpoint_metadata_overlay.json";
+
+/**
+ * DT-20261202-size-next2 RC3 (PLAN-v2 §1 RC3 + CTO rulings A1, A5(a), A5(b'), G1, G1a, G4): the company count in a size context, on the real validator → public card → fake approval.
+ * - Main's read is byte-identical; the typed re-read (X1) also fires when the STRUCTURAL company-size stage has no trusted binding.
+ * - Trust comes from an answer, from a binding on ANOTHER stage (G1a), or from a catalog noun of the company stage. Title text is never a trust signal.
+ * - The company stage counts its endpoint's catalog noun plus the catalog noun of every size-marked endpoint.
+ */
+
+const QUOTE = "من ٥١ لـ٢٠٠ موظف";
+const ARK = "aiark.companies.search";
+const T1 = "شركات البرمجيات في مصر";
+const TY10 = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+const TY200 = "عايز ٢٠٠ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+const NOCOUNT = "عايز شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+const REV = (a: string, b: string) => `${a} ${REVISION_JOINER_AR} ${b}`;
+const META = overlay as Record<string, any>;
+
+interface Child { title: string; endpoint: string; expected: number; per: number }
+interface World {
+  title: string; request: string; typed?: string[] | null; quotes?: string[]; answer?: string; expected?: number;
+  endpoint?: string; cap?: string | null; child?: Child; noPeople?: boolean; costUsd?: number; sampleRows?: number;
+}
+interface Seam { requested: number | null; stageKey: string | null; rows: number[]; cardRows: number; cardHold: number; hold: number }
+
+/** validator → public card → fake approval; the displayed hold must equal the approved hold */
+async function seam(w: World): Promise<Seam> {
+  const ep = w.endpoint ?? ARK;
+  const lookup: PlanLookup = {
+    call: (id) => ({ id, endpointId: id === "call_0002" && w.child ? w.child.endpoint : ep, ok: true, costUsd: w.costUsd ?? 0.0005, rows: w.sampleRows ?? 5, params: {} }) as never,
+    evidenceText: () => "شركة مثال https://example.com", endpointAllowed: () => true, requestText: w.request,
+    ...(w.answer ? { answerText: w.answer } : {}),
+    ...(w.typed ? { sizeCount: sizeCountOf((w.quotes ?? [QUOTE]).map((said) => ({ key: "company_size", names: ["company_size"], said })), w.typed)! } : {}),
+    ...(w.child || w.noPeople === false ? {} : { plannerDecidedNoPeople: true }),
+    ...(w.cap !== undefined ? { endpointCapability: (id: string) => (id === ep ? w.cap ?? null : id === ARK ? w.cap ?? null : null) } : {}),
+  };
+  const root = { key: "companies", title_ar: w.title, endpoint_id: ep, expected_rows: w.expected ?? 10, parent_key: null, deliver: true, columns: [{ key: "name", title_ar: "اسم" }, { key: "country", title_ar: "الدولة" }], sample_rows: [{ id: "c", name: "شركة مثال", country: "EG" }], measured_by: ["call_0001"] };
+  const child = w.child ? { key: "people", title_ar: w.child.title, endpoint_id: w.child.endpoint, expected_rows: w.child.expected, per_parent_rows: w.child.per, parent_key: "companies", deliver: true, columns: [{ key: "name", title_ar: "الاسم" }], sample_rows: [{ id: "p", name: "شخص مثال" }], measured_by: ["call_0002"] } : null;
+  const r = validateAndPricePlan({ summary_ar: "شركات برمجيات مصرية.", stages: child ? [root, child] : [root] }, lookup);
+  if (!r.ok) throw new Error(JSON.stringify(r.issues));
+  const pub = customerPlanView(r.plan);
+  const money = fakeMoneyClient({ balance: 50000 });
+  const ap = await approveMission(money.client, { id: "msn_sn2", user_id: "user_sn2", plan: r.plan });
+  if (!ap.ok) throw new Error(JSON.stringify(ap));
+  expect(ap.reservePoints).toBe(pub.price.reserve_points);
+  return { requested: r.plan.quantity?.requested ?? null, stageKey: r.plan.quantity?.stage_key ?? null, rows: r.plan.stages.map((s) => s.planned_rows), cardRows: pub.price.delivered_rows, cardHold: pub.price.reserve_points, hold: ap.reservePoints };
+}
+const tenAt200 = (s: Seam) => expect([s.requested, ...s.rows, s.cardRows, s.cardHold, s.hold]).toEqual([10, 10, 10, 200, 200]);
+const twoHundredAt209 = (s: Seam) => expect([s.requested, ...s.rows, s.hold]).toEqual([200, 200, 209]);
+
+describe("DT-20261202-size-next2 RC3: bindQuantityNoun is the same binding as bindQuantityDetailed plus the counted noun", () => {
+  const refs = [{ index: 0, title_ar: "شركات البرمجيات", deliver: true }, { index: 1, title_ar: "مديرين الشركات", deliver: true }];
+  it.each([["عايز ١٠ شركات"], ["عايز ٥٠ مدير من ١٠ شركات"], ["ويكون عندهم ٢٠٠ تقييم"], ["مفيش رقم"], [""]])("%s → the same index/value/named; the noun is the counted word", (text) => {
+    const a = bindQuantityDetailed(text, refs);
+    const b = bindQuantityNoun(text, refs);
+    expect(b === null ? null : { index: b.index, value: b.value, named: b.named }).toEqual(a);
+    if (b) expect(b.noun.length).toBeGreaterThan(0);
+  });
+  it("bindQuantityDetailed returns exactly {index, value, named} (callers use toEqual)", () => {
+    expect(Object.keys(bindQuantityDetailed("عايز ١٠ شركات", refs)!)).toEqual(["index", "value", "named"]);
+  });
+});
+
+describe("DT-20261202-size-next2 C: company count in a size context (validator → card → fake approval)", () => {
+  it("C-1 Count words: typed [turn 1, «ويكون عندهم ٢٠٠ تقييم»] (200 is a size number) → 10 / hold 200", async () => {
+    tenAt200(await seam({ title: "شركات وبياناتها المتاحة", request: REV(TY10, "ويكون عندهم ٢٠٠ تقييم"), typed: [TY10, "ويكون عندهم ٢٠٠ تقييم"] }));
+  });
+  it("C-1b «ويكون عندهم ٣٠٠ تقييم» (NOT a size number) → the new trigger: 10 / hold 200, never 300", async () => {
+    tenAt200(await seam({ title: "شركات وبياناتها المتاحة", request: REV(TY10, "ويكون عندهم ٣٠٠ تقييم"), typed: [TY10, "ويكون عندهم ٣٠٠ تقييم"] }));
+  });
+  it("C-2 «١٠ شركات» → 10 / hold 200", async () => tenAt200(await seam({ title: T1, request: TY10, typed: [TY10] })));
+  it("C-3 size context, no count anywhere, proposal 20 → no quantity, 20 rows", async () => {
+    const s = await seam({ title: T1, request: NOCOUNT, typed: [NOCOUNT], expected: 20 });
+    expect([s.requested, ...s.rows]).toEqual([null, 20]);
+  });
+  it("C-3b (A4) size context, no count, proposal 51 or 200 → 20 rows (E2), never the size number", async () => {
+    for (const expected of [51, 200]) {
+      const s = await seam({ title: T1, request: NOCOUNT, typed: [NOCOUNT], expected });
+      expect([s.requested, ...s.rows]).toEqual([null, 20]);
+    }
+  });
+  it("C-3c (A4) NO size context, proposal 51 → 51 (main: no universal default)", async () => {
+    const s = await seam({ title: T1, request: "عايز شركات برمجيات في مصر", expected: 51 });
+    expect([s.requested, ...s.rows]).toEqual([null, 51]);
+  });
+  it("C-3d «ويكون عندهم ٣٠٠ تقييم» with no typed company count, proposal 20 → no quantity, 20 rows (never 300)", async () => {
+    const s = await seam({ title: "شركات وبياناتها المتاحة", request: REV(NOCOUNT, "ويكون عندهم ٣٠٠ تقييم"), typed: [NOCOUNT, "ويكون عندهم ٣٠٠ تقييم"], expected: 20 });
+    expect([s.requested, ...s.rows]).toEqual([null, 20]);
+  });
+  it("C-4 «٢٠٠ شركة» → 200 / hold 209", async () => twoHundredAt209(await seam({ title: T1, request: TY200, typed: [TY200] })));
+  it("C-6 a title with no noun («البرمجيات في مصر») + typed 10 → 10 / hold 200", async () => tenAt200(await seam({ title: "البرمجيات في مصر", request: TY10, typed: [TY10] })));
+  it("C-7 title «شركات بعدد الموظفين من ٥١ لـ٢٠٠» + «٣٠٠ موظف» in the request → «موظف» is no catalog noun of the stage → re-read → 10", async () => {
+    tenAt200(await seam({ title: "شركات بعدد الموظفين من ٥١ لـ٢٠٠", request: "شركات برمجيات في مصر ٣٠٠ موظف", typed: [TY10] }));
+  });
+  it("C-8 a title with no noun + «عايز ١٢ شركة» → trusted by the catalog noun → 12", async () => {
+    const t = "عايز ١٢ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+    const s = await seam({ title: "البرمجيات في مصر", request: t, typed: [t] });
+    expect([s.requested, ...s.rows]).toEqual([12, 12]);
+  });
+  it("C-8e (kills M13) the request's count named by the CATALOG noun («عددها ١٢ شركة») while the typed turn has none → trusted main read: 12", async () => {
+    const s = await seam({ title: "البرمجيات في مصر", request: "شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف، عددها ١٢ شركة", typed: [NOCOUNT] });
+    expect([s.requested, ...s.rows]).toEqual([12, 12]);
+  });
+  it("C-9 title «قائمة الموظفين في الشركات» + «٢٠٠ موظف» in the request → never 200 people/employees: 10 / hold 200", async () => {
+    tenAt200(await seam({ title: "قائمة الموظفين في الشركات", request: `${TY10} ٢٠٠ موظف`, typed: [TY10] }));
+  });
+  it("C-9 the same title with typed 10 only → 10 / hold 200", async () => tenAt200(await seam({ title: "قائمة الموظفين في الشركات", request: TY10, typed: [TY10] })));
+});
+
+describe("DT-20261202-size-next2 G1/G1a: a binding on ANOTHER stage is kept; the size guard stays on every stage", () => {
+  const MIX = ["عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"];
+  it.each([["aviato.companies.employees"], ["blitzapi.people.employee-finder"], ["tomba.companies.emails.list"]])("C-9b (G4: REVISION_JOINER_AR) Mixed, a child titled «الموظفين» on %s → companies 10, people = proposal 10, never 200", async (endpoint) => {
+    const s = await seam({ title: T1, request: REV(MIX[0], MIX[1]), typed: MIX, child: { title: "الموظفين", endpoint, expected: 10, per: 1 } });
+    expect([s.requested, s.stageKey, ...s.rows]).toEqual([10, "companies", 10, 10]);
+  });
+  const PPL = "عايز ٥٠ موظف من شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+  it.each([["aviato.companies.employees"], ["blitzapi.people.employee-finder"]])("C-8b (G4, kills M13) people count 50 on a child whose catalog noun is «موظف» (%s) → 50 people", async (endpoint) => {
+    expect(META[endpoint]?.item_noun_ar?.singular).toBe("موظف");
+    const s = await seam({ title: T1, request: PPL, typed: [PPL], child: { title: "الموظفين", endpoint, expected: 50, per: 5 } });
+    expect([s.requested, s.stageKey, ...s.rows]).toEqual([50, "people", 10, 50]);
+  });
+  it("C-8c (G1a) «عايز ٥٠ موظف …» with a «شخص» child proposing 200 → 50 / hold 203", async () => {
+    expect(META["tomba.companies.emails.list"]?.item_noun_ar?.singular).toBe("شخص");
+    const s = await seam({ title: T1, request: PPL, typed: [PPL], child: { title: "الموظفين", endpoint: "tomba.companies.emails.list", expected: 200, per: 20 } });
+    expect([s.requested, ...s.rows, s.cardHold, s.hold]).toEqual([50, 10, 50, 203, 203]);
+  });
+  it("C-8d (G1a) «عايز ٥٠ مدير …» with a «شخص» child «المديرين» proposing 200 → 50 / hold 203", async () => {
+    const t = "عايز ٥٠ مدير من شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+    const s = await seam({ title: T1, request: t, typed: [t], child: { title: "المديرين", endpoint: "tomba.companies.emails.list", expected: 200, per: 20 } });
+    expect([s.requested, ...s.rows, s.cardHold, s.hold]).toEqual([50, 10, 50, 203, 203]);
+  });
+  it("G1 (HoCR r2 P0-1) «عايز ٥٠ مدير من ١٠ شركات برمجيات من ٥١ لـ٢٠٠ موظف», child «مديرين الشركات» (catalog noun «موظف») proposed at 10 → 10 + 50, displayed hold = approved hold (203 with this evidence, as on e924fa77)", async () => {
+    const t = "عايز ٥٠ مدير من ١٠ شركات برمجيات من ٥١ لـ٢٠٠ موظف";
+    const s = await seam({ title: T1, request: t, typed: [t], child: { title: "مديرين الشركات", endpoint: "blitzapi.people.employee-finder", expected: 10, per: 6 } });
+    expect([s.requested, s.stageKey, ...s.rows, s.cardHold, s.hold]).toEqual([50, "people", 10, 50, 203, 203]);
+  });
+  it("G1 «الحد الأقصى ٢٠٠ موظف» never binds 200 to any stage (a child named «موظفين» by its catalog noun): the old size guard", async () => {
+    const t = ["عايز ١٠ شركات برمجيات في مصر وموظفين من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"];
+    const s = await seam({ title: T1, request: REV(t[0], t[1]), typed: t, child: { title: "موظفين الشركات", endpoint: "blitzapi.people.employee-finder", expected: 10, per: 1 } });
+    expect(s.rows).not.toContain(200);
+    expect(s.requested).not.toBe(200);
+  });
+});
+
+describe("DT-20261202-size-next2 C-10/C-11 (A5(b')): a place-noun source in the STRUCTURAL company stage takes the company count", () => {
+  // Test data: no catalog endpoint today has a non-company noun AND a marked capability; the lookup gives the maps endpoint the marked capability (fixture)
+  const MAPS = "contextdev.parse.google-maps";
+  it("fixture check: the maps endpoint's catalog noun is not «شركة»", () => {
+    expect(META[MAPS]?.item_noun_ar?.singular).toBeTruthy();
+    expect(META[MAPS]?.item_noun_ar?.singular).not.toBe("شركة");
+  });
+  it("C-10 «عايز ٣٢ شركة …», title with no noun → 32", async () => {
+    const t = "عايز ٣٢ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+    const s = await seam({ endpoint: MAPS, cap: "COMPANIES", title: "البرمجيات في مصر", request: t, typed: [t], expected: 40 });
+    expect([s.requested, ...s.rows]).toEqual([32, 32]);
+  });
+  it("C-11 the same structure: «١٠ شركات» → 10 / hold 200; «٢٠٠ شركة» → 200 / hold 209", async () => {
+    tenAt200(await seam({ endpoint: MAPS, cap: "COMPANIES", title: "البرمجيات في مصر", request: TY10, typed: [TY10], expected: 40 }));
+    twoHundredAt209(await seam({ endpoint: MAPS, cap: "COMPANIES", title: "البرمجيات في مصر", request: TY200, typed: [TY200], expected: 40 }));
+  });
+});
+
+describe("DT-20261202-size-next2 X (A1): no size context → main, byte-identical", () => {
+  const POSTS = "treg.x.search.posts";
+  it("X-1 «عايز ٢٠ منشور …» with a proposal of 200 → 20 rows / hold 209 on validator, card and approval", async () => {
+    const s = await seam({ endpoint: POSTS, title: "منشورات عن التقنية", request: "عايز ٢٠ منشور عن التقنية على منصة إكس", expected: 200, costUsd: 0.001, sampleRows: 1 });
+    expect([s.requested, ...s.rows, s.cardRows, s.cardHold, s.hold]).toEqual([20, 20, 20, 209, 209]);
+  });
+  it("X-2 the reverse «عايز ٢٠٠ منشور …» with a proposal of 20 → 200 rows / hold 1,348", async () => {
+    const s = await seam({ endpoint: POSTS, title: "منشورات عن التقنية", request: "عايز ٢٠٠ منشور عن التقنية على منصة إكس", expected: 20, costUsd: 0.001, sampleRows: 1 });
+    expect([s.requested, ...s.rows, s.cardRows, s.cardHold, s.hold]).toEqual([200, 200, 200, 1348, 1348]);
+  });
+  it("R58 «٣٢ شركة» with no size context → 32 (main)", async () => {
+    const s = await seam({ title: T1, request: "عايز ٣٢ شركة برمجيات في مصر" });
+    expect([s.requested, ...s.rows]).toEqual([32, 32]);
+  });
+});
+
+describe("DT-20261202-size-next2 G-1 (A8): no size-capable root → the re-read binds nothing (gap G), on a VALID plan shape", () => {
+  it("places root + people child (people rows ≤ parent rows), typed «١٠ شركات» + «الحد الأقصى ٢٠٠ موظف» → no quantity; the people keep their proposal (never 200)", async () => {
+    const t = ["عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"];
+    const s = await seam({ endpoint: "litescrape.apple_maps.places", title: "أماكن في مصر", request: REV(t[0], t[1]), typed: t, expected: 10, child: { title: "مدير من كل مكان", endpoint: "blitzapi.people.employee-finder", expected: 10, per: 1 } });
+    expect(s.requested).toBeNull();
+    expect(s.rows).toEqual([10, 10]);
+  });
+});

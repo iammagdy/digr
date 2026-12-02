@@ -421,7 +421,8 @@ describe("DT-20261202-size-next Q: E1/E2 money pins on the real validator, card 
 
   it("Q-1 E1 T1 typed 10 → 10 rows, hold 200 = approved", async () => tenAt200(await run({ title: T1, typed: [TYPED10] })));
   it("Q-2 E1 T2 (title names «الموظفين») typed 10 → 10 rows, hold 200 (main: 200/209)", async () => tenAt200(await run({ title: T2, typed: [TYPED10] })));
-  it("Q-3 control: no sizeCount (main today) T1 → 200 rows / 209, pinned as is", async () => {
+  // DT-20261202-size-next2 (A1 scope, residual R7 in docs/diger-team/DT-20261202-size-next2.md): with NO size context the read is main's, byte-identical; the assertion is unchanged by design
+  it("Q-3 control (no size context: main, A1 scope) T1 → 200 rows / 209, pinned as is", async () => {
     const r = await run({ title: T1, typed: null });
     expect([r.requested, r.rows, r.hold]).toEqual([200, 200, 209]);
   });
@@ -484,6 +485,12 @@ describe("DT-20261202-size-next Q: E1/E2 money pins on the real validator, card 
     const r = validateAndPricePlan({ summary_ar: "شركات برمجيات مصرية.", stages: [places, companies] }, lookup);
     if (!r.ok) throw new Error(JSON.stringify(r.issues));
     expect([r.plan.quantity?.requested, r.plan.quantity?.stage_key, ...r.plan.stages.map((st) => st.planned_rows)]).toEqual([10, "companies", 5, 10]);
+  });
+  // DT-20261202-size-next2 K-keep (A5(a)/G1a): an answer count is always trusted; the widened re-read never drops it
+  it("K-keep a bare «١٥» answer after «ويكون عندهم ٣٠٠ تقييم» (an untrusted read on the company stage, no typed company count) → 15, never dropped by the re-read", async () => {
+    const later = "ويكون عندهم ٣٠٠ تقييم";
+    const r = await run({ title: T1, requestText: `${NOCOUNT} ${later}`, typed: [NOCOUNT, later], answerText: "١٥", answerFlag: true });
+    expect([r.requested, r.rows, r.cardHold, r.hold]).toEqual([15, 15, r.hold, r.cardHold]);
   });
   it("M3 a quote that swallowed the count («١٠ شركات من ٥١ لـ٢٠٠ موظف») never masks the typed 10 → 10 / 200", async () => {
     // the typed turn holds the swallowed quote word for word, so a mask built from it would blank the count too

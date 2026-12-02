@@ -350,16 +350,25 @@ export interface QuantityStageRef { index: number; title_ar: string; deliver: bo
  * those items, so the plan delivers them. When no title names it, a single delivered stage takes it; with several, the first delivered stage (the root of what the customer receives). Returns null when the request has no quantity of items.
  */
 export function bindQuantityDetailed(text: unknown, stages: ReadonlyArray<QuantityStageRef>): { index: number; value: number; named: boolean } | null {
+  const b = bindQuantityNoun(text, stages);
+  return b === null ? null : { index: b.index, value: b.value, named: b.named };
+}
+
+/**
+ * DT-20261202-size-next2 RC3: the same binding as `bindQuantityDetailed` (one code path), plus the noun the customer counted. The caller compares that noun with the bound stage's CATALOG item noun;
+ * the title is never a trust signal (A5(b'), D-0382).
+ */
+export function bindQuantityNoun(text: unknown, stages: ReadonlyArray<QuantityStageRef>): { index: number; value: number; named: boolean; noun: string } | null {
   const delivered = stages.filter((s) => s.deliver);
   if (stages.length === 0) return null;
   const candidates = countedQuantities(text, stages.map((s) => s.title_ar));
   if (candidates.length === 0) return null;
   for (const q of candidates) {
     const hit = stages.find((s) => ownTitleWords(String(s.title_ar)).some((w) => sameNounStem(w, q.noun!)));
-    if (hit) return { index: hit.index, value: q.value, named: true };
+    if (hit) return { index: hit.index, value: q.value, named: true, noun: String(q.noun ?? "") };
   }
   if (delivered.length === 0) return null;
-  return { index: delivered[0].index, value: candidates[0].value, named: false };
+  return { index: delivered[0].index, value: candidates[0].value, named: false, noun: String(candidates[0].noun ?? "") };
 }
 
 export interface RequestedStageRef { index: number; title_ar: string; parent_key: string | null }

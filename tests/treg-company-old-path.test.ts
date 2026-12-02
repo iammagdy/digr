@@ -749,7 +749,8 @@ describe("D-0371 size enforcement", () => {
   const HONEST = notSureLineAr(QUOTE);
   /** the stored conditions with the located size quote (production: the planner's hand-over, P12) */
   const SAID_SIZE = [CONDITIONS[0], CONDITIONS[1], { key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: QUOTE, said_values: ["51 to 200"] }];
-  const ARK_BASE = { account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] } }, page: 0, size: 1 };
+  // DT-20261202-size-next2 G4: the location/industry at aiark's DECLARED paths (catalog condition_inputs) with the customer's values
+  const ARK_BASE = { account: { location: { any: { include: ["Egypt"] } }, industries: { any: { include: { content: ["Software Development"] } } } }, page: 0, size: 1 };
   const ARK_EXACT = { account: { ...ARK_BASE.account, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
   const ARK_WRONG = { account: { ...ARK_BASE.account, employee_count: { min: 51, max: 200 } }, page: 0, size: 1 };
   /** the catalog's documented AI Ark page (list_path «content», headcount «employee_count»: the size marker's declared projection, FIX-1 F1) */
@@ -1030,6 +1031,15 @@ describe("D-0371 size enforcement", () => {
 import { cheaperSameJobMessage, sizeTaggedHits } from "../agent/src/tools";
 import { createJobCallBudget as budgetOf } from "../src/lib/server/callBudget";
 import { maskedSizeTurns } from "../agent/src/sizeEnforce";
+import * as sizeEnforceModule from "../agent/src/sizeEnforce";
+import { NOT_SURE_AR } from "../agent/src/cardAudit";
+import { REVISION_JOINER_AR } from "../src/lib/agentMission/revisionText";
+/**
+ * DT-20261202-size-next2 stacking (SD → LA → DEV): the per-condition card proof (RC1-proof) is the Developer's `conditionProofsOf` (A6) with the Senior Developer's face lines.
+ * Its end-to-end pins below run once that export is in the tree; tests/size-next2-condition-wire.test.ts (DEV) asserts the export exists, so on the final head they always run.
+ */
+const CP_LANDED = typeof (sizeEnforceModule as Record<string, unknown>).conditionProofsOf === "function";
+const KIND_LINE = (kind: "location" | "city" | "industry") => `${PR5_COPY.KINDS[kind]}: ${NOT_SURE_AR}.`;
 import { DECLARED_CONDITION_INPUTS as DECLARED_CI } from "../src/lib/treg/catalog";
 
 const ciOverride = vi.hoisted(() => ({ fn: null as null | ((id: string) => unknown) }));
@@ -1054,7 +1064,8 @@ describe("DT-20261202-size-next", () => {
   const QUOTE = "من ٥١ لـ٢٠٠ موظف";
   const HONEST = notSureLineAr(QUOTE);
   const SAID_SIZE = [CONDITIONS[0], CONDITIONS[1], { key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: QUOTE, said_values: ["51 to 200"] }];
-  const ARK_EXACT = { account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] }, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
+  // DT-20261202-size-next2 G4: M1's fixture at aiark's DECLARED condition paths (catalog condition_inputs)
+  const ARK_EXACT = { account: { location: { any: { include: ["Egypt"] } }, industries: { any: { include: { content: ["Software Development"] } } }, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
   const TOMBA_BOTH = { query: "software companies in Egypt", filters: { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, size: { include: ["51-250"] } }, page: 1 };
   const arkPage = (employees: number[]) => ({ content: employees.map((e, i) => ({ id: `ark${i}`, name: `Ark ${i}`, domain: `ark${i}.example`, industry: "Software Development", country: "EG", employee_count: e })) });
   const cols = columnsOf(["name", "اسم الشركة"], ["domain", "الموقع"], ["industry", "القطاع والنشاط"], ["country", "الدولة"], ["employees", "عدد الموظفين"]);
@@ -1100,7 +1111,9 @@ describe("DT-20261202-size-next", () => {
     expect(plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
     expect(plan.stages[0].title_ar).toBe(FALLBACK_STAGE_TITLE_AR);
     expect(plan.notes_ar).toContain(HONEST);
-    expect(plan.unconfirmed_ar).toEqual([HONEST]);
+    // DT-20261202-size-next2 G4: tomba declares no condition inputs → location and industry are not confirmed → their own lines join the size line (an extension, not a loosening)
+    expect(plan.unconfirmed_ar).toEqual(CP_LANDED ? expect.arrayContaining([HONEST, KIND_LINE("location"), KIND_LINE("industry")]) : [HONEST]);
+    if (CP_LANDED) expect(plan.unconfirmed_ar).toHaveLength(3);
     expect(customerMissionView({ mission: w.mission as never, requestText: EXACT, events: [] }) as any).toBeDefined();
   });
 
@@ -1429,5 +1442,102 @@ describe("DT-20261202-size-next", () => {
     const card = w.mission.plan_public as any;
     expect(card.price.reserve_points).toBe(ap.reservePoints);
     expect([plan.quantity?.requested, plan.quantity?.stage_key, ...plan.stages.map((st: any) => st.planned_rows)]).toEqual([10, "companies", 10, 30]);
+  });
+
+  // ── DT-20261202-size-next2 (PLAN-v2 + CTO rulings G1/G1a/G4): count end to end, through the worker's own hand-off, card and fake approval ──
+  describe("size-next2", () => {
+    const LATER = "ويكون عندهم ٢٠٠ تقييم";
+    const arkWithLinks = () => { const data = arkPage([57, 64, 120, 88, 150]); return tregResult({ content: data.content.map((row, i) => ({ ...row, linkedin_url: "https://www.linkedin.com/company/ark" + i })) }, 0.0005); };
+    /** companies root (aiark, exact wire) + one people child; returns [requested, stage, rows…, card hold, approved hold] */
+    const withPeople = async (id: string, o: { request: string; typed: string[]; childTitle: string; childExpected: number; perParent: number; people?: string }) => {
+      const people = o.people ?? "blitzapi.people.employee-finder";
+      const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 10, columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
+      const w = await oldPath({
+        id, request: o.request, typed: o.typed, conditions: null,
+        asked: { conditions: [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said: QUOTE }].map((c) => ({ key: c.key, values: c.key === "company_size" ? [] : c.values, said: "said" in c ? c.said : SAID_OF[c.key] })) },
+        steps: [{ tool: "describe_endpoint", args: { id: ARK } }, sampleRoot, mapRoot,
+          { tool: "describe_endpoint", args: { id: people } },
+          { tool: "treg_call", args: { endpoint_id: people, params: { company_linkedin_url: "https://www.linkedin.com/company/ark0" }, why: WHY } },
+          { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ files: [callIds(r)[1]], code: `return inputs.${callIds(r)[1]}.results.map(r => ({id:r.id,name:r.name}));` }) },
+          { ...propose, args: (r: Parameters<typeof callIds>[0]) => {
+            const base = (propose.args as (r: Parameters<typeof callIds>[0]) => any)(r);
+            base.stages[0].yield_from = "out_0001";
+            base.stages.push({ key: "people", title_ar: o.childTitle, endpoint_id: people, expected_rows: o.childExpected, per_parent_rows: o.perParent, parent_key: "companies", deliver: true, target_reason_ar: "المصادر المتاحة قد تعطي عدد أقل.", columns: columnsOf(["name", "الاسم"]), measured_by: [callIds(r)[1]], yield_from: lastOutputId(r) });
+            return base;
+          } }],
+        answers: { [ARK]: arkWithLinks, [people]: () => tregResult({ results: Array.from({ length: 6 }, (_, i) => ({ id: "p" + i, name: "شخص مثال" })) }, 0.01) },
+        auditModel: EMPTY_AUDIT,
+      });
+      expect(w.mission.status, JSON.stringify({ logs: w.logs, tool: resultsOf(w, "propose_plan") })).toBe("plan_ready");
+      const ap = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+      if (!ap.ok) throw new Error(ap.messageAr);
+      const plan = w.mission.plan as any;
+      const card = w.mission.plan_public as any;
+      return [plan.quantity?.requested ?? null, plan.quantity?.stage_key ?? null, ...plan.stages.map((st: any) => st.planned_rows), card.price.reserve_points, ap.reservePoints];
+    };
+
+    it("E-CT Count words (turn 1 + «ويكون عندهم ٢٠٠ تقييم», both typed) → plan_ready, 10 rows, card hold 200 = approved hold", async () => {
+      const id = "msn_sn2_ect";
+      const w = await oldPath({ id, request: `${TYPED10} ${REVISION_JOINER_AR} ${LATER}`, typed: [TYPED10, LATER], pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0, { title: "شركات وبياناتها المتاحة", expected: 25 })], answers: { [ARK]: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001) }, auditModel: EMPTY_AUDIT });
+      expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+      const ap = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+      if (!ap.ok) throw new Error(ap.messageAr);
+      const plan = w.mission.plan as any;
+      const card = w.mission.plan_public as any;
+      expect([plan.quantity?.requested, plan.stages[0].planned_rows, card.price.delivered_rows, card.price.reserve_points, ap.reservePoints]).toEqual([10, 10, 10, 200, 200]);
+    });
+
+    // G1 «٥٠ مدير من ١٠ شركات» 10 + 50 (card = approved) is pinned at the validator seam in tests/size-next2-count.test.ts (this world's people evidence cannot carry 50 rows on base either).
+    // G1 Mixed 10 + 10 / 2,758 (card = approved) stays pinned by the existing «L1 review» test above; C-9b pins it at the validator seam.
+
+    it("G1 «٣ مديرين من كل شركة» → 10 companies × 3", async () => {
+      const typed = ["عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف، و٣ مديرين من كل شركة"];
+      const got = await withPeople("msn_sn2_g1_x3", { request: typed[0], typed, childTitle: "مديرين من كل شركة", childExpected: 30, perParent: 3 });
+      expect(got.slice(0, 4)).toEqual([10, "companies", 10, 30]);
+      expect(got[4]).toBe(got[5]);
+    });
+
+    // RC1-proof end to end (A2/G4): runs once DEV's conditionProofsOf is in the tree (see CP_LANDED)
+    describe.runIf(CP_LANDED)("RC1-proof: each asked condition is confirmed only by its declared path and the customer's value", () => {
+      const ARK_WRONG_INDUSTRY = { account: { location: { any: { include: ["Egypt"] } }, industry: { any: { include: ["Software Development"] } }, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
+      const arkAnswers = { [ARK]: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001) };
+      it("E-W1 industry at an undeclared path → ONE send-back naming the declared path and the sent one; the second proposal on the declared path → plan_ready, no unconfirmed_ar", async () => {
+        const w = await oldPath({ id: "msn_sn2_ew1", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_WRONG_INDUSTRY, 0), ...sampleAndPropose(ARK, ARK_EXACT, 1)], answers: arkAnswers });
+        const proposals = resultsOf(w, "propose_plan");
+        expect(proposals.map((r) => r.ok)).toEqual([false, true]);
+        const issue = String(proposals[0].issues[0]);
+        expect(issue).toContain("account.industries.any.include.content");
+        expect(issue).toContain("account.industry.any.include");
+        expect(w.mission.status).toBe("plan_ready");
+        expect("unconfirmed_ar" in (w.mission.plan as any)).toBe(false);
+      });
+      it("E-W2 (= M1) already on the declared paths with the customer's values → no send-back, no unconfirmed_ar", async () => {
+        const w = await oldPath({ id: "msn_sn2_ew2", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0)], answers: arkAnswers });
+        expect(resultsOf(w, "propose_plan").map((r) => r.ok)).toEqual([true]);
+        expect("unconfirmed_ar" in (w.mission.plan as any)).toBe(false);
+      });
+      it("E-W4 the planner re-proposes the same plan after the send-back → plan kept; size proven; the industry line on the face; neutral headline", async () => {
+        const [, , propose] = sampleAndPropose(ARK, ARK_WRONG_INDUSTRY, 0);
+        const w = await oldPath({ id: "msn_sn2_ew4", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_WRONG_INDUSTRY, 0), propose], answers: arkAnswers, auditModel: EMPTY_AUDIT });
+        expect(w.mission.status).toBe("plan_ready");
+        const plan = w.mission.plan as any;
+        expect(plan.unconfirmed_ar).toEqual([KIND_LINE("industry")]);
+        expect(plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
+        expect(plan.notes_ar ?? []).not.toContain(HONEST);
+      });
+      it("E-F1 shared path judged per kind: the customer asked Alexandria in Egypt, the recipe sends only «Egypt» → the city line only", async () => {
+        const conditions = [...SAID_SIZE, { key: "headquarters_cities", names: ["headquarters_cities"], values: ["Alexandria"] }];
+        const w = await oldPath({ id: "msn_sn2_ef1", words: true, pinConditions: true, conditions, steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0)], answers: arkAnswers, auditModel: EMPTY_AUDIT });
+        expect(w.mission.status).toBe("plan_ready");
+        expect((w.mission.plan as any).unconfirmed_ar).toEqual([KIND_LINE("city")]);
+      });
+      it("E-F3 (A4) send-back, then a silent end → the kept plan is stored, its open condition on the face", async () => {
+        const w = await oldPath({ id: "msn_sn2_ef3", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_WRONG_INDUSTRY, 0)], answers: arkAnswers, auditModel: EMPTY_AUDIT });
+        expect(w.mission.status).toBe("plan_ready");
+        expect((w.mission.plan as any).stages[0].endpoint_id).toBe(ARK);
+        expect((w.mission.plan as any).unconfirmed_ar).toEqual([KIND_LINE("industry")]);
+        expect(w.events.some((e: any) => e.type === "planning_failed")).toBe(false);
+      });
+    });
   });
 });

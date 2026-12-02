@@ -18,7 +18,7 @@ import { CONTRACT_ONLY_CLASSES, REPLY_TO_KEY, contractIssuesFor, isPlaceSource, 
 import { impersonalAr, namesRoleAr, neutralPeopleTitleAr, roleDefOf, roleLineAr, roleOfNoun, summaryWithoutAnyRoleClaimAr, summaryWithoutRoleClaimAr, type RoleKey } from "./roles";
 import { toArabicDigits } from "../arabicDigits";
 import { isPeopleNoun } from "./childSources";
-import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, countedQuantities, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
+import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, bindQuantityNoun, countedQuantities, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
 import { itemNounOf } from "./itemNoun";
 import { revisionChangesLatestFirst } from "./revisionText";
 import { isTextItemStage, textKeyOf } from "./contract";
@@ -591,24 +591,36 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // turns with the size quote blanked out. No named typed count → no count (E2 below). A quantity answer still wins.
   const sc = lookup.sizeCount;
   const isSizeNumber = (v: number): boolean => Boolean(sc && sc.numbers.includes(v));
-  const sizeTrigger = Boolean(sc) && !nounBoundAnswer && answerBoundCount === null && readBound0 !== null && isSizeNumber(readBound0.value);
+  const overlayMeta = endpointMetadataOverlay as Record<string, any>;
   // P0-FIX L1 (Gate 2 r2) + EX1 X1 (D-0384, money): the re-read binds ONLY against the company-size delivery stage, named by its REVIEWED catalog item noun (overlay item_noun_ar forms),
   // never by a model-written title (a title such as «…بحجم الموظفين…» made «٢٠٠ موظف» a named count) and never against a child or another root (a people child's noun «موظف» made the
   // company's employee limit a people order). That stage, from plan structure + catalog data only: a root (no parent) that the size proof reads (`deliveryRecipesOf`) whose endpoint carries a
   // size marker or has the catalog capability of a marked endpoint. None, or no noun → nothing is named: no typed count is taken (E2). Other stages keep main's own binding.
-  const overlayMeta = endpointMetadataOverlay as Record<string, any>;
-  const sizeStageIndex = sizeTrigger ? (() => {
+  const sizeStageIndex = sc ? (() => {
     const proofRoots = new Set(sizeRecipesOf(stagesIn.filter(isRecord).map((st) => ({ key: String(st.key ?? ""), endpoint_id: String(st.endpoint_id ?? ""), deliver: st.deliver === true, parent_key: st.parent_key === null || st.parent_key === undefined || st.parent_key === "" ? null : String(st.parent_key) }))).map((r) => r.stageKey));
     const markedCaps = new Set(Object.keys(overlayMeta).filter((id) => overlayMeta[id]?.size_input !== undefined).map((id) => lookup.endpointCapability?.(id) ?? null).filter((c): c is string => Boolean(c)));
     const sizeCapable = (id: string): boolean => overlayMeta[id]?.size_input !== undefined || markedCaps.has(String(lookup.endpointCapability?.(id) ?? ""));
     return stagesIn.findIndex((st) => isRecord(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === "") && proofRoots.has(String(st.key ?? "")) && sizeCapable(String(st.endpoint_id ?? "")));
   })() : -1;
-  const nounRefs = sizeTrigger ? refs.filter((r) => r.index === sizeStageIndex).map((r) => {
-    const st = stagesIn[r.index];
-    const noun = isRecord(st) ? overlayMeta[String(st.endpoint_id ?? "")]?.item_noun_ar : null;
-    const forms = isRecord(noun) ? (["singular", "dual", "dual_gen", "plural", "tamyiz"] as const).map((k) => noun[k]).filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
-    return { ...r, title_ar: forms.join(" ") };
-  }) : refs;
+  // DT-20261202-size-next2 RC3 (A5(b') + G1/G1a, money): the nouns that count the items of a stage come from CATALOG data only (overlay item_noun_ar forms), never from a title. The structural company-size stage whose
+  // endpoint HAS a reviewed noun also counts the item noun of every size-marked endpoint (a place-noun source in that stage still counts «شركة»); an endpoint with no reviewed noun names nothing (P0-FIX R3).
+  const nounFormsOf = (endpointId: string): string[] => {
+    const noun = overlayMeta[endpointId]?.item_noun_ar;
+    return isRecord(noun) ? (["singular", "dual", "dual_gen", "plural", "tamyiz"] as const).map((k) => noun[k]).filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+  };
+  const stageCountNouns = (i: number): string[] => {
+    const st = stagesIn[i];
+    const own = isRecord(st) ? nounFormsOf(String(st.endpoint_id ?? "")) : [];
+    return i === sizeStageIndex && own.length > 0 ? [...own, ...Object.keys(overlayMeta).filter((id) => overlayMeta[id]?.size_input !== undefined).flatMap(nounFormsOf)] : own;
+  };
+  // The main read is trusted when an answer gave the count, when it binds ANOTHER stage than the structural company stage (G1a: that binding is kept; a size number there is still caught by the old guard),
+  // or when the noun the customer counted is a catalog noun of the company stage. A read a title named, or an unnamed read, on the company stage is not trusted → the typed re-read below.
+  const readNoun = sc && readBound0 !== null && readBound0.index === sizeStageIndex ? bindQuantityNoun(quantityText, refs)?.noun ?? "" : "";
+  const trustedMain = nounBoundAnswer || answerBoundCount !== null || (readBound0 !== null && readBound0.index !== sizeStageIndex)
+    || (readBound0 !== null && readNoun !== "" && stageCountNouns(readBound0.index).some((f) => sameNounStem(f, readNoun)));
+  const sizeTrigger = (Boolean(sc) && !nounBoundAnswer && answerBoundCount === null && readBound0 !== null && isSizeNumber(readBound0.value))
+    || (Boolean(sc) && sizeStageIndex >= 0 && !trustedMain);
+  const nounRefs = sizeTrigger ? refs.filter((r) => r.index === sizeStageIndex).map((r) => ({ ...r, title_ar: stageCountNouns(r.index).join(" ") })) : refs;
   const rawBound0 = sizeTrigger ? ([...sc!.maskedWords].reverse().map((w) => bindQuantityDetailed(w, nounRefs)).find((b) => b !== null && b.named && !(sc!.refuse ?? []).includes(b.value)) ?? null) : readBound0;
   const bound0 = answerBoundCount !== null && rawBound0 ? { ...rawBound0, value: answerBoundCount } : rawBound0;
   // «٥ فيديوهات من كل قناة» with three named channels: no total in the words, a count PER NAMED SOURCE; the stage that counts that noun has its sources' count x that number as its target (read by code from the stage's own account filter)
