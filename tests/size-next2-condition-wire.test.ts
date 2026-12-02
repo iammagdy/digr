@@ -10,6 +10,7 @@ import { runPlanning } from "../agent/src/runMission";
 import { fakeRecorder, NOT_ADMIN, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { conditionNotSureLineAr, withCardAudit } from "../agent/src/cardAudit";
+import type { PlannerModel } from "../agent/src/llmPlanner/planner";
 import { createGateway } from "../agent/src/gateway";
 import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
@@ -21,7 +22,7 @@ const ARK_ID = "aiark.companies.search";
 const ARK_OK_SIZE = { account: { employeeSize: [{ start: 51, end: 200 }], location: { any: { include: ["Egypt"] } }, industries: { any: { include: { content: ["software development"] } } } } };
 
 const stage = (over: Partial<SizeStage> & { key: string; endpoint_id: string }): SizeStage => ({ deliver: true, parent_key: null, ...over });
-const cond = (key: string, values: string[], said?: string): RequestedCondition => ({ key, values, ...(said ? { said } : {}) });
+const cond = (key: string, values: string[], said?: string): RequestedCondition => ({ key, names: [], values, ...(said ? { said } : {}) });
 
 describe("DT-20261202-size-next2 RC1: conditionWireMisses (W-1..W-5, W-8)", () => {
   it("W-1: aiark primary with account.industry.any.include instead of declared path -> 1 miss with sentNear", () => {

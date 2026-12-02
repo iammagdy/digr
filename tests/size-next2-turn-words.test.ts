@@ -133,7 +133,7 @@ describe("DT-20261202-size-next2 RC2: authenticated continuation of customerWord
       evidenceText: () => "1 https://acme.example Acme EG",
       endpointAllowed: () => true,
       requestText: "عايز ١٠ شركات برمجيات في مصر",
-      sizeCount: sizeCountOf([{ key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف" }], cardNew.plan.customerWords) ?? undefined,
+      sizeCount: sizeCountOf([{ key: "company_size", names: [], values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف" }], cardNew.plan.customerWords) ?? undefined,
     };
     const checked = validateAndPricePlan({
       summary_ar: "شركات برمجيات.",
