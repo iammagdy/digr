@@ -266,7 +266,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
           role="tab"
           aria-selected={mode === "budget"}
           onClick={() => setMode("budget")}
-          className={`min-h-10 rounded-full px-4 text-sm font-medium transition-colors ${
+          className={`min-h-11 rounded-full px-4 text-sm font-medium transition-colors ${
             mode === "budget" ? "bg-ac text-onac" : "text-ink2"
           }`}
         >
@@ -277,7 +277,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
           role="tab"
           aria-selected={mode === "target"}
           onClick={() => setMode("target")}
-          className={`min-h-10 rounded-full px-4 text-sm font-medium transition-colors ${
+          className={`min-h-11 rounded-full px-4 text-sm font-medium transition-colors ${
             mode === "target" ? "bg-ac text-onac" : "text-ink2"
           }`}
         >
@@ -315,7 +315,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                     key={preset.egp}
                     type="button"
                     onClick={() => setAmountInput(String(preset.egp))}
-                    className={`min-h-9 rounded-full border px-3.5 text-sm ${
+                    className={`min-h-11 rounded-full border px-3.5 text-sm ${
                       active ? "border-ac bg-ac text-onac" : "border-ln2 bg-bg text-ink"
                     }`}
                   >
@@ -329,7 +329,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
           <div data-testid="calculator-result" className="rounded-[14px] border border-ln bg-bg p-4">
             {!rates && !loadFailed ? (
               <p data-testid="calculator-skeleton" className="m-0 text-sm text-mut">
-                جاري تحميل الأسعار...
+                جارٍ تحميل الأسعار…
               </p>
             ) : loadFailed ? (
               <p className="m-0 text-sm text-ink2">{CATALOG_EMPTY}</p>
@@ -396,7 +396,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                   key={row.id}
                   type="button"
                   onClick={() => setSelectedKindId(row.id)}
-                  className={`min-h-9 rounded-full border px-3.5 text-sm ${
+                  className={`min-h-11 rounded-full border px-3.5 text-sm ${
                     selectedKindId === row.id ? "border-ac bg-ac text-onac" : "border-ln2 bg-bg text-ink"
                   }`}
                 >
@@ -442,7 +442,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
           <div data-testid="calculator-result" className="rounded-[14px] border border-ln bg-bg p-4">
             {!rates && !loadFailed ? (
               <p data-testid="calculator-skeleton" className="m-0 text-sm text-mut">
-                جاري تحميل الأسعار...
+                جارٍ تحميل الأسعار…
               </p>
             ) : minOverCap ? (
               <p className="m-0 text-sm text-ink2">{MIN_UNAVAILABLE_LINE}</p>
