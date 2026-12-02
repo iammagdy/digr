@@ -20,7 +20,7 @@ import { toArabicDigits } from "../arabicDigits";
 import { isPeopleNoun } from "./childSources";
 import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, bindQuantityNoun, countedQuantities, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
 import { itemNounOf } from "./itemNoun";
-import { blankQuoteSpans, quotesLocated, sizeUnitOf } from "./quoteSpan";
+import { sizeUnitOf } from "./quoteSpan";
 import { revisionChangesLatestFirst } from "./revisionText";
 import { isTextItemStage, textKeyOf } from "./contract";
 import { repliesLinesAr } from "./repliesCard";
@@ -653,14 +653,12 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   let quantity: PlanQuantity | undefined;
   // what the request asks PER PARENT item (the steps that hang on another step): read by code, never by the model
   // size-next3 (1, D-0389, HoCR P0 on e06e7698, money): in a size context the per-parent read never sees the LOCATED size phrase (number + unit/range as ONE span, «من ٣ إلى ٢٠ موظف») and nothing else
-  // («و٣ مدير من كل شركة» stays). The request text is read with the spans blanked when it carries EVERY stored quote; when it paraphrased one (a chat rewrite «حجم كل شركة لا يتجاوز ٢٠٠ موظف»), the
-  // customer's own typed turns with the spans blanked are read instead (sizeCountOf.perParentWords; [] when a quote is in no typed turn). An unmatched rewrite alone never gives a multiplier.
+  // («و٣ مدير من كل شركة» stays). It reads ONLY the customer's own typed turns with the spans blanked (sizeCountOf.perParentWords; [] when a quote is in no typed turn), never the chat rewrite:
+  // P0 r1 (D-0401, HoCR): a rewrite that keeps a stored quote VERBATIM authenticates only that quote, not the words around it («و٥ مديرين من كل شركة» invented next to «الحد الأقصى ٢٠٠ موظف»).
   // No size context, or no stored quotes → main, byte-identical. An answer to the agent's question is read as typed.
   const requestTextIn = lookup.requestText ?? "";
   const sizeQuotes = sc?.quotes ?? [];
-  const perParentRequest = !sc || sizeQuotes.length === 0 ? requestTextIn
-    : quotesLocated(requestTextIn, sizeQuotes) ? blankQuoteSpans(requestTextIn, sizeQuotes)
-    : (sc.perParentWords ?? []).join("\n");
+  const perParentRequest = !sc || sizeQuotes.length === 0 ? requestTextIn : (sc.perParentWords ?? []).join("\n");
   // size-next3 A1 (money): the size said AGAIN outside its stored quote («ويكون الحد الأقصى ٢٠٠ موظف» in a later turn, a rewrite's own words) is never a per-parent count: an ask whose number is one of a
   // stored quote's range numbers AND whose counted noun is that quote's own unit (the word after its last number, read from the customer's located words) is the size, not people per parent.
   // «و٣ مدير من كل شركة» against «من ٣ إلى ٢٠ موظف» stays (another noun). No size context → no unit → nothing filtered.

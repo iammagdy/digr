@@ -1550,6 +1550,11 @@ describe("DT-20261202-size-next", () => {
         const one = "عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة والحد الأقصى ٢٠٠ موظف";
         expect(await mixedRoute("msn_exc1_mx2", one, [one])).toEqual([10, "companies", 10, 10, 2758, 2758]);
       });
+      it("E-MX3 (P0 r1, HoCR) the rewrite keeps «الحد الأقصى ٢٠٠ موظف» VERBATIM and invents «٥ مديرين», no understood multiplier, proposal 1 → typed turns: 10 + 10, displayed = approved = 2,758 (0111de00: 10 + 50 / 2,776)", async () => {
+        const rewrite = "١٠ شركات برمجيات في مصر و٥ مديرين من كل شركة، ويكون الحد الأقصى ٢٠٠ موظف";
+        const opts = { people: { ...PEOPLE_ASKED, per_company: 0, per_company_text: "" }, step: { ...peopleStep, count: { total: null, per_parent: null, all: false } }, proposalPer: 1, proposalRows: 10 };
+        expect(await mixedRoute("msn_sn3_p0_mx3", rewrite, MIX, opts)).toEqual([10, "companies", 10, 10, 2758, 2758]);
+      });
       // size-next3 (1, D-0389): the HoCR collision on the REAL people_asked route, the understanding leaves the multiplier unset; only the located size span leaves the per-parent read
       const HC = "عايز ١٠ شركات برمجيات في مصر من ٣ إلى ٢٠ موظف، و٣ مدير من كل شركة";
       const HC_OPTS = { said: "من ٣ إلى ٢٠ موظف", values: ["1 to 10", "11 to 50"], people: { ...PEOPLE_ASKED, per_company: 0, per_company_text: "" }, step: { ...peopleStep, count: { total: null, per_parent: null, all: false } } };

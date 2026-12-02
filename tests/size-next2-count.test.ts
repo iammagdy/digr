@@ -286,6 +286,9 @@ describe("size-next3 (1, D-0389): only the LOCATED size span leaves the per-pare
   it("N3-5 a rewrite that invents «٥ مديرين» never gives the multiplier: typed «ومدير من كل شركة» → 10 + 10 (e06: 10 + 50)", async () => {
     expect(rowsOf(await seam({ title: T1, request: "١٠ شركات برمجيات في مصر و٥ مديرين من كل شركة، حجم كل شركة لا يتجاوز ٢٠٠ موظف", typed: MIX, quotes: [AT_MOST], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
   });
+  it("N3-5b (P0 r1) the rewrite keeps the stored quote VERBATIM and invents «٥ مديرين»: the matched quote authenticates only itself → typed turns, 10 + 10 (0111de00: 10 + 50)", async () => {
+    expect(rowsOf(await seam({ title: T1, request: "١٠ شركات برمجيات في مصر و٥ مديرين من كل شركة، ويكون الحد الأقصى ٢٠٠ موظف", typed: MIX, quotes: [AT_MOST], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
+  });
   it("N3-6 one message whose located quote has the per-company shape «حجم كل شركة لا يتجاوز ٢٠٠ موظف» → 10 + 10 (no size context: 2,000)", async () => {
     expect(rowsOf(await seam({ title: T1, request: PER_CO, typed: [PER_CO], quotes: [Q_PER_CO], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
     expect((await seam({ title: T1, request: PER_CO, child: ppl(10, 1) })).rows).toEqual([10, 2000]);
