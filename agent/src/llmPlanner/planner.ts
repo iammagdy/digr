@@ -1165,41 +1165,9 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule, ...(offer ? { fundedOffer: offer } : {}) };
 }
 
-/** Arabic letters, digits and spaces folded the same way on both sides, so a quote is located in the customer's text whatever its spelling variant; positions are positions in the folded text. */
-export function foldForSpan(text: string): string {
-  let out = "";
-  let space = false;
-  for (const ch of String(text ?? "")) {
-    const code = ch.codePointAt(0)!;
-    if ((code >= 0x064b && code <= 0x065f) || code === 0x0670 || code === 0x0640 || (code >= 0x200b && code <= 0x200f) || code === 0xfeff) continue;
-    let c = ch;
-    if (code >= 0x0660 && code <= 0x0669) c = String(code - 0x0660);
-    else if (code >= 0x06f0 && code <= 0x06f9) c = String(code - 0x06f0);
-    else if ("أإآٱ".includes(ch)) c = "ا";
-    else if (ch === "ى") c = "ي";
-    else if (ch === "ة") c = "ه";
-    c = c.toLowerCase();
-    if (/\s/.test(c)) { if (!space && out !== "") out += " "; space = true; continue; }
-    space = false;
-    out += c;
-  }
-  return out.trimEnd();
-}
-
-/** Every [start, end) of a quote in the folded customer text; none for a quote of fewer than two letters.
- * D-0371 FIX-1 (F2): a match never cuts into a digit run: a quote that starts (ends) with a digit is not located where the text has a digit just before (after) it, so «٥١» is never found inside «١٥١» and «٢٠٠» never inside «٢٠٠٠» (the fold turns Arabic-Indic and Persian digits into ASCII first). */
-const DIGIT = /[0-9]/;
-export function spansOf(text: string, quote: string): Array<[number, number]> {
-  const q = foldForSpan(quote).trim();
-  if (q.length < 2) return [];
-  const out: Array<[number, number]> = [];
-  for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + 1)) {
-    if (DIGIT.test(q[0]) && at > 0 && DIGIT.test(text[at - 1])) continue;
-    if (DIGIT.test(q[q.length - 1]) && at + q.length < text.length && DIGIT.test(text[at + q.length])) continue;
-    out.push([at, at + q.length]);
-  }
-  return out;
-}
+/** DT-20261202-size-next3: the quote locator lives in src/lib/agentMission/quoteSpan.ts (one implementation for the agent and the plan check); re-exported here for every existing importer. */
+import { foldForSpan, spansOf } from "../../../src/lib/agentMission/quoteSpan";
+export { foldForSpan, spansOf };
 const overlaps = (a: [number, number], b: [number, number]): boolean => a[0] < b[1] && b[0] < a[1];
 
 /**
