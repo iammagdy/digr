@@ -30,6 +30,7 @@ import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
 // D-0371 size enforcement: the pure size-wire functions (C3), kept in their own module so the catalog loader can validate markers without importing the plan module
 export { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCapableFor, sizeCarried, sizeChoiceIssue, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type AskedKind, type SizeInput, type SizeOverride, type SizeProof, type SizeRange, type SizeRecipe, type SizeStage, type SizeWireEntry } from "./sizeWire";
+import { deliveryRecipesOf as sizeRecipesOf } from "./sizeWire";
 import { APPROX_DATES_CARD_LINE_AR, APPROX_WORD_AR, approxColumnsOf, approxDayOfMs } from "./relativeDates";
 import { companyRuleTerms, isCompanyStage, isEntityStage, requestNamesSector, sectorEnglishWords, sectorWordsOf } from "./entities";
 import { placeEntry, placeKeysOfValues, placeLabelsAr, placesInText } from "./places";
@@ -591,11 +592,20 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const sc = lookup.sizeCount;
   const isSizeNumber = (v: number): boolean => Boolean(sc && sc.numbers.includes(v));
   const sizeTrigger = Boolean(sc) && !nounBoundAnswer && answerBoundCount === null && readBound0 !== null && isSizeNumber(readBound0.value);
-  // P0-FIX L1 (Gate 2 r2, money): in the re-read, «named» is decided by the delivery endpoint's REVIEWED catalog item noun (overlay item_noun_ar forms), never by the model-written stage
-  // title (a title such as «…بحجم الموظفين…» made «٢٠٠ موظف» a named count). An endpoint without that noun names nothing: no typed count is taken (E2).
-  const nounRefs = sizeTrigger ? refs.map((r) => {
+  // P0-FIX L1 (Gate 2 r2) + EX1 X1 (D-0384, money): the re-read binds ONLY against the company-size delivery stage, named by its REVIEWED catalog item noun (overlay item_noun_ar forms),
+  // never by a model-written title (a title such as «…بحجم الموظفين…» made «٢٠٠ موظف» a named count) and never against a child or another root (a people child's noun «موظف» made the
+  // company's employee limit a people order). That stage, from plan structure + catalog data only: a root (no parent) that the size proof reads (`deliveryRecipesOf`) whose endpoint carries a
+  // size marker or has the catalog capability of a marked endpoint. None, or no noun → nothing is named: no typed count is taken (E2). Other stages keep main's own binding.
+  const overlayMeta = endpointMetadataOverlay as Record<string, any>;
+  const sizeStageIndex = sizeTrigger ? (() => {
+    const proofRoots = new Set(sizeRecipesOf(stagesIn.filter(isRecord).map((st) => ({ key: String(st.key ?? ""), endpoint_id: String(st.endpoint_id ?? ""), deliver: st.deliver === true, parent_key: st.parent_key === null || st.parent_key === undefined || st.parent_key === "" ? null : String(st.parent_key) }))).map((r) => r.stageKey));
+    const markedCaps = new Set(Object.keys(overlayMeta).filter((id) => overlayMeta[id]?.size_input !== undefined).map((id) => lookup.endpointCapability?.(id) ?? null).filter((c): c is string => Boolean(c)));
+    const sizeCapable = (id: string): boolean => overlayMeta[id]?.size_input !== undefined || markedCaps.has(String(lookup.endpointCapability?.(id) ?? ""));
+    return stagesIn.findIndex((st) => isRecord(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === "") && proofRoots.has(String(st.key ?? "")) && sizeCapable(String(st.endpoint_id ?? "")));
+  })() : -1;
+  const nounRefs = sizeTrigger ? refs.filter((r) => r.index === sizeStageIndex).map((r) => {
     const st = stagesIn[r.index];
-    const noun = isRecord(st) ? (endpointMetadataOverlay as Record<string, any>)[String(st.endpoint_id ?? "")]?.item_noun_ar : null;
+    const noun = isRecord(st) ? overlayMeta[String(st.endpoint_id ?? "")]?.item_noun_ar : null;
     const forms = isRecord(noun) ? (["singular", "dual", "dual_gen", "plural", "tamyiz"] as const).map((k) => noun[k]).filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
     return { ...r, title_ar: forms.join(" ") };
   }) : refs;
