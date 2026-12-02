@@ -190,6 +190,10 @@ function scriptedModel(world: World, qa: QaFixture, turn: number, emptyB2B: bool
           : user.includes("description") ? { id: ["url"], text: ["description"], title: ["title"], link: ["url"] }
           : { id: ["id"], text: ["text"], title: ["title"], link: ["url"] }, extra: [] };
         break;
+      case "requested_conditions":
+        // EXC-1 a1 reads the root company step's conditions before people_asked hand-over (0 sends).
+        input = { conditions: [] };
+        break;
       case "judge_sample": input = { matching_indices: Array.from({ length: 5 }, (_, i) => i) }; break;
       default: throw new Error(`No recorded output for ${tool.name}`);
     }
