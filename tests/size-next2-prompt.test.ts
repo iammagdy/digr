@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { loadSystemPrompt } from "../agent/src/prompt";
 import { conditionNotSureLineAr, FALLBACK_HEADLINE_AR, FALLBACK_STAGE_TITLE_AR, NOT_SURE_AR, notSureLineAr, OUTAGE_LINE_AR, withCardAudit } from "../agent/src/cardAudit";
 import { DISCOVERY_VERSION, plannerCapabilitySection, type CapabilityDiscovery, type RankedCandidate } from "../src/lib/agentMission/capabilities";
 import { checkCustomerText } from "../src/lib/agentMission/text";
@@ -272,5 +275,16 @@ describe("DT-20261202-size-next2 SD-1: wireText, capability prompt, describe_end
       "مجال العمل: مش متأكدين منه ولا نقدر نضمنه.",
       "المدينة: مش متأكدين منه ولا نقدر نضمنه.",
     ]);
+  });
+});
+
+describe("EXC-1 b2: a number the items must have is a condition, not a stage (agent/prompts/system.md)", () => {
+  const text = readFileSync(path.join(__dirname, "..", "agent", "prompts", "system.md"), "utf8");
+  it("the rule is in the planning prompt the old path loads", () => {
+    expect(text).toContain("A NUMBER THE ITEMS MUST HAVE IS A CONDITION, NOT A STAGE");
+    expect(loadSystemPrompt("planning")).toContain("A NUMBER THE ITEMS MUST HAVE IS A CONDITION, NOT A STAGE");
+  });
+  it("counter: a request to GET those things stays a stage (the rule says so)", () => {
+    expect(text).toContain("A request to GET those things themselves");
   });
 });

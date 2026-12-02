@@ -542,6 +542,30 @@ describe("P — every hand-over with active rows says why, for the admin only (P
     expect(world.paid()).toEqual([]);
   });
 
+  it("EXC-1 a1: people of the companies asked → still people_asked, 0 sends, and the company step's conditions are kept with the located size quote", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة والحد الأقصى ٢٠٠ موظف";
+    const world = await plan({
+      request,
+      understanding: { ...understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }), steps: [companiesStep({ count: { total: 10 } }), { key: "managers", title_ar: "مدير من كل شركة", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { per_parent: 1 } }] },
+      conditions: { conditions: [
+        { key: "company_size", values: ["1 to 10", "11 to 50", "51 to 200"], said: "الحد الأقصى ٢٠٠ موظف" },
+        { key: "industries", values: ["Software Development"], said: "برمجيات" },
+        { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+      ] },
+    });
+    expect(skipOf(world)).toBe("people_asked");
+    expect(world.paid()).toEqual([]);
+    const stored = await readRequestedConditions(world.store, world.id);
+    expect(stored.find((c) => c.key === "company_size")).toMatchObject({ unverified: true, values: [], said: "الحد الأقصى ٢٠٠ موظف" });
+    expect(stored.map((c) => c.key).sort()).toEqual(["company_size", "headquarters_countries", "industries"]);
+  });
+
+  it("EXC-1 a1 counter: people asked on a capability no funded row serves → people_asked, nothing stored (as before)", async () => {
+    const world = await plan({ understanding: understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }, { capability: "companies.funding" }) });
+    expect(skipOf(world)).toBe("people_asked");
+    expect(await readRequestedConditions(world.store, world.id)).toEqual([]);
+  });
+
   it("writes no event and no log line with an empty manifest", async () => {
     const world = await plan({ manifest: { version: 1, entries: [] }, understanding: understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }) });
     expect(skipOf(world)).toBeNull();

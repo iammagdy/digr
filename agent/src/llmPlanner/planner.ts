@@ -943,7 +943,33 @@ function supportedFundedFilter(value: unknown, type: string): boolean {
 async function planFundedCompany(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
   const routed = await fundedCompanyRoute(input, understanding, deps, cost);
   if (!("skip" in routed) || routed.requestedConditions === undefined) return routed;
-  return { ...routed, requestedConditions: deniedOnHandOver(input, understanding.steps[0], routed.requestedConditions) };
+  return { ...routed, requestedConditions: deniedOnHandOver(input, understanding.steps.find((s) => !s.parent) ?? understanding.steps[0], routed.requestedConditions) };
+}
+
+/** The funded delivery rows that serve ONE understood step (manifest `serves`, every served capability known on the step's platform, usable for this account). */
+function servingRowsOf(step: UnderstoodStep, deps: LlmPlannerDeps) {
+  const manifest = getValidatedAdditions();
+  const known = capabilitiesOf(deps.catalog, deps.access, step.platform, true);
+  return deps.catalog.endpoints.filter((endpoint) => {
+    const contract = manifest.byId.get(endpoint.id)?.contract;
+    const serves = contract?.role === "delivery" && Array.isArray(contract.serves) ? contract.serves : [];
+    return endpoint.platform === step.platform && serves.includes(step.capability) && serves.every((capability) => known.has(capability))
+      && usableEndpoint(endpoint, deps.catalog, deps.access, true);
+  });
+}
+
+/**
+ * EXC-1 (a, D-0388): a people-of-the-companies request keeps the people routing, but the asked conditions of its COMPANY step (the root step) are read as on every other hand-over:
+ * ONE conditions call over the reviewed filters of the rows serving that step, 0 provider sends. No root, no serving row or no filters → nothing (as before).
+ */
+async function companyConditionsOnPeopleAsk(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<{ requestedConditions?: FundedCondition[] }> {
+  const root = understanding.steps.find((s) => !s.parent);
+  if (!root) return {};
+  const manifest = getValidatedAdditions();
+  const filterRequest = servingRowsOf(root, deps).map((e) => manifest.byId.get(e.id)?.contract.request as FundedRequestDescriptor | undefined).find((r) => Boolean(r?.filterKey && r.filterBindings));
+  if (!filterRequest) return {};
+  const asked = await requestedConditionsOf(input, root, filterRequest, deps, cost);
+  return { requestedConditions: asked?.conditions ?? understoodConditionsOf(root, filterRequest) };
 }
 
 async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
@@ -951,17 +977,11 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   const probe = deps.fundedProbe;
   if (!probe) return { skip: "no_probe" };
   // the people of the companies asked is the first reason: such a request may also carry a people step, and it is never a funded company list
-  if (understanding.people_of_companies?.asked) return { skip: "people_asked" };
+  if (understanding.people_of_companies?.asked) return { skip: "people_asked", ...(await companyConditionsOnPeopleAsk(input, understanding, deps, cost)) };
   if (understanding.steps.length !== 1 || !step?.deliver || step.parent) return { skip: "not_single_delivered_step" };
   const manifest = getValidatedAdditions();
   // the rows that serve this step: declared by the manifest (`serves`), each served capability one the catalog index knows on this platform
-  const known = capabilitiesOf(deps.catalog, deps.access, step.platform, true);
-  const eligible = deps.catalog.endpoints.filter((endpoint) => {
-    const contract = manifest.byId.get(endpoint.id)?.contract;
-    const serves = contract?.role === "delivery" && Array.isArray(contract.serves) ? contract.serves : [];
-    return endpoint.platform === step.platform && serves.includes(step.capability) && serves.every((capability) => known.has(capability))
-      && usableEndpoint(endpoint, deps.catalog, deps.access, true);
-  });
+  const eligible = servingRowsOf(step, deps);
   if (eligible.length === 0) return { skip: "no_serving_row" };
   // D-0313 P0-1 / D-0314: the asked conditions are read BEFORE the tool choice, in a call of their own over the reviewed filters of the serving row (never from the tool's answer)
   const filterRequest = eligible.map((e) => manifest.byId.get(e.id)?.contract.request as FundedRequestDescriptor | undefined).find((r) => Boolean(r?.filterKey && r.filterBindings));
