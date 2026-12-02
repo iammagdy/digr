@@ -172,7 +172,9 @@ describe("D-0371 C7/C8: the campaign harness", () => {
 
   it("C8: run.eval.ts wires the customer's words to planSafely", () => {
     const src = readFileSync(new URL("../evals/live-intelligence/run.eval.ts", import.meta.url), "utf8");
-    expect(src).toMatch(/readMissionWords/);
+    expect(src).toContain("newestCustomerWords(");
+    expect(src).not.toMatch(/current:\s*\[request\]/);
+    expect(src).toContain("eval_customer_words_missing");
   });
 });
 
