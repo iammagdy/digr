@@ -92,18 +92,26 @@ export function maskedSizeTurns(turns: ReadonlyArray<string>, quotes: ReadonlyAr
 }
 
 /**
- * DT-20261202-size-next (P07, M3): what the plan check needs to keep a size number out of the count, or null. Built ONLY from the stored `company_size` quotes that hold exactly two different
- * positive whole numbers (the A2 shape: a quote that swallowed the count, «١٠ شركات من ٥١ لـ٢٠٠ موظف», is not one) and only when the customer's typed turns were read.
+ * DT-20261202-size-next (P07, M3, FIX-1 K1; money): what the plan check needs to keep a size number out of the count, or null. Present whenever a `company_size` quote is stored and the
+ * customer's typed turns were read (FIX-1: even when no stored quote is a valid two-number quote).
+ * - `numbers`: the digits of EVERY stored size quote plus the bounds of that condition's structured values («51 to 200» → 51, 200);
+ * - `maskedWords`: the typed turns with the VALID two-number quotes blanked (M3: a quote that swallowed the count, «١٠ شركات من ٥١ لـ٢٠٠ موظف», never masks); with no valid quote,
+ *   the typed turns as they are, and `refuse` = the structured size bounds: a named count equal to one of them may be the size, so it is not taken.
  */
-export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT): { numbers: number[]; maskedWords: string[]; defaultRows: number } | null {
+export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT): { numbers: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
   if (!turns || turns.length === 0) return null;
-  const quotes = conditions.filter((c) => isSizeKey(c.key) && typeof c.said === "string" && c.said.trim() !== "").map((c) => (c.said as string).trim()).filter((q) => {
-    const nums = (normalizeDigits(q).match(/\d+/g) ?? []).map(Number);
+  const size = conditions.filter((c) => isSizeKey(c.key) && typeof c.said === "string" && c.said.trim() !== "");
+  if (size.length === 0) return null;
+  const digitsOf = (text: string): number[] => (normalizeDigits(text).match(/\d+/g) ?? []).map(Number);
+  const quotes = size.map((c) => (c.said as string).trim());
+  const valid = quotes.filter((q) => {
+    const nums = digitsOf(q);
     return nums.length === 2 && nums.every((n) => Number.isSafeInteger(n) && n > 0) && nums[0] !== nums[1];
   });
-  if (quotes.length === 0) return null;
-  const numbers = [...new Set(quotes.flatMap((q) => (normalizeDigits(q).match(/\d+/g) ?? []).map(Number)))];
-  return { numbers, maskedWords: maskedSizeTurns(turns, quotes), defaultRows };
+  const bounds = [...new Set(size.flatMap((c) => [...(c.values ?? []), ...(c.said_values ?? [])]).map(valueRangeOf).flatMap((r) => (r ? [r.lo, ...(r.hi === null ? [] : [r.hi])] : [])))];
+  const numbers = [...new Set([...quotes.flatMap(digitsOf).filter((n) => Number.isSafeInteger(n) && n > 0), ...bounds])];
+  if (valid.length > 0) return { numbers, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
+  return { numbers, maskedWords: [...turns], defaultRows, refuse: bounds };
 }
 
 /** DT-20261202-size-next (S2, F-N7): the other condition kinds the customer asked (place, industry, city), from the stored condition KEYS whatever their values (a located condition with no resolved value still needs the input). */

@@ -200,7 +200,7 @@ export interface PlanLookup {
    * `numbers`: the whole numbers of those quotes; `maskedWords`: the typed turns (oldest first) with every located span of those quotes blanked (agent/src/sizeEnforce.ts maskedSizeTurns);
    * `defaultRows`: the companies planner's own no-number default (agent/src/llmPlanner/planner.ts DEFAULT_COUNT). A number of the size quote is never the customer's count of items.
    */
-  sizeCount?: { numbers: ReadonlyArray<number>; maskedWords: ReadonlyArray<string>; defaultRows: number };
+  sizeCount?: { numbers: ReadonlyArray<number>; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
   /** Is this source one whose rows are contacts (a b2b_contact endpoint, the e-mail / phone parser)? */
   isContactSource?(endpointId: string): boolean;
   /** The markup and the minimum charge in force (the admin's settings); the defaults when absent. */
@@ -591,7 +591,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const sc = lookup.sizeCount;
   const isSizeNumber = (v: number): boolean => Boolean(sc && sc.numbers.includes(v));
   const sizeTrigger = Boolean(sc) && !nounBoundAnswer && answerBoundCount === null && readBound0 !== null && isSizeNumber(readBound0.value);
-  const rawBound0 = sizeTrigger ? ([...sc!.maskedWords].reverse().map((w) => bindQuantityDetailed(w, refs)).find((b) => b !== null && b.named) ?? null) : readBound0;
+  const rawBound0 = sizeTrigger ? ([...sc!.maskedWords].reverse().map((w) => bindQuantityDetailed(w, refs)).find((b) => b !== null && b.named && !(sc!.refuse ?? []).includes(b.value)) ?? null) : readBound0;
   const bound0 = answerBoundCount !== null && rawBound0 ? { ...rawBound0, value: answerBoundCount } : rawBound0;
   // «٥ فيديوهات من كل قناة» with three named channels: no total in the words, a count PER NAMED SOURCE; the stage that counts that noun has its sources' count x that number as its target (read by code from the stage's own account filter)
   const accountValuesOf = (st: unknown): number => (isRecord(st) && Array.isArray(st.filters) ? st.filters.filter((f) => isRecord(f) && f.kind === "account" && f.enabled !== false && Array.isArray(f.values)).reduce((n, f) => Math.max(n, (f as { values: unknown[] }).values.length), 0) : 0);

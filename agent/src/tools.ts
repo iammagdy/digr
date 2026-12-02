@@ -151,7 +151,7 @@ export interface ToolContext {
   /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
   sizeAsk?: SizeAsk;
   /** DT-20261202-size-next (S7, E1/E2): what the plan check needs to keep a size number out of the count (agent/src/sizeEnforce.ts sizeCountOf); absent: main's count reading. */
-  sizeCount?: { numbers: number[]; maskedWords: string[]; defaultRows: number };
+  sizeCount?: { numbers: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] };
   /** DT-20261202-size-next (S2): the other condition kinds the customer asked (place, industry, city), read from the stored condition keys; a size source must take them all. */
   sizeKinds?: AskedKind[];
   /**
