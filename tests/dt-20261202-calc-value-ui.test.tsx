@@ -46,9 +46,12 @@ describe("DT-20261202-calc-value UI (M5, M6, C1, MU18, MU23)", () => {
     );
   });
 
-  it("C1 & MU18: Calculator.tsx has no old pricing imports and no Safari-15-incompatible APIs", () => {
+  it("C1, N-C & N-D: Calculator.tsx has no old pricing or server-only imports, guards stale responses, and uses Safari-15-safe APIs", () => {
     const calcSrc = readFileSync("src/components/calculator/Calculator.tsx", "utf8");
     expect(calcSrc).not.toMatch(/estimateMission|capacityForPoints|computePublicCalculatorQuote|calculatorPricing|pricingPage/);
+    expect(calcSrc).not.toMatch(/calculator\/math|calculator\/rates|examples\.json/);
+    expect(calcSrc).toContain("priceSeqRef");
+    expect(calcSrc).toContain("controller.abort()");
     expect(calcSrc).not.toMatch(/AbortSignal\s*\.\s*(?:any|timeout)|Object\.hasOwn|structuredClone|\.at\(|replaceAll|findLast|toSorted|toReversed|Intl\./);
   });
 });

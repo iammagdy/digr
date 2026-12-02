@@ -63,6 +63,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
   const [pricePending, setPricePending] = useState<boolean>(false);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const priceSeqRef = useRef<number>(0);
 
   useEffect(() => {
     if (initialRates) {
@@ -102,6 +103,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
     if (!rates) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
+    const seq = ++priceSeqRef.current;
     const controller = new AbortController();
     debounceRef.current = setTimeout(() => {
       const query =
@@ -110,10 +112,16 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
           : `row=${encodeURIComponent(selectedKindId)}&count=${encodeURIComponent(String(targetCount))}`;
       setPricePending(true);
       fetch(`/api/calculator/price?${query}`, { signal: controller.signal })
-        .catch(() => {
-          /* Placeholder until /api/calculator/price lands after Gate 1 r2 */
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error("price_unavailable"))))
+        .then(() => {
+          if (seq !== priceSeqRef.current) return;
         })
-        .finally(() => setPricePending(false));
+        .catch(() => {
+          if (seq !== priceSeqRef.current) return;
+        })
+        .finally(() => {
+          if (seq === priceSeqRef.current) setPricePending(false);
+        });
     }, PRICE_DEBOUNCE_MS);
 
     return () => {
