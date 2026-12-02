@@ -308,12 +308,12 @@ export function sizeChoiceIssue(range: SizeRange, candidates: ReadonlyArray<{ id
 export interface ConditionInputSpec { path: string[]; value_type: "string_list" | "string" }
 
 export interface ConditionWireMiss {
-  stageKey: string;
-  endpointId: string;
+  stage: string;
+  endpoint: string;
   via: SizeRecipe["via"];
   kind: AskedKind;
   path: string[];
-  valueType: "string_list" | "string";
+  value_type: "string_list" | "string";
   reason: "missing" | "wrong_type";
   sentNear: string[];
 }
@@ -366,12 +366,12 @@ export function conditionWireMisses(
       if (rootVal !== undefined) collectLeafPaths(rootVal, [firstSeg], leaves);
       const sentNear = leaves.filter((p) => !declaredDotPaths.has(p)).slice(0, 4);
       misses.push({
-        stageKey: recipe.stageKey,
-        endpointId: recipe.endpointId,
+        stage: recipe.stageKey,
+        endpoint: recipe.endpointId,
         via: recipe.via,
         kind,
         path: spec.path,
-        valueType: spec.value_type,
+        value_type: spec.value_type,
         reason: status,
         sentNear,
       });

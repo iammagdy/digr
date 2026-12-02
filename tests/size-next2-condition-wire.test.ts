@@ -20,8 +20,8 @@ describe("DT-20261202-size-next2 RC1: conditionWireMisses (W-1..W-5, W-8)", () =
     const misses = conditionWireMisses(stages, ["location", "industry"], declaredConditionInputsOf);
     expect(misses).toHaveLength(1);
     expect(misses[0]).toMatchObject({
-      stageKey: "companies",
-      endpointId: ARK_ID,
+      stage: "companies",
+      endpoint: ARK_ID,
       via: "primary",
       kind: "industry",
       path: ["account", "industries", "any", "include", "content"],
