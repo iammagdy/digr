@@ -1,6 +1,7 @@
 import { normalizeDigits } from "../../src/lib/arabicDigits";
 import { CONDITION_KIND_OF_FILTER } from "../../src/lib/agentMission/refusal";
-import { bucketRangeOf, sampleContradicts, samplePagesOf, sizeProofOf, type AskedKind, type SizeCallInfo, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
+import { placeEntry, placeKeysOfValues, type PlaceEntry } from "../../src/lib/agentMission/places";
+import { bucketRangeOf, deliveryRecipesOf, sampleContradicts, samplePagesOf, sizeProofOf, valueAtPath, type AskedKind, type ConditionInputSpec, type SizeCallInfo, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
 import type { RequestedCondition } from "./companyPeopleRecovery";
 import { DEFAULT_COUNT, foldForSpan, spansOf } from "./llmPlanner/planner";
 
@@ -49,15 +50,31 @@ export function valuesFormRange(values: ReadonlyArray<string>, min: number, max:
 export const sizeAskedIn = (conditions: ReadonlyArray<RequestedCondition>): boolean => conditions.some((c) => isSizeKey(c.key));
 
 /** What the card audit needs in strict size mode: the customer's range when A2 gives one, and the deterministic proof of a range over every recipe of the final plan. */
-export interface SizeCard { strict: true; ask: SizeAsk | null; proofOf: (min: number, max: number) => boolean }
+export interface SizeCard { strict: true; ask: SizeAsk | null; proofOf: (min: number, max: number) => boolean; openConditions?: AskedKind[] }
 
 /**
  * D-0371 FIX-1 (F1): the size is proven only by the exact marked wire on every recipe AND no contradiction in the plan's measured pages (read at the headcount cell the marker declares). The same proof serves every
  * audit outcome (valid, valid-empty, skipped, outage): it never depends on what the audit model listed.
  */
-export function sizeCardOf(conditions: ReadonlyArray<RequestedCondition>, said: ReadonlyArray<string>, stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null, pageOf: (fileId: string) => unknown = () => undefined, callOf: (fileId: string) => SizeCallInfo | undefined = () => undefined): SizeCard | null {
+export function sizeCardOf(
+  conditions: ReadonlyArray<RequestedCondition>,
+  said: ReadonlyArray<string>,
+  stages: ReadonlyArray<SizeStage>,
+  markerOf: (endpointId: string) => SizeInput | null,
+  pageOf: (fileId: string) => unknown = () => undefined,
+  callOf: (fileId: string) => SizeCallInfo | undefined = () => undefined,
+  inputsOf?: (endpointId: string) => Partial<Record<AskedKind, ConditionInputSpec>> | null,
+): SizeCard | null {
   if (!sizeAskedIn(conditions)) return null;
-  return { strict: true, ask: sizeAskOf(conditions, said), proofOf: (min, max) => sizeProofOf(stages, { min, max }, markerOf).proven && !sampleContradicts(stages, { min, max }, markerOf, pageOf, callOf) };
+  const openConditions = inputsOf
+    ? conditionProofsOf(conditions, stages, inputsOf, undefined, markerOf).filter((p) => !p.confirmed).map((p) => p.kind)
+    : undefined;
+  return {
+    strict: true,
+    ask: sizeAskOf(conditions, said),
+    proofOf: (min, max) => sizeProofOf(stages, { min, max }, markerOf).proven && !sampleContradicts(stages, { min, max }, markerOf, pageOf, callOf),
+    ...(openConditions !== undefined ? { openConditions } : {}),
+  };
 }
 
 /** The measured pages the sample check may read (only of endpoints whose marker declares a headcount cell); the caller loads them once before the card audit. */
@@ -118,4 +135,85 @@ export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns
 export function sizeKindsOf(conditions: ReadonlyArray<RequestedCondition>): AskedKind[] {
   const kinds = conditions.map((c) => CONDITION_KIND_OF_FILTER[c.key] as string | undefined).filter((k): k is AskedKind => k === "location" || k === "industry" || k === "city");
   return [...new Set(kinds)];
+}
+
+export type ConditionProofWhy = "confirmed" | "undeclared" | "missing" | "wrong_type" | "value_mismatch" | "unresolved" | "no_customer_value" | "no_recipe";
+export interface ConditionProof { kind: AskedKind; confirmed: boolean; why: ConditionProofWhy }
+
+const normIndustry = (s: string): string => s.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+const sameOverrideVal = (a: unknown, b: unknown): boolean => a === b;
+
+/**
+ * DT-20261202-size-next2 (RC1-proof, A2, CTO G2): deterministic proof of each asked non-size condition across EVERY delivery recipe.
+ * Every recipe must declare the kind, send a non-empty value of the declared type, pass whole-query override checks (G2), and send only values matching the customer's stored values (subset rule).
+ */
+export function conditionProofsOf(
+  conditions: ReadonlyArray<RequestedCondition>,
+  stages: ReadonlyArray<SizeStage>,
+  inputsOf: (endpointId: string) => Partial<Record<AskedKind, ConditionInputSpec>> | null,
+  places: { keysOf: (values: ReadonlyArray<unknown>) => string[]; entryOf: (key: string) => PlaceEntry | null } = { keysOf: placeKeysOfValues, entryOf: placeEntry },
+  markerOf?: (endpointId: string) => SizeInput | null,
+): ConditionProof[] {
+  const kinds = sizeKindsOf(conditions);
+  const recipes = deliveryRecipesOf(stages);
+  return kinds.map((kind): ConditionProof => {
+    const customerValues = conditions
+      .filter((c) => CONDITION_KIND_OF_FILTER[c.key] === kind)
+      .flatMap((c) => c.values ?? [])
+      .map((v) => String(v ?? "").trim())
+      .filter(Boolean);
+    if (customerValues.length === 0) return { kind, confirmed: false, why: "no_customer_value" };
+    if (recipes.length === 0) return { kind, confirmed: false, why: "no_recipe" };
+
+    const custIndustries = kind === "industry" ? new Set(customerValues.map(normIndustry)) : null;
+    const custCountries = kind === "location"
+      ? new Set(places.keysOf(customerValues).map((k) => places.entryOf(k)?.country).filter((c): c is string => Boolean(c)))
+      : null;
+    const custCityKeys = kind === "city"
+      ? new Set(places.keysOf(customerValues).filter((k) => places.entryOf(k)?.kind === "city"))
+      : null;
+
+    for (const recipe of recipes) {
+      const overrides = (markerOf?.(recipe.endpointId)?.overrides ?? []).filter((o) => !(o as { size_only?: boolean }).size_only);
+      if (overrides.some((o) => { const got = valueAtPath(recipe.params, o.path); return got !== undefined && !o.allowed.some((a) => sameOverrideVal(got, a)); })) {
+        return { kind, confirmed: false, why: "value_mismatch" };
+      }
+      const spec = inputsOf(recipe.endpointId)?.[kind];
+      if (!spec) return { kind, confirmed: false, why: "undeclared" };
+      const got = valueAtPath(recipe.params, spec.path);
+      if (got === undefined || got === null) return { kind, confirmed: false, why: "missing" };
+      let sentValues: string[];
+      if (spec.value_type === "string_list") {
+        if (!Array.isArray(got)) return { kind, confirmed: false, why: "wrong_type" };
+        if (got.length === 0) return { kind, confirmed: false, why: "missing" };
+        if (!got.every((x) => typeof x === "string" && x.trim() !== "")) return { kind, confirmed: false, why: "wrong_type" };
+        sentValues = got.map((x) => x.trim());
+      } else {
+        if (typeof got !== "string") return { kind, confirmed: false, why: "wrong_type" };
+        if (got.trim() === "") return { kind, confirmed: false, why: "missing" };
+        sentValues = [got.trim()];
+      }
+
+      if (kind === "industry") {
+        if (!sentValues.every((sv) => custIndustries!.has(normIndustry(sv)))) return { kind, confirmed: false, why: "value_mismatch" };
+      } else if (kind === "location") {
+        for (const sv of sentValues) {
+          const keys = places.keysOf([sv]);
+          if (keys.length === 0) return { kind, confirmed: false, why: "unresolved" };
+          if (!keys.every((k) => { const e = places.entryOf(k); return e !== null && custCountries!.has(e.country); })) {
+            return { kind, confirmed: false, why: "value_mismatch" };
+          }
+        }
+      } else {
+        for (const sv of sentValues) {
+          const keys = places.keysOf([sv]);
+          if (keys.length === 0) return { kind, confirmed: false, why: "unresolved" };
+          if (!keys.every((k) => { const e = places.entryOf(k); return e !== null && e.kind === "city" && custCityKeys!.has(k); })) {
+            return { kind, confirmed: false, why: "value_mismatch" };
+          }
+        }
+      }
+    }
+    return { kind, confirmed: true, why: "confirmed" };
+  });
 }

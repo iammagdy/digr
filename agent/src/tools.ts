@@ -154,6 +154,8 @@ export interface ToolContext {
   sizeCount?: { numbers: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] };
   /** DT-20261202-size-next (S2): the other condition kinds the customer asked (place, industry, city), read from the stored condition keys; a size source must take them all. */
   sizeKinds?: AskedKind[];
+  /** DT-20261202-size-next2 (RC1): asked condition kinds even when no size was asked (place, industry, city). */
+  conditionKinds?: AskedKind[];
   /**
    * DT-20261128-treg-company-tools PR-5 (D-0306 B2, D-0308 R3): PROVEN company-only intent: the planner ran, its understanding has no people ask and no standalone or child people step, and the existing
    * parser finds no explicit per-company people number in the customer's words (companyOnlyIntentOf). Only then are the people sources (the catalog's people tools AND the direct people search) refused before

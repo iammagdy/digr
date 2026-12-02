@@ -130,7 +130,7 @@ export function sizeWireFor(marker: SizeInput, range: SizeRange): SizeWireEntry[
   return [{ path: marker.path, value: labels, encoding: "array" }, ...fixed];
 }
 
-const valueAt = (params: unknown, path: ReadonlyArray<string>): unknown => {
+export const valueAtPath = (params: unknown, path: ReadonlyArray<string>): unknown => {
   let at: unknown = params;
   for (const key of path) {
     if (typeof at !== "object" || at === null || Array.isArray(at) || !Object.prototype.hasOwnProperty.call(at, key)) return undefined;
@@ -138,6 +138,7 @@ const valueAt = (params: unknown, path: ReadonlyArray<string>): unknown => {
   }
   return at;
 };
+const valueAt = valueAtPath;
 const sameSet = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean => new Set(a).size === a.length && a.length === b.length && b.every((x) => a.includes(x));
 const sameExact = (a: unknown, b: unknown): boolean => {
   if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameExact(x, b[i]));
@@ -296,4 +297,80 @@ export function sizeChoiceIssue(range: SizeRange, candidates: ReadonlyArray<{ id
     return `${c.id} (size: ${wireText(c.wire)}${kinds.length ? `; ${kinds.join("; ")}` : ""})`;
   }).join("; ");
   return `the customer asked for ${range.min}–${range.max} employees and the sources of this plan cannot apply it. These sources can, together with the customer's other conditions: ${each}. Sample one of them with ALL the customer's conditions and propose again. If none gives matching rows, propose this same plan again (it is kept) and the card will tell the customer the size is not guaranteed.`;
+}
+
+/** DT-20261202-size-next2 (RC1, D1.1): minimal shape of a declared condition input for wire validation. */
+export interface ConditionInputSpec { path: string[]; value_type: "string_list" | "string" }
+
+export interface ConditionWireMiss {
+  stageKey: string;
+  endpointId: string;
+  via: SizeRecipe["via"];
+  kind: AskedKind;
+  path: string[];
+  valueType: "string_list" | "string";
+  reason: "missing" | "wrong_type";
+  sentNear: string[];
+}
+
+function conditionValueStatus(got: unknown, valueType: "string_list" | "string"): "ok" | "missing" | "wrong_type" {
+  if (got === undefined || got === null) return "missing";
+  if (valueType === "string_list") {
+    if (!Array.isArray(got)) return "wrong_type";
+    if (got.length === 0) return "missing";
+    return got.every((x) => typeof x === "string" && x.trim() !== "") ? "ok" : "wrong_type";
+  }
+  if (typeof got !== "string") return "wrong_type";
+  return got.trim() !== "" ? "ok" : "missing";
+}
+
+function collectLeafPaths(val: unknown, prefix: string[], out: string[]): void {
+  if (typeof val === "object" && val !== null && !Array.isArray(val)) {
+    for (const k of Object.keys(val as Record<string, unknown>)) {
+      collectLeafPaths((val as Record<string, unknown>)[k], [...prefix, k], out);
+    }
+    return;
+  }
+  if (prefix.length > 0) out.push(prefix.join("."));
+}
+
+/** DT-20261202-size-next2 (RC1, D1.1): every delivery recipe whose endpoint declares an asked kind must send a non-empty value of the declared type at the declared path. */
+export function conditionWireMisses(
+  stages: ReadonlyArray<SizeStage>,
+  kinds: ReadonlyArray<AskedKind>,
+  inputsOf: (endpointId: string) => Partial<Record<AskedKind, ConditionInputSpec>> | null,
+): ConditionWireMiss[] {
+  if (kinds.length === 0) return [];
+  const misses: ConditionWireMiss[] = [];
+  for (const recipe of deliveryRecipesOf(stages)) {
+    const inputs = inputsOf(recipe.endpointId);
+    if (!inputs) continue;
+    const declaredDotPaths = new Set(
+      (Object.values(inputs) as Array<ConditionInputSpec | undefined>)
+        .filter((v): v is ConditionInputSpec => Boolean(v))
+        .map((v) => v.path.join(".")),
+    );
+    for (const kind of kinds) {
+      const spec = inputs[kind];
+      if (!spec) continue;
+      const status = conditionValueStatus(valueAtPath(recipe.params, spec.path), spec.value_type);
+      if (status === "ok") continue;
+      const firstSeg = spec.path[0];
+      const leaves: string[] = [];
+      const rootVal = firstSeg ? valueAtPath(recipe.params, [firstSeg]) : undefined;
+      if (rootVal !== undefined) collectLeafPaths(rootVal, [firstSeg], leaves);
+      const sentNear = leaves.filter((p) => !declaredDotPaths.has(p)).slice(0, 4);
+      misses.push({
+        stageKey: recipe.stageKey,
+        endpointId: recipe.endpointId,
+        via: recipe.via,
+        kind,
+        path: spec.path,
+        valueType: spec.value_type,
+        reason: status,
+        sentNear,
+      });
+    }
+  }
+  return misses;
 }
