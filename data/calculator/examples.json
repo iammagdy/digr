@@ -1,0 +1,66 @@
+[
+  {
+    "id": "news",
+    "nounAr": "خبر",
+    "platformKey": "web",
+    "scopeKey": "news",
+    "stage": { "costPerRowUsd": 0.0001287 },
+    "rowsAtCapture": 20
+  },
+  {
+    "id": "companies",
+    "nounAr": "شركة",
+    "platformKey": "companies",
+    "scopeKey": "companies",
+    "stage": { "costPerRowUsd": 0.0009 },
+    "rowsAtCapture": 10
+  },
+  {
+    "id": "facebook-posts",
+    "nounAr": "منشور",
+    "platformKey": "facebook",
+    "scopeKey": "facebook_posts",
+    "stage": { "listedSlug": "social-facebook-posts" },
+    "rowsAtCapture": 20
+  },
+  {
+    "id": "youtube-comments",
+    "nounAr": "تعليق",
+    "platformKey": "youtube",
+    "scopeKey": "youtube_comments",
+    "stage": { "listedSlug": "social-youtube-comments" },
+    "rowsAtCapture": 20
+  },
+  {
+    "id": "tiktok-comments",
+    "nounAr": "تعليق",
+    "platformKey": "tiktok",
+    "scopeKey": "tiktok_comments",
+    "stage": { "listedSlug": "social-tiktok-comments" },
+    "rowsAtCapture": 20
+  },
+  {
+    "id": "x-posts",
+    "nounAr": "تغريدة",
+    "platformKey": "x",
+    "scopeKey": "x_posts",
+    "stage": { "costPerRowUsd": 0.00004875 },
+    "rowsAtCapture": 100
+  },
+  {
+    "id": "youtube-videos",
+    "nounAr": "فيديو",
+    "platformKey": "youtube",
+    "scopeKey": "youtube_videos",
+    "stage": { "listedSlug": "social-youtube-videos" },
+    "rowsAtCapture": 20
+  },
+  {
+    "id": "places",
+    "nounAr": "مكان",
+    "platformKey": "google",
+    "scopeKey": "places",
+    "stage": { "costPerRowUsd": 0.00011 },
+    "rowsAtCapture": 10
+  }
+]
