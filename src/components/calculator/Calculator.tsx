@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useOptionalUser } from "@/hooks/useUser";
-import { formatAr, normalizeDigits } from "@/lib/arabicDigits";
+import { formatAr } from "@/lib/arabicDigits";
 import {
   BUDGET_LABEL,
   BUDGET_ZERO_HINT,
@@ -30,7 +30,7 @@ import {
   targetResultAr,
 } from "@/lib/calculator/copy";
 import type { CalculatorPresetPayload, CalculatorValuePayload } from "@/lib/calculator/rates";
-import { egpToPoints, pointsToEgp, validateSubmittedEgp } from "@/lib/topupAmount";
+import { egpToPoints, parseTopupPointsInput, pointsToEgp, validateSubmittedEgp } from "@/lib/topupAmount";
 
 export type CalculatorMode = "budget" | "target";
 
@@ -64,11 +64,7 @@ const LIMIT_NO_CHAT_CHARGE = "لا يُخصم أي رصيد أثناء المح�
 const LIMIT_PAY_DELIVERED = "بتدفع بس للي يوصلك، والباقي رجع لمحفظتك.";
 
 function parseInputInt(raw: string): number {
-  const whole = normalizeDigits(raw).split(/[.٫]/)[0];
-  const digits = whole.replace(/\D/g, "").slice(0, 7);
-  if (!digits) return 0;
-  const n = Number(digits);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  return parseTopupPointsInput(raw) ?? 0;
 }
 
 export default function Calculator({ initialRates = null, signedIn }: CalculatorProps) {
