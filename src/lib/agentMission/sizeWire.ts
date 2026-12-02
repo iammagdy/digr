@@ -8,10 +8,17 @@
 export interface SizeFixed { path: string[]; value: string | number | boolean }
 /** D-0371 FIX-1 (F1): where the source's RESPONSE gives one company's headcount, as the catalog documents it: the item list of the page and the cell inside one item. Absent: no sample check for the endpoint (the wire proof alone decides). */
 export interface SizeHeadcount { list_path: string[]; path: string[] }
+/**
+ * DT-20261202-size-next (PA O3, CTO H2): a reviewed input of the SAME source that overrides the size input when it is sent (a size category that takes precedence over the
+ * min/max, a pagination token that restores an earlier search and ignores every filter). A recipe carrying it with a value outside `allowed` never proves the size;
+ * `allowed: []` means the input must be ABSENT. Data only (overlay), no input name in code.
+ */
+export interface SizeOverride { path: string[]; allowed: Array<string | number | boolean> }
+interface SizeInputCommon { fixed?: SizeFixed[]; headcount?: SizeHeadcount; overrides?: SizeOverride[] }
 export type SizeInput =
-  | { form: "min_max"; min_path: string[]; max_path: string[]; value_type: "number" | "string"; fixed?: SizeFixed[]; headcount?: SizeHeadcount }
-  | { form: "buckets"; path: string[]; encoding: "array" | "csv" | "single"; buckets: string[]; fixed?: SizeFixed[]; headcount?: SizeHeadcount }
-  | { form: "range_objects"; list_path: string[]; start_key: string; end_key: string; fixed?: SizeFixed[]; headcount?: SizeHeadcount };
+  | ({ form: "min_max"; min_path: string[]; max_path: string[]; value_type: "number" | "string" } & SizeInputCommon)
+  | ({ form: "buckets"; path: string[]; encoding: "array" | "csv" | "single"; buckets: string[] } & SizeInputCommon)
+  | ({ form: "range_objects"; list_path: string[]; start_key: string; end_key: string } & SizeInputCommon);
 export interface SizeRange { min: number; max: number }
 /** One value the wire must hold: the path in the params and the exact value. `encoding` is set on a bucket list. */
 export interface SizeWireEntry { path: string[]; value: unknown; encoding?: "array" | "csv" | "single" }
@@ -59,7 +66,17 @@ export function validateSizeInput(raw: unknown): SizeInput | null {
     if (typeof h !== "object" || h === null || Array.isArray(h) || !isPath(h.list_path) || !isPath(h.path)) return null;
     headcount = { list_path: [...h.list_path], path: [...h.path] };
   }
-  const withFixed = { ...(fixed && fixed.length > 0 ? { fixed } : {}), ...(headcount ? { headcount } : {}) };
+  let overrides: SizeOverride[] | undefined;
+  if (r.overrides !== undefined) {
+    if (!Array.isArray(r.overrides) || r.overrides.length === 0) return null;
+    overrides = [];
+    for (const o of r.overrides) {
+      const oo = o as Record<string, unknown> | null;
+      if (typeof oo !== "object" || oo === null || Array.isArray(oo) || !isPath(oo.path) || !Array.isArray(oo.allowed) || !oo.allowed.every(isScalar)) return null;
+      overrides.push({ path: [...oo.path], allowed: [...(oo.allowed as Array<string | number | boolean>)] });
+    }
+  }
+  const withFixed = { ...(fixed && fixed.length > 0 ? { fixed } : {}), ...(headcount ? { headcount } : {}), ...(overrides ? { overrides } : {}) };
   if (r.form === "min_max") {
     if (!isPath(r.min_path) || !isPath(r.max_path) || (r.value_type !== "number" && r.value_type !== "string")) return null;
     return { form: "min_max", min_path: [...r.min_path], max_path: [...r.max_path], value_type: r.value_type, ...withFixed };
@@ -132,7 +149,9 @@ const sameExact = (a: unknown, b: unknown): boolean => {
 };
 
 /** Whether the params send EXACTLY the wire: every required path holds its value, type included; a bucket list is compared as a set (no extra, no duplicate). Other params are not read. */
-export function sizeCarried(params: unknown, wire: ReadonlyArray<SizeWireEntry>): boolean {
+export function sizeCarried(params: unknown, wire: ReadonlyArray<SizeWireEntry>, overrides: ReadonlyArray<SizeOverride> = []): boolean {
+  // DT-20261202-size-next (H2): an overriding input of the same source, sent with a value outside its reviewed `allowed` list (none allowed: it must be absent), voids the wire
+  if (overrides.some((o) => { const got = valueAt(params, o.path); return got !== undefined && !o.allowed.some((a) => sameExact(got, a)); })) return false;
   return wire.length > 0 && wire.every((w) => {
     const got = valueAt(params, w.path);
     if (w.encoding === "array") return Array.isArray(got) && got.every((x) => typeof x === "string") && sameSet(got as string[], w.value as string[]);
@@ -215,7 +234,7 @@ export function sampleContradicts(stages: ReadonlyArray<SizeStage>, range: SizeR
       if (!call || !call.ok || !cited.includes(call.endpointId)) return false;
       const marker = markerOf(call.endpointId);
       const wire = marker ? sizeWireFor(marker, range) : null;
-      if (!wire || !sizeCarried(call.params, wire)) return false;
+      if (!wire || !sizeCarried(call.params, wire, marker?.overrides)) return false;
       endpointId = call.endpointId;
     }
     const hc = markerOf(endpointId)?.headcount;
@@ -240,7 +259,7 @@ export function sizeProofOf(stages: ReadonlyArray<SizeStage>, range: SizeRange, 
     const marker = markerOf(r.endpointId);
     const wire = marker ? sizeWireFor(marker, range) : null;
     if (!wire) { proven = false; continue; }
-    if (!sizeCarried(r.params, wire)) { proven = false; missing.push({ ...r, wire }); }
+    if (!sizeCarried(r.params, wire, marker?.overrides)) { proven = false; missing.push({ ...r, wire }); }
   }
   return { proven, missing };
 }
@@ -253,4 +272,28 @@ export function sizeRangeIssue(stages: ReadonlyArray<SizeStage>, range: SizeRang
   if (missing.length === 0) return null;
   const each = missing.map((m) => `stage «${m.stageKey}» ${m.endpointId} (${m.via}): set ${wireText(m.wire)}`).join("; ");
   return `the customer asked for ${range.min}–${range.max} employees. These recipes can filter by it but do not send it: ${each}. Sample again with exactly these values (from the customer's words) and propose again, or use another source.`;
+}
+
+/** DT-20261202-size-next (S2): the customer's other conditions a size source must also take (the reviewed `condition_inputs` kinds). */
+export type AskedKind = "location" | "industry" | "city";
+
+/**
+ * DT-20261202-size-next (S1/S2): a source that can REALLY apply the customer's size for this ask: its reviewed size marker gives the exact wire for the range AND its reviewed
+ * condition inputs declare every other condition kind the customer asked (place, industry, city). Unknown means not capable. Catalog data only, no names.
+ */
+export function sizeCapableFor(endpointId: string, range: SizeRange, kinds: ReadonlyArray<AskedKind>, markerOf: (id: string) => SizeInput | null, inputsOf: (id: string) => Partial<Record<AskedKind, unknown>> | null): boolean {
+  const marker = markerOf(endpointId);
+  if (!marker || sizeWireFor(marker, range) === null) return false;
+  const inputs = inputsOf(endpointId);
+  return kinds.every((k) => Boolean(inputs?.[k]));
+}
+
+/** DT-20261202-size-next (A3 bounded): the ONE size send-back when the plan's sources cannot apply the size and the catalog has sources that can (at most 3, cheapest first by the caller). English, for the model. Null with none. */
+export function sizeChoiceIssue(range: SizeRange, candidates: ReadonlyArray<{ id: string; wire: SizeWireEntry[]; inputs: Partial<Record<AskedKind, { path: string[] }>> }>): string | null {
+  if (candidates.length === 0) return null;
+  const each = candidates.slice(0, 3).map((c) => {
+    const kinds = (Object.keys(c.inputs) as AskedKind[]).filter((k) => c.inputs[k]).map((k) => `${k}: ${c.inputs[k]!.path.join(".")}`);
+    return `${c.id} (size: ${wireText(c.wire)}${kinds.length ? `; ${kinds.join("; ")}` : ""})`;
+  }).join("; ");
+  return `the customer asked for ${range.min}–${range.max} employees and the sources of this plan cannot apply it. These sources can, together with the customer's other conditions: ${each}. Sample one of them with ALL the customer's conditions and propose again. If none gives matching rows, propose this same plan again (it is kept) and the card will tell the customer the size is not guaranteed.`;
 }
