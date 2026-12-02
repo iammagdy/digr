@@ -13,6 +13,8 @@ import { describeAgentSource, isAgentSourceId, searchAgentSources, SESSION_RESTR
 import { usableSearchProvider, webSourceAvailable, type WebAvailability } from "../../src/lib/agentMission/webAvailability";
 import { smallChildPlanningSampleParams } from "../../src/lib/agentMission/pageLimit";
 import { deliveryRecipesOf, sizeCapableFor, sizeChoiceIssue, sizeProofOf, sizeRangeIssue, sizeWireFor, validateAndPricePlan, type AskedKind, type SizeWireEntry, type PricedPlan, type RecordedCall, type SavedEndpointCallDetail } from "../../src/lib/agentMission/plan";
+import { conditionWireMisses } from "../../src/lib/agentMission/sizeWire";
+import { declaredInputsText, wireIssueText, wireNoteText } from "../../src/lib/agentMission/wireText";
 import { checkCustomerText } from "../../src/lib/agentMission/text";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { DECLARED_SIZE_INPUTS, declaredConditionInputsOf, declaredSizeInputOf, endpointCostUsd, isSellable, type CatalogEndpoint, type TregCatalog } from "../../src/lib/treg/catalog";
@@ -465,17 +467,20 @@ function createPlanCoordinator(ctx: ToolContext) {
       ) {
         finalized.assumptions_ar = [...(finalized.assumptions_ar ?? []), PEOPLE_DROPPED_NOTE_AR];
       }
-      // D-0371 A3: ONE size-only send-back per run, naming every recipe that can filter by the customer's range and does not send it; not a formal rejection (no count, no recovery). The plan is kept as the fallback.
-      if (options.enforceSize && ctx.sizeAsk && !state.sizeRejected) {
-        const issue = sizeRangeIssue(finalized.stages, ctx.sizeAsk, declaredSizeInputOf);
+      // D-0371 A3 + DT-20261202-size-next2 RC1 (D1.2): ONE size/condition send-back per run; the plan is kept as the fallback.
+      if (options.enforceSize && (ctx.sizeAsk || (ctx.conditionKinds && ctx.conditionKinds.length > 0)) && !state.sizeRejected) {
+        const sizeIssue = ctx.sizeAsk ? sizeRangeIssue(finalized.stages, ctx.sizeAsk, declaredSizeInputOf) : null;
+        const misses = ctx.conditionKinds?.length ? conditionWireMisses(finalized.stages, ctx.conditionKinds, declaredConditionInputsOf) : [];
+        const issue = wireIssueText(sizeIssue, misses);
         if (issue) {
           state.sizeRejected = true;
           state.sizeFallbackPlan = finalized;
-          ctx.log?.(`size_enforce_reject ${mission.id} recipes=${sizeProofOf(finalized.stages, ctx.sizeAsk, declaredSizeInputOf).missing.length}`);
+          if (sizeIssue) ctx.log?.(`size_enforce_reject ${mission.id} recipes=${sizeProofOf(finalized.stages, ctx.sizeAsk!, declaredSizeInputOf).missing.length}`);
+          if (misses.length > 0) ctx.log?.(`wire_enforce_reject ${mission.id} misses=${misses.length}`);
           return { ok: false, issues: [issue], sizeOnly: true };
         }
         // DT-20261202-size-next (S1/S3): the plan's sources cannot apply the size and the catalog has sources that can (with the customer's other conditions): the SAME one send-back names them; the plan is kept
-        if (!sizeProofOf(finalized.stages, ctx.sizeAsk, declaredSizeInputOf).proven) {
+        if (ctx.sizeAsk && !sizeProofOf(finalized.stages, ctx.sizeAsk, declaredSizeInputOf).proven) {
           const recipes = deliveryRecipesOf(finalized.stages);
           const inPlan = new Set(recipes.map((r) => r.endpointId));
           const caps = new Set(recipes.filter((r) => !sizeCapableHere(ctx, r.endpointId)).map((r) => ctx.catalog.byId.get(r.endpointId)?.capability).filter((c): c is string => Boolean(c)));
@@ -921,7 +926,15 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         }
         // DT-20261202-size-next (F-N1): the size tag and lift run on the FULL ranked list, before the shown slice (no size asked: unchanged)
         const ordered = sizeTaggedHits(ctx, applyReverseOrder(merged, (x) => x.id));
-        const top: Array<Record<string, any>> = ordered.slice(0, limit).map((m, i) => ({ ...m.view, rank: i + 1, ...(SESSION_RESTRICTED_SOURCES[m.id] ? { limit_note: SESSION_RESTRICTED_SOURCES[m.id].message } : {}) }));
+        const top: Array<Record<string, any>> = ordered.slice(0, limit).map((m, i) => {
+          const declaredInputs = declaredInputsText(m.id);
+          return {
+            ...m.view,
+            rank: i + 1,
+            ...(declaredInputs ? { declared_inputs: declaredInputs } : {}),
+            ...(SESSION_RESTRICTED_SOURCES[m.id] ? { limit_note: SESSION_RESTRICTED_SOURCES[m.id].message } : {}),
+          };
+        });
         state.ranking = top.map((h) => String(h.id));
         return { ok: true, restrictedTop: found.restrictedTop, hidden: found.hidden, hits: top, ...(skippedForHealth.length ? { skipped_for_health: skippedForHealth.slice(0, 10), skipped_note: "these sources failed on their configuration or inputs in recent calls and are not offered for now" } : {}), note: "ranked by code, cheapest first by EXPECTED COST PER DELIVERED ITEM (measured where earlier calls recorded it); sample in this order. A source below one you have not tried is refused unless you give a reason: `skip` {sourceId: wrong_data | missing_input | too_few_rows | known_failing | other} or `why` (kept in the admin's trace). A third sample of one source is refused" };
       },
@@ -1013,13 +1026,16 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           return { ...result, next_sources: next, next_step: "this call costs more than the planning budget that is left, so it was NOT made. One refusal does not end the search: sample the cheapest of next_sources (cheapest first) for this step, and give the step up only after two sources were really tried and gave no rows" };
         }
         // A SAMPLE THAT FAILS IS NOT THE END OF EXPLORATION: a failed call, an empty page or a source that refuses this search says which sources of the ranking are still untried, so the next one is sampled (within the budget)
+        const wireNote = ctx.phase === "planning" && ctx.conditionKinds?.length && isObject(sent)
+          ? wireNoteText(conditionWireMisses([{ key: "sample", endpoint_id: id, deliver: true, parent_key: null, engine: { params: sent } }], ctx.conditionKinds, declaredConditionInputsOf))
+          : null;
         const unsuitable = ("failed" in result && result.failed === true) || ("refused" in result && result.refused === "needs_login") || (result.ok === true && result.rows_in_page === 0);
-        if (!unsuitable) return { ...result };
+        if (!unsuitable) return { ...result, ...(wireNote ? { wire_note: wireNote } : {}) };
         const msg422 = "failed" in result && (result as { http_status?: unknown }).http_status === 422 ? /\b([a-zA-Z_][a-zA-Z0-9_.]*)\s*:\s*Expected an array,\s*got a string/i.exec(String((result as { message?: unknown }).message ?? "")) : null;
         if (msg422) {
-          return { ...result, next_sources: untriedSources(state, id), next_step: `input «${msg422[1]}» expects an array of strings, not a scalar string; wrap the value in [...] and retry this source or sample the next untried source` };
+          return { ...result, ...(wireNote ? { wire_note: wireNote } : {}), next_sources: untriedSources(state, id), next_step: `input «${msg422[1]}» expects an array of strings, not a scalar string; wrap the value in [...] and retry this source or sample the next untried source` };
         }
-        return { ...result, next_sources: untriedSources(state, id), next_step: "this sample did not give rows; sample the next untried source of the ranking (pass `why` only if you skip one), and stop only when the budget refuses or no suitable source is left" };
+        return { ...result, ...(wireNote ? { wire_note: wireNote } : {}), next_sources: untriedSources(state, id), next_step: "this sample did not give rows; sample the next untried source of the ranking (pass `why` only if you skip one), and stop only when the budget refuses or no suitable source is left" };
       },
     },
     ...(ctx.web ? webTools(ctx) : []),
