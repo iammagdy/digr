@@ -1,6 +1,9 @@
 import { SOCIAL_PLATFORMS } from "../redesignFlagTypes";
 import { PLATFORM_AR, operationLabelAr, type CapabilityDiscovery } from "./discover";
 import { OPERATIONS, type CapabilityRegistry, type Operation } from "./registry";
+import { declaredConditionInputsOf, declaredSizeInputOf } from "../../treg/catalog";
+import { sizeWireFor } from "../sizeWire";
+import { declaredInputsText, INPUT_PATHS_GUIDANCE } from "../wireText";
 import { PROVIDER_CONTEXTDEV, PROVIDER_FIRECRAWL } from "../../multiProvider/types";
 
 /**
@@ -85,6 +88,7 @@ export interface CapabilityPromptSize {
 export function plannerCapabilitySection(d: CapabilityDiscovery, max = 8, size?: CapabilityPromptSize): string {
   const lines: string[] = ["VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the account's policy, the providers' keys and caps; ranked by ability to serve the request first, then price):"];
   let shownCapable = false;
+  let hasDeclaredInputs = false;
   for (const s of d.stages) {
     lines.push(`- stage ${s.stage.key} (${s.stage.operation}${s.stage.platform ? `, ${s.stage.platform}` : ""}${s.stage.parentKey ? `, child of ${s.stage.parentKey}` : ""}; must give: ${s.stage.requires.join(", ")})`);
     if (s.eligible.length === 0) { lines.push("    no validated capability: this step is NOT available; do not plan it, say so in unserved_steps"); continue; }
@@ -94,13 +98,18 @@ export function plannerCapabilitySection(d: CapabilityDiscovery, max = 8, size?:
     const ordered = size ? [...tagged.filter((x) => x.cap), ...tagged.filter((x) => !x.cap)] : tagged;
     for (const { e, cap } of ordered.slice(0, max)) {
       if (cap) shownCapable = true;
-      lines.push(`    ${e.rank}. ${e.id} [${e.provider}${toolHint(e.id) ? `; call with ${toolHint(e.id)}` : ""}] gives ${e.outputs.join("/") || "unknown fields (prove them on a sample)"}; takes ${e.takes.join("/")}; ${e.pagination ? "pages" : `one call, up to ${e.maxRowsPerCall} rows`}; ${usd(e.usdPerRow)}${e.limits ? `; ${e.limits}` : ""}${cap ? `; size ${size!.min}–${size!.max}: exact` : ""}`);
+      const marker = cap && size ? declaredSizeInputOf(e.id) : null;
+      const sizeWire = marker && size ? sizeWireFor(marker, size) : null;
+      const inputsText = declaredInputsText(e.id, sizeWire, declaredConditionInputsOf);
+      if (inputsText) hasDeclaredInputs = true;
+      lines.push(`    ${e.rank}. ${e.id} [${e.provider}${toolHint(e.id) ? `; call with ${toolHint(e.id)}` : ""}] gives ${e.outputs.join("/") || "unknown fields (prove them on a sample)"}; takes ${e.takes.join("/")}; ${e.pagination ? "pages" : `one call, up to ${e.maxRowsPerCall} rows`}; ${usd(e.usdPerRow)}${e.limits ? `; ${e.limits}` : ""}${cap ? `; size ${size!.min}–${size!.max}: exact` : ""}${inputsText ? `; send conditions at: ${inputsText}` : ""}`);
     }
   }
   const lim = d.limitations.filter((l) => l.textAr);
   if (lim.length > 0) lines.push(`Limitations the customer is told before approval (never claim these conditions were applied): ${lim.map((l) => `${l.stageKey}:${l.code}${l.filter ? `:${l.filter}` : ""}`).join(", ")}`);
   lines.push("Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.");
   lines.push("Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.");
+  if (hasDeclaredInputs) lines.push(INPUT_PATHS_GUIDANCE);
   // F-N6: emit the SIZE guidance line ONLY when at least one shown eligible id is size-capable, as the last line.
   if (size && shownCapable) {
     lines.push(`SIZE: the customer asked for ${size.min}–${size.max} employees. A source marked «size … exact» applies it together with the customer's place and industry; for the companies stage sample one of them first, before the sampling order above. A source without the mark cannot apply the size: the card then tells the customer the size is not guaranteed. Never drop another condition to get the size.`);

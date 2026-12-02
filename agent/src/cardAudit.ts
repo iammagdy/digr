@@ -5,8 +5,16 @@ import { foldArabicIndicDigits, foldSeparatorMarks } from "../../src/lib/arabicN
 import { numberOfToken } from "../../src/lib/agentMission/arabicNumberWords";
 import type { PlannerModel } from "./llmPlanner/planner";
 import { B2B_PLATFORMS } from "./llmPlanner/run";
-import { deliveryRecipesOf } from "../../src/lib/agentMission/sizeWire";
+import { deliveryRecipesOf, type AskedKind } from "../../src/lib/agentMission/sizeWire";
+import { PR5_COPY } from "../../src/lib/agentMission/refusal";
 import type { SizeCard } from "./sizeEnforce";
+
+export type SizeCardWithConditions = SizeCard & { openConditions?: ReadonlyArray<AskedKind> };
+
+/** Honest Arabic face line for an unconfirmed asked condition (existing PR5_COPY.KINDS + NOT_SURE_AR pieces only). */
+export function conditionNotSureLineAr(kind: AskedKind): string {
+  return `${PR5_COPY.KINDS[kind]}: ${NOT_SURE_AR}.`;
+}
 
 /**
  * CARD AUDIT (DT-20261129-route-card-truth, problem 2). A company card said «الشركات خارج نطاق ٥١ لـ٢٠٠ موظف تُستبعد» while the plan neither filtered nor kept the rows in range (live replay: the source ignored the headcount filter,
@@ -217,19 +225,22 @@ export function applyAudit(plan: PricedPlan, checked: Checked, catalog?: TregCat
  * D-0371 G1 (CTO ruling after Gate 1 r2): in strict size mode with a failed size proof the card copy FAILS CLOSED, whatever the audit said about which lines claim it and whatever numbers they write:
  * the existing neutral headline, the existing neutral title on every company stage that supplies the rows, no assumption line the model wrote, and the existing honest line. No new customer text.
  */
-export function sizeFailClosed(plan: PricedPlan, size: SizeCard, face?: { added: ReadonlyArray<string>; sizeOpen: boolean }): PricedPlan {
+export function sizeFailClosed(plan: PricedPlan, size: SizeCardWithConditions, face?: { added: ReadonlyArray<string>; sizeOpen: boolean }): PricedPlan {
   const model = new Set(plan.model_assumptions_ar ?? []);
   const out: PricedPlan = { ...plan, summary_ar: FALLBACK_HEADLINE_AR };
   if (plan.assumptions_ar) { out.assumptions_ar = plan.assumptions_ar.filter((l) => !model.has(l)); if (out.assumptions_ar.length === 0) delete out.assumptions_ar; }
   const rowStages = new Set(deliveryRecipesOf(plan.stages).map((r) => r.stageKey));
   if (plan.stages.some((s) => rowStages.has(s.key) && s.title_ar !== FALLBACK_STAGE_TITLE_AR)) out.stages = plan.stages.map((s) => (rowStages.has(s.key) ? { ...s, title_ar: FALLBACK_STAGE_TITLE_AR } : s));
   const notes = [...(plan.notes_ar ?? [])];
-  const honest = size.ask ? notSureLineAr(size.ask.quote) : notes.some((l) => l.includes(NOT_SURE_AR)) || notes.includes(OUTAGE_LINE_AR) ? null : OUTAGE_LINE_AR;
+  const condLines = (size.openConditions ?? []).map(conditionNotSureLineAr);
+  const sizeOpen = face ? face.sizeOpen : true;
+  const honest = !sizeOpen ? null : size.ask ? notSureLineAr(size.ask.quote) : (condLines.length > 0 || (face?.added.length ?? 0) > 0 || notes.some((l) => l.includes(NOT_SURE_AR)) || notes.includes(OUTAGE_LINE_AR)) ? null : OUTAGE_LINE_AR;
   if (honest && !notes.includes(honest)) notes.push(honest);
-  // DT-20261202-size-next (S6): while the size is NOT proven the honest lines this audit wrote also go on the card's face (code-computed, never read back from the notes); a proven size never gets the field
-  if (face?.sizeOpen) {
-    const sizeLine = size.ask ? notSureLineAr(size.ask.quote) : face.added.length > 0 ? null : OUTAGE_LINE_AR;
-    const lines = [...new Set([...face.added, ...(sizeLine ? [sizeLine] : [])])];
+  for (const l of condLines) if (!notes.includes(l)) notes.push(l);
+  // DT-20261202-size-next (S6) + size-next2 (RC1-proof, G4): while size or any asked condition is unconfirmed, list the honest lines on the face; the size line is gated strictly on sizeOpen.
+  if (face && (face.sizeOpen || condLines.length > 0)) {
+    const sizeLine = !face.sizeOpen ? null : size.ask ? notSureLineAr(size.ask.quote) : face.added.length > 0 ? null : OUTAGE_LINE_AR;
+    const lines = [...new Set([...face.added, ...condLines, ...(sizeLine ? [sizeLine] : [])])];
     for (const l of lines) if (!notes.includes(l)) notes.push(l);
     out.unconfirmed_ar = lines;
   }
@@ -257,14 +268,16 @@ export const saidOfMission = (mission: { request_text?: string | null; answer_te
  * The audit of one card before it is stored. Runs only for a plan that delivers a company stage (catalog structure), when a model is wired (a compiled funded plan too: its assumption lines are the model's); a plan without one passes unchanged (planner off = main). One retry on an unusable answer; when the
  * model still gives none (D-0348 R5: never fail open) the model-written assumption lines leave the card, code's own stay, one generic honest line is added, and the outcome «unverified» is logged and counted for the admin.
  */
-export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArray<string>; model: PlannerModel | undefined; catalog: TregCatalog; log?: (line: string) => void; size?: SizeCard | null }): Promise<AuditRun> {
+export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArray<string>; model: PlannerModel | undefined; catalog: TregCatalog; log?: (line: string) => void; size?: SizeCardWithConditions | null }): Promise<AuditRun> {
   const { plan, said, model, catalog, log } = input;
   const size = input.size?.strict ? input.size : null;
-  // D-0371 G1: strict size mode with no proven size (no A2 range, or its exact wire is not on every recipe) → the copy fails closed on a skipped and an unavailable audit
+  // D-0371 G1 + size-next2 RC1-proof / G4: strict size mode with unproven size or any unconfirmed asked condition fails closed on skipped, applied, and outage paths.
   const sizeOpen = size !== null && (!size.ask || !size.proofOf(size.ask.min, size.ask.max));
+  const condOpen = (size?.openConditions?.length ?? 0) > 0;
+  const hasOpen = size !== null && (sizeOpen || condOpen);
   const company = plan.stages.some((s) => s.deliver && B2B_PLATFORMS.has(catalog.byId.get(s.endpoint_id)?.platform ?? ""));
   if (!model || !company) {
-    if (size && sizeOpen) { log?.("card_audit size_unproven skipped"); return { plan: sizeFailClosed(plan, size, { added: [], sizeOpen }), outcome: "fixed", unbacked: 1, costUsd: 0 }; }
+    if (hasOpen) { log?.("card_audit size_unproven skipped"); return { plan: sizeFailClosed(plan, size!, { added: [], sizeOpen }), outcome: "fixed", unbacked: 1, costUsd: 0 }; }
     return { plan, outcome: "skipped", unbacked: 0, costUsd: 0 };
   }
   const lines = linesOf(plan);
@@ -284,11 +297,11 @@ export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArr
     if (!checked) continue;
     const applied = applyAudit(plan, checked, catalog, size);
     log?.(`card_audit conditions=${checked.conditions.length} unbacked=${applied.unbacked.length} dropped=${applied.dropped}`);
-    // D-0371 G1: in strict size mode an unbacked condition (or an unproven size) fails the copy closed, independent of the claim lines the audit named
-    const failClosed = size !== null && (sizeOpen || applied.unbacked.length > 0);
+    // D-0371 G1 + RC1-proof: in strict size mode any unbacked condition, unproven size, or unconfirmed asked condition fails the copy closed.
+    const failClosed = size !== null && (sizeOpen || applied.unbacked.length > 0 || condOpen);
     return { plan: failClosed ? sizeFailClosed(applied.plan, size!, { added: applied.honest, sizeOpen }) : applied.plan, outcome: applied.unbacked.length > 0 || failClosed ? "fixed" : "clean", unbacked: Math.max(applied.unbacked.length, failClosed ? 1 : 0), costUsd };
   }
   log?.("card_audit unverified");
-  if (size && sizeOpen) return { plan: sizeFailClosed(withoutModelClaims(plan), size, { added: [OUTAGE_LINE_AR], sizeOpen }), outcome: "unverified", unbacked: 0, costUsd };
+  if (hasOpen) return { plan: sizeFailClosed(withoutModelClaims(plan), size!, { added: [OUTAGE_LINE_AR], sizeOpen }), outcome: "unverified", unbacked: 0, costUsd };
   return { plan: withoutModelClaims(plan), outcome: "unverified", unbacked: 0, costUsd };
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { catalogSearch, describeEndpoint, type CatalogEndpoint, type CatalogHit, type TregCatalog, loadTregCatalog } from "../treg/catalog";
+import { catalogSearch, declaredConditionInputsOf, describeEndpoint, type CatalogEndpoint, type CatalogHit, type TregCatalog, loadTregCatalog } from "../treg/catalog";
 import { blockedEndpointReason } from "../treg/blockList";
 import { categoryOf, policyVerdict, type AccountAccess } from "../treg/dataPolicy";
 import { digestFromCatalogExample } from "./digest";
@@ -112,12 +112,17 @@ export function toolDescribeEndpoint(input: { id?: string }, access: AccountAcce
   const verdict = policyVerdict(id, access);
   if (!verdict.allowed || blockedEndpointReason(id, e.scope)) return { ok: false, reason: "not_allowed", message: "this endpoint cannot be used for this customer" };
   const example = digestFromCatalogExample(e);
+  const condInputs = declaredConditionInputsOf(e.id);
+  const declaredInputs = condInputs && Object.keys(condInputs).length > 0
+    ? Object.fromEntries(Object.entries(condInputs).flatMap(([k, v]) => (v ? [[k, { path: v.path.join("."), value_type: v.value_type }]] : [])))
+    : undefined;
   return {
     ok: true,
     endpoint: {
       id: e.id, name: clip(e.name, 120), platform: e.platform, capability: e.capability, summary: clip(e.summary, 300), method: e.method, kind: e.kind,
       price: costLabel(e, catalog), billingNote: clip(e.cost?.billing_note, 200),
       inputs: e.inputs.map((i) => ({ name: i.name, type: i.type, required: i.required, enum: i.enum ?? undefined, minimum: i.minimum ?? undefined, maximum: i.maximum ?? undefined, default: i.default ?? undefined, ...(i.example !== null && i.example !== undefined ? { example: i.example } : {}), ...(i.fields ? { fields: i.fields } : {}), note: clip(i.note, 140) })),
+      ...(declaredInputs ? { declaredInputs } : {}),
       pagination: e.pagination,
       listPath: e.list_path, cursorPath: e.cursor_path,
       itemFields: e.item_fields ? Object.fromEntries(Object.entries(e.item_fields).slice(0, 40).map(([k, v]) => [k, v.type])) : null,
