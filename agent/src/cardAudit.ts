@@ -268,7 +268,7 @@ export const saidOfMission = (mission: { request_text?: string | null; answer_te
  * The audit of one card before it is stored. Runs only for a plan that delivers a company stage (catalog structure), when a model is wired (a compiled funded plan too: its assumption lines are the model's); a plan without one passes unchanged (planner off = main). One retry on an unusable answer; when the
  * model still gives none (D-0348 R5: never fail open) the model-written assumption lines leave the card, code's own stay, one generic honest line is added, and the outcome «unverified» is logged and counted for the admin.
  */
-export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArray<string>; model: PlannerModel | undefined; catalog: TregCatalog; log?: (line: string) => void; size?: SizeCardWithConditions | null }): Promise<AuditRun> {
+export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArray<string>; model: PlannerModel | undefined; catalog: TregCatalog; log?: (line: string) => void; size?: SizeCardWithConditions | null; unaskedDropped?: boolean }): Promise<AuditRun> {
   const { plan, said, model, catalog, log } = input;
   const size = input.size?.strict ? input.size : null;
   // D-0371 G1 + size-next2 RC1-proof / G4: strict size mode with unproven size or any unconfirmed asked condition fails closed on skipped, applied, and outage paths.
@@ -295,11 +295,19 @@ export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArr
     if (got) costUsd += Math.max(0, Number(got.costUsd) || 0);
     const checked = got && got.refused !== true ? checkAudit(got.input, said, lines.length, columnKeys) : null;
     if (!checked) continue;
-    const applied = applyAudit(plan, checked, catalog, size);
-    log?.(`card_audit conditions=${checked.conditions.length} unbacked=${applied.unbacked.length} dropped=${applied.dropped}`);
+    const applied0 = applyAudit(plan, checked, catalog, size);
+    // size-next3 (2, D-0389): a child stage the understanding never asked for was dropped by code; when the audit left no honest line, the card still says ONCE that the condition is not confirmed:
+    // explicit with the customer's words when the audit named a condition no delivered column holds (not the size quote), else the existing generic wording. Approved copy only.
+    const extraLine = input.unaskedDropped === true && applied0.honest.length === 0 ? (() => {
+      const sizeQuote = size?.ask?.quote?.trim() ?? "";
+      const named = checked.conditions.find((c) => c.column === "" && c.matched !== false && !(sizeQuote !== "" && (c.quote.includes(sizeQuote) || sizeQuote.includes(c.quote.trim()))));
+      return named ? notSureLineAr(named.quote) : OUTAGE_LINE_AR;
+    })() : null;
+    const applied = extraLine === null ? applied0 : { ...applied0, honest: [extraLine], plan: (applied0.plan.notes_ar ?? []).includes(extraLine) ? applied0.plan : { ...applied0.plan, notes_ar: [...(applied0.plan.notes_ar ?? []), extraLine] } };
+    log?.(`card_audit conditions=${checked.conditions.length} unbacked=${applied.unbacked.length} dropped=${applied.dropped}${extraLine ? " unasked_line=1" : ""}`);
     // D-0371 G1 + RC1-proof: in strict size mode any unbacked condition, unproven size, or unconfirmed asked condition fails the copy closed.
-    const failClosed = size !== null && (sizeOpen || applied.unbacked.length > 0 || condOpen);
-    return { plan: failClosed ? sizeFailClosed(applied.plan, size!, { added: applied.honest, sizeOpen }) : applied.plan, outcome: applied.unbacked.length > 0 || failClosed ? "fixed" : "clean", unbacked: Math.max(applied.unbacked.length, failClosed ? 1 : 0), costUsd };
+    const failClosed = size !== null && (sizeOpen || applied.unbacked.length > 0 || condOpen || extraLine !== null);
+    return { plan: failClosed ? sizeFailClosed(applied.plan, size!, { added: applied.honest, sizeOpen }) : applied.plan, outcome: applied.unbacked.length > 0 || failClosed || extraLine !== null ? "fixed" : "clean", unbacked: Math.max(applied.unbacked.length, failClosed || extraLine !== null ? 1 : 0), costUsd };
   }
   log?.("card_audit unverified");
   if (hasOpen) return { plan: sizeFailClosed(withoutModelClaims(plan), size!, { added: [OUTAGE_LINE_AR], sizeOpen }), outcome: "unverified", unbacked: 0, costUsd };
