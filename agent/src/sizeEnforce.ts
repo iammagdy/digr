@@ -1,8 +1,8 @@
 import { normalizeDigits } from "../../src/lib/arabicDigits";
 import { CONDITION_KIND_OF_FILTER } from "../../src/lib/agentMission/refusal";
-import { bucketRangeOf, sampleContradicts, samplePagesOf, sizeProofOf, type SizeCallInfo, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
+import { bucketRangeOf, sampleContradicts, samplePagesOf, sizeProofOf, type AskedKind, type SizeCallInfo, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
 import type { RequestedCondition } from "./companyPeopleRecovery";
-import { foldForSpan, spansOf } from "./llmPlanner/planner";
+import { DEFAULT_COUNT, foldForSpan, spansOf } from "./llmPlanner/planner";
 
 /**
  * D-0371 SIZE ENFORCEMENT (DT-20261130-size-enforce), provenance (A2). The range is read ONLY from the located quote of the ONE `company_size` condition the
@@ -63,3 +63,51 @@ export function sizeCardOf(conditions: ReadonlyArray<RequestedCondition>, said: 
 /** The measured pages the sample check may read (only of endpoints whose marker declares a headcount cell); the caller loads them once before the card audit. */
 export const sizeSampleFilesOf = (stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null): string[] =>
   [...new Set(samplePagesOf(stages).filter((p) => (p.cited ? p.cited.some((e) => markerOf(e)?.headcount) : markerOf(p.endpointId)?.headcount)).map((p) => p.fileId))];
+
+/**
+ * DT-20261202-size-next E1 (P07a): the customer's typed turns with every located span of the size quotes blanked (spaces of the same length), so the count reader never reads a
+ * number of the size range as the count of items. The span is located on the folded text by the shared digit-boundary locator and mapped back to the raw turn by folding prefixes
+ * (the fold drops marks and collapses spaces, so it is not length-preserving). No words are read.
+ */
+export function maskedSizeTurns(turns: ReadonlyArray<string>, quotes: ReadonlyArray<string>): string[] {
+  const firstIndex = (lo: number, hi: number, hit: (i: number) => boolean): number => {
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (hit(mid)) hi = mid; else lo = mid + 1; }
+    return lo;
+  };
+  return turns.map((turn) => {
+    const text = String(turn ?? "");
+    const chars = Array.from(text);
+    const folded = foldForSpan(text);
+    const foldedLen = (n: number): number => foldForSpan(chars.slice(0, n).join("")).length;
+    const out = [...chars];
+    for (const quote of quotes) {
+      for (const [s, e] of spansOf(folded, quote)) {
+        const from = firstIndex(0, chars.length, (i) => foldedLen(i + 1) > s);
+        const to = firstIndex(0, chars.length, (j) => foldedLen(j) >= e);
+        for (let k = from; k < Math.max(from, to); k += 1) out[k] = " ";
+      }
+    }
+    return out.join("");
+  });
+}
+
+/**
+ * DT-20261202-size-next (P07, M3): what the plan check needs to keep a size number out of the count, or null. Built ONLY from the stored `company_size` quotes that hold exactly two different
+ * positive whole numbers (the A2 shape: a quote that swallowed the count, «١٠ شركات من ٥١ لـ٢٠٠ موظف», is not one) and only when the customer's typed turns were read.
+ */
+export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT): { numbers: number[]; maskedWords: string[]; defaultRows: number } | null {
+  if (!turns || turns.length === 0) return null;
+  const quotes = conditions.filter((c) => isSizeKey(c.key) && typeof c.said === "string" && c.said.trim() !== "").map((c) => (c.said as string).trim()).filter((q) => {
+    const nums = (normalizeDigits(q).match(/\d+/g) ?? []).map(Number);
+    return nums.length === 2 && nums.every((n) => Number.isSafeInteger(n) && n > 0) && nums[0] !== nums[1];
+  });
+  if (quotes.length === 0) return null;
+  const numbers = [...new Set(quotes.flatMap((q) => (normalizeDigits(q).match(/\d+/g) ?? []).map(Number)))];
+  return { numbers, maskedWords: maskedSizeTurns(turns, quotes), defaultRows };
+}
+
+/** DT-20261202-size-next (S2, F-N7): the other condition kinds the customer asked (place, industry, city), from the stored condition KEYS whatever their values (a located condition with no resolved value still needs the input). */
+export function sizeKindsOf(conditions: ReadonlyArray<RequestedCondition>): AskedKind[] {
+  const kinds = conditions.map((c) => CONDITION_KIND_OF_FILTER[c.key] as string | undefined).filter((k): k is AskedKind => k === "location" || k === "industry" || k === "city");
+  return [...new Set(kinds)];
+}
