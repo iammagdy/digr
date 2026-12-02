@@ -45,3 +45,9 @@ export function newestCustomerWords(cards: ReadonlyArray<{ plan?: unknown } | nu
   for (const c of cards) { const w = customerWordsFromPlan(c?.plan); if (w) return w; }
   return null;
 }
+
+/** DT-20261202-size-next2 (RC2): continue the authenticated prior mission's words with any proven-linked intervening user turns and the current message. */
+export function continuedCustomerWords(prior: StoredCustomerWords | null, between: ReadonlyArray<string>, message: string): StoredCustomerWords | null {
+  if (!prior) return null;
+  return { current: customerWordsToStore([...prior.current, ...between, message]), earlier: prior.earlier };
+}

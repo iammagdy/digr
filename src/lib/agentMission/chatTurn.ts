@@ -26,7 +26,7 @@ import { loadTregCatalog } from "../treg/catalog";
 import { blockedEndpointReason } from "../treg/blockList";
 import { policyVerdict } from "../treg/dataPolicy";
 import { PENDING_MAX_WAITING } from "../requests/expiry";
-import { customerWordsToStore, splitCustomerWords, type StoredCustomerWords } from "./customerWords";
+import { continuedCustomerWords, customerWordsFromPlan, customerWordsToStore, splitCustomerWords, type StoredCustomerWords } from "./customerWords";
 import { asksNoRepeat } from "./noRepeat";
 
 /**
@@ -322,7 +322,7 @@ async function reviseOpenRequest(input: AgentChatTurnInput, open: OpenRequest): 
   const combined = base === "" || retyped ? change : `${base} ${REVISION_JOINER_AR} ${change}`;
   if (combined.length > REVISION_MAX_CHARS) { await writeAnswer(input, REVISION_TOO_LONG_AR); return { ok: false, contentAr: REVISION_TOO_LONG_AR, status: 200 }; }
   console.info(JSON.stringify({ tag: "chat_revision", from: open.id, chars: combined.length }));
-  return startMission(input, combined, { contentAr: REVISION_STARTED_AR });
+  return startMission(input, combined, { contentAr: REVISION_STARTED_AR, continues: open.id });
 }
 
 /** ROUND 57: a question about the open plan, answered from the plan's own facts: the model's checked reply, else the code's answer, else the honest «could not read it» (never the generic «لم أفهم»). Nothing changes. */
@@ -353,8 +353,57 @@ async function cancelOpenRequest(input: AgentChatTurnInput, open: OpenRequest): 
  * P0 (15 Nov 2026): the customer's own messages, exactly as typed, for the mission's card (customerWords.ts): this request's (after the conversation's previous mission card, this one last) and the earlier ones as context. A read that fails stores this message alone.
  */
 const wordsPlan = (w: StoredCustomerWords): Record<string, string[]> => (w.current.length > 0 ? { customerWords: w.current, ...(w.earlier.length > 0 ? { earlierWords: w.earlier } : {}) } : {});
-async function conversationCustomerWords(sb: any, input: AgentChatTurnInput): Promise<StoredCustomerWords> {
+async function conversationCustomerWords(sb: any, input: AgentChatTurnInput, continues?: string): Promise<StoredCustomerWords> {
   const alone: StoredCustomerWords = { current: customerWordsToStore([input.message]), earlier: [] };
+  if (continues) {
+    try {
+      const { data, error } = await sb
+        .from("messages")
+        .select("id,role,user_id,conversation_id,content_ar,plan,created_at")
+        .eq("conversation_id", input.conversationId)
+        .eq("user_id", input.userId)
+        .order("created_at", { ascending: false })
+        .limit(400);
+      if (!error && Array.isArray(data)) {
+        const at = (r: any) => Date.parse(String(r?.created_at ?? "")) || 0;
+        const ordered = [...data]
+          .filter((m: any) => m && m.id !== input.assistantMsgId && (m.role === "user" || m.role === "assistant"))
+          .sort((a: any, b: any) => at(a) - at(b) || (a.role === b.role ? 0 : a.role === "user" ? -1 : 1));
+        const submittedIdx = ordered.findIndex((m: any) => m.id === input.userMsgId);
+        const scope = submittedIdx >= 0 ? ordered.slice(0, submittedIdx) : ordered.filter((m: any) => m.id !== input.userMsgId);
+        let anchorIdx = -1;
+        let prior: StoredCustomerWords | null = null;
+        for (let i = scope.length - 1; i >= 0; i -= 1) {
+          const m = scope[i];
+          if (
+            m.role === "assistant" &&
+            m.user_id === input.userId &&
+            (m.conversation_id === undefined || m.conversation_id === input.conversationId) &&
+            m.plan?.agentMissionId === continues
+          ) {
+            const w = customerWordsFromPlan(m.plan);
+            if (w) { anchorIdx = i; prior = w; break; }
+          }
+        }
+        if (anchorIdx >= 0 && prior) {
+          const betweenRows = scope.slice(anchorIdx + 1);
+          let clean = true;
+          for (let i = 0; i < betweenRows.length; i += 1) {
+            const r = betweenRows[i];
+            if (r.role === "assistant") {
+              if (r.plan?.agentMissionId !== continues) { clean = false; break; }
+            } else if (r.role === "user") {
+              const next = betweenRows[i + 1];
+              if (!next || next.role !== "assistant" || next.plan?.agentMissionId !== continues) { clean = false; break; }
+            }
+          }
+          const between = clean ? betweenRows.filter((r: any) => r.role === "user").map((r: any) => String(r.content_ar ?? "")) : [];
+          const continued = continuedCustomerWords(prior, between, input.message);
+          if (continued) return continued;
+        }
+      }
+    } catch { /* fall back to old boundary */ }
+  }
   try {
     const { data, error } = await sb.from("messages").select("id,role,user_id,content_ar,plan,created_at").eq("conversation_id", input.conversationId).order("created_at", { ascending: false }).limit(24);
     if (error || !Array.isArray(data)) return alone;
@@ -452,7 +501,7 @@ export async function agentChatTurn(input: AgentChatTurnInput): Promise<AgentCha
  * A NEW MISSION FROM A REQUEST (the customer's own message, or the research brief's consolidated request in brief mode). The unapproved plan above is replaced by it (nothing is held before approval, so cancelling is only a status). The worker plans
  * it; nothing is held or charged here. `brief` is stored with the card so the next turn can revise the same brief; `noteAr` is a short checked sentence of the model put in front of the card's line.
  */
-async function startMission(input: AgentChatTurnInput, requestText: string, extra: { brief?: ResearchBrief; noteAr?: string | null; contentAr?: string } = {}): Promise<AgentChatTurnResult> {
+async function startMission(input: AgentChatTurnInput, requestText: string, extra: { brief?: ResearchBrief; noteAr?: string | null; contentAr?: string; continues?: string } = {}): Promise<AgentChatTurnResult> {
   const { sb } = input;
   const previous = await latestMissionOfConversation(sb, input.conversationId);
   if (previous && (await isResearchMission(sb, previous))) {
@@ -473,7 +522,7 @@ async function startMission(input: AgentChatTurnInput, requestText: string, extr
   const exclusion = await exclusionForCard(input, `${requestText} ${input.message}`);
   // P0: «without repeating what was delivered»: the conversation's earlier missions go on the card (server-written); the worker verifies and enforces (never applied from the customer's words alone)
   // P0 (15 Nov 2026): the customer's OWN messages go with the card (code-written): the worker's research spec and every relevance judgment read them, not the model's summary alone
-  const customerWords = await conversationCustomerWords(sb, input);
+  const customerWords = await conversationCustomerWords(sb, input, extra.continues);
   // P0 (live msn_dae6a9b770b0560709cc): «without repeating» is read from the model's flag OR the customer's own words OR the model's own summary (noRepeat.ts); the worker verifies what it excludes
   const noRepeat = extra.brief?.exclude_delivered === true || asksNoRepeat(customerWords.current, requestText);
   const priorDelivery = noRepeat ? { priorDelivery: { missionIds: await earlierMissionsOfConversation(sb, input.conversationId, input.userId, created.id) } } : {};
@@ -1289,7 +1338,7 @@ async function briefEditOfOpen(input: AgentChatTurnInput, decision: Decision, op
     const gated = await capabilityGate(input, brief, ctx);
     if (gated) return gated;
     ctx.outcome = "edit_replaced";
-    return startMission(input, brief.request, { brief: ready, contentAr: REQUEST_UPDATED_AR });
+    return startMission(input, brief.request, { brief: ready, contentAr: REQUEST_UPDATED_AR, continues: open.id });
   }
   if (open.state === "needs_input") {
     const platformChange = contract.platform !== null && contract.platform !== openContract.platform;
@@ -1298,7 +1347,7 @@ async function briefEditOfOpen(input: AgentChatTurnInput, decision: Decision, op
     const gated = await capabilityGate(input, brief, ctx);
     if (gated) return gated;
     ctx.outcome = "answer_replaced";
-    return startMission(input, brief.request, { brief: ready, contentAr: REQUEST_UPDATED_AR });
+    return startMission(input, brief.request, { brief: ready, contentAr: REQUEST_UPDATED_AR, continues: open.id });
   }
   // planning
   // the numbers too («خليهم ١٠٠ بس» while the plan is being prepared: K3); a count edit of a READY plan is the plan editor's (above)
@@ -1311,5 +1360,5 @@ async function briefEditOfOpen(input: AgentChatTurnInput, decision: Decision, op
     withdrawn = !upd?.error && Array.isArray(upd?.data) && upd.data.length === 1;
   } catch { withdrawn = false; }
   ctx.outcome = withdrawn ? "planning_withdrawn_replaced" : "planning_parallel_replaced";
-  return startMission(input, brief.request, { brief: ready, contentAr: withdrawn ? REQUEST_UPDATED_AR : PREVIOUS_STILL_PLANNING_AR });
+  return startMission(input, brief.request, { brief: ready, contentAr: withdrawn ? REQUEST_UPDATED_AR : PREVIOUS_STILL_PLANNING_AR, continues: open.id });
 }
