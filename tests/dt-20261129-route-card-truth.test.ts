@@ -692,3 +692,80 @@ describe("D-0371 card proof: in strict size mode the size counts only with its e
     expect(cardWith({ endpointId: "predictleads.companies.discover", ok: true, params: { sizes: ["51-200"] } }).proofOf(51, 200)).toBe(true);
   });
 });
+
+// ─────────────────────────── DT-20261202-size-next (P10): the unproven size on the card's FACE (S6), set only in strict size mode while the size is not proven ───────────────────────────
+import { customerPlanView, validateAndPricePlan, type PlanLookup } from "../src/lib/agentMission/plan";
+
+describe("DT-20261202-size-next F: unconfirmed_ar (the honest lines on the card's face)", () => {
+  const STORED = [{ key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: SIZE_QUOTE, said_values: ["51 to 200"] }];
+  const ARK_OK = { account: { location: { include: ["Egypt"] }, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
+  const HONEST = notSureLineAr(SIZE_QUOTE);
+  const modelOf = (answers: unknown[]): PlannerModel => { let i = 0; return async () => { const a = answers[Math.min(i, answers.length - 1)]; i += 1; return a === null ? null : { input: a, costUsd: 0.004 }; }; };
+  const cardFor = (plan: ReturnType<typeof planOf>, said: string[] = SAID) => sizeCardOf(STORED as never, said, plan.stages, declaredSizeInputOf)!;
+
+  it("F-1 strict + unproven, valid-EMPTY audit → unconfirmed_ar = [the size line], also in notes_ar", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([answerOf([], [])]), size: cardFor(plan) });
+    expect(run.plan.unconfirmed_ar).toEqual([HONEST]);
+    expect(run.plan.notes_ar).toContain(HONEST);
+  });
+  it("F-2 skipped audit → the same", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: undefined, size: cardFor(plan) });
+    expect(run.plan.unconfirmed_ar).toEqual([HONEST]);
+    expect(run.plan.notes_ar).toContain(HONEST);
+  });
+  it("F-3 outage audit → the outage line and the size line, both also in notes_ar", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([null, null]), size: cardFor(plan) });
+    expect(run.plan.unconfirmed_ar).toEqual([OUTAGE_LINE_AR, HONEST]);
+    for (const l of [OUTAGE_LINE_AR, HONEST]) expect(run.plan.notes_ar).toContain(l);
+  });
+  it("F-4 (C6) size PROVEN → unconfirmed_ar absent on the valid-empty, the size-listed, the skipped and the outage audit", async () => {
+    const plan = planOf({ params: ARK_OK, employees: [57, 64, 120] });
+    for (const model of [modelOf([answerOf([], [])]), modelOf([answerOf([raw(SIZE)], [2])]), undefined, modelOf([null, null])]) {
+      const run = await withCardAudit({ plan, said: SAID, catalog, model, size: cardFor(plan) });
+      expect("unconfirmed_ar" in run.plan).toBe(false);
+    }
+  });
+  it("F-5 customerPlanView passes unconfirmed_ar; absent or empty → the key is absent", () => {
+    const lookup: PlanLookup = { call: (id) => ({ id, endpointId: "aiark.companies.search", ok: true, costUsd: 0.0005, rows: 5, params: {} }) as never, evidenceText: () => "شركة مثال https://example.com", endpointAllowed: () => true, requestText: "عايز ١٠ شركات برمجيات في مصر" };
+    const r = validateAndPricePlan({ summary_ar: "شركات برمجيات مصرية.", stages: [{ key: "companies", title_ar: "شركات البرمجيات في مصر", endpoint_id: "aiark.companies.search", expected_rows: 10, parent_key: null, deliver: true, columns: [{ key: "name", title_ar: "اسم الشركة" }, { key: "country", title_ar: "الدولة" }], sample_rows: [{ id: "c", name: "شركة مثال", country: "EG" }], measured_by: ["call_0001"] }] }, lookup);
+    if (!r.ok) throw new Error(JSON.stringify(r.issues));
+    expect("unconfirmed_ar" in customerPlanView(r.plan)).toBe(false);
+    expect("unconfirmed_ar" in customerPlanView({ ...r.plan, unconfirmed_ar: [] })).toBe(false);
+    const view = customerPlanView({ ...r.plan, unconfirmed_ar: [HONEST] });
+    expect(view.unconfirmed_ar).toEqual([HONEST]);
+  });
+  it("F-6 (C1) no size identity, outage → unconfirmed_ar absent; notes_ar as main (the outage line only)", async () => {
+    const plan = planOf({ employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said: SAID, catalog, model: modelOf([null, null]) });
+    expect("unconfirmed_ar" in run.plan).toBe(false);
+    expect(run.plan).toEqual(withoutModelClaims(plan));
+  });
+  it("F-7 (F-N5) size PROVEN + another numeric condition unbacked → unconfirmed_ar absent; that condition's honest line stays in notes_ar", async () => {
+    const FOUNDED = "تأسست من ٢٠١٠ لـ٢٠١٥";
+    const said = [`${SIZE_REQUEST} ${FOUNDED}`];
+    const plan = planOf({ params: ARK_OK, employees: [57, 64, 120] });
+    const run = await withCardAudit({ plan, said, catalog, model: modelOf([answerOf([raw(SIZE), { quote: FOUNDED, column: "", kind: "between", min: 2010, max: 2015 }], [])]), size: cardFor(plan, said) });
+    expect(run.outcome).toBe("fixed");
+    expect("unconfirmed_ar" in run.plan).toBe(false);
+    expect(run.plan.notes_ar).toContain(notSureLineAr(FOUNDED));
+  });
+  it("H2 a seeded pagination token on the size source → unproven: the skipped audit drops the model's size claim and shows the honest line; token-free → proven, the card untouched", async () => {
+    const ID = "enrichlayer.companies.search";
+    const CLAIM = OP1_ASSUMPTIONS[1];
+    const exact = { employee_count_min: "51", employee_count_max: "200" };
+    const cardOf = (params: Record<string, unknown>) => {
+      const base = planOf({ endpoint: ID, params, employees: [57, 64, 120] });
+      const plan = { ...base, stages: [{ ...base.stages[0], engine: { ...base.stages[0].engine!, cursor_param: "next_token" } }] } as typeof base;
+      return { plan, size: sizeCardOf(STORED as never, SAID, plan.stages, declaredSizeInputOf)! };
+    };
+    const seeded = cardOf({ ...exact, next_token: "opaque-token-from-unfiltered-search" });
+    const run = await withCardAudit({ plan: seeded.plan, said: SAID, catalog, model: undefined, size: seeded.size });
+    expect(run.plan.assumptions_ar ?? []).not.toContain(CLAIM);
+    expect(run.plan.unconfirmed_ar).toEqual([HONEST]);
+    const clean = cardOf(exact);
+    expect((await withCardAudit({ plan: clean.plan, said: SAID, catalog, model: undefined, size: clean.size })).plan).toBe(clean.plan);
+  });
+});
