@@ -1235,4 +1235,57 @@ describe("DT-20261202-size-next", () => {
     expect(plan.price.reservePoints).toBe((ns.mission.plan as any).price.reservePoints);
     expect(maskedSizeTurns([typed], [quote])[0].trim()).toBe("عايز شركات برمجيات في مصر");
   });
+
+  // ── FIX-1 (Gate 2 r1 P0, CTO K1): the ONLY stored size quote swallowed the count («١٠ شركات من ٥١ لـ٢٠٠ موظف»): the count context never vanishes ──
+  it("M3 review: sole swallowed quote cannot turn the 10-company ask into 200", async () => {
+    const id = "msn_g2_review_m3";
+    const typed = "عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر";
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said: "١٠ شركات من ٥١ لـ٢٠٠ موظف" }];
+    const answers = { [ARK]: () => tregResult(arkPage([57,64,120,88,150]), 0.0005) };
+    const w = await oldPath({
+      id, request: MT, typed: [typed], conditions: null,
+      asked: { conditions: conditions.map((c) => ({ key: c.key, values: c.key === "company_size" ? ["51 to 200"] : c.values, said: "said" in c ? c.said : SAID_OF[c.key] })) },
+      steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 10 })],
+      answers, auditModel: EMPTY_AUDIT,
+    });
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    const stored = JSON.parse((await w.store.getFile(id, REQUESTED_CONDITIONS_PATH))!);
+    expect(stored.conditions.filter((c: { key: string }) => c.key === "company_size").map((c: { said: string }) => c.said)).toEqual(["١٠ شركات من ٥١ لـ٢٠٠ موظف"]);
+    expect(w.money.ledger).toHaveLength(1);
+    const plan = w.mission.plan as any;
+    const approval = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    const card = w.mission.plan_public as any;
+    expect([plan.quantity?.requested, plan.stages[0].planned_rows, card.price.delivered_rows, card.price.reserve_points, approval.reservePoints]).toEqual([10,10,10,200,200]);
+  });
+
+  /** FIX-1: the sole swallowed quote through the real conditions call, hand-off, card and fake approval → [requested, planned, card rows, card hold, approved hold] */
+  const soleSwallowed = async (id: string, typed: string, title: string, expected: number, said = "١٠ شركات من ٥١ لـ٢٠٠ موظف") => {
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said }];
+    const w = await oldPath({
+      id, request: MT, typed: [typed], conditions: null,
+      asked: { conditions: conditions.map((c) => ({ key: c.key, values: c.key === "company_size" ? ["51 to 200"] : c.values, said: "said" in c ? c.said : SAID_OF[c.key] })) },
+      steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0, { title, expected })],
+      answers: { [ARK]: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.0005) }, auditModel: EMPTY_AUDIT,
+    });
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    expect(w.money.ledger).toHaveLength(1);
+    // the hand-off carried the sole swallowed quote (production's writer keeps one located quote)
+    const stored = JSON.parse((await w.store.getFile(id, REQUESTED_CONDITIONS_PATH))!);
+    expect(stored.conditions.filter((c: { key: string }) => c.key === "company_size").map((c: { said?: string }) => c.said)).toEqual([said]);
+    const plan = w.mission.plan as any;
+    const approval = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    const card = w.mission.plan_public as any;
+    return [plan.quantity?.requested ?? null, plan.stages[0].planned_rows, card.price.delivered_rows, card.price.reserve_points, approval.reservePoints];
+  };
+  it("FIX-1 P2 the sole swallowed quote with the risky title «شركات برمجيات بحجم الموظفين المطلوب» → 10 rows / hold 200", async () => {
+    expect(await soleSwallowed("msn_fix1_p2", "عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر", T2, 10)).toEqual([10, 10, 10, 200, 200]);
+  });
+  it("FIX-1 P3 (R11) the sole swallowed quote + a typed «٢٠٠ شركة» equal to a size bound → never 200 companies priced from the size: no count, the proposal's 200 → E2 20 rows (safe side)", async () => {
+    const got = await soleSwallowed("msn_fix1_p3", "عايز ٢٠٠ شركة من ٥١ لـ٢٠٠ موظف برمجيات في مصر", T1, 200, "٢٠٠ شركة من ٥١ لـ٢٠٠ موظف");
+    expect(got.slice(0, 3)).toEqual([null, 20, 20]);
+    expect(got[3]).toBe(got[4]);
+    expect(got[4]).toBeLessThan(209);
+  });
 });
