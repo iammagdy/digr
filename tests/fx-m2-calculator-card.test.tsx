@@ -15,7 +15,6 @@ import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { selfReferenceQuestionAr } from "../src/lib/agentMission/selfReference";
 import { pointsAr } from "../src/lib/pointsFormat";
-import { POST } from "../src/app/api/calculator/estimate/route";
 
 const { fixture, owner } = vi.hoisted(() => {
   const owner = "00000000-0000-0000-0000-0000000000aa";
@@ -50,12 +49,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
-
-function request(body: unknown) {
-  return POST(new NextRequest("http://localhost/api/calculator/estimate", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  }));
-}
 
 function companyPlan() {
   const endpointId = "treg.aiark.company.search";
@@ -112,90 +105,6 @@ function noMoney(
   expect(db.rows("jobs")).toEqual([]);
   expect(db.rows("credit_ledger")).toEqual(expectedLedger);
 }
-
-describe("calculator prices come only from the owned sealed card", () => {
-  it.each([
-    { build: (plan: PricedPlan) => plan, charge: 622, hold: 715 },
-    { build: pricedBasket, charge: 2591, hold: 2980 },
-    { build: fundedComments, charge: 207, hold: 752 },
-  ])("projects the complete-delivery charge $charge and hold $hold as distinct facts", async ({ build, charge, hold }) => {
-    const db = world();
-    storeCard(db, build(companyPlan()));
-    const expected = await loadCustomerMission(db, { id: missionId, userId: owner });
-    if (!expected.ok) throw new Error(expected.error);
-    const response = await request({ missionIds: [missionId] });
-    const result = await response.json();
-    expect(response.status).toBe(200);
-    expect(result.cards[0].card.priceFacts).toEqual(expected.view.priceFacts);
-    expect(result.cards[0].card.priceFacts).toEqual(expect.arrayContaining([
-      { labelAr: "السعر حتى", valueAr: pointsAr(charge) },
-      { labelAr: "حجز مؤقت", valueAr: pointsAr(hold) },
-    ]));
-    expect(response.headers.get("cache-control")).toContain("no-store");
-    noMoney(db);
-  });
-
-  it("keeps all figures private when any requested card is foreign and rejects guessed input", async () => {
-    const db = world();
-    storeCard(db, companyPlan());
-    db.rows("missions").push({ id: "msn_foreignfixture", user_id: "u2", status: "plan_ready" });
-    const denied = await request({ missionIds: [missionId, "msn_foreignfixture"] });
-    expect(denied.status).toBe(404);
-    expect(await denied.json()).not.toHaveProperty("cards");
-    expect((await request({ text: "هات ٢٠ شركة" })).status).toBe(400);
-    noMoney(db);
-  });
-
-  it("reproduces 746 / 858 at markup 12, tracks a saved edit, guest preview, unaffordable wallet, and 429 Retry-After", async () => {
-    const db = world();
-    const base = companyPlan();
-    const repriced: PricedPlan = {
-      ...base,
-      price: priceMissionByCode(stagePriceInputs(base.stages), { settings: { markup: 12, minChargePoints: 200 } }),
-    };
-    storeCard(db, repriced);
-    fixture.guest = true;
-    const guestRes = await request({ missionIds: [missionId] });
-    expect(guestRes.status).toBe(200);
-    const guestJson = await guestRes.json();
-    expect(guestJson.cards[0].card.priceFacts).toEqual(expect.arrayContaining([
-      { labelAr: "السعر حتى", valueAr: pointsAr(746) },
-      { labelAr: "حجز مؤقت", valueAr: pointsAr(858) },
-    ]));
-
-    fixture.guest = false;
-    const edited = applyPlanEdits(repriced, { count: 10 });
-    if (!edited.ok) throw new Error(edited.errorAr);
-    storeCard(db, edited.plan);
-    const editedRes = await request({ missionIds: [missionId] });
-    const editedJson = await editedRes.json();
-    expect(editedJson.cards[0].card.priceFacts).toEqual(expect.arrayContaining([
-      { labelAr: "السعر حتى", valueAr: pointsAr(edited.plan.price.maxChargePoints) },
-      { labelAr: "حجز مؤقت", valueAr: pointsAr(edited.plan.price.reservePoints) },
-    ]));
-
-    db.seed("credit_ledger", [{ id: "topup_small", user_id: owner, delta: 199 - 40_000 }]);
-    const overLimit = await request({ missionIds: [missionId] });
-    const overJson = await overLimit.json();
-    expect(overJson.cards[0].card.affordability).toMatchObject({ mode: "top_up" });
-
-    let limited: Response | null = null;
-    for (let i = 0; i <= 305; i += 1) {
-      const r = await POST(new NextRequest("http://localhost/api/calculator/estimate", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.77" },
-        body: JSON.stringify({ missionIds: [missionId] }),
-      }));
-      if (r.status === 429) { limited = r; break; }
-    }
-    expect(limited?.status).toBe(429);
-    expect(Number(limited?.headers.get("retry-after"))).toBeGreaterThan(0);
-    noMoney(db, [
-      { id: "topup_fixture", user_id: owner, delta: 40_000 },
-      { id: "topup_small", user_id: owner, delta: 199 - 40_000 },
-    ]);
-  });
-});
 
 function scriptBriefs(...briefs: Array<Record<string, unknown>>) {
   setChatModelForTesting(async () => {

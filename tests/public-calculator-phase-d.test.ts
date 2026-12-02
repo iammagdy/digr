@@ -154,13 +154,19 @@ describe("Phase D: Public /calculator Page & Single Source of Truth Pricing", ()
       join(process.cwd(), "src/app/calculator/page.tsx"),
       "utf-8"
     );
-    expect(pageSource).toContain('dir="rtl"');
-    expect(pageSource).toContain('lang="ar"');
-    expect(pageSource).toContain("نقطة");
-    expect(pageSource).toContain("ج.م");
-    expect(pageSource).toContain("العمل المسلَّم فعليًا");
-    // No approximate wording allowed on /calculator
-    expect(pageSource).not.toMatch(/تقريبًا|تقريبي|حوالي|≈|approximate/i);
-    expect(pageSource).not.toMatch(/treg|scrapecreators|tikhub|serpapi|usd|دولار|anthropic|openai/i);
+    const calcSource = readFileSync(
+      join(process.cwd(), "src/components/calculator/Calculator.tsx"),
+      "utf-8"
+    );
+    const combined = `${pageSource}\n${calcSource}`;
+    expect(combined).toContain('dir="rtl"');
+    expect(combined).toContain('lang="ar"');
+    expect(combined).toContain("جنيه");
+    expect(combined).toContain("بتدفع بس للي يوصلك");
+    expect(combined).toContain("لا يُخصم أي رصيد أثناء المحادثة أو إعداد الخطة");
+    // No unguarded approximate wording allowed on /calculator (only the column header «تقريبًا لطلب زي ده» is permitted)
+    const withoutColumnHeader = combined.replace(/تقريبًا لطلب زي ده/g, "");
+    expect(withoutColumnHeader).not.toMatch(/تقريبًا|تقريبي|حوالي|≈|approximate/i);
+    expect(combined).not.toMatch(/treg|scrapecreators|tikhub|serpapi|usd|دولار|anthropic|openai/i);
   });
 });

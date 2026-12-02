@@ -26,16 +26,16 @@ describe("14. no provider name in page markup", () => {
     expect(html.match(PROVIDER_NAME_PATTERN)).toBeNull();
   });
 
-  it("the rendered /calculator page has no provider name anywhere in its markup, and accepts the full customer request", () => {
+  it("the rendered /calculator page has no provider name anywhere in its markup, and renders the instant calculator", () => {
     const html = renderToStaticMarkup(createElement(PublicCalculatorPage));
     expect(html.match(PROVIDER_NAME_PATTERN)).toBeNull();
-    expect(html).toContain('id="estimate-request"');
-    expect(html).toContain("اكتب طلب البحث");
+    expect(html).toContain('id="calc-budget-input"');
+    expect(html).toContain("معايا كام؟");
   });
 
-  it("the calculator shows no stored service slug: it reads saved mission card facts through the server estimate", () => {
-    const source = readFileSync("src/components/calculator/MissionEstimator.tsx", "utf8");
-    expect(source).toContain('fetch("/api/calculator/estimate"');
+  it("the calculator shows no stored service slug: it reads rates from /api/calculator/value", () => {
+    const source = readFileSync("src/components/calculator/Calculator.tsx", "utf8");
+    expect(source).toContain('fetch("/api/calculator/value"');
     expect(source).not.toMatch(PROVIDER_NAME_PATTERN);
     expect(source).not.toContain("capabilitySlugFromPublicId");
   });

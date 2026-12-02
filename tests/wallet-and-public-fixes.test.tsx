@@ -217,11 +217,10 @@ describe("D. the calculator says «لعدد ٥٠ تغريدة» (the item's own 
     }
   });
 
-  it("the estimator takes both nouns from the result's own service (not the fixed «records» / «سجل»)", () => {
-    const code = src("src/components/calculator/MissionEstimator.tsx");
-    expect(code).toContain("stage.rowsAr");
-    expect(code).toContain("card.countLinesAr");
+  it("the calculator never uses the fixed «records» / «سجل» word", () => {
+    const code = src("src/components/calculator/Calculator.tsx");
     expect(code).not.toMatch(/countPlainAr\([^)]*"records"/);
+    expect(code).not.toContain("سجل");
   });
 });
 

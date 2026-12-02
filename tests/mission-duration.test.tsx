@@ -329,13 +329,10 @@ describe("the plan panel and the calculator show it", () => {
     expect(render(baseQuote())).not.toContain('data-testid="plan-duration"');
   });
 
-  it("the calculator uses the stored plan timing fact without a second duration calculation", () => {
-    const source = readFileSync("src/components/calculator/MissionEstimator.tsx", "utf8");
-    expect(source).toContain("card.priceFacts.map");
+  it("the instant calculator does not compute or render a mission duration", () => {
+    const source = readFileSync("src/components/calculator/Calculator.tsx", "utf8");
     expect(source).not.toContain("answer.duration");
-    const route = readFileSync("src/app/api/calculator/estimate/route.ts", "utf8");
-    expect(route).toContain("calculatorCardOf(result.view)");
-    expect(route).not.toMatch(/expectedTimeOf|missionDurationForPlan/);
+    expect(source).not.toMatch(/expectedTimeOf|missionDurationForPlan/);
   });
 });
 
