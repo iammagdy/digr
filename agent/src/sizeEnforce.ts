@@ -116,7 +116,7 @@ export function maskedSizeTurns(turns: ReadonlyArray<string>, quotes: ReadonlyAr
  * - `maskedWords`: the typed turns with the VALID two-number quotes blanked (M3: a quote that swallowed the count, «١٠ شركات من ٥١ لـ٢٠٠ موظف», never masks); with no valid quote,
  *   the typed turns as they are, and `refuse` = the structured size bounds: a named count equal to one of them may be the size, so it is not taken.
  */
-export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT): { numbers: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
+export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT): { numbers: number[]; quoteNumbers: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
   if (!turns || turns.length === 0) return null;
   const size = conditions.filter((c) => isSizeKey(c.key) && typeof c.said === "string" && c.said.trim() !== "");
   if (size.length === 0) return null;
@@ -127,9 +127,11 @@ export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns
     return nums.length === 2 && nums.every((n) => Number.isSafeInteger(n) && n > 0) && nums[0] !== nums[1];
   });
   const bounds = [...new Set(size.flatMap((c) => [...(c.values ?? []), ...(c.said_values ?? [])]).map(valueRangeOf).flatMap((r) => (r ? [r.lo, ...(r.hi === null ? [] : [r.hi])] : [])))];
-  const numbers = [...new Set([...quotes.flatMap(digitsOf).filter((n) => Number.isSafeInteger(n) && n > 0), ...bounds])];
-  if (valid.length > 0) return { numbers, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
-  return { numbers, maskedWords: [...turns], defaultRows, refuse: bounds };
+  // EXC-1 (a3): the digits of the stored quotes alone (a structured bound is not a number the customer wrote)
+  const quoteNumbers = [...new Set(quotes.flatMap(digitsOf).filter((n) => Number.isSafeInteger(n) && n > 0))];
+  const numbers = [...new Set([...quoteNumbers, ...bounds])];
+  if (valid.length > 0) return { numbers, quoteNumbers, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
+  return { numbers, quoteNumbers, maskedWords: [...turns], defaultRows, refuse: bounds };
 }
 
 /** DT-20261202-size-next (S2, F-N7): the other condition kinds the customer asked (place, industry, city), from the stored condition KEYS whatever their values (a located condition with no resolved value still needs the input). */

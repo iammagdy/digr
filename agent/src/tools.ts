@@ -5,7 +5,7 @@ import type { MissionPricingSettings } from "../../src/lib/missionPricing";
 import { isContactSource } from "../../src/lib/agentMission/contacts";
 import { contactVerificationQuestionIssue } from "../../src/lib/agentMission/contactQuestion";
 import { peopleAnswersOf, peopleEstimateOf } from "../../src/lib/agentMission/peopleEstimate";
-import { PEOPLE_FALLBACK_LINE_AR, PEOPLE_PLATFORM, acceptedLinks, isPeopleOfCompanyStep, childStepSourcesFor, identifierTier, isPeopleNoun, linkableCompanySources, peopleSourcesForCompanies, rankedPeopleSources, PEOPLE_OF_COMPANY_CAPABILITIES } from "../../src/lib/agentMission/childSources";
+import { MAILBOX_LISTER_CAPABILITIES, PEOPLE_FALLBACK_LINE_AR, PEOPLE_PLATFORM, acceptedLinks, isPeopleOfCompanyStep, childStepSourcesFor, identifierTier, isPeopleNoun, linkableCompanySources, peopleSourcesForCompanies, rankedPeopleSources, PEOPLE_OF_COMPANY_CAPABILITIES } from "../../src/lib/agentMission/childSources";
 import { peopleAndContactAdvice, phoneSourcesOf } from "../../src/lib/agentMission/peopleCheck";
 import { alternateFinderSourcesOf, companyPhoneSourcesOf, finderSourcesOf, mailboxListerSourcesOf, profileLookupSourcesOf, validatorSourcesOf, verifierSourcesOf, withContactColumns } from "../../src/lib/agentMission/contactFinders";
 import { bindCompanySteps, withContractColumns } from "../../src/lib/agentMission/taskContracts";
@@ -137,6 +137,12 @@ const bestCandidateIsCompaniesSearch = (inspection: SavedEvidenceInspection, cat
 export const BEST_EFFORT_NOTE_AR = "جهّزنا الخطة دي من أول نتائج وصلتنا؛ وأي شرط مقدرش المصدر يتحقق منه مش متأكدين منه، فراجع العيّنة قبل ما توافق.";
 export const PEOPLE_DROPPED_NOTE_AR = "الخطة دي بتشمل الشركات بس؛ لو حابب نضيف مسؤولي الشركات دي (زي المديرين أو أصحاب القرار)، قول لنا قبل ما توافق.";
 export const CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR = "الشركات بس ولا الشركات ومعاها مسؤولين؟";
+/** EXC-1 (b, D-0388): a stage is a PEOPLE stage only by its CATALOG capability (people platform, a people-of-company capability, or a company mailbox lister); never because it is a child stage, never by its title. */
+export function stageIsPeopleByCatalog(catalog: TregCatalog, endpointId: string): boolean {
+  const entry = catalog.byId.get(endpointId);
+  if (!entry) return false;
+  return isPeopleOfCompanyStep({ platform: entry.platform, capability: entry.capability ?? null }) || MAILBOX_LISTER_CAPABILITIES.has(entry.capability ?? "");
+}
 export const newRunState = (outSeq = 0): RunState => ({ proposedPlan: null, question: null, finish: null, outSeq, terminal: false, ranking: null, tried: new Set(), described: new Set(), callParams: new Map(), codeRuns: new Map(), skips: new Map(), finishRefusals: 0, giveUpRefusals: 0, giveUpNoRowsRefusals: 0, peopleSendBacks: 0, moreAvailable: new Map(), samples: new Map(), webOutcomes: new Map() });
 /** The redesigned mode of planning: any of the three social flags is active for this mission's account (planning does not know the request type yet; with every flag off this is false and nothing changes). */
 export const socialRedesignActive = (ctx: { redesign?: { flags: RedesignFlags; isTest: boolean; platformFlags?: PlatformFlags; platform?: SocialPlatform | null } }): boolean =>
@@ -153,7 +159,7 @@ export interface ToolContext {
   /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
   sizeAsk?: SizeAsk;
   /** DT-20261202-size-next (S7, E1/E2): what the plan check needs to keep a size number out of the count (agent/src/sizeEnforce.ts sizeCountOf); absent: main's count reading. */
-  sizeCount?: { numbers: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] };
+  sizeCount?: { numbers: number[]; quoteNumbers?: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] };
   /** DT-20261202-size-next (S2): the other condition kinds the customer asked (place, industry, city), read from the stored condition keys; a size source must take them all. */
   sizeKinds?: AskedKind[];
   /** DT-20261202-size-next2 (RC1): asked condition kinds even when no size was asked (place, industry, city). */
@@ -1253,12 +1259,8 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
 
         // Pre-price companies-only / conflict guard: when customer explicitly chose companies only, strip people;
         // when planner decided no people yet model proposed a people stage (signal conflict), ask the customer before pricing or stripping.
-        const stageHasPeople = (st: unknown): boolean => {
-          if (!isObject(st)) return false;
-          const cap = ctx.catalog.byId.get(String(st.endpoint_id ?? ""))?.capability ?? "";
-          if (PEOPLE_OF_COMPANY_CAPABILITIES.has(cap)) return true;
-          return st.parent_key !== null && st.parent_key !== undefined && st.parent_key !== "";
-        };
+        // EXC-1 (b): the companies-vs-people question and the companies-only strip read the CATALOG capability only (a reviews child of the companies is not people)
+        const stageHasPeople = (st: unknown): boolean => isObject(st) && stageIsPeopleByCatalog(ctx.catalog, String(st.endpoint_id ?? ""));
         if (ctx.forceCompaniesOnly && stagesIn.some(stageHasPeople)) {
           const recovered = await applyRecoveryResult(
             await coord.recoverFromSaved(calls, {
