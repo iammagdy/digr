@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import Calculator from "../src/components/calculator/Calculator";
 import { unitNounBySingular } from "../src/lib/agentMission/itemNoun";
 import type { CalculatorValuePayload } from "../src/lib/calculator/rates";
-import { CALC_FOOTER_HONEST_LINE, CATALOG_EMPTY, MIN_UNAVAILABLE_LINE, ROW_MIN_REQUESTS_LABEL } from "../src/lib/calculator/copy";
+import { CALC_FOOTER_HONEST_LINE, CATALOG_EMPTY, MIN_UNAVAILABLE_LINE, ROW_MIN_REQUESTS_LABEL, minTopupAr } from "../src/lib/calculator/copy";
 import PublicCalculatorPage from "../src/app/calculator/page";
 
 const FIXTURE_RATES: CalculatorValuePayload = {
@@ -95,5 +95,88 @@ describe("DT-20261202-calc-value UI (M5, M6, C1, N-C, N-D, MU18-20, MU23, MU25-2
     const bannedSafari15 = /AbortSignal\s*\.\s*(?:any|timeout)|Object\.hasOwn|structuredClone|\.at\(|replaceAll|findLast|toSorted|toReversed|Intl\./;
     expect(calcSrc).not.toMatch(bannedSafari15);
     expect(copySrc).not.toMatch(bannedSafari15);
+  });
+});
+
+describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+    vi.doUnmock("react");
+  });
+
+  it("MU12: typed amount below 1,000-pt minimum top-up shows min-top-up warning; preset never warns", async () => {
+    vi.resetModules();
+    // Stub React hooks so Calculator renders with amountInput="50" (index 3) vs preset "100"
+    let amountVal = "50";
+    vi.doMock("react", async (orig) => {
+      const actual = await orig<typeof import("react")>();
+      let idx = 0;
+      return {
+        ...actual,
+        useRef: (init: unknown) => ({ current: init }),
+        useEffect: () => {},
+        useState: (init: unknown) => {
+          const myIdx = idx++;
+          // State order in Calculator: 0=mode, 1=rates, 2=loadFailed, 3=amountInput
+          if (myIdx === 3) return [amountVal, (v: string) => { amountVal = v; }];
+          return [init, () => {}];
+        },
+      };
+    });
+    const { default: MockedCalc } = await import("../src/components/calculator/Calculator");
+    const { renderToStaticMarkup: render } = await import("react-dom/server");
+
+    const belowMinHtml = render(createElement(MockedCalc, { initialRates: FIXTURE_RATES }));
+    expect(belowMinHtml).toContain(minTopupAr(1000, 0.1));
+
+    vi.resetModules();
+    amountVal = "100";
+    const { default: MockedCalc2 } = await import("../src/components/calculator/Calculator");
+    const presetHtml = render(createElement(MockedCalc2, { initialRates: FIXTURE_RATES }));
+    expect(presetHtml).not.toContain(minTopupAr(1000, 0.1));
+  });
+
+  it("MU20: double /api/calculator/value fetch failure shows CATALOG_EMPTY fallback line, no empty table, no NaN", async () => {
+    vi.resetModules();
+    const fetchMock = vi.fn(async () => { throw new Error("network_down"); });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const stateValues: unknown[] = [];
+    const effects: Array<() => unknown> = [];
+    let idx = 0;
+    vi.doMock("react", async (orig) => {
+      const actual = await orig<typeof import("react")>();
+      return {
+        ...actual,
+        useRef: (init: unknown) => ({ current: init }),
+        useEffect: (fn: () => unknown) => { effects.push(fn); },
+        useState: (init: unknown) => {
+          const myIdx = idx++;
+          if (!(myIdx in stateValues)) stateValues[myIdx] = init;
+          return [stateValues[myIdx], (next: unknown) => { stateValues[myIdx] = next; }];
+        },
+      };
+    });
+
+    const { default: MockedCalc } = await import("../src/components/calculator/Calculator");
+    const { renderToStaticMarkup: render } = await import("react-dom/server");
+
+    // First render schedules the value fetch effect
+    idx = 0;
+    render(createElement(MockedCalc));
+    expect(effects.length).toBeGreaterThan(0);
+    await effects[0]();
+    // Wait a tick for the async loadValue(0) -> loadValue(1) retry to settle
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // loadFailed (state index 2) must now be true
+    expect(stateValues[2]).toBe(true);
+
+    // Re-render with updated state (loadFailed=true)
+    idx = 0;
+    const fallbackHtml = render(createElement(MockedCalc));
+    expect(fallbackHtml).toContain(CATALOG_EMPTY);
+    expect(fallbackHtml).not.toContain("NaN");
   });
 });

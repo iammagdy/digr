@@ -67,6 +67,7 @@ describe("DT-20261202-calc-value math (M1, M3, M4, D4, MU3..MU6, MU10, MU11, MU1
   });
 
   it("M2 & MU6: binary search satisfies hold(N) <= P < hold(N+1) and handles 0 points", () => {
+    expect(holdOf(newsRow, 20, CTX)).toBe(200);
     expect(largestFitting(newsRow, 0, CTX)).toBe(0);
     expect(largestFitting(fbRow, 0, CTX)).toBe(0);
     for (const p of [1_000, 2_500, 5_000, 10_000]) {
