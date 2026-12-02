@@ -72,6 +72,8 @@ export interface RunState {
   proposedPlan: PricedPlan | null;
   /** D-0371 A3: this planning run already sent back its ONE size-only rejection (a run flag, not a stage key the proposal controls). */
   sizeRejected?: true;
+  /** size-next3 (2): the last propose_plan dropped a child stage the planning understanding never asked for (the card then says a condition is not confirmed) */
+  unaskedChildDropped?: boolean;
   /** D-0371 A3: the otherwise-valid plan kept at that rejection; used at once when the run ends with no plan and no question (never planning_failed because of the size). */
   sizeFallbackPlan?: PricedPlan;
   question: string | null;
@@ -143,6 +145,37 @@ export function stageIsPeopleByCatalog(catalog: TregCatalog, endpointId: string)
   if (!entry) return false;
   return isPeopleOfCompanyStep({ platform: entry.platform, capability: entry.capability ?? null }) || MAILBOX_LISTER_CAPABILITIES.has(entry.capability ?? "");
 }
+/**
+ * DT-20261202-size-next3 (2, CR N1, D-0389): in a SIZE context a CHILD stage the planner added that the planning understanding (model) never asked for is not a deliverable: «١٠ شركات …» + «ويكون عندهم
+ * ٢٠٠ تقييم» is a condition on the companies, not a reviews step. From the understanding and the CATALOG capability only (never words, titles or provider names). Dropped (with its own children) when
+ * ALL hold: the understanding decided «plan», asked no people of the companies and has NO step with a parent; the child's parent stage is delivered; the child is not a people stage by catalog; its
+ * endpoint is in the catalog and its capability is the capability of no understood step. Anything else, or no size context: nothing dropped.
+ */
+export function unaskedChildKeys(ctx: Pick<ToolContext, "plannerUnderstanding" | "sizeAsk" | "sizeCount" | "catalog">, stages: ReadonlyArray<unknown>): Set<string> {
+  const out = new Set<string>();
+  const u = ctx.plannerUnderstanding;
+  if (!u || !(ctx.sizeAsk || ctx.sizeCount) || u.decision !== "plan" || u.people_of_companies?.asked === true) return out;
+  if (u.steps.some((s) => typeof s.parent === "string" && s.parent.trim() !== "")) return out;
+  const caps = new Set(u.steps.flatMap((s) => [String(s.capability ?? ""), `${s.platform}.${s.capability}`]));
+  const rec = stages.filter(isObject) as Array<Record<string, unknown>>;
+  const keyOf = (st: Record<string, unknown>): string => String(st.key ?? "");
+  const parentOf = (st: Record<string, unknown>): string | null => (st.parent_key === null || st.parent_key === undefined || st.parent_key === "" ? null : String(st.parent_key));
+  const byKey = new Map(rec.map((st) => [keyOf(st), st]));
+  for (const st of rec) {
+    const parent = parentOf(st);
+    if (parent === null || byKey.get(parent)?.deliver !== true) continue;
+    const id = String(st.endpoint_id ?? "");
+    const entry = ctx.catalog.byId.get(id);
+    if (!entry || stageIsPeopleByCatalog(ctx.catalog, id)) continue;
+    if (caps.has(entry.capability && entry.capability.trim() !== "" ? entry.capability : `${entry.platform}.other`)) continue;
+    out.add(keyOf(st));
+  }
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const st of rec) { const p = parentOf(st); if (p !== null && out.has(p) && !out.has(keyOf(st))) { out.add(keyOf(st)); grew = true; } }
+  }
+  return out;
+}
 export const newRunState = (outSeq = 0): RunState => ({ proposedPlan: null, question: null, finish: null, outSeq, terminal: false, ranking: null, tried: new Set(), described: new Set(), callParams: new Map(), codeRuns: new Map(), skips: new Map(), finishRefusals: 0, giveUpRefusals: 0, giveUpNoRowsRefusals: 0, peopleSendBacks: 0, moreAvailable: new Map(), samples: new Map(), webOutcomes: new Map() });
 /** The redesigned mode of planning: any of the three social flags is active for this mission's account (planning does not know the request type yet; with every flag off this is false and nothing changes). */
 export const socialRedesignActive = (ctx: { redesign?: { flags: RedesignFlags; isTest: boolean; platformFlags?: PlatformFlags; platform?: SocialPlatform | null } }): boolean =>
@@ -155,11 +188,11 @@ export const GIVE_UP_REFUSALS_MAX = 2;
 export const PEOPLE_SEND_BACKS_MAX = 3;
 
 export interface ToolContext {
-  plannerUnderstanding?: GiveUpUnderstandingInput | null;
+  plannerUnderstanding?: { decision?: string; steps: ReadonlyArray<GiveUpUnderstandingInput["steps"][number] & { parent?: string | null }>; people_of_companies?: { asked?: boolean } } | null;
   /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
   sizeAsk?: SizeAsk;
   /** DT-20261202-size-next (S7, E1/E2): what the plan check needs to keep a size number out of the count (agent/src/sizeEnforce.ts sizeCountOf); absent: main's count reading. */
-  sizeCount?: { numbers: number[]; quoteNumbers?: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] };
+  sizeCount?: { numbers: number[]; quotes?: string[]; perParentWords?: string[]; maskedWords: string[]; defaultRows: number; refuse?: number[] };
   /** DT-20261202-size-next (S2): the other condition kinds the customer asked (place, industry, city), read from the stored condition keys; a size source must take them all. */
   sizeKinds?: AskedKind[];
   /** DT-20261202-size-next2 (RC1): asked condition kinds even when no size was asked (place, industry, city). */
@@ -1220,7 +1253,12 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         stages: { type: "array", description: "[{key, title_ar, endpoint_id, expected_rows, target_reason_ar?, parent_key|null, per_parent_rows (if parent), deliver (true for every stage whose rows the customer receives: at least one; false only for a helper stage whose rows are not in the file), columns:[{key, title_ar (only for a key the code does not know)}], sample_rows (omit when the stage cites yield_from or uses an estimate), measured_by:[call ids, or [] for an estimated people stage], how_ar?, relevance?:{subject_ar, terms:[...], context_terms?:[...], exclude_terms?:[...], competing_meanings?:[{meaning_ar, extensions?:[words that follow the name in that meaning], titles?:[a title right next to the name], markers?:[words of that meaning]}], text_columns:[column keys], min_own_words?}, yield_from?: out id, filters?:[{kind:\"exclude_replies\"|\"exclude_reposts\"|\"language\"|\"period\"|\"account\"|\"place\", lang?:\"ar\"|\"en\", days?, from?, to?, values?:[...], calls?:[for an account filter: the saved call that read each value, in the same order]}]}]. A stage whose rows were FOUND BY A TEXT SEARCH (a person, entity or topic) REQUIRES relevance and yield_from. expected_rows of the stage that counts what the customer asked for is the customer's number (code reads it from their words and sets it); give a LOWER one only with target_reason_ar (one Arabic sentence, no number) when the sources really cannot give that many. filters: everything the card promises about the items (replies left out, a language, a period, an account, a place) must be a filter: code checks every item with it; a sentence that promises one of these without its filter is refused." },
       },
       handler: async (a) => {
-        const stagesIn: any[] = Array.isArray(a.stages) ? a.stages : [];
+        const proposedStages: any[] = Array.isArray(a.stages) ? a.stages : [];
+        // size-next3 (2): a child stage the understanding never asked for leaves the proposal before anything else reads it (the card says the condition is not confirmed, cardAudit unaskedDropped)
+        const unasked = unaskedChildKeys(ctx, proposedStages);
+        state.unaskedChildDropped = unasked.size > 0;
+        if (unasked.size > 0) ctx.log?.(`unasked_child_dropped ${mission.id} stages=${[...unasked].join(",")}`);
+        const stagesIn: any[] = unasked.size > 0 ? proposedStages.filter((st) => !(isObject(st) && unasked.has(String(st.key ?? "")))) : proposedStages;
         if (stagesIn.some((st) => isObject(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === ""))) {
           state.lastRootStages = stagesIn.filter(isObject);
         }
