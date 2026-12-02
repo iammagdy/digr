@@ -472,6 +472,19 @@ describe("DT-20261202-size-next Q: E1/E2 money pins on the real validator, card 
   it("H1 a later NAMED correction «خليهم ١٥ شركة» wins → 15, both titles", async () => {
     for (const title of [T1, T2]) expect((await run({ title, typed: [TYPED10, "خليهم ١٥ شركة"] })).requested).toBe(15);
   });
+  it("EX1 X1 two delivery roots: an unrelated non-size root listed FIRST never takes the re-read; the company-size root does → 10 companies", async () => {
+    const PLACES = "litescrape.apple_maps.places";
+    const lookup: PlanLookup = {
+      call: (id) => ({ id, endpointId: id === "call_0002" ? PLACES : "aiark.companies.search", ok: true, costUsd: 0.0005, rows: 5, params: {} }) as never,
+      evidenceText: () => "شركة مثال https://example.com", endpointAllowed: () => true, requestText: MT,
+      sizeCount: sizeCountOf([{ key: "company_size", names: ["company_size"], said: QUOTE }], [TYPED10])!,
+    };
+    const places = { key: "places", title_ar: "أماكن في مصر", endpoint_id: PLACES, expected_rows: 5, parent_key: null, deliver: true, columns: [{ key: "name", title_ar: "الاسم" }, { key: "country", title_ar: "الدولة" }], sample_rows: [{ id: "p", name: "مكان مثال", country: "EG" }], measured_by: ["call_0002"] };
+    const companies = { key: "companies", title_ar: T2, endpoint_id: "aiark.companies.search", expected_rows: 10, parent_key: null, deliver: true, columns: [{ key: "name", title_ar: "اسم الشركة" }, { key: "country", title_ar: "الدولة" }], sample_rows: [{ id: "c", name: "شركة مثال", country: "EG" }], measured_by: ["call_0001"] };
+    const r = validateAndPricePlan({ summary_ar: "شركات برمجيات مصرية.", stages: [places, companies] }, lookup);
+    if (!r.ok) throw new Error(JSON.stringify(r.issues));
+    expect([r.plan.quantity?.requested, r.plan.quantity?.stage_key, ...r.plan.stages.map((st) => st.planned_rows)]).toEqual([10, "companies", 5, 10]);
+  });
   it("M3 a quote that swallowed the count («١٠ شركات من ٥١ لـ٢٠٠ موظف») never masks the typed 10 → 10 / 200", async () => {
     // the typed turn holds the swallowed quote word for word, so a mask built from it would blank the count too
     const r = await run({ title: T1, typed: ["عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر"], quotes: ["١٠ شركات من ٥١ لـ٢٠٠ موظف", QUOTE] });

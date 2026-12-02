@@ -1357,4 +1357,77 @@ describe("DT-20261202-size-next", () => {
   it("P0-FIX R5 a model title WITHOUT the noun («البرمجيات في مصر») + the sole swallowed quote + typed 10 → the catalog noun names «١٠ شركات»: 10 rows / hold 200, never E2's 20 (closes R10)", async () => {
     expect(await soleSwallowed("msn_p0fix_r5", "عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر", "البرمجيات في مصر", 10)).toEqual([10, 10, 10, 200, 200]);
   });
+
+  // ── EX1 (D-0384, CTO X1): the E1 re-read binds ONLY against the company-size delivery stage (root, read by the size proof, size-marked or of a marked capability), with its catalog noun ──
+  it("L1 review: a company headcount limit is not the requested number of people rows", async () => {
+    const id = "msn_l1_review_mixed";
+    const people = "blitzapi.people.employee-finder";
+    const said = "١٠ شركات من ٥١ لـ٢٠٠ موظف";
+    const typed = ["عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر، ومن كل شركة ١ مدير", "ويكون الحد الأقصى ٢٠٠ موظف"];
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said }];
+    const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 25, columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
+    const companyUrl = "https://www.linkedin.com/company/ark0";
+    const w = await oldPath({
+      id, request: MT + "، ومن كل شركة ١ مدير", typed, conditions: null,
+      asked: { conditions: conditions.map((c) => ({ key: c.key, values: c.key === "company_size" ? [] : c.values, said: "said" in c ? c.said : SAID_OF[c.key] })) },
+      steps: [{ tool: "describe_endpoint", args: { id: ARK } }, sampleRoot, mapRoot,
+        { tool: "describe_endpoint", args: { id: people } },
+        { tool: "treg_call", args: { endpoint_id: people, params: { company_linkedin_url: companyUrl }, why: WHY } },
+        { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ files: [callIds(r)[1]], code: `return inputs.${callIds(r)[1]}.results.map(r => ({id:r.id,name:r.name}));` }) },
+        { ...propose, args: (r: Parameters<typeof callIds>[0]) => {
+          const base = (propose.args as (r: Parameters<typeof callIds>[0]) => any)(r);
+          base.stages[0].yield_from = "out_0001";
+          base.stages.push({ key: "people", title_ar: "مدير من كل شركة", endpoint_id: people, expected_rows: 25, per_parent_rows: 1, parent_key: "companies", deliver: true, target_reason_ar: "المصادر المتاحة قد تعطي عدد أقل.", columns: columnsOf(["name", "الاسم"]), measured_by: [callIds(r)[1]], yield_from: lastOutputId(r) });
+          return base;
+        } }],
+      answers: { [ARK]: () => { const data = arkPage([57,64,120,88,150]); return tregResult({content:data.content.map((row,i)=>({...row,linkedin_url:"https://www.linkedin.com/company/ark"+i}))}, 0.0005); }, [people]: () => tregResult({results:Array.from({length:5},(_,i)=>({id:"p"+i,name:"شخص مثال"}))}, 0.01) },
+      auditModel: EMPTY_AUDIT,
+    });
+    expect(w.mission.status, JSON.stringify({logs:w.logs, tool:resultsOf(w,"propose_plan"), calls:resultsOf(w,"treg_call"), sent:w.sent})).toBe("plan_ready");
+    const stored = JSON.parse((await w.store.getFile(id, REQUESTED_CONDITIONS_PATH))!);
+    const size = stored.conditions.find((c: {key:string}) => c.key === "company_size");
+    expect([size.said, size.said_values]).toEqual([said, undefined]);
+    expect(w.money.ledger).toHaveLength(1);
+    const ap = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!ap.ok) throw new Error(ap.messageAr);
+    const plan = w.mission.plan as any;
+    const card = w.mission.plan_public as any;
+    expect(card.price.reserve_points).toBe(ap.reservePoints);
+    console.log("L1 review", JSON.stringify({quantity:plan.quantity,rows:plan.stages.map((st:any)=>st.planned_rows),cardHold:card.price.reserve_points,approvedHold:ap.reservePoints}));
+    expect([plan.quantity?.requested, plan.quantity?.stage_key, ...plan.stages.map((st: any) => st.planned_rows)]).toEqual([10, "companies", 10, 10]);
+    // EX1 X-a: the displayed and the approved hold are the 10 + 10 price (HoCR: 2,758), never the 200-people 6,648
+    expect([card.price.reserve_points, ap.reservePoints]).toEqual([2758, 2758]);
+  });
+
+  it("EX1 X-c a child people stage with its own explicit per-parent count («٣ مديرين من كل شركة») keeps it: 10 companies × 3", async () => {
+    const id = "msn_ex1_xc";
+    const people = "blitzapi.people.employee-finder";
+    const said = "١٠ شركات من ٥١ لـ٢٠٠ موظف";
+    const typed = ["عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر، و٣ مديرين من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"];
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said }];
+    const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 25, columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
+    const w = await oldPath({
+      id, request: MT + "، و٣ مديرين من كل شركة", typed, conditions: null,
+      asked: { conditions: conditions.map((c) => ({ key: c.key, values: c.key === "company_size" ? [] : c.values, said: "said" in c ? c.said : SAID_OF[c.key] })) },
+      steps: [{ tool: "describe_endpoint", args: { id: ARK } }, sampleRoot, mapRoot,
+        { tool: "describe_endpoint", args: { id: people } },
+        { tool: "treg_call", args: { endpoint_id: people, params: { company_linkedin_url: "https://www.linkedin.com/company/ark0" }, why: WHY } },
+        { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ files: [callIds(r)[1]], code: `return inputs.${callIds(r)[1]}.results.map(r => ({id:r.id,name:r.name}));` }) },
+        { ...propose, args: (r: Parameters<typeof callIds>[0]) => {
+          const base = (propose.args as (r: Parameters<typeof callIds>[0]) => any)(r);
+          base.stages[0].yield_from = "out_0001";
+          base.stages.push({ key: "people", title_ar: "مديرين من كل شركة", endpoint_id: people, expected_rows: 75, per_parent_rows: 3, parent_key: "companies", deliver: true, target_reason_ar: "المصادر المتاحة قد تعطي عدد أقل.", columns: columnsOf(["name", "الاسم"]), measured_by: [callIds(r)[1]], yield_from: lastOutputId(r) });
+          return base;
+        } }],
+      answers: { [ARK]: () => { const data = arkPage([57,64,120,88,150]); return tregResult({content:data.content.map((row,i)=>({...row,linkedin_url:"https://www.linkedin.com/company/ark"+i}))}, 0.0005); }, [people]: () => tregResult({results:Array.from({length:5},(_,i)=>({id:"p"+i,name:"شخص مثال"}))}, 0.01) },
+      auditModel: EMPTY_AUDIT,
+    });
+    expect(w.mission.status, JSON.stringify({logs:w.logs, tool:resultsOf(w,"propose_plan")})).toBe("plan_ready");
+    const ap = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!ap.ok) throw new Error(ap.messageAr);
+    const plan = w.mission.plan as any;
+    const card = w.mission.plan_public as any;
+    expect(card.price.reserve_points).toBe(ap.reservePoints);
+    expect([plan.quantity?.requested, plan.quantity?.stage_key, ...plan.stages.map((st: any) => st.planned_rows)]).toEqual([10, "companies", 10, 30]);
+  });
 });
