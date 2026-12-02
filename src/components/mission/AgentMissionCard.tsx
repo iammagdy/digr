@@ -346,6 +346,51 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   ) : null}</>;
 }
 
+function UnconfirmedConditions({ lines }: { lines: string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? lines : lines.slice(0, 2);
+  const hiddenCount = lines.length - visible.length;
+  return (
+    <div
+      className="rounded-[12px] border px-3 py-2.5"
+      style={{
+        borderColor: "color-mix(in oklab, var(--gold) 45%, var(--ln2))",
+        background: "color-mix(in oklab, var(--gold) 10%, var(--sf2))",
+      }}
+      role="note"
+      aria-label="تنبيه حول شروط الطلب"
+      data-testid="agent-unconfirmed-conditions"
+    >
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+        {visible.map((line) => (
+          <li key={line} className="flex items-start gap-2 text-[13px] font-medium leading-[1.8] text-ink">
+            <span
+              aria-hidden="true"
+              className="mt-[0.2em] inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
+              style={{ background: "color-mix(in oklab, var(--gold) 22%, transparent)", color: "var(--goldT)" }}
+            >
+              !
+            </span>
+            <span className="min-w-0 flex-1 break-words">{line}</span>
+          </li>
+        ))}
+      </ul>
+      {lines.length > 2 ? (
+        <button
+          type="button"
+          className="mt-1 min-h-11 cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold focus-visible:outline-2"
+          style={{ color: "var(--goldT)" }}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          data-testid="agent-unconfirmed-conditions-toggle"
+        >
+          {expanded ? "أخفِ" : `عرض باقي الشروط (${toArabicDigits(hiddenCount)})`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /** The card itself, drawn from one view: pure (no network), so it renders the same on the server and in the tests. */
 export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalDisabled = false, pendingAction = null, pendingText = null, quietSinceMs = null, nowMs = 0, approved = false, error = null, reply = "", onReply = () => undefined, onAct = () => undefined, onDownload = () => undefined, balancePoints = null, editing = false, onEditing = () => undefined, methodology = null, onSettled, askCard = null, onAskEdit = () => undefined, askError = null, live = null, onRetry, authoritative = false, affordabilityBlocked = false, proofPending = false }: { /** The customer asks to start again from the same words (the failed, partial and cancelled cards). */ onRetry?: () => void; /** STAGE 2 F-2: the live sheet's last data while it is shown (null: flag off, nothing yet, or finished); with a known promised total the phone shows the live counter as THE progress. */ live?: LiveData | null; /** STAGE 2 S4: the «فهمنا طلبك» card (only when the server sent it). */ askCard?: AskCardView | null; onAskEdit?: (edit: AskEdit) => void; askError?: string | null; view: ApprovalCardView; isGuest: boolean; authoritative?: boolean; affordabilityBlocked?: boolean; proofPending?: boolean; busy?: boolean; approvalDisabled?: boolean; pendingAction?: string | null; /** ROUND 26 (item 2): the choice on its way (its own label). */ pendingText?: string | null; /** ROUND 26 (item 2): when the card last saw a change, and the clock now (the holding line). */ quietSinceMs?: number | null; nowMs?: number; approved?: boolean; error?: string | null; reply?: string; onReply?: (text: string) => void; onAct?: (action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits) => void; onDownload?: (name: string) => void; /** The customer's balance in points (null: not known, never zero). */ balancePoints?: number | null; editing?: boolean; onEditing?: (open: boolean) => void; /** ROUND 21: the methodology offer of a delivered compiled mission (the same offer the chat's chooser draws). */ methodology?: MethodologyOfferInfo | null; onSettled?: () => void }) {
   // the close-page sentence belongs to the status block of the card (on the page, from the moment of approval): the details list below does not say it a second time
@@ -385,10 +430,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
     ...v.priceFacts.filter((f) => !f.labelAr.includes("حجز")).map((f) => ({ labelAr: f.labelAr === "السعر حتى" ? "أقصى سعر" : f.labelAr === "الوقت المتوقع" ? "الوقت" : f.labelAr, valueAr: f.valueAr })),
   ];
   const caveats = v.notesAr;
-  const [conditionsExpanded, setConditionsExpanded] = useState(false);
   const unconfirmedConditions = v.unconfirmedConditionsAr ?? [];
-  const visibleConditions = conditionsExpanded ? unconfirmedConditions : unconfirmedConditions.slice(0, 2);
-  const hiddenConditionsCount = unconfirmedConditions.length - visibleConditions.length;
   // THE NEWEST TWO ROWS the live sheet has read (a real text, one line each); none before the sheet has answered
   const headersOf = live?.sheets?.[0]?.headers ?? [];
   const snippets: Snippet[] = (liveProgress ? live?.window?.rows ?? [] : []).slice(-2).reverse().map((r) => {
@@ -462,45 +504,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
         </div>
       ) : null}
 
-      {planShown && !approving && unconfirmedConditions.length > 0 ? (
-        <div
-          className="rounded-[12px] border px-3 py-2.5"
-          style={{
-            borderColor: "color-mix(in oklab, var(--gold) 45%, var(--ln2))",
-            background: "color-mix(in oklab, var(--gold) 10%, var(--sf2))",
-          }}
-          role="note"
-          aria-label="تنبيه حول شروط الطلب"
-          data-testid="agent-unconfirmed-conditions"
-        >
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {visibleConditions.map((line) => (
-              <li key={line} className="flex items-start gap-2 text-[13px] font-medium leading-[1.8] text-ink">
-                <span
-                  aria-hidden="true"
-                  className="mt-[0.2em] inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
-                  style={{ background: "color-mix(in oklab, var(--gold) 22%, transparent)", color: "var(--goldT)" }}
-                >
-                  !
-                </span>
-                <span className="min-w-0 flex-1 break-words">{line}</span>
-              </li>
-            ))}
-          </ul>
-          {unconfirmedConditions.length > 2 ? (
-            <button
-              type="button"
-              className="mt-1 min-h-11 cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold focus-visible:outline-2"
-              style={{ color: "var(--goldT)" }}
-              aria-expanded={conditionsExpanded}
-              onClick={() => setConditionsExpanded((prev) => !prev)}
-              data-testid="agent-unconfirmed-conditions-toggle"
-            >
-              {conditionsExpanded ? "أخفِ" : `عرض باقي الشروط (${toArabicDigits(hiddenConditionsCount)})`}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {planShown && !approving && unconfirmedConditions.length > 0 ? <UnconfirmedConditions lines={unconfirmedConditions} /> : null}
 
       {/* THE DECISION AREA: three facts and ONE money sentence; nothing else sits between the price and the buttons */}
       {planShown && !approving && planFacts.length > 0 ? (
