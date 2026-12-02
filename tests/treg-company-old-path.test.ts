@@ -1033,6 +1033,13 @@ import { maskedSizeTurns } from "../agent/src/sizeEnforce";
 import { DECLARED_CONDITION_INPUTS as DECLARED_CI } from "../src/lib/treg/catalog";
 
 const ciOverride = vi.hoisted(() => ({ fn: null as null | ((id: string) => unknown) }));
+/** P0-FIX R3: endpoints whose reviewed item noun this test hides (no company source of the real catalog lacks one) */
+const nounHidden = vi.hoisted(() => ({ ids: new Set<string>() }));
+vi.mock("../data/treg/endpoint_metadata_overlay.json", async (importOriginal) => {
+  const real = ((await importOriginal()) as { default: Record<string, any> }).default;
+  const view = new Proxy(real, { get: (t, k) => (typeof k === "string" && nounHidden.ids.has(k) ? { ...t[k], item_noun_ar: undefined } : (t as any)[k]) });
+  return { default: view };
+});
 vi.mock("../src/lib/treg/catalog", async (importOriginal) => {
   const real = await importOriginal<typeof import("../src/lib/treg/catalog")>();
   return { ...real, declaredConditionInputsOf: (id: string) => (ciOverride.fn ? ciOverride.fn(id) : real.declaredConditionInputsOf(id)) };
@@ -1287,5 +1294,67 @@ describe("DT-20261202-size-next", () => {
     expect(got.slice(0, 3)).toEqual([null, 20, 20]);
     expect(got[3]).toBe(got[4]);
     expect(got[4]).toBeLessThan(209);
+  });
+
+  // ── P0-FIX (Gate 2 r2, CTO L1): «named» is decided by the delivery endpoint's CATALOG item noun, never the model-written stage title ──
+  it("K1 review: a later size clarification with no structured bounds is not a company count", async () => {
+    const id = "msn_fix1_review_no_bounds";
+    const said = "١٠ شركات من ٥١ لـ٢٠٠ موظف";
+    const typed = ["عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر", "ويكون الحد الأقصى ٢٠٠ موظف"];
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said }];
+    const w = await oldPath({
+      id, request: MT, typed, conditions: null,
+      asked: { conditions: conditions.map((c) => ({ key: c.key, values: c.key === "company_size" ? [] : c.values, said: "said" in c ? c.said : SAID_OF[c.key] })) },
+      steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0, { title: T2, expected: 10 })],
+      answers: { [ARK]: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.0005) }, auditModel: EMPTY_AUDIT,
+    });
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    const stored = JSON.parse((await w.store.getFile(id, REQUESTED_CONDITIONS_PATH))!);
+    const sizeCondition = stored.conditions.find((c: { key: string }) => c.key === "company_size");
+    expect(sizeCondition.said).toBe(said);
+    expect(sizeCondition.values).toEqual([]);
+    expect(sizeCondition.said_values).toBeUndefined();
+    expect(w.money.ledger).toHaveLength(1);
+    const plan = w.mission.plan as any;
+    const approval = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    const card = w.mission.plan_public as any;
+    expect([plan.quantity?.requested, plan.stages[0].planned_rows, card.price.delivered_rows, card.price.reserve_points, approval.reservePoints]).toEqual([10, 10, 10, 200, 200]);
+  });
+
+  /** P0-FIX: the sole swallowed quote with NO structured values, a later employee limit, through the real hand-off, card and fake approval → [requested, planned, card rows, card hold, approved hold] */
+  const noBounds = async (id: string, endpoint: string, params: Record<string, unknown>, page: () => TregCallResult, title: string, expected: number) => {
+    const said = "١٠ شركات من ٥١ لـ٢٠٠ موظف";
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said }];
+    const w = await oldPath({
+      id, request: MT, typed: ["عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر", "ويكون الحد الأقصى ٢٠٠ موظف"], conditions: null,
+      asked: { conditions: conditions.map((c) => ({ key: c.key, values: c.key === "company_size" ? [] : c.values, said: "said" in c ? c.said : SAID_OF[c.key] })) },
+      steps: [{ tool: "describe_endpoint", args: { id: endpoint } }, ...sampleAndPropose(endpoint, params, 0, { title, expected })],
+      answers: { [endpoint]: page }, auditModel: EMPTY_AUDIT,
+    });
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    const stored = JSON.parse((await w.store.getFile(id, REQUESTED_CONDITIONS_PATH))!);
+    expect(stored.conditions.find((c: { key: string }) => c.key === "company_size").said).toBe(said);
+    expect(w.money.ledger).toHaveLength(1);
+    const plan = w.mission.plan as any;
+    const approval = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    const card = w.mission.plan_public as any;
+    return [plan.quantity?.requested ?? null, plan.stages[0].planned_rows, card.price.delivered_rows, card.price.reserve_points, approval.reservePoints];
+  };
+  it("P0-FIX R2 the same with the regular title «شركات البرمجيات في مصر» → 10 rows / hold 200", async () => {
+    expect(await noBounds("msn_p0fix_r2", ARK, ARK_EXACT, () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.0005), T1, 10)).toEqual([10, 10, 10, 200, 200]);
+  });
+  it("P0-FIX R3 a delivery endpoint with NO catalog item noun → no typed count is taken: E2 (no quantity; the proposal's 200 → 20 rows)", async () => {
+    nounHidden.ids.add(ARK);
+    try {
+      const got = await noBounds("msn_p0fix_r3", ARK, ARK_EXACT, () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.0005), T1, 200);
+      expect(got.slice(0, 3)).toEqual([null, 20, 20]);
+      expect(got[3]).toBe(got[4]);
+      expect(got[4]).toBeLessThan(209);
+    } finally { nounHidden.ids.delete(ARK); }
+  });
+  it("P0-FIX R5 a model title WITHOUT the noun («البرمجيات في مصر») + the sole swallowed quote + typed 10 → the catalog noun names «١٠ شركات»: 10 rows / hold 200, never E2's 20 (closes R10)", async () => {
+    expect(await soleSwallowed("msn_p0fix_r5", "عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر", "البرمجيات في مصر", 10)).toEqual([10, 10, 10, 200, 200]);
   });
 });
