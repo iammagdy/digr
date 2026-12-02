@@ -64,7 +64,8 @@ const LIMIT_NO_CHAT_CHARGE = "لا يُخصم أي رصيد أثناء المح�
 const LIMIT_PAY_DELIVERED = "بتدفع بس للي يوصلك، والباقي رجع لمحفظتك.";
 
 function parseInputInt(raw: string): number {
-  const digits = normalizeDigits(raw).replace(/\D/g, "").slice(0, 7);
+  const whole = normalizeDigits(raw).split(/[.٫]/)[0];
+  const digits = whole.replace(/\D/g, "").slice(0, 7);
   if (!digits) return 0;
   const n = Number(digits);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
@@ -229,7 +230,8 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
   }, [rates, mode, parsedEgp, computedPoints, matchingPreset, selectedKindId, parsedCount]);
 
   const chatHref = isSignedIn ? "/dashboard/chat" : "/register";
-  const settingsUnavailable = rates ? rates.minChargePoints <= 0 || rates.minChargePoints > rates.capPoints : false;
+  const minOverCap = rates ? rates.minChargePoints > rates.capPoints : false;
+  const minRowAvailable = rates ? rates.minChargePoints > 0 && !minOverCap : false;
 
   const activeCounts: Record<string, number> | null = matchingPreset
     ? matchingPreset.counts
@@ -344,7 +346,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 </p>
                 <p className="m-0 text-xs text-ink2">
                   النقطة = {formatAr(rates!.cv)} {CURRENCY_UNIT}
-                  {settingsUnavailable ? ` · ${MIN_UNAVAILABLE_LINE}` : ""}
+                  {minOverCap ? ` · ${MIN_UNAVAILABLE_LINE}` : ""}
                 </p>
                 {showMinTopupWarn ? (
                   <p className="m-0 text-xs text-goldT">{minTopupAr(rates!.minTopupPoints, rates!.cv)}</p>
@@ -354,36 +356,38 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
             )}
           </div>
 
-          <div data-testid="calculator-rows" className="flex flex-col border-t border-ln pt-3">
-            <div className="flex items-center justify-between pb-2 text-xs text-mut">
-              <span>{LIST_COL_KIND}</span>
-              <span>{LIST_COL_CAP_V32}</span>
-            </div>
-            {rates?.rows.map((row) => {
-              const count = activeCounts ? activeCounts[row.id] ?? 0 : null;
-              return (
-                <div key={row.id} className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
-                  <div className="flex flex-col">
-                    <span className="text-ink">{row.labelAr}</span>
-                    <span className="text-[12px] text-mut">{row.scopeAr}</span>
-                  </div>
-                  <span className="tabular-nums text-ink2">
-                    {budgetPending && !matchingPreset
-                      ? "..."
-                      : count === null
-                        ? "—"
-                        : rowAr(count, row.noun, rates.ceilingRows)}
-                  </span>
-                </div>
-              );
-            })}
-            {rates && activeMinRequests !== null && !settingsUnavailable ? (
-              <div className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
-                <span className="text-ink">{ROW_MIN_REQUESTS_LABEL}</span>
-                <span className="tabular-nums text-ink2">{formatAr(activeMinRequests)}</span>
+          {!minOverCap ? (
+            <div data-testid="calculator-rows" className="flex flex-col border-t border-ln pt-3">
+              <div className="flex items-center justify-between pb-2 text-xs text-mut">
+                <span>{LIST_COL_KIND}</span>
+                <span>{LIST_COL_CAP_V32}</span>
               </div>
-            ) : null}
-          </div>
+              {rates?.rows.map((row) => {
+                const count = activeCounts ? activeCounts[row.id] ?? 0 : null;
+                return (
+                  <div key={row.id} className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
+                    <div className="flex flex-col">
+                      <span className="text-ink">{row.labelAr}</span>
+                      <span className="text-[12px] text-mut">{row.scopeAr}</span>
+                    </div>
+                    <span className="tabular-nums text-ink2">
+                      {budgetPending && !matchingPreset
+                        ? "..."
+                        : count === null
+                          ? "—"
+                          : rowAr(count, row.noun, rates.ceilingRows)}
+                    </span>
+                  </div>
+                );
+              })}
+              {rates && activeMinRequests !== null && minRowAvailable ? (
+                <div className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
+                  <span className="text-ink">{ROW_MIN_REQUESTS_LABEL}</span>
+                  <span className="tabular-nums text-ink2">{formatAr(activeMinRequests)}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : (
         /* Direction B: Target */
@@ -444,6 +448,8 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
               <p data-testid="calculator-skeleton" className="m-0 text-sm text-mut">
                 جاري تحميل الأسعار...
               </p>
+            ) : minOverCap ? (
+              <p className="m-0 text-sm text-ink2">{MIN_UNAVAILABLE_LINE}</p>
             ) : loadFailed || targetFailed ? (
               <p className="m-0 text-sm text-ink2">{CATALOG_EMPTY}</p>
             ) : targetPending || !targetPrice ? (

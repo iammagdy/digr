@@ -60,7 +60,7 @@ describe("DT-20261202-calc-value UI (M5, M6, C1, N-C, N-D, MU18-20, MU23, MU25-2
     expect(defaultHtml).toContain('href="/register"');
   });
 
-  it("MU25 & MU26: minChargePoints=0 or minChargePoints>capPoints hides min-requests row and shows MIN_UNAVAILABLE_LINE", () => {
+  it("MU25 & MU26 (P0-2): minChargePoints=0 hides min-requests row without refusal line and keeps priced rows; minChargePoints>capPoints shows MIN_UNAVAILABLE_LINE with no price", () => {
     const zeroMin: CalculatorValuePayload = {
       ...FIXTURE_RATES,
       minChargePoints: 0,
@@ -68,17 +68,20 @@ describe("DT-20261202-calc-value UI (M5, M6, C1, N-C, N-D, MU18-20, MU23, MU25-2
     };
     const zeroHtml = renderToStaticMarkup(createElement(Calculator, { initialRates: zeroMin }));
     expect(zeroHtml).not.toContain(ROW_MIN_REQUESTS_LABEL);
-    expect(zeroHtml).toContain(MIN_UNAVAILABLE_LINE);
+    expect(zeroHtml).not.toContain(MIN_UNAVAILABLE_LINE);
+    expect(zeroHtml).toContain("أخبار");
+    expect(zeroHtml).toContain("شركات");
 
     const overCapMin: CalculatorValuePayload = {
       ...FIXTURE_RATES,
-      minChargePoints: 300,
+      minChargePoints: 200,
       capPoints: 150,
       presets: FIXTURE_RATES.presets.map((p) => ({ ...p, minRequests: null })),
     };
     const overHtml = renderToStaticMarkup(createElement(Calculator, { initialRates: overCapMin }));
     expect(overHtml).not.toContain(ROW_MIN_REQUESTS_LABEL);
     expect(overHtml).toContain(MIN_UNAVAILABLE_LINE);
+    expect(overHtml).not.toContain("أخبار");
   });
 
   it("C1, N-C, N-D, MU18 & MU20: no old pricing/server-only runtime imports, stale-response guard, retry fallback, and Safari-15-safe closure", () => {
@@ -135,6 +138,43 @@ describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
     const { default: MockedCalc2 } = await import("../src/components/calculator/Calculator");
     const presetHtml = render(createElement(MockedCalc2, { initialRates: FIXTURE_RATES }));
     expect(presetHtml).not.toContain(minTopupAr(1000, 0.1));
+  });
+
+  it("P0-1: decimal inputs truncate at first decimal mark (99.99 / ٩٩٫٩٩ -> 990 pts + warn, 250.75 -> 2,500 pts no warn, 1.5 -> 10 pts + warn, 100 -> 1,000 pts no warn)", async () => {
+    const cases: Array<{ raw: string; expectedPointsText: string; expectWarn: boolean }> = [
+      { raw: "99.99", expectedPointsText: "= ٩٩٠ نقطة", expectWarn: true },
+      { raw: "٩٩٫٩٩", expectedPointsText: "= ٩٩٠ نقطة", expectWarn: true },
+      { raw: "250.75", expectedPointsText: "= ٢٬٥٠٠ نقطة", expectWarn: false },
+      { raw: "1.5", expectedPointsText: "= ١٠ نقطة", expectWarn: true },
+      { raw: "100", expectedPointsText: "= ١٬٠٠٠ نقطة", expectWarn: false },
+    ];
+
+    for (const tc of cases) {
+      vi.resetModules();
+      vi.doMock("react", async (orig) => {
+        const actual = await orig<typeof import("react")>();
+        let idx = 0;
+        return {
+          ...actual,
+          useRef: (init: unknown) => ({ current: init }),
+          useEffect: () => {},
+          useState: (init: unknown) => {
+            const myIdx = idx++;
+            if (myIdx === 3) return [tc.raw, () => {}];
+            return [init, () => {}];
+          },
+        };
+      });
+      const { default: MockedCalc } = await import("../src/components/calculator/Calculator");
+      const { renderToStaticMarkup: render } = await import("react-dom/server");
+      const out = render(createElement(MockedCalc, { initialRates: FIXTURE_RATES }));
+      expect(out, tc.raw).toContain(tc.expectedPointsText);
+      if (tc.expectWarn) {
+        expect(out, tc.raw).toContain(minTopupAr(1000, 0.1));
+      } else {
+        expect(out, tc.raw).not.toContain(minTopupAr(1000, 0.1));
+      }
+    }
   });
 
   it("MU20: double /api/calculator/value fetch failure shows CATALOG_EMPTY fallback line, no empty table, no NaN", async () => {
