@@ -340,6 +340,46 @@ export const DECLARED_SIZE_INPUTS: Readonly<Record<string, SizeInput>> = getDecl
 /** The reviewed size marker of an endpoint, or null (no marker: the endpoint is allowed and the card says the size is not guaranteed). */
 export const declaredSizeInputOf = (endpointId: string): SizeInput | null => (Object.prototype.hasOwnProperty.call(DECLARED_SIZE_INPUTS, endpointId) ? DECLARED_SIZE_INPUTS[endpointId] : null);
 
+/** DT-20261202-size-next (S2): one reviewed input of a company source that applies one of the customer's other conditions (place, industry, city), with the provider-doc evidence kind. */
+export interface ConditionInput { path: string[]; value_type: "string_list" | "string"; evidence: "explicit" | "example" }
+export type ConditionInputs = Partial<Record<"location" | "industry" | "city", ConditionInput>>;
+const CONDITION_KINDS = ["location", "industry", "city"] as const;
+
+/** One reviewed `condition_inputs` kind made safe; null when it has not the shape (that kind is then missing: fail-safe). */
+export function validateConditionInput(raw: unknown): ConditionInput | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const path = r.path;
+  if (!Array.isArray(path) || path.length === 0 || !path.every((x) => typeof x === "string" && x !== "")) return null;
+  if (r.value_type !== "string_list" && r.value_type !== "string") return null;
+  if (r.evidence !== "explicit" && r.evidence !== "example") return null;
+  if (typeof r.source !== "string" || !/^https:\/\//.test(r.source)) return null;
+  return { path: [...(path as string[])], value_type: r.value_type, evidence: r.evidence };
+}
+
+/**
+ * DT-20261202-size-next (S2): the reviewed inputs through which a company source applies the customer's place, industry or city (`condition_inputs` in data/treg/endpoint_metadata_overlay.json,
+ * from the provider's own docs). An invalid kind is dropped with a log line; the other kinds stay. Read only when a size was asked.
+ */
+function getDeclaredConditionInputs(): Record<string, ConditionInputs> {
+  const map: Record<string, ConditionInputs> = {};
+  for (const [id, meta] of Object.entries(endpointMetadataOverlay as Record<string, any>)) {
+    if (meta.condition_inputs === undefined) continue;
+    const out: ConditionInputs = {};
+    for (const kind of CONDITION_KINDS) {
+      if (meta.condition_inputs?.[kind] === undefined) continue;
+      const valid = validateConditionInput(meta.condition_inputs[kind]);
+      if (valid) out[kind] = valid;
+      else console.warn(`condition_inputs_invalid ${id} ${kind}`);
+    }
+    if (Object.keys(out).length > 0) map[id] = out;
+  }
+  return map;
+}
+export const DECLARED_CONDITION_INPUTS: Readonly<Record<string, ConditionInputs>> = getDeclaredConditionInputs();
+/** The reviewed condition inputs of an endpoint, or null (none declared: never preferred for a size ask that also names a place, industry or city). */
+export const declaredConditionInputsOf = (endpointId: string): ConditionInputs | null => (Object.prototype.hasOwnProperty.call(DECLARED_CONDITION_INPUTS, endpointId) ? DECLARED_CONDITION_INPUTS[endpointId] : null);
+
 function declareExtraInputs(catalog: TregCatalog): void {
   for (const [id, inputs] of Object.entries(DECLARED_EXTRA_INPUTS)) {
     const endpoint = catalog.byId.get(id);
