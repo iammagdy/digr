@@ -29,7 +29,7 @@ import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overla
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
 // D-0371 size enforcement: the pure size-wire functions (C3), kept in their own module so the catalog loader can validate markers without importing the plan module
-export { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeProof, type SizeRange, type SizeRecipe, type SizeStage, type SizeWireEntry } from "./sizeWire";
+export { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCapableFor, sizeCarried, sizeChoiceIssue, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type AskedKind, type SizeInput, type SizeOverride, type SizeProof, type SizeRange, type SizeRecipe, type SizeStage, type SizeWireEntry } from "./sizeWire";
 import { APPROX_DATES_CARD_LINE_AR, APPROX_WORD_AR, approxColumnsOf, approxDayOfMs } from "./relativeDates";
 import { companyRuleTerms, isCompanyStage, isEntityStage, requestNamesSector, sectorEnglishWords, sectorWordsOf } from "./entities";
 import { placeEntry, placeKeysOfValues, placeLabelsAr, placesInText } from "./places";
@@ -296,6 +296,8 @@ export interface PricedPlan {
   hold_cap_preview?: true;
   summary_ar: string;
   /** Honest sentences the customer reads next to the summary (for example: why the e-mails they asked for are not in the plan). */
+  /** DT-20261202-size-next (S6): the code-written honest lines of conditions the plan cannot back, set ONLY in strict size mode while the size is not proven (agent/src/cardAudit.ts); each is also in `notes_ar`. The card shows them on its face. */
+  unconfirmed_ar?: string[];
   notes_ar?: string[];
   /** What the agent assumed, one plain Arabic line each (the intended meaning of the request first). */
   assumptions_ar?: string[];
@@ -1340,6 +1342,7 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
     // a plan built by the compiler says so (the orders page promises a finished mission the judged total only for those: one number on every surface)
     ...(plan.compiled?.by === "compiler" ? { compiled: true } : {}),
     ...(notes.length ? { notes_ar: notes } : {}),
+    ...(plan.unconfirmed_ar && plan.unconfirmed_ar.length > 0 ? { unconfirmed_ar: [...plan.unconfirmed_ar] } : {}),
     ...(assumptions.length ? { assumptions_ar: assumptions } : {}),
     ...(Array.isArray((plan.compiled as any)?.llm?.request_parts_ar) && (plan.compiled as any).llm.request_parts_ar.length > 0 ? { request_parts_ar: ((plan.compiled as any).llm.request_parts_ar as unknown[]).map(String).slice(0, 5) } : {}),
     ...(plan.quantity ? { quantity: { requested: plan.quantity.requested, target: plan.quantity.target, stage_key: plan.quantity.stage_key } } : {}),
