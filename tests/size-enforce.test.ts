@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { headcountSpanOf } from "../src/lib/agentMission/sizeWire";
-import { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeStage } from "../src/lib/agentMission/plan";
-import { DECLARED_SIZE_INPUTS, declaredSizeInputOf } from "../src/lib/treg/catalog";
-import { sizeAskOf, sizeCardOf, valuesFormRange } from "../agent/src/sizeEnforce";
+import { bucketRangeOf, customerPlanView, deliveryRecipesOf, exactBucketsFor, sizeCapableFor, sizeCarried, sizeChoiceIssue, sizeProofOf, sizeRangeIssue, sizeWireFor, validateAndPricePlan, validateSizeInput, type PlanLookup, type SizeInput, type SizeStage } from "../src/lib/agentMission/plan";
+import { sampleContradicts } from "../src/lib/agentMission/sizeWire";
+import { approveMission } from "../src/lib/agentMission/lifecycle";
+import { settlementCharge } from "../src/lib/agentMission/price";
+import { fakeMoneyClient } from "./helpers/agentMoney";
+import { DECLARED_CONDITION_INPUTS, DECLARED_SIZE_INPUTS, declaredConditionInputsOf, declaredSizeInputOf, validateConditionInput } from "../src/lib/treg/catalog";
+import { maskedSizeTurns, sizeAskOf, sizeCardOf, sizeCountOf, valuesFormRange } from "../agent/src/sizeEnforce";
 import overlay from "../data/treg/endpoint_metadata_overlay.json";
 import { markedSizeRangeOf, syntheticTreg } from "../evals/live-intelligence/synthetic";
 
@@ -232,5 +236,239 @@ describe("D-0371 FIX-1 F3: the range is enforced only when the conditions call's
     expect(valuesFormRange(["11 to 50", "201 to 500"], 11, 500)).toBe(false);
     expect(valuesFormRange(["51 to 200"], 50, 200)).toBe(false);
     expect(valuesFormRange(["Not Available"], 51, 200)).toBe(false);
+  });
+});
+
+/* ───────────────────────── DT-20261202-size-next (P08) ───────────────────────── */
+
+describe("DT-20261202-size-next C: the reviewed condition inputs (S2)", () => {
+  it("C-1 the overlay's condition_inputs: exactly the §1.4 endpoints and kinds; harvestapi declares location (no geoId); predictleads has no city", () => {
+    const kinds = Object.entries(DECLARED_CONDITION_INPUTS).map(([id, ci]) => `${id}|${Object.keys(ci).sort().join(",")}`).sort();
+    expect(kinds).toEqual([
+      "aiark.companies.search|city,industry,location",
+      "enrichlayer.companies.search|city,industry,location",
+      "harvestapi.linkedin.company.search|city,industry,location",
+      "icypeas.companies.search|city,industry,location",
+      "predictleads.companies.discover|industry,location",
+      "quickenrich.companies.search|city,industry,location",
+    ]);
+    expect(declaredConditionInputsOf("harvestapi.linkedin.company.search")!.location!.path).toEqual(["location"]);
+    expect(JSON.stringify(DECLARED_CONDITION_INPUTS)).not.toContain("geoId");
+    expect(declaredConditionInputsOf("tomba.companies.search.reveal")).toBeNull();
+    // every kind in the data file is valid (an invalid one would be dropped)
+    for (const [id, meta] of Object.entries(overlay as Record<string, { condition_inputs?: Record<string, unknown> }>)) {
+      for (const [k, v] of Object.entries(meta.condition_inputs ?? {})) if (k !== "reviewed") expect(validateConditionInput(v), `${id} ${k}`).not.toBeNull();
+    }
+  });
+  it("C-2 an invalid kind is dropped (empty path, non-string segment, unknown value_type or evidence, missing or non-https source)", () => {
+    const ok = { path: ["a", "b"], value_type: "string_list", evidence: "explicit", source: "https://docs.example/x" };
+    expect(validateConditionInput(ok)).toEqual({ path: ["a", "b"], value_type: "string_list", evidence: "explicit" });
+    for (const bad of [{ ...ok, path: [] }, { ...ok, path: ["a", 1] }, { ...ok, value_type: "number" }, { ...ok, evidence: "guess" }, { ...ok, source: undefined }, { ...ok, source: "http://docs.example/x" }, null, [ok], "x"]) expect(validateConditionInput(bad)).toBeNull();
+  });
+});
+
+describe("DT-20261202-size-next S: size-capable sources and the one choice send-back", () => {
+  const R = { min: 51, max: 200 };
+  const ARK_ID = "aiark.companies.search";
+  it("S-1 aiark (exact wire) with location + industry inputs and kinds [location, industry] → capable", () => {
+    expect(sizeCapableFor(ARK_ID, R, ["location", "industry"], declaredSizeInputOf, declaredConditionInputsOf)).toBe(true);
+  });
+  it("S-2 the same with the industry input missing → not capable", () => {
+    const noIndustry = (id: string) => { const ci = declaredConditionInputsOf(id); if (!ci) return null; const { industry: _drop, ...rest } = ci; return rest; };
+    expect(sizeCapableFor(ARK_ID, R, ["location", "industry"], declaredSizeInputOf, noIndustry)).toBe(false);
+    expect(sizeCapableFor(ARK_ID, R, ["location"], declaredSizeInputOf, noIndustry)).toBe(true);
+    expect(sizeCapableFor(ARK_ID, R, ["location"], declaredSizeInputOf, () => null)).toBe(false);
+  });
+  it("S-3 quickenrich (no exact bucket union for 51–200) and an unmarked source → not capable", () => {
+    expect(sizeCapableFor("quickenrich.companies.search", R, ["location"], declaredSizeInputOf, declaredConditionInputsOf)).toBe(false);
+    expect(sizeCapableFor("tomba.companies.search.reveal", R, [], declaredSizeInputOf, declaredConditionInputsOf)).toBe(false);
+  });
+  it("S-4 sizeChoiceIssue names each id, its exact wire and input paths, at most 3; none → null", () => {
+    const cand = (id: string) => ({ id, wire: sizeWireFor(declaredSizeInputOf(id)!, R)!, inputs: declaredConditionInputsOf(id)! });
+    const ids = [ARK_ID, "icypeas.companies.search", "enrichlayer.companies.search", "predictleads.companies.discover"];
+    const text = sizeChoiceIssue(R, ids.map(cand))!;
+    expect(text).toContain("the customer asked for 51–200 employees and the sources of this plan cannot apply it.");
+    expect(text).toContain('aiark.companies.search (size: account.employeeSize.range = [{"start":51,"end":200}], account.employeeSize.type = "RANGE"; location: account.location.any.include; industry: account.industries.any.include.content');
+    expect(text).toContain("icypeas.companies.search (size: query.headcount.>= = 51, query.headcount.<= = 200; location: query.location.include");
+    expect(text).toContain("enrichlayer.companies.search (size:");
+    expect(text).not.toContain("predictleads.companies.discover");
+    expect(text).toContain("propose this same plan again (it is kept)");
+    expect(sizeChoiceIssue(R, [])).toBeNull();
+  });
+  it("V-1 (item 4) an open bucket in the values (201+) → they do not form the closed range; sizeAskOf → null", () => {
+    expect(valuesFormRange(["51 to 200", "201+"], 51, 200)).toBe(false);
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "من ٥١ لـ٢٠٠ موظف", said_values: ["51 to 200", "201+"] }], [REQ])).toBeNull();
+  });
+  it("V-2 (item 4) values reaching 500 for a quote ending at 200 → false; sizeAskOf → null", () => {
+    expect(valuesFormRange(["51 to 200", "201 to 500"], 51, 200)).toBe(false);
+    expect(sizeAskOf([{ ...SIZE_KEY, said: "من ٥١ لـ٢٠٠ موظف", said_values: ["51 to 200", "201 to 500"] }], [REQ])).toBeNull();
+  });
+  const arkStage = (measured: string[]): SizeStage => ({ ...stage({ key: "c", endpoint_id: ARK_ID, engine: { params: ARK_OK } }), measured_by: measured } as SizeStage);
+  const icyParams = { query: { headcount: { ">=": 51, "<=": 200 } } };
+  it("P-1 (item 5a) a cited page from a source that is not one of the stage's recipes never counts (even marked, exact, ok, out of range)", () => {
+    const pageOf = () => ({ leads: [{ numberOfEmployees: 900 }], content: [{ employee_count: 900 }] });
+    expect(sampleContradicts([arkStage(["call_0009"])], R, declaredSizeInputOf, pageOf, () => ({ endpointId: "icypeas.companies.search", ok: true, params: icyParams }))).toBe(false);
+    // control: the same page cited from the stage's own source with its exact wire contradicts
+    expect(sampleContradicts([arkStage(["call_0009"])], R, declaredSizeInputOf, pageOf, () => ({ endpointId: ARK_ID, ok: true, params: ARK_OK }))).toBe(true);
+  });
+  it("P-2 (item 5b) a cited call with no record → false, no throw", () => {
+    const pageOf = () => ({ content: [{ employee_count: 900 }] });
+    expect(() => sampleContradicts([arkStage(["call_0007"])], R, declaredSizeInputOf, pageOf, () => undefined)).not.toThrow();
+    expect(sampleContradicts([arkStage(["call_0007"])], R, declaredSizeInputOf, pageOf, () => undefined)).toBe(false);
+  });
+  const ENRICH = "enrichlayer.companies.search";
+  const enrichStage = (params: Record<string, unknown>) => [stage({ key: "c", endpoint_id: ENRICH, engine: { params, cursor_param: "next_token" } as SizeStage["engine"] })];
+  const EXACT_ENRICH = { employee_count_min: "51", employee_count_max: "200" };
+  it("S-5 (PA overrides) enrichlayer min/max 51/200 + employee_count_category «medium» → NOT proven; «custom» or absent → proven", () => {
+    expect(sizeProofOf(enrichStage({ ...EXACT_ENRICH, employee_count_category: "medium" }), R, declaredSizeInputOf).proven).toBe(false);
+    expect(sizeProofOf(enrichStage({ ...EXACT_ENRICH, employee_count_category: "custom" }), R, declaredSizeInputOf).proven).toBe(true);
+    expect(sizeProofOf(enrichStage(EXACT_ENRICH), R, declaredSizeInputOf).proven).toBe(true);
+  });
+  it("S-5b (H2) a seeded pagination token with the exact min/max → NOT proven (allowed [] = must be absent)", () => {
+    expect(sizeProofOf(enrichStage({ ...EXACT_ENRICH, next_token: "opaque-token-from-unfiltered-search" }), R, declaredSizeInputOf).proven).toBe(false);
+    expect(validateSizeInput({ form: "min_max", min_path: ["a"], max_path: ["b"], value_type: "number", overrides: [{ path: ["t"], allowed: [] }] })).not.toBeNull();
+    expect(validateSizeInput({ form: "min_max", min_path: ["a"], max_path: ["b"], value_type: "number", overrides: [{ path: [], allowed: [] }] })).toBeNull();
+    expect(validateSizeInput({ form: "min_max", min_path: ["a"], max_path: ["b"], value_type: "number", overrides: [] })).toBeNull();
+  });
+  it("S-6 (control, no mutant: no code reads cursor_param) a token-free recipe whose engine pages by next_token → proven (engine pages keep the recipe params, run.ts:826)", () => {
+    expect(sizeProofOf(enrichStage(EXACT_ENRICH), R, declaredSizeInputOf).proven).toBe(true);
+  });
+});
+
+describe("DT-20261202-size-next K: the typed turns with the size quote blanked (E1 mask)", () => {
+  const Q = "من ٥١ لـ٢٠٠ موظف";
+  it("K-1 the quote is replaced by spaces of the same length; the rest is kept", () => {
+    const [m] = maskedSizeTurns([REQ], [Q]);
+    expect(m.length).toBe(REQ.length);
+    expect(m.startsWith("عايز ١٠ شركات برمجيات في مصر ")).toBe(true);
+    expect(m.trim()).toBe("عايز ١٠ شركات برمجيات في مصر");
+  });
+  it("K-2 diacritics and tatweel inside the turn are masked through the fold (raw offsets mapped back)", () => {
+    const turn = "عايز ١٠ شركات من ٥١ لــ٢٠٠ موظَّف";
+    const [m] = maskedSizeTurns([turn], [Q]);
+    expect(m.trim()).toBe("عايز ١٠ شركات");
+    expect(m.length).toBe(turn.length);
+  });
+  it("K-3 a «٢٠٠» inside «٢٠٠٠» is not masked (digit boundary)", () => {
+    const turn = "عايز شركات من ٥١ لـ٢٠٠٠ موظف";
+    expect(maskedSizeTurns([turn], [Q])).toEqual([turn]);
+    expect(maskedSizeTurns([turn], ["من ٥١ لـ٢٠٠"])).toEqual([turn]);
+    const control = maskedSizeTurns(["عايز شركات من ٥١ لـ٢٠٠ موظف"], ["من ٥١ لـ٢٠٠"])[0];
+    expect(control.startsWith("عايز شركات ")).toBe(true);
+    expect(control.endsWith(" موظف")).toBe(true);
+    expect(control).not.toContain("٢٠٠");
+  });
+  it("K-4 a turn without the quote is unchanged; two quotes are both masked; order kept", () => {
+    const other = "ويكون عندهم ٢٠٠ تقييم";
+    const two = "من ٥١ لـ٢٠٠ موظف ومقرها من ٢٠١٠ لـ٢٠١٥";
+    const out = maskedSizeTurns([other, two], [Q, "من ٢٠١٠ لـ٢٠١٥"]);
+    expect(out[0]).toBe(other);
+    expect(out[1].trim()).toBe("ومقرها");
+  });
+  it("M3 sizeCountOf: only quotes with exactly two different positive numbers; a quote that swallowed the count masks nothing; no turns → null", () => {
+    const SZ = { key: "company_size", names: ["company_size"] };
+    expect(sizeCountOf([{ ...SZ, said: Q }], [REQ])).toEqual({ numbers: [51, 200], maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
+    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف" }], [REQ])).toBeNull();
+    expect(sizeCountOf([{ ...SZ, said: Q }], [])).toBeNull();
+    expect(sizeCountOf([{ ...SZ, said: Q }], null)).toBeNull();
+    expect(sizeCountOf([{ key: "industries", names: ["industries"], said: Q }], [REQ])).toBeNull();
+  });
+});
+
+/**
+ * E1/E2 money pins (HoCR gate1 r2 fixture): the real validator → public card → fake approval. One aiark stage, sample cost 0.0005 for 5 rows.
+ * T1/T2: a stage title that does not / does name «موظف». MT: the mission rewrite with «٢٠٠ موظف» and «عددها ١٠».
+ */
+describe("DT-20261202-size-next Q: E1/E2 money pins on the real validator, card and fake approval", () => {
+  const QUOTE = "من ٥١ لـ٢٠٠ موظف";
+  const T1 = "شركات البرمجيات في مصر", T2 = "شركات برمجيات بحجم الموظفين المطلوب";
+  const MT = "شركات برمجيات في مصر بحجم من ٥١ إلى ٢٠٠ موظف، عددها ١٠";
+  const TYPED10 = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+  const NOCOUNT = "عايز شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+  const TYPED200 = "عايز ٢٠٠ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+  const LATER = "ويكون عندهم ٢٠٠ تقييم";
+  interface Run { requested: number | null; rows: number; cardRows: number; cardHold: number; hold: number; unit: number; maxCharge: number | undefined }
+  async function run(o: { title: string; requestText?: string; typed?: string[] | null; quotes?: string[]; answerText?: string; answerFlag?: boolean; expected?: number; child?: boolean; noPeople?: boolean }): Promise<Run> {
+    const quotes = o.quotes ?? [QUOTE];
+    const lookup: PlanLookup = {
+      call: (id) => ({ id, endpointId: "aiark.companies.search", ok: true, costUsd: 0.0005, rows: 5, params: {} }) as never,
+      evidenceText: () => "شركة مثال https://example.com", endpointAllowed: () => true,
+      requestText: o.requestText ?? MT,
+      ...(o.answerText ? { answerText: o.answerText, ...(o.answerFlag ? { answerForQuantityQuestion: true } : {}) } : {}),
+      ...(o.typed ? { sizeCount: sizeCountOf(quotes.map((said) => ({ key: "company_size", names: ["company_size"], said })), o.typed)! } : {}),
+      ...(o.noPeople ? { plannerDecidedNoPeople: true } : {}),
+    };
+    const root = { key: "companies", title_ar: o.title, endpoint_id: "aiark.companies.search", expected_rows: o.expected ?? 10, parent_key: null, deliver: true, columns: [{ key: "name", title_ar: "اسم الشركة" }, { key: "country", title_ar: "الدولة" }], sample_rows: [{ id: "c", name: "شركة مثال", country: "EG" }], measured_by: ["call_0001"] };
+    const child = { key: "people", title_ar: "مدير من كل شركة", endpoint_id: "aiark.companies.search", expected_rows: 1, per_parent_rows: 1, parent_key: "companies", deliver: true, columns: [{ key: "name", title_ar: "الاسم" }], sample_rows: [{ id: "p", name: "شخص مثال" }], measured_by: ["call_0001"] };
+    const r = validateAndPricePlan({ summary_ar: "شركات برمجيات مصرية.", stages: o.child ? [root, child] : [root] }, lookup);
+    if (!r.ok) throw new Error(JSON.stringify(r.issues));
+    const pub = customerPlanView(r.plan);
+    const money = fakeMoneyClient({ balance: 5000 });
+    const ap = await approveMission(money.client, { id: "msn_test", user_id: "user_test", plan: r.plan });
+    if (!ap.ok) throw new Error(JSON.stringify(ap));
+    expect(ap.reservePoints).toBe(pub.price.reserve_points);
+    return { requested: r.plan.quantity?.requested ?? null, rows: r.plan.stages[0].planned_rows, cardRows: pub.price.delivered_rows, cardHold: pub.price.reserve_points, hold: ap.reservePoints, unit: ap.unitPricePoints, maxCharge: r.plan.price.maxChargePoints };
+  }
+  const NS = (expected: number) => run({ title: T1, requestText: "عايز شركات برمجيات في مصر", typed: null, expected });
+  const same = (a: Run, b: Run) => { expect(a.requested).toBeNull(); expect([a.rows, a.cardRows, a.hold]).toEqual([b.rows, b.cardRows, b.hold]); };
+  const tenAt200 = (r: Run) => expect([r.requested, r.rows, r.cardRows, r.cardHold, r.hold]).toEqual([10, 10, 10, 200, 200]);
+
+  it("Q-1 E1 T1 typed 10 → 10 rows, hold 200 = approved", async () => tenAt200(await run({ title: T1, typed: [TYPED10] })));
+  it("Q-2 E1 T2 (title names «الموظفين») typed 10 → 10 rows, hold 200 (main: 200/209)", async () => tenAt200(await run({ title: T2, typed: [TYPED10] })));
+  it("Q-3 control: no sizeCount (main today) T1 → 200 rows / 209, pinned as is", async () => {
+    const r = await run({ title: T1, typed: null });
+    expect([r.requested, r.rows, r.hold]).toEqual([200, 200, 209]);
+  });
+  it("Q-4 E1 T1 no typed count → no quantity; rows/hold == NS(10)", async () => same(await run({ title: T1, typed: [NOCOUNT] }), await NS(10)));
+  it("Q-5 E1 T2 no typed count → no quantity; == NS(10)", async () => same(await run({ title: T2, typed: [NOCOUNT] }), await NS(10)));
+  it("Q-4b/Q-5b (M1) typed «… من ٥١ إلى ٢٠٠ موظف» with its matching quote → no quantity == NS(10), both titles", async () => {
+    const typed = ["عايز شركات برمجيات في مصر من ٥١ إلى ٢٠٠ موظف"];
+    for (const title of [T1, T2]) same(await run({ title, typed, quotes: ["من ٥١ إلى ٢٠٠ موظف"] }), await NS(10));
+  });
+  it("Q-6/Q-7 a real typed 200 companies → 200 rows / 209, both titles", async () => {
+    for (const title of [T1, T2]) { const r = await run({ title, typed: [TYPED200] }); expect([r.requested, r.rows, r.hold]).toEqual([200, 200, 209]); }
+  });
+  it("Q-8 typed 10 + a bare «١٥» answer to the quantity question → 15 (the answer wins)", async () => {
+    expect((await run({ title: T1, typed: [TYPED10], answerText: "١٥", answerFlag: true })).requested).toBe(15);
+  });
+  it("Q-9 T2 typed 10 + the explicit answer «خليهم ١٥ شركة» (no flag) → 15", async () => {
+    expect((await run({ title: T2, typed: [TYPED10], answerText: "خليهم ١٥ شركة" })).requested).toBe(15);
+  });
+  it("Q-10 a typed count outside the quote equal to a size number survives the mask → 51 (no-people context, HoCR note)", async () => {
+    const same51 = "عايز ٥١ شركة من ٥١ لـ٢٠٠ موظف";
+    const r = await run({ title: T1, requestText: same51, typed: [same51], noPeople: true });
+    expect([r.requested, r.rows]).toEqual([51, 51]);
+  });
+  it("Q-11/Q-12 E2 no typed count + proposal 200 → never a 200-row card: rows 20 == NS(20), both titles", async () => {
+    const ns = await NS(20);
+    for (const title of [T1, T2]) { const r = await run({ title, typed: [NOCOUNT], expected: 200 }); same(r, ns); expect(r.rows).toBe(20); }
+  });
+  it("Q-13 E2 no typed count + proposal 51 → rows 20 == NS(20)", async () => same(await run({ title: T1, typed: [NOCOUNT], expected: 51 }), await NS(20)));
+  it("Q-14 (M2) E2 counter: typed 200 companies + proposal 200 with a child stage → the bound wins, 200 rows priced, child volume from 200", async () => {
+    const r = await run({ title: T1, typed: [TYPED200], expected: 200, child: true });
+    const ctl = await run({ title: T1, typed: null, requestText: "عايز ٢٠٠ شركة برمجيات في مصر", expected: 200, child: true });
+    expect([r.requested, r.rows]).toEqual([200, 200]);
+    expect([r.cardRows, r.hold]).toEqual([ctl.cardRows, ctl.hold]);
+  });
+  it("Q-15 E3 the settled charge never passes the approved hold or the card maximum (Q-1, Q-6, Q-11)", async () => {
+    for (const r of [await run({ title: T1, typed: [TYPED10] }), await run({ title: T1, typed: [TYPED200] }), await run({ title: T1, typed: [NOCOUNT], expected: 200 })]) {
+      const charged = settlementCharge({ deliveredUnits: r.rows, unitPricePoints: r.unit, reservedPoints: r.hold, maxChargePoints: r.maxCharge }).chargedPoints;
+      expect(charged).toBeLessThanOrEqual(r.hold);
+      if (r.maxCharge !== undefined) expect(charged).toBeLessThanOrEqual(r.maxCharge);
+    }
+  });
+  it("H1 a later unnamed «ويكون عندهم ٢٠٠ تقييم» never displaces the typed 10 → 10 / 200, both titles", async () => {
+    for (const title of [T1, T2]) tenAt200(await run({ title, typed: [TYPED10, LATER] }));
+  });
+  it("H1 the same later turn with no typed count → no count (E2 path): == NS(10), both titles", async () => {
+    for (const title of [T1, T2]) same(await run({ title, typed: [NOCOUNT, LATER] }), await NS(10));
+  });
+  it("H1 a later NAMED correction «خليهم ١٥ شركة» wins → 15, both titles", async () => {
+    for (const title of [T1, T2]) expect((await run({ title, typed: [TYPED10, "خليهم ١٥ شركة"] })).requested).toBe(15);
+  });
+  it("M3 a quote that swallowed the count («١٠ شركات من ٥١ لـ٢٠٠ موظف») never masks the typed 10 → 10 / 200", async () => {
+    // the typed turn holds the swallowed quote word for word, so a mask built from it would blank the count too
+    const r = await run({ title: T1, typed: ["عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر"], quotes: ["١٠ شركات من ٥١ لـ٢٠٠ موظف", QUOTE] });
+    tenAt200(r);
   });
 });
