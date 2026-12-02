@@ -1,6 +1,5 @@
 import { isPeopleNoun } from "./childSources";
 import { normalizeText } from "./relevance";
-import { foldArabicIndicDigits } from "../arabicNormalize";
 
 /**
  * THE QUANTITY THE CUSTOMER ASKED FOR, read by CODE from their own words (never from the model): «٣٠٠ تغريدة»، «300 post»، «تلتمية تعليق»، «ألفين شركة»، «٣ آلاف منشور»، «٢٫٥ ألف». The plan's target is this number; the model may
@@ -370,16 +369,6 @@ export function bindQuantityNoun(text: unknown, stages: ReadonlyArray<QuantitySt
   }
   if (delivered.length === 0) return null;
   return { index: delivered[0].index, value: candidates[0].value, named: false, noun: String(candidates[0].noun ?? "") };
-}
-
-/**
- * EXC-1 (a2, D-0388): the text with every digit run (Latin, Arabic-Indic, Persian) whose value is one of `numbers` blanked, TOGETHER with the one word it counts (the next word: «٢٠٠ موظف»),
- * to spaces of the same length; nothing else changes. No word is looked up: the counted word is whatever word follows the number.
- */
-export function withoutNumbers(text: string, numbers: ReadonlyArray<number>): string {
-  if (numbers.length === 0) return text;
-  const set = new Set(numbers);
-  return text.replace(/([0-9\u0660-\u0669\u06F0-\u06F9]+)(\s*[^\s\d\u0660-\u0669\u06F0-\u06F9\u060C,.\u061B;:!?\u061F]*)/g, (all, run: string) => (set.has(Number(foldArabicIndicDigits(run))) ? " ".repeat(all.length) : all));
 }
 
 export interface RequestedStageRef { index: number; title_ar: string; parent_key: string | null }

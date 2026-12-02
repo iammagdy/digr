@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { blankQuoteSpans, quotesLocated, sizeUnitOf } from "../src/lib/agentMission/quoteSpan";
 import { readFileSync } from "node:fs";
 import { headcountSpanOf } from "../src/lib/agentMission/sizeWire";
 import { bucketRangeOf, customerPlanView, deliveryRecipesOf, exactBucketsFor, sizeCapableFor, sizeCarried, sizeChoiceIssue, sizeProofOf, sizeRangeIssue, sizeWireFor, validateAndPricePlan, validateSizeInput, type PlanLookup, type SizeInput, type SizeStage } from "../src/lib/agentMission/plan";
@@ -360,6 +361,22 @@ describe("DT-20261202-size-next K: the typed turns with the size quote blanked (
     expect(control.endsWith(" موظف")).toBe(true);
     expect(control).not.toContain("٢٠٠");
   });
+  it("K-5 size-next3: the shared locator (src/lib quoteSpan) is the masking the agent used: blankQuoteSpans = maskedSizeTurns per turn; quotesLocated keeps the digit boundary", () => {
+    const turns = ["عايز شركات من ٥١ لـ٢٠٠ موظف", "عايز شركات من ٥١ لـ٢٠٠٠ موظف", "ويكون عندهم ٢٠٠ تقييم", "من ٥١ لـ٢٠٠ موظف ومقرها من ٢٠١٠ لـ٢٠١٥"];
+    const quotes = [Q, "من ٢٠١٠ لـ٢٠١٥"];
+    expect(turns.map((t) => blankQuoteSpans(t, quotes))).toEqual(maskedSizeTurns(turns, quotes));
+    expect(quotesLocated("عايز شركات من ٥١ لـ٢٠٠ موظف", [Q])).toBe(true);
+    expect(quotesLocated("عايز شركات من ١٥١ لـ٢٠٠ موظف", ["٥١ لـ٢٠٠ موظف"])).toBe(false);
+    expect(quotesLocated("عايز شركات من ٥١ لـ٢٠٠ موظف", [Q, "من ٢٠١٠ لـ٢٠١٥"])).toBe(false);
+    expect(quotesLocated("أي نص", [])).toBe(true);
+  });
+  it("K-6 size-next3 A1: sizeUnitOf reads the word after the quote's LAST number and its last two numbers, from the quote alone", () => {
+    expect(sizeUnitOf("من ٣ إلى ٢٠ موظف")).toEqual({ unit: "موظف", numbers: [3, 20] });
+    expect(sizeUnitOf("حجم كل شركة لا يتجاوز ٢٠٠ موظف")).toEqual({ unit: "موظف", numbers: [200] });
+    expect(sizeUnitOf("١٠ شركات من ٥١ لـ٢٠٠ موظف")).toEqual({ unit: "موظف", numbers: [51, 200] });
+    expect(sizeUnitOf("بحد أقصى ٢٠٠ موظف للشركة")).toEqual({ unit: "موظف", numbers: [200] });
+    expect(sizeUnitOf("من ٥١ إلى ٢٠٠")).toEqual({ unit: null, numbers: [51, 200] });
+  });
   it("K-4 a turn without the quote is unchanged; two quotes are both masked; order kept", () => {
     const other = "ويكون عندهم ٢٠٠ تقييم";
     const two = "من ٥١ لـ٢٠٠ موظف ومقرها من ٢٠١٠ لـ٢٠١٥";
@@ -369,12 +386,12 @@ describe("DT-20261202-size-next K: the typed turns with the size quote blanked (
   });
   it("M3 sizeCountOf: only quotes with exactly two different positive numbers; a quote that swallowed the count masks nothing; no turns → null", () => {
     const SZ = { key: "company_size", names: ["company_size"] };
-    expect(sizeCountOf([{ ...SZ, said: Q }], [REQ])).toEqual({ numbers: [51, 200], quoteNumbers: [51, 200], maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
-    // EXC-1 (DEV-2): quoteNumbers = the digits of the stored quotes only. FIX-1 K1: a sole swallowed quote never masks, but the count context stays: its digits + the structured bounds trigger, the typed turns are read as they are, the bounds are refused as a count
-    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف", said_values: ["51 to 200"] }], [REQ])).toEqual({ numbers: [10, 51, 200], quoteNumbers: [10, 51, 200], maskedWords: [REQ], defaultRows: 20, refuse: [51, 200] });
-    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف", values: ["201 to 500"] }], [REQ])).toEqual({ numbers: [10, 51, 200, 201, 500], quoteNumbers: [10, 51, 200], maskedWords: [REQ], defaultRows: 20, refuse: [201, 500] });
+    expect(sizeCountOf([{ ...SZ, said: Q }], [REQ])).toEqual({ numbers: [51, 200], quotes: [Q], perParentWords: maskedSizeTurns([REQ], [Q]), maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
+    // size-next3: `quotes` = the stored quotes; `perParentWords` = [] when a quote is located in no typed turn (the swallowed quote is not in REQ). FIX-1 K1: a sole swallowed quote never masks, but the count context stays: its digits + the structured bounds trigger, the typed turns are read as they are, the bounds are refused as a count
+    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف", said_values: ["51 to 200"] }], [REQ])).toEqual({ numbers: [10, 51, 200], quotes: ["١٠ شركات من ٥١ لـ٢٠٠ موظف"], perParentWords: [], maskedWords: [REQ], defaultRows: 20, refuse: [51, 200] });
+    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف", values: ["201 to 500"] }], [REQ])).toEqual({ numbers: [10, 51, 200, 201, 500], quotes: ["١٠ شركات من ٥١ لـ٢٠٠ موظف"], perParentWords: [], maskedWords: [REQ], defaultRows: 20, refuse: [201, 500] });
     // a valid quote next to it: only the valid one masks, no refusal
-    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف" }, { ...SZ, said: Q }], [REQ])).toEqual({ numbers: [10, 51, 200], quoteNumbers: [10, 51, 200], maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
+    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف" }, { ...SZ, said: Q }], [REQ])).toEqual({ numbers: [10, 51, 200], quotes: ["١٠ شركات من ٥١ لـ٢٠٠ موظف", Q], perParentWords: [], maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
     expect(sizeCountOf([{ ...SZ, said: Q }], [])).toBeNull();
     expect(sizeCountOf([{ ...SZ, said: Q }], null)).toBeNull();
     expect(sizeCountOf([{ key: "industries", names: ["industries"], said: Q }], [REQ])).toBeNull();

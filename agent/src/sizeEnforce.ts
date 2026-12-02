@@ -4,7 +4,8 @@ import { placeEntry, placeKeysOfValues } from "../../src/lib/agentMission/places
 import type { ConditionInputs } from "../../src/lib/treg/catalog";
 import { bucketRangeOf, deliveryRecipesOf, overrideSent, sampleContradicts, samplePagesOf, sizeProofOf, valueAtPath, type AskedKind, type SizeCallInfo, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
 import type { RequestedCondition } from "./companyPeopleRecovery";
-import { DEFAULT_COUNT, foldForSpan, spansOf } from "./llmPlanner/planner";
+import { DEFAULT_COUNT } from "./llmPlanner/planner";
+import { blankQuoteSpans, foldForSpan, quotesLocated, spansOf } from "../../src/lib/agentMission/quoteSpan";
 
 /**
  * D-0371 SIZE ENFORCEMENT (DT-20261130-size-enforce), provenance (A2). The range is read ONLY from the located quote of the ONE `company_size` condition the
@@ -88,25 +89,7 @@ export const sizeSampleFilesOf = (stages: ReadonlyArray<SizeStage>, markerOf: (e
  * (the fold drops marks and collapses spaces, so it is not length-preserving). No words are read.
  */
 export function maskedSizeTurns(turns: ReadonlyArray<string>, quotes: ReadonlyArray<string>): string[] {
-  const firstIndex = (lo: number, hi: number, hit: (i: number) => boolean): number => {
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (hit(mid)) hi = mid; else lo = mid + 1; }
-    return lo;
-  };
-  return turns.map((turn) => {
-    const text = String(turn ?? "");
-    const chars = Array.from(text);
-    const folded = foldForSpan(text);
-    const foldedLen = (n: number): number => foldForSpan(chars.slice(0, n).join("")).length;
-    const out = [...chars];
-    for (const quote of quotes) {
-      for (const [s, e] of spansOf(folded, quote)) {
-        const from = firstIndex(0, chars.length, (i) => foldedLen(i + 1) > s);
-        const to = firstIndex(0, chars.length, (j) => foldedLen(j) >= e);
-        for (let k = from; k < Math.max(from, to); k += 1) out[k] = " ";
-      }
-    }
-    return out.join("");
-  });
+  return turns.map((turn) => blankQuoteSpans(String(turn ?? ""), quotes));
 }
 
 /**
@@ -115,8 +98,9 @@ export function maskedSizeTurns(turns: ReadonlyArray<string>, quotes: ReadonlyAr
  * - `numbers`: the digits of EVERY stored size quote plus the bounds of that condition's structured values («51 to 200» → 51, 200);
  * - `maskedWords`: the typed turns with the VALID two-number quotes blanked (M3: a quote that swallowed the count, «١٠ شركات من ٥١ لـ٢٠٠ موظف», never masks); with no valid quote,
  *   the typed turns as they are, and `refuse` = the structured size bounds: a named count equal to one of them may be the size, so it is not taken.
+ * - `quotes`: the stored size quotes (trimmed); `perParentWords` (size-next3): the typed turns with every located quote span blanked, [] when a quote is in no typed turn.
  */
-export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT): { numbers: number[]; quoteNumbers: number[]; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
+export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT): { numbers: number[]; quotes: string[]; perParentWords: string[]; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
   if (!turns || turns.length === 0) return null;
   const size = conditions.filter((c) => isSizeKey(c.key) && typeof c.said === "string" && c.said.trim() !== "");
   if (size.length === 0) return null;
@@ -127,11 +111,14 @@ export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns
     return nums.length === 2 && nums.every((n) => Number.isSafeInteger(n) && n > 0) && nums[0] !== nums[1];
   });
   const bounds = [...new Set(size.flatMap((c) => [...(c.values ?? []), ...(c.said_values ?? [])]).map(valueRangeOf).flatMap((r) => (r ? [r.lo, ...(r.hi === null ? [] : [r.hi])] : [])))];
-  // EXC-1 (a3): the digits of the stored quotes alone (a structured bound is not a number the customer wrote)
   const quoteNumbers = [...new Set(quotes.flatMap(digitsOf).filter((n) => Number.isSafeInteger(n) && n > 0))];
   const numbers = [...new Set([...quoteNumbers, ...bounds])];
-  if (valid.length > 0) return { numbers, quoteNumbers, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
-  return { numbers, quoteNumbers, maskedWords: [...turns], defaultRows, refuse: bounds };
+  // size-next3 (1, D-0389, money): the typed turns with EVERY located size-quote span blanked (number + unit/range as one span), for the per-parent read when the request text does not carry the quotes;
+  // a quote located in NO typed turn → no word evidence at all ([]): nothing in the words is read as a per-parent count (the understanding or the proposal stands)
+  const located = quotes.every((q) => turns.some((t) => quotesLocated(String(t ?? ""), [q])));
+  const perParentWords = located ? turns.map((t) => blankQuoteSpans(String(t ?? ""), quotes)) : [];
+  if (valid.length > 0) return { numbers, quotes, perParentWords, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
+  return { numbers, quotes, perParentWords, maskedWords: [...turns], defaultRows, refuse: bounds };
 }
 
 /** DT-20261202-size-next (S2, F-N7): the other condition kinds the customer asked (place, industry, city), from the stored condition KEYS whatever their values (a located condition with no resolved value still needs the input). */

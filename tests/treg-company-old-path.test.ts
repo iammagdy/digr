@@ -1032,6 +1032,8 @@ import { cheaperSameJobMessage, sizeTaggedHits } from "../agent/src/tools";
 import { createJobCallBudget as budgetOf } from "../src/lib/server/callBudget";
 import { maskedSizeTurns } from "../agent/src/sizeEnforce";
 import * as sizeEnforceModule from "../agent/src/sizeEnforce";
+import * as toolsModule from "../agent/src/tools";
+import { OUTAGE_LINE_AR } from "../agent/src/cardAudit";
 import { NOT_SURE_AR } from "../agent/src/cardAudit";
 import { REVISION_JOINER_AR } from "../src/lib/agentMission/revisionText";
 /**
@@ -1039,6 +1041,8 @@ import { REVISION_JOINER_AR } from "../src/lib/agentMission/revisionText";
  * Its end-to-end pins below run once that export is in the tree; tests/size-next2-condition-wire.test.ts (DEV) asserts the export exists, so on the final head they always run.
  */
 const CP_LANDED = typeof (sizeEnforceModule as Record<string, unknown>).conditionProofsOf === "function";
+/** size-next3 (2): the reviews pins run once DEV's unaskedChildKeys (tools.ts) is in the stacked tree (LA → SD → DEV); on the LA-only tree they are skipped */
+const REVIEWS_LANDED = typeof (toolsModule as Record<string, unknown>).unaskedChildKeys === "function";
 const KIND_LINE = (kind: "location" | "city" | "industry") => `${PR5_COPY.KINDS[kind]}: ${NOT_SURE_AR}.`;
 import { DECLARED_CONDITION_INPUTS as DECLARED_CI } from "../src/lib/treg/catalog";
 
@@ -1506,14 +1510,14 @@ describe("DT-20261202-size-next", () => {
       const PEOPLE_ASKED = { asked: true, title_ar: "المديرين", per_company: 1, per_company_text: "مدير من كل شركة", companies_text: "١٠ شركات", contact_kinds: [] };
       const peopleStep = { key: "people", title_ar: "مدير من كل شركة", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { total: null, per_parent: 1, all: false } };
       /** the L1-review world on the REAL people-asked route: the understanding asks the people, nothing is seeded, the planner's own conditions call stores the size */
-      const mixedRoute = async (id: string, request: string, typed: string[]) => {
+      const mixedRoute = async (id: string, request: string, typed: string[], o: { said?: string; values?: string[]; people?: Record<string, unknown>; step?: Record<string, unknown>; proposalPer?: number; proposalRows?: number } = {}) => {
         const people = "blitzapi.people.employee-finder";
         const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 25, columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
         const w = await oldPath({
           id, request, typed, conditions: null,
-          understanding: understandingOf([{ ...companiesStep, count: { total: 10, all: false } }, peopleStep], PEOPLE_ASKED as never),
+          understanding: understandingOf([{ ...companiesStep, count: { total: 10, all: false } }, o.step ?? peopleStep], (o.people ?? PEOPLE_ASKED) as never),
           asked: { conditions: [
-            { key: "company_size", values: BUCKETS, said: AT_MOST },
+            { key: "company_size", values: o.values ?? BUCKETS, said: o.said ?? AT_MOST },
             { key: "industries", values: ["Software Development"], said: SAID_OF.industries },
             { key: "headquarters_countries", values: ["Egypt"], said: SAID_OF.headquarters_countries },
           ] },
@@ -1524,7 +1528,7 @@ describe("DT-20261202-size-next", () => {
             { ...propose, args: (r: Parameters<typeof callIds>[0]) => {
               const base = (propose.args as (r: Parameters<typeof callIds>[0]) => any)(r);
               base.stages[0].yield_from = "out_0001";
-              base.stages.push({ key: "people", title_ar: "موظفو كل شركة", endpoint_id: people, expected_rows: 25, per_parent_rows: 1, parent_key: "companies", deliver: true, target_reason_ar: "المصادر المتاحة قد تعطي عدد أقل.", columns: columnsOf(["name", "الاسم"]), measured_by: [callIds(r)[1]], yield_from: lastOutputId(r) });
+              base.stages.push({ key: "people", title_ar: "موظفو كل شركة", endpoint_id: people, expected_rows: o.proposalRows ?? 25, per_parent_rows: o.proposalPer ?? 1, parent_key: "companies", deliver: true, target_reason_ar: "المصادر المتاحة قد تعطي عدد أقل.", columns: columnsOf(["name", "الاسم"]), measured_by: [callIds(r)[1]], yield_from: lastOutputId(r) });
               return base;
             } }],
           answers: { [ARK]: () => { const data = arkPage([57, 64, 120, 88, 150]); return tregResult({ content: data.content.map((row, i) => ({ ...row, linkedin_url: "https://www.linkedin.com/company/ark" + i })) }, 0.0005); }, [people]: () => tregResult({ results: Array.from({ length: 5 }, (_, i) => ({ id: "p" + i, name: "شخص مثال" })) }, 0.01) },
@@ -1532,7 +1536,7 @@ describe("DT-20261202-size-next", () => {
         });
         expect(w.mission.status, JSON.stringify({ logs: w.logs, tool: resultsOf(w, "propose_plan") })).toBe("plan_ready");
         const stored = JSON.parse((await w.store.getFile(id, REQUESTED_CONDITIONS_PATH))!);
-        expect(stored.conditions.find((c: { key: string }) => c.key === "company_size")?.said).toBe(AT_MOST);
+        expect(stored.conditions.find((c: { key: string }) => c.key === "company_size")?.said).toBe(o.said ?? AT_MOST);
         const ap = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
         if (!ap.ok) throw new Error(ap.messageAr);
         const plan = w.mission.plan as any;
@@ -1546,13 +1550,31 @@ describe("DT-20261202-size-next", () => {
         const one = "عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة والحد الأقصى ٢٠٠ موظف";
         expect(await mixedRoute("msn_exc1_mx2", one, [one])).toEqual([10, "companies", 10, 10, 2758, 2758]);
       });
+      // size-next3 (1, D-0389): the HoCR collision on the REAL people_asked route, the understanding leaves the multiplier unset; only the located size span leaves the per-parent read
+      const HC = "عايز ١٠ شركات برمجيات في مصر من ٣ إلى ٢٠ موظف، و٣ مدير من كل شركة";
+      const HC_OPTS = { said: "من ٣ إلى ٢٠ موظف", values: ["1 to 10", "11 to 50"], people: { ...PEOPLE_ASKED, per_company: 0, per_company_text: "" }, step: { ...peopleStep, count: { total: null, per_parent: null, all: false } } };
+      it("E-HC1 «من ٣ إلى ٢٠ موظف، و٣ مدير من كل شركة», proposal 1 per company → 10 + 30, displayed = approved", async () => {
+        const got = await mixedRoute("msn_sn3_hc1", HC, [HC], { ...HC_OPTS, proposalPer: 1, proposalRows: 10 });
+        expect(got.slice(0, 4)).toEqual([10, "companies", 10, 30]);
+        expect(got[4]).toBe(got[5]);
+      });
+      it("E-HC2 the same with a proposal of 8 per company → 10 + 30, displayed = approved", async () => {
+        const got = await mixedRoute("msn_sn3_hc2", HC, [HC], { ...HC_OPTS, proposalPer: 8, proposalRows: 80 });
+        expect(got.slice(0, 4)).toEqual([10, "companies", 10, 30]);
+        expect(got[4]).toBe(got[5]);
+      });
+      it("E-HC3 the chat rewrite paraphrased the size span → the typed turn with the span blanked: 10 + 30", async () => {
+        const got = await mixedRoute("msn_sn3_hc3", "١٠ شركات برمجيات في مصر حجمها بين ٣ و٢٠ موظف مع ٣ مديرين لكل شركة", [HC], { ...HC_OPTS, proposalPer: 8, proposalRows: 80 });
+        expect(got.slice(0, 4)).toEqual([10, "companies", 10, 30]);
+        expect(got[4]).toBe(got[5]);
+      });
 
       const GLASSDOOR = "crawl4ai.glassdoor.company.reviews";
       /** the E-CT world, the planner proposes the companies + a child stage on `child` */
-      const countWithChild = async (id: string, child: string, childAnswer: () => ReturnType<typeof tregResult>, childParams: Record<string, unknown>, typed: string[], request: string) => {
+      const countWithChild = async (id: string, child: string, childAnswer: () => ReturnType<typeof tregResult>, childParams: Record<string, unknown>, typed: string[], request: string, o: { understanding?: unknown; auditModel?: unknown } = {}) => {
         const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: "شركات وبياناتها المتاحة", expected: 10 });
         return oldPath({
-          id, request, typed, pinConditions: true, conditions: SAID_SIZE,
+          id, request, typed, pinConditions: true, conditions: SAID_SIZE, ...(o.understanding ? { understanding: o.understanding } : {}),
           steps: [{ tool: "describe_endpoint", args: { id: ARK } }, sampleRoot, mapRoot,
             { tool: "describe_endpoint", args: { id: child } },
             { tool: "treg_call", args: { endpoint_id: child, params: childParams, why: WHY } },
@@ -1564,7 +1586,7 @@ describe("DT-20261202-size-next", () => {
               return base;
             } }],
           answers: { [ARK]: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001), [child]: childAnswer },
-          auditModel: EMPTY_AUDIT,
+          auditModel: o.auditModel ?? EMPTY_AUDIT,
         });
       };
       const conflictAsked = (w: Awaited<ReturnType<typeof oldPath>>) => w.mission.question_ar === CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR || w.events.some((e: any) => e.kind === "question" && e.message_ar === CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR);
@@ -1578,6 +1600,47 @@ describe("DT-20261202-size-next", () => {
         expect(conflictAsked(w)).toBe(true);
         expect(w.mission.status).toBe("needs_input");
         expect(w.money.ledger).toHaveLength(1);
+      });
+
+      // size-next3 (2, D-0389, CR N1): in a size context a child the planning understanding never asked for is a condition, not a stage; the card says ONCE that it is not confirmed
+      const reviewsAnswer = () => tregResult({ reviews: Array.from({ length: 5 }, (_, i) => ({ id: "r" + i, text: "تقييم مثال" })) }, 0.001);
+      /** the honest lines of the stored card (notes ∪ face lines), deduplicated */
+      const honestLines = (plan: any): string[] => [...new Set([...(plan.notes_ar ?? []), ...(plan.unconfirmed_ar ?? [])].filter((l: string) => l.includes(NOT_SURE_AR) || l === OUTAGE_LINE_AR))];
+      const approvedRows = async (w: Awaited<ReturnType<typeof oldPath>>, id: string) => {
+        expect(w.mission.status, JSON.stringify({ q: w.mission.question_ar, logs: w.logs.slice(-8) })).toBe("plan_ready");
+        const ap = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+        if (!ap.ok) throw new Error(ap.messageAr);
+        const plan = w.mission.plan as any;
+        return { plan, got: [plan.quantity?.requested ?? null, ...plan.stages.map((st: any) => st.planned_rows), (w.mission.plan_public as any).price.reserve_points, ap.reservePoints] };
+      };
+      it.runIf(REVIEWS_LANDED)("E-CT2r Count + «ويكون عندهم ٢٠٠ تقييم», the planner adds a reviews child the understanding never asked → companies only, 10 / hold 200 = approved, no question, ONE honest line (generic: the audit named nothing) (e06: 10 + 20 / 203, no line)", async () => {
+        const id = "msn_sn3_ct2";
+        const w = await countWithChild(id, GLASSDOOR, reviewsAnswer, { company: "Ark 0", limit: 5 }, [TYPED10, LATER], `${TYPED10} ${REVISION_JOINER_AR} ${LATER}`);
+        expect(conflictAsked(w)).toBe(false);
+        expect(w.logs.some((l) => l.startsWith("unasked_child_dropped"))).toBe(true);
+        const { plan, got } = await approvedRows(w, id);
+        expect(plan.stages.map((st: any) => st.key)).toEqual(["companies"]);
+        expect(got).toEqual([10, 10, 200, 200]);
+        expect(honestLines(plan)).toEqual([OUTAGE_LINE_AR]);
+      });
+      it.runIf(REVIEWS_LANDED)("E-CT2b the same with an audit that names «ويكون عندهم ٢٠٠ تقييم» → exactly ONE explicit line with the customer's words", async () => {
+        const id = "msn_sn3_ct2b";
+        const audit = async () => ({ input: { conditions: [{ quote: LATER, column: "", kind: "at_least", min: 200, max: 0 }, { quote: QUOTE, column: "", kind: "between", min: 51, max: 200 }], claim_lines: [] }, costUsd: 0 });
+        const w = await countWithChild(id, GLASSDOOR, reviewsAnswer, { company: "Ark 0", limit: 5 }, [TYPED10, LATER], `${TYPED10} ${REVISION_JOINER_AR} ${LATER}`, { auditModel: audit });
+        const { plan, got } = await approvedRows(w, id);
+        expect(plan.stages.map((st: any) => st.key)).toEqual(["companies"]);
+        expect(got).toEqual([10, 10, 200, 200]);
+        expect(honestLines(plan)).toEqual([notSureLineAr(LATER)]);
+      });
+      it.runIf(REVIEWS_LANDED)("E-CT4 counter «هات تقييمات الشركات دي»: the understanding asked a reviews child step → the reviews stage stays, nothing dropped", async () => {
+        const id = "msn_sn3_ct4";
+        const ask = "هات تقييمات الشركات دي";
+        const reviewsStep = { key: "reviews", title_ar: "تقييمات الشركات", platform: "glassdoor", capability: "glassdoor.company.reviews", parent: "companies", deliver: true, count: { total: null, per_parent: 2, all: false } };
+        const w = await countWithChild(id, GLASSDOOR, reviewsAnswer, { company: "Ark 0", limit: 5 }, [TYPED10, ask], `${TYPED10} ${REVISION_JOINER_AR} ${ask}`, { understanding: understandingOf([companiesStep, reviewsStep]) });
+        expect(w.logs.some((l) => l.startsWith("unasked_child_dropped"))).toBe(false);
+        const { plan } = await approvedRows(w, id);
+        expect(plan.stages.map((st: any) => st.key)).toEqual(["companies", "extra"]);
+        expect(plan.stages.map((st: any) => st.planned_rows)).toEqual([10, 20]);
       });
     });
 

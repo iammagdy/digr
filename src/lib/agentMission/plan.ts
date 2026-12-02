@@ -18,8 +18,9 @@ import { CONTRACT_ONLY_CLASSES, REPLY_TO_KEY, contractIssuesFor, isPlaceSource, 
 import { impersonalAr, namesRoleAr, neutralPeopleTitleAr, roleDefOf, roleLineAr, roleOfNoun, summaryWithoutAnyRoleClaimAr, summaryWithoutRoleClaimAr, type RoleKey } from "./roles";
 import { toArabicDigits } from "../arabicDigits";
 import { isPeopleNoun } from "./childSources";
-import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, bindQuantityNoun, countedQuantities, withoutNumbers, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
+import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, bindQuantityNoun, countedQuantities, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
 import { itemNounOf } from "./itemNoun";
+import { blankQuoteSpans, quotesLocated, sizeUnitOf } from "./quoteSpan";
 import { revisionChangesLatestFirst } from "./revisionText";
 import { isTextItemStage, textKeyOf } from "./contract";
 import { repliesLinesAr } from "./repliesCard";
@@ -201,7 +202,7 @@ export interface PlanLookup {
    * `numbers`: the whole numbers of those quotes; `maskedWords`: the typed turns (oldest first) with every located span of those quotes blanked (agent/src/sizeEnforce.ts maskedSizeTurns);
    * `defaultRows`: the companies planner's own no-number default (agent/src/llmPlanner/planner.ts DEFAULT_COUNT). A number of the size quote is never the customer's count of items.
    */
-  sizeCount?: { numbers: ReadonlyArray<number>; /** EXC-1: the digits of the stored size quotes only (absent: every size number) */ quoteNumbers?: ReadonlyArray<number>; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
+  sizeCount?: { numbers: ReadonlyArray<number>; /** size-next3: the stored size quotes (the customer's located words) */ quotes?: ReadonlyArray<string>; /** size-next3: the typed turns with every located quote span blanked; [] when a quote is in no typed turn */ perParentWords?: ReadonlyArray<string>; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
   /** Is this source one whose rows are contacts (a b2b_contact endpoint, the e-mail / phone parser)? */
   isContactSource?(endpointId: string): boolean;
   /** The markup and the minimum charge in force (the admin's settings); the defaults when absent. */
@@ -591,8 +592,6 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // turns with the size quote blanked out. No named typed count → no count (E2 below). A quantity answer still wins.
   const sc = lookup.sizeCount;
   const isSizeNumber = (v: number): boolean => Boolean(sc && sc.numbers.includes(v));
-  // EXC-1 (a2): the numbers the customer wrote in a stored size QUOTE (absent field: every size number, as before)
-  const quoteNumbers = new Set<number>(sc ? [...(sc.quoteNumbers ?? sc.numbers)] : []);
   const overlayMeta = endpointMetadataOverlay as Record<string, any>;
   // P0-FIX L1 (Gate 2 r2) + EX1 X1 (D-0384, money): the re-read binds ONLY against the company-size delivery stage, named by its REVIEWED catalog item noun (overlay item_noun_ar forms),
   // never by a model-written title (a title such as «…بحجم الموظفين…» made «٢٠٠ موظف» a named count) and never against a child or another root (a people child's noun «موظف» made the
@@ -653,10 +652,21 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const bound = bound0 ?? (perSourceAsk && perSourceStage >= 0 ? { index: perSourceStage, value: perSourceAsk.value * accountValuesOf(stagesIn[perSourceStage]), named: true } : null) ?? (handedStage >= 0 ? { index: handedStage, value: handed!, named: false } : null);
   let quantity: PlanQuantity | undefined;
   // what the request asks PER PARENT item (the steps that hang on another step): read by code, never by the model
-  // EXC-1 (a2, D-0388): in a size context a number of a stored size QUOTE is never a per-parent count («حجم كل شركة لا يتجاوز ٢٠٠ موظف» read as 200 people of each company): the request is read
-  // with those digit runs blanked; an answer to the agent's question is read as typed. No size context → main, byte-identical.
-  const perParentRequest = sc ? withoutNumbers(lookup.requestText ?? "", [...quoteNumbers]) : lookup.requestText ?? "";
-  const readAsks = perParentQuantities(`${perParentRequest} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
+  // size-next3 (1, D-0389, HoCR P0 on e06e7698, money): in a size context the per-parent read never sees the LOCATED size phrase (number + unit/range as ONE span, «من ٣ إلى ٢٠ موظف») and nothing else
+  // («و٣ مدير من كل شركة» stays). The request text is read with the spans blanked when it carries EVERY stored quote; when it paraphrased one (a chat rewrite «حجم كل شركة لا يتجاوز ٢٠٠ موظف»), the
+  // customer's own typed turns with the spans blanked are read instead (sizeCountOf.perParentWords; [] when a quote is in no typed turn). An unmatched rewrite alone never gives a multiplier.
+  // No size context, or no stored quotes → main, byte-identical. An answer to the agent's question is read as typed.
+  const requestTextIn = lookup.requestText ?? "";
+  const sizeQuotes = sc?.quotes ?? [];
+  const perParentRequest = !sc || sizeQuotes.length === 0 ? requestTextIn
+    : quotesLocated(requestTextIn, sizeQuotes) ? blankQuoteSpans(requestTextIn, sizeQuotes)
+    : (sc.perParentWords ?? []).join("\n");
+  // size-next3 A1 (money): the size said AGAIN outside its stored quote («ويكون الحد الأقصى ٢٠٠ موظف» in a later turn, a rewrite's own words) is never a per-parent count: an ask whose number is one of a
+  // stored quote's range numbers AND whose counted noun is that quote's own unit (the word after its last number, read from the customer's located words) is the size, not people per parent.
+  // «و٣ مدير من كل شركة» against «من ٣ إلى ٢٠ موظف» stays (another noun). No size context → no unit → nothing filtered.
+  const sizeUnits = sizeQuotes.map(sizeUnitOf).filter((u) => u.unit !== null);
+  const restatesSize = (q: { value: number; noun?: string | null; implied?: boolean }): boolean => q.implied !== true && sizeUnits.some((u) => u.numbers.includes(q.value) && sameNounStem(u.unit!, q.noun ?? ""));
+  const readAsks = perParentQuantities(`${perParentRequest} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount }).filter((q) => !restatesSize(q));
   const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
   const perParentAsks = (impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks).filter((q) => !(lookup.plannerDecidedNoPeople === true && q.implied === true));
   if (lookup.understoodPeople) {

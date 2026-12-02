@@ -226,7 +226,7 @@ describe("EXC-1 (D-0388) a2/a3/X2: a size number is never a per-parent count; a 
     const s = await seam({ title: T1, request: t, typed: [t], quotes: [AT_MOST], values: BUCKETS, child: people("aviato.companies.employees", 30, 3, "مديرين من كل شركة") });
     expect([s.requested, ...s.rows, s.cardHold]).toEqual([10, 10, 30, s.hold]);
   });
-  it("E6 counter (kills M-a2b): «و٥٠ مدير من كل شركة» with the bucket bound 50, proposal 1 per company → 10 + 500 (only QUOTE digits are blanked)", async () => {
+  it("E6 counter: «و٥٠ مدير من كل شركة» with the bucket bound 50, proposal 1 per company → 10 + 500 (only the located size span is blanked)", async () => {
     const t = "عايز ١٠ شركات برمجيات في مصر و٥٠ مدير من كل شركة والحد الأقصى ٢٠٠ موظف";
     const s = await seam({ title: T1, request: t, typed: [t], quotes: [AT_MOST], values: BUCKETS, child: people("aviato.companies.employees", 10, 1, "مديرين من كل شركة") });
     // the customer's 50 per company is read (the bucket bound 50 is not a quote digit): 10 + 500, never the proposal's 10
@@ -250,5 +250,58 @@ describe("EXC-1 (D-0388) a2/a3/X2: a size number is never a per-parent count; a 
   it("E8 documents main: NO size context → the rewrite still reads 200 per company (the a1 hand-over supplies the size context live)", async () => {
     const s = await seam({ title: T1, request: REWRITE1, child: people() });
     expect(s.rows).toEqual([10, 2000]);
+  });
+});
+
+describe("size-next3 (1, D-0389): only the LOCATED size span leaves the per-parent read; an unmatched rewrite never gives a multiplier", () => {
+  const T3 = "عايز ١٠ شركات برمجيات في مصر من ٣ إلى ٢٠ موظف، و٣ مدير من كل شركة";
+  const Q3 = "من ٣ إلى ٢٠ موظف";
+  const T1R = "عايز ١٠ شركات برمجيات في مصر من ١ إلى ٢٠ موظف، و١ مدير من كل شركة";
+  const Q1R = "من ١ إلى ٢٠ موظف";
+  const PARA3 = "١٠ شركات برمجيات في مصر حجمها بين ٣ و٢٠ موظف مع ٣ مديرين لكل شركة";
+  const MIX = ["عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"];
+  const AT_MOST = "الحد الأقصى ٢٠٠ موظف";
+  const PER_CO = "عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة، وحجم كل شركة لا يتجاوز ٢٠٠ موظف";
+  const Q_PER_CO = "حجم كل شركة لا يتجاوز ٢٠٠ موظف";
+  const REWRITE1 = "١٠ شركات برمجيات في مصر، حجم كل شركة لا يتجاوز ٢٠٠ موظف، مع مدير من كل شركة";
+  const REWRITE2 = "١٠ شركات برمجيات في مصر، ومدير من كل شركة، بحد أقصى ٢٠٠ موظف للشركة";
+  const ppl = (expected: number, per: number) => ({ title: "مديرين من كل شركة", endpoint: "aviato.companies.employees", expected, per });
+  const rowsOf = (s: Seam) => { expect(s.cardHold).toBe(s.hold); return [s.requested, ...s.rows]; };
+
+  it("N3-1 HoCR collision «من ٣ إلى ٢٠ موظف، و٣ مدير من كل شركة», proposal 1 per company → 10 + 30, displayed = held (e06: 10 + 10)", async () => {
+    expect(rowsOf(await seam({ title: T1, request: T3, typed: [T3], quotes: [Q3], child: ppl(10, 1) }))).toEqual([10, 10, 30]);
+  });
+  it("N3-2 the same with a misleading proposal of 8 per company → 10 + 30 (e06: 10 + 80)", async () => {
+    expect(rowsOf(await seam({ title: T1, request: T3, typed: [T3], quotes: [Q3], child: ppl(80, 8) }))).toEqual([10, 10, 30]);
+  });
+  it("N3-3 the range starts at 1 and «و١ مدير من كل شركة», proposal 8 → 10 + 10, the typed 10 companies kept (e06: 10 + 80)", async () => {
+    expect(rowsOf(await seam({ title: T1, request: T1R, typed: [T1R], quotes: [Q1R], child: ppl(80, 8) }))).toEqual([10, 10, 10]);
+  });
+  it("N3-3b control: the same with proposal 1 → 10 + 10", async () => {
+    expect(rowsOf(await seam({ title: T1, request: T1R, typed: [T1R], quotes: [Q1R], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
+  });
+  it("N3-4 the chat rewrite paraphrased the size span, proposal 8 → the typed turns with the span blanked: 10 + 30 (e06: 10 + 80)", async () => {
+    expect(rowsOf(await seam({ title: T1, request: PARA3, typed: [T3], quotes: [Q3], child: ppl(80, 8) }))).toEqual([10, 10, 30]);
+  });
+  it("N3-5 a rewrite that invents «٥ مديرين» never gives the multiplier: typed «ومدير من كل شركة» → 10 + 10 (e06: 10 + 50)", async () => {
+    expect(rowsOf(await seam({ title: T1, request: "١٠ شركات برمجيات في مصر و٥ مديرين من كل شركة، حجم كل شركة لا يتجاوز ٢٠٠ موظف", typed: MIX, quotes: [AT_MOST], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
+  });
+  it("N3-6 one message whose located quote has the per-company shape «حجم كل شركة لا يتجاوز ٢٠٠ موظف» → 10 + 10 (no size context: 2,000)", async () => {
+    expect(rowsOf(await seam({ title: T1, request: PER_CO, typed: [PER_CO], quotes: [Q_PER_CO], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
+    expect((await seam({ title: T1, request: PER_CO, child: ppl(10, 1) })).rows).toEqual([10, 2000]);
+  });
+  it("N3-7 the request does not carry the quote (REWRITE2), the typed turn does → the typed turn with the span blanked: 10 + 10", async () => {
+    expect(rowsOf(await seam({ title: T1, request: REWRITE2, typed: [PER_CO], quotes: [Q_PER_CO], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
+  });
+  it("N3-8 the stored quote is in NO typed turn → no word is read as a per-parent count: the proposal stands, 10 + 10, never 2,000", async () => {
+    expect(rowsOf(await seam({ title: T1, request: REWRITE1, typed: [PER_CO], quotes: [AT_MOST], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
+  });
+  it("N3-9 (A1) the size said AGAIN in a later turn, only the first is the stored quote: «ويكون الحد الأقصى ٢٠٠ موظف» is the size (its unit «موظف»), never 200 per company → 10 + 10", async () => {
+    const t = ["عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف، ومدير من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"];
+    expect(rowsOf(await seam({ title: T1, request: "١٠ شركات برمجيات في مصر حجمها من ٥١ إلى ٢٠٠ موظف ومدير من كل شركة", typed: t, quotes: ["من ٥١ لـ٢٠٠ موظف"], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
+  });
+  it("N3-10 (A1 counter) a per-company count of ANOTHER noun equal to a range number stays: «و٢٠ مدير من كل شركة» with «من ٣ إلى ٢٠ موظف» → 10 + 200", async () => {
+    const t = "عايز ١٠ شركات برمجيات في مصر من ٣ إلى ٢٠ موظف، و٢٠ مدير من كل شركة";
+    expect(rowsOf(await seam({ title: T1, request: t, typed: [t], quotes: [Q3], child: ppl(10, 1) }))).toEqual([10, 10, 200]);
   });
 });

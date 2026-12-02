@@ -13,15 +13,22 @@ describe("EXC-1 b1: a stage is a people stage only by its CATALOG capability", (
     expect(stageIsPeopleByCatalog(catalog, id)).toBe(false);
   });
 });
-describe("EXC-1 a3: sizeCountOf.quoteNumbers = the digits of the stored size quotes only", () => {
+describe("size-next3 (1): sizeCountOf.quotes / perParentWords (the typed turns with every LOCATED size-quote span blanked)", () => {
   const SZ = { key: "company_size", names: ["company_size"] };
-  it("an open bound «الحد الأقصى ٢٠٠ موظف» with the reviewed buckets → quoteNumbers [200]; numbers still carry the bounds (K1 unchanged)", () => {
+  it("an open bound «الحد الأقصى ٢٠٠ موظف» with the reviewed buckets → quotes [it]; only its span leaves the turn; numbers and refuse unchanged (K1)", () => {
     const r = sizeCountOf([{ ...SZ, said: "الحد الأقصى ٢٠٠ موظف", said_values: ["1 to 10", "11 to 50", "51 to 200"] }], ["عايز ١٠ شركات ومدير من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"])!;
-    expect(r.quoteNumbers).toEqual([200]);
+    expect(r.quotes).toEqual(["الحد الأقصى ٢٠٠ موظف"]);
+    expect(r.perParentWords[0]).toBe("عايز ١٠ شركات ومدير من كل شركة");
+    expect(r.perParentWords[1].trim()).toBe("ويكون");
     expect([...r.numbers].sort((a, b) => a - b)).toEqual([1, 10, 11, 50, 51, 200]);
     expect(r.refuse).toEqual([1, 10, 11, 50, 51, 200]);
   });
-  it("a two-number quote → quoteNumbers [51, 200]", () => {
-    expect(sizeCountOf([{ ...SZ, said: "من ٥١ لـ٢٠٠ موظف" }], ["عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف"])!.quoteNumbers).toEqual([51, 200]);
+  it("a quote located in no typed turn → perParentWords [] (no word evidence)", () => {
+    expect(sizeCountOf([{ ...SZ, said: "الحد الأقصى ٢٠٠ موظف" }], ["عايز ١٠ شركات وحجم كل شركة لا يتجاوز ٢٠٠ موظف"])!.perParentWords).toEqual([]);
+  });
+  it("«من ٣ إلى ٢٠ موظف، و٣ مدير من كل شركة»: the size span leaves, the second three stays", () => {
+    const w = sizeCountOf([{ ...SZ, said: "من ٣ إلى ٢٠ موظف" }], ["عايز ١٠ شركات برمجيات في مصر من ٣ إلى ٢٠ موظف، و٣ مدير من كل شركة"])!.perParentWords[0];
+    expect(w).not.toContain("٢٠");
+    expect(w).toContain("و٣ مدير من كل شركة");
   });
 });
