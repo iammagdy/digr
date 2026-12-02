@@ -28,6 +28,7 @@ Phase A (this doc's code part): Lead Architect, P01–P11 + P07a. Phase B (promp
   - `numbers` = the digits of EVERY stored size quote + the bounds of that condition's structured values («51 to 200» → 51, 200).
   - Only a valid quote (exactly two different positive numbers, M3) masks. A quote that swallowed the count («١٠ شركات من ٥١ لـ٢٠٠ موظف») never masks and is never size proof.
   - With no valid quote: the typed turns are re-read as they are (H1: named only, newest first), and a named count equal to a structured size bound is refused (`refuse`), since it may be the size. None left → no bound → E2.
+- **L1 (P0-FIX, Gate 2 r2).** In every E1 re-read (masked or unmasked), «named» is decided by the delivery endpoint's reviewed catalog item noun (`item_noun_ar`: singular, dual, dual_gen, plural, tamyiz), never by the model-written stage title. A title such as «شركات برمجيات بحجم الموظفين المطلوب» can no longer make «٢٠٠ موظف» a named count. An endpoint without `item_noun_ar` names nothing: no typed count is taken → E2.
   - `maskedWords` = the typed turns with every located span of those quotes blanked (spaces, same length). The span is found on the folded text by the shared digit-boundary locator and mapped back by prefix folding.
 - **E1.** A bound count equal to a size number (named or not) is re-read from the masked typed turns. Only a binding NAMED for the delivery stage counts, newest turn first (H1). None → no bound. A quantity answer still wins. In the same trigger, a per-source ask or a hand-over count equal to a size number is ignored.
 - **E2.** No bound count and a root stage's `expected_rows` equal to a size number → `DEFAULT_COUNT` 20 rows (the companies planner's own no-number default, `agent/src/llmPlanner/planner.ts:182`). No `quantity` object, no issue, no new rejection.
@@ -88,7 +89,7 @@ An undocumented kind has no entry (not capable for that kind). quickenrich has i
 - R8: `condition_inputs` evidence for icypeas and harvestapi is example-only (CTO ruling: accepted).
 - R9: S2 covers only location, industry and city. Other asked conditions (company type, founding year, revenue) have no reviewed input metadata. The card audit stays their guard.
 - R11 (FIX-1): with only a malformed size quote (it swallowed the count), a GENUINE typed count equal to a size bound («٢٠٠ شركة من ٥١ لـ٢٠٠ موظف») is refused and falls to E2 (the proposal's volume, or 20 when it is a size number): the safe side, a lower hold; the customer edits the count on the card.
-- R10 (H1): a model stage title that does not name the counted noun makes a typed count unnamed → the E2 path (expected_rows, or 20 when it is a size number). The campaign bar «quantity.requested 10 on every size run» measures it.
+- R10 (H1): **closed by L1.** The re-read no longer depends on the model's stage title: a typed «١٠ شركات» is named by the catalog noun even when the title omits it (pin P0-FIX R5).
 
 ## 7. Campaign and live numbers
 
