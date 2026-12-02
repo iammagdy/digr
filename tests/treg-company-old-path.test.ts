@@ -163,6 +163,8 @@ interface OldPathWorld {
   words?: boolean; nudge?: Parameters<typeof createFakeDriver>[0]; auditModel?: unknown; plannerOff?: boolean;
   /** D-0371: the seeded conditions file stands for the planner's own hand-over record (with the located size quote, P12; its own storing is pinned in treg-company-admission T6): the planner's rewrite of it is not applied */
   pinConditions?: boolean;
+  /** DT-20261202-size-next (P09): the customer's typed turns the worker reads (default: the request), and a catalog of this world (default: the real one) */
+  typed?: string[]; catalog?: ReturnType<typeof loadTregCatalog>;
 }
 async function oldPath(w: OldPathWorld) {
   const store = w.store ?? createMemoryStore();
@@ -190,11 +192,11 @@ async function oldPath(w: OldPathWorld) {
     : tool.name === "requested_conditions" && (w.asked !== undefined || conditionsAnswer) ? { input: w.asked !== undefined ? w.asked : conditionsAnswer, costUsd: 0 }
     : tool.name === "tool_choice" && w.toolChoice !== undefined ? { input: w.toolChoice, costUsd: 0 } : null));
   const deps = {
-    store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps, w.nudge ? { nudgeScript: w.nudge } : {}), recorder: rec.recorder, commit: rec.commit, call: call as never,
+    store, client: money.client, catalog: w.catalog ?? loadTregCatalog(), driver: createFakeDriver(w.steps, w.nudge ? { nudgeScript: w.nudge } : {}), recorder: rec.recorder, commit: rec.commit, call: call as never,
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
     models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined,
     log: (line: string) => { logs.push(line); },
-    ...(w.words ? { readMissionWords: async () => ({ current: [w.request ?? EXACT], earlier: [] }) } : {}),
+    ...(w.words || w.typed ? { readMissionWords: async () => ({ current: w.typed ?? [w.request ?? EXACT], earlier: [] }) } : {}),
     ...(w.auditModel ? { auditModel: w.auditModel } : {}),
   };
   if (w.pinConditions) { const put = store.putFile.bind(store); store.putFile = (async (mid: string, path: string, ...rest: unknown[]) => (path === REQUESTED_CONDITIONS_PATH && mid === id ? undefined : (put as any)(mid, path, ...rest))) as never; }
@@ -782,20 +784,20 @@ describe("D-0371 size enforcement", () => {
   };
   const SIZE_AUDIT = async () => ({ input: { conditions: [{ quote: QUOTE, column: "employees", kind: "between", min: 51, max: 200 }], claim_lines: [1] }, costUsd: 0.001 });
 
-  it("S2 counter + G2 pin: tomba (NOT marked: its query mode overrides filters) with query + an exact-looking filters.size → accepted at once (no send-back); the card fails closed with the honest line", async () => {
+  it("S2 counter + G2 pin: tomba (NOT marked: its query mode overrides filters) with query + an exact-looking filters.size → never proven; DT-20261202-size-next C3: ONE choice send-back naming the sources that can, then the silent stop keeps this plan; the card fails closed with the honest line", async () => {
     const tombaBoth = { query: "software companies in Egypt", filters: { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, size: { include: ["51-250"] } }, page: 1 };
     const w = await oldPath({ id: "msn_s2", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: TOMBA } }, ...sampleAndPropose(TOMBA, tombaBoth, 0, undefined, [...cols, ...columnsOf(["linkedin", "الرابط"])])], answers: { [TOMBA]: () => tregResult(companiesPage("Wide"), 0.000178) } });
-    expect(issuesOf(w).map((r) => r.ok)).toEqual([true]);
-    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([false]);
+    expect(sizeLogs(w.logs)).toEqual([expect.stringMatching(/^size_enforce_choice msn_s2 candidates=[1-3]$/), "size_enforce_fallback msn_s2"]);
     expect(w.mission.status).toBe("plan_ready");
     closed(w.mission.plan);
     expect((w.mission.plan as any).notes_ar).toContain(HONEST);
   });
 
-  it("S3 counter: 51–200 on quickenrich (its real buckets have no exact union) → accepted at once + the honest line", async () => {
+  it("S3 counter: 51–200 on quickenrich (its real buckets have no exact union) → never a range send-back; DT-20261202-size-next C3: ONE choice send-back, the silent stop keeps the plan + the honest line", async () => {
     const w = await oldPath({ id: "msn_s3", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: QUICK } }, ...sampleAndPropose(QUICK, { industry: { include: ["Software Development"] }, country_code: { include: ["EG"] } }, 0)], answers: { [QUICK]: inRange } });
-    expect(issuesOf(w).map((r) => r.ok)).toEqual([true]);
-    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(issuesOf(w).map((r) => r.ok)).toEqual([false]);
+    expect(sizeLogs(w.logs)).toEqual([expect.stringMatching(/^size_enforce_choice msn_s3 candidates=[1-3]$/), "size_enforce_fallback msn_s3"]);
     expect(w.mission.status).toBe("plan_ready");
     expect((w.mission.plan as any).notes_ar).toContain(HONEST);
   });
@@ -1021,5 +1023,216 @@ describe("D-0371 size enforcement", () => {
     expect(JSON.parse(first!).content[0].employee_count).toBe(900);
     expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
     expect(plan.notes_ar ?? []).not.toContain(HONEST);
+  });
+});
+
+/* ───────────── DT-20261202-size-next (P09): prefer a source that can apply the size, the one choice send-back, the size numbers never become the count ───────────── */
+import { cheaperSameJobMessage, sizeTaggedHits } from "../agent/src/tools";
+import { createJobCallBudget as budgetOf } from "../src/lib/server/callBudget";
+import { maskedSizeTurns } from "../agent/src/sizeEnforce";
+import { DECLARED_CONDITION_INPUTS as DECLARED_CI } from "../src/lib/treg/catalog";
+
+const ciOverride = vi.hoisted(() => ({ fn: null as null | ((id: string) => unknown) }));
+vi.mock("../src/lib/treg/catalog", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/lib/treg/catalog")>();
+  return { ...real, declaredConditionInputsOf: (id: string) => (ciOverride.fn ? ciOverride.fn(id) : real.declaredConditionInputsOf(id)) };
+});
+
+describe("DT-20261202-size-next", () => {
+  afterEach(() => { ciOverride.fn = null; });
+  const ARK = "aiark.companies.search";
+  const ICY = "icypeas.companies.search";
+  const ENRICH = "enrichlayer.companies.search";
+  const CAPABLE = [ARK, ICY, ENRICH, "predictleads.companies.discover", "harvestapi.linkedin.company.search"];
+  const QUOTE = "من ٥١ لـ٢٠٠ موظف";
+  const HONEST = notSureLineAr(QUOTE);
+  const SAID_SIZE = [CONDITIONS[0], CONDITIONS[1], { key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, said: QUOTE, said_values: ["51 to 200"] }];
+  const ARK_EXACT = { account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] }, employeeSize: { type: "RANGE", range: [{ start: 51, end: 200 }] } }, page: 0, size: 1 };
+  const TOMBA_BOTH = { query: "software companies in Egypt", filters: { industry: { include: ["software development"] }, location_country: { include: ["EG"] }, size: { include: ["51-250"] } }, page: 1 };
+  const arkPage = (employees: number[]) => ({ content: employees.map((e, i) => ({ id: `ark${i}`, name: `Ark ${i}`, domain: `ark${i}.example`, industry: "Software Development", country: "EG", employee_count: e })) });
+  const cols = columnsOf(["name", "اسم الشركة"], ["domain", "الموقع"], ["industry", "القطاع والنشاط"], ["country", "الدولة"], ["employees", "عدد الموظفين"]);
+  const T1 = "شركات البرمجيات في مصر", T2 = "شركات برمجيات بحجم الموظفين المطلوب";
+  const MT = "شركات برمجيات في مصر بحجم من ٥١ إلى ٢٠٠ موظف، عددها ١٠";
+  const TYPED10 = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
+  const sampleAndPropose = (endpoint: string, params: Record<string, unknown>, n: number, o: { title?: string; expected?: number; columns?: typeof cols } = {}) => [
+    { tool: "treg_call", args: { endpoint_id: endpoint, params, why: WHY } },
+    { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const p = inputs.${callIds(r)[n]}; const d = p.content || p.data; return (Array.isArray(d) ? d : (d && d.companies) || []).map(r => ({ id: r.id || r.company_id || r.linkedin_url, name: r.name, domain: r.domain || r.website_url, industry: r.industry, country: r.country, employees: r.employee_count || r.employees || r.company_size, linkedin: r.linkedin_url || '' }));`, files: [callIds(r)[n]] }) },
+    { tool: "propose_plan", args: (r: Parameters<typeof callIds>[0]) => ({ summary_ar: "قائمة بشركات برمجيات في مصر بحجم الموظفين المطلوب.", assumptions_ar: ["الشركات خارج نطاق حجم الموظفين المطلوب تُستبعد بعد الجلب"], stages: [{ key: "companies", title_ar: o.title ?? T1, endpoint_id: endpoint, expected_rows: o.expected ?? 25, parent_key: null, deliver: true, columns: o.columns ?? cols, measured_by: [callIds(r)[n]], yield_from: lastOutputId(r) }] }) },
+  ];
+  const resultsOf = (w: { deps: { driver: unknown } }, tool: string) => (w.deps.driver as { results: Array<{ tool: string; result: Record<string, any> }> }).results.filter((x) => x.tool === tool).map((x) => x.result);
+  const sizeLogs = (logs: string[]) => logs.filter((l) => l.startsWith("size_enforce_"));
+  const SEARCH = { tool: "catalog_search", args: { words: ["companies", "search", "software"], platform: "companies" } };
+  const withdrawn = (ids: string[]) => { const base = loadTregCatalog(); return { ...base, withdrawnIds: new Set([...(base.withdrawnIds ?? []), ...ids]) }; };
+  const tombaSteps = (extra: Parameters<typeof createFakeDriver>[0] = []): Parameters<typeof createFakeDriver>[0] => [{ tool: "describe_endpoint", args: { id: TOMBA } }, ...sampleAndPropose(TOMBA, TOMBA_BOTH, 0, { columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] }), ...extra];
+  const EMPTY_AUDIT = async () => ({ input: { conditions: [], claim_lines: [] }, costUsd: 0 });
+  const tombaAnswers = { [TOMBA]: () => tregResult(companiesPage("Wide"), 0.000178) };
+
+  it("M1 a size-capable source sampled with the exact wire + Egypt + software → no send-back; plan_ready with the wire; no honest line, no unconfirmed_ar; catalog_search lists aiark before tomba, tagged", async () => {
+    const w = await oldPath({ id: "msn_m1", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [SEARCH, { tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0)], answers: { [ARK]: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001) } });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(w.mission.status).toBe("plan_ready");
+    const plan = w.mission.plan as any;
+    expect(plan.stages[0].engine.params.account.employeeSize).toEqual({ type: "RANGE", range: [{ start: 51, end: 200 }] });
+    expect(plan.notes_ar ?? []).not.toContain(HONEST);
+    expect("unconfirmed_ar" in plan).toBe(false);
+    const hits = resultsOf(w, "catalog_search")[0].hits as Array<{ id: string; size_filter?: string }>;
+    const ids = hits.map((h) => h.id);
+    expect(ids.indexOf(ARK)).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf(ARK)).toBeLessThan(ids.indexOf(TOMBA) < 0 ? Infinity : ids.indexOf(TOMBA));
+    expect(hits.find((h) => h.id === ARK)!.size_filter).toMatch(/^applies 51–200 employees exactly with the customer's other conditions: send account\.employeeSize\.range/);
+    // every size-capable hit comes before every other hit
+    const firstOther = hits.findIndex((h) => !String(h.size_filter ?? "").startsWith("applies"));
+    expect(hits.slice(firstOther).some((h) => String(h.size_filter ?? "").startsWith("applies"))).toBe(false);
+  });
+
+  it("M2 no size-capable source available (withdrawn) + a tomba plan → no size_enforce log; neutral copy; the honest line in notes_ar AND on the face (unconfirmed_ar)", async () => {
+    const w = await oldPath({ id: "msn_m2", words: true, pinConditions: true, conditions: SAID_SIZE, catalog: withdrawn(CAPABLE), steps: tombaSteps(), answers: tombaAnswers, auditModel: EMPTY_AUDIT });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(w.mission.status).toBe("plan_ready");
+    const plan = w.mission.plan as any;
+    expect(plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
+    expect(plan.stages[0].title_ar).toBe(FALLBACK_STAGE_TITLE_AR);
+    expect(plan.notes_ar).toContain(HONEST);
+    expect(plan.unconfirmed_ar).toEqual([HONEST]);
+    expect(customerMissionView({ mission: w.mission as never, requestText: EXACT, events: [] }) as any).toBeDefined();
+  });
+
+  it("C2 aiark's reviewed inputs lack industry (the others withdrawn) → aiark is not capable: no size_enforce_choice, aiark tagged «cannot apply», the honest line", async () => {
+    ciOverride.fn = (id) => { const real = DECLARED_CI[id] ?? null; if (id !== ARK || !real) return real; const { industry: _i, ...rest } = real; return rest; };
+    const w = await oldPath({ id: "msn_c2", words: true, pinConditions: true, conditions: SAID_SIZE, catalog: withdrawn(CAPABLE.filter((id) => id !== ARK)), steps: [SEARCH, ...tombaSteps()], answers: tombaAnswers });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    const hits = resultsOf(w, "catalog_search")[0].hits as Array<{ id: string; size_filter?: string }>;
+    expect(hits.find((h) => h.id === ARK)!.size_filter).toMatch(/^cannot apply 51–200 employees/);
+    expect(w.mission.status).toBe("plan_ready");
+    expect((w.mission.plan as any).notes_ar).toContain(HONEST);
+  });
+
+  it("C3 a tomba plan with size-capable sources in the catalog → exactly ONE size_enforce_choice naming them; the identical second proposal is accepted; plan_ready, never planning_failed", async () => {
+    const [, , propose] = sampleAndPropose(TOMBA, TOMBA_BOTH, 0, { columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
+    const w = await oldPath({ id: "msn_c3", words: true, pinConditions: true, conditions: SAID_SIZE, steps: tombaSteps([propose]), answers: tombaAnswers });
+    const proposals = resultsOf(w, "propose_plan");
+    expect(proposals.map((r) => r.ok)).toEqual([false, true]);
+    const issue = String(proposals[0].issues[0]);
+    expect(issue).toContain("the customer asked for 51–200 employees and the sources of this plan cannot apply it.");
+    expect(issue).toContain(`${ARK} (size: account.employeeSize.range`);
+    expect(sizeLogs(w.logs).filter((l) => l.startsWith("size_enforce_choice"))).toHaveLength(1);
+    expect(w.mission.status).toBe("plan_ready");
+    expect(w.events.some((e: any) => e.type === "planning_failed")).toBe(false);
+    expect((w.mission.plan as any).notes_ar).toContain(HONEST);
+  });
+
+  it("C3 silent stop after the choice send-back → the kept plan at once: ONE driver invocation, zero nudges, {plan} then plan_ready", async () => {
+    const w = await oldPath({ id: "msn_c3s", words: true, pinConditions: true, conditions: SAID_SIZE, steps: tombaSteps(), nudge: [...sampleAndPropose(ARK, ARK_EXACT, 0)], answers: { ...tombaAnswers, [ARK]: () => tregResult(arkPage([57, 64]), 0.001) } });
+    expect(w.runs).toHaveBeenCalledTimes(1);
+    expect(sizeLogs(w.logs)).toEqual([expect.stringMatching(/^size_enforce_choice msn_c3s candidates=/), "size_enforce_fallback msn_c3s"]);
+    expect(w.sent).toEqual([TOMBA]);
+    const planWrites = w.updates.filter((u) => "plan" in u);
+    expect(Object.keys(planWrites[0])).toEqual(["plan"]);
+    expect(planWrites[1]).toMatchObject({ status: "plan_ready" });
+    expect((w.mission.plan as any).stages[0].endpoint_id).toBe(TOMBA);
+  });
+
+  /** a planning context for the tool units (real catalog search over the real catalog; no provider is called) */
+  const toolCtx = (o: { sizeAsk?: boolean; kinds?: Array<"location" | "industry" | "city">; catalog?: ReturnType<typeof loadTregCatalog> } = {}) => {
+    const catalog = o.catalog ?? loadTregCatalog();
+    const store = createMemoryStore();
+    const mission = newMission({ id: "msn_units", user_id: USER_ID, request_text: EXACT, status: "planning" });
+    store.missions.set(mission.id, mission);
+    const { recorder, commit } = fakeRecorder();
+    const gateway = createGateway({ store, client: {} as never, missionId: mission.id, userId: USER_ID, jobId: null, phase: "planning", access: NOT_ADMIN, catalog, budget: budgetOf({ ceilingUsd: 0.5, spentUsd: 0 }), recorder, commit, call: (async () => { throw new Error("no provider call in a unit"); }) as never, token: "fake", defaultPurpose: EXACT, counter: { seq: 0 }, priorCalls: [] });
+    const ctx: ToolContext = { phase: "planning", mission, plan: null, store, gateway, catalog, access: NOT_ADMIN, state: newRunState(), ...(o.sizeAsk ? { sizeAsk: { quote: QUOTE, min: 51, max: 200 } } : {}), ...(o.kinds ? { sizeKinds: o.kinds } : {}) } as ToolContext;
+    return ctx;
+  };
+  const search = async (ctx: ToolContext, args: Record<string, unknown> = SEARCH.args) => (await buildTools(ctx).find((t) => t.name === "catalog_search")!.handler(args)) as { hits: Array<{ id: string; size_filter?: string }> };
+
+  it("L-12 (F-N1) the only size-capable source ranked far below the shown slice (default 8) → lifted into it, first, tagged; state.ranking[0] is it", async () => {
+    const catalog = withdrawn(CAPABLE.filter((id) => id !== ENRICH));
+    const plain = await search(toolCtx({ catalog }), { ...SEARCH.args, limit: 10 });
+    expect(plain.hits.map((h) => h.id)).not.toContain(ENRICH);
+    const ctx = toolCtx({ catalog, sizeAsk: true, kinds: ["location", "industry"] });
+    const lifted = await search(ctx);
+    expect(lifted.hits).toHaveLength(8);
+    expect(lifted.hits[0].id).toBe(ENRICH);
+    expect(lifted.hits[0].size_filter).toMatch(/^applies 51–200 employees exactly .*employee_count_min = "51", employee_count_max = "200"$/);
+    expect(ctx.state.ranking?.[0]).toBe(ENRICH);
+  });
+
+  it("C1 no size asked → the catalog_search result is identical with or without size kinds, and no hit carries size_filter; sizeTaggedHits returns the list as it is", async () => {
+    const a = await search(toolCtx());
+    const b = await search(toolCtx({ kinds: ["location", "industry"] }));
+    expect(b).toEqual(a);
+    expect(JSON.stringify(a)).not.toContain("size_filter");
+    const hits = [{ id: ARK, view: { id: ARK } }, { id: TOMBA, view: { id: TOMBA } }];
+    expect(sizeTaggedHits({ catalog: loadTregCatalog() }, hits)).toEqual(hits);
+  });
+
+  it("C1 end to end: a mission with no size condition → no size_enforce log, no size_filter in the search, no unconfirmed_ar", async () => {
+    const w = await oldPath({ id: "msn_c1", request: "عايز ٢٥ شركة برمجيات في مصر", words: true, pinConditions: true, conditions: [CONDITIONS[0], CONDITIONS[1]], steps: [SEARCH, ...tombaSteps()], answers: tombaAnswers });
+    expect(sizeLogs(w.logs)).toEqual([]);
+    expect(JSON.stringify(resultsOf(w, "catalog_search"))).not.toContain("size_filter");
+    expect("unconfirmed_ar" in (w.mission.plan as any)).toBe(false);
+  });
+
+  const cheaperCtx = (o: { sizeAsk: boolean; catalog?: ReturnType<typeof loadTregCatalog> }) => ({ ...toolCtx({ sizeAsk: o.sizeAsk, kinds: ["location", "industry"], catalog: o.catalog ?? withdrawn([ARK]) }), stats: new Map(), now: Date.parse("2026-12-02T10:00:00Z") });
+  it("X-1 (F-N2) size asked, the chosen source can apply it, a cheaper untried source cannot → not refused", () => {
+    expect(cheaperSameJobMessage(cheaperCtx({ sizeAsk: true }), ICY, "", undefined).refusal).toBeNull();
+  });
+  it("X-2 (F-N2) size asked, the chosen source cannot apply it, a cheaper untried source → refused as main", () => {
+    const got = cheaperSameJobMessage(cheaperCtx({ sizeAsk: true }), "aviato.companies.search", "", undefined).refusal;
+    expect(got).not.toBeNull();
+    expect(got).toBe(cheaperSameJobMessage(cheaperCtx({ sizeAsk: false }), "aviato.companies.search", "", undefined).refusal);
+  });
+  it("X-3 (F-N2, C1) no size asked, the chosen source is size-capable, a cheaper untried source → refused as main", () => {
+    expect(cheaperSameJobMessage(cheaperCtx({ sizeAsk: false }), ICY, "", undefined).refusal).toContain(TOMBA);
+  });
+
+  /** E1 end to end (the SZ-1 mission): approve on the fake money client and execute with 30 in-range rows */
+  const e1World = async (id: string, title: string) => {
+    let calls = 0;
+    const answers: Record<string, () => TregCallResult> = { [ARK]: () => tregResult(arkPage(calls++ === 0 ? [57, 64, 120, 88, 150] : Array.from({ length: 30 }, (_, i) => 60 + i)), 0.001) };
+    const w = await oldPath({ id, request: MT, typed: [TYPED10], pinConditions: true, conditions: SAID_SIZE, steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0, { title, expected: 25 })], answers });
+    return { w, answers };
+  };
+  it.each([["T1", T1], ["T2", T2]])("M3-w (E1, %s) the SZ-1 mission (rewrite «… ٢٠٠ موظف، عددها ١٠», typed 10) → 10 rows / hold 200; executed: 10 delivered, charged within the hold, no debit before approval", async (label, title) => {
+    const id = `msn_m3w_${label}`;
+    const { w } = await e1World(id, title);
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    const plan = w.mission.plan as any;
+    expect(plan.quantity?.requested).toBe(10);
+    expect(plan.stages[0].planned_rows).toBe(10);
+    expect(plan.price.reservePoints).toBe(200);
+    expect(w.money.ledger).toHaveLength(1);
+    const approval = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    expect(approval.reservePoints).toBe(200);
+    await w.store.updateMission(id, { status: "approved", job_id: approval.jobId, quote_id: approval.quoteId, reserved_points: approval.reservePoints, unit_price_points: approval.unitPricePoints });
+    w.money.bindDeliveryMissions({ get: (mid) => w.store.missions.get(mid), park: (mid, due) => Object.assign(w.store.missions.get(mid)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const claimed = await w.store.claimMission(`worker-${id}`, 120);
+    if (!claimed) throw new Error("worker did not claim");
+    await runExecution(w.deps as never, claimed);
+    const done = (await w.store.getMission(id))!;
+    expect(done.delivered_units).toBe(10);
+    const expected = settlementCharge({ deliveredUnits: 10, unitPricePoints: approval.unitPricePoints, reservedPoints: approval.reservePoints }).chargedPoints;
+    expect(done.charged_points).toBe(expected);
+    expect(expected).toBeLessThanOrEqual(approval.reservePoints);
+    const kinds = w.money.ledger.map((r) => `${r.type}:${r.delta}`);
+    expect(kinds).toEqual(["topup:100000", "reserve:-200", "release:200", `charge:${-expected}`]);
+  });
+
+  it("M3-e2 (E2) typed with no count («من ٥١ إلى ٢٠٠ موظف» form) + a proposal of 200 rows → plan_ready at 20 rows, no quantity, no size_enforce log; reserve == the same world's no-size run at 20", async () => {
+    const typed = "عايز شركات برمجيات في مصر من ٥١ إلى ٢٠٠ موظف";
+    const quote = "من ٥١ إلى ٢٠٠ موظف";
+    const conditions = [CONDITIONS[0], CONDITIONS[1], { ...SAID_SIZE[2], said: quote }];
+    const answers = { [ARK]: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001) };
+    const w = await oldPath({ id: "msn_m3e2", request: typed, typed: [typed], pinConditions: true, conditions, steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0, { expected: 200 })], answers });
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    expect(sizeLogs(w.logs)).toEqual([]);
+    const plan = w.mission.plan as any;
+    expect(plan.quantity).toBeUndefined();
+    expect(plan.stages[0].planned_rows).toBe(20);
+    const ns = await oldPath({ id: "msn_m3e2_ns", request: "عايز شركات برمجيات في مصر", words: true, pinConditions: true, conditions: [CONDITIONS[0], CONDITIONS[1]], steps: [{ tool: "describe_endpoint", args: { id: ARK } }, ...sampleAndPropose(ARK, ARK_EXACT, 0, { expected: 20 })], answers });
+    expect(ns.mission.status).toBe("plan_ready");
+    expect(plan.price.reservePoints).toBe((ns.mission.plan as any).price.reservePoints);
+    expect(maskedSizeTurns([typed], [quote])[0].trim()).toBe("عايز شركات برمجيات في مصر");
   });
 });
