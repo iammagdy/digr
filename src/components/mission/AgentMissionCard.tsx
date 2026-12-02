@@ -385,6 +385,10 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
     ...v.priceFacts.filter((f) => !f.labelAr.includes("حجز")).map((f) => ({ labelAr: f.labelAr === "السعر حتى" ? "أقصى سعر" : f.labelAr === "الوقت المتوقع" ? "الوقت" : f.labelAr, valueAr: f.valueAr })),
   ];
   const caveats = v.notesAr;
+  const [conditionsExpanded, setConditionsExpanded] = useState(false);
+  const unconfirmedConditions = v.unconfirmedConditionsAr ?? [];
+  const visibleConditions = conditionsExpanded ? unconfirmedConditions : unconfirmedConditions.slice(0, 2);
+  const hiddenConditionsCount = unconfirmedConditions.length - visibleConditions.length;
   // THE NEWEST TWO ROWS the live sheet has read (a real text, one line each); none before the sheet has answered
   const headersOf = live?.sheets?.[0]?.headers ?? [];
   const snippets: Snippet[] = (liveProgress ? live?.window?.rows ?? [] : []).slice(-2).reverse().map((r) => {
@@ -455,6 +459,46 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
           <p className="m-0 text-[12px] font-semibold text-ink">خطوة لم تُضَف إلى الخطة</p>
           <ul className="m-0 mt-0.5 list-disc pe-4 text-[13px] leading-[1.75] text-ink">{v.unservedAr.map((a) => <li key={a}>{a}</li>)}</ul>
           <p className="m-0 mt-1 text-[12px] leading-[1.75] text-ink2" data-testid="agent-unserved-choice">{UNSERVED_CHOICE_AR}</p>
+        </div>
+      ) : null}
+
+      {planShown && !approving && unconfirmedConditions.length > 0 ? (
+        <div
+          className="rounded-[12px] border px-3 py-2.5"
+          style={{
+            borderColor: "color-mix(in oklab, var(--gold) 45%, var(--ln2))",
+            background: "color-mix(in oklab, var(--gold) 10%, var(--sf2))",
+          }}
+          role="note"
+          aria-label="تنبيه حول شروط الطلب"
+          data-testid="agent-unconfirmed-conditions"
+        >
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {visibleConditions.map((line) => (
+              <li key={line} className="flex items-start gap-2 text-[13px] font-medium leading-[1.8] text-ink">
+                <span
+                  aria-hidden="true"
+                  className="mt-[0.2em] inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
+                  style={{ background: "color-mix(in oklab, var(--gold) 22%, transparent)", color: "var(--goldT)" }}
+                >
+                  !
+                </span>
+                <span className="min-w-0 flex-1 break-words">{line}</span>
+              </li>
+            ))}
+          </ul>
+          {unconfirmedConditions.length > 2 ? (
+            <button
+              type="button"
+              className="mt-1 min-h-11 cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold focus-visible:outline-2"
+              style={{ color: "var(--goldT)" }}
+              aria-expanded={conditionsExpanded}
+              onClick={() => setConditionsExpanded((prev) => !prev)}
+              data-testid="agent-unconfirmed-conditions-toggle"
+            >
+              {conditionsExpanded ? "أخفِ" : `عرض باقي الشروط (${toArabicDigits(hiddenConditionsCount)})`}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
