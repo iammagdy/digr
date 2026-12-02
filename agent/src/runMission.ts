@@ -10,7 +10,7 @@ import type { CallRecorder, FetchFn } from "../../src/lib/server/multiProvider/a
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import type { commitTregSpend } from "../../src/lib/server/tregCallRecord";
 import { declaredSizeInputOf, type TregCatalog } from "../../src/lib/treg/catalog";
-import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeSampleFilesOf } from "./sizeEnforce";
+import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeCountOf, sizeKindsOf, sizeSampleFilesOf } from "./sizeEnforce";
 import type { AccountAccess } from "../../src/lib/treg/dataPolicy";
 import {
   AGENT_ERROR_REQUEUES_MAX, AGENT_EXECUTION_LLM_BUDGET_FLOOR_USD, AGENT_EXECUTION_LLM_BUDGET_SHARE, AGENT_MEMORY_REQUEUES_MAX, AGENT_PHASE_STARTS_MAX, AGENT_RESTART_REQUEUES_MAX, AGENT_EXECUTION_MAX_TURNS, AGENT_EXECUTION_WALL_MS, AGENT_PLANNING_LLM_BUDGET_USD,
@@ -1166,12 +1166,16 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // D-0308 R3: the planner PROVED a company-only request (no people ask, no people step, no explicit per-company people number in the customer's words)
   // D-0364 R2: the customer's own retry answer («نحاول تاني») asks for the people again: company-only intent never applies on it
   const companyOnlyIntent = plannerRan && !isRecoveryRetry && companyOnlyIntentOf(plannerUnderstanding, askedTextOf(planMission));
-  const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery)}` : "") + retryGuidance;
   // D-0371 A2: the customer's size range, ONLY from the located quote of the one size condition the planner stored with its hand-over (planner off: nothing is read)
   const sizeConditions = plannerRan ? await readRequestedConditions(store, mission.id) : [];
   const sizeWords = sizeConditions.length > 0 && deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
   const sizeAsk = sizeConditions.length > 0 ? sizeAskOf(sizeConditions, saidOfMission(mission, sizeWords)) : null;
-  const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
+  // DT-20261202-size-next (S7, E1/E2/H1, M3): the size numbers never become the count; (S2) the other condition kinds a size source must also take
+  const sizeCount = sizeConditions.length > 0 ? sizeCountOf(sizeConditions, sizeWords?.current) : null;
+  if (sizeConditions.length > 0 && !sizeCount && sizeAskedIn(sizeConditions) && sizeConditions.some((c) => typeof c.said === "string" && c.said.trim() !== "") && !(sizeWords?.current?.length)) deps.log?.(`size_count_unread ${mission.id}`);
+  const sizeKinds = sizeAsk ? sizeKindsOf(sizeConditions) : [];
+  const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery)}` : "") + retryGuidance;
+  const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk, sizeKinds } : {}), ...(sizeCount ? { sizeCount } : {}), redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
   if (socialRedesignActive(ctx) && !mission.answer_text) {
