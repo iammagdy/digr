@@ -12,10 +12,10 @@ import { bindCompanySteps, withContractColumns } from "../../src/lib/agentMissio
 import { describeAgentSource, isAgentSourceId, searchAgentSources, SESSION_RESTRICTED_SOURCES, WEB_SOURCES, PARSERS, type ParserName, WEB_PROVIDERS, type WebProvider } from "../../src/lib/agentMission/sources";
 import { usableSearchProvider, webSourceAvailable, type WebAvailability } from "../../src/lib/agentMission/webAvailability";
 import { smallChildPlanningSampleParams } from "../../src/lib/agentMission/pageLimit";
-import { sizeProofOf, sizeRangeIssue, validateAndPricePlan, type PricedPlan, type RecordedCall, type SavedEndpointCallDetail } from "../../src/lib/agentMission/plan";
+import { deliveryRecipesOf, sizeCapableFor, sizeChoiceIssue, sizeProofOf, sizeRangeIssue, sizeWireFor, validateAndPricePlan, type AskedKind, type SizeWireEntry, type PricedPlan, type RecordedCall, type SavedEndpointCallDetail } from "../../src/lib/agentMission/plan";
 import { checkCustomerText } from "../../src/lib/agentMission/text";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
-import { declaredSizeInputOf, isSellable, type CatalogEndpoint, type TregCatalog } from "../../src/lib/treg/catalog";
+import { DECLARED_SIZE_INPUTS, declaredConditionInputsOf, declaredSizeInputOf, endpointCostUsd, isSellable, type CatalogEndpoint, type TregCatalog } from "../../src/lib/treg/catalog";
 import type { SizeAsk } from "./sizeEnforce";
 import { validateInputShape } from "../../src/lib/treg/inputShape";
 export { validateInputShape };
@@ -150,6 +150,10 @@ export interface ToolContext {
   plannerUnderstanding?: GiveUpUnderstandingInput | null;
   /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
   sizeAsk?: SizeAsk;
+  /** DT-20261202-size-next (S7, E1/E2): what the plan check needs to keep a size number out of the count (agent/src/sizeEnforce.ts sizeCountOf); absent: main's count reading. */
+  sizeCount?: { numbers: number[]; maskedWords: string[]; defaultRows: number };
+  /** DT-20261202-size-next (S2): the other condition kinds the customer asked (place, industry, city), read from the stored condition keys; a size source must take them all. */
+  sizeKinds?: AskedKind[];
   /**
    * DT-20261128-treg-company-tools PR-5 (D-0306 B2, D-0308 R3): PROVEN company-only intent: the planner ran, its understanding has no people ask and no standalone or child people step, and the existing
    * parser finds no explicit per-company people number in the customer's words (companyOnlyIntentOf). Only then are the people sources (the catalog's people tools AND the direct people search) refused before
@@ -334,6 +338,7 @@ function createPlanCoordinator(ctx: ToolContext) {
     })();
     const makeLookup = (evMap: Map<string, string | null>) => ({
       ...(noRelevance ? { noRelevance: true } : {}),
+      ...(ctx.sizeCount ? { sizeCount: ctx.sizeCount } : {}),
       ...(peopleEstimate && !proposalCompaniesOnlyAfterAnswer ? { peopleEstimate } : {}),
       call: (id: string): RecordedCall | null => {
         const row = currentCalls.find((c) => c.id === `${mission.id}:${id}`);
@@ -467,6 +472,29 @@ function createPlanCoordinator(ctx: ToolContext) {
           ctx.log?.(`size_enforce_reject ${mission.id} recipes=${sizeProofOf(finalized.stages, ctx.sizeAsk, declaredSizeInputOf).missing.length}`);
           return { ok: false, issues: [issue], sizeOnly: true };
         }
+        // DT-20261202-size-next (S1/S3): the plan's sources cannot apply the size and the catalog has sources that can (with the customer's other conditions): the SAME one send-back names them; the plan is kept
+        if (!sizeProofOf(finalized.stages, ctx.sizeAsk, declaredSizeInputOf).proven) {
+          const recipes = deliveryRecipesOf(finalized.stages);
+          const inPlan = new Set(recipes.map((r) => r.endpointId));
+          const caps = new Set(recipes.filter((r) => !sizeCapableHere(ctx, r.endpointId)).map((r) => ctx.catalog.byId.get(r.endpointId)?.capability).filter((c): c is string => Boolean(c)));
+          const ask = ctx.sizeAsk;
+          const candidates = [...ctx.catalog.byId.values()]
+            .filter((e) => caps.has(String(e.capability ?? "")) && !inPlan.has(e.id) && isSellable(e.id, ctx.catalog) && !blockedEndpointReason(e.id) && policyVerdict(e.id, ctx.access).allowed && sizeCapableHere(ctx, e.id))
+            .sort((a, b) => (endpointCostUsd(a) ?? Infinity) - (endpointCostUsd(b) ?? Infinity) || a.id.localeCompare(b.id))
+            .slice(0, 3)
+            .map((e) => {
+              const inputs = declaredConditionInputsOf(e.id) ?? {};
+              const asked = Object.fromEntries((ctx.sizeKinds ?? []).filter((k) => inputs[k]).map((k) => [k, { path: inputs[k]!.path }]));
+              return { id: e.id, wire: sizeWireFor(declaredSizeInputOf(e.id)!, ask)!, inputs: asked };
+            });
+          const choice = sizeChoiceIssue(ask, candidates);
+          if (choice) {
+            state.sizeRejected = true;
+            state.sizeFallbackPlan = finalized;
+            ctx.log?.(`size_enforce_choice ${mission.id} candidates=${candidates.length}`);
+            return { ok: false, issues: [choice], sizeOnly: true };
+          }
+        }
       }
       if (options.persist !== false) {
         state.proposedPlan = finalized;
@@ -584,15 +612,42 @@ export function cheapestFirstMessage(state: RunState, id: string, why: unknown):
 /** What a recorded reason for skipping a cheaper source looks like: a known word (`wrong_data`, `missing_input`, `too_few_rows`, `known_failing`, `other`), as the planner gives it in `skip`. */
 const skipReasonOf = (v: unknown): string | null => { const t = String(v ?? "").trim().toLowerCase(); return (SKIP_REASONS as readonly string[]).includes(t) ? t : t.length >= 8 ? "other" : null; };
 
+/** DT-20261202-size-next (S1/S2): whether a source can REALLY apply the customer's size for this ask (reviewed size marker with the exact wire + reviewed inputs for every other asked kind). False when no size was asked. */
+export const sizeCapableHere = (ctx: Pick<ToolContext, "sizeAsk" | "sizeKinds">, id: string): boolean =>
+  Boolean(ctx.sizeAsk) && sizeCapableFor(id, ctx.sizeAsk!, ctx.sizeKinds ?? [], declaredSizeInputOf, declaredConditionInputsOf);
+
+const wireLine = (wire: ReadonlyArray<SizeWireEntry>): string => wire.map((w) => `${w.path.join(".")} = ${JSON.stringify(w.value)}`).join(", ");
+
+/**
+ * DT-20261202-size-next (S1, F-N1): with a size asked, every catalog hit that can carry a size marker (its own, or one of its capability) says whether it can apply the customer's range, and the sources
+ * that can (with the customer's other conditions) move ahead of the others, in their price order, on the FULL ranked list before the shown slice. No size asked: the list is returned as it is.
+ */
+export function sizeTaggedHits<T extends { id: string; view: Record<string, any> }>(ctx: Pick<ToolContext, "sizeAsk" | "sizeKinds" | "catalog">, hits: ReadonlyArray<T>): T[] {
+  if (!ctx.sizeAsk) return [...hits];
+  const { min, max } = ctx.sizeAsk;
+  const markedCapabilities = new Set(Object.keys(DECLARED_SIZE_INPUTS).map((id) => ctx.catalog.byId.get(id)?.capability).filter((c): c is string => Boolean(c)));
+  const tagged = hits.map((h) => {
+    const marker = declaredSizeInputOf(h.id);
+    if (!marker && !markedCapabilities.has(String(ctx.catalog.byId.get(h.id)?.capability ?? ""))) return { hit: h, capable: false };
+    const capable = sizeCapableHere(ctx, h.id);
+    const wire = capable && marker ? sizeWireFor(marker, { min, max }) : null;
+    const size_filter = capable && wire ? `applies ${min}–${max} employees exactly with the customer's other conditions: send ${wireLine(wire)}` : `cannot apply ${min}–${max} employees here (the card will tell the customer the size is not guaranteed)`;
+    return { hit: { ...h, view: { ...h.view, size_filter } }, capable };
+  });
+  return [...tagged.filter((t) => t.capable), ...tagged.filter((t) => !t.capable)].map((t) => t.hit);
+}
+
 /**
  * THE SAME JOB, CHEAPER (planning): the sources of the catalog that do the same job as the one chosen (the same capability) and rank clearly cheaper by expected cost per delivered item, whatever the planner's last search listed.
  * Each one not yet tried must be sampled first or skipped with a recorded reason (`skip` {id: reason}, or a `why` of at least eight characters for the choice as a whole); a source skipped for its health is not asked about.
  * Returns the refusal sentence, or null; the skips it accepts are kept in the run's state and returned for the call log.
  */
-export function cheaperSameJobMessage(ctx: Pick<ToolContext, "catalog" | "access" | "stats" | "now" | "state" | "phase">, id: string, why: unknown, skip: unknown): { refusal: string | null; recorded: string } {
+export function cheaperSameJobMessage(ctx: Pick<ToolContext, "catalog" | "access" | "stats" | "now" | "state" | "phase" | "sizeAsk" | "sizeKinds">, id: string, why: unknown, skip: unknown): { refusal: string | null; recorded: string } {
   if (ctx.phase !== "planning") return { refusal: null, recorded: "" };
   const allowed = (x: string): boolean => policyVerdict(x, ctx.access).allowed && !blockedEndpointReason(x) && isSellable(x, ctx.catalog);
-  const all = cheaperAlternatives(id, ctx.catalog, ctx.stats ?? new Map(), ctx.now ?? Date.now(), allowed);
+  const cheaper = cheaperAlternatives(id, ctx.catalog, ctx.stats ?? new Map(), ctx.now ?? Date.now(), allowed);
+  // DT-20261202-size-next (S1): a chosen source that can apply the customer's size is not refused for a cheaper one that cannot
+  const all = ctx.sizeAsk && sizeCapableHere(ctx, id) ? cheaper.filter((r) => sizeCapableHere(ctx, r.id)) : cheaper;
   // ONE EMPTY ANSWER IS NOT A VERDICT ON A SOURCE: a cheaper source that gave nothing for a single input (one post, one page) is asked once more with another item before a source many times dearer is bought
   // (live: the comments of a Facebook video were bought at 0.02952 a call after one cheaper source (0.00188) answered empty for one reel; the same source gave ten comments for every other post)
   const emptyOnce = all.filter((r) => ctx.state.tried.has(r.id) && r.cheaperBy >= EMPTY_ONCE_FACTOR && (() => { const s = ctx.state.samples.get(r.id) ?? []; return s.length > 0 && s.every((x) => x.rows === 0) && new Set(s.map((x) => x.key)).size === 1; })());
@@ -862,7 +917,8 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           for (const m of merged) { const gives = givesOf.get(m.id); if (gives) m.view = { ...m.view, person_gives: gives }; }
           merged.sort((x, y) => (givesOf.has(x.id) ? identifierTier(givesOf.get(x.id)!) : 3) - (givesOf.has(y.id) ? identifierTier(givesOf.get(y.id)!) : 3) || x.effective - y.effective || x.id.localeCompare(y.id));
         }
-        const ordered = applyReverseOrder(merged, (x) => x.id);
+        // DT-20261202-size-next (F-N1): the size tag and lift run on the FULL ranked list, before the shown slice (no size asked: unchanged)
+        const ordered = sizeTaggedHits(ctx, applyReverseOrder(merged, (x) => x.id));
         const top: Array<Record<string, any>> = ordered.slice(0, limit).map((m, i) => ({ ...m.view, rank: i + 1, ...(SESSION_RESTRICTED_SOURCES[m.id] ? { limit_note: SESSION_RESTRICTED_SOURCES[m.id].message } : {}) }));
         state.ranking = top.map((h) => String(h.id));
         return { ok: true, restrictedTop: found.restrictedTop, hidden: found.hidden, hits: top, ...(skippedForHealth.length ? { skipped_for_health: skippedForHealth.slice(0, 10), skipped_note: "these sources failed on their configuration or inputs in recent calls and are not offered for now" } : {}), note: "ranked by code, cheapest first by EXPECTED COST PER DELIVERED ITEM (measured where earlier calls recorded it); sample in this order. A source below one you have not tried is refused unless you give a reason: `skip` {sourceId: wrong_data | missing_input | too_few_rows | known_failing | other} or `why` (kept in the admin's trace). A third sample of one source is refused" };
