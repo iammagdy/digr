@@ -397,12 +397,13 @@ async function conversationCustomerWords(sb: any, input: AgentChatTurnInput, con
               if (!next || next.role !== "assistant" || next.plan?.agentMissionId !== continues) { clean = false; break; }
             }
           }
-          const between = clean ? betweenRows.filter((r: any) => r.role === "user").map((r: any) => String(r.content_ar ?? "")) : [];
+          const between = submittedIdx >= 0 && clean ? betweenRows.filter((r: any) => r.role === "user").map((r: any) => String(r.content_ar ?? "")) : [];
           const continued = continuedCustomerWords(prior, between, input.message);
           if (continued) return continued;
         }
       }
-    } catch { /* fall back to old boundary */ }
+    } catch { /* fall back to submitted turn alone */ }
+    return alone;
   }
   try {
     const { data, error } = await sb.from("messages").select("id,role,user_id,content_ar,plan,created_at").eq("conversation_id", input.conversationId).order("created_at", { ascending: false }).limit(24);

@@ -290,4 +290,97 @@ describe("DT-20261202-size-next2 RC2: authenticated continuation of customerWord
     const cardNew = db.rows("messages").find((m: any) => m.id === "a_cur");
     expect(cardNew.plan.customerWords).toEqual(["عايز ١٠ شركات", "وفي القاهرة"]);
   });
+
+  it("P0 (Gate 2 r1): words-less A + newer pending B row «عايز ٢٠٠ شركة عقارات» never imports B (20 rows / hold 200, control matches)", async () => {
+    const runCase = async (withNewerB: boolean) => {
+      const db: any = createMemoryDb();
+      db.seed("conversations", [{ id: "conv1", user_id: "u1", title: "محادثة", status: "active" }]);
+      db.seed("profiles", [{ id: "u1", email: "a@example.com" }]);
+      db.seed("missions", [
+        { id: "msn_aaaaaaaaaaaaaaaaaaaa", user_id: "u1", status: "plan_ready", request_text: "عايز شركات برمجيات من ٥١ لـ٢٠٠ موظف", created_at: "2026-12-02T10:00:00.000Z" },
+      ]);
+      const msgs: any[] = [
+        { id: "m1", conversation_id: "conv1", user_id: "u1", role: "user", content_ar: "عايز شركات برمجيات من ٥١ لـ٢٠٠ موظف", created_at: "2026-12-02T10:00:00.000Z" },
+        // Legacy/answer-only A card with NO customerWords
+        { id: "m2", conversation_id: "conv1", user_id: "u1", role: "assistant", content_ar: "A", plan: { agentMissionId: "msn_aaaaaaaaaaaaaaaaaaaa" }, created_at: "2026-12-02T10:00:01.000Z" },
+        { id: "u_cur", conversation_id: "conv1", user_id: "u1", role: "user", content_ar: "ويكون عندهم موقع", created_at: "2026-12-02T10:00:02.000Z" },
+        { id: "a_cur", conversation_id: "conv1", user_id: "u1", role: "assistant", content_ar: "", created_at: "2026-12-02T10:00:03.000Z" },
+      ];
+      if (withNewerB) {
+        msgs.push({ id: "u_later_b", conversation_id: "conv1", user_id: "u1", role: "user", content_ar: "عايز ٢٠٠ شركة عقارات", created_at: "2026-12-02T10:00:04.000Z" });
+      }
+      db.seed("messages", msgs);
+      setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "edit_of_open_request" }) }).call);
+      const r = await agentChatTurn({
+        sb: db,
+        userId: "u1",
+        conversationId: "conv1",
+        userMsgId: "u_cur",
+        assistantMsgId: "a_cur",
+        message: "ويكون عندهم موقع",
+      });
+      expect(r.ok).toBe(true);
+      const cardNew = db.rows("messages").find((m: any) => m.id === "a_cur");
+      expect(cardNew.plan.customerWords).toEqual(["ويكون عندهم موقع"]);
+      expect(cardNew.plan.customerWords.join(" ")).not.toContain("٢٠٠");
+
+      const lookup: PlanLookup = {
+        call: () => ({ id: "call_0001", endpointId: "tomba.companies.search.reveal", ok: true, costUsd: 0.001, rows: 10, params: {} }),
+        evidenceText: () => "1 https://acme.example Acme EG",
+        endpointAllowed: () => true,
+        requestText: "عايز شركات برمجيات من ٥١ لـ٢٠٠ موظف",
+        sizeCount: sizeCountOf([{ key: "company_size", names: [], values: ["51 to 200"], said: "من ٥١ لـ٢٠٠ موظف" }], cardNew.plan.customerWords) ?? undefined,
+      };
+      const checked = validateAndPricePlan({
+        summary_ar: "شركات برمجيات.",
+        stages: [{
+          key: "companies",
+          title_ar: "شركات برمجيات",
+          endpoint_id: "tomba.companies.search.reveal",
+          expected_rows: 20,
+          parent_key: null,
+          deliver: true,
+          columns: [{ key: "name", title_ar: "الاسم" }, { key: "website", title_ar: "الموقع" }, { key: "country", title_ar: "الدولة" }],
+          sample_rows: [{ id: "1", name: "Acme", website: "https://acme.example", country: "EG" }],
+          measured_by: ["call_0001"],
+        }],
+      }, lookup);
+      expect(checked.ok, JSON.stringify(checked)).toBe(true);
+      if (checked.ok) {
+        expect(checked.plan.stages[0].planned_rows).toBe(20);
+        expect(checked.plan.quantity).toBeUndefined();
+        expect(checked.plan.price.reservePoints).toBe(200);
+      }
+    };
+    await runCase(true);
+    await runCase(false);
+  });
+
+  it("P0 rule 2: when submitted user row is missing, authenticated A inherits prior words only without appending intervening rows", async () => {
+    const db: any = createMemoryDb();
+    db.seed("conversations", [{ id: "conv1", user_id: "u1", title: "محادثة", status: "active" }]);
+    db.seed("profiles", [{ id: "u1", email: "a@example.com" }]);
+    db.seed("missions", [
+      { id: "msn_aaaaaaaaaaaaaaaaaaaa", user_id: "u1", status: "plan_ready", request_text: "عايز ١٠ شركات", created_at: "2026-12-02T10:00:00.000Z" },
+    ]);
+    db.seed("messages", [
+      { id: "m1", conversation_id: "conv1", user_id: "u1", role: "user", content_ar: "عايز ١٠ شركات", created_at: "2026-12-02T10:00:00.000Z" },
+      { id: "m2", conversation_id: "conv1", user_id: "u1", role: "assistant", content_ar: "A", plan: { agentMissionId: "msn_aaaaaaaaaaaaaaaaaaaa", customerWords: ["عايز ١٠ شركات"] }, created_at: "2026-12-02T10:00:01.000Z" },
+      { id: "m3", conversation_id: "conv1", user_id: "u1", role: "user", content_ar: "ومن القاهرة بس", created_at: "2026-12-02T10:00:02.000Z" },
+      { id: "m4", conversation_id: "conv1", user_id: "u1", role: "assistant", content_ar: "تم تسجيل إجابتك", plan: { agentMissionId: "msn_aaaaaaaaaaaaaaaaaaaa" }, created_at: "2026-12-02T10:00:03.000Z" },
+      { id: "a_cur", conversation_id: "conv1", user_id: "u1", role: "assistant", content_ar: "", created_at: "2026-12-02T10:00:05.000Z" },
+    ]);
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "edit_of_open_request" }) }).call);
+    const r = await agentChatTurn({
+      sb: db,
+      userId: "u1",
+      conversationId: "conv1",
+      userMsgId: "u_missing",
+      assistantMsgId: "a_cur",
+      message: "وزودهم ٢٠",
+    });
+    expect(r.ok).toBe(true);
+    const cardNew = db.rows("messages").find((m: any) => m.id === "a_cur");
+    expect(cardNew.plan.customerWords).toEqual(["عايز ١٠ شركات", "وزودهم ٢٠"]);
+  });
 });
