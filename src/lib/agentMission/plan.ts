@@ -18,7 +18,7 @@ import { CONTRACT_ONLY_CLASSES, REPLY_TO_KEY, contractIssuesFor, isPlaceSource, 
 import { impersonalAr, namesRoleAr, neutralPeopleTitleAr, roleDefOf, roleLineAr, roleOfNoun, summaryWithoutAnyRoleClaimAr, summaryWithoutRoleClaimAr, type RoleKey } from "./roles";
 import { toArabicDigits } from "../arabicDigits";
 import { isPeopleNoun } from "./childSources";
-import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, bindQuantityNoun, countedQuantities, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
+import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, bindQuantityNoun, countedQuantities, withoutNumbers, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
 import { itemNounOf } from "./itemNoun";
 import { revisionChangesLatestFirst } from "./revisionText";
 import { isTextItemStage, textKeyOf } from "./contract";
@@ -201,7 +201,7 @@ export interface PlanLookup {
    * `numbers`: the whole numbers of those quotes; `maskedWords`: the typed turns (oldest first) with every located span of those quotes blanked (agent/src/sizeEnforce.ts maskedSizeTurns);
    * `defaultRows`: the companies planner's own no-number default (agent/src/llmPlanner/planner.ts DEFAULT_COUNT). A number of the size quote is never the customer's count of items.
    */
-  sizeCount?: { numbers: ReadonlyArray<number>; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
+  sizeCount?: { numbers: ReadonlyArray<number>; /** EXC-1: the digits of the stored size quotes only (absent: every size number) */ quoteNumbers?: ReadonlyArray<number>; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
   /** Is this source one whose rows are contacts (a b2b_contact endpoint, the e-mail / phone parser)? */
   isContactSource?(endpointId: string): boolean;
   /** The markup and the minimum charge in force (the admin's settings); the defaults when absent. */
@@ -591,6 +591,8 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // turns with the size quote blanked out. No named typed count → no count (E2 below). A quantity answer still wins.
   const sc = lookup.sizeCount;
   const isSizeNumber = (v: number): boolean => Boolean(sc && sc.numbers.includes(v));
+  // EXC-1 (a2): the numbers the customer wrote in a stored size QUOTE (absent field: every size number, as before)
+  const quoteNumbers = new Set<number>(sc ? [...(sc.quoteNumbers ?? sc.numbers)] : []);
   const overlayMeta = endpointMetadataOverlay as Record<string, any>;
   // P0-FIX L1 (Gate 2 r2) + EX1 X1 (D-0384, money): the re-read binds ONLY against the company-size delivery stage, named by its REVIEWED catalog item noun (overlay item_noun_ar forms),
   // never by a model-written title (a title such as «…بحجم الموظفين…» made «٢٠٠ موظف» a named count) and never against a child or another root (a people child's noun «موظف» made the
@@ -618,10 +620,23 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const readNoun = sc && readBound0 !== null && readBound0.index === sizeStageIndex ? bindQuantityNoun(quantityText, refs)?.noun ?? "" : "";
   const trustedMain = nounBoundAnswer || answerBoundCount !== null || (readBound0 !== null && readBound0.index !== sizeStageIndex)
     || (readBound0 !== null && readNoun !== "" && stageCountNouns(readBound0.index).some((f) => sameNounStem(f, readNoun)));
-  const sizeTrigger = (Boolean(sc) && !nounBoundAnswer && answerBoundCount === null && readBound0 !== null && isSizeNumber(readBound0.value))
+  // EXC-1 X2 (CTO, money): a ROOT count the customer named in THEIR OWN typed words with that root's CATALOG noun («٢٠٠ شركة», «١٠ شركات») is the root's count, even when the digit is a size bound or a
+  // size-quote digit; it is read from the stored typed turns only, never from the chat rewrite, never by a title. Every other read keeps the size veto.
+  const rootAt = (i: number): boolean => isRecord(stagesIn[i]) && ((st: Record<string, unknown>) => st.parent_key === null || st.parent_key === undefined || st.parent_key === "")(stagesIn[i] as Record<string, unknown>);
+  const ownRootCountAt = (i: number): number | null => {
+    if (!sc || i < 0 || !rootAt(i)) return null;
+    const nouns = stageCountNouns(i);
+    if (nouns.length === 0) return null;
+    const own = [...sc.maskedWords].reverse().map((w) => bindQuantityDetailed(w, [{ index: i, title_ar: nouns.join(" "), deliver: true }])).find((b) => b !== null && b.named);
+    return own ? own.value : null;
+  };
+  const ownRootCount = readBound0 !== null && ownRootCountAt(readBound0.index) === readBound0.value;
+  // EXC-1 X2: the typed re-read below reads the customer's OWN words against the company stage's CATALOG nouns only, so a count it names is the company count even when its digit is a size bound (the
+  // K1 refusal of bound-equal counts is lifted for this read, CTO X2); a size number named with another noun («٢٠٠ موظف», «٢٠٠ تقييم») is never named here.
+  const sizeTrigger = (Boolean(sc) && !nounBoundAnswer && answerBoundCount === null && readBound0 !== null && isSizeNumber(readBound0.value) && !ownRootCount)
     || (Boolean(sc) && sizeStageIndex >= 0 && !trustedMain);
   const nounRefs = sizeTrigger ? refs.filter((r) => r.index === sizeStageIndex).map((r) => ({ ...r, title_ar: stageCountNouns(r.index).join(" ") })) : refs;
-  const rawBound0 = sizeTrigger ? ([...sc!.maskedWords].reverse().map((w) => bindQuantityDetailed(w, nounRefs)).find((b) => b !== null && b.named && !(sc!.refuse ?? []).includes(b.value)) ?? null) : readBound0;
+  const rawBound0 = sizeTrigger ? ([...sc!.maskedWords].reverse().map((w) => bindQuantityDetailed(w, nounRefs)).find((b) => b !== null && b.named) ?? null) : readBound0;
   const bound0 = answerBoundCount !== null && rawBound0 ? { ...rawBound0, value: answerBoundCount } : rawBound0;
   // «٥ فيديوهات من كل قناة» with three named channels: no total in the words, a count PER NAMED SOURCE; the stage that counts that noun has its sources' count x that number as its target (read by code from the stage's own account filter)
   const accountValuesOf = (st: unknown): number => (isRecord(st) && Array.isArray(st.filters) ? st.filters.filter((f) => isRecord(f) && f.kind === "account" && f.enabled !== false && Array.isArray(f.values)).reduce((n, f) => Math.max(n, (f as { values: unknown[] }).values.length), 0) : 0);
@@ -638,7 +653,10 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const bound = bound0 ?? (perSourceAsk && perSourceStage >= 0 ? { index: perSourceStage, value: perSourceAsk.value * accountValuesOf(stagesIn[perSourceStage]), named: true } : null) ?? (handedStage >= 0 ? { index: handedStage, value: handed!, named: false } : null);
   let quantity: PlanQuantity | undefined;
   // what the request asks PER PARENT item (the steps that hang on another step): read by code, never by the model
-  const readAsks = perParentQuantities(`${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
+  // EXC-1 (a2, D-0388): in a size context a number of a stored size QUOTE is never a per-parent count («حجم كل شركة لا يتجاوز ٢٠٠ موظف» read as 200 people of each company): the request is read
+  // with those digit runs blanked; an answer to the agent's question is read as typed. No size context → main, byte-identical.
+  const perParentRequest = sc ? withoutNumbers(lookup.requestText ?? "", [...quoteNumbers]) : lookup.requestText ?? "";
+  const readAsks = perParentQuantities(`${perParentRequest} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
   const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
   const perParentAsks = (impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks).filter((q) => !(lookup.plannerDecidedNoPeople === true && q.implied === true));
   if (lookup.understoodPeople) {

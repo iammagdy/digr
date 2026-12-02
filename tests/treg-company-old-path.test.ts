@@ -128,7 +128,7 @@ import { approveMission } from "../src/lib/agentMission/lifecycle";
 import { settlementCharge } from "../src/lib/agentMission/price";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
 import { REQUESTED_CONDITIONS_PATH, RECOVERY_CHOICE_PATH, buildRecoveryChoice, conditionAppliedBy, conditionsDetailLineOf, readRequestedConditions } from "../agent/src/companyPeopleRecovery";
-import { buildTools, companyOnlyIntentOf, newRunState, type ToolContext } from "../agent/src/tools";
+import { buildTools, companyOnlyIntentOf, newRunState, CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR, type ToolContext } from "../agent/src/tools";
 import { customerMissionView } from "../src/lib/agentMission/customerView";
 import { answerForCustomer } from "../src/lib/agentMission/customerActions";
 import { PR5_COPY, SOURCES_FAILED_AR, EMPTY_SOURCE_AR } from "../src/lib/agentMission/refusal";
@@ -1302,11 +1302,11 @@ describe("DT-20261202-size-next", () => {
   it("FIX-1 P2 the sole swallowed quote with the risky title «شركات برمجيات بحجم الموظفين المطلوب» → 10 rows / hold 200", async () => {
     expect(await soleSwallowed("msn_fix1_p2", "عايز ١٠ شركات من ٥١ لـ٢٠٠ موظف برمجيات في مصر", T2, 10)).toEqual([10, 10, 10, 200, 200]);
   });
-  it("FIX-1 P3 (R11) the sole swallowed quote + a typed «٢٠٠ شركة» equal to a size bound → never 200 companies priced from the size: no count, the proposal's 200 → E2 20 rows (safe side)", async () => {
+  // EXC-1 X2 (CTO ruling, by design): P3 was «no count → 20». The customer TYPED «٢٠٠ شركة»: a root count named with the root's CATALOG noun in the customer's own words is the company count, even when
+  // its digit is a size bound (X2). The R11 guard stays for every size number named with another noun or only in the chat rewrite (E7b, E7c, C-1 Count «٢٠٠ تقييم», G1 «٢٠٠ موظف»).
+  it("FIX-1 P3 (R11 → EXC-1 X2) the sole swallowed quote + a TYPED «٢٠٠ شركة» → 200 companies / hold 209, displayed = approved (the customer's own named count)", async () => {
     const got = await soleSwallowed("msn_fix1_p3", "عايز ٢٠٠ شركة من ٥١ لـ٢٠٠ موظف برمجيات في مصر", T1, 200, "٢٠٠ شركة من ٥١ لـ٢٠٠ موظف");
-    expect(got.slice(0, 3)).toEqual([null, 20, 20]);
-    expect(got[3]).toBe(got[4]);
-    expect(got[4]).toBeLessThan(209);
+    expect(got).toEqual([200, 200, 200, 209, 209]);
   });
 
   // ── P0-FIX (Gate 2 r2, CTO L1): «named» is decided by the delivery endpoint's CATALOG item noun, never the model-written stage title ──
@@ -1495,6 +1495,90 @@ describe("DT-20261202-size-next", () => {
       const got = await withPeople("msn_sn2_g1_x3", { request: typed[0], typed, childTitle: "مديرين من كل شركة", childExpected: 30, perParent: 3 });
       expect(got.slice(0, 4)).toEqual([10, "companies", 10, 30]);
       expect(got[4]).toBe(got[5]);
+    });
+
+    // ── EXC-1 (D-0388): the companies + people route keeps its size context (a1), a size number is never a per-parent count (a2), «١٠ شركات» survives a bucket-tagged limit (a3); a reviews child is no people stage (b1) ──
+    describe("EXC-1", () => {
+      const AT_MOST = "الحد الأقصى ٢٠٠ موظف";
+      const MIX = ["عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"];
+      const REWRITE = "١٠ شركات برمجيات في مصر، حجم كل شركة لا يتجاوز ٢٠٠ موظف، مع مدير من كل شركة";
+      const BUCKETS = ["1 to 10", "11 to 50", "51 to 200"];
+      const PEOPLE_ASKED = { asked: true, title_ar: "المديرين", per_company: 1, per_company_text: "مدير من كل شركة", companies_text: "١٠ شركات", contact_kinds: [] };
+      const peopleStep = { key: "people", title_ar: "مدير من كل شركة", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { total: null, per_parent: 1, all: false } };
+      /** the L1-review world on the REAL people-asked route: the understanding asks the people, nothing is seeded, the planner's own conditions call stores the size */
+      const mixedRoute = async (id: string, request: string, typed: string[]) => {
+        const people = "blitzapi.people.employee-finder";
+        const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 25, columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
+        const w = await oldPath({
+          id, request, typed, conditions: null,
+          understanding: understandingOf([{ ...companiesStep, count: { total: 10, all: false } }, peopleStep], PEOPLE_ASKED as never),
+          asked: { conditions: [
+            { key: "company_size", values: BUCKETS, said: AT_MOST },
+            { key: "industries", values: ["Software Development"], said: SAID_OF.industries },
+            { key: "headquarters_countries", values: ["Egypt"], said: SAID_OF.headquarters_countries },
+          ] },
+          steps: [{ tool: "describe_endpoint", args: { id: ARK } }, sampleRoot, mapRoot,
+            { tool: "describe_endpoint", args: { id: people } },
+            { tool: "treg_call", args: { endpoint_id: people, params: { company_linkedin_url: "https://www.linkedin.com/company/ark0" }, why: WHY } },
+            { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ files: [callIds(r)[1]], code: `return inputs.${callIds(r)[1]}.results.map(r => ({id:r.id,name:r.name}));` }) },
+            { ...propose, args: (r: Parameters<typeof callIds>[0]) => {
+              const base = (propose.args as (r: Parameters<typeof callIds>[0]) => any)(r);
+              base.stages[0].yield_from = "out_0001";
+              base.stages.push({ key: "people", title_ar: "موظفو كل شركة", endpoint_id: people, expected_rows: 25, per_parent_rows: 1, parent_key: "companies", deliver: true, target_reason_ar: "المصادر المتاحة قد تعطي عدد أقل.", columns: columnsOf(["name", "الاسم"]), measured_by: [callIds(r)[1]], yield_from: lastOutputId(r) });
+              return base;
+            } }],
+          answers: { [ARK]: () => { const data = arkPage([57, 64, 120, 88, 150]); return tregResult({ content: data.content.map((row, i) => ({ ...row, linkedin_url: "https://www.linkedin.com/company/ark" + i })) }, 0.0005); }, [people]: () => tregResult({ results: Array.from({ length: 5 }, (_, i) => ({ id: "p" + i, name: "شخص مثال" })) }, 0.01) },
+          auditModel: EMPTY_AUDIT,
+        });
+        expect(w.mission.status, JSON.stringify({ logs: w.logs, tool: resultsOf(w, "propose_plan") })).toBe("plan_ready");
+        const stored = JSON.parse((await w.store.getFile(id, REQUESTED_CONDITIONS_PATH))!);
+        expect(stored.conditions.find((c: { key: string }) => c.key === "company_size")?.said).toBe(AT_MOST);
+        const ap = await approveMission(w.money.client, { id, user_id: USER_ID, plan: w.mission.plan! as never });
+        if (!ap.ok) throw new Error(ap.messageAr);
+        const plan = w.mission.plan as any;
+        const card = w.mission.plan_public as any;
+        return [plan.quantity?.requested ?? null, plan.quantity?.stage_key ?? null, ...plan.stages.map((st: any) => st.planned_rows), card.price.reserve_points, ap.reservePoints];
+      };
+      it("E-MX1 Mixed on the people-asked route, chat rewrite «حجم كل شركة لا يتجاوز ٢٠٠ موظف» + bucket-tagged size → 10 + 10, displayed = approved = 2,758 (the L1 fixture), never 2,000 people", async () => {
+        expect(await mixedRoute("msn_exc1_mx1", REWRITE, MIX)).toEqual([10, "companies", 10, 10, 2758, 2758]);
+      });
+      it("E-MX2 the same in ONE message → 10 + 10 / 2,758", async () => {
+        const one = "عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة والحد الأقصى ٢٠٠ موظف";
+        expect(await mixedRoute("msn_exc1_mx2", one, [one])).toEqual([10, "companies", 10, 10, 2758, 2758]);
+      });
+
+      const GLASSDOOR = "crawl4ai.glassdoor.company.reviews";
+      /** the E-CT world, the planner proposes the companies + a child stage on `child` */
+      const countWithChild = async (id: string, child: string, childAnswer: () => ReturnType<typeof tregResult>, childParams: Record<string, unknown>, typed: string[], request: string) => {
+        const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: "شركات وبياناتها المتاحة", expected: 10 });
+        return oldPath({
+          id, request, typed, pinConditions: true, conditions: SAID_SIZE,
+          steps: [{ tool: "describe_endpoint", args: { id: ARK } }, sampleRoot, mapRoot,
+            { tool: "describe_endpoint", args: { id: child } },
+            { tool: "treg_call", args: { endpoint_id: child, params: childParams, why: WHY } },
+            { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ files: [callIds(r)[1]], code: `const p = inputs.${callIds(r)[1]}; return (p.results || p.reviews || []).map(r => ({id:r.id,name:r.name||r.text}));` }) },
+            { ...propose, args: (r: Parameters<typeof callIds>[0]) => {
+              const base = (propose.args as (r: Parameters<typeof callIds>[0]) => any)(r);
+              base.stages[0].yield_from = "out_0001";
+              base.stages.push({ key: "extra", title_ar: "تفاصيل كل شركة", endpoint_id: child, expected_rows: 20, per_parent_rows: 2, parent_key: "companies", deliver: true, target_reason_ar: "المصادر المتاحة قد تعطي عدد أقل.", columns: columnsOf(["name", "النص"]), measured_by: [callIds(r)[1]], yield_from: lastOutputId(r) });
+              return base;
+            } }],
+          answers: { [ARK]: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001), [child]: childAnswer },
+          auditModel: EMPTY_AUDIT,
+        });
+      };
+      const conflictAsked = (w: Awaited<ReturnType<typeof oldPath>>) => w.mission.question_ar === CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR || w.events.some((e: any) => e.kind === "question" && e.message_ar === CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR);
+      it("E-CT2 Count words + the planner's reviews CHILD (catalog: not people) → no companies-vs-people question", async () => {
+        const w = await countWithChild("msn_exc1_ct2", GLASSDOOR, () => tregResult({ reviews: Array.from({ length: 5 }, (_, i) => ({ id: "r" + i, text: "تقييم مثال" })) }, 0.001), { company: "Ark 0", limit: 5 }, [TYPED10, LATER], `${TYPED10} ${REVISION_JOINER_AR} ${LATER}`);
+        expect(conflictAsked(w), JSON.stringify({ q: w.mission.question_ar, logs: w.logs.slice(-6) })).toBe(false);
+      });
+      it("E-CT3 counter: the same world with a PEOPLE child (catalog people capability) → the companies-vs-people question as before, nothing held", async () => {
+        const people = "blitzapi.people.employee-finder";
+        const w = await countWithChild("msn_exc1_ct3", people, () => tregResult({ results: Array.from({ length: 5 }, (_, i) => ({ id: "p" + i, name: "شخص مثال" })) }, 0.01), { company_linkedin_url: "https://www.linkedin.com/company/ark0" }, [TYPED10, LATER], `${TYPED10} ${REVISION_JOINER_AR} ${LATER}`);
+        expect(conflictAsked(w)).toBe(true);
+        expect(w.mission.status).toBe("needs_input");
+        expect(w.money.ledger).toHaveLength(1);
+      });
     });
 
     // RC1-proof end to end (A2/G4): runs once DEV's conditionProofsOf is in the tree (see CP_LANDED)

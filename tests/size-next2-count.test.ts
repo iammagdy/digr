@@ -27,6 +27,8 @@ interface Child { title: string; endpoint: string; expected: number; per: number
 interface World {
   title: string; request: string; typed?: string[] | null; quotes?: string[]; answer?: string; expected?: number;
   endpoint?: string; cap?: string | null; child?: Child; noPeople?: boolean; costUsd?: number; sampleRows?: number;
+  /** EXC-1: the size condition's structured values (said_values) as the conditions call tags them */
+  values?: string[];
 }
 interface Seam { requested: number | null; stageKey: string | null; rows: number[]; cardRows: number; cardHold: number; hold: number }
 
@@ -37,7 +39,7 @@ async function seam(w: World): Promise<Seam> {
     call: (id) => ({ id, endpointId: id === "call_0002" && w.child ? w.child.endpoint : ep, ok: true, costUsd: w.costUsd ?? 0.0005, rows: w.sampleRows ?? 5, params: {} }) as never,
     evidenceText: () => "شركة مثال https://example.com", endpointAllowed: () => true, requestText: w.request,
     ...(w.answer ? { answerText: w.answer } : {}),
-    ...(w.typed ? { sizeCount: sizeCountOf((w.quotes ?? [QUOTE]).map((said) => ({ key: "company_size", names: ["company_size"], said })), w.typed)! } : {}),
+    ...(w.typed ? { sizeCount: sizeCountOf((w.quotes ?? [QUOTE]).map((said) => ({ key: "company_size", names: ["company_size"], said, ...(w.values ? { said_values: w.values } : {}) })), w.typed)! } : {}),
     ...(w.child || w.noPeople === false ? {} : { plannerDecidedNoPeople: true }),
     ...(w.cap !== undefined ? { endpointCapability: (id: string) => (id === ep ? w.cap ?? null : id === ARK ? w.cap ?? null : null) } : {}),
   };
@@ -189,5 +191,64 @@ describe("DT-20261202-size-next2 G-1 (A8): no size-capable root → the re-read 
     const s = await seam({ endpoint: "litescrape.apple_maps.places", title: "أماكن في مصر", request: REV(t[0], t[1]), typed: t, expected: 10, child: { title: "مدير من كل مكان", endpoint: "blitzapi.people.employee-finder", expected: 10, per: 1 } });
     expect(s.requested).toBeNull();
     expect(s.rows).toEqual([10, 10]);
+  });
+});
+
+describe("EXC-1 (D-0388) a2/a3/X2: a size number is never a per-parent count; a root count the customer named with its catalog noun in their own words stays", () => {
+  const AT_MOST = "الحد الأقصى ٢٠٠ موظف";
+  const MIX = ["عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة", "ويكون الحد الأقصى ٢٠٠ موظف"];
+  const BUCKETS = ["1 to 10", "11 to 50", "51 to 200"];
+  const REWRITE1 = "١٠ شركات برمجيات في مصر، حجم كل شركة لا يتجاوز ٢٠٠ موظف، مع مدير من كل شركة";
+  const REWRITE2 = "١٠ شركات برمجيات في مصر، ومدير من كل شركة، بحد أقصى ٢٠٠ موظف للشركة";
+  const people = (endpoint = "aviato.companies.employees", expected = 10, per = 1, title = "موظفو كل شركة") => ({ title, endpoint, expected, per });
+  const tenPlusTen = (s: Seam) => expect([s.requested, s.stageKey, ...s.rows, s.cardHold]).toEqual([10, "companies", 10, 10, s.hold]);
+
+  it.each([["aviato.companies.employees"], ["leadmagic.x.employee-finder"]])("E1 (MX-2 rewrite «حجم كل شركة لا يتجاوز ٢٠٠ موظف») on %s → 10 + 10, never 2,000", async (endpoint) => {
+    tenPlusTen(await seam({ title: T1, request: REWRITE1, typed: MIX, quotes: [AT_MOST], child: people(endpoint) }));
+  });
+  it("E2 (MX-3 rewrite «بحد أقصى ٢٠٠ موظف للشركة») → 10 + 10", async () => {
+    tenPlusTen(await seam({ title: T1, request: REWRITE2, typed: MIX, quotes: [AT_MOST], child: people() }));
+  });
+  it("E3 (a3) the conditions call tagged «≤ ٢٠٠» with the buckets 1–10 / 11–50 / 51–200 → «١٠ شركات» is still the count: 10 + 10", async () => {
+    tenPlusTen(await seam({ title: T1, request: REWRITE1, typed: MIX, quotes: [AT_MOST], values: BUCKETS, child: people() }));
+  });
+  it("E3b (a3, kills M-a3) a company root that is NOT size-capable (catalog noun «شركة», no size marker) + the bucket-tagged limit → «١٠ شركات» typed is still 10", async () => {
+    const t = "عايز ١٠ شركات برمجيات في مصر والحد الأقصى ٢٠٠ موظف";
+    const s = await seam({ endpoint: "tomba.companies.search.reveal", title: T1, request: t, typed: [t], quotes: [AT_MOST], values: BUCKETS, expected: 25 });
+    expect([s.requested, ...s.rows, s.cardHold, s.hold]).toEqual([10, 10, 200, 200]);
+  });
+  it("E4 one message «… ومدير من كل شركة والحد الأقصى ٢٠٠ موظف» → 10 + 10", async () => {
+    const t = "عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة والحد الأقصى ٢٠٠ موظف";
+    tenPlusTen(await seam({ title: T1, request: t, typed: [t], quotes: [AT_MOST], values: BUCKETS, child: people() }));
+  });
+  it("E5 counter: «و٣ مديرين من كل شركة» + the limit → 10 + 30", async () => {
+    const t = "عايز ١٠ شركات برمجيات في مصر و٣ مديرين من كل شركة والحد الأقصى ٢٠٠ موظف";
+    const s = await seam({ title: T1, request: t, typed: [t], quotes: [AT_MOST], values: BUCKETS, child: people("aviato.companies.employees", 30, 3, "مديرين من كل شركة") });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([10, 10, 30, s.hold]);
+  });
+  it("E6 counter (kills M-a2b): «و٥٠ مدير من كل شركة» with the bucket bound 50, proposal 1 per company → 10 + 500 (only QUOTE digits are blanked)", async () => {
+    const t = "عايز ١٠ شركات برمجيات في مصر و٥٠ مدير من كل شركة والحد الأقصى ٢٠٠ موظف";
+    const s = await seam({ title: T1, request: t, typed: [t], quotes: [AT_MOST], values: BUCKETS, child: people("aviato.companies.employees", 10, 1, "مديرين من كل شركة") });
+    // the customer's 50 per company is read (the bucket bound 50 is not a quote digit): 10 + 500, never the proposal's 10
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([10, 10, 500, s.hold]);
+  });
+  it("E7 (X2) «عايز ٢٠٠ شركة … والحد الأقصى ٢٠٠ موظف» → 200 / hold 209: the customer named 200 companies in their own words", async () => {
+    const t = "عايز ٢٠٠ شركة برمجيات في مصر والحد الأقصى ٢٠٠ موظف";
+    const s = await seam({ title: T1, request: t, typed: [t], quotes: [AT_MOST], values: BUCKETS, expected: 200 });
+    expect([s.requested, ...s.rows, s.cardRows, s.cardHold, s.hold]).toEqual([200, 200, 200, 209, 209]);
+  });
+  it("E7b (X2) «عايز شركات … والحد الأقصى ٢٠٠ موظف», no named count, proposal 200 → 20 / hold 200, never 200", async () => {
+    const t = "عايز شركات برمجيات في مصر والحد الأقصى ٢٠٠ موظف";
+    const s = await seam({ title: T1, request: t, typed: [t], quotes: [AT_MOST], values: BUCKETS, expected: 200 });
+    expect([s.requested, ...s.rows, s.cardHold, s.hold]).toEqual([null, 20, 200, 200]);
+  });
+  it("E7c (X2) only the chat rewrite carries «٢٠٠ شركة» → 20 / hold 200 (never from the rewrite)", async () => {
+    const t = "عايز شركات برمجيات في مصر والحد الأقصى ٢٠٠ موظف";
+    const s = await seam({ title: T1, request: "٢٠٠ شركة برمجيات في مصر بحد أقصى ٢٠٠ موظف", typed: [t], quotes: [AT_MOST], values: BUCKETS, expected: 200 });
+    expect([s.requested, ...s.rows, s.cardHold, s.hold]).toEqual([null, 20, 200, 200]);
+  });
+  it("E8 documents main: NO size context → the rewrite still reads 200 per company (the a1 hand-over supplies the size context live)", async () => {
+    const s = await seam({ title: T1, request: REWRITE1, child: people() });
+    expect(s.rows).toEqual([10, 2000]);
   });
 });

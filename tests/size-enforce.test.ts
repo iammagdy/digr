@@ -369,12 +369,12 @@ describe("DT-20261202-size-next K: the typed turns with the size quote blanked (
   });
   it("M3 sizeCountOf: only quotes with exactly two different positive numbers; a quote that swallowed the count masks nothing; no turns → null", () => {
     const SZ = { key: "company_size", names: ["company_size"] };
-    expect(sizeCountOf([{ ...SZ, said: Q }], [REQ])).toEqual({ numbers: [51, 200], maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
-    // FIX-1 K1: a sole swallowed quote never masks, but the count context stays: its digits + the structured bounds trigger, the typed turns are read as they are, the bounds are refused as a count
-    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف", said_values: ["51 to 200"] }], [REQ])).toEqual({ numbers: [10, 51, 200], maskedWords: [REQ], defaultRows: 20, refuse: [51, 200] });
-    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف", values: ["201 to 500"] }], [REQ])).toEqual({ numbers: [10, 51, 200, 201, 500], maskedWords: [REQ], defaultRows: 20, refuse: [201, 500] });
+    expect(sizeCountOf([{ ...SZ, said: Q }], [REQ])).toEqual({ numbers: [51, 200], quoteNumbers: [51, 200], maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
+    // EXC-1 (DEV-2): quoteNumbers = the digits of the stored quotes only. FIX-1 K1: a sole swallowed quote never masks, but the count context stays: its digits + the structured bounds trigger, the typed turns are read as they are, the bounds are refused as a count
+    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف", said_values: ["51 to 200"] }], [REQ])).toEqual({ numbers: [10, 51, 200], quoteNumbers: [10, 51, 200], maskedWords: [REQ], defaultRows: 20, refuse: [51, 200] });
+    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف", values: ["201 to 500"] }], [REQ])).toEqual({ numbers: [10, 51, 200, 201, 500], quoteNumbers: [10, 51, 200], maskedWords: [REQ], defaultRows: 20, refuse: [201, 500] });
     // a valid quote next to it: only the valid one masks, no refusal
-    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف" }, { ...SZ, said: Q }], [REQ])).toEqual({ numbers: [10, 51, 200], maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
+    expect(sizeCountOf([{ ...SZ, said: "١٠ شركات من ٥١ لـ٢٠٠ موظف" }, { ...SZ, said: Q }], [REQ])).toEqual({ numbers: [10, 51, 200], quoteNumbers: [10, 51, 200], maskedWords: maskedSizeTurns([REQ], [Q]), defaultRows: 20 });
     expect(sizeCountOf([{ ...SZ, said: Q }], [])).toBeNull();
     expect(sizeCountOf([{ ...SZ, said: Q }], null)).toBeNull();
     expect(sizeCountOf([{ key: "industries", names: ["industries"], said: Q }], [REQ])).toBeNull();

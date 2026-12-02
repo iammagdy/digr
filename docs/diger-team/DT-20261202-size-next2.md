@@ -42,3 +42,28 @@ This file covers RC3, the count, which is LA's part. RC1 (the send-back, visibil
 - **R8:** a bare answer with no main read at all is not applied (pre-existing: `bound0` needs a read). This is unchanged.
 - **R9 (CR r2 N3):** a single string «…ومدير من كل شركة ويكون الحد الأقصى ٢٠٠ موظف» without the revision joiner prices the people child per parent, on main and here alike. The chat path joins revisions with `REVISION_JOINER_AR`.
 - **M13 note:** with G1a in place, C-8b's child read is trusted by the other-stage clause, so C-8b cannot kill the catalog-noun mutant (G4's expectation). C-8e kills it instead: the request's own catalog-named count, with no count in the typed turns.
+
+## EXC-1 (D-0388): one fix push after the acceptance campaign (Lead Architect part)
+Campaign causes (O-CAMP + O-CAMP-MX on f59221c9):
+- **Mixed:** «الحد الأقصى ٢٠٠ موظف» became 200 people per company (2,000 rows, hold 2,121). The causes, with a local probe:
+  - **a1:** the people-of-companies hand-over stored no conditions (Senior Developer).
+  - **a2:** even with a size context, the per-parent read took «حجم كل شركة لا يتجاوز ٢٠٠ موظف» from the chat rewrite as 200 per company.
+  - **a3:** a bucket-tagged limit (1–10 / 11–50 / 51–200) made the K1 refusal veto «١٠ شركات».
+- **Count:** a reviews child stage was taken as a people stage (Developer, b1), and the planner made «ويكون عندهم ٢٠٠ تقييم» a stage (Senior Developer, b2).
+
+Count rules in `plan.ts` (money):
+- **a2:** in a size context the per-parent read blanks every digit run equal to a stored size-QUOTE digit, together with the word it counts (`quantity.ts` `withoutNumbers`). An answer is read as typed. With no size context the read is byte-identical.
+- **a3/X2 (CTO):** a ROOT count the customer named in THEIR OWN typed turns with the root's CATALOG noun is the root's count, even when its digit is a size bound or a size-quote digit.
+  - It is never read from the chat rewrite or a title.
+  - The typed re-read against the company stage's catalog nouns no longer refuses bound-equal counts.
+  - A size number named with another noun («٢٠٠ موظف», «٢٠٠ تقييم») is still never the count.
+- **P3 changes by design (X2):** typed «عايز ٢٠٠ شركة من ٥١ لـ٢٠٠ موظف» → 200 / hold 209. It was «no count → 20».
+
+Risks:
+- **R-E3:** a per-parent number equal to a quote digit («٢٠٠ مدير من كل شركة» with «الحد الأقصى ٢٠٠ موظف») is not read as a per-parent count. The understood count or the proposal stands; the card shows it before approval.
+- **R-E5:** a typed company count equal to the size bound with the catalog noun (P3, E7) is now taken. That is the customer's own words (X2).
+
+Pins:
+- `tests/size-next2-count.test.ts` «EXC-1»: E1–E8, E3b, E7b, E7c.
+- `tests/treg-company-old-path.test.ts` «EXC-1»: E-MX1/E-MX2 2,758 displayed = approved; E-CT2/E-CT3.
+- `tests/size-enforce.test.ts` M3: `quoteNumbers`.
