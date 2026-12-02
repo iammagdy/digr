@@ -591,7 +591,15 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const sc = lookup.sizeCount;
   const isSizeNumber = (v: number): boolean => Boolean(sc && sc.numbers.includes(v));
   const sizeTrigger = Boolean(sc) && !nounBoundAnswer && answerBoundCount === null && readBound0 !== null && isSizeNumber(readBound0.value);
-  const rawBound0 = sizeTrigger ? ([...sc!.maskedWords].reverse().map((w) => bindQuantityDetailed(w, refs)).find((b) => b !== null && b.named && !(sc!.refuse ?? []).includes(b.value)) ?? null) : readBound0;
+  // P0-FIX L1 (Gate 2 r2, money): in the re-read, «named» is decided by the delivery endpoint's REVIEWED catalog item noun (overlay item_noun_ar forms), never by the model-written stage
+  // title (a title such as «…بحجم الموظفين…» made «٢٠٠ موظف» a named count). An endpoint without that noun names nothing: no typed count is taken (E2).
+  const nounRefs = sizeTrigger ? refs.map((r) => {
+    const st = stagesIn[r.index];
+    const noun = isRecord(st) ? (endpointMetadataOverlay as Record<string, any>)[String(st.endpoint_id ?? "")]?.item_noun_ar : null;
+    const forms = isRecord(noun) ? (["singular", "dual", "dual_gen", "plural", "tamyiz"] as const).map((k) => noun[k]).filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+    return { ...r, title_ar: forms.join(" ") };
+  }) : refs;
+  const rawBound0 = sizeTrigger ? ([...sc!.maskedWords].reverse().map((w) => bindQuantityDetailed(w, nounRefs)).find((b) => b !== null && b.named && !(sc!.refuse ?? []).includes(b.value)) ?? null) : readBound0;
   const bound0 = answerBoundCount !== null && rawBound0 ? { ...rawBound0, value: answerBoundCount } : rawBound0;
   // «٥ فيديوهات من كل قناة» with three named channels: no total in the words, a count PER NAMED SOURCE; the stage that counts that noun has its sources' count x that number as its target (read by code from the stage's own account filter)
   const accountValuesOf = (st: unknown): number => (isRecord(st) && Array.isArray(st.filters) ? st.filters.filter((f) => isRecord(f) && f.kind === "account" && f.enabled !== false && Array.isArray(f.values)).reduce((n, f) => Math.max(n, (f as { values: unknown[] }).values.length), 0) : 0);
