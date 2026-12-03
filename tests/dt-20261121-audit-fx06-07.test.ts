@@ -31,9 +31,12 @@ describe("DT-20261121-audit FX-06 and Legal Pages Verification", () => {
 
     expect(termsRetention).toBe(privacyRetention);
     expect(privacyRetention).toBe(helpRetention);
-    expect(termsRetention).toContain("تظل ملفات النتائج متاحة للتنزيل طوال فترة نشاط حسابك دون مدة انتهاء محددة");
+    expect(termsRetention).toContain("تظل ملفات النتائج متاحة للتنزيل لمدة ٩٠ يومًا من تاريخ تسليمها، وتتولد روابط التنزيل بصورة مؤقتة عند كل طلب حفظ، وقد تُحذف الملفات بعد انتهاء هذه المدة.");
     expect(termsRetention).toContain("٣٠ يومًا");
-    expect(termsRetention).not.toContain("٩٠ يوم");
+    for (const sectionText of [termsRetention, privacyRetention, helpRetention]) {
+      expect(sectionText).toContain("٩٠ يومًا");
+      expect(sectionText).not.toContain("دون مدة انتهاء محددة");
+    }
   });
 
   it("P2a minimum charge and P4 15% reserve hold in Terms clause 3 use «رجع لمحفظتك» per D-0187", () => {
