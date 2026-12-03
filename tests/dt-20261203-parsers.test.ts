@@ -73,11 +73,16 @@ describe("DT-20261203 batch 2: the plannable page parsers reach the model", () =
       expect(line!).toContain(`${p.capability}(`); // printed without the platform prefix, like every other capability
     }
     for (const p of flagged().filter((x) => !platformsOf(catalog, null).has(x.platform))) expect(without.split("\n").some((l) => l.startsWith(`${p.platform}: `))).toBe(false);
-    // counter: a platform the catalog already served keeps its own capabilities
-    const webLineBefore = without.split("\n").find((l) => l.startsWith("web: "))!;
-    const webLineAfter = withKey.split("\n").find((l) => l.startsWith("web: "))!;
-    expect(webLineAfter.length).toBeGreaterThan(webLineBefore.length);
-    for (const c of capabilitiesOf(catalog, null, "web")) expect(webLineAfter).toContain(c.slice("web.".length));
+    // counter: a platform the catalog already served keeps its own capabilities. DT-20261203 batch 3: the page parsers moved to a platform of their own, so the `web` line does not grow
+    // (this was `length > before` while they sat on `web`); the rule is stated for any platform: it grows only when a flagged parser sits on it, and every capability it had stays.
+    const flaggedPlatforms = new Set(flagged().map((p) => p.platform));
+    for (const platform of platformsOf(catalog, null)) {
+      const before = without.split("\n").find((l) => l.startsWith(`${platform}: `))!;
+      const after = withKey.split("\n").find((l) => l.startsWith(`${platform}: `))!;
+      if (flaggedPlatforms.has(platform)) expect(after.length, platform).toBeGreaterThan(before.length);
+      else expect(after, platform).toBe(before);
+      for (const c of capabilitiesOf(catalog, null, platform)) expect(after).toContain(c.slice(platform.length + 1));
+    }
   });
 
   it("P3 candidatesFor with the PREFIXED capability returns the parsers; without the key or on another capability it returns none of them", () => {

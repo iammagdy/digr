@@ -200,7 +200,7 @@ describe("the contents", () => {
     expect(platformOfEndpoint("contextdev.parse.instagram-profile")).toBe("إنستجرام");
     expect(platformOfEndpoint("anyapi.linkedin.company")).toBe("لينكدإن");
     expect(platformOfEndpoint("contextdev.parse.google-maps")).toBe("خرائط جوجل");
-    expect(platformOfEndpoint("contextdev.parse.emails")).toBeNull();
+    expect(platformOfEndpoint("contextdev.parse.emails")).toBe("صفحات الويب");
     expect(platformOfEndpoint("e")).toBeNull();
   });
 
