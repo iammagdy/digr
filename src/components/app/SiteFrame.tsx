@@ -14,7 +14,7 @@ export default function SiteFrame({ children }: { children: ReactNode }) {
   return (
     <BalanceProvider>
       <AppShell allowGuest>
-        {children}
+        <div className="flex shrink-0 grow flex-col">{children}</div>
         <InnerFooter />
       </AppShell>
     </BalanceProvider>

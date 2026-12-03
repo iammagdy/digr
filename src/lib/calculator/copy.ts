@@ -54,20 +54,20 @@ export function timesAr(times: number): string {
   const n = Math.max(0, Math.floor(times));
   if (n === 1) return "مرة واحدة";
   if (n === 2) return "مرتين";
-  if (n >= 3 && n <= 10) return `${formatAr(n)} مرات`;
-  return `${formatAr(n)} مرة`;
+  if (n >= 3 && n <= 10) return `${formatAr(n)}\u00A0مرات`;
+  return `${formatAr(n)}\u00A0مرة`;
 }
 
 export function pointsEgpAr(points: number, cv: number): string {
-  return `${formatAr(points)} نقطة · ${formatAr(pointsToEgp(points, cv))} جنيه`;
+  return `${formatAr(points)}\u00A0نقطة · ${formatAr(pointsToEgp(points, cv))}\u00A0جنيه`;
 }
 
 export function targetResultAr(points: number, egp: number): string {
-  return `حوالي ${formatAr(points)} نقطة · ${formatAr(egp)} جنيه لطلب زي ده`;
+  return `حوالي ${formatAr(points)}\u00A0نقطة · ${formatAr(egp)}\u00A0جنيه لطلب زي ده`;
 }
 
 export function packageFitAr(packageEgp: number, times: number): string {
-  return `أصغر باقة تكفيه: ${formatAr(packageEgp)} جنيه (تكفي الطلب ده ${timesAr(times)}).`;
+  return `أصغر باقة تكفيه: ${formatAr(packageEgp)}\u00A0جنيه (تكفي الطلب ده ${timesAr(times)}).`;
 }
 
 export function rowAr(count: number, noun: ItemNoun, ceilingRows: number): string {
@@ -82,5 +82,5 @@ export function overCapAr(capPoints: number, cv: number, maxAllowedCount: number
 }
 
 export function minTopupAr(minPoints: number, cv: number): string {
-  return `أقل مبلغ للشحن ${formatAr(pointsToEgp(minPoints, cv))} جنيه (${formatAr(minPoints)} نقطة).`;
+  return `أقل مبلغ للشحن ${formatAr(pointsToEgp(minPoints, cv))}\u00A0جنيه (${formatAr(minPoints)}\u00A0نقطة).`;
 }

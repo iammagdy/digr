@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useOptionalUser } from "@/hooks/useUser";
-import { formatAr } from "@/lib/arabicDigits";
+import { formatAr, toArabicDigits } from "@/lib/arabicDigits";
 import {
   BUDGET_LABEL,
   BUDGET_ZERO_HINT,
@@ -76,13 +76,13 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
   const [loadFailed, setLoadFailed] = useState<boolean>(false);
 
   const firstPresetEgp = initialRates?.presets?.[0]?.egp ?? 100;
-  const [amountInput, setAmountInput] = useState<string>(String(firstPresetEgp));
+  const [amountInput, setAmountInput] = useState<string>(toArabicDigits(firstPresetEgp));
   const [budgetPrice, setBudgetPrice] = useState<CalculatorBudgetPriceResponse | null>(null);
   const [budgetPending, setBudgetPending] = useState<boolean>(false);
   const [budgetFailed, setBudgetFailed] = useState<boolean>(false);
 
   const [selectedKindId, setSelectedKindId] = useState<string>(initialRates?.rows?.[0]?.id ?? "");
-  const [targetCountInput, setTargetCountInput] = useState<string>("20");
+  const [targetCountInput, setTargetCountInput] = useState<string>(toArabicDigits(20));
   const [targetPrice, setTargetPrice] = useState<CalculatorTargetPriceResponse | null>(null);
   const [targetPending, setTargetPending] = useState<boolean>(false);
   const [targetFailed, setTargetFailed] = useState<boolean>(false);
@@ -117,7 +117,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
         setRates(data);
         setLoadFailed(false);
         if (data.presets.length > 0) {
-          setAmountInput(String(data.presets[0].egp));
+          setAmountInput(toArabicDigits(data.presets[0].egp));
         }
         if (data.rows.length > 0) {
           setSelectedKindId((prev) => prev || data.rows[0].id);
@@ -292,90 +292,137 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
             <label htmlFor="calc-budget-input" className="text-sm font-medium text-ink">
               {BUDGET_LABEL}
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex min-h-12 w-full items-center rounded-[14px] border border-ln2 bg-bg px-3.5 transition-colors focus-within:border-ac">
               <input
                 id="calc-budget-input"
                 type="text"
                 inputMode="numeric"
                 value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
+                onChange={(e) => setAmountInput(toArabicDigits(e.target.value))}
                 placeholder="١٠٠"
-                className="min-h-12 w-full rounded-[14px] border border-ln2 bg-bg px-3.5 py-3 text-[15px] text-ink outline-none focus:border-ac"
+                className="min-w-0 flex-1 bg-transparent py-3 text-[15px] tabular-nums text-ink outline-none placeholder:text-mut"
               />
-              <span className="shrink-0 text-sm text-ink2">{CURRENCY_UNIT}</span>
+              <span className="ms-2 shrink-0 select-none text-sm font-medium text-ink2">
+                {CURRENCY_UNIT}
+              </span>
             </div>
           </div>
 
           {rates?.presets.length ? (
-            <div className="flex flex-wrap gap-2" data-testid="calculator-chips">
+            <div className="grid grid-cols-2 gap-2 min-[560px]:grid-cols-4" data-testid="calculator-chips">
               {rates.presets.map((preset) => {
                 const active = parsedEgp === preset.egp;
                 return (
                   <button
                     key={preset.egp}
                     type="button"
-                    onClick={() => setAmountInput(String(preset.egp))}
-                    className={`min-h-11 rounded-full border px-3.5 text-sm ${
+                    onClick={() => setAmountInput(toArabicDigits(preset.egp))}
+                    className={`min-h-11 w-full whitespace-nowrap rounded-full border px-3 text-center text-sm tabular-nums transition-colors ${
                       active ? "border-ac bg-ac text-onac" : "border-ln2 bg-bg text-ink"
                     }`}
                   >
-                    {formatAr(preset.egp)} {CURRENCY_UNIT}
+                    {formatAr(preset.egp)}{"\u00A0"}{CURRENCY_UNIT}
                   </button>
                 );
               })}
             </div>
           ) : null}
 
-          <div data-testid="calculator-result" className="rounded-[14px] border border-ln bg-bg p-4">
+          <div
+            data-testid="calculator-result"
+            aria-busy={!rates && !loadFailed ? true : undefined}
+            className="rounded-[14px] border border-ln bg-bg px-4 py-3.5"
+          >
             {!rates && !loadFailed ? (
-              <p data-testid="calculator-skeleton" className="m-0 text-sm text-mut">
-                جارٍ تحميل الأسعار…
-              </p>
+              <div
+                data-testid="calculator-skeleton"
+                role="status"
+                aria-label="جارٍ تحميل الأسعار"
+                className="flex flex-col gap-2 min-[560px]:flex-row min-[560px]:items-center min-[560px]:justify-between"
+              >
+                <div
+                  aria-hidden="true"
+                  className="h-[34px] w-40 max-w-full rounded-lg bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none"
+                />
+                <div
+                  aria-hidden="true"
+                  className="h-4 w-36 max-w-full rounded bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none"
+                />
+                <span className="sr-only">جارٍ تحميل الأسعار</span>
+              </div>
             ) : loadFailed ? (
               <p className="m-0 text-sm text-ink2">{CATALOG_EMPTY}</p>
             ) : parsedEgp <= 0 ? (
               <p className="m-0 text-sm text-ink2">{BUDGET_ZERO_HINT}</p>
             ) : (
-              <div className="flex flex-col gap-1">
-                <p className="m-0 text-2xl font-semibold tabular-nums text-ink">
-                  = {formatAr(computedPoints)} نقطة
+              <div className="flex flex-col gap-2 min-[560px]:flex-row min-[560px]:items-center min-[560px]:justify-between">
+                <p className="m-0 flex items-baseline gap-2 font-display text-[28px] font-semibold leading-[1.2] tabular-nums text-ink">
+                  <span>= {formatAr(computedPoints)}</span>
+                  <span className="text-base font-medium text-ink2">نقطة</span>
                 </p>
-                <p className="m-0 text-xs text-ink2">
-                  النقطة = {formatAr(rates!.cv)} {CURRENCY_UNIT}
-                  {minOverCap ? ` · ${MIN_UNAVAILABLE_LINE}` : ""}
-                </p>
-                {showMinTopupWarn ? (
-                  <p className="m-0 text-xs text-goldT">{minTopupAr(rates!.minTopupPoints, rates!.cv)}</p>
-                ) : null}
-                {budgetFailed ? <p className="m-0 text-xs text-ink2">{CATALOG_EMPTY}</p> : null}
+                <div className="flex flex-col gap-1 min-[560px]:items-end min-[560px]:text-end">
+                  <p className="m-0 text-xs leading-[1.6] text-ink2">
+                    النقطة = {formatAr(rates!.cv)}{"\u00A0"}{CURRENCY_UNIT}
+                    {minOverCap ? ` · ${MIN_UNAVAILABLE_LINE}` : ""}
+                  </p>
+                  {showMinTopupWarn ? (
+                    <p className="m-0 text-xs leading-[1.6] text-goldT">{minTopupAr(rates!.minTopupPoints, rates!.cv)}</p>
+                  ) : null}
+                  {budgetFailed ? <p className="m-0 text-xs leading-[1.6] text-ink2">{CATALOG_EMPTY}</p> : null}
+                </div>
               </div>
             )}
           </div>
 
           {!minOverCap ? (
-            <div data-testid="calculator-rows" className="flex flex-col border-t border-ln pt-3">
+            <div
+              data-testid="calculator-rows"
+              aria-busy={!rates && !loadFailed ? true : undefined}
+              className="flex flex-col border-t border-ln pt-3"
+            >
               <div className="flex items-center justify-between pb-2 text-xs text-mut">
                 <span>{LIST_COL_KIND}</span>
                 <span>{LIST_COL_CAP_V32}</span>
               </div>
-              {rates?.rows.map((row) => {
-                const count = activeCounts ? activeCounts[row.id] ?? 0 : null;
-                return (
-                  <div key={row.id} className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
-                    <div className="flex flex-col">
-                      <span className="text-ink">{row.labelAr}</span>
-                      <span className="text-[12px] text-mut">{row.scopeAr}</span>
+              {!rates && !loadFailed
+                ? Array.from({ length: 8 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      aria-hidden="true"
+                      data-testid="calculator-row-skeleton"
+                      className="flex items-center justify-between border-t border-ln py-2.5"
+                    >
+                      <div className="flex flex-col gap-1">
+                        <div className="h-[18px] w-28 rounded bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none" />
+                        <div className="h-4 w-40 rounded bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none" />
+                      </div>
+                      <div className="h-[18px] w-20 rounded bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none" />
                     </div>
-                    <span className="tabular-nums text-ink2">
-                      {budgetPending && !matchingPreset
-                        ? "..."
-                        : count === null
-                          ? "—"
-                          : rowAr(count, row.noun, rates.ceilingRows)}
-                    </span>
-                  </div>
-                );
-              })}
+                  ))
+                : rates?.rows.map((row) => {
+                    const count = activeCounts ? activeCounts[row.id] ?? 0 : null;
+                    return (
+                      <div key={row.id} className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
+                        <div className="flex flex-col">
+                          <span className="text-ink">{row.labelAr}</span>
+                          <span className="text-[12px] text-mut">{row.scopeAr}</span>
+                        </div>
+                        <span className="tabular-nums text-ink2">
+                          {budgetPending && !matchingPreset ? (
+                            <span
+                              role="status"
+                              aria-label="جارٍ حساب السعر"
+                              className="inline-block h-4 w-20 rounded bg-sf2 align-middle motion-safe:animate-pulse motion-reduce:animate-none"
+                            />
+                          ) : count === null ? (
+                            "—"
+                          ) : (
+                            rowAr(count, row.noun, rates.ceilingRows)
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
               {rates && activeMinRequests !== null && minRowAvailable ? (
                 <div className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
                   <span className="text-ink">{ROW_MIN_REQUESTS_LABEL}</span>
@@ -390,13 +437,13 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             <span className="text-sm font-medium text-ink">{TARGET_KIND_LABEL}</span>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 gap-2 min-[640px]:grid-cols-4" data-testid="calculator-target-kinds">
               {(rates?.rows ?? []).map((row) => (
                 <button
                   key={row.id}
                   type="button"
                   onClick={() => setSelectedKindId(row.id)}
-                  className={`min-h-11 rounded-full border px-3.5 text-sm ${
+                  className={`min-h-11 w-full whitespace-nowrap rounded-full border px-3 text-center text-sm transition-colors ${
                     selectedKindId === row.id ? "border-ac bg-ac text-onac" : "border-ln2 bg-bg text-ink"
                   }`}
                 >
@@ -415,7 +462,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
               <button
                 type="button"
                 aria-label={TARGET_DECREASE}
-                onClick={() => setTargetCountInput(String(Math.max(1, parsedCount - 1)))}
+                onClick={() => setTargetCountInput(toArabicDigits(Math.max(1, parsedCount - 1)))}
                 className="min-h-11 min-w-11 rounded-full border border-ln2 bg-bg text-base text-ink"
               >
                 -
@@ -425,13 +472,13 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 type="text"
                 inputMode="numeric"
                 value={targetCountInput}
-                onChange={(e) => setTargetCountInput(e.target.value)}
+                onChange={(e) => setTargetCountInput(toArabicDigits(e.target.value))}
                 className="min-h-11 w-24 rounded-[14px] border border-ln2 bg-bg px-3 text-center text-[15px] text-ink outline-none focus:border-ac"
               />
               <button
                 type="button"
                 aria-label={TARGET_INCREASE}
-                onClick={() => setTargetCountInput(String(parsedCount + 1))}
+                onClick={() => setTargetCountInput(toArabicDigits(parsedCount + 1))}
                 className="min-h-11 min-w-11 rounded-full border border-ln2 bg-bg text-base text-ink"
               >
                 +
@@ -439,17 +486,49 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
             </div>
           </div>
 
-          <div data-testid="calculator-result" className="rounded-[14px] border border-ln bg-bg p-4">
+          <div
+            data-testid="calculator-result"
+            aria-busy={(!rates && !loadFailed) || targetPending || !targetPrice ? true : undefined}
+            className="rounded-[14px] border border-ln bg-bg px-4 py-3.5"
+          >
             {!rates && !loadFailed ? (
-              <p data-testid="calculator-skeleton" className="m-0 text-sm text-mut">
-                جارٍ تحميل الأسعار…
-              </p>
+              <div
+                data-testid="calculator-skeleton"
+                role="status"
+                aria-label="جارٍ تحميل الأسعار"
+                className="flex flex-col gap-2 min-[640px]:flex-row min-[640px]:items-center min-[640px]:justify-between min-[640px]:gap-4"
+              >
+                <div
+                  aria-hidden="true"
+                  className="h-7 w-56 max-w-full rounded-lg bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none"
+                />
+                <div
+                  aria-hidden="true"
+                  className="h-4 w-48 max-w-full rounded bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none"
+                />
+                <span className="sr-only">جارٍ تحميل الأسعار</span>
+              </div>
             ) : minOverCap ? (
               <p className="m-0 text-sm text-ink2">{MIN_UNAVAILABLE_LINE}</p>
             ) : loadFailed || targetFailed ? (
               <p className="m-0 text-sm text-ink2">{CATALOG_EMPTY}</p>
             ) : targetPending || !targetPrice ? (
-              <p className="m-0 text-sm text-mut">...</p>
+              <div
+                data-testid="calculator-skeleton"
+                role="status"
+                aria-label="جارٍ حساب السعر"
+                className="flex flex-col gap-2 min-[640px]:flex-row min-[640px]:items-center min-[640px]:justify-between min-[640px]:gap-4"
+              >
+                <div
+                  aria-hidden="true"
+                  className="h-7 w-56 max-w-full rounded-lg bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none"
+                />
+                <div
+                  aria-hidden="true"
+                  className="h-4 w-48 max-w-full rounded bg-sf2 motion-safe:animate-pulse motion-reduce:animate-none"
+                />
+                <span className="sr-only">جارٍ حساب السعر</span>
+              </div>
             ) : targetPrice.overCap || targetPrice.aboveCeiling ? (
               <div className="flex flex-col gap-1">
                 {selectedRow ? (
@@ -460,14 +539,14 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 {targetPrice.aboveCeiling ? <p className="m-0 text-xs text-ink2">{ROW_CEILING_VALUE}</p> : null}
               </div>
             ) : (
-              <div className="flex flex-col gap-1">
-                <p className="m-0 text-lg font-semibold tabular-nums text-ink">
+              <div className="flex flex-col gap-2 min-[640px]:flex-row min-[640px]:items-center min-[640px]:justify-between min-[640px]:gap-4">
+                <p className="m-0 text-xl font-semibold leading-[1.4] tabular-nums text-ink">
                   {targetResultAr(targetPrice.maxChargePoints, targetPrice.maxChargeEgp)}
                 </p>
-                <p className="m-0 text-xs text-ink2">
+                <p className="m-0 shrink-0 text-xs leading-[1.6] text-ink2 min-[640px]:text-end">
                   {targetPrice.package
                     ? packageFitAr(targetPrice.package.egp, targetPrice.package.times)
-                    : `أكبر من باقة ${formatAr(maxPresetEgp)} جنيه؛ اشحن أكتر من باقة أو قلّل العدد.`}
+                    : `أكبر من باقة ${formatAr(maxPresetEgp)}\u00A0جنيه؛ اشحن أكتر من باقة أو قلّل العدد.`}
                 </p>
               </div>
             )}
@@ -478,10 +557,12 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
       {/* Limits block + honest footer (SPEC-v3.2) */}
       <div data-testid="calculator-limits" className="flex flex-col gap-1.5 border-t border-ln pt-4 text-sm leading-[1.8] text-ink2">
         {rates ? (
-          <p className="m-0">أقصى حد للطلب الواحد: {pointsEgpAr(rates.capPoints, rates.cv)}.</p>
+          <p className="m-0">{`أقصى حد للطلب الواحد: ${pointsEgpAr(rates.capPoints, rates.cv)}.`}</p>
         ) : null}
         {rates && rates.minChargePoints > 0 ? (
-          <p className="m-0">أقل طلب يُحسب: {formatAr(rates.minChargePoints)} نقطة · {formatAr(pointsToEgp(rates.minChargePoints, rates.cv))} {CURRENCY_UNIT} عند التسليم.</p>
+          <p className="m-0">
+            {`أقل طلب يُحسب: ${formatAr(rates.minChargePoints)}\u00A0نقطة · ${formatAr(pointsToEgp(rates.minChargePoints, rates.cv))}\u00A0${CURRENCY_UNIT} عند التسليم.`}
+          </p>
         ) : null}
         <p className="m-0">{LIMIT_NO_CHAT_CHARGE}</p>
         <p className="m-0">{LIMIT_PAY_DELIVERED}</p>
