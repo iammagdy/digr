@@ -39,10 +39,10 @@ describe("DT-20261121-audit FX-06 and Legal Pages Verification", () => {
   it("P2a minimum charge and P4 15% reserve hold in Terms clause 3 use «رجع لمحفظتك» per D-0187", () => {
     const clause3 = TERMS[2][1];
     expect(clause3).toContain("رجع لمحفظتك");
-    expect(clause3).toContain("هامشًا احتياطيًا بنسبة ١٥٪");
+    expect(clause3).toContain("هامش احتياطي بنسبة ١٥٪");
     expect(clause3).toContain("الحد الأدنى لاحتساب تكلفة المهمة هو ٢٠٠ نقطة");
+    expect(clause3).toContain("ويمكنك طلب استرداد الرصيد غير المستخدم نقدًا وفق سياسة الاسترداد.");
     expect(clause3).not.toContain("مُحرَّر");
-    expect(clause3).not.toContain("استرداد");
     expect(clause3).not.toContain("المبالغ المستردة");
 
     const check = checkCustomerText(clause3, { maxChars: 1200 });
@@ -72,22 +72,40 @@ describe("DT-20261121-audit FX-06 and Legal Pages Verification", () => {
   });
 
   it("legal pages texts pass customer text guard and contain no forbidden promises or words", () => {
-    const allLegalStrings = [
-      REFUNDS_INTRO,
-      ...REFUNDS_SECTIONS.flatMap(([h, b]) => [h, b]),
+    const nonRefundLegalStrings = [
       ACCEPTABLE_USE_INTRO,
       ...ACCEPTABLE_USE_SECTIONS.flatMap(([h, b]) => [h, b]),
       COOKIES_INTRO,
       ...COOKIES_SECTIONS.flatMap(([h, b]) => [h, b]),
     ];
+    const allLegalStrings = [
+      REFUNDS_INTRO,
+      ...REFUNDS_SECTIONS.flatMap(([h, b]) => [h, b]),
+      ...nonRefundLegalStrings,
+    ];
 
-    for (const str of allLegalStrings) {
+    for (const str of nonRefundLegalStrings) {
       expect(str).not.toContain("استرداد");
+    }
+    for (const str of allLegalStrings) {
       expect(str).not.toContain("المبالغ المستردة");
       expect(str).not.toContain("مُحرَّر");
       expect(str).not.toContain("مسودة قيد المراجعة");
       expect(str).not.toMatch(/خلال دقائق(?! برابط)/);
     }
+  });
+
+  it("D-0406: Terms §3 pins 15% + 24h hold return, Refunds has 5 sections with 14-day / 7-business-day cash refund", () => {
+    const clause3 = TERMS[2][1];
+    expect(clause3).toContain("١٥٪");
+    expect(clause3).toContain("خلال ٢٤ ساعة");
+
+    expect(REFUNDS_SECTIONS).toHaveLength(5);
+    expect(REFUNDS_SECTIONS[4][0]).toMatch(/^٥\./);
+    const refundsText = REFUNDS_SECTIONS.flatMap(([h, b]) => [h, b]).join("\n");
+    expect(refundsText).toContain("١٤ يومًا");
+    expect(refundsText).toContain("٧ أيام عمل");
+    expect(refundsText).not.toContain(" في الكود");
   });
 
   it("InnerFooter links all public and legal pages including the 3 new ones", () => {
