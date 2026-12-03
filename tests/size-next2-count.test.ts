@@ -304,6 +304,31 @@ describe("size-next3 (1, D-0389): only the LOCATED size span leaves the per-pare
     const s = await seam({ title: T1, request: "عايز شركات برمجيات في مصر", typed: ["عايز شركات برمجيات في مصر"], answer: a, quotes: [a] });
     expect([s.requested, ...s.rows, s.cardHold]).toEqual([20, 20, s.hold]);
   });
+  // EX1 P0-2 (D-0417, HoCR gate2 r2): a quote with two numbers is a size range only when no number is a count named with the size stage's catalog noun; that count survives the masking
+  const NAMED25 = "٢٥ شركة بحد أقصى ٢٠ موظف";
+  it("EX1-P2a the stored quote in the answer «٢٥ شركة بحد أقصى ٢٠ موظف» → the named 25 companies survive the masking, displayed = held (aefff6a1: 20, the default)", async () => {
+    const s = await seam({ title: T1, request: "عايز شركات برمجيات في مصر", typed: ["عايز شركات برمجيات في مصر"], answer: NAMED25, quotes: [NAMED25] });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([25, 25, s.hold]);
+  });
+  it("EX1-P2b the same quote in the typed turn «عايز ٢٥ شركة بحد أقصى ٢٠ موظف» → 25, displayed = held (aefff6a1: 20)", async () => {
+    const t = "عايز " + NAMED25 + " برمجيات في مصر";
+    const s = await seam({ title: T1, request: t, typed: [t], quotes: [NAMED25] });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([25, 25, s.hold]);
+  });
+  it("EX1-P2c the M3 shape «٢٥ شركة من ٣ لـ٢٠ موظف» in the answer → 25, displayed = held", async () => {
+    const a = "٢٥ شركة من ٣ لـ٢٠ موظف";
+    const s = await seam({ title: T1, request: "عايز شركات برمجيات في مصر", typed: ["عايز شركات برمجيات في مصر"], answer: a, quotes: [a] });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([25, 25, s.hold]);
+  });
+  it.each([["عايز ١٠ شركات برمجيات في مصر", 10, 10], ["عايز شركات برمجيات في مصر", null, 10]])("EX1-P2d counter: a lone employee bound «بحد أقصى ٢٠ موظف» in the answer is never a company count, never 20 (typed «%s» → requested %s, rows %i: the typed count or the proposal)", async (typed, requested, rows) => {
+    const q = "بحد أقصى ٢٠ موظف";
+    const s = await seam({ title: T1, request: typed, typed: [typed], answer: q, quotes: [q] });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([requested, rows, s.hold]);
+  });
+  it("EX1-P2e counter: a closed employee range «من ٣ إلى ٢٠ موظف» (no catalog company noun in it) is still blanked whole → the typed 10", async () => {
+    const s = await seam({ title: T1, request: "عايز ١٠ شركات برمجيات في مصر", typed: ["عايز ١٠ شركات برمجيات في مصر"], answer: Q3S, quotes: [Q3S] });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([10, 10, s.hold]);
+  });
   it("N3-6 one message whose located quote has the per-company shape «حجم كل شركة لا يتجاوز ٢٠٠ موظف» → 10 + 10 (no size context: 2,000)", async () => {
     expect(rowsOf(await seam({ title: T1, request: PER_CO, typed: [PER_CO], quotes: [Q_PER_CO], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
     expect((await seam({ title: T1, request: PER_CO, child: ppl(10, 1) })).rows).toEqual([10, 2000]);

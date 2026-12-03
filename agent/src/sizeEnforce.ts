@@ -7,6 +7,8 @@ import type { RequestedCondition } from "./companyPeopleRecovery";
 import type { AgentStore } from "./types";
 import { DEFAULT_COUNT } from "./llmPlanner/planner";
 import { blankQuoteSpans, foldForSpan, quotesLocated, spansOf } from "../../src/lib/agentMission/quoteSpan";
+import { bindQuantityDetailed } from "../../src/lib/agentMission/quantity";
+import endpointMetadataOverlay from "../../data/treg/endpoint_metadata_overlay.json";
 
 /**
  * D-0371 SIZE ENFORCEMENT (DT-20261130-size-enforce), provenance (A2). The range is read ONLY from the located quote of the ONE `company_size` condition the
@@ -93,6 +95,45 @@ export function maskedSizeTurns(turns: ReadonlyArray<string>, quotes: ReadonlyAr
   return turns.map((turn) => blankQuoteSpans(String(turn ?? ""), quotes));
 }
 
+/** EX1 P0-2 (D-0417, HoCR gate2 r2): the reviewed catalog item noun forms (overlay item_noun_ar) of every size-marked endpoint: the nouns that count the company-size delivery stage (plan.ts
+ * stageCountNouns adds the same set to that stage). Catalog data only, no word list. An employee bound («٢٠ موظف») is never named by them. */
+const SIZE_STAGE_NOUNS: string = (() => {
+  const meta = endpointMetadataOverlay as Record<string, any>;
+  const forms = Object.keys(meta).filter((id) => meta[id]?.size_input !== undefined).flatMap((id) => {
+    const noun = meta[id]?.item_noun_ar;
+    return noun && typeof noun === "object" ? (["singular", "dual", "dual_gen", "plural", "tamyiz"] as const).map((k) => noun[k]).filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+  });
+  return [...new Set(forms)].join(" ");
+})();
+
+/** The count phrase («٢٥ شركة») of a quote that names a count with the size stage's catalog noun: the number token and the word after it, checked by the same binding; null when the quote names none. */
+function namedCountPhraseOf(quote: string): string | null {
+  if (SIZE_STAGE_NOUNS === "") return null;
+  const ref = [{ index: 0, title_ar: SIZE_STAGE_NOUNS, deliver: true }];
+  const named = bindQuantityDetailed(quote, ref);
+  if (!named || !named.named) return null;
+  const tokens = String(quote).trim().split(/\s+/);
+  for (let i = 0; i + 1 < tokens.length; i += 1) {
+    const phrase = `${tokens[i]} ${tokens[i + 1]}`;
+    const b = bindQuantityDetailed(phrase, ref);
+    if (b && b.named && b.value === named.value) return phrase;
+  }
+  return null;
+}
+
+/** EX1 P0-2: `text` with every located span of `quotes` blanked, then the named company count of each blanked quote put back (only inside what was blanked); every other number of the quote stays blanked. */
+function keepNamedCount(text: string, quotes: ReadonlyArray<string>): string {
+  const raw = Array.from(text);
+  const out = Array.from(blankQuoteSpans(text, quotes));
+  for (const q of quotes) {
+    const phrase = namedCountPhraseOf(q);
+    if (phrase === null) continue;
+    const marked = Array.from(blankQuoteSpans(text, [phrase]));
+    for (let k = 0; k < raw.length; k += 1) if (marked[k] !== raw[k]) out[k] = raw[k];
+  }
+  return out.join("");
+}
+
 /**
  * DT-20261202-size-next (P07, M3, FIX-1 K1; money): what the plan check needs to keep a size number out of the count, or null. Present whenever a `company_size` quote is stored and the
  * customer's typed turns were read (FIX-1: even when no stored quote is a valid two-number quote).
@@ -129,8 +170,9 @@ export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns
   const located = quotes.every((q) => said.some((t) => quotesLocated(String(t ?? ""), [q])));
   const perParentWords = located ? turns.map((t) => blankQuoteSpans(String(t ?? ""), quotes)) : [];
   // D-0415: the per-parent read takes every answer, each with every located quote span blanked (the count read keeps the M3 rule above, on the current answer only)
-  const answerWords = own === null ? {} : { answerWords: blankQuoteSpans(own, quotes.filter((q) => digitsOf(q).length <= 1 || valid.includes(q))), answerPerParentWords: answers.map((a) => blankQuoteSpans(a, quotes)) };
-  if (valid.length > 0) return { numbers, quotes, perParentWords, ...answerWords, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
+  // EX1 P0-2 (D-0417): the count reads (answerWords, maskedWords) blank fully, then keep a count the quote names with the size stage's catalog noun («٢٥ شركة بحد أقصى ٢٠ موظف» keeps «٢٥ شركة»)
+  const answerWords = own === null ? {} : { answerWords: keepNamedCount(own, quotes.filter((q) => digitsOf(q).length <= 1 || valid.includes(q))), answerPerParentWords: answers.map((a) => blankQuoteSpans(a, quotes)) };
+  if (valid.length > 0) return { numbers, quotes, perParentWords, ...answerWords, maskedWords: turns.map((t) => keepNamedCount(String(t ?? ""), valid)), defaultRows };
   return { numbers, quotes, perParentWords, ...answerWords, maskedWords: [...turns], defaultRows, refuse: bounds };
 }
 
@@ -199,7 +241,8 @@ export function conditionProofsOf(
 
 /** D-0415 (HoCR gate2 r1 P0): the mission row keeps only the CURRENT clarification answer (`answer_text` is replaced by each answer), so the worker records every answer it plans with, in order, in the
  * mission's own folder. Each answer re-queues planning once, so each one is seen; a re-plan with the same current answer adds nothing. Kept: the newest MISSION_ANSWERS_MAX, each one line, clipped.
- * A failed read or write never breaks planning: the list read so far plus the current answer is returned (with no earlier answers, exactly the single-answer behaviour). Never the chat rewrite. */
+ * A failed read or write never breaks planning. A failed or untrusted read returns the current answer alone and writes nothing (EX1 P0-1); a failed write returns the list read plus the current
+ * answer. Never the chat rewrite. */
 export const MISSION_ANSWERS_PATH = "state/answers.json";
 export const MISSION_ANSWERS_MAX = 8;
 const ANSWER_MAX_CHARS = 1000;
@@ -207,11 +250,18 @@ export async function recordMissionAnswer(store: Pick<AgentStore, "getFile" | "p
   const one = (a: unknown): string => String(a ?? "").replace(/\s+/g, " ").trim().slice(0, ANSWER_MAX_CHARS);
   const now = one(current);
   let earlier: string[] = [];
+  // EX1 P0-1 (D-0417, HoCR gate2 r2): only a read the store answered is trusted (null = the store said the file does not exist; text = a {answers: string[]} object). A failed read or an
+  // object of another shape is NOT trusted: this run uses the current answer only, read-only, and the stored file is never written (a write after a failed read would erase the saved history)
+  let trusted = true;
   try {
     const text = await store.getFile(missionId, MISSION_ANSWERS_PATH);
-    const v = text ? (JSON.parse(text) as { answers?: unknown }) : null;
-    earlier = Array.isArray(v?.answers) ? v!.answers.map(one).filter((a) => a !== "") : [];
-  } catch { log?.(`mission_answers_unread ${missionId}`); earlier = []; }
+    if (text !== null && text !== undefined) {
+      const v = JSON.parse(text) as { answers?: unknown } | null;
+      if (v !== null && typeof v === "object" && Array.isArray(v.answers) && v.answers.every((a) => typeof a === "string")) earlier = (v.answers as string[]).map(one).filter((a) => a !== "");
+      else trusted = false;
+    }
+  } catch { trusted = false; }
+  if (!trusted) { log?.(`mission_answers_unread ${missionId}`); return now === "" ? [] : [now]; }
   if (now === "") return earlier.slice(-MISSION_ANSWERS_MAX);
   if (earlier[earlier.length - 1] === now) return earlier.slice(-MISSION_ANSWERS_MAX);
   const answers = [...earlier, now].slice(-MISSION_ANSWERS_MAX);

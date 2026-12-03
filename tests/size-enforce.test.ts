@@ -442,7 +442,38 @@ describe("DT-20261202-size-next K: the typed turns with the size quote blanked (
     const logs: string[] = [];
     const broken = { getFile: async () => { throw new Error("down"); }, putFile: async () => { throw new Error("down"); } };
     expect(await recordMissionAnswer(broken, "msn_b", "في مصر", (l) => logs.push(l))).toEqual(["في مصر"]);
-    expect(logs).toEqual(["mission_answers_unread msn_b", "mission_answers_unsaved msn_b"]);
+    // EX1 P0-1: a failed read never writes (no write was tried, so no «unsaved» line)
+    expect(logs).toEqual(["mission_answers_unread msn_b"]);
+  });
+  it("EX1 P0-1 (D-0417) recordMissionAnswer: a failed or untrusted read uses the current answer read-only and NEVER writes; a failed write keeps the stored history", async () => {
+    const saved = JSON.stringify({ answers: ["٢ مدير من كل شركة"] });
+    const files = new Map<string, string>([[MISSION_ANSWERS_PATH, saved]]);
+    let failReads = 1;
+    const writes: string[] = [];
+    const flaky = {
+      getFile: async (_m: string, p: string) => { if (failReads > 0) { failReads -= 1; throw new Error("download: 503"); } return files.get(p) ?? null; },
+      putFile: async (_m: string, p: string, c: string | Buffer) => { writes.push(String(c)); files.set(p, String(c)); },
+    };
+    // run 1: the read fails once → this run plans with the current answer alone; the stored file is untouched
+    expect(await recordMissionAnswer(flaky, "msn_c", "في مصر")).toEqual(["في مصر"]);
+    expect(writes).toEqual([]);
+    expect(files.get(MISSION_ANSWERS_PATH)).toBe(saved);
+    // run 2: healthy → the saved correction is still there and the current answer is appended
+    expect(await recordMissionAnswer(flaky, "msn_c", "في مصر")).toEqual(["٢ مدير من كل شركة", "في مصر"]);
+    expect(JSON.parse(files.get(MISSION_ANSWERS_PATH)!)).toEqual({ answers: ["٢ مدير من كل شركة", "في مصر"] });
+    // an object the store returned that is not {answers: string[]} (corrupt, other shape) is not trusted either: no write over it
+    for (const bad of ["{not json", JSON.stringify({ other: 1 }), JSON.stringify({ answers: "x" }), JSON.stringify({ answers: [1, 2] }), "null"]) {
+      const f = new Map<string, string>([[MISSION_ANSWERS_PATH, bad]]);
+      const w: string[] = [];
+      const s = { getFile: async (_m: string, p: string) => f.get(p) ?? null, putFile: async (_m: string, _p: string, c: string | Buffer) => { w.push(String(c)); } };
+      expect(await recordMissionAnswer(s, "msn_d", "في مصر")).toEqual(["في مصر"]);
+      expect(w).toEqual([]);
+    }
+    // write-failure control: the read was healthy, the write fails → the stored history survives and this run still sees both answers
+    const f2 = new Map<string, string>([[MISSION_ANSWERS_PATH, saved]]);
+    const s2 = { getFile: async (_m: string, p: string) => f2.get(p) ?? null, putFile: async () => { throw new Error("upload: 503"); } };
+    expect(await recordMissionAnswer(s2, "msn_e", "في مصر")).toEqual(["٢ مدير من كل شركة", "في مصر"]);
+    expect(f2.get(MISSION_ANSWERS_PATH)).toBe(saved);
   });
 });
 

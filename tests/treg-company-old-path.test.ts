@@ -1510,11 +1510,17 @@ describe("DT-20261202-size-next", () => {
       const PEOPLE_ASKED = { asked: true, title_ar: "المديرين", per_company: 1, per_company_text: "مدير من كل شركة", companies_text: "١٠ شركات", contact_kinds: [] };
       const peopleStep = { key: "people", title_ar: "مدير من كل شركة", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { total: null, per_parent: 1, all: false } };
       /** the L1-review world on the REAL people-asked route: the understanding asks the people, nothing is seeded, the planner's own conditions call stores the size */
-      const mixedRoute = async (id: string, request: string, typed: string[], o: { said?: string; values?: string[]; people?: Record<string, unknown>; step?: Record<string, unknown>; proposalPer?: number; proposalRows?: number; answer?: string; earlier?: string[] } = {}) => {
+      const mixedRoute = async (id: string, request: string, typed: string[], o: { said?: string; values?: string[]; people?: Record<string, unknown>; step?: Record<string, unknown>; proposalPer?: number; proposalRows?: number; answer?: string; earlier?: string[]; failAnswerReads?: number; failAnswerWrites?: boolean; saved?: (text: string | null) => void } = {}) => {
         const people = "blitzapi.people.employee-finder";
         // D-0415: the answers the worker recorded on earlier planning runs of the same mission (the row keeps only the current one)
         const store = createMemoryStore();
         if (o.earlier) await store.putFile(id, MISSION_ANSWERS_PATH, JSON.stringify({ answers: o.earlier }), "application/json");
+        // EX1 P0-1 (D-0417): a storage fault on the answers file only (a transient read error, or a failing write)
+        let failReads = o.failAnswerReads ?? 0;
+        const getFile0 = store.getFile.bind(store);
+        const putFile0 = store.putFile.bind(store);
+        store.getFile = (async (m: string, p: string) => { if (p === MISSION_ANSWERS_PATH && failReads > 0) { failReads -= 1; throw new Error("download: 503"); } return getFile0(m, p); }) as typeof store.getFile;
+        store.putFile = (async (m: string, p: string, ...rest: unknown[]) => { if (p === MISSION_ANSWERS_PATH && o.failAnswerWrites) throw new Error("upload: 503"); return (putFile0 as (...a: unknown[]) => unknown)(m, p, ...rest); }) as typeof store.putFile;
         const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 25, columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
         const w = await oldPath({
           id, request, typed, conditions: null, store, ...(o.answer !== undefined ? { answer: o.answer } : {}),
@@ -1544,6 +1550,7 @@ describe("DT-20261202-size-next", () => {
         if (!ap.ok) throw new Error(ap.messageAr);
         const plan = w.mission.plan as any;
         const card = w.mission.plan_public as any;
+        o.saved?.((await getFile0(id, MISSION_ANSWERS_PATH)) ?? null);
         return [plan.quantity?.requested ?? null, plan.quantity?.stage_key ?? null, ...plan.stages.map((st: any) => st.planned_rows), card.price.reserve_points, ap.reservePoints];
       };
       it("E-MX1 Mixed on the people-asked route, chat rewrite «حجم كل شركة لا يتجاوز ٢٠٠ موظف» + bucket-tagged size → 10 + 10, displayed = approved = 2,758 (the L1 fixture), never 2,000 people", async () => {
@@ -1602,6 +1609,23 @@ describe("DT-20261202-size-next", () => {
         const got = await mixedRoute("msn_sn3_an6", HC, [HC], { ...HC_OPTS, earlier: ["٢ مدير من كل شركة"], answer: "٤ مدير من كل شركة", proposalPer: 1, proposalRows: 10 });
         expect(got.slice(0, 4)).toEqual([10, "companies", 10, 40]);
         expect(got[4]).toBe(got[5]);
+      });
+
+      // EX1 P0-1 (D-0417, HoCR gate2 r2): a storage fault on the answers file never erases the saved correction
+      it("EX1-P1a (P0) saved «٢ مدير من كل شركة», current «في مصر», ONE failed read: this run 10 + 30 / 2,767 displayed = approved, the stored history keeps «٢ مدير»; the next healthy run → 10 + 20 / 2,763 (aefff6a1: history overwritten, 10 + 30 again)", async () => {
+        let after: string | null = null;
+        const first = await mixedRoute("msn_ex1_p1a", HC, [HC], { ...HC_OPTS, earlier: ["٢ مدير من كل شركة"], answer: "في مصر", proposalPer: 1, proposalRows: 10, failAnswerReads: 1, saved: (t) => { after = t; } });
+        expect(first).toEqual([10, "companies", 10, 30, 2767, 2767]);
+        expect(JSON.parse(after!)).toEqual({ answers: ["٢ مدير من كل شركة"] });
+        // the next run of the same mission, storage healthy, starts from what the first run left stored
+        const next = await mixedRoute("msn_ex1_p1a", HC, [HC], { ...HC_OPTS, earlier: JSON.parse(after!).answers, answer: "في مصر", proposalPer: 1, proposalRows: 10, saved: (t) => { after = t; } });
+        expect(next).toEqual([10, "companies", 10, 20, 2763, 2763]);
+        expect(JSON.parse(after!)).toEqual({ answers: ["٢ مدير من كل شركة", "في مصر"] });
+      });
+      it("EX1-P1b write-failure control: a healthy read and a failing write → the history survives and this run is 10 + 20 / 2,763, displayed = approved", async () => {
+        let after: string | null = null;
+        expect(await mixedRoute("msn_ex1_p1b", HC, [HC], { ...HC_OPTS, earlier: ["٢ مدير من كل شركة"], answer: "في مصر", proposalPer: 1, proposalRows: 10, failAnswerWrites: true, saved: (t) => { after = t; } })).toEqual([10, "companies", 10, 20, 2763, 2763]);
+        expect(JSON.parse(after!)).toEqual({ answers: ["٢ مدير من كل شركة"] });
       });
 
       const GLASSDOOR = "crawl4ai.glassdoor.company.reviews";
