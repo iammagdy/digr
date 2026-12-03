@@ -8,6 +8,8 @@ import { pointsAr } from "../../../src/lib/pointsFormat";
 export const ADDON_DONE_AR = {
   /** An edit or a fix published: the new version number and what was charged. */
   versionDone: (version: number, charged: number) => `أُنشئت النسخة ${toArabicDigits(version)} من ملفك. خُصم ${pointsAr(charged)}، وعاد باقي الحجز إلى رصيدك.`,
+  /** An edit or a fix published at no cost (D-0404: nothing it delivered cost anything): the whole hold came back. UI/UX Designer's final T9. */
+  versionFree: (version: number) => `أُنشئت النسخة ${toArabicDigits(version)} من ملفك دون خصم لأن التعديل لم يكلّف شيئًا، ورجع الحجز كاملًا لمحفظتك.`,
   /** An edit that stopped before it finished: what was found was added, the rest says it was not searched. */
   versionPartial: (version: number, charged: number) => `توقّف التعديل قبل أن يكتمل، فأضفنا ما وجدناه فقط في النسخة ${toArabicDigits(version)}. خُصم ${pointsAr(charged)} مقابل ما اكتمل، وعاد باقي الحجز إلى رصيدك.`,
   dailyCap: "بلغت عمليات البحث حدّها لهذا اليوم، فتوقّف التعديل قبل أن يكتمل.",

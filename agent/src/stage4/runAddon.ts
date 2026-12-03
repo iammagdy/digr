@@ -1,6 +1,6 @@
 import { AGENT_ERROR_REQUEUES_MAX, AGENT_MEMORY_REQUEUES_MAX, AGENT_PHASE_STARTS_MAX, AGENT_RESTART_REQUEUES_MAX, AGENT_EXECUTION_WALL_MS } from "../../../src/lib/agentMission/constants";
 import { ensureOwned, isOwnershipError } from "../ownership";
-import { addonProviderBudgetUsd, checkAddon, readAddonPlan, settleAddon, type AddonKind, type AddonPlan, type AddonSettleInput } from "../../../src/lib/agentMission/addonSettlement";
+import { FREE_DELIVERY_RELEASE_AR, addonChargePoints, addonProviderBudgetUsd, addonQuotedUnitPoints, checkAddon, readAddonPlan, settleAddon, type AddonKind, type AddonPlan, type AddonSettleInput } from "../../../src/lib/agentMission/addonSettlement";
 import type { AddonRequest } from "../../../src/lib/agentMission/stage4/addonRow";
 import { EDIT_NOT_SEARCHED_AR, applyEditCore, type EditRequest } from "../../../src/lib/agentMission/stage4/editCore";
 import { reviewCellsOf, reviewFile, type ReviewIssue } from "../../../src/lib/agentMission/stage4/review";
@@ -29,7 +29,8 @@ import { resolveUnrecordedHold } from "./unrecordedHold";
  *   6 the add-on row           completed / unserved / failed, charged points, the sentence; the customer is told through the row's events
  *
  * The work is stored BEFORE the charge and shown AFTER it. A retry finds what it needs in the objects and the ledger: a pending object with a completed job only publishes (no second charge); a job already released (the watchdog) never
- * publishes. The runner never throws to the worker loop (runAddonSafely) and runs any approved add-on whatever the Stage 4 flags say (they gate creation and approval): a hold is never stranded if a flag is switched off mid-run.
+ * publishes. A FREE delivery (D-0404: values filled at a charge of 0) is released, not charged, and published only when the release is proved ours: our own call released first with FREE_DELIVERY_RELEASE_AR,
+ * or the job row carries that reason when read back (CTO-RULINGS-v3 R-P0-1). The runner never throws to the worker loop (runAddonSafely) and runs any approved add-on whatever the Stage 4 flags say (they gate creation and approval): a hold is never stranded if a flag is switched off mid-run.
  */
 type Deps = RunnerDeps & { now?: () => Date };
 const clear = { worker_id: null, lease_until: null } as const;
@@ -42,13 +43,19 @@ const lastSeq = (calls: CallRow[]) => calls.reduce((n, c) => Math.max(n, Number(
 const executionSpend = (calls: CallRow[]) => calls.filter((c) => c.phase === "execution").reduce((n, c) => n + (Number(c.cost_usd) || 0), 0);
 const sameBytes = (a: Buffer, b: Buffer) => a.length === b.length && a.equals(b);
 
-/** The job's status, a read only (never a write): null when it cannot be read. */
-async function readJob(client: any, jobId: string): Promise<{ status: string; charged: number } | null> {
+/** The job's status, a read only (never a write): null when it cannot be read. `error` is the reason its release recorded (the proof of a free delivery). */
+async function readJob(client: any, jobId: string): Promise<{ status: string; charged: number; error: string | null } | null> {
   try {
-    const { data } = await client.from("jobs").select("status,charged_credits").eq("id", jobId).maybeSingle();
-    return data ? { status: String(data.status), charged: Number(data.charged_credits ?? 0) } : null;
+    const { data } = await client.from("jobs").select("status,charged_credits,error_message").eq("id", jobId).maybeSingle();
+    return data ? { status: String(data.status), charged: Number(data.charged_credits ?? 0), error: typeof data.error_message === "string" ? data.error_message : null } : null;
   } catch { return null; }
 }
+
+/** A job row whose release is proved to be a free delivery of THIS add-on: released (failed) with FREE_DELIVERY_RELEASE_AR, a reason only settleAddon writes, and only on the first release. */
+const freeReleaseOf = (job: { status: string; error: string | null } | null): boolean => job?.status === "failed" && job.error === FREE_DELIVERY_RELEASE_AR;
+/** The stored outcome of an edit or a fix is a free delivery: values filled, and the charge RECOMPUTED from it and the stored pricing is 0 (never trusted from a file). */
+const freeOutcomeOf = (addon: AddonPlan, outcome: AddonOutcome | null, hold: number): boolean => addon.kind !== "review" && outcome !== null && outcome.filled > 0
+  && addonChargePoints({ realCostUsd: outcome.realCostUsd, filled: outcome.filled, requested: outcome.requested, holdPoints: hold, settings: addon.pricing.settings, quotedUnitPoints: addonQuotedUnitPoints(addon.pricing) }) === 0;
 
 async function adminNote(deps: Deps, addonId: string, text: string, counts: Record<string, number> = {}): Promise<void> {
   try { await deps.store.addEvent(addonId, { kind: "call", message_ar: `علامة داخلية للمشرف: ${text}`, counts: { adm_flag: 1, ...counts } }); } catch { /* a lost note never changes the ledger */ }
@@ -132,7 +139,7 @@ export async function recoverAddon(deps: Deps, mission: MissionRecord, error: un
     let released = false;
     if (addon && fresh.job_id && hold >= 1) {
       await ensureOwned(deps, mission.id);
-      const s = await settleAddon(deps.client, settleInputOf(addon.kind, fresh.job_id, hold, null, false)).catch(() => null);
+      const s = await settleAddon(deps.client, settleInputOf(addon.kind, fresh.job_id, hold, null, false, addon.pricing)).catch(() => null);
       released = Boolean(s?.result.ok);
     }
     if (!released && fresh.job_id) {
@@ -148,9 +155,9 @@ export async function recoverAddon(deps: Deps, mission: MissionRecord, error: un
 }
 
 /** The settlement input that releases the whole hold (nothing filled / the report not stored) or, with `outcome`, charges what the run found. */
-function settleInputOf(kind: AddonKind, jobId: string, hold: number, outcome: AddonOutcome | null, charge: boolean, settings?: AddonPlan["pricing"]["settings"]): AddonSettleInput {
+function settleInputOf(kind: AddonKind, jobId: string, hold: number, outcome: AddonOutcome | null, charge: boolean, pricing: AddonPlan["pricing"]): AddonSettleInput {
   if (kind === "review") return { kind: "review", jobId, holdPoints: hold, reportStored: charge && outcome !== null && outcome.filled > 0 };
-  return { kind, jobId, holdPoints: hold, realCostUsd: charge && outcome ? outcome.realCostUsd : 0, filled: charge && outcome ? outcome.filled : 0, requested: outcome?.requested ?? 1, ...(settings ? { settings } : {}) };
+  return { kind, jobId, holdPoints: hold, realCostUsd: charge && outcome ? outcome.realCostUsd : 0, filled: charge && outcome ? outcome.filled : 0, requested: outcome?.requested ?? 1, pricing };
 }
 
 // ---------- the run ----------
@@ -177,7 +184,8 @@ export async function runAddon(deps: Deps, mission: MissionRecord, afterRecord =
   // a plan that is not what the code computes, or a job the watchdog already released: nothing is run, nothing is spent
   let outcome = await readOutcome(store, addon.of, row.id);
   if (!check.ok || check.holdPoints !== hold) return finish(deps, row, addon, jobId, hold, { kind: "release", reason: "plan_mismatch" }, owns);
-  if (job?.status === "failed") return finish(deps, row, addon, jobId, hold, { kind: "release", reason: "released_earlier" }, owns);
+  // a released job never runs again; only a FREE delivery released by our own settlement (its reason read back from the row, its outcome recomputed to 0) goes on to publish its stored version
+  if (job?.status === "failed" && !(freeReleaseOf(job) && freeOutcomeOf(addon, outcome, hold))) return finish(deps, row, addon, jobId, hold, { kind: "release", reason: "released_earlier" }, owns);
 
   if (!outcome && job?.status !== "completed") {
     const made = addon.kind === "review" ? await reviewWork(deps, row, addon) : await editWork(deps, row, addon, jobId, hold, startsExceeded, owns);
@@ -389,23 +397,32 @@ async function finish(deps: Deps, row: MissionRecord, addon: AddonPlan, jobId: s
   }
   const charging = ending.kind === "settle" && workable && !zombie;
   await ensureOwned(deps, row.id);
-  const settled = await settleAddon(client, settleInputOf(addon.kind, jobId, hold, outcome, charging, addon.pricing.settings));
+  const settled = await settleAddon(client, settleInputOf(addon.kind, jobId, hold, outcome, charging, addon.pricing));
   let charged = 0;
   let released = false;
   let failedEarlier = ending.kind === "release" && ending.reason === "released_earlier";
+  // a FREE delivery (D-0404): filled values whose recomputed charge is 0 are released, not charged; publishing them needs the proof that the release was ours (CTO-RULINGS-v3 R-P0-1)
+  const freeCandidate = charging && addon.kind !== "review" && settled.chargePoints === 0;
+  let free = false;
   if (settled.result.ok) {
     if (settled.result.kind === "settled") charged = settled.result.chargedPoints; else released = true;
+    if (freeCandidate && released) {
+      // our own FIRST release with the free reason, or (a retry: the database answered «already released») the reason read back from the row; a release someone else made first (the watchdog) keeps its own reason and is never published
+      if (settled.freeDelivered) free = true;
+      else if (freeReleaseOf(await readJob(client, jobId))) free = true;
+      else failedEarlier = true;
+    }
   } else {
     // a refused settlement: read the job to tell a hold the watchdog already released (never publish) from one that was settled before (publish) from a call that only failed (retry)
     const job = await readJob(client, jobId);
-    if (job?.status === "failed") { failedEarlier = true; released = true; }
+    if (job?.status === "failed") { released = true; if (freeCandidate && freeReleaseOf(job)) free = true; else failedEarlier = true; }
     else if (job?.status === "completed") charged = job.charged;
     else throw new Error(`settlement ${settled.result.code}`);
   }
 
-  // PUBLISH, only after the charge, only from the pending bytes, never over another object
+  // PUBLISH, only after the charge (or a proved free delivery), only from the pending bytes, never over another object
   let publishedNow = false;
-  if (charged > 0 && workable && !zombie && outcome && pendingBytes) {
+  if ((charged > 0 || free) && workable && !zombie && outcome && pendingBytes) {
     if (alreadyPublished) publishedNow = true;
     else {
       const put = await store.putNewStrict(of, outcome.publishAt!, pendingBytes, JSON_TYPE);
@@ -438,7 +455,9 @@ function sentenceOf(a: { addon: AddonPlan; outcome: AddonOutcome | null; charged
   if (a.publishedNow) {
     const partial = outcome ? outcome.filled < outcome.requested || outcome.stop !== null : false;
     const version = outcome?.newVersion ?? addon.newVersion ?? 0;
-    return [...(outcome?.stop === "daily_cap" ? [ADDON_DONE_AR.dailyCap] : []), partial ? ADDON_DONE_AR.versionPartial(version, a.charged) : ADDON_DONE_AR.versionDone(version, a.charged)];
+    // a free delivery (D-0404): the version is made and nothing is charged
+    const done = a.charged === 0 ? ADDON_DONE_AR.versionFree(version) : partial ? ADDON_DONE_AR.versionPartial(version, a.charged) : ADDON_DONE_AR.versionDone(version, a.charged);
+    return [...(outcome?.stop === "daily_cap" ? [ADDON_DONE_AR.dailyCap] : []), done];
   }
   if (a.charged > 0) return [ADDON_DONE_AR.chargedNotShown];
   if (a.mismatch) return [ADDON_DONE_AR.planMismatch];

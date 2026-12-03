@@ -170,7 +170,8 @@ export interface SettleInput {
 
 export type SettleResult =
   | { ok: true; kind: "settled"; chargedPoints: number; releasedPoints: number; expectedChargedPoints: number; matchesExpectation: boolean }
-  | { ok: true; kind: "released"; chargedPoints: 0; releasedPoints: number }
+  /** `firstRelease`: THIS call released the hold (release_job_atomic answered `already_released: false`); false when the job was already released by someone else (the watchdog, an admin), whose reason the row keeps. */
+  | { ok: true; kind: "released"; chargedPoints: 0; releasedPoints: number; firstRelease: boolean }
   | { ok: false; code: string; detail: string };
 
 export async function settleMission(client: any, input: SettleInput): Promise<SettleResult> {
@@ -181,7 +182,8 @@ export async function settleMission(client: any, input: SettleInput): Promise<Se
     if (cleared?.error) return { ok: false, code: "complete_chunk_failed", detail: String(cleared.error.message ?? cleared.error.code ?? "").slice(0, 200) };
     const released = await client.rpc("release_job_atomic", { p_job_id: input.jobId, p_error_message: input.releaseReason ?? "لم يُسلَّم شيء من هذه المهمة، فعاد الحجز المؤقت كاملًا." });
     if (released?.error) return { ok: false, code: "release_failed", detail: String(released.error.message ?? released.error.code ?? "").slice(0, 200) };
-    return { ok: true, kind: "released", chargedPoints: 0, releasedPoints: input.reservedPoints };
+    // the database says whether THIS call made the release or found it made (CTO-RULINGS-v3 R-P0-1: never collapsed); only an explicit «not already released» counts as ours
+    return { ok: true, kind: "released", chargedPoints: 0, releasedPoints: input.reservedPoints, firstRelease: released?.data?.success === true && released.data.already_released === false };
   }
   // a per-stage settlement whose counts do not add up to the rows delivered is refused BEFORE anything is recorded (the database refuses it too)
   if (input.stage && (input.stage.counts.base < 0 || input.stage.counts.estimated < 0 || input.stage.counts.base + input.stage.counts.estimated !== delivered)) return { ok: false, code: "stage_counts_mismatch", detail: "the delivered rows per stage do not add up to the rows delivered" };

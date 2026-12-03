@@ -6,18 +6,19 @@ import { DEFAULT_MISSION_PRICING_SETTINGS, pointsPerCostUsd, type MissionPricing
  * ledger row; no money path imports this file (tests/stage4-quotes.test.ts walks the import graph). Charging waits for the separate money PR (PR 7), which needs the owner's explicit brief.
  * The only money-related import is the read-only points rate (`pointsPerCostUsd` of missionPricing.ts: the customer's points per USD of cost, the markup included).
  */
-export const REVIEW_MIN_POINTS = 100;
+/** No display floor for a new add-on (D-0404): the price shown is what the work costs; a stored add-on keeps its own floor on the money side (addonSettlement.ts LEGACY_ADDON_MIN_POINTS). */
+export const REVIEW_MIN_POINTS = 0;
 export const REVIEW_CELLS_PER_POINT = 100;
-export const EDIT_MIN_POINTS = 100;
+export const EDIT_MIN_POINTS = 0;
 
-/** The review's price: 1 point per 100 cells (rounded up), at least 100. `cells`: the readable cells of the file (review.ts `reviewCellsOf`). */
+/** The review's price: 1 point per 100 cells (rounded up), no minimum. `cells`: the readable cells of the file (review.ts `reviewCellsOf`). */
 export function reviewQuote(cells: number): number {
   if (!Number.isInteger(cells) || cells < 0) throw new Error("reviewQuote: cells must be a whole number of 0 or more");
   return Math.max(REVIEW_MIN_POINTS, Math.ceil(cells / REVIEW_CELLS_PER_POINT));
 }
 
 /**
- * The price of an edit after delivery: its REAL cost (USD, measured on its calls) times the markup, in points (rounded up), at least 100. It takes no reason: an edit that fixes our own
+ * The price of an edit after delivery: its REAL cost (USD, measured on its calls) times the markup, in points (rounded up), no minimum. It takes no reason: an edit that fixes our own
  * mistake is priced like any other (the owner's rule: our mistake is not free). The cost is read to the micro-dollar so the result never depends on floating-point dust.
  */
 export function editQuote(realCostUsd: number, settings: MissionPricingSettings = DEFAULT_MISSION_PRICING_SETTINGS): number {
