@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { NO_MINIMUM_LINE_AR } from "../src/lib/missionPricing";
 import { createMemoryDb } from "./helpers/memoryDb";
 import { ChatHandler } from "../src/functions/shared/chatHandler";
 import { METHODOLOGY_CHOOSER_SENTENCE_AR, MESSAGE_TYPES, classifyMessage, greetingReplyAr, isFullResearchMethodologyAsk, methodologyReplyAr, otherReplyAr, serviceAnswerAr, type MessageType } from "../src/lib/agentMission/messageType";
@@ -126,17 +127,17 @@ describe("the fixed answers", () => {
     customerSafe(t);
     expect(t).toMatch(/عفوًا/);
   });
-  it("a price question: the fixed facts only (minimum 200 points, one point 0.10 pound, nothing before approval, only what is delivered, the methodology 50 points)", () => {
+  it("a price question: the fixed facts only (no minimum since D-0404, one point 0.10 pound, nothing before approval, only what is delivered, the methodology 50 points)", () => {
     const t = serviceAnswerAr("بكام النقطة؟");
     customerSafe(t);
     expect(t).toContain("٠٫١٠ جنيه");
-    expect(t).toContain("٢٠٠ نقطة");
+    expect(t).toContain(NO_MINIMUM_LINE_AR);
     expect(t).toContain("قبل موافقتك");
     expect(t).toMatch(/ما سُلّم|ما يُسلَّم|إن لم يُسلَّم/);
     expect(t).toContain("٥٠ نقطة");
     // no other number is ever said
     const numbers = (t.match(/[٠-٩]+(?:٫[٠-٩]+)?/g) ?? []).sort();
-    expect([...new Set(numbers)]).toEqual(["٠٫١٠", "٢٠٠", "٥٠"]);
+    expect([...new Set(numbers)]).toEqual(["٠٫١٠", "٥٠"]);
   });
   it("how the service works: the steps, the approval button and the file, with no number", () => {
     const t = serviceAnswerAr("كيف تعمل الخدمة؟");

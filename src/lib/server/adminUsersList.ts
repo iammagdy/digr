@@ -1,4 +1,3 @@
-import { DEFAULT_MISSION_PRICING_SETTINGS } from "../missionPricing";
 import { bannedUntilOf } from "./accountSuspension";
 import { ACTIVE_DAYS, NEW_DAYS, USERS_SCAN_CAP, type UserSegment, type UserSort } from "../adminUsers";
 
@@ -8,7 +7,8 @@ import { ACTIVE_DAYS, NEW_DAYS, USERS_SCAN_CAP, type UserSegment, type UserSort 
  */
 
 /** «رصيد منخفض»: below the minimum charge of one mission (the pricing default, read only). */
-export const LOW_BALANCE_POINTS = DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints;
+/** The admin's «low balance» line. It was the old mission minimum (200); D-0404 removed that minimum (0), so the line is kept as its own number and the chip still means what it meant. */
+export const LOW_BALANCE_POINTS = 200;
 export const LEDGER_PAGE_ROWS = 1000;
 /** At most 500 pages (500,000 ledger rows) per request; more sets `complete: false`. */
 export const LEDGER_PAGE_CAP = 500;

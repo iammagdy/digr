@@ -102,8 +102,9 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("GET /api/admin/users: segments, counts, sort", () => {
-  it("the low-balance line is the minimum charge of a mission (read from the pricing defaults, not a new number)", () => {
-    expect(LOW_BALANCE_POINTS).toBe(DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints);
+  it("the low-balance line stays 200 points after D-0404 removed the mission minimum (it no longer follows the pricing default, now 0)", () => {
+    expect(LOW_BALANCE_POINTS).toBe(200);
+    expect(DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints).toBe(0);
   });
 
   it.each([
