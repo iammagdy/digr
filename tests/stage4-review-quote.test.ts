@@ -33,7 +33,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 const call = async (query: string, id = MISSION) => GET(new NextRequest(`http://localhost/api/missions/${id}/review-quote${query ? `?${query}` : ""}`), { params: Promise.resolve({ id }) });
 const dataset = (opts: Parameters<typeof previewClient>[1] = {}, objects?: Record<string, string>) => { state.client = previewClient(objects ?? OBJECTS, opts); return state.client as ReturnType<typeof previewClient>; };
-const priceOf = (cells: number) => Math.max(100, Math.ceil(cells / 100));
+/** 1 point per 100 cells, rounded up; no minimum for a new review (D-0404, DT-20261203-no-minimum). */
+const priceOf = (cells: number) => Math.ceil(cells / 100);
 
 let v1: FileVersion; let v2: FileVersion; let OBJECTS: Record<string, string>;
 beforeAll(async () => {
@@ -65,8 +66,8 @@ describe("TEST 1, 2, 3: the quote is made from the stored cells", () => {
     expect(b2.cells).toBe(b1.cells + v1.sheets[0].rows.length);
     expect(b2.cells).toBeGreaterThan(b1.cells);
   }, 60_000);
-  it("the price is 1 point per 100 cells rounded up, at least 100, taken from the stored cells (not from a count in the object)", async () => {
-    const table: Array<[number, number, number, number]> = [[100, 99, 9_900, 100], [100, 100, 10_000, 100], [101, 100, 10_100, 101], [300, 40, 12_000, 120], [1000, 25, 25_000, 250]];
+  it("the price is 1 point per 100 cells rounded up, no minimum (D-0404), taken from the stored cells (not from a count in the object)", async () => {
+    const table: Array<[number, number, number, number]> = [[1, 1, 1, 1], [10, 15, 150, 2], [100, 99, 9_900, 99], [100, 100, 10_000, 100], [101, 100, 10_100, 101], [300, 40, 12_000, 120], [1000, 25, 25_000, 250]];
     for (const [rows, cols, cells, points] of table) {
       dataset({}, objectsOf(sizedVersion(rows, cols)));
       expect((await (await call("version=1")).json()).quote, `${cells} cells`).toMatchObject({ state: "offer", cells, points });

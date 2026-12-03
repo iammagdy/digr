@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
 import { classifyRow, classifyRows, searchQueryOf, validateRelevanceSpec, type RelevanceSpec } from "../src/lib/agentMission/relevance";
-import { DEFAULT_MISSION_PRICING_SETTINGS, MISSION_PRICING_SETTING_KEY, minimumLineAr, normalizeMissionPricingSettings, priceByRule, readMissionPricingSettings, settlementChargeFor } from "../src/lib/missionPricing";
+import { DEFAULT_MISSION_PRICING_SETTINGS, MISSION_PRICING_SETTING_KEY, NO_MINIMUM_LINE_AR, chargeAtUnit, minimumLineAr, normalizeMissionPricingSettings, priceByRule, readMissionPricingSettings, reserveAtUnit, settlementChargeFor } from "../src/lib/missionPricing";
 import { legacyPriceMissionByCode, priceMissionByCode, reviewBudgetUsdFor, settlementCharge } from "../src/lib/agentMission/price";
 import { AGENT_JOB_POINTS_CAP, AGENT_MODEL_EXECUTION_PER_STAGE_ESTIMATE_USD, AGENT_MODEL_PLANNING_ESTIMATE_USD, AGENT_MODEL_PLANNING_PER_EXTRA_STAGE_ESTIMATE_USD, AGENT_REVIEW_BUDGET_SHARE } from "../src/lib/agentMission/constants";
 import { approveMission, repriceStoredPlan, settleMission } from "../src/lib/agentMission/lifecycle";
@@ -172,7 +172,8 @@ describe("the plan: relevance is required for a text search, and the price rests
     expect(checked.plan.assumptions_ar).toEqual(["المقصود: محمد صلاح لاعب كرة القدم.", "تغريدات عربية، الأحدث أولًا."]);
     const view = customerPlanView(checked.plan);
     expect(view.assumptions_ar).toEqual(checked.plan.assumptions_ar);
-    expect(view.price.minimum_line_ar).toBe("الحد الأدنى للمهمة ٢٠٠ نقطة، ولا خصم إن لم يُسلَّم شيء.");
+    // no minimum (D-0404): the designer's T1
+    expect(view.price.minimum_line_ar).toBe(NO_MINIMUM_LINE_AR);
     const card = customerMissionView({ mission: { id: "msn_a", status: "plan_ready", question_ar: null, plan_public: view, reserved_points: null, unit_price_points: null, delivered_units: null, charged_points: null, summary_ar: null, files: null, created_at: new Date().toISOString() }, events: [], queue: null, now: Date.now() });
     expect(card.assumptionsAr).toEqual(checked.plan.assumptions_ar);
     // the card states what is charged honestly (full delivery = the price shown, fewer = in proportion, nothing = nothing); the minimum stays in the plan's price data, not on the card
@@ -184,9 +185,12 @@ describe("the plan: relevance is required for a text search, and the price rests
 
 // ---------------------------------------------------------------------------------------------- the price
 describe("THE ONE PRICING RULE: (provider + model cost) per delivered matching row x markup x 55 / 0.10, a 200-point minimum, no charge for nothing", () => {
-  it("300 tweets (the real run: 0.0096 USD of source calls, 0.0106 of model, 70% match): the unit is far below the minimum, so the charge and the reserve are 200 and a full delivery is charged exactly 200", () => {
+  it("300 tweets (the real run: 0.0096 USD of source calls, 0.0106 of model, 70% match): a NEW plan has no minimum (D-0404), so a full delivery is charged ceil(300 x unit); a plan STORED with the 200 minimum keeps 200", () => {
+    const fresh = priceMissionByCode([{ rows: 300, costPerRowUsd: 0.0096 / 300, deliver: true, yield: 0.7 }]);
+    expect([fresh.minApplied, fresh.unitPricePoints, fresh.maxChargePoints, fresh.reservePoints]).toEqual([false, fresh.ruleUnitPoints, chargeAtUnit(300, fresh.ruleUnitPoints!), reserveAtUnit(300, fresh.ruleUnitPoints!)]);
+    expect(fresh.maxChargePoints).toBeLessThan(200);
     // raw rows needed = 300 / 0.7; the real run paid 0.0096 for 300 rows
-    const price = priceMissionByCode([{ rows: 300, costPerRowUsd: 0.0096 / 300, deliver: true, yield: 0.7 }]);
+    const price = priceMissionByCode([{ rows: 300, costPerRowUsd: 0.0096 / 300, deliver: true, yield: 0.7 }], { settings: { markup: 10, minChargePoints: 200 }, freeSourceUnitPoints: null });
     const modelUsd = AGENT_MODEL_PLANNING_ESTIMATE_USD + AGENT_MODEL_EXECUTION_PER_STAGE_ESTIMATE_USD;
     expect(price.modelCostUsd).toBeCloseTo(modelUsd, 9);
     expect(price.providerCostUsd).toBeCloseTo((300 / 0.7) * (0.0096 / 300), 9);
@@ -235,9 +239,10 @@ describe("THE ONE PRICING RULE: (provider + model cost) per delivered matching r
     const mission = { id: "msn_z", user_id: USER_ID, plan: checked.plan };
     const a = await approveMission(money.client, mission);
     if (!a.ok) throw new Error(a.messageAr);
-    // the rule's reserve (cost x 1.15) is 210, above the minimum; the CHARGE of a full delivery is the minimum, 200
-    // CHANGED (PR 2 price): one stage is priced 0.004 USD lower (planning base 0.008, was 0.012), so the rule's reserve is now below the minimum and the hold is the minimum, 200
-    expect(a.reservePoints).toBe(200);
+    // CHANGED (D-0404): no minimum, the hold is the rule's reserve (cost x 1.15), below the old 200
+    expect(a.reservePoints).toBe(checked.plan.price.reservePoints);
+    expect(a.reservePoints).toBe(reserveAtUnit(300, checked.plan.price.unitPricePoints));
+    expect(a.reservePoints).toBeLessThan(200);
     const none = await settleMission(money.client, { jobId: a.jobId, deliveredUnits: 0, unitPricePoints: a.unitPricePoints, reservedPoints: a.reservePoints, costUsd: 0.01, resultPath: null });
     expect(none).toMatchObject({ ok: true, kind: "released", chargedPoints: 0 });
     expect(money.ledger.filter((l) => l.type === "charge")).toHaveLength(0);
@@ -247,7 +252,7 @@ describe("THE ONE PRICING RULE: (provider + model cost) per delivered matching r
     const a2 = await approveMission(money2.client, mission);
     if (!a2.ok) throw new Error(a2.messageAr);
     const part = await settleMission(money2.client, { jobId: a2.jobId, deliveredUnits: 100, unitPricePoints: a2.unitPricePoints, reservedPoints: a2.reservePoints, costUsd: 0.01, resultPath: "r.csv" });
-    expect(part).toMatchObject({ ok: true, kind: "settled", chargedPoints: 67, matchesExpectation: true });
+    expect(part).toMatchObject({ ok: true, kind: "settled", chargedPoints: chargeAtUnit(100, a2.unitPricePoints), matchesExpectation: true });
     expect(part.ok && part.kind === "settled" && part.chargedPoints <= a2.reservePoints).toBe(true);
   });
 
@@ -292,22 +297,24 @@ describe("THE ONE PRICING RULE: (provider + model cost) per delivered matching r
     expect(repriceStoredPlan(old)).toEqual(legacy);
   });
 
-  it("the settings: defaults 10 and 200; a stored value out of range falls back; the admin saves both and the audit gets before and after; the review budget is 20% of the revenue", async () => {
+  it("the settings: defaults 10 and 0 (no minimum, D-0404); a stored value out of range falls back; the admin saves the markup and the audit gets before and after; the review budget is 20% of the revenue", async () => {
+    expect(DEFAULT_MISSION_PRICING_SETTINGS).toEqual({ markup: 10, minChargePoints: 0 });
     expect(normalizeMissionPricingSettings(undefined)).toEqual(DEFAULT_MISSION_PRICING_SETTINGS);
     expect(normalizeMissionPricingSettings({ markup: 500, min_charge_points: -3 })).toEqual(DEFAULT_MISSION_PRICING_SETTINGS);
-    expect(normalizeMissionPricingSettings({ markup: 12, min_charge_points: 300 })).toEqual({ markup: 12, minChargePoints: 300 });
+    expect(normalizeMissionPricingSettings({ markup: 12, min_charge_points: 300 })).toEqual({ markup: 12, minChargePoints: 0 });
     const rows = new Map<string, any>();
     const client: any = { from: () => ({ select: () => ({ eq: (_c: string, key: string) => ({ maybeSingle: async () => ({ data: rows.get(key) ?? null }) }) }), upsert: async (row: any) => { rows.set(row.key, row); return { error: null }; } }) };
     expect(await readMissionPricingSettings(client)).toEqual(DEFAULT_MISSION_PRICING_SETTINGS);
-    const saved = await setMissionPricing(client, { markup: "12", minChargePoints: "300", adminId: "adm_1" });
-    expect(saved).toMatchObject({ ok: true, before: { markup: 10, minChargePoints: 200 }, after: { markup: 12, minChargePoints: 300 } });
-    expect(rows.get(MISSION_PRICING_SETTING_KEY)).toMatchObject({ value: { markup: 12, min_charge_points: 300 }, updated_by: "adm_1" });
-    expect(await readMissionPricingSettings(client)).toEqual({ markup: 12, minChargePoints: 300 });
-    expect(await setMissionPricing(client, { markup: "0", minChargePoints: "300", adminId: "adm_1" })).toMatchObject({ ok: false, status: 400 });
-    expect(await setMissionPricing(client, { markup: "10", minChargePoints: "12.5", adminId: "adm_1" })).toMatchObject({ ok: false, status: 400 });
+    // a row stored before D-0404 with a minimum of 200 reads as no minimum; the admin saves the markup and the row always gets 0
+    rows.set(MISSION_PRICING_SETTING_KEY, { key: MISSION_PRICING_SETTING_KEY, value: { markup: 10, min_charge_points: 200 } });
+    const saved = await setMissionPricing(client, { markup: "12", adminId: "adm_1" });
+    expect(saved).toMatchObject({ ok: true, before: { markup: 10, minChargePoints: 0 }, after: { markup: 12, minChargePoints: 0 } });
+    expect(rows.get(MISSION_PRICING_SETTING_KEY)).toMatchObject({ value: { markup: 12, min_charge_points: 0 }, updated_by: "adm_1" });
+    expect(await readMissionPricingSettings(client)).toEqual({ markup: 12, minChargePoints: 0 });
+    expect(await setMissionPricing(client, { markup: "0", adminId: "adm_1" })).toMatchObject({ ok: false, status: 400 });
     // 200 points = 20 EGP = 0.3636 USD of revenue; 20% of it is the most the review may cost
     expect(reviewBudgetUsdFor(200)).toBeCloseTo(200 * (0.1 / 55) * AGENT_REVIEW_BUDGET_SHARE, 12);
-    expect(minimumLineAr({ markup: 10, minChargePoints: 0 })).toBe("لا خصم إن لم يُسلَّم شيء.");
+    expect(minimumLineAr({ markup: 10, minChargePoints: 0 })).toBe("بتدفع على اللي يتسلّم بس، من غير حد أدنى، ولو ما اتسلّمش حاجة ما بيتخصمش حاجة.");
   });
 });
 
@@ -492,8 +499,9 @@ describe("a Salah mission end to end (fake model, fake source with the real fail
     expect(saved).toHaveLength(REQUESTED);
     expect(saved.every((x: any) => /^m\d+$/.test(x.id))).toBe(true);
     expect(r.mission.delivered_units).toBe(REQUESTED);
-    // 50 rows cost far less than the minimum: the charge is the minimum, the whole 200 is the reserve
-    expect(r.mission.charged_points).toBe(200);
+    // no minimum (D-0404): 50 rows are charged 50 x the unit, far less than the old 200
+    expect(r.mission.charged_points).toBe(settlementCharge({ deliveredUnits: REQUESTED, unitPricePoints: r.plannedPlan.price.unitPricePoints, reservedPoints: r.plannedPlan.price.reservePoints }).chargedPoints);
+    expect(r.mission.charged_points).toBeLessThan(200);
     // an internal event carries the tokens of each phase; the customer never sees it
     const tokenEvents = r.store.events.filter((e) => (e.counts as any)?.tok_phase !== undefined);
     expect(tokenEvents.map((e) => (e.counts as any).tok_phase)).toEqual([0, 1]);

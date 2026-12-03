@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { FREE_SOURCE_UNIT_POINTS, chargeAtUnit, reserveAtUnit } from "../src/lib/missionPricing";
 import { loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../src/lib/treg/catalog";
 import * as catalogView from "../agent/src/llmPlanner/catalogView";
 import { createGateway, estimateCallUsd, RAW_PATH, tregCallBoundOf } from "../agent/src/gateway";
@@ -209,7 +210,12 @@ describe("FX-CAT pricing 2: Documented free endpoints stay sellable ($0 provider
     expect(plan.stages[0].measured_cost_per_row_usd).toBe(0);
     expect(plan.price.providerCostUsd).toBe(0);
     expect(plan.price.modelCostUsd).toBeGreaterThan(0);
-    expect(plan.price.reservePoints).toBeGreaterThanOrEqual(200);
+    // D-0404 (CTO-RULINGS-v3 R-P0-4): a provider-free plan is sold at the sealed FREE_SOURCE_UNIT_POINTS per delivered row (it was the 200-point minimum)
+    expect(plan.price.providerFree).toBe(true);
+    expect(plan.price.freeSourceUnitPoints).toBe(FREE_SOURCE_UNIT_POINTS);
+    expect(plan.price.unitPricePoints).toBe(FREE_SOURCE_UNIT_POINTS);
+    expect(plan.price.maxChargePoints).toBe(chargeAtUnit(plan.price.deliveredRows, FREE_SOURCE_UNIT_POINTS));
+    expect(plan.price.reservePoints).toBe(reserveAtUnit(plan.price.deliveredRows, FREE_SOURCE_UNIT_POINTS));
   });
 });
 

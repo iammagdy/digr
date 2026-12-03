@@ -75,12 +75,20 @@ describe("the owned plan's affordability and approval", () => {
   });
 
   it.each([
-    { balance: 199, brokenWallet: false, mode: "top_up", availablePoints: 199 },
+    // D-0404: no minimum, so only an empty wallet is sent to top up (a wallet of 199 is offered a smaller count, below)
+    { balance: 0, brokenWallet: false, mode: "top_up", availablePoints: 0 },
     { balance: 3000, brokenWallet: true, mode: "unavailable", availablePoints: null },
   ])("shows $mode without offering another count", async ({ balance, brokenWallet, mode, availablePoints }) => {
     const card = await world(balance, brokenWallet).read();
     expect(card).toHaveProperty("affordability", expect.objectContaining({ mode, availablePoints }));
     expect(card).not.toHaveProperty("affordability.offer");
+  });
+
+  it("D-0404: a wallet of 199 (below the old 200 minimum) is offered a smaller count that fits it, never more than it holds", async () => {
+    const card = await world(199).read() as any;
+    expect(card.affordability).toMatchObject({ mode: "offer", availablePoints: 199, limitedBy: "wallet" });
+    expect(card.affordability.offer.reservePoints).toBeGreaterThan(0);
+    expect(card.affordability.offer.reservePoints).toBeLessThanOrEqual(199);
   });
 
   it.each([715, 714])("applies the same wallet boundary with %i points after an active hold", async (remaining) => {

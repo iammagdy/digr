@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADDON_MAX_HOLD_POINTS, addonChargePoints, addonJobId, addonQuoteId, approveAddonOnce, readAddonPlan, settleAddon } from "../src/lib/agentMission/addonSettlement";
 import { createEditRequest, parseEditInput } from "../src/lib/agentMission/stage4/editRequest";
+import { editCard } from "../src/lib/agentMission/stage4/addonQuote";
 import { createReviewRequest } from "../src/lib/agentMission/stage4/reviewRequest";
 import { objectsOf, sizedVersion } from "./helpers/reviewQuoteWorld";
 import { addonRowsIn, MISSION, ME, requestClient } from "./helpers/reviewRequestWorld";
@@ -63,31 +64,34 @@ describe("the price the customer was shown is exactly what an approval would res
     const { money } = await requestMadeBy("cells");
     expect([money.ledger.filter((r) => r.type !== "topup"), [...money.jobs.keys()], [...money.quotes.keys()], money.calls]).toEqual([[], [], [], []]);
   });
-  it("for a typed edit the estimate shown, the most that may be held and the charge are all the 100-point minimum (no provider cost exists to add to it)", async () => {
-    for (const kind of ["rename", "cells", "rows"] as const) {
+  it("for a typed edit the estimate shown and the most that may be held are the card's own price (no minimum, D-0404: the model estimate only, no provider cost); the charge is 0 (below)", async () => {
+    for (const [kind, units] of [["rename", 1], ["cells", 2], ["rows", 1]] as const) {
       const { shown } = await requestMadeBy(kind);
-      expect(shown).toEqual({ estimatePoints: 100, holdPoints: 100 });
+      const card = editCard({ kind: "edit", units, tools: [] });
+      if (!card.ok) throw new Error("no card");
+      expect(shown, kind).toEqual({ estimatePoints: card.estimatePoints, holdPoints: card.holdPoints });
+      expect(shown.holdPoints).toBeGreaterThan(shown.estimatePoints);
     }
   });
 });
 
 describe("settling an approved typed edit: within the hold, never negative, once", () => {
-  for (const kind of ["rename", "cells", "rows"] as const) it(`${kind}: filled = requested, no provider cost: the charge is the 100-point minimum, at most the hold, at most what was shown as the maximum`, async () => {
+  for (const kind of ["rename", "cells", "rows"] as const) it(`${kind}: filled = requested, no provider cost: nothing is charged (no minimum, D-0404), the hold comes back whole, once`, async () => {
     const { row, money, shown } = await requestMadeBy(kind);
     const out = await approveAddonOnce(money.client, { id: row.id, actorId: ME });
     if (!out.ok) throw new Error("not ok");
     const plan = readAddonPlan(row.plan)!;
-    const settled = await settleAddon(money.client, { kind: "edit", jobId: out.jobId, holdPoints: out.holdPoints, realCostUsd: 0, filled: plan.pricing.requested, requested: plan.pricing.requested, settings: plan.pricing.settings });
-    expect(settled.result.ok).toBe(true);
+    const settled = await settleAddon(money.client, { kind: "edit", jobId: out.jobId, holdPoints: out.holdPoints, realCostUsd: 0, filled: plan.pricing.requested, requested: plan.pricing.requested, pricing: plan.pricing });
+    expect(settled.result).toMatchObject({ ok: true, kind: "released", firstRelease: true });
     expect(settled.chargePoints).toBe(addonChargePoints({ realCostUsd: 0, filled: plan.pricing.requested, requested: plan.pricing.requested, holdPoints: out.holdPoints, settings: plan.pricing.settings }));
-    expect(settled.chargePoints).toBe(100);
-    expect(settled.chargePoints).toBeLessThanOrEqual(shown.holdPoints);
-    expect(checkAddonLedger(money, out.jobId, { reserved: out.holdPoints, charged: settled.chargePoints })).toEqual([]);
-    expect(money.balance()).toBe(100_000 - settled.chargePoints);
-    expect(money.balance()).toBeGreaterThanOrEqual(0);
-    // settling again moves nothing more
-    await settleAddon(money.client, { kind: "edit", jobId: out.jobId, holdPoints: out.holdPoints, realCostUsd: 0, filled: plan.pricing.requested, requested: plan.pricing.requested, settings: plan.pricing.settings });
-    expect(checkAddonLedger(money, out.jobId, { reserved: out.holdPoints, charged: 100 })).toEqual([]);
+    expect([settled.chargePoints, settled.freeDelivered, plan.pricing.settings.minChargePoints]).toEqual([0, true, 0]);
+    expect(shown.holdPoints).toBe(out.holdPoints);
+    expect(checkAddonLedger(money, out.jobId, { reserved: out.holdPoints, charged: "none" })).toEqual([]);
+    expect(money.balance()).toBe(100_000);
+    // settling again moves nothing more, and the second answer is not a first release
+    const again = await settleAddon(money.client, { kind: "edit", jobId: out.jobId, holdPoints: out.holdPoints, realCostUsd: 0, filled: plan.pricing.requested, requested: plan.pricing.requested, pricing: plan.pricing });
+    expect([again.freeDelivered, again.result.ok && again.result.kind === "released" && again.result.firstRelease]).toEqual([false, false]);
+    expect(checkAddonLedger(money, out.jobId, { reserved: out.holdPoints, charged: "none" })).toEqual([]);
   });
   it("a review is charged its exact hold when its report is stored and released whole when it is not", async () => {
     const stored = await requestMadeBy("review");
@@ -135,7 +139,7 @@ describe("what the approval path does NOT check (a documented boundary, shown as
     expect(out.ok).toBe(true);
     // the hold was taken; settling it with nothing filled releases everything (charge 0), as the worker would
     if (!out.ok) throw new Error("not ok");
-    await settleAddon(a.money.client, { kind: "edit", jobId: out.jobId, holdPoints: out.holdPoints, realCostUsd: 0, filled: 0, requested: 1 });
+    await settleAddon(a.money.client, { kind: "edit", jobId: out.jobId, holdPoints: out.holdPoints, realCostUsd: 0, filled: 0, requested: 1, pricing: plan.addon.pricing });
     expect(checkAddonLedger(a.money, out.jobId, { reserved: out.holdPoints, charged: "none" })).toEqual([]);
   });
   it("it never creates, cancels or reads a request by itself: it needs the row to be the customer's own, plan_ready, and priced by code again (a stored price that is not the code's is refused with nothing written)", async () => {

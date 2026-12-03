@@ -43,7 +43,8 @@ const get = async (id = MISSION) => GET(new NextRequest(`http://localhost/api/mi
 const create = (version: number | string = 1) => post({ action: "create", version });
 const cancel = (requestId: string) => post({ action: "cancel", requestId });
 const world = (opts: WorldOpts = {}, objects?: Record<string, string>): RequestWorld => { const w = requestClient(objects ?? OBJECTS, opts); state.client = w; return w; };
-const priceOf = (cells: number) => Math.max(100, Math.ceil(cells / 100));
+/** 1 point per 100 cells, rounded up; no minimum for a new review (D-0404, DT-20261203-no-minimum). */
+const priceOf = (cells: number) => Math.ceil(cells / 100);
 
 let v1: FileVersion; let v2: FileVersion; let OBJECTS: Record<string, string>;
 beforeAll(async () => {

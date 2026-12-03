@@ -23,13 +23,14 @@ function planWithPrice(rows: number, staleRows: number): PricedPlan {
 }
 
 describe("the final price is the one pricing function over the final stages", () => {
-  it("a stale price (66 items, minimum 50) is replaced by the final one (12 items, the admin minimum 200) and the drift is reported", () => {
+  it("a stale price (66 items, minimum 50) is replaced by the final one (12 items, no minimum since D-0404) and the drift is reported", () => {
     const plan = planWithPrice(12, 66);
     expect(plan.price.deliveredRows).toBe(66);
     const sealed = sealFinalPrice(plan, DEFAULT_MISSION_PRICING_SETTINGS);
     expect(sealed.plan.price.deliveredRows).toBe(12);
-    expect(sealed.plan.price.minChargePoints).toBe(200);
-    expect(sealed.plan.price.reservePoints).toBeGreaterThanOrEqual(200);
+    expect(sealed.plan.price.minChargePoints).toBe(0);
+    expect(sealed.plan.price.reservePoints).toBe(priceMissionByCode(stagePriceInputs(plan.stages, undefined), {}).reservePoints);
+    expect(sealed.plan.price.minApplied).toBe(false);
     expect(sealed.drift).toEqual({ rowsBefore: 66, rowsAfter: 12, reserveBefore: plan.price.reservePoints, reserveAfter: sealed.plan.price.reservePoints });
   });
   it("what the card stores is what approval recomputes (no `plan_changed` is possible)", () => {

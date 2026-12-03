@@ -4,11 +4,11 @@ import { checkAddon, addonId, ADDON_MAX_HOLD_POINTS } from "../src/lib/agentMiss
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { ADDON_QUOTE_AR, chainCostPerRowUsd, editCard, intentRefusal, reviewCard, unitsOfIntent } from "../src/lib/agentMission/stage4/addonQuote";
 import { holdLineAr, quoteLineAr, reviewQuote } from "../src/lib/agentMission/stage4/quotes";
-import { SETTINGS } from "./helpers/addonWorld";
+import { NEW_SETTINGS } from "./helpers/addonWorld";
 
 /**
  * MONEY PR 7a, PHASE 2A: THE CARD IS PRICED BY CODE, WITH NO PROVIDER CALL (docs/MONEY-PR-7A.md section 2): from the delivered mission's recorded calls, else the catalog, else no quote; through the existing
- * `priceMissionByCode` on a one-stage plan with the add-on minimum of 100 points. `fetch` is stubbed to throw.
+ * `priceMissionByCode` on a one-stage plan, with no minimum (D-0404, DT-20261203-no-minimum; a stored add-on keeps its floor of 100 on the money side). `fetch` is stubbed to throw.
  */
 const fetchSpy = vi.fn(() => { throw new Error("a real call was attempted"); });
 beforeEach(() => { vi.stubGlobal("fetch", fetchSpy); });
@@ -30,22 +30,24 @@ describe("the cost per row of a chain of tools", () => {
 });
 
 describe("the edit card", () => {
-  it("is priced through priceMissionByCode on a one-stage plan: the hold is its reserve, the estimate its full charge, the add-on minimum is 100", () => {
+  it("is priced through priceMissionByCode on a one-stage plan: the hold is its reserve, the estimate its full charge, no minimum", () => {
     const tools = [{ measuredCalls: [{ costUsd: 0.05, rows: 100 }] }];
     const card = editCard({ kind: "edit", units: 40, tools });
     if (!card.ok) throw new Error("no card");
-    const price = priceMissionByCode([{ rows: 40, costPerRowUsd: 0.0005, deliver: true, codeOnly: true }], { settings: SETTINGS });
+    const price = priceMissionByCode([{ rows: 40, costPerRowUsd: 0.0005, deliver: true, codeOnly: true }], { settings: NEW_SETTINGS });
     expect(card.holdPoints).toBe(price.reservePoints);
     expect(card.estimatePoints).toBe(price.maxChargePoints);
     expect(card.holdPoints).toBeGreaterThanOrEqual(card.estimatePoints);
-    expect(card.pricing).toMatchObject({ requested: 40, holdPoints: price.reservePoints, estimatePoints: price.maxChargePoints, settings: { markup: 10, minChargePoints: 100 } });
+    expect(card.pricing).toMatchObject({ requested: 40, holdPoints: price.reservePoints, estimatePoints: price.maxChargePoints, settings: { markup: 10, minChargePoints: 0 } });
     expect(checkAddon(addonId("msn_a", 1, 1), { v: 1, kind: "edit", of: "msn_a", baseVersion: 1, newVersion: 2, attempt: 1, request: {}, pricing: card.pricing })).toMatchObject({ ok: true, holdPoints: card.holdPoints });
     expect(card.lineAr).toBe(holdLineAr(card.estimatePoints, card.holdPoints));
     expect(fetchSpy).not.toHaveBeenCalled();
   });
-  it("no re-read (an empty chain): the hold is the 100-point minimum", () => {
+  it("no re-read (an empty chain): no provider cost, so the hold is the one-row price of the model's work (83, estimate 72), not a 100-point minimum; what is charged is what it cost (0: a free delivery)", () => {
     const card = editCard({ kind: "edit", units: 1, tools: [] });
-    expect(card).toMatchObject({ ok: true, holdPoints: 100, estimatePoints: 100 });
+    const price = priceMissionByCode([{ rows: 1, costPerRowUsd: 0, deliver: true, codeOnly: true }], { settings: NEW_SETTINGS });
+    expect(card).toMatchObject({ ok: true, holdPoints: 83, estimatePoints: 72 });
+    expect(card).toMatchObject({ holdPoints: price.reservePoints, estimatePoints: price.maxChargePoints });
   });
   it("a review fix is priced the same way, and carries its own kind", () => {
     const a = editCard({ kind: "edit", units: 30, tools: [{ catalogPerRowUsd: 0.0004 }] });
@@ -60,18 +62,18 @@ describe("the edit card", () => {
     expect(editCard({ kind: "edit", units: 10_000, tools: [{ catalogPerRowUsd: 0.0001 }] })).toMatchObject({ ok: false, reason: "too_large", messageAr: ADDON_QUOTE_AR.too_large });
     expect(ADDON_MAX_HOLD_POINTS).toBe(5000);
   });
-  it("the owner's markup is used, with the add-on minimum of 100 instead of the mission's 200", () => {
+  it("the owner's markup is used; the stored minimum is 0 whatever minimum the settings passed in carry (D-0404)", () => {
     const m5 = editCard({ kind: "edit", units: 400, tools: [{ catalogPerRowUsd: 0.001 }], settings: { markup: 5, minChargePoints: 200 } });
     const m10 = editCard({ kind: "edit", units: 400, tools: [{ catalogPerRowUsd: 0.001 }] });
     if (!m5.ok || !m10.ok) throw new Error("no card");
     expect(m5.holdPoints).toBeLessThan(m10.holdPoints);
-    expect(m5.pricing.settings).toEqual({ markup: 5, minChargePoints: 100 });
+    expect(m5.pricing.settings).toEqual({ markup: 5, minChargePoints: 0 });
   });
 });
 
 describe("the review card", () => {
-  it("exact price, held as is: 1 point per 100 cells, at least 100; the line is the existing one", () => {
-    for (const cells of [0, 50, 10_000, 12_345, 500_000]) {
+  it("exact price, held as is: 1 point per 100 cells, no minimum; the line is the existing one", () => {
+    for (const cells of [1, 50, 101, 10_000, 12_345, 500_000]) {
       const card = reviewCard(cells);
       expect(card).toMatchObject({ ok: true, kind: "review", holdPoints: reviewQuote(cells), estimatePoints: reviewQuote(cells), lineAr: quoteLineAr("review", reviewQuote(cells)) });
     }
@@ -79,6 +81,7 @@ describe("the review card", () => {
   it("a review above 5,000 points is refused; a bad cell count is nothing to do", () => {
     expect(reviewCard(500_001)).toMatchObject({ ok: false, reason: "too_large" });
     expect(reviewCard(-1)).toMatchObject({ ok: false, reason: "nothing_to_do" });
+    expect(reviewCard(0)).toMatchObject({ ok: false, reason: "nothing_to_do" });
   });
 });
 

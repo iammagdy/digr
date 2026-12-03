@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addonChargePoints, approveAddonOnce, settleAddon, type AddonSettleInput } from "../src/lib/agentMission/addonSettlement";
+import { addonChargePoints, addonQuotedUnitPoints, approveAddonOnce, settleAddon, type AddonSettleInput } from "../src/lib/agentMission/addonSettlement";
 import { addonRowOf, checkAddonLedger, editPricing, fakeAddonWorld, reviewPricing, USER } from "./helpers/addonWorld";
 
 /**
@@ -19,7 +19,8 @@ async function approved(kind: "review" | "review_fix" | "edit", pricing?: Return
   if (!out.ok) throw new Error(`approval failed: ${JSON.stringify(out)}`);
   return { w, row, jobId: out.jobId, hold: out.holdPoints };
 }
-const edit = (jobId: string, hold: number, over: Partial<Extract<AddonSettleInput, { realCostUsd: number }>> = {}): AddonSettleInput => ({ kind: "edit", jobId, holdPoints: hold, realCostUsd: 0.02, filled: 40, requested: 40, ...over });
+// the stored pricing of the add-on travels with the settlement (D-0404: its floor and its quoted unit, the delivered cap); these scenarios are LEGACY rows (floor 100, addonWorld SETTINGS)
+const edit = (jobId: string, hold: number, over: Partial<Extract<AddonSettleInput, { realCostUsd: number }>> = {}, pricing = editPricing(40, 0.0005)): AddonSettleInput => ({ kind: "edit", jobId, holdPoints: hold, realCostUsd: 0.02, filled: 40, requested: 40, pricing, ...over });
 const types = (w: Awaited<ReturnType<typeof approved>>["w"]) => w.ledger.map((r) => r.type);
 
 describe("a paid review (hold = its exact price, charged when the report is stored)", () => {
@@ -63,14 +64,14 @@ describe("an edit or a review fix (hold = estimate + 15% buffer, charge = real c
   });
   it("a review fix settles like an edit", async () => {
     const { w, jobId, hold } = await approved("review_fix", editPricing(30, 0.0004));
-    const out = await settleAddon(w.client, { kind: "review_fix", jobId, holdPoints: hold, realCostUsd: 0.012, filled: 30, requested: 30 });
+    const out = await settleAddon(w.client, { kind: "review_fix", jobId, holdPoints: hold, realCostUsd: 0.012, filled: 30, requested: 30, pricing: editPricing(30, 0.0004) });
     expect(out.chargePoints).toBe(Math.max(Math.ceil(0.012 * 5500), 100));
     expect(checkAddonLedger(w, jobId, { reserved: hold, charged: out.chargePoints })).toEqual([]);
     expect(w.jobs.get(jobId)!.endpoint_id).toBe("agent-fix");
   });
-  it("no provider cost at all (a rename, cells the customer typed): the 100-point minimum, no free path", async () => {
+  it("no provider cost at all (a rename, cells the customer typed) on a LEGACY add-on: its stored 100-point floor (a new add-on is free: tests/dt-20261203-no-minimum-money.test.ts)", async () => {
     const { w, jobId, hold } = await approved("edit", editPricing(1, 0));
-    const out = await settleAddon(w.client, edit(jobId, hold, { realCostUsd: 0, filled: 1, requested: 1 }));
+    const out = await settleAddon(w.client, edit(jobId, hold, { realCostUsd: 0, filled: 1, requested: 1 }, editPricing(1, 0)));
     expect(out.chargePoints).toBe(100);
     expect(checkAddonLedger(w, jobId, { reserved: hold, charged: 100 })).toEqual([]);
   });
@@ -82,8 +83,10 @@ describe("an edit or a review fix (hold = estimate + 15% buffer, charge = real c
     expect(a.w.balance()).toBe(B - 25);
     const b = await approved("edit", editPricing(40, 0.0005));
     const real = await settleAddon(b.w.client, edit(b.jobId, b.hold, { realCostUsd: 0.015, filled: 10, requested: 40 }));
-    expect(real.chargePoints).toBe(83);
-    expect(checkAddonLedger(b.w, b.jobId, { reserved: b.hold, charged: 83 })).toEqual([]);
+    // the real cost (83) is above the share, but the delivered cap (CTO-RULINGS-v3 R-P0-2, both generations) holds it to the quoted unit times the 10 units delivered
+    const cap = Math.ceil(10 * addonQuotedUnitPoints(editPricing(40, 0.0005)) - 1e-9);
+    expect([cap < 83, real.chargePoints]).toEqual([true, cap]);
+    expect(checkAddonLedger(b.w, b.jobId, { reserved: b.hold, charged: cap })).toEqual([]);
   });
   it("nothing filled: only res and rel, the whole hold comes back, no charge, the job is failed (no new version is the runner's rule)", async () => {
     const { w, jobId, hold } = await approved("edit", editPricing(40, 0.0005));
@@ -95,18 +98,19 @@ describe("an edit or a review fix (hold = estimate + 15% buffer, charge = real c
     expect(w.balance()).toBe(B);
     expect(w.jobs.get(jobId)).toMatchObject({ status: "failed", charged_credits: 0 });
   });
-  it("a provider that charged DOUBLE (or 1,000 times) its estimate: the charge is the hold, never above it", async () => {
+  it("a provider that charged DOUBLE (or 1,000 times) its estimate: the charge is the quoted price of what was delivered (the card's estimate for a full fill), never above the hold", async () => {
     for (const factor of [2, 10, 1000]) {
-      const { w, jobId, hold } = await approved("edit", editPricing(40, 0.0005));
+      const pricing = editPricing(40, 0.0005);
+      const { w, jobId, hold } = await approved("edit", pricing);
       const out = await settleAddon(w.client, edit(jobId, hold, { realCostUsd: 0.02 * factor }));
       expect(out.chargePoints).toBeLessThanOrEqual(hold);
       expect(checkAddonLedger(w, jobId, { reserved: hold, charged: out.chargePoints })).toEqual([]);
-      if (factor >= 10) expect(out.chargePoints).toBe(hold);
+      if (factor >= 10) expect(out.chargePoints).toBe(pricing.estimatePoints);
     }
   });
   it("a cost under the estimate releases the rest: R - C comes back (the customer keeps the difference)", async () => {
     const { w, jobId, hold } = await approved("edit", editPricing(400, 0.001));
-    const out = await settleAddon(w.client, edit(jobId, hold, { realCostUsd: 0.2, filled: 400, requested: 400 }));
+    const out = await settleAddon(w.client, edit(jobId, hold, { realCostUsd: 0.2, filled: 400, requested: 400 }, editPricing(400, 0.001)));
     expect(out.chargePoints).toBe(1100);
     expect(out.result).toMatchObject({ ok: true, kind: "settled", releasedPoints: hold - 1100 });
     expect(w.balance()).toBe(B - 1100);
@@ -207,7 +211,7 @@ describe("the invariant holds over many random scenarios", () => {
       const requested = pricing.requested;
       const filled = rnd() < 0.2 ? 0 : Math.floor(rnd() * (requested + 1));
       const realCostUsd = rnd() < 0.2 ? 0 : Math.round(rnd() * 2_000_000) / 1_000_000;
-      const input: AddonSettleInput = kind === "review" ? { kind, jobId, holdPoints: hold, reportStored: rnd() < 0.8 } : { kind, jobId, holdPoints: hold, realCostUsd, filled, requested };
+      const input: AddonSettleInput = kind === "review" ? { kind, jobId, holdPoints: hold, reportStored: rnd() < 0.8 } : { kind, jobId, holdPoints: hold, realCostUsd, filled, requested, pricing };
       const lost = rnd();
       if (lost < 0.2) w.inject("settle_job_atomic", "before");
       else if (lost < 0.4) w.inject("settle_job_atomic", "after");
@@ -215,7 +219,7 @@ describe("the invariant holds over many random scenarios", () => {
       try { await settleAddon(w.client, input); } catch { /* the runner retries */ }
       await settleAddon(w.client, input);
       await settleAddon(w.client, input);
-      const charge = input.kind === "review" ? (input.reportStored ? hold : 0) : addonChargePoints({ realCostUsd, filled, requested, holdPoints: hold });
+      const charge = input.kind === "review" ? (input.reportStored ? hold : 0) : addonChargePoints({ realCostUsd, filled, requested, holdPoints: hold, settings: pricing.settings, quotedUnitPoints: addonQuotedUnitPoints(pricing) });
       expect(checkAddonLedger(w, jobId, { reserved: hold, charged: charge === 0 ? "none" : charge })).toEqual([]);
       expect(charge).toBeLessThanOrEqual(hold);
     }

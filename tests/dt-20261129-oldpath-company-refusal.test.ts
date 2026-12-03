@@ -801,7 +801,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
         expect(apPeople.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-mainRefReserve);
       }
 
-      // 1c) Customer answers "companies only" ("نكمّل بالشركات بس") -> forceCompaniesOnly companies card (200)
+      // 1c) Customer answers "companies only" ("نكمّل بالشركات بس") -> forceCompaniesOnly companies card (86 by the rule; it was the 200 minimum before D-0404)
       const rCoOnly = await runOldPath({
         id: `msn_op_pin1_co_d${discOn ? "1" : "0"}`,
         requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
@@ -816,12 +816,12 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
       const pCo = rCoOnly.mission.plan as PricedPlan;
       expect(pCo.stages).toHaveLength(1);
       expect(pCo.stages.some((s) => s.parent_key !== null)).toBe(false);
-      expect(pCo.price.reservePoints).toBe(200);
+      expect(pCo.price.reservePoints).toBe(86);
       const apCo = await approveMissionQuote(rCoOnly.mission);
       expect(apCo.res.ok).toBe(true);
       if (apCo.res.ok) {
-        expect(apCo.res.reservePoints).toBe(200);
-        expect(apCo.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-200);
+        expect(apCo.res.reservePoints).toBe(86);
+        expect(apCo.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-86);
       }
     }
   }, 30_000);
@@ -1101,7 +1101,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     });
     expect(rHocrCo.mission.status).toBe("plan_ready");
     expect((rHocrCo.mission.plan as PricedPlan).stages.map((s) => s.key)).toEqual(["companies"]);
-    expect((rHocrCo.mission.plan as PricedPlan).price.reservePoints).toBe(200);
+    expect((rHocrCo.mission.plan as PricedPlan).price.reservePoints).toBe(86); // the rule's price (it was the 200 minimum before D-0404)
 
     // Explicit per-company count on same HoCR base text -> main price immediately
     const rHocrExpMain = await runOldPath({

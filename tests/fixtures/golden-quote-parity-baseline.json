@@ -10,17 +10,18 @@
       "deliveredRows": 1,
       "costPerFinalRowUsd": 0.013025069767441862,
       "ruleUnitPoints": 71.637884,
-      "unitPricePoints": 200,
-      "reservePoints": 200,
-      "maxChargePoints": 200,
-      "minChargePoints": 200,
-      "minApplied": true,
+      "unitPricePoints": 71.637884,
+      "reservePoints": 83,
+      "maxChargePoints": 72,
+      "minChargePoints": 0,
+      "minApplied": false,
       "settings": {
         "markup": 10,
-        "minChargePoints": 200
+        "minChargePoints": 0
       },
       "overCap": false,
-      "reviewBudgetUsd": 0.07272727272727274
+      "freeSourceUnitPoints": 5.5,
+      "reviewBudgetUsd": 0.026181818181818185
     },
     "msn_f91f7e220bbf60fd7c9c": {
       "rule": 2,
@@ -31,17 +32,18 @@
       "deliveredRows": 1,
       "costPerFinalRowUsd": 0.013153157894736844,
       "ruleUnitPoints": 72.342369,
-      "unitPricePoints": 200,
-      "reservePoints": 200,
-      "maxChargePoints": 200,
-      "minChargePoints": 200,
-      "minApplied": true,
+      "unitPricePoints": 72.342369,
+      "reservePoints": 84,
+      "maxChargePoints": 73,
+      "minChargePoints": 0,
+      "minApplied": false,
       "settings": {
         "markup": 10,
-        "minChargePoints": 200
+        "minChargePoints": 0
       },
       "overCap": false,
-      "reviewBudgetUsd": 0.07272727272727274
+      "freeSourceUnitPoints": 5.5,
+      "reviewBudgetUsd": 0.026545454545454553
     }
   },
   "finderStats": {
@@ -100,13 +102,14 @@
     "unitPricePoints": 133.163004,
     "reservePoints": 4595,
     "maxChargePoints": 3995,
-    "minChargePoints": 200,
+    "minChargePoints": 0,
     "minApplied": false,
     "settings": {
       "markup": 10,
-      "minChargePoints": 200
+      "minChargePoints": 0
     },
     "overCap": false,
+    "freeSourceUnitPoints": 5.5,
     "reviewBudgetUsd": 1.4527272727272729
   },
   "listedUnitPoints": {
@@ -133,11 +136,11 @@
       "unitPricePoints": 1.034,
       "reservePoints": 752,
       "maxChargePoints": 207,
-      "minChargePoints": 200,
+      "minChargePoints": 0,
       "minApplied": false,
       "settings": {
         "markup": 10,
-        "minChargePoints": 200
+        "minChargePoints": 0
       },
       "overCap": false,
       "listedRate": {
@@ -145,6 +148,7 @@
         "nounAr": "تعليق"
       },
       "executionFundingApplied": true,
+      "freeSourceUnitPoints": 5.5,
       "reviewBudgetUsd": 0.07527272727272728
     },
     "yt5": {
@@ -156,21 +160,22 @@
       "deliveredRows": 5,
       "costPerFinalRowUsd": 0.0026000000000000003,
       "ruleUnitPoints": 5,
-      "unitPricePoints": 40,
-      "reservePoints": 200,
-      "maxChargePoints": 200,
-      "minChargePoints": 200,
-      "minApplied": true,
+      "unitPricePoints": 5,
+      "reservePoints": 25,
+      "maxChargePoints": 25,
+      "minChargePoints": 0,
+      "minApplied": false,
       "settings": {
         "markup": 10,
-        "minChargePoints": 200
+        "minChargePoints": 0
       },
       "overCap": false,
       "listedRate": {
         "unitPoints": 5,
         "nounAr": "فيديو"
       },
-      "reviewBudgetUsd": 0.07272727272727274
+      "freeSourceUnitPoints": 5.5,
+      "reviewBudgetUsd": 0.009090909090909092
     },
     "yt60": {
       "rule": 2,
@@ -184,17 +189,18 @@
       "unitPricePoints": 5,
       "reservePoints": 300,
       "maxChargePoints": 300,
-      "minChargePoints": 200,
+      "minChargePoints": 0,
       "minApplied": false,
       "settings": {
         "markup": 10,
-        "minChargePoints": 200
+        "minChargePoints": 0
       },
       "overCap": false,
       "listedRate": {
         "unitPoints": 5,
         "nounAr": "فيديو"
       },
+      "freeSourceUnitPoints": 5.5,
       "reviewBudgetUsd": 0.10909090909090909
     },
     "ytCapQuote60": {
@@ -209,11 +215,17 @@
     }
   },
   "wallet": {
-    "minimumOrderPoints": 200,
+    "minimumOrderPoints": 83,
     "capacities": {
       "113": {
-        "kind": "below_minimum",
-        "minimumPoints": 200
+        "kind": "ok",
+        "chips": [
+          {
+            "id": "x-posts",
+            "labelAr": "منشور إكس",
+            "records": 129
+          }
+        ]
       },
       "200": {
         "kind": "ok",

@@ -30,6 +30,9 @@ const planFlow = (o: { progress: string; words: string[]; platform?: string; cal
 ];
 const columnsOf = (...c: Array<[string, string]>) => c.map(([key, title_ar]) => ({ key, title_ar }));
 
+/** The settings the live plans were quoted and stored with (the 200-point minimum; D-0404 removed it for new plans only, a stored plan keeps it). */
+const LIVE_SETTINGS = { markup: 10, minChargePoints: 200 };
+
 describe("TikTok «هات ٥ فيديوهات ... ومن كل فيديو ١٠ تعليقات»: the comments stage the model kept as intermediate is delivered (live: 5 videos only, 36 comments collected and not delivered, charged 200)", () => {
   const VIDEOS = "crawl4ai.tiktok.search.videos";
   const COMMENTS = "crawl4ai.tiktok.video.comments";
@@ -116,8 +119,8 @@ describe("TikTok «هات ٥ فيديوهات ... ومن كل فيديو ١٠ ت
   });
 
   it("the arithmetic of the live plan with the comments delivered (stored stage costs): the card price stays the minimum 200; 41 delivered cost 150; the old plan charged 200 for 5", () => {
-    const before = priceMissionByCode([{ rows: 5, costPerRowUsd: 0.00003, deliver: true, yield: 0.7 }, { rows: 50, costPerRowUsd: 0.00005, deliver: false }]);
-    const after = priceMissionByCode([{ rows: 5, costPerRowUsd: 0.00003, deliver: true, yield: 0.7 }, { rows: 50, costPerRowUsd: 0.00005, deliver: true }]);
+    const before = priceMissionByCode([{ rows: 5, costPerRowUsd: 0.00003, deliver: true, yield: 0.7 }, { rows: 50, costPerRowUsd: 0.00005, deliver: false }], { settings: LIVE_SETTINGS });
+    const after = priceMissionByCode([{ rows: 5, costPerRowUsd: 0.00003, deliver: true, yield: 0.7 }, { rows: 50, costPerRowUsd: 0.00005, deliver: true }], { settings: LIVE_SETTINGS });
     expect([before.deliveredRows, before.unitPricePoints, before.maxChargePoints]).toEqual([5, 40, 200]);
     expect([after.deliveredRows, after.unitPricePoints, after.reservePoints, after.maxChargePoints]).toEqual([55, 3.636363, 200, 200]);
     const charge = (d: number) => settlementCharge({ deliveredUnits: d, unitPricePoints: after.unitPricePoints, reservedPoints: after.reservePoints }).chargedPoints;
@@ -209,8 +212,8 @@ describe("Companies «عايز ٣ شركات مقاولات في مصر، ومن
   });
 
   it("the arithmetic of the live plan with the people delivered (stored stage costs): the card price stays 200; 7 delivered cost 156", () => {
-    const before = priceMissionByCode([{ rows: 3, costPerRowUsd: 0.00000356, deliver: true, yield: 1 }, { rows: 6, costPerRowUsd: 0.00008333333333333333, deliver: false }]);
-    const after = priceMissionByCode([{ rows: 3, costPerRowUsd: 0.00000356, deliver: true, yield: 1 }, { rows: 6, costPerRowUsd: 0.00008333333333333333, deliver: true }]);
+    const before = priceMissionByCode([{ rows: 3, costPerRowUsd: 0.00000356, deliver: true, yield: 1 }, { rows: 6, costPerRowUsd: 0.00008333333333333333, deliver: false }], { settings: LIVE_SETTINGS });
+    const after = priceMissionByCode([{ rows: 3, costPerRowUsd: 0.00000356, deliver: true, yield: 1 }, { rows: 6, costPerRowUsd: 0.00008333333333333333, deliver: true }], { settings: LIVE_SETTINGS });
     expect([before.deliveredRows, before.unitPricePoints, before.maxChargePoints]).toEqual([3, 66.666666, 200]);
     expect([after.deliveredRows, after.unitPricePoints, after.reservePoints, after.maxChargePoints]).toEqual([9, 22.222222, 200, 200]);
     const charge = (d: number) => settlementCharge({ deliveredUnits: d, unitPricePoints: after.unitPricePoints, reservedPoints: after.reservePoints }).chargedPoints;

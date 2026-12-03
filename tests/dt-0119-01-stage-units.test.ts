@@ -10,7 +10,7 @@ import { AGENT_JOB_POINTS_CAP } from "../src/lib/agentMission/constants";
 
 /**
  * DT-20261119-01 (Megz D-0103, D-0107): settlement per stage for a plan whose people stage was priced by an ESTIMATE. The worlds are the real g1 world (5 companies, 10 people, phones and e-mails: hold 2,569, today's blended unit 148.918671,
- * charge at full 2,234) and the same plan with no contact steps (the minimum charge sets the price: companies 40, people 0, blended 13.333333, hold 220). The money fake runs the SAME scenarios as the replica test
+ * charge at full 2,234) and the same plan with no contact steps, stored before D-0404 with the 200-point minimum (the minimum charge sets the price: companies 40, people 0, blended 13.333333, hold 220). The money fake runs the SAME scenarios as the replica test
  * (tests/replica-settle-by-stage.test.ts, a real PostgreSQL): the charge of every row of the tables below is what the SQL gives.
  */
 let plan: any;
@@ -21,7 +21,8 @@ beforeAll(async () => {
   vi.stubEnv("JOB_MAX_POINTS_CAP", "");
   const world = (await g1({})).mission as any;
   plan = estimated(world.plan);
-  const bare = { ...plan, contact_steps: [] };
+  // D-0404 (DT-20261203-no-minimum): new plans carry no minimum, so this world is a plan STORED before the change, with the 200-point minimum it was quoted with (approval re-prices it with that stored value)
+  const bare = { ...plan, contact_steps: [], price: { ...plan.price, settings: { ...plan.price.settings, minChargePoints: 200 } } };
   noContact = { ...bare, price: repriceStoredPlan(bare) };
 }, 60_000);
 const mission = (p: any) => ({ id: "m1", user_id: "u1", plan: p });

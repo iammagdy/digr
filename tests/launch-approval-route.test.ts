@@ -143,7 +143,8 @@ describe("5 the price is the server's: the customer approves exactly what the pa
     expect(value.answer).toMatchObject({ status: 200, body: { success: true, state: "approved", kind: "edit", holdPoints: value.shown } });
     expect(reservesOf(out)[0].delta).toBe(-value.shown);
   });
-  for (const wrong of [1, 99, 101, 5000]) {
+  // D-0404: the 18-cell review costs 1 point now (no 100-point minimum), so 1 is the right price and 2 is a wrong one
+  for (const wrong of [2, 99, 101, 5000]) {
     it(`the customer approves ${wrong} instead of the server's price: a 409 price change BEFORE any money function; the request stays waiting`, async () => {
       const row = waiting();
       expect(wrong).not.toBe(holdOf(row));

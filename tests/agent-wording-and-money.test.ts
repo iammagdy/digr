@@ -262,6 +262,6 @@ describe("C + D. end to end: a model summary that names a number is never shown 
     const charged = Number(r.mission.charged_points);
     expect(r.finalView.resultLinesAr[1]).toBe(`${moneyLineAr({ reservedPoints: reserved, chargedPoints: charged, delivered: 5, noun: knownItemNoun("تغريدة")! })}.`);
     const notice = r.notices[r.notices.length - 1];
-    expect(notice.facts).toMatchObject({ delivered: 5, planned: 5, reservedPoints: reserved, releasedPoints: 0, chargedPoints: charged, noun: "تغريدة" });
+    expect(notice.facts).toMatchObject({ delivered: 5, planned: 5, reservedPoints: reserved, releasedPoints: reserved - charged, chargedPoints: charged, noun: "تغريدة" }); // (D-0404: no minimum, so the hold has its 15% margin over the charge and the rest is released)
   });
 });
