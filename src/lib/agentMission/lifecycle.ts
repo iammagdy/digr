@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { refundedPointsFromSettle } from "../server/settleRefund";
 import { AGENT_CAPABILITY_SLUG, AGENT_JOB_LEASE_SECONDS, AGENT_JOB_POINTS_CAP, AGENT_MAX_DELIVERED_ROWS } from "./constants";
 import { planNeedsRequote } from "./catalogPriceGuard";
-import { executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, settlementCharge } from "./price";
+import { carriedRevision, executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, settlementCharge } from "./price";
 import { firstSentenceAr, stagePriceInputs, type PricedPlan } from "./plan";
 import { planStageWeights } from "./stageWeights";
 import { estimatedGroupKeys, settlementChargeByStage, stageUnitsOf, type StageCounts, type StageUnits } from "./stageUnits";
@@ -41,9 +41,10 @@ const fail = (code: string): ApproveResult => ({ ok: false, code, messageAr: APP
 
 /** The stored plan priced AGAIN by code: what the site shows and reserves is never a stored number that nobody recomputed. */
 export function repriceStoredPlan(plan: PricedPlan) {
-  // a plan stored before the one pricing rule (no `rule` on its price) is approved at the price it showed: the old formula; a new one is priced again with the markup and the minimum it was priced with
+  // a plan stored before the one pricing rule (no `rule` on its price) is approved at the price it showed: the old formula; a new one is priced again with the markup and the minimum it was priced with,
+  // and with the provider-free unit it was sealed with (D-0404): a plan quoted before the marker carries none and re-prices exactly as it did
   if (plan.price.rule !== 2) return legacyPriceMissionByCode(plan.stages.map((s) => ({ rows: s.planned_rows, costPerRowUsd: s.measured_cost_per_row_usd, deliver: s.deliver })));
-  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings });
+  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints });
 }
 
 /**
