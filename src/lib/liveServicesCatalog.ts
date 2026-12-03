@@ -14,6 +14,9 @@ import { checkCustomerText } from "./agentMission/text";
 import { toArabicDigits } from "./arabicDigits";
 import { PROVIDER_NAME_PATTERN } from "./publicCapabilityIds";
 import { DEFAULT_MISSION_PRICING_SETTINGS, priceByRule } from "./missionPricing";
+import { priceMissionByCode } from "./agentMission/price";
+import { PARSERS, usdPerRowOfParser, type ParserSpec } from "./agentMission/sources";
+import { formatAr } from "./arabicDigits";
 
 export interface CatalogService {
   /** Opaque and stable; never shown. */
@@ -26,6 +29,11 @@ export interface CatalogService {
   core?: true;
   /** Card-parity pricing helper; internal. */
   startingUnitPoints?: number;
+  /**
+   * Only a listed page parser (not a catalog endpoint): the price of the smallest request, in points, as the plan card prices it (`priceMissionByCode`, `maxChargePoints`). Shown as «الحد الأدنى للطلب N نقطة».
+   * A catalog endpoint carries `startingUnitPoints` instead; a service never carries both.
+   */
+  startingRequestPoints?: number;
 }
 
 export interface CatalogPlatform {
@@ -240,6 +248,26 @@ export function liveServiceUnitPoints(costPerRowUsd: number): number {
   return priceByRule({ volume: 1, costPerRowUsd, settings: DEFAULT_MISSION_PRICING_SETTINGS }).unitPoints;
 }
 
+/**
+ * The price of the SMALLEST request of a page parser, in points: the plan card's own function (`priceMissionByCode`, the call at agent/src/llmPlanner/planner.ts `priceOf`) on one delivered row at the parser's cost per row,
+ * with the default settings (the page is static, like every other number on it). Its `maxChargePoints` is the card's «أقصى سعر», which is the minimum charge for any request this small.
+ */
+export function parserRequestPoints(p: ParserSpec): number {
+  return priceMissionByCode([{ rows: 1, deliver: true, costPerRowUsd: usdPerRowOfParser(p) }], { settings: DEFAULT_MISSION_PRICING_SETTINGS }).maxChargePoints;
+}
+
+const LISTABLE_CATEGORIES: ReadonlySet<string> = new Set(["public", "b2b_contact"]);
+/**
+ * The page parsers listed on /services: the planner may offer them (`plannable`), the metadata carries a customer listing, the id is not blocked, and its data category is `public` or `b2b_contact`, the bar
+ * a catalog row meets through `isSellable` (dataPolicy.ts: the sellable catalog never lists an unclassified id). A page parser is `unclassified` in the TREG policy snapshot, so its category is the one its listing
+ * declares (`listing.dataCategory`); a classified id keeps the policy's own category; a missing or other value (sensitive, blocked, unclassified) is never listed.
+ */
+export type ListedParser = ParserSpec & { listing: NonNullable<ParserSpec["listing"]> };
+export function listedParsers(): ListedParser[] {
+  return Object.values(PARSERS).filter((p): p is ListedParser =>
+    p.plannable === true && Boolean(p.listing) && p.capability !== undefined && !blockedEndpointReason(p.id, "public") && LISTABLE_CATEGORIES.has(String(categoryOf(p.id) === "unclassified" ? p.listing?.dataCategory : categoryOf(p.id))));
+}
+
 function sanitizeArabicCustomerText(raw: string): string {
   let s = toArabicDigits(String(raw ?? "")).replace(/[A-Za-z0-9]/g, "").trim();
   s = s.replace(/سجلات/g, "بيانات").replace(/السجل/g, "تاريخ").replace(/الصفوف/g, "النتائج");
@@ -408,7 +436,7 @@ interface ServiceCandidate {
   minCostUsd: number;
 }
 
-export function buildLiveServicesCatalog(catalog: TregCatalog): LiveServicesCatalog {
+export function buildLiveServicesCatalog(catalog: TregCatalog, parsers: ReadonlyArray<ListedParser> = []): LiveServicesCatalog {
   const { platformsFile, explanations } = loadMetadata();
   const pollIds = getCatalogPollIds(catalog);
   const eligible = catalog.endpoints.filter((e) => isLiveCatalogEndpoint(e, catalog, pollIds));
@@ -533,6 +561,22 @@ export function buildLiveServicesCatalog(catalog: TregCatalog): LiveServicesCata
     }
   }
 
+  // The page parsers the planner may offer (passed by the live catalog only; a synthetic catalog gets none) are services too: appended AFTER every catalog row (so the catalog rows keep their order), each priced by the plan card's own function.
+  for (const p of parsers) {
+    const l = p.listing;
+    const nameAr = sanitizeArabicCustomerText(l.nameAr);
+    const explainAr = sanitizeArabicCustomerText(l.explainAr);
+    if (!nameAr || !explainAr || [nameAr, explainAr, l.platformNameAr, l.platformDescAr].some((t) => checkCustomerText(t).issues.length > 0 || PROVIDER_NAME_PATTERN.test(t))) continue;
+    const slug = createHash("sha1").update(`${p.platform}|${p.capability}`).digest("hex").slice(0, 7);
+    const service: CatalogService = { slug, nameAr, explainAr, group: l.group, startingRequestPoints: parserRequestPoints(p) };
+    const entry = platformEntries.get(p.platform);
+    if (entry) {
+      entry.services = [...entry.services, service].sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group));
+    } else {
+      platformEntries.set(p.platform, { slug: p.platform, nameAr: sanitizeArabicCustomerText(l.platformNameAr), descAr: sanitizeArabicCustomerText(l.platformDescAr), services: [service], sectorKey: SECTOR_ORDER.includes(l.sector) ? l.sector : "Research & public data" });
+    }
+  }
+
   // Group platforms into sectors preserving SECTOR_ORDER
   const sectors: CatalogSector[] = [];
   const knownSectorKeys = new Set(SECTOR_ORDER);
@@ -598,7 +642,7 @@ const CATALOG_CACHE = new WeakMap<TregCatalog, LiveServicesCatalog>();
 export function getLiveServicesCatalog(catalog: TregCatalog = loadTregCatalog()): LiveServicesCatalog {
   const cached = CATALOG_CACHE.get(catalog);
   if (cached) return cached;
-  const built = buildLiveServicesCatalog(catalog);
+  const built = buildLiveServicesCatalog(catalog, listedParsers());
   CATALOG_CACHE.set(catalog, built);
   return built;
 }
