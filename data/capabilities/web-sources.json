@@ -276,6 +276,15 @@
       "urlHint": "https://www.g2.com/products/<slug>/reviews",
       "summary": "The 25 most recent G2 reviews of a software product, optionally filtered by stars.",
       "note": "25 at most; no paging",
+      "listing": {
+        "dataCategory": "public",
+        "sector": "Reviews & Apps",
+        "platformNameAr": "مراجعات البرمجيات",
+        "platformDescAr": "تقييمات المنتجات البرمجية وآراء مستخدميها المنشورة علنًا.",
+        "group": "التقييمات والمراجعات",
+        "nameAr": "مراجعات وتقييمات برنامج من صفحته",
+        "explainAr": "جمع أحدث مراجعات وتقييمات برنامج بعينه من صفحته العامة وإخراجها في ملف منظم."
+      },
       "urlRules": [
         { "hosts": ["g2.com"], "pathPattern": "^/products/" }
       ]
@@ -293,6 +302,15 @@
       "urlHint": "any public page (a company's own contact page)",
       "summary": "The e-mail addresses written on ONE public page (mailto links and visible text; deduplicated, placeholders removed). It does not crawl: open the company's own site, then its contact page.",
       "note": "one page only",
+      "listing": {
+        "dataCategory": "b2b_contact",
+        "sector": "SEO/AEO",
+        "platformNameAr": "صفحات الويب",
+        "platformDescAr": "قراءة بيانات التواصل والروابط المكتوبة في صفحة واحدة معروفة.",
+        "group": "بيانات التواصل المهنية",
+        "nameAr": "البريد الإلكتروني المنشور في صفحة",
+        "explainAr": "جمع عناوين البريد الإلكتروني المكتوبة علنًا في صفحة واحدة، مثل صفحة تواصل الشركة."
+      },
       "urlRules": []
     },
     {
@@ -308,6 +326,15 @@
       "urlHint": "any public page (a company's own contact page)",
       "summary": "The phone numbers on ONE public page (tel links and visible text), normalized to international form. It does not crawl.",
       "note": "one page only",
+      "listing": {
+        "dataCategory": "b2b_contact",
+        "sector": "SEO/AEO",
+        "platformNameAr": "صفحات الويب",
+        "platformDescAr": "قراءة بيانات التواصل والروابط المكتوبة في صفحة واحدة معروفة.",
+        "group": "بيانات التواصل المهنية",
+        "nameAr": "أرقام الهاتف المنشورة في صفحة",
+        "explainAr": "جمع أرقام الهاتف المكتوبة علنًا في صفحة واحدة بصيغتها الدولية، مثل صفحة تواصل الشركة."
+      },
       "urlRules": []
     },
     {
@@ -323,6 +350,15 @@
       "urlHint": "any public page",
       "summary": "The links of ONE public page (url and visible text): use it to find a company's contact page. It does not crawl.",
       "note": "one page only",
+      "listing": {
+        "dataCategory": "public",
+        "sector": "SEO/AEO",
+        "platformNameAr": "صفحات الويب",
+        "platformDescAr": "قراءة بيانات التواصل والروابط المكتوبة في صفحة واحدة معروفة.",
+        "group": "المواقع وتحليل الويب",
+        "nameAr": "الروابط الموجودة في صفحة",
+        "explainAr": "جمع روابط صفحة واحدة مع النص الظاهر لها، لتصل إلى صفحة التواصل أو غيرها."
+      },
       "urlRules": []
     }
   ],

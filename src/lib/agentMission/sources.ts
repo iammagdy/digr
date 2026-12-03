@@ -40,6 +40,20 @@ export interface ParserSpec {
   note: string;
   /** True when the catalog metadata marks this parser as one the planner may offer a model (web-sources.json `plannable`). Absent: not offered. */
   plannable?: boolean;
+  /** How the public services page lists this parser (web-sources.json `listing`): customer Arabic only. Read only for a parser that is also `plannable`. */
+  listing?: ParserListing;
+}
+
+/** The customer-facing listing of a page parser: data category, sector key of the services catalog, the platform's Arabic name and description, the service's group, name and one-sentence explanation. */
+export interface ParserListing {
+  /** The data category the services page lists this parser under, declared here because the parser is not in the TREG policy snapshot (`unclassified` there). Only `public` and `b2b_contact` can be listed. */
+  dataCategory: "public" | "b2b_contact";
+  sector: string;
+  platformNameAr: string;
+  platformDescAr: string;
+  group: string;
+  nameAr: string;
+  explainAr: string;
 }
 
 export interface WebSourceSpec {
@@ -64,6 +78,7 @@ interface RawUrlRule {
 
 interface RawParserItem {
   plannable?: boolean;
+  listing?: ParserListing;
   name: string;
   id: string;
   provider: string;
@@ -138,6 +153,7 @@ export const PARSERS: Record<ParserName, ParserSpec> = Object.fromEntries(
       summary: raw.summary,
       note: raw.note,
       ...(raw.plannable === true ? { plannable: true } : {}),
+      ...(raw.listing ? { listing: raw.listing } : {}),
     },
   ])
 ) as Record<ParserName, ParserSpec>;
