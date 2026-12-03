@@ -202,7 +202,7 @@ export interface PlanLookup {
    * `numbers`: the whole numbers of those quotes; `maskedWords`: the typed turns (oldest first) with every located span of those quotes blanked (agent/src/sizeEnforce.ts maskedSizeTurns);
    * `defaultRows`: the companies planner's own no-number default (agent/src/llmPlanner/planner.ts DEFAULT_COUNT). A number of the size quote is never the customer's count of items.
    */
-  sizeCount?: { numbers: ReadonlyArray<number>; /** size-next3: the stored size quotes (the customer's located words) */ quotes?: ReadonlyArray<string>; /** size-next3: the typed turns with every located quote span blanked; [] when a quote is in no typed turn */ perParentWords?: ReadonlyArray<string>; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
+  sizeCount?: { numbers: ReadonlyArray<number>; /** size-next3: the stored size quotes (the customer's located words) */ quotes?: ReadonlyArray<string>; /** size-next3: the typed turns with every located quote span blanked; [] when a quote is in no typed turn */ perParentWords?: ReadonlyArray<string>; /** NEXT4: the same-mission answer with every located quote span blanked (present only with an answer) */ answerWords?: string; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
   /** Is this source one whose rows are contacts (a b2b_contact endpoint, the e-mail / phone parser)? */
   isContactSource?(endpointId: string): boolean;
   /** The markup and the minimum charge in force (the admin's settings); the defaults when absent. */
@@ -584,9 +584,11 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const refs = stagesIn.map((st, index) => ({ index, title_ar: isRecord(st) ? String(st.title_ar ?? "") : "", deliver: isRecord(st) && st.deliver === true }));
   // ROUND 58: a REVISED request («… تعديل العميل على نفس الطلب: عايز ٣٢ شركة») counts by its latest change that names a quantity, never by the first number of the request it revises (live risk: «٢٠ شركة … خليها ٣٢ شركة» was planned at 20)
   const changedQuantityText = revisionChangesLatestFirst(lookup.requestText).find((c) => bindQuantity(c, refs) !== null);
-  const nounBoundAnswer = Boolean(lookup.answerText && !HAS_ASCII_OR_ARABIC_DECIMAL.test(lookup.answerText) && bindQuantity(lookup.answerText, refs));
-  const answerBoundCount = lookup.answerText && !nounBoundAnswer ? answerScalarCount(lookup.answerText, lookup.answerForQuantityQuestion === true) : null;
-  const quantityText = nounBoundAnswer ? lookup.answerText! : changedQuantityText ?? lookup.requestText ?? "";
+  // NEXT4 (D-0408, money): in a size context the answer is read for counts with its located size spans blanked («من ٣ إلى ٢٠ موظف» in the answer is the size, never 20 people); no size context → the answer as is
+  const answerCountText = lookup.sizeCount?.answerWords ?? lookup.answerText;
+  const nounBoundAnswer = Boolean(answerCountText && !HAS_ASCII_OR_ARABIC_DECIMAL.test(answerCountText) && bindQuantity(answerCountText, refs));
+  const answerBoundCount = answerCountText && !nounBoundAnswer ? answerScalarCount(answerCountText, lookup.answerForQuantityQuestion === true) : null;
+  const quantityText = nounBoundAnswer ? answerCountText! : changedQuantityText ?? lookup.requestText ?? "";
   const readBound0 = quantityText ? bindQuantityDetailed(quantityText, refs) : null;
   // DT-20261202-size-next E1 + H1 (money): a count equal to a number of the stored size quote (named or not: a stage title may name «موظف») is not trusted; the count is the newest NAMED one of the customer's typed
   // turns with the size quote blanked out. No named typed count → no count (E2 below). A quantity answer still wins.
@@ -664,7 +666,14 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // «و٣ مدير من كل شركة» against «من ٣ إلى ٢٠ موظف» stays (another noun). No size context → no unit → nothing filtered.
   const sizeUnits = sizeQuotes.map(sizeUnitOf).filter((u) => u.unit !== null);
   const restatesSize = (q: { value: number; noun?: string | null; implied?: boolean }): boolean => q.implied !== true && sizeUnits.some((u) => u.numbers.includes(q.value) && sameNounStem(u.unit!, q.noun ?? ""));
-  const readAsks = perParentQuantities(`${perParentRequest} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount }).filter((q) => !restatesSize(q));
+  // NEXT4 (D-0408): in a size context the answer (spans blanked) and the typed turns are read apart; the answer is the customer's NEWER word, so a per-parent count it gives replaces the typed
+  // count of the same counted noun (same stem, or both people). No answer, or no size context → main, byte-identical.
+  const askNoun = (q: { noun?: string | null; of?: string | null }): string => q.noun ?? q.of ?? "";
+  const sameAsk = (a: { noun?: string | null; of?: string | null }, b: { noun?: string | null; of?: string | null }): boolean => sameNounStem(askNoun(a), askNoun(b)) || (isPeopleNoun(askNoun(a)) && isPeopleNoun(askNoun(b)));
+  const answerAsks = sc?.answerWords !== undefined && sizeQuotes.length > 0 ? perParentQuantities(sc.answerWords, { impliedPerParent: impliedCount }).filter((q) => q.implied !== true && !restatesSize(q)) : null;
+  const readAsks = answerAsks === null || answerAsks.length === 0
+    ? perParentQuantities(`${perParentRequest} ${answerAsks === null ? lookup.answerText ?? "" : sc!.answerWords}`, { impliedPerParent: impliedCount }).filter((q) => !restatesSize(q))
+    : [...answerAsks, ...perParentQuantities(perParentRequest, { impliedPerParent: impliedCount }).filter((q) => !restatesSize(q) && !answerAsks.some((a) => sameAsk(a, q)))];
   const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
   const perParentAsks = (impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks).filter((q) => !(lookup.plannerDecidedNoPeople === true && q.implied === true));
   if (lookup.understoodPeople) {

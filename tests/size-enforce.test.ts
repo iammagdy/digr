@@ -396,6 +396,20 @@ describe("DT-20261202-size-next K: the typed turns with the size quote blanked (
     expect(sizeCountOf([{ ...SZ, said: Q }], null)).toBeNull();
     expect(sizeCountOf([{ key: "industries", names: ["industries"], said: Q }], [REQ])).toBeNull();
   });
+  it("NEXT4 (D-0408) sizeCountOf: a quote located ONLY in the same-mission answer counts as located; the answer comes back with its spans blanked; no answer → no `answerWords` (byte-identical)", () => {
+    const SZ = { key: "company_size", names: ["company_size"] };
+    const typed = "عايز ١٠ شركات برمجيات في مصر، و٣ مديرين من كل شركة";
+    const small = sizeCountOf([{ ...SZ, said: "شركات صغيرة", values: ["1 to 10", "11 to 50"] }], [typed], 20, "شركات صغيرة")!;
+    expect(small.perParentWords).toEqual([typed]);
+    expect(small.answerWords!.trim()).toBe("");
+    const range = sizeCountOf([{ ...SZ, said: "من ٣ إلى ٢٠ موظف" }], [typed], 20, "الحجم من ٣ إلى ٢٠ موظف")!;
+    expect(range.perParentWords).toEqual([typed]);
+    expect(range.answerWords!.trim()).toBe("الحجم");
+    // not located in the typed turns nor in the answer → still no word evidence; an empty answer is no answer
+    expect(sizeCountOf([{ ...SZ, said: "شركات صغيرة" }], [typed], 20, "شركات كبيرة")!.perParentWords).toEqual([]);
+    expect(sizeCountOf([{ ...SZ, said: Q }], [REQ], 20, "  ")).toEqual(sizeCountOf([{ ...SZ, said: Q }], [REQ]));
+    expect("answerWords" in sizeCountOf([{ ...SZ, said: Q }], [REQ])!).toBe(false);
+  });
 });
 
 /**

@@ -1171,7 +1171,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const sizeWords = sizeConditions.length > 0 && deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
   const sizeAsk = sizeConditions.length > 0 ? sizeAskOf(sizeConditions, saidOfMission(mission, sizeWords)) : null;
   // DT-20261202-size-next (S7, E1/E2/H1, M3): the size numbers never become the count; (S2) the other condition kinds a size source must also take
-  const sizeCount = sizeConditions.length > 0 ? sizeCountOf(sizeConditions, sizeWords?.current) : null;
+  // NEXT4 (D-0408): the same-mission clarification answer is the customer's own word too (never the chat rewrite)
+  const sizeCount = sizeConditions.length > 0 ? sizeCountOf(sizeConditions, sizeWords?.current, undefined, mission.answer_text) : null;
   if (sizeConditions.length > 0 && !sizeCount && sizeAskedIn(sizeConditions) && sizeConditions.some((c) => typeof c.said === "string" && c.said.trim() !== "") && !(sizeWords?.current?.length)) deps.log?.(`size_count_unread ${mission.id}`);
   const sizeKinds = sizeAsk ? sizeKindsOf(sizeConditions) : [];
   const conditionKinds = sizeConditions.length > 0 ? sizeKindsOf(sizeConditions) : [];

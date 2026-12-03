@@ -1510,11 +1510,11 @@ describe("DT-20261202-size-next", () => {
       const PEOPLE_ASKED = { asked: true, title_ar: "المديرين", per_company: 1, per_company_text: "مدير من كل شركة", companies_text: "١٠ شركات", contact_kinds: [] };
       const peopleStep = { key: "people", title_ar: "مدير من كل شركة", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { total: null, per_parent: 1, all: false } };
       /** the L1-review world on the REAL people-asked route: the understanding asks the people, nothing is seeded, the planner's own conditions call stores the size */
-      const mixedRoute = async (id: string, request: string, typed: string[], o: { said?: string; values?: string[]; people?: Record<string, unknown>; step?: Record<string, unknown>; proposalPer?: number; proposalRows?: number } = {}) => {
+      const mixedRoute = async (id: string, request: string, typed: string[], o: { said?: string; values?: string[]; people?: Record<string, unknown>; step?: Record<string, unknown>; proposalPer?: number; proposalRows?: number; answer?: string } = {}) => {
         const people = "blitzapi.people.employee-finder";
         const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 25, columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
         const w = await oldPath({
-          id, request, typed, conditions: null,
+          id, request, typed, conditions: null, ...(o.answer !== undefined ? { answer: o.answer } : {}),
           understanding: understandingOf([{ ...companiesStep, count: { total: 10, all: false } }, o.step ?? peopleStep], (o.people ?? PEOPLE_ASKED) as never),
           asked: { conditions: [
             { key: "company_size", values: o.values ?? BUCKETS, said: o.said ?? AT_MOST },
@@ -1572,6 +1572,20 @@ describe("DT-20261202-size-next", () => {
         const got = await mixedRoute("msn_sn3_hc3", "١٠ شركات برمجيات في مصر حجمها بين ٣ و٢٠ موظف مع ٣ مديرين لكل شركة", [HC], { ...HC_OPTS, proposalPer: 8, proposalRows: 80 });
         expect(got.slice(0, 4)).toEqual([10, "companies", 10, 30]);
         expect(got[4]).toBe(got[5]);
+      });
+
+      // size-next3 NEXT4 (D-0408, HoCR gate2 r2 P0): the size quote is located ONLY in the same-mission clarification answer; the per-company count still comes from the customer's own typed words
+      const AN_TYPED = "عايز ١٠ شركات برمجيات في مصر، و٣ مديرين من كل شركة";
+      const AN_OPTS = { values: ["1 to 10", "11 to 50"], people: { ...PEOPLE_ASKED, per_company: 0, per_company_text: "" }, step: { ...peopleStep, count: { total: null, per_parent: null, all: false } } };
+      it("E-AN1 (P0, NEXT4) typed «… و٣ مديرين من كل شركة» + answer «شركات صغيرة» (the only size quote), proposal 1 → 10 + 30, displayed = approved = 2,767 (aefdb7f8: 10 + 10 / 983)", async () => {
+        expect(await mixedRoute("msn_sn3_an1", AN_TYPED, [AN_TYPED], { ...AN_OPTS, said: "شركات صغيرة", answer: "شركات صغيرة", proposalPer: 1, proposalRows: 10 })).toEqual([10, "companies", 10, 30, 2767, 2767]);
+      });
+      it.each([[1, 10], [8, 80]])("E-AN2 (NEXT4) the size given in the answer as a range «من ٣ إلى ٢٠ موظف», proposal %i per company → 10 + 30, displayed = approved = 2,767 (aefdb7f8: 20 people as the count)", async (per, rows) => {
+        expect(await mixedRoute(`msn_sn3_an2_${per}`, AN_TYPED, [AN_TYPED], { ...AN_OPTS, said: "من ٣ إلى ٢٠ موظف", answer: "من ٣ إلى ٢٠ موظف", proposalPer: per, proposalRows: rows })).toEqual([10, "companies", 10, 30, 2767, 2767]);
+      });
+      // the answer names its noun («٢ مدير من كل شركة»): a count with no noun («٢ من كل شركة») is read as no per-company count anywhere on main (quantity.ts parser), outside this fix
+      it("E-AN3 (NEXT4) typed size + «٣ مدير من كل شركة», the answer gives the newer per-company count «٢ مدير من كل شركة» → 10 + 20, displayed = approved = 2,763 (aefdb7f8: 10 + 30)", async () => {
+        expect(await mixedRoute("msn_sn3_an3", HC, [HC], { ...HC_OPTS, answer: "٢ مدير من كل شركة", proposalPer: 1, proposalRows: 10 })).toEqual([10, "companies", 10, 20, 2763, 2763]);
       });
 
       const GLASSDOOR = "crawl4ai.glassdoor.company.reviews";

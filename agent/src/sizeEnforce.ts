@@ -98,9 +98,11 @@ export function maskedSizeTurns(turns: ReadonlyArray<string>, quotes: ReadonlyAr
  * - `numbers`: the digits of EVERY stored size quote plus the bounds of that condition's structured values («51 to 200» → 51, 200);
  * - `maskedWords`: the typed turns with the VALID two-number quotes blanked (M3: a quote that swallowed the count, «١٠ شركات من ٥١ لـ٢٠٠ موظف», never masks); with no valid quote,
  *   the typed turns as they are, and `refuse` = the structured size bounds: a named count equal to one of them may be the size, so it is not taken.
- * - `quotes`: the stored size quotes (trimmed); `perParentWords` (size-next3): the typed turns with every located quote span blanked, [] when a quote is in no typed turn.
+ * - `quotes`: the stored size quotes (trimmed); `perParentWords` (size-next3): the typed turns with every located quote span blanked, [] when a quote is in none of the customer's own words.
+ * - `answerWords` (NEXT4, D-0408): the same-mission clarification answer with every located quote span blanked (only when there is an answer). The answer is the customer's own word too: a size quote
+ *   located in it counts as located (HoCR gate2 r2 P0: «شركات صغيرة» said only in the answer emptied the per-company read of the typed «و٣ مديرين من كل شركة»). Never the chat rewrite.
  */
-export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT): { numbers: number[]; quotes: string[]; perParentWords: string[]; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
+export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT, answer?: string | null): { numbers: number[]; quotes: string[]; perParentWords: string[]; answerWords?: string; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
   if (!turns || turns.length === 0) return null;
   const size = conditions.filter((c) => isSizeKey(c.key) && typeof c.said === "string" && c.said.trim() !== "");
   if (size.length === 0) return null;
@@ -115,10 +117,14 @@ export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns
   const numbers = [...new Set([...quoteNumbers, ...bounds])];
   // size-next3 (1, D-0389, money): the typed turns with EVERY located size-quote span blanked (number + unit/range as one span), for the per-parent read when the request text does not carry the quotes;
   // a quote located in NO typed turn → no word evidence at all ([]): nothing in the words is read as a per-parent count (the understanding or the proposal stands)
-  const located = quotes.every((q) => turns.some((t) => quotesLocated(String(t ?? ""), [q])));
+  // NEXT4 (D-0408, money): the customer's own words are the typed turns AND the same-mission answer; each quote must be located in one of them
+  const own = typeof answer === "string" && answer.trim() !== "" ? answer : null;
+  const said = own === null ? [...turns] : [...turns, own];
+  const located = quotes.every((q) => said.some((t) => quotesLocated(String(t ?? ""), [q])));
   const perParentWords = located ? turns.map((t) => blankQuoteSpans(String(t ?? ""), quotes)) : [];
-  if (valid.length > 0) return { numbers, quotes, perParentWords, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
-  return { numbers, quotes, perParentWords, maskedWords: [...turns], defaultRows, refuse: bounds };
+  const answerWords = own === null ? {} : { answerWords: blankQuoteSpans(own, quotes) };
+  if (valid.length > 0) return { numbers, quotes, perParentWords, ...answerWords, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
+  return { numbers, quotes, perParentWords, ...answerWords, maskedWords: [...turns], defaultRows, refuse: bounds };
 }
 
 /** DT-20261202-size-next (S2, F-N7): the other condition kinds the customer asked (place, industry, city), from the stored condition KEYS whatever their values (a located condition with no resolved value still needs the input). */
