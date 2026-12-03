@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useOptionalUser } from "@/hooks/useUser";
-import { formatAr } from "@/lib/arabicDigits";
+import { formatAr, toArabicDigits } from "@/lib/arabicDigits";
 import {
   BUDGET_LABEL,
   BUDGET_ZERO_HINT,
@@ -76,13 +76,13 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
   const [loadFailed, setLoadFailed] = useState<boolean>(false);
 
   const firstPresetEgp = initialRates?.presets?.[0]?.egp ?? 100;
-  const [amountInput, setAmountInput] = useState<string>(String(firstPresetEgp));
+  const [amountInput, setAmountInput] = useState<string>(toArabicDigits(firstPresetEgp));
   const [budgetPrice, setBudgetPrice] = useState<CalculatorBudgetPriceResponse | null>(null);
   const [budgetPending, setBudgetPending] = useState<boolean>(false);
   const [budgetFailed, setBudgetFailed] = useState<boolean>(false);
 
   const [selectedKindId, setSelectedKindId] = useState<string>(initialRates?.rows?.[0]?.id ?? "");
-  const [targetCountInput, setTargetCountInput] = useState<string>("20");
+  const [targetCountInput, setTargetCountInput] = useState<string>(toArabicDigits(20));
   const [targetPrice, setTargetPrice] = useState<CalculatorTargetPriceResponse | null>(null);
   const [targetPending, setTargetPending] = useState<boolean>(false);
   const [targetFailed, setTargetFailed] = useState<boolean>(false);
@@ -117,7 +117,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
         setRates(data);
         setLoadFailed(false);
         if (data.presets.length > 0) {
-          setAmountInput(String(data.presets[0].egp));
+          setAmountInput(toArabicDigits(data.presets[0].egp));
         }
         if (data.rows.length > 0) {
           setSelectedKindId((prev) => prev || data.rows[0].id);
@@ -298,7 +298,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 type="text"
                 inputMode="numeric"
                 value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
+                onChange={(e) => setAmountInput(toArabicDigits(e.target.value))}
                 placeholder="١٠٠"
                 className="min-h-12 w-full rounded-[14px] border border-ln2 bg-bg px-3.5 py-3 text-[15px] text-ink outline-none focus:border-ac"
               />
@@ -314,7 +314,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                   <button
                     key={preset.egp}
                     type="button"
-                    onClick={() => setAmountInput(String(preset.egp))}
+                    onClick={() => setAmountInput(toArabicDigits(preset.egp))}
                     className={`min-h-11 rounded-full border px-3.5 text-sm ${
                       active ? "border-ac bg-ac text-onac" : "border-ln2 bg-bg text-ink"
                     }`}
@@ -415,7 +415,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
               <button
                 type="button"
                 aria-label={TARGET_DECREASE}
-                onClick={() => setTargetCountInput(String(Math.max(1, parsedCount - 1)))}
+                onClick={() => setTargetCountInput(toArabicDigits(Math.max(1, parsedCount - 1)))}
                 className="min-h-11 min-w-11 rounded-full border border-ln2 bg-bg text-base text-ink"
               >
                 -
@@ -425,13 +425,13 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 type="text"
                 inputMode="numeric"
                 value={targetCountInput}
-                onChange={(e) => setTargetCountInput(e.target.value)}
+                onChange={(e) => setTargetCountInput(toArabicDigits(e.target.value))}
                 className="min-h-11 w-24 rounded-[14px] border border-ln2 bg-bg px-3 text-center text-[15px] text-ink outline-none focus:border-ac"
               />
               <button
                 type="button"
                 aria-label={TARGET_INCREASE}
-                onClick={() => setTargetCountInput(String(parsedCount + 1))}
+                onClick={() => setTargetCountInput(toArabicDigits(parsedCount + 1))}
                 className="min-h-11 min-w-11 rounded-full border border-ln2 bg-bg text-base text-ink"
               >
                 +
