@@ -16,6 +16,7 @@ afterEach(() => vi.unstubAllEnvs());
  */
 const LIVE_7539 = "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا، ومعاهم صناع القرار";
 // D-0117 CHANGED (DT-20261119-06 PART B, Megz's decision: a delivered person is charged only if a contact the customer asked for reached the file): the fixture was re-written on the PART B branch: the ONLY strings that moved are the three `status` values «completed:15:2234:» -> «completed:15:745:» (the finders of these worlds find nothing, so the 10 people are delivered but not charged); plan, rows and file digests are unchanged.
+// D-0429 CHANGED (DT-20261203-blended-settle): the same three `status` values «completed:15:745:» -> «completed:15:349:» (5 companies + 0 billable people are charged at the companies' own stage share, not the blended unit; tests/dt09-money-unchanged.test.ts checks 349 is exactly the weighted charge); plan, rows and file digests are unchanged.
 const DIGESTS = new URL("./fixtures/stage3-flags-off.json", import.meta.url);
 const sha = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
 /**

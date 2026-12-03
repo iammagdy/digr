@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertReplayInvariants, readWorkbook, replay } from "./helpers/agentReplay";
+import { assertReplayInvariants, readWorkbook, replay, weightedChargeOf } from "./helpers/agentReplay";
 import { callIds, tregResult, type Results } from "./helpers/agentFakeWorld";
 import { firstOutputId } from "./helpers/agentRelevance";
 import { readSnapshot } from "../agent/src/items/itemStore";
@@ -83,7 +83,9 @@ describe("A1/A2 replay: role mailboxes and nameless rows are company e-mails, no
     // the four rows that are not people are kept with their reason (and their address), never delivered as people
     expect(snap.counts("people").excludedByReason.not_a_person).toBe(4);
     const unit = r.plannedPlan.price.unitPricePoints;
-    expect(Number(r.mission.charged_points)).toBe(settlementCharge({ deliveredUnits: 6, unitPricePoints: unit, reservedPoints: r.plannedPlan.price.reservePoints }).chargedPoints);
+    // D-0429: 3 of 5 companies and 3 of the planned people: charged by stage weight, never above the one unit
+    expect(Number(r.mission.charged_points)).toBe(weightedChargeOf(r, { companies: 3, people: 3 }));
+    expect(Number(r.mission.charged_points)).toBeLessThan(settlementCharge({ deliveredUnits: 6, unitPricePoints: unit, reservedPoints: r.plannedPlan.price.reservePoints }).chargedPoints);
     expect(r.mission.delivered_units).toBe(6);
   });
 

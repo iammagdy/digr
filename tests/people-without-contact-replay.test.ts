@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertReplayInvariants, readWorkbook, replay } from "./helpers/agentReplay";
+import { assertReplayInvariants, readWorkbook, replay, weightedChargeOf } from "./helpers/agentReplay";
 import { callIds, tregResult, type Results } from "./helpers/agentFakeWorld";
 import { firstOutputId } from "./helpers/agentRelevance";
 import { readSnapshot } from "../agent/src/items/itemStore";
@@ -92,7 +92,9 @@ describe("A1 replay: a person with a name and a job title is delivered with empt
     expect(snap.counts("people").accepted).toBe(10);
     assertReplayInvariants(r, { expectDelivered: 15 });
     const unit = r.plannedPlan.price.unitPricePoints;
-    expect(Number(r.mission.charged_points)).toBe(settlementCharge({ deliveredUnits: 5, unitPricePoints: unit, reservedPoints: r.plannedPlan.price.reservePoints }).chargedPoints);
+    // D-0429: 5 companies, no billable person: the companies' own stage share, below 5 rows at the blended unit
+    expect(Number(r.mission.charged_points)).toBe(weightedChargeOf(r, { companies: 5, people: 0 }));
+    expect(Number(r.mission.charged_points)).toBeLessThan(settlementCharge({ deliveredUnits: 5, unitPricePoints: unit, reservedPoints: r.plannedPlan.price.reservePoints }).chargedPoints);
   });
 
   it("the people are the DECISION MAKERS first (the source gave engineers before the chiefs), two per company", async () => {

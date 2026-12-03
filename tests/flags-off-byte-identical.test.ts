@@ -21,6 +21,9 @@ afterEach(() => vi.unstubAllEnvs());
  */
 // ROUND 26 CHANGED: the planView and finalView digests of the five worlds were re-pinned for the customer-view changes of round 26 (steps checked in order, one counter, the collecting
 // sentence, the time of the last event); every other section (mission and plan, workbook, notices, events, provider calls, ledger) is byte-identical to the base commit 0bf7b2c.
+// D-0429 CHANGED (DT-20261203-blended-settle): the four mixed worlds (g1, g2, both g4) are now charged by stage weight because one of their stages delivered less than its share (people without a
+// contact, replies below the estimate); re-pinned with WRITE_FLAGS_OFF_DIGESTS=1 and compared section by section with the old pins: ONLY mission, ledger, notices, events and finalView (the charge, the release
+// and the sentences that state them) moved; workbook, planView and providerCalls are byte-identical, and x_posts_300 (one stage) is unchanged. The exact charges are checked by dt09-money-unchanged and the replays.
 // ROUND 57 CHANGED: the planView and finalView digests of the five worlds were re-pinned for the card's new price explanation (`priceExplainAr`: each step's count and the hold as price + margin); every other section
 // (mission and plan, workbook, notices, events, provider calls, ledger) was compared section by section and is byte-identical to main e71769d.
 // ROUND 58 CHANGED: planView and finalView of the five worlds (the card's new `headlineCountAr` and `countLinesAr`, and the price explanation saying the priced total is items, not companies), and the workbook of

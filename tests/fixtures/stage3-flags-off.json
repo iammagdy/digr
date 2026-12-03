@@ -3,19 +3,19 @@
  "worlds": {
   "g1": {
    "plan": "ee1012ee6a13a1c8",
-   "status": "completed:15:745:",
+   "status": "completed:15:349:",
    "rows": "0b214026e887e001",
    "file": "fa8ef33a8c11cd56"
   },
   "g2": {
    "plan": "7f35976649789edb",
-   "status": "completed:15:745:",
+   "status": "completed:15:349:",
    "rows": "5ddeef242b0598a7",
    "file": "35c60be02510f496"
   },
   "live_7539_words": {
    "plan": "ee1012ee6a13a1c8",
-   "status": "completed:15:745:",
+   "status": "completed:15:349:",
    "rows": "0b214026e887e001",
    "file": "d6f88665b23d32a4"
   }

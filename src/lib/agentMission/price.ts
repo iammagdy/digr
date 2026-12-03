@@ -261,6 +261,37 @@ export function priceMissionByCode(stages: ReadonlyArray<StagePriceInput>, optio
   };
 }
 
+/** One delivered stage's share of the price: `w` = integer nano-USD per planned row (its own cost per matching row plus an equal share of the rest), `rows` = its planned rows. */
+export interface StageWeight { w: number; rows: number }
+
+/**
+ * THE PER-STAGE WEIGHTS OF A MIXED CARD (DT-20261203-blended-settle, D-0429). `priceMissionByCode` turns every stage's cost into ONE unit price; these weights keep how that cost splits between the delivered
+ * stages, so the settlement can charge a stage that delivered little (or nothing) for what it delivered. Built from the same inputs and the same yield rule as the price:
+ *   w_k = round(1e9 x (costPerRow_k / yield_k + S / D)),  S = the non-delivered stages' cost (rows / yield x cost) + the model estimate,  D = the delivered rows of the card
+ * null (the card settles on the one unit, as before) when fewer than two stages are delivered, a key is missing or repeated, a delivered stage plans no row, or a weight is not a positive safe integer.
+ */
+export function stageWeightsOf(stages: ReadonlyArray<StagePriceInput>, keys: ReadonlyArray<string>): Record<string, StageWeight> | null {
+  if (keys.length !== stages.length || new Set(keys).size !== keys.length || keys.some((key) => typeof key !== "string" || key === "")) return null;
+  const yieldOf = (s: StagePriceInput) => (s.yield !== undefined && s.yield > 0 ? Math.min(1, s.yield) : 1);
+  let spread = estimateModelCostUsd(stages);
+  let delivered = 0;
+  let deliveredStages = 0;
+  for (const s of stages) {
+    if (s.deliver) { delivered += Math.max(0, Math.floor(s.rows)); deliveredStages += 1; }
+    else spread += Math.max(0, s.rows) / yieldOf(s) * Math.max(0, s.costPerRowUsd);
+  }
+  if (deliveredStages < 2 || delivered <= 0) return null;
+  const out: Record<string, StageWeight> = {};
+  for (const [i, s] of stages.entries()) {
+    if (!s.deliver) continue;
+    const rows = Math.max(0, Math.floor(s.rows));
+    const w = Math.round(1e9 * (Math.max(0, s.costPerRowUsd) / yieldOf(s) + spread / delivered));
+    if (rows < 1 || !Number.isSafeInteger(w) || w <= 0) return null;
+    out[keys[i]] = { w, rows };
+  }
+  return out;
+}
+
 /** What the review of uncertain rows may cost one mission: 20% of its revenue (the full charge) in USD. Rows beyond it are not delivered and not charged. */
 export function reviewBudgetUsdFor(revenuePoints: number): number {
   return Math.max(0, revenuePoints) * AGENT_PRICING_BASIS.creditValueEgp / AGENT_PRICING_BASIS.usdToEgp * AGENT_REVIEW_BUDGET_SHARE;

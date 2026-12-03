@@ -17,6 +17,8 @@ import {
   AGENT_PLANNING_MAX_TURNS, AGENT_PLANNING_NUDGES_MAX, AGENT_PLANNING_WALL_MS, AGENT_PRICING_BASIS, AGENT_EXECUTION_CONTINUE_ROUNDS, AGENT_SOURCE_MEASURE_WINDOW_MS,
 } from "../../src/lib/agentMission/constants";
 import { executionBudgetUsd, reviewBudgetUsdFor, reviewCeilingUsdFor } from "../../src/lib/agentMission/price";
+import { planUsesWithdrawnEndpoint } from "../../src/lib/agentMission/catalogPriceGuard";
+import { PLAN_CHANGED_AR } from "../../src/lib/agentMission/lifecycle";
 import { MISSION_PRICING_SETTING_KEY, normalizeMissionPricingSettings } from "../../src/lib/missionPricing";
 import { planningBudgetFacts, webPlanningCeilingUsd } from "../../src/lib/agentMission/planningBudget";
 import { sourceHealth, statsFromCalls } from "../../src/lib/agentMission/sourceRanking";
@@ -1565,6 +1567,13 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
     return;
   }
   if (await resumeExecutionDelivery(deps, mission, plan, reserve)) return;
+  // A WITHDRAWN TOOL (DT-20261203-blended-settle G): an approved job whose card still depends on an endpoint the catalog withdrew is never executed, on a first run or a retry. Its delivery has not started
+  // (a bound delivery was resumed above, sealed): nothing is called and nothing saved before is delivered; the hold comes back whole through the existing settlement and the customer is asked to plan again
+  if (planUsesWithdrawnEndpoint(plan, deps.catalog?.withdrawnIds ?? new Set())) {
+    await store.addEvent(mission.id, { kind: "result", message_ar: PLAN_CHANGED_AR });
+    await settleExecution(deps, mission, plan, reserve, { llm: Number(mission.execution_llm_usd ?? 0), executionTregUsd: Number(mission.execution_treg_usd ?? 0), summary: null, outputError: "admin: withdrawn_endpoint", releaseOnly: true });
+    return;
+  }
   const started = await updateRunState(store, mission.id, (r) => ({ ...r, executionStarts: r.executionStarts + 1 }), deps.log);
   if (started.executionStarts > AGENT_PHASE_STARTS_MAX) {
     const stuck = (await store.getMission(mission.id)) ?? mission;
@@ -1785,6 +1794,8 @@ type ExecutionEnd = {
   outputError: string | null;
   memory?: ItemStore;
   markMissingCells?: boolean;
+  /** Deliver nothing (the hold is released whole), whatever rows were saved: the withdrawn-tool guard of runExecution. */
+  releaseOnly?: boolean;
 };
 
 function dedupeCompanyStages(plan: PricedPlan, snap: Pick<ItemSnapshot, "acceptedRows">, rowsByStage: Record<string, Record<string, unknown>[]>) {
@@ -1864,7 +1875,7 @@ async function prepareExecutionDelivery(deps: RunnerDeps, mission: MissionRecord
     now: Date.now(),
   });
 
-  if (builtCount > 0) {
+  if (builtCount > 0 && !a.releaseOnly) {
     let incompleteCells: Array<{ stage: string; rowId: string; column: string }> = [];
     if (plan.contact_steps && plan.contact_steps.length > 0) {
       try {
@@ -1999,7 +2010,7 @@ async function settleExecution(deps: RunnerDeps, mission: MissionRecord, plan: P
   const unbilled = receipt.unbilled ?? { total: 0, kinds: [] };
   const settled = { chargedPoints: receipt.charged_credits, releasedPoints: receipt.refunded_credits };
   const noun = itemNounOfPlan(plan);
-  if (fileCount !== builtCount) flags.push("file_differs_from_store");
+  if (fileCount !== builtCount && !a.releaseOnly) flags.push("file_differs_from_store");
   await ensureOwned(deps, mission.id);
   await writeDoneSnapshotSafely({ store, missionId: mission.id, plan: approvedPlan, filePlan: plan, snap, requestText: mission.request_text, reviewStop: checked.stop, resultPath: receipt.csv_path ?? null, mailboxesOf: companyMailboxesOf, isTest: () => accountIsTest(store, mission.user_id), log: deps.log });
   // A FREE RE-RUN BY THE DIGER TEAM (src/lib/agentMission/freeRerun.ts): what the settlement charged is given back at once, through the existing admin grant (one request id per mission, so

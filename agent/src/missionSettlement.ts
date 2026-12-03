@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { billedUnits, noBillableReasonAr, type ContactKindAsked } from "../../src/lib/agentMission/billableRows";
 import { missionFileTitleAr } from "../../src/lib/agentMission/fileNames";
 import { estimatedGroupKeys, stageCountsOf, stageUnitsOf } from "../../src/lib/agentMission/stageUnits";
+import { planStageWeights, stageBillableOf, weightedChargeIsLower } from "../../src/lib/agentMission/stageWeights";
 import { csvExportFromWorkbook } from "../../src/lib/server/csvFromExcel";
 import { ensureOwned, isOwnershipError } from "./ownership";
 import type { RunnerDeps } from "./runMission";
@@ -50,6 +51,8 @@ interface Manifest {
   billable_units: number;
   counts: Record<string, number>;
   stage_units: { base: number; estimated: number } | null;
+  /** DT-20261203-blended-settle: the billable rows of each delivered stage of a weighted card (stageWeights.ts); absent on every other card, so their manifest is byte-identical to before. */
+  stage_billable?: Record<string, number>;
   files: Files;
   unbilled: { total: number; kinds: ContactKindAsked[] };
   cost_usd: string;
@@ -117,7 +120,7 @@ function descriptors(workbookHash: string, csvHash: string, title: string): File
   ];
 }
 
-async function prepareMissionDelivery(deps: RunnerDeps, mission: MissionRecord, candidate: Candidate) {
+async function prepareMissionDelivery(deps: RunnerDeps, mission: MissionRecord, candidate: Candidate, options: { stageBillable: boolean } = { stageBillable: true }) {
   if (!mission.plan || !mission.job_id || candidate.plan_sha !== planDigest(mission.plan)) throw new DeliveryFault("binding_mismatch");
   const plan = mission.plan;
   const bytes = candidate.empty ? null : await bounded(() => deps.store.getFileBytes(mission.id, candidate.path));
@@ -136,6 +139,12 @@ async function prepareMissionDelivery(deps: RunnerDeps, mission: MissionRecord, 
   const deliveredByStage = units ? stageCountsOf(plan.stages, counts, units, physical) : null;
   const unbilledInGroup = Object.entries(unbilled.byStage).reduce((sum, [key, count]) => sum + (group.has(key) ? count : 0), 0);
   const billed = billedUnits({ delivered: physical, unbilledTotal: unbilled.total, unbilledInGroup, stageCounts: deliveredByStage });
+  // the billable rows of each stage of a weighted card: they must add up to the billed rows, or the delivery is refused (the split is never guessed). They are stated only when the weights LOWER the
+  // charge: any other delivery (full, every stage the same share, the cheaper stage short) keeps the manifest it has always had, so it settles byte for byte as before
+  const weights = options.stageBillable && !units ? planStageWeights(plan) : null;
+  const split = weights ? stageBillableOf(weights, counts, unbilled.byStage, billed.deliveredUnits) : null;
+  if (weights && !split) throw new DeliveryFault("binding_mismatch");
+  const stageBillable = weights && split && weightedChargeIsLower(Number(mission.unit_price_points), weights, split) ? split : null;
   const csv = bytes ? (await csvExportFromWorkbook(bytes)).stages.at(-1)?.csv : undefined;
   if (bytes && csv === undefined) throw new DeliveryFault("binding_mismatch");
   const prefix = `${mission.user_id}/${mission.job_id}/sealed/${candidate.xlsx_sha}`;
@@ -147,6 +156,7 @@ async function prepareMissionDelivery(deps: RunnerDeps, mission: MissionRecord, 
     xlsx_sha: candidate.xlsx_sha ?? null, csv_sha: csvHash,
     xlsx_path: bytes ? `${prefix}/result.xlsx` : null, csv_path: bytes ? `${prefix}/result.csv` : null,
     counts, physical_units: physical, billable_units: billed.deliveredUnits, stage_units: billed.counts,
+    ...(stageBillable ? { stage_billable: stageBillable } : {}),
     files: candidate.xlsx_sha && csvHash ? descriptors(candidate.xlsx_sha, csvHash, title) : [],
     unbilled: { total: billed.reduced, kinds: unbilled.kinds },
     cost_usd: Math.max(0, candidate.notes.costUsd).toFixed(6),
@@ -160,7 +170,8 @@ async function readMissionDelivery(deps: RunnerDeps, mission: MissionRecord, pro
   if (!progress.candidate) throw new DeliveryFault("candidate_missing");
   let stored = await bounded(() => deps.store.getFileBytes(mission.id, MANIFEST));
   if (!stored && progress.delivery) throw new DeliveryFault("manifest_invalid");
-  const prepared = await prepareMissionDelivery(deps, mission, progress.candidate);
+  // DEPLOY-SAFE: a manifest stored by a worker from before the per-stage counts (no `stage_billable`) is prepared again without them, so a delivery in flight never turns into a mismatch (it settles on the one unit)
+  const prepared = await prepareMissionDelivery(deps, mission, progress.candidate, { stageBillable: !stored || storedHasStageBillable(stored) });
   if (!stored) {
     await bounded(() => deps.store.putNewStrict(mission.id, MANIFEST, JSON.stringify(prepared.manifest), "application/json"));
     stored = await bounded(() => deps.store.getFileBytes(mission.id, MANIFEST));
@@ -171,6 +182,15 @@ async function readMissionDelivery(deps: RunnerDeps, mission: MissionRecord, pro
   // JSONB canonicalizes the candidate's key order independently of the raw manifest bytes.
   if (!sameJson(actual, prepared.manifest) || (progress.delivery && progress.delivery.snapshot_sha !== sha(stored))) throw new DeliveryFault("binding_mismatch");
   return { ...prepared, binding: { ...prepared.manifest, snapshot_sha: sha(stored) } };
+}
+
+function storedHasStageBillable(stored: Buffer): boolean {
+  try {
+    const parsed: unknown = JSON.parse(stored.toString("utf8"));
+    return typeof parsed === "object" && parsed !== null && Object.hasOwn(parsed, "stage_billable");
+  } catch {
+    return true;
+  }
 }
 
 function sameJson(a: unknown, b: unknown): boolean {

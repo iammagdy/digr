@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertBoundReplay, replay, type ReplayResult } from "./helpers/agentReplay";
 import { dispatcher, planFlow, SECTOR_WORLD } from "./helpers/g1World";
 import { g1 } from "./helpers/g1World";
+import { planStageWeights } from "../src/lib/agentMission/stageWeights";
+import { independentStageCharge } from "./helpers/independentStageCharge";
 
 beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
 afterEach(() => vi.unstubAllEnvs());
@@ -52,6 +54,21 @@ const WORLDS: Record<string, () => Promise<ReplayResult>> = {
   stage3_live_7539: () => replay({ request: LIVE_7539, planning: planFlow("electromechanical"), execution: () => [], answers: Array.from({ length: 200 }, () => dispatcher({})) }),
 };
 
+/**
+ * D-0429 CHANGED (DT-20261203-blended-settle): a mixed card's quote carries its stage weights, and a delivery the weights make cheaper states its split and is charged by weight. In these worlds the 10 people
+ * carry no contact (D-0117), so 5 companies + 0 billable people are charged at the companies' own share: 745 → 349. ONLY these paths may move: the new weight and split keys, and the charge, which must be
+ * exactly the charge the independent helper (tests/helpers/independentStageCharge.ts) computes from the plan's raw stage fields and the split; any other move still fails.
+ */
+const D0429_SHAPE = /^money\[\d+\]\.args\.(p_items\[0\]\.stageWeights\.[A-Za-z0-9_]+\.(w|rows)|p_units\.[A-Za-z0-9_]+): undefined -> \d+$/;
+function d0429Charge(r: ReplayResult, before: Record<string, number | boolean>): string[] {
+  const split = ([...r.money.receipts.values()][0] as { stage_billable?: Record<string, number> } | undefined)?.stage_billable;
+  const m = r.mission as unknown as { plan: Parameters<typeof planStageWeights>[0]; unit_price_points: number; reserved_points: number };
+  const weights = planStageWeights(m.plan);
+  if (!split || !weights) return [];
+  const charge = independentStageCharge(m.plan as never, Number(m.unit_price_points), Number(m.reserved_points), split);
+  return [`mission.charged: ${String(before["mission.charged"])} -> ${charge}`];
+}
+
 describe("every amount, point, hold, charge and release of the company worlds is what main gave", () => {
   const writing = process.env.DT09_WRITE_MONEY_BEFORE === "1";
   const before: Record<string, Record<string, number | boolean>> = !writing && existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, "utf8")) : {};
@@ -65,7 +82,7 @@ describe("every amount, point, hold, charge and release of the company worlds is
       if (writing) { writeFileSync(FIXTURE, `${JSON.stringify({ ...(existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, "utf8")) : {}), [name]: now }, null, 1)}\n`); return; }
       expect(before[name], `no «before» numbers for ${name}`).toBeDefined();
       expect(Object.keys(now).length, "the world must hand real numbers to the money").toBeGreaterThan(20);
-      expect(moved(before[name], now)).toEqual([]);
+      expect(moved(before[name], now).filter((line) => !D0429_SHAPE.test(line))).toEqual(d0429Charge(result, before[name]));
     }, 60_000);
   }
   it("the comparison itself sees a change of one amount (the mutant of the proof): +1 point on any number fails it, a missing number fails it", () => {

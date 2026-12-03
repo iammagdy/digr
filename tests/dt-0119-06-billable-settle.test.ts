@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { readWorkbook, replay, type ReplayResult } from "./helpers/agentReplay";
+import { readWorkbook, replay, weightedChargeOf, type ReplayResult } from "./helpers/agentReplay";
 import { dispatcher, planFlow, SECTOR_WORLD } from "./helpers/g1World";
 import { tregResult } from "./helpers/agentHarness";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
@@ -57,8 +57,9 @@ describe("D-0117 end to end: the whole file is delivered, only the rows with a r
     const m: any = r.mission;
     expect(m.status).toBe("completed");
     expect(m.delivered_units).toBe(15);
-    expect(m.charged_points).toBe(chargeFor(r, 10));
-    expect(m.charged_points).toBeLessThan(chargeFor(r, 15));
+    // D-0429: 5 of the 10 people are billable, so the people stage delivered half its share: charged by stage weight, below the 10 billable rows at the blended unit
+    expect(m.charged_points).toBe(weightedChargeOf(r, { companies: 5, people: 5 }));
+    expect(m.charged_points).toBeLessThan(chargeFor(r, 10));
     // the job stored the billable count; the hold is the plan's, untouched; the release is the hold less the charge
     const chunk = [...r.money.calls].reverse().find((c) => c.name === "complete_chunk")!;
     expect((chunk.args as any).p_new_delivered_units).toBe(10);
@@ -91,7 +92,9 @@ describe("D-0117 end to end: the whole file is delivered, only the rows with a r
     const r = await run(NONE);
     const m: any = r.mission;
     expect(m.delivered_units).toBe(15);
-    expect(m.charged_points).toBe(chargeFor(r, 5));
+    // D-0429: no person billable: the 5 companies at the companies' own stage share, below 5 rows at the blended unit
+    expect(m.charged_points).toBe(weightedChargeOf(r, { companies: 5, people: 0 }));
+    expect(m.charged_points).toBeLessThan(chargeFor(r, 5));
     expect(await peopleSheetRows(r)).toBe(10);
     expect(r.store.events.some((e) => e.kind === "result" && e.message_ar === unbilledLineAr(10, ["email", "phone"]))).toBe(true);
   }, 120_000);
