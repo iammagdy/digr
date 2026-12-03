@@ -1009,9 +1009,9 @@ describe("services page (D-0288)", () => {
   const only = (keep: string[]) => ({ ...ACTIVE, endpoints: ACTIVE.endpoints.filter(({ id }) => keep.includes(id)),
     contracts: ACTIVE.contracts.filter((contract) => keep.includes((contract as { endpoint_id: string }).endpoint_id)) });
 
-  it("count and columns render no card, the delivery rows add no card of their own, and the total stays 1002", () => {
+  it("count and columns render no card, the delivery rows add no card of their own, and the total stays 998", () => {
     const base = cardsOf(validateCatalogAdditions({ version: 1, entries: [] }));
-    expect(base).toHaveLength(1002);
+    expect(base).toHaveLength(998);
     for (const id of IDS) expect(cardsOf(only([id]))).toEqual(base);
     expect(cardsOf(ACTIVE)).toEqual(base);
     const catalog = loadTregCatalog({ additions: ACTIVE });

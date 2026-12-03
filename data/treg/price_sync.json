@@ -48,6 +48,159 @@
         "usd": 0.001
       },
       "since": "2026-11-20"
+    },
+    {
+      "id": "companyenrich.companies.enrich.bulk.start",
+      "was": {
+        "unit": "record",
+        "usd": 0.0098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.enrich.bulk.status",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.0098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.async.start",
+      "was": {
+        "unit": "record",
+        "usd": 0.0098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.async.status",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.count",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.preview",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.scroll",
+      "was": {
+        "unit": "record",
+        "usd": 0.0098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.similar",
+      "was": {
+        "unit": "record",
+        "usd": 0.049
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.similar.count",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.similar.scroll",
+      "was": {
+        "unit": "record",
+        "usd": 0.049
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.email.bulk.start",
+      "was": {
+        "unit": "record",
+        "usd": 0.098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.email.bulk.status",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.0196
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.search.async.start",
+      "was": {
+        "unit": "record",
+        "usd": 0.0196
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.search.async.status",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.search.scroll",
+      "was": {
+        "unit": "record",
+        "usd": 0.0196
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
     }
   ]
 }

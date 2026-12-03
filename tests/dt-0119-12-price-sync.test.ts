@@ -212,7 +212,9 @@ it("only the proven fixture rates change and all other catalog fields are retain
     "size_note_changed", "size_note_changed", "size_note_changed", "input_added",
     "basis_unproven", "basis_unproven", "basis_unproven",
   ]);
-  expect(file).toEqual(JSON.parse(readFileSync(path.join(catalogDir, "price_sync.json"), "utf8")));
+  // DT-20261203-treg-ce-v2 (D-0427): the withdrawals change no rate, so the revision stays (no re-quote); the fixture-proven rate entries stay exactly the ones on disk
+  const onDisk = JSON.parse(readFileSync(path.join(catalogDir, "price_sync.json"), "utf8")) as { revision: number; entries: Array<{ withdrawn?: true }> };
+  expect(file).toEqual({ revision: onDisk.revision, entries: onDisk.entries.filter((entry) => !entry.withdrawn) });
 
   const rates = new Map(file.entries.map((entry) => [entry.id, entry.now?.usd]));
   const assertOnlyProvenPricesChanged = (catalog: TregCatalog) => {

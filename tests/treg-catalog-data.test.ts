@@ -39,7 +39,8 @@ describe("the typed catalog (no network)", () => {
 
   it("no write action is in the sellable snapshot, and every endpoint of the snapshot is sellable", () => {
     for (const id of catalog.writeIds) expect(catalog.byId.has(id), id).toBe(false);
-    expect(catalog.endpoints.filter((e) => !isSellable(e.id, catalog))).toEqual([]);
+    // the only snapshot ids not sold are the ones price_sync.json withdraws (DT-20261203-treg-ce-v2, D-0427)
+    expect(catalog.endpoints.filter((e) => !isSellable(e.id, catalog)).map((e) => e.id).sort()).toEqual([...(catalog.withdrawnIds ?? [])].sort());
     expect(catalog.endpoints.filter((e) => String(e.scope).toLowerCase() === "own_account")).toEqual([]);
   });
 
