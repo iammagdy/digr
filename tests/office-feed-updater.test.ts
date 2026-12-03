@@ -7,6 +7,7 @@ import {
   buildOfficeFeed,
   CANONICAL_BOTS,
   BOT_ROLES,
+  BOT_ARABIC_NAMES,
   parseBotJsonl,
   readTaskStatus,
   getNewestFileMtime,
@@ -1081,6 +1082,10 @@ describe("DT-20261121-office-v2: Feed updater logic & CTO corrections", () => {
         expect(feed.bots[botId].role).toBe((BOT_ROLES as any)[botId]);
         expect(["working", "waiting", "idle", "stuck", "meeting"]).toContain(feed.bots[botId].state);
       }
+
+      expect((BOT_ARABIC_NAMES as any).alatra).toBe("Software Engineer");
+      expect(feed.bots.alatra.bot).toBe("alatra");
+      expect(feed.bots.alatra.role).toBe("مهندس البرمجيات");
     });
   });
 });
