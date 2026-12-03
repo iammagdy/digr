@@ -21,6 +21,7 @@ import { textDedupeKey, titleDedupeKey, canonicalUrlKey, ROW_KEY_FIELDS, deriveI
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
 import type { ToolCard } from "../../../src/lib/agentMission/foundation/toolCards/types";
 import { normalizeDigits, toArabicDigits } from "../../../src/lib/arabicDigits";
+import { countAr as planCountAr } from "../../../src/lib/planCounts";
 import { checkCustomerText } from "../../../src/lib/agentMission/text";
 import { SOURCE_LABEL_FALLBACK_AR, foreignLatinIn, labelWrittenBy, writtenLatinWords } from "../../../src/lib/agentMission/shownWords";
 import { PLATFORM_AR } from "../../../src/lib/agentMission/platformLabels";
@@ -133,6 +134,16 @@ export interface LlmPlannerInput {
   answer?: string | null;
   /** Every question this planner asked and the customer's answer, oldest first (the planner's own, and the scouting questions that tell what the real search found). */
   exchanges?: Array<{ question: string; answer: string }>;
+  /** NEXT5 (D-0419): every answer of this mission, oldest first (state/answers.json). The customer's own words. */
+  answers?: string[];
+  /** NEXT5: the customer's ORIGINAL typed messages, or null when they could not be read (then `words` is the chat rewrite: context for the model, never proof of a count) */
+  proofWords?: string[] | null;
+  /** NEXT5: the stored conditions (state/requested_conditions.json) known before this run: a company_size among them is a size request whether or not its quote is known (R1) */
+  sizeConditions?: ReadonlyArray<{ key: string; said?: string }>;
+  /** NEXT5: the stored conditions could not be read (a size condition may exist) */
+  sizeUnknown?: boolean;
+  /** NEXT5 (R1): the customer's answers to code's own count question (an explicit confirmation of a company count) */
+  confirmedAnswers?: string[];
   /** May this run stop and ask the customer what to do when the real search found far less than they asked for (false once the limit is reached). Absent: yes. */
   scoutAllowed?: boolean;
   /** Amendment A2: Scoped single-use snapshot from Round 1, restored only when answering the last scout question of this request. */
@@ -155,14 +166,16 @@ export interface UnderstoodStep {
   language?: string | null; country?: string | null; order?: "newest" | "top" | null; fields_wanted?: string[];
   entity?: string | null;
 }
+/** NEXT5 (D-0419): the companies count as the MODEL read it, the customer's exact words for it, and the exact words of the size limit (a separate field). */
+export interface CompanyAsk { value: number; quote: string; size_text: string }
 export interface Understanding {
   /** How many of the first `assumptions_ar` lines the MODEL wrote (code appends its own after them): the card audit drops only those on an outage. Absent: all of them. */ modelAssumptionsN?: number;
-  decision: "plan" | "ask" | "cannot"; understanding_ar: string; /** the essential inputs an «ask» says are missing (DT-20261119-03); only the valid kinds */ missing?: string[]; question_ar?: string; options_ar?: string[]; cannot_ar?: string; assumptions_ar?: string[]; no_repeat?: boolean; /** the customer's answer to a question about what the search found accepted what exists */ accepts_available?: boolean; /** the required answer: the people of the companies were asked (DT-20261118-08); present only when asked */ people_of_companies?: PeopleOfCompaniesAsk; /** the companies' count the customer's own words support, set by code (withCheckedCompaniesCount); never the model's total */ companies_count?: number; steps: UnderstoodStep[];
+  decision: "plan" | "ask" | "cannot"; understanding_ar: string; /** the essential inputs an «ask» says are missing (DT-20261119-03); only the valid kinds */ missing?: string[]; question_ar?: string; options_ar?: string[]; cannot_ar?: string; assumptions_ar?: string[]; no_repeat?: boolean; /** the customer's answer to a question about what the search found accepted what exists */ accepts_available?: boolean; /** the required answer: the people of the companies were asked (DT-20261118-08); present only when asked */ people_of_companies?: PeopleOfCompaniesAsk; /** the companies' count the customer's own words support, set by code (withCheckedCompaniesCount); never the model's total */ companies_count?: number; /** NEXT5: the model's company_count as written */ company_ask?: CompanyAsk; /** NEXT5: the model count that passed checkCompanyCount */ company_count_checked?: CompanyAsk; /** NEXT5: this «ask» is code's closed count question */ company_count_question?: true; steps: UnderstoodStep[];
 }
 
 export type LlmPlanResult =
   | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule; /** D-0308 R1: the held values offered on the card */ fundedOffer?: FundedOffer }
-  | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer }
+  | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer; /** NEXT5: the conditions mapped before a count question (stored like a hand-over's) */ requestedConditions?: FundedCondition[] }
   | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason; /** the conditions the funded tool choice mapped before it handed over */ requestedConditions?: FundedCondition[] };
 
 /** Why the funded company route was not taken; every hand-over with an active manifest carries one. */
@@ -174,7 +187,9 @@ export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "peopl
   /* D-0330 default-deny: a filter the reviewed catalog does not mark categorical — asked (point 1), added by the tool choice (point 2), or on the final wire (point 3) */
   | "filter_denied" | "choice_denied" | "wire_denied"
   /* D-0327 Rule 2: a number the customer wrote other than ONE occurrence of the structured count */
-  | "number_unexplained";
+  | "number_unexplained"
+  /* NEXT5 (D-0419): the checked company count is not apart from the size the conditions call found (before any probe) */
+  | "count_unproven";
 
 /** Asked when the model's own question cannot be shown as it wrote it. */
 export const GENERIC_QUESTION_AR = "ممكن توضّح طلبك أكثر: من أي منصة، وما الذي نجمعه بالضبط، وعن أي موضوع أو من أي حساب، وكم عددًا تريد؟";
@@ -312,6 +327,7 @@ export function understandPrompt(input: LlmPlannerInput, today: string): string 
   if (input.exchanges && input.exchanges.length > 0) { lines.push("", "Questions you or the system asked the customer, and their answers (oldest first):"); input.exchanges.forEach((e, i) => lines.push(`${i + 1}. Asked: ${e.question}`, `   The customer answered: ${e.answer}`)); }
   else if (input.question) lines.push("", `You asked the customer: ${input.question}`, `The customer answered: ${input.answer ?? ""}`);
   else if (input.answer) lines.push("", `The customer added: ${input.answer}`);
+  if (input.answers && input.answers.length > 1) lines.push("", "Every answer the customer gave in this request, oldest first (their own words; a later one adds to or corrects an earlier one):", ...input.answers.map((a, i) => `${i + 1}. ${a}`));
   return lines.join("\n");
 }
 
@@ -346,7 +362,7 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
   if (!isObj(u)) return { ok: false, error: "the answer is not an object" };
   const decision = u.decision === "ask" || u.decision === "cannot" ? u.decision : "plan";
   const understanding_ar = str(u.understanding_ar);
-  const base = { decision, understanding_ar, assumptions_ar: Array.isArray(u.assumptions_ar) ? u.assumptions_ar.map(str).filter(Boolean).slice(0, 8) : [], no_repeat: u.no_repeat === true, ...(u.accepts_available === true ? { accepts_available: true } : {}), ...(peopleOfCompaniesAskOf(u.people_of_companies).asked ? { people_of_companies: peopleOfCompaniesAskOf(u.people_of_companies) } : {}) } as Understanding;
+  const base = { decision, understanding_ar, assumptions_ar: Array.isArray(u.assumptions_ar) ? u.assumptions_ar.map(str).filter(Boolean).slice(0, 8) : [], no_repeat: u.no_repeat === true, ...(u.accepts_available === true ? { accepts_available: true } : {}), ...(peopleOfCompaniesAskOf(u.people_of_companies).asked ? { people_of_companies: peopleOfCompaniesAskOf(u.people_of_companies) } : {}), ...companyAskFieldOf(u.company_count) } as Understanding;
   base.modelAssumptionsN = base.assumptions_ar?.length ?? 0;
   if (decision === "ask") {
     const q = str(u.question_ar);
@@ -662,6 +678,10 @@ export async function understandRequest(input: LlmPlannerInput, deps: Pick<LlmPl
   const tool = { name: UNDERSTAND_TOOL, description: "The collection plan for the customer's request.", schema: UNDERSTAND_SCHEMA };
   const userPrompt = understandPrompt(input, deps.today);
   const said = customerSaidOf(input);
+  // NEXT5 (D-0419, R1): the count is proven only from the original words, the answers and the known size conditions (before routing and before every probe)
+  const proofSaid = countProofSaidOf(input);
+  const sizeKnown = sizeKnowledgeOf(input.sizeConditions ?? [], proofSaid, input.sizeUnknown === true);
+  const counted = (u: Understanding): Understanding => withModelCompanyCount(u, proofSaid, sizeKnown, input.confirmedAnswers ?? []);
   let checked: ReturnType<typeof checkUnderstanding> | null = null;
   // an «ask» that names nothing missing is never shown: the second attempt has a schema with no «ask» (DT-20261119-03)
   let refusedAsk: Understanding | null = null;
@@ -688,10 +708,14 @@ export async function understandRequest(input: LlmPlannerInput, deps: Pick<LlmPl
     deps.log?.(`llm_planner_understand_retry ${checked.error.slice(0, 200)}`);
   }
   // the model asked again although it had no «ask» to give: the customer is NOT asked; the earlier path runs with this understanding (and may not ask either)
-  if (checked && !checked.ok && refusedAsk !== null && checked.error === "ask_refused") return { ok: false, error: "ask_refused", understanding: withCheckedCompaniesCount(refusedAsk, said) };
-  if (checked && !checked.ok && refusedAsk !== null && cost.refused !== true) return { ok: false, error: "ask_refused", understanding: withCheckedCompaniesCount(refusedAsk, said) };
+  if (checked && !checked.ok && refusedAsk !== null && (checked.error === "ask_refused" || cost.refused !== true)) {
+    const kept = counted(withCheckedCompaniesCount(refusedAsk, said));
+    // NEXT5: an unproven count in a size request is asked by code even when the model's own ask was refused (never the old path with it)
+    if (kept.company_count_question === true) return { ok: true, value: kept };
+    return { ok: false, error: "ask_refused", understanding: kept };
+  }
   if (checked && !checked.ok && cost.refused === true) return { ok: false, error: "refused" };
-  if (checked?.ok) return { ok: true, value: withCheckedCompaniesCount(withCheckedPerCompany(withKeptPeopleAsk(checked.value, refusedAsk), said), said) };
+  if (checked?.ok) return { ok: true, value: counted(withCheckedCompaniesCount(withCheckedPerCompany(withKeptPeopleAsk(checked.value, refusedAsk), said), said)) };
   return checked ?? { ok: false, error: "no answer" };
 }
 
@@ -768,6 +792,84 @@ export function withCheckedCompaniesCount(u: Understanding, said: ReadonlyArray<
   if (!citedNouns.some((c) => heads.some((h) => h !== "" && sameNounStem(h, c)))) return u;
   if (!isCountOfOtherNoun(message, cited, n, title)) return u;
   return { ...u, companies_count: n };
+}
+
+/** NEXT5 (D-0419): the model's company_count answer, as written. */
+export function companyAskFieldOf(raw: unknown): { company_ask?: CompanyAsk } {
+  if (!isObj(raw)) return {};
+  const value = typeof raw.value === "number" && Number.isInteger(raw.value) && raw.value >= 0 ? raw.value : 0;
+  return { company_ask: { value, quote: str(raw.quote), size_text: str(raw.size_text) } };
+}
+
+/** NEXT5 (D-0419): what may PROVE a count: the customer's original messages (never the chat rewrite), every stored answer, the planner's answers, the current answer. */
+export function countProofSaidOf(input: Pick<LlmPlannerInput, "proofWords" | "answers" | "exchanges" | "answer">): string[] {
+  return [...(input.proofWords ?? []), ...(input.answers ?? []), ...(input.exchanges ?? []).map((e) => e.answer), ...(input.answer ? [input.answer] : [])].filter((w) => typeof w === "string" && w.trim() !== "");
+}
+
+/** NEXT5 (R1): what the known conditions say about the size: its located quotes, and whether a size condition is PRESENT without a located quote (its words are unknown). */
+export interface SizeKnowledge { quotes: string[]; unresolved: boolean }
+export function sizeKnowledgeOf(conditions: ReadonlyArray<{ key: string; said?: string }>, proofSaid: ReadonlyArray<string>, unknown = false): SizeKnowledge {
+  const folded = proofSaid.map((s) => foldForSpan(s));
+  const quotes: string[] = [];
+  let unresolved = unknown;
+  for (const c of conditions) {
+    if (CONDITION_KIND_OF_FILTER[c.key] !== "company_size") continue;
+    const said = typeof c.said === "string" ? c.said.trim() : "";
+    if (said !== "" && folded.some((t) => spansOf(t, said).length > 0)) quotes.push(said);
+    else unresolved = true;
+  }
+  return { quotes, unresolved };
+}
+
+export type CompanyCountCheck = { ok: true; value: number } | { ok: false; why: "absent" } | { ok: false; why: "unlocated" | "size_unlocated" | "size_unknown" | "overlaps_size" | "digits_disagree" | "out_of_range"; value: number };
+
+/**
+ * NEXT5 (D-0419, money): THE MODEL DECIDES THE COMPANY COUNT; code only CHECKS it. (a) the quote is a literal span of the customer's own words; (b) count and size are different fields: the model's size words must be
+ * located, the located size quotes of the known conditions count too, a size condition known WITHOUT its words (R1) proves nothing apart, and one quote span lies outside every size span of the same message;
+ * (c) reject-only: digits in the quote hold the value. A count the customer confirmed in an answer to code's own count question is theirs. No number words are read.
+ */
+export function checkCompanyCount(ask: CompanyAsk | undefined, proofSaid: ReadonlyArray<string>, size: SizeKnowledge = { quotes: [], unresolved: false }, confirmedAnswers: ReadonlyArray<string> = []): CompanyCountCheck {
+  if (!ask || ask.value < 1) return { ok: false, why: "absent" };
+  const value = ask.value;
+  if (value > AGENT_MAX_DELIVERED_ROWS) return { ok: false, why: "out_of_range", value };
+  const digits = normalizeDigits(ask.quote).match(/\d+/g) ?? [];
+  if (digits.length > 0 && !digits.some((d) => Number(d) === value)) return { ok: false, why: "digits_disagree", value };
+  const folded = proofSaid.map((s) => foldForSpan(s));
+  const located = folded.map((t) => spansOf(t, ask.quote));
+  if (located.every((spans) => spans.length === 0)) return { ok: false, why: "unlocated", value };
+  // R1 (X5): the customer tapped or typed the count in answer to code's count question: an explicit confirmation
+  if (confirmedAnswers.some((a) => spansOf(foldForSpan(a), ask.quote).length > 0)) return { ok: true, value };
+  if (ask.size_text === "" && size.unresolved) return { ok: false, why: "size_unknown", value };
+  const own = ask.size_text === "" ? [] : folded.map((t) => spansOf(t, ask.size_text));
+  if (ask.size_text !== "" && own.every((spans) => spans.length === 0)) return { ok: false, why: "size_unlocated", value };
+  const stored = size.quotes.filter((q) => q.trim() !== "").map((q) => folded.map((t) => spansOf(t, q)));
+  const sizeSpans = folded.map((_, i) => [...(own[i] ?? []), ...stored.flatMap((per) => per[i])]);
+  const apart = located.some((spans, i) => spans.some((q) => sizeSpans[i].every((sp) => !overlaps(q, sp))));
+  return apart ? { ok: true, value } : { ok: false, why: "overlaps_size", value };
+}
+
+/** NEXT5 (P0-2): the ONE companies root of the understanding (never another root); null when none or several. */
+const companiesRootKeyOf = (u: Understanding): string | null => { const roots = u.steps.filter((s) => s.parent === null && s.platform === "companies"); return roots.length === 1 ? roots[0].key : null; };
+const withCompaniesTotal = (u: Understanding, key: string, total: number | null): Understanding => ({ ...u, steps: u.steps.map((s) => (s.key === key ? { ...s, count: { ...s.count, total, ...(total !== null ? { all: false } : {}) } } : s)) });
+
+/** NEXT5: the closed count question (code-built; its option is the number in words a tap makes the customer's own). */
+export const countQuestionOf = (value: number): { question_ar: string; options_ar: string[] } => { const shown = planCountAr(value, "companies"); return { question_ar: `فهمنا إنك عايز ${shown} — صح؟ لو العدد غير كده اكتبه.`, options_ar: [shown] }; };
+
+/**
+ * NEXT5 (D-0419, P0-1/P0-2, R1): applies the checked model count to the ONE companies root only. Passed → it is that root's total and companies_count. Size request + positive unproven count → code's closed question
+ * (always, also over a model ask). Size request + no count → no companies count from anywhere (the default route). Not a size request, or no single companies root → unchanged (main's path).
+ */
+export function withModelCompanyCount(u: Understanding, proofSaid: ReadonlyArray<string>, size: SizeKnowledge = { quotes: [], unresolved: false }, confirmedAnswers: ReadonlyArray<string> = []): Understanding {
+  const key = companiesRootKeyOf(u);
+  if (key === null) return u;
+  const ask = u.company_ask;
+  const sizeRequest = (ask?.size_text ?? "") !== "" || size.quotes.length > 0 || size.unresolved;
+  const check = checkCompanyCount(ask, proofSaid, size, confirmedAnswers);
+  if (check.ok) return { ...withCompaniesTotal(u, key, check.value), companies_count: check.value, company_count_checked: { ...ask!, value: check.value } };
+  if (!sizeRequest) return u;
+  const { companies_count: _dropped, ...rest } = withCompaniesTotal(u, key, null);
+  if (check.why === "absent") return rest;
+  return { ...rest, decision: "ask", missing: [], ...countQuestionOf(check.value), company_count_question: true };
 }
 
 /** 2. CHOOSE: the model's options for one step, checked against its candidates. */
@@ -968,6 +1070,12 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   // D-0313 P0-1 / D-0314: the asked conditions are read BEFORE the tool choice, in a call of their own over the reviewed filters of the serving row (never from the tool's answer)
   const filterRequest = eligible.map((e) => manifest.byId.get(e.id)?.contract.request as FundedRequestDescriptor | undefined).find((r) => Boolean(r?.filterKey && r.filterBindings));
   const asked = filterRequest ? await requestedConditionsOf(input, step, filterRequest, deps, cost) : null;
+  // NEXT5 (D-0419, P0-1, R1): the size the conditions call found (quoted or not) re-checks the proven company count BEFORE any probe (a first run has no stored size)
+  if (understanding.company_count_checked && asked && asked.conditions.some((c) => CONDITION_KIND_OF_FILTER[c.key] === "company_size")) {
+    const proofSaid = countProofSaidOf(input);
+    const known = sizeKnowledgeOf([...(input.sizeConditions ?? []), ...asked.conditions], proofSaid, input.sizeUnknown === true);
+    if (!checkCompanyCount(understanding.company_count_checked, proofSaid, known, input.confirmedAnswers ?? []).ok) return { skip: "count_unproven", requestedConditions: asked.conditions };
+  }
   if (filterRequest) {
     // D-0327 Rule 2 (a stop, not a proof): any number the customer wrote other than ONE occurrence of the count → the old path, 0 provider requests
     if (numbersBeyondCount(customerSaidOf(input), step.count.total)) return { skip: "number_unexplained", requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) };
@@ -1464,6 +1572,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const funded = await planFundedCompany(input, u, deps, cost);
     if (!("skip" in funded)) return funded;
     const kept = funded.requestedConditions ?? [];
+    // NEXT5 (P0-1, R1): the conditions call found a size the count is not apart from → code's closed question, before any probe
+    if (funded.skip === "count_unproven" && u.company_count_checked) { const { companies_count: _d, ...rest } = u; return { kind: "question", ...countQuestionOf(u.company_count_checked.value), understanding: { ...rest, decision: "ask", company_count_question: true }, costUsd: cost.usd, ...(kept.length > 0 ? { requestedConditions: kept } : {}) }; }
     return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip, ...(kept.length > 0 ? { requestedConditions: kept } : {}) };
   }
   deps.onUnderstanding?.(u);

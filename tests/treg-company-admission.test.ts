@@ -2235,6 +2235,51 @@ describe("D-0371: fallback tie admission + A2 size provenance (T1–T7)", () => 
     expect(sizeAskOf(stored, [request])).toBeNull();
   });
 
+  /* NEXT5 (D-0419, D-0420 R1): the FIRST run has no stored size; the funded route's conditions call is the first to find it. The proven count is re-checked there, BEFORE any probe.
+     Controlled fallback: the old-path script would sample the search (a send) if the request were handed over, so the zero-send result proves the count question won (M13). */
+  const fallbackSample = [{ tool: "treg_call", args: { endpoint_id: SEARCH, params: { filters: EGYPT_SOFTWARE, limit: 10, offset: 0 }, why: "measure the companies" } }];
+  const firstRun = async (id: string, request: string, company_count: Row, total: number, conditions: Row[]) => plan({
+    missionId: id, request, readMissionWords: async () => ({ current: [request], earlier: [] }),
+    understanding: { ...MP1_2_UNDERSTANDING, company_count, steps: [{ ...MP1_2_UNDERSTANDING.steps[0], count: { total, all: false } }] },
+    conditions: { conditions }, steps: fallbackSample,
+  });
+  const countQuestionWon = async (world: World, shown: string) => {
+    expect(world.prompts.some((p) => p.tool === "requested_conditions"), "the conditions call ran (the funded gate's branch)").toBe(true);
+    expect(world.prompts.some((p) => p.tool === "tool_choice")).toBe(false);
+    const m = world.mission();
+    expect(m.status, world.logs.join("\n")).toBe("needs_input");
+    expect(String(m.question_ar)).toContain(shown);
+    expect(m.plan ?? null).toBeNull();
+    expect(world.sends).toEqual([]);
+    expect(world.money.quotes.size).toBe(0);
+    expect(skipOf(world)).toBeNull();
+    // the conditions found are kept for the next run (its gate starts from them)
+    expect((await readRequestedConditions(world.store, world.id)).some((c) => c.key === "company_size")).toBe(true);
+  };
+
+  it("NEXT5 X4-first: the conditions call quotes «بحد أقصى ٢٠ موظف»; the model counted the bound (20 «٢٠ موظف», no size words) → the count question, no send, no quote", async () => {
+    const request = "عايز شركات برمجيات في مصر بحد أقصى ٢٠ موظف";
+    const world = await firstRun("msn_n5_x4first", request, { value: 20, quote: "٢٠ موظف", size_text: "" }, 20, [
+      { key: "company_size", values: ["1 to 20"], said: "بحد أقصى ٢٠ موظف" },
+      { key: "industries", values: ["Software Development"], said: "برمجيات" },
+      { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+    ]);
+    await countQuestionWon(world, "٢٠");
+  });
+
+  it("NEXT5 R1 T7-first: two size spans → company_size kept WITHOUT a quote; the model returns 500 quoted «٥٠٠ موظف» → the count question, no send, no quote", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف";
+    const world = await firstRun("msn_n5_t7first", request, { value: 500, quote: "٥٠٠ موظف", size_text: "" }, 500, [
+      { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠" },
+      { key: "company_size", values: ["201 to 500"], said: "من ٢٠١ لـ٥٠٠" },
+      { key: "industries", values: ["Software Development"], said: "برمجيات" },
+      { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+    ]);
+    await countQuestionWon(world, "٥٠٠");
+    const sz = (await readRequestedConditions(world.store, world.id)).find((c) => c.key === "company_size");
+    expect(sz?.said).toBeUndefined();
+  });
+
   it("G2 quote boundary: the funded hand-over must not authorize a partial size number", async () => {
     const request = "عايز ١٠ شركات برمجيات في مصر من ١٥١ لـ٢٠٠ موظف";
     const world = await plan({

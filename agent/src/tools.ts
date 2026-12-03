@@ -168,6 +168,12 @@ export interface ToolContext {
   understoodPeople?: UnderstoodPeopleSummary;
   /** The companies parent step the planner understood (used to preserve scale count/title when recovering from saved evidence). */
   understoodCompanies?: UnderstoodCompaniesSummary;
+  /** NEXT5 (D-0419): the planner's proven companies count */
+  modelCompanyCount?: { value: number; quote: string };
+  /** NEXT5: a size request: the companies count never comes from code's text reading */
+  companyCountByModelOnly?: boolean;
+  /** NEXT5: every answer of the mission, oldest first */
+  missionAnswers?: string[];
   /** The Arabic title of the asked people role from the planner (e.g. «مدير»). */
   peopleRoleTitleAr?: string | null;
   phase: CallPhase;
@@ -344,6 +350,9 @@ function createPlanCoordinator(ctx: ToolContext) {
       endpointAllowed: (endpointId: string) => (Boolean(ctx.web) && webSourceAvailable(endpointId, webAvailableOf(ctx))) || (isSellable(endpointId, ctx.catalog) && !blockedEndpointReason(endpointId) && policyVerdict(endpointId, ctx.access).allowed),
       requestText: askedTextOf(mission),
       ...(mission.answer_text ? { answerText: mission.answer_text } : {}),
+      ...(ctx.missionAnswers && ctx.missionAnswers.length > 0 ? { answerTexts: ctx.missionAnswers } : {}),
+      ...(ctx.modelCompanyCount ? { modelCompanyCount: ctx.modelCompanyCount } : {}),
+      ...(ctx.companyCountByModelOnly ? { companyCountByModelOnly: true } : {}),
       isContactSource,
       pricingSettings: ctx.pricingSettings,
       holdCapPoints: effectiveJobPointsCap(),

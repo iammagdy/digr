@@ -163,6 +163,8 @@ interface OldPathWorld {
   words?: boolean; nudge?: Parameters<typeof createFakeDriver>[0]; auditModel?: unknown; plannerOff?: boolean;
   /** D-0371: the seeded conditions file stands for the planner's own hand-over record (with the located size quote, P12; its own storing is pinned in treg-company-admission T6): the planner's rewrite of it is not applied */
   pinConditions?: boolean;
+  /** NEXT5: the customer's ORIGINAL typed words read by the worker (default: [request]); null = they cannot be read (the rewrite stays the model's context only) */
+  typed?: string[] | null;
 }
 async function oldPath(w: OldPathWorld) {
   const store = w.store ?? createMemoryStore();
@@ -194,7 +196,7 @@ async function oldPath(w: OldPathWorld) {
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
     models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined,
     log: (line: string) => { logs.push(line); },
-    ...(w.words ? { readMissionWords: async () => ({ current: [w.request ?? EXACT], earlier: [] }) } : {}),
+    ...(w.words ? { readMissionWords: async () => (w.typed === null ? null : { current: w.typed ?? [w.request ?? EXACT], earlier: [] }) } : {}),
     ...(w.auditModel ? { auditModel: w.auditModel } : {}),
   };
   if (w.pinConditions) { const put = store.putFile.bind(store); store.putFile = (async (mid: string, path: string, ...rest: unknown[]) => (path === REQUESTED_CONDITIONS_PATH && mid === id ? undefined : (put as any)(mid, path, ...rest))) as never; }
@@ -1021,5 +1023,150 @@ describe("D-0371 size enforcement", () => {
     expect(JSON.parse(first!).content[0].employee_count).toBe(900);
     expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
     expect(plan.notes_ar ?? []).not.toContain(HONEST);
+  });
+});
+
+/* ───────────── NEXT5 (D-0419, D-0420, money): the MODEL decides the company count; code only checks it ───────────── */
+describe("NEXT5 (D-0419): the model decides the company count", () => {
+  const ARK = "aiark.companies.search";
+  const WHY5 = "the source that applies the size";
+  const cols = columnsOf(["name", "اسم الشركة"], ["domain", "الموقع"], ["industry", "القطاع والنشاط"], ["country", "الدولة"], ["employees", "عدد الموظفين"]);
+  const arkPage = (employees: number[]) => ({ content: employees.map((e, i) => ({ id: `ark${i}`, name: `Ark ${i}`, domain: `ark${i}.example`, industry: "Software Development", country: "EG", employee_count: e })) });
+  const wire = (start: number, end: number) => ({ account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] }, employeeSize: { type: "RANGE", range: [{ start, end }] } }, page: 0, size: 1 });
+  const propose = (params: Record<string, unknown>, rows: number) => [
+    { tool: "describe_endpoint", args: { id: ARK } },
+    { tool: "treg_call", args: { endpoint_id: ARK, params, why: WHY5 } },
+    { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const p = inputs.${callIds(r)[0]}; const d = p.content || p.data; return (Array.isArray(d) ? d : []).map(r => ({ id: r.id, name: r.name, domain: r.domain, industry: r.industry, country: r.country, employees: r.employee_count }));`, files: [callIds(r)[0]] }) },
+    { tool: "propose_plan", args: (r: Parameters<typeof callIds>[0]) => ({ summary_ar: "قائمة بشركات برمجيات في مصر بحجم الموظفين المطلوب.", stages: [{ key: "companies", title_ar: "شركات البرمجيات في مصر", endpoint_id: ARK, expected_rows: rows, parent_key: null, deliver: true, columns: cols, measured_by: [callIds(r)[0]], yield_from: lastOutputId(r) }] }) },
+  ];
+  const withCount = (value: number, quote: string, size_text: string) => ({ ...understandingOf(), company_count: { value, quote, size_text } });
+  const sizeCond = (said: string | null, values: string[]) => ({ key: "company_size", names: ["company_size", "employee_count_range"], values: [], unverified: true, ...(said !== null ? { said } : {}), said_values: values });
+  const conds = (said: string | null, values: string[]) => [CONDITIONS[0], CONDITIONS[1], sizeCond(said, values)];
+  const MAX20 = "بحد أقصى ٢٠ موظف";
+  const R3_20 = "من ٣ لـ٢٠ موظف";
+  const C6_TEXT = `عايز شركات برمجيات في مصر ${MAX20}`;
+  const small = () => tregResult(arkPage([4, 7, 11, 15, 19]), 0.001);
+  const from3 = () => tregResult(arkPage([3, 7, 11, 15, 20]), 0.001);
+
+  /** `noConditionsCall`: the planner's conditions call answers nothing (the funded route hands over before its own gate), so only the STORED conditions can stop the count (M4, M15) */
+  interface Case { id: string; request: string; typed?: string[] | null; answer?: string | null; stored?: string[]; said: string | null; values: string[]; understanding: unknown; rows?: number; params?: Record<string, unknown>; page?: () => TregCallResult; conditions?: unknown[] | null; noConditionsCall?: true }
+  const run = async (c: Case, store = createMemoryStore()) => {
+    if (c.stored) await store.putFile(c.id, "state/answers.json", JSON.stringify({ answers: c.stored }), "application/json");
+    return oldPath({ id: c.id, store, request: c.request, ...(c.typed !== undefined ? { typed: c.typed } : {}), ...(c.answer !== undefined ? { answer: c.answer } : {}), words: true, pinConditions: true, conditions: c.conditions !== undefined ? c.conditions : conds(c.said, c.values), understanding: c.understanding, ...(c.noConditionsCall ? { asked: null } : {}), steps: propose(c.params ?? wire(1, 20), c.rows ?? 25), answers: { [ARK]: c.page ?? small } });
+  };
+  /** displayed = held = approved: plan_public.price.reserve_points = plan.price.reservePoints = the fake approval = the reserved quote total */
+  const money = async (w: Awaited<ReturnType<typeof oldPath>>) => {
+    const pub = (w.mission as any).plan_public.price.reserve_points;
+    expect(pub).toBe((w.mission.plan as any).price.reservePoints);
+    expect((w.mission as any).reserved_points).toBe(pub);
+    const approval = await approveMission(w.money.client, { id: w.mission.id, user_id: USER_ID, plan: w.mission.plan! as never });
+    if (!approval.ok) throw new Error(approval.messageAr);
+    expect(approval.reservePoints).toBe(pub);
+    expect((w.money.quotes.get(approval.quoteId) as any).total).toBe(pub);
+    return pub as number;
+  };
+  const companiesRows = (w: Awaited<ReturnType<typeof oldPath>>) => (w.mission.plan as any).stages.find((s: any) => s.endpoint_id === ARK).planned_rows;
+  /** a first-turn refusal: the closed question, no plan, no provider send, no quote */
+  const refused = (w: Awaited<ReturnType<typeof oldPath>>, shown: string) => {
+    expect(w.mission.status, w.logs.join("\n")).toBe("needs_input");
+    expect(String(w.mission.question_ar)).toContain(shown);
+    expect(w.mission.plan ?? null).toBeNull();
+    expect(w.sent).toEqual([]);
+    expect(w.call).not.toHaveBeenCalled();
+    expect(w.money.quotes.size).toBe(0);
+  };
+  const planned = async (w: Awaited<ReturnType<typeof oldPath>>, count: number) => {
+    expect(w.mission.status, w.logs.join("\n")).toBe("plan_ready");
+    expect(companiesRows(w)).toBe(count);
+    return money(w);
+  };
+  const P: Record<string, number> = {};
+
+  it.each([
+    ["C1", "عايز ٢٥ شركة برمجيات في مصر بحد أقصى ٢٠ موظف", MAX20, ["1 to 20"], withCount(25, "٢٥ شركة", MAX20), 25],
+    ["C2", "عايز خمسة وعشرين شركة برمجيات في مصر بحد أقصى ٢٠ موظف", MAX20, ["1 to 20"], withCount(25, "خمسة وعشرين شركة", MAX20), 25],
+    ["C3", "عايز ٢٥ ( شركة ) برمجيات في مصر بحد أقصى ٢٠ موظف", MAX20, ["1 to 20"], withCount(25, "٢٥ ( شركة )", MAX20), 25],
+    ["C4", "I want 25 companies in Egypt max 20 employees", "max 20 employees", ["1 to 20"], withCount(25, "25 companies", "max 20 employees"), 25],
+    ["C5", "عايز ٢٥ شركة برمجيات في مصر من ٣ لـ٢٠ موظف", R3_20, ["3 to 20"], withCount(25, "٢٥ شركة", R3_20), 25],
+  ] as const)("%s the named count stands next to the employee limit (proposal 10 so a wrong bind shows)", async (id, request, said, values, understanding, count) => {
+    const w = await run({ id: `msn_n5_${id}`, request, said, values: [...values], understanding, rows: 10, ...(said === R3_20 ? { params: wire(3, 20), page: from3 } : {}) });
+    P[id] = await planned(w, count);
+  });
+
+  it("C6/X6 + C6b: no count in a size request → the proposal (25 / 10, never the bound 20) and the root-default line", async () => {
+    for (const [id, rows] of [["C6", 25], ["C6b", 10]] as const) {
+      const w = await run({ id: `msn_n5_${id}`, request: C6_TEXT, said: MAX20, values: ["1 to 20"], understanding: withCount(0, "", MAX20), rows });
+      P[id] = await planned(w, rows);
+      expect((w.mission.plan as any).assumptions_ar.some((l: string) => l.startsWith("لم تحدد عدد الشركات، فاعتمدنا"))).toBe(true);
+    }
+  });
+
+  it("C7 the count in a later answer; C8 the count only in a STORED earlier answer (current answer «في مصر»)", async () => {
+    const w7 = await run({ id: "msn_n5_C7", request: C6_TEXT, answer: "١٥ شركة", said: MAX20, values: ["1 to 20"], understanding: withCount(15, "١٥ شركة", MAX20) });
+    P.C7 = await planned(w7, 15);
+    const w8 = await run({ id: "msn_n5_C8", request: C6_TEXT, answer: "في مصر", stored: ["١٥ شركة"], said: MAX20, values: ["1 to 20"], understanding: withCount(15, "١٥ شركة", MAX20) });
+    P.C8 = await planned(w8, 15);
+  });
+
+  it.each([
+    ["C10", "N4-S1", "من ٣ إلى ٢٠ موظف", 10, "١٠ شركات", "عايز ١٠ شركات برمجيات في مصر"],
+    ["C11", "N4-S2", "من ٣ إلى ٢٠ موظف", 20, "٢٠ شركة", "عايز شركات برمجيات في مصر"],
+    ["C12", "N4-S3", R3_20, 20, "٢٠ شركة", "عايز شركات برمجيات في مصر"],
+  ] as const)("%s (%s) the clarification answer", async (id, _n4, said, count, quote, request) => {
+    const answer = id === "C10" ? "من ٣ إلى ٢٠ موظف" : id === "C11" ? "٢٠ شركة من ٣ إلى ٢٠ موظف" : "٢٠ شركة من ٣ لـ٢٠ موظف";
+    const w = await run({ id: `msn_n5_${id}`, request, answer, said, values: ["3 to 20"], understanding: withCount(count, quote, said), rows: count === 10 ? 25 : 10, params: wire(3, 20), page: from3 });
+    P[id] = await planned(w, count);
+  });
+
+  it("C13 the chat rewrite says 200 next to the employees; the typed words name 10 → 10 (main: 200)", async () => {
+    const w = await run({ id: "msn_n5_C13", request: "شركات برمجيات في مصر بحجم من ٥١ إلى ٢٠٠ موظف، عددها ١٠", typed: ["عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف"], said: "من ٥١ لـ٢٠٠ موظف", values: ["51 to 200"], understanding: withCount(10, "١٠ شركات", "من ٥١ لـ٢٠٠ موظف"), params: wire(51, 200), page: () => tregResult(arkPage([57, 64, 120, 88, 150]), 0.001) });
+    P.C13 = await planned(w, 10);
+  });
+
+  it("C13-null the original words cannot be read: an invented «٢٠٠ شركة» in the rewrite never proves 200 → the question, no sample", async () => {
+    const w = await run({ id: "msn_n5_C13null", request: "شركات برمجيات في مصر بحجم من ٥١ إلى ٢٠٠ موظف، عايز ٢٠٠ شركة", typed: null, said: "من ٥١ لـ٢٠٠ موظف", values: ["51 to 200"], understanding: withCount(200, "٢٠٠ شركة", "من ٥١ إلى ٢٠٠ موظف") });
+    refused(w, "٢٠٠");
+  });
+
+  it("X1 unlocated / X2 the count inside the size words / X3 digits disagree → the closed question before any send", async () => {
+    refused(await run({ id: "msn_n5_X1", request: "عايز ٢٥ شركة برمجيات في مصر بحد أقصى ٢٠ موظف", said: MAX20, values: ["1 to 20"], understanding: withCount(35, "٣٥ شركة", MAX20) }), "٣٥ شركة");
+    refused(await run({ id: "msn_n5_X2", request: C6_TEXT, said: MAX20, values: ["1 to 20"], understanding: withCount(20, "٢٠ موظف", MAX20) }), "٢٠");
+    refused(await run({ id: "msn_n5_X3", request: "عايز ٢٥ شركة برمجيات في مصر بحد أقصى ٢٠ موظف", said: MAX20, values: ["1 to 20"], understanding: withCount(20, "٢٥ شركة", MAX20) }), "٢٠");
+  });
+
+  it("X4 the STORED located size quote feeds the gate: the model quoted the bound as the count with no size words → the question, no send, no plan, no reserve", async () => {
+    refused(await run({ id: "msn_n5_X4", request: C6_TEXT, said: MAX20, values: ["1 to 20"], understanding: withCount(20, MAX20, ""), noConditionsCall: true }), "٢٠");
+  });
+
+  it("X4-R1 (T7 shape, stored): company_size PRESENT without a quote; 10 companies of 51–200 or 201–500; the model returns 500 quoted «٥٠٠ موظف» → the question, no send, no plan, no reserve", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف";
+    refused(await run({ id: "msn_n5_X4R1", request, said: null, values: [], understanding: withCount(500, "٥٠٠ موظف", ""), noConditionsCall: true }), "٥٠٠");
+  });
+
+  it("X5 the customer taps the count the question showed → that count, displayed = held (also with a quote-less stored size)", async () => {
+    for (const [id, said] of [["X5", MAX20], ["X5-R1", null]] as const) {
+      const store = createMemoryStore();
+      const first = await run({ id: `msn_n5_${id}`, request: "عايز ٢٥ شركة برمجيات في مصر بحد أقصى ٢٠ موظف", said, values: ["1 to 20"], understanding: withCount(35, "٣٥ شركة", MAX20) }, store);
+      refused(first, "٣٥ شركة");
+      const w = await oldPath({ id: `msn_n5_${id}`, store, answer: "٣٥ شركة", words: true, typed: ["عايز ٢٥ شركة برمجيات في مصر بحد أقصى ٢٠ موظف"], understanding: withCount(35, "٣٥ شركة", ""), steps: propose(wire(1, 20), 10), answers: { [ARK]: small } });
+      P[id] = await planned(w, 35);
+    }
+  });
+
+  it("X-cap the planner's question limit is already reached → the count question ends unserved: no send, no plan, no hold", async () => {
+    const store = createMemoryStore();
+    await store.putFile("msn_n5_cap", "state/llm_planner.json", JSON.stringify({ asked: [{ question_ar: "س١", answer: "ج١" }, { question_ar: "س٢", answer: "ج٢" }] }), "application/json");
+    const w = await run({ id: "msn_n5_cap", request: "عايز ٢٥ شركة برمجيات في مصر بحد أقصى ٢٠ موظف", said: MAX20, values: ["1 to 20"], understanding: withCount(35, "٣٥ شركة", MAX20) }, store);
+    expect(w.mission.status).toBe("unserved");
+    expect(w.mission.plan ?? null).toBeNull();
+    expect(w.sent).toEqual([]);
+    expect(w.money.quotes.size).toBe(0);
+  });
+
+  it("X7 / X8 not a size request: main's count (20); a failed model check asks nothing", async () => {
+    for (const [id, understanding] of [["X7", withCount(0, "", "")], ["X8", withCount(30, "٣٠ شركة", "")]] as const) {
+      const w = await run({ id: `msn_n5_${id}`, request: "عايز ٢٠ شركة برمجيات في مصر", conditions: [CONDITIONS[0], CONDITIONS[1]], said: null, values: [], understanding, params: { account: { location: { include: ["Egypt"] }, industry: { include: ["software development"] } }, page: 0, size: 1 }, rows: 10 });
+      P[id] = await planned(w, 20);
+    }
   });
 });

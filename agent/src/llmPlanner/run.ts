@@ -37,7 +37,8 @@ export function acceptOf(catalog: TregCatalog, access: AccountAccess | null): (u
 }
 
 interface PlannerState {
-  asked: Array<{ question_ar: string; answer: string | null; scout?: boolean }>;
+  /** `count`: code's own company-count question (NEXT5): its answer is an explicit confirmation of the count */
+  asked: Array<{ question_ar: string; answer: string | null; scout?: boolean; count?: boolean }>;
   scoutSnapshot?: PriorScoutStepSnapshot[];
   /** D-0308 R1: the held values offered with the last funded card or short-result question (released only by the exact option answer). */
   fundedOffer?: FundedOffer;
@@ -47,7 +48,7 @@ export async function readPlannerState(store: AgentStore, missionId: string): Pr
   try {
     const text = await store.getFile(missionId, LLM_PLANNER_STATE_FILE);
     const v = text ? (JSON.parse(text) as { asked?: unknown; scoutSnapshot?: unknown; fundedOffer?: unknown }) : null;
-    const asked = Array.isArray(v?.asked) ? (v!.asked as Array<{ question_ar?: unknown; answer?: unknown; scout?: unknown }>).filter((a) => typeof a?.question_ar === "string").map((a) => ({ question_ar: String(a.question_ar), answer: typeof a.answer === "string" ? a.answer : null, ...(a.scout === true ? { scout: true as const } : {}) })) : [];
+    const asked = Array.isArray(v?.asked) ? (v!.asked as Array<{ question_ar?: unknown; answer?: unknown; scout?: unknown }>).filter((a) => typeof a?.question_ar === "string").map((a) => ({ question_ar: String(a.question_ar), answer: typeof a.answer === "string" ? a.answer : null, ...(a.scout === true ? { scout: true as const } : {}), ...((a as { count?: unknown }).count === true ? { count: true as const } : {}) })) : [];
     const scoutSnapshot = Array.isArray(v?.scoutSnapshot) ? (v!.scoutSnapshot as PriorScoutStepSnapshot[]) : undefined;
     const offer = v?.fundedOffer as FundedOffer | undefined;
     const fundedOffer = offer && typeof offer.label === "string" && offer.held && typeof offer.held === "object" && offer.digest === fundedOfferDigest(offer.held) ? offer : undefined;
@@ -77,6 +78,8 @@ export interface RunLlmPlanningInput {
   access: AccountAccess | null;
   model: PlannerModel;
   words: StoredCustomerWords | null;
+  /** NEXT5 (D-0419): every answer of this mission, oldest first (recordMissionAnswer) */
+  answers?: string[];
   pricingSettings?: unknown;
   availablePoints?: () => Promise<number | null>;
   fundedCaller?: (scope: FundedSchedule) => ReturnType<Gateway["fundedCaller"]>;
@@ -92,6 +95,19 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
   const last = state.asked[state.asked.length - 1];
   const answer = typeof mission.answer_text === "string" && mission.answer_text.trim() !== "" ? mission.answer_text.trim() : null;
   const words = input.words && input.words.current.length > 0 ? input.words.current : [mission.request_text];
+  // NEXT5 (P0-1): only the ORIGINAL words prove a count; the rewrite fallback above stays the model's context
+  const proofWords = input.words && input.words.current.length > 0 ? input.words.current : null;
+  // NEXT5 (P0-1, R1): the conditions stored by an earlier run feed the count proof before routing (a company_size counts as a size whether or not its quote is known); an unreadable file = a size may exist
+  let sizeConditions: Array<{ key: string; said?: string }> = [];
+  let sizeUnknown = false;
+  try {
+    const text = await store.getFile(mission.id, REQUESTED_CONDITIONS_PATH);
+    if (text) {
+      const v = JSON.parse(text) as { conditions?: unknown } | null;
+      if (!v || !Array.isArray(v.conditions)) sizeUnknown = true;
+      else sizeConditions = (v.conditions as Array<{ key?: unknown; said?: unknown }>).filter((c) => c !== null && typeof c === "object" && typeof c.key === "string").map((c) => ({ key: String(c.key), ...(typeof c.said === "string" ? { said: c.said } : {}) }));
+    }
+  } catch { sizeUnknown = true; }
   // Amendment A2: PriorScoutStepSnapshot is used ONLY when the customer's reply answers the LAST scout question of this same mission, and only once.
   // Clear it immediately after use, and when the customer sends a new or changed request instead of answering.
   // A turn answers the last scout question when: the last asked is scout, it was unanswered, and this turn carries the customer's answer (mission.answer_text).
@@ -140,6 +156,11 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       question: qa.length > 0 ? qa.map((a) => a.question_ar).join(" | ") : null,
       answer: qa.length > 0 ? qa.map((a) => a.answer).join(" | ") : answer,
       exchanges: qa.map((a) => ({ question: a.question_ar, answer: String(a.answer) })),
+      proofWords,
+      sizeConditions,
+      ...(sizeUnknown ? { sizeUnknown: true } : {}),
+      confirmedAnswers: qa.filter((a) => a.count === true).map((a) => String(a.answer)),
+      ...(input.answers && input.answers.length > 0 ? { answers: input.answers } : {}),
       scoutAllowed: state.asked.filter((a) => a.scout).length < MAX_SCOUT_QUESTIONS,
       ...(priorScoutForTurn ? { priorScout: priorScoutForTurn } : {}),
       ...(state.fundedOffer ? { fundedOffer: state.fundedOffer } : {}),
@@ -175,13 +196,13 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     if (result.kind !== "question") await writePlannerState(store, mission.id, state);
   }
   // D-0304 C: the conditions the funded tool choice mapped before it handed over, for the old path's closed question
-  if (result.kind === "cannot" && result.requestedConditions && result.requestedConditions.length > 0) {
+  if ((result.kind === "cannot" || result.kind === "question") && result.requestedConditions && result.requestedConditions.length > 0) {
     await store.putFile(mission.id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: result.requestedConditions }), "application/json").catch(() => undefined);
   }
   if (result.kind === "question") {
     // a question beyond the limit is not asked: the planner is told to plan with sensible assumptions (one more understanding call)
     if (!result.scout && state.asked.filter((a) => !a.scout).length >= MAX_PLANNER_QUESTIONS) return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: state.asked.length };
-    state.asked.push({ question_ar: result.question_ar, answer: null, ...(result.scout ? { scout: true as const } : {}) });
+    state.asked.push({ question_ar: result.question_ar, answer: null, ...(result.scout ? { scout: true as const } : {}), ...(result.understanding.company_count_question === true ? { count: true as const } : {}) });
     if (result.scout && result.scoutSnapshot && result.scoutSnapshot.length > 0) {
       state.scoutSnapshot = result.scoutSnapshot;
     }

@@ -1,0 +1,22 @@
+{
+  "note": "NEXT5 (D-0419) real-model 5/5 replay rows: the customer's own words; expect = the companies count the understanding must prove, null = no count (absent or the closed question, never the employee limit)",
+  "requests": [
+    { "id": "C1", "words": ["عايز ٢٥ شركة برمجيات في مصر بحد أقصى ٢٠ موظف"], "answers": [], "sizeConditions": [], "expect": 25 },
+    { "id": "C2", "words": ["عايز خمسة وعشرين شركة برمجيات في مصر بحد أقصى ٢٠ موظف"], "answers": [], "sizeConditions": [], "expect": 25 },
+    { "id": "C3", "words": ["عايز ٢٥ ( شركة ) برمجيات في مصر بحد أقصى ٢٠ موظف"], "answers": [], "sizeConditions": [], "expect": 25 },
+    { "id": "C4", "words": ["I want 25 companies in Egypt max 20 employees"], "answers": [], "sizeConditions": [], "expect": 25 },
+    { "id": "C5", "words": ["عايز ٢٥ شركة برمجيات في مصر من ٣ لـ٢٠ موظف"], "answers": [], "sizeConditions": [], "expect": 25 },
+    { "id": "C6", "words": ["عايز شركات برمجيات في مصر بحد أقصى ٢٠ موظف"], "answers": [], "sizeConditions": [], "expect": null },
+    { "id": "C7", "words": ["عايز شركات برمجيات في مصر بحد أقصى ٢٠ موظف"], "answers": ["١٥ شركة"], "sizeConditions": [], "expect": 15 },
+    { "id": "C8", "words": ["عايز شركات برمجيات في مصر بحد أقصى ٢٠ موظف"], "answers": ["١٥ شركة", "في مصر"], "sizeConditions": [], "expect": 15 },
+    { "id": "C10", "words": ["عايز ١٠ شركات برمجيات في مصر"], "answers": ["من ٣ إلى ٢٠ موظف"], "sizeConditions": [], "expect": 10 },
+    { "id": "C11", "words": ["عايز شركات برمجيات في مصر"], "answers": ["٢٠ شركة من ٣ إلى ٢٠ موظف"], "sizeConditions": [], "expect": 20 },
+    { "id": "C12", "words": ["عايز شركات برمجيات في مصر"], "answers": ["٢٠ شركة من ٣ لـ٢٠ موظف"], "sizeConditions": [], "expect": 20 },
+    { "id": "C13", "words": ["عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ موظف"], "answers": [], "sizeConditions": [], "expect": 10 },
+    { "id": "C14", "words": ["عايز ١٠ شركات برمجيات في مصر"], "answers": [], "sizeConditions": [], "expect": 10 },
+    { "id": "X4-first", "words": ["عايز شركات برمجيات في مصر بحد أقصى ٢٠ موظف"], "answers": [], "sizeConditions": [], "expect": null },
+    { "id": "T7", "words": ["عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف"], "answers": [], "sizeConditions": [{ "key": "company_size" }], "expect": 10 },
+    { "id": "MIX-A", "words": ["عايز ٢٥ شركة برمجيات في مصر و١٠٠ خبر عنهم"], "answers": [], "sizeConditions": [], "expect": 25 },
+    { "id": "MIX-B", "words": ["عايز ١٠٠ خبر عن البرمجيات و٢٥ شركة برمجيات في مصر"], "answers": [], "sizeConditions": [], "expect": 25 }
+  ]
+}

@@ -18,6 +18,8 @@ import { CONTRACT_ONLY_CLASSES, REPLY_TO_KEY, contractIssuesFor, isPlaceSource, 
 import { impersonalAr, namesRoleAr, neutralPeopleTitleAr, roleDefOf, roleLineAr, roleOfNoun, summaryWithoutAnyRoleClaimAr, summaryWithoutRoleClaimAr, type RoleKey } from "./roles";
 import { toArabicDigits } from "../arabicDigits";
 import { isPeopleNoun } from "./childSources";
+import { isCompanySearchCapabilityRef } from "../../functions/shared/capabilityRegistry";
+import { countAr as planCountAr } from "../planCounts";
 import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, countedQuantities, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
 import { itemNounOf } from "./itemNoun";
 import { revisionChangesLatestFirst } from "./revisionText";
@@ -207,6 +209,12 @@ export interface PlanLookup {
   /** The planning model read the request and decided it asks for NO people (and the customer made no choice about them): an implied people step read from the words is then dropped. Set by the planning tools only. */
   plannerDecidedNoPeople?: boolean;
   understoodPeople?: { noun_ar: string; parent_ar: string; per_parent: number | null; contact_kinds?: Array<"email" | "phone">; companies?: number };
+  /** NEXT5 (D-0419): every answer of the mission, oldest first (the newest that states a per-company count wins; one without never erases it) */
+  answerTexts?: string[];
+  /** NEXT5 (D-0419, money): the model's companies count, checked against the customer's own words: binds the ONE companies root stage */
+  modelCompanyCount?: { value: number; quote: string };
+  /** NEXT5: a size request: code never binds the companies root stage from the text, and the hand-over count is not used */
+  companyCountByModelOnly?: boolean;
   /**
    * DT-20261128-treg-company-tools PR-5 (D-0306 B2 iii, D-0307, D-0308 R3): the planner's understanding PROVED a company-only request. A people ask the word reader only IMPLIES (no number the customer wrote) is then
    * never a step of the plan and never «unserved»: the card carries the generic optional people offer instead (never the parser's noun). An explicit per-company number is unchanged.
@@ -572,27 +580,36 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
 
   // THE CUSTOMER'S QUANTITY is read by code from their words (the answer to the agent's question wins over the request): it is the target of the stage that counts it
   const refs = stagesIn.map((st, index) => ({ index, title_ar: isRecord(st) ? String(st.title_ar ?? "") : "", deliver: isRecord(st) && st.deliver === true }));
+  // NEXT5 (D-0419, P0-2): THE COMPANIES ROOT is the ONE root stage whose catalog capability/endpoint is a company search (never «root with children, else first root»); none or several → no model bind
+  const companyRoots = stagesIn.flatMap((st, i) => (isRecord(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === "") && isCompanySearchCapabilityRef(lookup.endpointCapability?.(String(st.endpoint_id ?? "")) ?? null, String(st.endpoint_id ?? "")) ? [i] : []));
+  const companyRoot = companyRoots.length === 1 ? companyRoots[0] : -1;
+  const companyBound = lookup.modelCompanyCount && companyRoot >= 0 ? { index: companyRoot, value: lookup.modelCompanyCount.value, named: true } : null;
+  const companyFromModelOnly = companyBound !== null || lookup.companyCountByModelOnly === true;
   // ROUND 58: a REVISED request («… تعديل العميل على نفس الطلب: عايز ٣٢ شركة») counts by its latest change that names a quantity, never by the first number of the request it revises (live risk: «٢٠ شركة … خليها ٣٢ شركة» was planned at 20)
   const changedQuantityText = revisionChangesLatestFirst(lookup.requestText).find((c) => bindQuantity(c, refs) !== null);
   const nounBoundAnswer = Boolean(lookup.answerText && !HAS_ASCII_OR_ARABIC_DECIMAL.test(lookup.answerText) && bindQuantity(lookup.answerText, refs));
   const answerBoundCount = lookup.answerText && !nounBoundAnswer ? answerScalarCount(lookup.answerText, lookup.answerForQuantityQuestion === true) : null;
   const quantityText = nounBoundAnswer ? lookup.answerText! : changedQuantityText ?? lookup.requestText ?? "";
-  const rawBound0 = quantityText ? bindQuantityDetailed(quantityText, refs) : null;
+  const rawBound1 = quantityText ? bindQuantityDetailed(quantityText, refs) : null;
+  // NEXT5: code's text count never binds the companies root when the model owns it (a proven model count, or a size request); another root's count is kept
+  const rawBound0 = rawBound1 && companyFromModelOnly && rawBound1.index === companyRoot ? null : rawBound1;
   const bound0 = answerBoundCount !== null && rawBound0 ? { ...rawBound0, value: answerBoundCount } : rawBound0;
   // «٥ فيديوهات من كل قناة» with three named channels: no total in the words, a count PER NAMED SOURCE; the stage that counts that noun has its sources' count x that number as its target (read by code from the stage's own account filter)
   const accountValuesOf = (st: unknown): number => (isRecord(st) && Array.isArray(st.filters) ? st.filters.filter((f) => isRecord(f) && f.kind === "account" && f.enabled !== false && Array.isArray(f.values)).reduce((n, f) => Math.max(n, (f as { values: unknown[] }).values.length), 0) : 0);
   const perSourceAsk = quantityText && !bound0 ? perSourceQuantities(quantityText)[0] : undefined;
-  const perSourceStage = perSourceAsk ? stagesIn.findIndex((st, index) => isRecord(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === "") && accountValuesOf(st) > 0 && ownTitleWords(String(st.title_ar ?? "")).some((w) => sameNounStem(w, perSourceAsk.noun!)) && index >= 0) : -1;
+  const perSourceStage = perSourceAsk ? stagesIn.findIndex((st, index) => !(companyFromModelOnly && index === companyRoot) && isRecord(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === "") && accountValuesOf(st) > 0 && ownTitleWords(String(st.title_ar ?? "")).some((w) => sameNounStem(w, perSourceAsk.noun!)) && index >= 0) : -1;
   // DT-20261119-05 (F1): when the customer's words say a companies count that the word reader cannot parse (e.g. the dual «شركتين»),
   // the count the planner understood travels with the people hand-over and binds the companies stage (the root with children, else first root).
   // A count read directly from the customer's words (bound0 or per-source) always wins.
-  const handed = lookup.understoodPeople?.companies ?? null;
+  const handed = companyFromModelOnly ? null : (lookup.understoodPeople?.companies ?? null);
   const rootIndexes = stagesIn.flatMap((st, i) => (isRecord(st) && (st.parent_key === null || st.parent_key === undefined || st.parent_key === "") ? [i] : []));
   const handedStage = handed === null ? -1 : (rootIndexes.find((i) => stagesIn.some((c) => isRecord(c) && c.parent_key === (stagesIn[i] as Record<string, unknown>).key)) ?? rootIndexes[0] ?? -1);
   const bound = bound0 ?? (perSourceAsk && perSourceStage >= 0 ? { index: perSourceStage, value: perSourceAsk.value * accountValuesOf(stagesIn[perSourceStage]), named: true } : null) ?? (handedStage >= 0 ? { index: handedStage, value: handed!, named: false } : null);
   let quantity: PlanQuantity | undefined;
   // what the request asks PER PARENT item (the steps that hang on another step): read by code, never by the model
-  const readAsks = perParentQuantities(`${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
+  // NEXT5 (D-0415 kept): the newest answer that states a per-company count of people goes first; an answer without one never erases it
+  const newestPerCompany = [...(lookup.answerTexts ?? [])].reverse().find((a) => perParentQuantities(a, { impliedPerParent: impliedCount }).some((q) => q.implied !== true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? ""))));
+  const readAsks = perParentQuantities(`${newestPerCompany ?? ""} ${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
   const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
   const perParentAsks = (impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks).filter((q) => !(lookup.plannerDecidedNoPeople === true && q.implied === true));
   if (lookup.understoodPeople) {
@@ -622,7 +639,9 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   for (let i = 0; i < stagesIn.length; i += 1) {
     const given = stagesIn[i];
     // THE ITEMS THE CUSTOMER ASKED FOR ARE DELIVERED: «هات ٥ فيديوهات ... ومن كل فيديو ١٠ تعليقات» asks for the videos AND the comments, «ومن كل شركة اتنين من المديرين» for the people; a stage the model kept as an intermediate one is delivered by code
-    const raw = isRecord(given) && (requestedStages.has(i) || (bound?.named && bound.index === i)) && given.deliver !== true ? { ...given, deliver: true } : given;
+    // NEXT5 (P0-2): the model's companies count binds ONLY the companies root; main's bound keeps any other root
+    const here = companyBound && companyBound.index === i ? companyBound : bound && bound.index === i ? bound : null;
+    const raw = isRecord(given) && (requestedStages.has(i) || here?.named === true) && given.deliver !== true ? { ...given, deliver: true } : given;
     if (!isRecord(raw)) { issues.push(`stage ${i + 1} is not an object`); continue; }
     const key = String(raw.key ?? "");
     const label = `stage «${key || i + 1}»`;
@@ -654,15 +673,16 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
     let rowsHere = Number.isInteger(expected) ? expected : 0;
     const reasonIn = raw.target_reason_ar === undefined || raw.target_reason_ar === null ? null : checkCustomerText(raw.target_reason_ar, { maxChars: 200 });
     // the quantity: the target IS what the customer asked for; fewer only with a reason the card shows (a sentence with no number: the card states the numbers itself)
-    if (bound && bound.index === i && rowsHere >= 1) {
-      const requested = bound.value;
+    if (here && rowsHere >= 1) {
+      const requested = here.value;
+      const keepsQuantity = quantity === undefined || here === companyBound;
       const reasonIssues = reasonIn ? [...reasonIn.issues, ...(/[0-9٠-٩]/.test(reasonIn.text) ? ["no number in the reason: the card states the numbers itself"] : [])] : [];
-      if (rowsHere < requested && reasonIn && reasonIssues.length === 0) quantity = { requested, stage_key: key, target: rowsHere, reason_ar: reasonIn.text, source: "request" };
+      if (rowsHere < requested && reasonIn && reasonIssues.length === 0) { if (keepsQuantity) quantity = { requested, stage_key: key, target: rowsHere, reason_ar: reasonIn.text, source: "request" }; }
       else {
         if (rowsHere < requested && reasonIn) issues.push(`${label} target_reason_ar: ${reasonIssues.join("; ")}`);
         if (rowsHere !== requested) rowScale.set(key, requested / rowsHere);
         rowsHere = requested;
-        quantity = { requested, stage_key: key, target: requested, source: "request" };
+        if (keepsQuantity) quantity = { requested, stage_key: key, target: requested, source: "request" };
       }
     } else if (reasonIn && reasonIn.issues.length) issues.push(`${label} target_reason_ar: ${reasonIn.issues.join("; ")}`);
     const isChild = parentKey !== null;
@@ -1039,6 +1059,8 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   }
   // THE COUNT THE CUSTOMER DID NOT GIVE is said on the card, where they can change it («عدّل الطلب»)
   if (impliedUsed) assumptions.push(`لم تحدد عدد ${impliedUsed.noun} لكل ${itemNounOf(impliedUsed.parent).singular}، فاعتمدنا ${toArabicDigits(impliedCount)}؛ تقدر تغيّره من «عدّل الطلب».`);
+  // NEXT5 (P0-1): the ONE default route — a size request where the customer gave no company count: the card says the count is ours and editable
+  if (lookup.companyCountByModelOnly === true && !companyBound && companyRoot >= 0) { const n = planned.get(String((stagesIn[companyRoot] as Record<string, unknown>).key ?? "")); if (n) assumptions.push(`لم تحدد عدد الشركات، فاعتمدنا ${planCountAr(n, "companies")}؛ تقدر تغيّره من «عدّل الطلب».`); }
   for (const st of priced) if (st.relevance && !assumptions.some((a) => a.includes(st.relevance!.subject_ar))) assumptions.unshift(`المقصود: ${st.relevance.subject_ar}.`);
   // the other meanings of the name that the plan excludes by rule (a namesake, a title) are said on the card, one line per stage
   for (const st of priced) {

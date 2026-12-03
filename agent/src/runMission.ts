@@ -10,7 +10,7 @@ import type { CallRecorder, FetchFn } from "../../src/lib/server/multiProvider/a
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import type { commitTregSpend } from "../../src/lib/server/tregCallRecord";
 import { declaredSizeInputOf, type TregCatalog } from "../../src/lib/treg/catalog";
-import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeSampleFilesOf } from "./sizeEnforce";
+import { recordMissionAnswer, sizeAskedIn, sizeAskOf, sizeCardOf, sizeSampleFilesOf } from "./sizeEnforce";
 import type { AccountAccess } from "../../src/lib/treg/dataPolicy";
 import {
   AGENT_ERROR_REQUEUES_MAX, AGENT_EXECUTION_LLM_BUDGET_FLOOR_USD, AGENT_EXECUTION_LLM_BUDGET_SHARE, AGENT_MEMORY_REQUEUES_MAX, AGENT_PHASE_STARTS_MAX, AGENT_RESTART_REQUEUES_MAX, AGENT_EXECUTION_MAX_TURNS, AGENT_EXECUTION_WALL_MS, AGENT_PLANNING_LLM_BUDGET_USD,
@@ -925,6 +925,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   let plannerUnderstanding: Understanding | null = null;
   // the planner ran and answered (a plan, a question, a hand-over, or a failure to read it): the agent path below is never allowed to ask the customer (DT-20261119-03 R2)
   let plannerRan = false;
+  // NEXT5 + EX1 P0-1: every same-mission answer, oldest first; a failed read uses the current answer only and never writes
+  const missionAnswers = await recordMissionAnswer(store, mission.id, mission.answer_text, deps.log);
   if (deps.plannerModel && llmPlannerOn(settings) && !(deps.spendGate && deps.spendGate.active(mission.id))) {
     const words = deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
     const llmBefore = Number((await store.getMission(mission.id))?.planning_llm_usd ?? mission.planning_llm_usd ?? 0);
@@ -935,7 +937,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       r = await runLlmPlanning({ mission, store, gateway: llmGateway, ...(webForBudget ? {
         webAvailable,
         createWebForUnderstanding: (u: Understanding) => webForBudget(providerExposure.budget(webPlanningCeilingUsd(u, budgetContext))),
-      } : {}), catalog: deps.catalog, access, model: deps.plannerModel, words, pricingSettings,
+      } : {}), catalog: deps.catalog, access, model: deps.plannerModel, words, answers: missionAnswers, pricingSettings,
         ...(deps.engine !== false && getValidatedAdditions().byId.size > 0 ? {
           fundedCaller: (schedule: FundedSchedule) => {
             providerExposure.enableFunded();
@@ -1171,7 +1173,10 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const sizeConditions = plannerRan ? await readRequestedConditions(store, mission.id) : [];
   const sizeWords = sizeConditions.length > 0 && deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
   const sizeAsk = sizeConditions.length > 0 ? sizeAskOf(sizeConditions, saidOfMission(mission, sizeWords)) : null;
-  const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
+  // NEXT5 (D-0419, money): only a count the planner PROVED reaches the old path (an unproven one ended as a question before any probe); a size request never takes the company count from code's text reading
+  const checkedCount = plannerUnderstanding?.company_count_checked;
+  const sizeRequest = (plannerUnderstanding?.company_ask?.size_text ?? "") !== "" || sizeAskedIn(sizeConditions);
+  const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(checkedCount ? { modelCompanyCount: { value: checkedCount.value, quote: checkedCount.quote } } : {}), ...(plannerRan && sizeRequest ? { companyCountByModelOnly: true } : {}), ...(missionAnswers.length > 0 ? { missionAnswers } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
   if (socialRedesignActive(ctx) && !mission.answer_text) {

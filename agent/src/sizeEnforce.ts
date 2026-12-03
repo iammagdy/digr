@@ -2,6 +2,7 @@ import { normalizeDigits } from "../../src/lib/arabicDigits";
 import { CONDITION_KIND_OF_FILTER } from "../../src/lib/agentMission/refusal";
 import { bucketRangeOf, sampleContradicts, samplePagesOf, sizeProofOf, type SizeCallInfo, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
 import type { RequestedCondition } from "./companyPeopleRecovery";
+import type { AgentStore } from "./types";
 import { foldForSpan, spansOf } from "./llmPlanner/planner";
 
 /**
@@ -63,3 +64,33 @@ export function sizeCardOf(conditions: ReadonlyArray<RequestedCondition>, said: 
 /** The measured pages the sample check may read (only of endpoints whose marker declares a headcount cell); the caller loads them once before the card audit. */
 export const sizeSampleFilesOf = (stages: ReadonlyArray<SizeStage>, markerOf: (endpointId: string) => SizeInput | null): string[] =>
   [...new Set(samplePagesOf(stages).filter((p) => (p.cited ? p.cited.some((e) => markerOf(e)?.headcount) : markerOf(p.endpointId)?.headcount)).map((p) => p.fileId))];
+
+/** D-0415 (HoCR gate2 r1 P0): the mission row keeps only the CURRENT clarification answer (`answer_text` is replaced by each answer), so the worker records every answer it plans with, in order, in the
+ * mission's own folder. Each answer re-queues planning once, so each one is seen; a re-plan with the same current answer adds nothing. Kept: the newest MISSION_ANSWERS_MAX, each one line, clipped.
+ * A failed read or write never breaks planning. A failed or untrusted read returns the current answer alone and writes nothing (EX1 P0-1); a failed write returns the list read plus the current
+ * answer. Never the chat rewrite. */
+export const MISSION_ANSWERS_PATH = "state/answers.json";
+export const MISSION_ANSWERS_MAX = 8;
+const ANSWER_MAX_CHARS = 1000;
+export async function recordMissionAnswer(store: Pick<AgentStore, "getFile" | "putFile">, missionId: string, current: string | null | undefined, log?: (line: string) => void): Promise<string[]> {
+  const one = (a: unknown): string => String(a ?? "").replace(/\s+/g, " ").trim().slice(0, ANSWER_MAX_CHARS);
+  const now = one(current);
+  let earlier: string[] = [];
+  // EX1 P0-1 (D-0417, HoCR gate2 r2): only a read the store answered is trusted (null = the store said the file does not exist; text = a {answers: string[]} object). A failed read or an
+  // object of another shape is NOT trusted: this run uses the current answer only, read-only, and the stored file is never written (a write after a failed read would erase the saved history)
+  let trusted = true;
+  try {
+    const text = await store.getFile(missionId, MISSION_ANSWERS_PATH);
+    if (text !== null && text !== undefined) {
+      const v = JSON.parse(text) as { answers?: unknown } | null;
+      if (v !== null && typeof v === "object" && Array.isArray(v.answers) && v.answers.every((a) => typeof a === "string")) earlier = (v.answers as string[]).map(one).filter((a) => a !== "");
+      else trusted = false;
+    }
+  } catch { trusted = false; }
+  if (!trusted) { log?.(`mission_answers_unread ${missionId}`); return now === "" ? [] : [now]; }
+  if (now === "") return earlier.slice(-MISSION_ANSWERS_MAX);
+  if (earlier[earlier.length - 1] === now) return earlier.slice(-MISSION_ANSWERS_MAX);
+  const answers = [...earlier, now].slice(-MISSION_ANSWERS_MAX);
+  try { await store.putFile(missionId, MISSION_ANSWERS_PATH, JSON.stringify({ answers }), "application/json"); } catch { log?.(`mission_answers_unsaved ${missionId}`); }
+  return answers;
+}
