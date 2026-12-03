@@ -10,7 +10,7 @@ import type { CallRecorder, FetchFn } from "../../src/lib/server/multiProvider/a
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import type { commitTregSpend } from "../../src/lib/server/tregCallRecord";
 import { declaredConditionInputsOf, declaredSizeInputOf, type TregCatalog } from "../../src/lib/treg/catalog";
-import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeCountOf, sizeKindsOf, sizeSampleFilesOf } from "./sizeEnforce";
+import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeCountOf, sizeKindsOf, sizeSampleFilesOf, recordMissionAnswer } from "./sizeEnforce";
 import type { AccountAccess } from "../../src/lib/treg/dataPolicy";
 import {
   AGENT_ERROR_REQUEUES_MAX, AGENT_EXECUTION_LLM_BUDGET_FLOOR_USD, AGENT_EXECUTION_LLM_BUDGET_SHARE, AGENT_MEMORY_REQUEUES_MAX, AGENT_PHASE_STARTS_MAX, AGENT_RESTART_REQUEUES_MAX, AGENT_EXECUTION_MAX_TURNS, AGENT_EXECUTION_WALL_MS, AGENT_PLANNING_LLM_BUDGET_USD,
@@ -852,6 +852,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const semantic = readSemanticNormalizationFlag(settings, mission.user_id);
   // ROUND 25 (live msn_04afab34…): THE PLATFORM THE CUSTOMER CHOSE at «من أنهي منصة؟» is kept in the run note, because the answer of the next card (the count) REPLACES `answer_text`; the request is read with it for the whole mission,
   // so the count answer no longer drops the platform (it did: the third run saw no platform and went to the legacy model path, one paid search, then «مصادرنا لا تخدم»)
+  // D-0415 (HoCR gate2 r1 P0): every same-mission clarification answer, in order (the row keeps only the current one); recorded before the platform note may set the answer aside
+  const missionAnswers = await recordMissionAnswer(store, mission.id, mission.answer_text, deps.log);
   {
     const note = await readRunState(store, mission.id);
     const tapped = platformOptionOf(mission.answer_text);
@@ -1172,7 +1174,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const sizeAsk = sizeConditions.length > 0 ? sizeAskOf(sizeConditions, saidOfMission(mission, sizeWords)) : null;
   // DT-20261202-size-next (S7, E1/E2/H1, M3): the size numbers never become the count; (S2) the other condition kinds a size source must also take
   // NEXT4 (D-0408): the same-mission clarification answer is the customer's own word too (never the chat rewrite)
-  const sizeCount = sizeConditions.length > 0 ? sizeCountOf(sizeConditions, sizeWords?.current, undefined, mission.answer_text) : null;
+  const sizeCount = sizeConditions.length > 0 ? sizeCountOf(sizeConditions, sizeWords?.current, undefined, missionAnswers.length > 0 ? missionAnswers : mission.answer_text) : null;
   if (sizeConditions.length > 0 && !sizeCount && sizeAskedIn(sizeConditions) && sizeConditions.some((c) => typeof c.said === "string" && c.said.trim() !== "") && !(sizeWords?.current?.length)) deps.log?.(`size_count_unread ${mission.id}`);
   const sizeKinds = sizeAsk ? sizeKindsOf(sizeConditions) : [];
   const conditionKinds = sizeConditions.length > 0 ? sizeKindsOf(sizeConditions) : [];

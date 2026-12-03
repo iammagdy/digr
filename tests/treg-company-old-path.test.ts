@@ -1030,7 +1030,7 @@ describe("D-0371 size enforcement", () => {
 /* ───────────── DT-20261202-size-next (P09): prefer a source that can apply the size, the one choice send-back, the size numbers never become the count ───────────── */
 import { cheaperSameJobMessage, sizeTaggedHits } from "../agent/src/tools";
 import { createJobCallBudget as budgetOf } from "../src/lib/server/callBudget";
-import { maskedSizeTurns } from "../agent/src/sizeEnforce";
+import { MISSION_ANSWERS_PATH, maskedSizeTurns } from "../agent/src/sizeEnforce";
 import * as sizeEnforceModule from "../agent/src/sizeEnforce";
 import * as toolsModule from "../agent/src/tools";
 import { OUTAGE_LINE_AR } from "../agent/src/cardAudit";
@@ -1510,11 +1510,14 @@ describe("DT-20261202-size-next", () => {
       const PEOPLE_ASKED = { asked: true, title_ar: "المديرين", per_company: 1, per_company_text: "مدير من كل شركة", companies_text: "١٠ شركات", contact_kinds: [] };
       const peopleStep = { key: "people", title_ar: "مدير من كل شركة", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { total: null, per_parent: 1, all: false } };
       /** the L1-review world on the REAL people-asked route: the understanding asks the people, nothing is seeded, the planner's own conditions call stores the size */
-      const mixedRoute = async (id: string, request: string, typed: string[], o: { said?: string; values?: string[]; people?: Record<string, unknown>; step?: Record<string, unknown>; proposalPer?: number; proposalRows?: number; answer?: string } = {}) => {
+      const mixedRoute = async (id: string, request: string, typed: string[], o: { said?: string; values?: string[]; people?: Record<string, unknown>; step?: Record<string, unknown>; proposalPer?: number; proposalRows?: number; answer?: string; earlier?: string[] } = {}) => {
         const people = "blitzapi.people.employee-finder";
+        // D-0415: the answers the worker recorded on earlier planning runs of the same mission (the row keeps only the current one)
+        const store = createMemoryStore();
+        if (o.earlier) await store.putFile(id, MISSION_ANSWERS_PATH, JSON.stringify({ answers: o.earlier }), "application/json");
         const [sampleRoot, mapRoot, propose] = sampleAndPropose(ARK, ARK_EXACT, 0, { title: T1, expected: 25, columns: [...cols, ...columnsOf(["linkedin", "الرابط"])] });
         const w = await oldPath({
-          id, request, typed, conditions: null, ...(o.answer !== undefined ? { answer: o.answer } : {}),
+          id, request, typed, conditions: null, store, ...(o.answer !== undefined ? { answer: o.answer } : {}),
           understanding: understandingOf([{ ...companiesStep, count: { total: 10, all: false } }, o.step ?? peopleStep], (o.people ?? PEOPLE_ASKED) as never),
           asked: { conditions: [
             { key: "company_size", values: o.values ?? BUCKETS, said: o.said ?? AT_MOST },
@@ -1586,6 +1589,19 @@ describe("DT-20261202-size-next", () => {
       // the answer names its noun («٢ مدير من كل شركة»): a count with no noun («٢ من كل شركة») is read as no per-company count anywhere on main (quantity.ts parser), outside this fix
       it("E-AN3 (NEXT4) typed size + «٣ مدير من كل شركة», the answer gives the newer per-company count «٢ مدير من كل شركة» → 10 + 20, displayed = approved = 2,763 (aefdb7f8: 10 + 30)", async () => {
         expect(await mixedRoute("msn_sn3_an3", HC, [HC], { ...HC_OPTS, answer: "٢ مدير من كل شركة", proposalPer: 1, proposalRows: 10 })).toEqual([10, "companies", 10, 20, 2763, 2763]);
+      });
+
+      // D-0415 (HoCR gate2 r1 P0): two same-mission answers; the row keeps only the second, the worker's recorded list keeps both
+      it("E-AN4 (P0, D-0415) typed size + «٣ مدير من كل شركة»; answer 1 «٢ مدير من كل شركة», answer 2 «في مصر» → 10 + 20, displayed = approved = 2,763 (d8b55703: 10 + 30 / 2,767)", async () => {
+        expect(await mixedRoute("msn_sn3_an4", HC, [HC], { ...HC_OPTS, earlier: ["٢ مدير من كل شركة"], answer: "في مصر", proposalPer: 1, proposalRows: 10 })).toEqual([10, "companies", 10, 20, 2763, 2763]);
+      });
+      it("E-AN5 (D-0415) the reverse order: answer 1 «في مصر», answer 2 «٢ مدير من كل شركة» → 10 + 20, displayed = approved = 2,763", async () => {
+        expect(await mixedRoute("msn_sn3_an5", HC, [HC], { ...HC_OPTS, earlier: ["في مصر"], answer: "٢ مدير من كل شركة", proposalPer: 1, proposalRows: 10 })).toEqual([10, "companies", 10, 20, 2763, 2763]);
+      });
+      it("E-AN6 (D-0415 counter) a genuine later count change wins: answer 1 «٢ مدير من كل شركة», answer 2 «٤ مدير من كل شركة» → 10 + 40, displayed = approved", async () => {
+        const got = await mixedRoute("msn_sn3_an6", HC, [HC], { ...HC_OPTS, earlier: ["٢ مدير من كل شركة"], answer: "٤ مدير من كل شركة", proposalPer: 1, proposalRows: 10 });
+        expect(got.slice(0, 4)).toEqual([10, "companies", 10, 40]);
+        expect(got[4]).toBe(got[5]);
       });
 
       const GLASSDOOR = "crawl4ai.glassdoor.company.reviews";

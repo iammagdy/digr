@@ -4,6 +4,7 @@ import { placeEntry, placeKeysOfValues } from "../../src/lib/agentMission/places
 import type { ConditionInputs } from "../../src/lib/treg/catalog";
 import { bucketRangeOf, deliveryRecipesOf, overrideSent, sampleContradicts, samplePagesOf, sizeProofOf, valueAtPath, type AskedKind, type SizeCallInfo, type SizeInput, type SizeStage } from "../../src/lib/agentMission/sizeWire";
 import type { RequestedCondition } from "./companyPeopleRecovery";
+import type { AgentStore } from "./types";
 import { DEFAULT_COUNT } from "./llmPlanner/planner";
 import { blankQuoteSpans, foldForSpan, quotesLocated, spansOf } from "../../src/lib/agentMission/quoteSpan";
 
@@ -99,11 +100,13 @@ export function maskedSizeTurns(turns: ReadonlyArray<string>, quotes: ReadonlyAr
  * - `maskedWords`: the typed turns with the VALID two-number quotes blanked (M3: a quote that swallowed the count, «١٠ شركات من ٥١ لـ٢٠٠ موظف», never masks); with no valid quote,
  *   the typed turns as they are, and `refuse` = the structured size bounds: a named count equal to one of them may be the size, so it is not taken.
  * - `quotes`: the stored size quotes (trimmed); `perParentWords` (size-next3): the typed turns with every located quote span blanked, [] when a quote is in none of the customer's own words.
+ * - `answerPerParentWords` (D-0415): EVERY same-mission answer, oldest first, each with every located quote span blanked, for the per-parent read (the newest answer that states a per-parent
+ *   count wins; an answer with no count never erases an earlier one). `answer` may be the single current answer or that ordered list.
  * - `answerWords` (NEXT4, D-0408): the same-mission clarification answer with every located quote span blanked (only when there is an answer) except a quote that swallowed the count (M3, D-0412: two
  *   or more numbers that are not one valid range, «٢٠ شركة من ٣ لـ٢٠ موظف»): that one never blanks, as for `maskedWords`; a word or one-number quote («شركات صغيرة», «الحد الأقصى ٢٠٠ موظف») blanks. The answer is the customer's own word too: a size quote
  *   located in it counts as located (HoCR gate2 r2 P0: «شركات صغيرة» said only in the answer emptied the per-company read of the typed «و٣ مديرين من كل شركة»). Never the chat rewrite.
  */
-export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT, answer?: string | null): { numbers: number[]; quotes: string[]; perParentWords: string[]; answerWords?: string; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
+export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns: ReadonlyArray<string> | null | undefined, defaultRows: number = DEFAULT_COUNT, answer?: string | ReadonlyArray<string> | null): { numbers: number[]; quotes: string[]; perParentWords: string[]; answerWords?: string; answerPerParentWords?: string[]; maskedWords: string[]; defaultRows: number; refuse?: number[] } | null {
   if (!turns || turns.length === 0) return null;
   const size = conditions.filter((c) => isSizeKey(c.key) && typeof c.said === "string" && c.said.trim() !== "");
   if (size.length === 0) return null;
@@ -119,11 +122,14 @@ export function sizeCountOf(conditions: ReadonlyArray<RequestedCondition>, turns
   // size-next3 (1, D-0389, money): the typed turns with EVERY located size-quote span blanked (number + unit/range as one span), for the per-parent read when the request text does not carry the quotes;
   // a quote located in NO typed turn → no word evidence at all ([]): nothing in the words is read as a per-parent count (the understanding or the proposal stands)
   // NEXT4 (D-0408, money): the customer's own words are the typed turns AND the same-mission answer; each quote must be located in one of them
-  const own = typeof answer === "string" && answer.trim() !== "" ? answer : null;
-  const said = own === null ? [...turns] : [...turns, own];
+  // D-0415 (HoCR gate2 r1 P0): EVERY same-mission answer, oldest first (the worker's recorded list, recordMissionAnswer); the newest is the current answer
+  const answers = (typeof answer === "string" ? [answer] : [...(answer ?? [])]).filter((a): a is string => typeof a === "string" && a.trim() !== "");
+  const own = answers.length > 0 ? answers[answers.length - 1] : null;
+  const said = [...turns, ...answers];
   const located = quotes.every((q) => said.some((t) => quotesLocated(String(t ?? ""), [q])));
   const perParentWords = located ? turns.map((t) => blankQuoteSpans(String(t ?? ""), quotes)) : [];
-  const answerWords = own === null ? {} : { answerWords: blankQuoteSpans(own, quotes.filter((q) => digitsOf(q).length <= 1 || valid.includes(q))) };
+  // D-0415: the per-parent read takes every answer, each with every located quote span blanked (the count read keeps the M3 rule above, on the current answer only)
+  const answerWords = own === null ? {} : { answerWords: blankQuoteSpans(own, quotes.filter((q) => digitsOf(q).length <= 1 || valid.includes(q))), answerPerParentWords: answers.map((a) => blankQuoteSpans(a, quotes)) };
   if (valid.length > 0) return { numbers, quotes, perParentWords, ...answerWords, maskedWords: maskedSizeTurns(turns, valid), defaultRows };
   return { numbers, quotes, perParentWords, ...answerWords, maskedWords: [...turns], defaultRows, refuse: bounds };
 }
@@ -189,4 +195,26 @@ export function conditionProofsOf(
     }
     return { kind, confirmed: true, why: "confirmed" };
   });
+}
+
+/** D-0415 (HoCR gate2 r1 P0): the mission row keeps only the CURRENT clarification answer (`answer_text` is replaced by each answer), so the worker records every answer it plans with, in order, in the
+ * mission's own folder. Each answer re-queues planning once, so each one is seen; a re-plan with the same current answer adds nothing. Kept: the newest MISSION_ANSWERS_MAX, each one line, clipped.
+ * A failed read or write never breaks planning: the list read so far plus the current answer is returned (with no earlier answers, exactly the single-answer behaviour). Never the chat rewrite. */
+export const MISSION_ANSWERS_PATH = "state/answers.json";
+export const MISSION_ANSWERS_MAX = 8;
+const ANSWER_MAX_CHARS = 1000;
+export async function recordMissionAnswer(store: Pick<AgentStore, "getFile" | "putFile">, missionId: string, current: string | null | undefined, log?: (line: string) => void): Promise<string[]> {
+  const one = (a: unknown): string => String(a ?? "").replace(/\s+/g, " ").trim().slice(0, ANSWER_MAX_CHARS);
+  const now = one(current);
+  let earlier: string[] = [];
+  try {
+    const text = await store.getFile(missionId, MISSION_ANSWERS_PATH);
+    const v = text ? (JSON.parse(text) as { answers?: unknown }) : null;
+    earlier = Array.isArray(v?.answers) ? v!.answers.map(one).filter((a) => a !== "") : [];
+  } catch { log?.(`mission_answers_unread ${missionId}`); earlier = []; }
+  if (now === "") return earlier.slice(-MISSION_ANSWERS_MAX);
+  if (earlier[earlier.length - 1] === now) return earlier.slice(-MISSION_ANSWERS_MAX);
+  const answers = [...earlier, now].slice(-MISSION_ANSWERS_MAX);
+  try { await store.putFile(missionId, MISSION_ANSWERS_PATH, JSON.stringify({ answers }), "application/json"); } catch { log?.(`mission_answers_unsaved ${missionId}`); }
+  return answers;
 }

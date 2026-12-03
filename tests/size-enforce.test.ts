@@ -8,7 +8,7 @@ import { approveMission } from "../src/lib/agentMission/lifecycle";
 import { settlementCharge } from "../src/lib/agentMission/price";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { DECLARED_CONDITION_INPUTS, DECLARED_SIZE_INPUTS, declaredConditionInputsOf, declaredSizeInputOf, validateConditionInput } from "../src/lib/treg/catalog";
-import { maskedSizeTurns, sizeAskOf, sizeCardOf, sizeCountOf, valuesFormRange } from "../agent/src/sizeEnforce";
+import { MISSION_ANSWERS_MAX, MISSION_ANSWERS_PATH, maskedSizeTurns, recordMissionAnswer, sizeAskOf, sizeCardOf, sizeCountOf, valuesFormRange } from "../agent/src/sizeEnforce";
 import overlay from "../data/treg/endpoint_metadata_overlay.json";
 import { markedSizeRangeOf, syntheticTreg } from "../evals/live-intelligence/synthetic";
 
@@ -417,6 +417,32 @@ describe("DT-20261202-size-next K: the typed turns with the size quote blanked (
     expect(sizeCountOf([{ ...SZ, said: swallowed }], [typed], 20, swallowed)!.answerWords).toBe(swallowed);
     expect(sizeCountOf([{ ...SZ, said: "من ٣ لـ٢٠ موظف" }], [typed], 20, "٢٠ شركة من ٣ لـ٢٠ موظف")!.answerWords!.trim()).toBe("٢٠ شركة");
     expect(sizeCountOf([{ ...SZ, said: "الحد الأقصى ٢٠٠ موظف" }], [typed], 20, "٢٠ شركة والحد الأقصى ٢٠٠ موظف")!.answerWords!.trim()).toBe("٢٠ شركة و");
+  });
+  it("D-0415 sizeCountOf: EVERY same-mission answer, oldest first, spans blanked, for the per-parent read; a quote in an EARLIER answer counts as located; the count read keeps the current answer", () => {
+    const SZ = { key: "company_size", names: ["company_size"] };
+    const typed = "عايز ١٠ شركات برمجيات في مصر، و٣ مديرين من كل شركة";
+    const two = sizeCountOf([{ ...SZ, said: "من ٣ إلى ٢٠ موظف" }], [typed], 20, ["الحجم من ٣ إلى ٢٠ موظف", "في مصر"])!;
+    expect(two.perParentWords).toEqual([typed]);
+    expect(two.answerPerParentWords!.map((a) => a.trim())).toEqual(["الحجم", "في مصر"]);
+    expect(two.answerWords).toBe("في مصر");
+    // a single string is the one-answer list (d8b55703 callers unchanged)
+    expect(sizeCountOf([{ ...SZ, said: "من ٣ إلى ٢٠ موظف" }], [typed], 20, "في مصر")).toEqual(sizeCountOf([{ ...SZ, said: "من ٣ إلى ٢٠ موظف" }], [typed], 20, ["في مصر"]));
+  });
+  it("D-0415 recordMissionAnswer: appends each new current answer in order, never twice in a row, keeps the newest MAX; a failed read or write still returns the current answer", async () => {
+    const files = new Map<string, string>();
+    const store = { getFile: async (_m: string, p: string) => files.get(p) ?? null, putFile: async (_m: string, p: string, c: string | Buffer) => { files.set(p, String(c)); } };
+    expect(await recordMissionAnswer(store, "msn_a", null)).toEqual([]);
+    expect(await recordMissionAnswer(store, "msn_a", " ٢ مدير  من كل شركة ")).toEqual(["٢ مدير من كل شركة"]);
+    expect(await recordMissionAnswer(store, "msn_a", "٢ مدير من كل شركة")).toEqual(["٢ مدير من كل شركة"]);
+    expect(await recordMissionAnswer(store, "msn_a", "في مصر")).toEqual(["٢ مدير من كل شركة", "في مصر"]);
+    expect(await recordMissionAnswer(store, "msn_a", null)).toEqual(["٢ مدير من كل شركة", "في مصر"]);
+    expect(JSON.parse(files.get(MISSION_ANSWERS_PATH)!)).toEqual({ answers: ["٢ مدير من كل شركة", "في مصر"] });
+    for (let i = 0; i < MISSION_ANSWERS_MAX + 2; i += 1) await recordMissionAnswer(store, "msn_a", `إجابة ${i}`);
+    expect((await recordMissionAnswer(store, "msn_a", null)).length).toBe(MISSION_ANSWERS_MAX);
+    const logs: string[] = [];
+    const broken = { getFile: async () => { throw new Error("down"); }, putFile: async () => { throw new Error("down"); } };
+    expect(await recordMissionAnswer(broken, "msn_b", "في مصر", (l) => logs.push(l))).toEqual(["في مصر"]);
+    expect(logs).toEqual(["mission_answers_unread msn_b", "mission_answers_unsaved msn_b"]);
   });
 });
 

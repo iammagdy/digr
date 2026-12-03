@@ -202,7 +202,7 @@ export interface PlanLookup {
    * `numbers`: the whole numbers of those quotes; `maskedWords`: the typed turns (oldest first) with every located span of those quotes blanked (agent/src/sizeEnforce.ts maskedSizeTurns);
    * `defaultRows`: the companies planner's own no-number default (agent/src/llmPlanner/planner.ts DEFAULT_COUNT). A number of the size quote is never the customer's count of items.
    */
-  sizeCount?: { numbers: ReadonlyArray<number>; /** size-next3: the stored size quotes (the customer's located words) */ quotes?: ReadonlyArray<string>; /** size-next3: the typed turns with every located quote span blanked; [] when a quote is in no typed turn */ perParentWords?: ReadonlyArray<string>; /** NEXT4: the same-mission answer with every located quote span blanked (present only with an answer) */ answerWords?: string; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
+  sizeCount?: { numbers: ReadonlyArray<number>; /** size-next3: the stored size quotes (the customer's located words) */ quotes?: ReadonlyArray<string>; /** size-next3: the typed turns with every located quote span blanked; [] when a quote is in no typed turn */ perParentWords?: ReadonlyArray<string>; /** NEXT4: the same-mission answer with every located quote span blanked (present only with an answer) */ answerWords?: string; /** D-0415: every same-mission answer, oldest first, spans blanked */ answerPerParentWords?: ReadonlyArray<string>; maskedWords: ReadonlyArray<string>; defaultRows: number; /** FIX-1 K1: no valid quote to mask: a named typed count equal to one of these structured size bounds is not taken */ refuse?: ReadonlyArray<number> };
   /** Is this source one whose rows are contacts (a b2b_contact endpoint, the e-mail / phone parser)? */
   isContactSource?(endpointId: string): boolean;
   /** The markup and the minimum charge in force (the admin's settings); the defaults when absent. */
@@ -670,9 +670,12 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // count of the same counted noun (same stem, or both people). No answer, or no size context → main, byte-identical.
   const askNoun = (q: { noun?: string | null; of?: string | null }): string => q.noun ?? q.of ?? "";
   const sameAsk = (a: { noun?: string | null; of?: string | null }, b: { noun?: string | null; of?: string | null }): boolean => sameNounStem(askNoun(a), askNoun(b)) || (isPeopleNoun(askNoun(a)) && isPeopleNoun(askNoun(b)));
-  const answerAsks = sc?.answerWords !== undefined && sizeQuotes.length > 0 ? perParentQuantities(sc.answerWords, { impliedPerParent: impliedCount }).filter((q) => q.implied !== true && !restatesSize(q)) : null;
+  // D-0415 (HoCR gate2 r1 P0): every same-mission answer, newest first: the newest answer that states a per-parent count gives it; an answer with no count never erases an earlier one
+  const answerTexts = sc?.answerWords !== undefined && sizeQuotes.length > 0 ? (sc.answerPerParentWords && sc.answerPerParentWords.length > 0 ? [...sc.answerPerParentWords] : [sc.answerWords]) : null;
+  const askedIn = (text: string) => perParentQuantities(text, { impliedPerParent: impliedCount }).filter((q) => q.implied !== true && !restatesSize(q));
+  const answerAsks = answerTexts === null ? null : (answerTexts.slice().reverse().map(askedIn).find((asks) => asks.length > 0) ?? []);
   const readAsks = answerAsks === null || answerAsks.length === 0
-    ? perParentQuantities(`${perParentRequest} ${answerAsks === null ? lookup.answerText ?? "" : sc!.answerWords}`, { impliedPerParent: impliedCount }).filter((q) => !restatesSize(q))
+    ? perParentQuantities(`${perParentRequest} ${answerAsks === null ? lookup.answerText ?? "" : answerTexts![answerTexts!.length - 1]}`, { impliedPerParent: impliedCount }).filter((q) => !restatesSize(q))
     : [...answerAsks, ...perParentQuantities(perParentRequest, { impliedPerParent: impliedCount }).filter((q) => !restatesSize(q) && !answerAsks.some((a) => sameAsk(a, q)))];
   const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
   const perParentAsks = (impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks).filter((q) => !(lookup.plannerDecidedNoPeople === true && q.implied === true));
