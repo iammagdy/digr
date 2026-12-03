@@ -319,7 +319,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                       active ? "border-ac bg-ac text-onac" : "border-ln2 bg-bg text-ink"
                     }`}
                   >
-                    {formatAr(preset.egp)} {CURRENCY_UNIT}
+                    {`${formatAr(preset.egp)}\u00A0${CURRENCY_UNIT}`}
                   </button>
                 );
               })}
@@ -338,10 +338,10 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
             ) : (
               <div className="flex flex-col gap-1">
                 <p className="m-0 text-2xl font-semibold tabular-nums text-ink">
-                  = {formatAr(computedPoints)} نقطة
+                  {`= ${formatAr(computedPoints)}\u00A0نقطة`}
                 </p>
                 <p className="m-0 text-xs text-ink2">
-                  النقطة = {formatAr(rates!.cv)} {CURRENCY_UNIT}
+                  {`النقطة = ${formatAr(rates!.cv)}\u00A0${CURRENCY_UNIT}`}
                   {minOverCap ? ` · ${MIN_UNAVAILABLE_LINE}` : ""}
                 </p>
                 {showMinTopupWarn ? (
@@ -467,7 +467,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 <p className="m-0 text-xs text-ink2">
                   {targetPrice.package
                     ? packageFitAr(targetPrice.package.egp, targetPrice.package.times)
-                    : `أكبر من باقة ${formatAr(maxPresetEgp)} جنيه؛ اشحن أكتر من باقة أو قلّل العدد.`}
+                    : `أكبر من باقة ${formatAr(maxPresetEgp)}\u00A0جنيه؛ اشحن أكتر من باقة أو قلّل العدد.`}
                 </p>
               </div>
             )}
@@ -478,10 +478,12 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
       {/* Limits block + honest footer (SPEC-v3.2) */}
       <div data-testid="calculator-limits" className="flex flex-col gap-1.5 border-t border-ln pt-4 text-sm leading-[1.8] text-ink2">
         {rates ? (
-          <p className="m-0">أقصى حد للطلب الواحد: {pointsEgpAr(rates.capPoints, rates.cv)}.</p>
+          <p className="m-0">{`أقصى حد للطلب الواحد: ${pointsEgpAr(rates.capPoints, rates.cv)}.`}</p>
         ) : null}
         {rates && rates.minChargePoints > 0 ? (
-          <p className="m-0">أقل طلب يُحسب: {formatAr(rates.minChargePoints)} نقطة · {formatAr(pointsToEgp(rates.minChargePoints, rates.cv))} {CURRENCY_UNIT} عند التسليم.</p>
+          <p className="m-0">
+            {`أقل طلب يُحسب: ${formatAr(rates.minChargePoints)}\u00A0نقطة · ${formatAr(pointsToEgp(rates.minChargePoints, rates.cv))}\u00A0${CURRENCY_UNIT} عند التسليم.`}
+          </p>
         ) : null}
         <p className="m-0">{LIMIT_NO_CHAT_CHARGE}</p>
         <p className="m-0">{LIMIT_PAY_DELIVERED}</p>

@@ -33,11 +33,11 @@ describe("DT-20261202-calc-value copy (D1, N3, N4, C2, MU12, MU15, MU24)", () =>
   it("N4 & MU15: timesAr and packageFitAr exact Arabic plurals", () => {
     expect(timesAr(1)).toBe("مرة واحدة");
     expect(timesAr(2)).toBe("مرتين");
-    expect(timesAr(5)).toBe("٥ مرات");
-    expect(timesAr(10)).toBe("١٠ مرات");
-    expect(timesAr(11)).toBe("١١ مرة");
-    expect(timesAr(12)).toBe("١٢ مرة");
-    expect(packageFitAr(100, 5)).toBe("أصغر باقة تكفيه: ١٠٠ جنيه (تكفي الطلب ده ٥ مرات).");
+    expect(timesAr(5)).toBe("٥\u00A0مرات");
+    expect(timesAr(10)).toBe("١٠\u00A0مرات");
+    expect(timesAr(11)).toBe("١١\u00A0مرة");
+    expect(timesAr(12)).toBe("١٢\u00A0مرة");
+    expect(packageFitAr(100, 5)).toBe("أصغر باقة تكفيه: ١٠٠\u00A0جنيه (تكفي الطلب ده ٥\u00A0مرات).");
   });
 
   it("pointsEgpAr, targetResultAr, rowAr, minTopupAr pass checkCustomerText with 0 issues", () => {
@@ -59,9 +59,9 @@ describe("DT-20261202-calc-value copy (D1, N3, N4, C2, MU12, MU15, MU24)", () =>
     for (const s of samples) {
       expect(checkCustomerText(s).issues, s).toEqual([]);
     }
-    expect(pointsEgpAr(200, 0.1)).toBe("٢٠٠ نقطة · ٢٠ جنيه");
-    expect(pointsEgpAr(25_000, 0.1)).toBe("٢٥٬٠٠٠ نقطة · ٢٬٥٠٠ جنيه");
-    expect(targetResultAr(214, 21.4)).toBe("حوالي ٢١٤ نقطة · ٢١٫٤ جنيه لطلب زي ده");
+    expect(pointsEgpAr(200, 0.1)).toBe("٢٠٠\u00A0نقطة · ٢٠\u00A0جنيه");
+    expect(pointsEgpAr(25_000, 0.1)).toBe("٢٥٬٠٠٠\u00A0نقطة · ٢٬٥٠٠\u00A0جنيه");
+    expect(targetResultAr(214, 21.4)).toBe("حوالي ٢١٤\u00A0نقطة · ٢١٫٤\u00A0جنيه لطلب زي ده");
     expect(rowAr(3_636, noun("تعليق"), 5_000)).toBe("٣٬٦٣٦ تعليقًا");
     expect(rowAr(5_000, noun("تعليق"), 5_000)).toBe("٥٬٠٠٠ (أقصى عدد في الطلب الواحد)");
   });
