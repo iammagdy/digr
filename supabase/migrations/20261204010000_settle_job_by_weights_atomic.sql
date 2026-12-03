@@ -6,7 +6,8 @@
 --     never above the one-unit charge, the hold or the cap; equal to it on a full delivery. Locks, status checks, idempotency, release-first, the rel_/chg_ ids and notes are the same lines.
 -- (b) CREATE OR REPLACE finalize_agent_delivery_atomic: the 20261122010000 body with ONE new branch (marked) and one more ELSIF in the settle call. Quote weights + a stated `stage_billable` → (a), only
 --     when the weighted charge is LOWER than the one-unit charge; otherwise settle_job_atomic exactly as before (a full delivery is byte-identical to main).
---     A quote without weights, or a delivery without `stage_billable` (a worker from before), settles on the one unit exactly as before: never refused. A stated split that is not exact → refused before any write.
+--     A quote without weights settles on the one unit exactly as before. A delivery without `stage_billable` (a manifest of a worker from before) under a quote with weights: when every delivered row is billed
+--     the split is the file's counts (fix 1); otherwise the one unit. Neither is ever refused. A stated split that is not exact → refused before any write.
 --
 -- Idempotent (CREATE OR REPLACE, REVOKE/GRANT), forward-only, no data rewritten: no table, column or row changes. NOT APPLIED by the team: the owner applies it BEFORE the TS deploy (TS without it = one unit, safe).
 -- Rollback: re-run the finalize_agent_delivery_atomic function of 20261122010000 as CREATE OR REPLACE, then DROP FUNCTION public.settle_job_by_weights_atomic(text, jsonb, numeric, text). No ledger row is touched.
@@ -316,6 +317,13 @@ BEGIN
       -- (The worker states the split only when it lowers the charge, so a full delivery keeps the manifest, the functions and the ledger rows of before.)
       v_weights := ctx.quote_item -> 'stageWeights';
       v_split := p_delivery -> 'stage_billable';
+      -- fix 1: a delivery that does not state the split (a manifest of a worker from before it) under a quote sealed with weights is still settled by weight when the split is certain: every delivered row
+      -- billed (billable = physical), so each stage's billable rows are its rows in the file. Counts that are not all weighted stages with whole numbers leave it on the one unit (never refused).
+      IF v_split IS NULL AND v_billed = v_count AND jsonb_typeof(v_weights) = 'object' AND jsonb_typeof(p_delivery -> 'counts') = 'object'
+         AND NOT EXISTS (SELECT 1 FROM jsonb_each_text(p_delivery -> 'counts') e WHERE NOT (v_weights ? e.key) OR e.value IS NULL OR e.value !~ '^[0-9]{1,5}$')
+         AND (SELECT COALESCE(sum(e.value::integer), 0) FROM jsonb_each_text(p_delivery -> 'counts') e) = v_billed THEN
+        v_split := p_delivery -> 'counts';
+      END IF;
       IF v_price IS NULL AND v_billed > 0 AND jsonb_typeof(v_weights) = 'object' AND jsonb_typeof(v_split) = 'object' THEN
         IF (SELECT count(*) FROM jsonb_each(v_weights)) >= 2
            AND NOT EXISTS (SELECT 1 FROM jsonb_each(v_weights) e WHERE NOT COALESCE(jsonb_typeof(e.value) = 'object'

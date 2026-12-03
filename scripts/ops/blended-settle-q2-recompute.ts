@@ -10,7 +10,7 @@
  *
  * `fair` is the per-stage charge (never above what was charged under the one unit). When the file shows rows that were delivered but not billed (people without the asked contact), the split of those rows
  * between the stages is not in the workbook: they are taken from the cheapest contact stage first, so `fair` is an UPPER bound and `over_points` a LOWER bound; both are then written with «<=» / «>=».
- * A mission that cannot be computed (no workbook, a stage not found in it, a card with one delivered stage, an estimated people group or a price from before the one rule) prints empty fair / over_points;
+ * A mission that cannot be computed (no workbook, a stage not found in it, two delivered stages with the same title (ambiguous: skipped, never guessed), a card with one delivered stage, an estimated people group or a price from before the one rule) prints empty fair / over_points;
  * the reasons are counted on stderr (no id there).
  */
 import { readFileSync } from "node:fs";
@@ -23,21 +23,30 @@ import { planStageWeights, weightedSettlementCharge, type StageWeights } from ".
 
 export type Recompute =
   | { ok: true; charged: number; fair: number; over: number; bound: boolean }
-  | { ok: false; charged: number | null; reason: "no_weights" | "no_workbook" | "stage_not_in_workbook" | "billed_above_file" | "unbilled_not_placeable" | "no_job" };
+  | { ok: false; charged: number | null; reason: "no_weights" | "no_workbook" | "stage_not_in_workbook" | "ambiguous_stage_titles" | "billed_above_file" | "unbilled_not_placeable" | "no_job" };
 
-/** The delivered rows of each delivered stage, read from the workbook's first sheet (one row per stage: title, sheet, count) or, failing that, one data sheet per delivered stage in plan order. */
-export async function stageCountsFromWorkbook(xlsx: Buffer, plan: Pick<PricedPlan, "stages">): Promise<Record<string, number> | null> {
+/**
+ * The delivered rows of each delivered stage, read from the workbook's first sheet (one row per stage: title, sheet, count) or, failing that, one data sheet per delivered stage in plan order.
+ * "ambiguous" (the mission is skipped, never guessed): two delivered stages share a title, or the summary lists a delivered stage's title twice.
+ */
+export async function stageCountsFromWorkbook(xlsx: Buffer, plan: Pick<PricedPlan, "stages">): Promise<Record<string, number> | "ambiguous" | null> {
   const wb = new ExcelJS.Workbook();
   try { await wb.xlsx.load(xlsx as unknown as ArrayBuffer); } catch { return null; }
   const delivered = plan.stages.filter((stage) => stage.deliver);
+  if (new Set(delivered.map((stage) => stage.title_ar)).size !== delivered.length) return "ambiguous";
   const summary = wb.worksheets[0]?.name === SUMMARY_SHEET_AR ? wb.worksheets[0] : undefined;
   if (summary) {
     const byTitle = new Map<string, number>();
+    const seen = new Map<string, number>();
     summary.eachRow((row) => {
       const title = row.getCell(1).value;
       const count = row.getCell(3).value;
-      if (typeof title === "string" && typeof count === "number" && Number.isInteger(count) && count >= 0 && !byTitle.has(title)) byTitle.set(title, count);
+      if (!(typeof title === "string" && typeof count === "number" && Number.isInteger(count) && count >= 0)) return;
+      // a stage row (title, sheet, a whole count); the later sections of the sheet repeat titles without a count
+      seen.set(title, (seen.get(title) ?? 0) + 1);
+      if (!byTitle.has(title)) byTitle.set(title, count);
     });
+    if (delivered.some((stage) => (seen.get(stage.title_ar) ?? 0) > 1)) return "ambiguous";
     if (delivered.every((stage) => byTitle.has(stage.title_ar))) return Object.fromEntries(delivered.map((stage) => [stage.key, byTitle.get(stage.title_ar)!]));
   }
   const data = wb.worksheets.slice(summary ? 1 : 0);
@@ -50,10 +59,11 @@ export async function stageCountsFromWorkbook(xlsx: Buffer, plan: Pick<PricedPla
 }
 
 /** The per-stage charge of one settled mission. `billed` is the job's delivered_units (the billable rows the one unit was charged on). */
-export function recompute(plan: PricedPlan, counts: Record<string, number> | null, job: { unit_price: number; reserved_credits: number; charged_credits: number; delivered_units: number }): Recompute {
+export function recompute(plan: PricedPlan, counts: Record<string, number> | "ambiguous" | null, job: { unit_price: number; reserved_credits: number; charged_credits: number; delivered_units: number }): Recompute {
   const charged = Number(job.charged_credits);
   const weights: StageWeights | null = planStageWeights(plan);
   if (!weights) return { ok: false, charged, reason: "no_weights" };
+  if (counts === "ambiguous") return { ok: false, charged, reason: "ambiguous_stage_titles" };
   if (!counts) return { ok: false, charged, reason: "stage_not_in_workbook" };
   const billable: Record<string, number> = Object.fromEntries(Object.keys(weights).map((key) => [key, Math.max(0, Math.floor(counts[key] ?? 0))]));
   let gap = Object.values(billable).reduce((n, v) => n + v, 0) - Math.max(0, Math.floor(job.delivered_units));

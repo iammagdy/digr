@@ -341,22 +341,28 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
     const billed = binding?.billable_units ?? 0;
     // the weighted branch of 20261204010000 (skipped on a database without it: `withoutWeightedSettlement`, the one-unit path as before)
     const quote = [...quotes.values()].find((q) => quoteJobId(q.id) === job.id);
+    // fix 1: no stated split + every delivered row billed + counts of weighted stages only, summing to the billed rows → the split is the counts (never refused)
+    const quoteWeights = quote?.items[0]?.stageWeights as Record<string, unknown> | undefined;
+    const counts = binding?.counts as Record<string, unknown> | undefined;
+    const stageBillable = binding?.stage_billable ?? (binding && billed === binding.physical_units && quoteWeights && typeof quoteWeights === "object" && counts && typeof counts === "object"
+      && Object.entries(counts).every(([k, v]) => Object.hasOwn(quoteWeights, k) && /^[0-9]{1,5}$/.test(String(v)))
+      && Object.values(counts).reduce((n: number, v) => n + Number(v), 0) === billed ? counts : undefined);
     const weights = !options.withoutWeightedSettlement && !release && billed > 0 && !binding.stage_units && !quote?.items[0]?.stageUnitsPoints
-      && typeof binding.stage_billable === "object" && binding.stage_billable !== null && !Array.isArray(binding.stage_billable) ? weightsOf(quote?.items[0]) : null;
+      && typeof stageBillable === "object" && stageBillable !== null && !Array.isArray(stageBillable) ? weightsOf(quote?.items[0]) : null;
     let weighted = weights !== null && weights.sold === job.target_volume_max && Math.abs(Math.round(job.unit_price * 1_000_000) - job.unit_price * 1_000_000) <= 1e-6;
     if (weighted) {
-      const split = Object.entries(binding.stage_billable as Record<string, unknown>);
+      const split = Object.entries(stageBillable as Record<string, unknown>);
       if (split.some(([k, v]) => !weights!.byKey.has(k) || !/^[0-9]{1,5}$/.test(String(v)) || Number(v) > Number(binding.counts?.[k] ?? 0))
         || split.reduce((n, [, v]) => n + Number(v), 0) !== billed) return no("invalid_stage_counts");
       // only a LOWER charge goes the weighted way (else settle_job_atomic, as before)
       const unitMicro = Math.round(job.unit_price * 1_000_000);
-      weighted = weightedMicroCharge(weights!, binding.stage_billable, unitMicro) < (BigInt(billed) * BigInt(unitMicro) + BigInt(999_999)) / BigInt(1_000_000);
+      weighted = weightedMicroCharge(weights!, stageBillable, unitMicro) < (BigInt(billed) * BigInt(unitMicro) + BigInt(999_999)) / BigInt(1_000_000);
     }
     try {
       if (!release) run("complete_chunk", { p_job_id: job.id, p_expected_step: 0, p_new_cursor: "completed", p_new_delivered_units: billed, p_cost_usd: Number(binding.cost_usd) });
       const result = billed > 0
         ? run(binding.stage_units ? "settle_job_by_stage_atomic" : weighted ? "settle_job_by_weights_atomic" : "settle_job_atomic", {
-          p_job_id: job.id, ...(binding.stage_units ? { p_units: binding.stage_units } : weighted ? { p_units: binding.stage_billable } : {}), p_points_cap: 25000, p_result_file_id: binding.csv_path,
+          p_job_id: job.id, ...(binding.stage_units ? { p_units: binding.stage_units } : weighted ? { p_units: stageBillable } : {}), p_points_cap: 25000, p_result_file_id: binding.csv_path,
         })
         : run("release_job_atomic", { p_job_id: job.id, p_error_message: binding?.release_reason ?? "تعذّر حفظ ملفات النتيجة، فعاد الحجز المؤقت كاملًا.", p_force: true });
       const charged = result.charged_credits ?? 0;

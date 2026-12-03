@@ -17,21 +17,23 @@ Every approved agent card was charged **one blended unit × billable rows**. Whe
   - `agent/src/missionSettlement.ts` adds `stage_billable` = rows in the file − rows not billed, per stage.
     - It is added **only when the weights lower the charge**. A full delivery keeps main's manifest byte for byte.
     - The split must add up to the billed rows, or the delivery is refused with `binding_mismatch`.
-  - **Deploy-safe:** a manifest stored without `stage_billable` is prepared again without it, so a delivery in flight never mismatches.
+  - **A manifest from before the split (fix 1).** A v1 manifest stored without `stage_billable` while the weights lower the charge:
+    - never bound → the worker writes and binds `settlement/v1-split.json` (the same delivery with its split), so the quote's weights apply. `v1.json` is left as it is.
+    - already bound (sealed) → read as bound; SQL takes the split from the file's `counts` when every delivered row was billed. With rows not billed, the split is not certain, so it stays on the one unit (residual case; it needs an old worker that bound under a quote with weights).
 - **S, SQL:** `supabase/migrations/20261204010000_settle_job_by_weights_atomic.sql`.
   - **New `settle_job_by_weights_atomic`.** It is `settle_job_by_stage_atomic` with one change: the weights come from the accepted quote and the caller sends only the counts.
     - Charge = `LEAST(ceil(unit × D × Σn·w / Σrows·w), ceil(billed × unit), hold, cap)`. This is exact integer division in millionths, with no float.
   - **`CREATE OR REPLACE finalize_agent_delivery_atomic`.** It is the 20261122010000 body with one branch:
     - Quote weights + a valid split + a lower charge → the new function.
+    - No split stated, quote weights, every delivered row billed and `counts` of weighted stages only → the split is `counts` (fix 1).
     - Anything else → `settle_job_atomic` as before. Missing or bad weights, or a missing split, are never refused.
     - A stated split that is not exact (unknown stage, not whole, above the file, wrong sum) → `invalid_stage_counts` before any write.
   - Idempotent and forward-only: no table, column or row changes.
-- **G, the worker guard:** `agent/src/runMission.ts` `runExecution`.
-  - Condition: the job's delivery has not started and its card uses an endpoint in the catalog's `withdrawnIds`.
-  - Effect: nothing is called and nothing saved is delivered.
-    - An empty delivery releases the whole hold, with 0 charged.
-    - The customer gets the existing re-plan line.
-  - A delivery already bound stays sealed.
+- **G, the worker guard:** `agent/src/runMission.ts` `runExecution`, when the card uses an endpoint in the catalog's `withdrawnIds`. It is computed before any resume.
+  - Delivery not started: nothing is called and nothing saved is delivered. An empty delivery releases the whole hold, with 0 charged.
+  - **Every resume path (fix 1):** `resumeExecutionDelivery` (the first run and the error recovery) passes `releaseUnbound` to `advanceMissionDelivery`. A delivery with no bound snapshot (only a candidate, or a manifest written but never bound) is reported `unreadable binding_mismatch`; the journal's next claim is `release_unsettled`, and finalize releases the whole hold, 0 charged, nothing published.
+  - A delivery already bound stays sealed and settles as bound. A receipt replays.
+  - The customer gets the existing re-plan line.
   - The check is generic (`catalogPriceGuard.ts` `planUsesWithdrawnEndpoint`, already on main). No id is listed in src.
 
 ## Numbers (fixture; TS fake and PostgreSQL agree)
@@ -69,13 +71,14 @@ G reuses `planUsesWithdrawnEndpoint` from `catalogPriceGuard.ts`, which came to 
 Q1 spread the rows that were not billed over every stage (`counts × billable / physical`). On the most common flow, companies + people with few billable people, the not-billed rows are all people, so Q1's fair charge came out equal to the one-unit charge. Example: g1, 5 + 10 rows with 5 billable; Q1 gives fair 745 = charged, while the correct fair charge is 349.
 `/srv/diger-team/architect/work/DT-20261203-blended-settle-Q1b.sql` (Q1b) fixes this:
 - it takes the not-billed rows from the person-level contact stages first (contact steps without `level`), the cheapest weight first;
-- its weight includes the depth cost and the names step.
-On a throwaway PostgreSQL:
+- its weight is the production rule: (depth cost + contact steps + names step) / yield (fix 1: the whole sum is divided by the yield; r0 divided only the depth cost).
+On a throwaway PostgreSQL, against the production functions:
 - Q1b flags g1 and g2 (745 → 349) and HoCR's 10 + 0 card (1,665 → 564);
-- it does not flag a full delivery or a short cheap stage;
-- Q1 flags only HoCR's card.
+- HoCR's yield example (live 0.00894 + contact 0.01 at yield 0.5, other 0.049): 2,461 → 2,155, the production number (Q1b r0 gave 1,807); two more yield cards also equal production (3,445 → 3,262; 4,674 → 4,097);
+- it does not flag a full delivery or a short cheap stage.
+The operator script uses the production functions directly. It skips a mission whose delivered stages share a title (`ambiguous_stage_titles`), never guessing a count.
 
 ## Tests
-- `tests/dt-20261203-blended-settle.test.ts`: W, D, S on the money fake; G; M1–M11; C1–C4; the operator script's arithmetic.
-- `tests/sql/dt-20261203-blended-settle.local-pg.test.ts`: the real migration on the PostgreSQL replica. It covers M1–M7, M9, C1, C2, C4, the settle function's own refusals, idempotence, grants and rollback.
-- Each of the 6 mutants turns its named test red (see the handoff's MUST-PASS.log).
+- `tests/dt-20261203-blended-settle.test.ts`: W, D, S on the money fake; G; M1–M11; C1, C2, C4; fix 1 R1–R5 with re-resume; the operator script's arithmetic.
+- `tests/sql/dt-20261203-blended-settle.local-pg.test.ts`: the real migration on the PostgreSQL replica. It covers M1–M7, M9, C1, C2, C4, R1 (the forced-release journal sequence), R2, the settle function's own refusals, idempotence, grants and rollback.
+- Each of the 8 mutants turns its named test red (see the handoff's MUST-PASS.log).

@@ -177,31 +177,6 @@ describe("D + S the worker states each stage's billable rows; the settlement cha
     expect(d.receipt).toMatchObject({ kind: "settled", charged_credits: 1665 });
   });
 
-  it("C3 a manifest stored by a worker from before (no stage_billable) is read without a mismatch and settles on the one unit", async () => {
-    const w = await world(MIXED);
-    const output = await buildMissionFiles(MIXED, { companies: rows("c", 10), similar: [] });
-    const realPut = w.store.putNewStrict.bind(w.store);
-    const realRead = w.store.getFileBytes.bind(w.store);
-    let oldWorker = true;
-    w.store.putNewStrict = async (id, path, body, type) => {
-      if (!(oldWorker && path === "settlement/v1.json")) return realPut(id, path, body, type);
-      const { stage_billable: _drop, ...old } = JSON.parse(String(body));
-      return realPut(id, path, JSON.stringify(old), type);
-    };
-    let manifestReads = 0;
-    w.store.getFileBytes = async (id, path) => {
-      if (oldWorker && path === "settlement/v1.json" && ++manifestReads === 2) throw new Error("the old worker stopped here");
-      return realRead(id, path);
-    };
-    expect(await advanceMissionDelivery(w.deps("first"), w.record(), async () => ({ workbook: output, notes: NOTES }))).toBe("parked");
-    oldWorker = false;
-    vi.setSystemTime(START + 15_001);
-    const next = await w.store.claimMission("second", 120);
-    const result = await advanceMissionDelivery(w.deps("second"), next!);
-    expect(result).toMatchObject({ receipt: { kind: "settled", charged_credits: 1665, billable_units: 10 } });
-    expect(JSON.parse((await w.store.getFileBytes(MISSION, "settlement/v1.json"))!.toString("utf8"))).not.toHaveProperty("stage_billable");
-  });
-
   it("C4 the split is never guessed: a counted stage the weights do not know, or a sum that is not the billed rows, has no split (the delivery is refused as binding_mismatch)", () => {
     const weights = planStageWeights(MIXED)!;
     expect(stageBillableOf(weights, { companies: 10 }, {}, 10)).toEqual({ companies: 10, similar: 0 });
@@ -257,6 +232,127 @@ describe("G the worker never executes an approved job whose card depends on a wi
   });
 });
 
+describe("fix 1 (HoCR Gate 1+2 r1 P0): every resume path runs the withdrawal guard first; a resumed or legacy manifest under a quote with weights is settled by weight", () => {
+  const catalogWith = (withdrawn: string[]) => ({ byId: new Map(), endpoints: [], withdrawnIds: new Set(withdrawn) }) as unknown as RunnerDeps["catalog"];
+  /**
+   * HoCR's interruption: a first worker builds the 10 + 0 delivery, saves its candidate and writes settlement/v1.json, then stops. `legacy`: the manifest is the one of a worker from before the split (no
+   * stage_billable, otherwise the same bytes). `at`: "before_bind" = the second read of v1.json fails (the snapshot never bound); "after_bind" = the snapshot is bound and the publication fails (a sealed delivery).
+   * Then a second worker claims the mission and runs the real runExecution.
+   */
+  async function interrupted(options: { oldQuote?: boolean; legacy: boolean; at: "before_bind" | "after_bind" }) {
+    vi.setSystemTime(START);
+    const w = await world(MIXED, { oldQuote: options.oldQuote });
+    const output = await buildMissionFiles(MIXED, { companies: rows("c", 10), similar: [] });
+    const realRead = w.store.getFileBytes.bind(w.store);
+    const realPublish = w.store.publishResult.bind(w.store);
+    let first = true;
+    let manifestReads = 0;
+    w.store.getFileBytes = async (id, path) => {
+      if (first && options.at === "before_bind" && path === "settlement/v1.json" && ++manifestReads === 2) throw new Error("the first worker stopped here");
+      return realRead(id, path);
+    };
+    w.store.publishResult = async (args) => {
+      if (first && options.at === "after_bind") throw new Error("the first worker stopped here");
+      return realPublish(args);
+    };
+    // a worker from before the split writes the same manifest without it: here, the first worker is shown no unit price, so the weights never lower its charge and it states no split
+    const firstRecord = options.legacy ? { ...w.record(), unit_price_points: 0 } : w.record();
+    expect(await advanceMissionDelivery(w.deps("first"), firstRecord, async () => ({ workbook: output, notes: NOTES }))).toBe("parked");
+    first = false;
+    const journal = w.money.attempts.get(w.approved.jobId);
+    expect(Boolean(journal?.candidate)).toBe(true);
+    expect(Boolean(journal?.delivery)).toBe(options.at === "after_bind");
+    const stored = JSON.parse((await w.store.getFileBytes(MISSION, "settlement/v1.json"))!.toString("utf8"));
+    expect(Object.hasOwn(stored, "stage_billable")).toBe(!options.legacy);
+    vi.setSystemTime(START + 15_001);
+    const resume = async (withdrawn: string[]) => {
+      const next = await w.store.claimMission("second", 120);
+      await runExecution(w.deps("second", { catalog: catalogWith(withdrawn) }), next!);
+    };
+    return { ...w, resume };
+  }
+  const moneyCalls = (w: { money: { calls: { name: string }[] } }) => w.money.calls.map((call) => call.name).filter((name) => /^(settle_|release_job)/.test(name));
+
+  it.each([
+    ["the old quote (HoCR's exact case)", true],
+    ["a quote with weights", false],
+  ] as const)("R1 %s, a legacy manifest written but never bound, the stage withdrawn: 0 charged, the whole hold released, nothing called or published", async (_name, oldQuote) => {
+    const w = await interrupted({ oldQuote, legacy: true, at: "before_bind" });
+    await w.resume([DEAD]);
+    expect(w.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830]]);
+    expect(moneyCalls(w)).toEqual(["release_job_atomic"]);
+    expect(w.money.balance()).toBe(10_000);
+    expect(w.provider).not.toHaveBeenCalled();
+    expect(w.model).not.toHaveBeenCalled();
+    expect(w.store.published).toHaveLength(0);
+    expect(w.store.events.some((e) => e.kind === "result" && e.message_ar === PLAN_CHANGED_AR)).toBe(true);
+    // idempotent re-resume: the receipt replays, nothing more is written
+    vi.setSystemTime(START + 600_000);
+    w.store.missions.set(MISSION, { ...w.store.missions.get(MISSION)!, status: "executing", worker_id: "third" });
+    await runExecution(w.deps("third", { catalog: catalogWith([DEAD]) }), w.record());
+    expect(w.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830]]);
+    expect(moneyCalls(w)).toEqual(["release_job_atomic"]);
+  });
+
+  it("R1 a new manifest (split stated) written but never bound, the stage withdrawn: also released whole", async () => {
+    const w = await interrupted({ legacy: false, at: "before_bind" });
+    await w.resume([DEAD]);
+    expect(w.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830]]);
+  });
+
+  it("R2 the same interruption, no withdrawn id, mixed partial delivery: settled by the quote's weights → 564, not 1,665; the old v1.json is left as it is", async () => {
+    const w = await interrupted({ legacy: true, at: "before_bind" });
+    await w.resume([]);
+    expect(w.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830], ["chg_", -564]]);
+    expect(moneyCalls(w)).toEqual(["settle_job_by_weights_atomic"]);
+    expect(JSON.parse((await w.store.getFileBytes(MISSION, "settlement/v1.json"))!.toString("utf8"))).not.toHaveProperty("stage_billable");
+    expect(JSON.parse((await w.store.getFileBytes(MISSION, "settlement/v1-split.json"))!.toString("utf8")).stage_billable).toEqual({ companies: 10, similar: 0 });
+    expect(w.provider).not.toHaveBeenCalled();
+    // idempotent re-resume: no second charge
+    vi.setSystemTime(START + 600_000);
+    w.store.missions.set(MISSION, { ...w.store.missions.get(MISSION)!, status: "executing", worker_id: "third" });
+    await runExecution(w.deps("third", { catalog: catalogWith([]) }), w.record());
+    expect(w.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830], ["chg_", -564]]);
+  });
+
+  it("R2 a legacy manifest already BOUND (sealed) under a quote with weights: the database takes the split from the file's counts (all rows billed) → 564; an old quote stays on the one unit (1,665)", async () => {
+    const w = await interrupted({ legacy: true, at: "after_bind" });
+    await w.resume([]);
+    expect(w.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830], ["chg_", -564]]);
+    expect(await w.store.getFileBytes(MISSION, "settlement/v1-split.json")).toBeFalsy();
+    const old = await interrupted({ oldQuote: true, legacy: true, at: "after_bind" });
+    await old.resume([]);
+    expect(old.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830], ["chg_", -1665]]);
+  });
+
+  it("R3 no journal, rows saved, the stage withdrawn: 3,830 released, 0 calls (M10's case through the reordered guard)", async () => {
+    const w = await world(MIXED);
+    const items = await ItemStore.open(w.store, MISSION);
+    await items.commit(rows("c", 10).map((row) => ({ t: "item" as const, stage: "companies", id: row.id, state: "accepted" as const, by: "rule" as const, row })));
+    await runExecution(w.deps("first", { catalog: catalogWith([DEAD]) }), w.record());
+    expect(w.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830]]);
+    expect(w.provider).not.toHaveBeenCalled();
+    expect(w.model).not.toHaveBeenCalled();
+  });
+
+  it("R4 CONTROL a weighted delivery already bound (sealed), the stage withdrawn afterwards: it is settled as bound → 564, once", async () => {
+    const w = await interrupted({ legacy: false, at: "after_bind" });
+    await w.resume([DEAD]);
+    expect(w.jobLedger()).toEqual([["res_", -3830], ["rel_", 3830], ["chg_", -564]]);
+    expect(moneyCalls(w)).toEqual(["settle_job_by_weights_atomic"]);
+    expect(w.store.published).toHaveLength(1);
+  });
+
+  it("R5 a full delivery whose v1 manifest is the legacy one (no split): main's path and charge (3,330), the database derives no lower split", async () => {
+    const w = await world(MIXED);
+    const output = await buildMissionFiles(MIXED, { companies: rows("c", 10), similar: rows("s", 10) });
+    const result = await advanceMissionDelivery(w.deps("first"), w.record(), async () => ({ workbook: output, notes: NOTES }));
+    expect(result).toMatchObject({ receipt: { charged_credits: 3330 } });
+    expect(moneyCalls(w)).toEqual(["settle_job_atomic"]);
+    expect(await w.store.getFileBytes(MISSION, "settlement/v1-split.json")).toBeFalsy();
+  });
+});
+
 it("the hold, the cap and nothing delivered (the TS mirror of the SQL)", () => {
   const weights = planStageWeights(MIXED)!;
   const charge = (billable: Record<string, number>, reservedPoints = 3830, capPoints?: number) => weightedSettlementCharge({ unitPricePoints: 166.485, weights, billable, reservedPoints, capPoints });
@@ -279,6 +375,26 @@ describe("the read-only Q2 operator script (scripts/ops/blended-settle-q2-recomp
     expect(recompute(MIXED, await stageCountsFromWorkbook(full.xlsx, MIXED), { unit_price: 166.485, reserved_credits: 3830, charged_credits: 3330, delivered_units: 20 })).toMatchObject({ fair: 3330, over: 0 });
     expect(recompute(SINGLE, { companies: 10 }, { unit_price: 56.32, reserved_credits: 648, charged_credits: 564, delivered_units: 10 })).toMatchObject({ ok: false, reason: "no_weights" });
     expect(csvLine("msn_y", { ok: false, charged: 564, reason: "no_weights" })).toBe("msn_y,564,,");
+  });
+
+  it("fix 1: the production rule with a yield and a contact step, (depth + contacts + names) / yield: HoCR's example → fair 2,155 (not Q1b-r0's 1,807) of 2,461", async () => {
+    const { recompute } = await import("../scripts/ops/blended-settle-q2-recompute");
+    const stages = [{ ...stage("companies", LIVE, 10, 0.00894), yield_share: 0.5 }, stage("similar", DEAD, 10, 0.049)] as PricedStage[];
+    const steps = [{ kind: "email", stage_key: "companies", column_key: "email", status_key: "email_status", per_person_usd: 0.01 }] as unknown as NonNullable<PricedPlan["contact_steps"]>;
+    const plan = { summary_ar: "y", stages, contact_steps: steps, price: priceMissionByCode(stagePriceInputs(stages, steps)) } as PricedPlan;
+    expect(plan.price.unitPricePoints).toBe(246.07);
+    expect(recompute(plan, { companies: 10, similar: 0 }, { unit_price: 246.07, reserved_credits: plan.price.reservePoints, charged_credits: 2461, delivered_units: 10 })).toEqual({ ok: true, charged: 2461, fair: 2155, over: 306, bound: false });
+  });
+
+  it("fix 1: a workbook whose delivered stages share a title is skipped (ambiguous), never counted by the first title", async () => {
+    const { recompute, stageCountsFromWorkbook, csvLine } = await import("../scripts/ops/blended-settle-q2-recompute");
+    const twins = card([stage("companies", LIVE, 10, 0.00894), { ...stage("similar", DEAD, 10, 0.049), title_ar: "الشركات" } as PricedStage]);
+    const file = await buildMissionFiles(twins, { companies: rows("c", 10), similar: rows("s", 3) });
+    const counts = await stageCountsFromWorkbook(file.xlsx, twins);
+    expect(counts).toBe("ambiguous");
+    const r = recompute(twins, counts, { unit_price: twins.price.unitPricePoints, reserved_credits: twins.price.reservePoints, charged_credits: 2165, delivered_units: 13 });
+    expect(r).toMatchObject({ ok: false, reason: "ambiguous_stage_titles" });
+    expect(csvLine("m", r)).toBe("m,2165,,");
   });
 
   it("rows delivered but not billed are taken from the cheapest contact stage first: fair is an upper bound, marked «<=» / «>=»", async () => {

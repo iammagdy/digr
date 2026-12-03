@@ -1566,10 +1566,12 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
     await store.addEvent(mission.id, { kind: "result", message_ar: MISSION_NOT_STARTED_AR });
     return;
   }
+  // A WITHDRAWN TOOL (DT-20261203-blended-settle G + fix 1): an approved job whose card still depends on an endpoint the catalog withdrew is never executed or delivered, on a first run, a retry or a resume.
+  // A delivery that was started but never bound is released whole by the resume itself; a bound delivery (sealed) and a receipt resume as they are
+  const withdrawn = usesWithdrawnTool(deps, plan);
   if (await resumeExecutionDelivery(deps, mission, plan, reserve)) return;
-  // A WITHDRAWN TOOL (DT-20261203-blended-settle G): an approved job whose card still depends on an endpoint the catalog withdrew is never executed, on a first run or a retry. Its delivery has not started
-  // (a bound delivery was resumed above, sealed): nothing is called and nothing saved before is delivered; the hold comes back whole through the existing settlement and the customer is asked to plan again
-  if (planUsesWithdrawnEndpoint(plan, deps.catalog?.withdrawnIds ?? new Set())) {
+  // not started: nothing is called and nothing saved before is delivered; the hold comes back whole through the existing settlement and the customer is asked to plan again
+  if (withdrawn) {
     await store.addEvent(mission.id, { kind: "result", message_ar: PLAN_CHANGED_AR });
     await settleExecution(deps, mission, plan, reserve, { llm: Number(mission.execution_llm_usd ?? 0), executionTregUsd: Number(mission.execution_treg_usd ?? 0), summary: null, outputError: "admin: withdrawn_endpoint", releaseOnly: true });
     return;
@@ -1969,6 +1971,8 @@ async function acknowledgeDelivery(deps: RunnerDeps, mission: MissionRecord, pla
 }
 
 /** Returns false only once the database proves that finalization has never started. */
+const usesWithdrawnTool = (deps: RunnerDeps, plan: PricedPlan): boolean => planUsesWithdrawnEndpoint(plan, deps.catalog?.withdrawnIds ?? new Set());
+
 async function resumeExecutionDelivery(deps: RunnerDeps, mission: MissionRecord, plan: PricedPlan, reserve: number): Promise<boolean> {
   const status = await inspectMissionDelivery(deps, mission);
   if (status.kind === "not_started") return false;
@@ -1976,7 +1980,9 @@ async function resumeExecutionDelivery(deps: RunnerDeps, mission: MissionRecord,
     if (status.error === "unbound_money") await markDeliveryPending(deps, mission, plan);
     return true;
   }
-  const result = status.kind === "receipt" ? status : await advanceMissionDelivery(deps, mission);
+  const withdrawn = status.kind !== "receipt" && usesWithdrawnTool(deps, plan);
+  if (withdrawn) await deps.store.addEvent(mission.id, { kind: "result", message_ar: PLAN_CHANGED_AR }).catch(() => undefined);
+  const result = status.kind === "receipt" ? status : await advanceMissionDelivery(deps, mission, undefined, { releaseUnbound: withdrawn });
   if (result === "exhausted") await markDeliveryPending(deps, mission, plan);
   else if (result !== "parked") await acknowledgeDelivery(deps, mission, plan, reserve, result.receipt);
   return true;
@@ -2189,7 +2195,7 @@ export async function recoverFromError(deps: RunnerDeps, mission: MissionRecord,
     if (!plan || !fresh.job_id || !(reserve > 0) || !(unit > 0)) return;
     if (await resumeExecutionDelivery(deps, fresh, plan, reserve)) return;
     if (await requeue(deps, fresh, "approved", { error: message }, "error")) return;
-    await settleExecution(deps, fresh, plan, reserve, { llm: Number(fresh.execution_llm_usd ?? 0), executionTregUsd: Number(fresh.execution_treg_usd ?? 0), summary: null, outputError: message });
+    await settleExecution(deps, fresh, plan, reserve, { llm: Number(fresh.execution_llm_usd ?? 0), executionTregUsd: Number(fresh.execution_treg_usd ?? 0), summary: null, outputError: message, ...(usesWithdrawnTool(deps, plan) ? { releaseOnly: true } : {}) });
   } catch (e) {
     deps.log?.(`recovery_failed ${mission.id} ${shortError(e).slice(0, 120)}`);
   }

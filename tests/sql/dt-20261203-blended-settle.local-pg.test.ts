@@ -149,9 +149,33 @@ describe.skipIf(!replicaAvailable())("DT-20261203-blended-settle: the weighted s
     expect(await deliver(delivery(10, 0))).toMatchObject({ success: true, charged_credits: 1665 });
   });
 
-  it("C2 a new quote with an old worker's manifest (no split) → the one unit, never refused", async () => {
+  it("R2 a new quote with an old worker's manifest (no split), every row billed → the split is the file's counts: 564 by weight, never the blended 1,665", async () => {
     await seed();
-    expect(await deliver(delivery(10, 0, null))).toMatchObject({ success: true, charged_credits: 1665 });
+    expect(await deliver(delivery(10, 0, null))).toMatchObject({ success: true, charged_credits: 564 });
+    expect((await ledger()).map((row) => [row.type, row.delta])).toEqual([["charge", "-564"], ["release", "3830"], ["reserve", "-3830"]]);
+  });
+
+  it("R2 COUNTER an old worker's manifest with rows not billed (the split is not certain) → the one unit, never refused; a full one → main's 3,330", async () => {
+    await seed();
+    expect(await deliver({ ...delivery(10, 2, null), billable_units: 10 })).toMatchObject({ success: true, charged_credits: 1665 });
+    await db.reset({ extraSql: extras() });
+    await seed();
+    expect(await deliver(delivery(10, 10, null))).toMatchObject({ success: true, charged_credits: 3330 });
+  });
+
+  it("R1 the worker's forced release of an unbound delivery (fix 1): unreadable binding_mismatch → the next claim is release_unsettled → finalize releases the whole hold, 0 charged; a replay charges nothing", async () => {
+    await seed();
+    await journal("begin");
+    const first = randomUUID();
+    expect(await journal("claim", first)).toMatchObject({ kind: "attempt", mode: "verify" });
+    expect(await journal("bind_candidate", first, candidate)).toMatchObject({ kind: "bound" });
+    expect(await journal("unreadable", first, { code: "binding_mismatch" })).toMatchObject({ kind: "recorded" });
+    const second = randomUUID();
+    expect(await journal("claim", second)).toMatchObject({ kind: "attempt", mode: "release_unsettled" });
+    const release = async (trial: string) => (await db.pool.query("SELECT finalize_agent_delivery_atomic($1,$2,NULL,'release_unsettled',$3) AS answer", [mission, worker, trial])).rows[0].answer;
+    expect(await release(second)).toMatchObject({ success: true, receipt: { kind: "released", charged_credits: 0, refunded_credits: 3830 } });
+    expect(await release(second)).toMatchObject({ success: true, receipt: { kind: "released", charged_credits: 0 } });
+    expect((await ledger()).map((row) => [row.type, row.delta])).toEqual([["release", "3830"], ["reserve", "-3830"]]);
   });
 
   it("C2 weights that are not well formed → the one unit, never refused", async () => {
