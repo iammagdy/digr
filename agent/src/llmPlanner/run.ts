@@ -6,7 +6,7 @@ import { RAW_PATH, type FundedSchedule, type Gateway, type GatewayCallResult } f
 import { callTregWithAsync } from "../asyncTreg";
 import type { WebGateway } from "../webGateway";
 import { webRequestOf } from "../engine/sourceGateway";
-import { directWebEndpoints, peopleOfCompanyCapabilitiesOf } from "./catalogView";
+import { directParserEndpoints, directWebEndpoints, peopleOfCompanyCapabilitiesOf } from "./catalogView";
 import type { AgentStore, MissionRecord } from "../types";
 import type { StoredCustomerWords } from "../../../src/lib/agentMission/customerWords";
 import type { TregCatalog } from "../../../src/lib/treg/catalog";
@@ -149,7 +149,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       catalog: input.catalog,
       access: input.access,
       probe: (endpointId, params) => probeAny(input, web, endpointId, params),
-      ...((input.web || input.createWebForUnderstanding) && input.webAvailable ? { webTools: directWebEndpoints(input.webAvailable) } : {}),
+      ...((input.web || input.createWebForUnderstanding) && input.webAvailable ? { webTools: directWebEndpoints(input.webAvailable), parserTools: directParserEndpoints(input.webAvailable) } : {}),
       ...(input.createWebForUnderstanding ? {
         onUnderstanding: (u: Understanding) => { web = input.createWebForUnderstanding!(u); },
       } : {}),
