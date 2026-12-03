@@ -266,6 +266,7 @@
     {
       "name": "g2-reviews",
       "id": "contextdev.parse.g2-reviews",
+      "plannable": true,
       "provider": "contextdev",
       "platform": "g2",
       "capability": "software.reviews",
@@ -282,6 +283,7 @@
     {
       "name": "emails",
       "id": "contextdev.parse.emails",
+      "plannable": true,
       "provider": "contextdev",
       "platform": "web",
       "capability": "company.contacts",
@@ -296,6 +298,7 @@
     {
       "name": "phone-numbers",
       "id": "contextdev.parse.phone-numbers",
+      "plannable": true,
       "provider": "contextdev",
       "platform": "web",
       "capability": "company.contacts",
@@ -310,6 +313,7 @@
     {
       "name": "links",
       "id": "contextdev.parse.links",
+      "plannable": true,
       "provider": "contextdev",
       "platform": "web",
       "capability": "company.contacts",

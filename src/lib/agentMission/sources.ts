@@ -38,6 +38,8 @@ export interface ParserSpec {
   summary: string;
   /** What the parser reads from, for the admin trace. */
   note: string;
+  /** True when the catalog metadata marks this parser as one the planner may offer a model (web-sources.json `plannable`). Absent: not offered. */
+  plannable?: boolean;
 }
 
 export interface WebSourceSpec {
@@ -61,6 +63,7 @@ interface RawUrlRule {
 }
 
 interface RawParserItem {
+  plannable?: boolean;
   name: string;
   id: string;
   provider: string;
@@ -134,6 +137,7 @@ export const PARSERS: Record<ParserName, ParserSpec> = Object.fromEntries(
       params: raw.params,
       summary: raw.summary,
       note: raw.note,
+      ...(raw.plannable === true ? { plannable: true } : {}),
     },
   ])
 ) as Record<ParserName, ParserSpec>;

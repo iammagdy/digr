@@ -7,7 +7,7 @@ import { PEOPLE_OF_COMPANY_CAPABILITIES } from "../../../src/lib/agentMission/ch
 import { PHONE_CAPABILITIES } from "../../../src/lib/agentMission/peopleCheck";
 import { EMAIL_FINDER_CAPABILITIES } from "../../../src/lib/agentMission/contactSampling";
 import productionEligible from "../../../data/capabilities/production-eligible.json";
-import { WEB_SOURCES } from "../../../src/lib/agentMission/sources";
+import { CONTEXTDEV_PARSE_USD_ESTIMATE, PARSERS, WEB_SOURCES } from "../../../src/lib/agentMission/sources";
 import type { WebAvailability } from "../../../src/lib/agentMission/webAvailability";
 import { PLATFORM_AR } from "../../../src/lib/agentMission/platformLabels";
 import { getCircuitBreaker, type EndpointCircuitBreaker } from "../../../src/lib/treg/circuitBreaker";
@@ -84,10 +84,9 @@ export const usableEndpoint = (e: CatalogEndpoint, catalog: TregCatalog, access:
 export const capabilityOf = (e: CatalogEndpoint): string => (e.capability && e.capability.trim() !== "" ? e.capability : `${e.platform}.other`);
 
 /** One line per platform: the platform key and the capabilities the account may use there, with how many tools serve each. */
-export function platformIndex(catalog: TregCatalog, access: AccountAccess | null, includeFunded = false): string {
+export function platformIndex(catalog: TregCatalog, access: AccountAccess | null, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): string {
   const byPlatform = new Map<string, Map<string, number>>();
-  for (const e of catalog.endpoints) {
-    if (!usableEndpoint(e, catalog, access, includeFunded)) continue;
+  for (const e of [...catalog.endpoints.filter((x) => usableEndpoint(x, catalog, access, includeFunded)), ...extra]) {
     const caps = byPlatform.get(e.platform) ?? new Map<string, number>();
     const cap = capabilityOf(e);
     caps.set(cap, (caps.get(cap) ?? 0) + 1);
@@ -101,13 +100,13 @@ export function platformIndex(catalog: TregCatalog, access: AccountAccess | null
 const sizeOf = (m: Map<string, number>): number => [...m.values()].reduce((a, b) => a + b, 0);
 
 /** The usable capabilities of a platform (full names). */
-export function capabilitiesOf(catalog: TregCatalog, access: AccountAccess | null, platform: string, includeFunded = false): Set<string> {
-  return new Set(catalog.endpoints.filter((e) => e.platform === platform && usableEndpoint(e, catalog, access, includeFunded)).map(capabilityOf));
+export function capabilitiesOf(catalog: TregCatalog, access: AccountAccess | null, platform: string, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): Set<string> {
+  return new Set([...catalog.endpoints.filter((e) => e.platform === platform && usableEndpoint(e, catalog, access, includeFunded)), ...extra.filter((e) => e.platform === platform)].map(capabilityOf));
 }
 
 /** The platforms the catalog serves for this account. */
-export function platformsOf(catalog: TregCatalog, access: AccountAccess | null, includeFunded = false): Set<string> {
-  return new Set(catalog.endpoints.filter((e) => usableEndpoint(e, catalog, access, includeFunded)).map((e) => e.platform));
+export function platformsOf(catalog: TregCatalog, access: AccountAccess | null, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): Set<string> {
+  return new Set([...catalog.endpoints.filter((e) => usableEndpoint(e, catalog, access, includeFunded)), ...extra].map((e) => e.platform));
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -176,6 +175,36 @@ export function directWebEndpoints(available: { firecrawl?: boolean; contextdev?
     scope: "public",
     item_fields: { title: { type: "string", example: "" }, url: { type: "string", example: "" }, description: { type: "string", example: "" } },
     item_noun_ar: (endpointMetadataOverlay as Record<string, any>)[s.id]?.item_noun_ar,
+  })) as unknown as CatalogEndpoint[];
+}
+
+/**
+ * THE PLANNABLE PAGE PARSERS (shaped from the PARSERS metadata). A parser is offered only when the catalog metadata flags it `plannable` AND the worker holds its provider's key. They are shaped like any other tool,
+ * with the capability PREFIXED by the platform (`web.company.contacts`), because the understanding check rewrites a step's capability to that form. The same list feeds the understanding's index text, its
+ * validator and the candidate list, so a parser that is offered in one is offered in all three. Price: the existing per-call estimate; nothing is priced here.
+ */
+export function directParserEndpoints(available: { firecrawl?: boolean; contextdev?: boolean } | WebAvailability | null | undefined): CatalogEndpoint[] {
+  if (!available) return [];
+  return Object.values(PARSERS).filter((p) => p.plannable === true && p.capability && Boolean((available as Record<string, boolean>)[p.provider])).map((p) => ({
+    id: p.id,
+    provider: p.provider,
+    platform: p.platform,
+    category: null,
+    capability: p.capability!.startsWith(`${p.platform}.`) ? p.capability! : `${p.platform}.${p.capability!}`,
+    name: p.name,
+    method: "POST",
+    path: "",
+    kind: "direct",
+    tier: "core",
+    async: null,
+    async_config: null,
+    summary: p.summary,
+    inputs: [{ name: "url", in: "body", type: "string", required: true, enum: null, minimum: null, maximum: null, default: null, example: null, note: p.urlHint }],
+    pagination: [],
+    cost: { unit: "call", usd: CONTEXTDEV_PARSE_USD_ESTIMATE, type: null, currency: "USD", value: null, per: null, billing_note: null, failed_or_empty_billed: null },
+    observed: { ok_rate: 0.95, hit_rate: 0.9, samples: 100 },
+    scope: "public",
+    item_noun_ar: (endpointMetadataOverlay as Record<string, any>)[p.id]?.item_noun_ar,
   })) as unknown as CatalogEndpoint[];
 }
 
@@ -256,8 +285,9 @@ export function capabilityTagsOf(e: CatalogEndpoint): string[] {
   return Array.from(set);
 }
 
-export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null, platform: string, capability: string, max = 8, options: { alsoSearch?: boolean; hasSource?: boolean; web?: ReadonlyArray<CatalogEndpoint>; circuitBreaker?: EndpointCircuitBreaker; includeFunded?: boolean } = {}): CatalogEndpoint[] {
+export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null, platform: string, capability: string, max = 8, options: { alsoSearch?: boolean; hasSource?: boolean; web?: ReadonlyArray<CatalogEndpoint>; parsers?: ReadonlyArray<CatalogEndpoint>; circuitBreaker?: EndpointCircuitBreaker; includeFunded?: boolean } = {}): CatalogEndpoint[] {
   const cb = options.circuitBreaker ?? getCircuitBreaker();
+  const parserHits = (options.parsers ?? []).filter((e) => e.platform === platform && capabilityOf(e) === capability && cb.isAvailable(e.id));
   const rank = (a: CatalogEndpoint, b: CatalogEndpoint): number => reliabilityOf(b) - reliabilityOf(a) || callUsdOf(a, catalog) - callUsdOf(b, catalog);
   const base = tregCandidatesFor(catalog, access, platform, capability, max, options);
 
@@ -269,14 +299,14 @@ export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null
   if (isSearchKind(capability)) {
     const kind = kindOf(capability);
     const others = catalog.endpoints.filter((e) => e.platform !== platform && (SEARCH_ENGINE_PLATFORMS.has(e.platform) || isSearchKind(capabilityOf(e))) && !base.includes(e) && usableEndpoint(e, catalog, access) && cb.isAvailable(e.id) && kindOf(capabilityOf(e)) === kind && isSearchKind(capabilityOf(e))).sort(rank).slice(0, 3);
-    const web = [...(options.web ?? [])];
+    const web = [...(options.web ?? []), ...parserHits];
     const mpSearch = mpEndpoints.filter((e) => !base.some((b) => b.id === e.id) && !web.some((w) => w.id === e.id));
     const extra = [...others, ...mpSearch];
     return [...base.slice(0, Math.max(3, max + 2 - (extra.length + web.length))), ...extra, ...web];
   }
 
   // Cross-provider capability tag matching: include matching endpoints across all 3 providers
-  const combined = [...base];
+  const combined = [...base, ...parserHits.filter((p) => !base.some((b) => b.id === p.id))];
   for (const mp of mpEndpoints) {
     if (!combined.some((c) => c.id === mp.id)) {
       combined.push(mp);

@@ -83,6 +83,8 @@ export interface LlmPlannerDeps {
   onProgress?: (lineAr: string) => Promise<void>;
   /** The direct web tools the worker holds a key for (catalogView `directWebEndpoints`): offered beside the catalog's tools for a web or news search. Absent: none. */
   webTools?: CatalogEndpoint[];
+  /** The plannable page parsers the worker holds a key for (catalogView `directParserEndpoints`): listed in the understanding's index, accepted by its validator, and offered as candidates. Absent: none. */
+  parserTools?: CatalogEndpoint[];
   /** Whether this planner plans what the model understood (false: the caller's other path plans it, before any paid call). Absent: always. */
   accept?: (u: Understanding) => boolean;
   /** Set up the in-run budget for sampling the accepted, validated request. */
@@ -340,7 +342,7 @@ export function askIsEarned(
   return standing.length > 0;
 }
 /** What code checks in the model's understanding: catalog names, keys, parents, numbers. The error text goes back to the model once. */
-export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: AccountAccess | null, includeFunded = false): { ok: true; value: Understanding } | { ok: false; error: string } {
+export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: AccountAccess | null, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): { ok: true; value: Understanding } | { ok: false; error: string } {
   if (!isObj(u)) return { ok: false, error: "the answer is not an object" };
   const decision = u.decision === "ask" || u.decision === "cannot" ? u.decision : "plan";
   const understanding_ar = str(u.understanding_ar);
@@ -354,7 +356,7 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
   if (decision === "cannot") return { ok: true, value: { ...base, cannot_ar: str(u.cannot_ar) || understanding_ar, steps: [] } };
   const raw = Array.isArray(u.steps) ? u.steps : [];
   if (raw.length === 0) return { ok: false, error: "a plan needs at least one step" };
-  const platforms = platformsOf(catalog, access, includeFunded);
+  const platforms = platformsOf(catalog, access, includeFunded, extra);
   const steps: UnderstoodStep[] = [];
   const errors: string[] = [];
   raw.slice(0, 8).forEach((s, i) => {
@@ -365,7 +367,7 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
     if (!platforms.has(platform)) { errors.push(`step ${key}: platform "${platform}" is not in the catalog index`); return; }
     let capability = str(s.capability);
     if (capability && !capability.startsWith(`${platform}.`)) capability = `${platform}.${capability}`;
-    if (!capabilitiesOf(catalog, access, platform, includeFunded).has(capability)) { errors.push(`step ${key}: capability "${capability}" is not listed for ${platform}`); return; }
+    if (!capabilitiesOf(catalog, access, platform, includeFunded, extra).has(capability)) { errors.push(`step ${key}: capability "${capability}" is not listed for ${platform}`); return; }
     const parent = str(s.parent) || null;
     if (parent && !steps.some((x) => x.key === parent)) { errors.push(`step ${key}: parent "${parent}" must be an EARLIER step's key`); return; }
     const c = isObj(s.count) ? s.count : {};
@@ -654,9 +656,9 @@ export function withKeptPeopleAsk(retry: Understanding, refused: Understanding |
 }
 
 /** 1. UNDERSTAND, with one retry carrying code's objection. */
-export async function understandRequest(input: LlmPlannerInput, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "log" | "fundedProbe">, cost: { usd: number; refused?: boolean } = { usd: 0 }): Promise<{ ok: true; value: Understanding } | { ok: false; error: string; understanding?: Understanding }> {
+export async function understandRequest(input: LlmPlannerInput, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "log" | "fundedProbe" | "parserTools">, cost: { usd: number; refused?: boolean } = { usd: 0 }): Promise<{ ok: true; value: Understanding } | { ok: false; error: string; understanding?: Understanding }> {
   const ask = asker(deps, cost);
-  const system = `${UNDERSTAND_SYSTEM}\n\nCATALOG INDEX (platform: capability(number of tools), …):\n${platformIndex(deps.catalog, deps.access, Boolean(deps.fundedProbe))}${peopleOfCompanyHint(deps.catalog, deps.access) ? `\n\n${peopleOfCompanyHint(deps.catalog, deps.access)}` : ""}`;
+  const system = `${UNDERSTAND_SYSTEM}\n\nCATALOG INDEX (platform: capability(number of tools), …):\n${platformIndex(deps.catalog, deps.access, Boolean(deps.fundedProbe), deps.parserTools ?? [])}${peopleOfCompanyHint(deps.catalog, deps.access) ? `\n\n${peopleOfCompanyHint(deps.catalog, deps.access)}` : ""}`;
   const tool = { name: UNDERSTAND_TOOL, description: "The collection plan for the customer's request.", schema: UNDERSTAND_SCHEMA };
   const userPrompt = understandPrompt(input, deps.today);
   const said = customerSaidOf(input);
@@ -667,7 +669,7 @@ export async function understandRequest(input: LlmPlannerInput, deps: Pick<LlmPl
     const noAsk = attempt === 1 && refusedAsk !== null;
     const retryText = noAsk ? `${userPrompt}\n\n${DECIDE_IT_AR_EN}` : `${userPrompt}\n\nYour previous answer could not be used: ${checked && !checked.ok ? checked.error : "no answer"}. Answer again using only names from the catalog index.`;
     const answer = await ask(system, attempt === 0 ? userPrompt : retryText, noAsk ? { ...tool, schema: UNDERSTAND_SCHEMA_NO_ASK } : tool, 4000);
-    checked = answer === null ? { ok: false, error: "no answer" } : checkUnderstanding(answer, deps.catalog, deps.access, Boolean(deps.fundedProbe));
+    checked = answer === null ? { ok: false, error: "no answer" } : checkUnderstanding(answer, deps.catalog, deps.access, Boolean(deps.fundedProbe), deps.parserTools ?? []);
     const hasSourceInModel = Boolean(
       (answer as any)?.source?.value ||
       (Array.isArray((answer as any)?.steps) && (answer as any).steps.some((s: any) => Boolean(s?.source?.value)))
@@ -769,8 +771,8 @@ export function withCheckedCompaniesCount(u: Understanding, said: ReadonlyArray<
 }
 
 /** 2. CHOOSE: the model's options for one step, checked against its candidates. */
-export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>, funded = false): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
-  const allCandidates = candidatesOverride ? [...candidatesOverride] : candidatesFor(deps.catalog, deps.access, step.platform, step.capability, 8, { includeFunded, alsoSearch: Boolean(step.source && step.topic && !step.parent), hasSource: Boolean(step.source && !step.parent), ...(deps.webTools && deps.webTools.length > 0 ? { web: deps.webTools } : {}) });
+export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools" | "parserTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>, funded = false): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
+  const allCandidates = candidatesOverride ? [...candidatesOverride] : candidatesFor(deps.catalog, deps.access, step.platform, step.capability, 8, { includeFunded, alsoSearch: Boolean(step.source && step.topic && !step.parent), hasSource: Boolean(step.source && !step.parent), ...(deps.webTools && deps.webTools.length > 0 ? { web: deps.webTools } : {}), ...(deps.parserTools && deps.parserTools.length > 0 ? { parsers: deps.parserTools } : {}) });
   const candidates = allCandidates.filter((c) => !needsMissingSession(c));
   if (candidates.length === 0) return { candidates, options: [] };
   const choice = await asker(deps, cost)(funded ? TOOL_CHOICE_SYSTEM_FUNDED : TOOL_CHOICE_SYSTEM, toolChoicePrompt(step, candidates, deps.today, parentSample, deps.catalog), { name: TOOL_CHOICE_TOOL, description: "The tool and its inputs for this step.", schema: funded ? TOOL_CHOICE_SCHEMA_FUNDED : TOOL_CHOICE_SCHEMA }, 3000);
