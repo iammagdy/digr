@@ -410,6 +410,14 @@ describe("DT-20261202-size-next K: the typed turns with the size quote blanked (
     expect(sizeCountOf([{ ...SZ, said: Q }], [REQ], 20, "  ")).toEqual(sizeCountOf([{ ...SZ, said: Q }], [REQ]));
     expect("answerWords" in sizeCountOf([{ ...SZ, said: Q }], [REQ])!).toBe(false);
   });
+  it("NEXT4 N4-S (D-0412, M3) sizeCountOf: a quote that swallowed the count («٢٠ شركة من ٣ لـ٢٠ موظف») is never blanked in the answer; a valid range, a one-number and a word quote are", () => {
+    const SZ = { key: "company_size", names: ["company_size"] };
+    const typed = "عايز شركات برمجيات في مصر";
+    const swallowed = "٢٠ شركة من ٣ لـ٢٠ موظف";
+    expect(sizeCountOf([{ ...SZ, said: swallowed }], [typed], 20, swallowed)!.answerWords).toBe(swallowed);
+    expect(sizeCountOf([{ ...SZ, said: "من ٣ لـ٢٠ موظف" }], [typed], 20, "٢٠ شركة من ٣ لـ٢٠ موظف")!.answerWords!.trim()).toBe("٢٠ شركة");
+    expect(sizeCountOf([{ ...SZ, said: "الحد الأقصى ٢٠٠ موظف" }], [typed], 20, "٢٠ شركة والحد الأقصى ٢٠٠ موظف")!.answerWords!.trim()).toBe("٢٠ شركة و");
+  });
 });
 
 /**

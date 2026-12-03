@@ -39,7 +39,7 @@ async function seam(w: World): Promise<Seam> {
     call: (id) => ({ id, endpointId: id === "call_0002" && w.child ? w.child.endpoint : ep, ok: true, costUsd: w.costUsd ?? 0.0005, rows: w.sampleRows ?? 5, params: {} }) as never,
     evidenceText: () => "شركة مثال https://example.com", endpointAllowed: () => true, requestText: w.request,
     ...(w.answer ? { answerText: w.answer } : {}),
-    ...(w.typed ? { sizeCount: sizeCountOf((w.quotes ?? [QUOTE]).map((said) => ({ key: "company_size", names: ["company_size"], said, ...(w.values ? { said_values: w.values } : {}) })), w.typed)! } : {}),
+    ...(w.typed ? { sizeCount: sizeCountOf((w.quotes ?? [QUOTE]).map((said) => ({ key: "company_size", names: ["company_size"], said, ...(w.values ? { said_values: w.values } : {}) })), w.typed, undefined, w.answer ?? null)! } : {}),
     ...(w.child || w.noPeople === false ? {} : { plannerDecidedNoPeople: true }),
     ...(w.cap !== undefined ? { endpointCapability: (id: string) => (id === ep ? w.cap ?? null : id === ARK ? w.cap ?? null : null) } : {}),
   };
@@ -288,6 +288,21 @@ describe("size-next3 (1, D-0389): only the LOCATED size span leaves the per-pare
   });
   it("N3-5b (P0 r1) the rewrite keeps the stored quote VERBATIM and invents «٥ مديرين»: the matched quote authenticates only itself → typed turns, 10 + 10 (0111de00: 10 + 50)", async () => {
     expect(rowsOf(await seam({ title: T1, request: "١٠ شركات برمجيات في مصر و٥ مديرين من كل شركة، ويكون الحد الأقصى ٢٠٠ موظف", typed: MIX, quotes: [AT_MOST], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
+  });
+  // NEXT4 N4-S (D-0412): the answer is passed to sizeCountOf as runMission passes mission.answer_text; its VALID size spans are blanked before the count read, a swallowed quote (M3) never
+  const Q3S = "من ٣ إلى ٢٠ موظف";
+  it("N4-S1 (NEXT4) the answer carries only the size «من ٣ إلى ٢٠ موظف» → it is no count: the typed 10 companies stand, displayed = held", async () => {
+    const s = await seam({ title: T1, request: "عايز ١٠ شركات برمجيات في مصر", typed: ["عايز ١٠ شركات برمجيات في مصر"], answer: Q3S, quotes: [Q3S] });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([10, 10, s.hold]);
+  });
+  it("N4-S2 (NEXT4 counter) the answer names a count AND the size «٢٠ شركة من ٣ إلى ٢٠ موظف» → the named 20 companies are kept", async () => {
+    const s = await seam({ title: T1, request: "عايز شركات برمجيات في مصر", typed: ["عايز شركات برمجيات في مصر"], answer: "٢٠ شركة " + Q3S, quotes: [Q3S] });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([20, 20, s.hold]);
+  });
+  it("N4-S3 (NEXT4 counter, M3) the stored quote swallowed the count «٢٠ شركة من ٣ لـ٢٠ موظف» in the answer → never blanked, the named 20 companies are kept (d8b55703: null + 10)", async () => {
+    const a = "٢٠ شركة من ٣ لـ٢٠ موظف";
+    const s = await seam({ title: T1, request: "عايز شركات برمجيات في مصر", typed: ["عايز شركات برمجيات في مصر"], answer: a, quotes: [a] });
+    expect([s.requested, ...s.rows, s.cardHold]).toEqual([20, 20, s.hold]);
   });
   it("N3-6 one message whose located quote has the per-company shape «حجم كل شركة لا يتجاوز ٢٠٠ موظف» → 10 + 10 (no size context: 2,000)", async () => {
     expect(rowsOf(await seam({ title: T1, request: PER_CO, typed: [PER_CO], quotes: [Q_PER_CO], child: ppl(10, 1) }))).toEqual([10, 10, 10]);
