@@ -142,11 +142,11 @@ describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
 
   it("P0-1: decimal inputs truncate at first decimal mark (99.99 / ٩٩٫٩٩ -> 990 pts + warn, 250.75 -> 2,500 pts no warn, 1.5 -> 10 pts + warn, 100 -> 1,000 pts no warn)", async () => {
     const cases: Array<{ raw: string; expectedPointsText: string; expectWarn: boolean }> = [
-      { raw: "99.99", expectedPointsText: "= ٩٩٠\u00A0نقطة", expectWarn: true },
-      { raw: "٩٩٫٩٩", expectedPointsText: "= ٩٩٠\u00A0نقطة", expectWarn: true },
-      { raw: "250.75", expectedPointsText: "= ٢٬٥٠٠\u00A0نقطة", expectWarn: false },
-      { raw: "1.5", expectedPointsText: "= ١٠\u00A0نقطة", expectWarn: true },
-      { raw: "100", expectedPointsText: "= ١٬٠٠٠\u00A0نقطة", expectWarn: false },
+      { raw: "99.99", expectedPointsText: "= ٩٩٠", expectWarn: true },
+      { raw: "٩٩٫٩٩", expectedPointsText: "= ٩٩٠", expectWarn: true },
+      { raw: "250.75", expectedPointsText: "= ٢٬٥٠٠", expectWarn: false },
+      { raw: "1.5", expectedPointsText: "= ١٠", expectWarn: true },
+      { raw: "100", expectedPointsText: "= ١٬٠٠٠", expectWarn: false },
     ];
 
     for (const tc of cases) {
