@@ -26,7 +26,7 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
   it("1. Data Contract: getSellableCatalogView matches live catalog count and 10 groups", () => {
     expect(catalogView.groups.length).toBe(10);
     expect(catalogView.totalCapabilitiesCount).toBe(liveCatalog.counts.services);
-    expect(catalogView.totalCapabilitiesCount).toBe(999);
+    expect(catalogView.totalCapabilitiesCount).toBe(1002);
 
     const sumItems = catalogView.groups.reduce((acc, g) => acc + g.items.length, 0);
     expect(sumItems).toBe(catalogView.totalCapabilitiesCount);
@@ -131,7 +131,7 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
     expect(count).toBeLessThan(100);
   });
 
-  it("6. CatalogDynamicView (mounted): renders all 10 groups, 999 cards, sticky nav, and search input", () => {
+  it("6. CatalogDynamicView (mounted): renders all 10 groups, 1002 cards, sticky nav, and search input", () => {
     const html = renderToStaticMarkup(
       createElement(CatalogDynamicView, { groups: catalogView.groups, initialMounted: true })
     );
@@ -145,12 +145,12 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
       expect(html).toContain(group.nameAr);
     }
 
-    // All 999 cards rendered
+    // All 1002 cards rendered
     const cardMatches = html.match(/data-testid="capability-card-/g) ?? [];
-    expect(cardMatches.length).toBe(999);
+    expect(cardMatches.length).toBe(1002);
 
     const orderBtnMatches = html.match(/data-testid="order-btn-/g) ?? [];
-    expect(orderBtnMatches.length).toBe(999);
+    expect(orderBtnMatches.length).toBe(1002);
   });
 
   it("7. CatalogDynamicView (SSR unmounted): renders skeleton placeholder", () => {

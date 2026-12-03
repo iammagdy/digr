@@ -4745,9 +4745,9 @@
 "platform": "facebook",
 "key": "page.events",
 "en": "List a Page's events",
-"cls": "own",
-"group": "الإدارة والإعدادات",
-"nameAr": "فعاليات صفحتك"
+"cls": "read",
+"group": "المنشورات والمحتوى",
+"nameAr": "فعاليات صفحة عامة على فيسبوك"
 },
 {
 "idx": 475,
@@ -4815,9 +4815,9 @@
 "platform": "facebook",
 "key": "page.photos",
 "en": "List Page photos",
-"cls": "own",
-"group": "الإدارة والإعدادات",
-"nameAr": "صور صفحتك"
+"cls": "read",
+"group": "المنشورات والمحتوى",
+"nameAr": "صور صفحة عامة على فيسبوك"
 },
 {
 "idx": 482,
@@ -4865,9 +4865,9 @@
 "platform": "facebook",
 "key": "page.reels",
 "en": "List Page reels",
-"cls": "own",
-"group": "الإدارة والإعدادات",
-"nameAr": "مقاطع صفحتك القصيرة"
+"cls": "read",
+"group": "الفيديوهات والبث",
+"nameAr": "مقاطع ريلز لصفحة عامة على فيسبوك"
 },
 {
 "idx": 487,
