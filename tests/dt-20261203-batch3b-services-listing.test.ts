@@ -65,16 +65,16 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
     for (const p of Object.values(PARSERS).filter((x) => x.plannable !== true)) expect(listed().map((x) => x.id)).not.toContain(p.id);
   });
 
-  it("L2 counts: 1002 services / 99 platforms from the catalog, +4 services and +2 platforms (g2, webpage) from the parsers; core services unchanged", () => {
-    expect(base().counts).toEqual({ sectors: 10, platforms: 99, services: 1002, coreServices: 40 });
-    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1006, coreServices: 40 });
+  it("L2 counts: 998 services / 99 platforms from the catalog, +4 services and +2 platforms (g2, webpage) from the parsers; core services unchanged", () => {
+    expect(base().counts).toEqual({ sectors: 10, platforms: 99, services: 998, coreServices: 38 });
+    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1002, coreServices: 38 });
     const before = new Set(slugsOf(base()));
     const after = slugsOf(live());
     expect(after.filter((x) => !before.has(x)).length).toBe(4);
     expect(new Set(after).size).toBe(after.length); // slugs stay unique
   });
 
-  it("L3 COUNTER the 1002 existing rows are byte-identical in name, explanation, group, price and order; the new platforms come after the old ones of their sector", () => {
+  it("L3 COUNTER the 998 existing rows are byte-identical in name, explanation, group, price and order; the new platforms come after the old ones of their sector", () => {
     const b = base();
     const l = live();
     const parserPlatforms = new Set(listed().map((p) => p.platform));

@@ -114,7 +114,7 @@ describe("/services: the full catalog, from one data module", () => {
     const core = catalog.core;
     expect(core.length).toBeGreaterThan(20);
     const coreNames = core.map((service) => service.nameAr).join("\n");
-    for (const needle of ["بيانات التواصل المهنية", "رقم هاتف العمل لشخص", "البريد المهني لشخص", "البحث الجماعي عن البريد المهني", "ترتيب صناع القرار في شركة", "عناوين البريد الوظيفية لشركة", "صيغة البريد المهني لشركة", "موظفو شركة"]) expect(coreNames, needle).toContain(needle);
+    for (const needle of ["بيانات التواصل المهنية", "رقم هاتف العمل لشخص", "البريد المهني لشخص", "ترتيب صناع القرار في شركة", "عناوين البريد الوظيفية لشركة", "صيغة البريد المهني لشركة", "موظفو شركة"]) expect(coreNames, needle).toContain(needle);
     const html = renderToStaticMarkup(createElement(ServicesCatalogPage));
     expect(html).toContain('data-testid="core-b2b"');
     expect(html).toContain("صناع القرار وبيانات التواصل المهنية");

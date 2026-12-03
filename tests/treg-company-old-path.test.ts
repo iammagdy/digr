@@ -721,7 +721,7 @@ describe("D-0364 R3: only a companies SEARCH (catalog operation companies.discov
     expect(w.mission.status).not.toBe("needs_input");
   });
 
-  for (const [count, params] of [["companyenrich.companies.search.count", { query: "software" }], ["limadata.companies.count", { query: "software" }], ["dropleads.companies.search.count", { filters: { industry: ["software"] } }]] as const) {
+  for (const [count, params] of [["icypeas.companies.search.count", { query: { industry: { include: ["software"] } } }], ["limadata.companies.count", { query: "software" }], ["dropleads.companies.search.count", { filters: { industry: ["software"] } }]] as const) {
     it(`R3-c: a count-only companies call (${count}, really sent) is no companies search → no closed question`, async () => {
       const w = await oldPath({ steps: [{ tool: "treg_call", args: { endpoint_id: count, params, why: WHY } }], answers: { [count]: () => tregResult({ data: { count: 120 } }, 0.001) } });
       expect(w.sent).toEqual([count]);

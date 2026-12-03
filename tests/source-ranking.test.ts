@@ -48,11 +48,10 @@ describe("the ranking is by expected cost per delivered item, from the catalog a
   it("companies: the source the live planning settled on (0.0098 USD per company) ranks far below the cheaper sources of the same job", () => {
     const r = rankedCandidates({ catalog, access, words: ["companies", "construction", "egypt"], stats: new Map(), now: NOW });
     const at = (id: string) => r.ranked.findIndex((x) => x.id === id);
-    const company = r.ranked.find((x) => x.id === "companyenrich.companies.search")!;
-    expect(company.usdPerItem).toBeCloseTo(0.0098, 4);
+    // DT-20261203-treg-ce-v2 (D-0427): that source is withdrawn (TREG rejects its v1 inputs), so it is not ranked at all; the cheaper sources still lead, far below its 0.0098 USD per company
+    expect(r.ranked.some((x) => x.id === "companyenrich.companies.search")).toBe(false);
     expect(at("icypeas.companies.search")).toBeGreaterThanOrEqual(0);
-    expect(at("icypeas.companies.search")).toBeLessThan(at("companyenrich.companies.search"));
-    expect(r.ranked[0].usdPerItem * 20).toBeLessThan(company.usdPerItem);
+    expect(r.ranked[0].usdPerItem * 20).toBeLessThan(0.0098);
   });
 
   it("a measurement replaces the catalog's guess: rows per call really returned and what the calls really cost (the live Facebook search: 5 posts a call at 0.0295)", () => {

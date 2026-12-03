@@ -244,7 +244,7 @@ export function discoverCapabilities(need: ResearchNeed, registry: CapabilityReg
     const selected = eligible[0] ?? null;
     if (!selected) {
       failedKeys.add(stage.key);
-      const reasons = new Set(rejected.filter((r) => r.reason !== "platform_mismatch").map((r) => r.reason));
+      const reasons = new Set(rejected.filter((r) => r.reason !== "platform_mismatch" && r.reason !== "not_sellable").map((r) => r.reason)); // a tool the catalog does not sell (withdrawn, paused) says nothing about why the stage is unserved
       const reason: UnsupportedReason = reasons.size === 0 ? "no_capability" : [...reasons].some((r) => VERIFICATION_REASONS.has(r)) && [...reasons].every((r) => VERIFICATION_REASONS.has(r) || PROVIDER_REASONS.has(r) || r === "not_permitted" || r === "not_sellable" || r === "missing_outputs" || r === "no_usable_input") ? "not_verified" : [...reasons].every((r) => PROVIDER_REASONS.has(r)) ? "provider_unavailable" : [...reasons].every((r) => r === "not_permitted" || r === "not_sellable" || PROVIDER_REASONS.has(r)) ? "not_permitted" : "no_capability";
       unsupported.push({ stageKey: stage.key, operation: stage.operation, reason });
       out.push({ stage, eligible: [], rejected, selected: null, link: null });

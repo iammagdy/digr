@@ -177,7 +177,8 @@ describe("FX-CAT pricing 2: Documented free endpoints stay sellable ($0 provider
     const freeSellableCount = catalog.endpoints.filter((e) => e.cost?.type === "free" && e.cost?.usd === 0 && catalogView.usableEndpoint(e, catalog, null)).length;
     // A FLOOR, not an exact pin (Code Reviewer note, batch 3). 208 on main; DT-20261203-catalog-1b (B5_catalog_class) moves 10 free endpoints the reviewed classification marks own-account/write out of the sellable set:
     // apify.web.scrape.job.start, crawl4ai.watch.{budget.get,changes,events,get,list,version}, leadsforge.linkedin.company.followers.job.{results,status}, oceanio.companies.segment.mark_domains
-    expect(freeSellableCount).toBeGreaterThanOrEqual(198);
+    // DT-20261203-treg-ce-v2 (D-0427) withdraws 7 more free ids TREG retired or rejects (bulk/async status x3, similar.count, email.bulk.status, search.count, search.preview): 198 - 7
+    expect(freeSellableCount).toBeGreaterThanOrEqual(191);
 
     const callSpy = vi.fn(async () => tregResult({ results: [{ id: "n1", title: "News", url: "https://ex.com" }] }, 0));
     const { gateway, budget } = makeGatewayEnv(catalog, { call: callSpy });
