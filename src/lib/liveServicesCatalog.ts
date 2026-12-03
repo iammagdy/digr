@@ -158,7 +158,7 @@ function loadMetadata() {
   return cachedMetadata;
 }
 
-function findClassificationRow(e: CatalogEndpoint): ClassificationRow | undefined {
+export function findClassificationRow(e: CatalogEndpoint): ClassificationRow | undefined {
   const { classificationByKey } = loadMetadata();
   const cap = e.capability;
   if (cap) {

@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SNAPSHOT = path.join(ROOT, "data/treg/treg_catalog_sellable.json");
 const WRITES = path.join(ROOT, "data/treg/treg_write_actions.json");
+const CLASSIFICATION = path.join(ROOT, "scripts/catalog/classification.json");
 const OUT = path.join(ROOT, "data/treg/data_policy.json");
 const LISTS = path.join(ROOT, "docs/proposals/agent-loop/DATA_POLICY_LISTS.md");
 
@@ -38,6 +39,7 @@ export const RULES = [
   { id: "B2_own_account", category: "blocked", note: "acts on or reads the caller's own connected account", test: (e) => String(e.scope || "").toLowerCase() === "own_account" },
   { id: "B3_private_message_deep_link", category: "blocked", note: "private-messaging deep links", test: (e) => /open-[a-z0-9-]+-app-to-send-private-message/i.test(e.id) || (/deep link/i.test(e.name || "") && /private message/i.test(`${e.name} ${e.summary}`)) },
   { id: "B4_paused_provider", category: "blocked", note: "paused providers", test: (e) => PAUSED_PROVIDERS.includes(String(e.provider || e.id.split(".")[0]).toLowerCase()) },
+  { id: "B5_catalog_class", category: "blocked", note: "the reviewed catalog classification (scripts/catalog/classification.json) marks it as own-account or write/action", test: (e, ctx) => Boolean(ctx.classBlockedIds?.has(e.id)) },
 
   // -------------------------------------------------------------- sensitive
   { id: "S1_personal_contact", category: "sensitive", note: "personal email or phone finders", test: (e) => tok("personal").test(e.id) || /\.personal(\.|$)/.test(e.capability || "") || /personal[_-]?(email|phone)/i.test(e.id) },
@@ -64,12 +66,33 @@ export function classify(endpoint, ctx) {
   return { category: "public", rule: null };
 }
 
+export const CLASS_BLOCKED = ["own", "write"];
+/** Same match order as `findClassificationRow` (src/lib/liveServicesCatalog.ts): the capability first (with and without its platform prefix), then the endpoint name. */
+export function classificationLookup(rows) {
+  const map = new Map();
+  for (const r of rows) {
+    map.set(`${r.platform}|${r.key}`, r);
+    map.set(`${r.platform}|${r.platform}.${r.key}`, r);
+    if (r.en) map.set(`${r.platform}|${r.en.trim().toLowerCase()}`, r);
+  }
+  return (e) => {
+    const cap = e.capability;
+    if (cap) {
+      const r1 = map.get(`${e.platform}|${cap}`); if (r1) return r1;
+      const r2 = map.get(`${e.platform}|${cap.replace(/^[^.]+\./, "")}`); if (r2) return r2;
+    }
+    return map.get(`${e.platform}|${String(e.name || "").trim().toLowerCase()}`);
+  };
+}
+
 export function build() {
   const snapshotText = readFileSync(SNAPSHOT);
   const snapshot = JSON.parse(snapshotText.toString("utf-8"));
   const writes = JSON.parse(readFileSync(WRITES, "utf-8"));
   const writeIds = new Set(writes.map((w) => w.id));
-  const ctx = { writeIds };
+  const lookup = classificationLookup(JSON.parse(readFileSync(CLASSIFICATION, "utf-8")));
+  const classBlockedIds = new Set(snapshot.endpoints.filter((e) => CLASS_BLOCKED.includes(lookup(e)?.cls)).map((e) => e.id));
+  const ctx = { writeIds, classBlockedIds };
   const endpoints = {};
   const rules = {};
   const counts = { public: 0, b2b_contact: 0, sensitive: 0, blocked: 0 };
