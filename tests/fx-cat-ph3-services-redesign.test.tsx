@@ -79,7 +79,8 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
         if (item.pricingUnitLabelAr) {
           expect(item.pricingUnitLabelAr).not.toMatch(LATIN);
           expect(item.pricingUnitLabelAr).not.toMatch(EMOJI);
-          expect(item.pricingUnitLabelAr).toContain("نقطة");
+          // DT-20261204-free-route-price C0: the one row over the one-request limit shows that sentence, which has no amount
+          if (item.pricingUnitLabelAr !== "أصغر طلب أكبر من حد الطلب الواحد") expect(item.pricingUnitLabelAr).toContain("نقطة");
         }
       }
     }

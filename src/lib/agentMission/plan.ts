@@ -28,6 +28,8 @@ import { platformCostNotesAr } from "./platformNotes";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
+import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
+export { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR };
 // D-0371 size enforcement: the pure size-wire functions (C3), kept in their own module so the catalog loader can validate markers without importing the plan module
 export { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeProof, type SizeRange, type SizeRecipe, type SizeStage, type SizeWireEntry } from "./sizeWire";
 import { APPROX_DATES_CARD_LINE_AR, APPROX_WORD_AR, approxColumnsOf, approxDayOfMs } from "./relativeDates";
@@ -296,6 +298,31 @@ export interface PricedStage extends ProposedStage {
    * (stageUnits.ts): the companies at the companies' own unit, the people at the rest of today's full charge, so that a mission that delivers nobody never charges the companies the blended price.
    */
   estimated?: true;
+  /**
+   * THE PAID SOURCES SWITCH (DT-20261204-free-route-price A1, D-0440/D-0445). Set by CODE only, at planning, on a stage of a capability the catalog serves through a documented-free source: the two sealed recipes
+   * of the stage (`free_only`: the proven-free options only; `with_paid`: every option the planning measured, exactly today's recipe) and which one is active. The customer's edit chooses a side
+   * (`applyPaidSourcesSide`); no endpoint, parameter or proof field of an edit is ever read.
+   */
+  paid_sources?: {
+    on: boolean; free_only: PaidSourcesSide; with_paid: PaidSourcesSide;
+    /** A stage that has NO free route (its own tool is not proved free, or its free side cannot be proved, D-0445 P0-1): the free side cannot be chosen. */
+    paid_only?: true;
+  };
+  /**
+   * P0-2 (D-0445): THIS stage's paid consent, SEPARATE from the active recipe (`paid_sources.on`). "pending": the stage runs paid and the customer has not confirmed THIS stage; "given": confirmed by an owner edit
+   * naming THIS stage. Absent: no paid source is active on the stage. Approval refuses while any stage is pending (`pendingPaidStages`).
+   */
+  paid_consent?: "pending" | "given";
+}
+
+/** One sealed recipe side of a stage's paid sources switch: the recipe's alternatives and the proof fields that go with them, the paging flag they run with, and the parent's carry keys they need. */
+export interface PaidSourcesSide {
+  alternatives: NonNullable<EngineSpec["alternatives"]>;
+  free_option_ids?: string[];
+  free_alternatives?: number;
+  paid_option_seen?: true;
+  catalog_paging?: true;
+  parent_carry_keys?: string[];
 }
 
 export interface PricedPlan {
@@ -421,6 +448,84 @@ export const stageOptionsProvenFree = (s: Pick<PricedStage, "endpoint_id" | "eng
   if (n > 0 && s.free_alternatives !== n) return false;
   return unprovenOptionIdsOf(s).length === 0;
 };
+/** P0-2 (D-0445): the stages whose active recipe is paid without THIS stage's confirmation. Approval refuses while any is listed. */
+export const pendingPaidStages = (plan: Pick<PricedPlan, "stages">): string[] =>
+  plan.stages.filter((s) => s.paid_sources !== undefined && s.paid_sources.on === true && s.paid_consent !== "given" && !isCodeDefaultPaid(s)).map((s) => s.key);
+/**
+ * D-0456: a SPLIT stage (it has a free side) the customer did not touch, running its paid side because CODE found it cheaper: exactly today's recipe at today's price, so no consent is asked. Approval re-checks
+ * that the side is still the cheaper one (`cheaperPaidSourcesDefault`).
+ */
+const isCodeDefaultPaid = (s: PricedStage): boolean => s.paid_sources !== undefined && s.paid_sources.paid_only !== true;
+/** The price numbers the default side is chosen by. */
+export type SidePrice = { maxChargePoints: number; reservePoints: number; overCap: boolean };
+/** The free side is the default while it is NOT dearer than today's card: below the cap when the paid side is, a lower maximum charge, or the same maximum and a hold no larger (D-0456). */
+export const freeSideIsCheaper = (free: SidePrice, paid: SidePrice): boolean =>
+  paid.overCap ? true : free.overCap ? false : free.maxChargePoints < paid.maxChargePoints || (free.maxChargePoints === paid.maxChargePoints && free.reservePoints <= paid.reservePoints);
+/**
+ * THE CHEAPER DEFAULT (D-0456, Megz option A): on every split stage (not `paid_only`) without the customer's paid consent, the side whose plan price is the lower one, stage by stage in plan order with every
+ * other stage as it stands: the proven-free side while its price is not above today's card, otherwise today's recipe at today's price (`on`, no consent: it IS today's card). No price formula changes; the
+ * caller passes its own pricing (`priceOf`). Only the customer's «use paid sources» (`paid_consent: "given"`) is kept as chosen: it is today's card, never above it. A «free only» click is not kept, so a later
+ * count can never leave the free side dearer than today's card. A paid-only stage is never touched. Pure.
+ */
+export function cheaperPaidSourcesDefault(planIn: PricedPlan, priceOf: (stages: PricedStage[]) => SidePrice): PricedPlan {
+  let plan = JSON.parse(JSON.stringify(planIn)) as PricedPlan;
+  for (const st of planIn.stages) {
+    const sealed = st.paid_sources;
+    if (!sealed || sealed.paid_only === true || st.paid_consent === "given") continue;
+    const sideAt = (on: boolean): PricedPlan => {
+      const next = applyPaidSourcesSide(plan, st.key, on ? sealed.with_paid : sealed.free_only);
+      const s = next.stages.find((x) => x.key === st.key)!;
+      s.paid_sources = { ...sealed, on };
+      delete s.paid_consent;
+      return next;
+    };
+    const free = sideAt(false);
+    const paid = sideAt(true);
+    plan = freeSideIsCheaper(priceOf(free.stages), priceOf(paid.stages)) ? free : paid;
+  }
+  return plan;
+}
+/** The split stages whose stored side is NOT the cheaper default (approval refuses such a plan as changed, D-0456). */
+export const notCheaperDefaultStages = (plan: PricedPlan, priceOf: (stages: PricedStage[]) => SidePrice): string[] => {
+  const chosen = cheaperPaidSourcesDefault(plan, priceOf);
+  return plan.stages.filter((s, i) => s.paid_sources !== undefined && s.paid_sources.on !== chosen.stages[i].paid_sources?.on).map((s) => s.key);
+};
+/** P0-1 (D-0445): a stage whose stored recipe is the free side is provably free in its FINAL stored form: zero measured cost and every option of the stored recipe proven free. */
+export const storedFreeScopeHolds = (s: PricedStage): boolean => Number(s.measured_cost_per_row_usd) === 0 && stageOptionsProvenFree(s);
+const parentBindingKeysOf = (s: Pick<PricedStage, "engine">, parent: Pick<PricedStage, "columns">, alternativesOnly = false): string[] =>
+  [...(alternativesOnly ? [] : [s.engine?.parent_binding]), ...(s.engine?.alternatives ?? []).map((a) => a?.parent_binding)]
+    .map((b) => b?.from).filter((k): k is string => typeof k === "string" && k !== "id" && !parent.columns.some((c) => c.key === k));
+/**
+ * A STAGE'S PAID SOURCES SIDE APPLIED (A1): a new plan in which the stage runs exactly the sealed side: its alternatives (none: deleted), the three proof fields (each deleted when the side has none), the paging flag,
+ * and its PARENT's carry keys = the parent's keys this stage's other side alone needed are dropped (a key another stage, or this stage's own binding, needs stays), the side's own are added. Pure.
+ */
+export function applyPaidSourcesSide(planIn: PricedPlan, stageKey: string, side: PaidSourcesSide): PricedPlan {
+  const plan = JSON.parse(JSON.stringify(planIn)) as PricedPlan;
+  const st = plan.stages.find((x) => x.key === stageKey);
+  if (!st || !st.engine) return plan;
+  const sealed = JSON.parse(JSON.stringify(side)) as PaidSourcesSide;
+  if (sealed.alternatives.length > 0) st.engine.alternatives = sealed.alternatives; else delete st.engine.alternatives;
+  if (sealed.free_option_ids !== undefined) st.free_option_ids = sealed.free_option_ids; else delete st.free_option_ids;
+  if (sealed.free_alternatives !== undefined) st.free_alternatives = sealed.free_alternatives; else delete st.free_alternatives;
+  if (sealed.paid_option_seen === true) st.paid_option_seen = true; else delete st.paid_option_seen;
+  if (sealed.catalog_paging === true) st.engine.catalog_paging = true; else delete st.engine.catalog_paging;
+  const parent = st.parent_key === null ? undefined : plan.stages.find((x) => x.key === st.parent_key);
+  if (parent) {
+    const sides = st.paid_sources ? [st.paid_sources.free_only, st.paid_sources.with_paid] : [];
+    const mine = new Set(sides.flatMap((x) => x.parent_carry_keys ?? []));
+    const elsewhere = new Set([
+      ...parentBindingKeysOf({ engine: st.engine ? { ...st.engine, alternatives: [] } : undefined }, parent),
+      ...plan.stages.filter((x) => x.parent_key === parent.key && x.key !== st.key).flatMap((x) => parentBindingKeysOf(x, parent)),
+    ]);
+    const next = [...new Set([...(parent.carry_keys ?? []).filter((k) => !mine.has(k) || elsewhere.has(k)), ...(sealed.parent_carry_keys ?? [])])];
+    if (next.length > 0) parent.carry_keys = next; else delete parent.carry_keys;
+  }
+  return plan;
+}
+/** The side's parent carry keys (A2): the fields of the parent row its alternatives bind to that the parent row does not already keep as a column, its own carry key or the row id. */
+export const sideParentCarryKeysOf = (alternatives: NonNullable<EngineSpec["alternatives"]>, parent: Pick<PricedStage, "columns" | "carry_keys"> | undefined): string[] =>
+  parent ? [...new Set(parentBindingKeysOf({ engine: { alternatives } as EngineSpec }, parent, true).filter((k) => !(parent.carry_keys ?? []).includes(k)))] : [];
+
 /** The tools a plan SOLD AS PROVIDER-FREE may call (each stage's own tool and its proven-free options); null for any other plan. The worker's gateway refuses every other call before any request or cost. */
 export const providerFreeEndpointIdsOf = (plan: Pick<PricedPlan, "stages"> & { price: Pick<PricedPlan["price"], "providerFree"> }): Set<string> | null => {
   if (plan.price.providerFree !== true) return null;
@@ -1193,6 +1298,8 @@ export interface PlanEditorView {
     pages_label_ar?: string;
     columns: Array<{ key: string; title_ar: string; on: boolean; locked: boolean }>;
     filters: Array<{ kind: StageFilter["kind"]; label_ar: string; enabled: boolean; line_ar: string; lang?: "ar" | "en"; days?: number }>;
+    /** A stage with a paid sources switch (A3): which side is active, whether THIS stage waits for the customer's confirmation, and the switch's label. No price here: the price comes from the preview only. */
+    paid_sources?: { on: boolean; pending: boolean; label_ar: string };
   }>;
 }
 
@@ -1244,6 +1351,7 @@ export function planEditorView(plan: PricedPlan): PlanEditorView {
         ...(s.parent_key !== null && s.deliver && s.per_parent_rows ? { per_parent: s.per_parent_rows, per_parent_label_ar: `عدد «${s.title_ar}» لكل ${itemNounOf(plan.stages.find((p) => p.key === s.parent_key)?.title_ar ?? "").singular}` } : {}),
         columns: [...s.columns.filter((c) => !isInternalColumn(c)).map((c) => ({ key: c.key, title_ar: c.title_ar, on: true, locked: locked.has(c.key) })), ...(s.hidden_columns ?? []).map((c) => ({ key: c.key, title_ar: c.title_ar, on: false, locked: false }))],
         filters: (s.filters ?? []).map((f) => ({ kind: f.kind, label_ar: filterLabelAr(f), enabled: isEnabled(f), line_ar: filterLineAr({ ...f, enabled: true }), ...(f.lang ? { lang: f.lang } : {}), ...(f.days !== undefined ? { days: f.days } : {}) })),
+        ...(s.paid_sources ? { paid_sources: { on: s.paid_sources.on === true, pending: pendingPaidStages({ stages: [s] }).length > 0, label_ar: PAID_SOURCES_LABEL_AR } } : {}),
       };
     }),
   };
@@ -1398,6 +1506,8 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
       ...(plan.price.executionFundingApplied ? { execution_funding_applied: true } : {}),
     },
     expected_minutes: estimateMissionMinutes(plan.stages.map((s) => ({ rows: s.planned_rows, msPerRow: s.measured_ms_per_row ?? null }))),
+    // C3: the mission runs on its free sources only (a split stage on its free side, the whole price provider-free); the done card uses it to offer the paid sources if it delivered short
+    ...(plan.price.providerFree === true && plan.stages.some((s) => s.paid_sources?.on === false) ? { free_only: true } : {}),
     edit: planEditorView(plan),
   };
 }

@@ -4,8 +4,8 @@ import { textKeyOf } from "./contract";
 import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, type FilterKind } from "./filters";
 import { countAr, itemNounOf, itemNounOfPlan, type ItemNoun } from "./itemNoun";
 import { editedHeadlineAr, entityStagesOfPriced } from "./entityCount";
-import { lockedColumnKeys, stagePriceInputs, targetStageKey, type PlanColumn, type PricedPlan, type PricedStage } from "./plan";
-import { carriedRevision, priceMissionByCode } from "./price";
+import { PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, applyPaidSourcesSide, cheaperPaidSourcesDefault, lockedColumnKeys, pendingPaidStages, stagePriceInputs, targetStageKey, type PlanColumn, type PricedPlan, type PricedStage } from "./plan";
+import { carriedRevision, priceMissionByCode, type MissionPriceResult } from "./price";
 import { classifyRows } from "./relevance";
 import { countedQuantities } from "./quantity";
 import { repliesEstimateFor } from "./replies";
@@ -33,10 +33,13 @@ export interface PlanEdits {
     /** The keys of the columns that stay in the file (the others are hidden; hidden ones may be switched back on). */
     columns?: string[];
     filters?: Array<{ kind: FilterKind; enabled?: boolean; lang?: "ar" | "en"; days?: number }>;
+    /** A stage with a paid sources switch (A3, D-0440/D-0445): true = run the sealed side with the paid sources and confirm THIS stage's paid consent; false = the sealed proven-free side. Only the sealed sides are ever applied. */
+    paid_sources?: boolean;
   }>;
 }
 
-export type PlanEditResult = { ok: true; plan: PricedPlan } | { ok: false; errorAr: string };
+/** A refused edit; `code: "over_cap"` with the price that went over the cap (A3, HoCR note: the preview reads the over-cap reason from the type, not from a missing price). */
+export type PlanEditResult = { ok: true; plan: PricedPlan } | { ok: false; errorAr: string; code?: "over_cap"; price?: MissionPriceResult };
 const fail = (errorAr: string): PlanEditResult => ({ ok: false, errorAr });
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -99,6 +102,25 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
   // THE CUSTOMER'S EDIT SETS THE NUMBERS (S5): a promise fixed by the counters (`promise_total`) no longer caps a stage the customer changed
   for (const st of plan.stages) delete st.promise_total;
   const now = ctx.now ?? Date.now();
+
+  // 0. THE PAID SOURCES SWITCH (A3, D-0440/D-0445), BEFORE the count, the filters and the replies of the same edit, so the one re-pricing at the end prices everything once. Only the stage named by the
+  // edit changes, only to one of its two SEALED sides, and the consent written is that stage's own
+  const sourceEdits = Array.isArray(editsIn.stages) ? editsIn.stages : [];
+  for (const e of sourceEdits) {
+    if (!isRecord(e) || !("paid_sources" in e)) continue;
+    if (typeof e.paid_sources !== "boolean") return fail("تعذّر قراءة تعديلك. حاول مرة أخرى.");
+    const key = String(e.key ?? "");
+    const at = plan.stages.findIndex((x) => x.key === key);
+    if (at < 0) return fail("هذه المرحلة غير موجودة في الخطة.");
+    const sealed = plan.stages[at].paid_sources;
+    if (!sealed) return fail(PAID_SOURCES_NONE_AR);
+    if (e.paid_sources === false && sealed.paid_only === true) return fail(PAID_SOURCES_REQUIRED_AR);
+    const next = applyPaidSourcesSide(plan, key, e.paid_sources ? sealed.with_paid : sealed.free_only);
+    const st = next.stages[at];
+    st.paid_sources = { ...sealed, on: e.paid_sources };
+    if (e.paid_sources) st.paid_consent = "given"; else delete st.paid_consent;
+    plan.stages = next.stages;
+  }
 
   // 1. THE NUMBER OF ITEMS: the target of the stage the customer's quantity counts; what hangs on it follows in proportion, and a parent that cannot give that many grows
   if (editsIn.count !== undefined && editsIn.count !== null) {
@@ -304,8 +326,11 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
   // 4. PRICED AGAIN BY CODE (the same function that priced the plan; the model has no hand in it)
   const delivered = plan.stages.filter((s) => s.deliver).reduce((n, s) => n + s.planned_rows, 0);
   if (delivered > AGENT_MAX_DELIVERED_ROWS) return fail("العدد أكبر من الحد المسموح لمهمة واحدة.");
-  const price = priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, ...carriedRevision(plan.price) });
-  if (price.overCap) return fail("هذا العدد يتجاوز الحد المسموح لحجز واحد. قلّله ثم أعد المحاولة.");
+  // THE CHEAPER DEFAULT after the edit (D-0456): a split stage the customer did not choose runs the side whose price is the lower one at the new count, with the same pricing as below
+  const priceOf = (stages: PricedStage[]) => priceMissionByCode(stagePriceInputs(stages, plan.contact_steps), { settings: plan.price.settings, ...carriedRevision(plan.price) });
+  plan.stages = cheaperPaidSourcesDefault(plan, priceOf).stages;
+  const price = priceOf(plan.stages);
+  if (price.overCap) return { ok: false, errorAr: "هذا العدد يتجاوز الحد المسموح لحجز واحد. قلّله ثم أعد المحاولة.", code: "over_cap", price };
   if (!price.listedRate && plan.price.listedRate) {
     for (const stage of plan.stages) {
       delete stage.listed_rate;
@@ -314,4 +339,18 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
   }
   plan.price = price;
   return { ok: true, plan };
+}
+
+/**
+ * THE PRICE OF ONE PAID SOURCES CHOICE, before the customer makes it (A3, D-0445): a dry run of exactly the one edit the card would send, with the SAME context the submission uses (the caller passes the stored
+ * plan and the yield rows it read; see `previewPaidSourcesForCustomer`). A stage waiting for its consent previews the AFFIRMATIVE confirmation (`paid_sources: true`), never the negated toggle; any other stage
+ * previews the other side. Over the cap is read from the typed refusal. Pure.
+ */
+export function paidSourcesPreview(plan: PricedPlan, stageKey: string, ctx: EditContext = {}): { on: boolean; pending: boolean; asks: boolean; price: MissionPriceResult | null; overCap: boolean } {
+  const stage = plan.stages.find((s) => s.key === stageKey);
+  const on = stage?.paid_sources?.on === true;
+  const pending = pendingPaidStages(plan).includes(stageKey);
+  const asks = pending ? true : !on;
+  const r = applyPlanEdits(plan, { stages: [{ key: stageKey, paid_sources: asks }] }, ctx);
+  return { on, pending, asks, price: r.ok ? r.plan.price : (r.price ?? null), overCap: r.ok ? r.plan.price.overCap === true : r.code === "over_cap" };
 }

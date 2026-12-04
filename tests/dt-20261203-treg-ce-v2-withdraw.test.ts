@@ -1,4 +1,3 @@
-import { FREE_SOURCE_UNIT_POINTS } from "../src/lib/missionPricing";
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -82,11 +81,11 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
     }
   });
 
-  it("W1 COUNTER on main's selection the same ids WERE usable and 13 of them were top-8 candidates (the test sees the withdrawal, not an empty catalog)", () => {
+  it("W1 COUNTER on main's selection the same ids WERE usable and 14 of them were top-8 candidates (the test sees the withdrawal, not an empty catalog)", () => {
     const m = mainLike();
     for (const id of WITHDRAWN) expect(usableEndpoint(m.byId.get(id)!, m, null, false), id).toBe(true);
     const cand = WITHDRAWN.filter((id) => { const e = m.byId.get(id)!; return candidatesFor(m, null, e.platform, e.capability!, 8).some((x) => x.id === id); });
-    expect(cand).toHaveLength(13);
+    expect(cand).toHaveLength(14);
   });
 
   it("W2 the 18 kept ids stay sellable and usable, keep every candidate place they had on main, and keep their price", () => {
@@ -138,10 +137,15 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
   it("W5 COUNTER withdrawing only the 9 retired ids would silently re-price the bulk/export rows (5.5 → 53.9 / 107.8 since D-0404; 200 under the old minimum): the 17 go together", () => {
     const before = rowsOf(mainLike());
     const partial = rowsOf(withWithdrawn(RETIRED));
-    const priceOf = (rows: Array<{ slug: string; json: string }>, slug: string) => (JSON.parse(rows.find((r) => r.slug === slug)!.json)[2] as { startingUnitPoints: number }).startingUnitPoints;
+    // DT-20261204-free-route-price C1: a catalog row shows its page price (`pagePrice`), not `startingUnitPoints`: a free row is `bound` at 5.5 an item (ceiling 6 for the smallest request); a row whose free routes are gone is an `estimate` of the paid route
+    const priceOf = (rows: Array<{ slug: string; json: string }>, slug: string) => (JSON.parse(rows.find((r) => r.slug === slug)!.json)[2] as { pagePrice: { kind: string; n: number; r: number } }).pagePrice;
     // D-0404: no minimum any more, so the cost-0 rows show the sealed provider-free unit (was the 200 minimum)
-    for (const slug of ["5d6b96b", "b438494", "e6be306"]) expect(priceOf(before.rows, slug), slug).toBe(FREE_SOURCE_UNIT_POINTS);
-    expect([priceOf(partial.rows, "5d6b96b"), priceOf(partial.rows, "b438494"), priceOf(partial.rows, "e6be306")]).toEqual([53.9, 53.9, 107.8]);
+    // The old counter (a partial withdrawal moved 5.5 to 53.9 / 107.8) came from the row's CHEAPEST endpoint setting the unit: the dead cost-0 ids made the row look provider-free. The page price replays the row's real routes instead, so these three rows
+    // show the SAME estimate with the 9 retired ids withdrawn, with none withdrawn, and with all 17 (they are not listed then): the cheapest dead id no longer drives the page.
+    const slugs = ["5d6b96b", "b438494", "e6be306"];
+    const expected = [{ kind: "estimate", n: 142, r: 70.1 }, { kind: "estimate", n: 142, r: 70.1 }, { kind: "estimate", n: 212, r: 140.1 }];
+    expect(slugs.map((x) => priceOf(before.rows, x))).toEqual(expected);
+    expect(slugs.map((x) => priceOf(partial.rows, x))).toEqual(expected);
     // the shipped set never shows a lowered price: those rows are not listed at all
     const after = rowsOf(now());
     for (const slug of REMOVED_ROW_SLUGS) expect(after.rows.some((r) => r.slug === slug), slug).toBe(false);

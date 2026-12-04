@@ -3,7 +3,7 @@ import { refundedPointsFromSettle } from "../server/settleRefund";
 import { AGENT_CAPABILITY_SLUG, AGENT_JOB_LEASE_SECONDS, AGENT_JOB_POINTS_CAP, AGENT_MAX_DELIVERED_ROWS } from "./constants";
 import { planNeedsRequote } from "./catalogPriceGuard";
 import { carriedRevision, executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, settlementCharge } from "./price";
-import { firstSentenceAr, stagePriceInputs, type PricedPlan } from "./plan";
+import { firstSentenceAr, stagePriceInputs, type PricedPlan, notCheaperDefaultStages, pendingPaidStages, storedFreeScopeHolds, PAID_SOURCES_REQUIRED_AR } from "./plan";
 import { planStageWeights } from "./stageWeights";
 import { estimatedGroupKeys, settlementChargeByStage, stageUnitsOf, type StageCounts, type StageUnits } from "./stageUnits";
 
@@ -33,6 +33,8 @@ const APPROVE_FAILURES: Record<string, string> = {
   accept_failed: "تعذّر اعتماد العرض وحجز الرصيد.",
   claim_failed: "تعذّر إغلاق المهمة أمام المنفّذ القديم؛ رجع لمحفظتك ولم يُخصم أي رصيد.",
   // a plan with an ESTIMATED people stage is settled per stage (stageUnits.ts): when the database cannot do that yet, nothing is held and nothing is charged
+  // a stage running paid sources waits for THIS stage's own confirmation (D-0445 P0-2): refused before anything is held, never reported as an over-cap mission
+  paid_consent_pending: PAID_SOURCES_REQUIRED_AR,
   settle_unavailable: "تعذّر التأكد من جاهزية التسوية لهذه المهمة، ولم يُحجز أي رصيد. حاول بعد قليل.",
 };
 export const MISSION_APPROVAL_PENDING_AR = "نتحقق الآن من اعتماد طلبك بعد انقطاع مؤقت، ولن تُحجز نقاطك مرتين. حدّث الصفحة للاطّلاع على أحدث حالة.";
@@ -68,6 +70,12 @@ export async function approveMission(client: any, mission: { id: string; user_id
   const stored = mission.plan.price;
   if (price.unitPricePoints !== stored.unitPricePoints || price.reservePoints !== stored.reservePoints || price.deliveredRows !== stored.deliveredRows) return fail("plan_changed");
   if (price.overCap || price.deliveredRows > AGENT_MAX_DELIVERED_ROWS) return fail("quote_failed");
+  // THE PAID SOURCES CONSENT AND THE FREE CLAIM (DT-20261204-free-route-price A4, D-0445), before anything is held: a stage running paid without ITS OWN confirmation refuses the whole approval (P0-2), and a
+  // stage stored on its free side must still be provably free in its final stored form (P0-1)
+  if (pendingPaidStages(mission.plan).length > 0) return fail("paid_consent_pending");
+  if (mission.plan.stages.some((s) => s.paid_sources?.on === false && !storedFreeScopeHolds(s))) return fail("quote_failed");
+  // D-0456: a split stage the customer did not choose must stand on its cheaper side at the stored count, priced exactly as above
+  if (mission.plan.stages.some((s) => s.paid_sources) && notCheaperDefaultStages(mission.plan, (stages) => repriceStoredPlan({ ...mission.plan, stages })).length > 0) return fail("plan_changed");
   // A PLAN WITH AN ESTIMATED PEOPLE STAGE (DT-20261119-01): its two unit prices travel in the accepted quote, and the settlement that reads them must exist BEFORE anything is held (nothing moves when it does not)
   const hasEstimate = estimatedGroupKeys(mission.plan.stages).size > 0;
   const units = hasEstimate ? stageUnitsOf(mission.plan) : null;

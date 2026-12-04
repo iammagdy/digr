@@ -8,6 +8,8 @@ import {
 import { isProven } from "./servicesAvailability";
 import { loadTregCatalog } from "./treg/catalog";
 import { toArabicDigits, formatAr } from "./arabicDigits";
+import { FINAL_PRICE_CLAUSE_AR, pointsPhraseAr } from "./pointsPhraseAr";
+import type { RowPagePrice } from "./servicePagePrice";
 
 export type { CatalogPlatform, CatalogSector, CatalogService };
 
@@ -74,6 +76,8 @@ export interface SellableCapabilityItem {
   sampleQueryAr: string; // نص الطلب الجاهز الذي يُملأ تلقائياً في المحادثة
   badgeAr?: string; // شارة اختيارية
   pricingUnitLabelAr?: string; // وحدة الاحتساب
+  /** DT-20261204-free-route-price C0: a catalog row priced by its page price (bound, estimate, over the limit): the card gives the price the full card width above the button (390 px). */
+  pricingWide?: true;
 }
 
 /** الواجهة البرمجية لمجموعة القدرات المترابطة */
@@ -133,6 +137,14 @@ export function defaultColumnsForSector(sectorId: string): string[] {
   }
 }
 
+/** C0 (Designer-approved, COPY.md): the three page price lines. The numbers come from the row's replayed page price; nothing is computed here. */
+export const PAGE_PRICE_OVER_CAP_AR = "أصغر طلب أكبر من حد الطلب الواحد";
+export function pagePriceLineAr(p: RowPagePrice): string {
+  if (p.kind === "over_cap") return PAGE_PRICE_OVER_CAP_AR;
+  if (p.kind === "bound") return `أصغر طلب بحد أقصى ${pointsPhraseAr(p.n)}، ثم ${pointsPhraseAr(p.r)} للعنصر`;
+  return `أصغر طلب حوالي ${pointsPhraseAr(p.n)}، ثم حوالي ${pointsPhraseAr(p.r)} للعنصر، ${FINAL_PRICE_CLAUSE_AR}`;
+}
+
 export function getSellableCatalogView(catalog: LiveServicesCatalog = getLiveServicesCatalog()): SellableCatalogViewData {
   const groups: SellableCapabilityGroup[] = catalog.sectors.map((sector) => {
     const items: SellableCapabilityItem[] = sector.platforms.flatMap((platform) =>
@@ -143,9 +155,12 @@ export function getSellableCatalogView(catalog: LiveServicesCatalog = getLiveSer
         outputColumnsAr: defaultColumnsForSector(sector.id),
         sampleQueryAr: `أريد ${service.nameAr}`,
         badgeAr: service.core ? "صناع القرار" : undefined,
-        pricingUnitLabelAr: service.startingRequestPoints
-          ? `أصغر طلب بحد أقصى ${formatAr(service.startingRequestPoints)} نقطة`
-          : service.startingUnitPoints ? `${formatAr(service.startingUnitPoints)} نقطة` : undefined,
+        pricingUnitLabelAr: service.pagePrice
+          ? pagePriceLineAr(service.pagePrice)
+          : service.startingRequestPoints
+            ? `أصغر طلب بحد أقصى ${formatAr(service.startingRequestPoints)} نقطة`
+            : service.startingUnitPoints ? `${formatAr(service.startingUnitPoints)} نقطة` : undefined,
+        ...(service.pagePrice ? { pricingWide: true as const } : {}),
       })),
     );
 

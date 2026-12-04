@@ -6,9 +6,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import ServicesCatalogPage from "../src/app/services/page";
 import { CatalogDynamicView } from "../src/components/services/CatalogDynamicView";
-import { getSellableCatalogView } from "../src/lib/servicesCatalogView";
-import { formatAr } from "../src/lib/arabicDigits";
-import { buildLiveServicesCatalog, findClassificationRow, getLiveServicesCatalog, isLiveCatalogEndpoint, liveServiceUnitPoints } from "../src/lib/liveServicesCatalog";
+import { getSellableCatalogView, pagePriceLineAr } from "../src/lib/servicesCatalogView";
+import { rowPagePrice } from "../src/lib/servicePagePrice";
+import { buildLiveServicesCatalog, findClassificationRow, getLiveServicesCatalog, isLiveCatalogEndpoint } from "../src/lib/liveServicesCatalog";
 import { categoryOf, isListableOnServices, policyVerdict } from "../src/lib/treg/dataPolicy";
 import { isSellable, loadTregCatalog } from "../src/lib/treg/catalog";
 import { checkCustomerText } from "../src/lib/agentMission/text";
@@ -43,8 +43,6 @@ const NEW_SERVICES = [
   "people|أرقام الهاتف الشخصية لحساب اجتماعي",
   "people|البحث عن حسابات اجتماعية من رقم هاتف",
 ];
-// D-0404/D-0430: a provider-free row (cost 0) shows the sealed provider-free unit FREE_SOURCE_UNIT_POINTS (5.5), no longer the old 200 minimum
-const NEW_PRICES = [5.5, 5.5, 164.45, 98.67, 103.4, 5.5, 550, 108.9, 220, 5.5, 550, 1650];
 
 const servicesOf = (c: ReturnType<typeof getLiveServicesCatalog>) =>
   c.sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ sector: s.id, platform: p.slug, key: `${p.slug}|${v.nameAr}`, v }))));
@@ -112,7 +110,11 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     expect(rows.length).toBe(1002);
     // D-0404 (no minimum): the digest of the 1002 rows as the no-minimum branch produced them before #762 (feec5fe9); main's 03f885cd… had the 200 minimum on provider-free rows
     // DT-20261204-no-minimum-2 (D-0437): the 6 listed rows now show their reviewed tariff (YouTube search/channel 5.5→5, YouTube+TikTok comments →0.275, FB comments 8.25→1.034, FB posts 7.425→3.4485); every other row is byte-identical
-    expect(sha(JSON.stringify(rows))).toBe("c344f54697b129b306bbb89659df97f382f11d02eccfefbb7551aa3de3ba50de");
+    // DT-20261204-free-route-price C1 (D-0445): every non-listed row now carries its page price (`pagePrice`: bound / estimate / over the limit, replayed from the plan card's function) instead of `startingUnitPoints`; the digest below is the
+    // one with that price field. The control digest beside it leaves the price fields out and is the SAME on 17053e03 (Part A) and on this change: names, explanations, groups, slugs, core flags and order of all 1014 rows are byte-identical.
+    expect(sha(JSON.stringify(rows))).toBe("8209eb7e51f7e0f5c45b2738f50f4d03f51592f289690b7a3ec7defd1d8cf678");
+    const noPrice = servicesOf(live()).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
+    expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("f57aaf3d98eae7e5c8d53a1efea2fe0792f183225241f458e840f7214f9edd8c");
   });
 
   it("P6 COUNTER the planner and the plan card read the data policy exactly as before: the category and verdict of every id are the ones main gives, and the 34 new endpoints were already offered", () => {
@@ -131,21 +133,20 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     expect(users.split("\n").filter(Boolean).sort()).toEqual(["src/lib/liveServicesCatalog.ts", "src/lib/treg/dataPolicy.ts"]);
   });
 
-  it("P7 PRICE the 12 rows go through the one price path of the 1002 others (liveServiceUnitPoints on the cheapest live endpoint of the row): same numbers, no second price field", () => {
-    const cheapest = new Map<string, number>();
+  it("P7 PRICE the 12 rows go through the one page-price path of every other catalog row (rowPagePrice on the live endpoints of the row; DT-20261204-free-route-price C1): same numbers, no second price field", () => {
+    const rowEndpoints = new Map<string, typeof catalog.endpoints>();
     for (const e of catalog.endpoints) {
       if (!isLiveCatalogEndpoint(e, catalog)) continue;
       const k = keyOf(e);
-      const usd = typeof e.cost?.usd === "number" ? e.cost.usd : 0;
-      cheapest.set(k, Math.min(cheapest.get(k) ?? Number.POSITIVE_INFINITY, usd));
+      rowEndpoints.set(k, [...(rowEndpoints.get(k) ?? []), e]);
     }
     const byKey = new Map(servicesOf(live()).map((x) => [x.key, x.v]));
-    NEW_SERVICES.forEach((k, i) => {
+    for (const k of NEW_SERVICES) {
       const v = byKey.get(k)!;
-      expect(v.startingUnitPoints, k).toBe(liveServiceUnitPoints(cheapest.get(k)!));
-      expect(v.startingUnitPoints, k).toBe(NEW_PRICES[i]);
+      expect(v.pagePrice, k).toEqual(rowPagePrice(rowEndpoints.get(k)!, catalog));
+      expect(v.startingUnitPoints, `${k}: a non-listed catalog row carries only its page price`).toBeUndefined();
       expect(v.startingRequestPoints, `${k}: a catalog row never carries both prices`).toBeUndefined();
-    });
+    }
   });
 
   it("P8 CUSTOMER TEXT the 12 rows have their own reviewed one-sentence explanation, Arabic only, no Latin, no provider name; the rendered page shows them and has no Latin", () => {
@@ -164,10 +165,10 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // the page's card list (the page mounts this component with the same groups): every new service has its card, its sentence and its price line
     const cards = renderToStaticMarkup(createElement(CatalogDynamicView, { groups: getSellableCatalogView().groups, initialMounted: true }));
     const cardText = textOf(cards);
-    NEW_SERVICES.forEach((k, i) => {
+    NEW_SERVICES.forEach((k) => {
       expect(cardText, k).toContain(k.split("|")[1]);
       expect(cardText, k).toContain(EXPLANATIONS[k]);
-      expect(cardText, `${k}: price line`).toContain(`${formatAr(NEW_PRICES[i])} نقطة`);
+      expect(cardText, `${k}: price line`).toContain(pagePriceLineAr(byKey.get(k)!.pagePrice!));
     });
     for (const html of [cards, renderToStaticMarkup(createElement(ServicesCatalogPage))]) {
       expect(textOf(html)).not.toMatch(/[A-Za-z]/);

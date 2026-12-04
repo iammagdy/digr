@@ -21,6 +21,7 @@ import { readStepRows } from "./reader";
 import { recipeMeasureFor, type RecipeRecord } from "./recipes";
 import type { PlanParam, PlanStep, ProposePlanInput, StepFacts, StoredModelPlan, StoredStage, ValidationIssue } from "./types";
 import { checkParamValue, isWindowParamName, resolvedParamValue } from "./paramRules";
+import { LIMIT_PARAM_NAMES as LIMIT_NAMES } from "../treg/limitParamNames";
 export { checkParamValue, isWindowParamName, resolvedParamValue } from "./paramRules";
 
 type Obj = Record<string, unknown>;
@@ -298,8 +299,6 @@ export function countStated(customerText: string): boolean {
 
 /** A measured rows-per-call that does not wobble with one page more or less: from ten rows, rounded down to a multiple of five. */
 export const stableRows = (n: number): number => (n >= 10 ? Math.floor(n / 5) * 5 : Math.max(1, Math.floor(n)));
-
-const LIMIT_NAMES = ["limit", "count", "page_size", "per_page", "size", "num", "max_results", "maxItems", "max_items", "n", "Count", "pageSize", "perPage"];
 
 function factsOf(v: ValidatedStep, ctx: ValidateContext, index: number): StepFacts {
   const sample = ctx.samples.get(v.step.endpointId);

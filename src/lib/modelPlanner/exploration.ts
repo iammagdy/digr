@@ -13,6 +13,7 @@ import { readField } from "./fieldMap";
 import { mapParamsToSibling, rankSiblings } from "./siblings";
 import { EXPLORATION_DAY_CAP_USD, EXPLORATION_JOB_PREFIX, EXPLORATION_REQUEST_CAP_USD, MAX_SAMPLE_ALTERNATIVES, MAX_SAMPLE_CALLS, PLANNER_MIN_TURN_MS, SAMPLE_BUDGET_SHARE_PER_RECORD, SAMPLE_CALL_TIMEOUT_MS, SAMPLE_PAGE_ROWS_PER_CALL, SAMPLE_ROWS_REQUESTED } from "./constants";
 import type { PlanParam, ValidationIssue } from "./types";
+import { LIMIT_PARAM_NAMES } from "../treg/limitParamNames";
 
 /**
  * `sample_call`: ONE real call of an endpoint, made by the app BEFORE the customer approves, to see the real answer shape. It is an owner cost, never charged to the customer, and it
@@ -24,7 +25,6 @@ import type { PlanParam, ValidationIssue } from "./types";
  * from the DATABASE, not from the memory of one server instance). When the endpoint fails, answers nothing, takes too long or does not fit the budget, the code tries the endpoint's
  * catalog siblings (see siblings.ts) before it gives up, inside the same budget, and tells the model exactly what happened to each attempt.
  */
-const LIMIT_PARAM_NAMES = ["limit", "count", "page_size", "per_page", "size", "num", "max_results", "maxItems", "max_items", "n", "Count", "pageSize", "perPage"];
 export const EXPLORATION_TABLE = "exploration_calls";
 /** The endpoint name of the row that records a planner turn that ended WITHOUT a plan (why), so the admin health line can show the last planner error. It costs nothing and does not count in the caps. */
 export const PLANNER_TURN_ROW_ENDPOINT = "(planner turn)";

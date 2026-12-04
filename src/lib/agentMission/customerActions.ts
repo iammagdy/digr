@@ -13,8 +13,8 @@ import { modelPlanningForTests } from "./testSeam";
 import { customerMissionView, type EventForCustomer, type MissionRowForCustomer, type QueueInfo } from "./customerView";
 import { latestBeat, workerAlive } from "./heartbeat";
 import { userWillBeEmailed } from "./emailEligibility";
-import { fixedCountBasket, type PricedPlan, type PricedStage } from "./plan";
-import { applyPlanEdits } from "./planEdit";
+import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, type PricedPlan, type PricedStage } from "./plan";
+import { applyPlanEdits, paidSourcesPreview } from "./planEdit";
 import { resealCapabilitySelection } from "./capabilities/selection";
 import { affordableVersionOf, publicPlanOf } from "./overLimit";
 import { missionDownloadName } from "./fileNames";
@@ -334,6 +334,7 @@ const APPROVE_MESSAGES: Record<string, string> = {
   plan_changed: "تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث.",
   quote_failed: "المهمة أكبر من الحد المسموح للحجز الواحد. قلّل العدد المطلوب ثم أعد الطلب؛ لم يُخصم شيء.",
   accept_failed: "تعذّر حجز الرصيد الآن؛ حاول بعد قليل ولم يُخصم شيء.",
+  paid_consent_pending: PAID_SOURCES_REQUIRED_AR,
 };
 
 /**
@@ -441,6 +442,23 @@ export async function editPlanForCustomer(client: any, input: { id: string; user
   if (!Array.isArray(upd.data) || upd.data.length !== 1) return staleApproval();
   await client.from(MISSION_EVENTS_TABLE).insert({ mission_id: input.id, kind: "plan", message_ar: "حدّثنا الخطة بحسب تعديلك، والسعر محسوب من جديد.", counts: { stages: edited.stages.length, rows: edited.price.deliveredRows, unit_points_x1000: Math.round(edited.price.unitPricePoints * 1000), reserve_points: edited.price.reservePoints } });
   return { ok: true, status: "plan_ready", requestText: String(mission.request_text ?? "") };
+}
+
+/**
+ * THE PRICE OF ONE PAID SOURCES CHOICE ON THE CARD (DT-20261204-free-route-price A3, HoCR note bound by D-0445): the same owner-scoped read as `editPlanForCustomer` (the customer's own ready plan, never a file
+ * add-on), the same yield rows as the edit's context, and the approval version of exactly that stored plan. The card sends the switch through `editPlanForCustomer` with that version and
+ * `requireApprovalVersion`, so a plan saved after this preview is refused as stale, never edited at a price the customer did not see. Nothing is held, charged or stored here.
+ */
+export async function previewPaidSourcesForCustomer(client: any, input: { id: string; userId: string; stageKey: string }): Promise<CustomerResult<{ preview: ReturnType<typeof paidSourcesPreview>; approvalVersion: ApprovalVersion | null }>> {
+  const { data: mission } = await client.from(MISSION_TABLE).select("id,user_id,status,plan,request_text,updated_at").eq("id", input.id).eq("user_id", input.userId).maybeSingle();
+  if (!mission || mission.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
+  if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
+  if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
+  const plan = mission.plan as PricedPlan;
+  if (!plan.stages.some((s) => s.key === input.stageKey && s.paid_sources)) return bad(400, "هذه المرحلة غير موجودة في الخطة.");
+  const rows = await readYieldRows(client, input.id, plan);
+  const preview = paidSourcesPreview(plan, input.stageKey, { yieldRows: (s: PricedStage) => rows.get(s.key) ?? null });
+  return { ok: true, preview, approvalVersion: approvalVersionOf(mission) };
 }
 
 function saveReadyPlan(client: any, mission: ApprovalSnapshot, plan: PricedPlan) {

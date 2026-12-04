@@ -15,7 +15,7 @@ import providerMetadata from "../../../data/capabilities/provider-metadata.json"
 import { APPROVED_CAPABILITY_CATALOG } from "../../../src/functions/shared/capabilityRegistry";
 import { DEFAULT_PRICING_SETTINGS, unitPricePointsForCapability } from "../../../src/functions/shared/quotes";
 import { pointsAr } from "../../../src/lib/pointsFormat";
-import { stagePriceInputs, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
+import { FREE_ROUTE_EMPTY_AR, cheaperPaidSourcesDefault, pendingPaidStages, sideParentCarryKeysOf, stagePriceInputs, type PaidSourcesSide, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
 import { researchRelevanceOf } from "../../../src/lib/agentMission/foundation/compilePlan";
 import { textDedupeKey, titleDedupeKey, canonicalUrlKey, ROW_KEY_FIELDS, deriveItemId } from "../../../src/lib/agentMission/contract";
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
@@ -31,7 +31,7 @@ import { countAr, itemNounOf, itemNounFromCapability, coerceItemNoun, GENERIC_IT
 import { countSupportedByMessage, countWrittenIn, isCountOfOtherNoun, isSingularPerParentCitation, tokensOf, wordNumbersIn, writtenElsewhere } from "../../../src/lib/agentMission/numberWords";
 import { effectiveChargeUsd } from "../asyncTreg";
 import { sendableFilter, canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
-import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
+import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, capabilityOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
 import { validateInputShape } from "../tools";
 import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, CONDITIONS_SYSTEM, CONDITIONS_TOOL, conditionsSchema, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
 import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../../src/lib/agentMission/refusal";
@@ -190,8 +190,9 @@ export const DEFAULT_PER_PARENT = 20;
 export const MAX_STEP_ITEMS = 50_000;
 /** Real calls one step may make while planning (options and their further input sets). */
 export const MAX_PROBES_PER_STEP = 6;
-/** What one page is assumed to give beyond what the probe showed, for the price: further input sets repeat some items (removed as duplicates). */
-export const VARIANT_OVERLAP_FACTOR = 1.3;
+/** What one page is assumed to give beyond what the probe showed, for the price: further input sets repeat some items (removed as duplicates). Defined once in src/lib/agentMission/variantOverlap.ts (the /services page price reads the same number). */
+import { VARIANT_OVERLAP_FACTOR } from "../../../src/lib/agentMission/variantOverlap";
+export { VARIANT_OVERLAP_FACTOR };
 /** Further input sets read once, while planning, to measure how much a source really holds for a request (the scouting). */
 export const MAX_SCOUT_SETS = 4;
 /** A page with fewer rows than this is THIN: a next page after it does not show that the source holds more (live 16 Nov: a source offered a next page after 1 tweet). Thin searches are followed and counted. */
@@ -787,6 +788,26 @@ export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyAr
   // the model's unit noun for this step: kept only when it is EXACTLY a noun of the closed table (never guessed, never read from the customer's words); a later answer without one keeps an earlier valid one
   const unit = unitNounBySingular(isObj(choice) ? choice.unit_noun : null);
   if (unit) step.unit_noun = unit.singular;
+  if (!funded && !step.parent) {
+    if (!candidatesOverride && step.deliver) {
+      const freeCandidate = candidates.find((c) => isDocumentedFreeEndpoint(c) && !options.some((o) => o.endpoint.id === c.id));
+      if (freeCandidate) {
+        try {
+          const extra = await chooseTools(step, parentSample, deps, cost, false, [freeCandidate]);
+          for (let i = extra.options.length - 1; i >= 0; i--) {
+            if (!options.some((o) => o.endpoint.id === extra.options[i].endpoint.id)) {
+              options.unshift(extra.options[i]);
+            }
+          }
+        } catch {
+          // Keep original options if the extra free-first re-choice fails.
+        }
+      }
+    }
+    const freeOpts = options.filter((o) => isDocumentedFreeEndpoint(o.endpoint));
+    const paidOpts = options.filter((o) => !isDocumentedFreeEndpoint(o.endpoint));
+    options.splice(0, options.length, ...freeOpts, ...paidOpts);
+  }
   if (step.parent && (step.count.total !== null || step.count.per_parent !== null) && options.length > 1) {
     const prefIdx = options.findIndex((o) => {
       const cfg = missionPageOf(o.endpoint.id);
@@ -3468,6 +3489,75 @@ function isFundedCategoricalCheckedStage(b: BuiltStep): boolean {
   return keys.length > 0 && keys.every((k) => sendableFilter(req, k) && Object.hasOwn(res.filterFields!, k) && Boolean(res.filterFields![k]));
 }
 
+/**
+ * A FREE-BOUND STAGE (DT-20261204-free-route-price A2, D-0440/D-0445): the catalog serves this stage's platform and capability through a usable documented-free source, so /services may describe it as
+ * «≤ 6 / 5.5». Catalog fields only: no name or list.
+ */
+export function freeBound(b: BuiltStep, catalog: TregCatalog): boolean {
+  const own = b.option.endpoint.cost === undefined ? (catalog.byId.get(b.option.endpoint.id) ?? b.option.endpoint) : b.option.endpoint;
+  const cap = capabilityOf(own);
+  return catalog.endpoints.some((e) => e.platform === own.platform && capabilityOf(e) === cap && isDocumentedFreeEndpoint(e) && usableEndpoint(e, catalog, null));
+}
+
+/** P0-1 (D-0445): the stage's own tool is documented free AND its measured page reported a known charge of exactly zero AND it prices at zero. A missing sample, an unknown charge or any charge above zero is NOT proved. */
+export function primaryProvedFree(b: BuiltStep, catalog: TregCatalog): boolean {
+  const own = b.option.endpoint.cost === undefined ? (catalog.byId.get(b.option.endpoint.id) ?? b.option.endpoint) : b.option.endpoint;
+  if (!isDocumentedFreeEndpoint(own)) return false;
+  if (!b.sample || !Number.isFinite(b.sample.chargedUsd) || b.sample.chargedUsd !== 0) return false;
+  try {
+    return stageCostPerRawRowUsd(b, catalog) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * THE FREE SIDE OF A STEP (A2): the same step with only the options `optionProofOf` proves free one by one (each query variant of its own tool, the second tool, each alternate), no web fallback, and only the
+ * measured pages of the kept variants. Null when the step's own tool is not proved free, when the step is free already, or when the free side does not prove itself free as a whole.
+ */
+export function freeRouteSplit(b: BuiltStep, catalog: TregCatalog): { free: BuiltStep } | null {
+  if (!primaryProvedFree(b, catalog) || optionProofOf(b, catalog).allFree) return null;
+  const base: BuiltStep = { ...b, option: { ...b.option, more: [] } };
+  delete base.second; delete base.alternates; delete base.webFallbacks; delete base.variantSamples;
+  const freeAlone = (x: BuiltStep): boolean => optionProofOf(x, catalog).allFree;
+  const more = b.option.more.filter((params) => {
+    const page = b.variantSamples?.get(params);
+    return freeAlone({ ...base, option: { ...b.option, more: [params] }, ...(page ? { variantSamples: new Map([[params, page]]) } : {}) });
+  });
+  const second = b.second && freeAlone({ ...base, second: b.second }) ? b.second : undefined;
+  const alternates = (b.alternates ?? []).filter((alt) => freeAlone({ ...base, alternates: [alt] }));
+  const kept = new Set(more);
+  const pages = b.variantSamples ? new Map([...b.variantSamples].filter(([params]) => kept.has(params))) : undefined;
+  const free: BuiltStep = { ...base, option: { ...b.option, more }, ...(second ? { second } : {}), ...(b.alternates !== undefined ? { alternates } : {}), ...(pages && pages.size > 0 ? { variantSamples: pages } : {}) };
+  return optionProofOf(free, catalog).allFree ? { free } : null;
+}
+
+/**
+ * THE STAGE CLASS (A2, decided in this order, D-0445): null = not free-bound or free already (the stage is built exactly as before); "split" = the stage runs its proven-free side by default, the paid side is
+ * the customer's switch; "pending" = the stage is paid (its own tool is not proved free, or its free side cannot be proved) and waits for THIS stage's explicit consent, at today's price.
+ */
+export function freeRouteClassOf(b: BuiltStep, catalog: TregCatalog): { kind: "split"; free: BuiltStep } | { kind: "pending" } | null {
+  if (!freeBound(b, catalog)) return null;
+  if (primaryProvedFree(b, catalog)) {
+    if (optionProofOf(b, catalog).allFree) return null;
+    const split = freeRouteSplit(b, catalog);
+    if (split) return { kind: "split", free: split.free };
+  }
+  return { kind: "pending" };
+}
+
+/** The recipe's alternatives of a built step (each query variant of its own tool, the second tool, each alternate, each web fallback, with all their variants), exactly as the stage stores them. */
+function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<NonNullable<PricedStage["engine"]>["alternatives"]> {
+  return isTotalOnlyChild
+    ? []
+    : [
+        ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
+        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.parent.from } } : {}) })) : []),
+        ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
+        ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page" }))),
+      ];
+}
+
 /** The plan in the shape every later part already reads (the card, the price, approval, the engine, the file, settlement). */
 export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
   const stages: PricedStage[] = [];
@@ -3476,7 +3566,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   const assumptions = safeLines.map((x) => x.text);
   const modelAssumptions = safeLines.filter((x) => x.model).map((x) => x.text);
   const plannedOf = new Map<string, number>();
-  for (const b of steps) {
+  // the steps the stages are built from: a split stage's FREE side (A2), every other step as it was measured
+  const used: BuiltStep[] = [];
+  for (const measured of steps) {
+    // THE FREE ROUTE (DT-20261204-free-route-price A2, D-0440/D-0445): never on a listed plan, a stored plan or a plan priced without the catalog
+    const freeClass = !listed && catalog ? freeRouteClassOf(measured, catalog) : null;
+    const b = freeClass?.kind === "split" ? freeClass.free : measured;
+    used.push(b);
     const s = b.step;
     const parentRows = s.parent ? plannedOf.get(s.parent) ?? 0 : 0;
     const isConfiguredPaging = Boolean(missionPageOf(b.option.endpoint.id));
@@ -3540,17 +3636,26 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
           ...(b.acceptedIds && b.acceptedIds.length > 0 ? { accepted_ids: [...b.acceptedIds] } : {}),
         }
       : undefined;
-    const alternatives = isTotalOnlyChild
-      ? []
-      : [
-          ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
-          ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.parent.from } } : {}) })) : []),
-          ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
-          ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page" }))),
-        ];
+    const alternatives = alternativesOf(b, isTotalOnlyChild);
     const funding = listed ? sealedFunding(b, alternatives, listed.catalog) : undefined;
     const proof = optionProofOf(b, catalog);
     const freeOptionIds = alternatives.length > 0 ? proof.freeIds : [];
+    // ONE SEALED SIDE of the paid sources switch: the same expressions the stage below is built with, on the given step (A2)
+    const parentStage = s.parent ? stages.find((x) => x.key === s.parent) : undefined;
+    const sideOf = (x: BuiltStep): PaidSourcesSide => {
+      const alts = alternativesOf(x, isTotalOnlyChild);
+      const pr = optionProofOf(x, catalog);
+      const ids = alts.length > 0 ? pr.freeIds : [];
+      const carry = sideParentCarryKeysOf(alts, parentStage);
+      return {
+        alternatives: alts,
+        ...(ids.length > 0 ? { free_option_ids: ids } : {}),
+        ...(alts.length > 0 && pr.allFree ? { free_alternatives: alts.length } : {}),
+        ...(pr.paidSeen || (alts.length > 0 && !pr.allFree) ? { paid_option_seen: true as const } : {}),
+        ...(isConfiguredPaging || alts.some((alt) => missionPageOf(alt.endpoint_id)) ? { catalog_paging: true as const } : {}),
+        ...(carry.length > 0 ? { parent_carry_keys: carry } : {}),
+      };
+    };
     stages.push({
       key: s.key, title_ar: s.title_ar, endpoint_id: b.option.endpoint.id, capability: s.capability,
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
@@ -3566,6 +3671,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(alternatives.length > 0 && proof.allFree ? { free_alternatives: alternatives.length } : {}),
       ...(proof.paidSeen || (alternatives.length > 0 && !proof.allFree) ? { paid_option_seen: true as const } : {}),
       ...(b.carryKeys.length > 0 ? { carry_keys: [...b.carryKeys] } : {}),
+      ...(freeClass?.kind === "split" ? { paid_sources: { on: false, free_only: sideOf(b), with_paid: sideOf(measured) } } : {}),
+      ...(freeClass?.kind === "pending" ? { paid_sources: { on: true, free_only: { alternatives: [] }, with_paid: sideOf(measured), paid_only: true as const }, paid_consent: "pending" as const } : {}),
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
@@ -3591,15 +3698,19 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     }
   }
   for (const st of stages) if (st.carry_keys && st.carry_keys.length === 0) delete st.carry_keys;
-  const price = priceMissionByCode(stagePriceInputs(stages), { settings: listed?.settings ?? pricingSettings as MissionPricingSettings | undefined });
+  const priceOf = (st: PricedStage[]) => priceMissionByCode(stagePriceInputs(st), { settings: listed?.settings ?? pricingSettings as MissionPricingSettings | undefined });
+  // THE CHEAPER DEFAULT (D-0456): each split stage starts on the side whose price is the lower one at the planned count (free-only while it is not above today's card)
+  if (stages.some((st) => st.paid_sources)) stages.splice(0, stages.length, ...cheaperPaidSourcesDefault({ stages } as PricedPlan, priceOf).stages);
+  const price = priceOf(stages);
   const counts = stages.filter((s) => s.deliver).map((s) => `${s.title_ar}: ${toArabicDigits(s.planned_rows)}`).join("، ");
   const platforms = [...new Set(steps.map((b) => platformAr(b.step.platform, b.step.capability, said)))].join(" و");
   const understood = customerSafe(trimEdges(impersonalAr(u.understanding_ar), isSentenceTail, "end"), 300, said) ?? `نجمع ${stages.filter((s) => s.deliver).map((s) => s.title_ar).join(" و")} من ${platforms} كما طلبت`;
   const summary = `${understood}. ${counts ? `العدد المخطط: ${counts}.` : ""}`.trim();
-  const widened = listed ? stages.some((s) => s.engine?.alternatives?.length) : steps.some((b) => b.option.more.length > 0 || b.second !== undefined || (b.webFallbacks?.length ?? 0) > 0);
+  const widened = listed ? stages.some((s) => s.engine?.alternatives?.length) : used.some((b) => b.option.more.length > 0 || b.second !== undefined || (b.webFallbacks?.length ?? 0) > 0);
   notes.push(widened
     ? "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة، ونوسّع البحث بصيغ أخرى للموضوع نفسه حتى نصل إلى العدد أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
     : "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة حتى نصل إليه أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم.");
+  if (pendingPaidStages({ stages }).length > 0 && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
   return {
     summary_ar: summary,
     notes_ar: notes,
