@@ -4,6 +4,7 @@ import { readQueue } from "../src/lib/agentMission/customerActions";
 import { AGENT_QUEUE_LINE_AR } from "../src/lib/agentMission/constants";
 import { PLANNING_USUAL_TIME_AR } from "../src/lib/missionView";
 import { checkCustomerText } from "../src/lib/agentMission/text";
+import { NOT_PICKED_UP_LINE_AR } from "../src/lib/agentMission/pickupLine";
 
 /**
  * ROUND 14, item 7: THE QUEUE NOTICE. Live (msn_5d5a9b2a933aeaa47d81, from SELECTs): the YouTube request was created 15:44:11 and its planning started 15:48:45, when the customer's OWN Facebook request (15:39 to 15:48:40) ended. The card had said «مهمتك في الدور وهتبدأ خلال دقائق · ترتيب ١» and
@@ -32,8 +33,12 @@ describe("queueLine says why it waits, and never a time", () => {
   it("a queue with no own information counts everything as other customers' (as the old view did)", () => {
     expect(queueLine("queued", { ahead: 2, running: 1, workerAlive: true }).lineAr).toContain("قبله ٣");
   });
-  it("nothing ahead and nothing running: no line; the worker away: formal Arabic, no time", () => {
-    expect(queueLine("queued", { ahead: 0, running: 0, workerAlive: true }).lineAr).toBeNull();
+  it("nothing ahead and nothing running: no line for an approved mission, the pickup line (no time) for a queued one; the worker away: formal Arabic, no time", () => {
+    // CHANGED (DT-20261204-mission-progress-2 item 3): `queued` and not yet taken says so, still with no time
+    expect(queueLine("approved", { ahead: 0, running: 0, workerAlive: true }).lineAr).toBeNull();
+    const pickup = queueLine("queued", { ahead: 0, running: 0, workerAlive: true }).lineAr!;
+    expect(pickup).toBe(NOT_PICKED_UP_LINE_AR);
+    noTime(pickup);
     const away = queueLine("queued", { ahead: 0, running: 0, workerAlive: false }).lineAr!;
     expect(away).toBe("الخدمة متوقفة مؤقتًا. مهمتك محفوظة وستبدأ تلقائيًا عند عودة الخدمة للعمل.");
     noTime(away);

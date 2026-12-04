@@ -101,6 +101,8 @@ export const AGENT_MEMORY_HARD_LIMIT_MB = 580;
 export const AGENT_MEMORY_ADMIT_LIMIT_MB = 300;
 export const AGENT_MEMORY_REQUEUES_MAX = 2;
 export const AGENT_MEMORY_RECYCLE_AFTER_MS = 120_000;
+/** DT-20261204-mission-progress-2 item 4 (option B): when a mission is WAITING (queued or approved, no lease) while this idle worker is held by memory, the idle recycle starts after this long instead of AGENT_MEMORY_RECYCLE_AFTER_MS (live FD-3: 59 s of silence behind the 120 s wait). The admit limit is NOT changed. */
+export const AGENT_MEMORY_BLOCKED_RECYCLE_MS = 15_000;
 export const AGENT_MEMORY_RECYCLE_MIN_UPTIME_MS = 15 * 60_000;
 /** How often the worker reads its memory while a mission runs (the peak of the run is the highest reading). */
 export const AGENT_MEMORY_WATCH_MS = 2_000;

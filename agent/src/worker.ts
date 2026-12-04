@@ -1,6 +1,7 @@
 import {
-  AGENT_HEARTBEAT_HISTORY_EVERY_MS, AGENT_HEARTBEAT_HISTORY_FOLDER, AGENT_HEARTBEAT_HISTORY_SPACE, AGENT_HEARTBEAT_INTERVAL_MS, AGENT_MEMORY_ADMIT_LIMIT_MB, AGENT_MEMORY_HARD_LIMIT_MB, AGENT_MEMORY_RECYCLE_AFTER_MS, AGENT_MEMORY_RECYCLE_MIN_UPTIME_MS, AGENT_MEMORY_WATCH_MS, AGENT_MISSION_LEASE_SECONDS, AGENT_WORKER_CONCURRENCY,
+  AGENT_HEARTBEAT_HISTORY_EVERY_MS, AGENT_HEARTBEAT_HISTORY_FOLDER, AGENT_HEARTBEAT_HISTORY_SPACE, AGENT_HEARTBEAT_INTERVAL_MS, AGENT_MEMORY_ADMIT_LIMIT_MB, AGENT_MEMORY_BLOCKED_RECYCLE_MS, AGENT_MEMORY_HARD_LIMIT_MB, AGENT_MEMORY_RECYCLE_AFTER_MS, AGENT_MEMORY_RECYCLE_MIN_UPTIME_MS, AGENT_MEMORY_WATCH_MS, AGENT_MISSION_LEASE_SECONDS, AGENT_WORKER_CONCURRENCY,
 } from "../../src/lib/agentMission/constants";
+import { toArabicDigits } from "../../src/lib/arabicDigits";
 import { workerPollDelayMs } from "../../src/lib/agentMission/pollDelay";
 import { readMemory as readProcessMemory, type MemoryReading } from "./memory";
 import type { AgentStore, MissionRecord } from "./types";
@@ -38,6 +39,8 @@ export interface WorkerDeps {
   /** Called once when the IDLE worker has stayed at or above the admit limit for the recycle time: the entry point stops the loop so the platform restarts the process with a fresh heap. */
   onRecycle?: (reading: MemoryReading) => void;
   memoryRecycleAfterMs?: number;
+  /** Item 4 of DT-20261204-mission-progress-2: the shorter idle wait before a recycle while a mission is waiting (default AGENT_MEMORY_BLOCKED_RECYCLE_MS). */
+  memoryBlockedRecycleMs?: number;
   /** A worker younger than this never asks to be restarted (a process that boots above the limit must not restart in a loop). */
   memoryRecycleMinUptimeMs?: number;
   /**
@@ -61,10 +64,15 @@ export function createWorker(deps: WorkerDeps) {
   /** What the dyno counts: the worker and the processes it started; the worker alone where the tree cannot be read. */
   const usedMb = (m: MemoryReading) => (m.treeRssMb !== null && Number.isFinite(m.treeRssMb) ? m.treeRssMb : m.rssMb);
   const recycleAfterMs = deps.memoryRecycleAfterMs ?? AGENT_MEMORY_RECYCLE_AFTER_MS;
+  const blockedRecycleMs = deps.memoryBlockedRecycleMs ?? AGENT_MEMORY_BLOCKED_RECYCLE_MS;
   const recycleMinUptimeMs = deps.memoryRecycleMinUptimeMs ?? AGENT_MEMORY_RECYCLE_MIN_UPTIME_MS;
   const startedAt = now().getTime();
   let waitingForMemory = false;
   let waitingSince: number | null = null;
+  // item 4: the last memory hold, kept until the next claim so the mission that waited behind it can say so (admin only): when it began, when it ended (null: still on), the highest reading
+  let heldFrom: number | null = null;
+  let heldUntil: number | null = null;
+  let heldPeakMb = 0;
   let recycled = false;
   let stopping = false;
   // ROUND 26 (item 1): when the worker last took a mission (null: none yet)
@@ -134,6 +142,8 @@ export function createWorker(deps: WorkerDeps) {
     let reading: MemoryReading;
     try { reading = readMem(); } catch { return false; }
     const blocked = usedMb(reading) >= admitLimit;
+    if (blocked) { if (heldFrom === null || heldUntil !== null) { heldFrom = now().getTime(); heldPeakMb = 0; } heldUntil = null; heldPeakMb = Math.max(heldPeakMb, usedMb(reading)); }
+    else if (heldFrom !== null && heldUntil === null) heldUntil = now().getTime();
     if (blocked && !waitingForMemory) deps.log?.(`memory_wait tree=${usedMb(reading)}MB limit=${admitLimit}MB: no new mission is taken until it falls`);
     if (!blocked && waitingForMemory) deps.log?.(`memory_ok tree=${usedMb(reading)}MB: taking missions again`);
     waitingForMemory = blocked;
@@ -183,11 +193,45 @@ export function createWorker(deps: WorkerDeps) {
   }
 
   /** Takes missions while there is a free slot; returns how many it started. */
+  /**
+   * Item 4 of DT-20261204-mission-progress-2. The IDLE worker held by memory with a mission WAITING does not sit out the whole AGENT_MEMORY_RECYCLE_AFTER_MS: after blockedRecycleMs it asks for the same in-place
+   * restart. Never with a running mission, never below the limit, never when nothing waits (the usual wait applies), never before the same uptime rule as the usual recycle (a process that BOOTS above the limit
+   * must not restart in a loop). The check is one read; nothing is claimed or leased.
+   */
+  async function recycleEarlyIfMissionWaits(): Promise<void> {
+    if (recycled || stopping || active.size > 0 || !waitingForMemory || waitingSince === null) return;
+    const t = now().getTime();
+    if (t - waitingSince < blockedRecycleMs) return;
+    if (!(completedMissions >= 1 || t - startedAt >= recycleMinUptimeMs)) return;
+    let waiting = false;
+    try { waiting = (await deps.store.hasWaitingMission?.()) === true; } catch (e) { deps.log?.(`waiting_check_failed ${String((e as Error)?.message ?? e).slice(0, 120)}`); }
+    if (!waiting || recycled || stopping) return;
+    let reading: MemoryReading;
+    try { reading = readMem(); } catch { return; }
+    if (usedMb(reading) < admitLimit) return;
+    recycled = true;
+    deps.log?.(`memory_recycle tree=${usedMb(reading)}MB: a mission is waiting and this idle worker has been at or above ${admitLimit}MB for ${Math.round((t - waitingSince) / 1000)}s, asking for a restart with a fresh heap now`);
+    try { deps.onRecycle?.(reading); } catch { /* best effort */ }
+  }
+
+  /** The admin-only note on a mission that was claimed after the memory hold it waited behind (counts in the existing internal keys; the seconds are in the sentence). Never throws. */
+  async function noteMemoryHold(mission: MissionRecord): Promise<void> {
+    try {
+      if (mission.status !== "planning" || heldFrom === null || heldUntil === null) return;
+      const created = Date.parse(mission.created_at);
+      if (!Number.isFinite(created)) return;
+      const seconds = Math.round((heldUntil - Math.max(heldFrom, created)) / 1000);
+      if (seconds < 1) return;
+      const peak = Math.round(heldPeakMb);
+      await deps.store.addEvent(mission.id, { kind: "call", message_ar: `قياس داخلي: انتظر الطلب ${toArabicDigits(seconds)} ثانية قبل أن يأخذه العامل لأن الذاكرة كانت مرتفعة.`, counts: { mem_phase: 0, mem_peak_tree_mb: peak } });
+    } catch { /* a note that could not be written never stops a mission */ }
+  }
+
   async function tick(): Promise<number> {
     let started = 0;
     while (!stopping && active.size < concurrency) {
       // a mission that would not fit in the memory stays queued: nothing is leased, nothing is started
-      if (memoryBlocksAdmission()) break;
+      if (memoryBlocksAdmission()) { await recycleEarlyIfMissionWaits(); break; }
       let mission: MissionRecord | null = null;
       try {
         mission = await deps.store.claimMission(deps.workerId, leaseSeconds);
@@ -200,6 +244,7 @@ export function createWorker(deps: WorkerDeps) {
       if (active.has(mission.id)) { deps.log?.(`reclaimed_own ${mission.id}: already running here, not started twice`); continue; }
       // ROUND 26 (item 1): the worker polls quickly for a while after it took work (workerPollDelayMs)
       lastTakeAt = now().getTime();
+      await noteMemoryHold(mission);
       let startReading: MemoryReading | null = null;
       try { startReading = readMem(); } catch { startReading = null; }
       const claimed = mission;

@@ -1,5 +1,9 @@
 import { CSV_LABEL_AR, CSV_METHODOLOGY_LABEL_AR } from "./csvLabels";
 import { queueLineV2 } from "./stage3/queueView";
+import { NOT_PICKED_UP_LINE_AR } from "./pickupLine";
+
+/** The mark in `counts` of a discovery line the card shows as its live line (written by agent/src/discoveryProgress.ts `LIVE_LINE_KEY`; the same word, pinned by tests/mission-progress-2-visible.test.ts). */
+export const LIVE_LINE_COUNT_KEY = "live_line";
 import { checkCustomerText, customerSafeText, NEUTRAL_CUSTOMER_TEXT_AR } from "./text";
 import { isExpiredMission } from "../requests/expiry";
 import { deliveredChargedLineAr } from "../jobs/requestStatus";
@@ -357,7 +361,8 @@ export function queueLine(status: string, queue: QueueInfo | null): { lineAr: st
   if (!queue || (status !== "queued" && status !== "approved")) return { lineAr: null, position: null };
   const position = queue.ahead + 1;
   if (!queue.workerAlive) return { lineAr: "الخدمة متوقفة مؤقتًا. مهمتك محفوظة وستبدأ تلقائيًا عند عودة الخدمة للعمل.", position };
-  if (queue.ahead === 0 && queue.running === 0) return { lineAr: null, position: 1 };
+  // DT-20261204-mission-progress-2 item 3: nothing ahead, but a mission still `queued` has not been taken: say so (an `approved` one keeps «بدأنا جمع» as today)
+  if (queue.ahead === 0 && queue.running === 0) return { lineAr: status === "queued" ? NOT_PICKED_UP_LINE_AR : null, position: 1 };
   // WHY IT WAITS, never a time (round 14): behind the customer's own running request (it may last over an hour), behind other customers' requests (counted), or both
   const ownRunning = Math.max(0, Math.floor(queue.runningOwn ?? 0));
   const others = Math.max(0, queue.ahead - Math.max(0, Math.floor(queue.aheadOwn ?? 0))) + Math.max(0, queue.running - ownRunning);
@@ -577,7 +582,11 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   // the time left: by code, from the measured speed, smoothed, and only when the estimates agree (never a number that jumps)
   const remainingAr: string | null = mission.status === "executing" ? remainingLineAr(track.remainingSeconds, track.ratio) : null;
   // ROUND 26 (item 6): the panel's current line names the step only; the one counter is the top box's sentence
-  const currentLineAr = q.lineAr ?? (running ? running.titleAr : progressLine ?? steps.find((s) => s.state === "waiting")?.titleAr ?? "");
+  // DT-20261204-mission-progress-2 (Designer risk 1): while the agent is still planning, the NEWEST discovery line (marked by the code that wrote it, never by its words) is the live line; before this a running step title hid it
+  const newestProgress = [...events].reverse().find((e) => e.kind === "progress");
+  const answeredAfter = newestProgress ? events.some((e) => e.kind === "answer" && e.id > newestProgress.id) : false;
+  const discoveryLine = mission.status === "planning" && !hasPlanStages(plan) && newestProgress?.counts?.[LIVE_LINE_COUNT_KEY] === 1 && !answeredAfter ? newestProgress.message_ar : null;
+  const currentLineAr = q.lineAr ?? discoveryLine ?? (running ? running.titleAr : progressLine ?? steps.find((s) => s.state === "waiting")?.titleAr ?? "");
 
   // THE RESULT, in the words of the wallet: what was delivered of what was requested (with the noun of the request), then the hold, the charge and the released hold, each with the same number the wallet shows
   const resultLinesAr: string[] = [];

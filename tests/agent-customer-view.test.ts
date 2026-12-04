@@ -7,6 +7,7 @@ import { estimateMissionMinutes } from "../src/lib/agentMission/price";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { AGENT_CLOSE_PAGE_LINE_AR, AGENT_QUEUE_LINE_AR } from "../src/lib/agentMission/constants";
 import { AgentMissionCardBody, APPROVE_WITHOUT_UNSERVED_AR, UNSERVED_CHOICE_AR } from "../src/components/mission/AgentMissionCard";
+import { NOT_PICKED_UP_LINE_AR } from "../src/lib/agentMission/pickupLine";
 
 const calls = new Map([
   ["call_0001", { id: "call_0001", endpointId: "x.x.search-posts-all", ok: true, costUsd: 0.05, rows: 10, durationMs: 3000 }],
@@ -117,7 +118,9 @@ describe("the live panel and the queue", () => {
   it("shows the queue line with the position when the worker is busy, and an honest line when the worker is away", () => {
     // CHANGED (round 14): the line says WHY the request waits and states no time (tests/round14-queue-notice.test.ts)
     expect(queueLine("queued", { ahead: 2, running: 1, workerAlive: true })).toEqual({ lineAr: "طلبك ينتظر دوره؛ قبله ٣ من الطلبات الجارية أو المنتظرة، وسيبدأ تلقائيًا عند دوره.", position: 3 });
-    expect(queueLine("queued", { ahead: 0, running: 0, workerAlive: true }).lineAr).toBeNull();
+    // CHANGED (DT-20261204-mission-progress-2 item 3): a `queued` mission not yet taken says so; an `approved` one with nothing ahead still says nothing
+    expect(queueLine("queued", { ahead: 0, running: 0, workerAlive: true }).lineAr).toBe(NOT_PICKED_UP_LINE_AR);
+    expect(queueLine("approved", { ahead: 0, running: 0, workerAlive: true }).lineAr).toBeNull();
     expect(queueLine("queued", { ahead: 0, running: 0, workerAlive: false }).lineAr).toContain("الخدمة متوقفة مؤقتًا");
     expect(queueLine("executing", { ahead: 5, running: 1, workerAlive: true }).lineAr).toBeNull();
     const v = customerMissionView({ mission: row({ status: "queued", plan_public: null }), events: [], queue: { ahead: 1, running: 1, workerAlive: true } });

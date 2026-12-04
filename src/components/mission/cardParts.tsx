@@ -54,7 +54,7 @@ export function StepTrack({ steps }: { steps: ReadonlyArray<PanelStep> }) {
       {steps.map((s, i) => (
         <li key={s.id} className="flex flex-col gap-1.5" data-state={s.state} {...(s.state === "running" ? { "aria-current": "step" as const } : {})}>
           <span className="h-1 w-full rounded-full" style={{ background: s.state === "done" ? "var(--bar)" : s.state === "running" ? "color-mix(in oklab, var(--bar) 35%, var(--ln))" : "var(--ln)" }} />
-          <span className={`text-[11.5px] leading-[1.4] ${s.state === "running" ? "font-semibold text-ink" : s.state === "done" ? "text-ink2" : "text-mut"}`}>{labelOf(s, i)}</span>
+          <span className={`text-[11.5px] leading-[1.4] ${s.state === "running" ? "font-semibold text-ink" : s.state === "done" ? "text-ink2" : "text-mut"}`}>{labelOf(s, i)}{s.state === "running" && s.countAr ? <>{" "}<span className="inline-block whitespace-nowrap" data-testid="agent-track-count">{s.countAr}</span></> : null}</span>
         </li>
       ))}
     </ol>
