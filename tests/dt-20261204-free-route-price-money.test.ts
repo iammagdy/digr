@@ -91,7 +91,7 @@ const edit = (plan: PricedPlan, edits: unknown) => {
 const on = (plan: PricedPlan, key = plan.stages[0].key) => edit(plan, { stages: [{ key, paid_sources: true }] });
 const off = (plan: PricedPlan, key = plan.stages[0].key) => edit(plan, { stages: [{ key, paid_sources: false }] });
 /** A stage without the switch's own two fields, for «byte-identical to today's stage». */
-const bare = (s: PricedStage) => { const { paid_sources: _a, paid_consent: _b, ...rest } = s; return rest; };
+const bare = (s: PricedStage) => { const { paid_sources: _a, paid_consent: _b, paid_reason: _c, ...rest } = s; return rest; };
 const approveWith = async (plan: PricedPlan) => {
   const money = fakeMoneyClient();
   const r = await approveMission(money.client, { id: "msn_frp", user_id: WHO, plan });

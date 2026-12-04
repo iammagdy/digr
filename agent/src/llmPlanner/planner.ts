@@ -15,7 +15,7 @@ import providerMetadata from "../../../data/capabilities/provider-metadata.json"
 import { APPROVED_CAPABILITY_CATALOG } from "../../../src/functions/shared/capabilityRegistry";
 import { DEFAULT_PRICING_SETTINGS, unitPricePointsForCapability } from "../../../src/functions/shared/quotes";
 import { pointsAr } from "../../../src/lib/pointsFormat";
-import { FREE_ROUTE_EMPTY_AR, cheaperPaidSourcesDefault, sideParentCarryKeysOf, stagePriceInputs, type PaidSourcesSide, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
+import { FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, cheaperPaidSourcesDefault, sideParentCarryKeysOf, stagePriceInputs, type PaidSourcesSide, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
 import { researchRelevanceOf } from "../../../src/lib/agentMission/foundation/compilePlan";
 import { textDedupeKey, titleDedupeKey, canonicalUrlKey, ROW_KEY_FIELDS, deriveItemId } from "../../../src/lib/agentMission/contract";
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
@@ -624,6 +624,8 @@ interface BuiltStep {
   timelineExhausted?: boolean;
   acceptedIds?: string[];
   observedRelatedAccounts?: RelatedAccountCandidate[];
+  /** D-0458: a documented-free option of this step was probed during planning and answered OK with 0 items. */
+  freeEmpty?: true;
 }
 
 const asJson = (text: unknown): unknown => text;
@@ -1569,7 +1571,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, deps, cost);
     if (candidates.length === 0) { unserved.push({ what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     deps.log?.(`llm_planner_options ${step.key} ${options.map((o) => o.endpoint.id).join(",") || "none"}`);
-    const trace = { empties: 0, failures: 0, uncertain: false };
+    const trace = { empties: 0, failures: 0, uncertain: false, emptyFreeIds: new Set<string>() };
     const got = await probeStep(step, options, parent, deps, { left: MAX_PROBES_PER_STEP }, trace);
     // a source that answered with nothing, for every input set tried, is a finding too (the customer is asked; a tool that failed is not "nothing found")
     // (a tool that answered empty on its searches is evidence even when another option of the step failed to answer at all: live 16 Nov, the second option was refused)
@@ -1701,7 +1703,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns, carryKeys: Object.keys(carry), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns, carryKeys: Object.keys(carry), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -2330,7 +2332,7 @@ export function fallbackMap(items: ReadonlyArray<Record<string, unknown>>): Fiel
 interface Probed { option: ToolOption; page: unknown; items: Array<Record<string, unknown>>; listPath: string | null; callIds: string[]; hasMore: boolean; nextCursor: string | null; checkedParams: Record<string, unknown>; chargedUsd: number }
 
 /** ONE real first page per option, in the model's order; an option whose first input set is empty tries its further sets (a precise query may be empty where a broader one is not). At most MAX_PROBES_PER_STEP calls. */
-export async function probeStep(step: UnderstoodStep, options: ToolOption[], parent: BuiltStep | null, deps: LlmPlannerDeps, budget: { left: number }, trace?: { empties: number; failures: number; uncertain: boolean }, refusedEndpoints: Set<string> = new Set()): Promise<Probed | null> {
+export async function probeStep(step: UnderstoodStep, options: ToolOption[], parent: BuiltStep | null, deps: LlmPlannerDeps, budget: { left: number }, trace?: { empties: number; failures: number; uncertain: boolean; emptyFreeIds?: Set<string> }, refusedEndpoints: Set<string> = new Set()): Promise<Probed | null> {
   const callIds: string[] = [];
 
   const tryProbeParams = async (
@@ -2412,7 +2414,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
       refusedEndpoints?.add(option.endpoint.id);
       return null;
     }
-    if (!reviewed && r.rows_in_page <= 0) { deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} empty`); if (trace) trace.empties += 1; return null; }
+    if (!reviewed && r.rows_in_page <= 0) { deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} empty`); if (trace) trace.empties += 1; if (trace?.emptyFreeIds && isDocumentedFreeEndpoint(option.endpoint)) trace.emptyFreeIds.add(option.endpoint.id); return null; }
     const page = await deps.readPage(r.call_id);
     if (page === null) { if (trace) trace.failures += 1; return null; }
     const reading = reviewed
@@ -2430,6 +2432,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
       }
       deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} empty`);
       if (trace) trace.empties += 1;
+      if (trace?.emptyFreeIds && isDocumentedFreeEndpoint(option.endpoint)) trace.emptyFreeIds.add(option.endpoint.id);
       return null;
     }
     // the input set that answered becomes the first one, the others follow it
@@ -3546,6 +3549,13 @@ export function freeRouteClassOf(b: BuiltStep, catalog: TregCatalog): { kind: "s
   return { kind: "pending" };
 }
 
+/** D-0458: the stored cause of a paid-only stage's note, from measured facts only (no text): the stage's own documented-free tool not proved free → "cost_unproven"; its own tool paid and an empty free probe → "free_empty"; else nothing. */
+export function paidReasonOf(b: BuiltStep, catalog: TregCatalog): { paid_reason?: "cost_unproven" | "free_empty" } {
+  const own = b.option.endpoint.cost === undefined ? (catalog.byId.get(b.option.endpoint.id) ?? b.option.endpoint) : b.option.endpoint;
+  if (isDocumentedFreeEndpoint(own)) return { paid_reason: "cost_unproven" };
+  return b.freeEmpty === true ? { paid_reason: "free_empty" } : {};
+}
+
 /** The recipe's alternatives of a built step (each query variant of its own tool, the second tool, each alternate, each web fallback, with all their variants), exactly as the stage stores them. */
 function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<NonNullable<PricedStage["engine"]>["alternatives"]> {
   return isTotalOnlyChild
@@ -3673,6 +3683,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(b.carryKeys.length > 0 ? { carry_keys: [...b.carryKeys] } : {}),
       ...(freeClass?.kind === "split" ? { paid_sources: { on: false, free_only: sideOf(b), with_paid: sideOf(measured) } } : {}),
       ...(freeClass?.kind === "pending" ? { paid_sources: { on: true, free_only: { alternatives: [] }, with_paid: sideOf(measured), paid_only: true as const } } : {}),
+      ...(freeClass?.kind === "pending" ? paidReasonOf(measured, catalog!) : {}),
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
@@ -3710,8 +3721,10 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   notes.push(widened
     ? "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة، ونوسّع البحث بصيغ أخرى للموضوع نفسه حتى نصل إلى العدد أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
     : "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة حتى نصل إليه أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم.");
-  // B3 (D-0458: a paid-only stage is no longer pending, the note still names why it runs paid; its text is split by cause in the follow-up's Senior Developer step)
-  if (stages.some((st) => st.paid_sources?.paid_only === true) && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
+  // D-0458: one note per stored cause (each once, cost first), never from text
+  const reasons = new Set(stages.map((st) => st.paid_reason).filter((r): r is NonNullable<PricedStage["paid_reason"]> => r !== undefined));
+  if (reasons.has("cost_unproven") && !notes.includes(FREE_ROUTE_COST_UNPROVEN_AR)) notes.push(FREE_ROUTE_COST_UNPROVEN_AR);
+  if (reasons.has("free_empty") && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
   return {
     summary_ar: summary,
     notes_ar: notes,

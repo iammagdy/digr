@@ -28,8 +28,8 @@ import { platformCostNotesAr } from "./platformNotes";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
-import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
-export { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR };
+import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
+export { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR };
 // D-0371 size enforcement: the pure size-wire functions (C3), kept in their own module so the catalog loader can validate markers without importing the plan module
 export { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeProof, type SizeRange, type SizeRecipe, type SizeStage, type SizeWireEntry } from "./sizeWire";
 import { APPROX_DATES_CARD_LINE_AR, APPROX_WORD_AR, approxColumnsOf, approxDayOfMs } from "./relativeDates";
@@ -316,6 +316,12 @@ export interface PricedStage extends ProposedStage {
    * naming THIS stage. Absent: no paid source is active on the stage. Approval refuses while any stage is pending (`pendingPaidStages`). Since D-0458 only a SPLIT stage (a real free side) can be pending.
    */
   paid_consent?: "pending" | "given";
+  /**
+   * D-0458 (DT-20261204-free-route-followup B): why a PAID-ONLY stage runs paid, set by CODE at planning from measured facts only. "cost_unproven": its own tool is documented free but a positive charge was
+   * measured or a zero charge is not proved; "free_empty": its own tool is paid and a documented-free option of the step was probed and answered with 0 items. Absent: no free source was involved.
+   * Display only: never read by price, approval, edits or settlement.
+   */
+  paid_reason?: "cost_unproven" | "free_empty";
 }
 
 /** One sealed recipe side of a stage's paid sources switch: the recipe's alternatives and the proof fields that go with them, the paging flag they run with, and the parent's carry keys they need. */
