@@ -789,14 +789,18 @@ export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyAr
   const unit = unitNounBySingular(isObj(choice) ? choice.unit_noun : null);
   if (unit) step.unit_noun = unit.singular;
   if (!funded && !step.parent) {
-    if (!candidatesOverride) {
+    if (!candidatesOverride && step.deliver) {
       const freeCandidate = candidates.find((c) => isDocumentedFreeEndpoint(c) && !options.some((o) => o.endpoint.id === c.id));
       if (freeCandidate) {
-        const extra = await chooseTools(step, parentSample, deps, cost, false, [freeCandidate]);
-        for (let i = extra.options.length - 1; i >= 0; i--) {
-          if (!options.some((o) => o.endpoint.id === extra.options[i].endpoint.id)) {
-            options.unshift(extra.options[i]);
+        try {
+          const extra = await chooseTools(step, parentSample, deps, cost, false, [freeCandidate]);
+          for (let i = extra.options.length - 1; i >= 0; i--) {
+            if (!options.some((o) => o.endpoint.id === extra.options[i].endpoint.id)) {
+              options.unshift(extra.options[i]);
+            }
           }
+        } catch {
+          // Keep original options if the extra free-first re-choice fails.
         }
       }
     }

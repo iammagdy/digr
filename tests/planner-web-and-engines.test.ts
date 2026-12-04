@@ -395,10 +395,7 @@ describe("the planner proves our own web search as the last fallback of a news s
     const pages1 = new Map<string, unknown>();
     let n1 = 0;
     const r1 = await planWithLlm({ words: ["هات آخر ٢٠ خبر"], request: "", scoutAllowed: false }, {
-      model: async ({ tool, user }) => {
-        if (tool.name === "tool_choice" && user.includes("tinyfish.web.search.news") && !user.includes("octen.web.search.news")) {
-          return { input: { options: [] }, costUsd: 0 };
-        }
+      model: async ({ tool }) => {
         modelCalls1[tool.name] = (modelCalls1[tool.name] ?? 0) + 1;
         const next = (answers1[tool.name] ?? []).shift();
         return next === undefined ? null : { input: next, costUsd: 0.001 };
@@ -434,10 +431,7 @@ describe("the planner proves our own web search as the last fallback of a news s
     const pages2 = new Map<string, unknown>();
     let n2 = 0;
     const r2 = await planWithLlm({ words: ["هات آخر ٢٠ خبر"], request: "", scoutAllowed: false }, {
-      model: async ({ tool, user }) => {
-        if (tool.name === "tool_choice" && user.includes("tinyfish.web.search.news") && !user.includes("octen.web.search.news")) {
-          return { input: { options: [] }, costUsd: 0 };
-        }
+      model: async ({ tool }) => {
         modelCalls2[tool.name] = (modelCalls2[tool.name] ?? 0) + 1;
         const next = (answers2[tool.name] ?? []).shift();
         return next === undefined ? null : { input: next, costUsd: 0.001 };
@@ -773,10 +767,7 @@ describe("the planner proves our own web search as the last fallback of a news s
     const pages = new Map<string, unknown>();
     let n = 0;
     const r = await planWithLlm({ words: ["هات أخبار"], request: "", scoutAllowed: false }, {
-      model: async ({ tool, user }) => {
-        if (tool.name === "tool_choice" && user.includes("tinyfish.web.search.news") && !user.includes("octen.web.search.news")) {
-          return { input: { options: [] }, costUsd: 0 };
-        }
+      model: async ({ tool }) => {
         const next = (answers[tool.name] ?? []).shift();
         return next === undefined ? null : { input: next, costUsd: 0.001 };
       },

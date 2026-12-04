@@ -219,4 +219,65 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
     expect(checkCustomerText(FREE_ROUTE_EMPTY_AR).issues).toEqual([]);
     expect(FREE_ROUTE_EMPTY_AR).not.toMatch(/صف|[0-9٠-٩]/);
   });
+
+  it("S5: extra free-first call failure (null, empty, throw, or unusable) keeps original options without failing the step; lookup steps (deliver: false) skip extra call", async () => {
+    const paidNews = ep("exa.web.search.news");
+    const step = (deliver: boolean): UnderstoodStep => ({
+      key: "news",
+      title_ar: "الأخبار",
+      platform: "web",
+      capability: "web.search.news",
+      parent: null,
+      deliver,
+      count: { total: 10, per_parent: null, all: false },
+      source: null,
+      topic: "الذكاء الاصطناعي",
+      search_terms: ["الذكاء الاصطناعي"],
+      period: null,
+    });
+
+    const firstPaidAnswer = {
+      input: {
+        unit_noun: "خبر",
+        options: [{ endpoint_id: paidNews.id, params: { query: "ذكاء اصطناعي", category: "news" }, cursor_param: null }],
+      },
+      costUsd: 0,
+    };
+
+    const extraOutcomes: Array<() => Promise<unknown>> = [
+      async () => null,
+      async () => ({ input: { options: [] }, costUsd: 0 }),
+      async () => { throw new Error("extra call failed"); },
+      async () => ({ input: { options: [{ endpoint_id: "nonexistent.endpoint", params: {} }] }, costUsd: 0 }),
+    ];
+
+    for (const extraOutcome of extraOutcomes) {
+      let calls = 0;
+      const res = await chooseTools(step(true), null, {
+        model: async () => {
+          calls += 1;
+          return calls === 1 ? firstPaidAnswer : await extraOutcome();
+        },
+        catalog,
+        access: null,
+        today: "2026-12-04",
+      } as any);
+      expect(calls).toBe(2);
+      expect(res.options.map((o) => o.endpoint.id)).toEqual([paidNews.id]);
+    }
+
+    // Lookup step (deliver: false): does not make the extra free-first call
+    let lookupCalls = 0;
+    const lookupRes = await chooseTools(step(false), null, {
+      model: async () => {
+        lookupCalls += 1;
+        return firstPaidAnswer;
+      },
+      catalog,
+      access: null,
+      today: "2026-12-04",
+    } as any);
+    expect(lookupCalls).toBe(1);
+    expect(lookupRes.options.map((o) => o.endpoint.id)).toEqual([paidNews.id]);
+  });
 });
