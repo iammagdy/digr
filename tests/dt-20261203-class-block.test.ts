@@ -60,7 +60,7 @@ describe("DT-20261203 batch 1b: own-account and write rows of the reviewed class
   it("T5 no hand list: the rule reads the classification, and the generator names no endpoint id of the blocked set", () => {
     const rule = RULES.find((r: { id: string }) => r.id === "B5_catalog_class");
     expect(rule).toBeDefined();
-    const src = readFileSync("scripts/treg/build-data-policy.mjs", "utf-8");
+    const src = readFileSync(new URL("../scripts/treg/build-data-policy.mjs", import.meta.url), "utf-8");
     expect(src).toContain("classification.json");
     expect(src).toContain("classBlockedIds");
     for (const e of classBlocked) expect(src.includes(`"${e.id}"`), e.id).toBe(false);
