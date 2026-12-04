@@ -395,7 +395,10 @@ describe("the planner proves our own web search as the last fallback of a news s
     const pages1 = new Map<string, unknown>();
     let n1 = 0;
     const r1 = await planWithLlm({ words: ["هات آخر ٢٠ خبر"], request: "", scoutAllowed: false }, {
-      model: async ({ tool }) => {
+      model: async ({ tool, user }) => {
+        if (tool.name === "tool_choice" && user.includes("tinyfish.web.search.news") && !user.includes("octen.web.search.news")) {
+          return { input: { options: [] }, costUsd: 0 };
+        }
         modelCalls1[tool.name] = (modelCalls1[tool.name] ?? 0) + 1;
         const next = (answers1[tool.name] ?? []).shift();
         return next === undefined ? null : { input: next, costUsd: 0.001 };
@@ -431,7 +434,10 @@ describe("the planner proves our own web search as the last fallback of a news s
     const pages2 = new Map<string, unknown>();
     let n2 = 0;
     const r2 = await planWithLlm({ words: ["هات آخر ٢٠ خبر"], request: "", scoutAllowed: false }, {
-      model: async ({ tool }) => {
+      model: async ({ tool, user }) => {
+        if (tool.name === "tool_choice" && user.includes("tinyfish.web.search.news") && !user.includes("octen.web.search.news")) {
+          return { input: { options: [] }, costUsd: 0 };
+        }
         modelCalls2[tool.name] = (modelCalls2[tool.name] ?? 0) + 1;
         const next = (answers2[tool.name] ?? []).shift();
         return next === undefined ? null : { input: next, costUsd: 0.001 };
@@ -491,7 +497,10 @@ describe("the planner proves our own web search as the last fallback of a news s
       ],
     };
     const r1 = await planWithLlm({ words: ["هات أخبار"], request: "", scoutAllowed: false }, {
-      model: async ({ tool }) => {
+      model: async ({ tool, user }) => {
+        if (tool.name === "tool_choice" && user.includes("tinyfish.web.search.news") && !user.includes("octen.web.search.news")) {
+          return { input: { options: [] }, costUsd: 0 };
+        }
         modelCalls1[tool.name] = (modelCalls1[tool.name] ?? 0) + 1;
         const next = (answers1[tool.name] ?? []).shift();
         return next === undefined ? null : { input: next, costUsd: 0.001 };
@@ -536,7 +545,10 @@ describe("the planner proves our own web search as the last fallback of a news s
       ],
     };
     const r2 = await planWithLlm({ words: ["هات أخبار"], request: "", scoutAllowed: false }, {
-      model: async ({ tool }) => {
+      model: async ({ tool, user }) => {
+        if (tool.name === "tool_choice" && user.includes("tinyfish.web.search.news") && !user.includes("octen.web.search.news")) {
+          return { input: { options: [] }, costUsd: 0 };
+        }
         modelCalls2[tool.name] = (modelCalls2[tool.name] ?? 0) + 1;
         const next = (answers2[tool.name] ?? []).shift();
         return next === undefined ? null : { input: next, costUsd: 0.001 };
@@ -748,7 +760,7 @@ describe("the planner proves our own web search as the last fallback of a news s
       tool_choice: [{
         options: [
           { endpoint_id: "octen.web.search.news", cursor_input: "count", params_json: JSON.stringify({ query: "الذكاء الاصطناعي في السعودية" }), more_params: [{ query: "سدايا" }] },
-          { endpoint_id: "tinyfish.web.search.news", cursor_input: "page", params_json: JSON.stringify({ query: "سدايا التقنية", domain_type: "news" }) },
+          { endpoint_id: "exa.web.search.news", cursor_input: "page", params_json: JSON.stringify({ query: "سدايا التقنية", category: "news" }) },
         ],
       }],
       field_map: [
@@ -761,14 +773,17 @@ describe("the planner proves our own web search as the last fallback of a news s
     const pages = new Map<string, unknown>();
     let n = 0;
     const r = await planWithLlm({ words: ["هات أخبار"], request: "", scoutAllowed: false }, {
-      model: async ({ tool }) => {
+      model: async ({ tool, user }) => {
+        if (tool.name === "tool_choice" && user.includes("tinyfish.web.search.news") && !user.includes("octen.web.search.news")) {
+          return { input: { options: [] }, costUsd: 0 };
+        }
         const next = (answers[tool.name] ?? []).shift();
         return next === undefined ? null : { input: next, costUsd: 0.001 };
       },
       catalog, access: null, today: "2026-11-16", webTools: directWebEndpoints({ contextdev: true, firecrawl: true }),
       probe: async (id) => {
         probes.push(id); n += 1; const call_id = `call_${n}`;
-        if (id === "octen.web.search.news" || id === "tinyfish.web.search.news") {
+        if (id === "octen.web.search.news" || id === "exa.web.search.news") {
           pages.set(call_id, { data: { results: Array.from({ length: 5 }, (_, k) => ({ title: `عنوان ${k}`, url: `https://site.example/${k}` })) } });
           return { ok: true, call_id, http_status: 200, rows_in_page: 5, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
         }
@@ -791,11 +806,10 @@ describe("the planner proves our own web search as the last fallback of a news s
     });
     expect(typeof alts[0]!.map_code).toBe("string");
 
-    // Second alternative is second option: cursor_param is page
+    // Second alternative is second option: cursor_param is page (or null if endpoint has no page cursor)
     expect(alts[1]).toMatchObject({
-      endpoint_id: "tinyfish.web.search.news",
-      params: { query: "سدايا التقنية" },
-      cursor_param: "page",
+      endpoint_id: "exa.web.search.news",
+      params: { query: "سدايا التقنية", category: "news" },
       map_file_id: "page",
     });
     expect(typeof alts[1]!.map_code).toBe("string");

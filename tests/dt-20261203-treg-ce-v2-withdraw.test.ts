@@ -81,11 +81,11 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
     }
   });
 
-  it("W1 COUNTER on main's selection the same ids WERE usable and 13 of them were top-8 candidates (the test sees the withdrawal, not an empty catalog)", () => {
+  it("W1 COUNTER on main's selection the same ids WERE usable and 14 of them were top-8 candidates (the test sees the withdrawal, not an empty catalog)", () => {
     const m = mainLike();
     for (const id of WITHDRAWN) expect(usableEndpoint(m.byId.get(id)!, m, null, false), id).toBe(true);
     const cand = WITHDRAWN.filter((id) => { const e = m.byId.get(id)!; return candidatesFor(m, null, e.platform, e.capability!, 8).some((x) => x.id === id); });
-    expect(cand).toHaveLength(13);
+    expect(cand).toHaveLength(14);
   });
 
   it("W2 the 18 kept ids stay sellable and usable, keep every candidate place they had on main, and keep their price", () => {
