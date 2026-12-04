@@ -289,6 +289,24 @@ export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null
   const cb = options.circuitBreaker ?? getCircuitBreaker();
   const parserHits = (options.parsers ?? []).filter((e) => e.platform === platform && capabilityOf(e) === capability && cb.isAvailable(e.id));
   const rank = (a: CatalogEndpoint, b: CatalogEndpoint): number => reliabilityOf(b) - reliabilityOf(a) || callUsdOf(a, catalog) - callUsdOf(b, catalog);
+  const freeExact = catalog.endpoints
+    .filter((e) => e.platform === platform && capabilityOf(e) === capability && usableEndpoint(e, catalog, access, options.includeFunded) && cb.isAvailable(e.id) && isDocumentedFreeEndpoint(e))
+    .sort(rank);
+  const prioritizeFreeExact = (list: CatalogEndpoint[]): CatalogEndpoint[] => {
+    if (freeExact.length === 0) return list;
+    const freeIds = new Set(freeExact.map((e) => e.id));
+    const out = [...freeExact, ...list.filter((e) => !freeIds.has(e.id))];
+    const cap = Math.max(max, list.length);
+    while (out.length > cap) {
+      let dropIdx = -1;
+      for (let i = out.length - 1; i >= 0; i--) {
+        if (!isDocumentedFreeEndpoint(out[i])) { dropIdx = i; break; }
+      }
+      if (dropIdx === -1) break;
+      out.splice(dropIdx, 1);
+    }
+    return out.slice(0, cap);
+  };
   const base = tregCandidatesFor(catalog, access, platform, capability, max, options);
 
   const normCap = capability.toLowerCase().trim();
@@ -302,7 +320,7 @@ export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null
     const web = [...(options.web ?? []), ...parserHits];
     const mpSearch = mpEndpoints.filter((e) => !base.some((b) => b.id === e.id) && !web.some((w) => w.id === e.id));
     const extra = [...others, ...mpSearch];
-    return [...base.slice(0, Math.max(3, max + 2 - (extra.length + web.length))), ...extra, ...web];
+    return prioritizeFreeExact([...base.slice(0, Math.max(3, max + 2 - (extra.length + web.length))), ...extra, ...web]);
   }
 
   // Cross-provider capability tag matching: include matching endpoints across all 3 providers
@@ -322,7 +340,7 @@ export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null
     }
   }
 
-  return combined.sort(rank).slice(0, max);
+  return prioritizeFreeExact(combined.sort(rank).slice(0, max));
 }
 
 let registryFallbackGroups: Map<string, string> | null = null;

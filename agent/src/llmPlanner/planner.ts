@@ -15,7 +15,7 @@ import providerMetadata from "../../../data/capabilities/provider-metadata.json"
 import { APPROVED_CAPABILITY_CATALOG } from "../../../src/functions/shared/capabilityRegistry";
 import { DEFAULT_PRICING_SETTINGS, unitPricePointsForCapability } from "../../../src/functions/shared/quotes";
 import { pointsAr } from "../../../src/lib/pointsFormat";
-import { cheaperPaidSourcesDefault, sideParentCarryKeysOf, stagePriceInputs, type PaidSourcesSide, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
+import { FREE_ROUTE_EMPTY_AR, cheaperPaidSourcesDefault, pendingPaidStages, sideParentCarryKeysOf, stagePriceInputs, type PaidSourcesSide, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
 import { researchRelevanceOf } from "../../../src/lib/agentMission/foundation/compilePlan";
 import { textDedupeKey, titleDedupeKey, canonicalUrlKey, ROW_KEY_FIELDS, deriveItemId } from "../../../src/lib/agentMission/contract";
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
@@ -788,6 +788,22 @@ export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyAr
   // the model's unit noun for this step: kept only when it is EXACTLY a noun of the closed table (never guessed, never read from the customer's words); a later answer without one keeps an earlier valid one
   const unit = unitNounBySingular(isObj(choice) ? choice.unit_noun : null);
   if (unit) step.unit_noun = unit.singular;
+  if (!funded && !step.parent) {
+    if (!candidatesOverride) {
+      const freeCandidate = candidates.find((c) => isDocumentedFreeEndpoint(c) && !options.some((o) => o.endpoint.id === c.id));
+      if (freeCandidate) {
+        const extra = await chooseTools(step, parentSample, deps, cost, false, [freeCandidate]);
+        for (let i = extra.options.length - 1; i >= 0; i--) {
+          if (!options.some((o) => o.endpoint.id === extra.options[i].endpoint.id)) {
+            options.unshift(extra.options[i]);
+          }
+        }
+      }
+    }
+    const freeOpts = options.filter((o) => isDocumentedFreeEndpoint(o.endpoint));
+    const paidOpts = options.filter((o) => !isDocumentedFreeEndpoint(o.endpoint));
+    options.splice(0, options.length, ...freeOpts, ...paidOpts);
+  }
   if (step.parent && (step.count.total !== null || step.count.per_parent !== null) && options.length > 1) {
     const prefIdx = options.findIndex((o) => {
       const cfg = missionPageOf(o.endpoint.id);
@@ -3690,6 +3706,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   notes.push(widened
     ? "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة، ونوسّع البحث بصيغ أخرى للموضوع نفسه حتى نصل إلى العدد أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
     : "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة حتى نصل إليه أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم.");
+  if (pendingPaidStages({ stages }).length > 0 && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
   return {
     summary_ar: summary,
     notes_ar: notes,
