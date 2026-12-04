@@ -113,7 +113,7 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
     expect(html).toContain('data-testid="order-btn-abc1234"');
     expect(html).toContain('/dashboard/chat?prompt=%D8%A3%D8%B1%D9%8A%D8%AF%20%D8%AD%D8%B5%D8%B1%20%D8%A7%D9%84%D8%B4%D8%B1%D9%83%D8%A7%D8%AA%20%D9%81%D9%8A%20%D8%A7%D9%84%D8%B1%D9%8A%D8%A7%D8%B6');
     expect(html).toContain("اطلب الآن");
-    expect(html).toContain("+ 2 أعمدة أخرى");
+    expect(html).toContain("عرض ٢ من الأعمدة الإضافية");
 
     // Clean text: no English, no emoji
     const cleanText = textOf(html);

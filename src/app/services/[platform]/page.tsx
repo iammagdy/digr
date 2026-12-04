@@ -38,10 +38,10 @@ export default async function PlatformServicesPage({ params }: { params: Promise
     <main dir="rtl" lang="ar" className="min-h-full bg-bg px-4 py-10 font-sans text-ink min-[760px]:px-5 min-[760px]:py-12">
       <div className="mx-auto flex max-w-[1000px] flex-col gap-10">
         <header className="flex flex-col gap-6 border-b border-ln pb-8">
-          <nav aria-label="مسار الصفحة" className="flex flex-wrap items-center gap-2 text-sm text-mut">
-            <Link href="/services" className="text-mut no-underline hover:text-ink">خدماتنا</Link>
+          <nav aria-label="مسار الصفحة" className="flex flex-wrap items-center gap-x-1 text-sm text-mut">
+            <Link href="/services" className="inline-flex min-h-11 items-center px-2 text-mut no-underline hover:text-ink">خدماتنا</Link>
             <span aria-hidden="true">›</span>
-            <Link href={`/services#${sector.id}`} className="text-mut no-underline hover:text-ink">{sector.nameAr}</Link>
+            <Link href={`/services#${sector.id}`} className="inline-flex min-h-11 items-center px-2 text-mut no-underline hover:text-ink">{sector.nameAr}</Link>
           </nav>
           <div className="flex flex-wrap items-center justify-between gap-5">
             <div className="flex flex-col gap-1">

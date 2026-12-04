@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SellableCapabilityGroup } from "@/lib/servicesCatalogView";
 import { CapabilityCard } from "./CapabilityCard";
 import { ServicesSkeleton } from "./ServicesSkeleton";
 import { normalizeArabicSearch } from "@/lib/servicesCatalogText";
+import { formatAr } from "@/lib/arabicDigits";
 
 export function CatalogDynamicView({
   groups,
@@ -16,6 +17,7 @@ export function CatalogDynamicView({
 }) {
   const [mounted, setMounted] = useState(initialMounted);
   const [searchQuery, setSearchQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -56,20 +58,21 @@ export function CatalogDynamicView({
         </label>
         <div className="relative w-full">
           <input
+            ref={searchRef}
             id="catalog-search"
             data-testid="catalog-search-input"
             type="search"
             dir="rtl"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ابحث بكلمة: شركات، مطاعم، تعليقات، مدير تسويق، تقييمات..."
-            className="min-h-12 w-full rounded-full border border-ln2 bg-sf px-5 text-[15px] text-ink outline-none transition-colors focus:border-ac"
+            placeholder="مثال: شركات، مطاعم، تعليقات"
+            className="min-h-12 w-full rounded-full border border-ln2 bg-sf ps-5 pe-16 text-[15px] text-ink outline-none transition-colors focus:border-ac [&::-webkit-search-cancel-button]:hidden"
           />
           {searchQuery && (
             <button
               type="button"
-              onClick={() => setSearchQuery("")}
-              className="absolute end-4 top-1/2 -translate-y-1/2 cursor-pointer border-0 bg-transparent text-sm text-mut hover:text-ink"
+              onClick={() => { setSearchQuery(""); searchRef.current?.focus(); }}
+              className="absolute end-1 top-1/2 inline-flex h-11 min-w-11 -translate-y-1/2 cursor-pointer items-center justify-center border-0 bg-transparent px-3 text-sm text-mut hover:text-ink"
             >
               مسح
             </button>
@@ -91,7 +94,7 @@ export function CatalogDynamicView({
               className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-ln bg-sf px-4 text-[13px] font-medium text-ink no-underline transition-colors hover:border-ln2 hover:bg-sf2"
             >
               <span>{group.nameAr}</span>
-              <span className="text-[11px] text-mut">({group.items.length})</span>
+              <span className="text-[11px] text-mut">({formatAr(group.items.length)})</span>
             </a>
           ))}
         </nav>
@@ -135,7 +138,7 @@ export function CatalogDynamicView({
                 {group.nameAr}
               </h2>
               <span className="rounded-full bg-sf2 px-2.5 py-0.5 text-[12px] font-medium text-mut">
-                {group.items.length}
+                {formatAr(group.items.length)}
               </span>
             </div>
             <p className="m-0 text-[14px] font-light leading-relaxed text-mut">

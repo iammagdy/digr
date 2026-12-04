@@ -281,6 +281,7 @@ export default function ChatWorkspacePage() {
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
   const conversationLoadSequence = useRef(0);
   const sendInFlight = useRef(false);
 
@@ -416,7 +417,9 @@ export default function ChatWorkspacePage() {
   // 4. Scroll to bottom
   useEffect(() => {
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    messagesEndRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
+    // row 2: scroll ONLY the message area. scrollIntoView on the end marker scrolls every ancestor too (the shell and the overflow-hidden wrappers), which can carry the top of the chat under the header
+    const area = scrollAreaRef.current;
+    if (area) area.scrollTo({ top: area.scrollHeight, behavior: reduceMotion ? "auto" : "smooth" });
   }, [messages, loading, activeJob, viewportHeight]);
 
   // Shell integration: header title + «سؤال بحثي جديد» from the sidebar.
@@ -1778,26 +1781,30 @@ export default function ChatWorkspacePage() {
 
       {/* 2. Chronological conversation + composer */}
       <div data-screen-label="Chat" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden" style={{ containerType: "inline-size" }}>
-        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-[18px] pb-7 pt-5">
-          {!user && (
+        {/* row 2: the guest notice is its own block ABOVE the scrolling area, so nothing that scrolls (the area, or the shell around it) can carry it under the header */}
+        {!user && (
+          <div className="shrink-0 px-[18px] pt-3">
             <div
               role="status"
-              className="mx-auto mb-4 flex w-full max-w-[680px] items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-sf2 px-4 py-2.5 text-xs text-ink"
+              data-testid="guest-notice"
+              className="mx-auto flex w-full max-w-[680px] flex-col gap-2.5 rounded-2xl border border-amber-500/30 bg-sf2 px-4 py-2.5 text-xs text-ink min-[520px]:flex-row min-[520px]:items-center min-[520px]:justify-between min-[520px]:gap-3"
             >
               <div className="flex items-center gap-2">
-                <span className="flex h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+                <span className="flex h-2 w-2 shrink-0 rounded-full bg-amber-400 animate-pulse" />
                 <span>
                   وضع الزائر: متبقي لك {formatAr(guestRemaining ?? 3)} رسائل مجانية. تُحفظ محادثتك وتُنقل لحسابك تلقائياً عند التسجيل.
                 </span>
               </div>
               <a
                 href="/register"
-                className="shrink-0 rounded-full bg-ac px-3 py-1 font-semibold text-onac text-xs hover:opacity-90 transition-opacity no-underline"
+                className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-ac px-4 font-semibold text-onac text-xs hover:opacity-90 transition-opacity no-underline"
               >
                 إنشاء حساب مجاني
               </a>
             </div>
-          )}
+          </div>
+        )}
+        <div ref={scrollAreaRef} className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-[18px] pb-7 pt-5">
           <BusyBanner />
           {promoNotice && (
             <div role="status" data-testid="promo-notice" className="mx-auto mb-3 flex w-full max-w-[680px] items-start justify-between gap-3 rounded-[18px] bg-sf2 px-4 py-3 text-[13px] leading-[1.9]" style={{ color: promoNotice.ok ? "var(--ok)" : "var(--bad)" }}>
