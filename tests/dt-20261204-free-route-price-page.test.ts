@@ -20,7 +20,7 @@ import { PAGE_DEFAULT_ROWS, displayRate, rowPagePrice, routePageRows, routeRepla
 import { FINAL_PRICE_CLAUSE_AR, pointsPhraseAr } from "../src/lib/pointsPhraseAr";
 import { PAGE_PRICE_OVER_CAP_AR, getSellableCatalogView, pagePriceLineAr, type SellableCapabilityItem } from "../src/lib/servicesCatalogView";
 import { CapabilityCard } from "../src/components/services/CapabilityCard";
-import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
+import { AgentMissionCardBody, freeShortPrefillText } from "../src/components/mission/AgentMissionCard";
 import { PaidSourcesSwitch, editsFromState, initialState } from "../src/components/mission/PlanEditor";
 import { FREE_SHORT_BUTTON_AR, FREE_SHORT_LINE_AR, PAID_SOURCES_LABEL_AR, PAID_SOURCES_OVER_CAP_AR, customerPlanView, planEditorView, type PlanEditorView, type PricedPlan } from "../src/lib/agentMission/plan";
 import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
@@ -400,5 +400,23 @@ describe("C3: a free-only mission that delivered short offers the paid sources",
     expect((customerPlanView(r.plan) as any).free_only).toBeUndefined();
     // a split stage on its free side in a plan that is NOT provider-free (another stage costs the provider) does not carry the mark
     expect((customerPlanView({ ...plan, price: { ...plan.price, providerFree: undefined } }) as any).free_only).toBeUndefined();
+  });
+  it("prefills ONLY the remaining items (requested - delivered) in Arabic-Indic digits with paid sources requested; delivered >= requested hides the offer", () => {
+    const prefillAr = freeShortPrefillText("اجمع ١٠٠ تغريدة عن الذكاء الاصطناعي", 100, 40);
+    expect(prefillAr).toContain("٦٠");
+    expect(prefillAr).not.toContain("١٠٠");
+    expect(prefillAr).toContain("مصادر مدفوعة");
+    const prefillAscii = freeShortPrefillText("اجمع 100 تغريدة", 100, 40);
+    expect(prefillAscii).toContain("٦٠");
+    expect(prefillAscii).not.toContain("100");
+    expect(prefillAscii).toContain("مصادر مدفوعة");
+    const full = customerMissionView({
+      mission: missionRow({ status: "completed", plan_public: { ...cardPlan(), free_only: true }, delivered_units: 120, charged_points: 660, reserved_points: 700 }), events: [],
+    });
+    expect(full.freeOnlyShort).toBeUndefined();
+    expect(body(full, { onRetry: () => undefined })).not.toContain("agent-free-short");
+    const cardSrc = readFileSync("src/components/mission/AgentMissionCard.tsx", "utf8");
+    expect(cardSrc).toContain("freeShortPrefillText(answer.requestText as string, v.requestedRows, v.savedSoFar)");
+    expect(cardSrc).toContain("onClick={onFreeShortRetry ?? onRetry}");
   });
 });
