@@ -19,10 +19,19 @@ const nextConfig = {
     ],
     // The catalog snapshot (10 MB) is READ AT RUNTIME by the model planner (chat) and the admin reverse lookup only; the worker never reads it (the approved plan carries what it needs).
     // (the plan edit re-validates a stored plan against it; the admin planner self-test runs the real planner)
-    "/api/chat": ["./data/treg/treg_catalog_sellable.json", "./data/treg/treg_write_actions.json"],
+    "/api/chat": ["./data/treg/treg_catalog_sellable.json", "./data/treg/treg_write_actions.json", "./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
     "/api/chat/edit-plan": ["./data/treg/treg_catalog_sellable.json", "./data/treg/treg_write_actions.json"],
     "/api/admin/reverse-lookup": ["./data/treg/treg_catalog_sellable.json", "./data/treg/treg_write_actions.json"],
     "/api/admin/failures/retry": ["./data/treg/treg_catalog_sellable.json", "./data/treg/treg_write_actions.json"],
+    // The chat system prompt reads the live catalog metadata at runtime (liveCatalogSummaryLines → getLiveServicesCatalog → loadMetadata via process.cwd()); trace those 3 files into every route whose function imports conversationModel.
+    "/api/admin/llm-status": ["./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
+    "/api/admin/providers": ["./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
+    "/api/admin/review-spend": ["./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
+    "/api/jobs/[id]/artifacts": ["./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
+    "/api/jobs/[id]/download": ["./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
+    "/api/jobs/[id]/methodology": ["./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
+    "/api/llm-enabled": ["./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
+    "/api/worker/chunk": ["./scripts/catalog/classification.json", "./scripts/catalog/platforms.json", "./scripts/catalog/explanations.json"],
   },
   env: {
     NEXT_PUBLIC_GIT_COMMIT: process.env.NEXT_PUBLIC_GIT_COMMIT || "83444cf",

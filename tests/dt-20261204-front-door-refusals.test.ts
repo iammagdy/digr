@@ -135,3 +135,27 @@ describe("DT-20261204-front-door-refusals: scripted routing for FD-1..FD-4 and c
     expect(priceQ.reply).toContain("٢٠٠");
   });
 });
+
+describe("front-door catalog metadata is traced into the chat functions", () => {
+  it("next.config includes the 3 catalog metadata files for every route that imports conversationModel", async () => {
+    const cfg = (await import("../next.config.mjs")).default as { outputFileTracingIncludes: Record<string, string[]> };
+    const routes = [
+      "/api/chat",
+      "/api/admin/llm-status",
+      "/api/admin/providers",
+      "/api/admin/review-spend",
+      "/api/jobs/[id]/artifacts",
+      "/api/jobs/[id]/download",
+      "/api/jobs/[id]/methodology",
+      "/api/llm-enabled",
+      "/api/worker/chunk",
+    ];
+    for (const route of routes) {
+      const inc = cfg.outputFileTracingIncludes[route] ?? [];
+      for (const f of ["classification", "platforms", "explanations"]) {
+        expect(inc, `${route} must include ${f}.json`).toContain(`./scripts/catalog/${f}.json`);
+      }
+    }
+    expect(cfg.outputFileTracingIncludes["/api/chat"]).toContain("./data/treg/treg_catalog_sellable.json");
+  });
+});
