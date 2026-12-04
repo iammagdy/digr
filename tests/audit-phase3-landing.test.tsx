@@ -176,7 +176,7 @@ describe("audit phase 3: two merged sections", () => {
     const markup = text(page[2]);
     expect(markup).toContain("إزاي بيشتغل وإيه اللي بتدفعه");
     for (const step of ["اطلب", "راجع الخطة والسعر", "استلم ملفك"]) expect(markup).toContain(step);
-    expect(markup).toContain("تدفع مقابل ما يُسلَّم فعلًا من سجلات مطابقة فقط");
+    expect(markup).toContain("تدفع مقابل ما يُسلَّم فعلًا من النتائج المطابقة فقط");
     expect(markup).toContain("رجع لمحفظتك");
   });
   it("«إيه اللي ممكن تطلبه» holds the sectors and the decision makers with their statuses", () => {

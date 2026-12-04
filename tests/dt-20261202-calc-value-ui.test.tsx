@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import Calculator from "../src/components/calculator/Calculator";
 import { unitNounBySingular } from "../src/lib/agentMission/itemNoun";
 import type { CalculatorValuePayload } from "../src/lib/calculator/rates";
-import { BUDGET_ZERO_HINT, CALC_FOOTER_HONEST_LINE, CATALOG_EMPTY, minTopupAr } from "../src/lib/calculator/copy";
+import { BUDGET_TOO_LARGE_HINT, BUDGET_ZERO_HINT, CALC_FOOTER_HONEST_LINE, CATALOG_EMPTY, minTopupAr } from "../src/lib/calculator/copy";
 import PublicCalculatorPage from "../src/app/calculator/page";
 
 const FIXTURE_RATES: CalculatorValuePayload = {
@@ -166,7 +166,7 @@ describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
   });
 
   it("P0-2 (DT-20261204): entries that are not an amount (empty, letters, negative, malformed, over 7 whole digits) show the zero hint and NO estimate, never NaN or a crash; 7 digits still computes", async () => {
-    const cases: Array<{ raw: string; hint: boolean; pointsText?: string }> = [
+    const cases: Array<{ raw: string; hint: boolean; large?: boolean; pointsText?: string }> = [
       { raw: "", hint: true },
       { raw: "abc", hint: true },
       { raw: ".", hint: true },
@@ -175,8 +175,8 @@ describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
       { raw: "1.2.3", hint: true },
       { raw: "0", hint: true },
       { raw: "−5", hint: true },
-      { raw: "99999999999", hint: true },
-      { raw: "12345678", hint: true },
+      { raw: "99999999999", hint: true, large: true },
+      { raw: "12345678", hint: true, large: true },
       { raw: "9999999", hint: false, pointsText: "= ٩٩٬٩٩٩٬٩٩٠" },
     ];
 
@@ -200,8 +200,10 @@ describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
       const { renderToStaticMarkup: render } = await import("react-dom/server");
       const out = render(createElement(MockedCalc, { initialRates: FIXTURE_RATES }));
       expect(out, tc.raw).not.toMatch(/NaN|Infinity|undefined/);
-      if (tc.hint) expect(out, tc.raw).toContain(BUDGET_ZERO_HINT);
-      else expect(out, tc.raw).not.toContain(BUDGET_ZERO_HINT);
+      // D-0447: an amount over the 7-digit limit gets its own line (the zero hint would say the wrong thing); every other entry that is not an amount keeps the zero hint
+      if (tc.hint) expect(out, tc.raw).toContain(tc.large ? BUDGET_TOO_LARGE_HINT : BUDGET_ZERO_HINT);
+      if (tc.hint) expect(out, tc.raw).not.toContain(tc.large ? BUDGET_ZERO_HINT : BUDGET_TOO_LARGE_HINT);
+      else { expect(out, tc.raw).not.toContain(BUDGET_ZERO_HINT); expect(out, tc.raw).not.toContain(BUDGET_TOO_LARGE_HINT); }
       if (tc.pointsText) expect(out, tc.raw).toContain(tc.pointsText);
       if (tc.hint) expect(out, tc.raw).not.toMatch(/<span>= /);
     }

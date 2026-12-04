@@ -54,8 +54,9 @@ describe("DT-20261121-audit FX-06 and Legal Pages Verification", () => {
 
   it("P5/N14 file formats are Excel and CSV only in Terms and landing overview", () => {
     const clause1 = TERMS[0][1];
-    expect(clause1).toContain("ملفات إكسل (XLSX)");
-    expect(clause1).toContain("ملفات جدولية مفصولة بفواصل (CSV)");
+    expect(clause1).toContain("ملفات إكسل منظمة وموثقة");
+    expect(clause1).toContain("ملفات جدولية مفصولة بفواصل");
+    expect(clause1).not.toMatch(/XLSX|CSV/);
     expect(clause1).not.toContain("PDF");
 
     const step3 = OVERVIEW_STEPS_AR[2];

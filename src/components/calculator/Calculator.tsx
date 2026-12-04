@@ -6,6 +6,7 @@ import { useOptionalUser } from "@/hooks/useUser";
 import { formatAr, toArabicDigits } from "@/lib/arabicDigits";
 import {
   BUDGET_LABEL,
+  BUDGET_TOO_LARGE_HINT,
   BUDGET_ZERO_HINT,
   CALC_FOOTER_HONEST_LINE,
   CATALOG_EMPTY,
@@ -27,7 +28,7 @@ import {
   rowAr,
   targetResultAr,
 } from "@/lib/calculator/copy";
-import { parseAmountInput, sanitizeAmountInput, sanitizeCountInput } from "@/lib/calculator/amountInput";
+import { isAmountTooLarge, parseAmountInput, sanitizeAmountInput, sanitizeCountInput } from "@/lib/calculator/amountInput";
 import type { CalculatorPresetPayload, CalculatorValuePayload } from "@/lib/calculator/rates";
 import { egpToPoints, parseTopupPointsInput, pointsToEgp } from "@/lib/topupAmount";
 
@@ -341,7 +342,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
             ) : loadFailed ? (
               <p className="m-0 text-sm text-ink2">{CATALOG_EMPTY}</p>
             ) : parsedEgp <= 0 ? (
-              <p className="m-0 text-sm text-ink2">{BUDGET_ZERO_HINT}</p>
+              <p className="m-0 text-sm text-ink2">{isAmountTooLarge(amountInput) ? BUDGET_TOO_LARGE_HINT : BUDGET_ZERO_HINT}</p>
             ) : (
               <div className="flex flex-col gap-2 min-[560px]:flex-row min-[560px]:items-center min-[560px]:justify-between">
                 <p className="m-0 flex items-baseline gap-2 font-display text-[28px] font-semibold leading-[1.2] tabular-nums text-ink">
