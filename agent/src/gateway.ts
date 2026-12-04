@@ -976,7 +976,9 @@ export function createGateway(deps: GatewayDeps) {
 
       // 5: the mission's USD budget (a free documented poll endpoint of an async tool is exempt from budget reserve/caps/repeat-sample)
       const isFreePoll = funded ? funded.role !== "delivery" : isCatalogPoll && isZeroFreeEndpoint(endpoint);
-      const estimate = isFreePoll ? 0 : funded ? funded.schedule.maxPerCallMicros / 1_000_000 : estimateCallUsd(endpoint, params, deps.catalog);
+      // D-0434 (DT-20261204-no-minimum-2): a plan sold as provider-free (zeroSpendOnly) authorizes ZERO spend on the wire: every admitted call is documented free and goes out like a free poll (hold 0, reserve 0, ceiling 0)
+      const zeroCeiling = isFreePoll || (deps.zeroSpendOnly === true && !funded && isZeroFreeEndpoint(endpoint));
+      const estimate = zeroCeiling ? 0 : funded ? funded.schedule.maxPerCallMicros / 1_000_000 : estimateCallUsd(endpoint, params, deps.catalog);
       // 4c: CONTACT-FINDER SAMPLES DO NOT STARVE PLANNING (contactSampling.ts): at most a quarter of the planning budget, one sample per kind, the cheapest ranked finder first, never a finder whose one call costs more than that quarter
       const finderKind = deps.phase === "planning" && !isFreePoll ? contactFinderKind(endpoint.capability) : null;
       if (finderKind) {
@@ -991,14 +993,14 @@ export function createGateway(deps: GatewayDeps) {
       // D-0308 R4: an identical repeat of a typed validation failure is refused BEFORE anything is reserved (0 provider calls)
       const validationSig = !funded && deps.phase === "planning" ? validationSignature(endpointId, params) : null;
       if (validationSig !== null && failedValidation.has(validationSig)) return reject(id, endpointId, trace, "repeat_validation_failed");
-      if (!isFreePoll && !deps.budget.reserve(estimate)) return reject(id, endpointId, trace, "over_budget", `${deps.phase}`);
+      if (!zeroCeiling && !deps.budget.reserve(estimate)) return reject(id, endpointId, trace, "over_budget", `${deps.phase}`);
       // what this call holds on the job's money: its estimate now, the money it may take once step 6 has reserved it (DT-20261119-11 D1)
-      let held = isFreePoll ? 0 : estimate;
+      let held = zeroCeiling ? 0 : estimate;
       // F4: a contact-finder sample also holds its money on the CONTACT allowance (the quarter cap), in the same synchronous step as the job's hold, and marks its kind as being sampled; every exit below gives it back exactly once
       if (finderKind) { contactHeldUsd += estimate; contactPending.add(finderKind); }
       /** The job's hold of this call is released (settled at `actual`, null = the whole hold stays spent): the contact hold goes with it. */
       const settleHeld = (amount: number, actual: number | null) => {
-        if (!isFreePoll) deps.budget.settle(amount, actual);
+        if (!zeroCeiling) deps.budget.settle(amount, actual);
         else if (actual !== null && actual > 0) deps.budget.settle(0, actual);
         if (finderKind) { contactHeldUsd = Math.max(0, contactHeldUsd - amount); contactPending.delete(finderKind); }
       };
@@ -1041,7 +1043,7 @@ export function createGateway(deps: GatewayDeps) {
       const gateOn = Boolean(deps.spendGate && deps.spendGate.mode !== "off");
       let chosen: { perRequest: number; attempts: number; aggregate: number; reservation: Awaited<ReturnType<typeof deps.recorder.reserve>>; gated: GateBefore | null } | null = null;
       const reservationKey = spendReservationKey("treg", deps.missionId, funded ? `${id}_${randomUUID()}` : id);
-      if (isFreePoll) {
+      if (zeroCeiling) {
         const reservation = await deps.recorder.reserve({ provider: "treg", capabilityId, estimatedUsd: 0, jobId: deps.jobId });
         if (!reservation.allowed) {
           return reject(id, endpointId, trace, reservation.reason === "cap" ? "daily_cap" : "recording_unavailable", reservation.reason ?? "");

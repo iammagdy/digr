@@ -17,7 +17,7 @@ export interface OpenPlanFacts {
   assumptionsAr: string[];
   notesAr: string[];
   /** All in points. `estimate` is the most the full delivery costs (the card's «السعر حتى»); `reserve` the temporary hold at approval; `unit` per delivered row. */
-  price: { estimate: number; reserve: number; minimum: number; unit: number; rows: number } | null;
+  price: { estimate: number; reserve: number; minimum: number; unit: number; rows: number; line: string | null } | null;
   /** ROUND 58: a plan of companies with their details: the companies' count (the one number that is «شركة») and the priced total. */
   entity: { countAr: string; pluralAr: string; rows: number; total: number; detailsAr: string[]; /** The priced total said in the companies' noun («٣٢ شركة»): never true of this plan. */ totalAsNounAr: string } | null;
   /** ROUND 58: the customer's own number and the plan's target, when the plan targets fewer. */
@@ -49,7 +49,7 @@ export function openPlanFactsOf(planPublic: unknown): OpenPlanFacts | null {
   });
   const pr = p?.price;
   const price = pr && Number(pr.max_charge_points) > 0
-    ? { estimate: Math.round(Number(pr.max_charge_points)), reserve: Math.round(Number(pr.reserve_points) || 0), minimum: Math.round(Number(pr.min_charge_points) || 0), unit: Number(pr.unit_price_points) || 0, rows: Math.round(Number(pr.delivered_rows) || 0) }
+    ? { estimate: Math.round(Number(pr.max_charge_points)), reserve: Math.round(Number(pr.reserve_points) || 0), minimum: Math.round(Number(pr.min_charge_points) || 0), unit: Number(pr.unit_price_points) || 0, rows: Math.round(Number(pr.delivered_rows) || 0), line: typeof pr.minimum_line_ar === "string" && pr.minimum_line_ar.trim() ? text(pr.minimum_line_ar, 300) : null }
     : null;
   return {
     summaryAr: text(p?.summary_ar, 400),
@@ -94,7 +94,7 @@ export function planFactsLinesAr(f: OpenPlanFacts): string[] {
   for (const n of f.notesAr) lines.push(`- ملاحظة في الخطة: «${n}»`);
   if (f.price) {
     lines.push(
-      `- السعر: يُحسب على كل عنصر يُسلَّم من كل الخطوات (${f.stages.map((s) => `${toArabicDigits(s.rows)} من «${s.titleAr}»`).join(" و")}، والمجموع ${toArabicDigits(f.price.rows)})، بحوالي ${unitAr(f.price.unit)} نقطة للعنصر. أقصى ما يُخصم للتسليم الكامل ${formatAr(f.price.estimate)} نقطة. ${minimumSentenceAr(f.price.minimum)} التوفير الوحيد يأتي من تقليل العدد أو الاستغناء عن خطوة كاملة؛ أما إخفاء عمود أو حذفه فلا يغيّر السعر، فلا تقترحه كتوفير. والاستغناء عن خطوة يحذف ما تجمعه من الملف، فاذكر ذلك صراحةً.`,
+      `- السعر: يُحسب على كل عنصر يُسلَّم من كل الخطوات (${f.stages.map((s) => `${toArabicDigits(s.rows)} من «${s.titleAr}»`).join(" و")}، والمجموع ${toArabicDigits(f.price.rows)})، بحوالي ${unitAr(f.price.unit)} نقطة للعنصر. أقصى ما يُخصم للتسليم الكامل ${formatAr(f.price.estimate)} نقطة. ${(f.price.line ?? minimumSentenceAr(f.price.minimum))} التوفير الوحيد يأتي من تقليل العدد أو الاستغناء عن خطوة كاملة؛ أما إخفاء عمود أو حذفه فلا يغيّر السعر، فلا تقترحه كتوفير. والاستغناء عن خطوة يحذف ما تجمعه من الملف، فاذكر ذلك صراحةً.`,
       `- لا تقل «صف» ولا «سجل» للعميل: سمِّ العناصر بأسمائها (شركات، بيانات تواصل).`,
       `- الحجز المؤقت عند الاعتماد ${formatAr(f.price.reserve)} نقطة: ليس خصمًا، بل هامش أمان فوق أقصى سعر، ويُحرَّر كل ما لا يُستخدم منه بعد التسليم. ولا يُخصم أبدًا أكثر من أقصى السعر ولا أكثر من المحجوز.`,
     );
@@ -185,7 +185,7 @@ export function planFollowUpAnswerAr(kind: PlanQuestionKind, f: OpenPlanFacts): 
     return `خطتك الحالية مش بتنص على حذف الشركات المكررة. النتيجة الواحدة من المصدر بتتسجّل مرة واحدة بس، لكن الشركة اللي ليها أكتر من فرع أو أكتر من صفحة على المصدر ممكن تظهر أكتر من مرة، وكل صف معاه رابط مصدره عشان تقدر تميّزه. ومفيش حاجة اتخصمت قبل اعتمادك.`;
   }
   if (!f.price) return null;
-  return `أقصى ما يُخصم لخطتك ${formatAr(f.price.estimate)} نقطة لو اتسلّم كل حاجة، وأقل من كده بنسبة اللي اتسلّم فعلًا لو اتسلّم أقل. ${minimumSentenceAr(f.price.minimum)} عند الاعتماد بنحجز مؤقتًا ${formatAr(f.price.reserve)} نقطة كهامش أمان، وده مش خصم: اللي مش بيتستخدم منه بيرجع لرصيدك بعد التسليم. والسعر ما بيزيدش إلا لو انت عدّلت الخطة، وساعتها بتشوف السعر الجديد قبل الاعتماد.`;
+  return `أقصى ما يُخصم لخطتك ${formatAr(f.price.estimate)} نقطة لو اتسلّم كل حاجة، وأقل من كده بنسبة اللي اتسلّم فعلًا لو اتسلّم أقل. ${(f.price.line ?? minimumSentenceAr(f.price.minimum))} عند الاعتماد بنحجز مؤقتًا ${formatAr(f.price.reserve)} نقطة كهامش أمان، وده مش خصم: اللي مش بيتستخدم منه بيرجع لرصيدك بعد التسليم. والسعر ما بيزيدش إلا لو انت عدّلت الخطة، وساعتها بتشوف السعر الجديد قبل الاعتماد.`;
 }
 
 /** A typed, explicit cancellation of the WHOLE open request («الغي الطلب ده», «خلاص كنسل»), never a change of one part («الغي عمود العنوان»). */

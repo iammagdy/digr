@@ -7,6 +7,7 @@ import { walletDisplayText, walletNoteForDisplay } from "@/lib/walletText";
 import { jobFactsForWallet, jobLedgerLineAr } from "@/lib/agentMission/walletLine";
 import { isMethodologyChargeId, jobLedgerTotals, methodologyPurchaseLineAr } from "@/lib/walletView";
 import { readLedgerRowsOfJobs } from "@/lib/server/jobLedger";
+import { smallestOrderHoldPoints } from "@/lib/server/walletSmallestHold";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,8 @@ export async function GET(req: NextRequest) {
       note: r.kind === "admin_grant" || isMethodologyChargeId(r.id) ? "" : walletNoteForDisplay(r.note),
       createdAt: r.createdAt,
     }));
-    return NextResponse.json({ success: true, rows: newestFirst }, { headers: { "Server-Timing": [...marks, `total;dur=${Date.now() - started}`].join(", ") } });
+    // DT-20261204-no-minimum-2: the wallet page learns the smallest request's hold from this ONE server-computed number (no provider metadata crosses to the client)
+    return NextResponse.json({ success: true, rows: newestFirst, smallestHoldPoints: smallestOrderHoldPoints() }, { headers: { "Server-Timing": [...marks, `total;dur=${Date.now() - started}`].join(", ") } });
   } catch {
     return NextResponse.json({ success: false, error: "تعذّر تحميل سجل الحركات الآن." }, { status: 500 });
   }

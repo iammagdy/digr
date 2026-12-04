@@ -14,7 +14,7 @@ import { formatAr } from "@/lib/arabicDigits";
 import { formatMomentCairo } from "@/lib/customerDates";
 import { CREDIT_LEDGER_COLLECTION, JOBS_COLLECTION, NOTIFICATIONS_COLLECTION, SETTINGS_PUBLIC_COLLECTION, TOPUPS_COLLECTION } from "@/lib/constants";
 import { notificationIdForTopup, rejectionReasonFor, topupIdFromNotificationId } from "@/lib/topupRejectReason";
-import { BELOW_MINIMUM_AR, CAPACITY_HEAD_AR, CAPACITY_NOTE_AR, walletCapacityOf } from "@/lib/walletEstimate";
+import { BELOW_MINIMUM_AR, CAPACITY_HEAD_AR, CAPACITY_NOTE_AR, SMALL_ONLY_AR, walletCapacityOf } from "@/lib/walletEstimate";
 import { Skeleton } from "@/components/ui";
 import { startNotificationPolling } from "@/lib/notificationPolling";
 import { getSlowFactor } from "@/lib/degradedClient";
@@ -77,6 +77,8 @@ export default function WalletPage() {
   const [monthRows, setMonthRows] = useState<number | null>(null);
   // the notification text of each rejected request (the customer reads their own notifications): where the reason lives, see loadRejectNotes below
   const [rejectNotes, setRejectNotes] = useState<Record<string, string>>({});
+  // DT-20261204-no-minimum-2: the smallest request's hold, the ONE number the server's wallet history sends (no provider metadata reaches the client); null until it arrives
+  const [smallestHold, setSmallestHold] = useState<number | null>(null);
   const [ledFilter, setLedFilter] = useState<"all" | LedgerKind>("all");
   // the wallet lines (one per job) that are open
   const [openJobs, setOpenJobs] = useState<ReadonlySet<string>>(() => new Set());
@@ -143,6 +145,8 @@ export default function WalletPage() {
       const res = await fetch("/api/wallet/history", { cache: "no-store" });
       const typed = res.ok ? await res.json().catch(() => null) : null;
       if (typed?.success && Array.isArray(typed.rows)) {
+        const s = Number(typed.smallestHoldPoints);
+        setSmallestHold(Number.isFinite(s) && s > 0 ? s : null);
         setLedger(typed.rows.map((r: any) => ({
           $id: r.id, id: r.id, delta: Number(r.delta), type: r.type, kind: r.kind, labelAr: r.labelAr,
           jobId: r.jobId, missionLineAr: r.missionLineAr ?? null, topupId: r.topupId, note: r.note || "", createdAt: r.createdAt,
@@ -296,7 +300,7 @@ export default function WalletPage() {
   const monthReady = ledgerLoaded;
 
   const available = balance.status === "ready" ? balance.value! : null;
-  const capacity = available === null ? null : walletCapacityOf(available);
+  const capacity = available === null ? null : walletCapacityOf(available, smallestHold);
   const pendingCount = topups.filter((t) => t.status === "pending").length;
   /* points an approved top-up credited, read from its ledger row (approve_topup_atomic writes it as top_<id> with no topup_id) */
   const creditsByTopup = creditedPointsByTopup(ledger);
@@ -335,19 +339,28 @@ export default function WalletPage() {
                 <div><span className="inline-block rounded-full bg-wallet-pill px-3.5 py-1 text-[15px] font-semibold">≈ {formatAr(Number((available * creditValue).toFixed(2)))} ج.م</span></div>
               )}
               <div className="mt-auto flex flex-col gap-2" data-testid="wallet-capacity">
-                {/* ROUND 14: the estimate is the plan card's own price rule (walletEstimate.ts); below the minimum order there is no estimate, and the page says so */}
-                {capacity?.kind === "below_minimum" ? (
-                  <p className="m-0 text-[13px] leading-[1.8] text-wallet-ondark" data-testid="wallet-below-minimum">{BELOW_MINIMUM_AR(capacity.minimumPoints)}</p>
-                ) : (
+                {/* ROUND 14: the estimate is the plan card's own price rule (walletEstimate.ts); below the minimum order there is no estimate, and the page says so.
+                    DT-20261204-no-minimum-2: with the server's smallest-hold number a balance that fits no chip says it is enough for small orders; without the number the wallet claims nothing. */}
+                {capacity === null ? (
                   <>
                     <p className="m-0 text-xs text-wallet-ondark-faint">{CAPACITY_HEAD_AR}</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {capacity?.kind === "ok" && capacity.chips.map((chip) => (
+                      {[0, 1, 2].map((slot) => <Skeleton key={slot} className="h-7 w-28 !rounded-full !bg-none bg-white/10" />)}
+                    </div>
+                  </>
+                ) : capacity.kind === "below_minimum" ? (
+                  <p className="m-0 text-[13px] leading-[1.8] text-wallet-ondark" data-testid="wallet-below-minimum">{BELOW_MINIMUM_AR(capacity.minimumPoints)}</p>
+                ) : capacity.kind === "small" ? (
+                  <p className="m-0 text-[13px] leading-[1.8] text-wallet-ondark" data-testid="wallet-small-only">{SMALL_ONLY_AR}</p>
+                ) : capacity.kind === "unknown" ? null : (
+                  <>
+                    <p className="m-0 text-xs text-wallet-ondark-faint">{CAPACITY_HEAD_AR}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {capacity.chips.map((chip) => (
                         <span key={chip.id} className="rounded-full bg-wallet-deep px-3 py-1 text-[13px] text-wallet-ondark"><b className="text-white">{formatAr(chip.records)}</b> {chip.labelAr}</span>
                       ))}
-                      {available === null && [0, 1, 2].map((slot) => <Skeleton key={slot} className="h-7 w-28 !rounded-full !bg-none bg-white/10" />)}
                     </div>
-                    {capacity?.kind === "ok" ? <p className="m-0 text-[11px] leading-[1.7] text-wallet-ondark-faint">{CAPACITY_NOTE_AR}</p> : null}
+                    <p className="m-0 text-[11px] leading-[1.7] text-wallet-ondark-faint">{CAPACITY_NOTE_AR}</p>
                   </>
                 )}
               </div>

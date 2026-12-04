@@ -27,7 +27,7 @@ const scripted = (fn: (text: string, system: string) => string | { fail: string 
 describe("the plan's facts", () => {
   it("are the card's public facts: stages, rows, columns, how, price and hold (no endpoint, no provider)", () => {
     expect(FACTS.stages.map((s) => [s.titleAr, s.rows])).toEqual([["شركات مستحضرات التجميل في مصر من خرائط جوجل", 20], ["بيانات التواصل المنشورة في الموقع الرسمي لكل شركة", 12]]);
-    expect(FACTS.price).toEqual({ estimate: 325, reserve: 374, minimum: 200, unit: 10.144063, rows: 32 });
+    expect(FACTS.price).toEqual({ estimate: 325, reserve: 374, minimum: 200, unit: 10.144063, rows: 32, line: "الحد الأدنى للمهمة ٢٠٠ نقطة، ولا خصم إن لم يُسلَّم شيء." });
     expect(JSON.stringify(FACTS)).not.toMatch(/contextdev|firecrawl|treg|tomba|endpoint|usd/i);
     expect(planNumbersAr(FACTS)).toEqual(expect.arrayContaining(["٣٢٥", "٣٧٤", "٢٠٠", "٢٠", "١٢", "٣٢", "١٠٫١"]));
   });

@@ -35,7 +35,7 @@ const NEW_SERVICES = [
   "creators|التعرف على صانع المحتوى من بريده الإلكتروني",
   "creators|ملف صانع محتوى وبيانات تواصله وإحصاءاته",
   "creators|حسابات صانع محتوى على منصات أخرى",
-  "people|تحويل اسم مستخدم جيت هب إلى ملف شخصي",
+  "people|تحويل اسم مستخدم مطوّر إلى ملف شخصي",
   "people|تحويل بريد إلكتروني إلى حسابات اجتماعية",
   "people|تحويل بريد أو ملف إلى هويات مرتبطة",
   "people|البحث عن البريد الشخصي لشخص",
@@ -111,7 +111,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     const rows = servicesOf(live()).filter((x) => !NEW_SERVICES.includes(x.key)).map((x) => [x.sector, x.platform, x.v]);
     expect(rows.length).toBe(1002);
     // D-0404 (no minimum): the digest of the 1002 rows as the no-minimum branch produced them before #762 (feec5fe9); main's 03f885cd… had the 200 minimum on provider-free rows
-    expect(sha(JSON.stringify(rows))).toBe("3f32bf3ddc40abd5c2f2c44ecdc58585589a6eb259d6c816bb9169437913cd4d");
+    // DT-20261204-no-minimum-2 (D-0437): the 6 listed rows now show their reviewed tariff (YouTube search/channel 5.5→5, YouTube+TikTok comments →0.275, FB comments 8.25→1.034, FB posts 7.425→3.4485); every other row is byte-identical
+    expect(sha(JSON.stringify(rows))).toBe("c344f54697b129b306bbb89659df97f382f11d02eccfefbb7551aa3de3ba50de");
   });
 
   it("P6 COUNTER the planner and the plan card read the data policy exactly as before: the category and verdict of every id are the ones main gives, and the 34 new endpoints were already offered", () => {

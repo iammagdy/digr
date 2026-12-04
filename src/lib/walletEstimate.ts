@@ -10,7 +10,11 @@ import walletCosts from "../../data/treg/wallet_estimate_costs.json";
  * Below the minimum there is no estimate, and the page says so. A kind whose shape has no verified card (companies) is not promised. Pure: no I/O.
  */
 export interface WalletChip { id: string; labelAr: string; records: number }
-export type WalletCapacity = { kind: "below_minimum"; minimumPoints: number } | { kind: "ok"; chips: WalletChip[] };
+export type WalletCapacity =
+  | { kind: "below_minimum"; minimumPoints: number }
+  | { kind: "small" }
+  | { kind: "unknown" }
+  | { kind: "ok"; chips: WalletChip[] };
 
 /** The replies a comments request brings, as a share of its comments, for the estimate (the live Facebook delivery had 26%, the live YouTube one 4%): the higher, so an estimate never promises more than a plan with replies gives. */
 export const WALLET_REPLIES_SHARE = 0.25;
@@ -63,8 +67,18 @@ function largestFitting(shape: Shape, points: number): number {
 /** The smallest hold of any order, in points: the minimum order. */
 export const minimumOrderPoints = (): number => Math.min(...SHAPES.map((s) => holdOf(s, 1)));
 
-export function walletCapacityOf(balancePoints: number): WalletCapacity {
+export function walletCapacityOf(balancePoints: number, smallestHoldPoints?: number | null): WalletCapacity {
   const points = Math.max(0, Math.floor(balancePoints));
+  // DT-20261204-no-minimum-2: the server's ONE number (the smallest hold of any one-row order, /api/wallet/history). Without it the wallet claims nothing about the smallest request.
+  if (smallestHoldPoints !== undefined) {
+    if (smallestHoldPoints !== null && Number.isFinite(smallestHoldPoints) && smallestHoldPoints > 0) {
+      if (points < smallestHoldPoints) return { kind: "below_minimum", minimumPoints: smallestHoldPoints };
+      const withNumber = SHAPES.map((s) => ({ id: s.id, labelAr: s.labelAr, records: s.countOf(largestFitting(s, points)) })).filter((c) => c.records > 0);
+      return withNumber.length > 0 ? { kind: "ok", chips: withNumber } : { kind: "small" };
+    }
+    const withoutNumber = SHAPES.map((s) => ({ id: s.id, labelAr: s.labelAr, records: s.countOf(largestFitting(s, points)) })).filter((c) => c.records > 0);
+    return withoutNumber.length > 0 ? { kind: "ok", chips: withoutNumber } : { kind: "unknown" };
+  }
   const minimum = minimumOrderPoints();
   if (points < minimum) return { kind: "below_minimum", minimumPoints: minimum };
   const chips = SHAPES.map((s) => ({ id: s.id, labelAr: s.labelAr, records: s.countOf(largestFitting(s, points)) })).filter((c) => c.records > 0);
@@ -75,3 +89,5 @@ export function walletCapacityOf(balancePoints: number): WalletCapacity {
 export const BELOW_MINIMUM_AR = (minimumPoints: number): string => `رصيدك لا يكفي لأصغر طلب (${toArabicDigits(minimumPoints)} نقطة)؛ اشحن رصيدك لتبدأ طلبًا.`;
 export const CAPACITY_HEAD_AR = "رصيدك يكفي لطلب واحد بحجم يصل إلى حوالي";
 export const CAPACITY_NOTE_AR = "تقدير تقريبي؛ سعر طلبك الفعلي يظهر في خطته قبل أن تعتمد، ولا يُخصم إلا ما يُسلَّم.";
+/** DT-20261204-no-minimum-2: the balance is above the smallest request's hold but fits no chip: the wallet says the balance is enough for small orders and promises nothing else (designer-approved copy). */
+export const SMALL_ONLY_AR = "رصيدك يكفي لطلبات صغيرة؛ سعر طلبك يظهر في خطته قبل أن تعتمد، ولا يُخصم إلا ما يُسلَّم.";

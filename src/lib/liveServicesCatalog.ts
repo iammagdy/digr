@@ -17,6 +17,13 @@ import { DEFAULT_MISSION_PRICING_SETTINGS, FREE_SOURCE_UNIT_POINTS, priceByRule 
 import { priceMissionByCode } from "./agentMission/price";
 import { PARSERS, usdPerRowOfParser, type ParserSpec } from "./agentMission/sources";
 import { formatAr } from "./arabicDigits";
+import { listedCardUnitOf } from "./agentMission/listedRate";
+
+// D-0437: a row of ONE listed capability shows the unit its card charges (the reviewed tariff); every other row is unchanged
+const listedRowUnit = (caps: ReadonlySet<string>): number | null => {
+  const listed = [...caps].filter((c) => listedCardUnitOf(c) !== null);
+  return caps.size === 1 && listed.length === 1 ? listedCardUnitOf(listed[0]) : null;
+};
 
 export interface CatalogService {
   /** Opaque and stable; never shown. */
@@ -438,6 +445,8 @@ interface ServiceCandidate {
   group: string;
   core?: true;
   minCostUsd: number;
+  /** Every catalog capability merged into this row (DT-20261204-no-minimum-2): a row of exactly ONE listed capability shows that capability's card unit. */
+  capabilities: Set<string>;
 }
 
 export function buildLiveServicesCatalog(catalog: TregCatalog, parsers: ReadonlyArray<ListedParser> = []): LiveServicesCatalog {
@@ -503,6 +512,7 @@ export function buildLiveServicesCatalog(catalog: TregCatalog, parsers: Readonly
         const existing = byName.get(nameAr)!;
         if (isCore) existing.core = true;
         existing.minCostUsd = Math.min(existing.minCostUsd, costUsd);
+        if (e.capability) existing.capabilities.add(e.capability);
         continue;
       }
 
@@ -540,6 +550,7 @@ export function buildLiveServicesCatalog(catalog: TregCatalog, parsers: Readonly
         group,
         ...(isCore ? { core: true as const } : {}),
         minCostUsd: costUsd,
+        capabilities: new Set(e.capability ? [e.capability] : []),
       });
     }
 
@@ -551,7 +562,8 @@ export function buildLiveServicesCatalog(catalog: TregCatalog, parsers: Readonly
         explainAr: item.explainAr,
         group: item.group,
         ...(item.core ? { core: true as const } : {}),
-        startingUnitPoints: liveServiceUnitPoints(item.minCostUsd),
+        // D-0437: a row of ONE listed capability shows the unit its card charges (the reviewed tariff); every other row is unchanged
+        startingUnitPoints: listedRowUnit(item.capabilities) ?? liveServiceUnitPoints(item.minCostUsd),
       }));
 
     if (services.length > 0) {
