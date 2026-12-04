@@ -79,7 +79,10 @@ export const BOT_ARABIC_NAMES = {
   scout: "الكشاف",
 };
 
-const BOT_ALIASES = Object.entries(BOT_ARABIC_NAMES);
+/** Names a bot had before a rename: old status lines and old docs still carry them, so they keep pointing to the same bot id (display name is BOT_ARABIC_NAMES only). */
+export const LEGACY_BOT_NAMES = [["alatra", "العترة"]];
+
+const BOT_ALIASES = [...Object.entries(BOT_ARABIC_NAMES), ...LEGACY_BOT_NAMES];
 const BOT_ALIAS_MAP = new Map();
 for (const [id, ar] of BOT_ALIASES) {
   BOT_ALIAS_MAP.set(id, id);

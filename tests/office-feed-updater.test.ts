@@ -1053,6 +1053,36 @@ describe("DT-20261121-office-v2: Feed updater logic & CTO corrections", () => {
       expect(parsed.latest?.percent).toBe(50);
     });
 
+    it("Legacy name: «العترة» in a status line is the same bot as alatra (kept in alatra.jsonl, rejected in another bot's file)", () => {
+      const line = (extra: Record<string, unknown>) => JSON.stringify({ state: "working", task_id: "DT-LEGACY-01", percent: 40, updated_at: "2026-11-30T14:00:00Z", ...extra });
+      const own = parseBotJsonl(line({ bot: "العترة" }), "alatra");
+      expect(own.latest?.task_id).toBe("DT-LEGACY-01");
+      expect(own.latest?.percent).toBe(40);
+      // counter: the same old name inside another bot's file is an intruder, like any other bot's id
+      expect(parseBotJsonl(line({ bot: "العترة" }), "hagras").latest).toBeNull();
+      // counter: the current name and the id still work the same way
+      expect(parseBotJsonl(line({ bot: "Software Engineer" }), "hagras").latest).toBeNull();
+      expect(parseBotJsonl(line({ bot: "alatra" }), "alatra").latest?.task_id).toBe("DT-LEGACY-01");
+    });
+
+    it("Legacy name: an old doc that names «العترة» as implementer still shows the bot, under its current display name", () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "office-feed-legacy-"));
+      const docsDir = path.join(tmpDir, "docs");
+      fs.mkdirSync(docsDir, { recursive: true });
+      fs.writeFileSync(path.join(docsDir, "DT-20261121-legacy-name.md"), "# DT-20261121-legacy-name: توثيق قديم\n\n- **المنفذ:** العترة\n- **المراجعة:** أشرف\n");
+      const feed = (buildOfficeFeed as any)({
+        statusDir: path.join(tmpDir, "status"),
+        tasksDir: path.join(tmpDir, "tasks"),
+        docsDir,
+        workDirs: {},
+        openPrs: [],
+        mergedPrs: [{ number: 601, title: "legacy", headRef: "team/DT-20261121-legacy-name", merged_at: "2026-11-21T20:23:00Z" }],
+        nowMs: Date.parse("2026-11-22T07:30:00Z"),
+      });
+      expect(feed.merged_prs[0].bots).toEqual(["Software Engineer", "أشرف"]);
+      expect(JSON.stringify(feed)).not.toContain("العترة");
+    });
+
     it("Must-Pass Fix 4: The old 10 bots' feed output is unchanged against the current files", () => {
       const realStatusDir = "/srv/diger-team/shared/office-status";
       if (!fs.existsSync(realStatusDir)) return;

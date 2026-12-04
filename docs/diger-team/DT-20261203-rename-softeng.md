@@ -11,4 +11,4 @@ Implementer: Software Engineer (FAWAALY-3).
    - Updated `BOT_ROLES.alatra` from `"المنفّذ التالت"` to `"مهندس البرمجيات"`.
    - Preserved the internal feed key `"alatra"`, all other bot names/roles byte-identically, JSONL filenames, and model filenames (D-0266).
 2. `tests/office-feed-updater.test.ts`:
-   - Pinned `feed.bots.alatra.name === "Software Engineer"` and `feed.bots.alatra.role === "مهندس البرمجيات"`.
+   - Pinned `BOT_ARABIC_NAMES.alatra === "Software Engineer"`, `feed.bots.alatra.bot === "alatra"` and `feed.bots.alatra.role === "مهندس البرمجيات"` (a feed bot entry has no `name` field: the display name is read from `BOT_ARABIC_NAMES`).
