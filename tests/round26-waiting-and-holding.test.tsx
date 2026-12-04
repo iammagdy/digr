@@ -61,10 +61,13 @@ describe("ROUND 26 item 2: the holding line", () => {
     expect(html).toContain('data-testid="agent-holding"');
     expect(html).toContain("منذ ٢٠ ثانية");
   });
-  it("after a minute of silence the card says the honest line", () => {
+  it("after a minute of silence: under a visible live headline the holding line is the elapsed time ALONE (mission-progress-3 amendment 1, Designer COPY.md); the honest sentence stays for active work with no live headline (a running card)", () => {
     const v = customerMissionView({ mission: row("planning"), events: [ev(1, "call", { compiled: 1 }, "قياس داخلي")], callsMade: 1, now: NOW });
     const html = renderToStaticMarkup(createElement(AgentMissionCardBody, { view: v, isGuest: false, quietSinceMs: NOW - 70_000, nowMs: NOW }));
-    expect(html).toContain("ما زلنا نعمل على طلبك");
+    expect(html).toMatch(/data-testid="agent-holding">منذ دقيقة<\/p>/);
+    expect(html).not.toContain("ما زلنا نعمل على طلبك");
+    const running = customerMissionView({ mission: row("executing", { plan_public: { stages: [{ key: "items", title_ar: "جمع التغريدات", expected_rows: 20, columns: [], filters: [], deliver: true }] } as any }), events: [ev(1, "stage", { stage: 1 }, "بدأنا")], callsMade: 0, now: NOW, queue: { ahead: 0, running: 1, workerAlive: true } });
+    expect(renderToStaticMarkup(createElement(AgentMissionCardBody, { view: running, isGuest: false, quietSinceMs: NOW - 70_000, nowMs: NOW }))).toMatch(/data-testid="agent-holding">منذ دقيقة · ما زلنا نعمل على طلبك، ولم يُخصم منك شيء\.<\/p>/);
   });
 });
 

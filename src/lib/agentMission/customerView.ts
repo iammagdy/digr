@@ -15,6 +15,7 @@ import { pointsAr, unitPriceLabelAr } from "../pointsFormat";
 import providerMetadata from "../../../data/capabilities/provider-metadata.json";
 import { AGENT_CLOSE_PAGE_LINE_AR, AGENT_CLOSE_PAGE_NO_EMAIL_LINE_AR, AGENT_SLOW_AFTER_MS, AGENT_STALL_AFTER_MS } from "./constants";
 import { isInternalEvent } from "./eventText";
+import { freeShortDraftAr } from "./freeShortDraft";
 import { countAr, coerceItemNoun, deliveredOfAr, GENERIC_ITEM_NOUN, itemNounOf, itemNounOfPlan, knownItemNoun, specificModelUnitNoun } from "./itemNoun";
 import { entityBreakdownOf, entityStagesOfPublic, pricedTotalAr, receiveLineAr, targetLineAr } from "./entityCount";
 import { moneyLineAr } from "./moneyText";
@@ -145,6 +146,8 @@ export interface CustomerMissionView {
   partialRefundAr?: string | null;
   /** C3 (DT-20261204-free-route-price): a partial delivery of a mission that ran on its free sources only; the card offers the paid sources (a prefill, no new money path). */
   freeOnlyShort?: true;
+  /** DT-20261204-mission-progress-3 (C3): the draft of the «complete the rest» offer, built from the stored counts (freeShortDraft.ts); absent when there is nothing to offer. */
+  freeShortDraftAr?: string;
   /**
    * THE LIMIT OF THE HOLD (live round 11): for a Facebook, Instagram or YouTube compiled plan, the hold against the job cap, what it is made of, and the smaller version by code. `over`: the plan is above the cap and has NO approve button. Null for every other plan.
    * `reservePoints` is the hold the customer would be asked to cover (the card compares it with the customer's balance).
@@ -452,7 +455,8 @@ function stepsOf(input: { phase: CustomerPhase; status: string; stages: Customer
     // clear progress inside the current step: «عينة ١ من ٢» when the number of stages is known, else how many samples were tried
     const progress = sampleProgress(events, callsMade);
     if (!planned && progress.done > 0 && steps[2].state === "running") {
-      if (progress.of !== null) { const n = Math.min(progress.done, progress.of); steps[2].countAr = `عينة ${formatAr(n)} من ${formatAr(progress.of)}`; steps[2].ratio = Math.min(1, n / progress.of); }
+      // DT-20261204-mission-progress-3 (item 3): the count is shown only while it is TRUE: more reads than stages (a retry, a second try of the same source) is no longer «N of M» and shows no count (it was clamped to «٢ من ٢» while a read was still going on)
+      if (progress.of !== null && progress.done <= progress.of) { const n = progress.done; steps[2].countAr = `عينة ${formatAr(n)} من ${formatAr(progress.of)}`; steps[2].ratio = Math.min(1, n / progress.of); }
       // ROUND 26 (item 6): no «جرّبنا N عينات» line in the steps panel (a count there was the second counter); the samples stay in the data
     }
     if (phase === "question") { for (const s of steps) if (s.state === "waiting" || s.state === "running") s.state = "waiting"; }
@@ -731,6 +735,7 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
     ...(partialReasonAr ? { partialReasonAr } : {}),
     ...(partialRefundAr ? { partialRefundAr } : {}),
     ...(phase === "partial" && plan?.free_only === true ? { freeOnlyShort: true as const } : {}),
+    ...(phase === "partial" && plan?.free_only === true ? (() => { const d = freeShortDraftAr({ requested: requestedRows, delivered: delivered ?? savedSoFar, noun: itemNounOfPlan(plan), partsAr: Array.isArray(plan?.request_parts_ar) ? plan.request_parts_ar.map(String).filter(Boolean).slice(0, 5) : [] }); return d ? { freeShortDraftAr: d } : {}; })() : {}),
   };
   // the limit is a key of the view ONLY when the plan carries one (a Facebook, Instagram or YouTube compiled plan): every other view is byte for byte what it was
   const limit = phase === "plan" ? limitViewOf(plan) : null;
@@ -789,6 +794,7 @@ export function guardViewText(v: CustomerMissionView, requestText = ""): Custome
     ...(v.partialRefundAr ? { partialRefundAr: nm(v.partialRefundAr) } : {}),
     ...(v.limit ? { limit: { ...v.limit, sentenceAr: nm(v.limit.sentenceAr), rowsAr: nm(v.limit.rowsAr) } } : {}),
     ...(v.minimumLineAr ? { minimumLineAr: nm(v.minimumLineAr) } : {}),
+    ...(v.freeShortDraftAr !== undefined ? { freeShortDraftAr: m(v.freeShortDraftAr) || undefined } : {}),
     // the plan editor: titles, labels and the filter lines all go through m (a filter line is built from what the customer gave, so a word they wrote stays; any other Latin word or source label does not)
     edit: v.edit ? { ...v.edit, stages: v.edit.stages.map((s) => ({
       ...s, title_ar: m(s.title_ar) || "مرحلة", ...(s.per_parent_label_ar !== undefined ? { per_parent_label_ar: m(s.per_parent_label_ar) } : {}), ...(s.pages_label_ar !== undefined ? { pages_label_ar: m(s.pages_label_ar) } : {}),

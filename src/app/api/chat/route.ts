@@ -42,8 +42,30 @@ function guestSessionToUuid(sessionId: string): string {
   ].join("-");
 }
 
+/**
+ * DT-20261204-mission-progress-3 (item 8): ONE measured line per chat turn that reached the answering step or failed (server log only, never in the response): how long the whole turn took, how long the
+ * answering step took, whether it hit its deadline. A slow chat reply (live: 28 s on the first try) now has a measured cause. Counts and codes only: no message text, no user, no conversation id.
+ */
+function logChatTurnTotal(line: { requestId: string; ok: boolean; status: number; step: string; reason?: string; startedAt: number; timing: { authMs?: number; rateLimitMs?: number; handlerStartedAt?: number } }): void {
+  try {
+    const now = Date.now();
+    const { timing } = line;
+    console.info(JSON.stringify({
+      tag: "chat_turn_total", requestId: line.requestId, ok: line.ok, status: line.status, step: line.step,
+      ...(line.reason ? { reason: line.reason } : {}),
+      totalMs: now - line.startedAt,
+      ...(typeof timing.authMs === "number" ? { authMs: timing.authMs } : {}),
+      ...(typeof timing.rateLimitMs === "number" ? { rateLimitMs: timing.rateLimitMs } : {}),
+      ...(typeof timing.handlerStartedAt === "number" ? { handlerMs: now - timing.handlerStartedAt } : {}),
+      deadline: line.reason === "deadline_exceeded",
+    }));
+  } catch { /* a log line never changes the answer */ }
+}
+
 export async function POST(req: NextRequest) {
   const requestId = `req_${crypto.randomUUID()}`;
+  const startedAt = Date.now();
+  const timing: { authMs?: number; rateLimitMs?: number; handlerStartedAt?: number } = {};
   let currentStep = "parse_request";
   try {
     const body = await req.json().catch(() => ({}));
@@ -239,6 +261,7 @@ export async function POST(req: NextRequest) {
     }
 
     const authMs = Date.now() - tAuthStart;
+    timing.authMs = authMs;
 
     // Research is blocked until the email is verified (for logged in accounts)
     if (!isGuest && !emailVerified) {
@@ -340,6 +363,7 @@ export async function POST(req: NextRequest) {
     const tRateStart = Date.now();
     const rateCheck = await checkUserRateLimits(tables, verifiedUserId);
     const rateLimitMs = Date.now() - tRateStart;
+    timing.rateLimitMs = rateLimitMs;
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, requestId, error: rateCheck.reasonAr },
@@ -503,6 +527,7 @@ export async function POST(req: NextRequest) {
     const chatHandler = new ChatHandler(tables);
     // every research request goes to the agent (one rollback constant; false = the old planner path answers, exactly as before)
     chatHandler.agentChat = { enabled: AGENT_SERVES_CHAT };
+    timing.handlerStartedAt = Date.now();
     const result = await withDeadline(chatHandler.handleUserMessage({
       userId: verifiedUserId,
       ...(calculatorPlanOnly ? { calculatorPlanOnly: true as const } : {}),
@@ -519,6 +544,7 @@ export async function POST(req: NextRequest) {
       rateLimitMs,
     }), CHAT_DEADLINE_MS, "chat_handler");
 
+    logChatTurnTotal({ requestId, ok: true, status: 200, step: "chat_handler", startedAt, timing });
     const response = NextResponse.json({
       success: true,
       requestId,
@@ -555,6 +581,7 @@ export async function POST(req: NextRequest) {
     console.error(
       `[chat:request_failed] requestId=${requestId} step=${failingStep} reason=${reason}`,
     );
+    logChatTurnTotal({ requestId, ok: false, status: statusCode, step: failingStep, reason, startedAt, timing });
     const customerError =
       (statusCode === 403 || statusCode === 404) && err.message
         ? sanitizeCustomerErrorMessage(err.message)

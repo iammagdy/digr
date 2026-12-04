@@ -35,12 +35,25 @@ export const HOLDING_LINE_AFTER_MS = 10_000;
 export const HOLDING_STILL_AFTER_MS = 60_000;
 export const HOLDING_STILL_AR = "ما زلنا نعمل على طلبك، ولم يُخصم منك شيء.";
 
-/** «نقرأ عينة من المصدر · منذ ٢٠ ثانية»: the live step (a real event's title) and the time since the last change; after a minute one more honest sentence. */
-export function holdingLineAr(stepAr: string, quietMs: number): string {
+/**
+ * DT-20261204-mission-progress-3 (items 4, 5; amendment 1, Designer COPY.md): the ELAPSED part alone, «منذ ١٢ ثانية» (10 s «ثوانٍ»; 11-59 s «ثانية»; «منذ دقيقة»; «منذ دقيقتين»; 3-10 minutes «دقائق»; 11+ «دقيقة»).
+ * Under a visible live headline and on a queued card this is the whole holding line, at and after 60 s too (the live headline already says what is happening, and a queued request has not started).
+ */
+export function holdingSinceAr(quietMs: number): string {
   const ms = Math.max(0, quietMs);
   const secs = Math.floor(ms / 1000);
   const mins = Math.floor(secs / 60);
-  const since = secs < 60 ? (secs <= 10 ? `منذ ${formatAr(secs)} ثوانٍ` : `منذ ${formatAr(secs)} ثانية`) : mins === 1 ? "منذ دقيقة" : mins === 2 ? "منذ دقيقتين" : `منذ ${formatAr(mins)} دقائق`;
-  const base = `${stepAr} · ${since}`;
-  return ms >= HOLDING_STILL_AFTER_MS ? `${base} · ${HOLDING_STILL_AR}` : base;
+  if (secs < 60) return secs <= 10 ? `منذ ${formatAr(secs)} ثوانٍ` : `منذ ${formatAr(secs)} ثانية`;
+  return mins === 1 ? "منذ دقيقة" : mins === 2 ? "منذ دقيقتين" : mins <= 10 ? `منذ ${formatAr(mins)} دقائق` : `منذ ${formatAr(mins)} دقيقة`;
+}
+
+/** A RUNNING card (active work, its live line is drawn): the elapsed time, and from a minute the one honest sentence for active work. Never for a queued card (it has not started) nor under a planning headline. */
+export function holdingActiveAr(quietMs: number): string {
+  const since = holdingSinceAr(quietMs);
+  return Math.max(0, quietMs) >= HOLDING_STILL_AFTER_MS ? `${since} · ${HOLDING_STILL_AR}` : since;
+}
+
+/** «نقرأ عينة من المصدر · منذ ٢٠ ثانية»: the combined form (step + the active-work holding text). The card no longer uses it (every live card draws its own live line, so its holding line is elapsed-only); kept for callers outside the card. */
+export function holdingLineAr(stepAr: string, quietMs: number): string {
+  return `${stepAr} · ${holdingActiveAr(quietMs)}`;
 }
