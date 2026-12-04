@@ -27,8 +27,9 @@ import {
   rowAr,
   targetResultAr,
 } from "@/lib/calculator/copy";
+import { parseAmountInput, sanitizeAmountInput, sanitizeCountInput } from "@/lib/calculator/amountInput";
 import type { CalculatorPresetPayload, CalculatorValuePayload } from "@/lib/calculator/rates";
-import { egpToPoints, parseTopupPointsInput, pointsToEgp, validateSubmittedEgp } from "@/lib/topupAmount";
+import { egpToPoints, parseTopupPointsInput, pointsToEgp } from "@/lib/topupAmount";
 
 export type CalculatorMode = "budget" | "target";
 
@@ -141,7 +142,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
     };
   }, [initialRates]);
 
-  const parsedEgp = parseInputInt(amountInput);
+  const parsedEgp = parseAmountInput(amountInput) ?? 0;
   const matchingPreset: CalculatorPresetPayload | null =
     rates?.presets.find((p) => p.egp === parsedEgp) ?? null;
   const computedPoints = rates ? (matchingPreset ? matchingPreset.points : egpToPoints(parsedEgp, rates.cv)) : 0;
@@ -226,7 +227,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
 
   const activeCounts: Record<string, number> | null = matchingPreset
     ? matchingPreset.counts
-    : budgetPrice && budgetPrice.points === computedPoints
+    : parsedEgp > 0 && budgetPrice && budgetPrice.points === computedPoints
       ? budgetPrice.counts
       : null;
 
@@ -234,10 +235,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
     Boolean(rates) &&
     parsedEgp > 0 &&
     !matchingPreset &&
-    (() => {
-      const check = validateSubmittedEgp(parsedEgp, rates!.cv);
-      return !check.ok && (check.problem === "below_min" || check.problem === "invalid");
-    })();
+    computedPoints < rates!.minTopupPoints;
 
   const selectedRow = rates?.rows.find((r) => r.id === selectedKindId) ?? null;
   const maxPresetEgp = rates?.presets.length ? rates.presets[rates.presets.length - 1].egp : 1000;
@@ -286,9 +284,9 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
               <input
                 id="calc-budget-input"
                 type="text"
-                inputMode="numeric"
+                inputMode="decimal"
                 value={amountInput}
-                onChange={(e) => setAmountInput(toArabicDigits(e.target.value))}
+                onChange={(e) => setAmountInput(sanitizeAmountInput(e.target.value))}
                 placeholder="١٠٠"
                 className="min-w-0 flex-1 bg-transparent py-3 text-[15px] tabular-nums text-ink outline-none placeholder:text-mut"
               />
@@ -453,7 +451,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 type="text"
                 inputMode="numeric"
                 value={targetCountInput}
-                onChange={(e) => setTargetCountInput(toArabicDigits(e.target.value))}
+                onChange={(e) => setTargetCountInput(sanitizeCountInput(e.target.value))}
                 className="min-h-11 w-24 rounded-[14px] border border-ln2 bg-bg px-3 text-center text-[15px] text-ink outline-none focus:border-ac"
               />
               <button

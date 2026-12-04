@@ -83,10 +83,12 @@ describe("DT-20261203-calc-ui (P0 footer, P1 skeletons + Eastern digits, P2 layo
     expect(html).toContain("grid grid-cols-2 gap-2 min-[640px]:grid-cols-4");
   });
 
-  it("P1 Eastern digits: budget and target inputs default to Eastern Arabic digits with inputMode=numeric", async () => {
+  it("P1 Eastern digits: budget and target inputs default to Eastern Arabic digits; the budget box has inputMode=decimal, the count box numeric", async () => {
     const budgetHtml = renderToStaticMarkup(createElement(Calculator, { initialRates: FIXTURE_RATES }));
     expect(budgetHtml).toContain('value="١٠٠"');
-    expect(budgetHtml).toContain('inputMode="numeric"');
+    // DT-20261204: the budget box takes decimals, so a phone shows the keypad with a decimal mark; the count box (whole numbers, target mode) stays numeric
+    expect(budgetHtml).toContain('inputMode="decimal"');
+    expect(budgetHtml).not.toContain('inputMode="numeric"');
 
     vi.resetModules();
     vi.doMock("react", async (orig) => {

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import Calculator from "../src/components/calculator/Calculator";
 import { unitNounBySingular } from "../src/lib/agentMission/itemNoun";
 import type { CalculatorValuePayload } from "../src/lib/calculator/rates";
-import { CALC_FOOTER_HONEST_LINE, CATALOG_EMPTY, minTopupAr } from "../src/lib/calculator/copy";
+import { BUDGET_ZERO_HINT, CALC_FOOTER_HONEST_LINE, CATALOG_EMPTY, minTopupAr } from "../src/lib/calculator/copy";
 import PublicCalculatorPage from "../src/app/calculator/page";
 
 const FIXTURE_RATES: CalculatorValuePayload = {
@@ -124,12 +124,16 @@ describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
     expect(presetHtml).not.toContain(minTopupAr(1000, 0.1));
   });
 
-  it("P0-1: decimal inputs truncate at first decimal mark (99.99 / ٩٩٫٩٩ -> 990 pts + warn, 250.75 -> 2,500 pts no warn, 1.5 -> 10 pts + warn, 100 -> 1,000 pts no warn)", async () => {
+  it("P0-1 (DT-20261204): decimal inputs keep their value in any digit style (99.99 -> 1,000 pts no warn, 1.5 / ١٫٥ -> 15 pts + warn, 1,000.50 / ١٬٠٠٠٫٥٠ -> 10,005 pts no warn, 250.75 -> 2,508 pts no warn, 100 -> 1,000 pts no warn)", async () => {
     const cases: Array<{ raw: string; expectedPointsText: string; expectWarn: boolean }> = [
-      { raw: "99.99", expectedPointsText: "= ٩٩٠", expectWarn: true },
-      { raw: "٩٩٫٩٩", expectedPointsText: "= ٩٩٠", expectWarn: true },
-      { raw: "250.75", expectedPointsText: "= ٢٬٥٠٠", expectWarn: false },
-      { raw: "1.5", expectedPointsText: "= ١٠", expectWarn: true },
+      { raw: "99", expectedPointsText: "= ٩٩٠", expectWarn: true },
+      { raw: "99.99", expectedPointsText: "= ١٬٠٠٠", expectWarn: false },
+      { raw: "٩٩٫٩٩", expectedPointsText: "= ١٬٠٠٠", expectWarn: false },
+      { raw: "250.75", expectedPointsText: "= ٢٬٥٠٨", expectWarn: false },
+      { raw: "1.5", expectedPointsText: "= ١٥", expectWarn: true },
+      { raw: "١٫٥", expectedPointsText: "= ١٥", expectWarn: true },
+      { raw: "1,000.50", expectedPointsText: "= ١٠٬٠٠٥", expectWarn: false },
+      { raw: "١٬٠٠٠٫٥٠", expectedPointsText: "= ١٠٬٠٠٥", expectWarn: false },
       { raw: "100", expectedPointsText: "= ١٬٠٠٠", expectWarn: false },
     ];
 
@@ -158,6 +162,81 @@ describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
       } else {
         expect(out, tc.raw).not.toContain(minTopupAr(1000, 0.1));
       }
+    }
+  });
+
+  it("P0-2 (DT-20261204): entries that are not an amount (empty, letters, negative, malformed, over 7 whole digits) show the zero hint and NO estimate, never NaN or a crash; 7 digits still computes", async () => {
+    const cases: Array<{ raw: string; hint: boolean; pointsText?: string }> = [
+      { raw: "", hint: true },
+      { raw: "abc", hint: true },
+      { raw: ".", hint: true },
+      { raw: "-5", hint: true },
+      { raw: "-1.5", hint: true },
+      { raw: "1.2.3", hint: true },
+      { raw: "0", hint: true },
+      { raw: "−5", hint: true },
+      { raw: "99999999999", hint: true },
+      { raw: "12345678", hint: true },
+      { raw: "9999999", hint: false, pointsText: "= ٩٩٬٩٩٩٬٩٩٠" },
+    ];
+
+    for (const tc of cases) {
+      vi.resetModules();
+      vi.doMock("react", async (orig) => {
+        const actual = await orig<typeof import("react")>();
+        let idx = 0;
+        return {
+          ...actual,
+          useRef: (init: unknown) => ({ current: init }),
+          useEffect: () => {},
+          useState: (init: unknown) => {
+            const myIdx = idx++;
+            if (myIdx === 3) return [tc.raw, () => {}];
+            return [init, () => {}];
+          },
+        };
+      });
+      const { default: MockedCalc } = await import("../src/components/calculator/Calculator");
+      const { renderToStaticMarkup: render } = await import("react-dom/server");
+      const out = render(createElement(MockedCalc, { initialRates: FIXTURE_RATES }));
+      expect(out, tc.raw).not.toMatch(/NaN|Infinity|undefined/);
+      if (tc.hint) expect(out, tc.raw).toContain(BUDGET_ZERO_HINT);
+      else expect(out, tc.raw).not.toContain(BUDGET_ZERO_HINT);
+      if (tc.pointsText) expect(out, tc.raw).toContain(tc.pointsText);
+      if (tc.hint) expect(out, tc.raw).not.toMatch(/<span>= /);
+    }
+  });
+
+  it("P0-3 (DT-20261204): an entry that is not an amount clears an estimate fetched earlier; a valid decimal still shows its fetched counts", async () => {
+    const cases: Array<{ raw: string; shows: boolean }> = [
+      { raw: "abc", shows: false },
+      { raw: "-5", shows: false },
+      { raw: "99999999999", shows: false },
+      { raw: "1.5", shows: true },
+    ];
+    for (const tc of cases) {
+      vi.resetModules();
+      vi.doMock("react", async (orig) => {
+        const actual = await orig<typeof import("react")>();
+        let idx = 0;
+        return {
+          ...actual,
+          useRef: (init: unknown) => ({ current: init }),
+          useEffect: () => {},
+          useState: (init: unknown) => {
+            const myIdx = idx++;
+            // 3=amountInput, 4=budgetPrice (a price fetched earlier for 15 points would match 1.5 EGP; a zero-point one would match any non-amount)
+            if (myIdx === 3) return [tc.raw, () => {}];
+            if (myIdx === 4) return [{ points: tc.shows ? 15 : 0, egp: 0, counts: { news: 777, companies: 3 } }, () => {}];
+            return [init, () => {}];
+          },
+        };
+      });
+      const { default: MockedCalc } = await import("../src/components/calculator/Calculator");
+      const { renderToStaticMarkup: render } = await import("react-dom/server");
+      const out = render(createElement(MockedCalc, { initialRates: FIXTURE_RATES }));
+      if (tc.shows) expect(out, tc.raw).toContain("٧٧٧");
+      else expect(out, tc.raw).not.toContain("٧٧٧");
     }
   });
 
