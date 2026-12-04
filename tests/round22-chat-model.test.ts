@@ -289,7 +289,7 @@ describe("the system prompt is built BY CODE from facts of the code", () => {
   const prompt = buildSystemPrompt({ balancePoints: BALANCE, open: null });
   it("says who Diger is, what it does, the five platforms and companies, and the fixed facts: no minimum (D-0404), 1 point = 0.10 EGP, nothing before approval, only what is delivered, the methodology PDF at 50 points", () => {
     expect(prompt).toContain("ديجر");
-    for (const p of ["تيك توك", "إكس", "إنستجرام", "فيسبوك", "يوتيوب"]) expect(prompt).toContain(p);
+    for (const p of ["تيك توك", "إكس", "إنستغرام", "فيسبوك", "يوتيوب"]) expect(prompt).toContain(p);
     expect(prompt).toContain("الشركات");
     expect(prompt).toContain(NO_MINIMUM_LINE_AR);
     expect(prompt).not.toContain("٢٠٠");
