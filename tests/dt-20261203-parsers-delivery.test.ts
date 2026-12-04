@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { approvingReview, assertReplayInvariants, replay } from "./helpers/agentReplay";
+import { approvingReview, assertReplayInvariants, replay, REPLAY_USER } from "./helpers/agentReplay";
+import { approveForCustomer, editPlanForCustomer, loadCustomerMission } from "../src/lib/agentMission/customerActions";
+import { PAID_SOURCES_REQUIRED_AR } from "../src/lib/agentMission/plan";
 import { emailsOf, fakeContextDev } from "./helpers/fakeContextDev";
 import { tregResult } from "./helpers/agentHarness";
 import { createMemoryStore } from "../agent/src/memoryStore";
@@ -314,6 +316,16 @@ describe("DT-20261203-catalog-2 execution routing with multi_stage_engine OFF", 
       planning: [],
       execution: () => [],
       answers: [],
+      // DT-20261204-free-route-price (D-0445 P0-1/P0-2, case M9): firecrawl.search is a paid tool while the catalog serves web news through a documented-free source, so this stage waits for the customer's
+      // own paid consent. Approval without it is refused with the consent line (not the over-cap line) and holds nothing; the customer's confirmation changes no price.
+      beforeApproval: async ({ client, missionId }) => {
+        const card = await loadCustomerMission(client, { id: missionId, userId: REPLAY_USER });
+        if (!card.ok) throw new Error("card not readable");
+        const refused = await approveForCustomer(client, { id: missionId, userId: REPLAY_USER, isGuest: false, emailVerified: true, approvalVersion: card.view.approvalVersion });
+        expect(refused).toMatchObject({ ok: false, error: PAID_SOURCES_REQUIRED_AR });
+        const edited = await editPlanForCustomer(client, { id: missionId, userId: REPLAY_USER, edits: { stages: [{ key: "news", paid_sources: true }] }, approvalVersion: card.view.approvalVersion, requireApprovalVersion: true });
+        expect(edited.ok).toBe(true);
+      },
       deps: (base) => ({ ...base, plannerModel: scriptedPlannerModel(fcAnswers), reviewCall: approvingReview }),
     });
 
@@ -322,6 +334,8 @@ describe("DT-20261203-catalog-2 execution routing with multi_stage_engine OFF", 
     expect(fcWeb.requests).toHaveLength(2);
     expect(rFc.plannedPlan.stages[0]?.endpoint_id).toBe("firecrawl.search");
     expect(rFc.mission.delivered_units).toBe(5);
+    // the same price and hold as before the free-route change (5da51050): 143 max, 165 held
+    expect([rFc.plannedPlan.price.maxChargePoints, rFc.plannedPlan.price.reservePoints, rFc.mission.reserved_points]).toEqual([143, 165, 165]);
     assertReplayInvariants(rFc, { expectDelivered: 5 });
   });
 });

@@ -28,6 +28,8 @@ import { platformCostNotesAr } from "./platformNotes";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
+import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
+export { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR };
 // D-0371 size enforcement: the pure size-wire functions (C3), kept in their own module so the catalog loader can validate markers without importing the plan module
 export { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeProof, type SizeRange, type SizeRecipe, type SizeStage, type SizeWireEntry } from "./sizeWire";
 import { APPROX_DATES_CARD_LINE_AR, APPROX_WORD_AR, approxColumnsOf, approxDayOfMs } from "./relativeDates";
@@ -1331,17 +1333,6 @@ export function fixedCountBasket(plan: Pick<PricedPlan, "stages" | "quantity" | 
 export function targetStageKey(plan: Pick<PricedPlan, "stages" | "quantity">): string | null {
   return plan.quantity?.stage_key ?? plan.stages.find((s) => s.deliver)?.key ?? null;
 }
-
-/**
- * THE PAID SOURCES COPY (A5; UI/UX Designer approves the wording before Part C ships; each passes `checkCustomerText`, no «صف», the generic noun «عنصر», DIGER-TRUTH §6). Code shows them; no number is in them (the price is the preview's own).
- */
-export const PAID_SOURCES_LABEL_AR = "استخدام مصادر مدفوعة أيضًا لهذه المرحلة (تزيد العناصر المتاحة، ويدخل في السعر)";
-export const PAID_SOURCES_NONE_AR = "لا توجد مصادر مدفوعة اختيارية لهذه المرحلة.";
-export const PAID_SOURCES_REQUIRED_AR = "هذه المرحلة لا تعمل إلا بمصادر مدفوعة، فلا يمكن إيقافها. يمكنك الموافقة عليها بسعرها أو تعديل طلبك.";
-export const PAID_SOURCES_OVER_CAP_AR = "تشغيل المصادر المدفوعة هنا يتجاوز الحد المسموح لحجز واحد. قلّل العدد ثم أعد المحاولة.";
-/** C3 (DT-20261204-free-route-price; wording awaits the Designer): the done card of a free-only mission that delivered short, and the prefill button beside it. No number in either. */
-export const FREE_SHORT_LINE_AR = "اكتمل الجمع من المصادر المجانية وحدها بعدد أقل من المطلوب. يمكنك طلب الباقي مع تفعيل المصادر المدفوعة من الخطة الجديدة، ولن تدفع إلا على ما يُسلَّم.";
-export const FREE_SHORT_BUTTON_AR = "اطلب الباقي بمصادر مدفوعة";
 
 export function planEditorView(plan: PricedPlan): PlanEditorView {
   return {

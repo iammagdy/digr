@@ -13,7 +13,7 @@ import { modelPlanningForTests } from "./testSeam";
 import { customerMissionView, type EventForCustomer, type MissionRowForCustomer, type QueueInfo } from "./customerView";
 import { latestBeat, workerAlive } from "./heartbeat";
 import { userWillBeEmailed } from "./emailEligibility";
-import { fixedCountBasket, type PricedPlan, type PricedStage } from "./plan";
+import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, type PricedPlan, type PricedStage } from "./plan";
 import { applyPlanEdits, paidSourcesPreview } from "./planEdit";
 import { resealCapabilitySelection } from "./capabilities/selection";
 import { affordableVersionOf, publicPlanOf } from "./overLimit";
@@ -334,6 +334,7 @@ const APPROVE_MESSAGES: Record<string, string> = {
   plan_changed: "تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث.",
   quote_failed: "المهمة أكبر من الحد المسموح للحجز الواحد. قلّل العدد المطلوب ثم أعد الطلب؛ لم يُخصم شيء.",
   accept_failed: "تعذّر حجز الرصيد الآن؛ حاول بعد قليل ولم يُخصم شيء.",
+  paid_consent_pending: PAID_SOURCES_REQUIRED_AR,
 };
 
 /**

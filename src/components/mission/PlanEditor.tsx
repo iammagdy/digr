@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { normalizeDigits, toArabicDigits } from "@/lib/arabicDigits";
 import { displayDigitsAr } from "@/lib/digitsInput";
-import { PAID_SOURCES_OVER_CAP_AR, type PlanEditorView } from "@/lib/agentMission/plan";
+import type { PlanEditorView } from "@/lib/agentMission/plan";
+import { PAID_SOURCES_OVER_CAP_AR } from "@/lib/agentMission/paidSourcesCopy";
 import { pointsPhraseAr } from "@/lib/pointsPhraseAr";
 import type { PlanEdits } from "@/lib/agentMission/planEdit";
 

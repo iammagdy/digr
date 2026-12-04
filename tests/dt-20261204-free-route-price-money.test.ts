@@ -289,7 +289,7 @@ describe("M9 / M15 / M16: a paid free-bound stage waits for ITS OWN consent at t
     const preview = paidSourcesPreview(plan, "items");
     expect([preview.pending, preview.asks, preview.overCap]).toEqual([true, true, false]);
     expect(preview.price).toEqual(today.price);
-    expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "quote_failed" }, holds: 0 });
+    expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
     const consented = on(plan);
     expect(consented.stages[0].paid_consent).toBe("given");
     expect(consented.price).toEqual(today.price);
@@ -308,7 +308,7 @@ describe("M9 / M15 / M16: a paid free-bound stage waits for ITS OWN consent at t
       expect(plan.price).toEqual(today.price);
       expect(repriceStoredPlan(plan)).toMatchObject({ maxChargePoints: max, reservePoints: hold });
       expect(plan.stages[0].paid_consent).toBe("pending");
-      expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "quote_failed" }, holds: 0 });
+      expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
       const consented = on(plan);
       expect([consented.price.maxChargePoints, consented.price.reservePoints]).toEqual([max, hold]);
       expect((await approveWith(consented)).r).toMatchObject({ ok: true, reservePoints: hold });
@@ -320,7 +320,7 @@ describe("M9 / M15 / M16: a paid free-bound stage waits for ITS OWN consent at t
     const today = assemble(mk(ep(FREE_NEWS), { sample }), todayCat);
     expect(plan.stages[0].paid_consent).toBe("pending");
     expect(plan.price).toEqual(today.price);
-    expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "quote_failed" }, holds: 0 });
+    expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
     expect((await approveWith(on(plan))).r).toMatchObject({ ok: true });
     // the proof functions themselves (MA6: the split re-checks its primary; MA8: a missing sample is never proved), with a paid alternate whose free side would otherwise prove on its own
     const withAlt = mk(ep(FREE_NEWS), { sample, alts: [alt(ep(FREE_NEWS), 0)] , rows: 2 });
@@ -374,7 +374,7 @@ describe("M20 (P0-2): consent is per stage", () => {
     expect(optedB.stages[1].paid_consent).toBe("given");
     expect(optedB.stages[0]).toEqual(plan.stages[0]);
     expect(pendingPaidStages(optedB)).toEqual(["a"]);
-    expect(await approveWith(optedB)).toMatchObject({ r: { ok: false, code: "quote_failed" }, holds: 0 });
+    expect(await approveWith(optedB)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
     // the preview of A after B's opt-in is still A's affirmative confirmation
     expect(paidSourcesPreview(optedB, "a")).toMatchObject({ pending: true, asks: true });
     const both = on(optedB, "a");

@@ -13,7 +13,7 @@ import type { CustomerMissionView } from "@/lib/agentMission/customerView";
 import { CSV_PACKAGING_NOTE_AR } from "@/lib/agentMission/csvLabels";
 import { MissionPlanBody } from "@/components/mission/MissionPlanPanel";
 import { PlanEditor, type PaidSourcesPreview } from "@/components/mission/PlanEditor";
-import { FREE_SHORT_BUTTON_AR, FREE_SHORT_LINE_AR } from "@/lib/agentMission/plan";
+import { FREE_SHORT_BUTTON_AR, FREE_SHORT_LINE_AR } from "@/lib/agentMission/paidSourcesCopy";
 import { APPROVE_UNKNOWN_AR, approveWithRecovery } from "@/lib/missionApprove";
 import type { CustomerAffordability } from "@/lib/agentMission/customerActions";
 import { countInputValue, displayDigitsAr } from "@/lib/digitsInput";
