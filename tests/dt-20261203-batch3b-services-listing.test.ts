@@ -158,7 +158,7 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
     for (const p of listed()) {
       const fromCard = priceMissionByCode([{ rows: 1, deliver: true, costPerRowUsd: usdPerRowOfParser(p) }], { settings: DEFAULT_MISSION_PRICING_SETTINGS });
       expect(parserRequestPoints(p), p.id).toBe(fromCard.maxChargePoints);
-      expect(fromCard.minApplied, `${p.id}: the smallest request is the minimum charge`).toBe(true);
+      expect(fromCard.minApplied, `${p.id}: no minimum (D-0404), the smallest request is its own price`).toBe(false);
       const svc = live().sectors.flatMap((s) => s.platforms).find((x) => x.slug === p.platform)!.services.find((x) => x.nameAr === p.listing.nameAr)!;
       expect(svc.startingRequestPoints).toBe(fromCard.maxChargePoints);
       expect(svc.startingUnitPoints, "a service never carries both prices").toBeUndefined();
@@ -169,8 +169,9 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
       expect(result.kind, `${p.id} planned`).toBe("plan");
       if (result.kind !== "plan") continue;
       const price = (result.plan as { price: { maxChargePoints: number; minChargePoints: number; minApplied: boolean } }).price;
-      expect(price.minApplied, `${p.id} card shows the minimum`).toBe(true);
-      expect(price.maxChargePoints, `${p.id} card price == /services line`).toBe(svc.startingRequestPoints);
+      expect(price.minApplied, `${p.id} no minimum on the card (D-0404)`).toBe(false);
+      // D-0404: no minimum, so the 5-row card is no longer the same number as the 1-row line (both were the 200 minimum before). The /services line (the 1-row request) is never dearer than the 5-row card
+      expect(svc.startingRequestPoints!, `${p.id} /services line <= card`).toBeLessThanOrEqual(price.maxChargePoints);
       expect(price.minChargePoints).toBe(DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints);
     }
   });

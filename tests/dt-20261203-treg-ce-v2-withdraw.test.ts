@@ -1,3 +1,4 @@
+import { FREE_SOURCE_UNIT_POINTS } from "../src/lib/missionPricing";
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -134,11 +135,12 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
     expect(after.rows.map((r) => r.json)).toEqual(before.rows.filter((r) => !REMOVED_ROW_SLUGS.includes(r.slug)).map((r) => r.json));
   });
 
-  it("W5 COUNTER withdrawing only the 9 retired ids would silently re-price the bulk/export rows (200 → 53.9 / 107.8): the 17 go together", () => {
+  it("W5 COUNTER withdrawing only the 9 retired ids would silently re-price the bulk/export rows (5.5 → 53.9 / 107.8 since D-0404; 200 under the old minimum): the 17 go together", () => {
     const before = rowsOf(mainLike());
     const partial = rowsOf(withWithdrawn(RETIRED));
     const priceOf = (rows: Array<{ slug: string; json: string }>, slug: string) => (JSON.parse(rows.find((r) => r.slug === slug)!.json)[2] as { startingUnitPoints: number }).startingUnitPoints;
-    for (const slug of ["5d6b96b", "b438494", "e6be306"]) expect(priceOf(before.rows, slug), slug).toBe(200);
+    // D-0404: no minimum any more, so the cost-0 rows show the sealed provider-free unit (was the 200 minimum)
+    for (const slug of ["5d6b96b", "b438494", "e6be306"]) expect(priceOf(before.rows, slug), slug).toBe(FREE_SOURCE_UNIT_POINTS);
     expect([priceOf(partial.rows, "5d6b96b"), priceOf(partial.rows, "b438494"), priceOf(partial.rows, "e6be306")]).toEqual([53.9, 53.9, 107.8]);
     // the shipped set never shows a lowered price: those rows are not listed at all
     const after = rowsOf(now());
