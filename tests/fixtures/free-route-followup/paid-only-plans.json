@@ -1,0 +1,543 @@
+[
+ {
+  "id": "msn_test_news_14",
+  "plan": {
+   "summary_ar": "خطة اختبار مصطنعة.",
+   "assumptions_ar": [],
+   "notes_ar": [],
+   "price": {
+    "rule": 2,
+    "overCap": false,
+    "settings": {
+     "markup": 10,
+     "minChargePoints": 0
+    },
+    "minApplied": false,
+    "pricedUnder": 2,
+    "modelCostUsd": 0.013000000000000001,
+    "totalCostUsd": 0.0018017999999999997,
+    "deliveredRows": 14,
+    "reservePoints": 94,
+    "ruleUnitPoints": 5.814993,
+    "maxChargePoints": 82,
+    "minChargePoints": 0,
+    "providerCostUsd": 0.0018017999999999997,
+    "reviewBudgetUsd": 0.029818181818181824,
+    "unitPricePoints": 5.814993,
+    "costPerFinalRowUsd": 0.0010572714285714286,
+    "freeSourceUnitPoints": 5.5
+   },
+   "stages": [
+    {
+     "key": "stage_1",
+     "title_ar": "العناصر",
+     "endpoint_id": "tinyfish.web.search.news",
+     "capability": "web.search.news",
+     "parent_key": null,
+     "deliver": true,
+     "planned_rows": 14,
+     "expected_rows": 14,
+     "measured_cost_per_row_usd": 0.00012869999999999998,
+     "measured_by": [
+      "call_0001"
+     ],
+     "measured_from_calls": [
+      "call_0001"
+     ],
+     "review_share": 0,
+     "yield_share": 1,
+     "columns": [
+      {
+       "key": "title",
+       "title_ar": "العنوان"
+      }
+     ],
+     "sample_rows": [],
+     "engine": {
+      "endpoint_id": "tinyfish.web.search.news",
+      "params": {
+       "query": "synthetic query"
+      },
+      "cursor_param": "page",
+      "map_code": "return []",
+      "map_file_id": "page",
+      "parent_binding": null,
+      "built_by": "code",
+      "alternatives": [
+       {
+        "endpoint_id": "tinyfish.web.search.news",
+        "params": {
+         "query": "synthetic query 1"
+        },
+        "cursor_param": "page",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "tinyfish.web.search.news",
+        "params": {
+         "query": "synthetic query 2"
+        },
+        "cursor_param": "page",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "tinyfish.web.search.news",
+        "params": {
+         "query": "synthetic query 3"
+        },
+        "cursor_param": "page",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "tinyfish.web.search.news",
+        "params": {
+         "query": "synthetic query 4"
+        },
+        "cursor_param": "page",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "crawl4ai.google.serp.news",
+        "params": {
+         "query": "synthetic query 5"
+        },
+        "cursor_param": "limit",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "crawl4ai.google.serp.news",
+        "params": {
+         "query": "synthetic query 6"
+        },
+        "cursor_param": "limit",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "crawl4ai.google.serp.news",
+        "params": {
+         "query": "synthetic query 7"
+        },
+        "cursor_param": "limit",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "crawl4ai.google.serp.news",
+        "params": {
+         "query": "synthetic query 8"
+        },
+        "cursor_param": "limit",
+        "map_code": "return []",
+        "map_file_id": "page"
+       }
+      ]
+     },
+     "paid_sources": {
+      "on": true,
+      "free_only": {
+       "alternatives": []
+      },
+      "with_paid": {
+       "alternatives": [
+        {
+         "endpoint_id": "tinyfish.web.search.news",
+         "params": {
+          "query": "synthetic query 1"
+         },
+         "cursor_param": "page",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "tinyfish.web.search.news",
+         "params": {
+          "query": "synthetic query 2"
+         },
+         "cursor_param": "page",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "tinyfish.web.search.news",
+         "params": {
+          "query": "synthetic query 3"
+         },
+         "cursor_param": "page",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "tinyfish.web.search.news",
+         "params": {
+          "query": "synthetic query 4"
+         },
+         "cursor_param": "page",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "crawl4ai.google.serp.news",
+         "params": {
+          "query": "synthetic query 5"
+         },
+         "cursor_param": "limit",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "crawl4ai.google.serp.news",
+         "params": {
+          "query": "synthetic query 6"
+         },
+         "cursor_param": "limit",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "crawl4ai.google.serp.news",
+         "params": {
+          "query": "synthetic query 7"
+         },
+         "cursor_param": "limit",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "crawl4ai.google.serp.news",
+         "params": {
+          "query": "synthetic query 8"
+         },
+         "cursor_param": "limit",
+         "map_code": "return []",
+         "map_file_id": "page"
+        }
+       ],
+       "paid_option_seen": true
+      },
+      "paid_only": true
+     },
+     "paid_consent": "pending",
+     "paid_option_seen": true
+    }
+   ]
+  }
+ },
+ {
+  "id": "msn_test_news_13",
+  "plan": {
+   "summary_ar": "خطة اختبار مصطنعة.",
+   "assumptions_ar": [],
+   "notes_ar": [],
+   "price": {
+    "rule": 2,
+    "overCap": false,
+    "settings": {
+     "markup": 10,
+     "minChargePoints": 0
+    },
+    "minApplied": false,
+    "pricedUnder": 2,
+    "modelCostUsd": 0.013000000000000001,
+    "totalCostUsd": 0.0016730999999999998,
+    "deliveredRows": 13,
+    "reservePoints": 93,
+    "ruleUnitPoints": 6.20785,
+    "maxChargePoints": 81,
+    "minChargePoints": 0,
+    "providerCostUsd": 0.0016730999999999998,
+    "reviewBudgetUsd": 0.029454545454545455,
+    "unitPricePoints": 6.20785,
+    "costPerFinalRowUsd": 0.0011287,
+    "freeSourceUnitPoints": 5.5
+   },
+   "stages": [
+    {
+     "key": "stage_1",
+     "title_ar": "العناصر",
+     "endpoint_id": "tinyfish.web.search.news",
+     "capability": "web.search.news",
+     "parent_key": null,
+     "deliver": true,
+     "planned_rows": 13,
+     "expected_rows": 13,
+     "measured_cost_per_row_usd": 0.00012869999999999998,
+     "measured_by": [
+      "call_0001"
+     ],
+     "measured_from_calls": [
+      "call_0001"
+     ],
+     "review_share": 0,
+     "yield_share": 1,
+     "columns": [
+      {
+       "key": "title",
+       "title_ar": "العنوان"
+      }
+     ],
+     "sample_rows": [],
+     "engine": {
+      "endpoint_id": "tinyfish.web.search.news",
+      "params": {
+       "query": "synthetic query"
+      },
+      "cursor_param": "page",
+      "map_code": "return []",
+      "map_file_id": "page",
+      "parent_binding": null,
+      "built_by": "code",
+      "alternatives": [
+       {
+        "endpoint_id": "tinyfish.web.search.news",
+        "params": {
+         "query": "synthetic query 1"
+        },
+        "cursor_param": "page",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "tinyfish.web.search.news",
+        "params": {
+         "query": "synthetic query 2"
+        },
+        "cursor_param": "page",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "tinyfish.web.search.news",
+        "params": {
+         "query": "synthetic query 3"
+        },
+        "cursor_param": "page",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "tinyfish.web.search.news",
+        "params": {
+         "query": "synthetic query 4"
+        },
+        "cursor_param": "page",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "crawl4ai.google.serp.news",
+        "params": {
+         "query": "synthetic query 5"
+        },
+        "cursor_param": "limit",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "crawl4ai.google.serp.news",
+        "params": {
+         "query": "synthetic query 6"
+        },
+        "cursor_param": "limit",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "crawl4ai.google.serp.news",
+        "params": {
+         "query": "synthetic query 7"
+        },
+        "cursor_param": "limit",
+        "map_code": "return []",
+        "map_file_id": "page"
+       },
+       {
+        "endpoint_id": "crawl4ai.google.serp.news",
+        "params": {
+         "query": "synthetic query 8"
+        },
+        "cursor_param": "limit",
+        "map_code": "return []",
+        "map_file_id": "page"
+       }
+      ]
+     },
+     "paid_sources": {
+      "on": true,
+      "free_only": {
+       "alternatives": []
+      },
+      "with_paid": {
+       "alternatives": [
+        {
+         "endpoint_id": "tinyfish.web.search.news",
+         "params": {
+          "query": "synthetic query 1"
+         },
+         "cursor_param": "page",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "tinyfish.web.search.news",
+         "params": {
+          "query": "synthetic query 2"
+         },
+         "cursor_param": "page",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "tinyfish.web.search.news",
+         "params": {
+          "query": "synthetic query 3"
+         },
+         "cursor_param": "page",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "tinyfish.web.search.news",
+         "params": {
+          "query": "synthetic query 4"
+         },
+         "cursor_param": "page",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "crawl4ai.google.serp.news",
+         "params": {
+          "query": "synthetic query 5"
+         },
+         "cursor_param": "limit",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "crawl4ai.google.serp.news",
+         "params": {
+          "query": "synthetic query 6"
+         },
+         "cursor_param": "limit",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "crawl4ai.google.serp.news",
+         "params": {
+          "query": "synthetic query 7"
+         },
+         "cursor_param": "limit",
+         "map_code": "return []",
+         "map_file_id": "page"
+        },
+        {
+         "endpoint_id": "crawl4ai.google.serp.news",
+         "params": {
+          "query": "synthetic query 8"
+         },
+         "cursor_param": "limit",
+         "map_code": "return []",
+         "map_file_id": "page"
+        }
+       ],
+       "paid_option_seen": true
+      },
+      "paid_only": true
+     },
+     "paid_consent": "given",
+     "paid_option_seen": true
+    }
+   ]
+  }
+ },
+ {
+  "id": "msn_test_companies_25",
+  "plan": {
+   "summary_ar": "خطة اختبار مصطنعة.",
+   "assumptions_ar": [],
+   "notes_ar": [],
+   "price": {
+    "rule": 2,
+    "overCap": false,
+    "settings": {
+     "markup": 10,
+     "minChargePoints": 0
+    },
+    "minApplied": false,
+    "pricedUnder": 2,
+    "modelCostUsd": 0.013000000000000001,
+    "totalCostUsd": 0.027,
+    "deliveredRows": 25,
+    "reservePoints": 253,
+    "ruleUnitPoints": 8.8,
+    "maxChargePoints": 220,
+    "minChargePoints": 0,
+    "providerCostUsd": 0.027,
+    "reviewBudgetUsd": 0.08000000000000002,
+    "unitPricePoints": 8.8,
+    "costPerFinalRowUsd": 0.0016,
+    "freeSourceUnitPoints": 5.5
+   },
+   "stages": [
+    {
+     "key": "stage_1",
+     "title_ar": "العناصر",
+     "endpoint_id": "getleadsio.companies.search",
+     "capability": "companies.search",
+     "parent_key": null,
+     "deliver": true,
+     "planned_rows": 25,
+     "expected_rows": 25,
+     "measured_cost_per_row_usd": 0.00108,
+     "measured_by": [
+      "call_0001"
+     ],
+     "measured_from_calls": [
+      "call_0001"
+     ],
+     "review_share": 0,
+     "yield_share": 1,
+     "columns": [
+      {
+       "key": "title",
+       "title_ar": "العنوان"
+      }
+     ],
+     "sample_rows": [],
+     "engine": {
+      "endpoint_id": "getleadsio.companies.search",
+      "params": {
+       "query": "synthetic query"
+      },
+      "cursor_param": "offset",
+      "map_code": "return []",
+      "map_file_id": "page",
+      "parent_binding": null,
+      "built_by": "code",
+      "id_field": "org_domain",
+      "funded_recipe_version": 1
+     },
+     "paid_sources": {
+      "on": true,
+      "free_only": {
+       "alternatives": []
+      },
+      "with_paid": {
+       "alternatives": []
+      },
+      "paid_only": true
+     },
+     "paid_consent": "given",
+     "max_pages": 3
+    }
+   ]
+  }
+ }
+]

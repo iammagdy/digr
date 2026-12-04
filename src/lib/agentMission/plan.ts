@@ -28,8 +28,8 @@ import { platformCostNotesAr } from "./platformNotes";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
-import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
-export { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR };
+import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
+export { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR };
 // D-0371 size enforcement: the pure size-wire functions (C3), kept in their own module so the catalog loader can validate markers without importing the plan module
 export { bucketRangeOf, deliveryRecipesOf, exactBucketsFor, sizeCarried, sizeProofOf, sizeRangeIssue, sizeWireFor, validateSizeInput, type SizeInput, type SizeProof, type SizeRange, type SizeRecipe, type SizeStage, type SizeWireEntry } from "./sizeWire";
 import { APPROX_DATES_CARD_LINE_AR, APPROX_WORD_AR, approxColumnsOf, approxDayOfMs } from "./relativeDates";
@@ -305,14 +305,23 @@ export interface PricedStage extends ProposedStage {
    */
   paid_sources?: {
     on: boolean; free_only: PaidSourcesSide; with_paid: PaidSourcesSide;
-    /** A stage that has NO free route (its own tool is not proved free, or its free side cannot be proved, D-0445 P0-1): the free side cannot be chosen. */
+    /**
+     * A stage that has NO free route (its own tool is not proved free, or its free side cannot be proved, D-0445 P0-1): the free side cannot be chosen. It runs today's recipe at today's price and, since
+     * D-0458 (Megz 2026-12-04), needs NO consent: never pending, whatever `paid_consent` a plan stored before D-0458 carries.
+     */
     paid_only?: true;
   };
   /**
    * P0-2 (D-0445): THIS stage's paid consent, SEPARATE from the active recipe (`paid_sources.on`). "pending": the stage runs paid and the customer has not confirmed THIS stage; "given": confirmed by an owner edit
-   * naming THIS stage. Absent: no paid source is active on the stage. Approval refuses while any stage is pending (`pendingPaidStages`).
+   * naming THIS stage. Absent: no paid source is active on the stage. Approval refuses while any stage is pending (`pendingPaidStages`). Since D-0458 only a SPLIT stage (a real free side) can be pending.
    */
   paid_consent?: "pending" | "given";
+  /**
+   * D-0458 (DT-20261204-free-route-followup B): why a PAID-ONLY stage runs paid, set by CODE at planning from measured facts only. "cost_unproven": its own tool is documented free but a positive charge was
+   * measured or a zero charge is not proved; "free_empty": its own tool is paid and a documented-free option of the step was probed and answered with 0 items. Absent: no free source was involved.
+   * Display only: never read by price, approval, edits or settlement.
+   */
+  paid_reason?: "cost_unproven" | "free_empty";
 }
 
 /** One sealed recipe side of a stage's paid sources switch: the recipe's alternatives and the proof fields that go with them, the paging flag they run with, and the parent's carry keys they need. */
@@ -448,14 +457,13 @@ export const stageOptionsProvenFree = (s: Pick<PricedStage, "endpoint_id" | "eng
   if (n > 0 && s.free_alternatives !== n) return false;
   return unprovenOptionIdsOf(s).length === 0;
 };
-/** P0-2 (D-0445): the stages whose active recipe is paid without THIS stage's confirmation. Approval refuses while any is listed. */
-export const pendingPaidStages = (plan: Pick<PricedPlan, "stages">): string[] =>
-  plan.stages.filter((s) => s.paid_sources !== undefined && s.paid_sources.on === true && s.paid_consent !== "given" && !isCodeDefaultPaid(s)).map((s) => s.key);
 /**
- * D-0456: a SPLIT stage (it has a free side) the customer did not touch, running its paid side because CODE found it cheaper: exactly today's recipe at today's price, so no consent is asked. Approval re-checks
- * that the side is still the cheaper one (`cheaperPaidSourcesDefault`).
+ * P0-2 (D-0445) as narrowed by D-0458 (Megz 2026-12-04): the stages whose active recipe is paid while THIS stage's paid consent is marked pending. Only a SPLIT stage (it has a real free side) can be pending:
+ * a `paid_only` stage runs today's recipe at today's price and approves without a tap (D-0458), and a split stage on its paid side without a pending mark is CODE's cheaper default (D-0456), re-checked by
+ * `notCheaperDefaultStages`. Approval refuses while any stage is listed.
  */
-const isCodeDefaultPaid = (s: PricedStage): boolean => s.paid_sources !== undefined && s.paid_sources.paid_only !== true;
+export const pendingPaidStages = (plan: Pick<PricedPlan, "stages">): string[] =>
+  plan.stages.filter((s) => s.paid_sources !== undefined && s.paid_sources.paid_only !== true && s.paid_sources.on === true && s.paid_consent === "pending").map((s) => s.key);
 /** The price numbers the default side is chosen by. */
 export type SidePrice = { maxChargePoints: number; reservePoints: number; overCap: boolean };
 /** The free side is the default while it is NOT dearer than today's card: below the cap when the paid side is, a lower maximum charge, or the same maximum and a hold no larger (D-0456). */
@@ -1351,7 +1359,8 @@ export function planEditorView(plan: PricedPlan): PlanEditorView {
         ...(s.parent_key !== null && s.deliver && s.per_parent_rows ? { per_parent: s.per_parent_rows, per_parent_label_ar: `عدد «${s.title_ar}» لكل ${itemNounOf(plan.stages.find((p) => p.key === s.parent_key)?.title_ar ?? "").singular}` } : {}),
         columns: [...s.columns.filter((c) => !isInternalColumn(c)).map((c) => ({ key: c.key, title_ar: c.title_ar, on: true, locked: locked.has(c.key) })), ...(s.hidden_columns ?? []).map((c) => ({ key: c.key, title_ar: c.title_ar, on: false, locked: false }))],
         filters: (s.filters ?? []).map((f) => ({ kind: f.kind, label_ar: filterLabelAr(f), enabled: isEnabled(f), line_ar: filterLineAr({ ...f, enabled: true }), ...(f.lang ? { lang: f.lang } : {}), ...(f.days !== undefined ? { days: f.days } : {}) })),
-        ...(s.paid_sources ? { paid_sources: { on: s.paid_sources.on === true, pending: pendingPaidStages({ stages: [s] }).length > 0, label_ar: PAID_SOURCES_LABEL_AR } } : {}),
+        // D-0458: a paid-only stage has no choice to make (no free side), so the editor shows no switch for it
+        ...(s.paid_sources && s.paid_sources.paid_only !== true ? { paid_sources: { on: s.paid_sources.on === true, pending: pendingPaidStages({ stages: [s] }).length > 0, label_ar: PAID_SOURCES_LABEL_AR } } : {}),
       };
     }),
   };
