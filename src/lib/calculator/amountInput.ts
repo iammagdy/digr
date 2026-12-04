@@ -8,6 +8,8 @@ import { foldSeparatorMarks } from "../arabicNormalize";
  */
 export const AMOUNT_MAX_INTEGER_DIGITS = 7;
 export const AMOUNT_MAX_FRACTION_DIGITS = 2;
+/** The most points the price route takes for an amount (its own MAX_PARAM_INT, pinned equal by a test); the screen refuses a larger amount itself instead of sending a call that answers 400. */
+export const AMOUNT_MAX_POINTS = 10_000_000;
 /** What the box lets a visitor type before it stops taking digits (a typing limit only: an amount above AMOUNT_MAX_INTEGER_DIGITS is refused, never cut). */
 export const AMOUNT_MAX_TYPED_DIGITS = 20;
 

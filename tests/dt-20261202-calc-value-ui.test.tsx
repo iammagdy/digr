@@ -177,7 +177,10 @@ describe("DT-20261202-calc-value interactive state pins (MU12, MU20)", () => {
       { raw: "−5", hint: true },
       { raw: "99999999999", hint: true, large: true },
       { raw: "12345678", hint: true, large: true },
-      { raw: "9999999", hint: false, pointsText: "= ٩٩٬٩٩٩٬٩٩٠" },
+      // DT-20261204-launch-next: 9999999 EGP = 99,999,990 points, over what the price route takes (10,000,000): it is refused with the too-large line (it used to show points and then «catalog could not load»)
+      { raw: "9999999", hint: true, large: true },
+      { raw: "1000001", hint: true, large: true },
+      { raw: "1000000", hint: false, pointsText: "= ١٠٬٠٠٠٬٠٠٠" },
     ];
 
     for (const tc of cases) {

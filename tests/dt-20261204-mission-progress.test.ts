@@ -62,6 +62,14 @@ describe("S5 (view): the price step is the running step once the planner says th
     const rePriced = customerMissionView({ mission: row("planning"), events: [...replan, ev(7, "progress", { planning_price: 1 }, PRICE_LINE)], callsMade: 2, now: NOW });
     expect(states(rePriced)).toEqual(["done", "done", "done", "running"]);
   });
+  it("MP13b (launch-next 4b) question -> answer as the LAST event: the price step is not shown (the customer's answer came after the price line)", () => {
+    const v = customerMissionView({ mission: row("planning"), events: [...priced, ev(3, "question", null), ev(4, "answer", null)], callsMade: 2, now: NOW });
+    expect(states(v)).toEqual(["done", "done", "running", "waiting"]);
+  });
+  it("MP13c (launch-next 4b) counter: a flagged line followed by a later plain progress line (no answer) is no longer the price step; only the LATEST progress line counts", () => {
+    const v = customerMissionView({ mission: row("planning"), events: [...priced, ev(3, "progress", null, "فهمنا طلبك")], callsMade: 2, now: NOW });
+    expect(states(v)).toEqual(["done", "done", "running", "waiting"]);
+  });
 });
 
 describe("S5 (worker): the planner writes the count on the price line only, after the samples", () => {
@@ -124,6 +132,14 @@ describe("S2: failed card reads are named, counted and logged without changing t
     expect(lines.join("\n")).not.toMatch(/msn_|Bearer|eyJ/);
   });
 
+  it("MP11b (launch-next 4c) the rule has no end: 1st, 3rd, then every 10th (10, 20 ... 100) and nothing between; 105 failures write 12 lines", () => {
+    const lines: string[] = [];
+    const w = createReadWatch((l) => lines.push(l));
+    for (let i = 0; i < 105; i += 1) w.failed("network");
+    const streaks = lines.map((l) => Number(/streak=(\d+)/.exec(l)![1]));
+    expect(streaks).toEqual([1, 3, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+  });
+
   describe("poll rate", () => {
     beforeEach(() => { vi.useFakeTimers(); });
     afterEach(() => { vi.useRealTimers(); });
@@ -143,8 +159,10 @@ describe("S2: failed card reads are named, counted and logged without changing t
 
   it("B3 source-contract: AgentMissionCard wires readFailureCode and readWatch.ok/failed", () => {
     const src = readFileSync(resolve(process.cwd(), "src/components/mission/AgentMissionCard.tsx"), "utf8");
-    expect(src).toContain("readFailureCode(");
-    expect(src).toContain("readWatch.current.failed(");
-    expect(src).toContain("readWatch.current.ok()");
+    const count = (needle: string) => src.split(needle).length - 1;
+    // launch-next 4b: the card reads in two places (a response that arrived, and a read that threw); each must name its failure and feed the watch
+    expect(count("readFailureCode(")).toBeGreaterThanOrEqual(2);
+    expect(count("readWatch.current.failed(")).toBeGreaterThanOrEqual(2);
+    expect(count("readWatch.current.ok()")).toBeGreaterThanOrEqual(1);
   });
 });

@@ -9,6 +9,8 @@ describe("isAmountTooLarge", () => {
     ["10000000", true], ["99999999999", true], ["١٢٣٤٥٦٧٨", true], ["12345678.5", true], ["12,345,678", true],
     ["9999999", false], ["0000009999999", false], ["9999999.99", false], ["1.5", false],
     ["-99999999999", false], ["−99999999999", false], ["1.2.3", false], ["", false], ["abc", false], [".", false],
+    // DT-20261204-launch-next: more than 7 whole digits AND two decimal marks is a malformed entry, not a too-large amount (the zero hint stays)
+    ["12345678.1.2", false], ["99999999999.5.5", false], ["12345678..", false], ["١٢٣٤٥٦٧٨٫١٫٢", false],
   ])("T1 %s -> %s, and it is true only when the amount reader refuses a well-formed non-negative entry", (raw, large) => {
     expect(isAmountTooLarge(raw)).toBe(large);
     if (large) expect(parseAmountInput(raw)).toBeNull();
