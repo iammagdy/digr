@@ -9,6 +9,8 @@ export const MODE_TARGET = "عايز كام؟";
 export const BUDGET_LABEL = "معاك كام جنيه؟";
 export const CURRENCY_UNIT = "جنيه";
 export const BUDGET_ZERO_HINT = "اكتب مبلغ أكبر من صفر عشان تشوف رصيدك يجيب إيه.";
+/** DT-20261204-launch-ui-fixes (D-0447): the line for an amount over the box's 7-digit limit. No number in it: it states no price and no limit figure. */
+export const BUDGET_TOO_LARGE_HINT = "المبلغ ده أكبر من اللي تقدر الحاسبة تحسبه. اكتب مبلغ أصغر.";
 export const LIST_COL_KIND = "النوع";
 export const LIST_COL_CAP_V32 = "تقريبًا لطلب زي ده";
 export const ROW_ZERO = "لا يكفي لطلب واحد";

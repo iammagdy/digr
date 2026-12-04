@@ -39,6 +39,15 @@ export function parseAmountInput(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+/** True for a well-formed, non-negative amount whose whole part is over AMOUNT_MAX_INTEGER_DIGITS: parseAmountInput refuses it, and the screen then says «too large» instead of «write more than zero». Negative, malformed and empty entries are false. */
+export function isAmountTooLarge(raw: string): boolean {
+  const folded = foldAmount(raw);
+  if (MINUS_SIGNS.test(folded)) return false;
+  const parts = folded.replace(/[^0-9.]/g, "").split(".");
+  if (parts.length > 2) return false;
+  return parts[0].replace(/^0+(?=\d)/, "").length > AMOUNT_MAX_INTEGER_DIGITS;
+}
+
 /** The text the target-count box shows: a whole number, Arabic-Indic digits, at most 7 digits. A decimal mark ends the number, every other character is ignored (same reading as parseTopupPointsInput). */
 export function sanitizeCountInput(raw: string): string {
   const whole = foldAmount(raw).split(".")[0];
