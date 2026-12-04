@@ -4,6 +4,7 @@ import { AGENT_CAPABILITY_SLUG, AGENT_JOB_LEASE_SECONDS, AGENT_JOB_POINTS_CAP, A
 import { planNeedsRequote } from "./catalogPriceGuard";
 import { executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, settlementCharge } from "./price";
 import { firstSentenceAr, stagePriceInputs, type PricedPlan } from "./plan";
+import { planStageWeights } from "./stageWeights";
 import { estimatedGroupKeys, settlementChargeByStage, stageUnitsOf, type StageCounts, type StageUnits } from "./stageUnits";
 
 /**
@@ -21,11 +22,13 @@ export type ApproveResult =
   | { ok: true; jobId: string; quoteId: string; reservePoints: number; unitPricePoints: number; deliveredRows: number; executionBudgetUsd: number }
   | { ok: false; code: string; messageAr: string };
 
+/** The card's price no longer holds (a catalog correction or a withdrawn tool): the customer plans again. Also the worker's line when an approved job is not run for a withdrawn tool. */
+export const PLAN_CHANGED_AR = "تغيّر سعر الخطة عن المخزّن؛ أعد التخطيط.";
 const APPROVE_FAILURES: Record<string, string> = {
   insufficient_balance: "رصيد حساب الاختبار لا يكفي لحجز هذه المهمة.",
   concurrency_limit: "لدى الحساب مهمتان نشطتان بالفعل؛ انتظر اكتمال إحداهما.",
   quote_expired: "انتهت صلاحية عرض السعر؛ أعد الاعتماد.",
-  plan_changed: "تغيّر سعر الخطة عن المخزّن؛ أعد التخطيط.",
+  plan_changed: PLAN_CHANGED_AR,
   quote_failed: "تعذّر إنشاء عرض السعر (قد يكون الحد الأقصى للحجز في قاعدة البيانات أقل من هذه المهمة).",
   accept_failed: "تعذّر اعتماد العرض وحجز الرصيد.",
   claim_failed: "تعذّر إغلاق المهمة أمام المنفّذ القديم؛ رجع لمحفظتك ولم يُخصم أي رصيد.",
@@ -69,6 +72,9 @@ export async function approveMission(client: any, mission: { id: string; user_id
   const units = hasEstimate ? stageUnitsOf(mission.plan) : null;
   if (hasEstimate && units === null) return fail("settle_unavailable");
   if (units !== null && !(await perStageSettlementReady(client))) return fail("settle_unavailable");
+  // A CARD WITH TWO OR MORE DELIVERED STAGES (DT-20261203-blended-settle, stageWeights.ts): each stage's share of the price is sealed in the quote, so a stage that delivers less is charged less. A database
+  // without the weighted settlement ignores it and settles on the one unit as before (never more), so nothing is probed here
+  const weights = units === null ? planStageWeights(mission.plan) : null;
 
   const now = options.now ?? new Date();
   const quoteId = `quote_${randomBytes(12).toString("hex")}`;
@@ -78,6 +84,7 @@ export async function approveMission(client: any, mission: { id: string; user_id
     // what «طلباتي» says about the request: the one sentence the customer approved
     summaryAr: firstSentenceAr(mission.plan.summary_ar),
     ...(units !== null ? { stageUnitsPoints: { base: units.base, estimated: units.estimated }, stageRowsPlanned: { base: units.rows.base, estimated: units.rows.estimated } } : {}),
+    ...(weights !== null ? { stageWeights: weights } : {}),
   }];
   const formats = ["xlsx", "csv"];
   const quoteHash = createHash("sha256").update(JSON.stringify({ items, formats })).digest("hex");

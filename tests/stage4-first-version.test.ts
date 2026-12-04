@@ -28,7 +28,7 @@ async function stableDelivery(r: Awaited<ReturnType<typeof g1>>) {
   }));
   return { status: m.status, delivered_units: m.delivered_units, charged_points: m.charged_points, summary_ar: m.summary_ar, error: m.error, files };
 }
-const settles = (r: Awaited<ReturnType<typeof g1>>) => r.money.calls.filter((c) => c.name === "settle_job_atomic");
+const settles = (r: Awaited<ReturnType<typeof g1>>) => r.money.calls.filter((c) => c.name === "settle_job_atomic" || c.name === "settle_job_by_weights_atomic");
 
 describe("flag unset: nothing is evaluated or written", () => {
   it("a whole mission with the flag unset stores no version and reads nothing for it", async () => {

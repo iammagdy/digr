@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readWorkbook, REPLAY_USER, assertReplayInvariants } from "./helpers/agentReplay";
+import { readWorkbook, REPLAY_USER, assertReplayInvariants, weightedChargeOf } from "./helpers/agentReplay";
 import { runS4, LIVE9_COUNTERS } from "./helpers/s4World";
 import { editPlanForCustomer, loadCustomerMission } from "../src/lib/agentMission/customerActions";
 import { isRepliesStage } from "../src/lib/agentMission/replies";
@@ -77,7 +77,9 @@ describe("the live numbers: 300 comments, reply counters 40, 40 replies delivere
     const { r } = await world();
     assertReplayInvariants(r, { expectDelivered: 342, expectStatus: "completed" });
     const unit = Number(r.mission.unit_price_points);
-    expect(Number(r.mission.charged_points)).toBe(Math.ceil(342 * unit - 1e-9));
+    // D-0429: the replies stage delivered fewer rows than its priced estimate, so it is charged its stage share of what it delivered; never above the rows delivered at the unit
+    expect(Number(r.mission.charged_points)).toBe(weightedChargeOf(r, { videos: 2, comments: 300, comments_replies: 40 }));
+    expect(Number(r.mission.charged_points)).toBeLessThan(Math.ceil(342 * unit - 1e-9));
   });
   it("the world is the live one: the counters of the chosen videos are far above 150", () => {
     expect(LIVE9_COUNTERS.slice(0, 2).every((n) => n > 150)).toBe(true);

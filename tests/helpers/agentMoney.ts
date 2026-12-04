@@ -27,7 +27,25 @@ type DeliveryTrial = {
 const JOURNAL_RPC = "claim_agent_delivery_attempt_atomic";
 const FINALIZE_RPC = "finalize_agent_delivery_atomic";
 
-export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a database where the per-stage settlement was not applied yet: PostgREST answers PGRST202 */ withoutPerStageSettlement?: boolean } = {}) {
+type Weights = { byKey: Map<string, { w: bigint; rows: bigint }>; sold: number };
+/** The quote item's stage weights when well formed (the SQL's checks), else null. */
+function weightsOf(item: any): Weights | null {
+  const W = item?.stageWeights;
+  if (typeof W !== "object" || W === null || Array.isArray(W) || item?.stageUnitsPoints !== undefined) return null;
+  const entries = Object.entries(W as Record<string, any>);
+  if (entries.length < 2 || entries.some(([, v]) => typeof v !== "object" || v === null || Array.isArray(v) || !/^[1-9][0-9]{0,15}$/.test(String(v.w)) || !/^[1-9][0-9]{0,8}$/.test(String(v.rows)))) return null;
+  const byKey = new Map(entries.map(([k, v]) => [k, { w: BigInt(String(v.w)), rows: BigInt(String(v.rows)) }]));
+  return { byKey, sold: entries.reduce((n, [, v]) => n + Number(v.rows), 0) };
+}
+/** ceil(unit x D x sum(n x w) / sum(rows x w)) in whole points, the unit in millionths (exact integer division, like the SQL's div). */
+function weightedMicroCharge(weights: Weights, units: Record<string, unknown>, unitMicro: number): bigint {
+  let num = BigInt(0), den = BigInt(0);
+  for (const [k, { w, rows }] of weights.byKey) { num += BigInt(Number(units[k] ?? 0)) * w; den += rows * w; }
+  const top = BigInt(unitMicro) * BigInt(weights.sold) * num, bottom = BigInt(1_000_000) * den;
+  return (top + bottom - BigInt(1)) / bottom;
+}
+
+export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a database where the per-stage settlement was not applied yet: PostgREST answers PGRST202 */ withoutPerStageSettlement?: boolean; /** a database without 20261204010000: finalize ignores the weights (the one unit, as before) */ withoutWeightedSettlement?: boolean } = {}) {
   const quotes = new Map<string, FakeQuote>();
   const jobs = new Map<string, FakeJob>();
   const ledger: LedgerRow[] = [{ id: "top_1", delta: options.balance ?? 100_000, type: "topup" }];
@@ -173,6 +191,36 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
       j.status = "completed"; j.charged_credits = charge; j.result_file_id = a.p_result_file_id ?? j.result_file_id; j.lease_until = null;
       return ok({ success: true, already_settled: false, job_id: j.id, user_id: j.user_id, reserved_credits: j.reserved_credits, charged_credits: charge, delivered_units: j.delivered_units, base_units: dc, estimated_units: dp });
     },
+    // DT-20261203-blended-settle: the weighted settlement (supabase/migrations/20261204010000_settle_job_by_weights_atomic.sql), the same rules and the same integer arithmetic as the SQL (the replica test runs it)
+    settle_job_by_weights_atomic: (a) => {
+      const x = (message: string) => ({ error: { code: "P0001", message } });
+      const j = jobs.get(a.p_job_id);
+      if (!j) return x(`Job ${a.p_job_id} not found`);
+      if (j.status === "completed") return ok({ success: true, already_settled: true, job_id: j.id, charged_credits: j.charged_credits, delivered_units: j.delivered_units });
+      if (j.status !== "running") return x(`Cannot settle job ${j.id} with status ${j.status} (must be running)`);
+      if (j.lease_until && j.lease_until > Date.now()) {
+        if (j.current_cursor === "completed" || j.delivered_units >= j.target_volume_max) j.lease_until = null;
+        else return x(`Cannot settle job ${j.id} while active chunk lease is held`);
+      }
+      if (!(j.unit_price > 0)) return x(`Job ${j.id} has invalid unit_price`);
+      if (!(j.reserved_credits > 0)) return x(`Job ${j.id} has invalid reserved_credits`);
+      if (!ledger.some((r) => r.id === `res_${j.id}`)) return x(`Reserve record res_${j.id} does not exist`);
+      const q = [...quotes.values()].find((z) => quoteJobId(z.id) === j.id && z.user_id === j.user_id);
+      if (!q) return x(`Accepted quote for job ${j.id} not found`);
+      if (q.status !== "accepted") return x(`Quote for job ${j.id} is not accepted`);
+      const weights = weightsOf(q.items[0]);
+      if (!weights || weights.sold !== j.target_volume_max) return x(`Quote for job ${j.id} has no per-stage weights`);
+      const unitMicro = Math.round(j.unit_price * 1_000_000);
+      if (Math.abs(unitMicro - j.unit_price * 1_000_000) > 1e-6) return x(`Job ${j.id} has invalid unit_price`);
+      const U = a.p_units;
+      if (!(typeof U === "object" && U !== null && !Array.isArray(U)) || Object.entries(U).some(([k, v]) => !weights.byKey.has(k) || !/^[0-9]{1,9}$/.test(String(v)))) return x(`Invalid delivered units per stage for job ${j.id}`);
+      if (Object.values(U).reduce((n: number, v) => n + Number(v), 0) !== j.delivered_units) return x(`Delivered units per stage do not match job ${j.id}`);
+      if (!ledger.some((r) => r.id === `rel_${j.id}`)) insert({ id: `rel_${j.id}`, delta: j.reserved_credits, type: "release", job_id: j.id, user_id: j.user_id });
+      const charge = Number([weightedMicroCharge(weights, U, unitMicro), (BigInt(j.delivered_units) * BigInt(unitMicro) + BigInt(999_999)) / BigInt(1_000_000), BigInt(j.reserved_credits), BigInt(a.p_points_cap ?? 25_000)].reduce((u, v) => (v < u ? v : u)));
+      if (!ledger.some((r) => r.id === `chg_${j.id}`) && charge > 0) insert({ id: `chg_${j.id}`, delta: -charge, type: "charge", job_id: j.id, user_id: j.user_id });
+      j.status = "completed"; j.charged_credits = charge; j.result_file_id = a.p_result_file_id ?? j.result_file_id; j.lease_until = null;
+      return ok({ success: true, already_settled: false, job_id: j.id, user_id: j.user_id, reserved_credits: j.reserved_credits, charged_credits: charge, delivered_units: j.delivered_units, stage_units: U });
+    },
     release_job_atomic: (a) => {
       const j = jobs.get(a.p_job_id);
       if (!j) return raise(`Job ${a.p_job_id} not found`);
@@ -291,11 +339,30 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
       return result.data;
     };
     const billed = binding?.billable_units ?? 0;
+    // the weighted branch of 20261204010000 (skipped on a database without it: `withoutWeightedSettlement`, the one-unit path as before)
+    const quote = [...quotes.values()].find((q) => quoteJobId(q.id) === job.id);
+    // fix 1: no stated split + every delivered row billed + counts of weighted stages only, summing to the billed rows → the split is the counts (never refused)
+    const quoteWeights = quote?.items[0]?.stageWeights as Record<string, unknown> | undefined;
+    const counts = binding?.counts as Record<string, unknown> | undefined;
+    const stageBillable = binding?.stage_billable ?? (binding && billed === binding.physical_units && quoteWeights && typeof quoteWeights === "object" && counts && typeof counts === "object"
+      && Object.entries(counts).every(([k, v]) => Object.hasOwn(quoteWeights, k) && /^[0-9]{1,5}$/.test(String(v)))
+      && Object.values(counts).reduce((n: number, v) => n + Number(v), 0) === billed ? counts : undefined);
+    const weights = !options.withoutWeightedSettlement && !release && billed > 0 && !binding.stage_units && !quote?.items[0]?.stageUnitsPoints
+      && typeof stageBillable === "object" && stageBillable !== null && !Array.isArray(stageBillable) ? weightsOf(quote?.items[0]) : null;
+    let weighted = weights !== null && weights.sold === job.target_volume_max && Math.abs(Math.round(job.unit_price * 1_000_000) - job.unit_price * 1_000_000) <= 1e-6;
+    if (weighted) {
+      const split = Object.entries(stageBillable as Record<string, unknown>);
+      if (split.some(([k, v]) => !weights!.byKey.has(k) || !/^[0-9]{1,5}$/.test(String(v)) || Number(v) > Number(binding.counts?.[k] ?? 0))
+        || split.reduce((n, [, v]) => n + Number(v), 0) !== billed) return no("invalid_stage_counts");
+      // only a LOWER charge goes the weighted way (else settle_job_atomic, as before)
+      const unitMicro = Math.round(job.unit_price * 1_000_000);
+      weighted = weightedMicroCharge(weights!, stageBillable, unitMicro) < (BigInt(billed) * BigInt(unitMicro) + BigInt(999_999)) / BigInt(1_000_000);
+    }
     try {
       if (!release) run("complete_chunk", { p_job_id: job.id, p_expected_step: 0, p_new_cursor: "completed", p_new_delivered_units: billed, p_cost_usd: Number(binding.cost_usd) });
       const result = billed > 0
-        ? run(binding.stage_units ? "settle_job_by_stage_atomic" : "settle_job_atomic", {
-          p_job_id: job.id, ...(binding.stage_units ? { p_units: binding.stage_units } : {}), p_points_cap: 25000, p_result_file_id: binding.csv_path,
+        ? run(binding.stage_units ? "settle_job_by_stage_atomic" : weighted ? "settle_job_by_weights_atomic" : "settle_job_atomic", {
+          p_job_id: job.id, ...(binding.stage_units ? { p_units: binding.stage_units } : weighted ? { p_units: stageBillable } : {}), p_points_cap: 25000, p_result_file_id: binding.csv_path,
         })
         : run("release_job_atomic", { p_job_id: job.id, p_error_message: binding?.release_reason ?? "تعذّر حفظ ملفات النتيجة، فعاد الحجز المؤقت كاملًا.", p_force: true });
       const charged = result.charged_credits ?? 0;
@@ -336,7 +403,7 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
       const { p_force: _force, ...args } = call.args;
       return { name: call.name, args };
     }
-    if (call.name === "settle_job_atomic" || call.name === "settle_job_by_stage_atomic") {
+    if (call.name === "settle_job_atomic" || call.name === "settle_job_by_stage_atomic" || call.name === "settle_job_by_weights_atomic") {
       const path = call.args.p_result_file_id;
       return { name: call.name, args: { ...call.args, p_result_file_id: typeof path === "string" ? path.replace(/\/sealed\/[a-f0-9]{64}\//, "/") : path } };
     }

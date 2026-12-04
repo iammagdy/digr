@@ -1,4 +1,6 @@
 import { vi, expect } from "vitest";
+import { planStageWeights, weightedSettlementCharge } from "../../src/lib/agentMission/stageWeights";
+import { independentStageCharge } from "./independentStageCharge";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import ExcelJS from "exceljs";
@@ -241,7 +243,21 @@ export function assertReplayInvariants(r: ReplayResult, options: { expectDeliver
   const completed = [...r.money.legacyMoneyTrace()].reverse().find((c) => c.name === "complete_chunk");
   const billable = completed ? Number((completed.args as Record<string, unknown>).p_new_delivered_units) : delivered;
   expect(billable).toBeLessThanOrEqual(delivered);
-  const expectedCharge = Math.min(Math.ceil(Math.round(billable * price.unitPricePoints * 1e6) / 1e6 - 1e-9), price.reservePoints);
+  const oneUnit = Math.min(Math.ceil(Math.round(billable * price.unitPricePoints * 1e6) / 1e6 - 1e-9), price.reservePoints);
+  // DT-20261203-blended-settle (D-0429): a mixed card whose delivery the stage weights make cheaper is charged by weight (the worker states the split, which adds up to the billable rows and never
+  // passes a stage's rows in the file); any other delivery keeps the one unit. Never above the one-unit charge.
+  const receipt = [...r.money.receipts.values()][0] as { stage_billable?: Record<string, number>; counts?: Record<string, number> } | undefined;
+  const weights = planStageWeights(plan);
+  const split = receipt?.stage_billable;
+  if (split) {
+    expect(weights).not.toBeNull();
+    expect(Object.values(split).reduce((n, v) => n + v, 0)).toBe(billable);
+    for (const [key, n] of Object.entries(split)) expect(n).toBeLessThanOrEqual(receipt?.counts?.[key] ?? 0);
+  }
+  // the pin is computed by the independent helper (raw plan fields, not the production weights) and the production arithmetic must agree with it
+  const expectedCharge = split && weights ? independentStageCharge(plan as never, price.unitPricePoints, price.reservePoints, split) : oneUnit;
+  if (split && weights) expect(weightedSettlementCharge({ unitPricePoints: price.unitPricePoints, weights, billable: split, reservedPoints: price.reservePoints })).toBe(expectedCharge);
+  if (split) expect(expectedCharge).toBeLessThan(oneUnit);
   expect(m.charged_points).toBe(expectedCharge);
   expect(r.money.balance()).toBe(r.initialBalance - expectedCharge);
   expect(r.money.ledger.filter((l) => l.type === "reserve")).toHaveLength(1);
@@ -314,4 +330,16 @@ export function assertBoundReplay(r: ReplayResult): void {
   const ledger = r.money.ledger.filter((row) => row.job_id === mission.job_id).map((row) => [row.type, row.delta]);
   expect(ledger).toEqual([["reserve", -Number(mission.reserved_points)], ["release", mission.reserved_points],
     ...(mission.charged_points ? [["charge", -mission.charged_points]] : [])]);
+}
+
+/**
+ * DT-20261203-blended-settle (D-0429): the charge of a replay whose delivery the stage weights make cheaper. `split` is the billable rows per stage the test EXPECTS (it must equal what the worker stated);
+ * the charge is computed by the independent helper (tests/helpers/independentStageCharge.ts) from the plan's raw stage fields, never read from the result.
+ */
+export function weightedChargeOf(r: ReplayResult, split: Record<string, number>): number {
+  const receipt = [...r.money.receipts.values()][0] as { stage_billable?: Record<string, number> } | undefined;
+  expect(receipt?.stage_billable).toEqual(split);
+  const m = r.mission as unknown as { plan: Parameters<typeof planStageWeights>[0]; unit_price_points: number; reserved_points: number };
+  expect(planStageWeights(m.plan)).not.toBeNull();
+  return independentStageCharge(m.plan as never, Number(m.unit_price_points), Number(m.reserved_points), split);
 }
