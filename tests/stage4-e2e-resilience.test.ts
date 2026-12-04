@@ -19,7 +19,8 @@ import { versionPathOf, type FileVersion } from "../src/lib/agentMission/stage4/
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { runAddon, runAddonSafely } from "../agent/src/stage4/runAddon";
 import { ADDON_DONE_AR } from "../agent/src/stage4/addonText";
-import { checkAddonLedger } from "./helpers/addonWorld";
+import { SETTINGS as LEGACY_SETTINGS, checkAddonLedger } from "./helpers/addonWorld";
+import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { session, signInAs } from "./helpers/e2eSession";
 import { CLIENTS_SHEET, MISSION, ME, OTHER_MISSION, OTHER_USER, XLSX_TYPE, e2eWorld, parseXlsx, type E2eWorld } from "./helpers/e2eWorld";
 import { api, json } from "./helpers/e2eRoutes";
@@ -54,8 +55,16 @@ async function nextTry(w: E2eWorld): Promise<boolean> {
   await runAddonSafely(w.deps, claimed);
   return true;
 }
+/**
+ * A PAID edit for the resilience flows: a typed edit costs nothing since D-0404 (a free delivery, tests/stage4-e2e-edit.test.ts B6/B7/B11), so these flows run an add-on STORED BEFORE the change (its floor 100: still a real row at
+ * deploy time, approved and charged by its stored generation): the row made by the route gets the legacy pricing, priced by the one pricing function.
+ */
 async function madeEdit(w: E2eWorld, edit: unknown) {
   const made = await json(await api.editRequestPost({ action: "create", version: 1, edit }));
+  const row = w.store.missions.get(made.request.id)!;
+  const p = (row.plan as any).addon.pricing;
+  const legacy = priceMissionByCode([{ rows: p.requested, costPerRowUsd: p.costPerRowUsd, deliver: true, codeOnly: true }], { settings: LEGACY_SETTINGS });
+  (row.plan as any).addon.pricing = { ...p, settings: LEGACY_SETTINGS, estimatePoints: legacy.maxChargePoints, holdPoints: legacy.reservePoints };
   return w.approveAndClaim(made.request.id);
 }
 
@@ -250,8 +259,8 @@ describe("FLOW 9: add-ons created at the same moment: detect, and document the u
     const open = w.openRows();
     expect(open).toHaveLength(2);
     expect(open.every((r) => r.status === "plan_ready" && r.job_id === null)).toBe(true);
-    // only the earlier edit's own hold, release and charge exist: neither unpaid request reserved or charged anything
-    expect(w.ledgerTypes()).toEqual(["topup", "reserve", "release", "charge"]);
+    // only the earlier (free, D-0404) edit's own hold and release exist: neither unpaid request reserved or charged anything
+    expect(w.ledgerTypes()).toEqual(["topup", "reserve", "release"]);
     expect(w.money.jobs.size).toBe(1);
 
     // the next customer-side read repairs it: the unpaid duplicate is cancelled, exactly one stays (the lowest id when both are unpaid)

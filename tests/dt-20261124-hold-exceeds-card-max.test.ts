@@ -27,18 +27,19 @@ function youtubeCase2PricingStages(rows = 5): StagePriceInput[] {
 }
 
 describe("DT-20261124-hold-exceeds-card-max: single-stage listed hold never exceeds card max", () => {
-  it("quotes YouTube 5 videos at 200/200/200 with minApplied and keeps spend budget sufficient for 9 worst-case calls", () => {
+  it("quotes YouTube 5 videos at 5 x the listed rate, hold = charge (no minimum, D-0404; was 200/200 with minApplied); the spend budget follows that hold and covers one worst-case call", () => {
     const price = priceMissionByCode(youtubeCase2PricingStages(5));
     expect(price).toMatchObject({
       ruleUnitPoints: YOUTUBE_FIVE_POINT_RATE,
-      maxChargePoints: 200,
-      reservePoints: 200,
-      minApplied: true,
+      maxChargePoints: 5 * YOUTUBE_FIVE_POINT_RATE,
+      reservePoints: 5 * YOUTUBE_FIVE_POINT_RATE,
+      minApplied: false,
       overCap: false,
     });
     expect(price.executionFundingApplied).toBeUndefined();
-    expect(executionBudgetUsd(price.reservePoints)).toBeGreaterThanOrEqual(9 * 0.015);
-    expect(executionBudgetUsd(price.reservePoints)).toBeLessThan(10 * 0.015);
+    // D-0404 consequence (reported to CTO): the minimum used to fund 9 worst-case calls of a 5-video order; with no minimum the budget is 40% of a 25-point hold, one call
+    expect(executionBudgetUsd(price.reservePoints)).toBeGreaterThanOrEqual(1 * 0.015);
+    expect(executionBudgetUsd(price.reservePoints)).toBeLessThan(2 * 0.015);
   });
 
   it("quotes YouTube 60 videos (above minimum) at 300/300 without +15% reserve drift and funds 14 worst-case calls", () => {
@@ -55,7 +56,7 @@ describe("DT-20261124-hold-exceeds-card-max: single-stage listed hold never exce
     expect(executionBudgetUsd(price.reservePoints)).toBeLessThan(15 * 0.015);
   });
 
-  it("runs YouTube Case 2 end-to-end on a 200-pt wallet: approves, preserves execution_funding for runEngine, delivers 5 videos, settles 200", async () => {
+  it("runs YouTube Case 2 end-to-end on a 200-pt wallet: approves, preserves execution_funding for runEngine, delivers 5 videos, settles 5 x the listed rate (no minimum, D-0404)", async () => {
     const primaryEndpoint = "justoneapi.x.youtube-search-v1";
     const request = "عايز ٥ فيديوهات من يوتيوب عن نصائح التغذية الصحية لمرضى السكري";
     const searchTerms = ["نصائح التغذية الصحية لمرضى السكري"];
@@ -111,31 +112,32 @@ describe("DT-20261124-hold-exceeds-card-max: single-stage listed hold never exce
     });
 
     expect(result.plannedPlan.stages[0].execution_funding?.length).toBeGreaterThan(0);
+    const C = 5 * YOUTUBE_FIVE_POINT_RATE;
     expect(result.plannedPlan.price).toMatchObject({
       ruleUnitPoints: YOUTUBE_FIVE_POINT_RATE,
-      unitPricePoints: 40,
-      maxChargePoints: 200,
-      reservePoints: 200,
-      minApplied: true,
+      unitPricePoints: YOUTUBE_FIVE_POINT_RATE,
+      maxChargePoints: C,
+      reservePoints: C,
+      minApplied: false,
     });
     expect(result.plannedPlan.price.executionFundingApplied).toBeUndefined();
-    expect(result.planView.minimumLineAr).toBe("الحد الأدنى للمهمة ٢٠٠ نقطة، ولا خصم إن لم يُسلَّم شيء.");
-    expect(result.mission).toMatchObject({ status: "completed", delivered_units: 5, charged_points: 200 });
+    expect(result.planView.minimumLineAr ?? "").not.toContain("الحد الأدنى");
+    expect(result.mission).toMatchObject({ status: "completed", delivered_units: 5, charged_points: C });
     expect(result.money.ledger.filter((row) => row.type !== "topup").map(({ type, delta }) => [type, delta]))
-      .toEqual([["reserve", -200], ["release", 200], ["charge", -200]]);
-    expect(result.money.balance()).toBe(0);
+      .toEqual([["reserve", -C], ["release", C], ["charge", -C]]);
+    expect(result.money.balance()).toBe(200 - C);
     expect((await readWorkbook(result)).getWorksheet("الفيديوهات")?.actualRowCount).toBe(6);
   });
 
-  it("keeps non-listed Cases 1 (Companies) & 3 (News) at 200/200 and enforces settlement <= maxChargePoints", () => {
+  it("non-listed Cases 1 (Companies) & 3 (News) follow the rule with no minimum (D-0404; were 200/200), the hold keeps its 15% buffer, and settlement stays <= maxChargePoints", () => {
     const companiesPrice = priceMissionByCode([{
       stageKey: "companies", parentKey: null, rows: 10, costPerRowUsd: 0.0005, deliver: true,
     }]);
     const newsPrice = priceMissionByCode([{
       stageKey: "news", parentKey: null, rows: 10, costPerRowUsd: 0.0005, deliver: true,
     }]);
-    expect(companiesPrice).toMatchObject({ maxChargePoints: 200, reservePoints: 200, minApplied: true });
-    expect(newsPrice).toMatchObject({ maxChargePoints: 200, reservePoints: 200, minApplied: true });
+    expect(companiesPrice).toMatchObject({ maxChargePoints: 99, reservePoints: 114, minApplied: false });
+    expect(newsPrice).toMatchObject({ maxChargePoints: 99, reservePoints: 114, minApplied: false });
 
     expect(settlementCharge({ deliveredUnits: 6, unitPricePoints: 40, reservedPoints: 200 })).toEqual({
       chargedPoints: 200,

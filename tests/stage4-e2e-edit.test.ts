@@ -17,6 +17,7 @@ import { reviewCellsOf, reviewFile } from "../src/lib/agentMission/stage4/review
 import { versionPathOf } from "../src/lib/agentMission/stage4/versions";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { runAddonSafely } from "../agent/src/stage4/runAddon";
+import { FREE_DELIVERY_RELEASE_AR } from "../src/lib/agentMission/addonSettlement";
 import { ADDON_DONE_AR } from "../agent/src/stage4/addonText";
 import { checkAddonLedger } from "./helpers/addonWorld";
 import { session, signInAs } from "./helpers/e2eSession";
@@ -27,7 +28,8 @@ import { paidEdit, paidReview } from "./helpers/e2eFlows";
 /**
  * STAGE F, FLOWS 5 AND 6: THE CUSTOMER'S EDIT, END TO END ON FAKES ONLY. The REAL edit-request routes price an edit the customer typed, the REAL approval of the existing money core (fake clients) holds the price, the REAL worker applies it and settles, and the REAL download route serves
  * both the original and the new version as genuine workbooks (read back with a real parser). Flow 5 starts from a completed review and corrects the cells its report pointed at; flow 6 is the plain edit (rename a column, add items). `fetch` throws: no provider, no live account.
- * An edit that needs a new LOOKUP is not offered yet (Stage B): every flow here is the supported kind, whose values the customer typed, so its provider cost is exactly zero and its charge is the add-on minimum.
+ * An edit that needs a new LOOKUP is not offered yet (Stage B): every flow here is the supported kind, whose values the customer typed, so its provider cost is exactly zero. With no minimum (D-0404) it is a FREE DELIVERY:
+ * the hold comes back whole (res_ and rel_, no chg_) and the version is published, only after OUR release is proved (CTO-RULINGS-v3 R-P0-1).
  */
 const fetchSpy = vi.fn(() => { throw new Error("a real call was attempted"); });
 beforeEach(() => {
@@ -51,7 +53,7 @@ const FIX = { kind: "set_cells", sheet: CLIENTS_SHEET, cells: [{ row: 2, column:
 const priceOf = (units: number) => { const c = editCard({ kind: "edit", units, tools: [] }); if (!c.ok) throw new Error("card refused"); return c; };
 
 describe("FLOW 6: original -> edit quote -> prepare the edit -> approval (fake core) -> edit execution (fake) -> a new version", () => {
-  it("correcting selected cells: priced by the server, nothing moves before approval, the hold is the quoted maximum, the charge is the add-on minimum, v2 is published once and v1 never changes", async () => {
+  it("B6 correcting selected cells: priced by the server, nothing moves before approval, the hold is the quoted maximum, nothing is charged (a free delivery), v2 is published once and v1 never changes", async () => {
     const w = await world();
     const B = w.money.balance();
     const v1Bytes = await w.store.getFileBytes(MISSION, versionPathOf(1));
@@ -84,17 +86,16 @@ describe("FLOW 6: original -> edit quote -> prepare the edit -> approval (fake c
     expect((await json(await api.versions())).versions.map((v: any) => v.version)).toEqual([1]);
 
     await runAddonSafely(w.deps, a.row);
-    const C = 100; // no provider cost: the proportional minimum of the 3 cells that received a real value
-    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: C })).toEqual([]);
-    expect(C).toBeLessThanOrEqual(a.hold);
-    expect(w.money.balance()).toBe(B - C);
-    expect(w.money.balance()).toBeGreaterThanOrEqual(0);
-    expect(w.money.jobs.get(a.jobId)).toMatchObject({ status: "completed", charged_credits: C, reserved_credits: a.hold });
-    expect(w.rowOf(a.id)).toMatchObject({ status: "completed", charged_points: C, delivered_units: 3 });
+    // no provider cost and no minimum (D-0404): the 3 typed cells cost nothing, so nothing is charged and the whole hold comes back (res_ and rel_ only)
+    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: "none" })).toEqual([]);
+    expect(w.ledgerTypes()).toEqual(["topup", "reserve", "release"]);
+    expect(w.money.balance()).toBe(B);
+    expect(w.money.jobs.get(a.jobId)).toMatchObject({ status: "failed", charged_credits: 0, reserved_credits: a.hold, error_message: FREE_DELIVERY_RELEASE_AR });
+    expect(w.rowOf(a.id)).toMatchObject({ status: "completed", charged_points: 0, delivered_units: 3, error: null });
     expect([w.call.mock.calls.length, w.providerRows]).toEqual([0, []]);
     expect(fetchSpy).not.toHaveBeenCalled();
     const told = said(w, a.id);
-    expect(told).toContain(ADDON_DONE_AR.versionDone(2, C));
+    expect(told).toEqual([ADDON_DONE_AR.versionFree(2)]);
     for (const s of told) { expect(checkCustomerText(s).issues, s).toEqual([]); noDigits(s); }
 
     // v2 is published once, with its own reason; v1 is byte for byte what it was
@@ -123,19 +124,19 @@ describe("FLOW 6: original -> edit quote -> prepare the edit -> approval (fake c
     expect(w.versionFiles()).toHaveLength(2);
   });
 
-  it("renaming a column: the header changes in its place, every value is preserved, the price is the minimum", async () => {
+  it("renaming a column: the header changes in its place, every value is preserved, nothing is charged", async () => {
     const w = await world();
     const edit = { kind: "rename_column", sheet: CLIENTS_SHEET, from: "الهاتف", to: "رقم الموبايل" };
     const { quote, a } = await paidEdit(w, edit);
     expect(quote).toMatchObject({ state: "offer", units: 1, change: { kind: "rename_column", from: "الهاتف", to: "رقم الموبايل" } });
-    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: 100 })).toEqual([]);
+    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: "none" })).toEqual([]);
     const v1 = await downloadOf(1);
     const v2 = await downloadOf(2);
     expect(v2[0].headers).toEqual(["الاسم", "البريد الإلكتروني", "رقم الموبايل", "المعرّف"]);
     expect(v2[0].rows).toEqual(v1[0].rows);
     expect(v2[1]).toEqual(v1[1]);
     expect(v1[0].headers[2]).toBe("الهاتف");
-    expect(w.money.balance()).toBe(w.startBalance - 100);
+    expect(w.money.balance()).toBe(w.startBalance);
   });
 
   it("adding items the customer typed: ids made by the server, counts 4 -> 6, the original rows untouched, no cell invented", async () => {
@@ -143,7 +144,7 @@ describe("FLOW 6: original -> edit quote -> prepare the edit -> approval (fake c
     const rows = [{ values: { "الاسم": "هالة", "البريد الإلكتروني": "h@x.org", "الهاتف": "01333333333" } }, { values: { "الاسم": "كريم", "البريد الإلكتروني": "k@x.org", "الهاتف": "01444444444" } }];
     const { quote, a } = await paidEdit(w, { kind: "add_rows", sheet: CLIENTS_SHEET, rows });
     expect(quote).toMatchObject({ state: "offer", units: 2, change: { kind: "add_rows", sheet: CLIENTS_SHEET, rows: 2 } });
-    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: 100 })).toEqual([]);
+    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: "none" })).toEqual([]);
     const v1 = await downloadOf(1);
     const v2 = await downloadOf(2);
     expect(v2[0].rows.length).toBe(6);
@@ -152,6 +153,94 @@ describe("FLOW 6: original -> edit quote -> prepare the edit -> approval (fake c
     expect(v2[1]).toEqual(v1[1]);
     expect(v2.flatMap((s) => s.rows).flat().every((c) => typeof c === "string")).toBe(true);
     expect(w.versionFiles()).toHaveLength(2);
+  });
+
+  it("B7 the free delivery is retried after the release (the publish failed once): the job is failed with FREE_DELIVERY_RELEASE_AR, the retry publishes once with the same bytes and writes no second ledger row", async () => {
+    const w = await world();
+    const quote = (await json(await api.editRequestPost({ action: "create", version: 1, edit: FIX }))).request;
+    const a = await w.approveAndClaim(quote.id);
+    const put = w.store.putNewStrict.bind(w.store);
+    let failed = 0;
+    w.store.putNewStrict = (async (m: string, p: string, c: any, t: string) => {
+      if (p === versionPathOf(2) && failed === 0) { failed += 1; throw new Error("storage down for a moment"); }
+      return put(m, p, c, t);
+    }) as typeof w.store.putNewStrict;
+    await runAddonSafely(w.deps, a.row);
+    // released by OUR call with the free reason, nothing published yet, the row waits for a retry
+    expect([failed, w.versionFiles().length, w.rowOf(a.id).status]).toEqual([1, 1, "approved"]);
+    expect(w.money.jobs.get(a.jobId)).toMatchObject({ status: "failed", error_message: FREE_DELIVERY_RELEASE_AR });
+    const ledger = JSON.stringify(w.money.ledger);
+    const again = await w.store.claimMission("worker-1", 120);
+    expect(again?.id).toBe(a.id);
+    await runAddonSafely(w.deps, again!);
+    expect(JSON.stringify(w.money.ledger)).toBe(ledger);
+    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: "none" })).toEqual([]);
+    expect(w.versionFiles()).toEqual([`${MISSION}/versions/v0001.json`, `${MISSION}/versions/v0002.json`]);
+    expect(w.rowOf(a.id)).toMatchObject({ status: "completed", charged_points: 0, delivered_units: 3 });
+    expect(said(w, a.id)).toContain(ADDON_DONE_AR.versionFree(2));
+    expect((await downloadOf(2))[0].rows[1]).toEqual(["محمد", "m@b.co", "01222222222", "c_2"]);
+  });
+
+  it("B7b the retry never trusts the free reason alone: a stored outcome whose recomputed charge is not 0 is NOT published, the ledger stays as it is", async () => {
+    const w = await world();
+    const quote = (await json(await api.editRequestPost({ action: "create", version: 1, edit: FIX }))).request;
+    const a = await w.approveAndClaim(quote.id);
+    const put = w.store.putNewStrict.bind(w.store);
+    let failed = 0;
+    w.store.putNewStrict = (async (m: string, p: string, c: any, t: string) => {
+      if (p === versionPathOf(2) && failed === 0) { failed += 1; throw new Error("storage down for a moment"); }
+      return put(m, p, c, t);
+    }) as typeof w.store.putNewStrict;
+    await runAddonSafely(w.deps, a.row);
+    expect(w.money.jobs.get(a.jobId)).toMatchObject({ status: "failed", error_message: FREE_DELIVERY_RELEASE_AR });
+    // the stored outcome now says the work cost money (a file is never trusted: the charge is recomputed from it)
+    const files = (w.store as unknown as { files: Map<string, string> }).files;
+    const key = `${MISSION}/addons/${a.id}/outcome.json`;
+    const outcome = JSON.parse(String(files.get(key)));
+    files.set(key, JSON.stringify({ ...outcome, realCostUsd: 1 }));
+    const ledger = JSON.stringify(w.money.ledger);
+    const rpc = w.deps.client.rpc;
+    const calls: string[] = [];
+    w.deps.client.rpc = (async (name: string, args: any) => { calls.push(`${name}:${JSON.stringify(args ?? {})}`); return rpc(name, args); }) as typeof rpc;
+    const again = await w.store.claimMission("worker-1", 120);
+    await runAddonSafely(w.deps, again!);
+    // stopped at the entry: the released job is only released again (0 units, an idempotent no-op), a charge is never even attempted
+    expect(calls.filter((c) => c.startsWith("complete_chunk:") && !c.includes('"p_new_delivered_units":0,'))).toEqual([]);
+    expect(JSON.stringify(w.money.ledger)).toBe(ledger);
+    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: "none" })).toEqual([]);
+    expect(w.versionFiles()).toEqual([`${MISSION}/versions/v0001.json`]);
+    expect(said(w, a.id)).not.toContain(ADDON_DONE_AR.versionFree(2));
+    expect(said(w, a.id)).toContain(ADDON_DONE_AR.releasedEarlier);
+  });
+
+  it("B11 a zero-cost edit whose job the watchdog releases between the worker's read and its release call: NOT published, the ledger unchanged, the watchdog's reason kept", async () => {
+    const w = await world();
+    const B = w.money.balance();
+    const made = (await json(await api.editRequestPost({ action: "create", version: 1, edit: FIX }))).request;
+    const a = await w.approveAndClaim(made.id);
+    const watchdog = "تم إلغاء الطلب تلقائياً لتأخر التنفيذ والنقاط المحجوزة: رجع لمحفظتك كاملًا.";
+    const rpc = w.deps.client.rpc;
+    let raced = false;
+    // the worker has read the job (running) and settles: the watchdog's forced release lands just before the worker's own calls
+    w.deps.client.rpc = (async (name: string, args: any) => {
+      if (!raced && name === "complete_chunk" && args?.p_job_id === a.jobId) { raced = true; await rpc("release_job_atomic", { p_job_id: a.jobId, p_error_message: watchdog, p_force: true }); }
+      return rpc(name, args);
+    }) as typeof rpc;
+    await runAddonSafely(w.deps, a.row);
+    expect(raced).toBe(true);
+    expect(w.versionFiles()).toEqual([`${MISSION}/versions/v0001.json`]);
+    expect(w.ledgerTypes()).toEqual(["topup", "reserve", "release"]);
+    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: "none" })).toEqual([]);
+    expect(w.money.balance()).toBe(B);
+    expect(w.money.jobs.get(a.jobId)).toMatchObject({ status: "failed", error_message: watchdog });
+    expect(w.rowOf(a.id)).toMatchObject({ status: "failed", charged_points: 0, delivered_units: 0 });
+    expect(said(w, a.id)).toEqual([ADDON_DONE_AR.releasedEarlier]);
+    expect((await api.versionFile(2)).status).toBe(404);
+    // and a later run of the same row never publishes it either
+    w.deps.client.rpc = rpc;
+    const ledger = JSON.stringify(w.money.ledger);
+    await runAddonSafely(w.deps, { ...a.row, status: "executing" });
+    expect([JSON.stringify(w.money.ledger) === ledger, w.versionFiles().length]).toEqual([true, 1]);
   });
 
   it("what is not offered stays out: a new column and a fix by search are «unsupported» with no price, removing items is refused; none of them creates a request or moves money", async () => {
@@ -182,7 +271,7 @@ describe("FLOW 6: original -> edit quote -> prepare the edit -> approval (fake c
 });
 
 describe("FLOW 5: completed review -> a selected correction -> approval (fake) -> execution (fake) -> a new version -> download the original and the corrected version", () => {
-  it("the customer reads the report, corrects the cells it pointed at with values they typed; both versions download; the review of the original stays reusable and free; two jobs, each balanced", async () => {
+  it("the customer reads the report, corrects the cells it pointed at with values they typed (free: no cost, no minimum); both versions download; the review of the original stays reusable and free; two jobs, each balanced", async () => {
     const w = await world();
     const B = w.money.balance();
     const review = await paidReview(w);
@@ -196,12 +285,13 @@ describe("FLOW 5: completed review -> a selected correction -> approval (fake) -
     const edit = await paidEdit(w, FIX);
     expect(edit.quote.state).toBe("offer");
     expect(checkAddonLedger(w.money, review.a.jobId, { reserved: review.P, charged: review.P })).toEqual([]);
-    expect(checkAddonLedger(w.money, edit.a.jobId, { reserved: edit.R, charged: 100 })).toEqual([]);
-    expect(w.money.balance()).toBe(B - review.P - 100);
+    // the typed correction costs nothing (D-0404): its hold comes back whole, the review stays paid
+    expect(checkAddonLedger(w.money, edit.a.jobId, { reserved: edit.R, charged: "none" })).toEqual([]);
+    expect(w.money.balance()).toBe(B - review.P);
     expect(w.money.balance()).toBeGreaterThanOrEqual(0);
-    expect(w.money.ledger.filter((r) => r.type === "charge")).toHaveLength(2);
+    expect(w.money.ledger.filter((r) => r.type === "charge")).toHaveLength(1);
     expect(w.money.jobs.size).toBe(2);
-    expect(w.ledgerTypes()).toEqual(["topup", "reserve", "release", "charge", "reserve", "release", "charge"]);
+    expect(w.ledgerTypes()).toEqual(["topup", "reserve", "release", "charge", "reserve", "release"]);
     // the review's three ledger rows are exactly what they were before the edit began
     expect(JSON.stringify(w.money.ledger.slice(0, 4))).toBe(reviewLedger);
     expect([w.call.mock.calls.length, w.providerRows]).toEqual([0, []]);
@@ -223,7 +313,7 @@ describe("FLOW 5: completed review -> a selected correction -> approval (fake) -
     expect((await json(await api.reviewReport())).versions).toEqual([1]);
     const q2 = (await json(await api.reviewQuote(MISSION, "version=2"))).quote;
     expect(q2).toMatchObject({ state: "offer", version: 2, reason: "edit", cells: reviewCellsOf(JSON.parse((await w.store.getFile(MISSION, versionPathOf(2)))!)) });
-    expect(w.money.ledger.filter((r) => r.type === "charge")).toHaveLength(2);
+    expect(w.money.ledger.filter((r) => r.type === "charge")).toHaveLength(1);
     expect(w.versionFiles()).toEqual([`${MISSION}/versions/v0001.json`, `${MISSION}/versions/v0002.json`]);
     expect(w.reviewFiles()).toEqual([`${MISSION}/reviews/r0001.json`]);
   });

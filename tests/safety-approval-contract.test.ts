@@ -102,7 +102,8 @@ describe("4-5 the price is recalculated on the server and must match what the cu
     expect(value.answer).toMatchObject({ approved: { ok: true, holdPoints: value.shown } });
     expect(reservesOf(out)[0].delta).toBe(-value.shown);
   });
-  for (const wrong of [-1, 0, 1, 99, 101, 1.5, Number.NaN, "100" as unknown as number]) {
+  // D-0404: the 18-cell review costs 1 point now (no 100-point minimum), so 1 is the right price; "1" is its string
+  for (const wrong of [-1, 0, 2, 99, 101, 1.5, Number.NaN, "1" as unknown as number]) {
     it(`the customer approves a price that is not the server's (${String(wrong)}): refused as a price change BEFORE any money function, the row stays waiting`, async () => {
       const row = waiting(1);
       const hold = holdOf(row);
@@ -206,7 +207,7 @@ describe("8-10 double clicks, lost answers, consent before any reservation", () 
   it("the guard answers every refusal with an Arabic sentence that passes the customer-text check", async () => {
     const row = waiting(1);
     const answers = await Promise.all([
-      solo(opts(ONE, { seed: [row] }), (c) => guardApproval(c, { id: row.id as string, userId: ME, expectedPoints: 1 })),
+      solo(opts(ONE, { seed: [row] }), (c) => guardApproval(c, { id: row.id as string, userId: ME, expectedPoints: 2 })),
       solo(opts({}, { seed: [row] }), (c) => guardApproval(c, { id: row.id as string, userId: ME })),
       solo(opts(ONE, { seed: [row] }), (c) => guardApproval(c, { id: "msn_nope00000000000001", userId: ME })),
     ]);

@@ -131,11 +131,10 @@ export default function AgentPage() {
     try { await adminDownload(`/api/admin/agent/${selected}/file?name=${encodeURIComponent(name)}&stream=1`, name); } catch (e) { toast(e instanceof Error ? e.message : "تعذّر تنزيل الملف"); }
   }
   const [markup, setMarkup] = useState("");
-  const [minCharge, setMinCharge] = useState("");
   async function savePricing() {
     try {
-      await adminFetch("/api/admin/agent", { method: "POST", body: JSON.stringify({ action: "pricing", markup: markup || overview?.pricing?.markup, minChargePoints: minCharge || overview?.pricing?.minChargePoints }) });
-      setMarkup(""); setMinCharge(""); await loadOverview(); toast("حُفظ إعداد التسعير");
+      await adminFetch("/api/admin/agent", { method: "POST", body: JSON.stringify({ action: "pricing", markup: markup || overview?.pricing?.markup }) });
+      setMarkup(""); await loadOverview(); toast("حُفظ إعداد التسعير");
     } catch (e) { toast(e instanceof Error ? e.message : "تعذّر الحفظ"); }
   }
   async function setModel(model: string) {
@@ -198,10 +197,7 @@ export default function AgentPage() {
           <label className="flex flex-col gap-1">مضاعف السعر (فوق تكلفة المصدر والنموذج)
             <input className="min-h-11 w-28 rounded-xl border border-ln2 bg-sf px-3 text-sm" inputMode="decimal" placeholder={String(overview?.pricing?.markup ?? 10)} value={markup} onChange={(e) => setMarkup(e.target.value)} data-testid="agent-markup" />
           </label>
-          <label className="flex flex-col gap-1">الحد الأدنى للمهمة (نقطة)
-            <input className="min-h-11 w-28 rounded-xl border border-ln2 bg-sf px-3 text-sm" inputMode="numeric" placeholder={String(overview?.pricing?.minChargePoints ?? 200)} value={minCharge} onChange={(e) => setMinCharge(e.target.value)} data-testid="agent-min-charge" />
-          </label>
-          <button type="button" className={BTN} disabled={!markup && !minCharge} onClick={savePricing} data-testid="agent-pricing-save">احفظ التسعير</button>
+          <button type="button" className={BTN} disabled={!markup} onClick={savePricing} data-testid="agent-pricing-save">احفظ التسعير</button>
           <span className="text-ink2">يُسجَّل كل تغيير في سجل الإدارة، ولا يمسّ مهمة سبق عرض سعرها.</span>
         </div>
         <textarea className="min-h-28 w-full rounded-xl border border-ln2 bg-sf p-3 text-sm" placeholder="مثال: هات لي ٣٠٠ منشور عن القهوة في مصر على إكس مع تعليقات كل منشور" value={text} onChange={(e) => setText(e.target.value)} data-testid="agent-text" />

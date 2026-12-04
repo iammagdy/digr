@@ -159,10 +159,10 @@ describe("2. methodology offer: not shown where the purchase would be refused (n
 
 // ================================================================================================================ 3. calculator note and over-limit wording
 describe("3. calculator: the note and over-limit messages say the item's noun («النتائج» where no noun fits), never «سجل»", () => {
-  // the numbers before this change (captured from the previous code): wording changes, these do not
+  // the numbers before this change (captured from the previous code): wording changes, these do not (D-0404 re-pinned the two small requests the 200-point minimum used to set)
   const GOLDEN: Array<[any, Record<string, number | boolean>]> = [
-    [{ kind: "posts", platform: "x", volume: 50 }, { unitPricePoints: 0.11715, volume: 50, expectedPoints: 200, reservePoints: 200, maxVolumeInOneJob: 4500, jobsNeeded: 1, fitsInOneJob: true }],
-    [{ kind: "comments", platform: "youtube", volume: 100 }, { unitPricePoints: 0.275, volume: 100, expectedPoints: 200, reservePoints: 200, maxVolumeInOneJob: 2000, jobsNeeded: 1, fitsInOneJob: true }],
+    [{ kind: "posts", platform: "x", volume: 50 }, { unitPricePoints: 0.11715, volume: 50, expectedPoints: 6, reservePoints: 7, maxVolumeInOneJob: 4500, jobsNeeded: 1, fitsInOneJob: true }], // D-0404: no 200-point minimum
+    [{ kind: "comments", platform: "youtube", volume: 100 }, { unitPricePoints: 0.275, volume: 100, expectedPoints: 28, reservePoints: 32, maxVolumeInOneJob: 2000, jobsNeeded: 1, fitsInOneJob: true }], // D-0404: no 200-point minimum
     [{ kind: "videos", platform: "tiktok", volume: 1000 }, { unitPricePoints: 6, volume: 1000, expectedPoints: 6000, reservePoints: 6900, maxVolumeInOneJob: 200, jobsNeeded: 5, fitsInOneJob: false }],
     [{ kind: "posts", platform: "x", volume: 900000 }, { unitPricePoints: 0.11715, volume: 900000, expectedPoints: 105435, reservePoints: 121251, maxVolumeInOneJob: 4500, jobsNeeded: 200, fitsInOneJob: false }],
     [{ kind: "comments", platform: "facebook", volume: 800000 }, { unitPricePoints: 1.034, volume: 800000, expectedPoints: 827200, reservePoints: 951280, maxVolumeInOneJob: 1500, jobsNeeded: 534, fitsInOneJob: false }],

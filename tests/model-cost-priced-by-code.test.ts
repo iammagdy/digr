@@ -60,7 +60,7 @@ describe("planning is priced by the plan's shape, not one flat number", () => {
   });
 });
 
-describe("G1 and G4: the plan's revenue is about ten times the expected cost (provider + model), the minimum excepted", () => {
+describe("G1 and G4: the plan's revenue is about ten times the expected cost (provider + model)", () => {
   const standard = () => {
     const checked = validateAndPricePlan({ summary_ar: "٥ شركات مصرية في قطاع الكهروميكانيكا ومعهم صناع القرار.", stages: [companies, people] }, lookup);
     if (!checked.ok) throw new Error(JSON.stringify(checked));
@@ -77,11 +77,12 @@ describe("G1 and G4: the plan's revenue is about ten times the expected cost (pr
     expect(ratio).toBeLessThan(12);
     process.stderr.write(`G1 plan: unit ${price.unitPricePoints} max ${price.maxChargePoints} reserve ${price.reservePoints} provider ${price.providerCostUsd!.toFixed(4)} model ${model.toFixed(4)} ratio ${ratio.toFixed(2)}\n`);
   });
-  it("G4 (5 videos and 50 comments): the 200-point minimum sets the charge, so the ratio is above 10 and shown", () => {
+  it("G4 (5 videos and 50 comments): no minimum since D-0404 (it used to set the charge), so the ratio is about 10 like any plan, and shown", () => {
     const p = priceMissionByCode([stage(5, 0.00003), stage(50, 0.0002)]);
-    expect(p.minApplied).toBe(true);
+    expect(p.minApplied).toBe(false);
     const ratio = p.maxChargePoints / 550 / (p.providerCostUsd! + p.modelCostUsd!);
-    expect(ratio).toBeGreaterThan(10);
+    expect(ratio).toBeGreaterThan(8);
+    expect(ratio).toBeLessThan(12);
     process.stderr.write(`G4 plan: unit ${p.unitPricePoints} max ${p.maxChargePoints} provider ${p.providerCostUsd!.toFixed(4)} model ${p.modelCostUsd!.toFixed(4)} ratio ${ratio.toFixed(2)}\n`);
   });
   it("the names step is per person in the price, as measured", () => {

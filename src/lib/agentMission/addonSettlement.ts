@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { AGENT_JOB_LEASE_SECONDS, MISSION_EVENTS_TABLE, MISSION_TABLE } from "./constants";
 import { readJobMoneyState } from "./addonMoneyState";
 import { settleMission, type SettleResult } from "./lifecycle";
-import { priceMissionByCode } from "./price";
+import { chargeForDelivered, priceMissionByCode } from "./price";
 import { DEFAULT_MISSION_PRICING_SETTINGS, pointsPerCostUsd, type MissionPricingSettings } from "../missionPricing";
 
 /**
@@ -23,13 +23,24 @@ export const ADDON_KINDS = ["review", "review_fix", "edit"] as const;
 export type AddonKind = (typeof ADDON_KINDS)[number];
 /** The capability (and endpoint) id of the add-on's job: the job row then says which kind it was. */
 export const ADDON_SLUG: Readonly<Record<AddonKind, string>> = { review: "agent-review", review_fix: "agent-fix", edit: "agent-edit" };
-/** The least an add-on is charged when anything was done (owner rule: no free path), in points. */
-export const ADDON_MIN_POINTS = 100;
+/**
+ * The least an add-on is charged when anything was done, in points: 0 for every new add-on (Megz D-0404: the customer pays for what is delivered only). An add-on STORED before the change carries
+ * `settings.minChargePoints: 100` (LEGACY_ADDON_MIN_POINTS): that stored value is its pricing generation, so it is approved and run with the floor it was quoted with (CTO-RULINGS-v2 P0-2).
+ */
+export const ADDON_MIN_POINTS = 0;
+export const LEGACY_ADDON_MIN_POINTS = 100;
+/** The only add-on floors a stored row may carry: anything else is not a price this code ever made. */
+const addonFloorKnown = (floor: number): boolean => floor === ADDON_MIN_POINTS || floor === LEGACY_ADDON_MIN_POINTS;
+/**
+ * The release reason of an edit or a fix that DELIVERED values at no cost (charge 0, D-0404): the hold comes back whole and the version is published. It is written to `jobs.error_message` by OUR first
+ * release only (release_job_atomic keeps the reason of whoever released first), so the worker reads it back on a retry as the proof that the release was a free delivery, not the watchdog's (CTO-RULINGS-v3 R-P0-1).
+ */
+export const FREE_DELIVERY_RELEASE_AR = "سُلِّم التعديل دون تكلفة، فعاد الحجز كاملًا.";
 /** The most one add-on may hold: the database's volume limit of a job (accept_quote_atomic: 5,000 units, and the job sells points at 1 each). */
 export const ADDON_MAX_HOLD_POINTS = 5_000;
-/** The review: 1 point per 100 cells (rounded up), at least 100. */
+/** The review: 1 point per 100 cells (rounded up); a review stored before D-0404 at least 100. */
 export const ADDON_REVIEW_CELLS_PER_POINT = 100;
-/** The pricing settings of an add-on: the site's markup, and the add-on minimum (100) instead of a mission's (200). */
+/** The pricing settings of a NEW add-on: the site's markup, and no minimum (D-0404). */
 export const addonSettings = (settings: MissionPricingSettings = DEFAULT_MISSION_PRICING_SETTINGS): MissionPricingSettings => ({ ...settings, minChargePoints: ADDON_MIN_POINTS });
 
 /** What an add-on was priced on, stored in its row. The hold is what is reserved; the estimate is what it should cost (the hold without the 15% buffer). */
@@ -76,10 +87,22 @@ export const addonLedgerIds = (jobId: string): { reserve: string; release: strin
 
 // ---------- the prices, by code ----------
 
-/** The review's hold and price: 1 point per 100 cells, rounded up, at least 100. Held as is (no buffer): a review spends nothing on providers. quotes.ts `reviewQuote` is pinned equal by a test. */
-export function reviewHoldPoints(cells: number): number {
+/**
+ * The review's hold and price: 1 point per 100 cells, rounded up, at least `floor` (the add-on's stored generation: 0 new, 100 for a review stored before D-0404). Held as is (no buffer): a review spends nothing on
+ * providers. quotes.ts `reviewQuote` is pinned equal by a test.
+ */
+export function reviewHoldPoints(cells: number, floor: number = ADDON_MIN_POINTS): number {
   if (!Number.isInteger(cells) || cells < 0) throw new Error("reviewHoldPoints: cells must be a whole number of 0 or more");
-  return Math.max(ADDON_MIN_POINTS, Math.ceil(cells / ADDON_REVIEW_CELLS_PER_POINT));
+  if (!addonFloorKnown(floor)) throw new Error("reviewHoldPoints: unknown add-on floor");
+  return Math.max(floor, Math.ceil(cells / ADDON_REVIEW_CELLS_PER_POINT));
+}
+
+/**
+ * THE QUOTED UNIT OF AN EDIT OR A FIX (D-0404, CTO-RULINGS-v2 P0-3): the points per unit its card was priced at, recomputed from the stored row by the very call `checkAddon` makes (deterministic). A legacy add-on's unit
+ * carries its floor (the job unit of the one pricing rule), so a full fill still reaches its quoted maximum.
+ */
+export function addonQuotedUnitPoints(pricing: Pick<AddonPricing, "requested" | "costPerRowUsd" | "settings">): number {
+  return priceMissionByCode([{ rows: pricing.requested, costPerRowUsd: pricing.costPerRowUsd as number, deliver: true, codeOnly: true }], { settings: pricing.settings }).unitPricePoints;
 }
 
 /** The provider budget of an add-on's run, USD, in millionths: hold / points per USD, rounded DOWN, so the real cost times the markup, rounded up, is at most the hold. The gateway refuses any call that would pass it. */
@@ -91,11 +114,12 @@ export function addonProviderBudgetUsd(holdPoints: number, settings: MissionPric
 /**
  * The charge of an add-on, in whole points (integer arithmetic on millionths of a dollar):
  *   nothing filled -> 0 (the whole hold comes back)
- *   charge = min(hold, max(ceil(real cost x points per USD), ceil(100 x filled / requested)))
- * `filled` counts cells that received a VALUE (a stated gap is not a value: the caller counts); it is read as at most `requested`. The share of the 100-point minimum is proportional to what was filled.
- * `holdPoints` may be Infinity (the displayed price has no hold). It throws on anything that is not a number: nothing is charged on a guess.
+ *   charge = min(hold, max(ceil(real cost x points per USD), ceil(floor x filled / requested)), ceil(filled x quoted unit))
+ * `filled` counts cells that received a VALUE (a stated gap is not a value: the caller counts); it is read as at most `requested`. `floor` is the add-on's stored minimum (`settings.minChargePoints`: 0 new, 100 legacy),
+ * shared in proportion to what was filled. THE DELIVERED CAP (D-0404; CTO-RULINGS-v3 R-P0-2: both generations): never more than the quoted unit times the units DELIVERED, so lookups that found nothing are never paid for.
+ * `quotedUnitPoints` absent = no delivered cap (a displayed price only; every settlement passes it). `holdPoints` may be Infinity (the displayed price has no hold). It throws on anything that is not a number: nothing is charged on a guess.
  */
-export function addonChargePoints(input: { realCostUsd: number; filled: number; requested: number; holdPoints: number; settings?: MissionPricingSettings }): number {
+export function addonChargePoints(input: { realCostUsd: number; filled: number; requested: number; holdPoints: number; settings?: MissionPricingSettings; quotedUnitPoints?: number }): number {
   const { realCostUsd, holdPoints } = input;
   if (!Number.isFinite(realCostUsd) || realCostUsd < 0) throw new Error("addonChargePoints: the real cost must be a number of 0 or more");
   if (typeof holdPoints !== "number" || Number.isNaN(holdPoints)) throw new Error("addonChargePoints: the hold must be a number");
@@ -108,8 +132,15 @@ export function addonChargePoints(input: { realCostUsd: number; filled: number; 
   const perUsdMilli = BigInt(Math.round(pointsPerCostUsd(input.settings ?? addonSettings()) * 1000));
   const unit = BigInt(1_000_000_000);
   const raw = (micro * perUsdMilli + unit - BigInt(1)) / unit;
-  const share = (BigInt(100) * BigInt(filled) + BigInt(requested) - BigInt(1)) / BigInt(requested);
-  const wanted = raw > share ? raw : share;
+  const floor = (input.settings ?? addonSettings()).minChargePoints;
+  if (!addonFloorKnown(floor)) throw new Error("addonChargePoints: unknown add-on floor");
+  const share = (BigInt(floor) * BigInt(filled) + BigInt(requested) - BigInt(1)) / BigInt(requested);
+  let wanted = raw > share ? raw : share;
+  if (input.quotedUnitPoints !== undefined) {
+    if (!(typeof input.quotedUnitPoints === "number" && Number.isFinite(input.quotedUnitPoints) && input.quotedUnitPoints >= 0)) throw new Error("addonChargePoints: the quoted unit must be a number of 0 or more");
+    const delivered = BigInt(chargeForDelivered(filled, input.quotedUnitPoints));
+    if (delivered < wanted) wanted = delivered;
+  }
   const hold = Math.max(0, Math.floor(holdPoints));
   return Number(holdPoints === Number.POSITIVE_INFINITY ? wanted : wanted < BigInt(hold) ? wanted : BigInt(hold));
 }
@@ -134,11 +165,13 @@ export function checkAddon(rowId: string, addon: AddonPlan): AddonCheck {
   if (rowId !== addonId(addon.of, addon.baseVersion, addon.attempt)) return { ok: false, code: "plan_changed" };
   if (addon.kind === "review" ? addon.newVersion !== null : addon.newVersion !== addon.baseVersion + 1) return { ok: false, code: "plan_changed" };
   const p = addon.pricing;
+  // the stored floor IS the add-on's pricing generation (D-0404): 0 for a new row, 100 for a row stored before; it is recomputed with that floor on both sides (site and worker), anything else is refused
+  if (!addonFloorKnown(p.settings.minChargePoints)) return { ok: false, code: "plan_changed" };
   let hold: number;
   let estimate: number;
   try {
     if (addon.kind === "review") {
-      hold = reviewHoldPoints(p.cells as number);
+      hold = reviewHoldPoints(p.cells as number, p.settings.minChargePoints);
       estimate = hold;
       if (p.requested !== 1) return { ok: false, code: "plan_changed" };
     } else {
@@ -146,7 +179,6 @@ export function checkAddon(rowId: string, addon: AddonPlan): AddonCheck {
       if (price.overCap) return { ok: false, code: "too_large" };
       hold = price.reservePoints;
       estimate = price.maxChargePoints;
-      if (p.settings.minChargePoints !== ADDON_MIN_POINTS) return { ok: false, code: "plan_changed" };
     }
   } catch {
     return { ok: false, code: "plan_changed" };
@@ -354,9 +386,13 @@ async function recordApproval(client: any, id: string, record: { job_id: string;
 
 export type AddonSettleInput =
   | { kind: "review"; jobId: string; holdPoints: number; /** The report was made and stored. */ reportStored: boolean; resultPath?: string | null }
-  | { kind: "review_fix" | "edit"; jobId: string; holdPoints: number; realCostUsd: number; filled: number; requested: number; settings?: MissionPricingSettings; resultPath?: string | null };
+  | { kind: "review_fix" | "edit"; jobId: string; holdPoints: number; realCostUsd: number; filled: number; requested: number; /** The stored pricing of the add-on: its floor and its quoted unit (the delivered cap). */ pricing: AddonPricing; resultPath?: string | null };
 
-export interface AddonSettleResult { result: SettleResult; chargePoints: number }
+/**
+ * `freeDelivered`: an edit or a fix that FILLED values at a charge of 0, whose hold THIS call released first (release_job_atomic answered `already_released: false`) with FREE_DELIVERY_RELEASE_AR: the version may be published.
+ * A release that someone else made first (the watchdog, an admin) is never a free delivery, whatever was filled (CTO-RULINGS-v3 R-P0-1).
+ */
+export interface AddonSettleResult { result: SettleResult; chargePoints: number; freeDelivered: boolean }
 
 /**
  * THE SETTLEMENT OF AN ADD-ON: the charge is computed here by code, then handed to the EXISTING settleMission as "points delivered at 1 point each": complete_chunk, then settle_job_atomic (rel_ first, then chg_;
@@ -367,9 +403,14 @@ export async function settleAddon(client: any, input: AddonSettleInput): Promise
   const hold = Math.floor(input.holdPoints);
   if (!Number.isInteger(hold) || hold < 1) throw new Error("settleAddon: the hold must be a whole number of 1 or more");
   const costUsd = input.kind === "review" ? 0 : input.realCostUsd;
-  const chargePoints = input.kind === "review" ? (input.reportStored ? hold : 0) : addonChargePoints({ realCostUsd: input.realCostUsd, filled: input.filled, requested: input.requested, holdPoints: hold, settings: input.settings });
-  const result = await settleMission(client, { jobId: input.jobId, deliveredUnits: chargePoints, unitPricePoints: 1, reservedPoints: hold, costUsd, resultPath: input.resultPath ?? null, releaseReason: "لم يُسلَّم شيء من هذا الطلب، فعاد الحجز كاملًا." });
-  return { result, chargePoints };
+  const chargePoints = input.kind === "review"
+    ? (input.reportStored ? hold : 0)
+    : addonChargePoints({ realCostUsd: input.realCostUsd, filled: input.filled, requested: input.requested, holdPoints: hold, settings: input.pricing.settings, quotedUnitPoints: addonQuotedUnitPoints(input.pricing) });
+  // values delivered at no cost: the release says so (the worker's proof on a retry); nothing filled keeps the ordinary reason
+  const free = input.kind !== "review" && Math.floor(input.filled) > 0 && chargePoints === 0;
+  const result = await settleMission(client, { jobId: input.jobId, deliveredUnits: chargePoints, unitPricePoints: 1, reservedPoints: hold, costUsd, resultPath: input.resultPath ?? null, releaseReason: free ? FREE_DELIVERY_RELEASE_AR : "لم يُسلَّم شيء من هذا الطلب، فعاد الحجز كاملًا." });
+  const freeDelivered = free && result.ok && result.kind === "released" && result.firstRelease;
+  return { result, chargePoints, freeDelivered };
 }
 
 

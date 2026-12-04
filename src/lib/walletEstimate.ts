@@ -72,6 +72,6 @@ export function walletCapacityOf(balancePoints: number): WalletCapacity {
 }
 
 /** What the wallet says under the balance. «حتى حوالي»: the real hold of a plan is computed from what its tools measure, and the plan card shows it before approval. */
-export const BELOW_MINIMUM_AR = (minimumPoints: number): string => `رصيدك أقل من الحد الأدنى للطلب (${toArabicDigits(minimumPoints)} نقطة)؛ اشحن رصيدك لتبدأ طلبًا.`;
+export const BELOW_MINIMUM_AR = (minimumPoints: number): string => `رصيدك لا يكفي لأصغر طلب (${toArabicDigits(minimumPoints)} نقطة)؛ اشحن رصيدك لتبدأ طلبًا.`;
 export const CAPACITY_HEAD_AR = "رصيدك يكفي لطلب واحد بحجم يصل إلى حوالي";
 export const CAPACITY_NOTE_AR = "تقدير تقريبي؛ سعر طلبك الفعلي يظهر في خطته قبل أن تعتمد، ولا يُخصم إلا ما يُسلَّم.";

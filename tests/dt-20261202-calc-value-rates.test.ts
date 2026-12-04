@@ -44,11 +44,13 @@ describe("DT-20261202-calc-value rates & provenance (M2, M7, C2, C3, C4, R-A, MU
       "x-posts": 0.00017875,
       places: 0.00141,
     };
+    // D-0404 (DT-20261203-no-minimum): no minimum, so each capture holds its own price + 15% (was 200 for all three).
+    const expectedHolds: Record<string, number> = { news: 99, "x-posts": 114, places: 90 };
     for (const [id, recordedFinal] of Object.entries(expectedFinals)) {
       const row = raw.find((r) => r.id === id);
       const p = priceMissionByCode([{ rows: row.rowsAtCapture, costPerRowUsd: row.stage.costPerRowUsd, deliver: true }], { settings: DEFAULT_MISSION_PRICING_SETTINGS });
       expect(p.costPerFinalRowUsd).toBeCloseTo(recordedFinal, 10);
-      expect(p.reservePoints).toBe(200);
+      expect(p.reservePoints).toBe(expectedHolds[id]);
     }
   });
 
@@ -128,14 +130,12 @@ describe("DT-20261202-calc-value rates & provenance (M2, M7, C2, C3, C4, R-A, MU
     }
   });
 
-  it("C3 & MU7 & MU8: changing settings (markup 20, min 300, cv 0.2) changes payload without code edit", async () => {
+  it("C3 & MU7 & MU8: changing settings (markup 20, cv 0.2) changes payload without code edit; a stored minimum (300) reads as 0 (D-0404)", async () => {
     const loaded = await loadCalculatorRates(fakeClient({ markup: 20, min: 300, cv: 0.2 }));
     expect(loaded.ctx.cv).toBe(0.2);
-    expect(loaded.ctx.settings).toEqual({ markup: 20, minChargePoints: 300 });
+    expect(loaded.ctx.settings).toEqual({ markup: 20, minChargePoints: 0 });
     const payload = buildCalculatorValuePayload(loaded);
-    expect(payload.minChargePoints).toBe(300);
     expect(payload.presets[0].egp).toBe(200);
-    expect(payload.presets[0].minRequests).toBe(3);
   });
 
   it("C2 & MU9 & MU27: whitelist payload has NO markup, costPerRowUsd, unitPoints, or provider names, and no NaN/Infinity", async () => {
@@ -144,7 +144,7 @@ describe("DT-20261202-calc-value rates & provenance (M2, M7, C2, C3, C4, R-A, MU
     const json = JSON.stringify(payload);
     expect(json).not.toMatch(/markup|costPerRowUsd|unitPoints|aiark|tomba|apify|scrapecreators|brightdata|crawl4ai/i);
     expect(json).not.toMatch(/NaN|Infinity|null(?=,)/);
-    expect(Object.keys(payload).sort()).toEqual(["capPoints", "ceilingRows", "cv", "minChargePoints", "minTopupPoints", "presets", "rows"]);
+    expect(Object.keys(payload).sort()).toEqual(["capPoints", "ceilingRows", "cv", "minTopupPoints", "presets", "rows"]);
     for (const r of payload.rows) {
       expect(Object.keys(r).sort()).toEqual(["id", "labelAr", "noun", "scopeAr"]);
     }

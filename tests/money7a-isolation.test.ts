@@ -161,7 +161,7 @@ describe("the worker's runner is independent of the flags and of the displayed p
     const src = code(runner);
     expect(src).not.toMatch(/\.rpc\(|credit_ledger|plans_quotes|\.insert\(|\.upsert\(|\.delete\(/);
     expect([...src.matchAll(/\.from\(\s*"([a-z_]+)"/g)].map((m) => m[1])).toEqual(["jobs"]);
-    expect(src).toMatch(/\.select\("status,charged_credits"\)/);
+    expect(src).toMatch(/\.select\("status,charged_credits,error_message"\)/);
     expect(src).toMatch(/settleAddon\(/);
   });
 });

@@ -11,7 +11,7 @@ export const AGENT_MAX_QUESTIONS = 3;
 export const COUNT_OPTIONS_AR = { ten: "١٠", fifty: "٥٠", hundred: "١٠٠", budget: "حدد ميزانية بالنقاط" } as const;
 export const COUNT_QUESTION_AR = (noun: string): string => `تحب كام ${noun}؟ اختر رقمًا أو اكتب العدد الذي تريده، أو حدد ميزانية بالنقاط.`;
 export const BUDGET_QUESTION_AR = "كم نقطة ميزانيتك لهذا الطلب؟ اكتب الرقم، والحجز المؤقت لن يتجاوزه.";
-export const BUDGET_TOO_SMALL_AR = "ميزانيتك لا تكفي لأصغر نسخة من هذا الطلب (الحد الأدنى للطلب ٢٠٠ نقطة). زد الميزانية أو عدّل الطلب، ولم يُخصم شيء.";
+export const BUDGET_TOO_SMALL_AR = "ميزانيتك لا تكفي لأصغر نسخة من هذا الطلب. زد الميزانية أو عدّل الطلب، ولم يُخصم شيء.";
 export const PER_PARENT_OPTIONS_AR = { all: "كل التعليقات", ten: "١٠", fifty: "٥٠", hundred: "١٠٠" } as const;
 export const PER_PARENT_QUESTION_AR = (noun: string): string => `كم تعليقًا تريد من كل ${noun}؟ اختر «كل التعليقات» أو رقمًا.`;
 

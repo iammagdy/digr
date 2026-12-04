@@ -127,7 +127,7 @@ describe("TREG Phase 6: Scope-Separated Site-Reading Widening & Crawl Billing", 
     expect(result.acceptedRows).toHaveLength(2);
     expect(result.acceptedRows[0].scope).toBe("widened_entity_site");
     expect(result.acceptedRows[0].scope_label_ar).toBe(ENTITY_SITE_SCOPE_LABEL_AR);
-    expect(result.customerPointsBilled).toBeGreaterThanOrEqual(200);
+    expect(result.customerPointsBilled).toBe(200); // 2 accepted rows x 100, no floor
   });
 
   it("Counter-Case 1: Target behind login or private host is blocked immediately with 0 billed", async () => {

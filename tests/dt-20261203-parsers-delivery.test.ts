@@ -88,7 +88,7 @@ function emailParserAnswers() {
 }
 
 describe("DT-20261203-catalog-2 execution routing with multi_stage_engine OFF", () => {
-  it("MP1: approved email-only contextdev.parse plan delivers 5 rows, makes 1 execution provider request, writes 1 release row, and charges 200 points", async () => {
+  it("MP1: approved email-only contextdev.parse plan delivers 5 rows, makes 1 execution provider request, writes 1 release row, and charges 90 points (D-0404: no minimum; was 200)", async () => {
     const web = emailParserWeb();
     const r = await replay({
       request: `هات ٥ إيميلات من صفحة التواصل ${CONTACT_URL}`,
@@ -107,19 +107,19 @@ describe("DT-20261203-catalog-2 execution routing with multi_stage_engine OFF", 
     expect(r.rec.rows.filter((row) => row.jobId === null)).toHaveLength(1);
     expect(r.rec.rows.filter((row) => row.jobId === r.mission.job_id)).toHaveLength(1);
 
-    // 5 rows delivered, shown = held = charged = 200 points, 1 full-hold release row
+    // 5 rows delivered: shown = charged = 90 points, held 104 (the ordinary +15%; D-0404 removed the 200 minimum that made shown = held = charged), 1 full-hold release row
     expect(r.mission.delivered_units).toBe(5);
     expect(r.finalView.totalRows).toBe(5);
-    expect(r.planView.priceLineAr).toContain("٢٠٠");
-    expect(r.plannedPlan.price.maxChargePoints).toBe(200);
-    expect(r.mission.reserved_points).toBe(200);
-    expect(r.mission.charged_points).toBe(200);
+    expect(r.planView.priceLineAr).toContain("السعر حتى ٩٠ نقطة");
+    expect(r.plannedPlan.price.maxChargePoints).toBe(90);
+    expect(r.mission.reserved_points).toBe(104);
+    expect(r.mission.charged_points).toBe(90);
     expect(r.money.ledger.filter((row) => row.type === "release")).toHaveLength(1);
-    expect(r.money.ledger.find((row) => row.type === "release")?.delta).toBe(200);
+    expect(r.money.ledger.find((row) => row.type === "release")?.delta).toBe(104);
     assertReplayInvariants(r, { expectDelivered: 5 });
   });
 
-  it("MP2: turning plannable off AFTER approval still delivers 5 rows and settles 200 points, while blocking new plans", async () => {
+  it("MP2: turning plannable off AFTER approval still delivers 5 rows and settles 90 points (D-0404: no minimum; was 200), while blocking new plans", async () => {
     const web = emailParserWeb();
     let flippedAfterApproval = false;
     try {
@@ -150,10 +150,10 @@ describe("DT-20261203-catalog-2 execution routing with multi_stage_engine OFF", 
       expect(r.call).not.toHaveBeenCalled();
       expect(web.requests).toHaveLength(2);
       expect(r.mission.delivered_units).toBe(5);
-      expect(r.planView.priceLineAr).toContain("٢٠٠");
-      expect(r.plannedPlan.price.maxChargePoints).toBe(200);
-      expect(r.mission.reserved_points).toBe(200);
-      expect(r.mission.charged_points).toBe(200);
+      expect(r.planView.priceLineAr).toContain("السعر حتى ٩٠ نقطة");
+      expect(r.plannedPlan.price.maxChargePoints).toBe(90);
+      expect(r.mission.reserved_points).toBe(104);
+      expect(r.mission.charged_points).toBe(90);
       expect(r.money.ledger.filter((row) => row.type === "release")).toHaveLength(1);
       assertReplayInvariants(r, { expectDelivered: 5 });
 

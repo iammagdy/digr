@@ -112,6 +112,16 @@ export function quoteCostPerRowOf(primary: ToolCard, alternatives: ReadonlyArray
   return dearest > ALTERNATIVE_QUOTE_FACTOR * own ? dearest : own;
 }
 
+/** D-0430 / R-P0-4 (DT-20261203-no-minimum FIX 1): the alternatives (other than the main card's own tool) whose catalog card costs exactly nothing per row; every entry of one tool must. Sorted. */
+export function freeAlternativeIdsOf(primary: ToolCard, alternatives: ReadonlyArray<CommentAlternative>): string[] {
+  const verdict = new Map<string, boolean>();
+  for (const a of alternatives) {
+    if (a.card.endpointId === primary.endpointId) continue;
+    verdict.set(a.card.endpointId, (verdict.get(a.card.endpointId) ?? true) && costPerRowOf(a.card) === 0);
+  }
+  return [...verdict].filter(([, free]) => free).map(([id]) => id).sort();
+}
+
 /** The pages a stage that may use a `catalog_only` card is allowed (the 0.20 USD a mission, at twice the catalog price per page, shared by the stages that use such a card). */
 export const catalogOnlyPagesOf = (card: ToolCard, sharedBy: number): number => Math.max(1, Math.floor(CATALOG_ONLY_CAP_USD / Math.max(1, sharedBy) / (card.costUsdPerPage * CATALOG_ONLY_PRICE_MARGIN) + 1e-9));
 

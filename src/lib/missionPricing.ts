@@ -7,27 +7,36 @@ import { formatAr } from "./arabicDigits";
  * and the public pages all take their numbers from THIS module; the model never decides or states a price.
  *
  *   unit price per delivered MATCHING row (points) = (provider cost + model cost, review included, per delivered matching row, USD) x markup x 55 / 0.10      (markup 10: 5,500 points per USD)
- *   charge  = max(minimum, ceil(delivered matching rows x unit)) when at least one row is delivered; nothing delivered: no charge; never above the reserve and never above the cap
- *   reserve = max(minimum, ceil(volume x unit x 1.15)); the 15% buffer is on the reserve only
+ *   charge  = ceil(delivered matching rows x unit) when at least one row is delivered; nothing delivered: no charge; never above the reserve and never above the cap
+ *   reserve = ceil(volume x unit x 1.15); the 15% buffer is on the reserve only
  *
- * `markup` and `minChargePoints` are settings the owner edits on the admin page «الوكيل» (table agent_settings, key `mission_pricing`, every change has an audit row); code reads them with
+ * NO MINIMUM (Megz D-0404, DT-20261203-no-minimum): the customer pays for what is delivered only. New plans are priced with `minChargePoints: 0`, and the admin can no longer set another value
+ * (MISSION_MIN_CHARGE_LIMITS is {0, 0}). The field stays in the settings because a plan STORED before the change carries the minimum it was quoted with (200), and approving it re-prices it with
+ * that stored value, so the price the customer saw does not move.
+ *
+ * `markup` is the setting the owner edits on the admin page «الوكيل» (table agent_settings, key `mission_pricing`, every change has an audit row); code reads it with
  * `readMissionPricingSettings` and falls back to the defaults below when the row is missing or invalid.
  *
- * THE MINIMUM AND THE DATABASE. settle_job_atomic charges ceil(delivered_units x the job's unit_price), and a job stores ONE unit price. So the job's unit is `max(rule unit, floor(minimum / volume))`
- * (`jobUnitPoints`): a mission that delivers everything it was sold is charged EXACTLY max(minimum, ceil(volume x rule unit)). A PARTIAL delivery is charged in proportion to that unit (never more
- * than the full charge); applying the minimum to a partial delivery needs a settlement function that knows the minimum: docs/proposals/agent-pricing-minimum/ (NOT APPLIED; no code depends on it).
+ * THE MINIMUM OF A STORED PLAN AND THE DATABASE. settle_job_atomic charges ceil(delivered_units x the job's unit_price), and a job stores ONE unit price. So the job's unit is `max(rule unit, floor(minimum / volume))`
+ * (`jobUnitPoints`): a stored plan with a minimum that delivers everything it was sold is charged EXACTLY max(minimum, ceil(volume x rule unit)); with no minimum the job's unit is the rule's unit.
  */
 export interface MissionPricingSettings {
   /** The multiple of the provider-and-model cost that the customer pays (10 today). */
   markup: number;
-  /** The smallest charge of a mission that delivers at least one row, in points (200 today). */
+  /** The smallest charge of a mission that delivers at least one row, in points: 0 for every new plan (D-0404); a plan stored before keeps the value it was quoted with (200). */
   minChargePoints: number;
 }
 
-export const DEFAULT_MISSION_PRICING_SETTINGS: MissionPricingSettings = { markup: 10, minChargePoints: 200 };
+export const DEFAULT_MISSION_PRICING_SETTINGS: MissionPricingSettings = { markup: 10, minChargePoints: 0 };
 /** What the admin page accepts (a mistake of a digit must not reach a quote). */
 export const MISSION_MARKUP_LIMITS = { min: 1, max: 50 } as const;
-export const MISSION_MIN_CHARGE_LIMITS = { min: 0, max: 2_000 } as const;
+/** No minimum (D-0404): the only value accepted is 0. */
+export const MISSION_MIN_CHARGE_LIMITS = { min: 0, max: 0 } as const;
+/**
+ * THE PRICE OF ONE DELIVERED ROW OF A PROVIDER-FREE MISSION, in points (D-0404, CTO-RULINGS-v3 R-P0-4): a mission whose every stage costs the provider nothing. It is sealed on the plan at quote time
+ * (`freeSourceUnitPoints` of agentMission/price.ts) and the card shows the same number (liveServicesCatalog.ts). At least 1 point, at most six decimals. The owner's number (D-0430, Q-NOMIN-FREE): 5.5 points per delivered row, the cheapest paid row, on provider-free missions only.
+ */
+export const FREE_SOURCE_UNIT_POINTS = 5.5;
 /** The agent_settings key that holds both settings: {markup, min_charge_points}. */
 export const MISSION_PRICING_SETTING_KEY = "mission_pricing";
 
@@ -90,12 +99,12 @@ export interface MissionRulePrice {
   volume: number;
   /** The rule's unit price: cost per matching row x markup x 55 / 0.10, six decimals, rounded up. */
   unitPoints: number;
-  /** The unit the JOB stores (what the database multiplies): the rule unit, or floor(minimum / volume) when the minimum is the larger. */
+  /** The unit the JOB stores (what the database multiplies): the rule unit, or floor(minimum / volume) when a stored plan's minimum is the larger. */
   jobUnitPoints: number;
   /** What a mission that delivers all its rows is charged. */
   chargeAtFullPoints: number;
   reservePoints: number;
-  /** True when the minimum (not the rule) sets the charge of a full delivery. */
+  /** True when a stored plan's minimum (not the rule) sets the charge of a full delivery. */
   minApplied: boolean;
   overCap: boolean;
 }
@@ -148,7 +157,8 @@ export function settlementChargeFor(delivered: number, price: Pick<MissionRulePr
   return Math.min(chargeAtUnit(delivered, price.jobUnitPoints), price.reservePoints, capPoints);
 }
 
-/** The sentence of the plan card (and the public pages) about the minimum. Empty when the minimum is switched off (0). */
+/** The sentence of the plan card (and the public pages) about what is charged. With no minimum (every new plan, D-0404) it is the designer's T1; a stored plan with a minimum keeps its old sentence. */
+export const NO_MINIMUM_LINE_AR = "بتدفع على اللي يتسلّم بس، من غير حد أدنى، ولو ما اتسلّمش حاجة ما بيتخصمش حاجة.";
 export function minimumLineAr(settings: MissionPricingSettings = DEFAULT_MISSION_PRICING_SETTINGS): string {
-  return settings.minChargePoints > 0 ? `الحد الأدنى للمهمة ${formatAr(settings.minChargePoints)} نقطة، ولا خصم إن لم يُسلَّم شيء.` : "لا خصم إن لم يُسلَّم شيء.";
+  return settings.minChargePoints > 0 ? `الحد الأدنى للمهمة ${formatAr(settings.minChargePoints)} نقطة، ولا خصم إن لم يُسلَّم شيء.` : NO_MINIMUM_LINE_AR;
 }

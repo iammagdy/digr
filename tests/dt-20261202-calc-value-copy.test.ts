@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   CALC_FOOTER_HONEST_LINE,
   LIST_COL_CAP_V32,
-  MIN_UNAVAILABLE_LINE,
   ROW_CEILING_VALUE,
   SCOPE_BY_KEY,
   minTopupAr,
@@ -23,7 +22,6 @@ describe("DT-20261202-calc-value copy (D1, N3, N4, C2, MU12, MU15, MU24)", () =>
     expect(LIST_COL_CAP_V32).toBe("تقريبًا لطلب زي ده");
     expect(LIST_COL_CAP_V32).not.toMatch(promiseRe);
     expect(CALC_FOOTER_HONEST_LINE).not.toMatch(promiseRe);
-    expect(MIN_UNAVAILABLE_LINE).not.toMatch(promiseRe);
     expect(ROW_CEILING_VALUE).toBe("٥٬٠٠٠ (أقصى عدد في الطلب الواحد)");
     for (const s of Object.values(SCOPE_BY_KEY)) {
       expect(s).not.toMatch(promiseRe);
@@ -45,7 +43,6 @@ describe("DT-20261202-calc-value copy (D1, N3, N4, C2, MU12, MU15, MU24)", () =>
       LIST_COL_CAP_V32,
       CALC_FOOTER_HONEST_LINE,
       ROW_CEILING_VALUE,
-      MIN_UNAVAILABLE_LINE,
       pointsEgpAr(200, 0.1),
       pointsEgpAr(25_000, 0.1),
       targetResultAr(214, 21.4),

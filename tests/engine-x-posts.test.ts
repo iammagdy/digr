@@ -26,11 +26,11 @@ describe("X posts: the code engine carries the approved plan out (the model plan
     const wb = await readWorkbook(r);
     expect(wb.getWorksheet("التغريدات")!.rowCount).toBe(301);
     expect(r.mission.delivered_units).toBe(300);
-    expect(r.mission.charged_points).toBe(200);
+    expect(r.mission.charged_points).toBe(149); // the rule's price of 300 tweets (no minimum since D-0404; it was the 200 minimum)
     // the tracker's final number is the file's count, and so is every text
     expect(r.finalView.steps[0]).toMatchObject({ countAr: "٣٠٠ من ٣٠٠ تغريدة", savedN: 300, plannedN: 300 });
-    expect(r.finalView.resultLinesAr).toEqual(["تم تسليم ٣٠٠ من ٣٠٠ تغريدة.", "خُصم ٢٠٠ نقطة مقابل ٣٠٠ تغريدة."]);
-    expect(r.notices[0].facts).toMatchObject({ delivered: 300, chargedPoints: 200 });
+    expect(r.finalView.resultLinesAr).toEqual(["تم تسليم ٣٠٠ من ٣٠٠ تغريدة.", "خُصم ١٤٩ نقطة مقابل ٣٠٠ تغريدة."]);
+    expect(r.notices[0].facts).toMatchObject({ delivered: 300, chargedPoints: 149 });
   });
 
   it("the same mission on a store that serves OVERWRITTEN objects stale (the real storage CDN) delivers the same 300: nothing the engine reads is ever overwritten", async () => {

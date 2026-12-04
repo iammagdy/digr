@@ -295,7 +295,7 @@ export function priceFactsOf(plan: any): { facts: Array<{ labelAr: string; value
   const showListed = Number.isFinite(listed?.unit_points) && listed.unit_points > 0
     && Object.values(reviewedRates ?? {}).some(({ nounAr }) => nounAr === listed.noun_ar);
   const facts = [
-    ...(showListed ? [{ labelAr: "سعر الوحدة قبل الحد الأدنى", valueAr: unitPriceLabelAr(listed.unit_points, listed.noun_ar) }] : []),
+    ...(showListed ? [{ labelAr: "سعر الوحدة", valueAr: unitPriceLabelAr(listed.unit_points, listed.noun_ar) }] : []),
     { labelAr: "السعر حتى", valueAr: pointsAr(Math.round(split ? split.countedMax : Number(price.max_charge_points))) },
     ...(split ? [{ labelAr: OPEN_REPLIES_LABEL_AR, valueAr: openRepliesFactAr(split.openRows, split.openMax) }] : []),
     { labelAr: "حجز مؤقت", valueAr: pointsAr(Math.round(Number(price.reserve_points))) },
@@ -682,9 +682,10 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const endLineAr = endLineOf(phase, resultLinesAr, storedSummary, expired);
   const minChargePoints = Number(plan?.price?.min_charge_points ?? plan?.price?.min_charge ?? plan?.price?.minChargePoints ?? 0);
   const minApplies = isMinimumSettingPrice(plan?.price, total);
+  // a stored plan priced with a minimum keeps its own line; a no-minimum plan (D-0404) shows its stored T1 line
   const minimumLineAr = minApplies
     ? (plan?.price?.minimum_line_ar ?? plan?.price?.minimumLineAr ?? (minChargePoints > 0 ? `الحد الأدنى للمهمة ${formatAr(minChargePoints)} نقطة، ولا خصم إن لم يُسلَّم شيء.` : null))
-    : null;
+    : minChargePoints === 0 ? (plan?.price?.minimum_line_ar ?? plan?.price?.minimumLineAr ?? null) : null;
   const rawQuestionOptions = phase === "question" && Array.isArray((mission.plan_public as any)?.question_options) ? (mission.plan_public as any).question_options.map(String).slice(0, 6) : [];
   const questionOptionsAr = minApplies
     ? [...rawQuestionOptions].sort((a, b) => (b.includes("وسّع") ? 1 : 0) - (a.includes("وسّع") ? 1 : 0))

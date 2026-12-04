@@ -33,12 +33,10 @@ export async function POST(req: NextRequest) {
     return r.ok ? NextResponse.json(r) : NextResponse.json({ error: r.error }, { status: r.status });
   }
   if (body?.action === "pricing") {
-    const r = await setMissionPricing(client, { markup: body.markup, minChargePoints: body.minChargePoints, adminId: auth.ctx.adminId });
+    // the markup only: there is no minimum any more (D-0404)
+    const r = await setMissionPricing(client, { markup: body.markup, adminId: auth.ctx.adminId });
     // every change has an audit row: who, what, from what to what
-    if (r.ok) {
-      if (r.before.markup !== r.after.markup) await auth.ctx.audit("setting", "مضاعف سعر المهام", `markup: ${r.before.markup} → ${r.after.markup}`, { targetType: "agent_settings", targetId: "mission_pricing" });
-      if (r.before.minChargePoints !== r.after.minChargePoints) await auth.ctx.audit("setting", "الحد الأدنى لخصم المهمة", `min_charge_points: ${r.before.minChargePoints} → ${r.after.minChargePoints}`, { targetType: "agent_settings", targetId: "mission_pricing" });
-    }
+    if (r.ok && r.before.markup !== r.after.markup) await auth.ctx.audit("setting", "مضاعف سعر المهام", `markup: ${r.before.markup} → ${r.after.markup}`, { targetType: "agent_settings", targetId: "mission_pricing" });
     return r.ok ? NextResponse.json(r) : NextResponse.json({ error: r.error }, { status: r.status });
   }
   if (body?.action === "redesign_flag") {

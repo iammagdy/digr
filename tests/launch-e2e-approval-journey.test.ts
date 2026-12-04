@@ -69,7 +69,7 @@ describe("the whole paid journey through the approval route", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("EDIT: schema -> quote -> request -> approve (route) -> worker -> version 2; version 1 is untouched; both download as genuine workbooks; the charge never exceeds the hold", async () => {
+  it("EDIT: schema -> quote -> request -> approve (route) -> worker -> version 2; version 1 is untouched; both download as genuine workbooks; a rename costs nothing, so it is a free delivery (D-0404): the hold comes back whole", async () => {
     const w = await world();
     const B = w.money.balance();
     const edit = { kind: "rename_column", sheet: "العملاء", from: "الهاتف", to: "رقم الهاتف" };
@@ -85,11 +85,10 @@ describe("the whole paid journey through the approval route", () => {
     const claimed = await w.store.claimMission("worker-1", 120);
     const job = [...w.money.jobs.keys()][0];
     await runAddonSafely(w.deps, claimed!);
-    const charged = w.money.jobs.get(job)!.charged_credits as number;
-    expect(charged).toBeGreaterThan(0);
-    expect(charged).toBeLessThanOrEqual(quote.holdPoints);
-    expect(checkAddonLedger(w.money, job, { reserved: quote.holdPoints, charged })).toEqual([]);
-    expect(w.money.balance()).toBe(B - charged);
+    expect(w.money.jobs.get(job)!.charged_credits ?? 0).toBe(0);
+    expect(checkAddonLedger(w.money, job, { reserved: quote.holdPoints, charged: "none" })).toEqual([]);
+    expect(ledger(w)).toEqual(["topup", "reserve", "release"]);
+    expect(w.money.balance()).toBe(B);
     // the new version is published; the original is the same bytes as before
     expect(w.versionFiles()).toEqual([`${MISSION}/versions/v0001.json`, `${MISSION}/versions/v0002.json`]);
     expect(JSON.parse((await w.store.getFile(MISSION, "versions/v0001.json"))!).digest).toBe(w.v1.digest);
@@ -114,10 +113,12 @@ describe("the whole paid journey through the approval route", () => {
     await runAddonSafely(w.deps, (await w.store.claimMission("worker-1", 120))!);
     const jobs = [...w.money.jobs.values()];
     expect(jobs).toHaveLength(2);
-    const charged = jobs.reduce((n, j) => n + (j.charged_credits as number), 0);
+    const charged = jobs.reduce((n, j) => n + ((j.charged_credits as number) ?? 0), 0);
     expect(w.money.balance()).toBe(B - charged);
     expect(w.money.balance()).toBeGreaterThanOrEqual(0);
-    for (const j of jobs) expect(checkAddonLedger(w.money, j.id as string, { reserved: j.reserved_credits as number, charged: j.charged_credits as number })).toEqual([]);
+    // the review is charged its price; the rename costs nothing and is a free delivery (no charge row, D-0404)
+    for (const j of jobs) expect(checkAddonLedger(w.money, j.id as string, { reserved: j.reserved_credits as number, charged: (j.charged_credits as number) > 0 ? (j.charged_credits as number) : "none" })).toEqual([]);
+    expect(jobs.map((j) => ((j.charged_credits as number) ?? 0) > 0)).toEqual([true, false]);
     expect(new Set(w.money.ledger.map((l) => l.id)).size).toBe(w.money.ledger.length);
   });
 });
@@ -132,14 +133,20 @@ describe("what the customer can meet on the way", () => {
     expect(w.money.balance()).toBe(w.startBalance - made.request.points);
   });
   it("a balance below the price: 402, the Arabic sentence, nothing held, and the request still waits", async () => {
-    const w = await world({ balance: 50 });
+    // D-0404: the review of this file costs a few points now (no 100-point minimum), so the wallet holds one point less than the price (here 1 point, an empty wallet)
+    const probe = await world();
+    const price = (await json(await api.reviewQuote(MISSION, "version=1"))).quote.points as number;
+    expect(price).toBeGreaterThan(0);
+    expect(probe.money.balance()).toBeGreaterThan(price);
+    const w = await world({ balance: price - 1 });
     const madeRes = await api.reviewRequestPost({ action: "create", version: 1 });
     const made = await json(madeRes);
+    expect(made.request.points).toBe(price);
     const res = await approve(made.request.id, made.request.points);
     expect(res.status).toBe(402);
     expect(await json(res)).toMatchObject({ success: false, state: "refused", code: "insufficient_balance" });
     expect(w.money.ledger.filter((l) => l.type === "reserve")).toEqual([]);
-    expect(w.money.balance()).toBe(50);
+    expect(w.money.balance()).toBe(price - 1);
     // the request is STILL a waiting, unpaid request: found again, honestly described, and cancellable (the customer is not stuck)
     expect((await json(await api.reviewRequest())).request.id).toBe(made.request.id);
     const cancelled = await api.reviewRequestPost({ action: "cancel", requestId: made.request.id });

@@ -264,7 +264,8 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan): P
   const availablePoints = wallet.points;
   const limit = Math.min(wallet.wholePoints, capPoints);
   const info = { ...base, availablePoints };
-  const minimum = price.settings?.minChargePoints ?? DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints;
+  // the smallest mission a wallet can buy: a stored plan's minimum, or one point (no minimum since D-0404: an empty wallet is sent to top up, never offered a smaller count)
+  const minimum = Math.max(1, price.settings?.minChargePoints ?? DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints);
   if (wallet.wholePoints < minimum) return { view: { ...info, mode: "top_up", limitedBy: "wallet" }, limit };
   const fits = !price.overCap && price.reservePoints <= limit;
   if (fits && !plan.hold_cap_preview) return { view: { ...info, mode: "ready" }, limit };

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NO_MINIMUM_LINE_AR } from "../src/lib/missionPricing";
 import { createMemoryDb } from "./helpers/memoryDb";
 import { CORPUS, FOLLOW_UPS, ROUND22_LIVE, AMBIGUOUS_DATA, ROUND21_CORPUS } from "./helpers/chatCorpus";
 import { fakeChatModel } from "./helpers/fakeChatModel";
@@ -235,8 +236,8 @@ describe("the type is the model's, VALIDATED by code", () => {
 describe("the reply guard: what the model wrote is checked before the customer reads it", () => {
   const allowed = { message: "كيف تعملون؟", balancePoints: BALANCE };
   const ok = (t: string) => guardReply(t, allowed);
-  it("lets a normal Arabic answer through, with the facts the code gave (200, 0.10, 50, the balance)", () => {
-    const r = ok("قيمة النقطة الواحدة ٠٫١٠ جنيه مصري، وأقل طلب ٢٠٠ نقطة، ومنهجية جمع البيانات ٥٠ نقطة، ورصيدك الآن ١١٬٦٧٦ نقطة.");
+  it("lets a normal Arabic answer through, with the facts the code gave (0.10, 50, the balance; no minimum since D-0404)", () => {
+    const r = ok("قيمة النقطة الواحدة ٠٫١٠ جنيه مصري، ولا حد أدنى للطلب، ومنهجية جمع البيانات ٥٠ نقطة، ورصيدك الآن ١١٬٦٧٦ نقطة.");
     expect(r.ok).toBe(true);
   });
   it.each([
@@ -269,13 +270,15 @@ describe("the reply guard: what the model wrote is checked before the customer r
     expect(guardReply("نعم، يمكننا جمع 500 تعليق إن توفرت.", { message: "هل تجمعون 500 تعليق؟", balancePoints: null }).ok).toBe(false);
   });
   it("a blocked reply is replaced by the fixed reply of its type, end to end (and the customer never reads the blocked words)", async () => {
-    for (const bad of ["نجمع البيانات عبر TREG بسرعة.", "السعر $5 فقط 😀", "أقل طلب 200 نقطة", "السعر ٣٠٠ نقطة"]) {
+    // «أقل طلب ٢٠٠ نقطة»: the old minimum is no fact of the code any more (D-0404), so the model may not claim it.
+    for (const bad of ["نجمع البيانات عبر TREG بسرعة.", "السعر $5 فقط 😀", "أقل طلب 200 نقطة", "أقل طلب ٢٠٠ نقطة", "السعر ٣٠٠ نقطة"]) {
       setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "service_question", reply: bad }) }).call);
       const db = world();
       const { assistant } = await turn(db, "بكام النقطة؟");
       expect(assistant.content_ar, bad).not.toBe(bad);
       expect(assistant.content_ar).toContain("٠٫١٠ جنيه");
-      expect(assistant.content_ar).toContain("٢٠٠ نقطة");
+      expect(assistant.content_ar).toContain(NO_MINIMUM_LINE_AR);
+      expect(assistant.content_ar).not.toContain("٢٠٠");
       expect(assistant.content_ar).not.toMatch(/TREG|\$|😀|[0-9]/);
     }
   });
@@ -284,11 +287,12 @@ describe("the reply guard: what the model wrote is checked before the customer r
 // ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 describe("the system prompt is built BY CODE from facts of the code", () => {
   const prompt = buildSystemPrompt({ balancePoints: BALANCE, open: null });
-  it("says who Diger is, what it does, the five platforms and companies, and the fixed facts: 200 points minimum, 1 point = 0.10 EGP, nothing before approval, only what is delivered, the methodology PDF at 50 points", () => {
+  it("says who Diger is, what it does, the five platforms and companies, and the fixed facts: no minimum (D-0404), 1 point = 0.10 EGP, nothing before approval, only what is delivered, the methodology PDF at 50 points", () => {
     expect(prompt).toContain("ديجر");
     for (const p of ["تيك توك", "إكس", "إنستجرام", "فيسبوك", "يوتيوب"]) expect(prompt).toContain(p);
     expect(prompt).toContain("الشركات");
-    expect(prompt).toContain("٢٠٠");
+    expect(prompt).toContain(NO_MINIMUM_LINE_AR);
+    expect(prompt).not.toContain("٢٠٠");
     expect(prompt).toContain("٠٫١٠");
     expect(prompt).toContain("٥٠ نقطة");
     expect(prompt).toMatch(/قبل موافقة/);

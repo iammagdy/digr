@@ -11,7 +11,7 @@ import { holdLineAr, quoteLineAr } from "./quotes";
  *   b. the catalog's price of the tool for one row, else
  *   c. NO QUOTE (a sentence; nothing held, nothing charged). The gateway's flat guess for unknown prices is never used for money.
  * The chain of tools of a column is an UPPER BOUND (every tool assumed tried for every row). The reading of those rows (mission_calls, the catalog) is the wiring phase's job: this file takes plain numbers.
- * The edit is priced as a ONE-STAGE plan through the existing `priceMissionByCode` (the function normal missions use) with the add-on minimum of 100 points; nothing else computes a price here.
+ * The edit is priced as a ONE-STAGE plan through the existing `priceMissionByCode` (the function normal missions use), with no minimum (D-0404); nothing else computes a price here.
  * Display only: it never reserves, charges or releases (the money file addonSettlement.ts does, and does not import this file).
  */
 
@@ -56,9 +56,9 @@ export type AddonCard =
   | { ok: false; reason: AddonQuoteRefusal; messageAr: string };
 const refuse = (reason: AddonQuoteRefusal): AddonCard => ({ ok: false, reason, messageAr: ADDON_QUOTE_AR[reason] });
 
-/** The card of a paid review: exact price, 1 point per 100 cells (at least 100), held as is. */
+/** The card of a paid review: exact price, 1 point per 100 cells (no minimum, D-0404), held as is. A file with no readable cell has nothing to review (no zero-point hold). */
 export function reviewCard(cells: number): AddonCard {
-  if (!Number.isInteger(cells) || cells < 0) return refuse("nothing_to_do");
+  if (!Number.isInteger(cells) || cells < 1) return refuse("nothing_to_do");
   const hold = reviewHoldPoints(cells);
   if (hold > ADDON_MAX_HOLD_POINTS) return refuse("too_large");
   return { ok: true, kind: "review", pricing: { requested: 1, cells, settings: addonSettings(), estimatePoints: hold, holdPoints: hold }, estimatePoints: hold, holdPoints: hold, lineAr: quoteLineAr("review", hold) };
@@ -66,7 +66,7 @@ export function reviewCard(cells: number): AddonCard {
 
 /**
  * The card of an edit or a review fix: `units` to fill and the chain of tools they are read through (`null` = the chain is not known: no quote; `[]` = no re-read, a cost of 0).
- * The hold is the one pricing rule's reserve (estimate + 15% buffer, at least 100); the line says the estimate and that it will not pass the hold.
+ * The hold is the one pricing rule's reserve (estimate + 15% buffer, no minimum); the line says the estimate and that it will not pass the hold.
  */
 export function editCard(input: { kind: "edit" | "review_fix"; units: number; tools: ReadonlyArray<ChainTool> | null; settings?: MissionPricingSettings }): AddonCard {
   if (!Number.isInteger(input.units) || input.units < 1) return refuse("nothing_to_do");

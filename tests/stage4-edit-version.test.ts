@@ -27,8 +27,8 @@ describe("«ضيف عمود ...» on the M12 file", () => {
     expect(r.diff).toMatchObject({ rowsAdded: 0, rowsRemoved: 0, rowsChanged: 0, cellsChanged: 0, cellsAdded: sheet.rows.length, columnsAdded: [{ sheet: sheet.nameAr, titleAr: "انطباع التعليق" }] });
     expect(r.reread).toEqual({ sheet: sheet.nameAr, columns: ["انطباع التعليق"], rows: sheet.rows.length });
     expect(r.version.sheets[0]).toEqual(one.sheets[0]);
-    // no charge: a price shown by code (the real cost times the markup, at least 100) and nothing else
-    expect(r.quotePoints).toBe(100);
+    // no charge: a price shown by code (the real cost times the markup, no minimum since D-0404: $0.004 x 5,500 = 22) and nothing else
+    expect(r.quotePoints).toBe(22);
     expect(r).not.toHaveProperty("charged");
   });
   it("a row the edit gives no value for says so («لم يكتمل البحث»), never an empty cell", async () => {

@@ -52,6 +52,8 @@ describe("T7 (D8): the declared correction layer checks the WHOLE old tuple and 
   });
 });
 
+/** The settings of the time of this correction (D-0404 removed the minimum for new plans; a card stored before keeps these). */
+const THEN = { markup: 10, minChargePoints: 200 };
 describe("T8 (D8): estimates and customer quotes recomputed from the REAL correction on one of two independent parses", () => {
   const before = fresh();
   const after = fresh();
@@ -69,13 +71,13 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
     const control = after.byId.get("aviato.people.search")!;
     expect(priceStep(unitCost(control, after)!, { rowsPerCall: 5, passRate: 1, source: "sample" }).costPerRecordUsd).toBeCloseTo(0.0025 / 5, 9);
   });
-  it("the customer's quote (default markup and minimum), before -> after, for (a) 2 companies + 1 manager each and (b) 5 companies + 2 each; companies-only unchanged", () => {
+  it("the customer's quote (markup 10 and the 200-point minimum of the time, as stored on cards quoted before D-0404), before -> after, for (a) 2 companies + 1 manager each and (b) 5 companies + 2 each; companies-only unchanged", () => {
     const card = (c: TregCatalog, id: string, companies: number, people: number) => {
       const per = expectedCost(c.byId.get(id)!, c, undefined).usdPerItem as number;
-      const p = priceMissionByCode([{ rows: companies, costPerRowUsd: 0.0005, deliver: true }, { rows: people, costPerRowUsd: per, deliver: true }]);
+      const p = priceMissionByCode([{ rows: companies, costPerRowUsd: 0.0005, deliver: true }, { rows: people, costPerRowUsd: per, deliver: true }], { settings: THEN });
       return [p.maxChargePoints, p.reservePoints];
     };
-    const only = (rows: number) => { const p = priceMissionByCode([{ rows, costPerRowUsd: 0.0005, deliver: true }]); return [p.maxChargePoints, p.reservePoints]; };
+    const only = (rows: number) => { const p = priceMissionByCode([{ rows, costPerRowUsd: 0.0005, deliver: true }], { settings: THEN }); return [p.maxChargePoints, p.reservePoints]; };
     expect(only(2)).toEqual([200, 200]);
     expect(only(5)).toEqual([200, 200]);
     expect(card(before, FIND, 2, 2)).toEqual([200, 200]);

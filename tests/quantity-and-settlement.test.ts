@@ -92,7 +92,7 @@ describe("FEWER than the customer asked for, only with a reason the card shows (
     expect(s.stageRow[4]).toBe(120);
     // the card price is the price of the full delivery of the approved target: 120 delivered = the charge the card showed
     expect(r.mission.charged_points).toBe(r.plannedPlan.price.maxChargePoints);
-    expect(r.mission.charged_points).toBe(200);
+    expect(r.mission.charged_points).toBe(103); // the rule's price of the approved target (no minimum since D-0404; it was the 200 minimum)
     expect(r.notices[0]).toMatchObject({ kind: "partial", facts: { delivered: 120, planned: 300 } });
     const notice = buildMissionNotice(r.notices[0].kind, r.notices[0].facts, "تغريدات عن محمد صلاح");
     for (const text of [notice.title, notice.body, notice.email!.subject, notice.email!.lead]) expect(text).not.toContain("١٢٠ من ١٢٠");
@@ -106,17 +106,17 @@ describe("FEWER than the customer asked for, only with a reason the card shows (
 });
 
 describe("fewer than the target: PROPORTIONAL (ceil(delivered x unit)), never above the reserve; the sources gave fewer than asked", () => {
-  it("300 asked, the source ends after 96 matching tweets: 96 delivered, 64 charged (the unit is ٠٫٦٦٦٦٦٦), written «٩٦ من ٣٠٠», with the recorded reason", async () => {
+  it("300 asked, the source ends after 96 matching tweets: 96 delivered, 48 charged (the rule's unit ٠٫٤٩٦١٤٦; it was ٠٫٦٦٦٦٦٦, the 200 minimum over 300, before D-0404), written «٩٦ من ٣٠٠», with the recorded reason", async () => {
     const end = Array.from({ length: 6 }, (_, p) => tregResult(page(p * PER_PAGE, p < 5 ? `cur_${(p + 1) * PER_PAGE}` : null), 0.00075));
     const r = await replay({ request: "هات ٣٠٠ تغريدة عن محمد صلاح", planning: xPlanning(), execution: () => [], answers: [pages(1)[0], ...end] });
     assertReplayInvariants(r, { expectDelivered: 96, expectStatus: "partial" });
-    expect(r.plannedPlan.price.unitPricePoints).toBe(0.666666);
-    expect(r.mission.charged_points).toBe(Math.ceil(96 * 0.666666));
-    expect(r.mission.charged_points).toBe(64);
+    expect(r.plannedPlan.price.unitPricePoints).toBe(0.496146);
+    expect(r.mission.charged_points).toBe(Math.ceil(96 * 0.496146));
+    expect(r.mission.charged_points).toBe(48);
     expect(Number(r.mission.charged_points)).toBeLessThan(Number(r.mission.reserved_points));
     expect(r.finalView.phase).toBe("partial");
     expect(r.finalView.resultLinesAr[0]).toBe("تم تسليم ٩٦ من ٣٠٠ تغريدة.");
-    expect(r.finalView.resultLinesAr[1]).toBe("خُصم ٦٤ نقطة مقابل ٩٦ تغريدة.");
+    expect(r.finalView.resultLinesAr[1]).toBe("خُصم ٤٨ نقطة مقابل ٩٦ تغريدة.");
     expect(r.mission.summary_ar).toContain("لم يكتمل العدد المطلوب");
     expect((await summarySheet(r)).intro).toBe("تم تسليم ٩٦ من ٣٠٠ تغريدة.");
     const snap = await readSnapshot(r.store, r.missionId);

@@ -127,13 +127,13 @@ export async function setPlanningModel(client: any, input: { model: unknown; adm
 }
 
 /**
- * The markup and the minimum charge of the pricing rule (missionPricing.ts): saved in agent_settings (key `mission_pricing`) by the admin only. Returns the values before and after so the caller writes the audit row
- * (who changed what, from what to what). A value out of range is refused; nothing here touches a money table.
+ * The markup of the pricing rule (missionPricing.ts): saved in agent_settings (key `mission_pricing`) by the admin only. There is no minimum any more (D-0404): the row always gets `min_charge_points: 0`.
+ * Returns the values before and after so the caller writes the audit row (who changed what, from what to what). A value out of range is refused; nothing here touches a money table.
  */
-export async function setMissionPricing(client: any, input: { markup: unknown; minChargePoints: unknown; adminId: string }): Promise<ActionResult<{ before: MissionPricingSettings; after: MissionPricingSettings }>> {
-  const problem = missionPricingSettingsProblemAr({ markup: input.markup, minChargePoints: input.minChargePoints });
+export async function setMissionPricing(client: any, input: { markup: unknown; adminId: string }): Promise<ActionResult<{ before: MissionPricingSettings; after: MissionPricingSettings }>> {
+  const problem = missionPricingSettingsProblemAr({ markup: input.markup, minChargePoints: 0 });
   if (problem) return bad(400, problem);
-  const after = normalizeMissionPricingSettings({ markup: Number(input.markup), min_charge_points: Number(input.minChargePoints) });
+  const after = normalizeMissionPricingSettings({ markup: Number(input.markup), min_charge_points: 0 });
   const current = await client.from(AGENT_SETTINGS_TABLE).select("value").eq("key", MISSION_PRICING_SETTING_KEY).maybeSingle();
   const before = normalizeMissionPricingSettings(current.data?.value);
   const { error } = await client.from(AGENT_SETTINGS_TABLE).upsert({ key: MISSION_PRICING_SETTING_KEY, value: { markup: after.markup, min_charge_points: after.minChargePoints }, updated_at: new Date().toISOString(), updated_by: input.adminId }, { onConflict: "key" });

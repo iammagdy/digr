@@ -120,7 +120,8 @@ describe("FLOW 2: original -> review quote -> create an unpaid review request ->
     expect(cells).toBe(14);
 
     const quote = (await json(await api.reviewQuote(MISSION, "version=1"))).quote;
-    expect(quote).toEqual({ state: "offer", version: 1, reason: "delivery", cells, points: 100 });
+    // 1 point per 100 cells, no minimum (D-0404): 14 cells cost 1 point
+    expect(quote).toEqual({ state: "offer", version: 1, reason: "delivery", cells, points: 1 });
     for (const line of reviewQuoteLinesAr(quote)) { noDigits(line); expect(checkCustomerText(line).issues, line).toEqual([]); }
     // the price alone costs nothing and makes nothing
     expect([w.ledgerTypes(), w.addonRows().length, w.routes.log, w.providerRows, w.call.mock.calls.length]).toEqual([["topup"], 0, [], [], 0]);
@@ -128,7 +129,7 @@ describe("FLOW 2: original -> review quote -> create an unpaid review request ->
     const made = await api.reviewRequestPost({ action: "create", version: 1 });
     expect(made.status).toBe(201);
     const { request } = await json(made);
-    expect(request).toMatchObject({ version: 1, cells, points: 100, status: "plan_ready" });
+    expect(request).toMatchObject({ version: 1, cells, points: 1, status: "plan_ready" });
     for (const line of reviewRequestLinesAr(request)) noDigits(line);
     const row = w.addonRows()[0];
     expect(row).toMatchObject({ id: request.id, user_id: ME, status: "plan_ready", job_id: null });
@@ -259,12 +260,28 @@ describe("FLOW 4: a completed review is reused, never charged twice", () => {
     const w = await world();
     const { a, P } = await paidReview(w);
     const report = await w.store.getFile(MISSION, "reviews/r0001.json");
-    const second = await w.createApproved({ kind: "review", request: { kind: "review" }, pricing: { requested: 1, cells: reviewCellsOf(w.v1), settings: (await import("./helpers/addonWorld")).SETTINGS, estimatePoints: P, holdPoints: P }, attempt: 2 });
+    const second = await w.createApproved({ kind: "review", request: { kind: "review" }, pricing: { requested: 1, cells: reviewCellsOf(w.v1), settings: (await import("./helpers/addonWorld")).NEW_SETTINGS, estimatePoints: P, holdPoints: P }, attempt: 2 });
     await runAddonSafely(w.deps, second.row);
     expect(checkAddonLedger(w.money, a.jobId, { reserved: P, charged: P })).toEqual([]);
     expect(checkAddonLedger(w.money, second.jobId, { reserved: P, charged: "none" })).toEqual([]);
     expect(w.money.balance()).toBe(w.startBalance - P);
     expect(await w.store.getFile(MISSION, "reviews/r0001.json")).toBe(report);
     expect(w.rowOf(second.id)).toMatchObject({ status: "unserved", charged_points: 0 });
+  });
+});
+
+describe("B2: a review STORED before D-0404 (its floor 100) is approved and run by its stored generation", () => {
+  it("the worker runs it (no plan_mismatch), publishes the report and charges its hold of 100; a new review of the same file would hold 1", async () => {
+    const w = await world();
+    const { SETTINGS } = await import("./helpers/addonWorld");
+    const cells = reviewCellsOf(w.v1);
+    const a = await w.createApproved({ kind: "review", request: { kind: "review" }, pricing: { requested: 1, cells, settings: SETTINGS, estimatePoints: 100, holdPoints: 100 } });
+    expect(a.hold).toBe(100);
+    await runAddonSafely(w.deps, a.row);
+    expect(checkAddonLedger(w.money, a.jobId, { reserved: 100, charged: 100 })).toEqual([]);
+    expect(w.rowOf(a.id)).toMatchObject({ status: "completed", charged_points: 100 });
+    expect(w.reviewFiles()).toEqual([`${MISSION}/reviews/r0001.json`]);
+    expect(w.store.events.filter((e) => e.mission_id === a.id).map((e) => e.message_ar)).toEqual([ADDON_DONE_AR.reviewDone(100)]);
+    expect(Math.ceil(cells / 100)).toBe(1);
   });
 });

@@ -605,7 +605,7 @@ describe("DT-20261120-social listed rates and funding", () => {
       execution_funding_applied: true, reserve_points: 752, max_charge_points: 207,
     });
     const facts = priceFactsOf(card);
-    expect(facts.facts[0]).toEqual({ labelAr: "سعر الوحدة قبل الحد الأدنى", valueAr: "حوالي ١٠٣٫٤ نقطة لكل ١٠٠ تعليق" });
+    expect(facts.facts[0]).toEqual({ labelAr: "سعر الوحدة", valueAr: "حوالي ١٠٣٫٤ نقطة لكل ١٠٠ تعليق" });
     const explain = priceExplainOf(card);
     expect(explain).toContain("الحجز المؤقت ٧٥٢ نقطة لتغطية جمع العدد المخطط. أقصى سعر للتسليم الكامل ٢٠٧ نقطة، ويُحرَّر ما لا يُستخدم من الحجز.");
     for (const text of [...facts.facts.flatMap(({ labelAr, valueAr }) => [labelAr, valueAr]), ...explain]) {
@@ -631,11 +631,11 @@ describe("DT-20261120-social listed rates and funding", () => {
   });
 
   it.each([
-    { id: "youtube-comments", rows: 300, noun: "تعليق", full: 200 },
-    { id: "tiktok-comments", rows: 300, noun: "تعليق", full: 200 },
-    { id: "facebook-posts", rows: 50, noun: "منشور", full: 200 },
-    { id: "youtube-videos", rows: 20, noun: "فيديو", full: 200 },
-  ])("preserves the full-delivery minimum at the $id public rate", ({ id, rows, noun, full }) => {
+    { id: "youtube-comments", rows: 300, noun: "تعليق", full: 83 },
+    { id: "tiktok-comments", rows: 300, noun: "تعليق", full: 83 },
+    { id: "facebook-posts", rows: 50, noun: "منشور", full: 173 },
+    { id: "youtube-videos", rows: 20, noun: "فيديو", full: 100 },
+  ])("charges the listed price of a full delivery at the $id public rate, with no minimum (D-0404), and the hold still funds the schedule", ({ id, rows, noun, full }) => {
     const publicRate = buildPriceRows().find((row) => row.id === id)!.unitPricePoints;
     const stage: FundedStageInput = {
       stageKey: "deliver", parentKey: null, rows, costPerRowUsd: 0.002, deliver: true,
@@ -643,7 +643,9 @@ describe("DT-20261120-social listed rates and funding", () => {
       executionFunding: [{ rowsPerPage: 20, callUsdMicro: 2_000, mode: "paged" }],
     };
     const price = priceMissionByCode([stage]);
-    expect(price).toMatchObject({ ruleUnitPoints: publicRate, maxChargePoints: full, reservePoints: full });
+    expect(price).toMatchObject({ ruleUnitPoints: publicRate, maxChargePoints: full, reservePoints: full, minApplied: false });
+    expect(full).toBe(Math.ceil(rows * publicRate));
+    expect(executionBudgetUsd(price.reservePoints)).toBeGreaterThanOrEqual(Math.ceil(rows / 20) * 0.002);
     expect(priceMissionByCode([{ ...stage, costPerRowUsd: 0.004 }])).toMatchObject({
       ruleUnitPoints: publicRate, providerCostUsd: 0.004 * rows,
     });
@@ -656,7 +658,7 @@ describe("DT-20261120-social listed rates and funding", () => {
     expect(priceMissionByCode(stages)).toEqual(priceMissionByCode(unmarked));
   });
 
-  it("quotes a new 20-video job at the listed five-point rate and settles the existing minimum", async () => {
+  it("quotes a new 20-video job at the listed five-point rate and charges 20 x 5 = 100, no minimum (D-0404)", async () => {
     const endpoint = "tikhub.youtube.search.videos";
     const request = "هات ٢٠ فيديو من يوتيوب عن الفلك";
     const modelAnswers: Record<string, unknown> = {
@@ -682,10 +684,10 @@ describe("DT-20261120-social listed rates and funding", () => {
     const result = await replay({ request, planning: [], execution: () => [], answers: [answer, answer], beforeChat: seedFullWallet, deps: (base) => ({ ...base, plannerModel, reviewCall: approvingReview as never }) });
     const publicRate = buildPriceRows().find((row) => row.id === "youtube-videos")!.unitPricePoints;
     expect(result.plannedPlan.price).toMatchObject({
-      ruleUnitPoints: publicRate, unitPricePoints: 10, reservePoints: 200, maxChargePoints: 200,
+      ruleUnitPoints: publicRate, unitPricePoints: 5, reservePoints: 100, maxChargePoints: 100, minApplied: false,
     });
-    expect(result.planView.priceFacts).toContainEqual({ labelAr: "سعر الوحدة قبل الحد الأدنى", valueAr: "٥ نقطة لكل فيديو" });
-    expect(result.mission).toMatchObject({ status: "completed", delivered_units: 20, charged_points: 200 });
+    expect(result.planView.priceFacts).toContainEqual({ labelAr: "سعر الوحدة", valueAr: "٥ نقطة لكل فيديو" });
+    expect(result.mission).toMatchObject({ status: "completed", delivered_units: 20, charged_points: 100 });
     expect((await readWorkbook(result)).getWorksheet("الفيديوهات")?.actualRowCount).toBe(21);
   });
 
@@ -715,7 +717,8 @@ describe("DT-20261120-social listed rates and funding", () => {
   it.each([
     { limit: "wallet", cap: 1000, wallet: 327, option: ["جهّز ٣٦"], phrase: "حتى ٣٦ بحجز مؤقت ٣٢٣ نقطة" },
     { limit: "job cap", cap: 300, wallet: 1000, option: ["جهّز ٣١"], phrase: "حتى ٣١ بحجز مؤقت ٢٩٧ نقطة" },
-    { limit: "minimum", cap: 199, wallet: 1000, option: [], phrase: "اكتب عددًا أقل لنحسب لك الحجز المؤقت." },
+    // D-0404: no minimum, so a cap below the old 200-point minimum no longer blocks every count; a smaller count is offered like any job cap
+    { limit: "cap below the old minimum", cap: 199, wallet: 1000, option: ["جهّز ١٢"], phrase: "حتى ١٢ بحجز مؤقت ١٩٩ نقطة" },
   ])("asks before placing a hold when the $limit cannot fund the schedule", async ({ cap, wallet, option, phrase }) => {
     vi.stubEnv("JOB_MAX_POINTS_CAP", String(cap));
     const { request, plannerModel, page } = thinCommentWorld();

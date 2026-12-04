@@ -9,7 +9,10 @@ import { DEFAULT_MISSION_PRICING_SETTINGS } from "../../src/lib/missionPricing";
  * table throws, and `fetch` is stubbed to throw by the tests that use it: nothing here can reach a provider.
  */
 export const USER = "11111111-1111-4111-8111-111111111111";
+/** The pricing settings of an add-on row STORED before D-0404 (floor 100): most money scenarios here are legacy rows, which keep their floor. */
 export const SETTINGS = { ...DEFAULT_MISSION_PRICING_SETTINGS, minChargePoints: 100 };
+/** A NEW add-on row (D-0404): no floor. */
+export const NEW_SETTINGS = { ...DEFAULT_MISSION_PRICING_SETTINGS, minChargePoints: 0 };
 
 export interface MissionRow { id: string; user_id: string; status: string; plan: any; job_id?: string | null; quote_id?: string | null; reserved_points?: number | null; unit_price_points?: number | null; lease_until?: string | null; error?: string | null; approved_by?: string | null; worker_id?: string | null; [k: string]: unknown }
 
@@ -22,7 +25,7 @@ export function fakeAddonWorld(options: { balance?: number; cap?: number; /** Sh
     tableCalls.push(name);
     if (name === "mission_events") return { insert: async (row: Record<string, unknown>) => { events.push(row); return { error: null }; } };
     // a read-only look at a job (the worker reads its status to tell a released hold from a settled one); nothing else of the money tables is reachable
-    if (name === "jobs") return { select: () => ({ eq: (_k: string, id: string) => ({ maybeSingle: async () => { const j = money.jobs.get(id); return { data: j ? { status: j.status, charged_credits: j.charged_credits, reserved_credits: j.reserved_credits } : null, error: null }; } }) }) };
+    if (name === "jobs") return { select: () => ({ eq: (_k: string, id: string) => ({ maybeSingle: async () => { const j = money.jobs.get(id); return { data: j ? { status: j.status, charged_credits: j.charged_credits, reserved_credits: j.reserved_credits, error_message: j.error_message ?? null } : null, error: null }; } }) }) };
     // the ledger rows of one job, read only (the approval route proves «nothing was held» from it before it clears an approval mark)
     if (name === "credit_ledger") return { select: () => ({ eq: (_k: string, id: string) => Promise.resolve({ data: money.ledger.filter((l) => l.job_id === id).map((l) => ({ id: l.id, delta: l.delta, type: l.type })), error: null }) }) };
     if (name !== "missions") throw new Error(`a table was touched by hand: ${name}`);
@@ -55,14 +58,14 @@ export function fakeAddonWorld(options: { balance?: number; cap?: number; /** Sh
 }
 
 /** An edit's pricing inputs, priced by the very function normal missions use (no provider call). */
-export function editPricing(requested: number, costPerRowUsd: number): AddonPricing {
-  const price = priceMissionByCode([{ rows: requested, costPerRowUsd, deliver: true, codeOnly: true }], { settings: SETTINGS });
-  return { requested, costPerRowUsd, settings: SETTINGS, estimatePoints: price.maxChargePoints, holdPoints: price.reservePoints };
+export function editPricing(requested: number, costPerRowUsd: number, settings: typeof SETTINGS = SETTINGS): AddonPricing {
+  const price = priceMissionByCode([{ rows: requested, costPerRowUsd, deliver: true, codeOnly: true }], { settings });
+  return { requested, costPerRowUsd, settings, estimatePoints: price.maxChargePoints, holdPoints: price.reservePoints };
 }
-/** A review's pricing: exact, held as is. */
-export function reviewPricing(cells: number): AddonPricing {
-  const p = Math.max(100, Math.ceil(cells / 100));
-  return { requested: 1, cells, settings: SETTINGS, estimatePoints: p, holdPoints: p };
+/** A review's pricing: exact, held as is (at least the stored floor: 100 legacy, 0 new). */
+export function reviewPricing(cells: number, settings: typeof SETTINGS = SETTINGS): AddonPricing {
+  const p = Math.max(settings.minChargePoints, Math.ceil(cells / 100));
+  return { requested: 1, cells, settings, estimatePoints: p, holdPoints: p };
 }
 
 export function addonRowOf(input: { of?: string; baseVersion?: number; attempt?: number; kind?: "review" | "review_fix" | "edit"; pricing?: AddonPricing; status?: string; userId?: string }): MissionRow {

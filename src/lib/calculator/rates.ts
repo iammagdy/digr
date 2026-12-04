@@ -15,7 +15,6 @@ import { SCOPE_BY_KEY, rowTitleAr } from "./copy";
 import {
   egpOf,
   largestFitting,
-  minRequests,
   type CalculatorContext,
   type CalculatorExampleRow,
 } from "./math";
@@ -44,14 +43,12 @@ export interface CalculatorValueRowPayload {
 export interface CalculatorPresetPayload {
   points: number;
   egp: number;
-  minRequests: number | null;
   counts: Record<string, number>;
 }
 
 export interface CalculatorValuePayload {
   cv: number;
   minTopupPoints: number;
-  minChargePoints: number;
   capPoints: number;
   ceilingRows: number;
   rows: CalculatorValueRowPayload[];
@@ -144,7 +141,6 @@ export function buildCalculatorValuePayload(loaded: LoadedCalculatorRates): Calc
     return {
       points,
       egp: egpOf(points, ctx.cv),
-      minRequests: minRequests(points, ctx.settings.minChargePoints, ctx.capPoints),
       counts,
     };
   });
@@ -152,7 +148,6 @@ export function buildCalculatorValuePayload(loaded: LoadedCalculatorRates): Calc
   return {
     cv: ctx.cv,
     minTopupPoints: ctx.minTopupPoints,
-    minChargePoints: ctx.settings.minChargePoints,
     capPoints: ctx.capPoints,
     ceilingRows: ctx.ceilingRows,
     rows: safeRows,

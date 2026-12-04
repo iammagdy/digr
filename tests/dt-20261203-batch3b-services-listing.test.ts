@@ -88,7 +88,7 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
       if (firstParser >= 0) expect(names.slice(firstParser).every((n) => parserPlatforms.has(n)), "parser platforms last").toBe(true);
     }
     const vb = getSellableCatalogView(b).groups.flatMap((g) => g.items.map((i) => JSON.stringify([g.id, i])));
-    const vl = getSellableCatalogView(l).groups.flatMap((g) => g.items.filter((i) => i.pricingUnitLabelAr === undefined || !i.pricingUnitLabelAr.startsWith("الحد الأدنى للطلب")).map((i) => JSON.stringify([g.id, i])));
+    const vl = getSellableCatalogView(l).groups.flatMap((g) => g.items.filter((i) => i.pricingUnitLabelAr === undefined || !i.pricingUnitLabelAr.startsWith("أصغر طلب بحد أقصى")).map((i) => JSON.stringify([g.id, i])));
     expect(vl).toEqual(vb);
   });
 
@@ -139,7 +139,7 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
 
   it("L5 Arabic only on the page: names, explanations, platform names and the price label carry no Latin letter, no provider name and pass the customer-text check", () => {
     const view = getSellableCatalogView(live());
-    const items = view.groups.flatMap((g) => g.items).filter((i) => i.pricingUnitLabelAr?.startsWith("الحد الأدنى للطلب"));
+    const items = view.groups.flatMap((g) => g.items).filter((i) => i.pricingUnitLabelAr?.startsWith("أصغر طلب بحد أقصى"));
     expect(items.length).toBe(4);
     for (const i of items) for (const t of [i.titleAr, i.summaryAr, i.pricingUnitLabelAr!, i.sampleQueryAr]) {
       expect(t, t).not.toMatch(/[A-Za-z]/);
@@ -158,19 +158,20 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
     for (const p of listed()) {
       const fromCard = priceMissionByCode([{ rows: 1, deliver: true, costPerRowUsd: usdPerRowOfParser(p) }], { settings: DEFAULT_MISSION_PRICING_SETTINGS });
       expect(parserRequestPoints(p), p.id).toBe(fromCard.maxChargePoints);
-      expect(fromCard.minApplied, `${p.id}: the smallest request is the minimum charge`).toBe(true);
+      expect(fromCard.minApplied, `${p.id}: no minimum (D-0404), the smallest request is its own price`).toBe(false);
       const svc = live().sectors.flatMap((s) => s.platforms).find((x) => x.slug === p.platform)!.services.find((x) => x.nameAr === p.listing.nameAr)!;
       expect(svc.startingRequestPoints).toBe(fromCard.maxChargePoints);
       expect(svc.startingUnitPoints, "a service never carries both prices").toBeUndefined();
       const item = view.groups.flatMap((g) => g.items).find((i) => i.titleAr === p.listing.nameAr)!;
-      expect(item.pricingUnitLabelAr).toBe(`الحد الأدنى للطلب ${toAr(fromCard.maxChargePoints)} نقطة`);
+      expect(item.pricingUnitLabelAr).toBe(`أصغر طلب بحد أقصى ${toAr(fromCard.maxChargePoints)} نقطة`);
       // THE CARD: the real planning path (scripted model, no live call) prices the same request; its card price is the number on /services
       const { result } = await runThrough(p, { contextdev: true });
       expect(result.kind, `${p.id} planned`).toBe("plan");
       if (result.kind !== "plan") continue;
       const price = (result.plan as { price: { maxChargePoints: number; minChargePoints: number; minApplied: boolean } }).price;
-      expect(price.minApplied, `${p.id} card shows the minimum`).toBe(true);
-      expect(price.maxChargePoints, `${p.id} card price == /services line`).toBe(svc.startingRequestPoints);
+      expect(price.minApplied, `${p.id} no minimum on the card (D-0404)`).toBe(false);
+      // D-0404: no minimum, so the 5-row card is no longer the same number as the 1-row line (both were the 200 minimum before). The /services line (the 1-row request) is never dearer than the 5-row card
+      expect(svc.startingRequestPoints!, `${p.id} /services line <= card`).toBeLessThanOrEqual(price.maxChargePoints);
       expect(price.minChargePoints).toBe(DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints);
     }
   });

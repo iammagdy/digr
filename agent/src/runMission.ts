@@ -62,7 +62,7 @@ import { createLiveWriter, liveSheetOn, writeDoneSnapshotSafely } from "./stage2
 import { mirrorLegacyFiles } from "./items/mirror";
 import { runEngine } from "./engine/run";
 import { isAgentSourceId } from "../../src/lib/agentMission/sources";
-import { createSourceGateway, stageDispatchOf, stageScopeOf, verifiedCallMaxUsdOf } from "./engine/sourceGateway";
+import { createSourceGateway, executionGatewayLimitsOf, stageDispatchOf, stageScopeOf, verifiedCallMaxUsdOf } from "./engine/sourceGateway";
 import { readPlatformFlagsOf, readRedesignFlags } from "../../src/lib/agentMission/redesignFlags";
 import { CLARIFY_OPTIONS_AR, CLARIFY_QUESTION_AR, PLATFORM_OPTIONS_AR, PLATFORM_QUESTION_AR, UNCLEAR_END_AR, legacyRouteOf, platformOptionOf, withPlatformChoice } from "../../src/lib/agentMission/platformQuestion";
 import { askedTextOf, buildRequestContract, platformsNamedIn } from "../../src/lib/agentMission/requestContract";
@@ -1661,9 +1661,12 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
   if (fundedRecipe) providerExposure.enableFunded();
   const budget = providerExposure.budget(executionBudgetUsd(reserve));
   counter.seq = Math.max(counter.seq, providerExposure.lastSequence, planningJournal.lastSequence);
-  const gateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: mission.job_id, phase: "execution", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, ...spendGateOf(deps, mission.id) });
+  // D-0430 / R-P0-4 (DT-20261203-no-minimum FIX 1): a plan sold as provider-free calls only the free sources its stored plan proves, and no direct web source
+  const freeLimits = executionGatewayLimitsOf(plan, deps.catalog);
+  const freeScope = freeLimits.onlyEndpointIds ?? null;
+  const gateway = createGateway({ ...freeLimits, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: mission.job_id, phase: "execution", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, ...spendGateOf(deps, mission.id) });
   const webAvailable = deps.providerKey ? await resolveWebAvailability(deps.providerKey) : NO_WEB;
-  const web = deps.providerKey && anyWebAvailable(webAvailable) ? providerExposure.web(createWebGateway({ store, missionId: mission.id, jobId: mission.job_id, phase: "execution", budget, recorder: providerExposure.recorder(deps.recorder), providerKey: deps.providerKey, webAvailable, fetchFn: deps.fetchFn, ownsPhase: providerExposure.ownsPhase, counter, pageReuse: executionPageReuse(mission, plan, () => items), ...spendGateOf(deps, mission.id) })) : undefined;
+  const web = !freeScope && deps.providerKey && anyWebAvailable(webAvailable) ? providerExposure.web(createWebGateway({ store, missionId: mission.id, jobId: mission.job_id, phase: "execution", budget, recorder: providerExposure.recorder(deps.recorder), providerKey: deps.providerKey, webAvailable, fetchFn: deps.fetchFn, ownsPhase: providerExposure.ownsPhase, counter, pageReuse: executionPageReuse(mission, plan, () => items), ...spendGateOf(deps, mission.id) })) : undefined;
   const state = newRunState(await lastOut(store, mission.id));
   // THE REVIEW of uncertain rows: a small model request per batch, within 20% of the mission's revenue (rows beyond it are not delivered and not charged); its tokens and cost are counted from the API's own answer
   const reviewBudgetUsd = plan.price.reviewBudgetUsd ?? reviewBudgetUsdFor(plan.price.maxChargePoints);

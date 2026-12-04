@@ -9,6 +9,8 @@ import { runAddon, runAddonSafely } from "../agent/src/stage4/runAddon";
 import { abortActiveRuns } from "../agent/src/sessions";
 import { ADDON_DONE_AR } from "../agent/src/stage4/addonText";
 import { checkAddonLedger } from "./helpers/addonWorld";
+import { addonQuotedUnitPoints, addonSettings } from "../src/lib/agentMission/addonSettlement";
+import { chargeForDelivered } from "../src/lib/agentMission/price";
 import { COMMENTS_SHEET, LOOKUP_COST_USD, LOOKUP_ENDPOINT, M12, VIDEOS_SHEET, addonRunWorld, nicknameAnswer, type Answers } from "./helpers/addonRunWorld";
 
 /**
@@ -34,8 +36,11 @@ async function commentsEdit(w: World, over: { rowIds?: string[]; tools?: Array<t
   const request: AddonRequest = { kind: "edit", edit: { kind: "add_column", sheet: COMMENTS_SHEET, titleAr: "اسم القناة", rowIds, reread: { tools: over.tools ?? [TOOL] } } };
   return w.createApproved({ kind: "edit", request, pricing: card.pricing });
 }
-/** The charge by the formula, worked here independently of the code under test. */
-const chargeBy = (real: number, filled: number, requested: number, hold: number) => Math.min(hold, Math.max(Math.ceil(Math.round(real * 1_000_000) * 5500 / 1_000_000 - 1e-9), Math.ceil((100 * filled) / requested)));
+/**
+ * The charge by the formula of a NEW add-on (no floor, D-0404): the real cost times 5,500, never above the hold, never above the quoted unit times the cells DELIVERED (the delivered cap). `perRowUsd` is the card's chain cost
+ * per row (the quoted unit is recomputed from it by the one pricing function).
+ */
+const chargeBy = (real: number, filled: number, requested: number, hold: number, perRowUsd = LOOKUP_COST_USD) => Math.min(hold, Math.ceil(Math.round(real * 1_000_000) * 5500 / 1_000_000 - 1e-9), chargeForDelivered(filled, addonQuotedUnitPoints({ requested, costPerRowUsd: perRowUsd, settings: addonSettings() })));
 
 describe("an edit that adds a column to the comments of M12 (60 rows, a fake provider)", () => {
   it("res -R, rel +R, chg -C; v2 published once, v1 unchanged; the balance moved by exactly -C; every call inside the add-on's budget", async () => {
@@ -134,12 +139,12 @@ describe("an edit that adds a column to the comments of M12 (60 rows, a fake pro
     const at = sheet.headers.indexOf("اسم القناة");
     expect(sheet.rows.filter((r) => r.cells[at] === "قناة بديلة")).toHaveLength(5);
     expect(sheet.rows.filter((r) => r.cells[at] === EDIT_NOT_SEARCHED_AR)).toHaveLength(55);
-    const C = chargeBy(spent(w), 5, 5, a.hold);
+    const C = chargeBy(spent(w), 5, 5, a.hold, 0.002);
     expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: C })).toEqual([]);
   });
 });
 
-describe("edits with no provider call still pay the 100-point minimum (decision D12): no free path", () => {
+describe("edits with no provider call cost nothing (D-0404, no minimum; replaces D12): a free delivery, the version published, the hold back whole", () => {
   const cases: Array<[string, (w: World) => AddonRequest, number]> = [
     ["a rename", () => ({ kind: "edit", edit: { kind: "rename_column", sheet: COMMENTS_SHEET, from: "نص التعليق", to: "محتوى التعليق" } }), 1],
     ["cells the customer typed", (w) => ({ kind: "edit", edit: { kind: "set_cells", sheet: COMMENTS_SHEET, cells: w.idsOf(COMMENTS_SHEET).slice(0, 3).map((rowId) => ({ rowId, column: "نص التعليق", value: "نص كتبه العميل" })) } }), 3],
@@ -150,13 +155,14 @@ describe("edits with no provider call still pay the 100-point minimum (decision 
       const card = editCard({ kind: "edit", units, tools: [] });
       if (!card.ok) throw new Error("no card");
       const a = await w.createApproved({ kind: "edit", request: request(w), pricing: card.pricing });
-      expect(a.hold).toBe(100);
+      expect(a.hold).toBe(card.holdPoints);
       await runAddonSafely(w.deps, a.row);
       expect(w.call).not.toHaveBeenCalled();
-      expect(checkAddonLedger(w.money, a.jobId, { reserved: 100, charged: 100 })).toEqual([]);
-      expect(w.money.balance()).toBe(BALANCE - 100);
+      expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: "none" })).toEqual([]);
+      expect(w.money.balance()).toBe(BALANCE);
       expect(w.versionFiles()).toEqual([`${M12}/versions/v0001.json`, `${M12}/versions/v0002.json`]);
-      expect(w.rowOf(a.id)).toMatchObject({ status: "completed", charged_points: 100 });
+      expect(w.rowOf(a.id)).toMatchObject({ status: "completed", charged_points: 0 });
+      expect(said(w, a.id)).toEqual([ADDON_DONE_AR.versionFree(2)]);
     });
   }
   it("the new version holds the rename, and the typed cells, as the customer asked", async () => {
@@ -175,9 +181,12 @@ describe("edits with no provider call still pay the 100-point minimum (decision 
     if (!card.ok) throw new Error("no card");
     const a = await w.createApproved({ kind: "edit", pricing: card.pricing, request: { kind: "edit", edit: { kind: "rename_column", sheet: COMMENTS_SHEET, from: "عمود غير موجود", to: "جديد" } } });
     await runAddonSafely(w.deps, a.row);
-    expect(checkAddonLedger(w.money, a.jobId, { reserved: 100, charged: "none" })).toEqual([]);
+    expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: "none" })).toEqual([]);
     expect(w.versionFiles()).toEqual([`${M12}/versions/v0001.json`]);
     expect(said(w, a.id)).toContain(ADDON_DONE_AR.nothingFound);
+    // B8: a genuine empty result is released with the ordinary reason (never the free-delivery one) and ends unserved
+    expect(w.money.jobs.get(a.jobId)!.error_message).toBe("لم يُسلَّم شيء من هذا الطلب، فعاد الحجز كاملًا.");
+    expect(w.rowOf(a.id)).toMatchObject({ status: "unserved", charged_points: 0 });
   });
 });
 
@@ -224,9 +233,9 @@ describe("a provider that charges MORE than its estimate", () => {
       const row = w.money.jobs.get(a.jobId)!;
       expect(row.charged_credits).toBeLessThanOrEqual(a.hold);
       expect(w.call.mock.calls.length).toBeLessThan(60);
-      // the overshoot of the last call is the platform's: the charge is clipped at the hold
+      // the overshoot of the last call is the platform's: the charge is clipped at the hold and at the quoted price of the cells delivered
       expect(checkAddonLedger(w.money, a.jobId, { reserved: a.hold, charged: row.charged_credits! })).toEqual([]);
-      expect(row.charged_credits).toBe(a.hold);
+      expect(row.charged_credits).toBe(chargeBy(spent(w), Number(w.rowOf(a.id).delivered_units), 60, a.hold));
     }
   });
 });

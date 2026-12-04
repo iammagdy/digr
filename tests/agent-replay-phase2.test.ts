@@ -258,7 +258,7 @@ describe("a 300-tweet mission paged by ONE tool call", () => {
     assertReplayInvariants(r, { expectDelivered: 300 });
     expect(r.executionDriver.results.map((x) => x.tool)).toEqual(["collect_pages", "run_code", "save_rows", "finish"]);
     expect(r.executionDriver.results[0].result).toMatchObject({ ok: true, pages: 15, unique_rows: 300, stopped_because: "target_reached" });
-    expect(r.mission.charged_points).toBe(200); // (was 62: provider cost alone) the one pricing rule: 300 tweets cost less than the 200-point minimum
+    expect(r.mission.charged_points).toBe(134); // (was 62: provider cost alone, then the 200-point minimum until D-0404) the one pricing rule, no minimum
     // the panel got the paging progress and the save
     expect(r.store.events.filter((e) => e.counts?.pages).length).toBe(15);
     expect(r.finalView.steps.map((s) => s.state)).toEqual(["done", "done"]);

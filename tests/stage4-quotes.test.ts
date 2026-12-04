@@ -6,13 +6,13 @@ import { EDIT_MIN_POINTS, REVIEW_MIN_POINTS, editQuote, quoteLineAr, reviewQuote
 import { checkCustomerText } from "../src/lib/agentMission/text";
 
 /**
- * STAGE 4 (docs/STAGE-4.md), THE PRICES SHOWN BY CODE (display only, never a charge): the review is 1 point per 100 cells, at least 100; an edit after delivery is the real cost times the
- * markup, at least 100 (our own mistake is not free). These functions are not reachable from any money path (an import-graph check over the sources).
+ * STAGE 4 (docs/STAGE-4.md), THE PRICES SHOWN BY CODE (display only, never a charge): the review is 1 point per 100 cells; an edit after delivery is the real cost times the
+ * markup (our own mistake is not free). No minimum (D-0404, DT-20261203-no-minimum): the price shown is what the work costs. These functions are not reachable from any money path (an import-graph check over the sources).
  */
 describe("the review's price", () => {
-  it("1 point per 100 cells, rounded up, never below 100", () => {
-    expect(REVIEW_MIN_POINTS).toBe(100);
-    expect([0, 1, 100, 9_999, 10_000, 10_001, 25_000, 1_000_000].map(reviewQuote)).toEqual([100, 100, 100, 100, 100, 101, 250, 10_000]);
+  it("1 point per 100 cells, rounded up, no minimum (D-0404)", () => {
+    expect(REVIEW_MIN_POINTS).toBe(0);
+    expect([0, 1, 100, 101, 9_999, 10_000, 10_001, 25_000, 1_000_000].map(reviewQuote)).toEqual([0, 1, 1, 2, 100, 100, 101, 250, 10_000]);
   });
   it("a count that is not a whole number of cells is refused", () => {
     for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => reviewQuote(bad)).toThrow();
@@ -20,18 +20,19 @@ describe("the review's price", () => {
 });
 
 describe("the edit's price", () => {
-  it("the real cost (USD) times the markup in points, rounded up, never below 100; with the default settings 1 USD is 5,500 points", () => {
-    expect(EDIT_MIN_POINTS).toBe(100);
+  it("the real cost (USD) times the markup in points, rounded up, no minimum (D-0404); with the default settings 1 USD is 5,500 points", () => {
+    expect(EDIT_MIN_POINTS).toBe(0);
     expect(pointsPerCostUsd()).toBe(5500);
-    expect(editQuote(0)).toBe(100);
-    expect(editQuote(0.01)).toBe(100);
+    expect(editQuote(0)).toBe(0);
+    expect(editQuote(0.000001)).toBe(1);
+    expect(editQuote(0.01)).toBe(55);
     expect(editQuote(0.02)).toBe(110);
     expect(editQuote(1)).toBe(5500);
     expect(editQuote(1, { markup: 20, minChargePoints: 200 })).toBe(11_000);
   });
   it("there is no free path: the function takes no reason, so an edit that fixes our own mistake is priced the same", () => {
     expect(editQuote.length).toBeLessThanOrEqual(2);
-    expect(editQuote(0)).toBeGreaterThanOrEqual(100);
+    expect(editQuote(0.01)).toBe(55);
   });
   it("a cost that is not a real number is refused", () => {
     for (const bad of [-0.01, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => editQuote(bad)).toThrow();

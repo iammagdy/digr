@@ -190,7 +190,10 @@ describe("approval: refusals write nothing", () => {
       make((a) => { a.pricing.requested = 41; }),
       make((a) => { a.newVersion = 5; }),
       make((a) => { a.pricing.settings = { ...a.pricing.settings, markup: 1 }; }),
-      make((a) => { a.pricing.settings = { ...a.pricing.settings, minChargePoints: 0 }; }),
+      // D-0404: a stored floor is 100 (an add-on quoted before the change) or 0 (after); any other floor is refused, and a known floor that does not give the stored price is refused too
+      make((a) => { a.pricing.settings = { ...a.pricing.settings, minChargePoints: 50 }; }),
+      make((a) => { a.pricing.settings = { ...a.pricing.settings, minChargePoints: 200 }; }),
+      (() => { const r = addonRowOf({ pricing: editPricing(1, 0.0001) }); r.plan.addon.pricing.settings = { ...r.plan.addon.pricing.settings, minChargePoints: 0 }; return r; })(),
       (() => { const r = addonRowOf({}); (r as any).id = "msn_00000000000000000000"; return r; })(),
       make((a) => { a.attempt = 2; }),
     ];

@@ -5,13 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import Calculator from "../src/components/calculator/Calculator";
 import { unitNounBySingular } from "../src/lib/agentMission/itemNoun";
 import type { CalculatorValuePayload } from "../src/lib/calculator/rates";
-import { CALC_FOOTER_HONEST_LINE, CATALOG_EMPTY, MIN_UNAVAILABLE_LINE, ROW_MIN_REQUESTS_LABEL, minTopupAr } from "../src/lib/calculator/copy";
+import { CALC_FOOTER_HONEST_LINE, CATALOG_EMPTY, minTopupAr } from "../src/lib/calculator/copy";
 import PublicCalculatorPage from "../src/app/calculator/page";
 
 const FIXTURE_RATES: CalculatorValuePayload = {
   cv: 0.1,
   minTopupPoints: 1000,
-  minChargePoints: 200,
   capPoints: 25000,
   ceilingRows: 5000,
   rows: [
@@ -19,8 +18,8 @@ const FIXTURE_RATES: CalculatorValuePayload = {
     { id: "companies", labelAr: "شركات", scopeAr: "ببياناتها المتاحة", noun: unitNounBySingular("شركة")! },
   ],
   presets: [
-    { points: 1000, egp: 100, minRequests: 5, counts: { news: 1127, companies: 161 } },
-    { points: 2500, egp: 250, minRequests: 12, counts: { news: 2970, companies: 424 } },
+    { points: 1000, egp: 100, counts: { news: 1127, companies: 161 } },
+    { points: 2500, egp: 250, counts: { news: 2970, companies: 424 } },
   ],
 };
 
@@ -60,28 +59,13 @@ describe("DT-20261202-calc-value UI (M5, M6, C1, N-C, N-D, MU18-20, MU23, MU25-2
     expect(defaultHtml).toContain('href="/register"');
   });
 
-  it("MU25 & MU26 (P0-2): minChargePoints=0 hides min-requests row without refusal line and keeps priced rows; minChargePoints>capPoints shows MIN_UNAVAILABLE_LINE with no price", () => {
-    const zeroMin: CalculatorValuePayload = {
-      ...FIXTURE_RATES,
-      minChargePoints: 0,
-      presets: FIXTURE_RATES.presets.map((p) => ({ ...p, minRequests: null })),
-    };
-    const zeroHtml = renderToStaticMarkup(createElement(Calculator, { initialRates: zeroMin }));
-    expect(zeroHtml).not.toContain(ROW_MIN_REQUESTS_LABEL);
-    expect(zeroHtml).not.toContain(MIN_UNAVAILABLE_LINE);
-    expect(zeroHtml).toContain("أخبار");
-    expect(zeroHtml).toContain("شركات");
-
-    const overCapMin: CalculatorValuePayload = {
-      ...FIXTURE_RATES,
-      minChargePoints: 200,
-      capPoints: 150,
-      presets: FIXTURE_RATES.presets.map((p) => ({ ...p, minRequests: null })),
-    };
-    const overHtml = renderToStaticMarkup(createElement(Calculator, { initialRates: overCapMin }));
-    expect(overHtml).not.toContain(ROW_MIN_REQUESTS_LABEL);
-    expect(overHtml).toContain(MIN_UNAVAILABLE_LINE);
-    expect(overHtml).not.toContain("أخبار");
+  it("MU25 & MU26 (P0-2, D-0404): the calculator has no minimum-requests row and no refusal line; priced rows stay", () => {
+    const html = renderToStaticMarkup(createElement(Calculator, { initialRates: FIXTURE_RATES }));
+    expect(html).not.toContain("طلبات بالحد الأدنى");
+    expect(html).not.toContain("مفيش طلب متاح بالإعدادات الحالية.");
+    expect(html).not.toContain("أقل طلب يُحسب");
+    expect(html).toContain("أخبار");
+    expect(html).toContain("شركات");
   });
 
   it("C1, N-C, N-D, MU18 & MU20: no old pricing/server-only runtime imports, stale-response guard, retry fallback, and Safari-15-safe closure", () => {

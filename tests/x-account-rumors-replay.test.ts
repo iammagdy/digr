@@ -2217,7 +2217,7 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       expect(r1.scoutSnapshot![0].found).toBe(1);
       expect(r1.scoutSnapshot![0].acceptedIds).toEqual(["1466135018154205187"]);
       expect(r1.question_ar).toContain("تغريدة واحدة");
-      expect(r1.options_ar[0]).toBe("سلّمني الموجود فقط (تغريدة واحدة، والحد الأدنى للطلب ٢٠٠ نقطة)");
+      expect(r1.options_ar[0]).toBe("سلّمني الموجود فقط (تغريدة واحدة، بحد أقصى ٧٢ نقطة)"); // D-0404: no minimum, the price of the found tweet
 
       // Round 2 (Must-pass A2): Customer answers the last scout question -> reuses priorScout without re-probing
       const mockProbeR2 = vi.fn().mockRejectedValue(new Error("Round 2 must not re-probe when priorScout is restored on accepts_available"));
@@ -2271,8 +2271,9 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       const stage = r2.plan.stages[0];
       expect(stage.planned_rows).toBe(1);
       expect((stage.relevance as any)?.accepted_ids).toEqual(["1466135018154205187"]);
-      expect(r2.plan.price.reservePoints).toBe(200);
-      expect(r2.plan.price.maxChargePoints).toBe(200);
+      // D-0404: the rule's price of one tweet (both were the 200 minimum)
+      expect(r2.plan.price.reservePoints).toBe(83);
+      expect(r2.plan.price.maxChargePoints).toBe(72);
 
       // Counter-case A2 (r11 update): r11 removes topic-text from snapshot match (the guard against truly new
       // requests is in run.ts: no answer_text → priorScoutForTurn = undefined, so priorScout is never passed).
@@ -2434,8 +2435,8 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
         access,
       );
       expect(factsOne[0].kind).toBe("take_found");
-      expect(factsOne[0].max_price_points).toBe(200);
-      expect(factsOne[0].label_ar).toBe("سلّمني الموجود فقط (تغريدة واحدة، والحد الأدنى للطلب ٢٠٠ نقطة)");
+      expect(factsOne[0].max_price_points).toBe(72); // D-0404: no minimum (it was 200)
+      expect(factsOne[0].label_ar).toBe("سلّمني الموجود فقط (تغريدة واحدة، بحد أقصى ٧٢ نقطة)");
     });
 
     it("Must-Pass 3 (Amendment A3 & Per-Route Honesty): one price source matching assemblePlan for found = 1 and found above minimum, zero 0.0005 fallback, and distinct per-route adds ~N vs up to N", () => {
@@ -2488,8 +2489,9 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       );
       const take1 = facts1.find((f) => f.kind === "take_found")!;
       expect(take1.max_price_points).toBe(card1.price.maxChargePoints);
-      expect(take1.max_price_points).toBe(card1.price.reservePoints);
-      expect(take1.max_price_points).toBe(200);
+      // D-0404: no minimum, so the hold keeps its 15% margin over the most that is charged (both were the 200 minimum)
+      expect(take1.max_price_points).toBe(72);
+      expect(card1.price.reservePoints).toBe(83);
 
       // A3 Case 2 (Counter-case): found = 1500 (above 200-pt minimum) -> option max_price_points == card maxChargePoints == card reservePoints > 200
       const builtAboveMin = makeBuiltStep(1500);
@@ -2658,8 +2660,8 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       if (r1.kind !== "question") throw new Error("Expected question in Turn 1");
       expect(r1.scout).toBe(true);
       expect(r1.question_ar).toContain("تغريدتين");
-      // take_found option contains count (2 / تغريدتين) and 200 minimum fee
-      expect(r1.options_ar[0]).toContain("سلّمني الموجود فقط (تغريدتين، والحد الأدنى للطلب ٢٠٠ نقطة)");
+      // take_found option contains count (2 / تغريدتين) and its most price (no minimum since D-0404; it was the 200 minimum fee)
+      expect(r1.options_ar[0]).toContain("سلّمني الموجود فقط (تغريدتين، بحد أقصى ٧٤ نقطة)");
       // Web widening option must use news/article noun ("مقالات"), never tweets ("تغريدات")
       expect(r1.options_ar[2]).toContain("مقالات");
       expect(r1.options_ar[2]).not.toContain("تغريدة");
@@ -2728,9 +2730,9 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       expect(r2.plan.stages[0].expected_rows).toBe(2);
       expect(r2.plan.stages[0].planned_rows).toBe(2);
 
-      // CARD MAX == OPTION PRICE == HOLD == 200 PTS
-      expect(r2.plan.price.maxChargePoints).toBe(200);
-      expect(r2.plan.price.reservePoints).toBe(200);
+      // CARD MAX == OPTION PRICE (74 PTS); the hold keeps its 15% margin (85); both were the 200 minimum before D-0404
+      expect(r2.plan.price.maxChargePoints).toBe(74);
+      expect(r2.plan.price.reservePoints).toBe(85);
 
       // Snapshot is used ONCE and then cleared from store
       const stateTurn2 = JSON.parse((await store.getFile(missionId, "state/llm_planner.json"))!);
@@ -3067,8 +3069,8 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       expect(r2.plan.stages[0].expected_rows).toBe(2);
       expect(r2.plan.stages[0].planned_rows).toBe(2);
       // Price parity
-      expect(r2.plan.price.maxChargePoints).toBe(200);
-      expect(r2.plan.price.reservePoints).toBe(200);
+      expect(r2.plan.price.maxChargePoints).toBe(74); // D-0404: the rule's price (both were the 200 minimum)
+      expect(r2.plan.price.reservePoints).toBe(85);
 
       // Snapshot cleared after use
       const stateTurn2 = JSON.parse((await store.getFile(missionId, "state/llm_planner.json"))!);

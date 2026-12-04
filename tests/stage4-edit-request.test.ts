@@ -112,7 +112,7 @@ describe("the quote: server-priced, read-only, shows what will change", () => {
     const { quote: q } = await res.json();
     expect(q).toEqual({ state: "offer", version: 1, newVersion: 2, change: { kind: "rename_column", sheet: SHEET, from: "الهاتف", to: "رقم الموبايل" }, units: 1, ...priceOf(1) });
     expect(q.holdPoints).toBeGreaterThanOrEqual(q.estimatePoints);
-    expect(q.holdPoints).toBeGreaterThanOrEqual(100);
+    expect(q.holdPoints).toBeGreaterThan(0); // no minimum (D-0404): a rename holds the one-row price of the model's work
     expect(w.log).toEqual([]); // nothing was written
   });
   it("selected cells the customer typed: the item numbers are resolved on the server; the view names the count and the columns, never an item id", async () => {

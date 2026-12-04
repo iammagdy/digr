@@ -6,7 +6,6 @@ import {
   holdOf,
   largestFitting,
   maxAllowed,
-  minRequests,
   packageFor,
   pointsOf,
   priceFor,
@@ -67,7 +66,8 @@ describe("DT-20261202-calc-value math (M1, M3, M4, D4, MU3..MU6, MU10, MU11, MU1
   });
 
   it("M2 & MU6: binary search satisfies hold(N) <= P < hold(N+1) and handles 0 points", () => {
-    expect(holdOf(newsRow, 20, CTX)).toBe(200);
+    // D-0404 (DT-20261203-no-minimum): no minimum any more; 20 news hold their own 15% buffer (99), not the old 200.
+    expect(holdOf(newsRow, 20, CTX)).toBe(99);
     expect(largestFitting(newsRow, 0, CTX)).toBe(0);
     expect(largestFitting(fbRow, 0, CTX)).toBe(0);
     for (const p of [1_000, 2_500, 5_000, 10_000]) {
@@ -79,9 +79,9 @@ describe("DT-20261202-calc-value math (M1, M3, M4, D4, MU3..MU6, MU10, MU11, MU1
     expect(largestFitting(ytVideosRow, 1_000, CTX)).toBe(200);
   });
 
-  it("M3 & MU3: 20 news -> reserve 200, max 200 (min applied); 200 news -> reserve 246, max 214", () => {
+  it("M3 & MU3: 20 news -> reserve 99, max 86 (no minimum, D-0404); 200 news -> reserve 246, max 214", () => {
     const p20 = priceFor(newsRow, 20, CTX);
-    expect(p20).toMatchObject({ reservePoints: 200, maxChargePoints: 200, overCap: false, aboveCeiling: false });
+    expect(p20).toMatchObject({ reservePoints: 99, maxChargePoints: 86, overCap: false, aboveCeiling: false });
     const p200 = priceFor(newsRow, 200, CTX);
     expect(p200).toMatchObject({ reservePoints: 246, maxChargePoints: 214, overCap: false, aboveCeiling: false });
   });
@@ -114,17 +114,6 @@ describe("DT-20261202-calc-value math (M1, M3, M4, D4, MU3..MU6, MU10, MU11, MU1
     // Low cap (150) on news @20 -> overCap true
     const lowCapCtx = { ...CTX, settings: { markup: 10, minChargePoints: 200 }, capPoints: 150 };
     expect(priceFor(newsRow, 20, lowCapCtx).overCap).toBe(true);
-  });
-
-  it("D4 (P0-2) & MU13, MU25, MU26: minRequests guard", () => {
-    expect(minRequests(1_100, 200, 25_000)).toBe(5);
-    expect(minRequests(1_000, 200, 25_000)).toBe(5);
-    expect(minRequests(2_500, 200, 25_000)).toBe(12);
-    expect(minRequests(1_000, 0, 25_000)).toBeNull();
-    expect(minRequests(1_000, -5, 25_000)).toBeNull();
-    expect(minRequests(1_000, 300, 200)).toBeNull();
-    expect(minRequests(1_000, Number.NaN, 25_000)).toBeNull();
-    expect(minRequests(-1, 200, 25_000)).toBeNull();
   });
 
   it("listed stage costPerRowUsd cannot move listed price", () => {

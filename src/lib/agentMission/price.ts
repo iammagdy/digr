@@ -1,5 +1,5 @@
 import { unitPricePointsFromCost, UNIT_SCALE, type PricingBasis } from "../recordPricing";
-import { DEFAULT_MISSION_PRICING_SETTINGS, priceByRule, settlementChargeFor, type MissionPricingSettings } from "../missionPricing";
+import { DEFAULT_MISSION_PRICING_SETTINGS, FREE_SOURCE_UNIT_POINTS, priceByRule, settlementChargeFor, type MissionPricingSettings } from "../missionPricing";
 import { effectiveJobPointsCap } from "../jobPointsCap";
 import { holdValueUsd } from "../server/callBudget";
 import { CATALOG_PRICE_REV } from "../treg/priceRev";
@@ -14,7 +14,8 @@ import {
  *
  *   cost per delivered row (USD) = ( provider cost of the rows to collect + estimated model cost, review included ) / delivered matching rows
  *   unit price (points)          = cost per delivered row x markup x 55 / 0.10                   (markup 10 by default; an admin setting)
- *   charge                       = max(minimum, ceil(delivered x unit)) when anything is delivered, else nothing; reserve = max(minimum, ceil(volume x unit x 1.15)); cap 25,000
+ *   charge                       = ceil(delivered x unit) when anything is delivered, else nothing; reserve = ceil(volume x unit x 1.15); cap 25,000 (no minimum on new plans, D-0404; a stored plan keeps its own)
+ *   a PROVIDER-FREE mission (no stage, paid replies included, costs the provider anything) is sold at the sealed `freeSourceUnitPoints` per delivered row instead of a unit computed from the model estimate
  *
  * Integer arithmetic on millionths of a point, so no floating-point drift can make a charge pass a reserve.
  */
@@ -52,6 +53,11 @@ export interface StagePriceInput {
   parentKey?: string | null;
   maxPages?: number;
   executionFunding?: readonly ExecutionFundingRoute[];
+  /**
+   * D-0430 / R-P0-4 (DT-20261203-no-minimum FIX 1): the stage's recipe can run ANOTHER tool (a fallback or alternate of `engine.alternatives`) whose zero cost the plan does not prove (`free_option_ids`,
+   * sealed by code from the catalog and the measured page). Set by `stagePriceInputs`; the stage is then never provider-free, whatever its own tool costs.
+   */
+  unprovenOptions?: true;
 }
 
 export interface ListedMissionRate {
@@ -74,6 +80,11 @@ export interface MissionPriceOptions {
    * all-comments re-pricing) passes the revision of the price it started from (`carriedRevision(plan.price)`), so a stale quote never becomes a current one; null = the stored price had no revision (a plan made before it existed): none is written.
    */
   pricedUnder?: number | null;
+  /**
+   * D-0404 (CTO-RULINGS-v3 R-P0-4): the unit of a PROVIDER-FREE mission, the generation marker of the no-minimum plans. ABSENT = a price built from NEW evidence: the current FREE_SOURCE_UNIT_POINTS is sealed on the result.
+   * A caller that re-prices a STORED plan passes what that plan carries (`carriedRevision(plan.price)`); null = the stored plan was quoted before the marker existed: it re-prices exactly as it did (no free-source rate).
+   */
+  freeSourceUnitPoints?: number | null;
 }
 
 export interface MissionPriceResult {
@@ -108,6 +119,10 @@ export interface MissionPriceResult {
   settings?: MissionPricingSettings;
   listedRate?: ListedMissionRate;
   executionFundingApplied?: true;
+  /** D-0404: the sealed unit of a provider-free mission (the generation marker), carried through every re-pricing; absent on a plan quoted before it. */
+  freeSourceUnitPoints?: number;
+  /** True when this price used `freeSourceUnitPoints` (no stage costs the provider anything). */
+  providerFree?: true;
   overCap: boolean;
 }
 
@@ -151,8 +166,28 @@ export function estimateModelCostUsd(stages: ReadonlyArray<StagePriceInput>): nu
   return AGENT_MODEL_PLANNING_ESTIMATE_USD + AGENT_MODEL_PLANNING_PER_EXTRA_STAGE_ESTIMATE_USD * Math.max(0, planned - 1) + AGENT_MODEL_EXECUTION_PER_STAGE_ESTIMATE_USD * planned + review * AGENT_REVIEW_ROW_ESTIMATE_USD;
 }
 
-/** The revision to carry through a re-pricing that reuses the saved costs of `price` (F2). */
-export const carriedRevision = (price: { pricedUnder?: number } | null | undefined): { pricedUnder: number | null } => ({ pricedUnder: typeof price?.pricedUnder === "number" ? price.pricedUnder : null });
+/** What a re-pricing that reuses the saved costs of `price` carries: its revision (F2) and its sealed provider-free unit (D-0404 generation marker; null = a plan quoted before the marker). */
+export const carriedRevision = (price: { pricedUnder?: number; freeSourceUnitPoints?: number } | null | undefined): { pricedUnder: number | null; freeSourceUnitPoints: number | null } => ({
+  pricedUnder: typeof price?.pricedUnder === "number" ? price.pricedUnder : null,
+  freeSourceUnitPoints: typeof price?.freeSourceUnitPoints === "number" ? price.freeSourceUnitPoints : null,
+});
+
+/** A sealed provider-free unit that can price: a positive number of at most six decimals (micro-points, a safe integer). */
+const validFreeUnit = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0 && Number.isSafeInteger(unitMicro(n)) && unitMicro(n) > 0;
+
+/**
+ * PROVIDER-FREE (CTO-RULINGS-v3 R-P0-4): the provider costs NOTHING on EVERY stage, the code-only ones included (the paid replies of a social mission are code-only and cost money), no stage carries a paid
+ * execution route, EVERY tool a stage may run (its own and each fallback of its recipe) is proven free (FIX 1: a free tool with a paid or unpriced fallback is not free), and a stage the planner runs
+ * (not code-only) is delivered. Any positive or unknown provider cost anywhere: the ordinary price.
+ */
+function isProviderFree(stages: ReadonlyArray<StagePriceInput>): boolean {
+  for (const s of stages) {
+    if (!(Number(s.costPerRowUsd) === 0)) return false;
+    if (s.unprovenOptions === true) return false;
+    if (s.executionFunding?.some((r) => !(r.callUsdMicro === 0))) return false;
+  }
+  return stages.some((s) => s.deliver && s.codeOnly !== true && Math.floor(s.rows) > 0);
+}
 
 /** Round a checked call's cost upward, ignoring only sub-micro floating-point noise. */
 export function fundingCallUsdMicro(usd: number): number {
@@ -244,7 +279,12 @@ export function priceMissionByCode(stages: ReadonlyArray<StagePriceInput>, optio
   const capPoints = listedRate
     ? Math.min(Math.floor(options.capPoints ?? AGENT_JOB_POINTS_CAP), effectiveJobPointsCap())
     : options.capPoints ?? AGENT_JOB_POINTS_CAP;
-  const rule = priceByRule({ volume: delivered, costPerRowUsd: costPerFinal, settings, capPoints, listedUnitPoints: listedRate?.unitPoints });
+  // the generation marker: sealed now for a new price, carried (or null: an older plan) for a re-pricing of a stored one
+  const sealedFree = options.freeSourceUnitPoints === undefined ? FREE_SOURCE_UNIT_POINTS : options.freeSourceUnitPoints;
+  const freeUnit = validFreeUnit(sealedFree) ? sealedFree : null;
+  // provider-free: the sealed unit per delivered row, held by the ORDINARY rule (charge + 15%); the model estimate stays in modelCostUsd as information only
+  const providerFree = freeUnit !== null && !listedRate && isProviderFree(stages);
+  const rule = priceByRule({ volume: delivered, costPerRowUsd: costPerFinal, settings, capPoints, listedUnitPoints: providerFree ? freeUnit : listedRate?.unitPoints });
   const needsChildFunding = Boolean(
     listedRate && stages.some((s) => s.parentKey !== null && Boolean(s.executionFunding?.length)),
   );
@@ -257,6 +297,8 @@ export function priceMissionByCode(stages: ReadonlyArray<StagePriceInput>, optio
     minChargePoints: settings.minChargePoints, minApplied: rule.minApplied, settings, overCap: baseReserve > capPoints || (needsChildFunding && funding === null),
     ...(listedRate ? { listedRate: { ...listedRate, unitPoints: rule.unitPoints } } : {}),
     ...(needsChildFunding && funding !== null && funding > baseReserve ? { executionFundingApplied: true } : {}),
+    ...(freeUnit !== null ? { freeSourceUnitPoints: freeUnit } : {}),
+    ...(providerFree ? { providerFree: true as const } : {}),
     reviewBudgetUsd: reviewBudgetUsdFor(rule.chargeAtFullPoints),
   };
 }

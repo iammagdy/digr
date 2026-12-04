@@ -11,12 +11,10 @@ export const CURRENCY_UNIT = "جنيه";
 export const BUDGET_ZERO_HINT = "اكتب مبلغ أكبر من صفر عشان تشوف رصيدك يجيب إيه.";
 export const LIST_COL_KIND = "النوع";
 export const LIST_COL_CAP_V32 = "تقريبًا لطلب زي ده";
-export const ROW_MIN_REQUESTS_LABEL = "طلبات بالحد الأدنى";
 export const ROW_ZERO = "لا يكفي لطلب واحد";
 export const ROW_CEILING_VALUE = "٥٬٠٠٠ (أقصى عدد في الطلب الواحد)";
 export const CALC_FOOTER_HONEST_LINE =
   "الأرقام دي محسوبة بنفس معادلة السعر على طلبات حقيقية؛ السعر النهائي لطلبك بيظهر في الخطة قبل ما توافق، وبتدفع بس للي يوصلك.";
-export const MIN_UNAVAILABLE_LINE = "مفيش طلب متاح بالإعدادات الحالية.";
 export const CATALOG_EMPTY = "تعذّر تحميل أنواع البيانات حاليًا؛ جرّب التحديث بعد لحظات.";
 export const TARGET_KIND_LABEL = "اختار نوع البيانات";
 export const TARGET_COUNT_LABEL = "العدد المطلوب";

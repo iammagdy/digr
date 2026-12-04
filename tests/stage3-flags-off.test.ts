@@ -39,6 +39,7 @@ async function cellsOf(r: ReplayResult): Promise<unknown[]> {
   return cells;
 }
 
+// D-0404 CHANGED (DT-20261203-no-minimum): only the `plan` digests of the three worlds were re-pinned (the plan price stores `minChargePoints` 0 instead of 200 and the sealed marker `freeSourceUnitPoints`); status and money, rows and file are byte-identical.
 const WORLDS: Record<string, () => Promise<ReplayResult>> = {
   g1: () => replay({ request: SECTOR_WORLD.electromechanical.request, planning: planFlow("electromechanical"), execution: () => [], answers: Array.from({ length: 200 }, () => dispatcher({})) }),
   g2: () => replay({ request: SECTOR_WORLD.petroleum.request, planning: planFlow("petroleum"), execution: () => [], answers: Array.from({ length: 200 }, () => dispatcher({ sector: "petroleum" })) }),

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ADDON_MAX_HOLD_POINTS, ADDON_MIN_POINTS, addonChargePoints, addonId, addonJobId, addonLedgerIds, addonProviderBudgetUsd, addonQuoteId, reviewHoldPoints } from "../src/lib/agentMission/addonSettlement";
+import { ADDON_MAX_HOLD_POINTS, ADDON_MIN_POINTS, LEGACY_ADDON_MIN_POINTS, addonChargePoints, addonId, addonJobId, addonLedgerIds, addonProviderBudgetUsd, addonQuoteId, reviewHoldPoints } from "../src/lib/agentMission/addonSettlement";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { editQuote, reviewQuote } from "../src/lib/agentMission/stage4/quotes";
 import { DEFAULT_MISSION_PRICING_SETTINGS, pointsPerCostUsd } from "../src/lib/missionPricing";
@@ -9,12 +9,15 @@ import { fakeMoneyClient } from "./helpers/agentMoney";
 /**
  * MONEY PR 7a, PHASE 2A (docs/MONEY-PR-7A.md sections 2 and 3.0): THE CHARGE OF AN ADD-ON IS COMPUTED BY CODE, in whole points, and never passes the hold. The formula:
  *   filled = 0  ->  0 (the whole hold comes back)
- *   charge = min(hold, max(ceil(real cost x points per USD), ceil(100 x filled / requested)))
+ *   charge = min(hold, max(ceil(real cost x points per USD), ceil(floor x filled / requested)), ceil(filled x quoted unit))
+ * The floor is the add-on's STORED generation (D-0404): 0 for a new add-on, 100 for one stored before (SETTINGS below, the legacy formula pinned here); the delivered cap is pinned in tests/dt-20261203-no-minimum-money.test.ts.
  * The prices the screens show (quotes.ts) are display only and are NOT imported by the money file; these tests pin the two equal, so a screen's rounding can never change a charge.
  */
 const SETTINGS = { ...DEFAULT_MISSION_PRICING_SETTINGS, minChargePoints: 100 };
 const PPU = pointsPerCostUsd(SETTINGS);
 const full = (realCostUsd: number, n = 10, holdPoints = Number.POSITIVE_INFINITY) => addonChargePoints({ realCostUsd, filled: n, requested: n, holdPoints });
+/** The charge of an add-on stored before D-0404 (its floor 100). */
+const legacy = (input: { realCostUsd: number; filled: number; requested: number; holdPoints: number }) => addonChargePoints({ ...input, settings: SETTINGS });
 
 describe("addonChargePoints: the formula", () => {
   it("points per USD is 5,500 with the markup of 10", () => { expect(PPU).toBe(5500); });
@@ -23,10 +26,11 @@ describe("addonChargePoints: the formula", () => {
     expect(addonChargePoints({ realCostUsd: 0.7, filled: 0, requested: 10, holdPoints: 500 })).toBe(0);
     expect(addonChargePoints({ realCostUsd: 3, filled: 0, requested: 1, holdPoints: Number.POSITIVE_INFINITY })).toBe(0);
   });
-  it("a full fill with no provider cost (a rename, cells the customer typed) pays the 100-point minimum: no free path", () => {
-    expect(full(0)).toBe(ADDON_MIN_POINTS);
-    expect(full(0, 1)).toBe(100);
-    expect(full(0, 5000)).toBe(100);
+  it("a full fill with no provider cost (a rename, cells the customer typed): nothing for a new add-on (D-0404); the stored 100-point floor for a legacy one", () => {
+    expect([ADDON_MIN_POINTS, full(0), full(0, 1), full(0, 5000)]).toEqual([0, 0, 0, 0]);
+    expect(legacy({ realCostUsd: 0, filled: 10, requested: 10, holdPoints: Number.POSITIVE_INFINITY })).toBe(LEGACY_ADDON_MIN_POINTS);
+    expect(legacy({ realCostUsd: 0, filled: 1, requested: 1, holdPoints: Number.POSITIVE_INFINITY })).toBe(100);
+    expect(legacy({ realCostUsd: 0, filled: 5000, requested: 5000, holdPoints: Number.POSITIVE_INFINITY })).toBe(100);
   });
   it("the real cost times 5,500, rounded up, when it is above the minimum", () => {
     expect(full(0.05)).toBe(275);
@@ -34,24 +38,26 @@ describe("addonChargePoints: the formula", () => {
     expect(full(0.018181)).toBe(100); // 99.9955 rounds up to the minimum
     expect(full(0.0181819)).toBe(101); // 100.00045 rounds up
   });
-  it("the minimum is paid in proportion to what was filled: ceil(100 x filled / requested)", () => {
-    const part = (filled: number, requested: number, hold = 1000) => addonChargePoints({ realCostUsd: 0, filled, requested, holdPoints: hold });
+  it("a legacy add-on's floor is paid in proportion to what was filled: ceil(100 x filled / requested)", () => {
+    const part = (filled: number, requested: number, hold = 1000) => legacy({ realCostUsd: 0, filled, requested, holdPoints: hold });
     expect(part(3, 10)).toBe(30);
     expect(part(1, 3)).toBe(34);
     expect(part(1, 10_000)).toBe(1);
     expect(part(9_999, 10_000)).toBe(100);
     expect(part(10, 10)).toBe(100);
     // the real cost wins when it is larger than the share of the minimum
-    expect(addonChargePoints({ realCostUsd: 0.02, filled: 3, requested: 10, holdPoints: 1000 })).toBe(110);
+    expect(legacy({ realCostUsd: 0.02, filled: 3, requested: 10, holdPoints: 1000 })).toBe(110);
+    // a new add-on has no floor share: the real cost alone
+    expect([addonChargePoints({ realCostUsd: 0, filled: 3, requested: 10, holdPoints: 1000 }), addonChargePoints({ realCostUsd: 0.02, filled: 3, requested: 10, holdPoints: 1000 })]).toEqual([0, 110]);
   });
   it("never above the hold: the minimum share and the real cost are both clipped", () => {
-    expect(addonChargePoints({ realCostUsd: 0, filled: 10, requested: 10, holdPoints: 60 })).toBe(60);
+    expect(legacy({ realCostUsd: 0, filled: 10, requested: 10, holdPoints: 60 })).toBe(60);
     expect(addonChargePoints({ realCostUsd: 1, filled: 10, requested: 10, holdPoints: 400 })).toBe(400);
     expect(addonChargePoints({ realCostUsd: 0.05, filled: 10, requested: 10, holdPoints: 275 })).toBe(275);
     expect(addonChargePoints({ realCostUsd: 0.05, filled: 10, requested: 10, holdPoints: 274 })).toBe(274);
   });
   it("filled above requested is read as requested (never a bigger share than the whole)", () => {
-    expect(addonChargePoints({ realCostUsd: 0, filled: 99, requested: 10, holdPoints: 1000 })).toBe(100);
+    expect(legacy({ realCostUsd: 0, filled: 99, requested: 10, holdPoints: 1000 })).toBe(100);
   });
   it("refuses numbers that are not numbers (it throws; nothing is charged on a guess)", () => {
     expect(() => addonChargePoints({ realCostUsd: -1, filled: 1, requested: 1, holdPoints: 100 })).toThrow();
@@ -66,19 +72,20 @@ describe("addonChargePoints: the formula", () => {
 function lcg(seed: number): () => number { let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 2 ** 32; }; }
 
 describe("addonChargePoints: properties over thousands of cases", () => {
-  it("never above the hold; zero when nothing is filled; a whole number; at least the proportional minimum unless the hold is smaller", () => {
+  it("never above the hold; zero when nothing is filled; a whole number; at least the proportional floor of its generation (100 legacy, 0 new) unless the hold is smaller", () => {
     const rnd = lcg(7);
     for (let i = 0; i < 20_000; i++) {
+      const settings = rnd() < 0.5 ? SETTINGS : DEFAULT_MISSION_PRICING_SETTINGS;
       const requested = 1 + Math.floor(rnd() * 5000);
       const filled = rnd() < 0.15 ? 0 : Math.floor(rnd() * (requested + 1));
       const realCostUsd = rnd() < 0.2 ? 0 : Math.round(rnd() * 3_000_000) / 1_000_000;
       const holdPoints = 1 + Math.floor(rnd() * 5000);
-      const c = addonChargePoints({ realCostUsd, filled, requested, holdPoints });
+      const c = addonChargePoints({ realCostUsd, filled, requested, holdPoints, settings });
       expect(Number.isInteger(c)).toBe(true);
       expect(c).toBeLessThanOrEqual(holdPoints);
       expect(c).toBeGreaterThanOrEqual(0);
       if (filled === 0) expect(c).toBe(0);
-      else expect(c).toBeGreaterThanOrEqual(Math.min(holdPoints, Math.ceil((100 * filled) / requested)));
+      else expect(c).toBeGreaterThanOrEqual(Math.min(holdPoints, Math.ceil((settings.minChargePoints * filled) / requested)));
     }
   });
   it("monotone: more real cost never lowers the charge; more filled never lowers it", () => {

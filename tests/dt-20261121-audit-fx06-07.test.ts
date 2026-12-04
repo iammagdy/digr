@@ -43,7 +43,7 @@ describe("DT-20261121-audit FX-06 and Legal Pages Verification", () => {
     const clause3 = TERMS[2][1];
     expect(clause3).toContain("رجع لمحفظتك");
     expect(clause3).toContain("هامش احتياطي يصل إلى ١٥٪");
-    expect(clause3).toContain("الحد الأدنى لاحتساب تكلفة المهمة هو ٢٠٠ نقطة");
+    expect(clause3).toContain("لا يوجد حد أدنى لتكلفة المهمة");
     expect(clause3).toContain("ويمكنك طلب استرداد الرصيد غير المستخدم نقدًا وفق سياسة الاسترداد.");
     expect(clause3).not.toContain("مُحرَّر");
     expect(clause3).not.toContain("المبالغ المستردة");

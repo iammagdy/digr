@@ -40,7 +40,7 @@ export function safetyWorld(options: { balance?: number; cap?: number; missions?
             maybeSingle: async () => {
               if (jobsDown) return { data: null, error: { message: "jobs read failed" } };
               const j = w.jobs.get(id);
-              return { data: j ? { id: j.id, status: j.status, charged_credits: j.charged_credits, reserved_credits: j.reserved_credits } : null, error: null };
+              return { data: j ? { id: j.id, status: j.status, charged_credits: j.charged_credits, reserved_credits: j.reserved_credits, error_message: j.error_message ?? null } : null, error: null };
             },
           }),
         }),

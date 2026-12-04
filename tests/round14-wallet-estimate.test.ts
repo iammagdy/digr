@@ -11,16 +11,20 @@ import walletCosts from "../data/treg/wallet_estimate_costs.json";
  */
 
 describe("below the minimum order there is no estimate, and the page says so", () => {
-  it("the minimum is the price rule's own 200 points", () => { expect(minimumOrderPoints()).toBe(200); });
-  it("113 points (the live balance): «رصيدك أقل من الحد الأدنى للطلب», no chip", () => {
-    expect(walletCapacityOf(113)).toEqual({ kind: "below_minimum", minimumPoints: 200 });
-    expect(walletCapacityOf(0)).toEqual({ kind: "below_minimum", minimumPoints: 200 });
-    expect(walletCapacityOf(199).kind).toBe("below_minimum");
-    expect(BELOW_MINIMUM_AR(200)).toContain("رصيدك أقل من الحد الأدنى للطلب");
+  // D-0404 (DT-20261203-no-minimum): no 200-point minimum any more; the smallest order is the real hold of ONE row of the cheapest shape (83 points)
+  it("the minimum is the hold of the smallest real order, by the price rule", () => {
+    expect(minimumOrderPoints()).toBe(83);
+    expect(priceMissionByCode([{ rows: 1, costPerRowUsd: walletCosts.postsUsdPerRow, deliver: true }]).reservePoints).toBeGreaterThanOrEqual(minimumOrderPoints());
+  });
+  it("113 points (the live balance) is an order now; below 83 there is no chip", () => {
+    expect(walletCapacityOf(113).kind).toBe("ok");
+    expect(walletCapacityOf(0)).toEqual({ kind: "below_minimum", minimumPoints: 83 });
+    expect(walletCapacityOf(82)).toEqual({ kind: "below_minimum", minimumPoints: 83 });
+    expect(BELOW_MINIMUM_AR(200)).toContain("رصيدك لا يكفي لأصغر طلب");
     expect(BELOW_MINIMUM_AR(200)).toContain("٢٠٠");
     expect(BELOW_MINIMUM_AR(200)).not.toMatch(/[0-9]/);
   });
-  it("200 points is an order", () => { expect(walletCapacityOf(200).kind).toBe("ok"); });
+  it("83 points is an order", () => { expect(walletCapacityOf(83).kind).toBe("ok"); });
 });
 
 describe("what is promised is what the plan card's price rule holds", () => {

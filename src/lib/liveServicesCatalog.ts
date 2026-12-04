@@ -13,7 +13,7 @@ import { PER_RECORD_UNITS, PER_CALL_UNITS } from "./modelPlanner/pricing";
 import { checkCustomerText } from "./agentMission/text";
 import { toArabicDigits } from "./arabicDigits";
 import { PROVIDER_NAME_PATTERN } from "./publicCapabilityIds";
-import { DEFAULT_MISSION_PRICING_SETTINGS, priceByRule } from "./missionPricing";
+import { DEFAULT_MISSION_PRICING_SETTINGS, FREE_SOURCE_UNIT_POINTS, priceByRule } from "./missionPricing";
 import { priceMissionByCode } from "./agentMission/price";
 import { PARSERS, usdPerRowOfParser, type ParserSpec } from "./agentMission/sources";
 import { formatAr } from "./arabicDigits";
@@ -30,7 +30,7 @@ export interface CatalogService {
   /** Card-parity pricing helper; internal. */
   startingUnitPoints?: number;
   /**
-   * Only a listed page parser (not a catalog endpoint): the price of the smallest request, in points, as the plan card prices it (`priceMissionByCode`, `maxChargePoints`). Shown as «الحد الأدنى للطلب N نقطة».
+   * Only a listed page parser (not a catalog endpoint): the price of the smallest request, in points, as the plan card prices it (`priceMissionByCode`, `maxChargePoints`). Shown as «أصغر طلب بحد أقصى N نقطة».
    * A catalog endpoint carries `startingUnitPoints` instead; a service never carries both.
    */
   startingRequestPoints?: number;
@@ -246,8 +246,9 @@ export function isLiveCatalogEndpoint(
   return true;
 }
 
+/** The per-row price the catalog shows. A provider-free service (cost 0) shows the sealed provider-free unit, the very number a mission on it is priced at (agentMission/price.ts, D-0404). */
 export function liveServiceUnitPoints(costPerRowUsd: number): number {
-  if (costPerRowUsd <= 0) return DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints;
+  if (costPerRowUsd <= 0) return FREE_SOURCE_UNIT_POINTS;
   return priceByRule({ volume: 1, costPerRowUsd, settings: DEFAULT_MISSION_PRICING_SETTINGS }).unitPoints;
 }
 

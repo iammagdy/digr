@@ -48,7 +48,7 @@ describe("DT-20261202-calc-value routes (C2, N-A, N-B, N-F, MU9, MU17, MU21, MU2
     const json = await res.json();
     const serialized = JSON.stringify(json);
     expect(serialized).not.toMatch(/markup|costPerRowUsd|unitPoints|NaN|Infinity|treg|scrapecreators|tikhub|serpapi|aiark|tomba/i);
-    expect(Object.keys(json).sort()).toEqual(["capPoints", "ceilingRows", "cv", "minChargePoints", "minTopupPoints", "presets", "rows"]);
+    expect(Object.keys(json).sort()).toEqual(["capPoints", "ceilingRows", "cv", "minTopupPoints", "presets", "rows"]);
     expect(json.capPoints).toBe(25_000);
 
     vi.resetModules();
@@ -123,13 +123,13 @@ describe("DT-20261202-calc-value routes (C2, N-A, N-B, N-F, MU9, MU17, MU21, MU2
     expect(resA.headers.get("cache-control")).toBe("public, max-age=60, s-maxage=60");
     const jsonA = await resA.json();
     expect(jsonA.points).toBe(1000);
-    expect(jsonA.minRequests).toBe(5);
+    expect(jsonA).not.toHaveProperty("minRequests"); // D-0404: no minimum -> no "minimum requests" count at all
     expect(jsonA.counts.news).toBe(1127);
 
     const resB = await GET(new NextRequest("http://localhost/api/calculator/price?row=news&count=20", { headers: { "x-forwarded-for": "10.3.0.3" } }));
     expect(resB.status).toBe(200);
     const jsonB = await resB.json();
-    expect(jsonB).toMatchObject({ row: "news", count: 20, maxChargePoints: 200, maxChargeEgp: 20, reservePoints: 200, overCap: false, aboveCeiling: false, package: { egp: 100, times: 5 } });
+    expect(jsonB).toMatchObject({ row: "news", count: 20, maxChargePoints: 86, maxChargeEgp: 8.6, reservePoints: 99, overCap: false, aboveCeiling: false, package: { egp: 100, times: 10 } });
     expect(JSON.stringify(jsonB)).not.toMatch(/markup|costPerRowUsd|unitPoints|NaN|Infinity/i);
 
     let limited: Response | null = null;

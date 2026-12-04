@@ -376,7 +376,7 @@ const numbersIn = (text: string): string[] => text.match(NUMBER) ?? [];
 
 /** The numbers a reply may say: the code's own facts, the balance, and the numbers the customer wrote in this message. */
 export function allowedNumbers(input: { message: string; balancePoints: number | null; extraAr?: string[] }): Set<string> {
-  const set = new Set<string>([toArabicDigits(DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints), formatAr(DEFAULT_MISSION_PRICING_SETTINGS.minChargePoints), POINT_VALUE_EGP_AR, toArabicDigits(METHODOLOGY_POINTS)]);
+  const set = new Set<string>([POINT_VALUE_EGP_AR, toArabicDigits(METHODOLOGY_POINTS)]);
   if (input.balancePoints !== null && Number.isFinite(input.balancePoints)) { const b = Math.max(0, Math.floor(input.balancePoints)); set.add(formatAr(b)); set.add(toArabicDigits(b)); }
   const written = toArabicDigits(normalizeDigits(String(input.message ?? "")));
   for (const n of numbersIn(written)) set.add(n);
