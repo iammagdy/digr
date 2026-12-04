@@ -605,7 +605,7 @@ describe("DT-20261120-social listed rates and funding", () => {
       execution_funding_applied: true, reserve_points: 752, max_charge_points: 207,
     });
     const facts = priceFactsOf(card);
-    expect(facts.facts[0]).toEqual({ labelAr: "سعر الوحدة قبل الحد الأدنى", valueAr: "حوالي ١٠٣٫٤ نقطة لكل ١٠٠ تعليق" });
+    expect(facts.facts[0]).toEqual({ labelAr: "سعر الوحدة", valueAr: "حوالي ١٠٣٫٤ نقطة لكل ١٠٠ تعليق" });
     const explain = priceExplainOf(card);
     expect(explain).toContain("الحجز المؤقت ٧٥٢ نقطة لتغطية جمع العدد المخطط. أقصى سعر للتسليم الكامل ٢٠٧ نقطة، ويُحرَّر ما لا يُستخدم من الحجز.");
     for (const text of [...facts.facts.flatMap(({ labelAr, valueAr }) => [labelAr, valueAr]), ...explain]) {
@@ -686,7 +686,7 @@ describe("DT-20261120-social listed rates and funding", () => {
     expect(result.plannedPlan.price).toMatchObject({
       ruleUnitPoints: publicRate, unitPricePoints: 5, reservePoints: 100, maxChargePoints: 100, minApplied: false,
     });
-    expect(result.planView.priceFacts).toContainEqual({ labelAr: "سعر الوحدة قبل الحد الأدنى", valueAr: "٥ نقطة لكل فيديو" });
+    expect(result.planView.priceFacts).toContainEqual({ labelAr: "سعر الوحدة", valueAr: "٥ نقطة لكل فيديو" });
     expect(result.mission).toMatchObject({ status: "completed", delivered_units: 20, charged_points: 100 });
     expect((await readWorkbook(result)).getWorksheet("الفيديوهات")?.actualRowCount).toBe(21);
   });

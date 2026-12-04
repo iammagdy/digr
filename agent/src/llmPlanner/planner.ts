@@ -3014,9 +3014,7 @@ export function buildCatalogWideningFacts(
     });
     const takeStem = "سلّمني الموجود فقط";
     const takeSuffix = takeQuote
-      ? (takeQuote.minApplied
-          ? `(${countAr(foundCount, noun)}، والحد الأدنى للطلب ${toArabicDigits(takeQuote.maxChargePoints)} نقطة)`
-          : `(${countAr(foundCount, noun)}، بحد أقصى ${toArabicDigits(takeQuote.maxChargePoints)} نقطة)`)
+      ? `(${countAr(foundCount, noun)}، بحد أقصى ${toArabicDigits(takeQuote.maxChargePoints)} نقطة)`
       : `(${countAr(foundCount, noun)})`;
     out.push({
       kind: "take_found",

@@ -275,7 +275,8 @@ export async function executeEntityWebsiteWidening(input: EntitySiteWideningInpu
 
   // Customer Billing Rule: EXCLUSIVELY for delivered MATCHING rows, NEVER for raw crawled pages
   // 0 matching rows => 0 points billed
-  const customerPointsBilled = acceptedRows.length === 0 ? 0 : Math.max(200, acceptedRows.length * 100);
+  // not a settlement value; no consumer outside tests (D-0404: no minimum)
+  const customerPointsBilled = acceptedRows.length * 100;
 
   return {
     discoveredUrls,
