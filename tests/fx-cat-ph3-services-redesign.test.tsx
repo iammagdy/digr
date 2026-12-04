@@ -26,8 +26,8 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
   it("1. Data Contract: getSellableCatalogView matches live catalog count and 10 groups", () => {
     expect(catalogView.groups.length).toBe(10);
     expect(catalogView.totalCapabilitiesCount).toBe(liveCatalog.counts.services);
-    // 998 catalog services + the page parsers listed from metadata (DT-20261203 batch 3b)
-    expect(catalogView.totalCapabilitiesCount).toBe(998 + listedParsers().length);
+    // 1010 catalog services (998 + 12 personal-contact rows, D-0430) + the page parsers listed from metadata (DT-20261203 batch 3b)
+    expect(catalogView.totalCapabilitiesCount).toBe(1010 + listedParsers().length);
 
     const sumItems = catalogView.groups.reduce((acc, g) => acc + g.items.length, 0);
     expect(sumItems).toBe(catalogView.totalCapabilitiesCount);
@@ -132,7 +132,7 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
     expect(count).toBeLessThan(100);
   });
 
-  it("6. CatalogDynamicView (mounted): renders all 10 groups, every card (998 + the listed page parsers), sticky nav, and search input", () => {
+  it("6. CatalogDynamicView (mounted): renders all 10 groups, every card (1010 + the listed page parsers), sticky nav, and search input", () => {
     const html = renderToStaticMarkup(
       createElement(CatalogDynamicView, { groups: catalogView.groups, initialMounted: true })
     );
@@ -146,12 +146,12 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
       expect(html).toContain(group.nameAr);
     }
 
-    // Every card rendered: 998 catalog services + the listed page parsers
+    // Every card rendered: 1010 catalog services + the listed page parsers
     const cardMatches = html.match(/data-testid="capability-card-/g) ?? [];
-    expect(cardMatches.length).toBe(998 + listedParsers().length);
+    expect(cardMatches.length).toBe(1010 + listedParsers().length);
 
     const orderBtnMatches = html.match(/data-testid="order-btn-/g) ?? [];
-    expect(orderBtnMatches.length).toBe(998 + listedParsers().length);
+    expect(orderBtnMatches.length).toBe(1010 + listedParsers().length);
   });
 
   it("7. CatalogDynamicView (SSR unmounted): renders skeleton placeholder", () => {

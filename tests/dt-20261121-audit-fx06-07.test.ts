@@ -66,7 +66,7 @@ describe("DT-20261121-audit FX-06 and Legal Pages Verification", () => {
 
   it("P7 stale dates are updated", () => {
     const legalPageSrc = readFileSync("src/components/LegalPage.tsx", "utf8");
-    expect(legalPageSrc).toContain("آخر تحديث: نوفمبر ٢٠٢٦");
+    expect(legalPageSrc).toContain("آخر تحديث: ديسمبر ٢٠٢٦");
     expect(legalPageSrc).not.toContain("١١ أكتوبر ٢٠٢٦");
 
     const segmentsSrc = readFileSync("src/lib/segments.ts", "utf8");

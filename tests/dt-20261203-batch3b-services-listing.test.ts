@@ -65,9 +65,9 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
     for (const p of Object.values(PARSERS).filter((x) => x.plannable !== true)) expect(listed().map((x) => x.id)).not.toContain(p.id);
   });
 
-  it("L2 counts: 998 services / 99 platforms from the catalog, +4 services and +2 platforms (g2, webpage) from the parsers; core services unchanged", () => {
-    expect(base().counts).toEqual({ sectors: 10, platforms: 99, services: 998, coreServices: 38 });
-    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1002, coreServices: 38 });
+  it("L2 counts: 1010 services / 99 platforms from the catalog (998 + 12 personal-contact rows, D-0430), +4 services and +2 platforms (g2, webpage) from the parsers; core services unchanged", () => {
+    expect(base().counts).toEqual({ sectors: 10, platforms: 99, services: 1010, coreServices: 38 });
+    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1014, coreServices: 38 });
     const before = new Set(slugsOf(base()));
     const after = slugsOf(live());
     expect(after.filter((x) => !before.has(x)).length).toBe(4);

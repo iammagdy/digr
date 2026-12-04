@@ -14,6 +14,10 @@
  *
  * The first rule that matches wins, in the order written below (blocked, then sensitive, then b2b_contact, then public), so a doubtful endpoint always lands in
  * the stricter category. Every non-public endpoint carries the id of the rule that put it there.
+ *
+ * LISTING (D-0430): a rule of the sensitive category may carry `listed: true`. Its endpoints stay «sensitive» for every other consumer (the category never changes), but the
+ * customer catalog (/services) may LIST them: the personal-contact lookups (personal email or phone, reverse lookups, identity resolution, person lookups, enrichment by email).
+ * A sensitive rule WITHOUT `listed` (advertising ids, personality, home address) is never listed. A blocked endpoint is never listed.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -42,11 +46,11 @@ export const RULES = [
   { id: "B5_catalog_class", category: "blocked", note: "the reviewed catalog classification (scripts/catalog/classification.json) marks it as own-account or write/action", test: (e, ctx) => Boolean(ctx.classBlockedIds?.has(e.id)) },
 
   // -------------------------------------------------------------- sensitive
-  { id: "S1_personal_contact", category: "sensitive", note: "personal email or phone finders", test: (e) => tok("personal").test(e.id) || /\.personal(\.|$)/.test(e.capability || "") || /personal[_-]?(email|phone)/i.test(e.id) },
-  { id: "S2_reverse_lookup", category: "sensitive", note: "reverse lookups: who is behind this phone or email", test: (e) => tok("reverse").test(e.id) || /reverse (email|phone)/i.test(`${e.name} ${e.summary}`) },
-  { id: "S3_identity_resolve", category: "sensitive", note: "identity resolution from an email or phone", test: (e) => /identity[._-](resolve|from)/i.test(e.id) || /^people\.identity\.resolve/.test(e.capability || "") || /from[_-]email/i.test(e.id) },
-  { id: "S4_person_lookup", category: "sensitive", note: "people.lookup and professional-profile-by-email lookups", test: (e) => /(^|\.)(people|person)\.lookup(_bulk)?(\.|$)/.test(e.id) || /b2b-profile($|[^-])/.test(e.id) || /\.profile\.lookup/.test(e.capability || "") },
-  { id: "S5_enrich_by_email", category: "sensitive", note: "enrichment that starts from an email address or a phone number", test: (e) => /(enrich[._-]by[._-]email|retrieve-by-email|creators\.enrich\.email|people\.enrich\.email|people\.email\.enrich|search_profiles_email|people\.phone\.lookup|email\.sources)/i.test(e.id) },
+  { id: "S1_personal_contact", category: "sensitive", listed: true, note: "personal email or phone finders", test: (e) => tok("personal").test(e.id) || /\.personal(\.|$)/.test(e.capability || "") || /personal[_-]?(email|phone)/i.test(e.id) },
+  { id: "S2_reverse_lookup", category: "sensitive", listed: true, note: "reverse lookups: who is behind this phone or email", test: (e) => tok("reverse").test(e.id) || /reverse (email|phone)/i.test(`${e.name} ${e.summary}`) },
+  { id: "S3_identity_resolve", category: "sensitive", listed: true, note: "identity resolution from an email or phone", test: (e) => /identity[._-](resolve|from)/i.test(e.id) || /^people\.identity\.resolve/.test(e.capability || "") || /from[_-]email/i.test(e.id) },
+  { id: "S4_person_lookup", category: "sensitive", listed: true, note: "people.lookup and professional-profile-by-email lookups", test: (e) => /(^|\.)(people|person)\.lookup(_bulk)?(\.|$)/.test(e.id) || /b2b-profile($|[^-])/.test(e.id) || /\.profile\.lookup/.test(e.capability || "") },
+  { id: "S5_enrich_by_email", category: "sensitive", listed: true, note: "enrichment that starts from an email address or a phone number", test: (e) => /(enrich[._-]by[._-]email|retrieve-by-email|creators\.enrich\.email|people\.enrich\.email|people\.email\.enrich|search_profiles_email|people\.phone\.lookup|email\.sources)/i.test(e.id) },
   { id: "S6_advertising_ids", category: "sensitive", note: "mobile advertising ids and email hashes", test: (e) => /audiences?[._-](maid|hashes|sha256|email[_-]hash|resolve)/i.test(e.id) || /^people\.audience/.test(e.capability || "") },
   { id: "S7_personality", category: "sensitive", note: "personality analysis of a person", test: (e) => /personality/i.test(e.id) || /personality/i.test(e.capability || "") },
   { id: "S8_home_address_family", category: "sensitive", note: "home address and family data", test: (e) => /(^|\.)people\.address(\.|$)/.test(e.id) || /\b(relatives|family members|household)\b/i.test(`${e.name} ${e.summary}`) },
@@ -119,7 +123,7 @@ export function build() {
       blocked: "Never offered, sampled or executed.",
     },
     pausedProviders: PAUSED_PROVIDERS,
-    rules: RULES.map((r) => ({ id: r.id, category: r.category, note: r.note })),
+    rules: RULES.map((r) => ({ id: r.id, category: r.category, ...(r.listed ? { listed: true } : {}), note: r.note })),
     counts,
     ruleCounts: Object.fromEntries(Object.entries(ruleCounts).sort()),
     rule: sortObject(rules),
@@ -141,9 +145,9 @@ export function listsMarkdown(policy, snapshot) {
   lines.push("");
   lines.push("## Rules (first match wins)");
   lines.push("");
-  lines.push("| Rule | Category | Meaning | Endpoints |");
-  lines.push("|---|---|---|---|");
-  for (const r of policy.rules) lines.push(`| ${r.id} | ${r.category} | ${r.note} | ${policy.ruleCounts[r.id] || 0} |`);
+  lines.push("| Rule | Category | Listed on /services | Meaning | Endpoints |");
+  lines.push("|---|---|---|---|---|");
+  for (const r of policy.rules) lines.push(`| ${r.id} | ${r.category} | ${r.category === "sensitive" ? (r.listed ? "yes" : "never") : ""} | ${r.note} | ${policy.ruleCounts[r.id] || 0} |`);
   const section = (title, category, withRule = true) => {
     const ids = Object.keys(policy.endpoints).filter((id) => policy.endpoints[id] === category);
     lines.push("");
