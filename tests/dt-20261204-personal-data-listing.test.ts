@@ -43,7 +43,8 @@ const NEW_SERVICES = [
   "people|أرقام الهاتف الشخصية لحساب اجتماعي",
   "people|البحث عن حسابات اجتماعية من رقم هاتف",
 ];
-const NEW_PRICES = [200, 200, 164.45, 98.67, 103.4, 200, 550, 108.9, 220, 200, 550, 1650];
+// D-0404/D-0430: a provider-free row (cost 0) shows the sealed provider-free unit FREE_SOURCE_UNIT_POINTS (5.5), no longer the old 200 minimum
+const NEW_PRICES = [5.5, 5.5, 164.45, 98.67, 103.4, 5.5, 550, 108.9, 220, 5.5, 550, 1650];
 
 const servicesOf = (c: ReturnType<typeof getLiveServicesCatalog>) =>
   c.sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ sector: s.id, platform: p.slug, key: `${p.slug}|${v.nameAr}`, v }))));
@@ -109,7 +110,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
   it("P5 COUNTER the 1002 existing rows are byte-identical (name, explanation, group, price, order); the digest is the one main produces", () => {
     const rows = servicesOf(live()).filter((x) => !NEW_SERVICES.includes(x.key)).map((x) => [x.sector, x.platform, x.v]);
     expect(rows.length).toBe(1002);
-    expect(sha(JSON.stringify(rows))).toBe("03f885cd4c76c3589408908e40a36a5fdd411f1fd42e24c01119a91e2f0eeb9f");
+    // D-0404 (no minimum): the digest of the 1002 rows as the no-minimum branch produced them before #762 (feec5fe9); main's 03f885cd… had the 200 minimum on provider-free rows
+    expect(sha(JSON.stringify(rows))).toBe("3f32bf3ddc40abd5c2f2c44ecdc58585589a6eb259d6c816bb9169437913cd4d");
   });
 
   it("P6 COUNTER the planner and the plan card read the data policy exactly as before: the category and verdict of every id are the ones main gives, and the 34 new endpoints were already offered", () => {
