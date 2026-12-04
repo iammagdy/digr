@@ -8,7 +8,7 @@ import { formatSampleCell } from "@/lib/customerDates";
 import { PLANNING_USUAL_TIME_AR } from "@/lib/missionView";
 import { AGENT_CLOSE_NOTICE_AR } from "@/lib/agentMission/constants";
 import { panelPollDelayMs } from "@/lib/missionPanelContent";
-import { MISSION_READ_LIMIT_MS, startMissionPolling } from "@/lib/missionPoller";
+import { MISSION_READ_LIMIT_MS, createReadWatch, readFailureCode, startMissionPolling } from "@/lib/missionPoller";
 import type { CustomerMissionView } from "@/lib/agentMission/customerView";
 import { CSV_PACKAGING_NOTE_AR } from "@/lib/agentMission/csvLabels";
 import { MissionPlanBody } from "@/components/mission/MissionPlanPanel";
@@ -110,6 +110,8 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   const lastAppliedRead = useRef(0);
   const earliestRead = useRef(0);
   const alive = useRef(true);
+  // DT-20261204-mission-progress S2: failed reads are counted and logged (code only), never shown
+  const readWatch = useRef(createReadWatch());
   // ROUND 26 (item 2): the choice on its way (its own label «جارٍ الإرسال…»), and the time of the customer's last action (the card asks fast for a few minutes after it)
   const [pendingText, setPendingText] = useState<string | null>(null);
   const fastUntilRef = useRef(0);
@@ -123,9 +125,14 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
     // a read that does not answer is cut off (the connection is freed) and the next one is made by the polling loop, which also has its own limit
     const cut = new AbortController();
     const limit = setTimeout(() => cut.abort(), MISSION_READ_LIMIT_MS);
+    let status: number | undefined;
+    let counted = false;
     try {
       const res = await fetch(`/api/missions/${encodeURIComponent(missionId)}`, { cache: "no-store", headers: await authHeaders(), signal: cut.signal });
+      status = res.status;
       const json = (await res.json()) as MissionAnswer;
+      const failure = readFailureCode({ status: res.status, success: json?.success === true, hasView: Boolean(json?.view) });
+      if (alive.current) { counted = true; if (failure) readWatch.current.failed(failure); else readWatch.current.ok(); }
       if (alive.current && json?.success && json.view && number >= earliestRead.current && number > lastAppliedRead.current) {
         lastAppliedRead.current = number;
         setAnswer(json);
@@ -136,7 +143,11 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
           announceStarted();
         }
       }
-    } catch { /* the card keeps what it has */ } finally { clearTimeout(limit); }
+    } catch (e) {
+      // the card keeps what it has; the failure is counted once and logged by code
+      const code = alive.current && !counted ? readFailureCode(status !== undefined ? { status, success: false, hasView: false } : { threw: e }) : null;
+      if (code) readWatch.current.failed(code);
+    } finally { clearTimeout(limit); }
   }, [missionId, announceStarted]);
 
   const currentVersion = answer?.view?.approvalVersion;

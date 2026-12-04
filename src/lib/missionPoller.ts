@@ -41,3 +41,26 @@ export function startMissionPolling(o: MissionPollingOptions): () => void {
   void once();
   return () => { stopped = true; if (timer) clearTimeout(timer); timer = null; };
 }
+
+/**
+ * DT-20261204-mission-progress S2: a card read that gave no usable answer used to vanish without a trace. It is now named by a short code (never a mission id, a token or a text) and counted
+ * in a row; the log line is written for the 1st failure, the 3rd, and then every 10th, so a long outage cannot flood the console at the 2.5 s pace. The polling loop itself is not touched.
+ */
+export function readFailureCode(r: { status: number; success: boolean; hasView: boolean } | { threw: unknown }): string | null {
+  if ("threw" in r) return (r.threw as { name?: string } | null)?.name === "AbortError" ? "aborted" : "network";
+  if (r.status < 200 || r.status >= 300) return `http_${r.status}`;
+  return r.success && r.hasView ? null : "bad_answer";
+}
+
+export function createReadWatch(warn: (line: string) => void = (line) => console.warn(line)) {
+  let streak = 0;
+  return {
+    ok(): void { streak = 0; },
+    failed(code: string): number {
+      streak += 1;
+      if (streak === 1 || streak === 3 || (streak > 3 && streak % 10 === 0)) warn(`[mission:card_read_failed] code=${code} streak=${streak}`);
+      return streak;
+    },
+    get streak(): number { return streak; },
+  };
+}

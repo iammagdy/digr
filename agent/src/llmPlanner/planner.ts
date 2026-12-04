@@ -80,7 +80,7 @@ export interface LlmPlannerDeps {
   /** Today, for the model's dates (Cairo calendar day, YYYY-MM-DD). */
   today: string;
   /** What the customer reads while the plan is prepared (one short Arabic line per phase). Absent: nothing is said. */
-  onProgress?: (lineAr: string) => Promise<void>;
+  onProgress?: (lineAr: string, counts?: Record<string, number>) => Promise<void>;
   /** The direct web tools the worker holds a key for (catalogView `directWebEndpoints`): offered beside the catalog's tools for a web or news search. Absent: none. */
   webTools?: CatalogEndpoint[];
   /** The plannable page parsers the worker holds a key for (catalogView `directParserEndpoints`): listed in the understanding's index, accepted by its validator, and offered as candidates. Absent: none. */
@@ -1467,7 +1467,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip, ...(kept.length > 0 ? { requestedConditions: kept } : {}) };
   }
   deps.onUnderstanding?.(u);
-  const say = async (line: string | null): Promise<void> => { if (line && deps.onProgress) await deps.onProgress(line).catch(() => undefined); };
+  const say = async (line: string | null, counts?: Record<string, number>): Promise<void> => { if (line && deps.onProgress) await (counts ? deps.onProgress(line, counts) : deps.onProgress(line)).catch(() => undefined); };
   await say(customerSafe(`فهمنا طلبك: ${trimEdges(u.understanding_ar, isSentenceTail, "end")}.`, 400, said) ?? "فهمنا طلبك، ونختار الآن المصادر المناسبة له.");
 
   // 2-4. EVERY STEP, parents first (the model's order already is: a parent must be an earlier step)
@@ -2244,7 +2244,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     }
   }
   // 5. PRICE
-  await say("بنجهز العدد والسعر من العينة الحقيقية.");
+  await say("بنجهز العدد والسعر من العينة الحقيقية.", { planning_price: 1 });
   const original = [...built.values()];
   const bound = bindLookups(original);
   const delivered = bound.filter((b) => b.step.deliver);
