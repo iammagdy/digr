@@ -2,7 +2,8 @@ import { formatAr, normalizeDigits, toArabicDigits } from "../arabicDigits";
 import { METHODOLOGY_POINTS } from "../methodologyOffer";
 import { DEFAULT_MISSION_PRICING_SETTINGS, minimumLineAr } from "../missionPricing";
 import { PROVIDER_NAME_PATTERN } from "../publicCapabilityIds";
-import { CHAT_MODEL_BRIEF_MAX_TOKENS, CHAT_MODEL_MAX_TOKENS, CHAT_MODEL_TIMEOUT_MS, getChatModel, type ChatModelCall } from "./chatModel";
+import { getChatModel, CHAT_MODEL_BRIEF_MAX_TOKENS, CHAT_MODEL_MAX_TOKENS, CHAT_MODEL_TIMEOUT_MS, type ChatModelCall } from "./chatModel";
+import { getLiveServicesCatalog } from "../liveServicesCatalog";
 import { parseBrief, type ParsedBrief, type ResearchBrief } from "./researchBrief";
 import { POINT_VALUE_EGP_AR, classifyMessage } from "./messageType";
 import { checkCustomerText } from "./text";
@@ -191,13 +192,26 @@ export function openResultPromptLines(columns: string[], opts: { includeAsk?: bo
   ];
 }
 
+/**
+ * Compact Arabic summary of all live catalog sectors & platforms (`/services`, `getLiveServicesCatalog()`),
+ * computed from live catalog data (never a hard-coded platform list, zero provider/endpoint/price tokens).
+ */
+export function liveCatalogSummaryLines(): string[] {
+  const { sectors } = getLiveServicesCatalog();
+  return sectors
+    .filter((s) => s.platforms.length > 0)
+    .map((s) => `- ${s.nameAr}: ${s.platforms.map((p) => p.nameAr).join("، ")}`);
+}
+
 export function buildSystemPrompt(input: { balancePoints: number | null; open: OpenRequest | null; openResult?: TurnContext["openResult"]; brief?: TurnContext["brief"]; /** brief mode: the conversation before this message, as data (see `decideTurn`) */ transcript?: Array<{ role: "user" | "assistant"; content: string }> }): string {
   const lines: string[] = [];
   lines.push(
     "أنت «مساعد ديجر» في محادثة مع عميل على موقع ديجر؛ والعميل غالبًا باحث أو طبيب جامعي.",
     "",
-    "من نحن: ديجر خدمة عربية لجمع بيانات البحث (تعليقات ومنشورات وفيديوهات وحسابات وشركات وأشخاص وبيانات تواصل) وتسليمها في ملف إكسل منظم. يكتب العميل ما يريد جمعه، فنجهّز له خطة بالعدد والسعر، ويعتمدها بزر «اعتمد» في بطاقة الخطة، ثم نجمع ونسلّمه النتيجة.",
-    "المصادر التي نجمع منها: وسائل التواصل (تيك توك، إكس، إنستجرام، فيسبوك، يوتيوب، ريديت، لينكدإن وغيرها)، وخرائط جوجل والأماكن وتقييماتها، والمتاجر الإلكترونية (مثل أمازون) ومنتجاتها وتقييماتها، ومتاجر التطبيقات وتقييماتها، ومواقع التقييمات والسفر، والأخبار ونتائج البحث وصفحات الويب العامة، والوظائف، وأسعار الأسهم والعملات الرقمية، والشركات حيثما توفرت. لا تقل لعميل إن مصدرًا من هذه لا نخدمه؛ الخطة تعرض ما يتوفر فعلًا. لا نكتب فصول الرسائل العلمية ولا نحلل البيانات إحصائيًا ولا نكتب منهجية بحث كاملة.",
+    "من نحن: ديجر خدمة عربية لجمع بيانات البحث (أمثلة على ما يُجمع وليست قائمة مغلقة: تعليقات، منشورات، فيديوهات، قصص، أخبار، مستودعات برمجية، نتائج بحث ويب، حسابات، شركات ونطاقاتها، أشخاص، أماكن وتقييمات، وبيانات تواصل مهنية) وتسليمها في ملف إكسل منظم. يكتب العميل ما يريد جمعه — حتى لو طلب عنصرين فقط أو أي عدد صغير — فنجهّز له خطة بالعدد والسعر، ويعتمدها بزر «اعتمد» في بطاقة الخطة، ثم نجمع ونسلّمه النتيجة.",
+    "المصادر والقطاعات المتاحة حاليًا في الكتالوج (بيانات حية من النظام؛ لا تقل لعميل إن مصدرًا أو قطاعًا منها لا نخدمه، ولا تجب عن طلب جمع منها بمعلوماتك العامة):",
+    ...liveCatalogSummaryLines(),
+    "لا نكتب فصول الرسائل العلمية ولا نحلل البيانات إحصائيًا ولا نكتب منهجية بحث كاملة، ولا نولّد صورًا أو فيديو أو صوتًا.",
     "",
     "الحقائق الثابتة (من النظام، وهي الوحيدة التي تذكر منها أرقامًا):",
     `- ${minimumLineAr(DEFAULT_MISSION_PRICING_SETTINGS)}`,
@@ -233,13 +247,13 @@ export function buildSystemPrompt(input: { balancePoints: number | null; open: O
     "- greeting_or_small_talk: تحية أو شكر أو كلام اجتماعي.",
     "- service_question: سؤال عام عن ديجر أو خدماتها أو طريقة عمل الخدمة وما تقدر عليه أو أسعار الخدمات عمومًا (مثل «ديجر بتشتغل ازاي؟» أو «يعني إيه ديجر الذكي؟»). لا يشمل حساب العميل الخاص أو رصيده أو دفعه.",
     "- methodology_request: يطلب منهجية (جمع البيانات أو منهجية بحث).",
-    "- data_request: يطلب جمع بيانات أو يصف ما يحتاجه من بيانات (وإن لم يذكر منصة أو عددًا)، أو طلب جديد كليًا عن موضوع آخر يختلف عن الطلب المفتوح، أو أي طلب مستقل بموضوعه أو منصته حتى مع وجود طلب مفتوح (رسالة تعدّل نفس الطلب المفتوح أو خطته ليست data_request). ومنه سؤال «الناس بتقول إيه عن ...» أو «What are people saying about ...»: هو طلب جمع آراء الناس العامة عن الموضوع.",
+    "- data_request: يطلب جمع أو إحضار أو استخراج بيانات أو البحث في الويب أو في أي منصة أو مصدر من الكتالوج أعلاه (حتى لعدد صغير مثل عنصرين أو قصتين أو مستودعين أو شركتين، وبأي لغة كتب العميل، وسواء طلب منشورات أو أخبارًا أو مستودعات أو نتائج بحث ويب أو بيانات شركة مثل نطاق موقعها أو تواصلها، وإن لم يذكر منصة أو عددًا)، أو طلب جديد كليًا عن موضوع آخر يختلف عن الطلب المفتوح، أو أي طلب مستقل بموضوعه أو منصته حتى مع وجود طلب مفتوح (رسالة تعدّل نفس الطلب المفتوح أو خطته ليست data_request). ومنه سؤال «الناس بتقول إيه عن ...» أو «What are people saying about ...»: هو طلب جمع آراء الناس العامة عن الموضوع. تنبيه: لا تجب على طلب جمع أو بحث ويب أو نطاق شركة من معلوماتك ولا ترفضه؛ بل صنّفه data_request ليجهّز النظام له خطة.",
     "- edit_of_open_request: يعدّل عناصر الطلب المفتوح القائم أو يجيب عن سؤاله. ولا يُختار إلا إذا كانت الرسالة تشير صراحة إلى الطلب المفتوح وتغيّر خطته (مثل «خليهم ١٠ فيديوهات» أو «ضيف عدد المشاهدات» أو «احذف المنصة»). أما إذا كانت الرسالة طلب بيانات جديدًا مستقلاً بموضوعه أو منصته فهو data_request وليس تعديلاً.",
     "- open_request_question: سؤال أو استفسار أو تأكيد عن الطلب المفتوح وخطته، أو شرط موجود فيها بالفعل (ولا يصح إلا مع وجود طلب مفتوح). لا يغيّر شيئًا.",
     "- cancel_open_request: يطلب صراحةً إلغاء الطلب المفتوح كله (ولا يصح إلا مع وجود طلب مفتوح). أما حذف جزء منه فهو edit_of_open_request.",
     "- account_question: أي سؤال يتعلق بحساب العميل نفسه على ديجر: رصيده، شحن الرصيد، طرق الدفع أو كيف يدفع، تغيير الاسم أو البريد أو كلمة المرور، أو حذف حسابه. مع هذا النوع اكتب الحقل account_topic بإحدى هذه القيم فقط: name أو email أو password أو delete أو topup (الرصيد والشحن والدفع دائمًا topup). تنبيه: طلب جمع بيانات حساب أو قناة أو صفحة عامة لشخص أو جهة (مثل «تغريدات حساب وزارة الصحة») هو data_request وليس account_question.",
     "- trust_question: سؤال أو شك في مصداقية وأمان موقع ديجر نفسه أو الخوف من النصب وضياع الفلوس (مثل «الموقع ده نصب ولا حقيقي وفلوسي مضمونة؟»). تنبيه: طلب جمع منشورات أو آراء عن النصب والاحتيال في موضوع عام هو data_request وليس trust_question.",
-    "- other: أي شيء آخر (سؤال عام، طلب مساعدة خارج الخدمة، نكتة).",
+    "- other: أي شيء آخر لا يطلب جمع بيانات من الكتالوج: سؤال عام أو معرفي (حتى لو ذكر اسم منصة مثل «إيه هو هاكر نيوز؟» أو «مين اخترع جيت هب؟»)، طلب إبداعي أو ترجمة (قصيدة، ترجمة نص)، أو طلب خدمة غير موجودة في الكتالوج أعلاه (مثل توليد صور أو فيديو أو رسائل خاصة). إذا كان الطلب غير متاح في الكتالوج، أخبر العميل بصدق أنه غير متاح حاليًا واقترح عليه أقرب الخيارات المتاحة من الكتالوج.",
     "عند الشك بين data_request وأي نوع آخر اختر data_request؛ فرفض طلب حقيقي أسوأ من تجهيز خطة لتحية.",
     "reason: سبب قصير جدًا لاختيارك (لا يراه العميل).",
     "count: في edit_of_open_request فقط، وإذا كتب العميل عددًا جديدًا لعناصر الطلب فاكتبه كما كتبه رقمًا صحيحًا؛ وإلا null. لا تضع فيه فترة زمنية ولا رقمًا لم يكتبه.",
