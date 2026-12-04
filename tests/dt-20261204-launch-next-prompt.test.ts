@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setChatModelForTesting, type ChatModelCall } from "../src/lib/agentMission/chatModel";
 import { buildSystemPrompt, decideTurn } from "../src/lib/agentMission/conversationModel";
-import { TRUST_REPLY_AR } from "../src/lib/agentMission/guardRules";
+import { TRUST_REPLY_AR, accountAnswerAr } from "../src/lib/agentMission/guardRules";
 import { PROVIDER_NAME_PATTERN } from "../src/lib/publicCapabilityIds";
 
 afterEach(() => setChatModelForTesting(null));
@@ -40,8 +40,22 @@ describe("item 1: what the model is told", () => {
   it("N4 the new sentences name no provider and carry no brand, endpoint id or digit", () => {
     for (const line of [trustLine, otherLine]) {
       expect(line).not.toMatch(PROVIDER_NAME_PATTERN);
-      expect(line.replace(/trust_question|data_request|other|reply/g, "")).not.toMatch(/[A-Za-z0-9]/);
+      expect(line.replace(/trust_question|account_question|data_request|other|reply/g, "")).not.toMatch(/[A-Za-z0-9]/);
     }
+  });
+});
+
+describe("item 1, amendment 1 (D-0257): a question about when / whether / how much the customer is charged is a trust question", () => {
+  const accountLine = lineOf("- account_question:");
+  it("N8 the trust_question line says a charge-timing question is trust_question (the fixed reply answers it) and keeps wallet / top-up / how-to-pay questions on account_question", () => {
+    expect(trustLine).toContain("وسؤال العميل عن متى أو هل أو كم سيُخصم منه");
+    expect(trustLine).toContain("هو trust_question لأن الرد الثابت عليه يجيب عن ذلك");
+    expect(trustLine).toContain("أما سؤاله عن شحن رصيده أو كيف يشحنه أو طرق الدفع فهو account_question");
+  });
+  it("N9 counter: the account_question definition is unchanged (balance, top-up, payment methods, name, e-mail, password, delete) and still carries its public-account exception", () => {
+    expect(accountLine).toContain("رصيده، شحن الرصيد، طرق الدفع أو كيف يدفع");
+    expect(accountLine).toContain("account_topic");
+    expect(accountLine).toContain("هو data_request وليس account_question");
   });
 });
 
@@ -58,7 +72,7 @@ describe("item 1: routing around the instruction (fake model)", () => {
   });
   it("N6 counter: a real trust question still gets the fixed trust reply, never a model-written one", async () => {
     setChatModelForTesting(scripted({ type: "trust_question", reply: "كلام آخر" }));
-    for (const message of ["هتخصم مني إمتى؟", "الموقع ده نصب ولا حقيقي وفلوسي مضمونة؟"]) {
+    for (const message of ["هتخصم مني إمتى؟", "الموقع ده نصب ولا حقيقي وفلوسي مضمونة؟", "خايف أدفع وتضيع فلوسي، الموقع ده مضمون؟", "هدفع قبل ولا بعد؟"]) {
       const d = await decideTurn({ message, balancePoints: 1000, open: null });
       expect(d.type).toBe("trust_question");
       expect(d.reply).toBe(TRUST_REPLY_AR);
@@ -69,5 +83,15 @@ describe("item 1: routing around the instruction (fake model)", () => {
     const d = await decideTurn({ message: "أرقام واتساب أصحاب المطاعم في المعادي", balancePoints: 1000, open: null });
     expect(d.type).toBe("data_request");
     expect(d.reply ?? "").toBe("");
+  });
+});
+
+describe("item 1, amendment 1: the top-up how-to question stays an account question", () => {
+  it("N10 «أشحن رصيدي إزاي؟» with account_topic topup is answered by the fixed top-up text, not the trust reply", async () => {
+    setChatModelForTesting(scripted({ type: "account_question", account_topic: "topup" }));
+    const d = await decideTurn({ message: "أشحن رصيدي إزاي؟", balancePoints: 1000, open: null });
+    expect(d.type).toBe("account_question");
+    expect(d.reply).toBe(accountAnswerAr("topup"));
+    expect(d.reply).not.toBe(TRUST_REPLY_AR);
   });
 });
