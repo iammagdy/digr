@@ -8,7 +8,7 @@ import {
   type TregCatalog,
 } from "./treg/catalog";
 import { blockedEndpointReason, getValidatedAdditions } from "./treg/blockList";
-import { categoryOf } from "./treg/dataPolicy";
+import { categoryOf, isListableOnServices } from "./treg/dataPolicy";
 import { PER_RECORD_UNITS, PER_CALL_UNITS } from "./modelPlanner/pricing";
 import { checkCustomerText } from "./agentMission/text";
 import { toArabicDigits } from "./arabicDigits";
@@ -207,6 +207,8 @@ export function isLiveCatalogEndpoint(
   if (block && !(block === "not_sellable" && catalog.byId.has(e.id))) return false;
 
   if (categoryOf(e.id) === "blocked") return false;
+  // a sensitive endpoint is listed only when its policy rule is marked `listed` (D-0430: personal-contact lookups); the rest of the sensitive rules and every blocked id never are
+  if (!isListableOnServices(e.id)) return false;
 
   if (
     MEDIA_GEN_PLATFORMS.has(e.platform) ||
@@ -238,7 +240,8 @@ export function isLiveCatalogEndpoint(
   if (usd === 0 && e.cost?.type !== "free") return false;
 
   const row = findClassificationRow(e);
-  if (row && (row.cls === "write" || row.cls === "own" || row.cls === "private" || row.cls === "helper")) return false;
+  // `private` no longer hides a line (D-0430): what may be listed is decided by the data policy above, not by this reviewed label
+  if (row && (row.cls === "write" || row.cls === "own" || row.cls === "helper")) return false;
 
   return true;
 }

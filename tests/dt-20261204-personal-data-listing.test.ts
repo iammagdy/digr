@@ -1,0 +1,199 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import ServicesCatalogPage from "../src/app/services/page";
+import { CatalogDynamicView } from "../src/components/services/CatalogDynamicView";
+import { getSellableCatalogView } from "../src/lib/servicesCatalogView";
+import { formatAr } from "../src/lib/arabicDigits";
+import { buildLiveServicesCatalog, findClassificationRow, getLiveServicesCatalog, isLiveCatalogEndpoint, liveServiceUnitPoints } from "../src/lib/liveServicesCatalog";
+import { categoryOf, isListableOnServices, policyVerdict } from "../src/lib/treg/dataPolicy";
+import { isSellable, loadTregCatalog } from "../src/lib/treg/catalog";
+import { checkCustomerText } from "../src/lib/agentMission/text";
+import { PROVIDER_NAME_PATTERN } from "../src/lib/publicCapabilityIds";
+import { ACCEPTABLE_USE_SECTIONS, PRIVACY, TERMS } from "../src/lib/legalText";
+
+/**
+ * DT-20261204-personal-data-listing (D-0430): the personal-contact lookups are LISTED on /services. The data policy decides (a sensitive rule marked `listed`), the plan card and the planner
+ * are untouched. The reviewed Arabic names of the 12 new rows are DATA (scripts/catalog/classification.json); they are written here because the page must show exactly them.
+ */
+const catalog = loadTregCatalog();
+const policy = JSON.parse(readFileSync("data/treg/data_policy.json", "utf8")) as {
+  counts: Record<string, number>;
+  rules: Array<{ id: string; category: string; listed?: boolean }>;
+  rule: Record<string, string>;
+  endpoints: Record<string, string>;
+};
+const EXPLANATIONS: Record<string, string> = JSON.parse(readFileSync("scripts/catalog/explanations.json", "utf8"));
+
+/** `platform|nameAr` of the 12 services this change adds (26 sensitive + 8 other endpoints behind them: 34 endpoints). */
+const NEW_SERVICES = [
+  "linkedin|العثور على ملف شخص من بريده الإلكتروني",
+  "linkedin|صورة ملف شخصي",
+  "creators|التعرف على صانع المحتوى من بريده الإلكتروني",
+  "creators|ملف صانع محتوى وبيانات تواصله وإحصاءاته",
+  "creators|حسابات صانع محتوى على منصات أخرى",
+  "people|تحويل اسم مستخدم جيت هب إلى ملف شخصي",
+  "people|تحويل بريد إلكتروني إلى حسابات اجتماعية",
+  "people|تحويل بريد أو ملف إلى هويات مرتبطة",
+  "people|البحث عن البريد الشخصي لشخص",
+  "people|توفر البريد الشخصي لملف",
+  "people|أرقام الهاتف الشخصية لحساب اجتماعي",
+  "people|البحث عن حسابات اجتماعية من رقم هاتف",
+];
+const NEW_PRICES = [200, 200, 164.45, 98.67, 103.4, 200, 550, 108.9, 220, 200, 550, 1650];
+
+const servicesOf = (c: ReturnType<typeof getLiveServicesCatalog>) =>
+  c.sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ sector: s.id, platform: p.slug, key: `${p.slug}|${v.nameAr}`, v }))));
+const live = () => getLiveServicesCatalog(catalog);
+const shownKeys = () => new Set(servicesOf(live()).map((x) => x.key));
+const keyOf = (e: { platform: string }) => `${e.platform}|${findClassificationRow(e as never)?.nameAr ?? ""}`;
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const unlistedRules = () => new Set(policy.rules.filter((r) => r.category === "sensitive" && r.listed !== true).map((r) => r.id));
+const sensitiveIds = () => Object.keys(policy.endpoints).filter((id) => policy.endpoints[id] === "sensitive");
+const unlistedSensitiveIds = () => sensitiveIds().filter((id) => unlistedRules().has(policy.rule[id]));
+const listedSensitiveIds = () => sensitiveIds().filter((id) => !unlistedRules().has(policy.rule[id]));
+const textOf = (html: string) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
+
+describe("DT-20261204 personal-data listing: the policy lists the personal-contact lookups, nothing else changes", () => {
+  it("P1 the 12 services are on /services, the 34 endpoints behind them are live, and the total moves by exactly those 12 (1002 → 1014; platforms stay 101)", () => {
+    const keys = shownKeys();
+    for (const k of NEW_SERVICES) expect(keys.has(k), k).toBe(true);
+    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1014, coreServices: 38 });
+    expect(buildLiveServicesCatalog(catalog).counts).toEqual({ sectors: 10, platforms: 99, services: 1010, coreServices: 38 }); // the catalog rows alone; the 4 page parsers come on top
+    const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
+    expect(privateLive.length).toBe(34);
+    expect(privateLive.filter((e) => policy.endpoints[e.id] === "sensitive").length).toBe(26);
+    expect(new Set(privateLive.map((e) => keyOf(e)))).toEqual(new Set(NEW_SERVICES));
+  });
+
+  it("P2 the 14 personal-contact rows that were already shown stay shown, and every listed sensitive endpoint is one the policy marks listed (S1-S5 only)", () => {
+    expect(listedSensitiveIds().length).toBe(43);
+    expect(unlistedSensitiveIds().length).toBe(7);
+    const liveListed = listedSensitiveIds().filter((id) => isLiveCatalogEndpoint(catalog.byId.get(id)!, catalog));
+    expect(liveListed.length).toBe(40); // 14 shown before + 26 now; 3 stay off for their own reasons (a free endpoint with no «free» price type ×2, an unpriced one ×1: the price rule, unchanged)
+    expect(new Set(policy.rules.filter((r) => r.listed).map((r) => r.id))).toEqual(new Set(["S1_personal_contact", "S2_reverse_lookup", "S3_identity_resolve", "S4_person_lookup", "S5_enrich_by_email"]));
+    for (const r of policy.rules.filter((x) => x.listed)) expect(r.category, r.id).toBe("sensitive");
+  });
+
+  it("P3 COUNTER sensitive-never-listed: the 7 advertising-id, personality and home-address endpoints are not live and their rows are not on the page; no blocked id is live", () => {
+    const keys = shownKeys();
+    const ids = unlistedSensitiveIds();
+    expect(ids.length).toBe(7);
+    expect(new Set(ids.map((id) => policy.rule[id]))).toEqual(new Set(["S6_advertising_ids", "S7_personality", "S8_home_address_family"]));
+    for (const id of ids) {
+      const e = catalog.byId.get(id)!;
+      expect(isLiveCatalogEndpoint(e, catalog), id).toBe(false);
+      expect(keys.has(keyOf(e)), `${id} -> ${keyOf(e)}`).toBe(false);
+    }
+    const blocked = Object.keys(policy.endpoints).filter((id) => policy.endpoints[id] === "blocked");
+    expect(blocked.length).toBe(312);
+    for (const id of blocked) { const e = catalog.byId.get(id); if (e) expect(isLiveCatalogEndpoint(e, catalog), id).toBe(false); }
+    // the policy's own answer (three other layers also hide a blocked id, so the question itself is asserted here)
+    for (const id of blocked) expect(isListableOnServices(id), id).toBe(false);
+    for (const id of ids) expect(isListableOnServices(id), id).toBe(false);
+    for (const id of listedSensitiveIds()) expect(isListableOnServices(id), id).toBe(true);
+    expect(isListableOnServices("not.an.endpoint")).toBe(true); // an id outside the policy file keeps the answer it had (listed unless blocked); a model-made id is never sellable anyway
+    expect(isListableOnServices("apollo.people.search")).toBe(false); // a paused provider is blocked by name
+  });
+
+  it("P4 COUNTER own / write / helper classes still hide a line (only `private` stopped hiding): no own, write or helper endpoint is live", () => {
+    for (const e of catalog.endpoints) {
+      const cls = findClassificationRow(e)?.cls;
+      if (cls === "own" || cls === "write" || cls === "helper") expect(isLiveCatalogEndpoint(e, catalog), `${e.id} (${cls})`).toBe(false);
+    }
+  });
+
+  it("P5 COUNTER the 1002 existing rows are byte-identical (name, explanation, group, price, order); the digest is the one main produces", () => {
+    const rows = servicesOf(live()).filter((x) => !NEW_SERVICES.includes(x.key)).map((x) => [x.sector, x.platform, x.v]);
+    expect(rows.length).toBe(1002);
+    expect(sha(JSON.stringify(rows))).toBe("03f885cd4c76c3589408908e40a36a5fdd411f1fd42e24c01119a91e2f0eeb9f");
+  });
+
+  it("P6 COUNTER the planner and the plan card read the data policy exactly as before: the category and verdict of every id are the ones main gives, and the 34 new endpoints were already offered", () => {
+    const ids = [...new Set([...Object.keys(policy.endpoints), ...catalog.endpoints.map((e) => e.id)])].sort();
+    const lines = ids.map((id) => `${id}|${categoryOf(id)}|${policyVerdict(id, null).allowed}|${isSellable(id, catalog)}`);
+    expect(sha(lines.join("\n"))).toBe("94c428012527fb8db71e924f1dc0e670079a2ff3b5743c8adba14152f26ee46f");
+    const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
+    for (const e of privateLive) {
+      expect(["public", "b2b_contact"], e.id).toContain(categoryOf(e.id)); // a sensitive id reads as public for the planner (FX-PRIV #633): unchanged
+      expect(policyVerdict(e.id, null).allowed, e.id).toBe(true);
+      expect(isSellable(e.id, catalog), e.id).toBe(true);
+    }
+    // only the customer catalog asks the new question
+    let users = "";
+    try { users = execFileSync("grep", ["-rl", "isListableOnServices", "src", "agent/src"], { encoding: "utf8" }); } catch { users = ""; }
+    expect(users.split("\n").filter(Boolean).sort()).toEqual(["src/lib/liveServicesCatalog.ts", "src/lib/treg/dataPolicy.ts"]);
+  });
+
+  it("P7 PRICE the 12 rows go through the one price path of the 1002 others (liveServiceUnitPoints on the cheapest live endpoint of the row): same numbers, no second price field", () => {
+    const cheapest = new Map<string, number>();
+    for (const e of catalog.endpoints) {
+      if (!isLiveCatalogEndpoint(e, catalog)) continue;
+      const k = keyOf(e);
+      const usd = typeof e.cost?.usd === "number" ? e.cost.usd : 0;
+      cheapest.set(k, Math.min(cheapest.get(k) ?? Number.POSITIVE_INFINITY, usd));
+    }
+    const byKey = new Map(servicesOf(live()).map((x) => [x.key, x.v]));
+    NEW_SERVICES.forEach((k, i) => {
+      const v = byKey.get(k)!;
+      expect(v.startingUnitPoints, k).toBe(liveServiceUnitPoints(cheapest.get(k)!));
+      expect(v.startingUnitPoints, k).toBe(NEW_PRICES[i]);
+      expect(v.startingRequestPoints, `${k}: a catalog row never carries both prices`).toBeUndefined();
+    });
+  });
+
+  it("P8 CUSTOMER TEXT the 12 rows have their own reviewed one-sentence explanation, Arabic only, no Latin, no provider name; the rendered page shows them and has no Latin", () => {
+    const byKey = new Map(servicesOf(live()).map((x) => [x.key, x.v]));
+    for (const k of NEW_SERVICES) {
+      const v = byKey.get(k)!;
+      expect(EXPLANATIONS[k], `${k} needs an entry in scripts/catalog/explanations.json`).toBeDefined();
+      expect(v.explainAr, k).toBe(EXPLANATIONS[k]);
+      for (const t of [v.nameAr, v.explainAr]) {
+        expect(t, k).not.toMatch(/[A-Za-z0-9]/);
+        expect(t, k).not.toMatch(PROVIDER_NAME_PATTERN);
+        expect(checkCustomerText(t).issues, `${k}: ${t}`).toEqual([]);
+      }
+      expect(v.explainAr.startsWith("جمع "), `${k}: not the generic fallback sentence`).toBe(false);
+    }
+    // the page's card list (the page mounts this component with the same groups): every new service has its card, its sentence and its price line
+    const cards = renderToStaticMarkup(createElement(CatalogDynamicView, { groups: getSellableCatalogView().groups, initialMounted: true }));
+    const cardText = textOf(cards);
+    NEW_SERVICES.forEach((k, i) => {
+      expect(cardText, k).toContain(k.split("|")[1]);
+      expect(cardText, k).toContain(EXPLANATIONS[k]);
+      expect(cardText, `${k}: price line`).toContain(`${formatAr(NEW_PRICES[i])} نقطة`);
+    });
+    for (const html of [cards, renderToStaticMarkup(createElement(ServicesCatalogPage))]) {
+      expect(textOf(html)).not.toMatch(/[A-Za-z]/);
+      expect(html).not.toMatch(PROVIDER_NAME_PATTERN);
+    }
+  });
+
+  it("P9 the policy file: the four categories and their counts do not move (2959 / 231 / 50 / 312), only the rule marks are new, and the generator's own check passes", () => {
+    expect(policy.counts).toEqual({ public: 2959, b2b_contact: 231, sensitive: 50, blocked: 312 });
+    expect(() => execFileSync("node", ["scripts/treg/build-data-policy.mjs", "--check"], { stdio: "pipe" })).not.toThrow();
+  });
+
+  it("P10 TERMS clause 4 states the customer's responsibility for a lawful purpose and for data-protection law; the special categories stay banned; the other clauses and the retention text are untouched", () => {
+    expect(TERMS).toHaveLength(6);
+    const [heading, body] = TERMS[3];
+    expect(heading.startsWith("٤. الاستخدام المقبول")).toBe(true);
+    for (const phrase of ["وأنت وحدك المسؤول عن أن يكون غرضك من كل طلب مشروعًا", "أنظمة حماية البيانات الشخصية", "نقدّم بيانات من مصادر عامة أو مرخّصة", "الصحة", "المعتقد الديني", "لملاحقة الأفراد"]) expect(body, phrase).toContain(phrase);
+    expect(body).not.toContain("جمع بيانات شخصية حساسة");
+    expect(TERMS.map(([h]) => h.slice(0, 2))).toEqual(["١.", "٢.", "٣.", "٤.", "٥.", "٦."]);
+    expect(PRIVACY[3][0]).toBe("مدة الاحتفاظ بالبيانات");
+    expect(PRIVACY[4][0]).toBe("بيانات الأشخاص الواردة في نتائج طلبك");
+    expect(PRIVACY[4][1]).toContain("بتكليف منك");
+    expect(PRIVACY[4][1]).toContain("يمكنك مراسلة فريق الدعم");
+    expect(PRIVACY[4][1], "no new promise").not.toContain("سننظر");
+    expect(body, "no «public only» claim").not.toContain("العامة فقط");
+    expect(PRIVACY[5][0]).toBe("حقوقك وضوابط الخصوصية");
+    expect(ACCEPTABLE_USE_SECTIONS[1][1]).toContain("بيانات تواصل شخصية");
+    expect(readFileSync("src/components/LegalPage.tsx", "utf8")).toContain("آخر تحديث: ديسمبر ٢٠٢٦"); // three of the five legal pages changed
+    for (const t of [heading, body, PRIVACY[4][0], PRIVACY[4][1]]) expect(t).not.toMatch(/[A-Za-z]/);
+    expect(ACCEPTABLE_USE_SECTIONS[1][1].split("• عند طلب بيانات تواصل شخصية")[1]).not.toMatch(/[A-Za-z]/);
+  });
+});

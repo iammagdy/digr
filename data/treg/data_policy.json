@@ -46,26 +46,31 @@
   {
    "id": "S1_personal_contact",
    "category": "sensitive",
+   "listed": true,
    "note": "personal email or phone finders"
   },
   {
    "id": "S2_reverse_lookup",
    "category": "sensitive",
+   "listed": true,
    "note": "reverse lookups: who is behind this phone or email"
   },
   {
    "id": "S3_identity_resolve",
    "category": "sensitive",
+   "listed": true,
    "note": "identity resolution from an email or phone"
   },
   {
    "id": "S4_person_lookup",
    "category": "sensitive",
+   "listed": true,
    "note": "people.lookup and professional-profile-by-email lookups"
   },
   {
    "id": "S5_enrich_by_email",
    "category": "sensitive",
+   "listed": true,
    "note": "enrichment that starts from an email address or a phone number"
   },
   {

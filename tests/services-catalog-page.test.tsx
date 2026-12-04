@@ -93,9 +93,9 @@ describe("/services: the full catalog, from one data module", () => {
     expect(readFileSync("src/app/services/page.tsx", "utf8")).not.toMatch(/2,?600|2600/);
   });
 
-  it("write, own-account, private and helper lines are absent; core B2B lines are present", () => {
+  it("write, own-account and helper lines are absent (private lines: listed by the data policy since D-0430, pinned in dt-20261204-personal-data-listing); core B2B lines are present", () => {
     const shownNames = new Set(SERVICES_CATALOG.flatMap((sector) => sector.platforms.flatMap((platform) => platform.services.map((service) => `${platform.slug}|${service.nameAr}`))));
-    for (const cls of ["write", "own", "private", "helper"]) {
+    for (const cls of ["write", "own", "helper"]) {
       const rows = ROWS.filter((row) => row.cls === cls);
       expect(rows.length, cls).toBeGreaterThan(0);
       for (const row of rows) {

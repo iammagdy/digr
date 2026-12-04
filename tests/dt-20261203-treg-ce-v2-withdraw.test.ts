@@ -125,11 +125,11 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
     for (const k of lost) { const [p, cap] = k.split("|"); expect(routeFactsOf(m, null, p, cap), `${k} existed on main`).not.toBeNull(); }
   });
 
-  it("W4 /services: 1006 → 1002 (core 40 → 38); exactly the 4 rows that lost their only tool go; every other row is byte-identical, price included", () => {
+  it("W4 /services: 1018 → 1014 (core 40 → 38; both include the 12 personal-contact rows of D-0430); exactly the 4 rows that lost their only tool go; every other row is byte-identical, price included", () => {
     const before = rowsOf(mainLike());
     const after = rowsOf(now());
-    expect(before.counts).toEqual({ sectors: 10, platforms: 101, services: 1006, coreServices: 40 });
-    expect(after.counts).toEqual({ sectors: 10, platforms: 101, services: 1002, coreServices: 38 });
+    expect(before.counts).toEqual({ sectors: 10, platforms: 101, services: 1018, coreServices: 40 });
+    expect(after.counts).toEqual({ sectors: 10, platforms: 101, services: 1014, coreServices: 38 });
     expect(before.rows.filter((r) => !after.rows.some((a) => a.slug === r.slug)).map((r) => r.slug).sort()).toEqual([...REMOVED_ROW_SLUGS].sort());
     expect(after.rows.map((r) => r.json)).toEqual(before.rows.filter((r) => !REMOVED_ROW_SLUGS.includes(r.slug)).map((r) => r.json));
   });

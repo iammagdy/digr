@@ -22,6 +22,8 @@ interface PolicyFile {
   counts: Record<DataCategory, number>;
   rule: Record<string, string>;
   endpoints: Record<string, DataCategory>;
+  /** The rules of the policy; a sensitive rule with `listed: true` is one whose endpoints the customer catalog may list (D-0430). */
+  rules?: Array<{ id: string; category: DataCategory; listed?: boolean }>;
 }
 
 const policy = policyFile as unknown as PolicyFile;
@@ -53,6 +55,23 @@ export function categoryOf(
   }
 
   return "unclassified";
+}
+
+const LISTED_RULES: ReadonlySet<string> = new Set((policy.rules ?? []).filter((r) => r.category === "sensitive" && r.listed === true).map((r) => r.id));
+
+/**
+ * May the CUSTOMER CATALOG (/services) list this endpoint? Only the catalog's own page asks; the planner and the plan card do not (they read `categoryOf` and `policyVerdict`, unchanged).
+ * `blocked` never; `public` and `b2b_contact` yes; a `sensitive` endpoint only when the rule that put it there is marked `listed` in data/treg/data_policy.json
+ * (the personal-contact lookups, D-0430): a sensitive rule without that mark (advertising ids, personality, home address) is never listed.
+ * An id outside the policy file keeps the answer it had before (listed unless `categoryOf` says `blocked`: a reviewed catalog addition is `public`, a denied one `blocked`).
+ */
+export function isListableOnServices(endpointId: string, additions: ValidatedCatalogAdditions = getValidatedAdditions()): boolean {
+  const id = String(endpointId ?? "").trim();
+  if (Object.prototype.hasOwnProperty.call(policy.endpoints, id)) {
+    const raw = policy.endpoints[id];
+    return raw === "public" || raw === "b2b_contact" || (raw === "sensitive" && LISTED_RULES.has(policy.rule[id] ?? ""));
+  }
+  return categoryOf(id, additions) !== "blocked";
 }
 
 /** The id of the rule that put a non-public endpoint in its category (internal: never shown). */

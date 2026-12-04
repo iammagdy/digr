@@ -54,7 +54,7 @@ export default function LegalPage({
         </nav>
         <div>
           <h1 className="m-0 font-display font-medium leading-[1.15] text-ink" style={{ fontSize: "clamp(36px,6cqi,52px)" }}>{title}</h1>
-          <p className="mb-0 mt-2 text-[13px] text-fnt">آخر تحديث: نوفمبر ٢٠٢٦</p>
+          <p className="mb-0 mt-2 text-[13px] text-fnt">آخر تحديث: ديسمبر ٢٠٢٦</p>
           {intro && <p className="mb-0 mt-3 text-[15px] font-light leading-[2] text-ink2 [text-wrap:pretty]">{intro}</p>}
         </div>
         {sections.map(([h, p]) => (
