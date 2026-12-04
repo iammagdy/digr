@@ -97,6 +97,31 @@ describe("item 5: a queued card keeps its tick; the queue sentence is still show
   });
 });
 
+describe("PR #776 fix (Gate 2 r1): the reassurance is for active running work only; a queued/approved card still in the queue shows elapsed time alone", () => {
+  const PLAN = { stages: [{ key: "items", title_ar: "جمع التغريدات", expected_rows: 20, columns: [], filters: [], deliver: true }] } as any;
+  const approved = (queue: QueueInfo) => customerMissionView({ mission: row("approved", { plan_public: PLAN, approved_at: "2026-12-04T14:22:30.000Z" } as any), events: [], callsMade: 0, now: NOW, queue });
+  it("MUST PASS: status approved with the queue sentence live, at 60+ s -> elapsed only, the queue box shows the sentence, no reassurance", () => {
+    const v = approved({ ahead: 2, running: 1, workerAlive: true });
+    expect(v.queueLineAr).toBeTruthy();
+    expect(v.currentLineAr).toBe(v.queueLineAr);
+    const h = html(v, { quietSinceMs: NOW - 70_000, nowMs: NOW });
+    expect(h).toContain('data-testid="agent-holding">منذ دقيقة</p>');
+    expect(h).not.toContain(HOLDING_STILL_AR);
+    expect(h).toContain(`data-testid="agent-queue">${v.queueLineAr}</p>`);
+  });
+  it("MUST PASS: approved or executing with NO queue sentence at 60+ s -> the reassurance is shown", () => {
+    for (const status of ["approved", "executing"]) {
+      const v = customerMissionView({ mission: row(status, { plan_public: PLAN, approved_at: "2026-12-04T14:22:30.000Z" } as any), events: [ev(1, "stage", "بدأنا", { stage: 1 })], callsMade: 0, now: NOW, queue: { ahead: 0, running: 0, workerAlive: true } });
+      expect(v.queueLineAr).toBeFalsy();
+      expect(html(v, { quietSinceMs: NOW - 70_000, nowMs: NOW })).toContain(`data-testid="agent-holding">منذ دقيقة · ${HOLDING_STILL_AR}</p>`);
+    }
+  });
+  it("COUNTER: a queued card is unchanged (elapsed only at 70 s)", () => {
+    const q = customerMissionView({ mission: row("queued"), events: [], callsMade: 0, now: NOW, queue: IDLE });
+    expect(html(q, { quietSinceMs: NOW - 70_000, nowMs: NOW })).toContain('data-testid="agent-holding">منذ دقيقة</p>');
+  });
+});
+
 describe("item 7 (pin): a discovery line does not outlive planning (the view already prefers the running step; no code change)", () => {
   const plan = { stages: [{ key: "items", title_ar: "جمع التغريدات", expected_rows: 20, columns: [], filters: [], deliver: true }, { key: "more", title_ar: "جمع الردود", expected_rows: 10, columns: [], filters: [], deliver: true }] } as any;
   const events = [ev(1, "progress", "نفحص المصادر المتاحة لطلبك · الفحص ١", { sources: 1, live_line: 1 }), READ(2, 2), ev(3, "plan", "خطة")];
