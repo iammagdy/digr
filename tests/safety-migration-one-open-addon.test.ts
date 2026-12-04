@@ -25,8 +25,22 @@ const namesTheMissionsTable = (sql: string): boolean => /(?<![a-z0-9])missions/i
 
 const ATOMIC_MISSION_APPROVAL = "20261121010000_accept_mission_quote_atomic.sql";
 const ATOMIC_AGENT_DELIVERY = "20261122010000_finalize_agent_delivery_atomic.sql";
+const RETENTION_DRY_RUN = "20261205010000_retention_90_dry_run.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
-  filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && namesTheMissionsTable(source);
+  filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
+/** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
+const retentionDryRunShapeErrors = (source: string): string[] => {
+  const s = source.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
+  const errors: string[] = [];
+  if (/one_open_addon/i.test(s)) errors.push("names one_open_addon");
+  if (/\b(?:ALTER|DROP|CREATE)\s+(?:(?:OR REPLACE|UNIQUE|TEMP(?:ORARY)?|UNLOGGED|CONSTRAINT)\s+)*(?:TABLE|INDEX|TRIGGER|POLICY)\b[^;]*\bmissions/i.test(s)) errors.push("changes missions DDL");
+  if (/\b(?:CREATE|ALTER|DROP)\s+(?:OR REPLACE\s+)?(?:TRIGGER|POLICY|RULE)\b/i.test(s)) errors.push("creates a trigger, policy or rule");
+  for (const m of s.matchAll(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|MERGE\s+INTO)\s+([a-z_."]+)/gi)) {
+    if (m[1].toLowerCase() !== "public.retention_runs") errors.push(`writes ${m[1]}`);
+  }
+  if (/\bDELETE\b|\bTRUNCATE\b/i.test(s)) errors.push("holds DELETE or TRUNCATE");
+  return errors;
+};
 
 describe("the migration file", () => {
   it("there is exactly one, named the way the Supabase CLI names a migration (a timestamp, then the name), and it sorts AFTER every other migration", () => {
@@ -99,6 +113,19 @@ describe("the migration file", () => {
     expect(remaining).not.toMatch(/\b(?:ALTER|DROP|CREATE)\s+(?:(?:OR REPLACE|UNIQUE|TEMP(?:ORARY)?|UNLOGGED|CONSTRAINT)\s+)*(?:TABLE|INDEX|TRIGGER|POLICY)\b[^;]*\bmissions/i);
     expect(namesTheMissionsTable(remaining)).toBe(false);
     expect(violatesLaterMigrationGuard("20261122010001_finalize_agent_delivery_atomic.sql", delivery)).toBe(true);
+  });
+  it("D-0461 permits the retention dry-run migration by its exact name only, and only as a reader of missions that writes nothing but its own audit", () => {
+    const source = readFileSync(path.join(MIGRATIONS, RETENTION_DRY_RUN), "utf8");
+    expect(namesTheMissionsTable(source)).toBe(true);
+    expect(violatesLaterMigrationGuard(RETENTION_DRY_RUN, source)).toBe(false);
+    expect(violatesLaterMigrationGuard("20261205010001_retention_90_dry_run.sql", source)).toBe(true);
+    expect(retentionDryRunShapeErrors(source)).toEqual([]);
+    // the shape check bites (each line alone is refused)
+    for (const bad of [
+      "UPDATE public.missions SET status = status;", "ALTER TABLE public.missions ADD COLUMN purged_at timestamptz;", "CREATE INDEX missions_x ON public.missions (id);",
+      "DELETE FROM public.mission_events;", "INSERT INTO public.jobs (id) VALUES ('x');", "CREATE TRIGGER t BEFORE INSERT ON public.jobs FOR EACH ROW EXECUTE FUNCTION f();",
+      "DROP INDEX public.missions_one_open_addon_per_file;", "UPDATE storage.objects SET name = name;",
+    ]) expect(retentionDryRunShapeErrors(`${source}\n${bad}`), bad).not.toEqual([]);
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {
     const wrapper = readFileSync(path.join(MIGRATIONS, ATOMIC_MISSION_APPROVAL), "utf8");
