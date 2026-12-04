@@ -28,6 +28,9 @@ export function workerPollDelayMs(input: { lastTakeAt: number | null; now: numbe
   return since >= 0 && since <= WORKER_BUSY_WINDOW_MS ? WORKER_BUSY_POLL_MS : WORKER_IDLE_POLL_MS;
 }
 
+/** DT-20261204-mission-progress-2: how long a live card may show the same line before the card adds «منذ N ثانية» (was a literal 20 000 in AgentMissionCard.tsx). */
+export const HOLDING_LINE_AFTER_MS = 10_000;
+
 /** After this much silence the card says one honest line (we are still working, nothing is charged). */
 export const HOLDING_STILL_AFTER_MS = 60_000;
 export const HOLDING_STILL_AR = "ما زلنا نعمل على طلبك، ولم يُخصم منك شيء.";
@@ -37,7 +40,7 @@ export function holdingLineAr(stepAr: string, quietMs: number): string {
   const ms = Math.max(0, quietMs);
   const secs = Math.floor(ms / 1000);
   const mins = Math.floor(secs / 60);
-  const since = secs < 60 ? `منذ ${formatAr(secs)} ثانية` : mins === 1 ? "منذ دقيقة" : mins === 2 ? "منذ دقيقتين" : `منذ ${formatAr(mins)} دقائق`;
+  const since = secs < 60 ? (secs <= 10 ? `منذ ${formatAr(secs)} ثوانٍ` : `منذ ${formatAr(secs)} ثانية`) : mins === 1 ? "منذ دقيقة" : mins === 2 ? "منذ دقيقتين" : `منذ ${formatAr(mins)} دقائق`;
   const base = `${stepAr} · ${since}`;
   return ms >= HOLDING_STILL_AFTER_MS ? `${base} · ${HOLDING_STILL_AR}` : base;
 }

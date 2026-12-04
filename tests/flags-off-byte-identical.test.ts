@@ -19,6 +19,7 @@ afterEach(() => vi.unstubAllEnvs());
  * telemetry of item 0.4, the pipeline note) are admin-only and are not part of the customer-visible output; they are the one thing that differs and they are excluded here by the same function the customer API uses (isInternalEvent).
  * To regenerate (only ever on the base commit): WRITE_FLAGS_OFF_DIGESTS=1 npx vitest run tests/flags-off-byte-identical.test.ts
  */
+// DT-20261204-mission-progress-2 CHANGED: only the `planView` and `finalView` digests of the five worlds were re-pinned. The model-planned run now writes «نفحص المصادر المتاحة لطلبك · الفحص N» / «نجرّب قراءة عينة من المصدر · القراءة N» after each source call that worked; `currentLineAr` of the view (the newest progress line when no step is running) and the fake clock's `lastEventAt` moved (compared as JSON on x_posts_300: nothing else differs). Those two lines are set aside in the `events` section, so mission, workbook, events, notices, provider calls and ledger stay byte-identical to the old pins.
 // ROUND 26 CHANGED: the planView and finalView digests of the five worlds were re-pinned for the customer-view changes of round 26 (steps checked in order, one counter, the collecting
 // sentence, the time of the last event); every other section (mission and plan, workbook, notices, events, provider calls, ledger) is byte-identical to the base commit 0bf7b2c.
 // D-0429 CHANGED (DT-20261203-blended-settle): the four mixed worlds (g1, g2, both g4) are now charged by stage weight because one of their stages delivered less than its share (people without a
@@ -84,7 +85,8 @@ async function sectionsOf(r: ReplayResult): Promise<Record<string, string>> {
   const wb = await readWorkbook(r);
   const sheets = wb.worksheets.map((ws) => ({ name: ws.name, rows: Array.from({ length: ws.rowCount }, (_, i) => (ws.getRow(i + 1).values as unknown[]).slice(1).map((c) => (c && typeof c === "object" && "text" in (c as object) ? { text: (c as { text: unknown }).text, link: (c as { hyperlink?: unknown }).hyperlink } : c))) }));
   const m = r.mission;
-  const visibleEvents = r.store.events.filter((e) => !isInternalEvent(e)).map((e) => ({ kind: e.kind, message_ar: e.message_ar, counts: e.counts ?? {} }));
+  // (DT-20261204-mission-progress-2 item 1: the two lines the code now writes after each source call that worked, «نفحص المصادر المتاحة لطلبك · الفحص N» and «نجرّب قراءة عينة من المصدر · القراءة N», are tested in tests/mission-progress-2-run.test.ts and set aside here; every other event stays pinned)
+  const visibleEvents = r.store.events.filter((e) => !isInternalEvent(e) && !/^(?:نفحص المصادر المتاحة لطلبك · الفحص|نجرّب قراءة عينة من المصدر · القراءة) /.test(e.message_ar)).map((e) => ({ kind: e.kind, message_ar: e.message_ar, counts: e.counts ?? {} }));
   return {
     mission: hash({ status: m.status, delivered: m.delivered_units, charged: m.charged_points, reserved: m.reserved_points, unit: m.unit_price_points, summary: m.summary_ar, plan: m.plan }),
     workbook: hash(sheets),

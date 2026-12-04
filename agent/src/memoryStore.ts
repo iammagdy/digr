@@ -64,6 +64,7 @@ export function createMemoryStore(initial: MissionRecord[] = []): MemoryStore {
     async recentCalls(sinceMs) { return calls.map((c) => ({ ...c, created_at: (c as unknown as { created_at?: string | number }).created_at ?? Date.now() })).filter((c) => Number(typeof c.created_at === "number" ? c.created_at : Date.parse(c.created_at)) >= sinceMs); },
     async getMission(id) { return missions.get(id) ?? null; },
     async updateMission(id, patch) { const m = missions.get(id); if (m) Object.assign(m, patch); },
+    async hasWaitingMission() { const now = Date.now(); return [...missions.values()].some((m) => (m.status === "queued" || m.status === "approved") && (!m.lease_until || new Date(m.lease_until).getTime() < now)); },
     async claimMission(workerId, leaseSeconds) {
       const now = Date.now();
       for (const m of missions.values()) {

@@ -1,5 +1,6 @@
 import type { QueueInfo } from "../customerView";
 import { stage3FlagMode } from "./flags";
+import { NOT_PICKED_UP_LINE_AR } from "../pickupLine";
 import { queueLineAr, queueStateOf } from "./queue";
 
 /**
@@ -12,6 +13,6 @@ export const stage3QueueOn = (env?: Readonly<Record<string, string | undefined>>
 export function queueLineV2(status: string, queue: QueueInfo | null, approvedAtMs: number | null, nowMs: number): { lineAr: string | null; position: number | null } {
   const state = queueStateOf({ status, queue, queuedAtMs: status === "approved" ? approvedAtMs : null, nowMs });
   if (!state) return { lineAr: null, position: null };
-  // nothing ahead and the worker alive: no line (the card then says «بدأنا جمع»), as today
-  return { lineAr: state.reason === "starting_now" ? null : queueLineAr(state), position: state.position };
+  // nothing ahead and the worker alive: no line for an approved mission (the card then says «بدأنا جمع»), as today; a mission still `queued` has not been taken, and says so (item 3 of DT-20261204-mission-progress-2)
+  return { lineAr: state.reason === "starting_now" ? (status === "queued" ? NOT_PICKED_UP_LINE_AR : null) : queueLineAr(state), position: state.position };
 }

@@ -38,7 +38,7 @@ describe("ownedStore: a revoked run writes nothing", () => {
   it("covers every write method of the store interface", () => {
     const iface = readFileSync(path.join(__dirname, "..", "agent", "src", "types.ts"), "utf8").split("export interface AgentStore {")[1].split("\n}")[0];
     const methods = [...iface.matchAll(/^\s{2}(\w+)\??\(/gm)].map((m) => m[1]);
-    const reads = new Set(["listFiles", "getFile", "getFileBytes", "listCalls", "recentCalls", "getMission", "readSettings", "readUserEmail", "addEvent"]);
+    const reads = new Set(["listFiles", "getFile", "getFileBytes", "listCalls", "recentCalls", "getMission", "readSettings", "readUserEmail", "addEvent", "hasWaitingMission"]);
     expect(methods.filter((m) => !reads.has(m)).sort()).toEqual([...STORE_WRITE_METHODS].sort());
   });
 });

@@ -20,7 +20,7 @@ import { holdLimitOf } from "@/lib/agentMission/holdLimit";
 import { pointsAr } from "@/lib/pointsFormat";
 import { fileNameFromDisposition } from "@/lib/downloadName";
 import { MethodologyOffer } from "@/components/mission/MethodologyOffer";
-import { CARD_FAST_AFTER_ACTION_MS, cardPollDelayMs, holdingLineAr } from "@/lib/agentMission/pollDelay";
+import { CARD_FAST_AFTER_ACTION_MS, HOLDING_LINE_AFTER_MS, cardPollDelayMs, holdingLineAr } from "@/lib/agentMission/pollDelay";
 import type { PlanEdits } from "@/lib/agentMission/planEdit";
 import { AskCard } from "@/components/mission/AskCard";
 import { LiveSheetPanel } from "@/components/mission/LiveSheetPanel";
@@ -408,6 +408,8 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
   // the dot pulses only while a real event arrived in the last 20 seconds (the card's own clock; before it has one the dot is as the server saw it: live)
   const pulsing = v.live && (typeof v.lastEventAt !== "number" || nowMs === 0 || nowMs - v.lastEventAt < 20_000);
   const planning = v.phase === "waiting" || v.phase === "planning";
+  // DT-20261204-mission-progress-2 (Designer risk 2): when the live line IS the queue line, the queue box above is the one place it is shown and announced (the live line and the holding line would repeat it)
+  const queueIsLive = Boolean(v.queueLineAr) && v.currentLineAr === v.queueLineAr && !v.delayAr;
   const running = showStarted && !approving;
   const finished = v.phase === "done" || v.phase === "partial";
   const excel = v.files.find((f) => f.kind === "xlsx") ?? null;
@@ -428,10 +430,10 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
 
       {/* ZONE 2, WHILE THE MISSION WAITS OR WORKS: the live line, a real event's title; after a quiet minute the one honest holding line */}
       {planning ? <StepTrack steps={v.steps} /> : null}
-      {planning || (v.live && !running && v.phase !== "question" && !planShown) ? (
+      {(planning || (v.live && !running && v.phase !== "question" && !planShown)) && !queueIsLive ? (
         <LiveLine textAr={v.currentLineAr || "نقرأ طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} />
       ) : null}
-      {v.live && typeof quietSinceMs === "number" && nowMs > 0 && nowMs - quietSinceMs >= 20_000 ? <p role="status" aria-live="off" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-holding">{holdingLineAr(v.currentLineAr || "نعمل على طلبك", nowMs - quietSinceMs)}</p> : null}
+      {v.live && !queueIsLive && typeof quietSinceMs === "number" && nowMs > 0 && nowMs - quietSinceMs >= HOLDING_LINE_AFTER_MS ? <p role="status" aria-live="off" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-holding">{holdingLineAr(v.currentLineAr || "نعمل على طلبك", nowMs - quietSinceMs)}</p> : null}
       {planning ? <p className="m-0 text-[13px] leading-[1.8] text-ink2" data-testid="agent-planning-usual"><span className="text-mut">بعدها: </span>نحسب السعر ونعرض عليك الخطة.</p> : null}
       {planning ? <MoneyLine>لن يُخصم شيء قبل موافقتك.</MoneyLine> : null}
 

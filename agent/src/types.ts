@@ -96,6 +96,8 @@ export interface AgentStore {
   recentCalls(sinceMs: number): Promise<RecordedCallFact[]>;
   getMission(id: string): Promise<MissionRecord | null>;
   updateMission(id: string, patch: Partial<MissionRecord> & Record<string, unknown>): Promise<void>;
+  /** DT-20261204-mission-progress-2 item 4: true when at least one mission is waiting to be taken (queued or approved, no lease or an expired one). Read only, nothing is claimed; absent: not known (no early recycle). */
+  hasWaitingMission?(): Promise<boolean>;
   /** Takes the next mission to plan (`queued`) or execute (`approved`), or a mission whose lease ran out; null when there is none. */
   claimMission(workerId: string, leaseSeconds: number): Promise<MissionRecord | null>;
   /**

@@ -120,6 +120,11 @@ export function createSupabaseStore(client: any): AgentStore {
       return (data ?? null) as MissionRecord | null;
     },
     async updateMission(id, patch) { must(await client.from(MISSION_TABLE).update(clean({ ...patch, updated_at: new Date().toISOString() }, "mission update", id)).eq("id", id), "mission update"); },
+    async hasWaitingMission() {
+      const { data, error } = await client.from(MISSION_TABLE).select("id").in("status", ["queued", "approved"]).or(`lease_until.is.null,lease_until.lt.${new Date().toISOString()}`).limit(1);
+      if (error) throw new Error(`waiting: ${String(error.message ?? "failed").slice(0, 160)}`);
+      return Array.isArray(data) && data.length > 0;
+    },
     async claimMission(workerId, leaseSeconds) {
       const { data, error } = await client.rpc("agent_claim_mission", { p_worker_id: workerId, p_lease_seconds: leaseSeconds });
       if (error) throw new Error(`claim: ${String(error.message ?? "failed").slice(0, 160)}`);

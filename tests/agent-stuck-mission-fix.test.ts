@@ -494,7 +494,8 @@ describe("the tweets mission end to end with the stuck mission's first step", ()
     expect(r.mission).toMatchObject({ status: "completed", worker_id: null, lease_until: null });
     expect(r.mission.charged_points!).toBeLessThanOrEqual(r.mission.reserved_points!);
     // the planning events carry the sample progress the panel shows
-    expect(r.store.events.filter((e) => e.counts?.samples === 1)).toHaveLength(1);
+    // (the model's own line; the line the code writes after each read, «نجرّب قراءة عينة من المصدر · القراءة N», is DT-20261204-mission-progress-2 item 1)
+    expect(r.store.events.filter((e) => e.counts?.samples === 1 && !e.message_ar.startsWith("نجرّب قراءة عينة من المصدر"))).toHaveLength(1);
   });
 });
 
