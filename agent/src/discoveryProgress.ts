@@ -33,20 +33,69 @@ export const readLineAr = (n: number): string => `نجرّب قراءة عينة
 export const LIVE_LINE_KEY = "live_line";
 
 /**
+ * DT-20261204-mission-progress-3, item 1. The model THINKS between two tool calls (live 5/5 run 3: 35 s on «القراءة ٣» with only the «منذ N ثانية» tick). The honest line for that time is
+ * written by code from the one fact it knows: a source call has returned and no tool has started since, so the model is deciding. After THINKING_FIRST_AFTER_MS of that, line 1; THINKING_SECOND_AFTER_MS
+ * later, line 2 (a different sentence, so it is a real change); then nothing more until the next tool call (the card's own tick and one-minute sentence go on). No number, no time, no source name.
+ * The timer is cancelled by the next tool call and by the end of the run, so a line is never written about a gap that is over.
+ */
+export const THINKING_FIRST_AFTER_MS = 10_000;
+export const THINKING_SECOND_AFTER_MS = 15_000;
+export const thinkingLineAr = (n: 1 | 2): string => (n === 1 ? "نراجع ما وصلنا إليه ونحدد الخطوة التالية" : "ما زلنا نراجع ما وصلنا إليه قبل الخطوة التالية");
+
+export interface ThinkingWatch {
+  /** A source call returned: start counting the model's quiet. */
+  arm(): void;
+  /** A tool call started: the gap is over. */
+  disarm(): void;
+  /** The run ended: nothing is written after this. */
+  dispose(): void;
+}
+
+export function createThinkingWatch(deps: { addEvent: (event: MissionEventInput) => Promise<void>; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (handle: unknown) => void }): ThinkingWatch {
+  const setTimer = deps.setTimer ?? ((fn, ms) => { const h = setTimeout(fn, ms); (h as { unref?: () => void }).unref?.(); return h; });
+  const clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  let handle: unknown = null;
+  let generation = 0;
+  let disposed = false;
+  const cancel = (): void => { generation += 1; if (handle !== null) { clearTimer(handle); handle = null; } };
+  const schedule = (n: 1 | 2, mine: number): void => {
+    handle = setTimer(() => {
+      handle = null;
+      if (disposed || mine !== generation) return;
+      void (async () => {
+        try { await deps.addEvent({ kind: "progress", message_ar: thinkingLineAr(n), counts: { thinking: n, [LIVE_LINE_KEY]: 1 } }); } catch { /* a line that could not be written is not worth anything */ }
+        if (n === 1 && !disposed && mine === generation) schedule(2, mine);
+      })();
+    }, n === 1 ? THINKING_FIRST_AFTER_MS : THINKING_SECOND_AFTER_MS);
+  };
+  return {
+    arm() { if (disposed) return; cancel(); schedule(1, generation); },
+    disarm() { cancel(); },
+    dispose() { disposed = true; cancel(); },
+  };
+}
+
+/**
  * The same tools, each wrapped so that a call whose result is not `ok: false` writes its line after it. The result of the call is returned unchanged; a failure to write is swallowed
  * (the mission never waits on, or fails because of, a progress line).
  */
 export function withSourceProgress(
   tools: ToolSpec[],
-  deps: { addEvent: (event: MissionEventInput) => Promise<void>; state: SourceProgressState; stagesTotal?: number },
+  deps: { addEvent: (event: MissionEventInput) => Promise<void>; state: SourceProgressState; stagesTotal?: number; /** item 1 of mission-progress-3: the quiet between two tool calls (absent: no thinking line, as before) */ watch?: ThinkingWatch },
 ): ToolSpec[] {
+  // amendment 1 (N1): the calls in flight at this moment (any wrapped tool); the thinking timer is armed only when a call returns and NONE is left running (a fast call that returns while a slow read goes on is not a thinking gap)
+  let inFlight = 0;
   return tools.map((tool) => {
     const role = SOURCE_TOOL_ROLE[tool.name];
-    if (!role) return tool;
+    if (!role && !deps.watch) return tool;
     return {
       ...tool,
       handler: async (args: Record<string, any>) => {
-        const result = await tool.handler(args);
+        deps.watch?.disarm();
+        inFlight += 1;
+        let result: Awaited<ReturnType<ToolSpec["handler"]>>;
+        try { result = await tool.handler(args); } finally { inFlight -= 1; }
+        if (!role) return result;
         if (result && (result as { ok?: unknown }).ok !== false) {
           try {
             if (role === "search") {
@@ -58,6 +107,7 @@ export function withSourceProgress(
             }
           } catch { /* a line that could not be written is not worth a failed tool call */ }
         }
+        if (inFlight === 0) deps.watch?.arm();
         return result;
       },
     };
