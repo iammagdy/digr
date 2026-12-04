@@ -57,10 +57,21 @@ describe("NEXT5 checkCompanyCount: the model decides, code only checks", () => {
     expect(known).toEqual({ quotes: [], unresolved: true });
     expect(checkCompanyCount(ask(500, "٥٠٠ موظف"), said, known)).toEqual({ ok: false, why: "size_unknown", value: 500 });
     expect(checkCompanyCount(ask(10, "١٠ شركات"), said, known)).toEqual({ ok: false, why: "size_unknown", value: 10 });
-    expect(checkCompanyCount(ask(10, "١٠ شركات", "من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف"), said, known)).toEqual({ ok: true, value: 10 });
+    // D-0430 (HoCR gate2 r1 P0): with the size words unknown, the model's own size quote no longer separates; the closed question asks
+    expect(checkCompanyCount(ask(10, "١٠ شركات", "من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف"), said, known)).toEqual({ ok: false, why: "size_unknown", value: 10 });
     // a stored quote that is not in the original words is unresolved too; an unreadable file is unresolved
     expect(sizeKnowledgeOf([{ key: "company_size", said: "من ٥١ لـ٢٠٠ موظف" }], ["عايز ١٠ شركات"]).unresolved).toBe(true);
     expect(sizeKnowledgeOf([], said, true).unresolved).toBe(true);
+  });
+
+  it("T7 (D-0430, HoCR gate2 r1 P0): the model quotes ONLY the first size range as size_text and the second range's bound 500 as the count → size_unknown, never 500", async () => {
+    const { checkCompanyCount, sizeKnowledgeOf } = await planner();
+    const said = ["عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف"];
+    const known = sizeKnowledgeOf([{ key: "company_size" }], said);
+    expect(checkCompanyCount(ask(500, "٥٠٠ موظف", "من ٥١ لـ٢٠٠"), said, known)).toEqual({ ok: false, why: "size_unknown", value: 500 });
+    expect(checkCompanyCount(ask(200, "٢٠٠", "من ٢٠١ لـ٥٠٠ موظف"), said, known)).toEqual({ ok: false, why: "size_unknown", value: 200 });
+    // control: the confirmed answer to code's count question still binds
+    expect(checkCompanyCount(ask(10, "١٠ شركات", "من ٥١ لـ٢٠٠"), [...said, "١٠ شركات"], known, ["١٠ شركات"])).toEqual({ ok: true, value: 10 });
   });
 
   it("R1/X5: a count confirmed in an answer to code's own count question is the customer's, even with an unresolved size", async () => {

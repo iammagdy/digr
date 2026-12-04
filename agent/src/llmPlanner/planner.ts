@@ -839,7 +839,8 @@ export function checkCompanyCount(ask: CompanyAsk | undefined, proofSaid: Readon
   if (located.every((spans) => spans.length === 0)) return { ok: false, why: "unlocated", value };
   // R1 (X5): the customer tapped or typed the count in answer to code's count question: an explicit confirmation
   if (confirmedAnswers.some((a) => spansOf(foldForSpan(a), ask.quote).length > 0)) return { ok: true, value };
-  if (ask.size_text === "" && size.unresolved) return { ok: false, why: "size_unknown", value };
+  // R1 (D-0430, HoCR gate2 r1 P0): a size condition known WITHOUT its words leaves every count unproven, whatever size words the model quotes (a quote of one size range says nothing about another range's bound)
+  if (size.unresolved) return { ok: false, why: "size_unknown", value };
   const own = ask.size_text === "" ? [] : folded.map((t) => spansOf(t, ask.size_text));
   if (ask.size_text !== "" && own.every((spans) => spans.length === 0)) return { ok: false, why: "size_unlocated", value };
   const stored = size.quotes.filter((q) => q.trim() !== "").map((q) => folded.map((t) => spansOf(t, q)));

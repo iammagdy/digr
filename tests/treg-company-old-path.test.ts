@@ -185,9 +185,9 @@ async function oldPath(w: OldPathWorld) {
   const web = { parsePage: vi.fn(), webSearch: vi.fn(), webScrape: vi.fn(), peopleSearch };
   const rec = fakeRecorder({ failReserve: w.failReserve });
   const money = fakeMoneyClient();
-  // the planner's own conditions call reads the same conditions this world seeds (production writes the file from it; D-0320 6c keeps them on the no-option hand-over)
+  // the planner's own conditions call reads the same conditions this world seeds (production writes the file from it; D-0320 6c keeps them on the no-option hand-over); a seeded condition's own quote is the call's quote (D-0430)
   const asked = (w.conditions === null ? null : (w.conditions ?? CONDITIONS) as Array<{ key: string; values?: string[] }>);
-  const conditionsAnswer = asked ? { conditions: asked.map((c) => ({ key: c.key, values: c.values ?? [], said: SAID_OF[c.key] ?? "", ...(c.key === "company_size" ? { min: 51, max: 200 } : {}) })) } : null;
+  const conditionsAnswer = asked ? { conditions: asked.map((c) => ({ key: c.key, values: c.values ?? [], said: (c as { said?: string }).said ?? SAID_OF[c.key] ?? "", ...(c.key === "company_size" ? { min: 51, max: 200 } : {}) })) } : null;
   const model = vi.fn(async ({ tool }: { tool: { name: string } }) => (tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(w.understanding ?? understandingOf())), costUsd: 0.001 }
     : tool.name === "requested_conditions" && (w.asked !== undefined || conditionsAnswer) ? { input: w.asked !== undefined ? w.asked : conditionsAnswer, costUsd: 0 }
     : tool.name === "tool_choice" && w.toolChoice !== undefined ? { input: w.toolChoice, costUsd: 0 } : null));
@@ -1141,6 +1141,11 @@ describe("NEXT5 (D-0419): the model decides the company count", () => {
   it("X4-R1 (T7 shape, stored): company_size PRESENT without a quote; 10 companies of 51–200 or 201–500; the model returns 500 quoted «٥٠٠ موظف» → the question, no send, no plan, no reserve", async () => {
     const request = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف";
     refused(await run({ id: "msn_n5_X4R1", request, said: null, values: [], understanding: withCount(500, "٥٠٠ موظف", ""), noConditionsCall: true }), "٥٠٠");
+  });
+
+  it("T7 (D-0430, HoCR gate2 r1 P0), stored: the model quotes only the first range «من ٥١ لـ٢٠٠» as size_text and returns the second range's 500 → the question, no send, no plan, no reserve", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف";
+    refused(await run({ id: "msn_n5_T7p", request, said: null, values: [], understanding: withCount(500, "٥٠٠ موظف", "من ٥١ لـ٢٠٠"), noConditionsCall: true }), "٥٠٠");
   });
 
   it("X5 the customer taps the count the question showed → that count, displayed = held (also with a quote-less stored size)", async () => {

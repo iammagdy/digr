@@ -2280,6 +2280,17 @@ describe("D-0371: fallback tie admission + A2 size provenance (T1–T7)", () => 
     expect(sz?.said).toBeUndefined();
   });
 
+  it("T7 (D-0430, HoCR gate2 r1 P0) first run: the model quotes only the first range «من ٥١ لـ٢٠٠» as size_text and returns 500 → the count question, no send, no quote", async () => {
+    const request = "عايز ١٠ شركات برمجيات في مصر من ٥١ لـ٢٠٠ أو من ٢٠١ لـ٥٠٠ موظف";
+    const world = await firstRun("msn_n5_t7partial", request, { value: 500, quote: "٥٠٠ موظف", size_text: "من ٥١ لـ٢٠٠" }, 500, [
+      { key: "company_size", values: ["51 to 200"], said: "من ٥١ لـ٢٠٠" },
+      { key: "company_size", values: ["201 to 500"], said: "من ٢٠١ لـ٥٠٠" },
+      { key: "industries", values: ["Software Development"], said: "برمجيات" },
+      { key: "headquarters_countries", values: ["Egypt"], said: "في مصر" },
+    ]);
+    await countQuestionWon(world, "٥٠٠");
+  });
+
   it("G2 quote boundary: the funded hand-over must not authorize a partial size number", async () => {
     const request = "عايز ١٠ شركات برمجيات في مصر من ١٥١ لـ٢٠٠ موظف";
     const world = await plan({
