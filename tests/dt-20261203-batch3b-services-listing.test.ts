@@ -88,7 +88,7 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
       if (firstParser >= 0) expect(names.slice(firstParser).every((n) => parserPlatforms.has(n)), "parser platforms last").toBe(true);
     }
     const vb = getSellableCatalogView(b).groups.flatMap((g) => g.items.map((i) => JSON.stringify([g.id, i])));
-    const vl = getSellableCatalogView(l).groups.flatMap((g) => g.items.filter((i) => i.pricingUnitLabelAr === undefined || !i.pricingUnitLabelAr.startsWith("أصغر طلب بحد أقصى")).map((i) => JSON.stringify([g.id, i])));
+    const vl = getSellableCatalogView(l).groups.flatMap((g) => g.items.filter((i) => i.pricingUnitLabelAr === undefined || i.pricingWide === true || !i.pricingUnitLabelAr.startsWith("أصغر طلب بحد أقصى")).map((i) => JSON.stringify([g.id, i])));
     expect(vl).toEqual(vb);
   });
 
@@ -139,7 +139,7 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
 
   it("L5 Arabic only on the page: names, explanations, platform names and the price label carry no Latin letter, no provider name and pass the customer-text check", () => {
     const view = getSellableCatalogView(live());
-    const items = view.groups.flatMap((g) => g.items).filter((i) => i.pricingUnitLabelAr?.startsWith("أصغر طلب بحد أقصى"));
+    const items = view.groups.flatMap((g) => g.items).filter((i) => i.pricingUnitLabelAr?.startsWith("أصغر طلب بحد أقصى") && i.pricingWide !== true);
     expect(items.length).toBe(4);
     for (const i of items) for (const t of [i.titleAr, i.summaryAr, i.pricingUnitLabelAr!, i.sampleQueryAr]) {
       expect(t, t).not.toMatch(/[A-Za-z]/);

@@ -190,8 +190,9 @@ export const DEFAULT_PER_PARENT = 20;
 export const MAX_STEP_ITEMS = 50_000;
 /** Real calls one step may make while planning (options and their further input sets). */
 export const MAX_PROBES_PER_STEP = 6;
-/** What one page is assumed to give beyond what the probe showed, for the price: further input sets repeat some items (removed as duplicates). */
-export const VARIANT_OVERLAP_FACTOR = 1.3;
+/** What one page is assumed to give beyond what the probe showed, for the price: further input sets repeat some items (removed as duplicates). Defined once in src/lib/agentMission/variantOverlap.ts (the /services page price reads the same number). */
+import { VARIANT_OVERLAP_FACTOR } from "../../../src/lib/agentMission/variantOverlap";
+export { VARIANT_OVERLAP_FACTOR };
 /** Further input sets read once, while planning, to measure how much a source really holds for a request (the scouting). */
 export const MAX_SCOUT_SETS = 4;
 /** A page with fewer rows than this is THIN: a next page after it does not show that the source holds more (live 16 Nov: a source offered a next page after 1 tweet). Thin searches are followed and counted. */

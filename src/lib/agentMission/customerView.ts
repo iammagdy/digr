@@ -139,6 +139,8 @@ export interface CustomerMissionView {
   expiredNoteAr?: string | null;
   partialReasonAr?: string | null;
   partialRefundAr?: string | null;
+  /** C3 (DT-20261204-free-route-price): a partial delivery of a mission that ran on its free sources only; the card offers the paid sources (a prefill, no new money path). */
+  freeOnlyShort?: true;
   /**
    * THE LIMIT OF THE HOLD (live round 11): for a Facebook, Instagram or YouTube compiled plan, the hold against the job cap, what it is made of, and the smaller version by code. `over`: the plan is above the cap and has NO approve button. Null for every other plan.
    * `reservePoints` is the hold the customer would be asked to cover (the card compares it with the customer's balance).
@@ -719,6 +721,7 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
     ...(expired ? { expired: true, expiredNoteAr: EXPIRED_PLAN_NOTE_AR } : {}),
     ...(partialReasonAr ? { partialReasonAr } : {}),
     ...(partialRefundAr ? { partialRefundAr } : {}),
+    ...(phase === "partial" && plan?.free_only === true ? { freeOnlyShort: true as const } : {}),
   };
   // the limit is a key of the view ONLY when the plan carries one (a Facebook, Instagram or YouTube compiled plan): every other view is byte for byte what it was
   const limit = phase === "plan" ? limitViewOf(plan) : null;

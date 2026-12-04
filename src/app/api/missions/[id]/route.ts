@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
-import { answerForCustomer, approveForCustomer, cancelForCustomer, requestTextForCustomer, editPlanForCustomer, loadCustomerMission, smallerVersionForCustomer } from "@/lib/agentMission/customerActions";
+import { answerForCustomer, approveForCustomer, cancelForCustomer, requestTextForCustomer, editPlanForCustomer, loadCustomerMission, previewPaidSourcesForCustomer, smallerVersionForCustomer } from "@/lib/agentMission/customerActions";
 import { sendMissionNotice } from "@/lib/server/missionNotify";
 import { resolveMissionViewer, safeMissionId } from "@/lib/server/missionViewer";
 import { getLiveProviderGateStatusFromSettings } from "@/lib/server/providerGate";
@@ -81,6 +81,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (body?.action === "edit_plan") {
     const r = await editPlanForCustomer(client, { id, userId: viewer.userId, edits: body.edits, approvalVersion: body.approvalVersion, requireApprovalVersion: true });
     return r.ok ? NextResponse.json({ success: true }) : fail(r);
+  }
+  // DT-20261204-free-route-price C2: the price of ONE paid sources choice, from the plan's own dry run (nothing is stored); the card submits the choice with the returned approvalVersion. Only the numbers the card shows leave here.
+  if (body?.action === "preview_paid_sources") {
+    const r = await previewPaidSourcesForCustomer(client, { id, userId: viewer.userId, stageKey: typeof body.stageKey === "string" ? body.stageKey : "" });
+    if (!r.ok) return fail(r);
+    const { on, pending, asks, overCap, price } = r.preview;
+    return NextResponse.json({ success: true, preview: { on, pending, asks, overCap, maxChargePoints: price ? price.maxChargePoints : null }, approvalVersion: r.approvalVersion });
   }
   if (body?.action === "smaller") {
     if (viewer.isGuest) return NextResponse.json({ success: false, error: "سجّل الدخول لتجهيز نسخة جديدة من الخطة." }, { status: 401 });

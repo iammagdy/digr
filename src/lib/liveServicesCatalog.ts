@@ -18,6 +18,7 @@ import { priceMissionByCode } from "./agentMission/price";
 import { PARSERS, usdPerRowOfParser, type ParserSpec } from "./agentMission/sources";
 import { formatAr } from "./arabicDigits";
 import { listedCardUnitOf } from "./agentMission/listedRate";
+import { rowPagePrice, type RowPagePrice } from "./servicePagePrice";
 
 // D-0437: a row of ONE listed capability shows the unit its card charges (the reviewed tariff); every other row is unchanged
 const listedRowUnit = (caps: ReadonlySet<string>): number | null => {
@@ -36,6 +37,11 @@ export interface CatalogService {
   core?: true;
   /** Card-parity pricing helper; internal. */
   startingUnitPoints?: number;
+  /**
+   * DT-20261204-free-route-price C1: the price of a catalog row that is NOT a listed capability, replayed from the plan card's own function (servicePagePrice.ts): the smallest request's ceiling and the per-item rate, an estimate, or «over the one-request limit».
+   * A listed row and a parser row keep their own number; a row carries `pagePrice` or `startingUnitPoints` or `startingRequestPoints`, never two.
+   */
+  pagePrice?: RowPagePrice;
   /**
    * Only a listed page parser (not a catalog endpoint): the price of the smallest request, in points, as the plan card prices it (`priceMissionByCode`, `maxChargePoints`). Shown as «أصغر طلب بحد أقصى N نقطة».
    * A catalog endpoint carries `startingUnitPoints` instead; a service never carries both.
@@ -447,6 +453,8 @@ interface ServiceCandidate {
   minCostUsd: number;
   /** Every catalog capability merged into this row (DT-20261204-no-minimum-2): a row of exactly ONE listed capability shows that capability's card unit. */
   capabilities: Set<string>;
+  /** The live endpoints merged into this row (the page price is replayed from them). */
+  endpoints: CatalogEndpoint[];
 }
 
 export function buildLiveServicesCatalog(catalog: TregCatalog, parsers: ReadonlyArray<ListedParser> = []): LiveServicesCatalog {
@@ -513,6 +521,7 @@ export function buildLiveServicesCatalog(catalog: TregCatalog, parsers: Readonly
         if (isCore) existing.core = true;
         existing.minCostUsd = Math.min(existing.minCostUsd, costUsd);
         if (e.capability) existing.capabilities.add(e.capability);
+        existing.endpoints.push(e);
         continue;
       }
 
@@ -551,20 +560,24 @@ export function buildLiveServicesCatalog(catalog: TregCatalog, parsers: Readonly
         ...(isCore ? { core: true as const } : {}),
         minCostUsd: costUsd,
         capabilities: new Set(e.capability ? [e.capability] : []),
+        endpoints: [e],
       });
     }
 
     const services: CatalogService[] = [...byName.values()]
       .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group))
-      .map((item) => ({
-        slug: item.slug,
-        nameAr: item.nameAr,
-        explainAr: item.explainAr,
-        group: item.group,
-        ...(item.core ? { core: true as const } : {}),
-        // D-0437: a row of ONE listed capability shows the unit its card charges (the reviewed tariff); every other row is unchanged
-        startingUnitPoints: listedRowUnit(item.capabilities) ?? liveServiceUnitPoints(item.minCostUsd),
-      }));
+      .map((item): CatalogService => {
+        // D-0437: a row of ONE listed capability shows the unit its card charges (the reviewed tariff); every other row shows its page price (C1: the plan card's own numbers, replayed)
+        const listedUnit = listedRowUnit(item.capabilities);
+        return {
+          slug: item.slug,
+          nameAr: item.nameAr,
+          explainAr: item.explainAr,
+          group: item.group,
+          ...(item.core ? { core: true as const } : {}),
+          ...(listedUnit !== null ? { startingUnitPoints: listedUnit } : { pagePrice: rowPagePrice(item.endpoints, catalog) }),
+        };
+      });
 
     if (services.length > 0) {
       platformEntries.set(platformSlug, {

@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { normalizeDigits, toArabicDigits } from "@/lib/arabicDigits";
 import { displayDigitsAr } from "@/lib/digitsInput";
-import type { PlanEditorView } from "@/lib/agentMission/plan";
+import { PAID_SOURCES_OVER_CAP_AR, type PlanEditorView } from "@/lib/agentMission/plan";
+import { pointsPhraseAr } from "@/lib/pointsPhraseAr";
 import type { PlanEdits } from "@/lib/agentMission/planEdit";
 
 /**
@@ -15,9 +16,16 @@ const BTN_PRIMARY = `${BTN} border-0 bg-ac text-onac`;
 const BTN_PLAIN = `${BTN} border-ln2 bg-transparent text-ink`;
 const FIELD = "min-h-11 rounded-xl border border-ln2 bg-bg px-3 text-sm text-ink";
 
+/** C2 (DT-20261204-free-route-price): what the server's dry run says about ONE stage's paid sources choice; the card shows exactly these numbers and does no price math or side choice of its own. */
+export interface PaidSourcesPreview { on: boolean; pending: boolean; asks: boolean; overCap: boolean; maxChargePoints: number | null; approvalVersion: unknown }
+
 interface StageState { columns: Record<string, boolean>; filters: Record<string, { enabled: boolean; lang?: "ar" | "en"; days?: string }> }
 
-export const initialState = (edit: PlanEditorView): { count: string; perParent: Record<string, string>; pages: Record<string, string>; replies: Record<string, boolean>; repliesPer: Record<string, string>; stages: Record<string, StageState> } => ({
+/** A stage's switch as the card shows it: on while its active recipe is the paid one, except a PENDING stage (runs paid, the customer has not confirmed THIS stage), which starts off so that its one click is the confirmation. */
+const paidShown = (s: PlanEditorView["stages"][number]): boolean => (s.paid_sources ? s.paid_sources.on && !s.paid_sources.pending : false);
+
+export const initialState = (edit: PlanEditorView): { count: string; perParent: Record<string, string>; pages: Record<string, string>; replies: Record<string, boolean>; repliesPer: Record<string, string>; paid: Record<string, boolean>; stages: Record<string, StageState> } => ({
+  paid: Object.fromEntries(edit.stages.filter((s) => s.paid_sources !== undefined).map((s) => [s.key, paidShown(s)])),
   count: toArabicDigits(edit.stages.find((s) => s.key === edit.target_stage_key)?.target ?? ""),
   perParent: Object.fromEntries(edit.stages.filter((s) => s.per_parent !== undefined).map((s) => [s.key, toArabicDigits(s.per_parent!)])),
   pages: Object.fromEntries(edit.stages.filter((s) => s.pages !== undefined).map((s) => [s.key, toArabicDigits(s.pages!)])),
@@ -58,6 +66,7 @@ export function editsFromState(edit: PlanEditorView, state: ReturnType<typeof in
       const per = Number(normalizeDigits(state.repliesPer[s.key] ?? "").replace(/[^\d]/g, ""));
       if (Number.isInteger(per) && per !== s.replies.per_comment) e.replies_per_comment = per;
     }
+    if (s.paid_sources !== undefined && state.paid[s.key] !== undefined && state.paid[s.key] !== paidShown(s)) e.paid_sources = state.paid[s.key];
     if (s.columns.some((c) => st.columns[c.key] !== c.on)) e.columns = s.columns.filter((c) => st.columns[c.key]).map((c) => c.key);
     const filters = s.filters.flatMap((f) => {
       const cur = st.filters[f.kind];
@@ -66,7 +75,7 @@ export function editsFromState(edit: PlanEditorView, state: ReturnType<typeof in
       return changed ? [{ kind: f.kind, enabled: cur.enabled, ...(cur.lang !== undefined ? { lang: cur.lang } : {}), ...(days !== undefined && Number.isFinite(days) && days !== f.days ? { days } : {}) }] : [];
     });
     if (filters.length > 0) e.filters = filters;
-    if (e.columns || e.filters || e.per_parent !== undefined || e.pages !== undefined || e.replies !== undefined || e.replies_per_comment !== undefined) stages.push(e);
+    if (e.columns || e.filters || e.per_parent !== undefined || e.pages !== undefined || e.replies !== undefined || e.replies_per_comment !== undefined || e.paid_sources !== undefined) stages.push(e);
   }
   if (stages.length > 0) out.stages = stages;
   return out;
@@ -75,13 +84,42 @@ export function editsFromState(edit: PlanEditorView, state: ReturnType<typeof in
 /** ROUND 57: what «اكتب الطلب من جديد» does, said before it is pressed (13 Nov: it cancelled the plan with no word). */
 export const RETYPE_NOTE_AR = "تعديل عمود أو شرط غير موجود هنا؟ اكتبه في المحادثة (مثلًا «ضيف عمود صفحة الفيسبوك») ونجهّز خطة معدّلة لنفس طلبك بسعرها. و«اكتب الطلب من جديد» يحط نص طلبك في خانة الكتابة بس؛ الخطة الحالية تفضل زي ما هي لحد ما تبعت الطلب الجديد.";
 
-export function PlanEditor({ edit, busy = false, pendingAction = null, onSave, onCancel, onRetype }: { edit: PlanEditorView; busy?: boolean; pendingAction?: string | null; onSave: (edits: PlanEdits) => void; onCancel: () => void; onRetype: () => void }) {
+/** One stage's paid sources switch with the server's price for it (C2): the number is the preview's `maxChargePoints` as given; over the cap the switch is off and says why; no preview yet: no price line. */
+export function PaidSourcesSwitch({ stage, stageCount, checked, preview, onChange }: { stage: PlanEditorView["stages"][number]; stageCount: number; checked: boolean; preview: PaidSourcesPreview | null | undefined; onChange: (on: boolean) => void }) {
+  const overCap = preview?.overCap === true;
+  return (
+    <div className="flex flex-col gap-1" data-testid={`agent-edit-paid-${stage.key}`}>
+      <label className="flex min-h-11 items-center gap-2 text-[13px] text-ink2">
+        <input type="checkbox" checked={checked} disabled={overCap} onChange={(e) => onChange(e.target.checked)} data-testid={`agent-edit-paid-switch-${stage.key}`} />
+        <span>{stage.paid_sources!.label_ar}{stageCount > 1 ? ` · ${stage.title_ar}` : ""}</span>
+      </label>
+      {overCap ? <span className="text-[11px] font-light text-mut" data-testid={`agent-edit-paid-overcap-${stage.key}`}>{PAID_SOURCES_OVER_CAP_AR}</span>
+        : preview && preview.maxChargePoints !== null ? <span className="text-[11px] font-light text-mut" data-testid={`agent-edit-paid-price-${stage.key}`}>{pointsPhraseAr(preview.maxChargePoints)} بحد أقصى</span> : null}
+    </div>
+  );
+}
+
+export function PlanEditor({ edit, busy = false, pendingAction = null, onSave, onCancel, onRetype, onPreviewPaid }: { edit: PlanEditorView; busy?: boolean; pendingAction?: string | null; onSave: (edits: PlanEdits, approvalVersion?: unknown) => void; onCancel: () => void; onRetype: () => void; /** The server's dry run for one stage's paid sources choice (null: not available now). */ onPreviewPaid?: (stageKey: string) => Promise<PaidSourcesPreview | null> }) {
   const [state, setState] = useState(() => initialState(edit));
+  const [previews, setPreviews] = useState<Record<string, PaidSourcesPreview | null>>({});
+  const paidKeys = edit.stages.filter((s) => s.paid_sources !== undefined).map((s) => s.key).join("|");
+  useEffect(() => {
+    if (!onPreviewPaid || !paidKeys) return undefined;
+    let alive = true;
+    for (const key of paidKeys.split("|")) {
+      void onPreviewPaid(key).then((p) => { if (alive) setPreviews((prev) => ({ ...prev, [key]: p })); }).catch(() => { if (alive) setPreviews((prev) => ({ ...prev, [key]: null })); });
+    }
+    return () => { alive = false; };
+  }, [onPreviewPaid, paidKeys]);
   const target = edit.stages.find((s) => s.key === edit.target_stage_key) ?? null;
   const setFilter = (stageKey: string, kind: string, patch: Partial<StageState["filters"][string]>) => setState((p) => ({ ...p, stages: { ...p.stages, [stageKey]: { ...p.stages[stageKey], filters: { ...p.stages[stageKey].filters, [kind]: { ...p.stages[stageKey].filters[kind], ...patch } } } } }));
   const setColumn = (stageKey: string, key: string, on: boolean) => setState((p) => ({ ...p, stages: { ...p.stages, [stageKey]: { ...p.stages[stageKey], columns: { ...p.stages[stageKey].columns, [key]: on } } } }));
   const edits = editsFromState(edit, state);
   const changed = edits.count !== undefined || (edits.stages?.length ?? 0) > 0;
+  // a paid sources choice is submitted with the approval version its own preview was read at, so a plan saved after the preview is refused as stale (A3)
+  const paidChoice = edits.stages?.find((e) => e.paid_sources !== undefined);
+  const paidVersion = paidChoice ? previews[paidChoice.key]?.approvalVersion : undefined;
+  const paidBlocked = paidChoice !== undefined && (!previews[paidChoice.key] || previews[paidChoice.key]?.overCap === true);
 
   return (
     <div className="flex flex-col gap-3 rounded-[14px] border border-ln bg-bg p-3" data-testid="agent-plan-editor" role="group" aria-label="تعديل الخطة">
@@ -125,6 +163,10 @@ export function PlanEditor({ edit, busy = false, pendingAction = null, onSave, o
         </label>
       ))}
 
+      {edit.stages.filter((s) => s.paid_sources !== undefined).map((s) => (
+        <PaidSourcesSwitch key={`paid-${s.key}`} stage={s} stageCount={edit.stages.length} checked={state.paid[s.key] ?? false} preview={previews[s.key]} onChange={(on) => setState((p) => ({ ...p, paid: { ...p.paid, [s.key]: on } }))} />
+      ))}
+
       {edit.stages.filter((s) => s.filters.length > 0).map((s) => (
         <fieldset key={s.key} className="m-0 flex flex-col gap-1.5 border-0 p-0" data-testid={`agent-edit-filters-${s.key}`}>
           <legend className="p-0 text-[12px] font-semibold text-ink">ما يُستبعد وما يُشترط{edit.stages.length > 1 ? ` · ${s.title_ar}` : ""}</legend>
@@ -157,7 +199,7 @@ export function PlanEditor({ edit, busy = false, pendingAction = null, onSave, o
       ))}
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={BTN_PRIMARY} disabled={busy || !changed} onClick={() => onSave(edits)} data-testid="agent-edit-save">{pendingAction === "edit_plan" ? "جارٍ الحفظ…" : "احفظ التعديل"}</button>
+        <button type="button" className={BTN_PRIMARY} disabled={busy || !changed || paidBlocked} onClick={() => onSave(edits, paidVersion)} data-testid="agent-edit-save">{pendingAction === "edit_plan" ? "جارٍ الحفظ…" : "احفظ التعديل"}</button>
         <button type="button" className={BTN_PLAIN} disabled={busy} onClick={onCancel} data-testid="agent-edit-close">إغلاق</button>
         <button type="button" className={`${BTN_PLAIN} border-0 underline`} disabled={busy} onClick={onRetype} data-testid="agent-retype">{pendingAction === "retype" || pendingAction === "edit" ? "جارٍ التجهيز…" : "اكتب الطلب من جديد"}</button>
       </div>

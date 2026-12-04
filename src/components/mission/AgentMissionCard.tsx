@@ -12,7 +12,8 @@ import { MISSION_READ_LIMIT_MS, createReadWatch, readFailureCode, startMissionPo
 import type { CustomerMissionView } from "@/lib/agentMission/customerView";
 import { CSV_PACKAGING_NOTE_AR } from "@/lib/agentMission/csvLabels";
 import { MissionPlanBody } from "@/components/mission/MissionPlanPanel";
-import { PlanEditor } from "@/components/mission/PlanEditor";
+import { PlanEditor, type PaidSourcesPreview } from "@/components/mission/PlanEditor";
+import { FREE_SHORT_BUTTON_AR, FREE_SHORT_LINE_AR } from "@/lib/agentMission/plan";
 import { APPROVE_UNKNOWN_AR, approveWithRecovery } from "@/lib/missionApprove";
 import type { CustomerAffordability } from "@/lib/agentMission/customerActions";
 import { countInputValue, displayDigitsAr } from "@/lib/digitsInput";
@@ -154,7 +155,9 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   const affordability = answer?.view?.affordability;
   const proofPending = awaitingProof || answer?.view?.approvalState === "pending";
   const editingBlocked = !answer?.isGuest && (!currentVersion || refreshPending || proofPending || sameApprovalVersion(currentVersion, rejectedVersion));
-  const approvalDisabled = !answer?.isGuest && (editingBlocked || affordability?.mode !== "ready");
+  // DT-20261204-free-route-price C2: a stage that runs paid sources without the customer's confirmation (the server refuses approval too, A4) keeps the approve button off, for a guest as well
+  const paidPending = answer?.view?.phase === "plan" && (answer.view.edit?.stages ?? []).some((st) => st.paid_sources?.pending === true);
+  const approvalDisabled = paidPending || (!answer?.isGuest && (editingBlocked || affordability?.mode !== "ready"));
   async function refreshOffer() {
     setRefreshPending(true);
     await read(true);
@@ -177,11 +180,21 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
     return () => { alive.current = false; stop(); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible); };
   }, [read, live, ended]);
 
-  async function act(action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits) {
+  /** C2: the dry run of one stage's paid sources choice (server side; the card does no price math). */
+  const previewPaid = useCallback(async (stageKey: string) => {
+    try {
+      const res = await fetch(`/api/missions/${encodeURIComponent(missionId)}`, { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeaders()) }, body: JSON.stringify({ action: "preview_paid_sources", stageKey }) });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json.preview) return null;
+      return { ...json.preview, approvalVersion: json.approvalVersion } as PaidSourcesPreview;
+    } catch { return null; }
+  }, [missionId]);
+
+  async function act(action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits, versionOverride?: ApprovalVersion) {
     if (busy || acting.current || (action === "approve" && approvalDisabled)
       || (action === "edit_plan" && editingBlocked)
       || (action === "smaller" && (editingBlocked || !affordability?.offer))) return;
-    const approvalVersion = currentVersion;
+    const approvalVersion = action === "edit_plan" && versionOverride ? versionOverride : currentVersion;
     const offer = affordability?.offer;
     acting.current = true;
     // ROUND 27 (item 2): the field SHOWS Arabic-Indic digits; an answer that is only a number is SENT as a plain number (Latin, Arabic-Indic or Persian typed alike)
@@ -348,7 +361,7 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   const showLive = liveSheet && answer?.liveSheet === true && (v.phase === "running" || v.phase === "done" || v.phase === "partial" || (v.phase === "plan" && approvedHere));
   // the live snapshot is written a little after the card's own events: while it lags, the card keeps the higher count it already knows (live, 16 Nov 2026: ٤٠ → ٢٠ → ٦٠ on one run)
   const cardLive = liveData && v.phase === "running" && v.savedSoFar > liveData.delivered ? { ...liveData, delivered: v.savedSoFar, counterAr: counterAr(v.savedSoFar, liveData.promised) } : liveData;
-  return <>{<AgentMissionCardBody view={v} isGuest={Boolean(answer?.isGuest)} busy={busy} approvalDisabled={approvalDisabled} pendingAction={pendingAction} pendingText={pendingText} quietSinceMs={quietSinceMs} nowMs={nowMs} approved={approvedHere} error={error} reply={reply} onReply={setReply} onAct={act} onDownload={download} authoritative affordabilityBlocked={refreshPending || editingBlocked} proofPending={proofPending} editing={editing} onEditing={setEditing} methodology={answer?.methodology ?? null} onSettled={onSettled} askCard={stage2 ? answer?.askCard ?? null : null} onAskEdit={askEdit} askError={askError} live={showLive ? cardLive : null} onRetry={typeof answer?.requestText === "string" && answer.requestText.trim() ? () => onEdit?.(answer.requestText as string) : undefined} />}{showLive ? (
+  return <>{<AgentMissionCardBody onPreviewPaid={previewPaid} view={v} isGuest={Boolean(answer?.isGuest)} busy={busy} approvalDisabled={approvalDisabled} pendingAction={pendingAction} pendingText={pendingText} quietSinceMs={quietSinceMs} nowMs={nowMs} approved={approvedHere} error={error} reply={reply} onReply={setReply} onAct={act} onDownload={download} authoritative affordabilityBlocked={refreshPending || editingBlocked} proofPending={proofPending} editing={editing} onEditing={setEditing} methodology={answer?.methodology ?? null} onSettled={onSettled} askCard={stage2 ? answer?.askCard ?? null : null} onAskEdit={askEdit} askError={askError} live={showLive ? cardLive : null} onRetry={typeof answer?.requestText === "string" && answer.requestText.trim() ? () => onEdit?.(answer.requestText as string) : undefined} />}{showLive ? (
     // THE LIVE SHEET IS SHOWN WHILE THE DATA IS COLLECTED (owner, 16 Nov 2026: the customer watches the rows arrive in a sheet like the Excel file). The sheet has its own fold button (handoff
     // «Diger live sheet»); it stays mounted while folded so its numbers keep the same source as the card's counter
     <div className="mt-2 w-full min-w-0" data-testid="agent-live">
@@ -358,7 +371,7 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
 }
 
 /** The card itself, drawn from one view: pure (no network), so it renders the same on the server and in the tests. */
-export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalDisabled = false, pendingAction = null, pendingText = null, quietSinceMs = null, nowMs = 0, approved = false, error = null, reply = "", onReply = () => undefined, onAct = () => undefined, onDownload = () => undefined, balancePoints = null, editing = false, onEditing = () => undefined, methodology = null, onSettled, askCard = null, onAskEdit = () => undefined, askError = null, live = null, onRetry, authoritative = false, affordabilityBlocked = false, proofPending = false }: { /** The customer asks to start again from the same words (the failed, partial and cancelled cards). */ onRetry?: () => void; /** STAGE 2 F-2: the live sheet's last data while it is shown (null: flag off, nothing yet, or finished); with a known promised total the phone shows the live counter as THE progress. */ live?: LiveData | null; /** STAGE 2 S4: the «فهمنا طلبك» card (only when the server sent it). */ askCard?: AskCardView | null; onAskEdit?: (edit: AskEdit) => void; askError?: string | null; view: ApprovalCardView; isGuest: boolean; authoritative?: boolean; affordabilityBlocked?: boolean; proofPending?: boolean; busy?: boolean; approvalDisabled?: boolean; pendingAction?: string | null; /** ROUND 26 (item 2): the choice on its way (its own label). */ pendingText?: string | null; /** ROUND 26 (item 2): when the card last saw a change, and the clock now (the holding line). */ quietSinceMs?: number | null; nowMs?: number; approved?: boolean; error?: string | null; reply?: string; onReply?: (text: string) => void; onAct?: (action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits) => void; onDownload?: (name: string) => void; /** The customer's balance in points (null: not known, never zero). */ balancePoints?: number | null; editing?: boolean; onEditing?: (open: boolean) => void; /** ROUND 21: the methodology offer of a delivered compiled mission (the same offer the chat's chooser draws). */ methodology?: MethodologyOfferInfo | null; onSettled?: () => void }) {
+export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalDisabled = false, pendingAction = null, pendingText = null, quietSinceMs = null, nowMs = 0, approved = false, error = null, reply = "", onReply = () => undefined, onAct = () => undefined, onDownload = () => undefined, balancePoints = null, editing = false, onEditing = () => undefined, methodology = null, onSettled, askCard = null, onAskEdit = () => undefined, askError = null, live = null, onRetry, authoritative = false, affordabilityBlocked = false, proofPending = false, onPreviewPaid }: { /** C2: the server's dry run of one stage's paid sources choice, for the plan editor. */ onPreviewPaid?: (stageKey: string) => Promise<PaidSourcesPreview | null>; /** The customer asks to start again from the same words (the failed, partial and cancelled cards). */ onRetry?: () => void; /** STAGE 2 F-2: the live sheet's last data while it is shown (null: flag off, nothing yet, or finished); with a known promised total the phone shows the live counter as THE progress. */ live?: LiveData | null; /** STAGE 2 S4: the «فهمنا طلبك» card (only when the server sent it). */ askCard?: AskCardView | null; onAskEdit?: (edit: AskEdit) => void; askError?: string | null; view: ApprovalCardView; isGuest: boolean; authoritative?: boolean; affordabilityBlocked?: boolean; proofPending?: boolean; busy?: boolean; approvalDisabled?: boolean; pendingAction?: string | null; /** ROUND 26 (item 2): the choice on its way (its own label). */ pendingText?: string | null; /** ROUND 26 (item 2): when the card last saw a change, and the clock now (the holding line). */ quietSinceMs?: number | null; nowMs?: number; approved?: boolean; error?: string | null; reply?: string; onReply?: (text: string) => void; onAct?: (action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits, approvalVersion?: ApprovalVersion) => void; onDownload?: (name: string) => void; /** The customer's balance in points (null: not known, never zero). */ balancePoints?: number | null; editing?: boolean; onEditing?: (open: boolean) => void; /** ROUND 21: the methodology offer of a delivered compiled mission (the same offer the chat's chooser draws). */ methodology?: MethodologyOfferInfo | null; onSettled?: () => void }) {
   // the close-page sentence belongs to the status block of the card (on the page, from the moment of approval): the details list below does not say it a second time
   const panelContent = { title: "خطة المهمة", steps: v.steps, currentLineAr: v.currentLineAr, delayAr: v.delayAr, remainingAr: v.remainingAr, closePageAr: null, startedAt: v.startedAt ?? undefined, live: v.live };
   // STAGE 2 F-2: the progress the live counter shows (null: nothing to follow, the card is today's), and the card's own bar (its basis: the delivering stages' rows)
@@ -416,7 +429,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
   const headlineAr = finished ? deliveredLineAr || v.resultSummaryAr || "" : "";
   const counter = liveProgress ? { n: liveProgress.delivered, total: liveProgress.promised } : { n: v.savedSoFar, total: v.totalRows };
   const approveButton = (
-    <button type="button" className={`${BTN_PRIMARY} inline-flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2 text-[15px] font-semibold sm:w-auto sm:min-w-[220px] sm:flex-none`} disabled={busy || approving || approvalDisabled} aria-busy={approving || undefined} style={approving ? { opacity: 0.75 } : undefined} onClick={() => onAct("approve")} data-testid="agent-approve">
+    <button type="button" className={`${BTN_PRIMARY} inline-flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2 text-[15px] font-semibold sm:w-auto sm:min-w-[220px] sm:flex-none`} disabled={busy || approving || approvalDisabled || (planShown && (v.edit?.stages ?? []).some((st) => st.paid_sources?.pending === true))} aria-busy={approving || undefined} style={approving ? { opacity: 0.75 } : undefined} onClick={() => onAct("approve")} data-testid="agent-approve">
       {approving ? <><span className="h-4 w-4 rounded-full border-2 border-onac/30 border-t-onac motion-safe:animate-spin motion-reduce:animate-none" aria-hidden="true" />جارٍ الاعتماد…</> : v.unservedAr.length > 0 ? APPROVE_WITHOUT_UNSERVED_AR : "اعتمد وابدأ الجمع"}
     </button>
   );
@@ -548,7 +561,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
         </div>
       ) : null}
       {planShown && askCard ? <AskCard view={askCard} busy={busy} onEdit={onAskEdit} errorAr={askError} /> : null}
-      {planShown && v.edit && editing ? <PlanEditor edit={v.edit} busy={busy} pendingAction={pendingAction} onSave={(edits) => onAct("edit_plan", undefined, edits)} onCancel={() => onEditing(false)} onRetype={() => onAct("retype")} /> : null}
+      {planShown && v.edit && editing ? <PlanEditor edit={v.edit} busy={busy} pendingAction={pendingAction} onSave={(edits, version) => onAct("edit_plan", undefined, edits, version as ApprovalVersion | undefined)} onPreviewPaid={onPreviewPaid} onCancel={() => onEditing(false)} onRetype={() => onAct("retype")} /> : null}
       {planShown && isGuest ? <p className="m-0 text-[12px] font-light leading-[1.8] text-mut" data-testid="agent-guest-note">بعد التسجيل تُنقل محادثتك لحسابك؛ اكتب «موافق» فيها ثم اضغط «اعتمد».</p> : null}
 
       {/* BELOW THE BUTTONS, FOLDED: the caveat (what the customer should know before approving) and the plan's details */}
@@ -678,6 +691,12 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center" data-testid="agent-retry">
           <button type="button" className={`${BTN_PRIMARY} inline-flex min-h-12 w-full items-center justify-center text-[15px] font-semibold sm:w-auto sm:min-w-[220px]`} onClick={onRetry}>عدّل الطلب وجرّب تاني</button>
           <a href={SUPPORT_URL} className="inline-flex min-h-11 items-center justify-center text-[13.5px] font-semibold text-ac underline underline-offset-4">تواصل مع الدعم</a>
+        </div>
+      ) : null}
+      {onRetry && v.phase === "partial" && v.freeOnlyShort ? (
+        <div className="flex flex-col items-start gap-2" data-testid="agent-free-short">
+          <p className="m-0 text-[13px] leading-[1.9] text-ink2">{FREE_SHORT_LINE_AR}</p>
+          <button type="button" className={`${BTN_PLAIN} w-full sm:w-auto`} onClick={onRetry} data-testid="agent-free-short-retry">{FREE_SHORT_BUTTON_AR}</button>
         </div>
       ) : null}
       {onRetry && v.phase === "partial" ? <div><button type="button" className="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-[13.5px] font-semibold text-ac underline underline-offset-4" onClick={onRetry} data-testid="agent-retry-partial">عدّل الطلب واطلب الباقي</button></div> : null}

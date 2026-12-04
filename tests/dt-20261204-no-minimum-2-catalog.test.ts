@@ -96,22 +96,28 @@ describe("P2: exactly the 6 rows change, to the reviewed tariff", () => {
   });
 });
 
-describe("P3: every other /services row is identical to 44d5f038 (pinned digest)", () => {
+describe("P3: every other /services row is identical to 44d5f038 (pinned digests)", () => {
   // The base side was computed on a real 44d5f038 checkout (tests/scratch-base-digest.test.ts there): the same rows,
   // with the one approved name-only rename applied («… جيت هب …» -> «… مطوّر …», COPY.md item 2). The 6 listed rows are excluded (their units are P2's business).
-  const DIGEST = "2defe3884508fbb58778b96330b5a6b7657df3f1a20481d5d6896fcbe5d4d283";
+  // DT-20261204-free-route-price C1 (D-0445): a non-listed row shows its page price (`pagePrice`, replayed from the plan card's function) instead of `startingUnitPoints`, so the digest WITH prices moved (cause: C1, named in D-0440).
+  // The CONTROL digest leaves the price fields out and is the same on 17053e03 (Part A) and on this change: the 1008 rows' sector, platform, name, explanation, group and core flag are byte-identical.
+  const CONTROL_DIGEST = "588fa35669e60eeb5a08cc92d48b064a2ff8bab24dd7bfb5e11f80181aede4ef";
+  const DIGEST_WITH_PAGE_PRICE = "cb1260b233bf7483f547e3727bcd0917ebcadef9c02b51f60e58a526abd6b3ff";
   it("digest of the non-listed rows", () => {
-    const rows: string[] = [];
+    const control: string[] = [];
+    const priced: string[] = [];
     for (const sector of live().sectors) {
       for (const platform of sector.platforms) {
         for (const s of platform.services) {
           if (LISTED_ROWS.has(`${platform.slug}|${s.nameAr}`)) continue;
-          rows.push(JSON.stringify([sector.id, platform.slug, s.nameAr, s.explainAr, s.group, s.core ?? 0, s.startingUnitPoints ?? 0, s.startingRequestPoints ?? 0]));
+          control.push(JSON.stringify([sector.id, platform.slug, s.nameAr, s.explainAr, s.group, s.core ?? 0]));
+          priced.push(JSON.stringify([sector.id, platform.slug, s.nameAr, s.explainAr, s.group, s.core ?? 0, s.pagePrice ?? 0, s.startingUnitPoints ?? 0, s.startingRequestPoints ?? 0]));
         }
       }
     }
-    expect(rows.length).toBe(1008);
-    expect(createHash("sha256").update(rows.join("\n")).digest("hex")).toBe(DIGEST);
+    expect(control.length).toBe(1008);
+    expect(createHash("sha256").update(control.join("\n")).digest("hex")).toBe(CONTROL_DIGEST);
+    expect(createHash("sha256").update(priced.join("\n")).digest("hex")).toBe(DIGEST_WITH_PAGE_PRICE);
   });
 });
 
@@ -379,7 +385,8 @@ describe("N2: the renamed row keeps its identity", () => {
     expect(row, "the renamed row exists").toBeDefined();
     expect(row!.sector).toBe("s4");
     expect(row!.service.slug).toBe("ea02e17");
-    expect(row!.service.startingUnitPoints).toBe(5.5);
+    // DT-20261204-free-route-price C1: a provider-free row shows its page price: the smallest request's ceiling 6 and the rate 5.5 (the same sealed unit as before)
+    expect(row!.service.pagePrice).toEqual({ kind: "bound", n: 6, r: 5.5 });
     expect(row!.service.group).toBe("الأشخاص وصناع القرار");
     expect(rowOf("people", "تحويل اسم مستخدم جيت هب إلى ملف شخصي")).toBeUndefined();
   });

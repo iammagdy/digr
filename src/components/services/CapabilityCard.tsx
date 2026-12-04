@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { SellableCapabilityItem } from "@/lib/servicesCatalogView";
+import { FINAL_PRICE_CLAUSE_AR } from "@/lib/pointsPhraseAr";
 import { formatAr } from "@/lib/arabicDigits";
 
 export function CapabilityCard({ item }: { item: SellableCapabilityItem }) {
@@ -62,11 +63,16 @@ export function CapabilityCard({ item }: { item: SellableCapabilityItem }) {
         )}
       </div>
 
-      {/* Footer: Pricing Unit (if any) and Action Path */}
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-ln/60 pt-3">
+      {/* Footer: Pricing Unit (if any) and Action Path. A page price (bound / estimate / over the limit) takes the full card width above the button (DT-20261204-free-route-price C0, 390 px). */}
+      <div className={item.pricingWide ? "mt-2 flex flex-col items-stretch gap-2 border-t border-ln/60 pt-3" : "mt-2 flex items-center justify-between gap-2 border-t border-ln/60 pt-3"}>
         {item.pricingUnitLabelAr ? (
-          <span className="text-[12px] font-light text-mut">
-            {item.pricingUnitLabelAr}
+          <span data-testid={item.pricingWide ? `page-price-${item.id}` : undefined} className="text-[12px] font-light text-mut">
+            {item.pricingWide && item.pricingUnitLabelAr.endsWith(FINAL_PRICE_CLAUSE_AR) ? (
+              <>
+                <span className="block">{item.pricingUnitLabelAr.slice(0, -FINAL_PRICE_CLAUSE_AR.length).trimEnd()}</span>{" "}
+                <span className="block">{FINAL_PRICE_CLAUSE_AR}</span>
+              </>
+            ) : item.pricingUnitLabelAr}
           </span>
         ) : (
           <span className="text-[12px] font-light text-mut">حسب خطة الطلب</span>
@@ -75,7 +81,7 @@ export function CapabilityCard({ item }: { item: SellableCapabilityItem }) {
         <Link
           href={chatHref}
           data-testid={`order-btn-${item.id}`}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-ac px-5 text-[13px] font-medium text-onac no-underline transition-transform hover:scale-[1.02] active:scale-[0.98]"
+          className={`inline-flex min-h-11 items-center gap-1.5 rounded-full bg-ac px-5 text-[13px] font-medium text-onac no-underline transition-transform hover:scale-[1.02] active:scale-[0.98]${item.pricingWide ? " justify-center self-start" : ""}`}
         >
           <span>اطلب الآن</span>
           <span aria-hidden="true">←</span>

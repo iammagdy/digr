@@ -1339,6 +1339,9 @@ export const PAID_SOURCES_LABEL_AR = "استخدام مصادر مدفوعة أ�
 export const PAID_SOURCES_NONE_AR = "لا توجد مصادر مدفوعة اختيارية لهذه المرحلة.";
 export const PAID_SOURCES_REQUIRED_AR = "هذه المرحلة لا تعمل إلا بمصادر مدفوعة، فلا يمكن إيقافها. يمكنك الموافقة عليها بسعرها أو تعديل طلبك.";
 export const PAID_SOURCES_OVER_CAP_AR = "تشغيل المصادر المدفوعة هنا يتجاوز الحد المسموح لحجز واحد. قلّل العدد ثم أعد المحاولة.";
+/** C3 (DT-20261204-free-route-price; wording awaits the Designer): the done card of a free-only mission that delivered short, and the prefill button beside it. No number in either. */
+export const FREE_SHORT_LINE_AR = "اكتمل الجمع من المصادر المجانية وحدها بعدد أقل من المطلوب. يمكنك طلب الباقي مع تفعيل المصادر المدفوعة من الخطة الجديدة، ولن تدفع إلا على ما يُسلَّم.";
+export const FREE_SHORT_BUTTON_AR = "اطلب الباقي بمصادر مدفوعة";
 
 export function planEditorView(plan: PricedPlan): PlanEditorView {
   return {
@@ -1512,6 +1515,8 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
       ...(plan.price.executionFundingApplied ? { execution_funding_applied: true } : {}),
     },
     expected_minutes: estimateMissionMinutes(plan.stages.map((s) => ({ rows: s.planned_rows, msPerRow: s.measured_ms_per_row ?? null }))),
+    // C3: the mission runs on its free sources only (a split stage on its free side, the whole price provider-free); the done card uses it to offer the paid sources if it delivered short
+    ...(plan.price.providerFree === true && plan.stages.some((s) => s.paid_sources?.on === false) ? { free_only: true } : {}),
     edit: planEditorView(plan),
   };
 }
