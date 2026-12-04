@@ -54,7 +54,9 @@ async function planningDigest(m: { id: string; request: string }, settings: Reco
     // aside here, so every other value stays pinned to the digests written on main before PR 2a)
     callLog: store.calls.map((c) => ({ endpoint: c.endpoint_id, status: c.status, rows: c.rows_returned, params: Object.fromEntries(Object.entries(c.params_digest ?? {}).filter(([k]) => k !== "__params_sig")), phase: c.phase })),
     // the one value that changes from run to run on any commit: the worker's memory at a turn (process.memoryUsage), a telemetry count, not an output
-    events: store.events.map((e) => ({ kind: e.kind, message: e.message_ar, counts: e.counts ? Object.fromEntries(Object.entries(e.counts).filter(([k]) => k !== "turn_rss_mb")) : null })),
+    // (DT-20261204-mission-progress-2 item 1: the two lines the code now writes after each source call that worked, «نفحص المصادر المتاحة لطلبك · الفحص N» and «نجرّب قراءة عينة من المصدر · القراءة N», are tested in tests/mission-progress-2-run.test.ts
+    // and set aside here, so every other event stays pinned to the digests written on main before PR 2a)
+    events: store.events.filter((e) => !/^(?:نفحص المصادر المتاحة لطلبك · الفحص|نجرّب قراءة عينة من المصدر · القراءة) /.test(e.message_ar)).map((e) => ({ kind: e.kind, message: e.message_ar, counts: e.counts ? Object.fromEntries(Object.entries(e.counts).filter(([k]) => k !== "turn_rss_mb")) : null })),
     mission: { status: mission.status, question: mission.question_ar, plan: mission.plan, plan_public: mission.plan_public, error: mission.error ?? null, summary: mission.summary_ar ?? null },
   });
 }
