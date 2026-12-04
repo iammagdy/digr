@@ -93,8 +93,9 @@ describe("the holding line starts after 10 seconds", () => {
     expect(html(10_000)).not.toContain("منذ ١٠ ثانية");
     expect(html(9_000)).not.toContain("agent-holding");
   });
-  it("COUNTER: the one-minute honest sentence is unchanged", () => {
-    expect(html(70_000)).toContain("ما زلنا نعمل على طلبك");
+  it("COUNTER: at one minute the elapsed part follows (the honest sentence is only for a running card with no live headline: mission-progress-3 amendment 1)", () => {
+    expect(html(70_000)).toContain("منذ دقيقة");
+    expect(html(70_000)).not.toContain("ما زلنا نعمل على طلبك");
   });
 });
 
@@ -102,13 +103,14 @@ describe("Designer risk 2: the queue line is shown and announced in ONE slot", (
   const queued = customerMissionView({ mission: row("queued"), events: [], callsMade: 0, now: NOW, queue: IDLE });
   const html = (quiet?: number) => renderToStaticMarkup(createElement(AgentMissionCardBody, { view: queued, isGuest: false, ...(quiet !== undefined ? { quietSinceMs: NOW - quiet, nowMs: NOW } : {}) }));
   const count = (h: string, needle: string) => h.split(needle).length - 1;
-  it("MUST PASS: the sentence appears once in the card markup, in the queue box, and the live line and holding line do not repeat it (even after 30 s of quiet)", () => {
+  it("MUST PASS: the sentence appears once in the card markup, in the queue box, and the live line does not repeat it; since mission-progress-3 (item 5) the holding line after 30 s is the elapsed time ALONE (a tick, not the sentence)", () => {
     for (const h of [html(), html(30_000)]) {
       expect(count(h, NOT_PICKED_UP_LINE_AR)).toBe(1);
       expect(h).toContain('data-testid="agent-queue"');
       expect(h).not.toContain('data-testid="agent-live-line"');
-      expect(h).not.toContain('data-testid="agent-holding"');
     }
+    expect(html()).not.toContain('data-testid="agent-holding"');
+    expect(html(30_000)).toMatch(/data-testid="agent-holding">منذ ٣٠ ثانية<\/p>/);
   });
   it("the exact Designer sentence", () => {
     expect(NOT_PICKED_UP_LINE_AR).toBe("طلبك في الانتظار وسيبدأ تلقائيًا. لم يُخصم منك شيء.");

@@ -29,10 +29,11 @@ describe("the newest discovery line is the live line the customer reads", () => 
     expect(html).toContain("نجرّب قراءة عينة من المصدر · القراءة ١");
     expect(html).toContain("عينة ١ من ٢");
   });
-  it("the holding line carries the active discovery line (Designer copy)", () => {
+  it("the discovery line is the live line, and the holding line under it says only the elapsed time (mission-progress-3 item 4: the sentence is not said twice)", () => {
     const v = live([SEARCH(1)]);
     const html = renderToStaticMarkup(createElement(AgentMissionCardBody, { view: v, isGuest: false, quietSinceMs: NOW - 10_000, nowMs: NOW }));
-    expect(html).toContain("نفحص المصادر المتاحة لطلبك · الفحص ١ · منذ ١٠ ثوانٍ");
+    expect(html.split("نفحص المصادر المتاحة لطلبك · الفحص ١").length - 1).toBe(1);
+    expect(html).toMatch(/data-testid="agent-holding">منذ ١٠ ثوانٍ<\/p>/);
   });
   it("COUNTER: a later progress line without the mark (the price line, or the model's own) replaces it, as before", () => {
     const v = live([SEARCH(1), ev(2, "progress", "بنجهز السعر", { planning_price: 1 })]);

@@ -21,7 +21,7 @@ import { holdLimitOf } from "@/lib/agentMission/holdLimit";
 import { pointsAr } from "@/lib/pointsFormat";
 import { fileNameFromDisposition } from "@/lib/downloadName";
 import { MethodologyOffer } from "@/components/mission/MethodologyOffer";
-import { CARD_FAST_AFTER_ACTION_MS, HOLDING_LINE_AFTER_MS, cardPollDelayMs, holdingLineAr } from "@/lib/agentMission/pollDelay";
+import { CARD_FAST_AFTER_ACTION_MS, HOLDING_LINE_AFTER_MS, cardPollDelayMs, holdingActiveAr, holdingSinceAr } from "@/lib/agentMission/pollDelay";
 import type { PlanEdits } from "@/lib/agentMission/planEdit";
 import { AskCard } from "@/components/mission/AskCard";
 import { LiveSheetPanel } from "@/components/mission/LiveSheetPanel";
@@ -361,9 +361,9 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   const showLive = liveSheet && answer?.liveSheet === true && (v.phase === "running" || v.phase === "done" || v.phase === "partial" || (v.phase === "plan" && approvedHere));
   // the live snapshot is written a little after the card's own events: while it lags, the card keeps the higher count it already knows (live, 16 Nov 2026: ٤٠ → ٢٠ → ٦٠ on one run)
   const cardLive = liveData && v.phase === "running" && v.savedSoFar > liveData.delivered ? { ...liveData, delivered: v.savedSoFar, counterAr: counterAr(v.savedSoFar, liveData.promised) } : liveData;
-  const freeShortRemaining = Math.max(0, v.requestedRows - v.savedSoFar);
-  const freeShortPrefill = v.phase === "partial" && v.freeOnlyShort && freeShortRemaining > 0 && typeof answer?.requestText === "string" && answer.requestText.trim()
-    ? () => onEdit?.(freeShortPrefillText(answer.requestText as string, v.requestedRows, v.savedSoFar))
+  // C3 (mission-progress-3): the draft comes from the view, built from the stored counts (never a replace inside the customer's text)
+  const freeShortPrefill = v.phase === "partial" && v.freeOnlyShort && v.freeShortDraftAr
+    ? () => onEdit?.(v.freeShortDraftAr as string)
     : undefined;
   return <>{<AgentMissionCardBody onPreviewPaid={previewPaid} view={v} isGuest={Boolean(answer?.isGuest)} busy={busy} approvalDisabled={approvalDisabled} pendingAction={pendingAction} pendingText={pendingText} quietSinceMs={quietSinceMs} nowMs={nowMs} approved={approvedHere} error={error} reply={reply} onReply={setReply} onAct={act} onDownload={download} authoritative affordabilityBlocked={refreshPending || editingBlocked} proofPending={proofPending} editing={editing} onEditing={setEditing} methodology={answer?.methodology ?? null} onSettled={onSettled} askCard={stage2 ? answer?.askCard ?? null : null} onAskEdit={askEdit} askError={askError} live={showLive ? cardLive : null} onFreeShortRetry={freeShortPrefill} onRetry={typeof answer?.requestText === "string" && answer.requestText.trim() ? () => onEdit?.(answer.requestText as string) : undefined} />}{showLive ? (
     // THE LIVE SHEET IS SHOWN WHILE THE DATA IS COLLECTED (owner, 16 Nov 2026: the customer watches the rows arrive in a sheet like the Excel file). The sheet has its own fold button (handoff
@@ -372,21 +372,6 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
       <LiveSheetPanel missionId={missionId} enabled missionLive={!ended} onData={setLiveData} rowsHint={v.savedSoFar} />
     </div>
   ) : null}</>;
-}
-
-/** C3: build a prefill draft for ONLY the remaining items (requested - delivered) with paid sources requested; never auto-sends. */
-export function freeShortPrefillText(originalRequest: string, requested: number, delivered: number): string {
-  const req = Math.max(0, Math.floor(requested));
-  const del = Math.max(0, Math.floor(delivered));
-  const remaining = Math.max(1, req - del);
-  const remainingAr = toArabicDigits(remaining);
-  const trimmed = originalRequest.trim();
-  const reqAscii = String(req);
-  const reqAr = toArabicDigits(req);
-  const replaced = req > 0 && (trimmed.includes(reqAr) || trimmed.includes(reqAscii))
-    ? trimmed.replace(reqAr, remainingAr).replace(reqAscii, remainingAr)
-    : `${remainingAr} — ${trimmed}`;
-  return `${replaced} (بمصادر مدفوعة)`;
 }
 
 /** The card itself, drawn from one view: pure (no network), so it renders the same on the server and in the tests. */
@@ -443,6 +428,8 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
   // DT-20261204-mission-progress-2 (Designer risk 2): when the live line IS the queue line, the queue box above is the one place it is shown and announced (the live line and the holding line would repeat it)
   const queueIsLive = Boolean(v.queueLineAr) && v.currentLineAr === v.queueLineAr && !v.delayAr;
   const running = showStarted && !approving;
+  // DT-20261204-mission-progress-3 (items 4, 5): wherever a live line is drawn (planning, or the running block) the holding line says only the elapsed time (never the same sentence twice; a running card adds the one-minute sentence for ACTIVE work); a queued card keeps its tick (the queue box is its one sentence)
+  const liveLineShown = (planning || (v.live && !running && v.phase !== "question" && !planShown)) && !queueIsLive;
   const finished = v.phase === "done" || v.phase === "partial";
   const excel = v.files.find((f) => f.kind === "xlsx") ?? null;
   const otherFiles = v.files.filter((f) => f !== excel);
@@ -462,10 +449,10 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
 
       {/* ZONE 2, WHILE THE MISSION WAITS OR WORKS: the live line, a real event's title; after a quiet minute the one honest holding line */}
       {planning ? <StepTrack steps={v.steps} /> : null}
-      {(planning || (v.live && !running && v.phase !== "question" && !planShown)) && !queueIsLive ? (
+      {liveLineShown ? (
         <LiveLine textAr={v.currentLineAr || "نقرأ طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} />
       ) : null}
-      {v.live && !queueIsLive && typeof quietSinceMs === "number" && nowMs > 0 && nowMs - quietSinceMs >= HOLDING_LINE_AFTER_MS ? <p role="status" aria-live="off" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-holding">{holdingLineAr(v.currentLineAr || "نعمل على طلبك", nowMs - quietSinceMs)}</p> : null}
+      {v.live && typeof quietSinceMs === "number" && nowMs > 0 && nowMs - quietSinceMs >= HOLDING_LINE_AFTER_MS ? <p role="status" aria-live="off" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-holding">{running && !queueIsLive ? holdingActiveAr(nowMs - quietSinceMs) : holdingSinceAr(nowMs - quietSinceMs)}</p> : null}
       {planning ? <p className="m-0 text-[13px] leading-[1.8] text-ink2" data-testid="agent-planning-usual"><span className="text-mut">بعدها: </span>نحسب السعر ونعرض عليك الخطة.</p> : null}
       {planning ? <MoneyLine>لن يُخصم شيء قبل موافقتك.</MoneyLine> : null}
 
@@ -717,7 +704,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       { (onFreeShortRetry ?? onRetry) && v.phase === "partial" && v.freeOnlyShort && v.requestedRows > v.savedSoFar ? (
         <div className="flex flex-col items-start gap-2" data-testid="agent-free-short">
           <p className="m-0 text-[13px] leading-[1.9] text-ink2">{FREE_SHORT_LINE_AR}</p>
-          <button type="button" className={`${BTN_PLAIN} w-full sm:w-auto`} onClick={onFreeShortRetry ?? onRetry} data-testid="agent-free-short-retry">{FREE_SHORT_BUTTON_AR}</button>
+          {onFreeShortRetry ? <button type="button" className={`${BTN_PLAIN} w-full sm:w-auto`} onClick={onFreeShortRetry} data-testid="agent-free-short-retry">{FREE_SHORT_BUTTON_AR}</button> : null}
         </div>
       ) : null}
       {onRetry && v.phase === "partial" ? <div><button type="button" className="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-[13.5px] font-semibold text-ac underline underline-offset-4" onClick={onRetry} data-testid="agent-retry-partial">عدّل الطلب واطلب الباقي</button></div> : null}

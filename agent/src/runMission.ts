@@ -56,7 +56,7 @@ import { buildTools, companyOnlyIntentOf, newRunState, recoverCompanyPeoplePlan,
 import { RECOVERY_CHOICE_PATH, buildRecoveryChoice, getLastRecoveryDiagnostic, inspectSavedCompanyAndPeople, isCompaniesOnlyChoice, isPeopleRetryChoice, readRecoveryChoice, readRequestedConditions, sanitizeCapIssuesForAdmin, selectedRecoveryOption, type RecoveryChoice, type RecoveryDiagnostic, type UnderstoodCompaniesSummary } from "./companyPeopleRecovery";
 import { perParentQuantities } from "../../src/lib/agentMission/quantity";
 import { isPeopleNoun } from "../../src/lib/agentMission/childSources";
-import { newSourceProgressState, withSourceProgress } from "./discoveryProgress";
+import { createThinkingWatch, newSourceProgressState, withSourceProgress } from "./discoveryProgress";
 import { applySnapshot, readPlanningState, resumeNoteOf, snapshotOf, writePlanningState } from "./planningState";
 import { ItemStore, newWriterId, type ItemSnapshot, type StopReason } from "./items/itemStore";
 import { createLiveWriter, liveSheetOn, writeDoneSnapshotSafely } from "./stage2/liveWriter";
@@ -1202,10 +1202,14 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // DT-20261204-mission-progress-2 item 1: the source tools write a customer line after each call that worked (the counters live across the possible second run of this planning)
   const sourceProgress = newSourceProgressState();
   const runOnce = async (userPrompt: string): Promise<Awaited<ReturnType<ModelDriver["run"]>>> => {
+    // DT-20261204-mission-progress-3 item 1: the quiet between two source calls gets its honest line; the watch ends with this run
+    const watch = createThinkingWatch({ addEvent: (e) => store.addEvent(mission.id, e) });
     try {
-      return await deps.driver.run({ phase: "planning", missionId: mission.id, systemPrompt: loadSystemPrompt("planning", deps.systemPromptFile, { web: Boolean(web) }), userPrompt, tools: withSourceProgress(toolsOf(), { addEvent: (e) => store.addEvent(mission.id, e), state: sourceProgress, ...(discovery && discovery.stages.length > 0 ? { stagesTotal: discovery.stages.length } : {}) }), state, model, maxTurns: AGENT_PLANNING_MAX_TURNS, maxBudgetUsd: AGENT_PLANNING_LLM_BUDGET_USD, wallMs: AGENT_PLANNING_WALL_MS, onUsage: checkpoint, onTurn: (t) => recordTurn(deps, mission.id, t), ...modelGateOf(deps, mission.id) });
+      return await deps.driver.run({ phase: "planning", missionId: mission.id, systemPrompt: loadSystemPrompt("planning", deps.systemPromptFile, { web: Boolean(web) }), userPrompt, tools: withSourceProgress(toolsOf(), { addEvent: (e) => store.addEvent(mission.id, e), state: sourceProgress, watch, ...(discovery && discovery.stages.length > 0 ? { stagesTotal: discovery.stages.length } : {}) }), state, model, maxTurns: AGENT_PLANNING_MAX_TURNS, maxBudgetUsd: AGENT_PLANNING_LLM_BUDGET_USD, wallMs: AGENT_PLANNING_WALL_MS, onUsage: checkpoint, onTurn: (t) => recordTurn(deps, mission.id, t), ...modelGateOf(deps, mission.id) });
     } catch (e) {
       return { llmCostUsd: 0, turns: 0, stop: "error", error: String((e as Error)?.message ?? e).slice(0, 300) } as Awaited<ReturnType<ModelDriver["run"]>>;
+    } finally {
+      watch.dispose();
     }
   };
   // THE COMPILED PATH (docs/FOUNDATION-PLAN.md PR 2a): TikTok and X, and only when that platform's OWN flag is `on` (or `test` for a test account), are planned by the plan compiler,
