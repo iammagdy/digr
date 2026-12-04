@@ -3415,6 +3415,28 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): numb
   throw new Error(`unpriceable endpoint: ${endpoint.id}`);
 }
 
+/**
+ * THE FREE-OPTIONS PROOF of a built step (D-0430 / R-P0-4, DT-20261203-no-minimum FIX 1): the tools of its recipe other than its own (the second tool and the alternates the engine may hand over to) whose
+ * cost per raw row is ZERO by `stageCostPerRawRowUsd`, the rule that prices the step's own tool (the catalog's price and the measured page). A tool any entry of which costs something, has no usable price
+ * or cannot be priced is left out; a direct web fallback is never listed (no catalog price proves it free). Sorted, so the stored proof is stable.
+ */
+export function provenFreeOptionIdsOf(b: BuiltStep, catalog?: TregCatalog): string[] {
+  const own = b.option.endpoint.id;
+  const verdict = new Map<string, boolean>();
+  for (const alt of [...(b.second ? [b.second] : []), ...(b.alternates ?? [])]) {
+    const id = alt.option.endpoint.id;
+    if (id === own) continue;
+    let free = false;
+    try {
+      free = stageCostPerRawRowUsd({ ...b, option: alt.option, sample: alt.sample, rowsPerPage: alt.rowsPerPage ?? b.rowsPerPage }, catalog) === 0;
+    } catch {
+      free = false;
+    }
+    verdict.set(id, (verdict.get(id) ?? true) && free);
+  }
+  return [...verdict].filter(([, free]) => free).map(([id]) => id).sort();
+}
+
 /** True only when `b` is a code-built funded categorical stage whose catalog contract binds >=1 sendable filter verified per row via `result.filterFields`. */
 function isFundedCategoricalCheckedStage(b: BuiltStep): boolean {
   if (b.mapCode !== "" || !b.option.endpoint.id) return false;
@@ -3511,6 +3533,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
           ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page" }))),
         ];
     const funding = listed ? sealedFunding(b, alternatives, listed.catalog) : undefined;
+    const freeOptionIds = alternatives.length > 0 ? provenFreeOptionIdsOf(b, catalog) : [];
     stages.push({
       key: s.key, title_ar: s.title_ar, endpoint_id: b.option.endpoint.id, capability: s.capability,
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
@@ -3521,6 +3544,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(relevance ? { relevance } : {}),
       ...(listed?.stageKey === s.key ? { listed_rate: listed.rate } : {}),
       ...(funding ? { execution_funding: funding } : {}),
+      ...(freeOptionIds.length > 0 ? { free_option_ids: freeOptionIds } : {}),
       ...(b.carryKeys.length > 0 ? { carry_keys: [...b.carryKeys] } : {}),
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",

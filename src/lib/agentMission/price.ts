@@ -53,6 +53,11 @@ export interface StagePriceInput {
   parentKey?: string | null;
   maxPages?: number;
   executionFunding?: readonly ExecutionFundingRoute[];
+  /**
+   * D-0430 / R-P0-4 (DT-20261203-no-minimum FIX 1): the stage's recipe can run ANOTHER tool (a fallback or alternate of `engine.alternatives`) whose zero cost the plan does not prove (`free_option_ids`,
+   * sealed by code from the catalog and the measured page). Set by `stagePriceInputs`; the stage is then never provider-free, whatever its own tool costs.
+   */
+  unprovenOptions?: true;
 }
 
 export interface ListedMissionRate {
@@ -172,11 +177,13 @@ const validFreeUnit = (n: unknown): n is number => typeof n === "number" && Numb
 
 /**
  * PROVIDER-FREE (CTO-RULINGS-v3 R-P0-4): the provider costs NOTHING on EVERY stage, the code-only ones included (the paid replies of a social mission are code-only and cost money), no stage carries a paid
- * execution route, and a stage the planner runs (not code-only) is delivered. Any positive provider cost anywhere: the ordinary price.
+ * execution route, EVERY tool a stage may run (its own and each fallback of its recipe) is proven free (FIX 1: a free tool with a paid or unpriced fallback is not free), and a stage the planner runs
+ * (not code-only) is delivered. Any positive or unknown provider cost anywhere: the ordinary price.
  */
 function isProviderFree(stages: ReadonlyArray<StagePriceInput>): boolean {
   for (const s of stages) {
     if (!(Number(s.costPerRowUsd) === 0)) return false;
+    if (s.unprovenOptions === true) return false;
     if (s.executionFunding?.some((r) => !(r.callUsdMicro === 0))) return false;
   }
   return stages.some((s) => s.deliver && s.codeOnly !== true && Math.floor(s.rows) > 0);

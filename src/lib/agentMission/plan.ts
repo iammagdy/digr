@@ -242,6 +242,12 @@ export interface PricedStage extends ProposedStage {
   /** Code-owned rate and page evidence carried unchanged into edits and approval. */
   listed_rate?: ListedMissionRate;
   execution_funding?: ExecutionFundingRoute[];
+  /**
+   * THE FREE-OPTIONS PROOF (D-0430 / R-P0-4, DT-20261203-no-minimum FIX 1). Set by CODE only, at planning: the OTHER tools this stage's recipe may run (`engine.alternatives`, and `engine.endpoint_id` when it is not
+   * the stage's own tool) whose cost per row is zero by the same rule that prices the stage's own tool (the catalog's price and the measured page). Stored with the plan and read unchanged by every re-pricing,
+   * the approval and the worker's gateway: a tool of the recipe that is not listed here makes the stage NOT provider-free (`unprovenOptionIdsOf`), and a plan sold as provider-free can call no tool outside it.
+   */
+  free_option_ids?: string[];
   /** How long the measuring calls took per row they returned (ms), when known (internal; the expected time is computed from it). */
   measured_ms_per_row?: number;
   /** Share of the sampled rows that match the request (1 when the stage has no relevance check) and of them the share the model must review: what the price rests on (internal). */
@@ -390,7 +396,24 @@ export const stagePriceInputs = (stages: ReadonlyArray<PricedStage>, steps?: Rea
   ...(s.replies_of !== undefined ? { codeOnly: true } : {}),
   ...(s.listed_rate ? { listedRate: s.listed_rate } : {}),
   ...(s.execution_funding ? { stageKey: s.key, parentKey: s.parent_key, maxPages: s.max_pages, executionFunding: s.execution_funding } : {}),
+  ...(unprovenOptionIdsOf(s).length > 0 ? { unprovenOptions: true as const } : {}),
 }));
+/** Every tool a stage's stored recipe may run: its own tool, the recipe's tool and each fallback of the recipe (the scope the worker's source gateway admits). */
+export const executableEndpointIdsOf = (s: Pick<PricedStage, "endpoint_id" | "engine">): string[] => [...new Set(
+  [s.endpoint_id, s.engine?.endpoint_id, ...(s.engine?.alternatives ?? []).map((a) => a?.endpoint_id)].filter((id): id is string => typeof id === "string" && id !== ""),
+)];
+/** The tools of a stage's recipe whose zero cost the stored plan does NOT prove: every executable tool other than the stage's own (priced by `measured_cost_per_row_usd`) that `free_option_ids` does not list. Empty: every option is covered. */
+export const unprovenOptionIdsOf = (s: Pick<PricedStage, "endpoint_id" | "engine" | "free_option_ids">): string[] => {
+  const proven = new Set(Array.isArray(s.free_option_ids) ? s.free_option_ids : []);
+  return executableEndpointIdsOf(s).filter((id) => id !== s.endpoint_id && !proven.has(id));
+};
+/** The tools a plan SOLD AS PROVIDER-FREE may call (each stage's own tool and its proven-free options); null for any other plan. The worker's gateway refuses every other call before any request or cost. */
+export const providerFreeEndpointIdsOf = (plan: Pick<PricedPlan, "stages"> & { price: Pick<PricedPlan["price"], "providerFree"> }): Set<string> | null => {
+  if (plan.price.providerFree !== true) return null;
+  const ids = new Set<string>();
+  for (const s of plan.stages) for (const id of executableEndpointIdsOf(s)) if (id === s.endpoint_id || (s.free_option_ids ?? []).includes(id)) ids.add(id);
+  return ids;
+};
 /** A delivered stage of decision makers: the Arabic spelling of its people's names is written by one small request (agent/src/namesAr.ts), whose estimate is part of the price (NAMES_STEP_USD_PER_PERSON). The price of the READING alone (the default count of people) leaves it out, like the paid lookups. */
 export const namesAreWritten = (s: Pick<PricedStage, "deliver" | "parent_key" | "role_preference">): boolean => s.deliver && s.parent_key !== null && s.role_preference?.role === "manager";
 /** The cost per delivered person of a stage read in DEPTH: every page of the depth for each parent (pages x one page's cost) shared by the people asked for each parent; never below the measured cost per row. */

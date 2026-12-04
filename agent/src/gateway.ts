@@ -71,7 +71,7 @@ const LIMIT_PARAM_NAMES = ["limit", "count", "page_size", "per_page", "size", "n
 
 export type RefusalCode =
   | "not_sellable" | "blocked" | "sensitive_not_allowed" | "purpose_required" | "daily_limit" | "audit_unavailable"
-  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed";
+  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan";
 
 export type GatewayCallResult =
   | { ok: true; call_id: string; charge_usd?: number | null; reserved_usd?: number; http_status: number; rows_in_page: number; has_more: boolean | null; next_cursor: string | null; shape: unknown; first_rows: unknown[]; warnings: string[]; saved: string; funded_auxiliary?: unknown; /** the JavaScript expression that reads this page's rows in run_code */ rows_in_code?: string; stop_reason?: string }
@@ -224,6 +224,11 @@ function projectFundedResult(data: unknown, params: Record<string, unknown>, rol
 }
 
 export interface GatewayDeps {
+  /**
+   * Execution of a plan SOLD AS PROVIDER-FREE (D-0430 / R-P0-4, DT-20261203-no-minimum FIX 1: plan.ts `providerFreeEndpointIdsOf`, with the async poll tools of those ids): the only endpoint ids this gateway
+   * may call. Any other id is refused before any reservation, request or cost. Absent: no such limit (every other plan).
+   */
+  onlyEndpointIds?: ReadonlySet<string>;
   /** Planning only: the most samples of one source that gave rows (default GATEWAY_MAX_SAMPLES_PER_SOURCE). The LLM planner reads more pages while it measures what a source holds, and plans again after the customer answers; the planning budget still bounds the spend. */
   maxSamplesPerSource?: number;
   store: AgentStore;
@@ -689,6 +694,7 @@ const REFUSAL_TEXT: Record<RefusalCode, string> = {
   needs_login: "this source refuses this kind of search without the customer's own login, so it was NOT called and cost nothing; sample the next source of the ranking",
   contact_sample: "this contact-finder sample was NOT made (the planning budget is for the stages of the plan)",
   spend_gate: "the owner's spending gate has no approved room for this call, so it was NOT made and cost nothing; work with what is already saved or stop and explain honestly",
+  outside_free_plan: "this mission was sold at the provider-free rate, and this source is not one of the free sources its approved plan proves, so it was NOT called and cost nothing; continue with the plan's own sources",
   repeat_validation_failed: "these exact inputs already failed the source's input validation in this planning, so the same call was NOT made again and cost nothing: change the inputs the error named, or sample another source",
 };
 
@@ -804,6 +810,8 @@ export function createGateway(deps: GatewayDeps) {
       let params: Record<string, unknown> = input.params && typeof input.params === "object" && !Array.isArray(input.params)
         ? (funded ? structuredClone(input.params as Record<string, unknown>) : { ...(input.params as Record<string, unknown>) }) : {};
 
+      // A PROVIDER-FREE PLAN CALLS ONLY ITS PROVEN-FREE SOURCES (D-0430 / R-P0-4): checked first, before any record, reservation or request
+      if (deps.onlyEndpointIds && !deps.onlyEndpointIds.has(endpointId)) return funded ? fundedRefusal("outside_free_plan") : refuse(id, endpointId, params, "outside_free_plan");
       const member = getValidatedAdditions().byId.get(endpointId);
       if (Boolean(member) !== Boolean(funded)) return fundedRefusal("blocked");
       const reject = funded ? async (_id: string, _endpoint: string, _params: Record<string, unknown>, code: RefusalCode, _detail?: string) => fundedRefusal(code) : refuse;

@@ -1,4 +1,4 @@
-import type { PricedPlan } from "../../../src/lib/agentMission/plan";
+import { providerFreeEndpointIdsOf, type PricedPlan } from "../../../src/lib/agentMission/plan";
 import { PARSER_IDS, WEB_SOURCES, WEB_SOURCE_IDS } from "../../../src/lib/agentMission/sources";
 import { tregCallBoundOf, type Gateway } from "../gateway";
 import { floorMicroUsd } from "../../../src/lib/server/callBudget";
@@ -81,6 +81,20 @@ export function stageScopeOf(plan: Pick<PricedPlan, "stages">, catalog?: TregCat
     out[s.key] = { endpointIds: [...new Set([endpointId, ...alternatives, ...pollEndpoints])], capUsd: typeof cap === "number" && Number.isFinite(cap) && cap >= 0 ? cap : null };
   }
   return out;
+}
+
+/**
+ * THE SCOPE OF A PLAN SOLD AS PROVIDER-FREE (D-0430 / R-P0-4, DT-20261203-no-minimum FIX 1): its proven-free tools (plan.ts `providerFreeEndpointIdsOf`) and the catalog's async poll tool of each. Null for
+ * any other plan. The execution gateway is built with it (`onlyEndpointIds`), and such a plan gets no direct web gateway: no web source is ever proven free.
+ */
+export function providerFreeScopeOf(plan: Pick<PricedPlan, "stages" | "price">, catalog?: TregCatalog): Set<string> | null {
+  const ids = providerFreeEndpointIdsOf(plan);
+  if (!ids) return null;
+  for (const id of [...ids]) {
+    const poll = (catalog?.byId.get(id)?.async_config as { poll?: { endpoint?: unknown } } | null | undefined)?.poll?.endpoint;
+    if (typeof poll === "string" && poll !== "") ids.add(poll);
+  }
+  return ids;
 }
 
 /** The arguments of the web gateway method that serves a direct web id, from the stage's parameters. Null: this id is not a direct web source. */
