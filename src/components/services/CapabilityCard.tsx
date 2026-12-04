@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { SellableCapabilityItem } from "@/lib/servicesCatalogView";
+import { formatAr } from "@/lib/arabicDigits";
 
 export function CapabilityCard({ item }: { item: SellableCapabilityItem }) {
   const [showAllColumns, setShowAllColumns] = useState(false);
@@ -53,7 +54,7 @@ export function CapabilityCard({ item }: { item: SellableCapabilityItem }) {
                   onClick={() => setShowAllColumns(!showAllColumns)}
                   className="cursor-pointer border-0 bg-transparent p-0 text-[11px] font-medium text-goldT hover:underline"
                 >
-                  {showAllColumns ? "عرض أقل ↑" : `+ ${item.outputColumnsAr.length - 4} أعمدة أخرى`}
+                  {showAllColumns ? "عرض أقل ↑" : `عرض ${formatAr(item.outputColumnsAr.length - 4)} من الأعمدة الإضافية`}
                 </button>
               )}
             </div>

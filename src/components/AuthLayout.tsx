@@ -12,6 +12,10 @@ export const authInput =
 export const authPrimaryBtn =
   "flex min-h-[60px] w-full cursor-pointer items-center justify-center rounded-full border-0 bg-ac text-base text-onac transition-opacity disabled:cursor-not-allowed disabled:opacity-45";
 export const authLink = "cursor-pointer border-0 bg-transparent p-0 text-mut";
+/** The persistent label above a field (DT-20261204-launch-ui-fixes row 7): a placeholder disappears on entry, a label does not. */
+export const authLabel = "text-[13px] font-medium text-mut";
+/** A 44px tap target for a text link on a phone (row 12); the visual weight stays a text link. */
+export const authTapLink = "inline-flex min-h-11 items-center px-2";
 
 /** Centered single column (max 440) shared by sign up, login, verify, forgot and reset. */
 export function AuthLayout({
@@ -65,31 +69,44 @@ export function AuthToast({ tone = "ok", children }: { tone?: "ok" | "bad"; chil
 }
 
 export function PasswordInput({
-  value, onChange, placeholder = "كلمة المرور · ٨ خانات على الأقل", autoComplete,
-}: { value: string; onChange: (v: string) => void; placeholder?: string; autoComplete: string }) {
+  value, onChange, placeholder = "كلمة المرور · ٨ خانات على الأقل", autoComplete, id, label, hint,
+}: { value: string; onChange: (v: string) => void; placeholder?: string; autoComplete: string; /** With `label`: a persistent label above the field, no placeholder, and `hint` as separate help text. Without it: exactly the old field (reset page). */ id?: string; label?: string; hint?: string }) {
   const [show, setShow] = useState(false);
   const isValueEntered = Boolean(value && value.length > 0);
 
-  return (
-    <div className="relative w-full">
+  const field = (
+    // row 4 (Gate 1 r1 P0): the wrapper is ALWAYS right-to-left, so the toggle (`end-2`) is always on the physical LEFT. The input flips to left-to-right on its first character, which moves its logical
+    // end to the right; the 80px reserve must stay on the toggle's physical side, so the two logical paddings swap with the input's direction (A4b pins both states).
+    <div dir="rtl" className="relative w-full">
       <input
+        id={id}
         type={show ? "text" : "password"}
         dir={isValueEntered ? "ltr" : "rtl"}
         required
         autoComplete={autoComplete}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className={`${authInput} ps-4 pe-[80px] text-start transition-all`}
+        placeholder={label ? undefined : placeholder}
+        aria-describedby={id && hint ? `${id}-hint` : undefined}
+        className={`${authInput} ${isValueEntered ? "ps-[80px] pe-4" : "ps-4 pe-[80px]"} text-start transition-all`}
       />
+      {/* row 4: no `.hit` here: that unlayered rule sets position:relative and beat `absolute`, so the button fell out of the field. The button itself is the 44px target. */}
       <button
         type="button"
         onClick={() => setShow((v) => !v)}
         aria-pressed={show}
-        className="hit absolute end-2 top-1/2 -translate-y-1/2 h-9 cursor-pointer rounded-[12px] border-0 bg-sf2 px-3 text-[12px] font-medium text-mut hover:text-ink hover:bg-ln transition-colors"
+        className="absolute end-2 top-1/2 inline-flex h-11 min-w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[12px] border-0 bg-sf2 px-3 text-[12px] font-medium text-mut hover:text-ink hover:bg-ln transition-colors"
       >
         {show ? "إخفاء" : "إظهار"}
       </button>
+    </div>
+  );
+  if (!label) return field;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className={authLabel}>{label}</label>
+      {field}
+      {hint && <p id={`${id}-hint`} className="m-0 text-xs font-light text-fnt">{hint}</p>}
     </div>
   );
 }
