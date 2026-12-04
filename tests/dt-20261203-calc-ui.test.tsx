@@ -10,7 +10,6 @@ import { CATALOG_EMPTY } from "../src/lib/calculator/copy";
 const FIXTURE_RATES: CalculatorValuePayload = {
   cv: 0.1,
   minTopupPoints: 1000,
-  minChargePoints: 200,
   capPoints: 25000,
   ceilingRows: 5000,
   rows: [
@@ -24,10 +23,10 @@ const FIXTURE_RATES: CalculatorValuePayload = {
     { id: "places", labelAr: "أماكن", scopeAr: "من الخرائط", noun: unitNounBySingular("مكان")! },
   ],
   presets: [
-    { points: 1000, egp: 100, minRequests: 5, counts: { news: 1127, companies: 161 } },
-    { points: 2500, egp: 250, minRequests: 12, counts: { news: 2970, companies: 424 } },
-    { points: 5000, egp: 500, minRequests: 25, counts: { news: 5000, companies: 848 } },
-    { points: 10000, egp: 1000, minRequests: 50, counts: { news: 5000, companies: 1696 } },
+    { points: 1000, egp: 100, counts: { news: 1127, companies: 161 } },
+    { points: 2500, egp: 250, counts: { news: 2970, companies: 424 } },
+    { points: 5000, egp: 500, counts: { news: 5000, companies: 848 } },
+    { points: 10000, egp: 1000, counts: { news: 5000, companies: 1696 } },
   ],
 };
 
@@ -120,7 +119,7 @@ describe("DT-20261203-calc-ui (P0 footer, P1 skeletons + Eastern digits, P2 layo
     expect(html).toContain(`١٠٠\u00A0جنيه`);
     expect(html).toContain(`النقطة = ٠٫١\u00A0جنيه`);
     expect(html).toContain(`أقصى حد للطلب الواحد: ٢٥٬٠٠٠\u00A0نقطة · ٢٬٥٠٠\u00A0جنيه.`);
-    expect(html).toContain(`أقل طلب يُحسب: ٢٠٠\u00A0نقطة · ٢٠\u00A0جنيه عند التسليم.`);
+    expect(html).not.toContain("أقل طلب يُحسب");
     expect(html).not.toContain(CATALOG_EMPTY);
   });
 });

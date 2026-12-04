@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { egpOf, largestFitting, minRequests, packageFor, priceFor } from "@/lib/calculator/math";
+import { egpOf, largestFitting, packageFor, priceFor } from "@/lib/calculator/math";
 import { loadCalculatorRates } from "@/lib/calculator/rates";
 import { PUBLIC_LIMITS_PER_MINUTE, RATE_LIMITED_MESSAGE_AR, clientKey, createRateLimiter } from "@/lib/server/publicRateLimit";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -51,12 +51,10 @@ export async function GET(req: NextRequest) {
         const r = loaded.rows[i];
         counts[r.id] = largestFitting(r, points, loaded.ctx);
       }
-      const minReqs = minRequests(points, loaded.ctx.settings.minChargePoints, loaded.ctx.capPoints);
       return NextResponse.json(
         {
           points,
           egp: egpOf(points, loaded.ctx.cv),
-          minRequests: minReqs,
           counts,
         },
         { status: 200, headers: { "Cache-Control": "public, max-age=60, s-maxage=60" } },

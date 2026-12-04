@@ -20,7 +20,7 @@ describe("below the minimum order there is no estimate, and the page says so", (
     expect(walletCapacityOf(113).kind).toBe("ok");
     expect(walletCapacityOf(0)).toEqual({ kind: "below_minimum", minimumPoints: 83 });
     expect(walletCapacityOf(82)).toEqual({ kind: "below_minimum", minimumPoints: 83 });
-    expect(BELOW_MINIMUM_AR(200)).toContain("رصيدك أقل من الحد الأدنى للطلب");
+    expect(BELOW_MINIMUM_AR(200)).toContain("رصيدك لا يكفي لأصغر طلب");
     expect(BELOW_MINIMUM_AR(200)).toContain("٢٠٠");
     expect(BELOW_MINIMUM_AR(200)).not.toMatch(/[0-9]/);
   });

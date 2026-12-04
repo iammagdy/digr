@@ -13,11 +13,9 @@ import {
   CURRENCY_UNIT,
   LIST_COL_CAP_V32,
   LIST_COL_KIND,
-  MIN_UNAVAILABLE_LINE,
   MODE_BUDGET,
   MODE_TARGET,
   ROW_CEILING_VALUE,
-  ROW_MIN_REQUESTS_LABEL,
   TARGET_COUNT_LABEL,
   TARGET_DECREASE,
   TARGET_INCREASE,
@@ -37,7 +35,6 @@ export type CalculatorMode = "budget" | "target";
 export interface CalculatorBudgetPriceResponse {
   points: number;
   egp: number;
-  minRequests: number | null;
   counts: Record<string, number>;
 }
 
@@ -226,18 +223,11 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
   }, [rates, mode, parsedEgp, computedPoints, matchingPreset, selectedKindId, parsedCount]);
 
   const chatHref = isSignedIn ? "/dashboard/chat" : "/register";
-  const minOverCap = rates ? rates.minChargePoints > rates.capPoints : false;
-  const minRowAvailable = rates ? rates.minChargePoints > 0 && !minOverCap : false;
 
   const activeCounts: Record<string, number> | null = matchingPreset
     ? matchingPreset.counts
     : budgetPrice && budgetPrice.points === computedPoints
       ? budgetPrice.counts
-      : null;
-  const activeMinRequests: number | null = matchingPreset
-    ? matchingPreset.minRequests
-    : budgetPrice && budgetPrice.points === computedPoints
-      ? budgetPrice.minRequests
       : null;
 
   const showMinTopupWarn =
@@ -363,7 +353,6 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 <div className="flex flex-col gap-1 min-[560px]:items-end min-[560px]:text-end">
                   <p className="m-0 text-xs leading-[1.6] text-ink2">
                     النقطة = {formatAr(rates!.cv)}{"\u00A0"}{CURRENCY_UNIT}
-                    {minOverCap ? ` · ${MIN_UNAVAILABLE_LINE}` : ""}
                   </p>
                   {showMinTopupWarn ? (
                     <p className="m-0 text-xs leading-[1.6] text-goldT">{minTopupAr(rates!.minTopupPoints, rates!.cv)}</p>
@@ -374,7 +363,6 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
             )}
           </div>
 
-          {!minOverCap ? (
             <div
               data-testid="calculator-rows"
               aria-busy={!rates && !loadFailed ? true : undefined}
@@ -423,14 +411,7 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                       </div>
                     );
                   })}
-              {rates && activeMinRequests !== null && minRowAvailable ? (
-                <div className="flex items-center justify-between border-t border-ln py-2.5 text-sm">
-                  <span className="text-ink">{ROW_MIN_REQUESTS_LABEL}</span>
-                  <span className="tabular-nums text-ink2">{formatAr(activeMinRequests)}</span>
-                </div>
-              ) : null}
             </div>
-          ) : null}
         </div>
       ) : (
         /* Direction B: Target */
@@ -508,8 +489,6 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
                 />
                 <span className="sr-only">جارٍ تحميل الأسعار</span>
               </div>
-            ) : minOverCap ? (
-              <p className="m-0 text-sm text-ink2">{MIN_UNAVAILABLE_LINE}</p>
             ) : loadFailed || targetFailed ? (
               <p className="m-0 text-sm text-ink2">{CATALOG_EMPTY}</p>
             ) : targetPending || !targetPrice ? (
@@ -558,11 +537,6 @@ export default function Calculator({ initialRates = null, signedIn }: Calculator
       <div data-testid="calculator-limits" className="flex flex-col gap-1.5 border-t border-ln pt-4 text-sm leading-[1.8] text-ink2">
         {rates ? (
           <p className="m-0">{`أقصى حد للطلب الواحد: ${pointsEgpAr(rates.capPoints, rates.cv)}.`}</p>
-        ) : null}
-        {rates && rates.minChargePoints > 0 ? (
-          <p className="m-0">
-            {`أقل طلب يُحسب: ${formatAr(rates.minChargePoints)}\u00A0نقطة · ${formatAr(pointsToEgp(rates.minChargePoints, rates.cv))}\u00A0${CURRENCY_UNIT} عند التسليم.`}
-          </p>
         ) : null}
         <p className="m-0">{LIMIT_NO_CHAT_CHARGE}</p>
         <p className="m-0">{LIMIT_PAY_DELIVERED}</p>

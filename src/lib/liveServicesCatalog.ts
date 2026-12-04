@@ -30,7 +30,7 @@ export interface CatalogService {
   /** Card-parity pricing helper; internal. */
   startingUnitPoints?: number;
   /**
-   * Only a listed page parser (not a catalog endpoint): the price of the smallest request, in points, as the plan card prices it (`priceMissionByCode`, `maxChargePoints`). Shown as «الحد الأدنى للطلب N نقطة».
+   * Only a listed page parser (not a catalog endpoint): the price of the smallest request, in points, as the plan card prices it (`priceMissionByCode`, `maxChargePoints`). Shown as «أصغر طلب بحد أقصى N نقطة».
    * A catalog endpoint carries `startingUnitPoints` instead; a service never carries both.
    */
   startingRequestPoints?: number;

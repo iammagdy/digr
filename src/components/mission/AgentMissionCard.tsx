@@ -476,7 +476,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
           {pendingProof ? (
             <p>نتحقق الآن من اعتماد طلبك بعد انقطاع مؤقت، ولن تُحجز نقاطك مرتين. حدّث الصفحة للاطّلاع على أحدث حالة.</p>
           ) : affordability?.mode === "top_up" ? (
-            <><p>رصيدك أقل من الحد الأدنى لحجز المهمة.</p><a className={BTN_PRIMARY} href="/dashboard/topup">اشحن رصيدك</a></>
+            <><p>رصيدك لا يكفي لحجز هذه المهمة.</p><a className={BTN_PRIMARY} href="/dashboard/topup">اشحن رصيدك</a></>
           ) : affordability?.mode === "unavailable" ? (
             <p>تعذّر التحقق من الرصيد الآن. حدّث الصفحة وحاول مرة أخرى.</p>
           ) : (

@@ -135,10 +135,7 @@ describe("DT-20261202-calc-value rates & provenance (M2, M7, C2, C3, C4, R-A, MU
     expect(loaded.ctx.cv).toBe(0.2);
     expect(loaded.ctx.settings).toEqual({ markup: 20, minChargePoints: 0 });
     const payload = buildCalculatorValuePayload(loaded);
-    expect(payload.minChargePoints).toBe(0);
     expect(payload.presets[0].egp).toBe(200);
-    // D4 guard of the calculator: no minimum -> no "minimum requests" count (null, never NaN or Infinity).
-    expect(payload.presets[0].minRequests).toBeNull();
   });
 
   it("C2 & MU9 & MU27: whitelist payload has NO markup, costPerRowUsd, unitPoints, or provider names, and no NaN/Infinity", async () => {
@@ -146,10 +143,8 @@ describe("DT-20261202-calc-value rates & provenance (M2, M7, C2, C3, C4, R-A, MU
     const payload = buildCalculatorValuePayload(loaded);
     const json = JSON.stringify(payload);
     expect(json).not.toMatch(/markup|costPerRowUsd|unitPoints|aiark|tomba|apify|scrapecreators|brightdata|crawl4ai/i);
-    // The only null allowed is the D4 "minimum requests" of a preset when there is no minimum (D-0404).
-    expect(payload.presets.every((p) => p.minRequests === null)).toBe(true);
-    expect(json.replace(/"minRequests":null/g, "")).not.toMatch(/NaN|Infinity|null(?=,)/);
-    expect(Object.keys(payload).sort()).toEqual(["capPoints", "ceilingRows", "cv", "minChargePoints", "minTopupPoints", "presets", "rows"]);
+    expect(json).not.toMatch(/NaN|Infinity|null(?=,)/);
+    expect(Object.keys(payload).sort()).toEqual(["capPoints", "ceilingRows", "cv", "minTopupPoints", "presets", "rows"]);
     for (const r of payload.rows) {
       expect(Object.keys(r).sort()).toEqual(["id", "labelAr", "noun", "scopeAr"]);
     }

@@ -108,15 +108,6 @@ export function priceFor(row: CalculatorExampleRow, n: number, ctx: Pick<Calcula
   };
 }
 
-/** D4 (P0-2 guard): null when min <= 0, non-finite, or min > cap; never NaN or Infinity. */
-export function minRequests(points: number, minChargePoints: number, capPoints: number): number | null {
-  if (!Number.isFinite(minChargePoints) || minChargePoints <= 0 || !Number.isFinite(capPoints) || minChargePoints > capPoints) {
-    return null;
-  }
-  if (!Number.isFinite(points) || points < 0) return null;
-  return Math.floor(points / minChargePoints);
-}
-
 export function packageFor(reservePoints: number, presets: ReadonlyArray<number>, cv: number): CalculatorPackageFit | null {
   if (!Number.isFinite(reservePoints) || reservePoints <= 0 || !Number.isFinite(cv) || cv <= 0) return null;
   const sorted = [...presets].filter((p) => Number.isFinite(p) && p > 0).sort((a, b) => a - b);

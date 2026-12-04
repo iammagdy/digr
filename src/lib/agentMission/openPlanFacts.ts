@@ -1,4 +1,5 @@
 import { formatAr, toArabicDigits } from "../arabicDigits";
+import { NO_MINIMUM_LINE_AR, minimumLineAr } from "../missionPricing";
 import { definitePluralAr, entityBreakdownOf, entityStagesOfPublic } from "./entityCount";
 import { countAr, itemNounOf } from "./itemNoun";
 
@@ -25,6 +26,8 @@ export interface OpenPlanFacts {
 
 const text = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const intOf = (v: unknown): number | null => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.round(n) : null; };
+/** The plan's own sentence about what is charged: a stored plan with a minimum keeps its old line, every new plan the designer's T1 (D-0404). The words live in `missionPricing`. */
+const minimumSentenceAr = (minimum: number): string => (minimum > 0 ? minimumLineAr({ markup: 0, minChargePoints: minimum }) : NO_MINIMUM_LINE_AR);
 
 /** The facts of a public plan (null when it has no stage: a question, a plan not ready yet, or nothing readable). */
 export function openPlanFactsOf(planPublic: unknown): OpenPlanFacts | null {
@@ -91,7 +94,7 @@ export function planFactsLinesAr(f: OpenPlanFacts): string[] {
   for (const n of f.notesAr) lines.push(`- ملاحظة في الخطة: «${n}»`);
   if (f.price) {
     lines.push(
-      `- السعر: يُحسب على كل عنصر يُسلَّم من كل الخطوات (${f.stages.map((s) => `${toArabicDigits(s.rows)} من «${s.titleAr}»`).join(" و")}، والمجموع ${toArabicDigits(f.price.rows)})، بحوالي ${unitAr(f.price.unit)} نقطة للعنصر. أقصى ما يُخصم للتسليم الكامل ${formatAr(f.price.estimate)} نقطة، والحد الأدنى للمهمة ${formatAr(f.price.minimum)} نقطة. التوفير الوحيد يأتي من تقليل العدد أو الاستغناء عن خطوة كاملة؛ أما إخفاء عمود أو حذفه فلا يغيّر السعر، فلا تقترحه كتوفير. والاستغناء عن خطوة يحذف ما تجمعه من الملف، فاذكر ذلك صراحةً.`,
+      `- السعر: يُحسب على كل عنصر يُسلَّم من كل الخطوات (${f.stages.map((s) => `${toArabicDigits(s.rows)} من «${s.titleAr}»`).join(" و")}، والمجموع ${toArabicDigits(f.price.rows)})، بحوالي ${unitAr(f.price.unit)} نقطة للعنصر. أقصى ما يُخصم للتسليم الكامل ${formatAr(f.price.estimate)} نقطة. ${minimumSentenceAr(f.price.minimum)} التوفير الوحيد يأتي من تقليل العدد أو الاستغناء عن خطوة كاملة؛ أما إخفاء عمود أو حذفه فلا يغيّر السعر، فلا تقترحه كتوفير. والاستغناء عن خطوة يحذف ما تجمعه من الملف، فاذكر ذلك صراحةً.`,
       `- لا تقل «صف» ولا «سجل» للعميل: سمِّ العناصر بأسمائها (شركات، بيانات تواصل).`,
       `- الحجز المؤقت عند الاعتماد ${formatAr(f.price.reserve)} نقطة: ليس خصمًا، بل هامش أمان فوق أقصى سعر، ويُحرَّر كل ما لا يُستخدم منه بعد التسليم. ولا يُخصم أبدًا أكثر من أقصى السعر ولا أكثر من المحجوز.`,
     );
@@ -182,7 +185,7 @@ export function planFollowUpAnswerAr(kind: PlanQuestionKind, f: OpenPlanFacts): 
     return `خطتك الحالية مش بتنص على حذف الشركات المكررة. النتيجة الواحدة من المصدر بتتسجّل مرة واحدة بس، لكن الشركة اللي ليها أكتر من فرع أو أكتر من صفحة على المصدر ممكن تظهر أكتر من مرة، وكل صف معاه رابط مصدره عشان تقدر تميّزه. ومفيش حاجة اتخصمت قبل اعتمادك.`;
   }
   if (!f.price) return null;
-  return `أقصى ما يُخصم لخطتك ${formatAr(f.price.estimate)} نقطة لو اتسلّم كل حاجة، وأقل من كده بنسبة اللي اتسلّم فعلًا لو اتسلّم أقل، والحد الأدنى للمهمة ${formatAr(f.price.minimum)} نقطة. عند الاعتماد بنحجز مؤقتًا ${formatAr(f.price.reserve)} نقطة كهامش أمان، وده مش خصم: اللي مش بيتستخدم منه بيرجع لرصيدك بعد التسليم. والسعر ما بيزيدش إلا لو انت عدّلت الخطة، وساعتها بتشوف السعر الجديد قبل الاعتماد.`;
+  return `أقصى ما يُخصم لخطتك ${formatAr(f.price.estimate)} نقطة لو اتسلّم كل حاجة، وأقل من كده بنسبة اللي اتسلّم فعلًا لو اتسلّم أقل. ${minimumSentenceAr(f.price.minimum)} عند الاعتماد بنحجز مؤقتًا ${formatAr(f.price.reserve)} نقطة كهامش أمان، وده مش خصم: اللي مش بيتستخدم منه بيرجع لرصيدك بعد التسليم. والسعر ما بيزيدش إلا لو انت عدّلت الخطة، وساعتها بتشوف السعر الجديد قبل الاعتماد.`;
 }
 
 /** A typed, explicit cancellation of the WHOLE open request («الغي الطلب ده», «خلاص كنسل»), never a change of one part («الغي عمود العنوان»). */

@@ -144,7 +144,7 @@ export function getSellableCatalogView(catalog: LiveServicesCatalog = getLiveSer
         sampleQueryAr: `أريد ${service.nameAr}`,
         badgeAr: service.core ? "صناع القرار" : undefined,
         pricingUnitLabelAr: service.startingRequestPoints
-          ? `الحد الأدنى للطلب ${formatAr(service.startingRequestPoints)} نقطة`
+          ? `أصغر طلب بحد أقصى ${formatAr(service.startingRequestPoints)} نقطة`
           : service.startingUnitPoints ? `${formatAr(service.startingUnitPoints)} نقطة` : undefined,
       })),
     );

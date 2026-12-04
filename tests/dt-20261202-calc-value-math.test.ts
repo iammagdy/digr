@@ -6,7 +6,6 @@ import {
   holdOf,
   largestFitting,
   maxAllowed,
-  minRequests,
   packageFor,
   pointsOf,
   priceFor,
@@ -115,17 +114,6 @@ describe("DT-20261202-calc-value math (M1, M3, M4, D4, MU3..MU6, MU10, MU11, MU1
     // Low cap (150) on news @20 -> overCap true
     const lowCapCtx = { ...CTX, settings: { markup: 10, minChargePoints: 200 }, capPoints: 150 };
     expect(priceFor(newsRow, 20, lowCapCtx).overCap).toBe(true);
-  });
-
-  it("D4 (P0-2) & MU13, MU25, MU26: minRequests guard", () => {
-    expect(minRequests(1_100, 200, 25_000)).toBe(5);
-    expect(minRequests(1_000, 200, 25_000)).toBe(5);
-    expect(minRequests(2_500, 200, 25_000)).toBe(12);
-    expect(minRequests(1_000, 0, 25_000)).toBeNull();
-    expect(minRequests(1_000, -5, 25_000)).toBeNull();
-    expect(minRequests(1_000, 300, 200)).toBeNull();
-    expect(minRequests(1_000, Number.NaN, 25_000)).toBeNull();
-    expect(minRequests(-1, 200, 25_000)).toBeNull();
   });
 
   it("listed stage costPerRowUsd cannot move listed price", () => {
