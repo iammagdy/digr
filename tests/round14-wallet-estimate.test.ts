@@ -60,7 +60,7 @@ describe("what is promised is what the plan card's price rule holds", () => {
 describe("the wallet page uses it", () => {
   const page = readFileSync(new URL("../src/app/dashboard/topup/page.tsx", import.meta.url), "utf8");
   it("walletCapacityOf drives the chips, the old per-record table does not", () => {
-    expect(page).toContain("walletCapacityOf(available)");
+    expect(page).toContain("walletCapacityOf(available, smallestHold)");
     expect(page).not.toContain("capacityForPoints");
     expect(page).toContain("wallet-below-minimum");
   });
