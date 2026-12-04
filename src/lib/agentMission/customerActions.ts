@@ -455,7 +455,8 @@ export async function previewPaidSourcesForCustomer(client: any, input: { id: st
   if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
   const plan = mission.plan as PricedPlan;
-  if (!plan.stages.some((s) => s.key === input.stageKey && s.paid_sources)) return bad(400, "هذه المرحلة غير موجودة في الخطة.");
+  // D-0458: a paid-only stage has no switch (no free side to choose), so there is nothing to preview
+  if (!plan.stages.some((s) => s.key === input.stageKey && s.paid_sources && s.paid_sources.paid_only !== true)) return bad(400, "هذه المرحلة غير موجودة في الخطة.");
   const rows = await readYieldRows(client, input.id, plan);
   const preview = paidSourcesPreview(plan, input.stageKey, { yieldRows: (s: PricedStage) => rows.get(s.key) ?? null });
   return { ok: true, preview, approvalVersion: approvalVersionOf(mission) };

@@ -9,7 +9,7 @@ import { checkCustomerText } from "../src/lib/agentMission/text";
  * DT-20261204-free-route-price, Part B (D-0440 / D-0445; CASES r3 S1–S4):
  * - B1: candidatesFor puts usable, available documented-free exact-capability endpoints first (added when missing, keeping max by dropping the last paid one).
  * - B2: chooseTools moves documented-free options first for `!funded && !step.parent` and runs one restricted re-choice if a documented-free candidate was omitted.
- * - B3: assemblePlan adds FREE_ROUTE_EMPTY_AR to notes_ar when pendingPaidStages(plan) is not empty.
+ * - B3: assemblePlan adds FREE_ROUTE_EMPTY_AR to notes_ar when a stage is paid only (D-0458: such a stage is no longer pending).
  */
 const catalog = loadTregCatalog();
 const ep = (id: string): CatalogEndpoint => {
@@ -181,7 +181,7 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
     expect(res.options.some((o) => o.endpoint.id === paidNews.id)).toBe(true);
   });
 
-  it("S4: when the free option was empty and paid answered, assemblePlan marks the stage paid_consent: 'pending' and adds FREE_ROUTE_EMPTY_AR to notes_ar", () => {
+  it("S4 (D-0458): when the free option was empty and paid answered, assemblePlan marks the stage paid only with NO consent mark and adds FREE_ROUTE_EMPTY_AR to notes_ar", () => {
     const paidNews = ep("exa.web.search.news");
     const params = { query: "ذكاء اصطناعي" };
     const b: any = {
@@ -214,7 +214,7 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
       undefined,
       catalog,
     );
-    expect(plan.stages[0].paid_consent).toBe("pending");
+    expect([plan.stages[0].paid_sources?.paid_only, plan.stages[0].paid_consent]).toEqual([true, undefined]);
     expect(plan.notes_ar).toContain(FREE_ROUTE_EMPTY_AR);
     expect(checkCustomerText(FREE_ROUTE_EMPTY_AR).issues).toEqual([]);
     expect(FREE_ROUTE_EMPTY_AR).not.toMatch(/صف|[0-9٠-٩]/);

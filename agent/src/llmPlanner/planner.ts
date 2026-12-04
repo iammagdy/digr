@@ -15,7 +15,7 @@ import providerMetadata from "../../../data/capabilities/provider-metadata.json"
 import { APPROVED_CAPABILITY_CATALOG } from "../../../src/functions/shared/capabilityRegistry";
 import { DEFAULT_PRICING_SETTINGS, unitPricePointsForCapability } from "../../../src/functions/shared/quotes";
 import { pointsAr } from "../../../src/lib/pointsFormat";
-import { FREE_ROUTE_EMPTY_AR, cheaperPaidSourcesDefault, pendingPaidStages, sideParentCarryKeysOf, stagePriceInputs, type PaidSourcesSide, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
+import { FREE_ROUTE_EMPTY_AR, cheaperPaidSourcesDefault, sideParentCarryKeysOf, stagePriceInputs, type PaidSourcesSide, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
 import { researchRelevanceOf } from "../../../src/lib/agentMission/foundation/compilePlan";
 import { textDedupeKey, titleDedupeKey, canonicalUrlKey, ROW_KEY_FIELDS, deriveItemId } from "../../../src/lib/agentMission/contract";
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
@@ -3672,7 +3672,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(proof.paidSeen || (alternatives.length > 0 && !proof.allFree) ? { paid_option_seen: true as const } : {}),
       ...(b.carryKeys.length > 0 ? { carry_keys: [...b.carryKeys] } : {}),
       ...(freeClass?.kind === "split" ? { paid_sources: { on: false, free_only: sideOf(b), with_paid: sideOf(measured) } } : {}),
-      ...(freeClass?.kind === "pending" ? { paid_sources: { on: true, free_only: { alternatives: [] }, with_paid: sideOf(measured), paid_only: true as const }, paid_consent: "pending" as const } : {}),
+      ...(freeClass?.kind === "pending" ? { paid_sources: { on: true, free_only: { alternatives: [] }, with_paid: sideOf(measured), paid_only: true as const } } : {}),
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
@@ -3710,7 +3710,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   notes.push(widened
     ? "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة، ونوسّع البحث بصيغ أخرى للموضوع نفسه حتى نصل إلى العدد أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
     : "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة حتى نصل إليه أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم.");
-  if (pendingPaidStages({ stages }).length > 0 && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
+  // B3 (D-0458: a paid-only stage is no longer pending, the note still names why it runs paid; its text is split by cause in the follow-up's Senior Developer step)
+  if (stages.some((st) => st.paid_sources?.paid_only === true) && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
   return {
     summary_ar: summary,
     notes_ar: notes,

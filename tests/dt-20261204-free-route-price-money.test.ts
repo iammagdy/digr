@@ -192,20 +192,18 @@ describe("M4: the preview is the exact toggle, with the same context as the subm
   });
 
   it("over the job cap (25,000 points): the preview says so from the TYPED refusal, the edit is refused, nothing changes", () => {
-    // D-0456: a split stage's switch can no longer cross the cap (its paid side is today's flat card, and the free side is never kept dearer). The cap is reached by a PAID stage waiting for its consent:
-    // 3,000 items fit (19,377 / 22,283); 5,000 do not, so the preview of the consent and the count edit both carry the typed refusal
+    // D-0456: a split stage's switch can no longer cross the cap (its paid side is today's flat card, and the free side is never kept dearer). The cap is reached by a PAID-ONLY stage (D-0458: no consent):
+    // 3,000 items fit (19,377 / 22,283); 5,000 do not, so the count edit carries the typed refusal, and a paid-only stage at 5,000 is refused at approval before anything is held
     const plan = assemble(newsPositive(3000));
-    expect([plan.stages[0].paid_consent, plan.price.overCap, plan.price.maxChargePoints, plan.price.reservePoints]).toEqual(["pending", false, 19377, 22283]);
+    expect([plan.stages[0].paid_consent, plan.price.overCap, plan.price.maxChargePoints, plan.price.reservePoints]).toEqual([undefined, false, 19377, 22283]);
     const r = applyPlanEdits(plan, { count: 5000 });
     expect(r).toMatchObject({ ok: false, code: "over_cap" });
     expect(!r.ok && r.price?.overCap).toBe(true);
     expect(applyPlanEdits(plan, { count: 5000 })).toEqual(r);
     const big = assemble(newsPositive(5000));
-    const preview = paidSourcesPreview(big, "items");
-    expect([preview.on, preview.pending, preview.asks, preview.overCap]).toEqual([true, true, true, true]);
+    expect([big.stages[0].paid_sources?.paid_only, big.stages[0].paid_consent, big.price.overCap]).toEqual([true, undefined, true]);
     const typed = applyPlanEdits(big, { stages: [{ key: "items", paid_sources: true }] });
     expect(typed).toMatchObject({ ok: false, code: "over_cap" });
-    expect(preview.price).toEqual(!typed.ok ? typed.price : null);
   });
 });
 
@@ -277,27 +275,26 @@ describe("M7 / M8: the approved free default runs free; a short delivery is char
   });
 });
 
-describe("M9 / M15 / M16: a paid free-bound stage waits for ITS OWN consent at today's price", () => {
-  it("M9: primary paid while the catalog has a documented-free source of the same capability: pending, the affirmative preview, 0 holds; consent -> today's price; the free side is refused", async () => {
+describe("M9 / M15 / M16 (D-0458): a paid-only free-bound stage runs today's recipe at today's price and approves WITHOUT consent", () => {
+  it("M9: primary paid while the catalog has a documented-free source of the same capability: paid only, no consent mark, no switch in the editor, approvable at today's price with 0 taps; the free side is refused", async () => {
     const b = () => mk(ep(PAID_NEWS), { sample: 0.0009 });
     const plan = assemble(b());
     const today = assemble(b(), todayCat);
-    expect([plan.stages[0].paid_consent, plan.stages[0].paid_sources?.on, plan.stages[0].paid_sources?.paid_only]).toEqual(["pending", true, true]);
+    expect([plan.stages[0].paid_consent, plan.stages[0].paid_sources?.on, plan.stages[0].paid_sources?.paid_only]).toEqual([undefined, true, true]);
     expect(bare(plan.stages[0])).toEqual(today.stages[0]);
     expect(plan.price).toEqual(today.price);
-    expect(planEditorView(plan).stages[0].paid_sources).toEqual({ on: true, pending: true, label_ar: PAID_SOURCES_LABEL_AR });
-    const preview = paidSourcesPreview(plan, "items");
-    expect([preview.pending, preview.asks, preview.overCap]).toEqual([true, true, false]);
-    expect(preview.price).toEqual(today.price);
-    expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
-    const consented = on(plan);
-    expect(consented.stages[0].paid_consent).toBe("given");
-    expect(consented.price).toEqual(today.price);
-    expect((await approveWith(consented)).r).toMatchObject({ ok: true, reservePoints: today.price.reservePoints });
+    expect(pendingPaidStages(plan)).toEqual([]);
+    expect(planEditorView(plan).stages[0].paid_sources).toBeUndefined();
+    expect((await approveWith(plan)).r).toMatchObject({ ok: true, reservePoints: today.price.reservePoints });
+    // a plan stored BEFORE D-0458 still carries "pending" on its paid-only stage: it approves the same, with no tap, at the same price
+    const storedBefore = JSON.parse(JSON.stringify(plan)) as PricedPlan;
+    storedBefore.stages[0].paid_consent = "pending";
+    expect(pendingPaidStages(storedBefore)).toEqual([]);
+    expect((await approveWith(storedBefore)).r).toMatchObject({ ok: true, reservePoints: today.price.reservePoints });
     expect(applyPlanEdits(plan, { stages: [{ key: "items", paid_sources: false }] })).toEqual({ ok: false, errorAr: PAID_SOURCES_REQUIRED_AR });
   });
 
-  it("M15 (P0-1, HoCR r2): the documented-free news primary whose page REPORTED USD 0.0009: today's 78/90 (1 item) and 85/98 (2), not approvable without the stage's consent, then exactly those", async () => {
+  it("M15 (P0-1, HoCR r2; D-0458): the documented-free news primary whose page REPORTED USD 0.0009: today's 78/90 (1 item) and 85/98 (2), approvable at exactly those with no consent", async () => {
     for (const [rows, max, hold] of [[1, 78, 90], [2, 85, 98]] as const) {
       const plan = assemble(newsPositive(rows));
       const today = assemble(newsPositive(rows), todayCat);
@@ -307,21 +304,17 @@ describe("M9 / M15 / M16: a paid free-bound stage waits for ITS OWN consent at t
       expect([plan.price.maxChargePoints, plan.price.reservePoints]).toEqual([max, hold]);
       expect(plan.price).toEqual(today.price);
       expect(repriceStoredPlan(plan)).toMatchObject({ maxChargePoints: max, reservePoints: hold });
-      expect(plan.stages[0].paid_consent).toBe("pending");
-      expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
-      const consented = on(plan);
-      expect([consented.price.maxChargePoints, consented.price.reservePoints]).toEqual([max, hold]);
-      expect((await approveWith(consented)).r).toMatchObject({ ok: true, reservePoints: hold });
+      expect([plan.stages[0].paid_sources?.paid_only, plan.stages[0].paid_consent]).toEqual([true, undefined]);
+      expect((await approveWith(plan)).r).toMatchObject({ ok: true, reservePoints: hold });
     }
   });
 
-  it.each([["no measured page", null], ["an unknown charge", Number.NaN]] as const)("M16 (P0-1): the free primary with %s is unproved: pending, today's price, not approvable without consent", async (_id, sample) => {
+  it.each([["no measured page", null], ["an unknown charge", Number.NaN]] as const)("M16 (P0-1; D-0458): the free primary with %s is unproved: paid only, today's price, approvable without consent", async (_id, sample) => {
     const plan = assemble(mk(ep(FREE_NEWS), { sample }));
     const today = assemble(mk(ep(FREE_NEWS), { sample }), todayCat);
-    expect(plan.stages[0].paid_consent).toBe("pending");
+    expect([plan.stages[0].paid_sources?.paid_only, plan.stages[0].paid_consent]).toEqual([true, undefined]);
     expect(plan.price).toEqual(today.price);
-    expect(await approveWith(plan)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
-    expect((await approveWith(on(plan))).r).toMatchObject({ ok: true });
+    expect((await approveWith(plan)).r).toMatchObject({ ok: true, reservePoints: today.price.reservePoints });
     // the proof functions themselves (MA6: the split re-checks its primary; MA8: a missing sample is never proved), with a paid alternate whose free side would otherwise prove on its own
     const withAlt = mk(ep(FREE_NEWS), { sample, alts: [alt(ep(FREE_NEWS), 0)] , rows: 2 });
     expect(planner.primaryProvedFree(withAlt, catalog)).toBe(false);
@@ -366,22 +359,32 @@ describe("M17 / M18 / M19: the free claim binds to the final stored stage", () =
   });
 });
 
-describe("M20 (P0-2): consent is per stage", () => {
-  it("A waits (its free route charged), B has an optional paid fallback: opting in B leaves A pending and nothing is held; A's own consent makes the plan approvable", async () => {
+describe("M20 (P0-2, D-0458): consent is per stage, and only a SPLIT stage can wait for it", () => {
+  it("A is paid only (its free route charged), B is split: A never waits; B opted in carries its own consent; the plan approves with no tap for A", async () => {
     const plan = assemble([mk(ep(FREE_NEWS), { key: "a", sample: 0.0009, rowsPerPage: 1 }), ytSplit("b")]);
-    expect(plan.stages.map((s) => [s.key, s.paid_sources?.on, s.paid_consent ?? null])).toEqual([["a", true, "pending"], ["b", false, null]]);
+    expect(plan.stages.map((s) => [s.key, s.paid_sources?.on, s.paid_sources?.paid_only ?? null, s.paid_consent ?? null])).toEqual([["a", true, true, null], ["b", false, null, null]]);
+    expect(pendingPaidStages(plan)).toEqual([]);
     const optedB = on(plan, "b");
     expect(optedB.stages[1].paid_consent).toBe("given");
     expect(optedB.stages[0]).toEqual(plan.stages[0]);
-    expect(pendingPaidStages(optedB)).toEqual(["a"]);
-    expect(await approveWith(optedB)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
-    // the preview of A after B's opt-in is still A's affirmative confirmation
-    expect(paidSourcesPreview(optedB, "a")).toMatchObject({ pending: true, asks: true });
-    const both = on(optedB, "a");
-    expect(pendingPaidStages(both)).toEqual([]);
-    const done = await approveWith(both);
+    expect(pendingPaidStages(optedB)).toEqual([]);
+    const done = await approveWith(optedB);
     expect(done.r).toMatchObject({ ok: true });
     expect(done.holds).toBeGreaterThan(0);
+  });
+
+  it("counter-case: a SPLIT stage stored on its paid side with its consent PENDING is refused, 0 holds, even next to a paid-only stage; its own consent makes it approvable", async () => {
+    const plan = assemble([mk(ep(FREE_NEWS), { key: "a", sample: 0.0009, rowsPerPage: 1 }), ytSplit("b")]);
+    const waiting = on(plan, "b");
+    waiting.stages[1].paid_consent = "pending";
+    expect(pendingPaidStages(waiting)).toEqual(["b"]);
+    expect(planEditorView(waiting).stages.map((s) => s.paid_sources?.pending ?? null)).toEqual([null, true]);
+    expect(paidSourcesPreview(waiting, "b")).toMatchObject({ pending: true, asks: true });
+    expect(await approveWith(waiting)).toMatchObject({ r: { ok: false, code: "paid_consent_pending" }, holds: 0 });
+    const confirmed = on(waiting, "b");
+    expect(confirmed.stages[1].paid_consent).toBe("given");
+    expect(pendingPaidStages(confirmed)).toEqual([]);
+    expect((await approveWith(confirmed)).r).toMatchObject({ ok: true });
   });
 });
 
