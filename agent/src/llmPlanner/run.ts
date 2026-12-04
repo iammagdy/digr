@@ -158,7 +158,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       availablePoints: input.availablePoints,
       ...(fundedProbe ? { fundedProbe } : {}),
       today: cairoDayOf(input.now),
-      onProgress: async (lineAr) => { await store.addEvent(mission.id, { kind: "progress", message_ar: lineAr }); },
+      onProgress: async (lineAr, counts) => { await store.addEvent(mission.id, { kind: "progress", message_ar: lineAr, ...(counts ? { counts } : {}) }); },
       accept: acceptOf(input.catalog, input.access),
       ...(input.log ? { log: input.log } : {}),
     },

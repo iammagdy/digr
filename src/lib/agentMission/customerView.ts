@@ -428,13 +428,20 @@ function stepsOf(input: { phase: CustomerPhase; status: string; stages: Customer
   const plannedTotal = stages.reduce((n, s) => n + s.rows, 0);
   if (!executing) {
     const planned = hasPlan;
-    const planning = phase === "planning" || phase === "waiting";
     const steps: PanelStep[] = PLANNING_STEP_TITLES.map((titleAr, i) => ({ id: `plan-${i + 1}`, titleAr, state: "waiting" as PanelStep["state"] }));
     steps[0].state = phase === "waiting" ? "waiting" : "done";
     if (phase === "planning" && !events.some((e) => e.kind === "progress") && callsMade === 0) steps[0].state = "running";
-    steps[1].state = planned || callsMade > 0 ? "done" : phase === "planning" && steps[0].state === "done" ? "running" : "waiting";
-    steps[2].state = planned ? "done" : callsMade > 0 ? "running" : "waiting";
-    steps[3].state = planned ? "done" : planning && callsMade > 0 ? "waiting" : "waiting";
+    // DT-20261204-mission-progress S5: the planner marks the line that starts the price step ({planning_price: 1}); active only when it is the latest progress event and no customer answer followed it
+    let latestProgress: EventForCustomer | null = null;
+    let lastAnswerId = -Infinity;
+    for (const e of events) {
+      if (e.kind === "progress" && (!latestProgress || e.id >= latestProgress.id)) latestProgress = e;
+      if (e.kind === "answer" && e.id > lastAnswerId) lastAnswerId = e.id;
+    }
+    const pricing = latestProgress?.counts?.planning_price === 1 && latestProgress.id > lastAnswerId;
+    steps[1].state = planned || pricing || callsMade > 0 ? "done" : phase === "planning" && steps[0].state === "done" ? "running" : "waiting";
+    steps[2].state = planned || pricing ? "done" : callsMade > 0 ? "running" : "waiting";
+    steps[3].state = planned ? "done" : "waiting";
     // clear progress inside the current step: «عينة ١ من ٢» when the number of stages is known, else how many samples were tried
     const progress = sampleProgress(events, callsMade);
     if (!planned && progress.done > 0 && steps[2].state === "running") {
