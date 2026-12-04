@@ -6,6 +6,8 @@ import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createGateway, readFundedExposure, recordPhaseSpendClaim } from "../agent/src/gateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { assemblePlan, fundedEstimateNote, tieFundedFilters } from "../agent/src/llmPlanner/planner";
+import { pendingPaidStages } from "../src/lib/agentMission/plan";
+import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { sizeAskOf } from "../agent/src/sizeEnforce";
 import { researchRelevanceOf } from "../src/lib/agentMission/foundation/compilePlan";
 import { ItemStore } from "../agent/src/items/itemStore";
@@ -225,9 +227,20 @@ async function plan(options: WorldOptions = {}) {
 
 type World = Awaited<ReturnType<typeof plan>>;
 
-/** Approves the published quote and claims the mission for a worker, as production does. */
+/**
+ * Approves the published quote and claims the mission for a worker, as production does. The company search runs a PAID tool while the catalog lists documented-free company searches, so its stage waits for
+ * the customer's own paid consent (DT-20261204-free-route-price, D-0445 P0-2): the customer confirms each waiting stage through the edit path first, which changes no price.
+ */
 async function approve(world: World, worker = "worker-a") {
   expect(world.mission().status).toBe("plan_ready");
+  let consented = world.mission().plan!;
+  for (const key of pendingPaidStages(consented)) {
+    const r = applyPlanEdits(consented, { stages: [{ key, paid_sources: true }] });
+    if (!r.ok) throw new Error(r.errorAr);
+    consented = r.plan;
+  }
+  expect(consented.price).toEqual(world.mission().plan!.price);
+  await world.store.updateMission(world.id, { plan: consented });
   const approval = await approveMission(world.money.client, { id: world.id, user_id: USER_ID, plan: world.mission().plan! });
   if (!approval.ok) throw new Error(approval.messageAr);
   await world.store.updateMission(world.id, {

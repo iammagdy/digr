@@ -9,6 +9,7 @@ import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { priceMissionByCode, settlementCharge, type StagePriceInput } from "../src/lib/agentMission/price";
 import { stagePriceInputs, unprovenOptionIdsOf, validateAndPricePlan, type PlanLookup, type PricedPlan } from "../src/lib/agentMission/plan";
 import { approveMission, repriceStoredPlan } from "../src/lib/agentMission/lifecycle";
+import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { freeAlternativeIdsOf } from "../src/lib/agentMission/foundation/alternatives";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { fakeRecorder, NOT_ADMIN, USER_ID } from "./helpers/agentHarness";
@@ -51,6 +52,14 @@ function step(primary: CatalogEndpoint, alts: Alt[], more: Record<string, unknow
     ...(alts.length > 0 ? { alternates: alts } : {}),
   };
 }
+/** DT-20261204-free-route-price (D-0445 P0-1): a free primary is free only on its OWN measured page with a known charge of exactly 0 (the planner always measures it); the fixtures of a free recipe carry it. */
+const measured = (b: any): any => ({ ...b, sample: { rowsPerPage: 10, chargedUsd: 0, checkedParams: b.option.params } });
+/** DT-20261204-free-route-price (D-0440, CASES M14): a free primary whose own options are not all free now defaults to its free side; the customer's paid sources switch runs exactly the recipe measured. */
+const withPaid = (plan: PricedPlan): PricedPlan => {
+  const r = applyPlanEdits(plan, { stages: [{ key: plan.stages[0].key, paid_sources: true }] });
+  if (!r.ok) throw new Error(r.errorAr);
+  return r.plan;
+};
 const alt = (e: CatalogEndpoint, chargedUsd?: number): Alt => ({ option: option(e, "AI"), mapCode: "return []", rowsPerPage: 10, ...(chargedUsd !== undefined ? { sample: { rowsPerPage: 10, chargedUsd, checkedParams: { q: "AI" } } } : {}) });
 function assemble(b: any, cat: TregCatalog = catalog): PricedPlan {
   return planner.assemblePlan({ understanding_ar: "فيديوهات عن الذكاء الاصطناعي", assumptions_ar: [], steps: [b.step] } as any, [b], [], undefined, [], undefined, cat);
@@ -110,7 +119,7 @@ describe("FIX 1 case 1: a free primary with a PAID alternate in the same stage i
 
 describe("FIX 1 case 2: the same recipe with free-only options IS provider-free (5.5, ceil(5.5 x delivered))", () => {
   it("free primary + its own other queries (same free tool): 5.5, max 11, hold 13", async () => {
-    const plan = assemble(step(ep(FREE_YT), [], [{ q: "AI" }, { q: "machine learning" }]));
+    const plan = assemble(measured(step(ep(FREE_YT), [], [{ q: "AI" }, { q: "machine learning" }])));
     expect(plan.stages[0].engine?.alternatives?.length).toBe(2);
     expect(unprovenOptionIdsOf(plan.stages[0])).toEqual([]);
     expect([plan.price.providerFree, plan.price.unitPricePoints, plan.price.maxChargePoints, plan.price.reservePoints]).toEqual([true, F, chargeAtUnit(2, F), reserveAtUnit(2, F)]);
@@ -120,7 +129,7 @@ describe("FIX 1 case 2: the same recipe with free-only options IS provider-free 
   });
 
   it("free primary + a DISTINCT free fallback: the proof is sealed, carried through re-pricing and approval, and is the gateway's whole scope", async () => {
-    const plan = assemble(step(ep(FREE_PEOPLE), [alt(ep(FREE_PEOPLE_2), 0)]));
+    const plan = assemble(measured(step(ep(FREE_PEOPLE), [alt(ep(FREE_PEOPLE_2), 0)])));
     expect(plan.stages[0].free_option_ids).toEqual([FREE_PEOPLE_2]);
     expect([plan.price.providerFree, plan.price.unitPricePoints, plan.price.maxChargePoints, plan.price.reservePoints]).toEqual([true, F, 11, 13]);
     const stored = JSON.parse(JSON.stringify(plan)) as PricedPlan;
@@ -221,7 +230,8 @@ const variantStep = (chargedUsd: number) => {
 
 describe("P0 case 1: HoCR r2 repro: a free primary query + a PAID measured query variant on the SAME endpoint id", () => {
   it("NOT provider-free: ordinary price (max 72), the paid evidence sealed and kept through re-pricing and approval", async () => {
-    const plan = assemble(variantStep(0.0009));
+    // D-0440 / M14: the default is now the free side (the paid variant dropped); the customer's paid sources switch runs this exact recipe at the ordinary price
+    const plan = withPaid(assemble(variantStep(0.0009)));
     expect(plan.stages[0].engine?.alternatives?.map((a) => a.endpoint_id)).toEqual([FREE_YT]);
     expect([plan.stages[0].measured_cost_per_row_usd, plan.stages[0].paid_option_seen, plan.stages[0].free_alternatives]).toEqual([0, true, undefined]);
     expect(plan.price.providerFree).toBeUndefined();
@@ -234,7 +244,7 @@ describe("P0 case 1: HoCR r2 repro: a free primary query + a PAID measured query
   });
 
   it("the same plan with a FORGED free marker: the paid variant (and the stage) is refused before any request, 0 transport calls", async () => {
-    const plan = assemble(variantStep(0.0009));
+    const plan = withPaid(assemble(variantStep(0.0009)));
     const forged = { ...plan, price: { ...plan.price, providerFree: true as const } } as PricedPlan;
     const { gateway, call } = executionGateway(forged);
     expect(await gateway.tregCall({ endpoint_id: FREE_YT, params: { part: "snippet", q: "AI" } })).toMatchObject({ ok: false, refused: "outside_free_plan" });
@@ -269,7 +279,8 @@ describe("P0 case 4: a variant (or the primary) with an UNKNOWN measured charge 
     const b = variantStep(0);
     if (where === "variant") b.variantSamples = new Map([[b.option.more[0], { rowsPerPage: 1, chargedUsd: Number.NaN, checkedParams: b.option.more[0] }]]);
     else b.sample = { ...b.sample, chargedUsd: Number.NaN };
-    const plan = assemble(b);
+    // D-0440 / M14: a variant whose charge is unknown is dropped from the free default; the paid sources side keeps the sealed evidence
+    const plan = where === "variant" ? withPaid(assemble(b)) : assemble(b);
     expect(plan.stages[0].paid_option_seen).toBe(true);
     expect(plan.price.providerFree).toBeUndefined();
     expect(plan.price.maxChargePoints).toBe(ordinary(plan).maxChargePoints);

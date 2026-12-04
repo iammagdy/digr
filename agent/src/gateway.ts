@@ -28,6 +28,7 @@ import { MAX_SINGLE_OPERATION_USD, providerCallBound, tregCallBoundUsd } from ".
 import { callMoney, floorMicroUsd } from "../../src/lib/server/callBudget";
 import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
+import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
 
 /**
  * P0 (15 Nov 2026): THE FINGERPRINT OF A CALL'S COMPLETE INPUTS, kept in its digest as `__params_sig`. The digest cuts every text at 80 characters, so a re-planning that matched a saved page by the digest could take a page of a DIFFERENT
@@ -67,7 +68,6 @@ export const GATEWAY_NO_CEILING_REQUEST_USD = 0.05;
 export const GATEWAY_MAX_SAMPLES_PER_SOURCE = 2;
 /** A source that lists the items of ONE named source (a channel's videos, an account's posts) is sampled once per named source: each new source value is a sample of its own (the live YouTube request named three channels and the third search of one source was refused), up to this many samples of the endpoint, and at most twice per source value. */
 export const GATEWAY_MAX_NAMED_SOURCE_SAMPLES = 8;
-const LIMIT_PARAM_NAMES = ["limit", "count", "page_size", "per_page", "size", "num", "max_results", "maxItems", "max_items", "n", "Count", "pageSize", "perPage"];
 
 export type RefusalCode =
   | "not_sellable" | "blocked" | "sensitive_not_allowed" | "purpose_required" | "daily_limit" | "audit_unavailable"
