@@ -16,7 +16,7 @@ import type { RelevanceSpec } from "../relevance";
 import { priorDeliverySampleAr } from "../priorDelivery";
 import { childPromise, perParentPromise, promiseLineAr, type StagePromise } from "./promise";
 import { OPEN_REPLIES_FLOOR } from "./openReplies";
-import { ALTERNATIVE_LINE_AR, catalogOnlyPagesOf, commentsAlternativesOf, freeAlternativeIdsOf, quoteCostPerRowOf } from "./alternatives";
+import { ALTERNATIVE_LINE_AR, catalogOnlyPagesOf, commentsAlternativesOf, costPerRowOf, freeAlternativeIdsOf, quoteCostPerRowOf } from "./alternatives";
 import { youtubeChannelNoteAr } from "./youtubeChannel";
 import { TOPIC_RELATION_KEY, TOPIC_RELATION_TITLE_AR, topicRelationAr } from "./topicChoice";
 import { COLUMN_OF, sheetWantsOf, suppliedWants } from "./discovery/fieldRecovery";
@@ -833,6 +833,7 @@ export function compilePlan(input: CompileInput): CompileResult {
       ...(commentsMaxPages(commentsCard) !== null ? { max_pages: commentsMaxPages(commentsCard)! } : {}),
       // D-0430 / R-P0-4 (DT-20261203-no-minimum FIX 1): the next sources whose catalog card costs nothing are the stage's proof of free options; any other one makes the stage NOT provider-free (plan.ts unprovenOptionIdsOf)
       ...(freeAlternativeIdsOf(commentsCard, alternatives?.alternatives ?? []).length > 0 ? { free_option_ids: freeAlternativeIdsOf(commentsCard, alternatives?.alternatives ?? []) } : {}),
+      ...((alternatives?.alternatives ?? []).length > 0 ? (alternatives!.alternatives.every((a) => costPerRowOf(a.card) === 0) ? { free_alternatives: alternatives!.alternatives.length } : { paid_option_seen: true as const }) : {}),
       engine: { endpoint_id: commentsCard.endpointId, params: structuredClone(commentsCard.inputs.fixed ?? {}), cursor_param: commentsCard.inputs.cursor, map_code: cardMapCode(commentsCard), map_file_id: "page", parent_binding: { param: commentsCard.inputs.parent!.param, from: commentsCard.inputs.parent!.from }, built_by: "code", ...((alternatives?.alternatives ?? []).length > 0 ? { alternatives: alternatives!.alternatives.map((a) => ({ ...a.entry, params: { ...a.entry.params } })) } : {}) },
     } as PricedStage);
     notes.push(promiseLineAr(p, "comments", card.counter?.counts === "comments_and_replies", perParent, openAllowance));

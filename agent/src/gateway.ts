@@ -71,7 +71,7 @@ const LIMIT_PARAM_NAMES = ["limit", "count", "page_size", "per_page", "size", "n
 
 export type RefusalCode =
   | "not_sellable" | "blocked" | "sensitive_not_allowed" | "purpose_required" | "daily_limit" | "audit_unavailable"
-  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan";
+  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan" | "free_plan_charged";
 
 export type GatewayCallResult =
   | { ok: true; call_id: string; charge_usd?: number | null; reserved_usd?: number; http_status: number; rows_in_page: number; has_more: boolean | null; next_cursor: string | null; shape: unknown; first_rows: unknown[]; warnings: string[]; saved: string; funded_auxiliary?: unknown; /** the JavaScript expression that reads this page's rows in run_code */ rows_in_code?: string; stop_reason?: string }
@@ -229,6 +229,12 @@ export interface GatewayDeps {
    * may call. Any other id is refused before any reservation, request or cost. Absent: no such limit (every other plan).
    */
   onlyEndpointIds?: ReadonlySet<string>;
+  /**
+   * THE ZERO-SPEND GUARD of a plan sold as provider-free (D-0430 / R-P0-4, DT-20261203-no-minimum P0 commit), independent of the plan's proof: its provider execution budget is USD 0. A call whose pre-call
+   * estimate (`estimateCallUsd`: the catalog price; unknown = not zero) is above zero is refused before any record, reservation or request, and once ANY call of the job reports a positive charge (or the
+   * job's call budget shows any spend) every further call is refused. The settlement stays the sealed quote (the customer never pays more than the card).
+   */
+  zeroSpendOnly?: true;
   /** Planning only: the most samples of one source that gave rows (default GATEWAY_MAX_SAMPLES_PER_SOURCE). The LLM planner reads more pages while it measures what a source holds, and plans again after the customer answers; the planning budget still bounds the spend. */
   maxSamplesPerSource?: number;
   store: AgentStore;
@@ -695,6 +701,7 @@ const REFUSAL_TEXT: Record<RefusalCode, string> = {
   contact_sample: "this contact-finder sample was NOT made (the planning budget is for the stages of the plan)",
   spend_gate: "the owner's spending gate has no approved room for this call, so it was NOT made and cost nothing; work with what is already saved or stop and explain honestly",
   outside_free_plan: "this mission was sold at the provider-free rate, and this source is not one of the free sources its approved plan proves, so it was NOT called and cost nothing; continue with the plan's own sources",
+  free_plan_charged: "this mission was sold at the provider-free rate and a source call has already been charged, so no further source call is made; deliver what was collected",
   repeat_validation_failed: "these exact inputs already failed the source's input validation in this planning, so the same call was NOT made again and cost nothing: change the inputs the error named, or sample another source",
 };
 
@@ -770,6 +777,9 @@ export function createGateway(deps: GatewayDeps) {
     return { ok: false, call_id: id, refused: code, message: code === "missing_params" && detail ? `${REFUSAL_TEXT[code]}: ${detail.slice(0, 200)} (describe_endpoint shows each one)` : REFUSAL_TEXT[code] };
   };
 
+  /** Set once a call of a provider-free plan reported a charge: no further call (`zeroSpendOnly`). */
+  let freePlanCharged = false;
+
   const fundedRefusal = (reason: RefusalCode): GatewayCallResult =>
     ({ ok: false, call_id: "", refused: reason, message: REFUSAL_TEXT[reason] });
 
@@ -781,7 +791,7 @@ export function createGateway(deps: GatewayDeps) {
       return toolDescribeEndpoint(input, deps.access, deps.catalog, null);
     },
 
-    tregCall: (input: GatewayCallInput) => admit(() => tregCall(input)),
+    tregCall: (input: GatewayCallInput) => admit(() => tregCall(input)).then(tripOnCharge),
     fundedCaller: (schedule: FundedSchedule) => {
       const trusted = structuredClone(schedule);
       return (input: GatewayCallInput) => {
@@ -799,6 +809,12 @@ export function createGateway(deps: GatewayDeps) {
     },
   };
 
+  /** A provider-free plan's call that reports a positive charge stops every further call of the job (`zeroSpendOnly`). */
+  function tripOnCharge(r: GatewayCallResult): GatewayCallResult {
+    if (deps.zeroSpendOnly && "charge_usd" in r && typeof r.charge_usd === "number" && !(r.charge_usd <= 0)) freePlanCharged = true;
+    return r;
+  }
+
   function admit(call: () => Promise<GatewayCallResult>) {
     return deps.providerAdmission?.run(call) ?? call();
   }
@@ -812,6 +828,11 @@ export function createGateway(deps: GatewayDeps) {
 
       // A PROVIDER-FREE PLAN CALLS ONLY ITS PROVEN-FREE SOURCES (D-0430 / R-P0-4): checked first, before any record, reservation or request
       if (deps.onlyEndpointIds && !deps.onlyEndpointIds.has(endpointId)) return funded ? fundedRefusal("outside_free_plan") : refuse(id, endpointId, params, "outside_free_plan");
+      if (deps.zeroSpendOnly) {
+        if (freePlanCharged || deps.budget.spentUsd() > 0) return funded ? fundedRefusal("free_plan_charged") : refuse(id, endpointId, params, "free_plan_charged");
+        const known = deps.catalog.byId.get(endpointId);
+        if (!known || !(estimateCallUsd(known, params, deps.catalog) === 0)) return funded ? fundedRefusal("outside_free_plan") : refuse(id, endpointId, params, "outside_free_plan");
+      }
       const member = getValidatedAdditions().byId.get(endpointId);
       if (Boolean(member) !== Boolean(funded)) return fundedRefusal("blocked");
       const reject = funded ? async (_id: string, _endpoint: string, _params: Record<string, unknown>, code: RefusalCode, _detail?: string) => fundedRefusal(code) : refuse;

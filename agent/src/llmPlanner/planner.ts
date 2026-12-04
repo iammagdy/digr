@@ -3416,25 +3416,41 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): numb
 }
 
 /**
- * THE FREE-OPTIONS PROOF of a built step (D-0430 / R-P0-4, DT-20261203-no-minimum FIX 1): the tools of its recipe other than its own (the second tool and the alternates the engine may hand over to) whose
- * cost per raw row is ZERO by `stageCostPerRawRowUsd`, the rule that prices the step's own tool (the catalog's price and the measured page). A tool any entry of which costs something, has no usable price
- * or cannot be priced is left out; a direct web fallback is never listed (no catalog price proves it free). Sorted, so the stored proof is stable.
+ * THE FREE-OPTIONS PROOF of a built step (D-0430 / R-P0-4, DT-20261203-no-minimum FIX 1 + P0 commit), at the level of EVERY RETAINED OPTION, not of an endpoint id: the step's own query, each of its other
+ * query variants on the same tool (`option.more`, with the charge measured for it in `variantSamples`), the second tool and each alternate with all their query variants. An option is free only when its
+ * cost per raw row is exactly zero by `stageCostPerRawRowUsd` (the catalog's price and its own measured page) AND every page measured for it reported a known charge of exactly zero. Any measured page of the
+ * step with a positive or unknown charge (`paidSeen`), a direct web fallback, or an option that cannot be priced makes `allFree` false. `freeIds`: the other tools whose every option is free (sorted).
  */
-export function provenFreeOptionIdsOf(b: BuiltStep, catalog?: TregCatalog): string[] {
+export function optionProofOf(b: BuiltStep, catalog?: TregCatalog): { allFree: boolean; paidSeen: boolean; freeIds: string[] } {
+  const zeroSample = (x: PageSample | undefined): boolean => x === undefined || (Number.isFinite(x.chargedUsd) && x.chargedUsd === 0);
+  const retained = new Set<Record<string, unknown>>(b.option.more);
+  // every measured page that is not a retained variant of the step's own tool (those are checked one by one below): the primary's, the other tools', and pages of variants not kept
+  const samples = [b.sample, ...(b.variantSamples ? [...b.variantSamples].filter(([params]) => !retained.has(params)).map(([, x]) => x) : []), b.second?.sample, ...(b.alternates ?? []).map((a) => a.sample)];
+  let paidSeen = samples.some((x) => !zeroSample(x));
   const own = b.option.endpoint.id;
+  const optionFree = (option: ToolOption, sample: PageSample | undefined, rowsPerPage: number | undefined): boolean => {
+    if (!zeroSample(sample)) return false;
+    try {
+      return stageCostPerRawRowUsd({ ...b, option, sample, rowsPerPage: rowsPerPage ?? b.rowsPerPage }, catalog) === 0;
+    } catch {
+      return false;
+    }
+  };
+  let allFree = !paidSeen && (b.webFallbacks?.length ?? 0) === 0;
+  // THE VARIANT CHECK: each retained query variant of the step's own tool, priced on its OWN measured page (a positive or unknown charge there is sealed paid evidence)
+  for (const params of b.option.more) {
+    if (!zeroSample(b.variantSamples?.get(params))) paidSeen = true;
+    if (!optionFree({ ...b.option, params, more: [] }, b.variantSamples?.get(params), undefined)) allFree = false;
+  }
   const verdict = new Map<string, boolean>();
   for (const alt of [...(b.second ? [b.second] : []), ...(b.alternates ?? [])]) {
     const id = alt.option.endpoint.id;
-    if (id === own) continue;
-    let free = false;
-    try {
-      free = stageCostPerRawRowUsd({ ...b, option: alt.option, sample: alt.sample, rowsPerPage: alt.rowsPerPage ?? b.rowsPerPage }, catalog) === 0;
-    } catch {
-      free = false;
-    }
-    verdict.set(id, (verdict.get(id) ?? true) && free);
+    // its first query on its measured page, its other queries on the catalog price (no page of their own was measured)
+    const free = optionFree(alt.option, alt.sample, alt.rowsPerPage) && alt.option.more.every((params) => optionFree({ ...alt.option, params, more: [] }, undefined, alt.rowsPerPage));
+    if (!free) allFree = false;
+    if (id !== own) verdict.set(id, (verdict.get(id) ?? true) && free);
   }
-  return [...verdict].filter(([, free]) => free).map(([id]) => id).sort();
+  return { allFree, paidSeen, freeIds: [...verdict].filter(([, free]) => free).map(([id]) => id).sort() };
 }
 
 /** True only when `b` is a code-built funded categorical stage whose catalog contract binds >=1 sendable filter verified per row via `result.filterFields`. */
@@ -3533,7 +3549,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
           ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page" }))),
         ];
     const funding = listed ? sealedFunding(b, alternatives, listed.catalog) : undefined;
-    const freeOptionIds = alternatives.length > 0 ? provenFreeOptionIdsOf(b, catalog) : [];
+    const proof = optionProofOf(b, catalog);
+    const freeOptionIds = alternatives.length > 0 ? proof.freeIds : [];
     stages.push({
       key: s.key, title_ar: s.title_ar, endpoint_id: b.option.endpoint.id, capability: s.capability,
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
@@ -3545,6 +3562,9 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(listed?.stageKey === s.key ? { listed_rate: listed.rate } : {}),
       ...(funding ? { execution_funding: funding } : {}),
       ...(freeOptionIds.length > 0 ? { free_option_ids: freeOptionIds } : {}),
+      // the variant-level proof: the count of retained options proven free, or the sealed evidence that one is not (never turned back to free by a re-pricing)
+      ...(alternatives.length > 0 && proof.allFree ? { free_alternatives: alternatives.length } : {}),
+      ...(proof.paidSeen || (alternatives.length > 0 && !proof.allFree) ? { paid_option_seen: true as const } : {}),
       ...(b.carryKeys.length > 0 ? { carry_keys: [...b.carryKeys] } : {}),
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",

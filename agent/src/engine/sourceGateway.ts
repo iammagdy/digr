@@ -6,6 +6,7 @@ import type { TregCatalog } from "../../../src/lib/treg/catalog";
 import type { WebGateway } from "../webGateway";
 import type { AgentStore } from "../types";
 import { callTregWithAsync } from "../asyncTreg";
+import { isDocumentedFreeEndpoint } from "../llmPlanner/catalogView";
 
 /**
  * PHASE 5 (docs/intelligence/DIGER_INTELLIGENCE_AUDIT.md §9.1, PR-5.1): ONE PROVIDER-NEUTRAL WAY FOR A STAGE TO CALL ITS SOURCE.
@@ -92,9 +93,17 @@ export function providerFreeScopeOf(plan: Pick<PricedPlan, "stages" | "price">, 
   if (!ids) return null;
   for (const id of [...ids]) {
     const poll = (catalog?.byId.get(id)?.async_config as { poll?: { endpoint?: unknown } } | null | undefined)?.poll?.endpoint;
-    if (typeof poll === "string" && poll !== "") ids.add(poll);
+    // a companion poll joins the scope only with its own proof of zero cost (the catalog documents it free)
+    const pollEndpoint = typeof poll === "string" && poll !== "" ? catalog?.byId.get(poll) : undefined;
+    if (pollEndpoint && isDocumentedFreeEndpoint(pollEndpoint)) ids.add(pollEndpoint.id);
   }
   return ids;
+}
+
+/** The limits the execution gateway of this plan is built with (runMission): for a plan sold as provider-free, its proven-free scope and the zero-spend guard; nothing for any other plan. */
+export function executionGatewayLimitsOf(plan: Pick<PricedPlan, "stages" | "price">, catalog?: TregCatalog): { onlyEndpointIds?: ReadonlySet<string>; zeroSpendOnly?: true } {
+  const scope = providerFreeScopeOf(plan, catalog);
+  return scope ? { onlyEndpointIds: scope, zeroSpendOnly: true } : {};
 }
 
 /** The arguments of the web gateway method that serves a direct web id, from the stage's parameters. Null: this id is not a direct web source. */
