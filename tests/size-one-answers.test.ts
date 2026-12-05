@@ -50,6 +50,25 @@ describe("settleCountAnswer", () => {
     expect((await settleCountAnswer(lone.store, reply(lone.mission, "١٠"))).kind).toBe("ask");
     expect(await settleCountAnswer(lone.store, reply(lone.mission, "١٠ شركات بحد أقصى ٢٠٠ موظف"))).toEqual({ kind: "terminal", text: COUNT_TERMINAL_BOTH_AR });
   });
+  it("Gate 2 r2 P0-1: a decimal mark before or inside the number confirms nothing (re-ask); the integer, with sentence punctuation after it, confirms", async () => {
+    for (const bad of ["٫٢٠", "٠٫٢٠", ".٢٠", "٢٠٫٥"]) {
+      const { store, mission } = await asked();
+      expect(await settleCountAnswer(store, reply(mission, bad))).toMatchObject({ kind: "ask", ask: { kind: "company", options_ar: ["٢٥ شركة"] } });
+    }
+    for (const good of ["٢٠", "٢٠ شركة.", "٢٠ شركة؟", " ٢٠ ،"]) {
+      const { store, mission } = await asked();
+      expect(await settleCountAnswer(store, reply(mission, good))).toEqual({ kind: "go", proof: { companies: 20 } });
+    }
+  });
+  it("Gate 2 r2 P0-2: a company question asked with the planner's «companies only» scope proves that scope; one with no scope (or a pre-scope stored confirmation) proves none", async () => {
+    const { store, mission } = await asked();
+    const scoped = { ...countQuestion({ company: { kind: "ask", candidates: [25], state: "candidates" }, per: null, noun: null, person: null, requestText: REQUEST }), scope: "companies" as const };
+    const s2 = createMemoryStore();
+    s2.missions.set(mission.id, mission);
+    await recordCountQuestion(s2, mission.id, scoped);
+    expect(await settleCountAnswer(s2, reply(mission, "٢٥ شركة"))).toEqual({ kind: "go", proof: { companies: 25, scope: "companies" } });
+    expect(await settleCountAnswer(store, reply(mission, "٢٥ شركة"))).toEqual({ kind: "go", proof: { companies: 25 } });
+  });
   it("no count question pending → go with no proof", async () => {
     const store = createMemoryStore();
     expect(await settleCountAnswer(store, { id: "msn_none", request_text: REQUEST, answer_text: "تمام" })).toEqual({ kind: "go", proof: null });

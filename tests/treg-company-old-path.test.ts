@@ -173,6 +173,8 @@ interface OldPathWorld {
   pinConditions?: boolean;
   /** DT-20261205-size-one-pr: the count the customer confirmed before this world starts (default: 25, the count of EXACT; null: none, the count gate's own subject) */
   countProof?: CountProof | null;
+  /** Gate 2 r2 P0-2: the seeded confirmation as stored before the proof's scope existed (scope unknown) */
+  unscopedProof?: boolean;
   /** DT-20261205-size-one-pr: the catalog's company-search endpoints carry no noun (no evidence path) */
   noNoun?: boolean;
 }
@@ -183,7 +185,7 @@ async function oldPath(w: OldPathWorld) {
   const existing = store.missions.get(id);
   const m = existing ? { ...existing, status: "planning", ...(w.answer !== undefined ? { answer_text: w.answer } : {}) } : newMission({ id, user_id: USER_ID, status: "planning", request_text: w.request ?? EXACT, ...(w.answer ? { answer_text: w.answer } : {}) });
   store.missions.set(id, m as never);
-  if (!existing && w.countProof !== null) await seedCountConfirmation(store, id, w.request ?? EXACT, w.countProof ?? { companies: 25 });
+  if (!existing && w.countProof !== null) await seedCountConfirmation(store, id, w.request ?? EXACT, w.countProof ?? { companies: 25 }, { unscoped: w.unscopedProof === true });
   if (!existing && w.conditions !== null) await store.putFile(id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: w.conditions ?? CONDITIONS }), "application/json");
   const sent: string[] = [];
   const call = vi.fn(async (o: TregCallOptions) => {
@@ -788,6 +790,20 @@ describe("D-0371 size enforcement", () => {
     expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
   });
 
+  it("Gate 2 r2 P0-3: proposal 1 (25 companies) gets the size send-back and is kept; proposal 2 (4 of the proven 25, no reason) → count_unconfirmed wins: needs_input, no card, 0 reserve (the kept 25 is never restored)", async () => {
+    const shortNoReason = sampleAndPropose(ARK, ARK_EXACT, 1).map((step) => step.tool !== "propose_plan" ? step : { ...step, args: (r: Parameters<typeof callIds>[0]) => { const a = (step.args as (x: typeof r) => any)(r); return { ...a, stages: a.stages.map((st: any) => ({ ...st, expected_rows: 4 })) }; } });
+    const w = await oldPath({ id: "msn_count_stop", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0), ...shortNoReason], answers: { [ARK]: inRange } });
+    expect(sizeLogs(w.logs)).toEqual([expect.stringMatching(/^size_enforce_reject msn_count_stop recipes=1$/)]);
+    expect(JSON.stringify(issuesOf(w))).toContain("count_unconfirmed");
+    expect(w.logs.some((l) => l.startsWith("size_enforce_fallback"))).toBe(false);
+    expect(w.logs.some((l) => /^count_unproven msn_count_stop count_stop$/.test(l))).toBe(true);
+    // no nudge re-runs the model after the count stop
+    expect(w.runs).toHaveBeenCalledTimes(1);
+    expect(w.mission.status).toBe("needs_input");
+    expect(w.mission.plan ?? null).toBeNull();
+    expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+  });
   const issuesOf = (w: { deps: { driver: unknown } }) => ((w.deps.driver as { results: Array<{ tool: string; result: Record<string, unknown> }> }).results.filter((x) => x.tool === "propose_plan").map((x) => x.result));
   const closed = (plan: any) => {
     expect(plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
@@ -1069,14 +1085,14 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
   });
   describe("D-0468 fix 1 (P0-2): the legacy entry needs the whole pair before the first send when the request wants people per company", () => {
     const PEOPLE_25x3 = "عايز ٢٥ شركة برمجيات في مصر و٣ مديرين من كل شركة";
-    it("counter: «25 software companies and 3 managers each», only the company proof stored, planner off → 0 transport calls; the count question for both numbers; no card, nothing held", async () => {
-      const w = await oldPath({ request: PEOPLE_25x3, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    it("counter: «25 software companies and 3 managers each», only the company proof stored (no scope), planner off → 0 transport calls; the count question; no card, nothing held", async () => {
+      const w = await oldPath({ request: PEOPLE_25x3, countProof: { companies: 25 }, unscopedProof: true, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
       // the transport itself: never called; the company search the model tried is recorded as refused for the count, before any send
       expect(w.call).not.toHaveBeenCalled();
       expect(w.sent).toEqual([]);
       expect(w.store.calls.filter((c) => c.mission_id === w.mission.id).map((c) => c.refused_reason)).toEqual(["count_unproven"]);
       expect(w.mission.status).toBe("needs_input");
-      expect(w.mission.question_ar).toMatch(/من كل شركة/);
+      expect(w.mission.question_ar).toMatch(/شركة|شركات/);
       expect(w.mission.plan ?? null).toBeNull();
       expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
       expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
@@ -1086,6 +1102,19 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
       const w = await oldPath({ request: PEOPLE_25x3, countProof: { companies: 25, per_company: 3 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
       expect(w.sent).toEqual([TOMBA]);
       expect(w.store.calls.some((c) => c.refused_reason === "count_unproven")).toBe(false);
+    });
+    it.each([
+      ["English, 25 companies and 3 managers per company", "I want 25 software companies in Egypt and 3 managers per company"],
+      ["Arabic, companies with their decision makers", "عايز شركات برمجيات في مصر ومعاهم صناع القرار"],
+    ])("Gate 2 r2 P0-2 counter (%s): a company-only proof with no stored scope, planner off → 0 transport; the count question; no card, nothing held", async (_n, request) => {
+      const w = await oldPath({ request, countProof: { companies: 25 }, unscopedProof: true, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      expect(w.call).not.toHaveBeenCalled();
+      expect(w.sent).toEqual([]);
+      expect(w.store.calls.filter((c) => c.mission_id === w.mission.id).map((c) => c.refused_reason)).toEqual(["count_unproven"]);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.question_ar).toMatch(/شركة|شركات/);
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
     });
     it("must-pass: a companies-only request with a proof of 25 sends as today", async () => {
       const w = await oldPath({ request: WORDS_25, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });

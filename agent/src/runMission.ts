@@ -989,7 +989,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       r = await runLlmPlanning({ mission, store, gateway: llmGateway, ...(webForBudget ? {
         webAvailable,
         createWebForUnderstanding: (u: Understanding) => webForBudget(providerExposure.budget(webPlanningCeilingUsd(u, budgetContext))),
-      } : {}), catalog: deps.catalog, access, model: deps.plannerModel, words, pricingSettings, countProof, onCountProof: (p: CountProof) => { countProof = p; },
+      } : {}), catalog: deps.catalog, access, model: deps.plannerModel, words, pricingSettings, countProof, onCountProof: (p: CountProof, scope?: "companies") => { countProof = scope && p.per_company === undefined ? { ...p, scope } : p; },
         ...(deps.engine !== false && getValidatedAdditions().byId.size > 0 ? {
           fundedCaller: (schedule: FundedSchedule) => {
             providerExposure.enableFunded();
@@ -1105,9 +1105,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const budget = providerExposure.budget(budgetFacts.budgetUsd);
   const childReserves = budgetFacts.stages.filter((stage) => stage.role === "child").map((stage) => stage.reserveUsd);
   deps.log?.(`planning_budget ${mission.id} base=${budgetFacts.baseUsd} budget=${budgetFacts.budgetUsd} cap=${budgetFacts.capUsd} stages=${budgetFacts.stages.map((s) => `${s.role}:${s.sourceId ?? "none"}:${s.callUsd.toFixed(5)}:reserve=${s.reserveUsd}`).join("|")}`);
-  // D-0468 fix 1 (P0-2): set at the legacy entry below, before the model's first call; read at every send of this gateway
-  let legacyPairNeeded = false;
-  const legacyCountProofNow = (): CountProof | null => (legacyPairNeeded && countProof !== null && countProof.per_company === undefined ? null : countProof);
+  // Gate 2 r2 P0-2 (no text reading): a legacy company send accepts a proof only when its stored scope says companies only, or when it carries the whole pair; an unknown scope (every proof stored before the
+  // scope existed, or a question asked with no structured understanding) fails closed: the company send is refused before transport and the run ends with the count question
+  const legacyCountProofNow = (): CountProof | null => (countProof !== null && (countProof.per_company !== undefined || countProof.scope === "companies") ? countProof : null);
   const gateway = createGateway({ countProof: legacyCountProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, stageBudget: { stages: budgetFacts.stages.length, budgetUsd: budgetFacts.budgetUsd, reservesUsd: childReserves.length > 0 ? childReserves : [0] }, ...spendGateOf(deps, mission.id) });
   const web = webForBudget?.(budget);
   // THE REDESIGN FLAGS (S1 item 0.1): read once at the start of the run; every one is off unless the owner switched it
@@ -1229,9 +1229,6 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // D-0308 R3: the planner PROVED a company-only request (no people ask, no people step, no explicit per-company people number in the customer's words)
   // D-0364 R2: the customer's own retry answer («نحاول تاني») asks for the people again: company-only intent never applies on it
   const companyOnlyIntent = plannerRan && !isRecoveryRetry && companyOnlyIntentOf(plannerUnderstanding, askedTextOf(planMission));
-  // D-0468 fix 1 (P0-2): THE LEGACY ENTRY decides BEFORE its first send whether the request wants people per company (the planner's hand-over, else code's reading of the customer's per-company ask);
-  // then its gateway refuses every company send until the whole pair is proven or confirmed (D-0467): a proof of the companies alone ends this planning with the count question for both numbers
-  legacyPairNeeded = !forceCompaniesOnly && !companyOnlyIntent && (Boolean(understoodPeople) || perParentQuantities(askedTextOf(planMission)).some((q) => isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
   const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery)}` : "") + retryGuidance;
   // D-0371 A2: the customer's size range, ONLY from the located quote of the one size condition the planner stored with its hand-over (planner off: nothing is read)
   const sizeConditions = plannerRan ? await readRequestedConditions(store, mission.id) : [];
@@ -1428,7 +1425,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // A RUN THAT ENDED WITH NO PLAN, NO QUESTION AND NO ENDING while the sources gave it real rows (live 2026-10-29: Facebook videos, after the customer answered the question, the planner tried two unavailable web searches and stopped): it is asked once more, told to
   // build the plan from what it holds. Never a limit of ours: the run's stop was a plain end, with no budget, turn or time limit reached.
   // D-0371 A3: once the run holds a size fallback plan, no nudge turn is spent: the fallback is used at once below
-  for (let nudge = 0; nudge < AGENT_PLANNING_NUDGES_MAX && !state.sizeFallbackPlan && endedSilently(output, state); nudge += 1) {
+  for (let nudge = 0; nudge < AGENT_PLANNING_NUDGES_MAX && !state.countStopped && !state.sizeFallbackPlan && endedSilently(output, state); nudge += 1) {
     llmBase += output.llmCostUsd;
     const fresh = await store.listCalls(mission.id);
     if (!fresh.some((c) => (c.phase ?? "planning") === "planning" && c.status === "ok" && Number(c.rows_returned ?? 0) > 0)) break;
@@ -1444,6 +1441,11 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   }
   const llm = Number(llmBase + output.llmCostUsd);
   const base = { planning_llm_usd: Number(llm.toFixed(6)), ...clear };
+  // Gate 2 r2 P0-3: a count_unconfirmed stop wins over everything: no kept size fallback, no requeue, no recovery, no card; the count question at once, nothing held
+  if (state.countStopped) {
+    await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: Boolean(understoodPeople), proof: countProof, reason: "count_stop" }, { planning_llm_usd: base.planning_llm_usd });
+    return;
+  }
   if (output.stop === "memory" && !state.proposedPlan && !state.question && !state.finish && await requeue(deps, mission, "queued", { planning_llm_usd: base.planning_llm_usd }, "memory")) return;
   // a deploy restarted the worker while the planning ran (its model process ended with SIGTERM, exit code 143): the planning starts again on the next worker, it is never answered as «a limit of ours»
   if (endedByRestart(output) && !state.proposedPlan && !state.question && !state.finish && await requeue(deps, mission, "queued", { planning_llm_usd: base.planning_llm_usd }, "restart")) return;
@@ -1480,7 +1482,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     // D-0468 r4b: the model's own proposal may stand below the proof with its source-shortage reason (the plan's quantity); the recovery and code-built cards stay strictly equal
     const issue = state.proposedPlan ? countIssueOfPlan(state.proposedPlan, countProof, countCatalog, { quantity: state.proposedPlan.quantity ?? null }) : "no_proof";
     if (issue) {
-      await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: state.proposedPlan ? planHasCompanyPeople(state.proposedPlan, countCatalog) : Boolean(understoodPeople) || legacyPairNeeded, proof: countProof, reason: `${state.proposedPlan ? (compiled ? "compiled" : b2b?.ok ? "b2b" : "legacy") : "refused_send"}_${issue}` }, { planning_llm_usd: base.planning_llm_usd });
+      await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: state.proposedPlan ? planHasCompanyPeople(state.proposedPlan, countCatalog) : Boolean(understoodPeople), proof: countProof, reason: `${state.proposedPlan ? (compiled ? "compiled" : b2b?.ok ? "b2b" : "legacy") : "refused_send"}_${issue}` }, { planning_llm_usd: base.planning_llm_usd });
       return;
     }
   }

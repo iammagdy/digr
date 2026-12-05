@@ -14,7 +14,7 @@ import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { fundedOfferDigest, planWithLlm, type FundedOffer, type LlmPlanResult, type PlannerModel, type Understanding, type PriorScoutStepSnapshot } from "./planner";
 import { REQUESTED_CONDITIONS_PATH } from "../companyPeopleRecovery";
 import { CONDITION_KIND_OF_FILTER } from "../../../src/lib/agentMission/refusal";
-import { COUNT_QUESTIONS_MAX, COUNT_TERMINAL_BOTH_AR, COUNT_TERMINAL_COMPANY_AR, confirmFromAnswer, overLimitQuestion, requestDigestOf, validCount, type CountAsk, type CountProof } from "../../../src/lib/agentMission/countEvidence";
+import { COUNT_QUESTIONS_MAX, COUNT_TERMINAL_BOTH_AR, COUNT_TERMINAL_COMPANY_AR, confirmFromAnswer, overLimitQuestion, requestDigestOf, scopeOfConfirmation, validCount, type CountAsk, type CountProof, type CountScope } from "../../../src/lib/agentMission/countEvidence";
 
 /**
  * THE LLM PLANNER INSIDE THE WORKER: the model, the customer's words and the question it asked, and which requests it plans. The switch is `llm_planner_v1` (src/lib/agentMission/llmPlannerFlag.ts).
@@ -39,7 +39,7 @@ export function acceptOf(catalog: TregCatalog, access: AccountAccess | null): (u
 }
 
 /** DT-20261205-size-one-pr: a count question as stored, with what the customer's answer confirmed (validated before it is stored). */
-export type StoredCountAsk = CountAsk & { confirmed?: { companies: number; per_company: number | null } };
+export type StoredCountAsk = CountAsk & { confirmed?: { companies: number; per_company: number | null; scope?: CountScope } };
 interface PlannerState {
   asked: Array<{ question_ar: string; answer: string | null; scout?: boolean; count?: StoredCountAsk }>;
   scoutSnapshot?: PriorScoutStepSnapshot[];
@@ -75,8 +75,10 @@ function storedCountAskOf(raw: unknown): StoredCountAsk | null {
   const person = p && typeof p.singular === "string" && typeof p.plural === "string" && Array.isArray(p.forms) && p.forms.every((f) => typeof f === "string") ? { singular: p.singular, plural: p.plural, forms: p.forms as string[] } : null;
   if (c.kind === "combined" && !person) return null;
   const k = c.confirmed as Record<string, unknown> | undefined;
-  const confirmed = k && isNum(k.companies) && (k.per_company === null || isNum(k.per_company)) && validCount(k.companies, k.per_company ?? null) ? { companies: k.companies, per_company: (k.per_company ?? null) as number | null } : undefined;
-  return { kind: c.kind, question_ar: c.question_ar, options_ar: c.options_ar as string[], values: values as Array<{ companies: number; per_company: number | null }>, open: c.open, over_limit: c.over_limit, person, request_digest: c.request_digest, ...(confirmed ? { confirmed } : {}) };
+  // Gate 2 r2 P0-2: the scope is read back only in its exact shape (a stored confirmation without one, such as every one stored before it existed, has an unknown scope)
+  const kScope = k && (k.scope === "companies" ? (c.kind === "company" && k.per_company === null ? "companies" : null) : k.scope === undefined ? undefined : null);
+  const confirmed = k && kScope !== null && isNum(k.companies) && (k.per_company === null || isNum(k.per_company)) && validCount(k.companies, k.per_company ?? null) ? { companies: k.companies, per_company: (k.per_company ?? null) as number | null, ...(kScope ? { scope: kScope as CountScope } : {}) } : undefined;
+  return { kind: c.kind, question_ar: c.question_ar, options_ar: c.options_ar as string[], values: values as Array<{ companies: number; per_company: number | null }>, open: c.open, over_limit: c.over_limit, person, request_digest: c.request_digest, ...(c.kind === "company" && c.scope === "companies" ? { scope: "companies" as const } : {}), ...(confirmed ? { confirmed } : {}) };
 }
 
 /** The counts the customer confirmed for THIS request (the newest confirmation whose request digest matches), or null. */
@@ -84,7 +86,7 @@ function confirmedOf(state: PlannerState, requestText: string): CountProof | nul
   const digest = requestDigestOf(requestText);
   for (let i = state.asked.length - 1; i >= 0; i -= 1) {
     const c = state.asked[i].count;
-    if (c?.confirmed && c.request_digest === digest) return { companies: c.confirmed.companies, ...(c.confirmed.per_company !== null ? { per_company: c.confirmed.per_company } : {}) };
+    if (c?.confirmed && c.request_digest === digest) return { companies: c.confirmed.companies, ...(c.confirmed.per_company !== null ? { per_company: c.confirmed.per_company } : {}), ...(c.confirmed.scope ? { scope: c.confirmed.scope } : {}) };
   }
   return null;
 }
@@ -104,7 +106,8 @@ export async function settleCountAnswer(store: AgentStore, mission: Pick<Mission
     last.answer = answer;
     const read = last.count.request_digest === requestDigestOf(mission.request_text) ? confirmFromAnswer(last.count, answer) : { kind: "none" as const };
     if (read.kind === "confirmed") {
-      last.count = { ...last.count, confirmed: { companies: read.companies, per_company: read.per_company } };
+      const scope = scopeOfConfirmation(last.count);
+      last.count = { ...last.count, confirmed: { companies: read.companies, per_company: read.per_company, ...(scope ? { scope } : {}) } };
       await writePlannerState(store, mission.id, state);
     } else {
       const again: CountAsk = read.kind === "invalid" ? overLimitQuestion(last.count) : { ...last.count, confirmed: undefined } as CountAsk;
@@ -166,7 +169,7 @@ export interface RunLlmPlanningInput {
   log?: (line: string) => void;
   /** DT-20261205-size-one-pr: the counts the customer confirmed for this request (settleCountAnswer), and where the gate's proof goes. */
   countProof?: CountProof | null;
-  onCountProof?: (proof: CountProof) => void;
+  onCountProof?: (proof: CountProof, scope?: CountScope) => void;
 }
 
 /** Plans one mission with the model. The caller stores the result (plan card, question, or the honest end). */

@@ -5,7 +5,8 @@ import { COMPANY_DISPLAY_NOUN, companiesAr, companyHitsIn, foldForCount, request
  * DT-20261205-size-one-pr (D-0468): a world whose subject is NOT the count starts from a count the customer already confirmed for this request (as a tap on our count question stores it),
  * so the company sends and the card of the path under test are allowed. Synthetic; written only to the test's memory store.
  */
-export async function seedCountConfirmation(store: { putFile: (id: string, path: string, body: string, type: string) => Promise<unknown>; getFile?: (id: string, path: string) => Promise<string | null> }, missionId: string, requestText: string, proof: CountProof): Promise<void> {
+/** `options.unscoped`: the confirmation as stored before the proof's scope existed (Gate 2 r2 P0-2: its scope is unknown). Otherwise a pair is «pair» and a companies-only proof is «companies» (our company question asked with the planner's structured «companies only»). */
+export async function seedCountConfirmation(store: { putFile: (id: string, path: string, body: string, type: string) => Promise<unknown>; getFile?: (id: string, path: string) => Promise<string | null> }, missionId: string, requestText: string, proof: CountProof, options: { unscoped?: boolean } = {}): Promise<void> {
   const label = companiesAr(proof.companies, null);
   const prior = store.getFile ? await store.getFile(missionId, LLM_PLANNER_STATE_FILE).catch(() => null) : null;
   const state = prior ? JSON.parse(prior) as { asked?: unknown[] } : {};
@@ -14,7 +15,8 @@ export async function seedCountConfirmation(store: { putFile: (id: string, path:
     count: {
       kind: proof.per_company !== undefined ? "combined" : "company", question_ar: `يناسبك ${label}؟`, options_ar: [label], values: [{ companies: proof.companies, per_company: proof.per_company ?? null }],
       open: false, over_limit: false, person: proof.per_company !== undefined ? { singular: "شخص", plural: "أشخاص", forms: ["شخص", "أشخاص"] } : null, request_digest: requestDigestOf(requestText),
-      confirmed: { companies: proof.companies, per_company: proof.per_company ?? null },
+      ...(proof.per_company === undefined && !options.unscoped ? { scope: "companies" } : {}),
+      confirmed: { companies: proof.companies, per_company: proof.per_company ?? null, ...(options.unscoped || proof.per_company !== undefined ? {} : { scope: "companies" }) },
     },
   };
   await store.putFile(missionId, LLM_PLANNER_STATE_FILE, JSON.stringify({ ...state, asked: [entry, ...((state.asked as unknown[]) ?? [])] }), "application/json");

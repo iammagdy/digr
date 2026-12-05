@@ -174,6 +174,8 @@ export function decidePerCompany(a: { said: ReadonlyArray<string>; model: number
 // ---- the question (COPY.md, sha 5ca8f040) ---------------------------------------------------------------------------------------------------------------
 export interface CountAsk {
   kind: "company" | "combined";
+  /** Gate 2 r2 P0-2: set on a company question only when the planner's structured understanding says the request wants companies only (a combined question is always the pair); missing = unknown. */
+  scope?: "companies";
   question_ar: string;
   options_ar: string[];
   /** The values each option confirms, in the order of `options_ar`. */
@@ -218,8 +220,8 @@ export function countQuestion(a: { company: CompanyDecision; per: PerCompanyDeci
 }
 
 /** The retry when a reply is outside the allowed range (COPY.md r2 additions); the scope (company count or both) stays the same. */
-export function overLimitQuestion(prev: Pick<CountAsk, "kind" | "person" | "request_digest">): CountAsk {
-  return { kind: prev.kind, question_ar: `لازم العدد الإجمالي يكون من ١ لحد ${formatAr(AGENT_MAX_DELIVERED_ROWS)}. اكتب إجابتك تاني بالأرقام.`, options_ar: [], values: [], open: true, over_limit: true, person: prev.person, request_digest: prev.request_digest };
+export function overLimitQuestion(prev: Pick<CountAsk, "kind" | "person" | "request_digest" | "scope">): CountAsk {
+  return { kind: prev.kind, question_ar: `لازم العدد الإجمالي يكون من ١ لحد ${formatAr(AGENT_MAX_DELIVERED_ROWS)}. اكتب إجابتك تاني بالأرقام.`, options_ar: [], values: [], open: true, over_limit: true, person: prev.person, request_digest: prev.request_digest, ...(prev.kind === "company" && prev.scope === "companies" ? { scope: "companies" as const } : {}) };
 }
 
 const squash = (s: string): string => foldForCount(s).replace(/\s+/g, " ").trim();
@@ -239,7 +241,8 @@ export function confirmFromAnswer(entry: Pick<CountAsk, "kind" | "options_ar" | 
     return validCount(v.companies, v.per_company) ? { kind: "confirmed", companies: v.companies, per_company: v.per_company } : { kind: "invalid" };
   }
   // D-0468 fix 1 (P0-1): a typed reply confirms only in the exact shape we printed, each slot on its own; any other word, a negation, a size or a range confirms nothing (asked again)
-  const t = trimEdges(foldArabicComma(foldForCount(answer)).replace(/\s+/g, " "), (ch) => /[\s.,!?]/.test(ch) || isArabicComma(ch) || isArabicQuestionMark(ch));
+  // Gate 2 r2 P0-1: the reply starts with the integer itself (only blanks before it: a decimal or any other mark before or inside the number confirms nothing); sentence punctuation is trimmed only AFTER the integer and its label
+  const t = trimEdges(trimEdges(foldArabicComma(foldForCount(answer)).replace(/\s+/g, " "), (ch) => /\s/.test(ch), "start"), (ch) => /[\s.,!?]/.test(ch) || isArabicComma(ch) || isArabicQuestionMark(ch), "end");
   const alt = (forms: string[]): string => forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   const NUM = "(\\d{1,3}(?:[,٬]\\d{3})+|\\d+)";
   const companyForms = alt(formsOf(COMPANY_DISPLAY_NOUN));
@@ -269,7 +272,12 @@ export function confirmFromAnswer(entry: Pick<CountAsk, "kind" | "options_ar" | 
 }
 
 // ---- the proof the worker carries -----------------------------------------------------------------------------------------------------------------------
-export interface CountProof { companies: number; per_company?: number }
+/** Gate 2 r2 P0-2: the scope a confirmation of this question proves: «companies» only for a company question that carries that scope (a combined question proves the pair through its per-company number); else unknown. */
+export const scopeOfConfirmation = (ask: Pick<CountAsk, "kind" | "scope">): CountScope | undefined => (ask.kind === "company" && ask.scope === "companies" ? "companies" : undefined);
+/** Gate 2 r2 P0-2: what a proof WITHOUT a per-company number covers, stored with it from what created it (our count question or the planner's structured understanding): «companies» = the request wants companies only.
+ * A proof with its per-company number is the pair. Missing = unknown (fails closed on the legacy path). */
+export type CountScope = "companies";
+export interface CountProof { companies: number; per_company?: number; scope?: CountScope }
 
 /**
  * THE PLAN MAY BE PUBLISHED (D-0468 1, 4): a plan whose root stage is a company list is published only with a proof, its priced companies equal to the proof, and, when it has a people stage

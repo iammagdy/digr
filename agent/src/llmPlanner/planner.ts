@@ -88,7 +88,8 @@ export interface LlmPlannerDeps {
   /** Whether this planner plans what the model understood (false: the caller's other path plans it, before any paid call). Absent: always. */
   accept?: (u: Understanding) => boolean;
   /** DT-20261205-size-one-pr: told the proof as soon as the count gate passed (the worker's gateways refuse company sends until then). */
-  onCountProof?: (proof: CountProof) => void;
+  /** Gate 2 r2 P0-2: the second argument is the scope the structured understanding gives a proof without a per-company number («companies» = companies only). */
+  onCountProof?: (proof: CountProof, scope?: CountScope) => void;
   /** Set up the in-run budget for sampling the accepted, validated request. */
   onUnderstanding?: (u: Understanding) => void;
   log?: (line: string) => void;
@@ -224,7 +225,7 @@ const COLUMN_ORDER = ["text", "title", "author", "username", "posted_at", "link"
 
 import { impersonalAr } from "../../../src/lib/agentMission/roles";
 import { foldArabicIndicDigits, foldSeparatorMarks, isArabicComma, trimEdges } from "../../../src/lib/arabicNormalize";
-import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, validCount, type CountAsk, type CountProof, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
+import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
 import { knownItemNoun } from "../../../src/lib/agentMission/itemNoun";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../../../src/lib/agentMission/quantity";
 export { impersonalAr };
@@ -696,7 +697,7 @@ export function countSaidOf(input: Pick<LlmPlannerInput, "words" | "ownWords" | 
   return [...(input.ownWords === true ? input.words : []), ...answers].filter((w) => typeof w === "string" && w.trim() !== "");
 }
 
-export type CountGate = { kind: "pass"; value: Understanding; proof: CountProof | null } | { kind: "ask"; ask: CountAsk };
+export type CountGate = { kind: "pass"; value: Understanding; proof: CountProof | null; scope?: CountScope } | { kind: "ask"; ask: CountAsk };
 
 /**
  * THE COUNT GATE (DT-20261205-size-one-pr, D-0452 / D-0468). A request whose root step lists companies passes only with a PROVEN companies count (evidence: one number in all the customer's words,
@@ -721,10 +722,12 @@ export function companyCountGate(u: Understanding, input: LlmPlannerInput, catal
   const peopleWanted = Boolean(child) || u.people_of_companies?.asked === true;
   const perModel = (u.people_of_companies?.per_company ?? 0) > 0 ? u.people_of_companies!.per_company : child?.count.per_parent ?? null;
   const per = peopleWanted ? decidePerCompany({ said, model: perModel, sizeSpans, confirmedPer: confirmed?.per_company ?? null, companies: company.kind === "accept" ? company.value : null, defaultPer: DEFAULT_PEOPLE_PER_PARENT, person: peopleWanted ? personLabelOf(u) : null }) : null;
-  if (company.kind === "ask" || (per && per.kind === "ask")) return { kind: "ask", ask: countQuestion({ company, per, noun, person: peopleWanted ? personLabelOf(u) : null, requestText }) };
+  // Gate 2 r2 P0-2: the structured understanding fixes the scope of the question and of the proof (companies only, or the pair)
+  const scoped = (ask: CountAsk): CountAsk => (ask.kind === "company" && !peopleWanted ? { ...ask, scope: "companies" } : ask);
+  if (company.kind === "ask" || (per && per.kind === "ask")) return { kind: "ask", ask: scoped(countQuestion({ company, per, noun, person: peopleWanted ? personLabelOf(u) : null, requestText })) };
   const n = company.value;
   const m = per && per.kind === "accept" ? per.value : undefined;
-  if (!validCount(n, m ?? null)) return { kind: "ask", ask: countQuestion({ company: { kind: "ask", candidates: [], state: "unreadable" }, per: per ? { kind: "ask", proposal: null, isDefault: false } : null, noun, person: peopleWanted ? personLabelOf(u) : null, requestText }) };
+  if (!validCount(n, m ?? null)) return { kind: "ask", ask: scoped(countQuestion({ company: { kind: "ask", candidates: [], state: "unreadable" }, per: per ? { kind: "ask", proposal: null, isDefault: false } : null, noun, person: peopleWanted ? personLabelOf(u) : null, requestText })) };
   const steps = u.steps.map((s) => {
     if (s.key === root.key) return { ...s, count: { ...s.count, total: n, all: false } };
     if (m !== undefined && s.parent === root.key && isPeopleOfCompanyStep(s)) return { ...s, count: { total: n * m, per_parent: m, all: false } };
@@ -732,7 +735,7 @@ export function companyCountGate(u: Understanding, input: LlmPlannerInput, catal
   });
   const by: "evidence" | "confirmed" = company.by === "confirmed" || m !== undefined ? "confirmed" : "evidence";
   const proof: CountProof = { companies: n, ...(m !== undefined ? { per_company: m } : {}) };
-  return { kind: "pass", proof, value: { ...u, steps, companies_count: n, ...(m !== undefined && u.people_of_companies ? { people_of_companies: { ...u.people_of_companies, per_company: m } } : {}), count_gate: { by, companies: n, ...(m !== undefined ? { per_company: m } : {}) } } };
+  return { kind: "pass", proof, ...(peopleWanted ? {} : { scope: "companies" as const }), value: { ...u, steps, companies_count: n, ...(m !== undefined && u.people_of_companies ? { people_of_companies: { ...u.people_of_companies, per_company: m } } : {}), count_gate: { by, companies: n, ...(m !== undefined ? { per_company: m } : {}) } } };
 }
 
 /**
@@ -747,7 +750,10 @@ export function workerCountAsk(a: { said: string[]; storedSizeSaid: string[] | n
   // with no model reading, «no number in the digits» is not «no number» («خمسة وعشرين»): the default is never proposed here, the question is open
   const company: typeof read = read.kind === "ask" && read.state === "absent" ? { kind: "ask", candidates: [], state: "unreadable" } : read;
   const per = a.peopleWanted ? decidePerCompany({ said: a.said, model: null, sizeSpans, confirmedPer: null, companies: company.kind === "accept" ? company.value : null, defaultPer: DEFAULT_PEOPLE_PER_PARENT }) : null;
-  return countQuestion({ company, per, noun, person: a.peopleWanted ? (a.understanding ? personLabelOf(a.understanding) : PERSON_DISPLAY_LABEL) : null, requestText: a.requestText });
+  const ask = countQuestion({ company, per, noun, person: a.peopleWanted ? (a.understanding ? personLabelOf(a.understanding) : PERSON_DISPLAY_LABEL) : null, requestText: a.requestText });
+  // Gate 2 r2 P0-2: a company question proves «companies only» only when the planner's structured understanding says so (no people asked, no step under another); with no understanding the scope stays unknown
+  const companiesOnly = !a.peopleWanted && a.understanding !== null && a.understanding.people_of_companies?.asked !== true && !a.understanding.steps.some((s) => s.parent !== null && s.parent !== "");
+  return ask.kind === "company" && companiesOnly ? { ...ask, scope: "companies" } : ask;
 }
 
 /** The card's line after the customer accepted what the source holds (live 16 Nov 2026 copy; one place for the general and the funded card). */
@@ -1581,7 +1587,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const refused = checked.understanding ?? null;
     const g = refused ? companyCountGate(refused, input, deps.catalog) : null;
     if (g?.kind === "ask") return countQuestionResult(g.ask, refused!, costUsd);
-    if (g?.kind === "pass" && g.proof) deps.onCountProof?.(g.proof);
+    if (g?.kind === "pass" && g.proof) deps.onCountProof?.(g.proof, g.scope);
     return { kind: "cannot", reason_ar: "", understanding: g?.kind === "pass" ? g.value : refused, costUsd, detail: "ask_refused" };
   }
   if (!checked.ok) return { kind: "cannot", reason_ar: checked.error === "refused" ? REFUSED_REQUEST_AR : "", understanding: null, costUsd, detail: `understand_failed: ${checked.error}` };
@@ -1597,7 +1603,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const g = companyCountGate(u, input, deps.catalog);
     if (g.kind === "ask") return countQuestionResult(g.ask, u, cost.usd);
     Object.assign(u, g.value);
-    if (g.proof) deps.onCountProof?.(g.proof);
+    if (g.proof) deps.onCountProof?.(g.proof, g.scope);
   }
   if (deps.accept && !deps.accept(u)) {
     const funded = await planFundedCompany(input, u, deps, cost);
@@ -1694,7 +1700,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       const g = companyCountGate(u, input, deps.catalog, step.key);
       if (g.kind === "ask") return countQuestionResult(g.ask, u, cost.usd);
       Object.assign(u, g.value);
-      if (g.proof) deps.onCountProof?.(g.proof);
+      if (g.proof) deps.onCountProof?.(g.proof, g.scope);
       for (const x of loopSteps) { const y = u.steps.find((z) => z.key === x.key); if (y && y !== x) Object.assign(x, y); }
       u.steps = loopSteps;
     }

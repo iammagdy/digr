@@ -120,6 +120,8 @@ export interface RunState {
   failedShapes?: Set<string>;
   /** DT-20261205-size-one-pr (D-0468): a company search was refused because the count is not proven, or a plan needed the proof: the run ends with the count question. */
   countUnproven?: boolean;
+  /** Gate 2 r2 P0-3: a below-proof proposal with no reason stopped the planning for the count: nothing kept from earlier proposals is restored or published. */
+  countStopped?: boolean;
 }
 /** The request's per-parent asks are read by words only when the planning model did NOT read the request; once it did, an implied people step comes from its understanding alone (a size condition such as «من ٥١ لـ٢٠٠ موظف» is not people). */
 export const planningDecidedNoPeople = (ctx: { plannerUnderstanding?: unknown; understoodPeople?: unknown; forceCompaniesOnly?: boolean; isRecoveryRetry?: boolean }): boolean =>
@@ -1275,9 +1277,14 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           }
         });
         const checked = validateAndPricePlan({ summary_ar: a.summary_ar, stages: stagesIn, ...(a.contacts_note_ar !== undefined ? { contacts_note_ar: a.contacts_note_ar } : {}), ...(unservedSteps !== undefined ? { unserved_steps: unservedSteps } : {}), ...(a.assumptions_ar !== undefined ? { assumptions_ar: a.assumptions_ar } : {}) }, lookup);
-        if (!checked.ok && checked.countUnconfirmed) state.countUnproven = true;
+        if (!checked.ok && checked.countUnconfirmed) {
+          state.countUnproven = true;
+          // Gate 2 r2 P0-3: a count_unconfirmed refusal drops the size fallback an earlier proposal of this run kept (it is never restored after the count refusal)
+          state.sizeFallbackPlan = undefined;
+        }
         // D-0468 fix 1 (P0-3): a proposal below the proof with no reason ends the planning with the count question (no card, nothing held; no earlier proposal stands)
         if (!checked.ok && checked.countShortUnreasoned) {
+          state.countStopped = true;
           state.proposedPlan = null;
           state.terminal = true;
           return err("the plan was not accepted: fewer companies than the confirmed count with no reason; the customer is asked the count; stop now", { issues: checked.issues });
