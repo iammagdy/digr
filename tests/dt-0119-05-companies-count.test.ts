@@ -246,34 +246,44 @@ describe("T1: companies count reaches the planner and hand-over", () => {
   });
 
   describe("THROUGH THE PLANNER", () => {
-    it("j. understandRequest -> value.companies_count 2 and understoodPeopleOf has companies: 2; first answer a refused ask then plan -> still 2; ask refused twice -> understanding.companies_count 2", async () => {
-      const planWithDual = planAnswer({
-        people_of_companies: peopleAsk(true, "شركتين", "المديرين"),
-      });
-      const r1 = await understood([planWithDual]);
-      expect(r1.ok).toBe(true);
-      if (!r1.ok) return;
-      expect((r1.value as any).companies_count).toBe(2);
+    it("j (D-0464 / D-0467, CTO 95fdde3d): «شركتين» (a number in words) → the ONE count question first (2 offered); after the customer confirms 2 → companies_count 2 and understoodPeopleOf has companies: 2; a refused ask then a plan → the same; an ask refused twice → no count from the words", async () => {
+      const gated = async (answers: unknown[], countConfirmed: { companies: number; per_company: number | null } | null = null) => {
+        const m = sequence(answers);
+        const deps: LlmPlannerDeps = { ...depsOf(m.model), probe: async () => { throw new Error("send stopped by the test"); }, readPage: async () => null };
+        const r = await planWithLlm({ words: [LIVE], request: LIVE, ownWords: true, storedSizeSaid: [], countRequestText: LIVE, ...(countConfirmed ? { countConfirmed } : {}) }, deps) as any;
+        const u = r.understanding as Understanding | undefined;
+        return { r, u, people: u ? understoodPeopleOf(u.steps, u.people_of_companies, (u as any).companies_count) : null };
+      };
+      // the count gate applies to a company LIST step (D-0468 1, catalog identity): this world's step lists companies (the file's COMPANIES_CAP, the first companies capability by name, is not a list)
+      const listStep = { ...companiesStep, capability: "companies.search" };
+      const planWithDual = planAnswer({ steps: [listStep], people_of_companies: peopleAsk(true, "شركتين", "المديرين") });
+      const first = await gated([planWithDual]);
+      expect(first.r.kind).toBe("question");
+      expect(first.r.countAsk).toBeDefined();
+      expect(JSON.stringify(first.r.countAsk.values)).toContain('"companies":2');
+
+      const r1 = await gated([planWithDual], { companies: 2, per_company: 1 });
+      expect(r1.r.countAsk).toBeUndefined();
+      expect((r1.u as any).companies_count).toBe(2);
       expect(r1.people).toMatchObject({ companies: 2 });
 
       // RCA5 flow: first answer a refused ask, second answer a plan
-      const r2 = await understood([
+      const r2 = await gated([
         askAnswer({ people_of_companies: peopleAsk(true, "شركتين", "المديرين") }),
-        planAnswer({ people_of_companies: peopleAsk(true, "شركتين", "المديرين") }),
-      ]);
-      expect(r2.ok).toBe(true);
-      if (!r2.ok) return;
-      expect((r2.value as any).companies_count).toBe(2);
+        planAnswer({ steps: [listStep], people_of_companies: peopleAsk(true, "شركتين", "المديرين") }),
+      ], { companies: 2, per_company: 1 });
+      expect(r2.r.countAsk).toBeUndefined();
+      expect((r2.u as any).companies_count).toBe(2);
       expect(r2.people).toMatchObject({ companies: 2 });
 
-      // Ask refused twice -> returns { ok: false, error: "ask_refused", understanding }
+      // Ask refused twice -> { ok: false, error: "ask_refused", understanding }: no count is read from the words (the count question and its cap → honest end are pinned in treg-company-old-path G6 / M14)
       const r3 = await understood([
         askAnswer({ people_of_companies: peopleAsk(true, "شركتين", "المديرين") }),
         askAnswer({ people_of_companies: peopleAsk(true, "شركتين", "المديرين") }),
       ]);
       expect(r3.ok).toBe(false);
       if (r3.ok) return;
-      expect((r3 as any).understanding?.companies_count).toBe(2);
+      expect((r3 as any).understanding?.companies_count).toBeUndefined();
     });
 
     it("k. understoodPeopleOf(steps, ask) and (..., null) and (..., 0) -> toEqual today's shape (no companies key); with 2 -> companies: 2", () => {
@@ -378,10 +388,12 @@ describe("T1: companies count reaches the planner and hand-over", () => {
         return (base: any) => ({ ...base, plannerModel });
       };
 
-      it("E2E: proposed 5 companies with understanding cited «شركتين» binds planned_rows to 2, reserve matches a 2-companies run, and card has no «٥ شركات»; control with cited «» stays 5", async () => {
+      it("E2E: proposed 5 companies with understanding cited «شركتين» binds planned_rows to 2, reserve matches a 2-companies run, and card has no «٥ شركات» (after the confirmation turn); control with no confirmation → the count question, no card", async () => {
         // Run where model proposed 5, but understanding has companies_text: "شركتين"
+        // the confirmation turn (D-0464): the customer confirmed 2 companies × 2 managers on our count question
         const rBound = await replay({
           request: E2E_REQUEST,
+          countProof: { companies: 2, per_company: 2 },
           planning: planFlowWithRows(5),
           execution: execution(),
           answers: answers([2, 2, 2, 2, 2]) as any,
@@ -394,6 +406,7 @@ describe("T1: companies count reaches the planner and hand-over", () => {
         // Reference run where model proposed 2 directly
         const rDirect2 = await replay({
           request: E2E_REQUEST,
+          countProof: { companies: 2, per_company: 2 },
           planning: planFlowWithRows(2),
           execution: execution(),
           answers: answers([2, 2, 2, 2, 2]) as any,
@@ -405,17 +418,16 @@ describe("T1: companies count reaches the planner and hand-over", () => {
         const cardText = JSON.stringify(customerPlanView(planBound));
         expect(cardText).not.toContain("٥ شركات");
 
-        // Control: companies_text: "" -> unsupported count is not bound, stays at model's 5
-        const rControl = await replay({
+        // Control (D-0464 / D-0468, CTO 95fdde3d): with NO confirmation the model's unproven 5 never prices: the one count question (2 offered), no card, nothing held
+        // (the replay helper stops before execution when planning ends without a card: the planning ends at the count question, the company search refused before any send)
+        await expect(replay({
           request: E2E_REQUEST,
+          countProof: null,
           planning: planFlowWithRows(5),
           execution: execution(),
           answers: answers([2, 2, 2, 2, 2]) as any,
           deps: makeDeps("", 2),
-        });
-        const planControl = rControl.mission.plan as any;
-        const compControl = planControl.stages.find((s: any) => s.key === "companies");
-        expect(compControl.planned_rows).toBe(5);
+        })).rejects.toThrow(/status needs_input;.*"refused":"count_unproven".*count_unconfirmed/);
       });
 
       // FIX2 (فزاع Gate 2 r2, P0): the managers per company («٨ مديرين») must never become the number of COMPANIES, whatever the model wrote in its titles: the span of the per-company citation is never evidence, and the cited noun must be the root entity's own (not a people noun, not a later word of a mixed root title)
@@ -487,10 +499,21 @@ describe("FIX1: the cited noun must match the companies' own noun (a generic peo
     const withStep = understoodPeopleOf([companiesStep, peopleStep], undefined, 2);
     expect(withStep).toMatchObject({ noun_ar: "الأشخاص", parent_ar: "الشركات", per_parent: 2, companies: 2 });
     expect(understoodPeopleOf([companiesStep, peopleStep], undefined)).not.toHaveProperty("companies");
-    const r = await understood([planAnswer({ steps: [companiesStep, peopleStep], people_of_companies: peopleAsk(true, "شركتين", GENERIC) })]);
-    if (!r.ok) throw new Error("understood failed");
-    expect((r.value as any).companies_count).toBe(2);
-    expect(r.people).toMatchObject({ companies: 2 });
+    // D-0467 (CTO 95fdde3d): a companies + people request is planned only after the customer confirms the pair; before it, the one count question (2 offered)
+    const listStep = { ...companiesStep, capability: "companies.search" };
+    const answer = planAnswer({ steps: [listStep, peopleStep], people_of_companies: peopleAsk(true, "شركتين", GENERIC) });
+    const viaPlanner = async (countConfirmed: { companies: number; per_company: number | null } | null) => {
+      const deps: LlmPlannerDeps = { ...depsOf(sequence([answer]).model), probe: async () => { throw new Error("send stopped by the test"); }, readPage: async () => null };
+      return await planWithLlm({ words: [LIVE], request: LIVE, ownWords: true, storedSizeSaid: [], countRequestText: LIVE, ...(countConfirmed ? { countConfirmed } : {}) }, deps) as any;
+    };
+    const before = await viaPlanner(null);
+    expect(before.kind).toBe("question");
+    expect(JSON.stringify(before.countAsk?.values)).toContain('"companies":2');
+    const r = await viaPlanner({ companies: 2, per_company: 2 });
+    expect(r.countAsk).toBeUndefined();
+    const u = r.understanding as Understanding;
+    expect((u as any).companies_count).toBe(2);
+    expect(understoodPeopleOf(u.steps, u.people_of_companies, (u as any).companies_count)).toMatchObject({ companies: 2 });
   });
 });
 

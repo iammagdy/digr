@@ -547,7 +547,6 @@ describe("O — eligibility from the manifest, the delivery rows offered, the fi
 
 describe("P — every hand-over with active rows says why, for the admin only (PR-4 D)", () => {
   it.each([
-    ["two steps", understood({}, {}), "not_single_delivered_step", (u: Row) => ({ ...u, steps: [companiesStep(), companiesStep({ key: "more", title_ar: "شركات أخرى" })] })],
     ["the people of the companies asked", understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }), "people_asked", (u: Row) => u],
     ["the people of the companies asked with a people child step", understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "مديري التسويق" } }), "people_asked",
       (u: Row) => ({ ...u, steps: [companiesStep({ count: { total: 10 } }), { key: "managers", title_ar: "مديرو التسويق", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { per_parent: 1 } }] })],
@@ -564,6 +563,30 @@ describe("P — every hand-over with active rows says why, for the admin only (P
     const view = (list: typeof all) => customerMissionView({ mission: world.mission() as never, requestText: world.mission().request_text, events: list as never });
     expect(view(all)).toEqual(view(all.filter((event) => !events.includes(event))));
     expect(world.paid()).toEqual([]);
+  });
+
+  it("two steps (D-0468 1, CTO 95fdde3d: two company list roots have no proven count) → the count question, 0 company sends, 0 hold; one internal event and one log line, the customer view unchanged by it", async () => {
+    const world = await plan({ understanding: { ...(understood({}, {}) as Row), steps: [companiesStep(), companiesStep({ key: "more", title_ar: "شركات أخرى" })] } });
+    expect(world.mission().status).toBe("needs_input");
+    expect(world.mission().question_ar).toMatch(/شركة/);
+    expect(world.sends).toEqual([]);
+    expect(world.paid()).toEqual([]);
+    expect(Number(world.mission().reserved_points ?? 0)).toBe(0);
+    expect(skipOf(world)).toBeNull();
+    expect(skipEvents(world)).toEqual([]);
+    const all = world.store.events.filter((event) => event.mission_id === world.id);
+    // the new outcome's one internal record: the planner's own «قياس داخلي» line (the funded skip event is gone with the hand-over), for the admin only
+    const internal = all.filter((event) => event.kind === "call" && String(event.message_ar ?? "").startsWith("قياس داخلي"));
+    expect(internal).toHaveLength(1);
+    expect(all.filter((event) => isInternalEvent(event))).toEqual([]);
+    expect(world.logs.filter((line) => /^llm_planner \S+ kind=question\b/.test(line))).toHaveLength(1);
+    const view = (list: typeof all) => customerMissionView({ mission: world.mission() as never, requestText: world.mission().request_text, events: list as never });
+    expect(view(all)).toEqual(view(all.filter((event) => !internal.includes(event))));
+  });
+  it("counter: a single proven company root still plans as today", async () => {
+    const world = await plan({ toolChoice: { options: [option({ filters: EGYPT_SOFTWARE, limit: 25, offset: 0 })] } });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.sends.map(({ endpoint }) => endpoint)).toEqual([COLUMNS, COUNT, SEARCH]);
   });
 
   it("writes no event and no log line with an empty manifest", async () => {
