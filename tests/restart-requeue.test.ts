@@ -63,7 +63,7 @@ describe("planning that meets a restart goes back to the queue instead of failin
     expect(m).toMatchObject({ status: "queued", worker_id: null, lease_until: null, job_id: null, plan: null });
     expect(m.error ?? null).toBeNull();
     const last = t.store.events[t.store.events.length - 1];
-    expect(last).toMatchObject({ kind: "system", message_ar: "أُعيد تشغيل الخدمة أثناء العمل على مهمتك، وستُستأنف تلقائيًا من حيث وصلت.", counts: { requeued: 1 } });
+    expect(last).toMatchObject({ kind: "system", message_ar: "سنعيد التخطيط لطلبك من البداية دون خصم.", counts: { requeued: 1 } });
     expect(t.notices).toEqual([]);
     expect(t.money.calls.map((c) => c.name)).toEqual([]);
     expect((await readRunState(t.store, "msn_r1")).restartRequeues).toBe(1);
