@@ -213,6 +213,8 @@ export interface PlanLookup {
   confirmedPerCompany?: number;
   /** A company list root needs the proof (the worker always sets it while planning). */
   countGateActive?: boolean;
+  /** D-0468 r4b: the model's OWN proposal (never a code-built, recovery or B2B plan) may plan FEWER companies than the proof, with a source-shortage reason the card shows; never more. Set only by the propose_plan tool. */
+  companyShortAllowed?: boolean;
   /** Trusted catalog identity of a company list endpoint (countEvidence.isCompanyListEntry). */
   isCompanyListEndpoint?(endpointId: string): boolean;
   understoodPeople?: { noun_ar: string; parent_ar: string; per_parent: number | null; contact_kinds?: Array<"email" | "phone">; companies?: number };
@@ -826,10 +828,11 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
     if (boundHere && rowsHere >= 1) {
       const requested = boundHere.value;
       const reasonIssues = reasonIn ? [...reasonIn.issues, ...(/[0-9٠-٩]/.test(reasonIn.text) ? ["no number in the reason: the card states the numbers itself"] : [])] : [];
-      if (rowsHere < requested && reasonIn && reasonIssues.length === 0 && boundHere !== companyBound) quantity = { requested, stage_key: key, target: rowsHere, reason_ar: reasonIn.text, source: "request" };
+      const shortAllowed = boundHere !== companyBound || lookup.companyShortAllowed === true;
+      if (rowsHere < requested && reasonIn && reasonIssues.length === 0 && shortAllowed) quantity = { requested, stage_key: key, target: rowsHere, reason_ar: reasonIn.text, source: "request" };
       else {
         // the confirmed companies count is not lowered by a proposal (D-0468 r4a: only the planner's own measured card may price fewer): the stage is scaled to it, with no issue to send back
-        if (rowsHere < requested && reasonIn && boundHere !== companyBound) issues.push(`${label} target_reason_ar: ${reasonIssues.join("; ")}`);
+        if (rowsHere < requested && reasonIn && shortAllowed) issues.push(`${label} target_reason_ar: ${reasonIssues.join("; ")}`);
         if (rowsHere !== requested) rowScale.set(key, requested / rowsHere);
         rowsHere = requested;
         quantity = { requested, stage_key: key, target: requested, source: "request" };

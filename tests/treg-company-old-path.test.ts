@@ -1085,7 +1085,7 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
     const deliver = choice.options.find((o: { kind: string }) => o.kind === "deliver");
     return { first, deliver };
   }
-  const companyRootOf = (plan: { stages: Array<{ parent_key: string | null; endpoint_id: string; planned_rows: number }> }) => plan.stages.find((s) => !s.parent_key && s.endpoint_id === TOMBA)!;
+  const companyRootOf = <S extends { parent_key: string | null; endpoint_id: string; planned_rows: number }>(plan: { stages: S[] }): S => plan.stages.find((s) => !s.parent_key && s.endpoint_id === TOMBA)!;
   it("M38 pin: the recovery hands publication a card of 40 companies over the proven 25 (its own plan check bypassed) → the count question; no card, nothing held, 0 sends", async () => {
     const { first, deliver } = await recoveryCard();
     inject.recovery = async (real, ...a) => {
@@ -1103,12 +1103,14 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
     expect(after.mission.question_ar).toMatch(/شركة|شركات/);
   });
   describe("M45 pins: the planner's card handed straight to publication (the planner's own checks bypassed)", () => {
-    async function plannerCard(rows: number, compiled: boolean) {
+    async function plannerCard(rows: number, compiled: boolean, reason?: string) {
       const { first, deliver } = await recoveryCard();
       const published = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, steps: [], answers: {} });
-      const card = JSON.parse(JSON.stringify(published.mission.plan)) as { stages: Array<{ parent_key: string | null; endpoint_id: string; planned_rows: number }>; compiled?: unknown };
+      const card = JSON.parse(JSON.stringify(published.mission.plan)) as { stages: Array<{ key: string; parent_key: string | null; endpoint_id: string; planned_rows: number }>; compiled?: unknown; quantity?: unknown };
       companyRootOf(card).planned_rows = rows;
       if (compiled) card.compiled = { by: "compiler" }; else delete card.compiled;
+      // D-0468 r4b: the plan check's record of the model's own source-shortage reason (asked = the proven 25, planned = the card's rows)
+      if (reason !== undefined) card.quantity = { requested: 25, stage_key: companyRootOf(card).key, target: rows, reason_ar: reason, source: "request" }; else delete card.quantity;
       let called = 0;
       inject.planner = async () => { called++; return { kind: "plan", plan: card, costUsd: 0, understanding: null }; };
       const w = await oldPath({ store: createMemoryStore(), id: "msn_planner_card", steps: [], answers: {} });
@@ -1125,6 +1127,22 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
     });
     it("D-0468 r4a: a card NOT marked by our compiler with 20 of the proven 25 → refused (fewer only on the planner's own measured card)", async () => {
       const w = await plannerCard(20, false);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    });
+    it("D-0468 r4b: the model's own card of 20 of the proven 25 WITH its source-shortage reason → published", async () => {
+      const w = await plannerCard(20, false, "الشركات المطابقة قليلة في المصدر");
+      expect(w.mission.status).toBe("plan_ready");
+    });
+    it("r4b counter 1: below the proof with an EMPTY reason → refused → the count question; no card, nothing held", async () => {
+      const w = await plannerCard(20, false, "  ");
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    });
+    it("r4b counter 2: ABOVE the proof, even with a reason → refused", async () => {
+      const w = await plannerCard(40, false, "الشركات المطابقة قليلة في المصدر");
       expect(w.mission.status).toBe("needs_input");
       expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
     });

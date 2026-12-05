@@ -268,14 +268,17 @@ export interface CountProof { companies: number; per_company?: number }
  * THE PLAN MAY BE PUBLISHED (D-0468 1, 4): a plan whose root stage is a company list is published only with a proof, its priced companies equal to the proof, and, when it has a people stage
  * under that root, the proof's people per company with the stage priced exactly from it. Anything else is refused (the caller asks the count question; nothing is held).
  */
-export function countPublicationIssue(stages: ReadonlyArray<{ key: string; parent_key: string | null; planned_rows: number; per_parent_rows?: number; endpoint_id?: string }>, proof: CountProof | null, isCompanyList: (endpointId: string) => boolean, isPeople: (stage: { key: string; parent_key: string | null; endpoint_id?: string }) => boolean, options: { measuredShort?: boolean } = {}): null | "no_proof" | "several_roots" | "companies_differ" | "people_unconfirmed" | "people_differ" {
+export function countPublicationIssue(stages: ReadonlyArray<{ key: string; parent_key: string | null; planned_rows: number; per_parent_rows?: number; endpoint_id?: string }>, proof: CountProof | null, isCompanyList: (endpointId: string) => boolean, isPeople: (stage: { key: string; parent_key: string | null; endpoint_id?: string }) => boolean, options: { measuredShort?: boolean; quantity?: { stage_key: string; requested: number; target: number; reason_ar?: string } | null } = {}): null | "no_proof" | "several_roots" | "companies_differ" | "people_unconfirmed" | "people_differ" {
   const roots = stages.filter((s) => (s.parent_key === null || s.parent_key === undefined || s.parent_key === "") && typeof s.endpoint_id === "string" && isCompanyList(s.endpoint_id));
   if (roots.length === 0) return null;
   if (!proof) return "no_proof";
   if (roots.length > 1) return "several_roots";
   const root = roots[0];
   // never more than proven; fewer only when the planner itself measured that the source holds fewer (its own priced card, `measuredShort`): a stale or re-read count is never «short»
-  if (root.planned_rows > proof.companies || (root.planned_rows < proof.companies && options.measuredShort !== true)) return "companies_differ";
+  // D-0468 r4b: or the model's own proposal whose plan check kept its source-shortage reason (the plan's quantity: this root, asked = the proof, planned = the target, a non-empty reason)
+  const q = options.quantity;
+  const reasonedShort = Boolean(q && q.stage_key === root.key && q.requested === proof.companies && q.target === root.planned_rows && typeof q.reason_ar === "string" && q.reason_ar.trim() !== "");
+  if (root.planned_rows > proof.companies || (root.planned_rows < proof.companies && options.measuredShort !== true && !reasonedShort)) return "companies_differ";
   const people = stages.filter((s) => s.parent_key === root.key && isPeople(s));
   if (people.length === 0) return null;
   if (proof.per_company === undefined) return "people_unconfirmed";

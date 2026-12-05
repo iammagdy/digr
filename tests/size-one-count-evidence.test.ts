@@ -179,3 +179,30 @@ describe("D-0468 4: publication equality", () => {
     expect(countPublicationIssue([{ key: "t", parent_key: null, planned_rows: 50, endpoint_id: "tw" }], null, list, people)).toBeNull();
   });
 });
+
+describe("D-0468 r4b: the model's own proposal below the proof with its source-shortage reason (countPublicationIssue)", () => {
+  const isList = (id: string) => id === "co";
+  const isPeople = (st: { parent_key: string | null }) => st.parent_key === "companies";
+  const stages = (companies: number, per: number) => [
+    { key: "companies", parent_key: null, planned_rows: companies, endpoint_id: "co" },
+    { key: "people", parent_key: "companies", planned_rows: companies * per, per_parent_rows: per, endpoint_id: "pp" },
+  ];
+  const q = (target: number, reason = "الشركات المطابقة قليلة في المصدر", requested = 50) => ({ stage_key: "companies", requested, target, reason_ar: reason });
+  it("12 of the proven 50 with the reason, people = 12 × the proven 2 → published", () => {
+    expect(countPublicationIssue(stages(12, 2), { companies: 50, per_company: 2 }, isList, isPeople, { quantity: q(12) })).toBeNull();
+  });
+  it("counter 1: an empty reason → companies_differ", () => {
+    expect(countPublicationIssue(stages(12, 2), { companies: 50, per_company: 2 }, isList, isPeople, { quantity: q(12, "   ") })).toBe("companies_differ");
+    expect(countPublicationIssue(stages(12, 2), { companies: 50, per_company: 2 }, isList, isPeople, {})).toBe("companies_differ");
+  });
+  it("counter 2: above the proof, with a reason → companies_differ", () => {
+    expect(countPublicationIssue(stages(60, 2), { companies: 50, per_company: 2 }, isList, isPeople, { quantity: q(60) })).toBe("companies_differ");
+  });
+  it("counter 3: below the proof with the reason but people per company ≠ the proven 2 → people_differ", () => {
+    expect(countPublicationIssue(stages(12, 3), { companies: 50, per_company: 2 }, isList, isPeople, { quantity: q(12) })).toBe("people_differ");
+  });
+  it("the reason must describe THIS card: another target or another asked number → companies_differ", () => {
+    expect(countPublicationIssue(stages(12, 2), { companies: 50, per_company: 2 }, isList, isPeople, { quantity: q(20) })).toBe("companies_differ");
+    expect(countPublicationIssue(stages(12, 2), { companies: 50, per_company: 2 }, isList, isPeople, { quantity: q(12, undefined, 40) })).toBe("companies_differ");
+  });
+});

@@ -46,6 +46,26 @@ describe("the proof prices the company root and its people (A15 old path)", () =
     const [c, p] = r.plan.stages;
     expect([c.planned_rows, p.per_parent_rows, p.planned_rows]).toEqual([10, 3, 30]);
   });
+  it("D-0468 r4b: the model's own proposal (companyShortAllowed) of 4 of the proven 10 with a source-shortage reason → 4 companies, the proven 3 each (12 people), the reason kept on the card", () => {
+    const short = { ...companiesStage(4), target_reason_ar: "الشركات المطابقة قليلة في المصدر" };
+    const r = validateAndPricePlan(plan([short, peopleStage(8, 32)]), lookupOf({ companyCount: 10, confirmedPerCompany: 3, companyShortAllowed: true }));
+    if (!r.ok) throw new Error(r.issues.join("; "));
+    const [c, p] = r.plan.stages;
+    expect([c.planned_rows, p.per_parent_rows, p.planned_rows]).toEqual([4, 3, 12]);
+    expect(r.plan.quantity).toMatchObject({ requested: 10, target: 4, stage_key: "companies", reason_ar: "الشركات المطابقة قليلة في المصدر" });
+  });
+  it("r4b: the same proposal from a code-built / recovery path (no companyShortAllowed) stays strictly equal: priced at the proven 10", () => {
+    const short = { ...companiesStage(4), target_reason_ar: "الشركات المطابقة قليلة في المصدر" };
+    const r = validateAndPricePlan(plan([short, peopleStage(8, 32)]), lookupOf({ companyCount: 10, confirmedPerCompany: 3 }));
+    if (!r.ok) throw new Error(r.issues.join("; "));
+    expect(r.plan.stages.map((s) => s.planned_rows)).toEqual([10, 30]);
+  });
+  it("r4b: a model proposal ABOVE the proof with a reason is priced at the proof, never above", () => {
+    const over = { ...companiesStage(14), target_reason_ar: "الشركات المطابقة قليلة في المصدر" };
+    const r = validateAndPricePlan(plan([over, peopleStage(3, 42)]), lookupOf({ companyCount: 10, confirmedPerCompany: 3, companyShortAllowed: true }));
+    if (!r.ok) throw new Error(r.issues.join("; "));
+    expect(r.plan.stages.map((s) => s.planned_rows)).toEqual([10, 30]);
+  });
   it("B11: the proof binds only the company list root (a news root first keeps its own 50)", () => {
     const r = validateAndPricePlan(plan([newsStage(50), companiesStage(25)]), lookupOf({ requestText: "عايز ٥٠ خبر و٢٥ شركة", companyCount: 25 }));
     if (!r.ok) throw new Error(r.issues.join("; "));

@@ -857,7 +857,7 @@ async function stopForCount(deps: RunnerDeps, mission: MissionRecord, turn: Excl
  * D-0468 1/4: THE PUBLICATION CHECK of every plan that reaches the card (the planner's, the recovery's, the legacy and the code-built ones): a plan whose root lists companies (trusted catalog identity) is published
  * only when its companies (and the people of each company) equal the proof; otherwise null is never published and the worker asks the count instead.
  */
-function countIssueOfPlan(plan: { stages: ReadonlyArray<{ key: string; parent_key: string | null; planned_rows: number; per_parent_rows?: number; endpoint_id: string; title_ar: string; role_preference?: unknown }> }, proof: CountProof | null, catalog: TregCatalog, options: { measuredShort?: boolean } = {}): ReturnType<typeof countPublicationIssue> {
+function countIssueOfPlan(plan: { stages: ReadonlyArray<{ key: string; parent_key: string | null; planned_rows: number; per_parent_rows?: number; endpoint_id: string; title_ar: string; role_preference?: unknown }> }, proof: CountProof | null, catalog: TregCatalog, options: Parameters<typeof countPublicationIssue>[4] = {}): ReturnType<typeof countPublicationIssue> {
   const byKey = new Map(plan.stages.map((st) => [st.key, st]));
   return countPublicationIssue(plan.stages, proof, (id) => isCompanyListEntry(catalog.byId.get(id)), (st) => {
     const full = byKey.get(st.key);
@@ -1056,7 +1056,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       }
       {
         // the planner's own card: a company list it measured shorter than the proof is priced at what the source holds (never more than proven)
-        const issue = countIssueOfPlan(plan, countProof, countCatalog, { measuredShort: plan.compiled?.by === "compiler" });
+        const issue = countIssueOfPlan(plan, countProof, countCatalog, { measuredShort: plan.compiled?.by === "compiler", quantity: plan.quantity ?? null });
         if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: r.understanding, peopleWanted: planHasCompanyPeople(plan, countCatalog), proof: countProof, reason: `planner_${issue}` }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) }); return; }
       }
       await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
@@ -1471,7 +1471,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
 
   // D-0468 1/4: no card without a proven count (the legacy model path, the size fallback, the recovery, the code-built plans): the count question instead, nothing held
   if (state.proposedPlan || (state.countUnproven && !state.question)) {
-    const issue = state.proposedPlan ? countIssueOfPlan(state.proposedPlan, countProof, countCatalog) : "no_proof";
+    // D-0468 r4b: the model's own proposal may stand below the proof with its source-shortage reason (the plan's quantity); the recovery and code-built cards stay strictly equal
+    const issue = state.proposedPlan ? countIssueOfPlan(state.proposedPlan, countProof, countCatalog, { quantity: state.proposedPlan.quantity ?? null }) : "no_proof";
     if (issue) {
       await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: state.proposedPlan ? planHasCompanyPeople(state.proposedPlan, countCatalog) : Boolean(understoodPeople), proof: countProof, reason: `${state.proposedPlan ? (compiled ? "compiled" : b2b?.ok ? "b2b" : "legacy") : "refused_send"}_${issue}` }, { planning_llm_usd: base.planning_llm_usd });
       return;

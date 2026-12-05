@@ -1248,7 +1248,8 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           if (capIssues.length > 0) return rejectOrRecover("the plan was not accepted; fix these and propose again", capIssues, build.inspection.peopleCandidates.length > 0);
         }
         const evidence = await coord.loadEvidenceMap(stagesIn);
-        const lookup = build.makeLookup(evidence);
+        // D-0468 r4b: only the model's own proposal may plan fewer companies than the proof (with a source-shortage reason)
+        const lookup = { ...build.makeLookup(evidence), companyShortAllowed: true as const };
         const hasAnswer = Boolean(mission.answer_text && String(mission.answer_text).trim() !== "");
         const proposalHasChild = stagesIn.some(
           (st) => isObject(st) && st.parent_key !== null && st.parent_key !== undefined && st.parent_key !== "",
