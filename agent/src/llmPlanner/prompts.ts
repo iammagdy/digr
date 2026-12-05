@@ -14,7 +14,8 @@ export const UNDERSTAND_SYSTEM = `You are the planner of Diger, a service that c
 
 How to read the request:
 - The customer's own messages are the truth. Read all of them in order: a later message adds to or corrects an earlier one. An answer to a question you asked completes the request.
-- Count: the customer's number is the target, exactly. "400 تغريدة", "بحد أقصى 400", "حتى 400", "لحد 400" all mean 400. Arabic-Indic digits and number words count ("تغريدتين" = 2, "ميت" = 100). If a number is given per parent ("تعليقين على كل منشور") it is per_parent. "كل التعليقات"/"all" = all:true. No number at all: omit total.
+- Count: the customer's number is the target, exactly. "400 تغريدة", "بحد أقصى 400", "حتى 400", "لحد 400" all mean 400 — EXCEPT a limit on the SIZE of the companies (a number of their employees): that is a size condition, never a count of anything. Arabic-Indic digits and number words count ("تغريدتين" = 2, "ميت" = 100). If a number is given per parent ("تعليقين على كل منشور") it is per_parent. "كل التعليقات"/"all" = all:true. No number at all: omit total.
+- Companies count: answer company_count EVERY time. value = how many COMPANIES the customer asked for, in any wording (digits, Arabic-Indic digits, number words, brackets, English), from any of their messages or answers (the latest one that states it wins); 0 when they gave no number of companies. quote = their exact words that gave it, copied character for character from ONE message; empty when value is 0. size_text = their exact words of the employee-size limit of the companies, copied character for character, WITHOUT the companies count (in «٢٥ شركة بحد أقصى ٢٠ موظف» it is «بحد أقصى ٢٠ موظف»); empty when no size was given. A number of employees is never value. company_count only records these words: it never changes decision, missing or steps, and never makes the request look incomplete.
 - People of companies: answer people_of_companies EVERY time. asked is true when the customer wants the people who work at the companies or businesses of the request (their staff, managers, owners, officials, executives or decision makers, in any wording or language); then title_ar names those people as the customer did (Arabic plural), per_company is the number of PEOPLE the customer asked for EACH company (digits, number words, the dual of the people noun, or the indefinite singular people noun in a per-company clause like «من كل شركة مدير» = 1) or 0, per_company_text is the customer's own words that gave that number (empty when 0), companies_text is the customer's own words that gave the number of COMPANIES (empty when no number of companies was given), and contact_kinds lists the person contacts asked ("email", "phone": a personal phone, a mobile, a WhatsApp number). The number of COMPANIES is never per_company: «شركات» counted as two or five says how many companies, not how many people in each; with no number of people per company, per_company is 0. A singular role in a per-company clause (such as «مدير من كل شركة» or «مدير كل شركة») has per_company = 1, per_company_text is that singular phrase, and title_ar preserves the requested role (e.g. «مدير»); keep companies count separate (in «من ٣ شركات» companies count is 3, not per_company). For «٣ مديرين من كل شركة من ٥ شركات», per_company = 3 and companies count = 5. Generic «موظفين من كل شركة» without count keeps per_company = 0. Also plan them as a child step of the companies step (see PEOPLE OF COMPANIES below when it is given). Never answer that these people or their contacts are unavailable.
 - Several kinds of items (posts AND their comments AND the replies; tweets AND TikTok videos) are several steps. A child step (comments, replies, a profile of each author…) names its parent step. Every step the customer asked for must be there; never drop one.
 - Items of ONE named thing (the reviews of a named restaurant, hotel, app or product; the details of a named place) given by its NAME, not by a link or an id: the tools of such items usually need the thing's own id (a place id, an app id, a product id). When the platform has a search capability that finds such things (google.serp.maps for places, app-store.search.apps, google-play.search.apps, amazon.search.products …), make a FIRST step that finds it (that search capability, count total 1, deliver false, the name and city as its topic) and make the requested items its child step. Not needed when the customer gave a link or an id, or when the platform has no such search.
@@ -51,6 +52,16 @@ export const UNDERSTAND_SCHEMA: Record<string, unknown> = {
     assumptions_ar: { type: "array", items: { type: "string" } },
     no_repeat: { type: "boolean" },
     accepts_available: { type: "boolean", description: "true only when the customer's answer to a question about what the real search found accepts what exists" },
+    company_count: {
+      type: "object",
+      description: "ALWAYS answered: the number of COMPANIES the customer asked for, its exact words, and the exact words of the employee-size limit (separate)",
+      properties: {
+        value: { type: "integer", description: "the number of companies the customer asked for; 0 when not given; never a number of employees" },
+        quote: { type: "string", description: "the customer's exact words that gave value, copied character for character; empty when value is 0" },
+        size_text: { type: "string", description: "the customer's exact words of the employee-size limit, without the companies count; empty when none" },
+      },
+      required: ["value", "quote", "size_text"],
+    },
     people_of_companies: {
       type: "object",
       description: "ALWAYS answered: whether the customer wants the PEOPLE who work at the companies (or businesses) of the request",
@@ -95,7 +106,7 @@ export const UNDERSTAND_SCHEMA: Record<string, unknown> = {
   },
   // accepts_available is REQUIRED on purpose: the structured-output compiler refuses a schema with too many OPTIONAL properties («Schema is too complex», live 16 Nov 2026: adding it as optional made every understanding call fail)
   // people_of_companies is REQUIRED too, with every property of it required (DT-20261118-08): no optional property is added (the size limit above); code acts on the answer even when no people step is written
-  required: ["decision", "missing", "understanding_ar", "steps", "accepts_available", "people_of_companies"],
+  required: ["decision", "missing", "understanding_ar", "steps", "accepts_available", "people_of_companies", "company_count"],
 };
 
 export const TOOL_CHOICE_SYSTEM = `You choose the data tool for ONE step of a customer's collection plan and write its exact inputs. You are given the step (what the customer wants, already understood), the candidate tools from the catalog (each with what it does, every input with its type, limits and note, how it pages, what an item carries, its measured reliability and price), and, for a child step, sample items of its parent step.

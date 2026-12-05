@@ -18,6 +18,7 @@ import { firstOutputId } from "./helpers/agentRelevance";
 import type { TregCallOptions, TregCallResult } from "../src/functions/shared/tregClient";
 import { blockedEndpointReason } from "../src/lib/treg/blockList";
 import { policyVerdict } from "../src/lib/treg/dataPolicy";
+import { seedCountConfirmation } from "./helpers/countSeed";
 
 /**
  * DT-20261119-08 c1:
@@ -224,6 +225,8 @@ describe("c1-(a)/(b): Must-Pass #1 (memory restart + mixed 402/422 + saved peopl
 
     const m = newMission({ id: "msn_r1_mp1", user_id: USER_ID, status: "planning", request_text: LIVE_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts (2 companies × 1 manager) before this planning
+    await seedCountConfirmation(store, m.id, LIVE_REQ, { companies: 2, per_company: 1 });
 
     const deps1: RunnerDeps = {
       store, client: money.client, catalog, driver: memoryDriver, recorder: rec.recorder, commit: rec.commit,
@@ -320,6 +323,8 @@ describe("c1-(a)/(b): Must-Pass #1 (memory restart + mixed 402/422 + saved peopl
     ];
     const m = newMission({ id: "msn_r1_fail", user_id: USER_ID, status: "planning", request_text: LIVE_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts (2 companies × 1 manager) before this planning
+    await seedCountConfirmation(store, m.id, LIVE_REQ, { companies: 2, per_company: 1 });
     const deps: RunnerDeps = {
       store, client: money.client, catalog, driver: createFakeDriver(steps), recorder: rec.recorder, commit: rec.commit,
       call: callMock as never, plannerModel: plannerModel as never,
@@ -347,6 +352,8 @@ describe("c1-(a)/(b): Must-Pass #1 (memory restart + mixed 402/422 + saved peopl
     const moneyOk = fakeMoneyClient();
     const recOk = fakeRecorder();
     storeOk.missions.set("msn_584_ok", newMission({ id: "msn_584_ok", user_id: USER_ID, status: "planning", request_text: LIVE_REQ }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts (2 companies × 1 manager) before this planning
+    await seedCountConfirmation(storeOk, "msn_584_ok", LIVE_REQ, { companies: 2, per_company: 1 });
     const repairSteps: FakeStep[] = [
       { tool: "catalog_search", args: { words: ["companies", "search"], limit: 5 } },
       { tool: "treg_call", args: { endpoint_id: COMPANIES, params: { query: "contracting", page: 1 }, why } },
@@ -386,6 +393,8 @@ describe("c1-(a)/(b): Must-Pass #1 (memory restart + mixed 402/422 + saved peopl
     const moneyLoop = fakeMoneyClient();
     const recLoop = fakeRecorder();
     storeLoop.missions.set("msn_584_loop", newMission({ id: "msn_584_loop", user_id: USER_ID, status: "planning", request_text: LIVE_REQ }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts (2 companies × 1 manager) before this planning
+    await seedCountConfirmation(storeLoop, "msn_584_loop", LIVE_REQ, { companies: 2, per_company: 1 });
     const unservedProposal: FakeStep = {
       tool: "propose_plan",
       args: (res: Results) => ({
@@ -444,6 +453,8 @@ describe("c1-(a)/(b): Must-Pass #1 (memory restart + mixed 402/422 + saved peopl
     const money5 = fakeMoneyClient();
     const rec5 = fakeRecorder();
     store5.missions.set("msn_r1_incompat", newMission({ id: "msn_r1_incompat", user_id: USER_ID, status: "planning", request_text: LIVE_REQ }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts (2 companies × 1 manager) before this planning
+    await seedCountConfirmation(store5, "msn_r1_incompat", LIVE_REQ, { companies: 2, per_company: 1 });
     const callMock5 = vi.fn(async (o: TregCallOptions): Promise<TregCallResult> => {
       if (o.endpointId === COMPANIES) return tregResult(constructionCompaniesPage, 0.0005);
       return tregResult({ results: [{ unrelated: "blob" }] }, 0.0005);

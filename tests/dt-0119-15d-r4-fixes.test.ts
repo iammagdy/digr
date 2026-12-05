@@ -1,3 +1,5 @@
+import { countProofForWorld, seedCountConfirmation } from "./helpers/countSeed";
+import type { CountProof } from "../src/lib/agentMission/countEvidence";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   COMPANIES_ONLY_OPTION_LABELS,
@@ -114,6 +116,7 @@ const tombaCarLog = {
 async function runReplay(opts: {
   id: string;
   requestText: string;
+  countProof?: CountProof | null;
   answerText?: string | null;
   questionAr?: string | null;
   understanding?: Record<string, unknown>;
@@ -139,6 +142,11 @@ async function runReplay(opts: {
     ...(opts.questionAr ? { question_ar: opts.questionAr } : {}),
   });
   store.missions.set(m.id, m);
+  // DT-20261205-size-one-pr (D-0468): the world starts from the count the customer confirmed (its subject is not the count)
+  {
+    const proof = opts.countProof === undefined ? countProofForWorld(opts.requestText, opts.understanding) : opts.countProof;
+    if (proof && !(await store.getFile(m.id, "state/llm_planner.json"))) await seedCountConfirmation(store, m.id, m.request_text, proof);
+  }
   if (opts.peopleRecoveryAsked) {
     await updateRunState(store, m.id, (s) => ({ ...s, peopleRecoveryAsked: true }));
   }
@@ -363,6 +371,7 @@ describe("DT-20261119-15d (ORDER 08 LLM-First): No Brief on Planner-On + Planner
       id: "msn_case2_score_v2",
       requestText: req,
       answerText: ans,
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       understanding,
       callHandler: async (o) => {
         if (o.endpointId === "tomba.companies.search.reveal") return tregResult(tombaCarLog, 0.0002);
@@ -385,6 +394,7 @@ describe("DT-20261119-15d (ORDER 08 LLM-First): No Brief on Planner-On + Planner
       id: "msn_case2_long_uncertain_v2",
       requestText: req,
       answerText: ans,
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       understanding,
       reviewCall: reviewSpy,
       callHandler: async (o) => {
@@ -407,6 +417,7 @@ describe("DT-20261119-15d (ORDER 08 LLM-First): No Brief on Planner-On + Planner
       id: "msn_case2_intern_after_v2",
       requestText: req,
       answerText: ans,
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       understanding,
       callHandler: async (o) => {
         if (o.endpointId === "tomba.companies.search.reveal") return tregResult(tombaCarLog, 0.0002);
@@ -425,6 +436,7 @@ describe("DT-20261119-15d (ORDER 08 LLM-First): No Brief on Planner-On + Planner
       id: "msn_case2_mixed_sort_v2",
       requestText: req,
       answerText: ans,
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       understanding,
       callHandler: async (o) => {
         if (o.endpointId === "tomba.companies.search.reveal") return tregResult(tombaCarLog, 0.0002);
@@ -476,6 +488,7 @@ describe("DT-20261119-15d (ORDER 08 LLM-First): No Brief on Planner-On + Planner
       id: "msn_15d_v2_plain_q",
       requestText: req,
       answerText: "مصر - شركات برمجيات - نبدأ بـ 10",
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       understanding,
       callHandler: async (o) => {
         if (o.endpointId === "tomba.companies.search.reveal") return tregResult(tombaCarLog, 0.0002);
@@ -628,6 +641,7 @@ describe("DT-20261119-15d (ORDER 08 LLM-First): No Brief on Planner-On + Planner
       id: "msn_15d_v2_ctrl",
       requestText: req,
       answerText: ans,
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       questionAr: "الدولة والتخصص؟",
       understanding: understandingWithPeople,
       storeSettings: { [LLM_PLANNER_SETTING_KEY]: true },
@@ -638,6 +652,7 @@ describe("DT-20261119-15d (ORDER 08 LLM-First): No Brief on Planner-On + Planner
       id: "msn_15d_v2_spy",
       requestText: req,
       answerText: ans,
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       questionAr: "الدولة والتخصص؟",
       understanding: understandingWithPeople,
       readMissionBrief: readBriefSpy,
@@ -807,6 +822,7 @@ describe("DT-20261119-15d (ORDER 08 LLM-First): No Brief on Planner-On + Planner
       id: "msn_15d_v2_child_counter",
       requestText: req,
       answerText: "مصر - شركات برمجيات - نبدأ بـ 10",
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       storeSettings: { [LLM_PLANNER_SETTING_KEY]: true },
       understanding: {
         decision: "plan",

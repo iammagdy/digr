@@ -335,7 +335,7 @@ describe("4. «عايز ٥٠ شركة مقاولات في مصر، ومن كل �
 });
 
 // ---------------------------------------------------------------------------------------------------- 5. The denominator is the card's total
-import { cardTotalOf, deliveryDenominatorOf } from "../src/lib/agentMission/plan";
+import { cardTotalOf, customerPlanView, deliveryDenominatorOf } from "../src/lib/agentMission/plan";
 
 beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
 afterEach(() => vi.unstubAllEnvs());
@@ -411,6 +411,20 @@ describe("5. the final line, the first sheet and the notice say «X من» the C
     expect(r.notices[0].facts.delivered).toBe(34);
     // the money is what it was: the charge is settled against the same total
     assertReplayInvariants(r, { expectDelivered: 34, expectStatus: "partial" });
+  });
+
+  it("D-0468 r4b (CTO 1d1f3709): the model's own card of 12 of the confirmed 50 with its source-shortage reason → card 36 (12 + 12 × the confirmed 2), reserve 2168, the honest shortfall on the card", async () => {
+    const r = await run();
+    const plan = r.plannedPlan as { stages: Array<{ key: string; planned_rows: number; per_parent_rows?: number }>; price: { reservePoints: number }; quantity?: unknown };
+    expect(plan.stages.map((s) => [s.key, s.planned_rows])).toEqual([["companies", 12], ["employees", 24]]);
+    expect(plan.stages[1].per_parent_rows).toBe(2);
+    expect(plan.price.reservePoints).toBe(2168);
+    expect(plan.quantity).toMatchObject({ requested: 50, target: 12, stage_key: "companies", reason_ar: "الشركات المطابقة قليلة في المصدر" });
+    // the card's existing shortfall copy: asked 50, planned 12, and the reason line
+    const card = customerPlanView(r.plannedPlan as never) as { quantity?: unknown; notes_ar?: string[] };
+    expect(card.quantity).toEqual({ requested: 50, target: 12, stage_key: "companies" });
+    expect(card.notes_ar).toContain("الشركات المطابقة قليلة في المصدر");
+    expect(JSON.stringify(r.planView)).toContain("الشركات المطابقة قليلة في المصدر");
   });
 
   it("the older rule stays: a delivery that FILLS a card with a lowered target is told against the request, never «من» its own number", () => {

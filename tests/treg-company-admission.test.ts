@@ -14,6 +14,10 @@ import { ItemStore } from "../agent/src/items/itemStore";
 import { ingestRows } from "../agent/src/items/ingest";
 import { createReviewer } from "../agent/src/review";
 import { runExecution, runPlanning, type RunnerDeps } from "../agent/src/runMission";
+import { countProofFromWords, seedCountConfirmation } from "./helpers/countSeed";
+import { acceptedAvailableAr } from "../agent/src/llmPlanner/planner";
+import type { CountProof } from "../src/lib/agentMission/countEvidence";
+import { DEFAULT_PEOPLE_PER_PARENT } from "../src/lib/agentMission/quantity";
 import { executeTregCall } from "../src/functions/shared/tregClient";
 import { CATALOG_SNAPSHOT, setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
@@ -149,6 +153,8 @@ interface WorldOptions {
   extraCall?: Record<string, Answer>;
   /** optional customer turns provider for size provenance checks */
   readMissionWords?: RunnerDeps["readMissionWords"];
+  /** DT-20261205-size-one-pr: the count the customer confirmed before this planning (default: the request's own count; null: none) */
+  countProof?: CountProof | null;
 }
 
 /** Every provider id the fake transport was asked for that no scenario expects (R: the fakes never answer an unknown id). */
@@ -169,7 +175,12 @@ async function plan(options: WorldOptions = {}) {
   const id = options.missionId ?? "msn_company_tools";
   const mission = newMission({ id, user_id: USER_ID, status: "planning", request_text: options.request ?? `عايز ${rows} شركة برمجيات في مصر`, ...(options.answer ? { answer_text: options.answer } : {}) });
   const store = options.store ?? createMemoryStore();
+  const firstPlanning = !(await store.getFile(id, "state/llm_planner.json").catch(() => null));
   store.missions.set(id, mission);
+  if (firstPlanning && options.countProof !== null) {
+    const words = countProofFromWords(mission.request_text) ?? { companies: rows };
+    await seedCountConfirmation(store, id, mission.request_text, options.countProof ?? { per_company: DEFAULT_PEOPLE_PER_PARENT, ...words });
+  }
   const money = options.money ?? fakeMoneyClient({ balance: options.balance });
   const costs = options.costs ?? fakeRecorder();
   const sends: Array<{ endpoint: string; params: Row; cap: string | null }> = [];
@@ -536,7 +547,6 @@ describe("O — eligibility from the manifest, the delivery rows offered, the fi
 
 describe("P — every hand-over with active rows says why, for the admin only (PR-4 D)", () => {
   it.each([
-    ["two steps", understood({}, {}), "not_single_delivered_step", (u: Row) => ({ ...u, steps: [companiesStep(), companiesStep({ key: "more", title_ar: "شركات أخرى" })] })],
     ["the people of the companies asked", understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "المديرين" } }), "people_asked", (u: Row) => u],
     ["the people of the companies asked with a people child step", understood({ people_of_companies: { asked: true, contact_kinds: [], title_ar: "مديري التسويق" } }), "people_asked",
       (u: Row) => ({ ...u, steps: [companiesStep({ count: { total: 10 } }), { key: "managers", title_ar: "مديرو التسويق", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { per_parent: 1 } }] })],
@@ -553,6 +563,30 @@ describe("P — every hand-over with active rows says why, for the admin only (P
     const view = (list: typeof all) => customerMissionView({ mission: world.mission() as never, requestText: world.mission().request_text, events: list as never });
     expect(view(all)).toEqual(view(all.filter((event) => !events.includes(event))));
     expect(world.paid()).toEqual([]);
+  });
+
+  it("two steps (D-0468 1, CTO 95fdde3d: two company list roots have no proven count) → the count question, 0 company sends, 0 hold; one internal event and one log line, the customer view unchanged by it", async () => {
+    const world = await plan({ understanding: { ...(understood({}, {}) as Row), steps: [companiesStep(), companiesStep({ key: "more", title_ar: "شركات أخرى" })] } });
+    expect(world.mission().status).toBe("needs_input");
+    expect(world.mission().question_ar).toMatch(/شركة/);
+    expect(world.sends).toEqual([]);
+    expect(world.paid()).toEqual([]);
+    expect(Number(world.mission().reserved_points ?? 0)).toBe(0);
+    expect(skipOf(world)).toBeNull();
+    expect(skipEvents(world)).toEqual([]);
+    const all = world.store.events.filter((event) => event.mission_id === world.id);
+    // the new outcome's one internal record: the planner's own «قياس داخلي» line (the funded skip event is gone with the hand-over), for the admin only
+    const internal = all.filter((event) => event.kind === "call" && String(event.message_ar ?? "").startsWith("قياس داخلي"));
+    expect(internal).toHaveLength(1);
+    expect(all.filter((event) => isInternalEvent(event))).toEqual([]);
+    expect(world.logs.filter((line) => /^llm_planner \S+ kind=question\b/.test(line))).toHaveLength(1);
+    const view = (list: typeof all) => customerMissionView({ mission: world.mission() as never, requestText: world.mission().request_text, events: list as never });
+    expect(view(all)).toEqual(view(all.filter((event) => !internal.includes(event))));
+  });
+  it("counter: a single proven company root still plans as today", async () => {
+    const world = await plan({ toolChoice: { options: [option({ filters: EGYPT_SOFTWARE, limit: 25, offset: 0 })] } });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.sends.map(({ endpoint }) => endpoint)).toEqual([COLUMNS, COUNT, SEARCH]);
   });
 
   it("writes no event and no log line with an empty manifest", async () => {
@@ -2297,5 +2331,30 @@ describe("D-0371: fallback tie admission + A2 size provenance (T1–T7)", () => 
     const stored = await readRequestedConditions(world.store, world.id);
     expect(stored.find((c) => c.key === "company_size")).toMatchObject({ said: "أقل من ٥٠ أو أكتر من ٢٠٠ موظف", said_values: ["1 to 10", "11 to 50", "201 to 500"] });
     expect(sizeAskOf(stored, [request])).toBeNull();
+  });
+});
+
+describe("DT-20261205-size-one-pr D-0468 r4a: the planner's own measured card may price fewer than the confirmed count, never more", () => {
+  const filters = { headquarters_countries: ["Egypt", "Saudi Arabia"] };
+  const request = "عايز ٢٥ شركة في مصر والسعودية";
+  const short = () => page([company(0)], false);
+  const accepted = { decision: "plan", understanding_ar: "شركات", accepts_available: true, steps: [{ key: "companies", title_ar: "الشركات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 } }] };
+  it("(d) counter: before the customer accepts, the short source gets the existing shortfall question, never a count re-ask", async () => {
+    const first = await plan({ filters, request, store: createMemoryStore(), sample: short });
+    expect(first.mission().status).toBe("needs_input");
+    expect(first.mission().question_ar).toBe("تحب نسلّمك الموجود، ولا نوسّع البحث؟");
+  });
+  it("(b)(c)(d) after the accept: plan_ready (no count loop); the card says asked 25, the source has 2; price and reserve from the 2", async () => {
+    const store = createMemoryStore();
+    const first = await plan({ filters, request, store, sample: short });
+    const offered = (first.mission().plan_public as { question_options: string[] }).question_options;
+    const world = await plan({ filters, request, store, costs: first.costs, answer: offered[1], sample: () => page([company(0), company(1, { company_hq_country: "Saudi Arabia" })], false), understanding: accepted });
+    const m = world.mission();
+    expect(m.status).toBe("plan_ready");
+    const card = m.plan as { stages: Array<{ planned_rows: number }>; price: { reservePoints: number }; assumptions_ar?: string[] };
+    expect(card.stages[0].planned_rows).toBe(2);
+    expect(card.assumptions_ar).toContain(acceptedAvailableAr(25, "الشركات", 2));
+    expect(m.reserved_points).toBe(card.price.reservePoints);
+    expect((card.price as unknown as { deliveredRows: number }).deliveredRows).toBe(2);
   });
 });

@@ -1,3 +1,5 @@
+import { countProofForWorld, seedCountConfirmation } from "./helpers/countSeed";
+import type { CountProof } from "../src/lib/agentMission/countEvidence";
 import { describe, expect, it, vi } from "vitest";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
@@ -100,6 +102,7 @@ async function runReplay(opts: {
   callHandler: (o: TregCallOptions) => Promise<TregCallResult>;
   steps: Parameters<typeof createFakeDriver>[0];
   withWebEmpty?: boolean;
+  countProof?: CountProof | null;
 }) {
   const store = createMemoryStore();
   const money = fakeMoneyClient();
@@ -112,6 +115,9 @@ async function runReplay(opts: {
     ...(opts.answerText ? { answer_text: opts.answerText } : {}),
   });
   store.missions.set(m.id, m);
+  // DT-20261205-size-one-pr (D-0468): the world starts from the count the customer confirmed (its subject is not the count)
+  const proof = opts.countProof === undefined ? countProofForWorld(opts.requestText, opts.understanding) : opts.countProof;
+  if (proof) await seedCountConfirmation(store, m.id, m.request_text, proof);
   const logs: string[] = [];
   const call = vi.fn(opts.callHandler);
   const web = opts.withWebEmpty
@@ -223,6 +229,8 @@ describe("DT-20261119-15 Live R1 Replays & Recovery", () => {
       id: "msn_dt15_case2",
       requestText: "عايز 100 شركة ومدير كل شركة بالإيميل والتليفون",
       answerText: "مصر - شركات برمجيات - نبدأ بـ 10",
+      // DT-20261205-size-one-pr (D-0468): the customer's answer «نبدأ بـ 10» is the confirmed count, with one manager per company
+      countProof: { companies: 10, per_company: 1 },
       withWebEmpty: true,
       understanding: {
         decision: "plan",

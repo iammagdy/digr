@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { seedCountConfirmation } from "./helpers/countSeed";
+import { ABSENT_COUNT_PROPOSAL } from "../src/lib/agentMission/countEvidence";
 import { assertReplayInvariants, readWorkbook, replay, type ReplayResult } from "./helpers/agentReplay";
 import { callIds, tregResult, type Results } from "./helpers/agentFakeWorld";
 import { aboutWords, firstOutputId } from "./helpers/agentRelevance";
@@ -382,6 +384,8 @@ describe("the planning budget of a dear platform: sized by code from the sources
         },
         costUsd: 0,
       });
+    // DT-20261205-size-one-pr (D-0468): the hand-over has a company search root; the customer already tapped the proposed count (the subject here is the budget)
+      await seedCountConfirmation(store, "msn_f", store.missions.get("msn_f")!.request_text, { companies: ABSENT_COUNT_PROPOSAL });
     }
     await runPlanning(deps, store.missions.get("msn_f")!);
     const results = driver.results.filter((x) => x.tool === "treg_call").map((x) => (x.result as { ok?: boolean; refused?: string }));

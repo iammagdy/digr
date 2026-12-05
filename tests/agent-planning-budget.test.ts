@@ -6,6 +6,7 @@ import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { NOT_ADMIN, USER_ID, fakeRecorder, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { customerMissionView } from "../src/lib/agentMission/customerView";
+import { seedCountConfirmation } from "./helpers/countSeed";
 
 vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempted"); });
 const DEAR = "anyapi.facebook.search_posts"; // 0.06606 USD a call: above 0.05, below 0.10
@@ -13,6 +14,8 @@ const DEAR = "anyapi.facebook.search_posts"; // 0.06606 USD a call: above 0.05, 
 async function planWith(request: string, multi: boolean) {
   const store = createMemoryStore();
   store.missions.set("msn_b1", newMission({ id: "msn_b1", user_id: USER_ID, request_text: request, status: "planning" }));
+  // DT-20261205-size-one-pr (D-0468): the planner's companies step needs a confirmed count (not this test's subject)
+  await seedCountConfirmation(store, "msn_b1", request, { companies: 20, ...(multi ? { per_company: 2 } : {}) });
   const rec = fakeRecorder();
   const call = vi.fn(async () => tregResult({ output: { data: { items: [{ id: "p1", text: "x", url: "https://f.example/1" }] } } }, 0.06606));
   const driver = createFakeDriver([{ tool: "treg_call", args: { endpoint_id: DEAR, params: { query: "غذاء" }, why: "the only source with the post fields in its description" } }], { stopAfterTerminal: false });

@@ -7,14 +7,17 @@ import { LLM_PLANNER_MODEL } from "../agent/src/llmPlanner/run";
 import {
   CAPS, ModelCapError, ORACLE, admittedModelFetch, campaignExitCode, runReplayCli, evaluate, fakeProvider, newLedger, priorSpendUsd, replayOne, runCampaign, sendBoundUsd, startRun, type OracleRun,
 } from "../scripts/capabilities/replay-funded-planning";
+import { countProofFromWords } from "./helpers/countSeed";
+/** DT-20261205-size-one-pr (D-0468): the run starts from the count its own words state, confirmed by the customer (2 people per company when people are asked). */
+const confirmedRun = <T extends { request: string }>(run: T): T & { countProof?: { companies: number; per_company?: number } } => { const p = countProofFromWords(run.request); return p ? { ...run, countProof: { per_company: 2, ...p } } : run; };
 
 /**
  * THE REPLAY HARNESS ITSELF (PR-4, D-0294/D-0295), offline: the production adapter talks to a fake model transport, the provider is the harness's
  * fake. Nothing leaves the process.
  */
 const KEY = "sk-test-NEVER-WRITTEN-0123456789";
-const R1 = ORACLE.find((run) => run.id === "R1")!;
-const R10 = ORACLE.find((run) => run.id === "R10")!;
+const R1 = confirmedRun(ORACLE.find((run) => run.id === "R1")!);
+const R10 = confirmedRun(ORACLE.find((run) => run.id === "R10")!);
 const EGYPT = { headquarters_countries: ["Egypt"], industries: ["Software Development"] };
 
 interface ModelScript { understanding: unknown; toolChoice?: unknown; usage?: unknown; count?: number | null; status?: number }
@@ -373,7 +376,7 @@ describe("D-0327: the shipped oracle sends the size requests and the revenue-wit
     for (const id of ["R8", "R9", "R13", "R14"]) expect(ORACLE.find((r) => r.id === id)!.expect.kind, id).toBe("funded");
   });
   it("the exact live wording (R12) replayed with a model that maps the size → passes as a hand-over with 0 funded sends", async () => {
-    const R1shipped = ORACLE.find((r) => r.id === "R12")!;
+    const R1shipped = confirmedRun(ORACLE.find((r) => r.id === "R12")!);
     const { model, ledger } = modelOf({ understanding: companies, toolChoice: choice({ ...EGYPT, company_size: ["51 to 200"] }) });
     const record = await replayOne(R1shipped, model, ledger);
     expect(record.verdict).toEqual({ pass: true, failures: [] });

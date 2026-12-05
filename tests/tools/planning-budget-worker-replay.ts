@@ -10,6 +10,7 @@ import { createMemoryStore, newMission, type MemoryStore } from "../../agent/src
 import type { PlannerModel } from "../../agent/src/llmPlanner/planner";
 import { resolveModels } from "../../agent/src/modelConfig";
 import { runPlanning, type RunnerDeps } from "../../agent/src/runMission";
+import { countProofForWorld, seedCountConfirmation } from "../helpers/countSeed";
 import type { CallRow } from "../../agent/src/types";
 import { settlementCharge } from "../../src/lib/agentMission/price";
 import { modelPlanningForTests, setModelPlanningForTests } from "../../src/lib/agentMission/testSeam";
@@ -274,6 +275,8 @@ export async function runWorkerReplay(spec: ReplayCase, { qa, catalog, turnLimit
   if (!request) throw new Error(`No request in fixture ${spec.id}`);
   const mission = newMission({ id: spec.id, user_id: "replay-user", status: "planning", request_text: request });
   const store = createMemoryStore([mission]);
+  // DT-20261205-size-one-pr (D-0468): these worlds are not about the count: they start from the count the customer confirmed (the words' own, else the planner's default; the one person per company these worlds price)
+  await seedCountConfirmation(store, spec.id, request, { per_company: 1, ...(countProofForWorld(request) ?? { companies: 20 }) });
   if (spec.world === "measured") for (const row of measuredCalls(Date.now())) await store.addCall(row);
   const rec = inMemoryRecorder();
   const failure: string[] = [];

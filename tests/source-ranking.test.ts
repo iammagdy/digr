@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { seedCountConfirmation } from "./helpers/countSeed";
+import { ABSENT_COUNT_PROPOSAL } from "../src/lib/agentMission/countEvidence";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { rankedCandidates } from "../src/lib/agentMission/candidates";
 import { classifyFailure, cheaperAlternatives, expectedCost, SOURCE_DEMOTE_FACTOR, SOURCE_HEALTH_WINDOW_MS, rankEndpoints, sourceHealth, statsFromCalls, type RecordedCallFact } from "../src/lib/agentMission/sourceRanking";
@@ -203,6 +205,8 @@ const plan = async (steps: FakeStep[], answers: TregCallResult[], request = "ه�
   const deps = t.deps(driver);
   if (understanding) {
     deps.plannerModel = async () => ({ input: { ...understanding, decision: "plan", understanding_ar: "جمع البيانات المطلوبة." }, costUsd: 0 });
+    // DT-20261205-size-one-pr (D-0468): the hand-over has a company search root; the customer already tapped the proposed count (the subject here is the budget)
+    await seedCountConfirmation(t.store, "msn_x", request, { companies: ABSENT_COUNT_PROPOSAL });
   }
   await runPlanning(deps, t.store.missions.get("msn_x")!);
   return { ...t, driver, results: driver.results.filter((r) => r.tool === "treg_call").map((r) => r.result as Record<string, any>) };

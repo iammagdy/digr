@@ -12,6 +12,8 @@ const catalog = loadTregCatalog();
 /** The REAL understanding answer of the live run that picked the map search for a plain company request (campaign 2, R1; verbatim). */
 const MAPS_UNDERSTANDING = JSON.parse(readFileSync(new URL("./fixtures/route-card/r1-understanding-maps.json", import.meta.url), "utf8")) as Record<string, any>;
 const REQUEST = "عايز ٢٥ شركة برمجيات في مصر";
+// DT-20261205-size-one-pr (D-0468): the route worlds start from a confirmed count (the count gate runs after the route check; its own suites test it)
+const CONFIRMED_25 = { words: [REQUEST], request: REQUEST, countConfirmed: { companies: 25, per_company: null }, countRequestText: REQUEST };
 
 /** What a model writes for the kind and the conditions of the live request (English terms; the model's output, not code's). */
 const TERMS_COMPANIES = { kind: ["company", "business", "organization"], conditions: [{ name: "industry", synonyms: ["sector", "category", "keyword"] }, { name: "country", synonyms: ["location", "region", "nation"] }] };
@@ -42,7 +44,7 @@ const routeLines = (logs: string[]) => logs.filter((l) => l.startsWith("llm_plan
 describe("ROUTE CHECK v2 — the offer is DERIVED from the catalog and the model's terms; the model decides; the choice is logged", () => {
   it("A1 (the live failure, verbatim real understanding): terms → the catalog offers routes → the model chooses the first → the step is on the offered route and the request is handed to the company path", async () => {
     const w = world({ terms: TERMS_COMPANIES, route: OFFERED });
-    const r = await planWithLlm({ words: [REQUEST], request: REQUEST }, w.deps);
+    const r = await planWithLlm(CONFIRMED_25, w.deps);
     expect(r).toMatchObject({ kind: "cannot", detail: "handed_over" });
     const step = (r as any).understanding.steps[0];
     expect([step.platform, step.capability]).not.toEqual(["google", "google.serp.maps"]);
@@ -145,7 +147,7 @@ describe("ROUTE CHECK v2 — the offer is DERIVED from the catalog and the model
     const tiedOffers = routeOffersFor(catalog, NOT_ADMIN, { platform: "google", capability: "google.serp.maps" }, tiedTerms);
     expect(tiedOffers[0]).toEqual({ platform: "companies", capability: "companies.search" });
     const wTie = world({ understanding: MAPS_UNDERSTANDING, terms: tiedTerms, route: OFFERED });
-    const rTie = await planWithLlm({ words: [REQUEST], request: REQUEST }, wTie.deps);
+    const rTie = await planWithLlm(CONFIRMED_25, wTie.deps);
     expect(rTie).toMatchObject({ kind: "cannot", detail: "handed_over" });
     expect((rTie as any).understanding.steps[0].capability).toBe("companies.search");
 

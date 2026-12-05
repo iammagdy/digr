@@ -100,9 +100,10 @@ import { cardsWithDiscovery, chainCheckerFor, discoveryActive, modelSelector } f
 import { promisedTotalOf } from "../../src/lib/agentMission/promisedNumbers";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";
 import { publicPlanOf } from "../../src/lib/agentMission/overLimit";
-import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, llmPlannerOn, runLlmPlanning } from "./llmPlanner/run";
+import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, llmPlannerOn, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
+import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
-import type { Understanding } from "./llmPlanner/planner";
+import { workerCountAsk, type Understanding } from "./llmPlanner/planner";
 import { CONTACT_ROW_CONCURRENCY, runContactEnrichment } from "./engine/contacts";
 import { runNamesStep } from "./namesAr";
 
@@ -839,6 +840,46 @@ async function endPlanningUnserved(deps: RunnerDeps, mission: MissionRecord, err
   await tell(deps, mission, null, "failed", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
 }
 
+/** DT-20261205-size-one-pr (D-0468): a count turn that stops the planning: the count question (no card, nothing held), or the honest end past the question cap (0 points). */
+async function stopForCount(deps: RunnerDeps, mission: MissionRecord, turn: Exclude<CountTurn, { kind: "go" }>, extra: { planning_llm_usd?: number } = {}): Promise<void> {
+  const { store } = deps;
+  if (turn.kind === "ask") {
+    await store.updateMission(mission.id, { ...extra, ...clear, status: "needs_input", plan: null, question_ar: turn.ask.question_ar, plan_public: { question_options: turn.ask.options_ar } as any });
+    await store.addEvent(mission.id, { kind: "question", message_ar: turn.ask.question_ar });
+    return;
+  }
+  await store.updateMission(mission.id, { ...extra, ...clear, status: "unserved", plan: null, summary_ar: turn.text });
+  await store.addEvent(mission.id, { kind: "result", message_ar: turn.text });
+  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+}
+
+/**
+ * D-0468 1/4: THE PUBLICATION CHECK of every plan that reaches the card (the planner's, the recovery's, the legacy and the code-built ones): a plan whose root lists companies (trusted catalog identity) is published
+ * only when its companies (and the people of each company) equal the proof; otherwise null is never published and the worker asks the count instead.
+ */
+function countIssueOfPlan(plan: { stages: ReadonlyArray<{ key: string; parent_key: string | null; planned_rows: number; per_parent_rows?: number; endpoint_id: string; title_ar: string; role_preference?: unknown }> }, proof: CountProof | null, catalog: TregCatalog, options: Parameters<typeof countPublicationIssue>[4] = {}): ReturnType<typeof countPublicationIssue> {
+  const byKey = new Map(plan.stages.map((st) => [st.key, st]));
+  return countPublicationIssue(plan.stages, proof, (id) => isCompanyListEntry(catalog.byId.get(id)), (st) => {
+    const full = byKey.get(st.key);
+    return isPeopleStage({ parent_key: st.parent_key, title_ar: full?.title_ar ?? "", ...(full?.role_preference ? { role_preference: full.role_preference } : {}), capability: st.endpoint_id ? catalog.byId.get(st.endpoint_id)?.capability ?? null : null });
+  }, options);
+}
+
+/** The worker's own count question (D-0468 1): from the customer's stored typed words only (never the rewrite), with every number offered and nothing accepted; past the cap, the honest end. */
+async function askCountNow(deps: RunnerDeps, mission: MissionRecord, a: { catalog: TregCatalog; understanding: Understanding | null; peopleWanted: boolean; proof: CountProof | null; reason: string }, extra: { planning_llm_usd?: number } = {}): Promise<void> {
+  const words = deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
+  const said = [...(words?.current ?? []), ...(typeof mission.answer_text === "string" && mission.answer_text.trim() !== "" ? [mission.answer_text] : [])].filter((w) => typeof w === "string" && w.trim() !== "");
+  const ask = workerCountAsk({ said, storedSizeSaid: await storedSizeSaidOf(deps.store, mission.id), requestText: mission.request_text, catalog: a.catalog, understanding: a.understanding, peopleWanted: a.peopleWanted, proof: a.proof });
+  deps.log?.(`count_unproven ${mission.id} ${a.reason}`);
+  await deps.store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: عدد الشركات لم يتأكد، فسُئل العميل قبل أي خطة.", counts: { adm_flag: 0, count_unproven: 1 } }).catch(() => undefined);
+  await stopForCount(deps, mission, await recordCountQuestion(deps.store, mission.id, ask), extra);
+}
+
+const planHasCompanyPeople = (plan: { stages: ReadonlyArray<{ key: string; parent_key: string | null; endpoint_id: string }> }, catalog: TregCatalog): boolean => {
+  const roots = plan.stages.filter((st) => !st.parent_key && isCompanyListEntry(catalog.byId.get(st.endpoint_id))).map((st) => st.key);
+  return plan.stages.some((st) => st.parent_key !== null && roots.includes(st.parent_key) && isPeopleStage({ parent_key: st.parent_key, title_ar: (st as { title_ar?: string }).title_ar ?? "", capability: catalog.byId.get(st.endpoint_id)?.capability ?? null }));
+};
+
 export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
   // ROUND 62: with the spend gate on, this mission's direct model requests (review.ts) are gated; off: deps unchanged
   deps = withMissionSpendGate(deps, mission.id);
@@ -889,6 +930,12 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const state = newRunState(await lastOut(store, mission.id));
   const pricingSettings = normalizeMissionPricingSettings(settings[MISSION_PRICING_SETTING_KEY]);
   let recoveryChoiceUnpicked = false;
+  // DT-20261205-size-one-pr (D-0468 3): the answer to our count question is read FIRST (before any send or model call); the proof lives for this run and keys every planning gateway
+  const countCatalog = deps.catalog;
+  const countTurn = await settleCountAnswer(store, mission);
+  if (countTurn.kind !== "go") { await stopForCount(deps, mission, countTurn); return; }
+  let countProof: CountProof | null = countTurn.proof;
+  const countProofNow = (): CountProof | null => countProof;
   // DT-20261128-treg-company-tools PR-5 (D-0306 B6, D-0308 R2): THE ANSWER TO THE CLOSED QUESTION of an earlier run. Only an answer whose normalized text equals one stored option selects it; the question is used once.
   {
     const choice = mission.answer_text ? await readRecoveryChoice(store, mission.id) : null;
@@ -902,10 +949,13 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       return;
     }
     if (choice && picked?.kind === "deliver" && picked.callId && picked.noteAr) {
-      const pickedGateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(0), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
-      const pickedCtx: ToolContext = { phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
+      const pickedGateway = createGateway({ countProof: countProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(0), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
+      const pickedCtx: ToolContext = { countProof, phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
       const rec = await recoverCompanyPeoplePlan(pickedCtx, deps.log);
       if (rec.kind === "plan" && pickedCtx.state.proposedPlan) {
+        // D-0468 1: the recovery's card is published only with a proven count
+        const issue = countIssueOfPlan(pickedCtx.state.proposedPlan, countProof, countCatalog);
+        if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: null, peopleWanted: planHasCompanyPeople(pickedCtx.state.proposedPlan, countCatalog), proof: countProof, reason: `recovery_${issue}` }); return; }
         let plan = await withCustomerExclusion({ plan: pickedCtx.state.proposedPlan, mission, store, settings, read: deps.readMissionExclusion });
         const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
         plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
@@ -913,6 +963,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
         return;
       }
+      if (pickedCtx.state.countUnproven) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: null, peopleWanted: false, proof: countProof, reason: "recovery_refused" }); return; }
       // never a card without the chosen call's conditions: the same closed question again
       await askRecoveryChoice(store, mission, choice);
       return;
@@ -934,11 +985,11 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     let r: Awaited<ReturnType<typeof runLlmPlanning>> | null = null;
     try {
       // its own planning budget (the cap of every planning), not the word-sized stage reserves of the earlier paths: the model decides the steps
-      const llmGateway = createGateway({ maxSamplesPerSource: LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(AGENT_PLANNING_BUDGET_CAP_USD), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
+      const llmGateway = createGateway({ countProof: countProofNow, maxSamplesPerSource: LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(AGENT_PLANNING_BUDGET_CAP_USD), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
       r = await runLlmPlanning({ mission, store, gateway: llmGateway, ...(webForBudget ? {
         webAvailable,
         createWebForUnderstanding: (u: Understanding) => webForBudget(providerExposure.budget(webPlanningCeilingUsd(u, budgetContext))),
-      } : {}), catalog: deps.catalog, access, model: deps.plannerModel, words, pricingSettings,
+      } : {}), catalog: deps.catalog, access, model: deps.plannerModel, words, pricingSettings, countProof, onCountProof: (p: CountProof, scope?: "companies") => { countProof = scope && p.per_company === undefined ? { ...p, scope } : p; },
         ...(deps.engine !== false && getValidatedAdditions().byId.size > 0 ? {
           fundedCaller: (schedule: FundedSchedule) => {
             providerExposure.enableFunded();
@@ -1003,6 +1054,11 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
           return;
         }
       }
+      {
+        // the planner's own card: a company list it measured shorter than the proof is priced at what the source holds (never more than proven)
+        const issue = countIssueOfPlan(plan, countProof, countCatalog, { measuredShort: plan.compiled?.by === "compiler", quantity: plan.quantity ?? null });
+        if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: r.understanding, peopleWanted: planHasCompanyPeople(plan, countCatalog), proof: countProof, reason: `planner_${issue}` }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) }); return; }
+      }
       await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
@@ -1015,6 +1071,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     if (r.detail !== "handed_over") {
       const customerText = "تعذّر تجهيز الخطة الآن ولم يُخصم منك شيء. ابعت طلبك تاني بعد شوية.";
+      if (r.detail === "count_unconfirmed") { await stopForCount(deps, mission, { kind: "terminal", text: r.reason_ar }, { planning_llm_usd: llmUsd }); return; }
       const sentence = r.reason_ar && r.reason_ar.trim() !== "" ? `${r.reason_ar.trim().replace(/[.،\s]*$/u, ".")} لم يُخصم منك شيء.` : customerText;
       await store.updateMission(mission.id, { planning_llm_usd: llmUsd, ...clear, status: "unserved", summary_ar: sentence });
       await store.addEvent(mission.id, { kind: "result", message_ar: sentence });
@@ -1048,7 +1105,10 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const budget = providerExposure.budget(budgetFacts.budgetUsd);
   const childReserves = budgetFacts.stages.filter((stage) => stage.role === "child").map((stage) => stage.reserveUsd);
   deps.log?.(`planning_budget ${mission.id} base=${budgetFacts.baseUsd} budget=${budgetFacts.budgetUsd} cap=${budgetFacts.capUsd} stages=${budgetFacts.stages.map((s) => `${s.role}:${s.sourceId ?? "none"}:${s.callUsd.toFixed(5)}:reserve=${s.reserveUsd}`).join("|")}`);
-  const gateway = createGateway({ store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, stageBudget: { stages: budgetFacts.stages.length, budgetUsd: budgetFacts.budgetUsd, reservesUsd: childReserves.length > 0 ? childReserves : [0] }, ...spendGateOf(deps, mission.id) });
+  // Gate 2 r2 P0-2 (no text reading): a legacy company send accepts a proof only when its stored scope says companies only, or when it carries the whole pair; an unknown scope (every proof stored before the
+  // scope existed, or a question asked with no structured understanding) fails closed: the company send is refused before transport and the run ends with the count question
+  const legacyCountProofNow = (): CountProof | null => (countProof !== null && (countProof.per_company !== undefined || countProof.scope === "companies") ? countProof : null);
+  const gateway = createGateway({ countProof: legacyCountProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, stageBudget: { stages: budgetFacts.stages.length, budgetUsd: budgetFacts.budgetUsd, reservesUsd: childReserves.length > 0 ? childReserves : [0] }, ...spendGateOf(deps, mission.id) });
   const web = webForBudget?.(budget);
   // THE REDESIGN FLAGS (S1 item 0.1): read once at the start of the run; every one is off unless the owner switched it
   const redesign = { flags: readRedesignFlags(settings), isTest: await accountIsTest(store, mission.user_id), platformFlags: readPlatformFlagsOf(settings), platform: buildRequestContract(mission.request_text, mission.answer_text, { semantic }).platform };
@@ -1177,7 +1237,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // DT-20261205-thinking-line-fix: a marked live line written through this store tells the run's quiet clock that the card's headline changed (an unmarked event does not; the same rule as customerView.ts discoveryLine)
   let activeWatch: ThinkingWatch | null = null;
   const observedStore = observeVisibleLines(store, () => activeWatch?.noteVisible());
-  const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store: observedStore, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
+  const ctx: ToolContext = { countProof, ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store: observedStore, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
   if (socialRedesignActive(ctx) && !mission.answer_text) {
@@ -1355,7 +1415,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   }
   // STAGE 3, PART A (docs/STAGE-3.md S3): a companies and decision-makers request is planned BY CODE (stage3/b2bPlanning.ts, verified cards only, priced by the existing function, no read, no model) only when
   // DIGER_STAGE3_COMPANIES is on for this account; the helper reads the flag first and gives null when it is off (unset: always), so the planning below is exactly today's. A request it does not plan keeps today's path.
-  const b2b = compiled ? null : planCompaniesByCodeIfOn({ requestText: askedTextOf(mission), isTestAccount: redesign.isTest, catalog: deps.catalog, access, stats: sourceStats, now: planningNow, pricingSettings });
+  const b2b = compiled ? null : planCompaniesByCodeIfOn({ counts: countProof, requestText: askedTextOf(mission), isTestAccount: redesign.isTest, catalog: deps.catalog, access, stats: sourceStats, now: planningNow, pricingSettings });
   if (b2b && !(b2b.ok === false && b2b.reason === "not_b2b")) {
     await store.addEvent(mission.id, { kind: "call", message_ar: b2b.ok ? "قياس داخلي: خطة شركات مبنية بالكود." : "قياس داخلي: لم تُبنَ خطة الشركات بالكود، فبقيت الطريقة الحالية.", counts: { b2b_compiled: b2b.ok ? 1 : 0 } }).catch(() => undefined);
     if (b2b.ok) state.proposedPlan = b2b.plan;
@@ -1365,7 +1425,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // A RUN THAT ENDED WITH NO PLAN, NO QUESTION AND NO ENDING while the sources gave it real rows (live 2026-10-29: Facebook videos, after the customer answered the question, the planner tried two unavailable web searches and stopped): it is asked once more, told to
   // build the plan from what it holds. Never a limit of ours: the run's stop was a plain end, with no budget, turn or time limit reached.
   // D-0371 A3: once the run holds a size fallback plan, no nudge turn is spent: the fallback is used at once below
-  for (let nudge = 0; nudge < AGENT_PLANNING_NUDGES_MAX && !state.sizeFallbackPlan && endedSilently(output, state); nudge += 1) {
+  for (let nudge = 0; nudge < AGENT_PLANNING_NUDGES_MAX && !state.countStopped && !state.sizeFallbackPlan && endedSilently(output, state); nudge += 1) {
     llmBase += output.llmCostUsd;
     const fresh = await store.listCalls(mission.id);
     if (!fresh.some((c) => (c.phase ?? "planning") === "planning" && c.status === "ok" && Number(c.rows_returned ?? 0) > 0)) break;
@@ -1381,6 +1441,11 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   }
   const llm = Number(llmBase + output.llmCostUsd);
   const base = { planning_llm_usd: Number(llm.toFixed(6)), ...clear };
+  // Gate 2 r2 P0-3: a count_unconfirmed stop wins over everything: no kept size fallback, no requeue, no recovery, no card; the count question at once, nothing held
+  if (state.countStopped) {
+    await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: Boolean(understoodPeople), proof: countProof, reason: "count_stop" }, { planning_llm_usd: base.planning_llm_usd });
+    return;
+  }
   if (output.stop === "memory" && !state.proposedPlan && !state.question && !state.finish && await requeue(deps, mission, "queued", { planning_llm_usd: base.planning_llm_usd }, "memory")) return;
   // a deploy restarted the worker while the planning ran (its model process ended with SIGTERM, exit code 143): the planning starts again on the next worker, it is never answered as «a limit of ours»
   if (endedByRestart(output) && !state.proposedPlan && !state.question && !state.finish && await requeue(deps, mission, "queued", { planning_llm_usd: base.planning_llm_usd }, "restart")) return;
@@ -1412,6 +1477,15 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
   }
 
+  // D-0468 1/4: no card without a proven count (the legacy model path, the size fallback, the recovery, the code-built plans): the count question instead, nothing held
+  if (state.proposedPlan || (state.countUnproven && !state.question)) {
+    // D-0468 r4b: the model's own proposal may stand below the proof with its source-shortage reason (the plan's quantity); the recovery and code-built cards stay strictly equal
+    const issue = state.proposedPlan ? countIssueOfPlan(state.proposedPlan, countProof, countCatalog, { quantity: state.proposedPlan.quantity ?? null }) : "no_proof";
+    if (issue) {
+      await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: state.proposedPlan ? planHasCompanyPeople(state.proposedPlan, countCatalog) : Boolean(understoodPeople), proof: countProof, reason: `${state.proposedPlan ? (compiled ? "compiled" : b2b?.ok ? "b2b" : "legacy") : "refused_send"}_${issue}` }, { planning_llm_usd: base.planning_llm_usd });
+      return;
+    }
+  }
   if (state.proposedPlan) {
     // THE CARD HOLDS THE FINAL PRICE (S1 live findings fix 3, redesigned mode only): a stored price that is not the one pricing function's number over the final stages is replaced before the card exists
     let plan = state.proposedPlan;
