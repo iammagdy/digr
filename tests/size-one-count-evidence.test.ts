@@ -87,7 +87,22 @@ describe("D-0468 3: typed replies", () => {
   });
   it("B17: one typed number answers the company question", () => {
     expect(confirmFromAnswer(companyQ, "٣٠")).toEqual({ kind: "confirmed", companies: 30, per_company: null });
-    expect(confirmFromAnswer(companyQ, "٣٠ شركة برمجيات")).toEqual({ kind: "confirmed", companies: 30, per_company: null });
+  });
+  it("D-0468 fix 1 (P0-1) must-pass: our printed shapes confirm, each slot on its own", () => {
+    expect(confirmFromAnswer(companyQ, "٢٠")).toEqual({ kind: "confirmed", companies: 20, per_company: null });
+    expect(confirmFromAnswer(companyQ, "٢٠ شركة")).toEqual({ kind: "confirmed", companies: 20, per_company: null });
+    expect(confirmFromAnswer(companyQ, " ٢٠ شركات. ")).toEqual({ kind: "confirmed", companies: 20, per_company: null });
+    expect(confirmFromAnswer(combinedOpen, "٢٠ شركة و٣ من كل شركة")).toEqual({ kind: "confirmed", companies: 20, per_company: 3 });
+    expect(confirmFromAnswer(combinedOpen, "٢٠ شركة، ٣ مديرين من كل شركة")).toEqual({ kind: "confirmed", companies: 20, per_company: 3 });
+  });
+  it("D-0468 fix 1 (P0-1) counters: extra words, a negation, a size or a range confirm nothing (asked again)", () => {
+    expect(confirmFromAnswer(companyQ, "مش ٢٠ شركة")).toEqual({ kind: "none" });
+    expect(confirmFromAnswer(companyQ, "٣٠ شركة برمجيات")).toEqual({ kind: "none" });
+    expect(confirmFromAnswer(companyQ, "٢٠ شركة لا")).toEqual({ kind: "none" });
+    expect(confirmFromAnswer(combinedOpen, "بحد أقصى ٢٠ موظف، و٣ مديرين من كل شركة")).toEqual({ kind: "none" });
+    expect(confirmFromAnswer(combinedOpen, "مش ٢٠ شركة و٣ مديرين من كل شركة")).toEqual({ kind: "none" });
+    expect(confirmFromAnswer(combinedOpen, "٢٠ شركة و٣ موظف من كل شركة")).toEqual({ kind: "none" });
+    expect(confirmFromAnswer(combinedOpen, "٢٠ شركة و٣ مديرين من كل شركة بحد أقصى")).toEqual({ kind: "none" });
   });
   it("B16: «١٠٠ موظف» to the company question confirms nothing", () => {
     expect(confirmFromAnswer(companyQ, "١٠٠ موظف")).toEqual({ kind: "none" });

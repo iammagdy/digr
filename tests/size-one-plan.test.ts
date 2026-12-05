@@ -54,6 +54,31 @@ describe("the proof prices the company root and its people (A15 old path)", () =
     expect([c.planned_rows, p.per_parent_rows, p.planned_rows]).toEqual([4, 3, 12]);
     expect(r.plan.quantity).toMatchObject({ requested: 10, target: 4, stage_key: "companies", reason_ar: "الشركات المطابقة قليلة في المصدر" });
   });
+  describe("D-0468 fix 1 (P0-3): the model's own proposal below the proof with no reason → the count question, never scaled up", () => {
+    const lookupShort = () => lookupOf({ companyCount: 10, confirmedPerCompany: 3, companyShortAllowed: true });
+    it.each([
+      ["omitted", {}],
+      ["null", { target_reason_ar: null }],
+      ["empty", { target_reason_ar: "" }],
+      ["blank", { target_reason_ar: "   " }],
+    ])("4×3 with the reason %s → countUnconfirmed (no priced plan, no over-cap plan)", (_name, reason) => {
+      const r = validateAndPricePlan(plan([{ ...companiesStage(4), ...reason }, peopleStage(3, 12)]), lookupShort());
+      expect(r).toMatchObject({ ok: false, countUnconfirmed: true, countShortUnreasoned: true });
+      expect("plan" in r).toBe(false);
+      expect("overCapPlan" in r && r.overCapPlan !== undefined).toBe(false);
+    });
+    it("counter: a proposal EQUAL to the proof with no reason plans as today (10 + 30)", () => {
+      const r = validateAndPricePlan(plan([companiesStage(10), peopleStage(3, 30)]), lookupShort());
+      if (!r.ok) throw new Error(r.issues.join("; "));
+      expect(r.plan.stages.map((s) => s.planned_rows)).toEqual([10, 30]);
+    });
+    it("counter: 4×3 WITH a reason → 4 + 12 and the reason on the plan", () => {
+      const r = validateAndPricePlan(plan([{ ...companiesStage(4), target_reason_ar: "الشركات المطابقة قليلة في المصدر" }, peopleStage(3, 12)]), lookupShort());
+      if (!r.ok) throw new Error(r.issues.join("; "));
+      expect(r.plan.stages.map((s) => s.planned_rows)).toEqual([4, 12]);
+      expect(r.plan.quantity?.reason_ar).toBe("الشركات المطابقة قليلة في المصدر");
+    });
+  });
   it("r4b: the same proposal from a code-built / recovery path (no companyShortAllowed) stays strictly equal: priced at the proven 10", () => {
     const short = { ...companiesStage(4), target_reason_ar: "الشركات المطابقة قليلة في المصدر" };
     const r = validateAndPricePlan(plan([short, peopleStage(8, 32)]), lookupOf({ companyCount: 10, confirmedPerCompany: 3 }));

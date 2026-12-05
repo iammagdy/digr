@@ -1067,6 +1067,48 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
     expect(after.updates.some((u) => u.status === "plan_ready")).toBe(false);
     expect(after.mission.question_ar).toMatch(/شركة/);
   });
+  describe("D-0468 fix 1 (P0-2): the legacy entry needs the whole pair before the first send when the request wants people per company", () => {
+    const PEOPLE_25x3 = "عايز ٢٥ شركة برمجيات في مصر و٣ مديرين من كل شركة";
+    it("counter: «25 software companies and 3 managers each», only the company proof stored, planner off → 0 transport calls; the count question for both numbers; no card, nothing held", async () => {
+      const w = await oldPath({ request: PEOPLE_25x3, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      // the transport itself: never called; the company search the model tried is recorded as refused for the count, before any send
+      expect(w.call).not.toHaveBeenCalled();
+      expect(w.sent).toEqual([]);
+      expect(w.store.calls.filter((c) => c.mission_id === w.mission.id).map((c) => c.refused_reason)).toEqual(["count_unproven"]);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.question_ar).toMatch(/من كل شركة/);
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+      expect(w.logs.some((l) => /^count_unproven \S+ refused_send_no_proof$/.test(l))).toBe(true);
+    });
+    it("must-pass: the same people request with the whole pair (25 × 3) confirmed → the legacy path sends", async () => {
+      const w = await oldPath({ request: PEOPLE_25x3, countProof: { companies: 25, per_company: 3 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      expect(w.sent).toEqual([TOMBA]);
+      expect(w.store.calls.some((c) => c.refused_reason === "count_unproven")).toBe(false);
+    });
+    it("must-pass: a companies-only request with a proof of 25 sends as today", async () => {
+      const w = await oldPath({ request: WORDS_25, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      expect(w.sent).toEqual([TOMBA]);
+      expect(w.store.calls.some((c) => c.refused_reason === "count_unproven")).toBe(false);
+    });
+  });
+  describe("D-0468 fix 1 (P0-3): the model's propose_plan below the proof with no reason → the count question before any re-pricing", () => {
+    const COLS = columnsOf(["name", "اسم الشركة"], ["website", "الموقع"], ["industry", "القطاع والنشاط"], ["country", "الدولة"]);
+    const proposeShort = (rows: number, reason: Record<string, unknown>) => [
+      tombaCall(FULL_FILTERS),
+      { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const p = inputs.${callIds(r)[0]}; return p.data.companies.map((c, i) => ({ id: c.linkedin_url || String(i), name: c.name, website: c.website_url, industry: c.industry, country: c.country }));`, files: [callIds(r)[0]] }) },
+      { tool: "propose_plan", args: (r: Parameters<typeof callIds>[0]) => ({ summary_ar: "قائمة بشركات برمجيات في مصر.", stages: [{ key: "companies", title_ar: "شركات البرمجيات في مصر", endpoint_id: TOMBA, expected_rows: rows, parent_key: null, deliver: true, columns: COLS, measured_by: [callIds(r)[0]], yield_from: lastOutputId(r), ...reason }] }) },
+    ];
+    it.each([["omitted", {}], ["null", { target_reason_ar: null }], ["empty", { target_reason_ar: "" }]])("4 of the proven 25, reason %s → the count question; no card, nothing held, never priced at 25", async (_n, reason) => {
+      const w = await oldPath({ request: WORDS_25, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: proposeShort(4, reason), answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.question_ar).toMatch(/٢٥/);
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    });
+  });
   it("G6 / M14: the planner's count question past the cap → the honest end (0 points): no hand-over, no legacy run, no send", async () => {
     const store = createMemoryStore();
     const id = "msn_size_one_cap";

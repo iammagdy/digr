@@ -427,7 +427,7 @@ export interface PlanQuantity {
 
 /** A stage that promises videos (or images) whose measured page does not prove them: the planner is sent to the catalog's media sources before the card says so. */
 export interface MediaUnproven { stage_key: string; endpoint_id: string; media: MediaKind; why: "no_field" | "no_proof" }
-export type PlanCheck = { ok: true; plan: PricedPlan; mediaUnproven?: MediaUnproven[] } | { ok: false; issues: string[]; /** DT-20261205-size-one-pr (D-0468): a company list root with no proven count: the customer is asked, never the model */ countUnconfirmed?: true; overCapPlan?: PricedPlan; /** The plan passes the job limit only with fewer people per company than the default: code tries the next lower count. */ lowerImplied?: boolean };
+export type PlanCheck = { ok: true; plan: PricedPlan; mediaUnproven?: MediaUnproven[] } | { ok: false; issues: string[]; /** DT-20261205-size-one-pr (D-0468): a company list root with no proven count: the customer is asked, never the model */ countUnconfirmed?: true; /** D-0468 fix 1 (P0-3): the model's own proposal planned fewer companies than the proof with no reason */ countShortUnreasoned?: true; overCapPlan?: PricedPlan; /** The plan passes the job limit only with fewer people per company than the default: code tries the next lower count. */ lowerImplied?: boolean };
 
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const MAX_ASSUMPTIONS = 6;
@@ -829,6 +829,10 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
       const requested = boundHere.value;
       const reasonIssues = reasonIn ? [...reasonIn.issues, ...(/[0-9٠-٩]/.test(reasonIn.text) ? ["no number in the reason: the card states the numbers itself"] : [])] : [];
       const shortAllowed = boundHere !== companyBound || lookup.companyShortAllowed === true;
+      // D-0468 fix 1 (P0-3): the model's own proposal BELOW the proven companies with no source-shortage reason (omitted, null or blank) is never scaled up to the proof: the customer is asked the count, nothing is priced or held
+      if (boundHere === companyBound && lookup.companyShortAllowed === true && rowsHere < requested && (!reasonIn || reasonIn.text.trim() === "")) {
+        return { ok: false, countUnconfirmed: true, countShortUnreasoned: true, issues: ["count_unconfirmed: the plan has fewer companies than the confirmed count and no reason; finish, and the customer is asked"] };
+      }
       if (rowsHere < requested && reasonIn && reasonIssues.length === 0 && shortAllowed) quantity = { requested, stage_key: key, target: rowsHere, reason_ar: reasonIn.text, source: "request" };
       else {
         // the confirmed companies count is not lowered by a proposal (D-0468 r4a: only the planner's own measured card may price fewer): the stage is scaled to it, with no issue to send back

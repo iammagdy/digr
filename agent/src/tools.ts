@@ -1276,6 +1276,12 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         });
         const checked = validateAndPricePlan({ summary_ar: a.summary_ar, stages: stagesIn, ...(a.contacts_note_ar !== undefined ? { contacts_note_ar: a.contacts_note_ar } : {}), ...(unservedSteps !== undefined ? { unserved_steps: unservedSteps } : {}), ...(a.assumptions_ar !== undefined ? { assumptions_ar: a.assumptions_ar } : {}) }, lookup);
         if (!checked.ok && checked.countUnconfirmed) state.countUnproven = true;
+        // D-0468 fix 1 (P0-3): a proposal below the proof with no reason ends the planning with the count question (no card, nothing held; no earlier proposal stands)
+        if (!checked.ok && checked.countShortUnreasoned) {
+          state.proposedPlan = null;
+          state.terminal = true;
+          return err("the plan was not accepted: fewer companies than the confirmed count with no reason; the customer is asked the count; stop now", { issues: checked.issues });
+        }
         const candidate = checked.ok ? checked.plan : checked.overCapPlan;
         if (!candidate) {
           return rejectOrRecover("the plan was not accepted; fix these and propose again", checked.ok ? [] : checked.issues, build.inspection.peopleCandidates.length > 0);

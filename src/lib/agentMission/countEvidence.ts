@@ -239,26 +239,27 @@ export function confirmFromAnswer(entry: Pick<CountAsk, "kind" | "options_ar" | 
     if (!v) return { kind: "none" };
     return validCount(v.companies, v.per_company) ? { kind: "confirmed", companies: v.companies, per_company: v.per_company } : { kind: "invalid" };
   }
-  const nums = numbersIn(answer);
+  // D-0468 fix 1 (P0-1): a typed reply confirms only in the exact shape we printed, each slot on its own; any other word, a negation, a size or a range confirms nothing (asked again)
+  const t = foldForCount(answer).replace(/\s+/g, " ").replace(/^[\s.،,!؟?]+|[\s.،,!؟?]+$/gu, "");
+  const alt = (forms: string[]): string => forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const NUM = "(\\d{1,3}(?:[,٬]\\d{3})+|\\d+)";
+  const companyForms = alt(formsOf(COMPANY_DISPLAY_NOUN));
   if (entry.kind === "company") {
-    // exactly one number, followed by our own printed company noun or by nothing (B16: «١٠٠ موظف» is a size, never a company count)
-    if (nums.length !== 1) return { kind: "none" };
-    const t = foldForCount(answer);
-    const rest = t.slice(nums[0].end);
-    const after = rest.slice((GAP.exec(rest)?.[0] ?? "").length);
-    const noun = formsOf(COMPANY_DISPLAY_NOUN).find((f) => after.startsWith(f) && !LETTER_AFTER.test(after.slice(f.length)));
-    if (!noun && after.replace(/[\s.،,!؟?]+/gu, "") !== "") return { kind: "none" };
-    return validCount(nums[0].value) ? { kind: "confirmed", companies: nums[0].value, per_company: null } : { kind: "invalid" };
+    // a bare number, or a number and our printed company noun (B16: «١٠٠ موظف» is a size, never a company count)
+    const m = new RegExp(`^${NUM}(?: ?(?:${companyForms}))?$`, "u").exec(t);
+    if (!m) return { kind: "none" };
+    const n = valueOf(m[1]);
+    return validCount(n) ? { kind: "confirmed", companies: n, per_company: null } : { kind: "invalid" };
   }
-  if (nums.length !== 2 || !entry.person) return { kind: "none" };
-  const t = foldForCount(answer);
-  const rest = t.slice(nums[1].end);
-  const gap = GAP.exec(rest)?.[0] ?? "";
-  const after = rest.slice(gap.length);
-  const tail = foldForCount(" من كل شركة").replace(/\s+/g, " ");
-  const label = [...new Set(entry.person.forms.map(foldForCount))].sort((x, y) => y.length - x.length).find((f) => after.startsWith(f) && !LETTER_AFTER.test(after.slice(f.length)));
-  if (!label || !after.slice(label.length).replace(/\s+/g, " ").startsWith(tail)) return { kind: "none" };
-  return validCount(nums[0].value, nums[1].value) ? { kind: "confirmed", companies: nums[0].value, per_company: nums[1].value } : { kind: "invalid" };
+  if (!entry.person) return { kind: "none" };
+  // our printed pair: «N <company noun>» then «، » or «و», then «M [<the people label our question printed>] من كل شركة»
+  const personForms = alt([...new Set(entry.person.forms.map(foldForCount))].filter((f) => f.length > 0).sort((x, y) => y.length - x.length));
+  const tail = alt([foldForCount("من كل شركة")]);
+  const m = new RegExp(`^${NUM} ?(?:${companyForms})(?: ?[،,])? ?(?:و ?)?${NUM}(?: ?(?:${personForms}))? ${tail}$`, "u").exec(t);
+  if (!m) return { kind: "none" };
+  const companies = valueOf(m[1]);
+  const per = valueOf(m[2]);
+  return validCount(companies, per) ? { kind: "confirmed", companies, per_company: per } : { kind: "invalid" };
 }
 
 // ---- the proof the worker carries -----------------------------------------------------------------------------------------------------------------------

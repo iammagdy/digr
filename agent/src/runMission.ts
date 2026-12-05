@@ -1105,7 +1105,10 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const budget = providerExposure.budget(budgetFacts.budgetUsd);
   const childReserves = budgetFacts.stages.filter((stage) => stage.role === "child").map((stage) => stage.reserveUsd);
   deps.log?.(`planning_budget ${mission.id} base=${budgetFacts.baseUsd} budget=${budgetFacts.budgetUsd} cap=${budgetFacts.capUsd} stages=${budgetFacts.stages.map((s) => `${s.role}:${s.sourceId ?? "none"}:${s.callUsd.toFixed(5)}:reserve=${s.reserveUsd}`).join("|")}`);
-  const gateway = createGateway({ countProof: countProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, stageBudget: { stages: budgetFacts.stages.length, budgetUsd: budgetFacts.budgetUsd, reservesUsd: childReserves.length > 0 ? childReserves : [0] }, ...spendGateOf(deps, mission.id) });
+  // D-0468 fix 1 (P0-2): set at the legacy entry below, before the model's first call; read at every send of this gateway
+  let legacyPairNeeded = false;
+  const legacyCountProofNow = (): CountProof | null => (legacyPairNeeded && countProof !== null && countProof.per_company === undefined ? null : countProof);
+  const gateway = createGateway({ countProof: legacyCountProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget, providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, stageBudget: { stages: budgetFacts.stages.length, budgetUsd: budgetFacts.budgetUsd, reservesUsd: childReserves.length > 0 ? childReserves : [0] }, ...spendGateOf(deps, mission.id) });
   const web = webForBudget?.(budget);
   // THE REDESIGN FLAGS (S1 item 0.1): read once at the start of the run; every one is off unless the owner switched it
   const redesign = { flags: readRedesignFlags(settings), isTest: await accountIsTest(store, mission.user_id), platformFlags: readPlatformFlagsOf(settings), platform: buildRequestContract(mission.request_text, mission.answer_text, { semantic }).platform };
@@ -1226,6 +1229,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // D-0308 R3: the planner PROVED a company-only request (no people ask, no people step, no explicit per-company people number in the customer's words)
   // D-0364 R2: the customer's own retry answer («نحاول تاني») asks for the people again: company-only intent never applies on it
   const companyOnlyIntent = plannerRan && !isRecoveryRetry && companyOnlyIntentOf(plannerUnderstanding, askedTextOf(planMission));
+  // D-0468 fix 1 (P0-2): THE LEGACY ENTRY decides BEFORE its first send whether the request wants people per company (the planner's hand-over, else code's reading of the customer's per-company ask);
+  // then its gateway refuses every company send until the whole pair is proven or confirmed (D-0467): a proof of the companies alone ends this planning with the count question for both numbers
+  legacyPairNeeded = !forceCompaniesOnly && !companyOnlyIntent && (Boolean(understoodPeople) || perParentQuantities(askedTextOf(planMission)).some((q) => isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
   const capabilityPrompt = (discovery && !compiledActive && discovery.stages.length > 0 ? `\n\n${plannerCapabilitySection(discovery)}` : "") + retryGuidance;
   // D-0371 A2: the customer's size range, ONLY from the located quote of the one size condition the planner stored with its hand-over (planner off: nothing is read)
   const sizeConditions = plannerRan ? await readRequestedConditions(store, mission.id) : [];
@@ -1474,7 +1480,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     // D-0468 r4b: the model's own proposal may stand below the proof with its source-shortage reason (the plan's quantity); the recovery and code-built cards stay strictly equal
     const issue = state.proposedPlan ? countIssueOfPlan(state.proposedPlan, countProof, countCatalog, { quantity: state.proposedPlan.quantity ?? null }) : "no_proof";
     if (issue) {
-      await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: state.proposedPlan ? planHasCompanyPeople(state.proposedPlan, countCatalog) : Boolean(understoodPeople), proof: countProof, reason: `${state.proposedPlan ? (compiled ? "compiled" : b2b?.ok ? "b2b" : "legacy") : "refused_send"}_${issue}` }, { planning_llm_usd: base.planning_llm_usd });
+      await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: state.proposedPlan ? planHasCompanyPeople(state.proposedPlan, countCatalog) : Boolean(understoodPeople) || legacyPairNeeded, proof: countProof, reason: `${state.proposedPlan ? (compiled ? "compiled" : b2b?.ok ? "b2b" : "legacy") : "refused_send"}_${issue}` }, { planning_llm_usd: base.planning_llm_usd });
       return;
     }
   }
