@@ -390,4 +390,39 @@ describe("through the real planning run", () => {
     expect(r.store.events.length).toBe(before);
     expect(r.lines()).not.toContain(LINE_1);
   });
+
+  it("MUST PASS (B1): bucket-file failure + two Proxies of the same raw store record the conflict question once and emit one «question» event; normal path unchanged", async () => {
+    const { createMemoryStore, newMission } = await import("../agent/src/memoryStore");
+    const { recordQuestionOnce } = await import("../agent/src/companyPeopleRecovery");
+    const { USER_ID } = await import("./helpers/agentHarness");
+
+    const failBucket = () => { throw new Error("bucket unavailable"); };
+    const mkStore = () => {
+      const s = createMemoryStore();
+      s.getFile = failBucket;
+      s.putFile = failBucket;
+      return s;
+    };
+
+    // 1) Raw store twice -> [true, false], 1 question event
+    const s1 = mkStore();
+    s1.missions.set("msn_b1_raw", newMission({ id: "msn_b1_raw", user_id: USER_ID, request_text: "أريد شركات تقنية", status: "planning" }));
+    expect(await recordQuestionOnce({ store: s1, missionId: "msn_b1_raw", question_ar: "سؤال تجريبي؟", options_ar: ["خيار ١", "خيار ٢"] })).toBe(true);
+    expect(await recordQuestionOnce({ store: s1, missionId: "msn_b1_raw", question_ar: "سؤال تجريبي؟", options_ar: ["خيار ١", "خيار ٢"] })).toBe(false);
+    expect(s1.events.filter((e) => e.kind === "question")).toHaveLength(1);
+
+    // 2) Two Proxies over the same raw store (simulating two runPlanning calls) -> [true, false], 1 question event
+    const s2 = mkStore();
+    s2.missions.set("msn_b1_proxy", newMission({ id: "msn_b1_proxy", user_id: USER_ID, request_text: "أريد شركات تقنية", status: "planning" }));
+    const p1 = observeVisibleLines(s2, () => {});
+    const p2 = observeVisibleLines(s2, () => {});
+    expect(await recordQuestionOnce({ store: p1, missionId: "msn_b1_proxy", question_ar: "سؤال تجريبي؟", options_ar: ["خيار ١", "خيار ٢"] })).toBe(true);
+    expect(await recordQuestionOnce({ store: p2, missionId: "msn_b1_proxy", question_ar: "سؤال تجريبي؟", options_ar: ["خيار ١", "خيار ٢"] })).toBe(false);
+    expect(s2.events.filter((e) => e.kind === "question")).toHaveLength(1);
+
+    // 3) Normal path: two distinct raw stores do not share in-process runState
+    const s3 = mkStore();
+    s3.missions.set("msn_b1_proxy", newMission({ id: "msn_b1_proxy", user_id: USER_ID, request_text: "أريد شركات تقنية", status: "planning" }));
+    expect(await recordQuestionOnce({ store: observeVisibleLines(s3, () => {}), missionId: "msn_b1_proxy", question_ar: "سؤال تجريبي؟", options_ar: ["خيار ١", "خيار ٢"] })).toBe(true);
+  });
 });

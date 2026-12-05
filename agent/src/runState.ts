@@ -3,6 +3,7 @@ import type { Occurrence } from "../../src/lib/agentMission/foundation/occurrenc
 import type { Choices, PendingChoice } from "../../src/lib/agentMission/foundation/countChoice";
 import { instagramAccountOf } from "../../src/lib/agentMission/foundation/instagramAccount";
 import { sourceIdOf } from "../../src/lib/agentMission/foundation/sourceScope";
+import { RAW_STORE } from "./discoveryProgress";
 import type { AgentStore } from "./types";
 
 /**
@@ -13,9 +14,10 @@ import type { AgentStore } from "./types";
 export interface RunState { planningStarts: number; executionStarts: number; memoryRequeues: number; errorRequeues: number; /** Put back in the queue because the platform restarted the worker (a deploy): counted apart, with its own limit. */ restartRequeues: number; /** Decision 7 (a recurring event): the occurrence the customer chose, kept because the answer of a later question replaces `answer_text`. */ occurrence?: Occurrence; /** Round 14, Part B: the count, the comments per parent and the budget the customer chose, kept because each answer replaces `answer_text`; the question that waits for an answer; and how many question cards this request has had (at most three). */ choices?: Choices; pending?: PendingChoice; questionsAsked?: number; /** Round 25: the platform the customer chose at «من أنهي منصة؟» (kept because the answer of a later question, the count, replaces `answer_text`), and how many platform and clarifying cards were asked. */ platformAnswer?: string; platformAsked?: number; clarifyAsked?: number; /** STAGE 2 S5 (DIGER_STAGE2_QUESTION_CARDS): the topic-relation card waits for its answer, and the relation the customer chose (kept: a later answer replaces `answer_text`). Never written while the flag is off. */ stage2Pending?: "topic_relation"; topicRelation?: "about" | "made_with"; /** UNIFIED CAPABILITY DISCOVERY (capability_discovery_v1): the reduced scope (a step no capability serves) was asked, or the customer accepted it. Never written while the switch is off. */ capabilityScope?: "asked" | "accepted"; /** DT-20261119-10b: saved-evidence company/people recovery asked its ONE clarifying question across worker resumes. */ peopleRecoveryAsked?: boolean }
 const EMPTY: RunState = { planningStarts: 0, executionStarts: 0, memoryRequeues: 0, errorRequeues: 0, restartRequeues: 0 };
 
-/** One copy per store (a store is one database; the copies of one never leak into another). */
+/** One copy per store (a store is one database; the copies of one never leak into another, and proxies over the same raw store share one key). */
 const copiesOf = new WeakMap<AgentStore, Map<string, RunState>>();
-const copies = (store: AgentStore): Map<string, RunState> => { let m = copiesOf.get(store); if (!m) { m = new Map(); copiesOf.set(store, m); } return m; };
+const rawStoreOf = (store: AgentStore): AgentStore => ((store as unknown as Record<symbol, AgentStore | undefined>)[RAW_STORE] ?? store);
+const copies = (store: AgentStore): Map<string, RunState> => { const key = rawStoreOf(store); let m = copiesOf.get(key); if (!m) { m = new Map(); copiesOf.set(key, m); } return m; };
 const clean = (v: unknown): RunState => {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
   const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.floor(x) : 0);

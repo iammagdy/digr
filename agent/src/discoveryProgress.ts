@@ -98,10 +98,15 @@ export function createThinkingWatch(deps: { addEvent: (event: MissionEventInput)
 /** Does this event change the headline the card shows while planning? The same selection rule as customerView.ts `discoveryLine` (the mark is `LIVE_LINE_KEY`, never the words): a progress event with the live_line mark. */
 export const changesHeadline = (event: MissionEventInput): boolean => event.kind === "progress" && event.counts?.[LIVE_LINE_KEY] === 1;
 
+/** Symbol under which `observeVisibleLines` exposes the unwrapped store so identity-keyed caches (`runState`) share one key across proxies. */
+export const RAW_STORE: unique symbol = Symbol("diger.rawStore");
+
 /** The store of the run, seen through the customer's eyes: an event written through it that changes the headline (`changesHeadline`) tells the watch that the customer has something new; every other event (unmarked progress, system, call, result) does not. */
 export function observeVisibleLines<T extends { addEvent(missionId: string, event: MissionEventInput): Promise<void> }>(store: T, onLine: () => void): T {
+  const raw = ((store as unknown as Record<symbol, unknown>)[RAW_STORE] as T | undefined) ?? store;
   return new Proxy(store, {
     get(target, prop) {
+      if (prop === RAW_STORE) return raw;
       if (prop === "addEvent") return async (missionId: string, event: MissionEventInput) => { await target.addEvent(missionId, event); if (changesHeadline(event)) onLine(); };
       const value = Reflect.get(target, prop, target);
       return typeof value === "function" ? value.bind(target) : value;
