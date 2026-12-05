@@ -608,7 +608,7 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const requeueWaitAr = requeuedEvent && !requeueAnswered && !delayAr ? requeueWaitLineAr(now - Date.parse(requeuedEvent.created_at)) : null;
   // DT-20261205-sample-silence: while the SAMPLE step is the one running (a step runs only in a live planning: never queued, asked, planned, delivering or ended), the view says a new true sentence every SAMPLE_WAIT_GAP_MS since the last update of the card (any progress, system or answer event: a real update always wins and starts the ladder again); no timer, the view is recomputed at each ask (sampleWait.ts)
   const lastUpdateAt = [...events].reverse().find((e) => e.kind === "progress" || e.kind === "system" || e.kind === "answer")?.created_at;
-  const sampleWaitAr = running?.id === "plan-3" ? sampleWaitLineAr(now - Date.parse(lastUpdateAt ?? "")) : null;
+  const sampleWaitAr = running?.id === "plan-3" && !(input.queue && !input.queue.workerAlive) ? sampleWaitLineAr(now - Date.parse(lastUpdateAt ?? "")) : null;
   const currentLineAr = requeueWaitAr ?? q.lineAr ?? sampleWaitAr ?? discoveryLine ?? (running ? running.titleAr : progressLine ?? steps.find((s) => s.state === "waiting")?.titleAr ?? "");
 
   // THE RESULT, in the words of the wallet: what was delivered of what was requested (with the noun of the request), then the hold, the charge and the released hold, each with the same number the wallet shows

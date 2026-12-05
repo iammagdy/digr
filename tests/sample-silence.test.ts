@@ -191,3 +191,27 @@ describe("counter-cases: everything else is exactly what it was", () => {
     expect(view(20).delayAr).toBeFalsy();
   });
 });
+
+describe("addition (Code Reviewer N1/N2): paused service stands down; a question is not a clock origin", () => {
+  const paused = (afterS: number, workerAlive: boolean | null) => {
+    const now = T0 + (SAMPLE_STARTED + afterS) * 1000;
+    const events = opening().filter((e) => Date.parse(e.created_at) <= now);
+    return customerMissionView({ mission: row("planning"), events, ...(workerAlive === null ? {} : { queue: { ahead: 0, running: 0, workerAlive } }), now, callsMade: 1 });
+  };
+  it("MUST PASS: workerAlive=false while the sample step runs and 20 s pass with no event -> no ladder line (the bare step title, as on base)", () => {
+    const v = paused(20, false);
+    expect(v.currentLineAr).toBe(SAMPLE_TITLE);
+    expect(LADDER).not.toContain(v.currentLineAr);
+    expect(v.delayAr).toBeTruthy();
+    for (const s of [16, 31, 46, 120]) expect(LADDER).not.toContain(paused(s, false).currentLineAr);
+  });
+  it("COUNTER: workerAlive=true, or no queue info -> L1 at 16 s, as before", () => {
+    expect(paused(16, true).currentLineAr).toBe(L1);
+    expect(paused(16, null).currentLineAr).toBe(L1);
+  });
+  it("COUNTER (N2): a `question` event is not a clock origin: the ladder still counts from the sample start (code today)", () => {
+    const events = [...opening(), ev(4, "question", "عدد الشركات؟", null, SAMPLE_STARTED + 20)];
+    expect(view(34, { events }).currentLineAr).toBe(L2);
+    expect(view(50, { events }).currentLineAr).toBe(L3);
+  });
+});
