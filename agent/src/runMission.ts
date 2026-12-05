@@ -56,7 +56,7 @@ import { buildTools, companyOnlyIntentOf, newRunState, recoverCompanyPeoplePlan,
 import { RECOVERY_CHOICE_PATH, buildRecoveryChoice, getLastRecoveryDiagnostic, inspectSavedCompanyAndPeople, isCompaniesOnlyChoice, isPeopleRetryChoice, readRecoveryChoice, readRequestedConditions, sanitizeCapIssuesForAdmin, selectedRecoveryOption, type RecoveryChoice, type RecoveryDiagnostic, type UnderstoodCompaniesSummary } from "./companyPeopleRecovery";
 import { perParentQuantities } from "../../src/lib/agentMission/quantity";
 import { isPeopleNoun } from "../../src/lib/agentMission/childSources";
-import { createThinkingWatch, newSourceProgressState, withSourceProgress } from "./discoveryProgress";
+import { createThinkingWatch, newSourceProgressState, observeVisibleLines, withSourceProgress, type ThinkingWatch } from "./discoveryProgress";
 import { applySnapshot, readPlanningState, resumeNoteOf, snapshotOf, writePlanningState } from "./planningState";
 import { ItemStore, newWriterId, type ItemSnapshot, type StopReason } from "./items/itemStore";
 import { createLiveWriter, liveSheetOn, writeDoneSnapshotSafely } from "./stage2/liveWriter";
@@ -1174,7 +1174,10 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const sizeConditions = plannerRan ? await readRequestedConditions(store, mission.id) : [];
   const sizeWords = sizeConditions.length > 0 && deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
   const sizeAsk = sizeConditions.length > 0 ? sizeAskOf(sizeConditions, saidOfMission(mission, sizeWords)) : null;
-  const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
+  // DT-20261205-thinking-line-fix: a marked live line written through this store tells the run's quiet clock that the card's headline changed (an unmarked event does not; the same rule as customerView.ts discoveryLine)
+  let activeWatch: ThinkingWatch | null = null;
+  const observedStore = observeVisibleLines(store, () => activeWatch?.noteVisible());
+  const ctx: ToolContext = { ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store: observedStore, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
   if (socialRedesignActive(ctx) && !mission.answer_text) {
@@ -1202,13 +1205,16 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // DT-20261204-mission-progress-2 item 1: the source tools write a customer line after each call that worked (the counters live across the possible second run of this planning)
   const sourceProgress = newSourceProgressState();
   const runOnce = async (userPrompt: string): Promise<Awaited<ReturnType<ModelDriver["run"]>>> => {
-    // DT-20261204-mission-progress-3 item 1: the quiet between two source calls gets its honest line; the watch ends with this run
+    // DT-20261204-mission-progress-3 item 1 / DT-20261205-thinking-line-fix: the customer's quiet (no new visible line) gets its honest line; the watch ends with this run
     const watch = createThinkingWatch({ addEvent: (e) => store.addEvent(mission.id, e) });
+    activeWatch = watch;
+    watch.noteVisible(); // the run starts with the card's last line on screen: the clock runs from here, not only from the first source line
     try {
       return await deps.driver.run({ phase: "planning", missionId: mission.id, systemPrompt: loadSystemPrompt("planning", deps.systemPromptFile, { web: Boolean(web) }), userPrompt, tools: withSourceProgress(toolsOf(), { addEvent: (e) => store.addEvent(mission.id, e), state: sourceProgress, watch, ...(discovery && discovery.stages.length > 0 ? { stagesTotal: discovery.stages.length } : {}) }), state, model, maxTurns: AGENT_PLANNING_MAX_TURNS, maxBudgetUsd: AGENT_PLANNING_LLM_BUDGET_USD, wallMs: AGENT_PLANNING_WALL_MS, onUsage: checkpoint, onTurn: (t) => recordTurn(deps, mission.id, t), ...modelGateOf(deps, mission.id) });
     } catch (e) {
       return { llmCostUsd: 0, turns: 0, stop: "error", error: String((e as Error)?.message ?? e).slice(0, 300) } as Awaited<ReturnType<ModelDriver["run"]>>;
     } finally {
+      activeWatch = null;
       watch.dispose();
     }
   };
