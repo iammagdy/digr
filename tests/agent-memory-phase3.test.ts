@@ -215,7 +215,7 @@ describe("a mission stopped for memory goes back to the queue instead of crashin
       expect(t.store.missions.get("msn_r1")).toMatchObject({ status: "queued", worker_id: null, lease_until: null, plan: null });
       const ev = t.store.events[t.store.events.length - 1];
       expect(ev.counts).toEqual({ requeued: n });
-      expect(ev.message_ar).toMatch(/تأجّلت/);
+      expect(ev.message_ar).toBe("سنعيد التخطيط لطلبك من البداية دون خصم."); // DT-20261205-planning-resilience B: the Designer's planning-requeue sentence (a planning run starts again from the beginning)
       expect(guardEvent({ kind: ev.kind, message_ar: ev.message_ar, counts: ev.counts }).replaced).toBe(false);
       // the worker takes it again when the memory allows
       const again = await t.store.claimMission("w1", 120);
@@ -279,6 +279,8 @@ describe("a mission stopped for memory goes back to the queue instead of crashin
     await runExecution(t.deps(stoppedForMemory([save])), store.missions.get("msn_r3")!);
     expect(store.missions.get("msn_r3")).toMatchObject({ status: "approved", worker_id: null, lease_until: null, job_id: approved.jobId });
     expect(store.events[store.events.length - 1].counts).toEqual({ requeued: 1 });
+    // DT-20261205-planning-resilience B: an execution requeue continues from the saved rows, so it keeps «من حيث وصلت» (a planning requeue no longer says it)
+    expect(store.events[store.events.length - 1].message_ar).toBe("تأجّلت مهمتك قليلًا بسبب ضغط على الخدمة، وستُستأنف تلقائيًا من حيث وصلت.");
     expect(money.balance()).toBe(balanceAfterHold); // the hold is untouched: nothing settled, nothing released
     expect(money.calls.map((c) => c.name)).not.toContain("settle_job_atomic");
     expect(money.calls.map((c) => c.name)).not.toContain("release_job_atomic");

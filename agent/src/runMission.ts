@@ -632,13 +632,27 @@ const settlementPendingAr = (rows: number): string => `تعذّر إتمام ت�
  * `cause` is why: "memory" (the worker stopped the run at the dyno's hard limit) or "error" (the run ended with an exception); each has its own count (run_state.json) and its own limit, after which this returns false and
  * the caller ends the mission honestly. The count is a note: if it cannot be saved the in-process copy still stops a loop.
  */
-type RequeueCause = "memory" | "error" | "restart";
+export type RequeueCause = "memory" | "error" | "restart";
 const REQUEUE_LIMIT: Record<RequeueCause, number> = { memory: AGENT_MEMORY_REQUEUES_MAX, error: AGENT_ERROR_REQUEUES_MAX, restart: AGENT_RESTART_REQUEUES_MAX };
 const REQUEUE_COUNTER: Record<RequeueCause, keyof Pick<RunState, "memoryRequeues" | "errorRequeues" | "restartRequeues">> = { memory: "memoryRequeues", error: "errorRequeues", restart: "restartRequeues" };
-const REQUEUE_MESSAGE_AR: Record<RequeueCause, string> = {
-  memory: "تأجّلت مهمتك قليلًا بسبب ضغط على الخدمة، وستُستأنف تلقائيًا من حيث وصلت.",
-  error: "تعثّرت الخطوة الأخيرة مؤقتًا، وستُستأنف مهمتك تلقائيًا من حيث وصلت.",
-  restart: "أُعيد تشغيل الخدمة أثناء العمل على مهمتك، وستُستأنف تلقائيًا من حيث وصلت.",
+/**
+ * DT-20261205-planning-resilience B: what the customer is told must be true for the phase that goes back. A PLANNING run («queued») starts again from its first step (the model's session is new; only the source pages already saved are reused,
+ * so they are not paid twice): it is never said to resume «من حيث وصلت». An EXECUTION run («approved») continues from the rows it saved (executionPrompt: rows_saved_so_far), so its sentence stays as it was.
+ */
+export const PLANNING_REQUEUE_AR = "سنعيد التخطيط لطلبك من البداية دون خصم.";
+export const REQUEUE_MESSAGE_AR: Record<RequeueCause, Record<"queued" | "approved", string>> = {
+  memory: {
+    queued: PLANNING_REQUEUE_AR,
+    approved: "تأجّلت مهمتك قليلًا بسبب ضغط على الخدمة، وستُستأنف تلقائيًا من حيث وصلت.",
+  },
+  error: {
+    queued: PLANNING_REQUEUE_AR,
+    approved: "تعثّرت الخطوة الأخيرة مؤقتًا، وستُستأنف مهمتك تلقائيًا من حيث وصلت.",
+  },
+  restart: {
+    queued: PLANNING_REQUEUE_AR,
+    approved: "أُعيد تشغيل الخدمة أثناء العمل على مهمتك، وستُستأنف تلقائيًا من حيث وصلت.",
+  },
 };
 
 /**
@@ -661,7 +675,7 @@ async function requeue(deps: RunnerDeps, mission: MissionRecord, status: "queued
   const next = await updateRunState(deps.store, mission.id, (s) => ({ ...s, [counter]: s[counter] + 1 }), deps.log);
   await deps.store.updateMission(mission.id, { ...patch, status, worker_id: null, lease_until: null });
   const n = next[counter];
-  await deps.store.addEvent(mission.id, { kind: "system", message_ar: REQUEUE_MESSAGE_AR[cause], counts: { requeued: n } });
+  await deps.store.addEvent(mission.id, { kind: "system", message_ar: REQUEUE_MESSAGE_AR[cause][status], counts: { requeued: n } });
   deps.log?.(`requeue_${cause} ${mission.id} -> ${status} (${n} of ${max})`);
   return true;
 }
