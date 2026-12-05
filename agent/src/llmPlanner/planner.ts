@@ -705,6 +705,10 @@ export type CountGate = { kind: "pass"; value: Understanding; proof: CountProof 
  * Otherwise the one code-built count question. A pass stamps the root's total, the people step's whole count (total = companies × per company: a stale total can never price) and `count_gate`.
  * `rootKey` forces the check on that root step (a step whose chosen tool lists companies).
  */
+/** p0push2 F1: the totals and per-parent numbers of every step that is not the company root and not the people step under it (structured fields only, never step key names). */
+export const otherItemCountsOf = (steps: ReadonlyArray<UnderstoodStep>, rootKey: string, peopleKey: string | null): number[] =>
+  steps.filter((s) => s.key !== rootKey && s.key !== peopleKey).flatMap((s) => [s.count?.total, s.count?.per_parent]).filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0);
+
 export function companyCountGate(u: Understanding, input: LlmPlannerInput, catalog: TregCatalog, rootKey?: string): CountGate {
   const roots = u.steps.filter((s) => s.parent === null && (s.key === rootKey || isCompanyListStep(s)));
   if (roots.length === 0) return { kind: "pass", value: u, proof: null };
@@ -717,8 +721,10 @@ export function companyCountGate(u: Understanding, input: LlmPlannerInput, catal
   if (roots.length > 1) return { kind: "ask", ask: countQuestion({ company: { kind: "ask", candidates: [], state: "unreadable" }, per: null, noun, person: null, requestText }) };
   const root = roots[0];
   const modelValue = u.company_ask && u.company_ask.value > 0 ? u.company_ask : root.count.total && root.count.total > 0 ? { value: root.count.total, quote: "" } : null;
-  const company = decideCompanyCount({ said, noun, model: modelValue ? { value: modelValue.value, quote: modelValue.quote } : null, sizeSpans, sizeRequest, confirmed: confirmed?.companies ?? null });
   const child = u.steps.find((s) => s.parent === root.key && isPeopleOfCompanyStep(s));
+  // p0push2 F1: the counts the understanding gives to every other item (by structure: not the company root, not the people under it) are never offered as companies counts
+  const otherItemCounts = otherItemCountsOf(u.steps, root.key, child?.key ?? null);
+  const company = decideCompanyCount({ said, noun, model: modelValue ? { value: modelValue.value, quote: modelValue.quote } : null, sizeSpans, sizeRequest, confirmed: confirmed?.companies ?? null, otherItemCounts });
   const peopleWanted = Boolean(child) || u.people_of_companies?.asked === true;
   const perModel = (u.people_of_companies?.per_company ?? 0) > 0 ? u.people_of_companies!.per_company : child?.count.per_parent ?? null;
   const per = peopleWanted ? decidePerCompany({ said, model: perModel, sizeSpans, confirmedPer: confirmed?.per_company ?? null, companies: company.kind === "accept" ? company.value : null, defaultPer: DEFAULT_PEOPLE_PER_PARENT, person: peopleWanted ? personLabelOf(u) : null }) : null;
@@ -746,7 +752,11 @@ export function workerCountAsk(a: { said: string[]; storedSizeSaid: string[] | n
   const noun = companyNounOf(a.catalog.endpoints);
   const sizeSpans = [a.understanding?.company_ask?.size_text ?? "", ...(a.storedSizeSaid ?? [])].filter((x) => x.trim() !== "");
   const sizeRequest = sizeSpans.length > 0 || a.storedSizeSaid === null;
-  const read = decideCompanyCount({ said: a.said, noun, model: null, sizeSpans, sizeRequest, confirmed: a.proof?.companies ?? null });
+  // p0push2 F1: with the planner's understanding, the other items' counts are never offered as companies counts
+  const root = a.understanding?.steps.find((s) => (s.parent === null || s.parent === "") && isCompanyListStep(s)) ?? null;
+  const people = root ? a.understanding!.steps.find((s) => s.parent === root.key && isPeopleOfCompanyStep(s)) ?? null : null;
+  const otherItemCounts = a.understanding && root ? otherItemCountsOf(a.understanding.steps, root.key, people?.key ?? null) : [];
+  const read = decideCompanyCount({ said: a.said, noun, model: null, sizeSpans, sizeRequest, confirmed: a.proof?.companies ?? null, otherItemCounts });
   // with no model reading, «no number in the digits» is not «no number» («خمسة وعشرين»): the default is never proposed here, the question is open
   const company: typeof read = read.kind === "ask" && read.state === "absent" ? { kind: "ask", candidates: [], state: "unreadable" } : read;
   const per = a.peopleWanted ? decidePerCompany({ said: a.said, model: null, sizeSpans, confirmedPer: null, companies: company.kind === "accept" ? company.value : null, defaultPer: DEFAULT_PEOPLE_PER_PARENT }) : null;

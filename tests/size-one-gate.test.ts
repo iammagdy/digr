@@ -5,7 +5,7 @@ import { PEOPLE_OF_COMPANY_CAPABILITIES } from "../src/lib/agentMission/childSou
 import { companyNounOf, type CountProof } from "../src/lib/agentMission/countEvidence";
 import { capabilitiesOf } from "../agent/src/llmPlanner/catalogView";
 import { acceptOf } from "../agent/src/llmPlanner/run";
-import { companyCountGate, planWithLlm, type LlmPlannerDeps, type LlmPlannerInput, type PlannerModel, type UnderstoodStep, type Understanding } from "../agent/src/llmPlanner/planner";
+import { companyCountGate, planWithLlm, workerCountAsk, type LlmPlannerDeps, type LlmPlannerInput, type PlannerModel, type UnderstoodStep, type Understanding } from "../agent/src/llmPlanner/planner";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
 import { NOT_ADMIN } from "./helpers/agentHarness";
 
@@ -214,5 +214,75 @@ describe("M26: the check before a probe, reached alone (a root step the gate doe
     expect(r.kind).toBe("question");
     expect(r.countAsk).toBeDefined();
     expect(w.sends).toEqual([]);
+  });
+});
+
+describe("p0push2 F1: the count question offers only the company item's own count (never another item's number)", () => {
+  const newsStep = (key: string, total: number): UnderstoodStep => ({ key, title_ar: "أخبار الذكاء الاصطناعي", platform: "bing", capability: "bing.serp.news", parent: null, deliver: true,
+    count: { total, per_parent: null, all: false }, search_terms: ["الذكاء الاصطناعي"], source: null, topic: "الذكاء الاصطناعي", period: null });
+  const R11 = "عايز ٢٥ شركة برمجيات في مصر و٥٠ خبر عن الذكاء الاصطناعي";
+  it("must-pass R11: 25 companies + 50 news → the question offers 25 only; the news step keeps 50; 0 sends", async () => {
+    const { r, sends } = await run(R11, planAnswer([companiesStep(25), newsStep("news", 50)], { value: 25, quote: "٢٥ شركة", size_text: "" }));
+    expect(r.kind).toBe("question");
+    expect(r.countAsk.values).toEqual([{ companies: 25, per_company: null }]);
+    expect(r.understanding.steps.find((x: UnderstoodStep) => x.key === "news").count.total).toBe(50);
+    expect(sends).toEqual([]);
+  });
+  it("F2 pin: the same request with the model's own keys («software_companies» / «ai_news») is gated by the step's structured fields (platform/capability), not its key: the same question, 0 sends", async () => {
+    const { r, sends } = await run(R11, planAnswer([{ ...companiesStep(25), key: "software_companies" }, newsStep("ai_news", 50)], { value: 25, quote: "٢٥ شركة", size_text: "" }));
+    expect(r.kind).toBe("question");
+    expect(r.countAsk.values).toEqual([{ companies: 25, per_company: null }]);
+    expect(sends).toEqual([]);
+  });
+  it("counter R13: «١٠ شركات + ٢٠٠ تقييم» never offers 200 companies", () => {
+    const words = "عايز ١٠ شركات + ٢٠٠ تقييم";
+    const u = { decision: "plan", understanding_ar: "", steps: [companiesStep(10), { ...newsStep("reviews", 200), capability: "companies.reviews", platform: "companies", parent: "companies", count: { total: 200, per_parent: null, all: false } }], company_ask: { value: 10, quote: "١٠ شركات", size_text: "" } } as unknown as Understanding;
+    const g = companyCountGate(u, { words: [words], request: words, ownWords: true, storedSizeSaid: [], countRequestText: words }, catalog);
+    expect(g.kind).toBe("ask");
+    if (g.kind === "ask") expect(g.ask.values.map((v) => v.companies)).toEqual([10]);
+  });
+  it("counter R8: «… ومدير من كل شركة والحد الأقصى ٢٠٠ موظف» never offers 200 per company (10 companies)", async () => {
+    const words = "عايز ١٠ شركات برمجيات في مصر ومدير من كل شركة والحد الأقصى ٢٠٠ موظف";
+    const { r } = await run(words, planAnswer([companiesStep(10), peopleStep(1)], { value: 10, quote: "١٠ شركات", size_text: "الحد الأقصى ٢٠٠ موظف" }, { asked: true, per_company: 1 }));
+    expect(r.countAsk.kind).toBe("combined");
+    expect(r.countAsk.values.map((v: { companies: number }) => v.companies)).toEqual([10]);
+    expect(r.countAsk.values.some((v: { per_company: number | null }) => v.per_company === 200)).toBe(false);
+  });
+  it("counter R6: «١٠ شركات عقارات في دبي و٣ مديرين من كل شركة» still offers 10 + 3", async () => {
+    const words = "عايز ١٠ شركات عقارات في دبي و٣ مديرين من كل شركة";
+    const { r } = await run(words, planAnswer([companiesStep(10), peopleStep(3)], { value: 10, quote: "١٠ شركات", size_text: "" }, { asked: true, per_company: 3 }));
+    expect(r.countAsk.values).toEqual([{ companies: 10, per_company: 3 }]);
+  });
+});
+
+describe("p0push2 F1 (the worker's own count question)", () => {
+  it("with the planner's understanding, the worker's question never offers another item's number (R11: 25 only, not the news 50)", () => {
+    const words = "عايز ٢٥ شركة برمجيات في مصر و٥٠ خبر عن الذكاء الاصطناعي";
+    const news: UnderstoodStep = { key: "ai_news", title_ar: "أخبار", platform: "bing", capability: "bing.serp.news", parent: null, deliver: true, count: { total: 50, per_parent: null, all: false }, search_terms: [], source: null, topic: null, period: null };
+    const u = { decision: "plan", understanding_ar: "", steps: [{ ...companiesStep(25), key: "software_companies" }, news] } as unknown as Understanding;
+    const ask = workerCountAsk({ said: [words], storedSizeSaid: [], requestText: words, catalog, understanding: u, peopleWanted: false, proof: null });
+    expect(ask.values.map((v) => v.companies)).toEqual([25]);
+  });
+  it("the company root's own count is never treated as another item's (a count not written before the noun is still offered)", () => {
+    const words = "عايز شركات برمجيات عددها ٢٥";
+    const u = { decision: "plan", understanding_ar: "", steps: [companiesStep(25)] } as unknown as Understanding;
+    const ask = workerCountAsk({ said: [words], storedSizeSaid: [], requestText: words, catalog, understanding: u, peopleWanted: false, proof: null });
+    expect(ask.values.map((v) => v.companies)).toEqual([25]);
+  });
+});
+
+describe("p0push2 F2: a company root the gate does not see (any key, a non-company-list capability) cannot lead to a send or a hold without the proof", () => {
+  const LIST_ID = "tomba.companies.similar";
+  it("root keyed «software_companies» on a capability that is not a company list, whose chosen tool lists companies → the count question before any probe, 0 sends", async () => {
+    const step: UnderstoodStep = { key: "software_companies", title_ar: "شركات البرمجيات", platform: "companies", capability: "companies.domain.find", parent: null, deliver: true,
+      count: { total: 25, per_parent: null, all: false }, search_terms: ["برمجيات"], source: { kind: "account", value: "example.com" }, topic: "برمجيات", period: null };
+    const sends: string[] = [];
+    const model: PlannerModel = async ({ tool }) => tool.name === UNDERSTAND_TOOL ? { input: { decision: "plan", understanding_ar: "شركات.", accepts_available: false, missing: [], steps: [step] }, costUsd: 0.001 }
+      : tool.name === "tool_choice" ? { input: { options: [{ endpoint_id: LIST_ID, params: { domain: "example.com" } }] }, costUsd: 0 } : null;
+    const words = "عايز ٢٥ شركة برمجيات في مصر و٥٠ خبر عن الذكاء الاصطناعي";
+    const r = await planWithLlm({ words: [words], request: words, ownWords: true, storedSizeSaid: [], countRequestText: words }, { model, catalog, access: NOT_ADMIN, today: "2026-12-05", probe: async (id) => { sends.push(id); throw new Error("send stopped by the test"); }, readPage: async () => null }) as any;
+    expect(r.kind).toBe("question");
+    expect(r.countAsk).toBeDefined();
+    expect(sends).toEqual([]);
   });
 });

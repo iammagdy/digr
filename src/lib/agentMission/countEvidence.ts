@@ -109,6 +109,9 @@ export interface CompanyCountInput {
   sizeSpans: ReadonlyArray<string>;
   sizeRequest: boolean;
   confirmed: number | null;
+  /** p0push2 F1: the counts the planner's structured understanding gives to OTHER items (every step that is not the company root or the people under it: news, posts, reviews…). A number of the
+   * customer's words that is one of them, and is not written directly before the company noun, is never offered as a companies count. */
+  otherItemCounts?: ReadonlyArray<number>;
 }
 
 export function decideCompanyCount(a: CompanyCountInput): CompanyDecision {
@@ -131,7 +134,9 @@ export function decideCompanyCount(a: CompanyCountInput): CompanyDecision {
     return { kind: "accept", value: hits[0].value, by: "evidence" };
   }
   // (b) the question: every number is a candidate; in a size request a number that is not directly before the company noun may be a size and is never offered (COPY: no ready answer with the size number)
-  const plain = new Set(nums.filter((n) => !n.inSize).map((n) => n.value));
+  // p0push2 F1: a number the structured understanding gives to another item is that item's count, never a companies candidate (unless the customer wrote it directly before the company noun)
+  const other = new Set(a.otherItemCounts ?? []);
+  const plain = new Set(nums.filter((n) => !n.inSize && !other.has(n.value)).map((n) => n.value));
   const hitValues = new Set(hits.map((h) => h.value));
   const modelAllowed = model !== null && !(a.sizeRequest && nums.some((n) => n.value === model.value) && !hitValues.has(model.value));
   const ordered = [...hitValues, ...(modelAllowed ? [model!.value] : []), ...(a.sizeRequest ? [] : [...plain])];
