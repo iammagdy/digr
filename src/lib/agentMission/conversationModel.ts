@@ -2,6 +2,8 @@ import { formatAr, normalizeDigits, toArabicDigits } from "../arabicDigits";
 import { METHODOLOGY_POINTS } from "../methodologyOffer";
 import { DEFAULT_MISSION_PRICING_SETTINGS, minimumLineAr } from "../missionPricing";
 import { PROVIDER_NAME_PATTERN } from "../publicCapabilityIds";
+import { BRAND_CONTEXTDEV, BRAND_FIRECRAWL, BRAND_TREG, DATA_PROVIDER_IDS } from "../multiProvider/types";
+import { PARSERS, WEB_SOURCES } from "./sources";
 import { getChatModel, CHAT_MODEL_BRIEF_MAX_TOKENS, CHAT_MODEL_MAX_TOKENS, CHAT_MODEL_TIMEOUT_MS, type ChatModelCall } from "./chatModel";
 import { getLiveServicesCatalog } from "../liveServicesCatalog";
 import { parseBrief, type ParsedBrief, type ResearchBrief } from "./researchBrief";
@@ -410,7 +412,20 @@ export function withoutCustomerLatin(text: string, customerTexts: ReadonlyArray<
   return text.replace(LATIN_LETTERS, (w) => (typed.has(w.toLowerCase()) ? " " : w));
 }
 
-export function guardReply(reply: string, allowed: { message: string; balancePoints: number | null; extraAr?: string[]; facts?: OpenPlanFacts | null; /** The customer's earlier messages and open request (front-door-2): their Latin words may be said back. */ customerTexts?: ReadonlyArray<string> }): GuardResult {
+const REGISTRY_PROVIDER_NAMES = [...new Set([
+  ...DATA_PROVIDER_IDS,
+  BRAND_TREG,
+  BRAND_FIRECRAWL,
+  BRAND_CONTEXTDEV,
+  ...Object.values(PARSERS).map((p) => p.provider),
+  ...WEB_SOURCES.map((s) => s.provider),
+])].filter(Boolean);
+const REGISTRY_PROVIDER_PATTERN = new RegExp(
+  REGISTRY_PROVIDER_NAMES.map((n) => `\\b${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).join("|"),
+  "i",
+);
+
+export function guardReply(reply: string, allowed: { message: string; balancePoints: number | null; extraAr?: string[]; facts?: OpenPlanFacts | null; /** The customer's earlier verbatim messages (front-door-2): their Latin words may be said back. */ customerTexts?: ReadonlyArray<string> }): GuardResult {
   const text = String(reply ?? "").replace(/\s+/g, " ").trim();
   const issues: string[] = [];
   if (text === "") return { ok: false, issues: ["empty"] };
@@ -418,7 +433,7 @@ export function guardReply(reply: string, allowed: { message: string; balancePoi
   if (LATIN_OR_PERSIAN_DIGIT.test(text)) issues.push("latin_digit");
   if (EMOJI.test(text)) issues.push("emoji");
   if (VENDOR.test(text)) issues.push("model_name");
-  if (PROVIDER_NAME_PATTERN.test(text)) issues.push("provider_name");
+  if (PROVIDER_NAME_PATTERN.test(text) || REGISTRY_PROVIDER_PATTERN.test(text)) issues.push("provider_name");
   const onlyCustomerLatin = !hasLatinWord(withoutCustomerLatin(text, [allowed.message, ...(allowed.customerTexts ?? [])]));
   for (const issue of checkCustomerText(text, { maxChars: MAX_REPLY_CHARS }).issues) if (!(onlyCustomerLatin && issue === LATIN_WORD_ISSUE)) issues.push(`customer_text:${issue.slice(0, 40)}`);
   const ok = allowedNumbers(allowed);
@@ -571,7 +586,7 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     ...(fileTurn ? { fileTurn } : {}),
     ...(ctx.openResult ? { usage: { ...usage } } : {}),
   });
-  const allowed = { message: ctx.message, balancePoints: ctx.balancePoints, extraAr: [...(ctx.brief?.numbersAr ?? []), ...planNumbersAr(ctx.open?.facts ?? null), ...(ctx.open?.state === "needs_input" ? numbersIn(String(ctx.open.questionAr ?? "")) : [])], facts: ctx.open?.facts ?? null, customerTexts: [...(ctx.open?.requestText ? [ctx.open.requestText] : []), ...(ctx.history ?? []).filter((m) => m.role === "user").map((m) => m.content)] };
+  const allowed = { message: ctx.message, balancePoints: ctx.balancePoints, extraAr: [...(ctx.brief?.numbersAr ?? []), ...planNumbersAr(ctx.open?.facts ?? null), ...(ctx.open?.state === "needs_input" ? numbersIn(String(ctx.open.questionAr ?? "")) : [])], facts: ctx.open?.facts ?? null, customerTexts: (ctx.history ?? []).filter((m) => m.role === "user").map((m) => m.content) };
   // UL2a-2h: a question about the open file is answered by code from the file: the model's reply (and any number in it) is never read, guarded or regenerated
   if (fileTurn === "ask") return model_(null, false, null);
   if (ctx.brief?.enabled === true && (type === "data_request" || type === "edit_of_open_request")) {

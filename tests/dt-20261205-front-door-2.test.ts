@@ -5,6 +5,8 @@ import { buildSystemPrompt, decideTurn, guardReply } from "../src/lib/agentMissi
 import { setChatModelForTesting } from "../src/lib/agentMission/chatModel";
 import { agentChatTurn } from "../src/lib/agentMission/chatTurn";
 import { clarifyReplyAr, otherReplyAr } from "../src/lib/agentMission/messageType";
+import { BRAND_CONTEXTDEV, BRAND_FIRECRAWL, BRAND_TREG, DATA_PROVIDER_IDS } from "../src/lib/multiProvider/types";
+import { PARSERS, WEB_SOURCES } from "../src/lib/agentMission/sources";
 
 /**
  * DT-20261205-front-door-2 (live 2026-12-05 21:29Z and 21:32Z): «هات لي موقع ومقر شركة Apple وAmazon وMeta» was answered twice with «لم أفهم من رسالتك أنها طلب لجمع بيانات…» and no mission.
@@ -76,11 +78,71 @@ describe("front-door-2 (1): the guard lets through the Latin words the customer 
     expect(fromAssistant.reply).toBeNull();
     expect(fromAssistant.guarded).toBe(true);
   });
-  it("G7 the open request's own words count", async () => {
-    const reply = "طلبك عن شركة Tesla ما زال قيد التجهيز.";
+  it("G7 open.requestText alone does not authorize model-invented Latin words; only verbatim user turns do", async () => {
+    const reply = "طلبك عن شركة Contoso ما زال قيد التجهيز.";
     const model = fakeChatModel([], { override: () => ({ type: "other", reply }) });
-    const d = await decideTurn({ message: "طيب", balancePoints: null, open: { id: "msn_open1", state: "planning", requestText: "هات بيانات تواصل شركة Tesla" } }, model.call);
-    expect(d.reply).toBe(reply);
+    const d = await decideTurn({ message: "طيب", balancePoints: null, open: { id: "msn_open1", state: "planning", requestText: "هات بيانات تواصل شركة Contoso" } }, model.call);
+    expect(d.reply).toBeNull();
+    expect(d.guarded).toBe(true);
+  });
+  it("G8 must-pass (a): every registry/adapter provider name is refused even when the customer typed it, ending in clarifyReplyAr", async () => {
+    const registryProviders = [...new Set([
+      ...DATA_PROVIDER_IDS,
+      BRAND_TREG,
+      BRAND_FIRECRAWL,
+      BRAND_CONTEXTDEV,
+      ...Object.values(PARSERS).map((p) => p.provider),
+      ...WEB_SOURCES.map((s) => s.provider),
+    ])];
+    expect(registryProviders.length).toBeGreaterThanOrEqual(3);
+    for (const providerName of registryProviders) {
+      setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "other", reply: `نعم، نستخدم ${providerName} في جمع البيانات.` }) }).call);
+      const db = world();
+      const { assistant, r } = await turn(db, `هل بتستخدموا ${providerName}؟`);
+      expect(assistant.content_ar, providerName).toBe(clarifyReplyAr());
+      expect(assistant.content_ar, providerName).not.toContain(providerName);
+      expect(r.ok, providerName).toBe(false);
+      expect(db.rows("missions"), providerName).toHaveLength(0);
+    }
+  });
+  it("G9 must-pass (b): two turns — Arabic-only request with synthetic Latin company in open.requestText, next Arabic-only turn echoes it → refused", async () => {
+    const db = world();
+    db.seed("missions", [{
+      id: "msn_open1",
+      conversation_id: "conv1",
+      user_id: USER,
+      status: "planning",
+      request_text: "جمع بيانات شركة Contoso",
+      created_at: new Date().toISOString(),
+    }]);
+    db.seed("messages", [{
+      id: "u0",
+      conversation_id: "conv1",
+      user_id: USER,
+      role: "user",
+      content_ar: "عايز بيانات شركة برمجيات",
+      plan: { agentMissionId: "msn_open1" },
+      created_at: new Date(Date.now() - 1000).toISOString(),
+    }]);
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "other", reply: "طلبك عن شركة Contoso ما زال قيد التجهيز." }) }).call);
+    const { assistant } = await turn(db, "ما وضع الطلب الآن؟");
+    expect(assistant.content_ar).toBe(clarifyReplyAr());
+    expect(assistant.content_ar).not.toContain("Contoso");
+  });
+  it("G10 must-pass (c): customer typed Microsoft in an earlier user turn, and the model echoes it now → shown", async () => {
+    const db = world();
+    const reply = "طلبك عن شركة Microsoft ما زال قيد التجهيز.";
+    db.seed("messages", [{
+      id: "u0",
+      conversation_id: "conv1",
+      user_id: USER,
+      role: "user",
+      content_ar: "عايز بيانات شركة Microsoft في مصر",
+      created_at: new Date(Date.now() - 1000).toISOString(),
+    }]);
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "other", reply }) }).call);
+    const { assistant } = await turn(db, "إيه الوضع دلوقتي؟");
+    expect(assistant.content_ar).toBe(reply);
   });
 });
 
