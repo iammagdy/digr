@@ -10,7 +10,7 @@ import { PRIVACY_REFUSAL_AR } from "./guardRules";
 import { checkCustomerText } from "./text";
 import { LLM_PLANNER_SETTING_KEY, llmPlannerOnValue } from "./llmPlannerFlag";
 import { decideTurn, type ChatType, type Decision, type OpenRequest, type OpenState } from "./conversationModel";
-import { FULL_RESEARCH_PREFIX_AR, greetingReplyAr, isFullResearchMethodologyAsk, methodologyReplyAr, methodologyTailAr, namesCollectibleData, otherReplyAr, serviceAnswerAr } from "./messageType";
+import { FULL_RESEARCH_PREFIX_AR, clarifyReplyAr, greetingReplyAr, isFullResearchMethodologyAsk, methodologyReplyAr, methodologyTailAr, namesCollectibleData, otherReplyAr, serviceAnswerAr } from "./messageType";
 import { listMethodologyMissions } from "./methodology/missions";
 import { buildRequestContract } from "./requestContract";
 import { renderRequestFromBrief } from "./researchBrief";
@@ -193,7 +193,8 @@ async function answerWithoutMission(input: AgentChatTurnInput, type: Exclude<Cha
   } else if (decision.reply !== null) contentAr = (await noPlanReplyAr(sb, input, decision.reply)) ?? decision.reply;
   else if (type === "greeting_or_small_talk") contentAr = greetingReplyAr(input.message);
   else if (type === "service_question") contentAr = serviceAnswerAr(input.message);
-  else contentAr = otherReplyAr();
+  // front-door-2: a model reply the guard refused is never answered «not a data request» (the fixed text stays for a model that did not answer)
+  else contentAr = decision.guarded ? clarifyReplyAr() : otherReplyAr();
   await writeAnswer(input, contentAr);
   return { ok: false, contentAr, status: 200 };
 }

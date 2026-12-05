@@ -177,6 +177,14 @@ export function otherReplyAr(): string {
   return "لم أفهم من رسالتك أنها طلب لجمع بيانات. ديجر تجمع بيانات البحث (تعليقات ومنشورات وفيديوهات وشركات وأشخاص وبيانات تواصل) وتسلّمها لك في ملف إكسل؛ اكتب ما تريد جمعه ومن أي منصة، ولن يُخصم شيء قبل موافقتك.";
 }
 
+/**
+ * DT-20261205-front-door-2: what the customer reads when the chat model answered but the code's guard refused its reply (twice). The model did not say the message is not a request; only its words were refused, so the customer is asked
+ * ONE honest question about what to collect, never told «not a data request».
+ */
+export function clarifyReplyAr(): string {
+  return "هل تقصد أن أجمع لك بيانات؟ اكتب لي البيانات التي تريدها بالتحديد، وعن أي جهات أو موضوع، وسأجهّز لك خطة وسعرًا ولا يُخصم شيء قبل موافقتك.";
+}
+
 /** The one honest sentence said first to a clear ask for a FULL research methodology (study design, sample, analysis). */
 export const FULL_RESEARCH_PREFIX_AR = "تكتب ديجر حاليًا منهجية جمع البيانات لطلباتك عبرها، وليس منهجية بحث كاملة تشمل تصميم الدراسة والعينة والتحليل. ";
 

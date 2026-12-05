@@ -16,6 +16,11 @@ const PROVIDER_AR = /تريغ|تريج|فاير\s?كراول|كونتكست\s?(?
 /** «صف» and «سجل» are spreadsheet words: a customer text names its items («تغريدات»، «تعليقات»، «شركات»), never rows or records. */
 const SPREADSHEET_WORD = /(?<![ء-ي])(?:ب|ل|ال|وال|بال|لل)?(?:صفوف|صفا|سجلات|سجلا)(?![ء-ي])|[0-9٠-٩]\s*(?:سجل|صف)(?![ء-ي])|(?<![ء-ي])(?:ال|بال|لل|وال)(?:سجل|صف)(?![ء-ي])/;
 
+/** The issue a Latin word gives (DT-20261205-front-door-2: the chat's reply guard lets through the Latin words the customer typed, and only those). */
+export const LATIN_WORD_ISSUE = "no Latin words: provider names, endpoint ids and English are never shown to the customer";
+/** True when the text has a Latin word (the same rule as checkCustomerText). */
+export const hasLatinWord = (text: string): boolean => LATIN_WORD.test(text);
+
 export interface CustomerTextCheck {
   /** The text with every ASCII digit turned into an Arabic-Indic digit. */
   text: string;
@@ -30,7 +35,7 @@ export function checkCustomerText(raw: unknown, options: { maxChars?: number } =
   if (!source) issues.push("the text is empty");
   if (source.length > (options.maxChars ?? 400)) issues.push(`the text is longer than ${options.maxChars ?? 400} characters`);
   if (!/[؀-ۿ]/.test(source)) issues.push("the text must be Arabic");
-  if (LATIN_WORD.test(source)) issues.push("no Latin words: provider names, endpoint ids and English are never shown to the customer");
+  if (LATIN_WORD.test(source)) issues.push(LATIN_WORD_ISSUE);
   if (USD_WORDS.test(source)) issues.push("no dollar amounts: the customer sees points only");
   if (INTERNAL_ID.test(source)) issues.push("no internal ids");
   if (SNAKE_CASE.test(source)) issues.push("no technical names (snake_case)");

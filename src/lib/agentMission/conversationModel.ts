@@ -6,7 +6,7 @@ import { getChatModel, CHAT_MODEL_BRIEF_MAX_TOKENS, CHAT_MODEL_MAX_TOKENS, CHAT_
 import { getLiveServicesCatalog } from "../liveServicesCatalog";
 import { parseBrief, type ParsedBrief, type ResearchBrief } from "./researchBrief";
 import { POINT_VALUE_EGP_AR, classifyMessage } from "./messageType";
-import { checkCustomerText } from "./text";
+import { LATIN_WORD_ISSUE, checkCustomerText, hasLatinWord } from "./text";
 import { countSupportedByMessage, normalizeWords, wordNumbersIn, writtenNumbers } from "./numberWords";
 import { planFactsLinesAr, planNumbersAr, planFollowUpAnswerAr, unsupportedClaimIssues, type OpenPlanFacts, type PlanQuestionKind } from "./openPlanFacts";
 import { accountAnswerAr, TRUST_REPLY_AR, type AccountTopic } from "./guardRules";
@@ -247,7 +247,7 @@ export function buildSystemPrompt(input: { balancePoints: number | null; open: O
     "- greeting_or_small_talk: تحية أو شكر أو كلام اجتماعي.",
     "- service_question: سؤال عام عن ديجر أو خدماتها أو طريقة عمل الخدمة وما تقدر عليه أو أسعار الخدمات عمومًا (مثل «ديجر بتشتغل ازاي؟» أو «يعني إيه ديجر الذكي؟»). لا يشمل حساب العميل الخاص أو رصيده أو دفعه.",
     "- methodology_request: يطلب منهجية (جمع البيانات أو منهجية بحث).",
-    "- data_request: يطلب جمع أو إحضار أو استخراج بيانات أو البحث في الويب أو في أي منصة أو مصدر من الكتالوج أعلاه (حتى لعدد صغير مثل عنصرين أو قصتين أو مستودعين أو شركتين، وبأي لغة كتب العميل، وسواء طلب منشورات أو أخبارًا أو مستودعات أو نتائج بحث ويب أو بيانات شركة مثل نطاق موقعها أو تواصلها، وإن لم يذكر منصة أو عددًا)، أو طلب جديد كليًا عن موضوع آخر يختلف عن الطلب المفتوح، أو أي طلب مستقل بموضوعه أو منصته حتى مع وجود طلب مفتوح (رسالة تعدّل نفس الطلب المفتوح أو خطته ليست data_request). ومنه سؤال «الناس بتقول إيه عن ...» أو «What are people saying about ...»: هو طلب جمع آراء الناس العامة عن الموضوع. تنبيه: لا تجب على طلب جمع أو بحث ويب أو نطاق شركة من معلوماتك ولا ترفضه؛ بل صنّفه data_request ليجهّز النظام له خطة.",
+    "- data_request: يطلب جمع أو إحضار أو استخراج بيانات أو البحث في الويب أو في أي منصة أو مصدر من الكتالوج أعلاه (حتى لعدد صغير مثل عنصرين أو قصتين أو مستودعين أو شركتين، وبأي لغة كتب العميل، وسواء طلب منشورات أو أخبارًا أو مستودعات أو نتائج بحث ويب أو بيانات شركة مثل نطاق موقعها أو تواصلها، وإن لم يذكر منصة أو عددًا)، أو طلب جديد كليًا عن موضوع آخر يختلف عن الطلب المفتوح، أو أي طلب مستقل بموضوعه أو منصته حتى مع وجود طلب مفتوح (رسالة تعدّل نفس الطلب المفتوح أو خطته ليست data_request). ومنه سؤال «الناس بتقول إيه عن ...» أو «What are people saying about ...»: هو طلب جمع آراء الناس العامة عن الموضوع. تنبيه: لا تجب على طلب جمع أو بحث ويب أو نطاق شركة من معلوماتك ولا ترفضه؛ بل صنّفه data_request ليجهّز النظام له خطة. وكذلك طلب معلومة محددة عن شركات أو جهات يسمّيها العميل (مثال للتوضيح فقط: «هات لي موقع ومقر شركة كذا وشركة كذا»، بأي لغة كتب الأسماء) هو data_request وليس سؤالًا معرفيًا، فلا تجب عنه من معلوماتك.",
     "- edit_of_open_request: يعدّل عناصر الطلب المفتوح القائم أو يجيب عن سؤاله. ولا يُختار إلا إذا كانت الرسالة تشير صراحة إلى الطلب المفتوح وتغيّر خطته (مثل «خليهم ١٠ فيديوهات» أو «ضيف عدد المشاهدات» أو «احذف المنصة»). أما إذا كانت الرسالة طلب بيانات جديدًا مستقلاً بموضوعه أو منصته فهو data_request وليس تعديلاً.",
     "- open_request_question: سؤال أو استفسار أو تأكيد عن الطلب المفتوح وخطته، أو شرط موجود فيها بالفعل (ولا يصح إلا مع وجود طلب مفتوح). لا يغيّر شيئًا.",
     "- cancel_open_request: يطلب صراحةً إلغاء الطلب المفتوح كله (ولا يصح إلا مع وجود طلب مفتوح). أما حذف جزء منه فهو edit_of_open_request.",
@@ -400,7 +400,17 @@ export function allowedNumbers(input: { message: string; balancePoints: number |
 
 export type GuardResult = { ok: true; text: string } | { ok: false; issues: string[] };
 
-export function guardReply(reply: string, allowed: { message: string; balancePoints: number | null; extraAr?: string[]; facts?: OpenPlanFacts | null }): GuardResult {
+const LATIN_LETTERS = /[A-Za-z]+/g;
+/**
+ * DT-20261205-front-door-2 (live 2026-12-05: «هات لي موقع ومقر شركة Apple وAmazon وMeta» got «لم أفهم من رسالتك أنها طلب لجمع بيانات» twice, because the model's reply said the companies' names back): the text with every Latin word the
+ * CUSTOMER typed (any letter case) taken out. Only the Latin-word rule reads it; every other rule (model and provider names, ids, dollars, Latin digits, Arabic) reads the reply as written.
+ */
+export function withoutCustomerLatin(text: string, customerTexts: ReadonlyArray<string>): string {
+  const typed = new Set(customerTexts.flatMap((t) => String(t ?? "").match(LATIN_LETTERS) ?? []).map((w) => w.toLowerCase()));
+  return text.replace(LATIN_LETTERS, (w) => (typed.has(w.toLowerCase()) ? " " : w));
+}
+
+export function guardReply(reply: string, allowed: { message: string; balancePoints: number | null; extraAr?: string[]; facts?: OpenPlanFacts | null; /** The customer's earlier messages and open request (front-door-2): their Latin words may be said back. */ customerTexts?: ReadonlyArray<string> }): GuardResult {
   const text = String(reply ?? "").replace(/\s+/g, " ").trim();
   const issues: string[] = [];
   if (text === "") return { ok: false, issues: ["empty"] };
@@ -409,7 +419,8 @@ export function guardReply(reply: string, allowed: { message: string; balancePoi
   if (EMOJI.test(text)) issues.push("emoji");
   if (VENDOR.test(text)) issues.push("model_name");
   if (PROVIDER_NAME_PATTERN.test(text)) issues.push("provider_name");
-  for (const issue of checkCustomerText(text, { maxChars: MAX_REPLY_CHARS }).issues) issues.push(`customer_text:${issue.slice(0, 40)}`);
+  const onlyCustomerLatin = !hasLatinWord(withoutCustomerLatin(text, [allowed.message, ...(allowed.customerTexts ?? [])]));
+  for (const issue of checkCustomerText(text, { maxChars: MAX_REPLY_CHARS }).issues) if (!(onlyCustomerLatin && issue === LATIN_WORD_ISSUE)) issues.push(`customer_text:${issue.slice(0, 40)}`);
   const ok = allowedNumbers(allowed);
   // ROUND 58: a number above ten written in words is held to the same allowed numbers (live: «الرقم ثلاثة وثلاثون» for the plan's 32)
   const foreign = [...numbersIn(text), ...wordNumbersIn(text).filter((n) => !ok.has(toArabicDigits(n)) && !ok.has(formatAr(n))).map((n) => toArabicDigits(n))].filter((n) => !ok.has(n));
@@ -560,7 +571,7 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     ...(fileTurn ? { fileTurn } : {}),
     ...(ctx.openResult ? { usage: { ...usage } } : {}),
   });
-  const allowed = { message: ctx.message, balancePoints: ctx.balancePoints, extraAr: [...(ctx.brief?.numbersAr ?? []), ...planNumbersAr(ctx.open?.facts ?? null), ...(ctx.open?.state === "needs_input" ? numbersIn(String(ctx.open.questionAr ?? "")) : [])], facts: ctx.open?.facts ?? null };
+  const allowed = { message: ctx.message, balancePoints: ctx.balancePoints, extraAr: [...(ctx.brief?.numbersAr ?? []), ...planNumbersAr(ctx.open?.facts ?? null), ...(ctx.open?.state === "needs_input" ? numbersIn(String(ctx.open.questionAr ?? "")) : [])], facts: ctx.open?.facts ?? null, customerTexts: [...(ctx.open?.requestText ? [ctx.open.requestText] : []), ...(ctx.history ?? []).filter((m) => m.role === "user").map((m) => m.content)] };
   // UL2a-2h: a question about the open file is answered by code from the file: the model's reply (and any number in it) is never read, guarded or regenerated
   if (fileTurn === "ask") return model_(null, false, null);
   if (ctx.brief?.enabled === true && (type === "data_request" || type === "edit_of_open_request")) {
