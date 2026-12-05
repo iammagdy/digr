@@ -8,7 +8,7 @@ import { NOT_ADMIN, USER_ID, fakeRecorder } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 
 /**
- * DT-20261205-planning-resilience B. Live msn_c2f1b17caccf998cba2f: a planning run stopped at the dyno's memory limit was requeued with «وستُستأنف تلقائيًا من حيث وصلت», but the next worker planned again from the first step
+ * DT-20261205-planning-resilience B. A live mission: a planning run stopped at the dyno's memory limit was requeued with «وستُستأنف تلقائيًا من حيث وصلت», but the next worker planned again from the first step
  * («الفحص ١» again, the model paid twice). The sentence of a PLANNING requeue must be true; an EXECUTION requeue continues from its saved rows and keeps its sentence.
  */
 afterEach(() => { vi.unstubAllGlobals(); });
