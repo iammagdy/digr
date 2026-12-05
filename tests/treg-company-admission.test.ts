@@ -2312,7 +2312,7 @@ describe("DT-20261205-planning-resilience A: a funded row that does not fit the 
     expect(world.mission().reserved_points ?? 0).toBe(0);
   };
 
-  it("must-pass (live msn_bc3289 shape): 3 named companies on the exactlyOne enrich row → scope_misfit hand-over, 0 funded sends, 0 hold, the ordinary path plans (its budget opens), not the generic end", async () => {
+  it("must-pass (live-mission shape): 3 named companies on the exactlyOne enrich row → scope_misfit hand-over, 0 funded sends, 0 hold, the ordinary path plans (its budget opens), not the generic end", async () => {
     const world = await plan({ endpointId: ENRICH, rows: 3, params: { domain: "Apple" }, request: NAMES });
     expect(skipOf(world)).toBe("scope_misfit");
     expect(world.logs.some((l) => l.includes("detail=funded_scope_invalid"))).toBe(false);

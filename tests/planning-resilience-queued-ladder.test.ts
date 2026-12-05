@@ -14,7 +14,7 @@ import { NOT_ADMIN, USER_ID, fakeRecorder } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 
 /**
- * DT-20261205-planning-resilience C. After a planning requeue the card showed only the queue sentence and the tick (live msn_c2f1b17caccf998cba2f: ~24 s). The view now says a new true sentence every 12 s since the
+ * DT-20261205-planning-resilience C. After a planning requeue the card showed only the queue sentence and the tick (a live mission: ~24 s). The view now says a new true sentence every 12 s since the
  * requeue, only while the mission is `queued`, and never after a plan, a question, or the run taking the mission again.
  */
 afterEach(() => { vi.unstubAllGlobals(); });

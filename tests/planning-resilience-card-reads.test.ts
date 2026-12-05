@@ -11,7 +11,7 @@ import { AGENT_HEARTBEAT_TABLE } from "../src/lib/agentMission/constants";
 import { createMemoryDb } from "./helpers/memoryDb";
 
 /**
- * DT-20261205-planning-resilience D. Live msn_bc3289c324efe8ca141a ended «unserved» at 7.9 s and the customer saw it ~150 s later while the card showed step 1. The card asks every 2.5 s and the server answers from a plain read, so for
+ * DT-20261205-planning-resilience D. A live mission ended «unserved» at 7.9 s and the customer saw it ~150 s later while the card showed step 1. The card asks every 2.5 s and the server answers from a plain read, so for
  * 150 s the reads were not applied: the cause is NOT proven offline (STUDY-stream-stuck-v1 §3: H1 token step hung, H2 reads refused). What is fixed: a hung token step no longer eats the read's limit, a failed database read is a 503 (never a
  * «not found»), a window that comes back or a network that returns reads at once, and a live card with no good read for 15 s SAYS so instead of showing step 1 for ever.
  */
