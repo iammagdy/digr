@@ -28,6 +28,7 @@ import { ADDON_MARKER_COLUMN, hasAddonMarker, withoutAddonRows } from "./addonMa
  * holds the service key). The agent plans and works in the worker; the site creates the mission, shows it, approves it through the existing money functions, and cancels or answers it.
  */
 export type CustomerResult<T = Record<string, unknown>> = ({ ok: true } & T) | { ok: false; status: number; error: string; code?: "stale_plan" | "affordability_changed" | "approval_pending"; blockers?: OpenMissionView[]; /** MULTI-OBJECTIVE RELIABILITY: the id the caller chose already exists (another turn created it); nothing was written. */ conflict?: true };
+export const READ_UNAVAILABLE_AR = "تعذّرت قراءة حالة طلبك الآن، ونحاول مرة أخرى.";
 const bad = (status: number, error: string): { ok: false; status: number; error: string } => ({ ok: false, status, error });
 
 const MIN_TEXT = 3;
@@ -291,7 +292,9 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan): P
 export async function loadCustomerMission(client: any, input: { id: string; userId: string; now?: number; isGuest?: boolean }) {
   // STAGE 3 S5: the approval time is read only when DIGER_STAGE3_QUEUE is on (unset: the select is exactly what it was)
   const stage3Queue = stage3QueueOn();
-  const { data: mission } = await client.from(MISSION_TABLE).select(`${SAFE_COLUMNS},plan,updated_at,quote_id${stage3Queue ? ",approved_at" : ""}`).eq("id", input.id).eq("user_id", input.userId).maybeSingle();
+  const { data: mission, error: missionError } = await client.from(MISSION_TABLE).select(`${SAFE_COLUMNS},plan,updated_at,quote_id${stage3Queue ? ",approved_at" : ""}`).eq("id", input.id).eq("user_id", input.userId).maybeSingle();
+  // DT-20261205-planning-resilience D: a read that FAILED is not «not found»: it answers 503 (the card counts it as http_503 and keeps what it has), never 404
+  if (missionError) return bad(503, READ_UNAVAILABLE_AR);
   if (!mission || mission.user_id !== input.userId || hasAddonMarker(mission)) return bad(404, "المهمة غير موجودة.");
   const fetchJob = mission.job_id && mission.status === "completed"
     ? client.from("jobs").select("delivered_units").eq("id", mission.job_id).maybeSingle()
@@ -302,6 +305,8 @@ export async function loadCustomerMission(client: any, input: { id: string; user
     readQueue(client, mission, input.now),
     fetchJob,
   ]);
+  // the same for the events: a view drawn from a failed events read would show a mission without its lines or its ending
+  if (events?.error) return bad(503, READ_UNAVAILABLE_AR);
   const jobDeliveredUnits = jobRes?.data?.delivered_units;
   const row: MissionRowForCustomer = {
     id: mission.id, status: mission.status, question_ar: mission.question_ar ?? null, plan_public: mission.plan_public ?? null, reserved_points: mission.reserved_points ?? null,

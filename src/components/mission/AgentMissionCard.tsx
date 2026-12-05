@@ -8,7 +8,7 @@ import { formatSampleCell } from "@/lib/customerDates";
 import { PLANNING_USUAL_TIME_AR } from "@/lib/missionView";
 import { AGENT_CLOSE_NOTICE_AR } from "@/lib/agentMission/constants";
 import { panelPollDelayMs } from "@/lib/missionPanelContent";
-import { MISSION_READ_LIMIT_MS, createReadWatch, readFailureCode, startMissionPolling } from "@/lib/missionPoller";
+import { MISSION_READ_LIMIT_MS, READ_SILENCE_AR, boundedAuthHeaders, createReadWatch, readFailureCode, startMissionPolling } from "@/lib/missionPoller";
 import type { CustomerMissionView } from "@/lib/agentMission/customerView";
 import { CSV_PACKAGING_NOTE_AR } from "@/lib/agentMission/csvLabels";
 import { MissionPlanBody } from "@/components/mission/MissionPlanPanel";
@@ -125,11 +125,14 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
     if (discardEarlier) earliestRead.current = number;
     // a read that does not answer is cut off (the connection is freed) and the next one is made by the polling loop, which also has its own limit
     const cut = new AbortController();
-    const limit = setTimeout(() => cut.abort(), MISSION_READ_LIMIT_MS);
+    let limit: ReturnType<typeof setTimeout> | undefined;
     let status: number | undefined;
     let counted = false;
     try {
-      const res = await fetch(`/api/missions/${encodeURIComponent(missionId)}`, { cache: "no-store", headers: await authHeaders(), signal: cut.signal });
+      // DT-20261205-planning-resilience D: the token step has its own short limit (a hung getSession used to spend the whole read limit before the fetch began); the read's own limit starts after it
+      const headers = await boundedAuthHeaders(authHeaders);
+      limit = setTimeout(() => cut.abort(), MISSION_READ_LIMIT_MS);
+      const res = await fetch(`/api/missions/${encodeURIComponent(missionId)}`, { cache: "no-store", headers, signal: cut.signal });
       status = res.status;
       const json = (await res.json()) as MissionAnswer;
       const failure = readFailureCode({ status: res.status, success: json?.success === true, hasView: Boolean(json?.view) });
@@ -148,7 +151,7 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
       // the card keeps what it has; the failure is counted once and logged by code
       const code = alive.current && !counted ? readFailureCode(status !== undefined ? { status, success: false, hasView: false } : { threw: e }) : null;
       if (code) readWatch.current.failed(code);
-    } finally { clearTimeout(limit); }
+    } finally { if (limit) clearTimeout(limit); }
   }, [missionId, announceStarted]);
 
   const currentVersion = answer?.view?.approvalVersion;
@@ -173,11 +176,14 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   useEffect(() => {
     alive.current = true;
     const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
-    const onVisible = () => { if (typeof document !== "undefined" && document.visibilityState === "visible") void read(); };
+    const onVisible = () => { if (typeof document !== "undefined" && document.visibilityState === "visible") { readWatch.current.touch(); void read(); } };
+    // DT-20261205-planning-resilience D: the network came back / the window got the focus: one read at once (the loop goes on at its pace)
+    const onBack = () => { readWatch.current.touch(); void read(); };
     // ROUND 26 (item 1): every 2 to 3 seconds while the mission is live or for a few minutes after the customer's own action; slower otherwise (cardPollDelayMs)
     const stop = ended ? (void read(), () => undefined) : startMissionPolling({ read, nextDelayMs: () => cardPollDelayMs({ live, fastUntil: fastUntilRef.current, now: Date.now(), hidden: hidden() }) });
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
-    return () => { alive.current = false; stop(); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible); };
+    if (typeof window !== "undefined") { window.addEventListener("online", onBack); window.addEventListener("focus", onBack); }
+    return () => { alive.current = false; stop(); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible); if (typeof window !== "undefined") { window.removeEventListener("online", onBack); window.removeEventListener("focus", onBack); } };
   }, [read, live, ended]);
 
   /** C2: the dry run of one stage's paid sources choice (server side; the card does no price math). */
@@ -365,7 +371,9 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   const freeShortPrefill = v.phase === "partial" && v.freeOnlyShort && v.freeShortDraftAr
     ? () => onEdit?.(v.freeShortDraftAr as string)
     : undefined;
-  return <>{<AgentMissionCardBody onPreviewPaid={previewPaid} view={v} isGuest={Boolean(answer?.isGuest)} busy={busy} approvalDisabled={approvalDisabled} pendingAction={pendingAction} pendingText={pendingText} quietSinceMs={quietSinceMs} nowMs={nowMs} approved={approvedHere} error={error} reply={reply} onReply={setReply} onAct={act} onDownload={download} authoritative affordabilityBlocked={refreshPending || editingBlocked} proofPending={proofPending} editing={editing} onEditing={setEditing} methodology={answer?.methodology ?? null} onSettled={onSettled} askCard={stage2 ? answer?.askCard ?? null : null} onAskEdit={askEdit} askError={askError} live={showLive ? cardLive : null} onFreeShortRetry={freeShortPrefill} onRetry={typeof answer?.requestText === "string" && answer.requestText.trim() ? () => onEdit?.(answer.requestText as string) : undefined} />}{showLive ? (
+  // DT-20261205-planning-resilience D: a live card that has had no good read for READ_SILENCE_MS says so (it clears at the first good read); an ended card never does
+  const connectionLostAr = live && !ended && nowMs > 0 && readWatch.current.silent(nowMs) ? READ_SILENCE_AR : null;
+  return <>{<AgentMissionCardBody connectionLostAr={connectionLostAr} onPreviewPaid={previewPaid} view={v} isGuest={Boolean(answer?.isGuest)} busy={busy} approvalDisabled={approvalDisabled} pendingAction={pendingAction} pendingText={pendingText} quietSinceMs={quietSinceMs} nowMs={nowMs} approved={approvedHere} error={error} reply={reply} onReply={setReply} onAct={act} onDownload={download} authoritative affordabilityBlocked={refreshPending || editingBlocked} proofPending={proofPending} editing={editing} onEditing={setEditing} methodology={answer?.methodology ?? null} onSettled={onSettled} askCard={stage2 ? answer?.askCard ?? null : null} onAskEdit={askEdit} askError={askError} live={showLive ? cardLive : null} onFreeShortRetry={freeShortPrefill} onRetry={typeof answer?.requestText === "string" && answer.requestText.trim() ? () => onEdit?.(answer.requestText as string) : undefined} />}{showLive ? (
     // THE LIVE SHEET IS SHOWN WHILE THE DATA IS COLLECTED (owner, 16 Nov 2026: the customer watches the rows arrive in a sheet like the Excel file). The sheet has its own fold button (handoff
     // «Diger live sheet»); it stays mounted while folded so its numbers keep the same source as the card's counter
     <div className="mt-2 w-full min-w-0" data-testid="agent-live">
@@ -375,7 +383,7 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
 }
 
 /** The card itself, drawn from one view: pure (no network), so it renders the same on the server and in the tests. */
-export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalDisabled = false, pendingAction = null, pendingText = null, quietSinceMs = null, nowMs = 0, approved = false, error = null, reply = "", onReply = () => undefined, onAct = () => undefined, onDownload = () => undefined, balancePoints = null, editing = false, onEditing = () => undefined, methodology = null, onSettled, askCard = null, onAskEdit = () => undefined, askError = null, live = null, onRetry, onFreeShortRetry, authoritative = false, affordabilityBlocked = false, proofPending = false, onPreviewPaid }: { /** C2: the server's dry run of one stage's paid sources choice, for the plan editor. */ onPreviewPaid?: (stageKey: string) => Promise<PaidSourcesPreview | null>; /** The customer asks to start again from the same words (the failed, partial and cancelled cards). */ onRetry?: () => void; /** C3: prefill a new draft for the remaining items with paid sources requested. */ onFreeShortRetry?: () => void; /** STAGE 2 F-2: the live sheet's last data while it is shown (null: flag off, nothing yet, or finished); with a known promised total the phone shows the live counter as THE progress. */ live?: LiveData | null; /** STAGE 2 S4: the «فهمنا طلبك» card (only when the server sent it). */ askCard?: AskCardView | null; onAskEdit?: (edit: AskEdit) => void; askError?: string | null; view: ApprovalCardView; isGuest: boolean; authoritative?: boolean; affordabilityBlocked?: boolean; proofPending?: boolean; busy?: boolean; approvalDisabled?: boolean; pendingAction?: string | null; /** ROUND 26 (item 2): the choice on its way (its own label). */ pendingText?: string | null; /** ROUND 26 (item 2): when the card last saw a change, and the clock now (the holding line). */ quietSinceMs?: number | null; nowMs?: number; approved?: boolean; error?: string | null; reply?: string; onReply?: (text: string) => void; onAct?: (action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits, approvalVersion?: ApprovalVersion) => void; onDownload?: (name: string) => void; /** The customer's balance in points (null: not known, never zero). */ balancePoints?: number | null; editing?: boolean; onEditing?: (open: boolean) => void; /** ROUND 21: the methodology offer of a delivered compiled mission (the same offer the chat's chooser draws). */ methodology?: MethodologyOfferInfo | null; onSettled?: () => void }) {
+export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalDisabled = false, pendingAction = null, pendingText = null, quietSinceMs = null, nowMs = 0, connectionLostAr = null, approved = false, error = null, reply = "", onReply = () => undefined, onAct = () => undefined, onDownload = () => undefined, balancePoints = null, editing = false, onEditing = () => undefined, methodology = null, onSettled, askCard = null, onAskEdit = () => undefined, askError = null, live = null, onRetry, onFreeShortRetry, authoritative = false, affordabilityBlocked = false, proofPending = false, onPreviewPaid }: { /** C2: the server's dry run of one stage's paid sources choice, for the plan editor. */ onPreviewPaid?: (stageKey: string) => Promise<PaidSourcesPreview | null>; /** The customer asks to start again from the same words (the failed, partial and cancelled cards). */ onRetry?: () => void; /** C3: prefill a new draft for the remaining items with paid sources requested. */ onFreeShortRetry?: () => void; /** STAGE 2 F-2: the live sheet's last data while it is shown (null: flag off, nothing yet, or finished); with a known promised total the phone shows the live counter as THE progress. */ live?: LiveData | null; /** STAGE 2 S4: the «فهمنا طلبك» card (only when the server sent it). */ askCard?: AskCardView | null; onAskEdit?: (edit: AskEdit) => void; askError?: string | null; view: ApprovalCardView; isGuest: boolean; authoritative?: boolean; affordabilityBlocked?: boolean; proofPending?: boolean; busy?: boolean; approvalDisabled?: boolean; pendingAction?: string | null; /** ROUND 26 (item 2): the choice on its way (its own label). */ pendingText?: string | null; /** ROUND 26 (item 2): when the card last saw a change, and the clock now (the holding line). */ quietSinceMs?: number | null; nowMs?: number; /** DT-20261205-planning-resilience D: the honest line when the card has had no good read for a while (null: none). */ connectionLostAr?: string | null; approved?: boolean; error?: string | null; reply?: string; onReply?: (text: string) => void; onAct?: (action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits, approvalVersion?: ApprovalVersion) => void; onDownload?: (name: string) => void; /** The customer's balance in points (null: not known, never zero). */ balancePoints?: number | null; editing?: boolean; onEditing?: (open: boolean) => void; /** ROUND 21: the methodology offer of a delivered compiled mission (the same offer the chat's chooser draws). */ methodology?: MethodologyOfferInfo | null; onSettled?: () => void }) {
   // the close-page sentence belongs to the status block of the card (on the page, from the moment of approval): the details list below does not say it a second time
   const panelContent = { title: "خطة المهمة", steps: v.steps, currentLineAr: v.currentLineAr, delayAr: v.delayAr, remainingAr: v.remainingAr, closePageAr: null, startedAt: v.startedAt ?? undefined, live: v.live };
   // STAGE 2 F-2: the progress the live counter shows (null: nothing to follow, the card is today's), and the card's own bar (its basis: the delivering stages' rows)
@@ -454,6 +462,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       {planning ? <StepTrack steps={v.steps} /> : null}
       {liveLineShown ? (noticeOnly ? noticeLine : <LiveLine textAr={v.currentLineAr || "نقرأ طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} />) : null}
       {v.live && typeof quietSinceMs === "number" && nowMs > 0 && nowMs - quietSinceMs >= HOLDING_LINE_AFTER_MS ? <p role="status" aria-live="off" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-holding">{running && !queueIsLive && !v.delayAr ? holdingActiveAr(nowMs - quietSinceMs) : holdingSinceAr(nowMs - quietSinceMs)}</p> : null}
+      {connectionLostAr && v.live ? <p role="status" aria-live="polite" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-connection">{connectionLostAr}</p> : null}
       {planning ? <p className="m-0 text-[13px] leading-[1.8] text-ink2" data-testid="agent-planning-usual"><span className="text-mut">بعدها: </span>نحسب السعر ونعرض عليك الخطة.</p> : null}
       {planning ? <MoneyLine>لن يُخصم شيء قبل موافقتك.</MoneyLine> : null}
 

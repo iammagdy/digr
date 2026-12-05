@@ -52,15 +52,44 @@ export function readFailureCode(r: { status: number; success: boolean; hasView: 
   return r.success && r.hasView ? null : "bad_answer";
 }
 
-export function createReadWatch(warn: (line: string) => void = (line) => console.warn(line)) {
+/** DT-20261205-planning-resilience D: how long a live card may go without ONE good read before it says so (the card asks every 2.5 s, so this is about six asks), and the longest the token step of a read is waited for. */
+export const READ_SILENCE_MS = 15_000;
+export const AUTH_STEP_LIMIT_MS = 4_000;
+/** The card's honest line when it has had no good read for READ_SILENCE_MS (never an accusation of the service, never a claim about the request: it only says what the page can and cannot see). */
+export const READ_SILENCE_AR = "تعذّر تحديث الحالة من الخادم الآن. طلبك لا يتوقف بسبب ذلك.";
+
+/**
+ * The headers of a read, with a LIMIT on the token step: `getSession()` can hang (a token refresh whose network call never settles), and the read's own 20 s timer used to start before it, so a slow token step spent the whole limit and the fetch was
+ * aborted before it began, again and again, with nothing shown (DT-20261205-planning-resilience D; STUDY-stream-stuck P3). Past the limit the read goes on WITHOUT the header: the server also accepts the session cookie (missionViewer.ts).
+ */
+export async function boundedAuthHeaders(getHeaders: () => Promise<Record<string, string>>, limitMs: number = AUTH_STEP_LIMIT_MS): Promise<Record<string, string>> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      getHeaders().catch(() => ({} as Record<string, string>)),
+      new Promise<Record<string, string>>((resolve) => { timer = setTimeout(() => resolve({}), limitMs); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export function createReadWatch(warn: (line: string) => void = (line) => console.warn(line), clock: () => number = () => Date.now()) {
   let streak = 0;
+  let lastOkAt = clock();
   return {
-    ok(): void { streak = 0; },
+    ok(): void { streak = 0; lastOkAt = clock(); },
     failed(code: string): number {
       streak += 1;
       if (streak === 1 || streak === 3 || (streak > 3 && streak % 10 === 0)) warn(`[mission:card_read_failed] code=${code} streak=${streak}`);
       return streak;
     },
+    /** The page can see the card again (the tab came back, the network came back): the silence is counted from here, so the line never flashes for time the customer could not see. */
+    touch(): void { lastOkAt = Math.max(lastOkAt, clock()); },
+    /** How long since the last good read (or since the watch began / was touched). */
+    silentMs(now: number = clock()): number { return Math.max(0, now - lastOkAt); },
+    /** True when a live card has gone READ_SILENCE_MS without a good read. */
+    silent(now: number = clock()): boolean { return Math.max(0, now - lastOkAt) >= READ_SILENCE_MS; },
     get streak(): number { return streak; },
   };
 }
