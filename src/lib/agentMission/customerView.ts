@@ -4,6 +4,8 @@ import { NOT_PICKED_UP_LINE_AR } from "./pickupLine";
 
 /** The mark in `counts` of a discovery line the card shows as its live line (written by agent/src/discoveryProgress.ts `LIVE_LINE_KEY`; the same word, pinned by tests/mission-progress-2-visible.test.ts). */
 export const LIVE_LINE_COUNT_KEY = "live_line";
+/** The mark in `counts` of a line the run's quiet watch wrote («we are still working» sentences; written by agent/src/discoveryProgress.ts `THINKING_KEY`, pinned equal by tests/launch-polish-view.test.ts). Such a line is shown, but it is not proof that anything moved: the slow/stalled notice measures from the last event WITHOUT it. */
+export const THINKING_COUNT_KEY = "thinking";
 import { checkCustomerText, customerSafeText, NEUTRAL_CUSTOMER_TEXT_AR } from "./text";
 import { isExpiredMission } from "../requests/expiry";
 import { deliveredChargedLineAr } from "../jobs/requestStatus";
@@ -576,7 +578,10 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const running = steps.find((s) => s.state === "running");
   let delayAr: string | null = null;
   // how long since anything moved: the last event, or the creation of the mission when there is none yet
-  const quietSince = Number.isFinite(lastAt) ? lastAt : Date.parse(mission.created_at);
+  // DT-20261205-launch-polish (D5): a line the quiet watch wrote («نراجع ما وصلنا إليه…») is not movement, so the notice below keeps its 90 s / 180 s from the last event that is not one (a ladder of such lines used to postpone it by up to its whole length)
+  const lastMovedEvent = [...events].reverse().find((e) => typeof e.counts?.[THINKING_COUNT_KEY] !== "number");
+  const movedAt = lastMovedEvent ? Date.parse(lastMovedEvent.created_at) : NaN;
+  const quietSince = Number.isFinite(movedAt) ? movedAt : Date.parse(mission.created_at);
   if ((mission.status === "executing" || mission.status === "planning") && Number.isFinite(quietSince)) {
     const quietMs = now - quietSince;
     const planningNow = mission.status === "planning";
@@ -589,7 +594,9 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const remainingAr: string | null = mission.status === "executing" ? remainingLineAr(track.remainingSeconds, track.ratio) : null;
   // ROUND 26 (item 6): the panel's current line names the step only; the one counter is the top box's sentence
   // DT-20261204-mission-progress-2 (Designer risk 1): while the agent is still planning, the NEWEST discovery line (marked by the code that wrote it, never by its words) is the live line; before this a running step title hid it
-  const newestProgress = [...events].reverse().find((e) => e.kind === "progress");
+  // DT-20261205-launch-polish item 4: the headline is decided by the newest progress event that SAYS something about the card: a MARKED line (the rule the run's quiet clock uses, agent/src/discoveryProgress.ts `changesHeadline`) or the line that starts the price step ({planning_price: 1}, which still swaps the headline for the step title, as before).
+  // An UNMARKED event without a step mark (the model's own note, a page line) is skipped: it used to swap a marked line for the step title and hide it, so the quiet clock believed a line was on screen that the customer never read.
+  const newestProgress = [...events].reverse().find((e) => e.kind === "progress" && (e.counts?.[LIVE_LINE_COUNT_KEY] === 1 || e.counts?.planning_price === 1));
   const answeredAfter = newestProgress ? events.some((e) => e.kind === "answer" && e.id > newestProgress.id) : false;
   const discoveryLine = mission.status === "planning" && !hasPlanStages(plan) && newestProgress?.counts?.[LIVE_LINE_COUNT_KEY] === 1 && !answeredAfter ? newestProgress.message_ar : null;
   const currentLineAr = q.lineAr ?? discoveryLine ?? (running ? running.titleAr : progressLine ?? steps.find((s) => s.state === "waiting")?.titleAr ?? "");

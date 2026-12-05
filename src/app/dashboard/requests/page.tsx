@@ -95,7 +95,7 @@ function targetOf(params?: string): string {
 function formatRefundedNote(rawError?: string, reservedCredits = 0): string {
   const released = `رجع لمحفظتك: ${pointsAr(reservedCredits)} كاملة، ولم يُخصم منك شيء.`;
   if (!rawError) {
-    return `لم تتوفر سجلات كافية — ${released}`;
+    return `لم تتوفر نتائج كافية — ${released}`;
   }
   let cleaned = rawError
     .replace(/مراقب\s*المهام\s*\(?Watchdog\)?/gi, "")

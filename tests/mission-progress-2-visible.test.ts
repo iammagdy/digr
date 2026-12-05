@@ -35,7 +35,7 @@ describe("the newest discovery line is the live line the customer reads", () => 
     expect(html.split("نفحص المصادر المتاحة لطلبك · الفحص ١").length - 1).toBe(1);
     expect(html).toMatch(/data-testid="agent-holding">منذ ١٠ ثوانٍ<\/p>/);
   });
-  it("COUNTER: a later progress line without the mark (the price line, or the model's own) replaces it, as before", () => {
+  it("COUNTER: the line that starts the price step ({planning_price: 1}) replaces it, as before (DT-20261205-launch-polish item 4: a model's own unmarked note no longer does; tests/launch-polish-view.test.ts)", () => {
     const v = live([SEARCH(1), ev(2, "progress", "بنجهز السعر", { planning_price: 1 })]);
     expect(v.currentLineAr).not.toBe("نفحص المصادر المتاحة لطلبك · الفحص ١");
   });

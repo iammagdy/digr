@@ -1,6 +1,7 @@
 import { toArabicDigits } from "../../src/lib/arabicDigits";
 import type { MissionEventInput } from "./types";
 import type { ToolSpec } from "./tools";
+import { RAW_STORE, rawStoreOf } from "./rawStore";
 
 /**
  * DT-20261204-mission-progress-2, item 1. The model-planned path (the agent that searches the catalog and reads samples with tools, ~2 minutes and ~30 model turns) wrote NO customer line
@@ -37,18 +38,40 @@ export const LIVE_LINE_KEY = "live_line";
  * of a planning run (the model's turns every 1-9 s with tools that are not source reads) never reached its 10 s: live msn_1f07a3aaf4b946ae8e93 and msn_bf7b5f1b06948b1fd807 showed no new line for 40 s and 33 s.
  * Now the clock is the CUSTOMER's: the time since the last line that CHANGED THE HEADLINE the card shows while planning, by the very rule customerView.ts uses (`discoveryLine`: the newest progress event carrying the live_line mark): a source line or this watch's own line.
  * An event without the mark (the model's report_progress, a page line, a system event) does not restart the clock, and neither does anything a tool does in between.
- * After THINKING_GAP_MS of that, the next sentence of a short ladder (three sentences, never repeated); a real line starts the ladder again; after the third sentence nothing more until a real line (the card's own tick goes on).
- * N1 stays: while a SOURCE call is in flight no line is written (the model is not the one that is slow); when that call ends without writing a line, the due line is written at once.
+ * After THINKING_GAP_MS of that, the next sentence of a ladder (seven sentences, never repeated, DT-20261205-launch-polish: it was three); a real line starts the ladder again; after the last sentence nothing more until a real line (the card's own tick goes on).
+ * N1, narrowed by DT-20261205-launch-polish: while a SOURCE call is in flight the model is not the one that is slow, so the line says the read is still going (a «reading» sentence, a new one every THINKING_GAP_MS up to the 7th), but only once that read has run STILL_READING_AFTER_MS (so the longest silence is 15 s); a read that ends first without a line of its own releases the due line at once.
  * No number, no time, no source name, no promise.
  */
 export const THINKING_GAP_MS = 12_000;
-export const THINKING_MAX_LINES = 3;
-const THINKING_LINES_AR = [
+/** DT-20261205-launch-polish item 1: a read must have been in flight this long before a line may say «still reading», so the longest silence is THINKING_GAP_MS + this (15 s). */
+export const STILL_READING_AFTER_MS = 3_000;
+/** The marks of a line this watch writes in `counts` (never printed): `thinking` = its position in the quiet stretch (customerView.ts `THINKING_COUNT_KEY` reads it so these lines never count as «something moved» for the slow/stalled notice); `reading` = it was written while a source read was in flight. */
+export const THINKING_KEY = "thinking";
+export const READING_KEY = "reading";
+/** Position n (1-based) of the quiet stretch, 12 s apart, never repeated. Positions 4-7 of the thinking ladder and all seven reading sentences are the Designer's final text (COPY.md of DT-20261205-launch-polish); the cap IS the number of sentences, and both ladders have the same length so a position always has a sentence. */
+const THINKING_LINES_AR: readonly string[] = [
   "نراجع ما وصلنا إليه ونحدد الخطوة التالية",
   "ما زلنا نراجع ما وصلنا إليه قبل الخطوة التالية",
   "نرتّب تفاصيل طلبك لنجهّز ردّنا عليك",
-] as const;
-export const thinkingLineAr = (n: 1 | 2 | 3): string => THINKING_LINES_AR[n - 1];
+  "نراجع شروط طلبك",
+  "ندرس خيارات جمع البيانات",
+  "نرتّب خطوات الخطة",
+  "نحدّد ما يحتاج إلى توضيح في الخطة",
+];
+/** Written while a source call (a read, a search or a source-details lookup) is in flight: all seven stay true for any of them. */
+const READING_LINES_AR: readonly string[] = [
+  "نستكشف ما تتيحه المصادر",
+  "ننتظر ردّ المصدر",
+  "تساعدنا هذه الخطوة في معرفة البيانات المتاحة",
+  "لم تكتمل خطوة المصادر بعد",
+  "لا يلزمك اتخاذ أي إجراء الآن",
+  "ما زلنا في مرحلة إعداد الخطة",
+  "استغرقت هذه الخطوة بعض الوقت وما زالت جارية",
+];
+export const THINKING_MAX_LINES = THINKING_LINES_AR.length;
+export const thinkingLineAr = (n: number): string => THINKING_LINES_AR[n - 1];
+/** The «a source step is still going» sentence of position n (1-7, same positions as the thinking ladder). */
+export const readingLineAr = (n: number): string => READING_LINES_AR[n - 1];
 
 export interface ThinkingWatch {
   /** A line that changes the card's headline was written (a source line; or any marked line written through the run's store): the quiet and the ladder start again from here. */
@@ -60,15 +83,19 @@ export interface ThinkingWatch {
   dispose(): void;
 }
 
-export function createThinkingWatch(deps: { addEvent: (event: MissionEventInput) => Promise<void>; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (handle: unknown) => void }): ThinkingWatch {
+export function createThinkingWatch(deps: { addEvent: (event: MissionEventInput) => Promise<void>; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (handle: unknown) => void; now?: () => number }): ThinkingWatch {
   const setTimer = deps.setTimer ?? ((fn, ms) => { const h = setTimeout(fn, ms); (h as { unref?: () => void }).unref?.(); return h; });
   const clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  const now = deps.now ?? Date.now;
   let handle: unknown = null;
   let generation = 0;
   let disposed = false;
   let level = 0;
-  let inFlight = 0;
+  /** Start times of the source calls in flight (oldest first; an ending call removes the oldest, so the age can only be under-stated, never over-stated). */
+  const starts: number[] = [];
   let waiting = false;
+  /** When the line that is now waiting for a read to age fell due (null: none is waiting). */
+  let dueAt: number | null = null;
   const cancel = (): void => { generation += 1; if (handle !== null) { clearTimer(handle); handle = null; } };
   const schedule = (ms: number): void => {
     const mine = generation;
@@ -79,18 +106,29 @@ export function createThinkingWatch(deps: { addEvent: (event: MissionEventInput)
     }, ms);
   };
   const fire = (mine: number): void => {
-    if (inFlight > 0) { waiting = true; return; }
-    level += 1;
-    const n = level as 1 | 2 | 3;
+    const reading = starts.length > 0;
+    // N1, narrowed (launch-polish item 1): a read in flight is not the model being slow, so the line says so, but only once the read has really run STILL_READING_AFTER_MS; a read that ends first releases the due line (sourceEnded)
+    // the wait is also capped at STILL_READING_AFTER_MS from the moment the line fell due (dueAt), so reads that overlap one after another cannot keep postponing it: the longest silence is THINKING_GAP_MS + STILL_READING_AFTER_MS
+    if (reading) {
+      const t = now();
+      if (dueAt === null) dueAt = t;
+      const wait = Math.min(STILL_READING_AFTER_MS - (t - starts[0]), STILL_READING_AFTER_MS - (t - dueAt));
+      if (wait > 0) { waiting = true; schedule(wait); return; }
+    }
+    dueAt = null;
+    const n = level + 1;
+    const text = reading ? readingLineAr(n) : thinkingLineAr(n);
+    waiting = false;
+    level = n;
     void (async () => {
-      try { await deps.addEvent({ kind: "progress", message_ar: thinkingLineAr(n), counts: { thinking: n, [LIVE_LINE_KEY]: 1 } }); } catch { /* a line that could not be written is not worth anything */ }
+      try { await deps.addEvent({ kind: "progress", message_ar: text, counts: { [THINKING_KEY]: n, ...(reading ? { [READING_KEY]: 1 } : {}), [LIVE_LINE_KEY]: 1 } }); } catch { /* a line that could not be written is not worth anything */ }
       if (!disposed && mine === generation && level < THINKING_MAX_LINES) schedule(THINKING_GAP_MS);
     })();
   };
   return {
-    noteVisible() { if (disposed) return; level = 0; waiting = false; cancel(); schedule(THINKING_GAP_MS); },
-    sourceStarted() { inFlight += 1; },
-    sourceEnded() { inFlight = Math.max(0, inFlight - 1); if (inFlight === 0 && waiting && !disposed) { waiting = false; cancel(); schedule(0); } },
+    noteVisible() { if (disposed) return; level = 0; waiting = false; dueAt = null; cancel(); schedule(THINKING_GAP_MS); },
+    sourceStarted() { starts.push(now()); },
+    sourceEnded() { starts.shift(); if (starts.length === 0 && waiting && !disposed) { waiting = false; dueAt = null; cancel(); schedule(0); } },
     dispose() { disposed = true; cancel(); },
   };
 }
@@ -98,12 +136,9 @@ export function createThinkingWatch(deps: { addEvent: (event: MissionEventInput)
 /** Does this event change the headline the card shows while planning? The same selection rule as customerView.ts `discoveryLine` (the mark is `LIVE_LINE_KEY`, never the words): a progress event with the live_line mark. */
 export const changesHeadline = (event: MissionEventInput): boolean => event.kind === "progress" && event.counts?.[LIVE_LINE_KEY] === 1;
 
-/** Symbol under which `observeVisibleLines` exposes the unwrapped store so identity-keyed caches (`runState`) share one key across proxies. */
-export const RAW_STORE: unique symbol = Symbol("diger.rawStore");
-
 /** The store of the run, seen through the customer's eyes: an event written through it that changes the headline (`changesHeadline`) tells the watch that the customer has something new; every other event (unmarked progress, system, call, result) does not. */
 export function observeVisibleLines<T extends { addEvent(missionId: string, event: MissionEventInput): Promise<void> }>(store: T, onLine: () => void): T {
-  const raw = ((store as unknown as Record<symbol, unknown>)[RAW_STORE] as T | undefined) ?? store;
+  const raw = rawStoreOf(store);
   return new Proxy(store, {
     get(target, prop) {
       if (prop === RAW_STORE) return raw;

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import type { ToolSpec } from "../agent/src/tools";
 import type { MissionEventInput } from "../agent/src/types";
-import { LIVE_LINE_COUNT_KEY, customerMissionView, type EventForCustomer, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
-import { LIVE_LINE_KEY, THINKING_GAP_MS, THINKING_MAX_LINES, changesHeadline, createThinkingWatch, newSourceProgressState, observeVisibleLines, thinkingLineAr, withSourceProgress } from "../agent/src/discoveryProgress";
+import { LIVE_LINE_COUNT_KEY, THINKING_COUNT_KEY, customerMissionView, type EventForCustomer, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
+import { LIVE_LINE_KEY, READING_KEY, STILL_READING_AFTER_MS, THINKING_GAP_MS, THINKING_KEY, THINKING_MAX_LINES, changesHeadline, createThinkingWatch, newSourceProgressState, observeVisibleLines, readingLineAr, thinkingLineAr, withSourceProgress } from "../agent/src/discoveryProgress";
 
 /**
  * DT-20261205-thinking-line-fix (replaces the first thinking-line tests of mission-progress-3). Live gate of #776 FAILED on item 1: in two real runs the model's closing turns (every 1-9 s, tools that are
@@ -12,6 +12,18 @@ import { LIVE_LINE_KEY, THINKING_GAP_MS, THINKING_MAX_LINES, changesHeadline, cr
 const LINE_1 = "نراجع ما وصلنا إليه ونحدد الخطوة التالية";
 const LINE_2 = "ما زلنا نراجع ما وصلنا إليه قبل الخطوة التالية";
 const LINE_3 = "نرتّب تفاصيل طلبك لنجهّز ردّنا عليك";
+const LINE_4 = "نراجع شروط طلبك";
+const LINE_5 = "ندرس خيارات جمع البيانات";
+const LINE_6 = "نرتّب خطوات الخطة";
+const LINE_7 = "نحدّد ما يحتاج إلى توضيح في الخطة";
+const READING_1 = "نستكشف ما تتيحه المصادر";
+const READING_2 = "ننتظر ردّ المصدر";
+const READING_3 = "تساعدنا هذه الخطوة في معرفة البيانات المتاحة";
+const READING_4 = "لم تكتمل خطوة المصادر بعد";
+const READING_5 = "لا يلزمك اتخاذ أي إجراء الآن";
+const READING_6 = "ما زلنا في مرحلة إعداد الخطة";
+const READING_7 = "استغرقت هذه الخطوة بعض الوقت وما زالت جارية";
+const READINGS = [READING_1, READING_2, READING_3, READING_4, READING_5, READING_6, READING_7];
 const READ_1 = "نجرّب قراءة عينة من المصدر · القراءة ١";
 const S = 1000;
 
@@ -50,18 +62,18 @@ describe("the thinking watch (unit)", () => {
     const watch = createThinkingWatch({ addEvent: async (e) => { events.push({ ...e, at: clock.now() }); }, ...clock });
     return { clock, events, watch };
   };
-  it("MUST PASS: 12 s after the last visible line, line 1 {thinking:1, live_line:1}; 12 s later line 2; 12 s later line 3; then nothing more, however long", async () => {
+  it("MUST PASS: 12 s after the last visible line, line 1 {thinking:1, live_line:1}; then one new sentence every 12 s up to the 7th (84 s, D3: it was 3 and the card went quiet after 36 s); then nothing more, however long", async () => {
     const { clock, events, watch } = make();
     watch.noteVisible();
     await clock.advance(THINKING_GAP_MS - 1);
     expect(events).toEqual([]);
     await clock.advance(1);
     expect(events.map((e) => [e.message_ar, e.counts, e.at])).toEqual([[LINE_1, { thinking: 1, live_line: 1 }, 12 * S]]);
-    await clock.advance(THINKING_GAP_MS);
-    await clock.advance(THINKING_GAP_MS);
-    expect(events.map((e) => e.message_ar)).toEqual([LINE_1, LINE_2, LINE_3]);
-    expect(events.map((e) => e.at)).toEqual([12 * S, 24 * S, 36 * S]);
+    for (let i = 0; i < 6; i++) await clock.advance(THINKING_GAP_MS);
+    expect(events.map((e) => e.message_ar)).toEqual([LINE_1, LINE_2, LINE_3, LINE_4, LINE_5, LINE_6, LINE_7]);
+    expect(events.map((e) => e.at)).toEqual([12, 24, 36, 48, 60, 72, 84].map((n) => n * S));
     expect(events[2].counts).toEqual({ thinking: 3, live_line: 1 });
+    expect(THINKING_MAX_LINES).toBe(7);
     await clock.advance(10 * 60 * S);
     expect(events).toHaveLength(THINKING_MAX_LINES);
     expect(clock.pending()).toBe(0);
@@ -90,17 +102,25 @@ describe("the thinking watch (unit)", () => {
     const clock = manualClock(); let tries = 0;
     const watch = createThinkingWatch({ addEvent: async () => { tries += 1; throw new Error("db down"); }, ...clock });
     watch.noteVisible();
-    await expect(clock.advance(60 * S)).resolves.toBeUndefined();
+    await expect(clock.advance(100 * S)).resolves.toBeUndefined();
     expect(tries).toBe(THINKING_MAX_LINES);
   });
-  it("the three sentences pass the customer-text check, are all different, and carry no digit, no Latin letter, no time word, no source name and no promise", () => {
-    const lines = [thinkingLineAr(1), thinkingLineAr(2), thinkingLineAr(3)];
-    expect(new Set(lines).size).toBe(3);
-    for (const line of lines) {
+  it("the seven thinking sentences and the seven reading sentences (the Designer's final text) pass the customer-text check, are all fourteen different, and carry no digit, no Latin letter, no time word, no source NAME and no promise; both ladders have the same length", () => {
+    const lines = [1, 2, 3, 4, 5, 6, 7].map((n) => thinkingLineAr(n));
+    const reading = [1, 2, 3, 4, 5, 6, 7].map((n) => readingLineAr(n));
+    expect(new Set([...lines, ...reading]).size).toBe(14);
+    for (const line of [...lines, ...reading]) {
       expect(checkCustomerText(line).issues).toEqual([]);
-      expect(line).not.toMatch(/[A-Za-z0-9٠-٩]|ثانية|ثوان|دقيق|لحظ|قريب|سريع|بعد قليل|سنُ|سوف/);
+      expect(line).not.toMatch(/[A-Za-z0-9٠-٩]|ثانية|ثوان|دقيق|لحظ|قريب|سريع|بعد قليل|سنُ|سوف|فور/);
     }
-    expect([lines[0], lines[1], lines[2]]).toEqual([LINE_1, LINE_2, LINE_3]);
+    expect(lines).toEqual([LINE_1, LINE_2, LINE_3, LINE_4, LINE_5, LINE_6, LINE_7]);
+    expect(reading).toEqual(READINGS);
+    expect(THINKING_MAX_LINES).toBe(7);
+    expect(readingLineAr(8)).toBeUndefined();
+  });
+  it("the marks the watch writes are the words customerView reads (`thinking` = THINKING_COUNT_KEY), and the reading mark is its own", () => {
+    expect(THINKING_KEY).toBe(THINKING_COUNT_KEY);
+    expect(READING_KEY).toBe("reading");
   });
 });
 
@@ -125,34 +145,219 @@ describe("N1: no thinking line while a SOURCE call is in flight", () => {
     const thinking = () => w.log.filter((l) => l.thinking).map((l) => l.text);
     return { clock, w, slow, call, thinking };
   };
-  it("MUST PASS: a fast call returns while a slow read runs -> NO thinking line however long the slow one takes; when it returns ok its own line is the new line and the ladder starts again", async () => {
+  it("MUST PASS (launch-polish item 1, N1 of Gate 1): a fast call returns while a slow read runs -> the slow read's age counts: a new «still reading» sentence every 12 s from the last line, SEVEN of them, each {thinking:n, reading:1, live_line:1}; nothing after the 7th (the design rule), 0 timers; when the read returns ok its own line is the new line and the ladder starts again", async () => {
     const t = setup();
     t.w.watch.noteVisible();
     const slowCall = t.call("people_search");
     await t.clock.advance(3 * S);
     await t.call("catalog_search");
     await t.clock.advance(5 * 60 * S);
-    expect(t.thinking()).toEqual([]);
+    expect(t.thinking()).toEqual(READINGS);
+    // the fast `catalog_search` at 3 s wrote its own line, so the clock runs from 3 s: 15, 27 … 87 s
+    expect(t.w.log.filter((l) => l.thinking).map((l) => l.at)).toEqual([15, 27, 39, 51, 63, 75, 87].map((n) => n * S));
     expect(t.clock.pending()).toBe(0);
     t.slow.resolve({ ok: true });
     await slowCall;
     await t.clock.advance(THINKING_GAP_MS - 1);
-    expect(t.thinking()).toEqual([]);
+    expect(t.thinking()).toEqual(READINGS);
     await t.clock.advance(1);
-    expect(t.thinking()).toEqual([LINE_1]);
+    expect(t.thinking()).toEqual([...READINGS, LINE_1]);
   });
-  it("MUST PASS: the slow read ENDS WITHOUT a line of its own (it failed): the line that fell due while it ran is written at once, and the ladder goes on from there", async () => {
+  it("MUST PASS (N1): a read that runs 200 s from 2 s after the last line gets reading lines at 12, 24 … 84 s (no quiet over 12 s until the 7th), then NOTHING (no 8th line, no repeat), 0 timers; the same read's end releases nothing (the ladder is spent)", async () => {
+    const t = setup();
+    t.w.watch.noteVisible();
+    await t.clock.advance(2 * S);
+    const slowCall = t.call("people_search");
+    await t.clock.advance(198 * S);
+    const lines = t.w.log.filter((l) => l.thinking);
+    expect(lines.map((l) => l.text)).toEqual(READINGS);
+    expect(lines.map((l) => l.at)).toEqual([12, 24, 36, 48, 60, 72, 84].map((n) => n * S));
+    const times = [0, ...lines.map((l) => l.at)];
+    expect(Math.max(...times.slice(1).map((x, i) => x - times[i]))).toBeLessThanOrEqual(15 * S);
+    expect(t.clock.pending()).toBe(0);
+    t.slow.resolve({ ok: false }); await slowCall;
+    await t.clock.advance(60 * S);
+    expect(t.w.log.filter((l) => l.thinking)).toHaveLength(7);
+  });
+  it("COUNTER (N1): the plan card (dispose) ends it: a read in flight at the 4th line's time writes nothing after dispose, and no timer is left, even if the read ends later", async () => {
     const t = setup();
     t.w.watch.noteVisible();
     const slowCall = t.call("people_search");
     await t.clock.advance(40 * S);
+    expect(t.thinking()).toEqual([READING_1, READING_2, READING_3]);
+    t.w.watch.dispose();
+    expect(t.clock.pending()).toBe(0);
+    await t.clock.advance(5 * 60 * S);
+    t.slow.resolve({ ok: false }); await slowCall;
+    await t.clock.advance(5 * 60 * S);
+    expect(t.thinking()).toEqual([READING_1, READING_2, READING_3]);
+  });
+  it("MUST PASS: the written line carries the marks: {thinking: position, reading: 1, live_line: 1}; a thinking line has no `reading` mark", async () => {
+    const clock = manualClock(); const events: MissionEventInput[] = [];
+    const watch = createThinkingWatch({ addEvent: async (e) => { events.push(e); }, ...clock });
+    const wrapped = withSourceProgress([{ name: "treg_call", description: "", params: {}, phases: ["planning"], handler: () => new Promise((resolve) => { clock.setTimer(() => resolve({ ok: false }), 20 * S); }) }], { addEvent: async () => undefined, state: newSourceProgressState(), watch });
+    watch.noteVisible();
+    void wrapped[0].handler({});
+    await clock.advance(13 * S);
+    expect(events.map((e) => e.counts)).toEqual([{ [THINKING_KEY]: 1, [READING_KEY]: 1, [LIVE_LINE_KEY]: 1 }]);
+    await clock.advance(20 * S);
+    expect(events.at(-1)?.counts).toEqual({ [THINKING_KEY]: 2, [LIVE_LINE_KEY]: 1 });
+  });
+  it("MUST PASS: the slow read ENDS WITHOUT a line of its own (it failed) after the third reading line: the ladder goes on with the next THINKING sentence of its position (4th at 48 s), not a reading sentence", async () => {
+    const t = setup();
+    t.w.watch.noteVisible();
+    const slowCall = t.call("people_search");
+    await t.clock.advance(40 * S);
+    expect(t.thinking()).toEqual([READING_1, READING_2, READING_3]);
+    t.slow.resolve({ ok: false, error: "refused" });
+    await slowCall;
+    await t.clock.advance(7 * S);
+    expect(t.thinking()).toEqual([READING_1, READING_2, READING_3]);
+    await t.clock.advance(1 * S);
+    expect(t.thinking()).toEqual([READING_1, READING_2, READING_3, LINE_4]);
+  });
+  it("MUST PASS (the 15 s bound): a read that starts just before the line is due waits until it has run 3 s: the line comes at 12 s + the rest of those 3 s, so the longest silence is exactly 15 s and never more", async () => {
+    const t = setup();
+    t.w.watch.noteVisible();
+    await t.clock.advance(11_999);
+    const slowCall = t.call("people_search");
+    await t.clock.advance(1);
+    expect(t.thinking()).toEqual([]);
+    await t.clock.advance(STILL_READING_AFTER_MS - 2);
+    expect(t.thinking()).toEqual([]);
+    await t.clock.advance(1);
+    expect(t.thinking()).toEqual([READING_1]);
+    expect(t.w.log.filter((l) => l.thinking)[0].at).toBe(THINKING_GAP_MS + STILL_READING_AFTER_MS - 1);
+    t.slow.resolve({ ok: true }); await slowCall;
+  });
+  it("COUNTER: a read that ENDS before it has run 3 s, after the line fell due, releases the due line at once as a THINKING sentence (never «still reading» for a read that was not slow)", async () => {
+    const t = setup();
+    t.w.watch.noteVisible();
+    await t.clock.advance(11 * S);
+    const slowCall = t.call("people_search");
+    await t.clock.advance(1_500);
     expect(t.thinking()).toEqual([]);
     t.slow.resolve({ ok: false, error: "refused" });
     await slowCall;
     await t.clock.advance(0);
     expect(t.thinking()).toEqual([LINE_1]);
+  });
+  it("COUNTER: two reads in flight, the older one ends: the age is the remaining read's, never the older one's (a young read is not called slow); a read that started and ended before the due time changes nothing", async () => {
+    const clock = manualClock(); const w = world(clock);
+    const a = (() => { let resolve!: (v: Record<string, unknown>) => void; const promise = new Promise<Record<string, unknown>>((r) => { resolve = r; }); return { promise, resolve }; })();
+    const b = (() => { let resolve!: (v: Record<string, unknown>) => void; const promise = new Promise<Record<string, unknown>>((r) => { resolve = r; }); return { promise, resolve }; })();
+    const wrapped = w.tools([{ name: "people_search", description: "", params: {}, phases: ["planning"], handler: () => a.promise }, { name: "web_scrape", description: "", params: {}, phases: ["planning"], handler: () => b.promise }]);
+    w.watch.noteVisible();
+    const callA = wrapped.find((x) => x.name === "people_search")!.handler({});
+    await clock.advance(10 * S);
+    const callB = wrapped.find((x) => x.name === "web_scrape")!.handler({});
+    await clock.advance(1 * S);
+    a.resolve({ ok: false }); await callA;
+    await clock.advance(1 * S + 500);
+    expect(w.log.filter((l) => l.thinking)).toEqual([]);
+    await clock.advance(1 * S + 500);
+    expect(w.log.filter((l) => l.thinking).map((l) => [l.text, l.at])).toEqual([[READING_1, 13 * S]]);
+    b.resolve({ ok: false }); await callB;
+  });
+  const twoReads = () => {
+    const clock = manualClock(); const w = world(clock);
+    const slot = () => { let resolve!: (v: Record<string, unknown>) => void; const promise = new Promise<Record<string, unknown>>((r) => { resolve = r; }); return { promise, resolve }; };
+    const a = slot(); const b = slot();
+    const wrapped = w.tools([{ name: "people_search", description: "", params: {}, phases: ["planning"], handler: () => a.promise }, { name: "web_scrape", description: "", params: {}, phases: ["planning"], handler: () => b.promise }]);
+    const call = (name: string) => wrapped.find((x) => x.name === name)!.handler({});
+    return { clock, w, a, b, call };
+  };
+  it("MUST PASS (N3, O4 of Gate 1): a read that ENDS while another read is still in flight does NOT release the due line early: the line stays deferred until the remaining read has run 3 s, then it is a READING line (never a thinking sentence for a read still going)", async () => {
+    const t = twoReads();
+    t.w.watch.noteVisible();
+    await t.clock.advance(11 * S);
+    const callA = t.call("people_search");
+    await t.clock.advance(500);
+    const callB = t.call("web_scrape");
+    await t.clock.advance(500);
+    expect(t.w.log.filter((l) => l.thinking)).toEqual([]);
+    await t.clock.advance(500);
+    t.a.resolve({ ok: false }); await callA;
+    await t.clock.advance(0);
+    expect(t.w.log.filter((l) => l.thinking), "A ended at 12.5 s, B still reads: nothing is released").toEqual([]);
+    await t.clock.advance(1_999);
+    expect(t.w.log.filter((l) => l.thinking)).toEqual([]);
+    await t.clock.advance(1);
+    expect(t.w.log.filter((l) => l.thinking).map((l) => [l.text, l.at])).toEqual([[READING_1, 14_500]]);
+    t.b.resolve({ ok: false }); await callB;
+  });
+  it("MUST PASS (found by the sweep, same bound): overlapping reads cannot keep postponing the line: due at 12 s with read A 2 s old, read B starts at 12.2 s, A ends at 12.5 s -> the line comes at 15 s (12 + 3 from the moment it fell due), not at 15.2 s when B has run 3 s", async () => {
+    const t = twoReads();
+    t.w.watch.noteVisible();
+    await t.clock.advanceTo(10 * S);
+    const callA = t.call("people_search");
+    await t.clock.advanceTo(12_200);
+    const callB = t.call("web_scrape");
+    await t.clock.advanceTo(12_500);
+    t.a.resolve({ ok: false }); await callA;
+    await t.clock.advanceTo(14_999);
+    expect(t.w.log.filter((l) => l.thinking)).toEqual([]);
+    await t.clock.advanceTo(15_000);
+    expect(t.w.log.filter((l) => l.thinking).map((l) => [l.text, l.at])).toEqual([[READING_1, 15 * S]]);
+    t.b.resolve({ ok: false }); await callB;
+  });
+  it("MUST PASS (N3, O6 of Gate 1): a silent deferral does NOT advance the ladder: S1 at 12 s, a read starts at 23.5 s and ends at 25 s before it ran 3 s -> the released line is position 2 (not 3), then position 3 12 s later", async () => {
+    const t = twoReads();
+    t.w.watch.noteVisible();
+    await t.clock.advanceTo(12 * S);
+    expect(t.w.log.map((l) => l.text)).toEqual([LINE_1]);
+    await t.clock.advanceTo(23_500);
+    const callA = t.call("people_search");
+    await t.clock.advanceTo(24 * S);
+    expect(t.w.log.map((l) => l.text), "due at 24 s, the read is 0.5 s old: deferred, silent").toEqual([LINE_1]);
+    await t.clock.advanceTo(25 * S);
+    t.a.resolve({ ok: false }); await callA;
+    await t.clock.advance(0);
+    expect(t.w.log.map((l) => [l.text, l.at])).toEqual([[LINE_1, 12 * S], [LINE_2, 25 * S]]);
     await t.clock.advance(THINKING_GAP_MS);
-    expect(t.thinking()).toEqual([LINE_1, LINE_2]);
+    expect(t.w.log.map((l) => l.text)).toEqual([LINE_1, LINE_2, LINE_3]);
+  });
+  it("MUST PASS (sweep, replaces the reviewer's probe): 300 seeded runs with 1-4 source reads of 0-70 s (ok or failed, own line or not) never leave a quiet over 15 s, except after the 7th watch line of a stretch (the design rule); no watch line after the plan; 0 timers", async () => {
+    let seed = 20261206;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    for (let n = 0; n < 300; n++) {
+      const clock = manualClock(); const w = world(clock);
+      const names = ["people_search", "web_scrape", "treg_call", "catalog_search"];
+      const reads = Array.from({ length: 1 + Math.floor(rnd() * 4) }, () => ({ at: Math.floor(rnd() * 90_000), ms: Math.floor(rnd() * 70_000), ok: rnd() < 0.6, name: names[Math.floor(rnd() * 4)] })).sort((x, y) => x.at - y.at);
+      let toolMs = 0; let toolOk = true;
+      const wrapped = w.tools(["people_search", "web_scrape"].map((name) => ({ name, description: "", params: {}, phases: ["planning"] as ToolSpec["phases"], handler: () => new Promise<Record<string, unknown>>((resolve) => { clock.setTimer(() => resolve({ ok: toolOk }), toolMs); }) })));
+      w.watch.noteVisible();
+      for (const r of reads) {
+        await clock.advanceTo(r.at);
+        toolMs = r.ms; toolOk = r.ok;
+        void wrapped.find((x) => x.name === (r.name === "people_search" ? "people_search" : "web_scrape"))!.handler({});
+      }
+      const endAt = 100_000 + Math.floor(rnd() * 100_000);
+      await clock.advanceTo(endAt);
+      w.watch.dispose();
+      const written = w.log.filter((l) => l.thinking).length;
+      await clock.advance(10 * 60 * S);
+      expect(w.log.filter((l) => l.thinking).length, `sweep ${n}: no watch line after the plan`).toBe(written);
+      expect(clock.pending(), `sweep ${n}`).toBe(0);
+      const lines = w.log.filter((l) => l.at <= endAt);
+      const marks = [{ at: 0, last: false }, ...lines.map((l) => ({ at: l.at, last: l.thinking && (l.text === LINE_7 || l.text === READING_7) })), { at: endAt, last: false }];
+      for (let i = 1; i < marks.length; i++) if (!marks[i - 1].last) expect(marks[i].at - marks[i - 1].at, `sweep ${n} gap ${i}`).toBeLessThanOrEqual(15 * S);
+    }
+  });
+  it("MUST PASS (real shape: a read that lasts 40 s from 2 s after the last line, then returns ok with its own line): by the visible headline the longest quiet is 12 s, never more than 15 s, 0 timers at the end", async () => {
+    const t = setup();
+    t.w.watch.noteVisible();
+    await t.clock.advance(2 * S);
+    const slowCall = t.call("people_search");
+    await t.clock.advance(38 * S);
+    t.slow.resolve({ ok: true }); await slowCall;
+    await t.clock.advance(30 * S);
+    const times = [0, ...t.w.log.map((l) => l.at), 70 * S];
+    const gaps = times.slice(1).map((x, i) => x - times[i]);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(15 * S);
+    expect(t.w.log.map((l) => l.text)).toEqual([READING_1, READING_2, READING_3, "نجرّب قراءة عينة من المصدر · القراءة ١", LINE_1, LINE_2]);
+    t.w.watch.dispose();
+    expect(t.clock.pending()).toBe(0);
   });
   it("COUNTERS: a non-source tool that is still running does NOT block it; a source call that THROWS does not leave the count stuck", async () => {
     const clock = manualClock(); const w = world(clock);

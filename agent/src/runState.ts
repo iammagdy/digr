@@ -3,7 +3,7 @@ import type { Occurrence } from "../../src/lib/agentMission/foundation/occurrenc
 import type { Choices, PendingChoice } from "../../src/lib/agentMission/foundation/countChoice";
 import { instagramAccountOf } from "../../src/lib/agentMission/foundation/instagramAccount";
 import { sourceIdOf } from "../../src/lib/agentMission/foundation/sourceScope";
-import { RAW_STORE } from "./discoveryProgress";
+import { rawStoreOf } from "./rawStore";
 import type { AgentStore } from "./types";
 
 /**
@@ -16,7 +16,6 @@ const EMPTY: RunState = { planningStarts: 0, executionStarts: 0, memoryRequeues:
 
 /** One copy per store (a store is one database; the copies of one never leak into another, and proxies over the same raw store share one key). */
 const copiesOf = new WeakMap<AgentStore, Map<string, RunState>>();
-const rawStoreOf = (store: AgentStore): AgentStore => ((store as unknown as Record<symbol, AgentStore | undefined>)[RAW_STORE] ?? store);
 const copies = (store: AgentStore): Map<string, RunState> => { const key = rawStoreOf(store); let m = copiesOf.get(key); if (!m) { m = new Map(); copiesOf.set(key, m); } return m; };
 const clean = (v: unknown): RunState => {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
