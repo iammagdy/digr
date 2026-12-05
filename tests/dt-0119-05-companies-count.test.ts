@@ -437,7 +437,8 @@ describe("T1: companies count reaches the planner and hand-over", () => {
       it.each([[8], [3]])("P0: a false company citation «%i مديرين» (the per-company span, a mixed root title) leaves the company target, the hold, the max charge and the settled charge EXACTLY as with an empty citation", async (per) => {
         const request = `عايز شركات مصرية في قطاع الكهروميكانيكا ومن كل شركة ${per === 8 ? "٨" : "٣"} مديرين`;
         const text = `${per === 8 ? "٨" : "٣"} مديرين`;
-        const run = (cited: string) => replay({ request, planning: planFlowWithRows(5), execution: execution(), answers: answers([2, 2, 2, 2, 2]) as any, deps: mixedDeps(cited, per, text) });
+        // DT-20261205-size-one-pr (D-0468): both runs start from the same confirmed count (5 companies × the typed managers per company); the subject stays the false citation
+        const run = (cited: string) => replay({ request, countProof: { companies: 5, per_company: per }, planning: planFlowWithRows(5), execution: execution(), answers: answers([2, 2, 2, 2, 2]) as any, deps: mixedDeps(cited, per, text) });
         const withFalseCite = moneyOf(await run(text));
         const control = moneyOf(await run(""));
         expect(control.companies).toBe(5);

@@ -19,6 +19,8 @@ import { LLM_PLANNER_MODEL, LLM_PLANNER_STATE_FILE } from "../../agent/src/llmPl
 import { llmCostFromUsage, MODEL_PRICES } from "../../agent/src/llmCost";
 import { createFakeDriver } from "../../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../../agent/src/memoryStore";
+import { recordCountQuestion, settleCountAnswer } from "../../agent/src/llmPlanner/run";
+import { PERSON_DISPLAY_LABEL, countQuestion } from "../../src/lib/agentMission/countEvidence";
 import { runPlanning, type RunnerDeps } from "../../agent/src/runMission";
 import { executeTregCall } from "../../src/functions/shared/tregClient";
 import { loadTregCatalog } from "../../src/lib/treg/catalog";
@@ -43,6 +45,8 @@ type Accept = Record<string, { required: string[]; allowed: string[] }>;
 export interface OracleRun {
   id: string;
   request: string;
+  /** DT-20261205-size-one-pr (D-0468): the count the customer confirmed before this planning (a tap on our count question, recorded through the worker's own functions); absent: none */
+  countProof?: { companies: number; per_company?: number };
   required: boolean;
   expect:
     | { kind: "funded"; route: string; rows: number; filters?: Filters; accept?: Accept; params?: Record<string, string>;
@@ -298,6 +302,12 @@ export async function replayOne(run: OracleRun, model: JsonModel, ledger: Campai
   const logs: string[] = [];
   const id = `msn_replay_${run.id.toLowerCase()}`;
   const store = createMemoryStore([newMission({ id, user_id: "00000000-0000-0000-0000-0000000000aa", status: "planning", request_text: run.request })]);
+  if (run.countProof) {
+    const ask = countQuestion({ company: { kind: "ask", candidates: [run.countProof.companies], state: "candidates" }, per: run.countProof.per_company !== undefined ? { kind: "ask", proposal: run.countProof.per_company, isDefault: false } : null, noun: null, person: run.countProof.per_company !== undefined ? PERSON_DISPLAY_LABEL : null, requestText: run.request });
+    await recordCountQuestion(store, id, ask);
+    const settled = await settleCountAnswer(store, { id, request_text: run.request, answer_text: ask.options_ar[0] });
+    if (settled.kind !== "go" || !settled.proof) throw new Error("the seeded count confirmation did not confirm");
+  }
   const money = fakeMoneyClient();
   const { recorder, commit } = recorderOf();
   const additions = validateCatalogAdditions(JSON.parse(readFileSync(path.join(root, REPLAY_MANIFEST), "utf-8")));

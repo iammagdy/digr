@@ -1,3 +1,5 @@
+import { countProofForWorld, seedCountConfirmation } from "./helpers/countSeed";
+import type { CountProof } from "../src/lib/agentMission/countEvidence";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -257,6 +259,7 @@ async function approveMissionQuote(mission: { id: string; status: string; plan: 
 async function runOldPath(opts: {
   id: string;
   requestText: string;
+  countProof?: CountProof | null;
   answerText?: string;
   peopleRecoveryAsked?: boolean;
   steps?: FakeStep[];
@@ -322,6 +325,11 @@ async function runOldPath(opts: {
     },
     proposal,
   ];
+  // DT-20261205-size-one-pr (D-0468): the world starts from the count the customer confirmed (its subject is not the count)
+  {
+    const proof = opts.countProof === undefined ? countProofForWorld(opts.requestText, u ?? undefined) : opts.countProof;
+    if (proof) await seedCountConfirmation(store, m.id, m.request_text, proof);
+  }
   const driver = createFakeDriver(opts.steps ?? defaultSteps);
   const call = vi.fn(opts.callHandler ?? (async () => tregResult(page, 0.0005)));
   const logs: string[] = [];
@@ -747,6 +755,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     expect(conflictQ).toContain("الشركات بس");
 
     const rMainRef = await runOldPath({
+      countProof: { companies: 5, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_pin1_mainref",
       requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
       storeSettings: { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true },
@@ -764,6 +773,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
       };
       // 1a) Conflict before customer answer -> needs_input closed question, 0 money held/quoted
       const rConflict = await runOldPath({
+      countProof: { companies: 5, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
         id: `msn_op_pin1_conflict_d${discOn ? "1" : "0"}`,
         requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
         storeSettings,
@@ -780,6 +790,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
       // 1b) Customer answers "with people" ("نحاول تاني") -> normal people path, exact main quote + hold
       const options: string[] = (rConflict.mission.plan_public as any)?.question_options ?? [];
       const rWithPeople = await runOldPath({
+      countProof: { companies: 5, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
         id: `msn_op_pin1_people_d${discOn ? "1" : "0"}`,
         requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
         answerText: options[1],
@@ -803,6 +814,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
 
       // 1c) Customer answers "companies only" ("نكمّل بالشركات بس") -> forceCompaniesOnly companies card (86 by the rule; it was the 200 minimum before D-0404)
       const rCoOnly = await runOldPath({
+      countProof: { companies: 5, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
         id: `msn_op_pin1_co_d${discOn ? "1" : "0"}`,
         requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
         answerText: options[0],
@@ -850,6 +862,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     const conflictQ = String((toolsMod as Record<string, unknown>).CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR ?? "");
     for (const perParent of [2, 6]) {
       const r = await runOldPath({
+      countProof: { companies: 5, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
         id: `msn_op_pin3_size_conflict_x${perParent}`,
         requestText: LIVE,
         storeSettings: {
@@ -873,6 +886,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
 
     vi.stubEnv("JOB_MAX_POINTS_CAP", "");
     const rNamed = await runOldPath({
+      countProof: { companies: 5, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_pin4_recognized",
       requestText: "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم المديرين",
       understanding: makeUnderstanding({ companiesCount: 5, withPeople: true }),
@@ -887,6 +901,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     if (apNamed.res.ok) expect(apNamed.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-pNamed.price.reservePoints);
 
     const rExplicit = await runOldPath({
+      countProof: { companies: 5, per_company: 2 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_pin4_explicit_2",
       requestText: EXPLICIT_2_REQ,
       understanding: makeUnderstanding({ companiesCount: 5 }),
@@ -913,6 +928,8 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     });
     const m = newMission({ id: "msn_op_p0_interrupt", user_id: USER_ID, status: "queued", request_text: LIVE });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the world starts from the confirmed count (25 companies, 2 people each)
+    await seedCountConfirmation(store, m.id, LIVE, { companies: 25, per_company: 2 });
 
     const claimed1 = await store.claimMission("worker_1", 120);
     expect(claimed1?.id).toBe(m.id);
@@ -984,6 +1001,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
 
     // Non-restart entry with peopleRecoveryAsked already true and NO customer answer -> ALSO stays needs_input, never prices.
     const rPreAsked = await runOldPath({
+      countProof: { companies: 25, per_company: 2 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_preasked_no_answer",
       requestText: LIVE,
       peopleRecoveryAsked: true,
@@ -1053,6 +1071,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     const conflictQ = String((toolsMod as Record<string, unknown>).CONFLICT_COMPANIES_VS_PEOPLE_QUESTION_AR ?? "");
 
     const rHocrQ = await runOldPath({
+      countProof: { companies: 5, per_company: 2 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_hocr_question",
       requestText: HOCR_REQ,
       storeSettings: hocrSettings,
@@ -1068,6 +1087,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
 
     const hocrOpts: string[] = (rHocrQ.mission.plan_public as any)?.question_options ?? [];
     const rHocrMainRef = await runOldPath({
+      countProof: { companies: 5, per_company: 2 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_hocr_mainref",
       requestText: HOCR_REQ,
       storeSettings: hocrSettings,
@@ -1077,6 +1097,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     });
     const hocrMainReserve = (rHocrMainRef.mission.plan as PricedPlan).price.reservePoints;
     const rHocrRetry = await runOldPath({
+      countProof: { companies: 5, per_company: 2 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_hocr_retry",
       requestText: HOCR_REQ,
       answerText: hocrOpts[1],
@@ -1090,6 +1111,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     expect((rHocrRetry.mission.plan as PricedPlan).price.reservePoints).toBe(hocrMainReserve);
 
     const rHocrCo = await runOldPath({
+      countProof: { companies: 5, per_company: 2 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_hocr_co",
       requestText: HOCR_REQ,
       answerText: hocrOpts[0],
@@ -1105,6 +1127,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
 
     // Explicit per-company count on same HoCR base text -> main price immediately
     const rHocrExpMain = await runOldPath({
+      countProof: { companies: 5, per_company: 2 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_hocr_explicit_main",
       requestText: HOCR_EXPLICIT,
       storeSettings: hocrSettings,
@@ -1112,6 +1135,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
       steps: makeTwoStageSteps(5, 2, false),
     });
     const rHocrExp = await runOldPath({
+      countProof: { companies: 5, per_company: 2 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
       id: "msn_op_hocr_explicit",
       requestText: HOCR_EXPLICIT,
       storeSettings: hocrSettings,

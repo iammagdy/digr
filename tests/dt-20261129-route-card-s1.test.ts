@@ -27,6 +27,7 @@ import { fakeRecorder, NOT_ADMIN, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { SECTOR_WORLD } from "./helpers/g1World";
+import { seedCountConfirmation } from "./helpers/countSeed";
 
 describe("P1 — once the planning model read the request and found no people, an implied people step read from the words is dropped; every other case is as on main", () => {
   const peopleIn = (ctx: Parameters<typeof askedPerParent>[0], text: string) => askedPerParent(ctx, text).filter((q) => isPeopleNoun(q.noun ?? ""));
@@ -126,6 +127,8 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
     Object.assign(store.settings, { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true });
     const m = newMission({ id: "msn_s1_decision_makers", user_id: "usr-1", status: "planning", request_text: req });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the count is confirmed before this world (its subject is the people conflict)
+    await seedCountConfirmation(store, m.id, req, { companies: 5 });
     const money = fakeMoneyClient();
     const rec = fakeRecorder();
     await runPlanning(
@@ -159,6 +162,7 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
     const req2 = "عايز ٥ شركات كهروميكانيكا في مصر من ٥١ لـ٢٠٠ موظف ومن كل شركة ٢ مديرين";
     const m2 = newMission({ id: "msn_s4_recovery_2stage", user_id: "usr-1", status: "planning", request_text: req2 });
     store2.missions.set(m2.id, m2);
+    await seedCountConfirmation(store2, m2.id, req2, { companies: 5, per_company: 2 });
     const badFormal2: FakeStep = {
       tool: "propose_plan",
       args: () => ({
@@ -210,6 +214,7 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
     Object.assign(store.settings, { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true });
     const m = newMission({ id: "msn_s4_recovery_outage", user_id: "usr-1", status: "planning", request_text: E5_REQUEST });
     store.missions.set(m.id, m);
+    await seedCountConfirmation(store, m.id, E5_REQUEST, { companies: 3 });
     const badFormal: FakeStep = {
       tool: "propose_plan",
       args: () => ({

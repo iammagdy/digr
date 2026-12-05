@@ -29,6 +29,7 @@ import { callMoney, floorMicroUsd } from "../../src/lib/server/callBudget";
 import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
 import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
+import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
 
 /**
  * P0 (15 Nov 2026): THE FINGERPRINT OF A CALL'S COMPLETE INPUTS, kept in its digest as `__params_sig`. The digest cuts every text at 80 characters, so a re-planning that matched a saved page by the digest could take a page of a DIFFERENT
@@ -71,7 +72,7 @@ export const GATEWAY_MAX_NAMED_SOURCE_SAMPLES = 8;
 
 export type RefusalCode =
   | "not_sellable" | "blocked" | "sensitive_not_allowed" | "purpose_required" | "daily_limit" | "audit_unavailable"
-  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan" | "free_plan_charged";
+  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan" | "free_plan_charged" | "count_unproven";
 
 export type GatewayCallResult =
   | { ok: true; call_id: string; charge_usd?: number | null; reserved_usd?: number; http_status: number; rows_in_page: number; has_more: boolean | null; next_cursor: string | null; shape: unknown; first_rows: unknown[]; warnings: string[]; saved: string; funded_auxiliary?: unknown; /** the JavaScript expression that reads this page's rows in run_code */ rows_in_code?: string; stop_reason?: string }
@@ -224,6 +225,11 @@ function projectFundedResult(data: unknown, params: Record<string, unknown>, rol
 }
 
 export interface GatewayDeps {
+  /**
+   * DT-20261205-size-one-pr (D-0468 1): planning only. While this returns null, every call to a COMPANY LIST endpoint (trusted catalog identity: platform / capability ids, never the Arabic noun) and every
+   * funded (companies) call is refused before any record of spend, reservation or transport. Absent: no such check (execution, other callers).
+   */
+  countProof?: () => { companies: number } | null;
   /**
    * Execution of a plan SOLD AS PROVIDER-FREE (D-0430 / R-P0-4, DT-20261203-no-minimum FIX 1: plan.ts `providerFreeEndpointIdsOf`, with the async poll tools of those ids): the only endpoint ids this gateway
    * may call. Any other id is refused before any reservation, request or cost. Absent: no such limit (every other plan).
@@ -701,6 +707,7 @@ const REFUSAL_TEXT: Record<RefusalCode, string> = {
   contact_sample: "this contact-finder sample was NOT made (the planning budget is for the stages of the plan)",
   spend_gate: "the owner's spending gate has no approved room for this call, so it was NOT made and cost nothing; work with what is already saved or stop and explain honestly",
   outside_free_plan: "this mission was sold at the provider-free rate, and this source is not one of the free sources its approved plan proves, so it was NOT called and cost nothing; continue with the plan's own sources",
+  count_unproven: "the number of companies is not confirmed yet: no company search is sent before the customer confirms it; finish without a plan and the customer is asked",
   free_plan_charged: "this mission was sold at the provider-free rate and a source call has already been charged, so no further source call is made; deliver what was collected",
   repeat_validation_failed: "these exact inputs already failed the source's input validation in this planning, so the same call was NOT made again and cost nothing: change the inputs the error named, or sample another source",
 };
@@ -718,6 +725,8 @@ export const validationSignature = (endpointId: string, wire: Record<string, unk
 const FINDER_CAPABILITIES: Record<ContactFinderKind, ReadonlySet<string>> = { email: EMAIL_FINDER_CAPABILITIES, phone: PHONE_CAPABILITIES };
 
 export function createGateway(deps: GatewayDeps) {
+  // DT-20261205-size-one-pr (D-0468): a company search of this planning was refused for the count (declared first: tregCall is hoisted)
+  let countPending = false;
   const call = deps.call ?? executeTregCall;
   const commit = deps.commit ?? commitTregSpendAcknowledged;
   const spendField = deps.phase === "planning" ? "planning_treg_usd" : "execution_treg_usd";
@@ -826,6 +835,12 @@ export function createGateway(deps: GatewayDeps) {
       let params: Record<string, unknown> = input.params && typeof input.params === "object" && !Array.isArray(input.params)
         ? (funded ? structuredClone(input.params as Record<string, unknown>) : { ...(input.params as Record<string, unknown>) }) : {};
 
+      // D-0468 1: no company search (keyed on the catalog's company-list identity, funded or sampled) is sent before the count is proven or confirmed
+      // once a company search was refused for the count, nothing else of this planning is sent either (the run ends with the count question: a people or contact send would only spend)
+      if (deps.phase === "planning" && deps.countProof && deps.countProof() === null && (countPending || isCompanyListEntry(deps.catalog.byId.get(endpointId)))) {
+        countPending = true;
+        return funded ? fundedRefusal("count_unproven") : refuse(id, endpointId, params, "count_unproven");
+      }
       // A PROVIDER-FREE PLAN CALLS ONLY ITS PROVEN-FREE SOURCES (D-0430 / R-P0-4): checked first, before any record, reservation or request
       if (deps.onlyEndpointIds && !deps.onlyEndpointIds.has(endpointId)) return funded ? fundedRefusal("outside_free_plan") : refuse(id, endpointId, params, "outside_free_plan");
       if (deps.zeroSpendOnly) {

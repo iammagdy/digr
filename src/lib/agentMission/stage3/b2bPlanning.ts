@@ -22,6 +22,8 @@ export interface CompaniesPlanningInput {
   now: number;
   pricingSettings?: MissionPricingSettings;
   env?: Readonly<Record<string, string | undefined>>;
+  /** DT-20261205-size-one-pr (D-0468 4): the proven counts; the plan is priced from them only (b2bPlan.ts). */
+  counts?: { companies: number; per_company?: number } | null;
 }
 
 export function planCompaniesByCodeIfOn(input: CompaniesPlanningInput): B2BPlanResult | null {
@@ -30,6 +32,7 @@ export function planCompaniesByCodeIfOn(input: CompaniesPlanningInput): B2BPlanR
   const allowed = (id: string): boolean => isSellable(id, catalog) && !blockedEndpointReason(id) && policyVerdict(id, access).allowed;
   const result = planB2BByCode({
     requestText: input.requestText, catalog, isAllowed: allowed, stats, now, ...(input.pricingSettings ? { pricingSettings: input.pricingSettings } : {}),
+    ...(input.counts !== undefined ? { counts: input.counts } : {}),
     aids: (kind) => (kind === "email" ? { verifiers: verifierSourcesOf(catalog, allowed, stats, now) } : { validators: validatorSourcesOf(catalog, allowed, stats, now), company_phone: companyPhoneSourcesOf(catalog, allowed, stats, now), alternates: alternateFinderSourcesOf("phone", catalog, allowed, stats, now), profile_lookup: profileLookupSourcesOf(catalog, allowed, stats, now) }),
   });
   if (!result.ok || result.plan.price.reservePoints <= effectiveJobPointsCap(input.env ?? process.env)) return result;

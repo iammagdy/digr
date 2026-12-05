@@ -13,6 +13,8 @@ import type { TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { fundedOfferDigest, planWithLlm, type FundedOffer, type LlmPlanResult, type PlannerModel, type Understanding, type PriorScoutStepSnapshot } from "./planner";
 import { REQUESTED_CONDITIONS_PATH } from "../companyPeopleRecovery";
+import { CONDITION_KIND_OF_FILTER } from "../../../src/lib/agentMission/refusal";
+import { COUNT_QUESTIONS_MAX, COUNT_TERMINAL_BOTH_AR, COUNT_TERMINAL_COMPANY_AR, confirmFromAnswer, overLimitQuestion, requestDigestOf, validCount, type CountAsk, type CountProof } from "../../../src/lib/agentMission/countEvidence";
 
 /**
  * THE LLM PLANNER INSIDE THE WORKER: the model, the customer's words and the question it asked, and which requests it plans. The switch is `llm_planner_v1` (src/lib/agentMission/llmPlannerFlag.ts).
@@ -36,8 +38,10 @@ export function acceptOf(catalog: TregCatalog, access: AccountAccess | null): (u
   return (u) => !handsOverToB2B(u, catalogHasPeople);
 }
 
+/** DT-20261205-size-one-pr: a count question as stored, with what the customer's answer confirmed (validated before it is stored). */
+export type StoredCountAsk = CountAsk & { confirmed?: { companies: number; per_company: number | null } };
 interface PlannerState {
-  asked: Array<{ question_ar: string; answer: string | null; scout?: boolean }>;
+  asked: Array<{ question_ar: string; answer: string | null; scout?: boolean; count?: StoredCountAsk }>;
   scoutSnapshot?: PriorScoutStepSnapshot[];
   /** D-0308 R1: the held values offered with the last funded card or short-result question (released only by the exact option answer). */
   fundedOffer?: FundedOffer;
@@ -47,7 +51,7 @@ export async function readPlannerState(store: AgentStore, missionId: string): Pr
   try {
     const text = await store.getFile(missionId, LLM_PLANNER_STATE_FILE);
     const v = text ? (JSON.parse(text) as { asked?: unknown; scoutSnapshot?: unknown; fundedOffer?: unknown }) : null;
-    const asked = Array.isArray(v?.asked) ? (v!.asked as Array<{ question_ar?: unknown; answer?: unknown; scout?: unknown }>).filter((a) => typeof a?.question_ar === "string").map((a) => ({ question_ar: String(a.question_ar), answer: typeof a.answer === "string" ? a.answer : null, ...(a.scout === true ? { scout: true as const } : {}) })) : [];
+    const asked = Array.isArray(v?.asked) ? (v!.asked as Array<{ question_ar?: unknown; answer?: unknown; scout?: unknown; count?: unknown }>).filter((a) => typeof a?.question_ar === "string").map((a) => { const count = storedCountAskOf(a.count); return { question_ar: String(a.question_ar), answer: typeof a.answer === "string" ? a.answer : null, ...(a.scout === true ? { scout: true as const } : {}), ...(count ? { count } : {}) }; }) : [];
     const scoutSnapshot = Array.isArray(v?.scoutSnapshot) ? (v!.scoutSnapshot as PriorScoutStepSnapshot[]) : undefined;
     const offer = v?.fundedOffer as FundedOffer | undefined;
     const fundedOffer = offer && typeof offer.label === "string" && offer.held && typeof offer.held === "object" && offer.digest === fundedOfferDigest(offer.held) ? offer : undefined;
@@ -56,6 +60,84 @@ export async function readPlannerState(store: AgentStore, missionId: string): Pr
 }
 export async function writePlannerState(store: AgentStore, missionId: string, state: PlannerState): Promise<void> {
   try { await store.putFile(missionId, LLM_PLANNER_STATE_FILE, JSON.stringify(state), "application/json"); } catch { /* the next run asks again at worst */ }
+}
+
+/** A stored count question, read back only when every field has its shape (a damaged entry confirms nothing). */
+function storedCountAskOf(raw: unknown): StoredCountAsk | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const c = raw as Record<string, unknown>;
+  const isNum = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x);
+  if ((c.kind !== "company" && c.kind !== "combined") || typeof c.question_ar !== "string" || typeof c.request_digest !== "string" || typeof c.open !== "boolean" || typeof c.over_limit !== "boolean") return null;
+  if (!Array.isArray(c.options_ar) || !c.options_ar.every((o) => typeof o === "string") || !Array.isArray(c.values)) return null;
+  const values = (c.values as unknown[]).map((v) => (v && typeof v === "object" ? v as Record<string, unknown> : {})).map((v) => ({ companies: v.companies, per_company: v.per_company ?? null }));
+  if (values.length !== c.options_ar.length || !values.every((v) => isNum(v.companies) && (v.per_company === null || isNum(v.per_company)))) return null;
+  const p = c.person as Record<string, unknown> | null | undefined;
+  const person = p && typeof p.singular === "string" && typeof p.plural === "string" && Array.isArray(p.forms) && p.forms.every((f) => typeof f === "string") ? { singular: p.singular, plural: p.plural, forms: p.forms as string[] } : null;
+  if (c.kind === "combined" && !person) return null;
+  const k = c.confirmed as Record<string, unknown> | undefined;
+  const confirmed = k && isNum(k.companies) && (k.per_company === null || isNum(k.per_company)) && validCount(k.companies, k.per_company ?? null) ? { companies: k.companies, per_company: (k.per_company ?? null) as number | null } : undefined;
+  return { kind: c.kind, question_ar: c.question_ar, options_ar: c.options_ar as string[], values: values as Array<{ companies: number; per_company: number | null }>, open: c.open, over_limit: c.over_limit, person, request_digest: c.request_digest, ...(confirmed ? { confirmed } : {}) };
+}
+
+/** The counts the customer confirmed for THIS request (the newest confirmation whose request digest matches), or null. */
+function confirmedOf(state: PlannerState, requestText: string): CountProof | null {
+  const digest = requestDigestOf(requestText);
+  for (let i = state.asked.length - 1; i >= 0; i -= 1) {
+    const c = state.asked[i].count;
+    if (c?.confirmed && c.request_digest === digest) return { companies: c.confirmed.companies, ...(c.confirmed.per_company !== null ? { per_company: c.confirmed.per_company } : {}) };
+  }
+  return null;
+}
+
+export type CountTurn = { kind: "go"; proof: CountProof | null } | { kind: "ask"; ask: CountAsk } | { kind: "terminal"; text: string };
+
+/**
+ * DT-20261205-size-one-pr (D-0468 3): THE CUSTOMER'S ANSWER TO OUR LAST COUNT QUESTION, read once, before any model call or send. A tap or an exactly-shaped typed reply within the allowed range is the
+ * confirmation; a reply outside the range is asked again with the limit line; any other reply is asked again as it was. Every retry counts toward COUNT_QUESTIONS_MAX; past it the request ends honestly (0 held).
+ * A failed state read confirms nothing (it returns the empty state).
+ */
+export async function settleCountAnswer(store: AgentStore, mission: Pick<MissionRecord, "id" | "request_text" | "answer_text">): Promise<CountTurn> {
+  const state = await readPlannerState(store, mission.id);
+  const last = state.asked[state.asked.length - 1];
+  const answer = typeof mission.answer_text === "string" && mission.answer_text.trim() !== "" ? mission.answer_text.trim() : null;
+  if (last?.count && last.answer === null && answer) {
+    last.answer = answer;
+    const read = last.count.request_digest === requestDigestOf(mission.request_text) ? confirmFromAnswer(last.count, answer) : { kind: "none" as const };
+    if (read.kind === "confirmed") {
+      last.count = { ...last.count, confirmed: { companies: read.companies, per_company: read.per_company } };
+      await writePlannerState(store, mission.id, state);
+    } else {
+      const again: CountAsk = read.kind === "invalid" ? overLimitQuestion(last.count) : { ...last.count, confirmed: undefined } as CountAsk;
+      const { confirmed: _drop, ...clean } = again as StoredCountAsk; void _drop;
+      return pushCountAsk(store, mission.id, state, clean as CountAsk);
+    }
+  }
+  return { kind: "go", proof: confirmedOf(state, mission.request_text) };
+}
+
+async function pushCountAsk(store: AgentStore, missionId: string, state: PlannerState, ask: CountAsk): Promise<Exclude<CountTurn, { kind: "go" }>> {
+  if (state.asked.filter((a) => a.count).length >= COUNT_QUESTIONS_MAX) {
+    await writePlannerState(store, missionId, state);
+    return { kind: "terminal", text: ask.kind === "combined" ? COUNT_TERMINAL_BOTH_AR : COUNT_TERMINAL_COMPANY_AR };
+  }
+  state.asked.push({ question_ar: ask.question_ar, answer: null, count: ask });
+  await writePlannerState(store, missionId, state);
+  return { kind: "ask", ask };
+}
+
+/** The worker's own count question (a refused company send, a code-built plan without a proof): stored with the same cap as the planner's. */
+export async function recordCountQuestion(store: AgentStore, missionId: string, ask: CountAsk): Promise<Exclude<CountTurn, { kind: "go" }>> {
+  return pushCountAsk(store, missionId, await readPlannerState(store, missionId), ask);
+}
+
+/** The stored company-size conditions' own words: [] when none are stored, null when they could not be read (the count gate then treats the request as a size request). */
+export async function storedSizeSaidOf(store: AgentStore, missionId: string): Promise<string[] | null> {
+  try {
+    const text = await store.getFile(missionId, REQUESTED_CONDITIONS_PATH);
+    if (text === null || text === undefined || text === "") return [];
+    const v = JSON.parse(text) as { conditions?: Array<{ key?: unknown; said?: unknown }> };
+    return (Array.isArray(v?.conditions) ? v.conditions : []).filter((c) => typeof c?.key === "string" && CONDITION_KIND_OF_FILTER[c.key as string] === "company_size" && typeof c.said === "string" && c.said.trim() !== "").map((c) => String(c.said));
+  } catch { return null; }
 }
 
 /** The most questions the planner may ask for one mission before it plans with what it has. */
@@ -82,6 +164,9 @@ export interface RunLlmPlanningInput {
   fundedCaller?: (scope: FundedSchedule) => ReturnType<Gateway["fundedCaller"]>;
   now: number;
   log?: (line: string) => void;
+  /** DT-20261205-size-one-pr: the counts the customer confirmed for this request (settleCountAnswer), and where the gate's proof goes. */
+  countProof?: CountProof | null;
+  onCountProof?: (proof: CountProof) => void;
 }
 
 /** Plans one mission with the model. The caller stores the result (plan card, question, or the honest end). */
@@ -117,7 +202,9 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
   if (stateDirty) {
     await writePlannerState(store, mission.id, state);
   }
-  const qa = state.asked.filter((a) => a.answer !== null);
+  // the count question and its answer are read by code only (settleCountAnswer → countConfirmed); the model and the number checks never see them as the customer's words (a confirmed «٢٥ شركة» is not a second 25)
+  const qa = state.asked.filter((a) => a.answer !== null && !a.count);
+  const lastIsCount = Boolean(state.asked[state.asked.length - 1]?.count);
   let web = input.web;
   const schemas = new Map<string, Promise<GatewayCallResult>>();
   const fundedProbe = input.fundedCaller && ((scope: FundedSchedule, endpointId: string, params: Record<string, unknown>) => {
@@ -138,9 +225,13 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       earlier: input.words?.earlier ?? [],
       request: mission.request_text,
       question: qa.length > 0 ? qa.map((a) => a.question_ar).join(" | ") : null,
-      answer: qa.length > 0 ? qa.map((a) => a.answer).join(" | ") : answer,
+      answer: qa.length > 0 ? qa.map((a) => a.answer).join(" | ") : lastIsCount ? null : answer,
       exchanges: qa.map((a) => ({ question: a.question_ar, answer: String(a.answer) })),
       scoutAllowed: state.asked.filter((a) => a.scout).length < MAX_SCOUT_QUESTIONS,
+      ownWords: Boolean(input.words && input.words.current.length > 0),
+      storedSizeSaid: await storedSizeSaidOf(store, mission.id),
+      countConfirmed: input.countProof ? { companies: input.countProof.companies, per_company: input.countProof.per_company ?? null } : null,
+      countRequestText: mission.request_text,
       ...(priorScoutForTurn ? { priorScout: priorScoutForTurn } : {}),
       ...(state.fundedOffer ? { fundedOffer: state.fundedOffer } : {}),
     },
@@ -160,6 +251,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       today: cairoDayOf(input.now),
       onProgress: async (lineAr, counts) => { await store.addEvent(mission.id, { kind: "progress", message_ar: lineAr, ...(counts ? { counts } : {}) }); },
       accept: acceptOf(input.catalog, input.access),
+      ...(input.onCountProof ? { onCountProof: input.onCountProof } : {}),
       ...(input.log ? { log: input.log } : {}),
     },
   );
@@ -178,9 +270,15 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
   if (result.kind === "cannot" && result.requestedConditions && result.requestedConditions.length > 0) {
     await store.putFile(mission.id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: result.requestedConditions }), "application/json").catch(() => undefined);
   }
+  if (result.kind === "question" && result.countAsk) {
+    // DT-20261205-size-one-pr: the count question has its own cap; past it the request ends honestly (no hand-over, nothing held)
+    const turn = await pushCountAsk(store, mission.id, state, result.countAsk);
+    if (turn.kind === "terminal") return { kind: "cannot", reason_ar: turn.text, understanding: null, costUsd: result.costUsd, detail: "count_unconfirmed", asked: state.asked.length };
+    return { ...result, asked: state.asked.length };
+  }
   if (result.kind === "question") {
     // a question beyond the limit is not asked: the planner is told to plan with sensible assumptions (one more understanding call)
-    if (!result.scout && state.asked.filter((a) => !a.scout).length >= MAX_PLANNER_QUESTIONS) return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: state.asked.length };
+    if (!result.scout && state.asked.filter((a) => !a.scout && !a.count).length >= MAX_PLANNER_QUESTIONS) return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: state.asked.length };
     state.asked.push({ question_ar: result.question_ar, answer: null, ...(result.scout ? { scout: true as const } : {}) });
     if (result.scout && result.scoutSnapshot && result.scoutSnapshot.length > 0) {
       state.scoutSnapshot = result.scoutSnapshot;

@@ -1,3 +1,5 @@
+import { countProofForWorld, seedCountConfirmation } from "./helpers/countSeed";
+import type { CountProof } from "../src/lib/agentMission/countEvidence";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -259,6 +261,7 @@ const realIcypeasCase2Page = {
 async function runReplay(opts: {
   id: string;
   requestText: string;
+  countProof?: CountProof | null;
   answerText?: string | null;
   understanding: Record<string, unknown>;
   callHandler: (o: TregCallOptions) => Promise<TregCallResult>;
@@ -276,6 +279,11 @@ async function runReplay(opts: {
     ...(opts.answerText ? { answer_text: opts.answerText } : {}),
   });
   store.missions.set(m.id, m);
+  // DT-20261205-size-one-pr (D-0468): the world starts from the count the customer confirmed (its subject is not the count)
+  {
+    const proof = opts.countProof === undefined ? countProofForWorld(opts.requestText, opts.understanding) : opts.countProof;
+    if (proof && !(await store.getFile(m.id, "state/llm_planner.json"))) await seedCountConfirmation(store, m.id, m.request_text, proof);
+  }
   const logs: string[] = [];
   const call = vi.fn(opts.callHandler);
   const web = opts.withWebEmpty
@@ -405,6 +413,7 @@ describe("DT-20261119-15b Live R2 Real-Shape Replays & Diagnostics", () => {
       id: "msn_dt15b_case2",
       requestText: "عايز 100 شركة ومدير كل شركة بالإيميل والتليفون",
       answerText: "مصر - شركات برمجيات - نبدأ بـ 10",
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       withWebEmpty: true,
       understanding: {
         decision: "plan",
@@ -634,6 +643,8 @@ describe("DT-20261119-15b Live R2 Real-Shape Replays & Diagnostics", () => {
     });
     storeOverCap.missions.set(mOver.id, mOver);
     await updateRunState(storeOverCap, mOver.id, (s) => ({ ...s, peopleRecoveryAsked: true }));
+    // DT-20261205-size-one-pr (D-0468): the world starts from the confirmed count (200 companies, one manager each)
+    await seedCountConfirmation(storeOverCap, mOver.id, mOver.request_text, { companies: 200, per_company: 1 });
     await runPlanning(
       {
         store: storeOverCap,

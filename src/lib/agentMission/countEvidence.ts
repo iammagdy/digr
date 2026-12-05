@@ -1,0 +1,310 @@
+import { createHash } from "node:crypto";
+import { AGENT_MAX_DELIVERED_ROWS } from "./constants";
+import { formatAr } from "../arabicDigits";
+import { GENERIC_ITEM_NOUN } from "./itemNoun";
+
+/**
+ * DT-20261205-size-one-pr (D-0452, D-0468): THE COUNT OF COMPANIES (and of the people of each company) IS PROVEN OR CONFIRMED, NEVER GUESSED. Pure.
+ * A count reaches a company send, a plan or a hold only when
+ *   (a) EVIDENCE: the customer's words hold exactly ONE number in total, it sits directly before the CATALOG's company noun, and the model's value (and quote) agree; or
+ *   (b) CONFIRMATION: the customer answered our one code-built count question (a tap on the exact option we printed, or a typed reply of the exact shape §D-0468 3).
+ * Everything else is the count question. No number words, no unit words, no provider names: the only nouns are the catalog's own (`item_noun_ar`) and the labels our own question printed.
+ */
+
+export interface NounForms { singular: string; dual: string; dual_gen: string; plural: string; tamyiz: string; aliases?: string[] }
+export interface PersonLabel { singular: string; plural: string; forms: string[] }
+/** The company noun the customer copy prints when the catalog gives none (display only, never evidence: COPY.md). */
+export const COMPANY_DISPLAY_NOUN: NounForms = { singular: "شركة", dual: "شركتان", dual_gen: "شركتين", plural: "شركات", tamyiz: "شركة" };
+/** The people label when no safe role noun is known (COPY.md). */
+export const PERSON_DISPLAY_LABEL: PersonLabel = { singular: "شخص", plural: "أشخاص", forms: ["شخص", "أشخاص", "شخصين", "شخصان", "شخصًا"] };
+/** The company count offered when the customer gave no number at all (shown in the question, never applied without the tap). */
+export const ABSENT_COUNT_PROPOSAL = 20;
+/** The count questions one request may get (taps, typed retries and over-limit retries together); one more ends the request honestly with nothing held. */
+export const COUNT_QUESTIONS_MAX = 2;
+
+// ---- folding (orthography only) -------------------------------------------------------------------------------------------------------------------------
+export function foldForCount(s: string): string {
+  return String(s ?? "")
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[ً-ْٰ]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه");
+}
+const LOOSE = /\d{1,3}(?:[,٬]\d{3})+(?!\d)|\d+/g;
+const STRICT = /(?<![\p{L}\p{N}ـ.,٫٬\/+\-–—])(\d{1,3}(?:[,٬]\d{3})+|\d+)(?![.٫,٬]\d)(?!\d)/gu;
+const GAP = /^[\s()[\]{}«»"'“”‌-‏]{0,4}/u;
+const LETTER_AFTER = /^[\p{L}ـ]/u;
+const LETTER_BEFORE = /[\p{L}ـ]$/u;
+const valueOf = (digits: string): number => Number(digits.replace(/[,٬]/g, ""));
+const formsOf = (noun: NounForms): string[] => [...new Set([noun.singular, noun.plural, noun.tamyiz, noun.dual, noun.dual_gen, ...(noun.aliases ?? [])].map(foldForCount).filter((f) => f.length > 0))].sort((a, b) => b.length - a.length);
+
+/** Every number written in digits (a loose scan: «و٣» and «لـ٥٠٠» are numbers). */
+export function numbersIn(text: string): Array<{ value: number; index: number; end: number }> {
+  const t = foldForCount(text);
+  return [...t.matchAll(LOOSE)].map((m) => ({ value: valueOf(m[0]), index: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
+}
+
+/** The number written DIRECTLY before a catalog noun form («٢٥ شركة», «٢٥ ( شركة )», «٢٥شركة»): its value and its folded text. */
+export function companyHitsIn(text: string, noun: NounForms | null): Array<{ value: number; text: string; index: number; end: number }> {
+  if (!noun) return [];
+  const t = foldForCount(text);
+  const forms = formsOf(noun);
+  const out: Array<{ value: number; text: string; index: number; end: number }> = [];
+  for (const m of t.matchAll(STRICT)) {
+    const after = (m.index ?? 0) + m[0].length;
+    const gap = GAP.exec(t.slice(after))?.[0] ?? "";
+    const rest = t.slice(after + gap.length);
+    const form = forms.find((f) => rest.startsWith(f) && !LETTER_AFTER.test(rest.slice(f.length)));
+    if (form) out.push({ value: valueOf(m[1]), text: t.slice(m.index ?? 0, after + gap.length + form.length), index: m.index ?? 0, end: after + gap.length + form.length });
+  }
+  return out;
+}
+
+/** Mentions of the noun not attached to a preceding letter («الشركات», «وشركة» are not mentions). */
+export function bareMentionsIn(text: string, noun: NounForms | null): number {
+  if (!noun) return 0;
+  const t = foldForCount(text);
+  const taken: Array<[number, number]> = [];
+  for (const f of formsOf(noun)) {
+    let i = t.indexOf(f);
+    while (i >= 0) {
+      const end = i + f.length;
+      if (!LETTER_BEFORE.test(t.slice(0, i)) && !LETTER_AFTER.test(t.slice(end)) && !taken.some(([a, b]) => i < b && end > a)) taken.push([i, end]);
+      i = t.indexOf(f, i + 1);
+    }
+  }
+  return taken.length;
+}
+
+/** The located folded spans of the size words in one folded message. */
+function spansIn(t: string, sizeSpans: ReadonlyArray<string>): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const s of sizeSpans) {
+    const f = foldForCount(s).trim();
+    if (!f) continue;
+    let i = t.indexOf(f);
+    while (i >= 0) { out.push([i, i + f.length]); i = t.indexOf(f, i + 1); }
+  }
+  return out;
+}
+
+/** A count we may plan: a safe integer from 1 to the job limit; a pair also keeps companies × people per company within the limit. Checked BEFORE any confirmation or acceptance. */
+export function validCount(n: unknown, per?: unknown): boolean {
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1 || n > AGENT_MAX_DELIVERED_ROWS) return false;
+  if (per === undefined || per === null) return true;
+  return typeof per === "number" && Number.isSafeInteger(per) && per >= 1 && n * per <= AGENT_MAX_DELIVERED_ROWS;
+}
+
+// ---- the decisions --------------------------------------------------------------------------------------------------------------------------------------
+export type CompanyDecision =
+  | { kind: "accept"; value: number; by: "evidence" | "confirmed" }
+  | { kind: "ask"; candidates: number[]; state: "candidates" | "absent" | "unreadable" };
+
+export interface CompanyCountInput {
+  /** The customer's own words only (typed turns read from storage, then their answers); never the chat rewrite. */
+  said: ReadonlyArray<string>;
+  noun: NounForms | null;
+  model: { value: number; quote: string } | null;
+  sizeSpans: ReadonlyArray<string>;
+  sizeRequest: boolean;
+  confirmed: number | null;
+}
+
+export function decideCompanyCount(a: CompanyCountInput): CompanyDecision {
+  if (a.confirmed !== null && validCount(a.confirmed)) return { kind: "accept", value: a.confirmed, by: "confirmed" };
+  const nums: Array<{ value: number; inSize: boolean }> = [];
+  const hits: Array<{ value: number; text: string }> = [];
+  let mentions = 0;
+  for (const msg of a.said) {
+    const t = foldForCount(msg);
+    const spans = spansIn(t, a.sizeSpans);
+    const inSize = (i: number, e: number): boolean => spans.some(([s, f]) => i >= s && e <= f);
+    for (const n of numbersIn(msg)) nums.push({ value: n.value, inSize: inSize(n.index, n.end) });
+    for (const h of companyHitsIn(msg, a.noun)) if (!inSize(h.index, h.end)) hits.push({ value: h.value, text: h.text });
+    mentions += bareMentionsIn(msg, a.noun);
+  }
+  const model = a.model && Number.isSafeInteger(a.model.value) && a.model.value > 0 ? a.model : null;
+  // (a) EVIDENCE (D-0468 2): one number in all the customer's words, directly before the catalog noun, the only mention of the noun, the model's value and quote agree
+  if (a.noun && model && nums.length === 1 && hits.length === 1 && hits[0].value === nums[0].value && model.value === hits[0].value
+    && foldForCount(model.quote).includes(hits[0].text) && mentions === 1 && validCount(hits[0].value)) {
+    return { kind: "accept", value: hits[0].value, by: "evidence" };
+  }
+  // (b) the question: every number is a candidate; in a size request a number that is not directly before the company noun may be a size and is never offered (COPY: no ready answer with the size number)
+  const plain = new Set(nums.filter((n) => !n.inSize).map((n) => n.value));
+  const hitValues = new Set(hits.map((h) => h.value));
+  const modelAllowed = model !== null && !(a.sizeRequest && nums.some((n) => n.value === model.value) && !hitValues.has(model.value));
+  const ordered = [...hitValues, ...(modelAllowed ? [model!.value] : []), ...(a.sizeRequest ? [] : [...plain])];
+  const candidates = [...new Set(ordered)].filter((v) => validCount(v)).slice(0, 3).sort((x, y) => x - y);
+  if (candidates.length > 0) return { kind: "ask", candidates, state: "candidates" };
+  if (nums.length === 0 && model === null) return { kind: "ask", candidates: [ABSENT_COUNT_PROPOSAL], state: "absent" };
+  return { kind: "ask", candidates: [], state: "unreadable" };
+}
+
+/** The text right after a number starts with one of the printed people label's forms (the same gap a company hit allows). */
+function personFollows(rest: string, person: PersonLabel): boolean {
+  const after = rest.slice((GAP.exec(rest)?.[0] ?? "").length);
+  return [...new Set(person.forms.map(foldForCount))].some((f) => f.length > 0 && after.startsWith(f) && !LETTER_AFTER.test(after.slice(f.length)));
+}
+
+export type PerCompanyDecision = { kind: "accept"; value: number } | { kind: "ask"; proposal: number | null; isDefault: boolean };
+
+/** The people of each company are ALWAYS confirmed (D-0467); the customer's own typed number is the first option, a number found only inside a size span never is. */
+export function decidePerCompany(a: { said: ReadonlyArray<string>; model: number | null; sizeSpans: ReadonlyArray<string>; confirmedPer: number | null; companies: number | null; defaultPer: number; person?: PersonLabel | null }): PerCompanyDecision {
+  if (a.confirmedPer !== null && validCount(a.companies ?? 1, a.confirmedPer)) return { kind: "accept", value: a.confirmedPer };
+  const m = a.model !== null && Number.isSafeInteger(a.model) && a.model > 0 ? a.model : null;
+  if (m === null) return { kind: "ask", proposal: validCount(a.companies ?? 1, a.defaultPer) ? a.defaultPer : null, isDefault: true };
+  let outside = false;
+  let anywhere = false;
+  for (const msg of a.said) {
+    const spans = spansIn(foldForCount(msg), a.sizeSpans);
+    for (const n of numbersIn(msg)) {
+      if (n.value !== m) continue;
+      anywhere = true;
+      if (spans.some(([s, f]) => n.index >= s && n.end <= f)) continue;
+      // with the label our question prints known, the typed number counts only directly before it («و٣ مديرين»; «٢٠٠ موظف» under another label is a condition, not people per company)
+      if (a.person && !personFollows(foldForCount(msg).slice(n.end), a.person)) continue;
+      outside = true;
+    }
+  }
+  const ok = (outside || !anywhere) && validCount(a.companies ?? 1, m);
+  return { kind: "ask", proposal: ok ? m : null, isDefault: false };
+}
+
+// ---- the question (COPY.md, sha 5ca8f040) ---------------------------------------------------------------------------------------------------------------
+export interface CountAsk {
+  kind: "company" | "combined";
+  question_ar: string;
+  options_ar: string[];
+  /** The values each option confirms, in the order of `options_ar`. */
+  values: Array<{ companies: number; per_company: number | null }>;
+  open: boolean;
+  over_limit: boolean;
+  /** The people label this question printed (the only label a typed reply may bind a people count to). */
+  person: PersonLabel | null;
+  /** The request this question was asked for; a confirmation never carries over to a changed request. */
+  request_digest: string;
+}
+
+const countWord = (n: number, singular: string, plural: string): string => `${formatAr(n)} ${n >= 3 && n <= 10 ? plural : singular}`;
+export const companiesAr = (n: number, noun: NounForms | null): string => countWord(n, (noun ?? COMPANY_DISPLAY_NOUN).singular, (noun ?? COMPANY_DISPLAY_NOUN).plural);
+export const peopleAr = (n: number, person: PersonLabel): string => `${countWord(n, person.singular, person.plural)} من كل شركة`;
+export const requestDigestOf = (requestText: string): string => createHash("sha256").update(foldForCount(requestText).replace(/\s+/g, " ").trim()).digest("hex").slice(0, 32);
+
+export const COUNT_TERMINAL_COMPANY_AR = "الطلب وقف لأن عدد الشركات ما اتأكدش. ما اتخصمش منك أي نقاط.";
+export const COUNT_TERMINAL_BOTH_AR = "الطلب وقف لأن الأعداد المطلوبة ما اتأكدتش. ما اتخصمش منك أي نقاط.";
+
+export function countQuestion(a: { company: CompanyDecision; per: PerCompanyDecision | null; noun: NounForms | null; person: PersonLabel | null; requestText: string }): CountAsk {
+  const digest = requestDigestOf(a.requestText);
+  if (a.per === null) {
+    const cands = a.company.kind === "accept" ? [a.company.value] : a.company.candidates;
+    if (cands.length === 0) return { kind: "company", question_ar: "عايز كام شركة؟ اكتب العدد بالأرقام.", options_ar: [], values: [], open: true, over_limit: false, person: null, request_digest: digest };
+    if (cands.length === 1) {
+      const label = companiesAr(cands[0], a.noun);
+      return { kind: "company", question_ar: `يناسبك ${label}؟ لو عايز عدد تاني، اكتبه بالأرقام.`, options_ar: [label], values: [{ companies: cands[0], per_company: null }], open: false, over_limit: false, person: null, request_digest: digest };
+    }
+    return { kind: "company", question_ar: "تقصد كام شركة؟", options_ar: cands.map((c) => companiesAr(c, a.noun)), values: cands.map((c) => ({ companies: c, per_company: null })), open: false, over_limit: false, person: null, request_digest: digest };
+  }
+  const person = a.person ?? PERSON_DISPLAY_LABEL;
+  const per = a.per.kind === "accept" ? a.per.value : a.per.proposal;
+  // the per-company number the customer typed is offered in the same option (its own place in the pair), so it is not also a companies candidate
+  const companyCands = a.company.kind === "accept" ? [a.company.value] : a.company.candidates.filter((c) => !(a.per!.kind === "ask" && !a.per!.isDefault && c === per));
+  const company = companyCands.length === 1 ? companyCands[0] : null;
+  if (company !== null && per !== null && validCount(company, per)) {
+    const label = `${companiesAr(company, a.noun)}، ${peopleAr(per, person)}`;
+    return { kind: "combined", question_ar: `يناسبك ${label}؟ لو الأعداد مختلفة، اكتبها بالأرقام.`, options_ar: [label], values: [{ companies: company, per_company: per }], open: false, over_limit: false, person, request_digest: digest };
+  }
+  return { kind: "combined", question_ar: `عايز كام شركة وكام ${person.singular} من كل شركة؟ اكتب العددين بالأرقام.`, options_ar: [], values: [], open: true, over_limit: false, person, request_digest: digest };
+}
+
+/** The retry when a reply is outside the allowed range (COPY.md r2 additions); the scope (company count or both) stays the same. */
+export function overLimitQuestion(prev: Pick<CountAsk, "kind" | "person" | "request_digest">): CountAsk {
+  return { kind: prev.kind, question_ar: `لازم العدد الإجمالي يكون من ١ لحد ${formatAr(AGENT_MAX_DELIVERED_ROWS)}. اكتب إجابتك تاني بالأرقام.`, options_ar: [], values: [], open: true, over_limit: true, person: prev.person, request_digest: prev.request_digest };
+}
+
+const squash = (s: string): string => foldForCount(s).replace(/\s+/g, " ").trim();
+
+/**
+ * THE CUSTOMER'S ANSWER TO OUR COUNT QUESTION (D-0468 3). A tap: the exact text of one option we printed. A typed reply to a company question: exactly one number. A typed reply to the combined question:
+ * exactly two numbers, the second followed by the people label our question printed and our own «من كل شركة»; a number that is only a condition («بحد أقصى ٢٠٠ موظف») never binds. Ranges are checked
+ * BEFORE anything is confirmed: a reply outside them is `invalid` (the over-limit retry). Anything else is `none` (asked again).
+ */
+export function confirmFromAnswer(entry: Pick<CountAsk, "kind" | "options_ar" | "values" | "person"> | null, answer: string | null | undefined): { kind: "none" } | { kind: "invalid" } | { kind: "confirmed"; companies: number; per_company: number | null } {
+  if (!entry || typeof answer !== "string" || answer.trim() === "") return { kind: "none" };
+  const said = squash(answer);
+  const tapped = entry.options_ar.findIndex((o) => squash(o) === said);
+  if (tapped >= 0) {
+    const v = entry.values[tapped];
+    if (!v) return { kind: "none" };
+    return validCount(v.companies, v.per_company) ? { kind: "confirmed", companies: v.companies, per_company: v.per_company } : { kind: "invalid" };
+  }
+  const nums = numbersIn(answer);
+  if (entry.kind === "company") {
+    // exactly one number, followed by our own printed company noun or by nothing (B16: «١٠٠ موظف» is a size, never a company count)
+    if (nums.length !== 1) return { kind: "none" };
+    const t = foldForCount(answer);
+    const rest = t.slice(nums[0].end);
+    const after = rest.slice((GAP.exec(rest)?.[0] ?? "").length);
+    const noun = formsOf(COMPANY_DISPLAY_NOUN).find((f) => after.startsWith(f) && !LETTER_AFTER.test(after.slice(f.length)));
+    if (!noun && after.replace(/[\s.،,!؟?]+/gu, "") !== "") return { kind: "none" };
+    return validCount(nums[0].value) ? { kind: "confirmed", companies: nums[0].value, per_company: null } : { kind: "invalid" };
+  }
+  if (nums.length !== 2 || !entry.person) return { kind: "none" };
+  const t = foldForCount(answer);
+  const rest = t.slice(nums[1].end);
+  const gap = GAP.exec(rest)?.[0] ?? "";
+  const after = rest.slice(gap.length);
+  const tail = foldForCount(" من كل شركة").replace(/\s+/g, " ");
+  const label = [...new Set(entry.person.forms.map(foldForCount))].sort((x, y) => y.length - x.length).find((f) => after.startsWith(f) && !LETTER_AFTER.test(after.slice(f.length)));
+  if (!label || !after.slice(label.length).replace(/\s+/g, " ").startsWith(tail)) return { kind: "none" };
+  return validCount(nums[0].value, nums[1].value) ? { kind: "confirmed", companies: nums[0].value, per_company: nums[1].value } : { kind: "invalid" };
+}
+
+// ---- the proof the worker carries -----------------------------------------------------------------------------------------------------------------------
+export interface CountProof { companies: number; per_company?: number }
+
+/**
+ * THE PLAN MAY BE PUBLISHED (D-0468 1, 4): a plan whose root stage is a company list is published only with a proof, its priced companies equal to the proof, and, when it has a people stage
+ * under that root, the proof's people per company with the stage priced exactly from it. Anything else is refused (the caller asks the count question; nothing is held).
+ */
+export function countPublicationIssue(stages: ReadonlyArray<{ key: string; parent_key: string | null; planned_rows: number; per_parent_rows?: number; endpoint_id?: string }>, proof: CountProof | null, isCompanyList: (endpointId: string) => boolean, isPeople: (stage: { key: string; parent_key: string | null; endpoint_id?: string }) => boolean, options: { measuredShort?: boolean } = {}): null | "no_proof" | "several_roots" | "companies_differ" | "people_unconfirmed" | "people_differ" {
+  const roots = stages.filter((s) => (s.parent_key === null || s.parent_key === undefined || s.parent_key === "") && typeof s.endpoint_id === "string" && isCompanyList(s.endpoint_id));
+  if (roots.length === 0) return null;
+  if (!proof) return "no_proof";
+  if (roots.length > 1) return "several_roots";
+  const root = roots[0];
+  // never more than proven; fewer only when the planner itself measured that the source holds fewer (its own priced card, `measuredShort`): a stale or re-read count is never «short»
+  if (root.planned_rows > proof.companies || (root.planned_rows < proof.companies && options.measuredShort !== true)) return "companies_differ";
+  const people = stages.filter((s) => s.parent_key === root.key && isPeople(s));
+  if (people.length === 0) return null;
+  if (proof.per_company === undefined) return "people_unconfirmed";
+  for (const p of people) if (p.per_parent_rows !== proof.per_company || p.planned_rows !== root.planned_rows * proof.per_company) return "people_differ";
+  return null;
+}
+
+// ---- trusted catalog identity (D-0468 1: keyed on the catalog's platform / capability ids, never on the Arabic noun) ----------------------------------------
+/** The catalog capabilities whose rows ARE companies (a list of companies the count prices). A named-company enrichment is not one. */
+export const COMPANY_LIST_CAPABILITIES: ReadonlySet<string> = new Set(["companies.search", "companies.similar", "companies.businesses.search", "companies.businesses.search.ids", "linkedin.search.companies"]);
+/** A catalog endpoint that lists companies; a companies endpoint with no capability id is treated as one (fail closed). */
+export function isCompanyListEntry(ep: { platform?: string | null; capability?: string | null } | null | undefined): boolean {
+  if (!ep) return false;
+  const cap = typeof ep.capability === "string" && ep.capability.trim() !== "" ? ep.capability.trim() : null;
+  if (cap === null) return ep.platform === "companies";
+  return COMPANY_LIST_CAPABILITIES.has(cap);
+}
+/** An understanding step that lists companies (platform + capability ids the catalog check already accepted). */
+export const isCompanyListStep = (s: { platform?: string | null; capability?: string | null }): boolean => isCompanyListEntry(s);
+/** The catalog's ONE company noun (the `item_noun_ar` of its company-search endpoints, the placeholder noun aside); none or several distinct → null (no evidence path; every count is asked). */
+export function companyNounOf(endpoints: ReadonlyArray<{ capability?: string | null; item_noun_ar?: unknown }>): NounForms | null {
+  const seen = new Map<string, NounForms>();
+  for (const e of endpoints) {
+    if (e.capability !== "companies.search") continue;
+    const n = e.item_noun_ar as Partial<NounForms> | undefined;
+    if (!n || typeof n.singular !== "string" || typeof n.plural !== "string" || typeof n.tamyiz !== "string" || typeof n.dual !== "string" || typeof n.dual_gen !== "string") continue;
+    // the catalog's own placeholder noun (an endpoint whose items have no noun of their own) names nothing: it is not a second company noun
+    if (n.singular === GENERIC_ITEM_NOUN.singular) continue;
+    seen.set(n.singular, { singular: n.singular, dual: n.dual, dual_gen: n.dual_gen, plural: n.plural, tamyiz: n.tamyiz });
+  }
+  return seen.size === 1 ? [...seen.values()][0] : null;
+}

@@ -20,7 +20,8 @@ import { callIds, type Results } from "./helpers/agentFakeWorld";
 import { firstOutputId } from "./helpers/agentRelevance";
 import { fakeRecorder, NOT_ADMIN, USER_ID, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
-import { assertReplayInvariants, readWorkbook, replay, replayClient, REPLAY_USER } from "./helpers/agentReplay";
+import { assertReplayInvariants, readWorkbook, replay, replayClient, REPLAY_USER } from "./helpers/agentReplay";import { seedCountConfirmation } from "./helpers/countSeed";
+
 
 /**
  * DT-20261119-11 Gate 2 F6 (D-0140): offline end-to-end fake company + manager + contact worker replay
@@ -374,6 +375,8 @@ describe("DT-20261119-11 F6 (D-0140): offline company + people + contact worker 
       const claimedPlan = await store.claimMission("w_scale", 120);
       expect(claimedPlan?.id).toBe(missionId);
       const planningDriver = createFakeDriver(planSteps(companies, perCompany, contacts));
+      // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning (the count is not this test's subject)
+      await seedCountConfirmation(store, missionId, store.missions.get(missionId)!.request_text, { companies, per_company: perCompany });
       await runPlanning(baseDeps(planningDriver), store.missions.get(missionId)!);
 
       const planned = store.missions.get(missionId)!;

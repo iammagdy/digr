@@ -50,6 +50,7 @@ import { applyGapNotes } from "../../src/lib/agentMission/gapLines";
 import { askedTextOf } from "../../src/lib/agentMission/requestContract";
 import { catalogDateKind } from "../../src/lib/agentMission/relativeDates";
 import { giveUpRefusalText, GIVE_UP_NO_ROWS_REFUSALS_MAX, untriedBeforeGiveUp, type GiveUpUnderstandingInput } from "../../src/lib/agentMission/giveUp";
+import { isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 
 /**
  * The tools the agent has, and the only ones: three gateway tools (catalog_search, describe_endpoint, treg_call), the sandboxed run_code, and the mission tools (report_progress,
@@ -117,6 +118,8 @@ export interface RunState {
   lastRootStages?: Array<Record<string, unknown>>;
   /** Planning: the calls (endpoint + exact inputs) a provider already answered with a client-side failure (4xx other than 408/429): the same call is never sent again. */
   failedShapes?: Set<string>;
+  /** DT-20261205-size-one-pr (D-0468): a company search was refused because the count is not proven, or a plan needed the proof: the run ends with the count question. */
+  countUnproven?: boolean;
 }
 /** The request's per-parent asks are read by words only when the planning model did NOT read the request; once it did, an implied people step comes from its understanding alone (a size condition such as «من ٥١ لـ٢٠٠ موظف» is not people). */
 export const planningDecidedNoPeople = (ctx: { plannerUnderstanding?: unknown; understoodPeople?: unknown; forceCompaniesOnly?: boolean; isRecoveryRetry?: boolean }): boolean =>
@@ -146,7 +149,16 @@ export const GIVE_UP_REFUSALS_MAX = 2;
 /** The most times a plan whose people stage reads a mailbox lister, or that drops the phones asked for, is sent back to try the people and phone sources (peopleCheck.ts). */
 export const PEOPLE_SEND_BACKS_MAX = 3;
 
+/** DT-20261205-size-one-pr (D-0468): what the plan check needs of the count proof (every planning lookup carries it). */
+export const countLookupOf = (ctx: Pick<ToolContext, "countProof" | "catalog">): { companyCount?: number; confirmedPerCompany?: number; countGateActive?: boolean; isCompanyListEndpoint: (id: string) => boolean } => ({
+  ...(ctx.countProof ? { companyCount: ctx.countProof.companies, ...(ctx.countProof.per_company !== undefined ? { confirmedPerCompany: ctx.countProof.per_company } : {}) } : {}),
+  // the worker sets countProof (null = not proven) on every planning context; a context without the field is not count-gated
+  ...(ctx.countProof !== undefined ? { countGateActive: true } : {}),
+  isCompanyListEndpoint: (id: string) => isCompanyListEntry(ctx.catalog.byId.get(id)),
+});
 export interface ToolContext {
+  /** DT-20261205-size-one-pr (D-0468): the proven / confirmed count (null: not proven; company list roots are then never planned or sent). */
+  countProof?: CountProof | null;
   plannerUnderstanding?: GiveUpUnderstandingInput | null;
   /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
   sizeAsk?: SizeAsk;
@@ -348,6 +360,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       pricingSettings: ctx.pricingSettings,
       holdCapPoints: effectiveJobPointsCap(),
       ...(ctx.understoodPeople ? { understoodPeople: ctx.understoodPeople } : {}),
+      ...countLookupOf(ctx),
       ...(ctx.companyOnlyIntent === true ? { companyOnlyIntent: true } : {}),
       ...(planningDecidedNoPeople(ctx) ? { plannerDecidedNoPeople: true } : {}),
       childStepSources: (noun: string) => { if (proposalCompaniesOnlyAfterAnswer) return []; const ok = (id: string) => isSellable(id, ctx.catalog) && !blockedEndpointReason(id) && policyVerdict(id, ctx.access).allowed; return ctx.understoodPeople ? peopleSourcesForCompanies(ctx.catalog, ok) : childStepSourcesFor(noun, ctx.catalog, ok); },
@@ -938,6 +951,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           sent as Record<string, unknown>
         );
         // the full inputs of this call, kept for the plan's execution recipe (the call log keeps short values only)
+        if (!result.ok && "refused" in result && result.refused === "count_unproven") state.countUnproven = true;
         if (isObject(sent) && typeof result.call_id === "string") state.callParams.set(result.call_id, { ...(sent as Record<string, unknown>) });
         if (result.ok === true && typeof result.rows_in_code === "string") (state.rowsAt ??= new Map()).set(result.call_id, { rows: Number(result.rows_in_page ?? 0) || 0, expr: result.rows_in_code });
         if (ctx.phase === "planning" && "failed" in result && result.failed === true) {
@@ -1260,6 +1274,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           }
         });
         const checked = validateAndPricePlan({ summary_ar: a.summary_ar, stages: stagesIn, ...(a.contacts_note_ar !== undefined ? { contacts_note_ar: a.contacts_note_ar } : {}), ...(unservedSteps !== undefined ? { unserved_steps: unservedSteps } : {}), ...(a.assumptions_ar !== undefined ? { assumptions_ar: a.assumptions_ar } : {}) }, lookup);
+        if (!checked.ok && checked.countUnconfirmed) state.countUnproven = true;
         const candidate = checked.ok ? checked.plan : checked.overCapPlan;
         if (!candidate) {
           return rejectOrRecover("the plan was not accepted; fix these and propose again", checked.ok ? [] : checked.issues, build.inspection.peopleCandidates.length > 0);

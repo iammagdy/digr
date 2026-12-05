@@ -135,6 +135,8 @@ import { PR5_COPY, SOURCES_FAILED_AR, EMPTY_SOURCE_AR } from "../src/lib/agentMi
 import type { TregCallOptions } from "../src/functions/shared/tregClient";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { LLM_PLANNER_SETTING_KEY } from "../src/lib/agentMission/llmPlannerFlag";
+import { seedCountConfirmation } from "./helpers/countSeed";
+import { COUNT_TERMINAL_COMPANY_AR, requestDigestOf, type CountProof } from "../src/lib/agentMission/countEvidence";
 
 const EXACT = "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
 const TOMBA = "tomba.companies.search.reveal";
@@ -163,13 +165,19 @@ interface OldPathWorld {
   words?: boolean; nudge?: Parameters<typeof createFakeDriver>[0]; auditModel?: unknown; plannerOff?: boolean;
   /** D-0371: the seeded conditions file stands for the planner's own hand-over record (with the located size quote, P12; its own storing is pinned in treg-company-admission T6): the planner's rewrite of it is not applied */
   pinConditions?: boolean;
+  /** DT-20261205-size-one-pr: the count the customer confirmed before this world starts (default: 25, the count of EXACT; null: none, the count gate's own subject) */
+  countProof?: CountProof | null;
+  /** DT-20261205-size-one-pr: the catalog's company-search endpoints carry no noun (no evidence path) */
+  noNoun?: boolean;
 }
+const withoutCompanyNoun = (c: ReturnType<typeof loadTregCatalog>) => { for (const e of c.endpoints) if (e.capability === "companies.search") delete (e as { item_noun_ar?: unknown }).item_noun_ar; return c; };
 async function oldPath(w: OldPathWorld) {
   const store = w.store ?? createMemoryStore();
   const id = w.id ?? "msn_old_path";
   const existing = store.missions.get(id);
   const m = existing ? { ...existing, status: "planning", ...(w.answer !== undefined ? { answer_text: w.answer } : {}) } : newMission({ id, user_id: USER_ID, status: "planning", request_text: w.request ?? EXACT, ...(w.answer ? { answer_text: w.answer } : {}) });
   store.missions.set(id, m as never);
+  if (!existing && w.countProof !== null) await seedCountConfirmation(store, id, w.request ?? EXACT, w.countProof ?? { companies: 25 });
   if (!existing && w.conditions !== null) await store.putFile(id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: w.conditions ?? CONDITIONS }), "application/json");
   const sent: string[] = [];
   const call = vi.fn(async (o: TregCallOptions) => {
@@ -190,7 +198,7 @@ async function oldPath(w: OldPathWorld) {
     : tool.name === "requested_conditions" && (w.asked !== undefined || conditionsAnswer) ? { input: w.asked !== undefined ? w.asked : conditionsAnswer, costUsd: 0 }
     : tool.name === "tool_choice" && w.toolChoice !== undefined ? { input: w.toolChoice, costUsd: 0 } : null));
   const deps = {
-    store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps, w.nudge ? { nudgeScript: w.nudge } : {}), recorder: rec.recorder, commit: rec.commit, call: call as never,
+    store, client: money.client, catalog: w.noNoun ? withoutCompanyNoun(loadTregCatalog()) : loadTregCatalog(), driver: createFakeDriver(w.steps, w.nudge ? { nudgeScript: w.nudge } : {}), recorder: rec.recorder, commit: rec.commit, call: call as never,
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
     models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined,
     log: (line: string) => { logs.push(line); },
@@ -246,7 +254,7 @@ describe("D-0308 R3: the people veto applies only on PROVEN company-only intent"
 
   it("pin: the managers request (people asked, a child people step) → the people call happens and recovery treats the people as asked", async () => {
     const w = await oldPath({
-      request: "عايز ٥ شركات برمجيات في مصر ومن كل شركة ٢ مدير",
+      request: "عايز ٥ شركات برمجيات في مصر ومن كل شركة ٢ مدير", countProof: { companies: 5, per_company: 2 },
       understanding: understandingOf([{ ...companiesStep, count: { total: 5, all: false } }, { key: "managers", title_ar: "المديرون", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { per_parent: 2, all: false }, search_terms: [] }], { ...noPeople, asked: true, title_ar: "المديرون", per_company: 2, per_company_text: "٢ مدير" }),
       steps: [tombaCall(FULL_FILTERS), { tool: "treg_call", args: { endpoint_id: PEOPLE_TREG, params: { query: { currentCompanyWebsite: { include: ["towebia0.example"] } }, pagination: { size: 2 } }, why: WHY } }],
       answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178), [PEOPLE_TREG]: () => tregResult(peoplePage, 0.01) },
@@ -1021,5 +1029,55 @@ describe("D-0371 size enforcement", () => {
     expect(JSON.parse(first!).content[0].employee_count).toBe(900);
     expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
     expect(plan.notes_ar ?? []).not.toContain(HONEST);
+  });
+});
+
+describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card of the old path needs a proven count", () => {
+  const WORDS_25 = "عايز خمسة وعشرين شركة برمجيات في مصر";
+  it("A10: planner skipped, no proof → the company search is refused before any send; the open count question; no card, nothing held", async () => {
+    const w = await oldPath({ request: WORDS_25, countProof: null, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.sent).toEqual([]);
+    expect(w.mission.status).toBe("needs_input");
+    expect(w.mission.question_ar).toBe("عايز كام شركة؟ اكتب العدد بالأرقام.");
+    expect(w.mission.plan ?? null).toBeNull();
+    expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    expect(w.store.calls.filter((c) => c.mission_id === w.mission.id).map((c) => c.refused_reason)).toContain("count_unproven");
+  });
+  it("A10c: planner skipped, a stored confirmation of 25 → the legacy path sends", async () => {
+    const w = await oldPath({ request: WORDS_25, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.sent).toEqual([TOMBA]);
+  });
+  it("pin: no catalog noun + planner skipped + a resumable recovery choice, no proof → 0 sends, no card (the count question instead)", async () => {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    const deliver = choice.options.find((o: { kind: string }) => o.kind === "deliver");
+    expect(deliver).toBeDefined();
+    // the proof is gone (a changed request, a lost state): only the recovery choice is left
+    await first.store.putFile(first.mission.id, "state/llm_planner.json", "{}", "application/json");
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, noNoun: true, plannerOff: true, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Again"), 0.000178) } });
+    expect(after.sent).toEqual([]);
+    expect(after.mission.status).toBe("needs_input");
+    expect(after.mission.plan ?? null).toBeNull();
+    expect(after.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    expect(after.mission.question_ar).toMatch(/شركة/);
+  });
+  it("G6 / M14: the planner's count question past the cap → the honest end (0 points): no hand-over, no legacy run, no send", async () => {
+    const store = createMemoryStore();
+    const id = "msn_size_one_cap";
+    const unconfirmed = { kind: "company", question_ar: "عايز كام شركة؟ اكتب العدد بالأرقام.", options_ar: [], values: [], open: true, over_limit: false, person: null, request_digest: requestDigestOf(EXACT) };
+    await store.putFile(id, "state/llm_planner.json", JSON.stringify({ asked: [{ question_ar: unconfirmed.question_ar, answer: "مش عارف", count: unconfirmed }, { question_ar: unconfirmed.question_ar, answer: "برضه مش عارف", count: unconfirmed }] }), "application/json");
+    const w = await oldPath({ store, id, countProof: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.mission.status).toBe("unserved");
+    expect(w.mission.summary_ar).toBe(COUNT_TERMINAL_COMPANY_AR);
+    expect(w.runs).not.toHaveBeenCalled();
+    expect(w.sent).toEqual([]);
+  });
+  it("the recovery card with a matching proof is still published (control)", async () => {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    const deliver = choice.options.find((o: { kind: string }) => o.kind === "deliver");
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, steps: [], answers: {} });
+    expect(after.mission.status).toBe("plan_ready");
+    expect(after.sent).toEqual([]);
   });
 });

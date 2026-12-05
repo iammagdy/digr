@@ -19,6 +19,7 @@ import { capabilitiesOf } from "../agent/src/llmPlanner/catalogView";
 import { blockedEndpointReason } from "../src/lib/treg/blockList";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { policyVerdict } from "../src/lib/treg/dataPolicy";
+import { seedCountConfirmation } from "./helpers/countSeed";
 import { buildInspection } from "../src/lib/server/adminMissionInspector";
 import { MissionInspector } from "../src/components/admin/MissionInspector";
 import { NOT_ADMIN, USER_ID, fakeRecorder, makeHarness, tregResult } from "./helpers/agentHarness";
@@ -244,6 +245,8 @@ describe("DT-20261119-10 C1: R2, R4, missing-stage-no-reason, R3 & counter-cases
 
     const m = newMission({ id: "msn_r2_c1", user_id: USER_ID, status: "planning", request_text: R2_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, m.id, R2_REQ, { companies: 2, per_company: 1 });
     await runPlanning({
       store, client: money.client, catalog, driver: createFakeDriver(steps), recorder: rec.recorder, commit: rec.commit,
       call: callMock as never, plannerModel: plannerModel as never,
@@ -292,6 +295,8 @@ describe("DT-20261119-10 C1: R2, R4, missing-stage-no-reason, R3 & counter-cases
 
     const m = newMission({ id: "msn_r4_c1", user_id: USER_ID, status: "planning", request_text: R4_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, m.id, R4_REQ, { companies: 2, per_company: 1 });
     await runPlanning({
       store, client: money.client, catalog, driver: createFakeDriver(steps), recorder: rec.recorder, commit: rec.commit,
       call: callMock as never, plannerModel: plannerModel as never,
@@ -379,6 +384,8 @@ describe("DT-20261119-10 C1: R2, R4, missing-stage-no-reason, R3 & counter-cases
     const driverR3 = createFakeDriver(steps);
     const m = newMission({ id: "msn_r3", user_id: USER_ID, status: "planning", request_text: R3_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, m.id, R3_REQ, { companies: 5 });
     await runPlanning({
       store, client: money.client, catalog, driver: driverR3, recorder: rec.recorder, commit: rec.commit,
       call: vi.fn(async () => tregResult(r3Page, 0.0005)) as never,
@@ -394,6 +401,8 @@ describe("DT-20261119-10 C1: R2, R4, missing-stage-no-reason, R3 & counter-cases
     // 1. Truly empty
     const storeEmpty = createMemoryStore();
     storeEmpty.missions.set("msn_empty", newMission({ id: "msn_empty", user_id: USER_ID, status: "planning", request_text: R2_REQ }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(storeEmpty, "msn_empty", R2_REQ, { companies: 2, per_company: 1 });
     await runPlanning({
       store: storeEmpty, client: fakeMoneyClient().client, catalog,
       driver: createFakeDriver([
@@ -411,6 +420,8 @@ describe("DT-20261119-10 C1: R2, R4, missing-stage-no-reason, R3 & counter-cases
     // 2. Positive usable people rows that CANNOT link to parent companies -> ONE needs_input question (never plan_invalid refusal)
     const storeUnlinked = createMemoryStore();
     storeUnlinked.missions.set("msn_unlinked", newMission({ id: "msn_unlinked", user_id: USER_ID, status: "planning", request_text: R2_REQ }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(storeUnlinked, "msn_unlinked", R2_REQ, { companies: 2, per_company: 1 });
     const uModel = async ({ tool }: { tool: { name: string } }) =>
       tool.name === UNDERSTAND_TOOL ? { input: rawUnderstand({ perCompany: 1, perCompanyText: "مدير", companiesText: "شركتين" }), costUsd: 0.001 } : null;
     const driverUnlinked = createFakeDriver([
@@ -445,6 +456,8 @@ describe("DT-20261119-10 C1: R2, R4, missing-stage-no-reason, R3 & counter-cases
     // 3. Incompatible positive people rows -> NO fabricated measured stage
     const storeIncompat = createMemoryStore();
     storeIncompat.missions.set("msn_incompat", newMission({ id: "msn_incompat", user_id: USER_ID, status: "planning", request_text: R2_REQ }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(storeIncompat, "msn_incompat", R2_REQ, { companies: 2, per_company: 1 });
     await runPlanning({
       store: storeIncompat, client: fakeMoneyClient().client, catalog,
       driver: createFakeDriver([
@@ -482,6 +495,8 @@ describe("DT-20261119-10 C1: R2, R4, missing-stage-no-reason, R3 & counter-cases
     // 5. All people calls failed -> people_sources_failed + PEOPLE_UNAVAILABLE_AR
     const storePeopleFail = createMemoryStore();
     storePeopleFail.missions.set("msn_pfail", newMission({ id: "msn_pfail", user_id: USER_ID, status: "planning", request_text: R2_REQ }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(storePeopleFail, "msn_pfail", R2_REQ, { companies: 2, per_company: 1 });
     const driverPfail = createFakeDriver([
       { tool: "catalog_search", args: { words: ["companies", "search"], limit: 5 } },
       { tool: "treg_call", args: { endpoint_id: COMPANIES, params: { query: "software", page: 1 }, why } },
@@ -513,6 +528,8 @@ describe("DT-20261119-10 C2 & C3: bounded formal repeat + finishOrigin + inspect
   it("records finish_code_forced_cap & sub-type counts and displays numbers in MissionInspector without leaking secrets", async () => {
     const store = createMemoryStore();
     store.missions.set("msn_c2_cap", newMission({ id: "msn_c2_cap", user_id: USER_ID, status: "planning", request_text: R2_REQ }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, "msn_c2_cap", R2_REQ, { companies: 2, per_company: 1 });
     const repeatedInvalidPlan: FakeStep = {
       tool: "propose_plan",
       args: (r: Results) => ({
