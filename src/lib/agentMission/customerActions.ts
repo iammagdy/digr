@@ -28,7 +28,7 @@ import { ADDON_MARKER_COLUMN, hasAddonMarker, withoutAddonRows } from "./addonMa
  * holds the service key). The agent plans and works in the worker; the site creates the mission, shows it, approves it through the existing money functions, and cancels or answers it.
  */
 export type CustomerResult<T = Record<string, unknown>> = ({ ok: true } & T) | { ok: false; status: number; error: string; code?: "stale_plan" | "affordability_changed" | "approval_pending"; blockers?: OpenMissionView[]; /** MULTI-OBJECTIVE RELIABILITY: the id the caller chose already exists (another turn created it); nothing was written. */ conflict?: true };
-export const READ_UNAVAILABLE_AR = "تعذّرت قراءة حالة طلبك الآن، ونحاول مرة أخرى.";
+export const READ_UNAVAILABLE_AR = "تعذّر تحديث حالة طلبك من الخادم الآن.";
 const bad = (status: number, error: string): { ok: false; status: number; error: string } => ({ ok: false, status, error });
 
 const MIN_TEXT = 3;
