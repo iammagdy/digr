@@ -427,6 +427,9 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
   const planning = v.phase === "waiting" || v.phase === "planning";
   // DT-20261204-mission-progress-2 (Designer risk 2): when the live line IS the queue line, the queue box above is the one place it is shown and announced (the live line and the holding line would repeat it)
   const queueIsLive = Boolean(v.queueLineAr) && v.currentLineAr === v.queueLineAr && !v.delayAr;
+  // DT-20261205-launch-polish (items 2, 3): the queue box already says the sentence, so no block draws it a second time; with the pause notice (delayAr) set, only the notice's own wording is drawn under the box (the live line used to repeat the sentence above it)
+  const noticeOnly = Boolean(v.queueLineAr) && v.currentLineAr === v.queueLineAr && Boolean(v.delayAr);
+  const noticeLine = <p role="status" aria-live="polite" className="m-0 text-[13px] leading-[1.8] text-ink2" data-testid="agent-live-detail">{v.delayAr}</p>;
   const running = showStarted && !approving;
   // DT-20261204-mission-progress-3 (items 4, 5): wherever a live line is drawn (planning, or the running block) the holding line says only the elapsed time (never the same sentence twice; a running card adds the one-minute sentence for ACTIVE work); a queued card keeps its tick (the queue box is its one sentence)
   const liveLineShown = (planning || (v.live && !running && v.phase !== "question" && !planShown)) && !queueIsLive;
@@ -449,10 +452,8 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
 
       {/* ZONE 2, WHILE THE MISSION WAITS OR WORKS: the live line, a real event's title; after a quiet minute the one honest holding line */}
       {planning ? <StepTrack steps={v.steps} /> : null}
-      {liveLineShown ? (
-        <LiveLine textAr={v.currentLineAr || "نقرأ طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} />
-      ) : null}
-      {v.live && typeof quietSinceMs === "number" && nowMs > 0 && nowMs - quietSinceMs >= HOLDING_LINE_AFTER_MS ? <p role="status" aria-live="off" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-holding">{running && !queueIsLive ? holdingActiveAr(nowMs - quietSinceMs) : holdingSinceAr(nowMs - quietSinceMs)}</p> : null}
+      {liveLineShown ? (noticeOnly ? noticeLine : <LiveLine textAr={v.currentLineAr || "نقرأ طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} />) : null}
+      {v.live && typeof quietSinceMs === "number" && nowMs > 0 && nowMs - quietSinceMs >= HOLDING_LINE_AFTER_MS ? <p role="status" aria-live="off" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-holding">{running && !queueIsLive && !v.delayAr ? holdingActiveAr(nowMs - quietSinceMs) : holdingSinceAr(nowMs - quietSinceMs)}</p> : null}
       {planning ? <p className="m-0 text-[13px] leading-[1.8] text-ink2" data-testid="agent-planning-usual"><span className="text-mut">بعدها: </span>نحسب السعر ونعرض عليك الخطة.</p> : null}
       {planning ? <MoneyLine>لن يُخصم شيء قبل موافقتك.</MoneyLine> : null}
 
@@ -644,7 +645,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
               </div>
             </div>
           ) : cardBar}
-          <LiveLine textAr={v.currentLineAr || "نعمل على طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} size="md" />
+          {queueIsLive ? null : noticeOnly ? noticeLine : <LiveLine textAr={v.currentLineAr || "نعمل على طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} size="md" />}
           <Snippets items={snippets} />
           <MoneyLine sub={AGENT_CLOSE_NOTICE_AR}>{holdAr ? `محجوز ${holdAr}، ويُخصم مقابل ما يُسلَّم فقط.` : "يُخصم مقابل ما يُسلَّم فقط."}</MoneyLine>
         </div>

@@ -328,7 +328,6 @@ export function UserSheet({ userId, onClose }: { userId: string; onClose: () => 
       <section>
         <h3 className={SECTION_TITLE}>حساب أعمال موثّق</h3>
         <div className={BLOCK}>
-          <p className="m-0 text-xs leading-[1.8] text-mut">الحساب الموثّق يستطيع طلب الخدمات الحسّاسة (بيانات شخصية وبحث عكسي) بعد ذكر الغرض، وكل استعلام يُسجَّل.</p>
           <button type="button" onClick={toggleVerified} disabled={!vb || vbBusy || vb.available === false} aria-pressed={vb?.verified === true} className="min-h-11 cursor-pointer self-start rounded-full border border-ln2 bg-transparent px-5 text-[13px] font-semibold text-ink disabled:opacity-50">{vb?.verified ? "إلغاء التوثيق" : "توثيق كحساب أعمال"}</button>
           <p role="status" aria-live="polite" className="m-0 min-h-[1.1rem] text-xs text-fnt">{vb && vb.available === false ? "الميزة غير مُفعَّلة بعد في قاعدة البيانات." : vbMsg}</p>
         </div>
