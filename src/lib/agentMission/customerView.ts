@@ -1,6 +1,7 @@
 import { CSV_LABEL_AR, CSV_METHODOLOGY_LABEL_AR } from "./csvLabels";
 import { queueLineV2 } from "./stage3/queueView";
 import { NOT_PICKED_UP_LINE_AR } from "./pickupLine";
+import { REQUEUED_COUNT_KEY, requeueWaitLineAr } from "./requeueWait";
 
 /** The mark in `counts` of a discovery line the card shows as its live line (written by agent/src/discoveryProgress.ts `LIVE_LINE_KEY`; the same word, pinned by tests/mission-progress-2-visible.test.ts). */
 export const LIVE_LINE_COUNT_KEY = "live_line";
@@ -599,7 +600,12 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const newestProgress = [...events].reverse().find((e) => e.kind === "progress" && (e.counts?.[LIVE_LINE_COUNT_KEY] === 1 || e.counts?.planning_price === 1));
   const answeredAfter = newestProgress ? events.some((e) => e.kind === "answer" && e.id > newestProgress.id) : false;
   const discoveryLine = mission.status === "planning" && !hasPlanStages(plan) && newestProgress?.counts?.[LIVE_LINE_COUNT_KEY] === 1 && !answeredAfter ? newestProgress.message_ar : null;
-  const currentLineAr = q.lineAr ?? discoveryLine ?? (running ? running.titleAr : progressLine ?? steps.find((s) => s.state === "waiting")?.titleAr ?? "");
+  // DT-20261205-planning-resilience C: a PLANNING run put back in the queue has no run to write lines, so the view itself says a new true sentence every REQUEUE_WAIT_GAP_MS since the requeue (requeueWait.ts): only while the mission is `queued` and the service is not paused (a pause notice speaks alone: never the pause twice)
+  const requeuedEvent = mission.status === "queued" ? [...events].reverse().find((e) => e.kind === "system" && typeof e.counts?.[REQUEUED_COUNT_KEY] === "number") : undefined;
+  // a requeue the customer answered after (requeue → question → answer → queued again) is old news: the queue sentence speaks alone, as it does for any queued mission
+  const requeueAnswered = requeuedEvent ? events.some((e) => e.kind === "answer" && e.id > requeuedEvent.id) : false;
+  const requeueWaitAr = requeuedEvent && !requeueAnswered && !delayAr ? requeueWaitLineAr(now - Date.parse(requeuedEvent.created_at)) : null;
+  const currentLineAr = requeueWaitAr ?? q.lineAr ?? discoveryLine ?? (running ? running.titleAr : progressLine ?? steps.find((s) => s.state === "waiting")?.titleAr ?? "");
 
   // THE RESULT, in the words of the wallet: what was delivered of what was requested (with the noun of the request), then the hold, the charge and the released hold, each with the same number the wallet shows
   const resultLinesAr: string[] = [];
