@@ -46,7 +46,8 @@ export function repriceStoredPlan(plan: PricedPlan) {
   // a plan stored before the one pricing rule (no `rule` on its price) is approved at the price it showed: the old formula; a new one is priced again with the markup and the minimum it was priced with,
   // and with the provider-free unit it was sealed with (D-0404): a plan quoted before the marker carries none and re-prices exactly as it did
   if (plan.price.rule !== 2) return legacyPriceMissionByCode(plan.stages.map((s) => ({ rows: s.planned_rows, costPerRowUsd: s.measured_cost_per_row_usd, deliver: s.deliver })));
-  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints });
+  // AMEND-1 (P0-1): a card sealed item by item re-prices item by item; a basket quote re-prices as the basket it showed
+  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints, byItems: carriedRevision(plan.price).byItems });
 }
 
 /**
@@ -69,6 +70,8 @@ export async function approveMission(client: any, mission: { id: string; user_id
   const price = repriceStoredPlan(mission.plan);
   const stored = mission.plan.price;
   if (price.unitPricePoints !== stored.unitPricePoints || price.reservePoints !== stored.reservePoints || price.deliveredRows !== stored.deliveredRows) return fail("plan_changed");
+  // AMEND-1 (P0-1): each item's own price (the settlement's weights) is the one the code computes again, never a stored number nobody recomputed
+  if (JSON.stringify(price.items ?? null) !== JSON.stringify(stored.items ?? null)) return fail("plan_changed");
   if (price.overCap || price.deliveredRows > AGENT_MAX_DELIVERED_ROWS) return fail("quote_failed");
   // THE PAID SOURCES CONSENT AND THE FREE CLAIM (DT-20261204-free-route-price A4, D-0445), before anything is held: a stage running paid without ITS OWN confirmation refuses the whole approval (P0-2), and a
   // stage stored on its free side must still be provably free in its final stored form (P0-1)

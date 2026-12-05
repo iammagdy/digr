@@ -182,6 +182,8 @@ export interface SavedEndpointCallDetail {
 }
 
 export interface PlanLookup {
+  /** DT-20261205-mixed-items AMEND-1 (P0-1): the request carries several understood items: the card is priced item by item (each item as its own card, the card their sum). */
+  byItems?: boolean;
   /** S3: a social request in the redesigned mode: the AI never judges what belongs, so a text-search stage is accepted without a relevance rule and a rule that does not match the sample refuses nothing (the rule is dropped once the whole plan is built by code; a plan that falls back to the old pipeline keeps it). */
   noRelevance?: boolean;
   call(id: string): RecordedCall | null;
@@ -437,7 +439,34 @@ const MAX_ASSUMPTIONS = 6;
  * THE PRICE INPUTS OF A PLAN: one per stage. The cost of a contact finder step (per_person_usd per person, contactFinders.ts) is part of the cost per row of the people stage it fills, so the provider cost, the cost per delivered row and the unit price carry it; the step adds no row and no stage.
  * The one place every pricing path uses (the plan check, the approval's re-price, the plan editor).
  */
-export const stagePriceInputs = (stages: ReadonlyArray<PricedStage>, steps?: ReadonlyArray<ContactStep>, options: { withoutDepth?: boolean } = {}): StagePriceInput[] => stages.map((s) => ({
+/**
+ * DT-20261205-mixed-items AMEND-1 (P0-1): the item of each stage (the key of its chain's root) when the card carries two or more items that deliver rows; null otherwise (one item: every input exactly as before). A stage whose chain
+ * cannot be followed to a root of this card (a missing or circular parent) makes it one basket.
+ */
+export function itemKeysOfStages(stages: ReadonlyArray<Pick<PricedStage, "key" | "parent_key" | "deliver" | "planned_rows">>): Map<string, string> | null {
+  const byKey = new Map(stages.map((s) => [s.key, s] as const));
+  const out = new Map<string, string>();
+  for (const s of stages) {
+    let at = s;
+    const seen = new Set<string>();
+    while (at.parent_key !== null && at.parent_key !== undefined && at.parent_key !== "") {
+      if (seen.has(at.key)) return null;
+      seen.add(at.key);
+      const up = byKey.get(at.parent_key);
+      if (!up) return null;
+      at = up;
+    }
+    out.set(s.key, at.key);
+  }
+  const delivering = new Set(stages.filter((s) => s.deliver && Math.floor(s.planned_rows) > 0).map((s) => out.get(s.key)));
+  return new Set(out.values()).size >= 2 && delivering.size === new Set(out.values()).size ? out : null;
+}
+
+export const stagePriceInputs = (stages: ReadonlyArray<PricedStage>, steps?: ReadonlyArray<ContactStep>, options: { withoutDepth?: boolean } = {}): StagePriceInput[] => {
+  const items = itemKeysOfStages(stages);
+  return stagePriceInputsOf(stages, steps, options).map((input, i) => (items ? { ...input, itemKey: items.get(stages[i].key)!, stageKey: stages[i].key, parentKey: stages[i].parent_key } : input));
+};
+const stagePriceInputsOf = (stages: ReadonlyArray<PricedStage>, steps?: ReadonlyArray<ContactStep>, options: { withoutDepth?: boolean } = {}): StagePriceInput[] => stages.map((s) => ({
   rows: s.planned_rows,
   costPerRowUsd: depthCostPerRowUsd(s, options.withoutDepth === true)
     + (steps ?? []).filter((x) => x.stage_key === s.key).reduce((n, x) => n + Math.max(0, x.per_person_usd), 0)
@@ -1246,6 +1275,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const supportsReduction = fixedCountBasket(basket) !== null;
   const price = priceMissionByCode(stagePriceInputs(priced, contactSteps), {
     settings: lookup.pricingSettings,
+    ...(lookup.byItems === true ? { byItems: true } : {}),
     ...(supportsReduction && lookup.holdCapPoints !== undefined ? { capPoints: lookup.holdCapPoints } : {}),
   });
   // THE TITLE OF A PEOPLE STAGE: when role_preference IS set, keep the requested role in title_ar; when NOT set, neutralPeopleTitleAr strips role claims
