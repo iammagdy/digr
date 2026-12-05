@@ -16,6 +16,7 @@ Plan r2 in the team handoff (PLAN, CASES, STEPS, MUTANTS, REPLAY, COPY). Gate 1 
 - `agent/src/gateway.ts`: `count_unproven`. While planning with a null proof, every company-list send is refused before any record, reservation or request.
 - `agent/src/runMission.ts`: the proof lives for the run and keys every planning gateway. The publication check runs before every `plan_ready`: recovery choice, planner, legacy/size-fallback, and code-built. A refused send or an unproven plan becomes the count question.
 - `src/lib/agentMission/plan.ts`: the one company-list root is priced from the proof, and the people under it from the confirmed number per company. No proof → `countUnconfirmed`.
+  - D-0468 r4b: only the model's own proposal (`companyShortAllowed`, set by `propose_plan`) may plan fewer companies than the proof, with a source-shortage reason; the people are the planned companies × the confirmed number. Code-built and recovery plans stay strictly equal. The publication check accepts the short card only through the plan's `quantity` (this root, asked = the proof, a non-empty reason) or the planner's compiled mark (r4a).
 - `src/lib/agentMission/stage3/b2bPlan.ts` / `b2bPlanning.ts`: `counts` (the proven pair) is the only count the code-built plan prices.
 
 **Tests:**
