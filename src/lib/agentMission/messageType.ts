@@ -182,7 +182,7 @@ export function otherReplyAr(): string {
  * ONE honest question about what to collect, never told «not a data request».
  */
 export function clarifyReplyAr(): string {
-  return "هل تقصد أن أجمع لك بيانات؟ اكتب لي البيانات التي تريدها بالتحديد، وعن أي جهات أو موضوع، وسأجهّز لك خطة وسعرًا ولا يُخصم شيء قبل موافقتك.";
+  return "ما البيانات التي تريد جمعها، وعن أي جهة أو موضوع؟";
 }
 
 /** The one honest sentence said first to a clear ask for a FULL research methodology (study design, sample, analysis). */
