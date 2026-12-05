@@ -187,7 +187,9 @@ export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "peopl
   /* D-0330 default-deny: a filter the reviewed catalog does not mark categorical — asked (point 1), added by the tool choice (point 2), or on the final wire (point 3) */
   | "filter_denied" | "choice_denied" | "wire_denied"
   /* D-0327 Rule 2: a number the customer wrote other than ONE occurrence of the structured count */
-  | "number_unexplained";
+  | "number_unexplained"
+  /* DT-20261205-planning-resilience A: the funded row picked does not fit THIS request («all» asked, a condition it cannot carry, a row count out of range, an exactlyOne lookup without a written domain): before any send, so the ordinary path plans */
+  | "scope_misfit";
 
 /** Asked when the model's own question cannot be shown as it wrote it. */
 export const GENERIC_QUESTION_AR = "ممكن توضّح طلبك أكثر: من أي منصة، وما الذي نجمعه بالضبط، وعن أي موضوع أو من أي حساب، وكم عددًا تريد؟";
@@ -1117,19 +1119,24 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   // D-0320 6c: the conditions were read before the tool choice; a hand-over with no usable option keeps them (or the understanding's own when that call failed)
   if (!selected || contract?.role !== "delivery") return { skip: "no_valid_option", ...(filterRequest ? { requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) } : {}) };
   const fail = (detail: string): LlmPlanResult => ({ kind: "cannot", detail, reason_ar: "", understanding, costUsd: cost.usd });
+  // DT-20261205-planning-resilience A: a request the funded row does not fit is NOT a failure of the request: no send was made, so it is handed over like every other pre-send misfit (the ordinary catalog path plans it)
+  const misfit = (): { skip: FundedSkipReason; requestedConditions?: FundedCondition[] } => ({ skip: "scope_misfit", ...(filterRequest ? { requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) } : {}) });
   let requestedConditions: FundedCondition[] = [];
   let held: Record<string, string[]> = {};
   let sentLabels: Record<string, string> = {};
   let heldLabels: Record<string, string[]> = {};
   const request = contract.request as FundedRequestDescriptor | undefined;
   const result = contract.result as FundedResultDescriptor | undefined;
-  if (!request || !result?.identityKey || selected.notCarried.length || step.count.all) return fail("funded_scope_invalid");
+  // the row's own contract is broken (no request/identity key; an exactlyOne row with no result.matchInput): a defect, not a request that does not fit: stays loud as on base, 0 sends, whatever the request says
+  if (!request || !result?.identityKey || (!request.pageSizeKey && !result.matchInput)) return fail("funded_scope_invalid");
+  // a condition the row cannot carry, or «all» asked: the row does not fit this request
+  if (selected.notCarried.length || step.count.all) return misfit();
   const sizeKey = request.pageSizeKey;
   const offsetKey = request.positionKey;
   const filterKey = request.filterKey;
   const identity = result.identityKey;
   let rows = step.count.total ?? (sizeKey ? DEFAULT_COUNT : 1);
-  if (!Number.isSafeInteger(rows) || rows < 1 || rows > AGENT_MAX_DELIVERED_ROWS) return fail("funded_scope_invalid");
+  if (!Number.isSafeInteger(rows) || rows < 1 || rows > AGENT_MAX_DELIVERED_ROWS) return misfit();
   const params: Record<string, unknown> = { ...selected.params };
   const helpers = contract.helpers as Partial<Record<"count" | "schema", string>> | undefined;
   if (sizeKey) {
@@ -1170,12 +1177,12 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
     if (deniedKeysOf(request, Object.keys(sentFilters)).length) return { skip: "wire_denied", requestedConditions };
     params[filterKey] = sentFilters;
   } else {
-    const inputKey = result.matchInput;
-    const domain = inputKey ? canonicalFundedDomain(params[inputKey]) : null;
+    const inputKey = result.matchInput as string; // present: a row without a page size and without matchInput was refused with its contract above
+    const domain = canonicalFundedDomain(params[inputKey]);
     const supplied = [input.request, ...input.words, input.answer ?? ""].flatMap((wording) =>
       Array.from(wording.matchAll(/(?:^|[^a-z0-9@.-])([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?![a-z0-9.-])/gi), (match) => match[1]));
-    if (rows !== 1 || !inputKey || !domain || Object.keys(params).length !== 1
-      || !supplied.some((candidate) => canonicalFundedDomain(candidate) === domain)) return fail("funded_scope_invalid");
+    if (rows !== 1 || !domain || Object.keys(params).length !== 1
+      || !supplied.some((candidate) => canonicalFundedDomain(candidate) === domain)) return misfit();
     params[inputKey] = domain;
   }
   const min = request.minPageSize ?? 1;

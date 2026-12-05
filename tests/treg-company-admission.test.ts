@@ -2358,3 +2358,151 @@ describe("DT-20261205-size-one-pr D-0468 r4a: the planner's own measured card ma
     expect((card.price as unknown as { deliveredRows: number }).deliveredRows).toBe(2);
   });
 });
+
+describe("DT-20261205-planning-resilience A: a funded row that does not fit the request hands over; it never ends the request", () => {
+  const NAMES = "عايز المقر الرئيسي والموقع لشركات Apple وAmazon وMeta";
+  const BYNAME = "companyenrich.companies.enrich.by_properties";
+  const nameCall = (name: string) => ({ tool: "treg_call", args: { endpoint_id: BYNAME, params: { name }, why: `بيانات شركة ${name}` } });
+  const calls = (r: Array<{ tool: string; result: Record<string, unknown> }>) => r.filter((x) => x.tool === "treg_call").map((x) => String(x.result.call_id));
+  const unservedGeneric = (world: World) => world.mission().status === "unserved" && world.mission().summary_ar === "تعذّر تجهيز الخطة الآن ولم يُخصم منك شيء. ابعت طلبك تاني بعد شوية.";
+  const noMoney = (world: World) => {
+    expect(world.paid()).toEqual([]);
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID && (row.type === "hold" || row.type === "charge"))).toEqual([]);
+    expect(world.mission().reserved_points ?? 0).toBe(0);
+  };
+
+  it("must-pass (live-mission shape): 3 named companies on the exactlyOne enrich row → scope_misfit hand-over, 0 funded sends, 0 hold, the ordinary path plans (its budget opens), not the generic end", async () => {
+    const world = await plan({ endpointId: ENRICH, rows: 3, params: { domain: "Apple" }, request: NAMES });
+    expect(skipOf(world)).toBe("scope_misfit");
+    expect(world.logs.some((l) => l.includes("detail=funded_scope_invalid"))).toBe(false);
+    expect(world.logs.some((l) => l.includes("kind=cannot detail=handed_over"))).toBe(true);
+    expect(world.logs.some((line) => line.startsWith(`planning_budget ${world.id}`))).toBe(true);
+    expect(unservedGeneric(world)).toBe(false);
+    expect(skipEvents(world)).toHaveLength(1);
+    expect(skipEvents(world)[0].counts).toEqual({ adm_flag: 0, funded_skip: 1, skip_scope_misfit: 1 });
+    noMoney(world);
+  });
+
+  it("must-pass: the ordinary path then reads the three names with a name-based lookup the catalog offers, two planning samples (the old path allows two per source), none funded, and the plan for the three is ready", async () => {
+    const answer = (name: string): Answer => ({ body: { name, domain: `${name.toLowerCase()}.example`, hq: "x" }, micros: 9_800 });
+    const world = await plan({
+      endpointId: ENRICH, rows: 3, params: { domain: "Apple" }, request: NAMES, balance: 500,
+      extraCall: { [BYNAME]: answer("Apple") },
+      steps: [
+        nameCall("Apple"), nameCall("Amazon"),
+        { tool: "run_code", args: (r) => ({ code: `return [{ name: "Apple", domain: "apple.example" }, { name: "Amazon", domain: "amazon.example" }];`, files: calls(r) }) },
+        { tool: "propose_plan", args: (r) => ({
+          summary_ar: "المقر الرئيسي والموقع لثلاث شركات.", assumptions_ar: [],
+          stages: [{ key: "companies", title_ar: "الشركات الثلاث", endpoint_id: BYNAME, expected_rows: 3, parent_key: null, deliver: true,
+            columns: [{ key: "name", title_ar: "اسم الشركة" }, { key: "domain", title_ar: "الموقع" }], measured_by: calls(r), yield_from: String(r.find((x) => x.tool === "run_code")!.result.output_id) }],
+        }) },
+      ],
+    });
+    expect(skipOf(world)).toBe("scope_misfit");
+    expect(world.sends.filter((send) => send.endpoint === BYNAME)).toHaveLength(2);
+    expect(world.paid()).toEqual([]);
+    expect(world.mission().status, world.logs.join("\n")).toBe("plan_ready");
+  });
+
+  it.each([
+    ["one exactlyOne enrich row, 3 names, no domain", { endpointId: ENRICH, rows: 3, params: { domain: "Apple" }, request: NAMES }],
+    ["one name, no domain written (the existing refusal case)", { endpointId: ENRICH, rows: 1, params: { domain: "Stripe" }, request: "هات بيانات شركة Stripe" }],
+    ["two domains in one call", { endpointId: ENRICH, rows: 1, params: { domain: "stripe.com,example.com" }, request: "هات بيانات stripe.com و example.com" }],
+    ["a domain the customer did not write", { endpointId: ENRICH, rows: 1, params: { domain: "stripe.com" }, request: "هات بيانات شركة سترايب" }],
+  ] as Array<[string, WorldOptions]>)("must-pass: %s → scope_misfit, 0 sends, 0 hold, handed over (never the generic end)", async (_case, options) => {
+    const world = await plan(options);
+    expect(skipOf(world)).toBe("scope_misfit");
+    expect(world.logs.some((line) => line.startsWith(`planning_budget ${world.id}`))).toBe(true);
+    expect(unservedGeneric(world)).toBe(false);
+    noMoney(world);
+  });
+
+  // D-0468: the count gate (DT-20261205-size-one-pr) runs BEFORE the funded route, so these two request-level cases never reach the funded misfit check.
+  it("must-pass (count gate before the funded route, D-0468): 1_000_000 companies → needs_input with the count question, skip null, 0 funded sends, 0 hold", async () => {
+    const world = await plan({ rows: 1_000_000, request: "عايز مليون شركة برمجيات في مصر" });
+    expect(skipOf(world)).toBeNull();
+    expect(world.mission().status).toBe("needs_input");
+    expect(world.mission().question_ar).toBe("عايز كام شركة؟ اكتب العدد بالأرقام.");
+    expect(world.sends).toEqual([]);
+    noMoney(world);
+  });
+
+  it("must-pass (count gate before the funded route, D-0468): «all» asked → plan_ready with 25 delivered rows, skip null, 0 funded sends before the plan", async () => {
+    const world = await plan({ understanding: understood({}, { count: { all: true } }), request: "عايز كل شركات البرمجيات في مصر" });
+    expect(skipOf(world)).toBeNull();
+    expect(world.mission().status).toBe("plan_ready");
+    expect((world.mission().plan as { price: { deliveredRows: number } }).price.deliveredRows).toBe(25);
+    expect(world.sends.filter((send) => send.endpoint === ENRICH)).toEqual([]);
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID && (row.type === "hold" || row.type === "charge"))).toEqual([]);
+  });
+
+  it("counter: a fitting lookup (one named domain) still plans funded, as today", async () => {
+    const world = await plan({ endpointId: ENRICH, rows: 1, params: { domain: "stripe.com" }, request: "هات بيانات شركة stripe.com",
+      sample: () => ({ body: { found: true, company: { ...company(0), org_domain: "stripe.com" } }, micros: 900 }) });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.paid()).toHaveLength(1);
+    expect(skipOf(world)).toBeNull();
+  });
+
+  it("counter: a fitting search (the default 25 companies) still plans funded, one sample paid", async () => {
+    const world = await plan({});
+    expect(world.mission().status).toBe("plan_ready");
+    expect(skipOf(world)).toBeNull();
+  });
+
+  it("counter: money is unchanged — a balance below the reserve is still the refusal funded_wallet_or_cap, never a hand-over", async () => {
+    const world = await plan({ balance: 0 });
+    expect(world.logs.some((l) => l.includes("detail=funded_wallet_or_cap"))).toBe(true);
+    expect(skipOf(world)).toBeNull();
+    expect(world.paid()).toEqual([]);
+  });
+
+  it("counter: a row whose own contract has no identity key is a DEFECT and stays loud (the refusal funded_scope_invalid, 0 sends), never a hand-over", async () => {
+    const broken = JSON.parse(JSON.stringify(MANIFEST));
+    for (const entry of broken.entries) if (entry.endpoint.id === ENRICH) delete entry.contract.result.identityKey;
+    const validated = validateCatalogAdditions(broken);
+    expect(validated.valid).toBe(true);
+    const world = await plan({ manifest: broken, endpointId: ENRICH, rows: 3, params: { domain: "Apple" }, request: NAMES });
+    expect(world.logs.some((l) => l.includes("detail=funded_scope_invalid"))).toBe(true);
+    expect(skipOf(world)).toBeNull();
+    expect(world.paid()).toEqual([]);
+  });
+
+  // Head of Code Review P0 (gate 1 r1): a missing `result.matchInput` on an exactlyOne row is a BROKEN CONTRACT (the catalog validator accepts it), not a request that does not fit: it stays loud, with no send of any kind
+  const withoutMatchInput = () => {
+    const broken = JSON.parse(JSON.stringify(MANIFEST));
+    for (const entry of broken.entries) if (entry.endpoint.id === ENRICH) delete entry.contract.result.matchInput;
+    expect(validateCatalogAdditions(broken).valid).toBe(true);
+    return broken;
+  };
+  const answerOf = (name: string): Answer => ({ body: { name, domain: `${name.toLowerCase()}.example`, hq: "x" }, micros: 9_800 });
+
+  it("counter (P0): an exactlyOne row with NO result.matchInput → funded_scope_invalid, 0 transport calls of any kind (ordinary or funded), 0 hold, even with an ordinary fallback scripted and ready", async () => {
+    const world = await plan({
+      manifest: withoutMatchInput(), endpointId: ENRICH, rows: 3, params: { domain: "Apple" }, request: NAMES, balance: 500, extraCall: { [BYNAME]: answerOf("Apple") },
+      steps: [nameCall("Apple"), nameCall("Amazon")],
+    });
+    expect(world.logs.some((l) => l.includes("detail=funded_scope_invalid"))).toBe(true);
+    expect(skipOf(world)).toBeNull();
+    expect(world.logs.some((l) => l.includes("kind=cannot detail=handed_over"))).toBe(false);
+    expect(world.sends).toEqual([]);
+    noMoney(world);
+  });
+
+  it.each([
+    ["more rows than the engine can deliver", { rows: 1_000_000, request: "عايز مليون شركة برمجيات في مصر" }],
+    ["a domain the customer wrote and the model sent (the case that would otherwise fit)", { rows: 1, params: { domain: "stripe.com" }, request: "هات بيانات شركة stripe.com" }],
+  ] as Array<[string, WorldOptions]>)("counter (P0): the broken contract wins over every request-level misfit too (%s) → funded_scope_invalid, 0 sends", async (_case, options) => {
+    const world = await plan({ manifest: withoutMatchInput(), endpointId: ENRICH, params: { domain: "Apple" }, ...options });
+    expect(world.logs.some((l) => l.includes("detail=funded_scope_invalid"))).toBe(true);
+    expect(skipOf(world)).toBeNull();
+    expect(world.sends).toEqual([]);
+    noMoney(world);
+  });
+
+  it("must-pass (P0 pair): the SAME three names with the contract intact are handed over (scope_misfit) and the ordinary path then sends — the difference is only the broken contract", async () => {
+    const world = await plan({ endpointId: ENRICH, rows: 3, params: { domain: "Apple" }, request: NAMES, balance: 500, extraCall: { [BYNAME]: answerOf("Apple") }, steps: [nameCall("Apple"), nameCall("Amazon")] });
+    expect(skipOf(world)).toBe("scope_misfit");
+    expect(world.sends.filter((send) => send.endpoint === BYNAME).length).toBeGreaterThan(0);
+  });
+});
