@@ -2409,14 +2409,31 @@ describe("DT-20261205-planning-resilience A: a funded row that does not fit the 
     ["one name, no domain written (the existing refusal case)", { endpointId: ENRICH, rows: 1, params: { domain: "Stripe" }, request: "هات بيانات شركة Stripe" }],
     ["two domains in one call", { endpointId: ENRICH, rows: 1, params: { domain: "stripe.com,example.com" }, request: "هات بيانات stripe.com و example.com" }],
     ["a domain the customer did not write", { endpointId: ENRICH, rows: 1, params: { domain: "stripe.com" }, request: "هات بيانات شركة سترايب" }],
-    ["more rows than the engine can deliver", { rows: 1_000_000, request: "عايز مليون شركة برمجيات في مصر" }],
-    ["«all» asked", { understanding: understood({}, { count: { all: true } }), request: "عايز كل شركات البرمجيات في مصر" }],
   ] as Array<[string, WorldOptions]>)("must-pass: %s → scope_misfit, 0 sends, 0 hold, handed over (never the generic end)", async (_case, options) => {
     const world = await plan(options);
     expect(skipOf(world)).toBe("scope_misfit");
     expect(world.logs.some((line) => line.startsWith(`planning_budget ${world.id}`))).toBe(true);
     expect(unservedGeneric(world)).toBe(false);
     noMoney(world);
+  });
+
+  // D-0468: the count gate (DT-20261205-size-one-pr) runs BEFORE the funded route, so these two request-level cases never reach the funded misfit check.
+  it("must-pass (count gate before the funded route, D-0468): 1_000_000 companies → needs_input with the count question, skip null, 0 funded sends, 0 hold", async () => {
+    const world = await plan({ rows: 1_000_000, request: "عايز مليون شركة برمجيات في مصر" });
+    expect(skipOf(world)).toBeNull();
+    expect(world.mission().status).toBe("needs_input");
+    expect(world.mission().question_ar).toBe("عايز كام شركة؟ اكتب العدد بالأرقام.");
+    expect(world.sends).toEqual([]);
+    noMoney(world);
+  });
+
+  it("must-pass (count gate before the funded route, D-0468): «all» asked → plan_ready with 25 delivered rows, skip null, 0 funded sends before the plan", async () => {
+    const world = await plan({ understanding: understood({}, { count: { all: true } }), request: "عايز كل شركات البرمجيات في مصر" });
+    expect(skipOf(world)).toBeNull();
+    expect(world.mission().status).toBe("plan_ready");
+    expect((world.mission().plan as { price: { deliveredRows: number } }).price.deliveredRows).toBe(25);
+    expect(world.sends.filter((send) => send.endpoint === ENRICH)).toEqual([]);
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID && (row.type === "hold" || row.type === "charge"))).toEqual([]);
   });
 
   it("counter: a fitting lookup (one named domain) still plans funded, as today", async () => {
