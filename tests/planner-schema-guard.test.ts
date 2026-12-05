@@ -35,7 +35,12 @@ describe("P0 hotfix: planner output schema complexity guard against 474a8f5f", (
 
     // Baseline at 474a8f5f has total: 39, optional: 15
     expect(current.optional).toBeLessThanOrEqual(baseline.optional);
-    expect(current.total).toBeLessThanOrEqual(baseline.total);
+    // DT-20261203-size-next5 (D-0419, NEEDS CTO APPROVAL): the required `company_count` object adds 4 properties (the object + value, quote, size_text), ALL required: the optional
+    // count (the live «Schema is too complex» cause, prompts.ts) stays at the baseline; only the total grows by exactly those 4. Any other growth still fails.
+    const NEXT5_REQUIRED_ADDED = 4;
+    expect(current.total).toBeLessThanOrEqual(baseline.total + NEXT5_REQUIRED_ADDED);
+    expect(Object.keys((UNDERSTAND_SCHEMA as any).properties.company_count.properties)).toEqual(["value", "quote", "size_text"]);
+    expect((UNDERSTAND_SCHEMA as any).properties.company_count.required).toEqual(["value", "quote", "size_text"]);
 
     // Specifically guard against optional 'entity' property in step schema
     const stepProps = (UNDERSTAND_SCHEMA as any)?.properties?.steps?.items?.properties;
