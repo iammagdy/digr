@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { AGENT_MAX_DELIVERED_ROWS } from "./constants";
 import { formatAr } from "../arabicDigits";
 import { GENERIC_ITEM_NOUN } from "./itemNoun";
+import { foldAlefForms, foldAlefMaqsura, foldArabicComma, foldDigits, foldSeparatorMarks, foldTaMarbuta, isArabicComma, isArabicQuestionMark, removeGroupingMarks, stripHarakatDaggerTatweel, trimEdges } from "../arabicNormalize";
 
 /**
  * DT-20261205-size-one-pr (D-0452, D-0468): THE COUNT OF COMPANIES (and of the people of each company) IS PROVEN OR CONFIRMED, NEVER GUESSED. Pure.
@@ -14,6 +15,8 @@ import { GENERIC_ITEM_NOUN } from "./itemNoun";
 export interface NounForms { singular: string; dual: string; dual_gen: string; plural: string; tamyiz: string; aliases?: string[] }
 export interface PersonLabel { singular: string; plural: string; forms: string[] }
 /** The company noun the customer copy prints when the catalog gives none (display only, never evidence: COPY.md). */
+/** The joiner our open combined question prints between its two counts («… شركة وكام …»); a typed pair may use it between the two slots. A single display constant, not a word list. */
+export const PAIR_JOINER_AR = "و";
 export const COMPANY_DISPLAY_NOUN: NounForms = { singular: "شركة", dual: "شركتان", dual_gen: "شركتين", plural: "شركات", tamyiz: "شركة" };
 /** The people label when no safe role noun is known (COPY.md). */
 export const PERSON_DISPLAY_LABEL: PersonLabel = { singular: "شخص", plural: "أشخاص", forms: ["شخص", "أشخاص", "شخصين", "شخصان", "شخصًا"] };
@@ -24,20 +27,16 @@ export const COUNT_QUESTIONS_MAX = 2;
 
 // ---- folding (orthography only) -------------------------------------------------------------------------------------------------------------------------
 export function foldForCount(s: string): string {
-  return String(s ?? "")
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[ً-ْٰ]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ى/g, "ي")
-    .replace(/ة/g, "ه");
+  // the one normaliser's orthography folds (design guard D-0228/D-0232: no Arabic character class outside src/lib/arabicNormalize.ts): digits, the Arabic decimal/thousands marks,
+  // harakat + dagger alef + tatweel, alef forms, alef maqsura, ta marbuta
+  return foldTaMarbuta(foldAlefMaqsura(foldAlefForms(stripHarakatDaggerTatweel(foldSeparatorMarks(foldDigits(String(s ?? "")))))));
 }
-const LOOSE = /\d{1,3}(?:[,٬]\d{3})+(?!\d)|\d+/g;
-const STRICT = /(?<![\p{L}\p{N}ـ.,٫٬\/+\-–—])(\d{1,3}(?:[,٬]\d{3})+|\d+)(?![.٫,٬]\d)(?!\d)/gu;
+const LOOSE = /\d{1,3}(?:,\d{3})+(?!\d)|\d+/g;
+const STRICT = /(?<![\p{L}\p{N}.,\/+\-–—])(\d{1,3}(?:,\d{3})+|\d+)(?![.,]\d)(?!\d)/gu;
 const GAP = /^[\s()[\]{}«»"'“”‌-‏]{0,4}/u;
-const LETTER_AFTER = /^[\p{L}ـ]/u;
-const LETTER_BEFORE = /[\p{L}ـ]$/u;
-const valueOf = (digits: string): number => Number(digits.replace(/[,٬]/g, ""));
+const LETTER_AFTER = /^\p{L}/u;
+const LETTER_BEFORE = /\p{L}$/u;
+const valueOf = (digits: string): number => Number(removeGroupingMarks(digits));
 const formsOf = (noun: NounForms): string[] => [...new Set([noun.singular, noun.plural, noun.tamyiz, noun.dual, noun.dual_gen, ...(noun.aliases ?? [])].map(foldForCount).filter((f) => f.length > 0))].sort((a, b) => b.length - a.length);
 
 /** Every number written in digits (a loose scan: «و٣» and «لـ٥٠٠» are numbers). */
@@ -240,7 +239,7 @@ export function confirmFromAnswer(entry: Pick<CountAsk, "kind" | "options_ar" | 
     return validCount(v.companies, v.per_company) ? { kind: "confirmed", companies: v.companies, per_company: v.per_company } : { kind: "invalid" };
   }
   // D-0468 fix 1 (P0-1): a typed reply confirms only in the exact shape we printed, each slot on its own; any other word, a negation, a size or a range confirms nothing (asked again)
-  const t = foldForCount(answer).replace(/\s+/g, " ").replace(/^[\s.،,!؟?]+|[\s.،,!؟?]+$/gu, "");
+  const t = trimEdges(foldArabicComma(foldForCount(answer)).replace(/\s+/g, " "), (ch) => /[\s.,!?]/.test(ch) || isArabicComma(ch) || isArabicQuestionMark(ch));
   const alt = (forms: string[]): string => forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   const NUM = "(\\d{1,3}(?:[,٬]\\d{3})+|\\d+)";
   const companyForms = alt(formsOf(COMPANY_DISPLAY_NOUN));
@@ -252,11 +251,18 @@ export function confirmFromAnswer(entry: Pick<CountAsk, "kind" | "options_ar" | 
     return validCount(n) ? { kind: "confirmed", companies: n, per_company: null } : { kind: "invalid" };
   }
   if (!entry.person) return { kind: "none" };
-  // our printed pair: «N <company noun>» then «، » or «و», then «M [<the people label our question printed>] من كل شركة»
+  // our printed pair: «N <company noun>», then a comma and/or the pair joiner our open question prints, then «M [<the people label our question printed>] من كل شركة»; every slot is checked on its own
   const personForms = alt([...new Set(entry.person.forms.map(foldForCount))].filter((f) => f.length > 0).sort((x, y) => y.length - x.length));
   const tail = alt([foldForCount("من كل شركة")]);
-  const m = new RegExp(`^${NUM} ?(?:${companyForms})(?: ?[،,])? ?(?:و ?)?${NUM}(?: ?(?:${personForms}))? ${tail}$`, "u").exec(t);
-  if (!m) return { kind: "none" };
+  const first = new RegExp(`^${NUM} ?(?:${companyForms})`, "u").exec(t);
+  if (!first) return { kind: "none" };
+  const rest = t.slice(first[0].length);
+  const second = new RegExp(`${NUM}(?: ?(?:${personForms}))? ${tail}$`, "u").exec(rest);
+  if (!second) return { kind: "none" };
+  // between the slots: nothing but blanks, one comma and at most the joiner (no word, no number)
+  const between = rest.slice(0, second.index).replace(/^ ?,? ?/, "").trim();
+  if (between !== "" && between !== PAIR_JOINER_AR) return { kind: "none" };
+  const m = [first[0], first[1], second[1]];
   const companies = valueOf(m[1]);
   const per = valueOf(m[2]);
   return validCount(companies, per) ? { kind: "confirmed", companies, per_company: per } : { kind: "invalid" };

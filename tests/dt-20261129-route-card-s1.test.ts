@@ -88,8 +88,17 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
 
   it("D-0351 S-1: «معاهم صناع القرار» with planner missing people NEVER yields a silent companies-only card (shows PEOPLE_DROPPED_NOTE_AR or asks closed question)", async () => {
     const req = "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم صناع القرار";
-    // When model proposes companies-only card -> PEOPLE_DROPPED_NOTE_AR must appear
-    const rCo = await replay({ request: req, planning: planFlow(), execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, plannerModel: plannerOf([]) }), stopAfterPlan: true } as any);
+    // DT-20261205-size-one-pr FIX 1 (P0-3, CTO c2f311f9): the fixture's model proposes 3 of the proven 5 with no reason → the count question, no card, nothing held (never scaled up to 5)
+    let shortStore: ReturnType<typeof createMemoryStore> | null = null;
+    await expect(replay({ request: req, planning: planFlow(), execution: () => [], answers: answers() as any, makeStore: () => (shortStore = createMemoryStore()), deps: (b: any) => ({ ...b, plannerModel: plannerOf([]) }), stopAfterPlan: true } as any)).rejects.toThrow(/status needs_input/);
+    const short = [...shortStore!.missions.values()].find((x) => x.request_text === req)!;
+    expect(short.status).toBe("needs_input");
+    expect(short.question_ar).toMatch(/٥/);
+    expect(short.plan ?? null).toBeNull();
+    expect(Number(short.reserved_points ?? 0)).toBe(0);
+    // the original purpose (sibling): the same companies-only proposal at the full proven 5 → PEOPLE_DROPPED_NOTE_AR must appear
+    const fullFlow = planFlow().map((step) => step.tool !== "propose_plan" ? step : { ...step, args: (res: Results) => { const a = (step.args as (r: Results) => any)(res); return { ...a, stages: a.stages.map((st: any) => (st.key === "companies" ? { ...st, expected_rows: 5 } : st)) }; } });
+    const rCo = await replay({ request: req, planning: fullFlow, execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, plannerModel: plannerOf([]) }), stopAfterPlan: true } as any);
     const planCo = rCo.mission.plan as any;
     expect(planCo.stages.map((s: any) => s.key)).toEqual(["companies"]);
     expect(planCo.assumptions_ar ?? []).toContain(PEOPLE_DROPPED_NOTE_AR);
