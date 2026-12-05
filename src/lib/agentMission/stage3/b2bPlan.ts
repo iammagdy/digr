@@ -37,6 +37,11 @@ export interface B2BPlanInput {
   stats?: StatsMap;
   now?: number;
   pricingSettings?: MissionPricingSettings;
+  /**
+   * DT-20261205-size-one-pr (D-0468 4): the PROVEN counts (the customer's confirmation or the evidence gate). Given (even null), they are the ONLY counts the plan prices: the words are never read again for a
+   * number; null, or a companies + people request without a proven number per company, plans nothing (`no_count`).
+   */
+  counts?: { companies: number; per_company?: number } | null;
 }
 export type B2BPlanFallback = "not_b2b" | "not_companies_people" | "no_count" | "has_conditions" | "no_verified_card" | "not_allowed" | "no_request" | "over_cap";
 export type B2BPlanResult =
@@ -59,9 +64,11 @@ const columnsOf = (card: B2BCard, titles: Partial<Record<B2BField, string>>): Pl
 const pageInputOf = (catalog: B2BPlanInput["catalog"], endpointId: string): string | null => ((catalog.byId.get(endpointId)?.pagination ?? []) as string[]).includes("page") ? "page" : null;
 
 export function planB2BByCode(input: B2BPlanInput): B2BPlanResult {
-  const ask = buildB2BAsk(input.requestText);
-  if (!ask) return { ok: false, reason: "not_b2b" };
-  if (ask.kind !== "companies_people") return { ok: false, reason: "not_companies_people" };
+  const read = buildB2BAsk(input.requestText);
+  if (!read) return { ok: false, reason: "not_b2b" };
+  if (read.kind !== "companies_people") return { ok: false, reason: "not_companies_people" };
+  if (input.counts !== undefined && (input.counts === null || input.counts.per_company === undefined)) return { ok: false, reason: "no_count" };
+  const ask: B2BAsk = input.counts ? { ...read, companies: input.counts.companies, peoplePerCompany: input.counts.per_company ?? null } : read;
   if (ask.companies === null) return { ok: false, reason: "no_count" };
   if (ask.conditions.length > 0) return { ok: false, reason: "has_conditions" };
   // VERIFIED CARDS ONLY, for every account (no switch is passed)

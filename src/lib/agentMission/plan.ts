@@ -208,6 +208,15 @@ export interface PlanLookup {
   /** THE REQUEST'S STRUCTURE as the planning model understood it (a people step under a companies step), read from its understanding, never from the words: the people of the companies are asked for whatever the customer's wording, so the check below treats them as a step. */
   /** The planning model read the request and decided it asks for NO people (and the customer made no choice about them): an implied people step read from the words is then dropped. Set by the planning tools only. */
   plannerDecidedNoPeople?: boolean;
+  /** DT-20261205-size-one-pr (D-0468): the worker's count proof: the companies count (and people per company) proven or confirmed; they price the one company list root and its people stage, whatever the words or the model say. */
+  companyCount?: number;
+  confirmedPerCompany?: number;
+  /** A company list root needs the proof (the worker always sets it while planning). */
+  countGateActive?: boolean;
+  /** D-0468 r4b: the model's OWN proposal (never a code-built, recovery or B2B plan) may plan FEWER companies than the proof, with a source-shortage reason the card shows; never more. Set only by the propose_plan tool. */
+  companyShortAllowed?: boolean;
+  /** Trusted catalog identity of a company list endpoint (countEvidence.isCompanyListEntry). */
+  isCompanyListEndpoint?(endpointId: string): boolean;
   understoodPeople?: { noun_ar: string; parent_ar: string; per_parent: number | null; contact_kinds?: Array<"email" | "phone">; companies?: number };
   /**
    * DT-20261128-treg-company-tools PR-5 (D-0306 B2 iii, D-0307, D-0308 R3): the planner's understanding PROVED a company-only request. A people ask the word reader only IMPLIES (no number the customer wrote) is then
@@ -418,7 +427,7 @@ export interface PlanQuantity {
 
 /** A stage that promises videos (or images) whose measured page does not prove them: the planner is sent to the catalog's media sources before the card says so. */
 export interface MediaUnproven { stage_key: string; endpoint_id: string; media: MediaKind; why: "no_field" | "no_proof" }
-export type PlanCheck = { ok: true; plan: PricedPlan; mediaUnproven?: MediaUnproven[] } | { ok: false; issues: string[]; overCapPlan?: PricedPlan; /** The plan passes the job limit only with fewer people per company than the default: code tries the next lower count. */ lowerImplied?: boolean };
+export type PlanCheck = { ok: true; plan: PricedPlan; mediaUnproven?: MediaUnproven[] } | { ok: false; issues: string[]; /** DT-20261205-size-one-pr (D-0468): a company list root with no proven count: the customer is asked, never the model */ countUnconfirmed?: true; /** D-0468 fix 1 (P0-3): the model's own proposal planned fewer companies than the proof with no reason */ countShortUnreasoned?: true; overCapPlan?: PricedPlan; /** The plan passes the job limit only with fewer people per company than the default: code tries the next lower count. */ lowerImplied?: boolean };
 
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const MAX_ASSUMPTIONS = 6;
@@ -745,6 +754,13 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const handedStage = handed === null ? -1 : (rootIndexes.find((i) => stagesIn.some((c) => isRecord(c) && c.parent_key === (stagesIn[i] as Record<string, unknown>).key)) ?? rootIndexes[0] ?? -1);
   const bound = bound0 ?? (perSourceAsk && perSourceStage >= 0 ? { index: perSourceStage, value: perSourceAsk.value * accountValuesOf(stagesIn[perSourceStage]), named: true } : null) ?? (handedStage >= 0 ? { index: handedStage, value: handed!, named: false } : null);
   let quantity: PlanQuantity | undefined;
+  // DT-20261205-size-one-pr (D-0468): the ONE company list root is priced from the proof only; no proof (or several such roots) is no plan
+  const companyRoots = lookup.isCompanyListEndpoint ? rootIndexes.filter((i) => lookup.isCompanyListEndpoint!(String((stagesIn[i] as Record<string, unknown>).endpoint_id ?? ""))) : [];
+  if (lookup.countGateActive === true && companyRoots.length > 0 && (companyRoots.length !== 1 || !Number.isSafeInteger(lookup.companyCount) || (lookup.companyCount as number) < 1)) {
+    return { ok: false, countUnconfirmed: true, issues: ["count_unconfirmed: the number of companies is not confirmed by the customer yet; do not propose a plan with a companies search; finish, and the customer is asked"] };
+  }
+  const companyBound = companyRoots.length === 1 && lookup.companyCount !== undefined ? { index: companyRoots[0], value: lookup.companyCount, named: true } : null;
+  const companyRootKey = companyBound ? String((stagesIn[companyBound.index] as Record<string, unknown>).key ?? "") : null;
   // what the request asks PER PARENT item (the steps that hang on another step): read by code, never by the model
   const readAsks = perParentQuantities(`${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
   const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
@@ -808,12 +824,19 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
     let rowsHere = Number.isInteger(expected) ? expected : 0;
     const reasonIn = raw.target_reason_ar === undefined || raw.target_reason_ar === null ? null : checkCustomerText(raw.target_reason_ar, { maxChars: 200 });
     // the quantity: the target IS what the customer asked for; fewer only with a reason the card shows (a sentence with no number: the card states the numbers itself)
-    if (bound && bound.index === i && rowsHere >= 1) {
-      const requested = bound.value;
+    const boundHere = companyBound && companyBound.index === i ? companyBound : bound && bound.index === i ? bound : null;
+    if (boundHere && rowsHere >= 1) {
+      const requested = boundHere.value;
       const reasonIssues = reasonIn ? [...reasonIn.issues, ...(/[0-9٠-٩]/.test(reasonIn.text) ? ["no number in the reason: the card states the numbers itself"] : [])] : [];
-      if (rowsHere < requested && reasonIn && reasonIssues.length === 0) quantity = { requested, stage_key: key, target: rowsHere, reason_ar: reasonIn.text, source: "request" };
+      const shortAllowed = boundHere !== companyBound || lookup.companyShortAllowed === true;
+      // D-0468 fix 1 (P0-3): the model's own proposal BELOW the proven companies with no source-shortage reason (omitted, null or blank) is never scaled up to the proof: the customer is asked the count, nothing is priced or held
+      if (boundHere === companyBound && lookup.companyShortAllowed === true && rowsHere < requested && (!reasonIn || reasonIn.text.trim() === "")) {
+        return { ok: false, countUnconfirmed: true, countShortUnreasoned: true, issues: ["count_unconfirmed: the plan has fewer companies than the confirmed count and no reason; finish, and the customer is asked"] };
+      }
+      if (rowsHere < requested && reasonIn && reasonIssues.length === 0 && shortAllowed) quantity = { requested, stage_key: key, target: rowsHere, reason_ar: reasonIn.text, source: "request" };
       else {
-        if (rowsHere < requested && reasonIn) issues.push(`${label} target_reason_ar: ${reasonIssues.join("; ")}`);
+        // the confirmed companies count is not lowered by a proposal (D-0468 r4a: only the planner's own measured card may price fewer): the stage is scaled to it, with no issue to send back
+        if (rowsHere < requested && reasonIn && shortAllowed) issues.push(`${label} target_reason_ar: ${reasonIssues.join("; ")}`);
         if (rowsHere !== requested) rowScale.set(key, requested / rowsHere);
         rowsHere = requested;
         quantity = { requested, stage_key: key, target: requested, source: "request" };
@@ -831,15 +854,17 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
     if (parentKey !== null) {
       if (!planned.has(parentKey)) issues.push(`${label}: parent «${parentKey}» must be an EARLIER stage`);
 
-      const per = askedPerParent ?? Number(raw.per_parent_rows);
+      // D-0468 4: the people of each company are the confirmed number, whatever the proposal or the words say; the stage's rows are rebuilt from it
+      const forcedPer = lookup.confirmedPerCompany !== undefined && companyRootKey !== null && parentKey === companyRootKey && isPeopleStage({ parent_key: parentKey, title_ar: title.text, ...(raw.role_preference ? { role_preference: raw.role_preference } : {}), capability: lookup.endpointCapability?.(endpointId) ?? null }) ? lookup.confirmedPerCompany : null;
+      const per = forcedPer ?? askedPerParent ?? Number(raw.per_parent_rows);
       perHere = per;
       if (!Number.isInteger(per) || per < 1) issues.push(`${label}: a stage with a parent needs per_parent_rows (a whole number, at least 1)`);
       else if (planned.has(parentKey)) {
         const ceiling = planned.get(parentKey)! * per;
-        if (askedPerParent !== null && quantity?.stage_key !== key) rowsHere = ceiling;
+        if ((forcedPer !== null || askedPerParent !== null) && quantity?.stage_key !== key) rowsHere = ceiling;
         // a stage that hangs on a parent whose rows the quantity changed follows it in proportion (never above what the parent can give)
         const ratio = rowScale.get(parentKey);
-        if (ratio !== undefined && rowsHere >= 1 && quantity?.stage_key !== key && askedPerParent === null) { const scaled = Math.max(1, Math.min(ceiling, Math.round(rowsHere * ratio))); rowScale.set(key, scaled / rowsHere); rowsHere = scaled; }
+        if (ratio !== undefined && rowsHere >= 1 && quantity?.stage_key !== key && askedPerParent === null && forcedPer === null) { const scaled = Math.max(1, Math.min(ceiling, Math.round(rowsHere * ratio))); rowScale.set(key, scaled / rowsHere); rowsHere = scaled; }
         if (rowsHere > ceiling) issues.push(`${label}: ${quantity?.stage_key === key ? "the customer asked for" : "expected_rows is"} ${rowsHere}, more than its parent can give (${planned.get(parentKey)} parent rows x ${per} = ${ceiling}); ${quantity?.stage_key === key ? "raise the parent stage's expected_rows or per_parent_rows, or give target_reason_ar (one sentence, no number) when the source cannot give that many" : "lower it"}`);
       }
     }

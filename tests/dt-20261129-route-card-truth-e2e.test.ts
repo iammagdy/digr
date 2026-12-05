@@ -81,10 +81,15 @@ import { createMemoryStore as createAgentStore, newMission as newAgentMission } 
 import { executeTregCall } from "../src/functions/shared/tregClient";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { fakeMoneyClient } from "./helpers/agentMoney";
+import { seedCountConfirmation } from "./helpers/countSeed";
 import { ORACLE, PROVIDER_BASE, REPLAY_MANIFEST, SYNTHETIC_PROVIDER_TOKEN, admittedModelFetch, fakeProvider, newLedger, replayOne, startRun } from "../scripts/capabilities/replay-funded-planning";
+import { countProofFromWords } from "./helpers/countSeed";
+/** DT-20261205-size-one-pr (D-0468): the run starts from the count its own words state, confirmed by the customer (2 people per company when people are asked). */
+const confirmedRun = <T extends { request: string }>(run: T): T & { countProof?: { companies: number; per_company?: number } } => { const p = countProofFromWords(run.request); return p ? { ...run, countProof: { per_company: 2, ...p } } : run; };
+
 
 const MAPS_UNDERSTANDING = JSON.parse(readFileSync(new URL("./fixtures/route-card/r1-understanding-maps.json", import.meta.url), "utf8"));
-const FUNDED_R1 = ORACLE.find((run) => run.id === "R1")!;
+const FUNDED_R1 = confirmedRun(ORACLE.find((run) => run.id === "R1")!);
 // D-0364 R1: the request (FUNDED_R1, «عايز ٢٥ شركة برمجيات في مصر») states no size, so no size is in the funded filters or the conditions answer (a paid search never sends a size the customer never wrote, D-0330)
 const FILTERS = { headquarters_countries: ["Egypt"], industries: ["Software Development"] };
 const TERMS = { kind: ["company", "business", "organization"], conditions: [{ name: "industry", synonyms: ["sector", "category"] }, { name: "country", synonyms: ["location", "region"] }] };
@@ -184,6 +189,8 @@ describe("the planner's path under an audit OUTAGE (D-0348 R5): the funded card 
       let costSeq = 0;
       const m = newAgentMission({ id: `msn_h2_${String(auditCostUsd).replace(".", "_")}`, user_id: "00000000-0000-0000-0000-0000000000aa", status: "planning", request_text: FUNDED_R1.request });
       const store = createAgentStore([m]);
+      // DT-20261205-size-one-pr (D-0468): the count is confirmed before this world (its subject is the audit cost)
+      await seedCountConfirmation(store, m.id, FUNDED_R1.request, { companies: 25 });
       try {
         const money = fakeMoneyClient();
         const logs: string[] = [];

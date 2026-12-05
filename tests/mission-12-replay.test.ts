@@ -3,6 +3,8 @@ import { tregResult } from "./helpers/agentFakeWorld";
 import { createFakeDriver, type FakeStep } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { runPlanning, type RunnerDeps } from "../agent/src/runMission";
+import { seedCountConfirmation } from "./helpers/countSeed";
+import { ABSENT_COUNT_PROPOSAL } from "../src/lib/agentMission/countEvidence";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { NOT_ADMIN, USER_ID, fakeRecorder } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
@@ -72,6 +74,8 @@ describe("1. YouTube named channels: planning gave up before the channel listing
   ])("$mode through the worker uses its named-source information and terminates", async ({ planner, outcomes }) => {
     const store = createMemoryStore();
     store.missions.set("msn_yt", newMission({ id: "msn_yt", user_id: USER_ID, status: "planning", request_text: REQUEST_YT }));
+    // DT-20261205-size-one-pr (D-0468): the scripted hand-over has a company search step; the customer already tapped the proposed count (its subject is the named source)
+    await seedCountConfirmation(store, "msn_yt", REQUEST_YT, { companies: ABSENT_COUNT_PROPOSAL });
     const rec = fakeRecorder();
     const queue = [tregResult({ rows: [] }, 0.001)];
     const call = async () => { const n = queue.shift(); if (!n) throw new Error("no fake answer left"); return n; };

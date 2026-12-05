@@ -12,6 +12,12 @@ import { NOT_ADMIN, POSTS_ENDPOINT, USER_ID, fakeRecorder, tregResult } from "./
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+/** DT-20261205-size-one-pr (CTO, surviving mutants): a plan handed STRAIGHT to the publication step (the earlier layers bypassed); null = the real module. */
+const inject = vi.hoisted(() => ({ planner: null as null | ((...a: unknown[]) => unknown), recovery: null as null | ((real: (...a: unknown[]) => Promise<unknown>, ...a: unknown[]) => unknown) }));
+vi.mock("../agent/src/llmPlanner/run", async (orig) => { const m = await orig<Record<string, unknown>>(); const real = m.runLlmPlanning as (...a: unknown[]) => unknown; return { ...m, runLlmPlanning: (...a: unknown[]) => (inject.planner ? inject.planner(...a) : real(...a)) }; });
+vi.mock("../agent/src/tools", async (orig) => { const m = await orig<Record<string, unknown>>(); const real = m.recoverCompanyPeoplePlan as (...a: unknown[]) => Promise<unknown>; return { ...m, recoverCompanyPeoplePlan: (...a: unknown[]) => (inject.recovery ? inject.recovery(real, ...a) : real(...a)) }; });
+afterEach(() => { inject.planner = null; inject.recovery = null; });
+
 /** A planning gateway whose transport is either the real TREG client over a stubbed fetch, or a queue of client results. */
 function gatewayWith(transport: { fetchAnswers?: Array<() => Response>; results?: TregCallResult[] }, priorCalls: Parameters<typeof createGateway>[0]["priorCalls"] = []) {
   const store = createMemoryStore();
@@ -135,6 +141,8 @@ import { PR5_COPY, SOURCES_FAILED_AR, EMPTY_SOURCE_AR } from "../src/lib/agentMi
 import type { TregCallOptions } from "../src/functions/shared/tregClient";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { LLM_PLANNER_SETTING_KEY } from "../src/lib/agentMission/llmPlannerFlag";
+import { seedCountConfirmation } from "./helpers/countSeed";
+import { COUNT_TERMINAL_COMPANY_AR, requestDigestOf, type CountProof } from "../src/lib/agentMission/countEvidence";
 
 const EXACT = "عايز ٢٥ شركة برمجيات في مصر من ٥١ لـ٢٠٠ موظف";
 const TOMBA = "tomba.companies.search.reveal";
@@ -163,13 +171,21 @@ interface OldPathWorld {
   words?: boolean; nudge?: Parameters<typeof createFakeDriver>[0]; auditModel?: unknown; plannerOff?: boolean;
   /** D-0371: the seeded conditions file stands for the planner's own hand-over record (with the located size quote, P12; its own storing is pinned in treg-company-admission T6): the planner's rewrite of it is not applied */
   pinConditions?: boolean;
+  /** DT-20261205-size-one-pr: the count the customer confirmed before this world starts (default: 25, the count of EXACT; null: none, the count gate's own subject) */
+  countProof?: CountProof | null;
+  /** Gate 2 r2 P0-2: the seeded confirmation as stored before the proof's scope existed (scope unknown) */
+  unscopedProof?: boolean;
+  /** DT-20261205-size-one-pr: the catalog's company-search endpoints carry no noun (no evidence path) */
+  noNoun?: boolean;
 }
+const withoutCompanyNoun = (c: ReturnType<typeof loadTregCatalog>) => { for (const e of c.endpoints) if (e.capability === "companies.search") delete (e as { item_noun_ar?: unknown }).item_noun_ar; return c; };
 async function oldPath(w: OldPathWorld) {
   const store = w.store ?? createMemoryStore();
   const id = w.id ?? "msn_old_path";
   const existing = store.missions.get(id);
   const m = existing ? { ...existing, status: "planning", ...(w.answer !== undefined ? { answer_text: w.answer } : {}) } : newMission({ id, user_id: USER_ID, status: "planning", request_text: w.request ?? EXACT, ...(w.answer ? { answer_text: w.answer } : {}) });
   store.missions.set(id, m as never);
+  if (!existing && w.countProof !== null) await seedCountConfirmation(store, id, w.request ?? EXACT, w.countProof ?? { companies: 25 }, { unscoped: w.unscopedProof === true });
   if (!existing && w.conditions !== null) await store.putFile(id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: w.conditions ?? CONDITIONS }), "application/json");
   const sent: string[] = [];
   const call = vi.fn(async (o: TregCallOptions) => {
@@ -190,7 +206,7 @@ async function oldPath(w: OldPathWorld) {
     : tool.name === "requested_conditions" && (w.asked !== undefined || conditionsAnswer) ? { input: w.asked !== undefined ? w.asked : conditionsAnswer, costUsd: 0 }
     : tool.name === "tool_choice" && w.toolChoice !== undefined ? { input: w.toolChoice, costUsd: 0 } : null));
   const deps = {
-    store, client: money.client, catalog: loadTregCatalog(), driver: createFakeDriver(w.steps, w.nudge ? { nudgeScript: w.nudge } : {}), recorder: rec.recorder, commit: rec.commit, call: call as never,
+    store, client: money.client, catalog: w.noNoun ? withoutCompanyNoun(loadTregCatalog()) : loadTregCatalog(), driver: createFakeDriver(w.steps, w.nudge ? { nudgeScript: w.nudge } : {}), recorder: rec.recorder, commit: rec.commit, call: call as never,
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
     models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined,
     log: (line: string) => { logs.push(line); },
@@ -246,7 +262,7 @@ describe("D-0308 R3: the people veto applies only on PROVEN company-only intent"
 
   it("pin: the managers request (people asked, a child people step) → the people call happens and recovery treats the people as asked", async () => {
     const w = await oldPath({
-      request: "عايز ٥ شركات برمجيات في مصر ومن كل شركة ٢ مدير",
+      request: "عايز ٥ شركات برمجيات في مصر ومن كل شركة ٢ مدير", countProof: { companies: 5, per_company: 2 },
       understanding: understandingOf([{ ...companiesStep, count: { total: 5, all: false } }, { key: "managers", title_ar: "المديرون", platform: "people", capability: "people.search", parent: "companies", deliver: true, count: { per_parent: 2, all: false }, search_terms: [] }], { ...noPeople, asked: true, title_ar: "المديرون", per_company: 2, per_company_text: "٢ مدير" }),
       steps: [tombaCall(FULL_FILTERS), { tool: "treg_call", args: { endpoint_id: PEOPLE_TREG, params: { query: { currentCompanyWebsite: { include: ["towebia0.example"] } }, pagination: { size: 2 } }, why: WHY } }],
       answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178), [PEOPLE_TREG]: () => tregResult(peoplePage, 0.01) },
@@ -774,6 +790,20 @@ describe("D-0371 size enforcement", () => {
     expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
   });
 
+  it("Gate 2 r2 P0-3: proposal 1 (25 companies) gets the size send-back and is kept; proposal 2 (4 of the proven 25, no reason) → count_unconfirmed wins: needs_input, no card, 0 reserve (the kept 25 is never restored)", async () => {
+    const shortNoReason = sampleAndPropose(ARK, ARK_EXACT, 1).map((step) => step.tool !== "propose_plan" ? step : { ...step, args: (r: Parameters<typeof callIds>[0]) => { const a = (step.args as (x: typeof r) => any)(r); return { ...a, stages: a.stages.map((st: any) => ({ ...st, expected_rows: 4 })) }; } });
+    const w = await oldPath({ id: "msn_count_stop", words: true, pinConditions: true, conditions: SAID_SIZE, steps: [describeArk, ...sampleAndPropose(ARK, ARK_BASE, 0), ...shortNoReason], answers: { [ARK]: inRange } });
+    expect(sizeLogs(w.logs)).toEqual([expect.stringMatching(/^size_enforce_reject msn_count_stop recipes=1$/)]);
+    expect(JSON.stringify(issuesOf(w))).toContain("count_unconfirmed");
+    expect(w.logs.some((l) => l.startsWith("size_enforce_fallback"))).toBe(false);
+    expect(w.logs.some((l) => /^count_unproven msn_count_stop count_stop$/.test(l))).toBe(true);
+    // no nudge re-runs the model after the count stop
+    expect(w.runs).toHaveBeenCalledTimes(1);
+    expect(w.mission.status).toBe("needs_input");
+    expect(w.mission.plan ?? null).toBeNull();
+    expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+  });
   const issuesOf = (w: { deps: { driver: unknown } }) => ((w.deps.driver as { results: Array<{ tool: string; result: Record<string, unknown> }> }).results.filter((x) => x.tool === "propose_plan").map((x) => x.result));
   const closed = (plan: any) => {
     expect(plan.summary_ar).toBe(FALLBACK_HEADLINE_AR);
@@ -1021,5 +1051,183 @@ describe("D-0371 size enforcement", () => {
     expect(JSON.parse(first!).content[0].employee_count).toBe(900);
     expect(plan.summary_ar).not.toBe(FALLBACK_HEADLINE_AR);
     expect(plan.notes_ar ?? []).not.toContain(HONEST);
+  });
+});
+
+describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card of the old path needs a proven count", () => {
+  const WORDS_25 = "عايز خمسة وعشرين شركة برمجيات في مصر";
+  it("A10: planner skipped, no proof → the company search is refused before any send; the open count question; no card, nothing held", async () => {
+    const w = await oldPath({ request: WORDS_25, countProof: null, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.sent).toEqual([]);
+    expect(w.mission.status).toBe("needs_input");
+    expect(w.mission.question_ar).toBe("عايز كام شركة؟ اكتب العدد بالأرقام.");
+    expect(w.mission.plan ?? null).toBeNull();
+    expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    expect(w.store.calls.filter((c) => c.mission_id === w.mission.id).map((c) => c.refused_reason)).toContain("count_unproven");
+  });
+  it("A10c: planner skipped, a stored confirmation of 25 → the legacy path sends", async () => {
+    const w = await oldPath({ request: WORDS_25, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.sent).toEqual([TOMBA]);
+  });
+  it("pin: no catalog noun + planner skipped + a resumable recovery choice, no proof → 0 sends, no card (the count question instead)", async () => {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    const deliver = choice.options.find((o: { kind: string }) => o.kind === "deliver");
+    expect(deliver).toBeDefined();
+    // the proof is gone (a changed request, a lost state): only the recovery choice is left
+    await first.store.putFile(first.mission.id, "state/llm_planner.json", "{}", "application/json");
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, noNoun: true, plannerOff: true, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Again"), 0.000178) } });
+    expect(after.sent).toEqual([]);
+    expect(after.mission.status).toBe("needs_input");
+    expect(after.mission.plan ?? null).toBeNull();
+    expect(after.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    expect(after.mission.question_ar).toMatch(/شركة/);
+  });
+  describe("D-0468 fix 1 (P0-2): the legacy entry needs the whole pair before the first send when the request wants people per company", () => {
+    const PEOPLE_25x3 = "عايز ٢٥ شركة برمجيات في مصر و٣ مديرين من كل شركة";
+    it("counter: «25 software companies and 3 managers each», only the company proof stored (no scope), planner off → 0 transport calls; the count question; no card, nothing held", async () => {
+      const w = await oldPath({ request: PEOPLE_25x3, countProof: { companies: 25 }, unscopedProof: true, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      // the transport itself: never called; the company search the model tried is recorded as refused for the count, before any send
+      expect(w.call).not.toHaveBeenCalled();
+      expect(w.sent).toEqual([]);
+      expect(w.store.calls.filter((c) => c.mission_id === w.mission.id).map((c) => c.refused_reason)).toEqual(["count_unproven"]);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.question_ar).toMatch(/شركة|شركات/);
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+      expect(w.logs.some((l) => /^count_unproven \S+ refused_send_no_proof$/.test(l))).toBe(true);
+    });
+    it("must-pass: the same people request with the whole pair (25 × 3) confirmed → the legacy path sends", async () => {
+      const w = await oldPath({ request: PEOPLE_25x3, countProof: { companies: 25, per_company: 3 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      expect(w.sent).toEqual([TOMBA]);
+      expect(w.store.calls.some((c) => c.refused_reason === "count_unproven")).toBe(false);
+    });
+    it.each([
+      ["English, 25 companies and 3 managers per company", "I want 25 software companies in Egypt and 3 managers per company"],
+      ["Arabic, companies with their decision makers", "عايز شركات برمجيات في مصر ومعاهم صناع القرار"],
+    ])("Gate 2 r2 P0-2 counter (%s): a company-only proof with no stored scope, planner off → 0 transport; the count question; no card, nothing held", async (_n, request) => {
+      const w = await oldPath({ request, countProof: { companies: 25 }, unscopedProof: true, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      expect(w.call).not.toHaveBeenCalled();
+      expect(w.sent).toEqual([]);
+      expect(w.store.calls.filter((c) => c.mission_id === w.mission.id).map((c) => c.refused_reason)).toEqual(["count_unproven"]);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.question_ar).toMatch(/شركة|شركات/);
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    });
+    it("must-pass: a companies-only request with a proof of 25 sends as today", async () => {
+      const w = await oldPath({ request: WORDS_25, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      expect(w.sent).toEqual([TOMBA]);
+      expect(w.store.calls.some((c) => c.refused_reason === "count_unproven")).toBe(false);
+    });
+  });
+  describe("D-0468 fix 1 (P0-3): the model's propose_plan below the proof with no reason → the count question before any re-pricing", () => {
+    const COLS = columnsOf(["name", "اسم الشركة"], ["website", "الموقع"], ["industry", "القطاع والنشاط"], ["country", "الدولة"]);
+    const proposeShort = (rows: number, reason: Record<string, unknown>) => [
+      tombaCall(FULL_FILTERS),
+      { tool: "run_code", args: (r: Parameters<typeof callIds>[0]) => ({ code: `const p = inputs.${callIds(r)[0]}; return p.data.companies.map((c, i) => ({ id: c.linkedin_url || String(i), name: c.name, website: c.website_url, industry: c.industry, country: c.country }));`, files: [callIds(r)[0]] }) },
+      { tool: "propose_plan", args: (r: Parameters<typeof callIds>[0]) => ({ summary_ar: "قائمة بشركات برمجيات في مصر.", stages: [{ key: "companies", title_ar: "شركات البرمجيات في مصر", endpoint_id: TOMBA, expected_rows: rows, parent_key: null, deliver: true, columns: COLS, measured_by: [callIds(r)[0]], yield_from: lastOutputId(r), ...reason }] }) },
+    ];
+    it.each([["omitted", {}], ["null", { target_reason_ar: null }], ["empty", { target_reason_ar: "" }]])("4 of the proven 25, reason %s → the count question; no card, nothing held, never priced at 25", async (_n, reason) => {
+      const w = await oldPath({ request: WORDS_25, countProof: { companies: 25 }, plannerOff: true, conditions: null, steps: proposeShort(4, reason), answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.question_ar).toMatch(/٢٥/);
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    });
+  });
+  it("G6 / M14: the planner's count question past the cap → the honest end (0 points): no hand-over, no legacy run, no send", async () => {
+    const store = createMemoryStore();
+    const id = "msn_size_one_cap";
+    const unconfirmed = { kind: "company", question_ar: "عايز كام شركة؟ اكتب العدد بالأرقام.", options_ar: [], values: [], open: true, over_limit: false, person: null, request_digest: requestDigestOf(EXACT) };
+    await store.putFile(id, "state/llm_planner.json", JSON.stringify({ asked: [{ question_ar: unconfirmed.question_ar, answer: "مش عارف", count: unconfirmed }, { question_ar: unconfirmed.question_ar, answer: "برضه مش عارف", count: unconfirmed }] }), "application/json");
+    const w = await oldPath({ store, id, countProof: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    expect(w.mission.status).toBe("unserved");
+    expect(w.mission.summary_ar).toBe(COUNT_TERMINAL_COMPANY_AR);
+    expect(w.runs).not.toHaveBeenCalled();
+    expect(w.sent).toEqual([]);
+  });
+  /** The recovery world's real card (a company list root priced at the proven 25), for the pins that hand a changed card straight to publication. */
+  async function recoveryCard() {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    const deliver = choice.options.find((o: { kind: string }) => o.kind === "deliver");
+    return { first, deliver };
+  }
+  const companyRootOf = <S extends { parent_key: string | null; endpoint_id: string; planned_rows: number }>(plan: { stages: S[] }): S => plan.stages.find((s) => !s.parent_key && s.endpoint_id === TOMBA)!;
+  it("M38 pin: the recovery hands publication a card of 40 companies over the proven 25 (its own plan check bypassed) → the count question; no card, nothing held, 0 sends", async () => {
+    const { first, deliver } = await recoveryCard();
+    inject.recovery = async (real, ...a) => {
+      const out = await real(...a) as { kind: string };
+      const ctx = a[0] as { state: { proposedPlan?: { stages: Array<{ parent_key: string | null; endpoint_id: string; planned_rows: number }> } } };
+      if (ctx.state.proposedPlan) companyRootOf(ctx.state.proposedPlan).planned_rows = 40;
+      return out;
+    };
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, steps: [], answers: {} });
+    expect(after.sent).toEqual([]);
+    expect(after.mission.status).toBe("needs_input");
+    expect(after.mission.plan ?? null).toBeNull();
+    expect(after.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    expect(Number(after.mission.reserved_points ?? 0)).toBe(0);
+    expect(after.mission.question_ar).toMatch(/شركة|شركات/);
+  });
+  describe("M45 pins: the planner's card handed straight to publication (the planner's own checks bypassed)", () => {
+    async function plannerCard(rows: number, compiled: boolean, reason?: string) {
+      const { first, deliver } = await recoveryCard();
+      const published = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, steps: [], answers: {} });
+      const card = JSON.parse(JSON.stringify(published.mission.plan)) as { stages: Array<{ key: string; parent_key: string | null; endpoint_id: string; planned_rows: number }>; compiled?: unknown; quantity?: unknown };
+      companyRootOf(card).planned_rows = rows;
+      if (compiled) card.compiled = { by: "compiler" }; else delete card.compiled;
+      // D-0468 r4b: the plan check's record of the model's own source-shortage reason (asked = the proven 25, planned = the card's rows)
+      if (reason !== undefined) card.quantity = { requested: 25, stage_key: companyRootOf(card).key, target: rows, reason_ar: reason, source: "request" }; else delete card.quantity;
+      let called = 0;
+      inject.planner = async () => { called++; return { kind: "plan", plan: card, costUsd: 0, understanding: null }; };
+      const w = await oldPath({ store: createMemoryStore(), id: "msn_planner_card", steps: [], answers: {} });
+      expect(called).toBe(1);
+      return w;
+    }
+    it("a compiled card of 40 companies over the proven 25 (never more than proven) → the count question; no card, nothing held, 0 sends", async () => {
+      const w = await plannerCard(40, true);
+      expect(w.sent).toEqual([]);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    });
+    it("D-0468 r4a: a card NOT marked by our compiler with 20 of the proven 25 → refused (fewer only on the planner's own measured card)", async () => {
+      const w = await plannerCard(20, false);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    });
+    it("D-0468 r4b: the model's own card of 20 of the proven 25 WITH its source-shortage reason → published", async () => {
+      const w = await plannerCard(20, false, "الشركات المطابقة قليلة في المصدر");
+      expect(w.mission.status).toBe("plan_ready");
+    });
+    it("r4b counter 1: below the proof with an EMPTY reason → refused → the count question; no card, nothing held", async () => {
+      const w = await plannerCard(20, false, "  ");
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    });
+    it("r4b counter 2: ABOVE the proof, even with a reason → refused", async () => {
+      const w = await plannerCard(40, false, "الشركات المطابقة قليلة في المصدر");
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    });
+    it("control: the same card at the proven 25 is published", async () => {
+      const w = await plannerCard(25, false);
+      expect(w.mission.status).toBe("plan_ready");
+    });
+  });
+  it("the recovery card with a matching proof is still published (control)", async () => {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    const deliver = choice.options.find((o: { kind: string }) => o.kind === "deliver");
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, steps: [], answers: {} });
+    expect(after.mission.status).toBe("plan_ready");
+    expect(after.sent).toEqual([]);
   });
 });

@@ -87,6 +87,9 @@ export interface LlmPlannerDeps {
   parserTools?: CatalogEndpoint[];
   /** Whether this planner plans what the model understood (false: the caller's other path plans it, before any paid call). Absent: always. */
   accept?: (u: Understanding) => boolean;
+  /** DT-20261205-size-one-pr: told the proof as soon as the count gate passed (the worker's gateways refuse company sends until then). */
+  /** Gate 2 r2 P0-2: the second argument is the scope the structured understanding gives a proof without a per-company number («companies» = companies only). */
+  onCountProof?: (proof: CountProof, scope?: CountScope) => void;
   /** Set up the in-run budget for sampling the accepted, validated request. */
   onUnderstanding?: (u: Understanding) => void;
   log?: (line: string) => void;
@@ -139,6 +142,14 @@ export interface LlmPlannerInput {
   priorScout?: PriorScoutStepSnapshot[];
   /** D-0308 R1: the widening offer this planner persisted with its last short-result question (held values, their option text, digest); released only by the exact option answer. */
   fundedOffer?: FundedOffer | null;
+  /** DT-20261205-size-one-pr: `words` were read from storage (never the chat rewrite fallback). */
+  ownWords?: boolean;
+  /** The stored company-size conditions' own words; null when they could not be read (fail closed: a size request). */
+  storedSizeSaid?: string[] | null;
+  /** The counts the customer confirmed with our count question (validated). */
+  countConfirmed?: { companies: number; per_company: number | null } | null;
+  /** The request text the count question is bound to. */
+  countRequestText?: string;
 }
 
 /** D-0308 R1: the values held on the first paid send, offered to the customer by name; the digest binds the exact offered set. */
@@ -158,11 +169,13 @@ export interface UnderstoodStep {
 export interface Understanding {
   /** How many of the first `assumptions_ar` lines the MODEL wrote (code appends its own after them): the card audit drops only those on an outage. Absent: all of them. */ modelAssumptionsN?: number;
   decision: "plan" | "ask" | "cannot"; understanding_ar: string; /** the essential inputs an «ask» says are missing (DT-20261119-03); only the valid kinds */ missing?: string[]; question_ar?: string; options_ar?: string[]; cannot_ar?: string; assumptions_ar?: string[]; no_repeat?: boolean; /** the customer's answer to a question about what the search found accepted what exists */ accepts_available?: boolean; /** the required answer: the people of the companies were asked (DT-20261118-08); present only when asked */ people_of_companies?: PeopleOfCompaniesAsk; /** the companies' count the customer's own words support, set by code (withCheckedCompaniesCount); never the model's total */ companies_count?: number; steps: UnderstoodStep[];
+  /** DT-20261205-size-one-pr: the model's reading of the companies count (S1 schema); its value and quote only ever AGREE with code's evidence, they never prove a count alone */ company_ask?: { value: number; quote: string; size_text: string };
+  /** DT-20261205-size-one-pr (D-0468): set by the count gate only: the companies count (and people per company) proven by evidence or confirmed by the customer */ count_gate?: { by: "evidence" | "confirmed"; companies: number; per_company?: number };
 }
 
 export type LlmPlanResult =
   | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule; /** D-0308 R1: the held values offered on the card */ fundedOffer?: FundedOffer }
-  | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer }
+  | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** DT-20261205-size-one-pr: a count question (code-built) */ countAsk?: CountAsk; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer }
   | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason; /** the conditions the funded tool choice mapped before it handed over */ requestedConditions?: FundedCondition[] };
 
 /** Why the funded company route was not taken; every hand-over with an active manifest carries one. */
@@ -212,6 +225,9 @@ const COLUMN_ORDER = ["text", "title", "author", "username", "posted_at", "link"
 
 import { impersonalAr } from "../../../src/lib/agentMission/roles";
 import { foldArabicIndicDigits, foldSeparatorMarks, isArabicComma, trimEdges } from "../../../src/lib/arabicNormalize";
+import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
+import { knownItemNoun } from "../../../src/lib/agentMission/itemNoun";
+import { DEFAULT_PEOPLE_PER_PARENT } from "../../../src/lib/agentMission/quantity";
 export { impersonalAr };
 
 /** What the card says in place of the name of a source the customer did not write (DT-20261118-09 S2: «خرائط جوجل», «لينكدإن» reached the card of a customer who had named no source). */
@@ -347,7 +363,7 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
   if (!isObj(u)) return { ok: false, error: "the answer is not an object" };
   const decision = u.decision === "ask" || u.decision === "cannot" ? u.decision : "plan";
   const understanding_ar = str(u.understanding_ar);
-  const base = { decision, understanding_ar, assumptions_ar: Array.isArray(u.assumptions_ar) ? u.assumptions_ar.map(str).filter(Boolean).slice(0, 8) : [], no_repeat: u.no_repeat === true, ...(u.accepts_available === true ? { accepts_available: true } : {}), ...(peopleOfCompaniesAskOf(u.people_of_companies).asked ? { people_of_companies: peopleOfCompaniesAskOf(u.people_of_companies) } : {}) } as Understanding;
+  const base = { decision, understanding_ar, assumptions_ar: Array.isArray(u.assumptions_ar) ? u.assumptions_ar.map(str).filter(Boolean).slice(0, 8) : [], no_repeat: u.no_repeat === true, ...(u.accepts_available === true ? { accepts_available: true } : {}), ...(peopleOfCompaniesAskOf(u.people_of_companies).asked ? { people_of_companies: peopleOfCompaniesAskOf(u.people_of_companies) } : {}), company_ask: companyAskOf(u.company_count) } as Understanding;
   base.modelAssumptionsN = base.assumptions_ar?.length ?? 0;
   if (decision === "ask") {
     const q = str(u.question_ar);
@@ -658,6 +674,104 @@ export function withKeptPeopleAsk(retry: Understanding, refused: Understanding |
   return { ...retry, people_of_companies: first };
 }
 
+/** DT-20261205-size-one-pr: the model's `company_count` (S1 schema), coerced; a missing or invalid object is «not given», never a failed understanding. */
+export function companyAskOf(raw: unknown): { value: number; quote: string; size_text: string } {
+  const o = isObj(raw) ? raw : {};
+  const value = typeof o.value === "number" && Number.isSafeInteger(o.value) && o.value >= 0 && o.value <= AGENT_MAX_DELIVERED_ROWS ? o.value : 0;
+  return { value, quote: str(o.quote).slice(0, 300), size_text: str(o.size_text).slice(0, 300) };
+}
+
+/** The people label our count question prints: the requested role when it is a known people noun of the item table, else «شخص / أشخاص» (COPY.md). */
+export function personLabelOf(u: Understanding): PersonLabel {
+  const titles = [u.people_of_companies?.title_ar ?? "", ...u.steps.filter((s) => s.parent !== null && isPeopleOfCompanyStep(s)).map((s) => s.title_ar)];
+  for (const word of titles.join(" ").split(/\s+/)) {
+    const n = word ? knownItemNoun(word) : null;
+    if (n && isPeopleNoun(n.singular)) return { singular: n.singular, plural: n.plural, forms: [n.singular, n.plural, n.dual, n.dualGen, n.tamyiz, ...(n.aliases ?? [])] };
+  }
+  return PERSON_DISPLAY_LABEL;
+}
+
+/** The customer's own words for a count (D-0468): their typed messages only when read from storage, then their answers to this planning's questions; never the chat rewrite. */
+export function countSaidOf(input: Pick<LlmPlannerInput, "words" | "ownWords" | "exchanges" | "answer">): string[] {
+  const answers = (input.exchanges ?? []).length > 0 ? (input.exchanges ?? []).map((e) => e.answer) : input.answer ? [input.answer] : [];
+  return [...(input.ownWords === true ? input.words : []), ...answers].filter((w) => typeof w === "string" && w.trim() !== "");
+}
+
+export type CountGate = { kind: "pass"; value: Understanding; proof: CountProof | null; scope?: CountScope } | { kind: "ask"; ask: CountAsk };
+
+/**
+ * THE COUNT GATE (DT-20261205-size-one-pr, D-0452 / D-0468). A request whose root step lists companies passes only with a PROVEN companies count (evidence: one number in all the customer's words,
+ * directly before the catalog's company noun, the model agreeing; or the customer's confirmation) and, when it asks for the people of the companies, a CONFIRMED number of people per company.
+ * Otherwise the one code-built count question. A pass stamps the root's total, the people step's whole count (total = companies × per company: a stale total can never price) and `count_gate`.
+ * `rootKey` forces the check on that root step (a step whose chosen tool lists companies).
+ */
+/** p0push2 F1: the totals and per-parent numbers of every step that is not the company root and not the people step under it (structured fields only, never step key names). */
+export const otherItemCountsOf = (steps: ReadonlyArray<UnderstoodStep>, rootKey: string, peopleKey: string | null): number[] =>
+  steps.filter((s) => s.key !== rootKey && s.key !== peopleKey).flatMap((s) => [s.count?.total, s.count?.per_parent]).filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0);
+
+export function companyCountGate(u: Understanding, input: LlmPlannerInput, catalog: TregCatalog, rootKey?: string): CountGate {
+  const roots = u.steps.filter((s) => s.parent === null && (s.key === rootKey || isCompanyListStep(s)));
+  if (roots.length === 0) return { kind: "pass", value: u, proof: null };
+  const noun = companyNounOf(catalog.endpoints);
+  const said = countSaidOf(input);
+  const sizeSpans = [u.company_ask?.size_text ?? "", ...(input.storedSizeSaid ?? [])].filter((x) => x.trim() !== "");
+  const sizeRequest = sizeSpans.length > 0 || input.storedSizeSaid === null;
+  const requestText = input.countRequestText ?? input.request ?? "";
+  const confirmed = input.countConfirmed ?? null;
+  if (roots.length > 1) return { kind: "ask", ask: countQuestion({ company: { kind: "ask", candidates: [], state: "unreadable" }, per: null, noun, person: null, requestText }) };
+  const root = roots[0];
+  const modelValue = u.company_ask && u.company_ask.value > 0 ? u.company_ask : root.count.total && root.count.total > 0 ? { value: root.count.total, quote: "" } : null;
+  const child = u.steps.find((s) => s.parent === root.key && isPeopleOfCompanyStep(s));
+  // p0push2 F1: the counts the understanding gives to every other item (by structure: not the company root, not the people under it) are never offered as companies counts
+  const otherItemCounts = otherItemCountsOf(u.steps, root.key, child?.key ?? null);
+  const company = decideCompanyCount({ said, noun, model: modelValue ? { value: modelValue.value, quote: modelValue.quote } : null, sizeSpans, sizeRequest, confirmed: confirmed?.companies ?? null, otherItemCounts });
+  const peopleWanted = Boolean(child) || u.people_of_companies?.asked === true;
+  const perModel = (u.people_of_companies?.per_company ?? 0) > 0 ? u.people_of_companies!.per_company : child?.count.per_parent ?? null;
+  const per = peopleWanted ? decidePerCompany({ said, model: perModel, sizeSpans, confirmedPer: confirmed?.per_company ?? null, companies: company.kind === "accept" ? company.value : null, defaultPer: DEFAULT_PEOPLE_PER_PARENT, person: peopleWanted ? personLabelOf(u) : null }) : null;
+  // Gate 2 r2 P0-2: the structured understanding fixes the scope of the question and of the proof (companies only, or the pair)
+  const scoped = (ask: CountAsk): CountAsk => (ask.kind === "company" && !peopleWanted ? { ...ask, scope: "companies" } : ask);
+  if (company.kind === "ask" || (per && per.kind === "ask")) return { kind: "ask", ask: scoped(countQuestion({ company, per, noun, person: peopleWanted ? personLabelOf(u) : null, requestText })) };
+  const n = company.value;
+  const m = per && per.kind === "accept" ? per.value : undefined;
+  if (!validCount(n, m ?? null)) return { kind: "ask", ask: scoped(countQuestion({ company: { kind: "ask", candidates: [], state: "unreadable" }, per: per ? { kind: "ask", proposal: null, isDefault: false } : null, noun, person: peopleWanted ? personLabelOf(u) : null, requestText })) };
+  const steps = u.steps.map((s) => {
+    if (s.key === root.key) return { ...s, count: { ...s.count, total: n, all: false } };
+    if (m !== undefined && s.parent === root.key && isPeopleOfCompanyStep(s)) return { ...s, count: { total: n * m, per_parent: m, all: false } };
+    return s;
+  });
+  const by: "evidence" | "confirmed" = company.by === "confirmed" || m !== undefined ? "confirmed" : "evidence";
+  const proof: CountProof = { companies: n, ...(m !== undefined ? { per_company: m } : {}) };
+  return { kind: "pass", proof, ...(peopleWanted ? {} : { scope: "companies" as const }), value: { ...u, steps, companies_count: n, ...(m !== undefined && u.people_of_companies ? { people_of_companies: { ...u.people_of_companies, per_company: m } } : {}), count_gate: { by, companies: n, ...(m !== undefined ? { per_company: m } : {}) } } };
+}
+
+/**
+ * D-0468 1: THE WORKER'S OWN COUNT QUESTION, for a company send or a plan without a proof outside the planner's gate (planner skipped, legacy path, code-built plan). There is no model reading here, so nothing is
+ * accepted from the words: every number is offered as a candidate (or the open question), and the people per company are asked when the plan has people under its companies.
+ */
+export function workerCountAsk(a: { said: string[]; storedSizeSaid: string[] | null; requestText: string; catalog: TregCatalog; understanding: Understanding | null; peopleWanted: boolean; proof: CountProof | null }): CountAsk {
+  const noun = companyNounOf(a.catalog.endpoints);
+  const sizeSpans = [a.understanding?.company_ask?.size_text ?? "", ...(a.storedSizeSaid ?? [])].filter((x) => x.trim() !== "");
+  const sizeRequest = sizeSpans.length > 0 || a.storedSizeSaid === null;
+  // p0push2 F1: with the planner's understanding, the other items' counts are never offered as companies counts
+  const root = a.understanding?.steps.find((s) => (s.parent === null || s.parent === "") && isCompanyListStep(s)) ?? null;
+  const people = root ? a.understanding!.steps.find((s) => s.parent === root.key && isPeopleOfCompanyStep(s)) ?? null : null;
+  const otherItemCounts = a.understanding && root ? otherItemCountsOf(a.understanding.steps, root.key, people?.key ?? null) : [];
+  const read = decideCompanyCount({ said: a.said, noun, model: null, sizeSpans, sizeRequest, confirmed: a.proof?.companies ?? null, otherItemCounts });
+  // with no model reading, «no number in the digits» is not «no number» («خمسة وعشرين»): the default is never proposed here, the question is open
+  const company: typeof read = read.kind === "ask" && read.state === "absent" ? { kind: "ask", candidates: [], state: "unreadable" } : read;
+  const per = a.peopleWanted ? decidePerCompany({ said: a.said, model: null, sizeSpans, confirmedPer: null, companies: company.kind === "accept" ? company.value : null, defaultPer: DEFAULT_PEOPLE_PER_PARENT }) : null;
+  const ask = countQuestion({ company, per, noun, person: a.peopleWanted ? (a.understanding ? personLabelOf(a.understanding) : PERSON_DISPLAY_LABEL) : null, requestText: a.requestText });
+  // Gate 2 r2 P0-2: a company question proves «companies only» only when the planner's structured understanding says so (no people asked, no step under another); with no understanding the scope stays unknown
+  const companiesOnly = !a.peopleWanted && a.understanding !== null && a.understanding.people_of_companies?.asked !== true && !a.understanding.steps.some((s) => s.parent !== null && s.parent !== "");
+  return ask.kind === "company" && companiesOnly ? { ...ask, scope: "companies" } : ask;
+}
+
+/** The card's line after the customer accepted what the source holds (live 16 Nov 2026 copy; one place for the general and the funded card). */
+export const acceptedAvailableAr = (requested: number | null, title: string, found: number): string => `${requested !== null ? `طلبتَ ${toArabicDigits(requested)}، و` : ""}وافقت على تسليم الموجود فعلًا من ${title}: نحو ${toArabicDigits(found)}.`;
+
+/** The question a count gate asks, as a planner result. */
+const countQuestionResult = (ask: CountAsk, u: Understanding, costUsd: number): LlmPlanResult => ({ kind: "question", question_ar: ask.question_ar, options_ar: ask.options_ar, understanding: u, costUsd, countAsk: ask });
+
 /** 1. UNDERSTAND, with one retry carrying code's objection. */
 export async function understandRequest(input: LlmPlannerInput, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "log" | "fundedProbe" | "parserTools">, cost: { usd: number; refused?: boolean } = { usd: 0 }): Promise<{ ok: true; value: Understanding } | { ok: false; error: string; understanding?: Understanding }> {
   const ask = asker(deps, cost);
@@ -691,10 +805,10 @@ export async function understandRequest(input: LlmPlannerInput, deps: Pick<LlmPl
     deps.log?.(`llm_planner_understand_retry ${checked.error.slice(0, 200)}`);
   }
   // the model asked again although it had no «ask» to give: the customer is NOT asked; the earlier path runs with this understanding (and may not ask either)
-  if (checked && !checked.ok && refusedAsk !== null && checked.error === "ask_refused") return { ok: false, error: "ask_refused", understanding: withCheckedCompaniesCount(refusedAsk, said) };
-  if (checked && !checked.ok && refusedAsk !== null && cost.refused !== true) return { ok: false, error: "ask_refused", understanding: withCheckedCompaniesCount(refusedAsk, said) };
+  if (checked && !checked.ok && refusedAsk !== null && checked.error === "ask_refused") return { ok: false, error: "ask_refused", understanding: refusedAsk };
+  if (checked && !checked.ok && refusedAsk !== null && cost.refused !== true) return { ok: false, error: "ask_refused", understanding: refusedAsk };
   if (checked && !checked.ok && cost.refused === true) return { ok: false, error: "refused" };
-  if (checked?.ok) return { ok: true, value: withCheckedCompaniesCount(withCheckedPerCompany(withKeptPeopleAsk(checked.value, refusedAsk), said), said) };
+  if (checked?.ok) return { ok: true, value: withCheckedPerCompany(withKeptPeopleAsk(checked.value, refusedAsk), said) };
   return checked ?? { ok: false, error: "no answer" };
 }
 
@@ -1120,6 +1234,7 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   }) : [];
   if (!sampleRows.length) return { skip: "no_step_served", requestedConditions };
   const offer = heldOfferOf(held, heldLabels);
+  let acceptedShort: { requested: number; found: number } | null = null;
   if ((!first.has_more || first.next_cursor === null) && sampleRows.length < rows) {
     if (!understanding.accepts_available) {
       // D-0308 R1: with held values the widening option names them exactly and is persisted with its digest; with none the question is today's
@@ -1127,6 +1242,7 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
         ? { kind: "question", question_ar: "تحب نسلّمك الموجود، ولا نوسّع البحث؟", options_ar: ["سلّمني الموجود", offer.label], understanding, costUsd: cost.usd, fundedOffer: offer }
         : { kind: "question", question_ar: "تحب نسلّمك الموجود، ولا نوسّع البحث؟", options_ar: ["سلّمني الموجود", "وسّع البحث"], understanding, costUsd: cost.usd };
     }
+    acceptedShort = { requested: rows, found: sampleRows.length };
     rows = sampleRows.length;
     maxPages = pageSize === null ? 1 : Math.ceil(rows / pageSize);
     maxTotalMicros = maxPages * maxPerCallMicros;
@@ -1167,6 +1283,8 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   // D-0308 R1: the card names the one value sent and the held ones, before any charge
   const heldNote = offer ? heldNoteOf(sentLabels, heldLabels, customerSaidOf(input)) : null;
   if (heldNote) plan.notes_ar = [...(plan.notes_ar ?? []), heldNote];
+  // DT-20261205-size-one-pr (D-0468 r4a b): the card that prices fewer than the confirmed count says so, in the existing «accepted what exists» line (asked N, the source has M)
+  if (acceptedShort) plan.assumptions_ar = [...(plan.assumptions_ar ?? []), acceptedAvailableAr(acceptedShort.requested, stage.title_ar, acceptedShort.found)];
   return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule, ...(offer ? { fundedOffer: offer } : {}) };
 }
 
@@ -1474,7 +1592,14 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const ask = asker(deps, cost);
   const checked = await understandRequest(input, deps, cost);
   let costUsd = cost.usd;
-  if (!checked.ok && checked.error === "ask_refused") return { kind: "cannot", reason_ar: "", understanding: checked.understanding ?? null, costUsd, detail: "ask_refused" };
+  if (!checked.ok && checked.error === "ask_refused") {
+    // DT-20261205-size-one-pr: the understanding the earlier path plans from passes the count gate first (no send before it)
+    const refused = checked.understanding ?? null;
+    const g = refused ? companyCountGate(refused, input, deps.catalog) : null;
+    if (g?.kind === "ask") return countQuestionResult(g.ask, refused!, costUsd);
+    if (g?.kind === "pass" && g.proof) deps.onCountProof?.(g.proof, g.scope);
+    return { kind: "cannot", reason_ar: "", understanding: g?.kind === "pass" ? g.value : refused, costUsd, detail: "ask_refused" };
+  }
   if (!checked.ok) return { kind: "cannot", reason_ar: checked.error === "refused" ? REFUSED_REQUEST_AR : "", understanding: null, costUsd, detail: `understand_failed: ${checked.error}` };
   const u = checked.value;
   const said = customerSaidOf(input);
@@ -1483,6 +1608,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   if (u.decision === "cannot") return deps.accept && !deps.accept(u) ? { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "handed_over", ...(deps.fundedProbe ? { fundedSkip: "model_cannot" as const } : {}) } : { kind: "cannot", reason_ar: customerSafe(u.cannot_ar ?? u.understanding_ar, 400, said) ?? "", understanding: u, costUsd, detail: "model_cannot" };
   // ROUTE CHECK (DT-20261129-route-card-truth): a one-step request the general planner would plan is offered the company search too; the model decides and the choice is logged
   await withRoutedStep(u, said, deps, ask, (text, maxChars) => customerSafe(text, maxChars, said));
+  // THE COUNT GATE (DT-20261205-size-one-pr, D-0468): after the route check (a step it moved into the company search is gated too), before the hand-over, the funded route and every probe
+  {
+    const g = companyCountGate(u, input, deps.catalog);
+    if (g.kind === "ask") return countQuestionResult(g.ask, u, cost.usd);
+    Object.assign(u, g.value);
+    if (g.proof) deps.onCountProof?.(g.proof, g.scope);
+  }
   if (deps.accept && !deps.accept(u)) {
     const funded = await planFundedCompany(input, u, deps, cost);
     if (!("skip" in funded)) return funded;
@@ -1504,7 +1636,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (!na || !nb) return na === nb;
     return na === nb || na.includes(nb) || nb.includes(na);
   };
-  for (const step of u.steps) {
+  const loopSteps = u.steps;
+  for (const step of loopSteps) {
     const parent = step.parent ? built.get(step.parent) ?? null : null;
     if (step.parent && !parent) { unserved.push({ what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة الخطوة التي تسبقها، فلن تُضاف هذه الخطوة ولن تُحسب في السعر." }); continue; }
     if (u.accepts_available && !step.parent && input.priorScout && input.priorScout.length > 0) {
@@ -1572,6 +1705,15 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (candidates.length === 0) { unserved.push({ what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     deps.log?.(`llm_planner_options ${step.key} ${options.map((o) => o.endpoint.id).join(",") || "none"}`);
     const trace = { empties: 0, failures: 0, uncertain: false, emptyFreeIds: new Set<string>() };
+    // D-0468 (defensive): a root step whose chosen tool lists companies is never probed without the count gate's proof
+    if (!step.parent && !u.count_gate && (isCompanyListStep(step) || options.some((o) => isCompanyListEntry(o.endpoint)))) {
+      const g = companyCountGate(u, input, deps.catalog, step.key);
+      if (g.kind === "ask") return countQuestionResult(g.ask, u, cost.usd);
+      Object.assign(u, g.value);
+      if (g.proof) deps.onCountProof?.(g.proof, g.scope);
+      for (const x of loopSteps) { const y = u.steps.find((z) => z.key === x.key); if (y && y !== x) Object.assign(x, y); }
+      u.steps = loopSteps;
+    }
     const got = await probeStep(step, options, parent, deps, { left: MAX_PROBES_PER_STEP }, trace);
     // a source that answered with nothing, for every input set tried, is a finding too (the customer is asked; a tool that failed is not "nothing found")
     // (a tool that answered empty on its searches is evidence even when another option of the step failed to answer at all: live 16 Nov, the second option was refused)
@@ -2261,8 +2403,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         b.timelineExhausted = true;
       }
       if (f.found > 0) {
-        const requestedPart = (f.step.count?.total ?? null) !== null ? `طلبتَ ${toArabicDigits(f.requested)}، و` : "";
-        u.assumptions_ar = [...(u.assumptions_ar ?? []), `${requestedPart}وافقت على تسليم الموجود فعلًا من ${f.step.title_ar}: نحو ${toArabicDigits(f.found)}.`];
+        u.assumptions_ar = [...(u.assumptions_ar ?? []), acceptedAvailableAr((f.step.count?.total ?? null) !== null ? f.requested : null, f.step.title_ar, f.found)];
       }
     }
   }

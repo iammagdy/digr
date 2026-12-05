@@ -228,6 +228,10 @@ describe("2. Facebook «هات ٥ فيديوهات ... عن منتخب مصر، 
     const { loadTregCatalog } = await import("../src/lib/treg/catalog");
     const store = createMemoryStore();
     store.missions.set("msn_fb", newMission({ id: "msn_fb", user_id: USER_ID, status: "planning", request_text: `${REQUEST} — ${ANSWER}` }));
+    // DT-20261205-size-one-pr (D-0468): the scripted hand-over has a company search step; the customer already tapped the proposed count (its subject is the nudge)
+    const { seedCountConfirmation } = await import("./helpers/countSeed");
+    const { ABSENT_COUNT_PROPOSAL } = await import("../src/lib/agentMission/countEvidence");
+    await seedCountConfirmation(store, "msn_fb", `${REQUEST} — ${ANSWER}`, { companies: ABSENT_COUNT_PROPOSAL });
     const queue = [tregResult(postsPage, 0.02952), tregResult(postsPage, 0.02952), tregResult(commentsPage, 0.002)];
     const rec = fakeRecorder();
     const money = fakeMoneyClient();

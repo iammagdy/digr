@@ -1,4 +1,6 @@
 import { NextRequest } from "next/server";
+import { seedCountConfirmation } from "./helpers/countSeed";
+import { ABSENT_COUNT_PROPOSAL } from "../src/lib/agentMission/countEvidence";
 import ExcelJS from "exceljs";
 import { describe, expect, it, vi } from "vitest";
 import { classifyNoCardEnd, EMPTY_SOURCE_AR, INTERNAL_PLANNING_AR, refusalSentenceAr, UNSUPPORTED_AR } from "../src/lib/agentMission/refusal";
@@ -169,6 +171,8 @@ describe("A. the planning does not spend its one budget on one source", () => {
         },
         costUsd: 0,
       });
+    // DT-20261205-size-one-pr (D-0468): the hand-over has a company search root; the customer already tapped the proposed count (the subject here is the budget)
+      await seedCountConfirmation(t.store, "msn_x", request, { companies: ABSENT_COUNT_PROPOSAL });
     }
     await runPlanning(deps, t.store.missions.get("msn_x")!);
     return { t, calls: driver.results.filter((x) => x.tool === "treg_call") };

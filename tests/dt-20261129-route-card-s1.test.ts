@@ -27,6 +27,7 @@ import { fakeRecorder, NOT_ADMIN, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { SECTOR_WORLD } from "./helpers/g1World";
+import { seedCountConfirmation } from "./helpers/countSeed";
 
 describe("P1 — once the planning model read the request and found no people, an implied people step read from the words is dropped; every other case is as on main", () => {
   const peopleIn = (ctx: Parameters<typeof askedPerParent>[0], text: string) => askedPerParent(ctx, text).filter((q) => isPeopleNoun(q.noun ?? ""));
@@ -87,8 +88,17 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
 
   it("D-0351 S-1: «معاهم صناع القرار» with planner missing people NEVER yields a silent companies-only card (shows PEOPLE_DROPPED_NOTE_AR or asks closed question)", async () => {
     const req = "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا ومعاهم صناع القرار";
-    // When model proposes companies-only card -> PEOPLE_DROPPED_NOTE_AR must appear
-    const rCo = await replay({ request: req, planning: planFlow(), execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, plannerModel: plannerOf([]) }), stopAfterPlan: true } as any);
+    // DT-20261205-size-one-pr FIX 1 (P0-3, CTO c2f311f9): the fixture's model proposes 3 of the proven 5 with no reason → the count question, no card, nothing held (never scaled up to 5)
+    let shortStore: ReturnType<typeof createMemoryStore> | null = null;
+    await expect(replay({ request: req, planning: planFlow(), execution: () => [], answers: answers() as any, makeStore: () => (shortStore = createMemoryStore()), deps: (b: any) => ({ ...b, plannerModel: plannerOf([]) }), stopAfterPlan: true } as any)).rejects.toThrow(/status needs_input/);
+    const short = [...shortStore!.missions.values()].find((x) => x.request_text === req)!;
+    expect(short.status).toBe("needs_input");
+    expect(short.question_ar).toMatch(/٥/);
+    expect(short.plan ?? null).toBeNull();
+    expect(Number(short.reserved_points ?? 0)).toBe(0);
+    // the original purpose (sibling): the same companies-only proposal at the full proven 5 → PEOPLE_DROPPED_NOTE_AR must appear
+    const fullFlow = planFlow().map((step) => step.tool !== "propose_plan" ? step : { ...step, args: (res: Results) => { const a = (step.args as (r: Results) => any)(res); return { ...a, stages: a.stages.map((st: any) => (st.key === "companies" ? { ...st, expected_rows: 5 } : st)) }; } });
+    const rCo = await replay({ request: req, planning: fullFlow, execution: () => [], answers: answers() as any, deps: (b: any) => ({ ...b, plannerModel: plannerOf([]) }), stopAfterPlan: true } as any);
     const planCo = rCo.mission.plan as any;
     expect(planCo.stages.map((s: any) => s.key)).toEqual(["companies"]);
     expect(planCo.assumptions_ar ?? []).toContain(PEOPLE_DROPPED_NOTE_AR);
@@ -126,6 +136,8 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
     Object.assign(store.settings, { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true });
     const m = newMission({ id: "msn_s1_decision_makers", user_id: "usr-1", status: "planning", request_text: req });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the count is confirmed before this world (its subject is the people conflict)
+    await seedCountConfirmation(store, m.id, req, { companies: 5 });
     const money = fakeMoneyClient();
     const rec = fakeRecorder();
     await runPlanning(
@@ -159,6 +171,7 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
     const req2 = "عايز ٥ شركات كهروميكانيكا في مصر من ٥١ لـ٢٠٠ موظف ومن كل شركة ٢ مديرين";
     const m2 = newMission({ id: "msn_s4_recovery_2stage", user_id: "usr-1", status: "planning", request_text: req2 });
     store2.missions.set(m2.id, m2);
+    await seedCountConfirmation(store2, m2.id, req2, { companies: 5, per_company: 2 });
     const badFormal2: FakeStep = {
       tool: "propose_plan",
       args: () => ({
@@ -210,6 +223,7 @@ describe("the exact size request on the old path (S1 + the audit)", () => {
     Object.assign(store.settings, { [CAPABILITY_DISCOVERY_FLAG_KEY]: false, [LLM_PLANNER_SETTING_KEY]: true });
     const m = newMission({ id: "msn_s4_recovery_outage", user_id: "usr-1", status: "planning", request_text: E5_REQUEST });
     store.missions.set(m.id, m);
+    await seedCountConfirmation(store, m.id, E5_REQUEST, { companies: 3 });
     const badFormal: FakeStep = {
       tool: "propose_plan",
       args: () => ({

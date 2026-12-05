@@ -21,6 +21,7 @@ import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { NOT_ADMIN, USER_ID, fakeRecorder, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { COMPANIES, PEOPLE, SLUGS, ccolumns, linkedinOf, pcolumns, peopleOfCompany, why } from "./helpers/a1World";
+import { countProofFromWords, seedCountConfirmation } from "./helpers/countSeed";
 import { callIds, lastOutputId, type Results } from "./helpers/agentFakeWorld";
 import { firstOutputId } from "./helpers/agentRelevance";
 import type { TregCallOptions, TregCallResult } from "../src/functions/shared/tregClient";
@@ -38,6 +39,11 @@ const COMPANIES_CAP = [...capabilitiesOf(catalog, NOT_ADMIN, "companies")].sort(
 const R2_REQ = "عايز شركتين برمجيات في القاهرة ومن كل شركة مدير";
 const R4_REQ = "عايز شركتين تسويق في القاهرة ومدير كل شركة بالإيميل ورقم التليفون";
 const R3_REQ = "٥ شركات شحن في مصر بالإيميل والتليفون";
+/** Test fixture (D-0468): the counts this suite's own request words state (companies; managers per company when the words ask for them). */
+const confirmedCountOf = (text: string): { companies: number; per_company?: number } => {
+  const companies = countProofFromWords(text)?.companies ?? 2;
+  return /اتنين/.test(text) ? { companies, per_company: 2 } : /مدير/.test(text) ? { companies, per_company: 1 } : { companies };
+};
 
 const swCompaniesPage = {
   data: {
@@ -127,6 +133,8 @@ async function runScenario(opts: {
     ...(opts.answerText ? { answer_text: opts.answerText } : {}),
   });
   store.missions.set(m.id, m);
+  // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning (the count is not this suite's subject)
+  await seedCountConfirmation(store, m.id, opts.requestText, confirmedCountOf(opts.requestText));
   const call = vi.fn(opts.callHandler);
   const plannerModel = async ({ tool }: { tool: { name: string } }) =>
     tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(opts.understanding)), costUsd: 0.001 } : null;
@@ -274,6 +282,8 @@ describe("DT-20261119-10b P0: saved-evidence recovery on ALL no-card terminal pa
     const rec = fakeRecorder();
     const m = newMission({ id: "msn_10b_q_resume", user_id: USER_ID, status: "planning", request_text: R2_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, m.id, R2_REQ, confirmedCountOf(R2_REQ));
     const uModel = async ({ tool }: { tool: { name: string } }) =>
       tool.name === UNDERSTAND_TOOL ? { input: understandPayload({}), costUsd: 0.001 } : null;
     const callMock = vi.fn(async (o: TregCallOptions) =>
@@ -471,6 +481,8 @@ describe("DT-20261119-10b D-0140 Scale (50, 100, 200 companies × 1–2 managers
     const rec = fakeRecorder();
     const m = newMission({ id: "msn_10b_deferral_resume", user_id: USER_ID, status: "planning", request_text: R2_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, m.id, R2_REQ, confirmedCountOf(R2_REQ));
     const uModel = async ({ tool }: { tool: { name: string } }) =>
       tool.name === UNDERSTAND_TOOL ? { input: understandPayload({}), costUsd: 0.001 } : null;
 
@@ -542,6 +554,8 @@ describe("DT-20261119-10b Counter-cases (فزاع checklist)", () => {
     const rec = fakeRecorder();
     const m = newMission({ id: "msn_10b_wrong_title", user_id: USER_ID, status: "planning", request_text: R2_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, m.id, R2_REQ, confirmedCountOf(R2_REQ));
     const callMock = vi.fn(async (o: TregCallOptions) => o.endpointId === COMPANIES
       ? tregResult(swCompaniesPage, 0.0005)
       : tregResult({
@@ -577,6 +591,8 @@ describe("DT-20261119-10b Counter-cases (فزاع checklist)", () => {
     const recMiss = fakeRecorder();
     const mMiss = newMission({ id: "msn_10b_missing_raw", user_id: USER_ID, status: "planning", request_text: R2_REQ });
     storeMiss.missions.set(mMiss.id, mMiss);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(storeMiss, mMiss.id, R2_REQ, confirmedCountOf(R2_REQ));
     await storeMiss.addCall({ id: `${mMiss.id}:call_0001`, mission_id: mMiss.id, phase: "planning", endpoint_id: COMPANIES, status: "ok", refused_reason: null, http_status: 200, rows_returned: 2, estimate_usd: 0.0005, cost_usd: 0.0005, duration_ms: 10, provider_cost_id: null, storage_path: null, params_digest: { query: "software" } });
     await storeMiss.addCall({ id: `${mMiss.id}:call_0002`, mission_id: mMiss.id, phase: "planning", endpoint_id: PEOPLE, status: "ok", refused_reason: null, http_status: 200, rows_returned: 6, estimate_usd: 0.0005, cost_usd: 0.0005, duration_ms: 10, provider_cost_id: null, storage_path: null, params_digest: { company_linkedin_url: linkedinOf("orascom-em") } });
     const uModel = async ({ tool }: { tool: { name: string } }) =>
@@ -613,6 +629,8 @@ describe("DT-20261119-10b Counter-cases (فزاع checklist)", () => {
     const rec = fakeRecorder({ dailyCapUsd: 0.0001 }); // forces daily_cap refusal!
     const m = newMission({ id: "msn_10b_cap_honest", user_id: USER_ID, status: "planning", request_text: R2_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, m.id, R2_REQ, confirmedCountOf(R2_REQ));
     const uModel = async ({ tool }: { tool: { name: string } }) =>
       tool.name === UNDERSTAND_TOOL ? { input: understandPayload({}), costUsd: 0.001 } : null;
     await runPlanning({
@@ -663,6 +681,8 @@ describe("DT-20261119-10b Counter-cases (فزاع checklist)", () => {
     };
     const m = newMission({ id: "msn_10b_r3", user_id: USER_ID, status: "planning", request_text: R3_REQ });
     store.missions.set(m.id, m);
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed the world's counts before this planning
+    await seedCountConfirmation(store, m.id, R3_REQ, confirmedCountOf(R3_REQ));
     await runPlanning({
       store, client: money.client, catalog,
       driver: createFakeDriver([

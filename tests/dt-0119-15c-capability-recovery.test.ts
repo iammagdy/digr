@@ -1,3 +1,5 @@
+import { countProofForWorld, seedCountConfirmation } from "./helpers/countSeed";
+import type { CountProof } from "../src/lib/agentMission/countEvidence";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
@@ -277,6 +279,7 @@ const realIcypeasCase2Page = {
 async function runDiscoveryReplay(opts: {
   id: string;
   requestText: string;
+  countProof?: CountProof | null;
   answerText?: string | null;
   storedBrief?: ResearchBrief | null;
   understanding: Record<string, unknown>;
@@ -303,6 +306,11 @@ async function runDiscoveryReplay(opts: {
     ...(opts.answerText ? { answer_text: opts.answerText } : {}),
   });
   store.missions.set(m.id, m);
+  // DT-20261205-size-one-pr (D-0468): the world starts from the count the customer confirmed (its subject is not the count)
+  {
+    const proof = opts.countProof === undefined ? countProofForWorld(opts.requestText, opts.understanding) : opts.countProof;
+    if (proof && !(await store.getFile(m.id, "state/llm_planner.json"))) await seedCountConfirmation(store, m.id, m.request_text, proof);
+  }
   if (opts.peopleRecoveryAsked) {
     await updateRunState(store, m.id, (s) => ({ ...s, peopleRecoveryAsked: true }));
   }
@@ -493,6 +501,7 @@ describe("DT-20261119-15c LLM-First Brief + Capability-Bound Company+People Reco
       id: "msn_dt15c_case2a_eligible",
       requestText: req,
       answerText: "مصر - شركات برمجيات - نبدأ بـ 10",
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       storedBrief: case2Brief,
       withWebEmpty: true,
       understanding: {
@@ -588,6 +597,7 @@ describe("DT-20261119-15c LLM-First Brief + Capability-Bound Company+People Reco
       id: "msn_dt15c_inelig_first",
       requestText: req,
       answerText: "مصر - شركات برمجيات - نبدأ بـ 10",
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       storedBrief,
       understanding,
       callHandler: callsFn,
@@ -614,6 +624,7 @@ describe("DT-20261119-15c LLM-First Brief + Capability-Bound Company+People Reco
       id: "msn_dt15c_inelig_second",
       requestText: req,
       answerText: "مصر - شركات برمجيات - نبدأ بـ 10",
+      countProof: { companies: 10, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of the answer «نبدأ بـ 10», one manager per company
       storedBrief,
       peopleRecoveryAsked: true,
       understanding,

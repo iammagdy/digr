@@ -10,6 +10,7 @@ import { fakeMoneyClient } from "./helpers/agentMoney";
 import { planning, ENDPOINT, pages } from "./helpers/engineXScenario";
 import { COMPANIES, PEOPLE, companiesPage, peopleAnswer, peopleOfCompany, planFlow, request as b2bRequest } from "./helpers/a1World";
 import { tregResult } from "./helpers/agentFakeWorld";
+import { seedCountConfirmation } from "./helpers/countSeed";
 
 /**
  * S1 item 1.11: PLANNING CHECKPOINT AND RESUME. After each tool turn the planning state (the sources tried, the samples taken, the full inputs of every call, the skips, the descriptions read, a short working summary) is saved to planning_state.json in the mission's folder; on a
@@ -108,6 +109,8 @@ describe("a planning killed by the memory guard resumes without paying for its s
     };
     const deps: RunnerDeps = { store, client: money.client, catalog: loadTregCatalog(), driver: killedB2B, recorder: rec.recorder, commit: rec.commit, call: call as any, models: MODELS, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined };
     store.missions.set("msn_b2b", newMission({ id: "msn_b2b", user_id: USER_ID, request_text: b2bRequest, status: "planning", worker_id: "w1", lease_until: new Date(Date.now() + 60_000).toISOString() }));
+    // DT-20261205-size-one-pr (D-0468): the customer confirmed 5 companies × 2 people before this planning (the count is not this test's subject)
+    await seedCountConfirmation(store, "msn_b2b", b2bRequest, { companies: 5, per_company: 2 });
 
     // Run 1: initial attempt
     await runMissionSafely(deps, store.missions.get("msn_b2b")!);

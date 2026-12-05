@@ -11,6 +11,9 @@ import { loadTregCatalog } from "../../src/lib/treg/catalog";
 import { createFakeDriver, type FakeStep } from "../../agent/src/fakeDriver";
 import { createMemoryStore, newMission, type MemoryStore } from "../../agent/src/memoryStore";
 import { runExecution, runPlanning, type RunnerDeps } from "../../agent/src/runMission";
+import { countProofFromWords, seedCountConfirmation } from "./countSeed";
+import type { CountProof } from "../../src/lib/agentMission/countEvidence";
+import { DEFAULT_PEOPLE_PER_PARENT } from "../../src/lib/agentMission/quantity";
 import type { MissionRecord } from "../../agent/src/types";
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import type { AccountAccess } from "../../src/lib/treg/dataPolicy";
@@ -56,6 +59,8 @@ export interface ReplayInput {
   beforeChat?: (db: MemoryDb) => void;
   /** A multi-part request makes several missions in one turn: the one this replay drives (default: the turn's first). The others stay as the chat left them. */
   chooseMission?: (turn: { missionId: string; extraMissions?: Array<{ id: string; contentAr?: string }> }, db: MemoryDb) => string;
+  /** DT-20261205-size-one-pr (D-0468): the count the customer confirmed before planning (default: the count the request's own words state; null: none). Worlds whose subject is not the count. */
+  countProof?: CountProof | null;
 }
 
 export interface ReplayResult {
@@ -159,7 +164,11 @@ export async function replay(input: ReplayInput): Promise<ReplayResult> {
     for (const [k, v] of Object.entries(stored0.files)) store.files.set(k, v);
     for (const c of stored0.calls) await store.addCall(c);
     for (const e of stored0.events) await store.addEvent(missionId, { kind: e.kind, message_ar: e.message_ar, ...(e.counts ? { counts: e.counts } : {}) } as never);
-  } else await runPlanning(wire(planningDriver), store.missions.get(missionId)!);
+  } else {
+    const proof = input.countProof === undefined ? countProofFromWords(input.request) : input.countProof;
+    if (proof) await seedCountConfirmation(store, missionId, store.missions.get(missionId)!.request_text, { ...proof, ...(proof.per_company === undefined && input.countProof === undefined ? { per_company: DEFAULT_PEOPLE_PER_PARENT } : {}) });
+    await runPlanning(wire(planningDriver), store.missions.get(missionId)!);
+  }
   const planned = store.missions.get(missionId)!;
   if (planned.status !== "plan_ready" || !planned.plan) throw new Error(`planning did not end with a plan (status ${planned.status}; ${JSON.stringify(planningDriver.results.slice(-2))})`);
 
