@@ -12,6 +12,12 @@ import { NOT_ADMIN, POSTS_ENDPOINT, USER_ID, fakeRecorder, tregResult } from "./
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+/** DT-20261205-size-one-pr (CTO, surviving mutants): a plan handed STRAIGHT to the publication step (the earlier layers bypassed); null = the real module. */
+const inject = vi.hoisted(() => ({ planner: null as null | ((...a: unknown[]) => unknown), recovery: null as null | ((real: (...a: unknown[]) => Promise<unknown>, ...a: unknown[]) => unknown) }));
+vi.mock("../agent/src/llmPlanner/run", async (orig) => { const m = await orig<Record<string, unknown>>(); const real = m.runLlmPlanning as (...a: unknown[]) => unknown; return { ...m, runLlmPlanning: (...a: unknown[]) => (inject.planner ? inject.planner(...a) : real(...a)) }; });
+vi.mock("../agent/src/tools", async (orig) => { const m = await orig<Record<string, unknown>>(); const real = m.recoverCompanyPeoplePlan as (...a: unknown[]) => Promise<unknown>; return { ...m, recoverCompanyPeoplePlan: (...a: unknown[]) => (inject.recovery ? inject.recovery(real, ...a) : real(...a)) }; });
+afterEach(() => { inject.planner = null; inject.recovery = null; });
+
 /** A planning gateway whose transport is either the real TREG client over a stubbed fetch, or a queue of client results. */
 function gatewayWith(transport: { fetchAnswers?: Array<() => Response>; results?: TregCallResult[] }, priorCalls: Parameters<typeof createGateway>[0]["priorCalls"] = []) {
   const store = createMemoryStore();
@@ -1071,6 +1077,61 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
     expect(w.mission.summary_ar).toBe(COUNT_TERMINAL_COMPANY_AR);
     expect(w.runs).not.toHaveBeenCalled();
     expect(w.sent).toEqual([]);
+  });
+  /** The recovery world's real card (a company list root priced at the proven 25), for the pins that hand a changed card straight to publication. */
+  async function recoveryCard() {
+    const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH))!);
+    const deliver = choice.options.find((o: { kind: string }) => o.kind === "deliver");
+    return { first, deliver };
+  }
+  const companyRootOf = (plan: { stages: Array<{ parent_key: string | null; endpoint_id: string; planned_rows: number }> }) => plan.stages.find((s) => !s.parent_key && s.endpoint_id === TOMBA)!;
+  it("M38 pin: the recovery hands publication a card of 40 companies over the proven 25 (its own plan check bypassed) → the count question; no card, nothing held, 0 sends", async () => {
+    const { first, deliver } = await recoveryCard();
+    inject.recovery = async (real, ...a) => {
+      const out = await real(...a) as { kind: string };
+      const ctx = a[0] as { state: { proposedPlan?: { stages: Array<{ parent_key: string | null; endpoint_id: string; planned_rows: number }> } } };
+      if (ctx.state.proposedPlan) companyRootOf(ctx.state.proposedPlan).planned_rows = 40;
+      return out;
+    };
+    const after = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, steps: [], answers: {} });
+    expect(after.sent).toEqual([]);
+    expect(after.mission.status).toBe("needs_input");
+    expect(after.mission.plan ?? null).toBeNull();
+    expect(after.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    expect(Number(after.mission.reserved_points ?? 0)).toBe(0);
+    expect(after.mission.question_ar).toMatch(/شركة|شركات/);
+  });
+  describe("M45 pins: the planner's card handed straight to publication (the planner's own checks bypassed)", () => {
+    async function plannerCard(rows: number, compiled: boolean) {
+      const { first, deliver } = await recoveryCard();
+      const published = await oldPath({ store: first.store, id: first.mission.id, answer: deliver.label, steps: [], answers: {} });
+      const card = JSON.parse(JSON.stringify(published.mission.plan)) as { stages: Array<{ parent_key: string | null; endpoint_id: string; planned_rows: number }>; compiled?: unknown };
+      companyRootOf(card).planned_rows = rows;
+      if (compiled) card.compiled = { by: "compiler" }; else delete card.compiled;
+      let called = 0;
+      inject.planner = async () => { called++; return { kind: "plan", plan: card, costUsd: 0, understanding: null }; };
+      const w = await oldPath({ store: createMemoryStore(), id: "msn_planner_card", steps: [], answers: {} });
+      expect(called).toBe(1);
+      return w;
+    }
+    it("a compiled card of 40 companies over the proven 25 (never more than proven) → the count question; no card, nothing held, 0 sends", async () => {
+      const w = await plannerCard(40, true);
+      expect(w.sent).toEqual([]);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.mission.plan ?? null).toBeNull();
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+      expect(Number(w.mission.reserved_points ?? 0)).toBe(0);
+    });
+    it("D-0468 r4a: a card NOT marked by our compiler with 20 of the proven 25 → refused (fewer only on the planner's own measured card)", async () => {
+      const w = await plannerCard(20, false);
+      expect(w.mission.status).toBe("needs_input");
+      expect(w.updates.some((u) => u.status === "plan_ready")).toBe(false);
+    });
+    it("control: the same card at the proven 25 is published", async () => {
+      const w = await plannerCard(25, false);
+      expect(w.mission.status).toBe("plan_ready");
+    });
   });
   it("the recovery card with a matching proof is still published (control)", async () => {
     const first = await oldPath({ steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });

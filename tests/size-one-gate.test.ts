@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { PEOPLE_OF_COMPANY_CAPABILITIES } from "../src/lib/agentMission/childSources";
 import { companyNounOf, type CountProof } from "../src/lib/agentMission/countEvidence";
@@ -163,5 +164,55 @@ describe("people per company (D-0467) and the stamped totals (D-0468 4)", () => 
       people_of_companies: { asked: true, title_ar: "المديرين", per_company: 3, per_company_text: "", companies_text: "", contact_kinds: [] } } as unknown as Understanding;
     const g = companyCountGate(u, { words: ["عايز ١٠ شركات و٣ مديرين من كل شركة"], request: "x", ownWords: true, storedSizeSaid: null, countRequestText: "x" }, catalog);
     expect(g.kind).toBe("ask");
+  });
+});
+
+describe("A9 / M23: the gate runs AFTER the route check (a step the route moves into the company search is gated)", () => {
+  const MAPS = JSON.parse(readFileSync(new URL("./fixtures/route-card/r1-understanding-maps.json", import.meta.url), "utf8")) as Record<string, unknown>;
+  const TERMS = { kind: ["company", "business", "organization"], conditions: [{ name: "industry", synonyms: ["sector", "category", "keyword"] }, { name: "country", synonyms: ["location", "region", "nation"] }] };
+  const OFFERED = { choice: "A", why: "industry and country can be filtered", understanding_ar: "قائمة شركات.", assumptions_ar: [] };
+  function routed(understanding: Record<string, unknown>) {
+    const sends: string[] = [];
+    const model: PlannerModel = async ({ tool }) => tool.name === UNDERSTAND_TOOL ? { input: JSON.parse(JSON.stringify(understanding)), costUsd: 0.001 }
+      : tool.name === "route_terms" ? { input: TERMS, costUsd: 0 } : tool.name === "route_check" ? { input: OFFERED, costUsd: 0 } : null;
+    const deps: LlmPlannerDeps = { model, catalog, access: NOT_ADMIN, today: "2026-12-05", probe: async (id) => { sends.push(id); throw new Error("send stopped by the test"); }, readPage: async () => null, accept: acceptOf(catalog, NOT_ADMIN) };
+    return { deps, sends };
+  }
+  it("A9: «خمسة وعشرين مكتب محاسبة» on the map search, moved by the route into the company search → the count question, 0 sends", async () => {
+    const words = "عايز خمسة وعشرين مكتب محاسبة في القاهرة";
+    const w = routed(MAPS);
+    const r = await planWithLlm({ words: [words], request: words, ownWords: true, storedSizeSaid: [], countRequestText: words }, w.deps) as any;
+    expect(r.kind).toBe("question");
+    expect(r.countAsk).toBeDefined();
+    expect(w.sends).toEqual([]);
+  });
+  it("A9c control: «عايز ٢٥ شركة …» with the model's quote → no count question, handed to the company path", async () => {
+    const words = "عايز ٢٥ شركة محاسبة في القاهرة";
+    const w = routed({ ...MAPS, company_count: { value: 25, quote: "٢٥ شركة", size_text: "" } });
+    const r = await planWithLlm({ words: [words], request: words, ownWords: true, storedSizeSaid: [], countRequestText: words }, w.deps) as any;
+    expect(r.countAsk).toBeUndefined();
+    expect(r).toMatchObject({ kind: "cannot", detail: "handed_over" });
+  });
+});
+
+describe("M26: the check before a probe, reached alone (a root step the gate does not see as a company list, whose chosen tool lists companies)", () => {
+  const LIST_ID = "tomba.companies.similar";
+  const step: UnderstoodStep = { key: "domains", title_ar: "مواقع شركات البرمجيات", platform: "companies", capability: "companies.domain.find", parent: null, deliver: true,
+    count: { total: 30, per_parent: null, all: false }, search_terms: ["برمجيات"], source: { kind: "account", value: "example.com" }, topic: "برمجيات", period: null };
+  function picked(listId: string) {
+    const sends: string[] = [];
+    const model: PlannerModel = async ({ tool }) => tool.name === UNDERSTAND_TOOL ? { input: { decision: "plan", understanding_ar: "شركات.", accepts_available: false, missing: [], steps: [step] }, costUsd: 0.001 }
+      : tool.name === "tool_choice" ? { input: { options: [{ endpoint_id: listId, params: { domain: "example.com" } }] }, costUsd: 0 } : null;
+    const deps: LlmPlannerDeps = { model, catalog, access: NOT_ADMIN, today: "2026-12-05", probe: async (id) => { sends.push(id); throw new Error("send stopped by the test"); }, readPage: async () => null };
+    return { deps, sends };
+  }
+  it("the gate before the route sees no company root; the chosen company search is NOT probed: the count question, 0 sends", async () => {
+    expect(catalog.endpoints.some((e) => e.id === LIST_ID)).toBe(true);
+    const w = picked(LIST_ID);
+    const words = "عايز مواقع شركات برمجيات في مصر";
+    const r = await planWithLlm({ words: [words], request: words, ownWords: true, storedSizeSaid: [], countRequestText: words }, w.deps) as any;
+    expect(r.kind).toBe("question");
+    expect(r.countAsk).toBeDefined();
+    expect(w.sends).toEqual([]);
   });
 });

@@ -40,6 +40,12 @@ describe("the proof prices the company root and its people (A15 old path)", () =
     expect(p.per_parent_rows).toBe(3);
     expect(p.planned_rows).toBe(30);
   });
+  it("M33: words with no per-company number and a proposal of 12 people → the confirmed 3 per company prices the people (10×3 = 30, not the proposal's rows)", () => {
+    const r = validateAndPricePlan(plan([companiesStage(5), peopleStage(2, 12)]), lookupOf({ requestText: "عايز شركات برمجيات ومديريها", companyCount: 10, confirmedPerCompany: 3 }));
+    if (!r.ok) throw new Error(r.issues.join("; "));
+    const [c, p] = r.plan.stages;
+    expect([c.planned_rows, p.per_parent_rows, p.planned_rows]).toEqual([10, 3, 30]);
+  });
   it("B11: the proof binds only the company list root (a news root first keeps its own 50)", () => {
     const r = validateAndPricePlan(plan([newsStage(50), companiesStage(25)]), lookupOf({ requestText: "عايز ٥٠ خبر و٢٥ شركة", companyCount: 25 }));
     if (!r.ok) throw new Error(r.issues.join("; "));
