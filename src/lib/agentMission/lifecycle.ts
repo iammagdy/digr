@@ -5,6 +5,7 @@ import { planNeedsRequote } from "./catalogPriceGuard";
 import { carriedRevision, executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, settlementCharge } from "./price";
 import { firstSentenceAr, stagePriceInputs, type PricedPlan, notCheaperDefaultStages, pendingPaidStages, storedFreeScopeHolds, PAID_SOURCES_REQUIRED_AR } from "./plan";
 import { planStageWeights } from "./stageWeights";
+import { isSplitBasket } from "./basketShape";
 import { estimatedGroupKeys, settlementChargeByStage, stageUnitsOf, type StageCounts, type StageUnits } from "./stageUnits";
 
 /**
@@ -66,6 +67,8 @@ export async function perStageSettlementReady(client: any): Promise<boolean> {
 export async function approveMission(client: any, mission: { id: string; user_id: string; plan: PricedPlan }, options: { now?: Date; expiresInMinutes?: number; atomicMission?: { actorId: string; expectedUpdatedAt: string } } = {}): Promise<ApproveResult> {
   // a card quoted before a catalog price correction (DT-20261119-11 D7): refused before any price is recomputed, any quote made or any point reserved
   if (planNeedsRequote(mission.plan)) return fail("plan_changed");
+  // DT-20261206-split-two-stage-baskets (D-0484): a card of two or more items where one has a follow-up stage is never held as one basket (basketShape.ts), before any price or RPC
+  if (isSplitBasket(mission.plan.stages)) return fail("plan_changed");
   const price = repriceStoredPlan(mission.plan);
   const stored = mission.plan.price;
   if (price.unitPricePoints !== stored.unitPricePoints || price.reservePoints !== stored.reservePoints || price.deliveredRows !== stored.deliveredRows) return fail("plan_changed");
