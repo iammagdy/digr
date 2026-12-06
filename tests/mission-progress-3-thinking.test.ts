@@ -416,7 +416,7 @@ describe("the store seen through the card's headline (observeVisibleLines + chan
     expect(LIVE_LINE_KEY).toBe(LIVE_LINE_COUNT_KEY);
     expect(changesHeadline({ kind: "progress", message_ar: "س", counts: { [LIVE_LINE_KEY]: 1 } })).toBe(true);
     for (const e of [{ kind: "progress", message_ar: "س" }, { kind: "progress", message_ar: "س", counts: { [LIVE_LINE_KEY]: 0 } }, { kind: "system", message_ar: "س", counts: { [LIVE_LINE_KEY]: 1 } }] as MissionEventInput[]) expect(changesHeadline(e)).toBe(false);
-    const NOW = Date.parse("2026-12-05T10:00:30.000Z");
+    const NOW = Date.parse("2026-12-05T10:00:20.000Z"); // DT-20261205-sample-silence: 10 s after the events (was 20 s)
     const row = { id: "msn_v", status: "planning", question_ar: null, plan_public: null, reserved_points: null, unit_price_points: null, delivered_units: null, charged_points: null, summary_ar: null, files: null, created_at: "2026-12-05T09:59:00.000Z" } as unknown as MissionRowForCustomer;
     const ev = (id: number, message_ar: string, counts: Record<string, number> | null): EventForCustomer => ({ id, kind: "progress", message_ar, counts, created_at: "2026-12-05T10:00:10.000Z" });
     const view = (events: EventForCustomer[]) => customerMissionView({ mission: row, events, callsMade: 1, now: NOW }).currentLineAr;

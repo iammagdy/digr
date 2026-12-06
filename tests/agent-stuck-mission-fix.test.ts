@@ -523,14 +523,14 @@ describe("the customer's panel: elapsed time, progress inside the step, an hones
   });
 
   it("progress inside «بنجرب عينة صغيرة للتأكد من الجودة»: «عينة ١ من ٢» when the agent said how many stages it plans, else how many samples were tried", () => {
-    const withTotal = customerMissionView({ mission: mission({ status: "planning" }), events: [event(1, { kind: "progress", message_ar: "أجرّب العينة الأولى", counts: { stages: 2, samples: 1 } })], callsMade: 1, now: T0 + 20_000 });
+    const withTotal = customerMissionView({ mission: mission({ status: "planning" }), events: [event(1, { kind: "progress", message_ar: "أجرّب العينة الأولى", counts: { stages: 2, samples: 1 } })], callsMade: 1, now: T0 + 10_000 });
     const step = withTotal.steps.find((s) => s.titleAr === "بنجرب عينة صغيرة للتأكد من الجودة")!;
     expect(step.state).toBe("running");
     expect(step.countAr).toBe("عينة ١ من ٢");
     expect(step.ratio).toBeCloseTo(0.5, 5);
     // ROUND 26 (item 6) CHANGED: the panel's current line names the step only (the count stays in the data; the one counter on the card is the top box)
     expect(withTotal.currentLineAr).toBe("بنجرب عينة صغيرة للتأكد من الجودة");
-    const noTotal = customerMissionView({ mission: mission({ status: "planning" }), events: [event(1)], callsMade: 2, now: T0 + 20_000 });
+    const noTotal = customerMissionView({ mission: mission({ status: "planning" }), events: [event(1)], callsMade: 2, now: T0 + 10_000 });
     // ROUND 26 (item 6) CHANGED: no «جرّبنا N عينات» line in the steps panel (it was a second counter)
     expect(noTotal.steps.find((s) => s.titleAr === "بنجرب عينة صغيرة للتأكد من الجودة")!.detailAr).toBeUndefined();
     for (const v of [withTotal, noTotal]) expect(checkCustomerText([v.currentLineAr, ...v.steps.flatMap((s) => [s.titleAr, s.countAr ?? "", s.detailAr ?? ""])].join(" ")).issues).toEqual([]);
