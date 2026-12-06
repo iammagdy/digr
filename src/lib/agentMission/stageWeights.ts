@@ -1,6 +1,6 @@
 import { AGENT_JOB_POINTS_CAP } from "./constants";
 import { stagePriceInputs, type PricedPlan } from "./plan";
-import { stageWeightsOf, type StageWeight } from "./price";
+import { stageWeightsOf, type ItemPrice, type StageWeight } from "./price";
 import { estimatedGroupKeys } from "./stageUnits";
 
 /**
@@ -16,10 +16,43 @@ import { estimatedGroupKeys } from "./stageUnits";
  */
 export type StageWeights = Record<string, StageWeight>;
 
-export function planStageWeights(plan: Pick<PricedPlan, "stages" | "contact_steps"> & { price?: Pick<PricedPlan["price"], "rule"> | null }): StageWeights | null {
+export function planStageWeights(plan: Pick<PricedPlan, "stages" | "contact_steps"> & { price?: Pick<PricedPlan["price"], "rule" | "items"> | null }): StageWeights | null {
   if (!plan?.stages?.length || plan.price?.rule !== 2) return null;
   if (estimatedGroupKeys(plan.stages).size > 0) return null;
+  // AMEND-1 (P0-1): a card priced item by item settles each item at its own price
+  if (Array.isArray(plan.price.items) && plan.price.items.length > 0) return itemStageWeightsOf(plan, plan.price.items);
   return stageWeightsOf(stagePriceInputs(plan.stages, plan.contact_steps), plan.stages.map((stage) => stage.key));
+}
+
+/**
+ * DT-20261205-mixed-items AMEND-1 (P0-1): THE WEIGHTS OF A CARD PRICED ITEM BY ITEM. A delivered stage's weight is its OWN item's price per row (nano-points): the item's full charge spread over its delivered rows, split between the item's own
+ * delivered stages by that item's own weights (`stageWeightsOf` on the item alone) when it delivers two or more. With the card's one unit (the sum of the charges over the rows sold, rounded down) the settlement then charges
+ *   min( ceil(unit x D x sum(n_k x w_k) / sum(rows_k x w_k)), ceil(billed x unit), the hold, the cap )
+ * so a full delivery charges exactly the sum of the items' charges, and a short item is charged its own price for what it delivered (never more than the sum of the standalone charges of what was delivered). null: the one unit.
+ */
+export function itemStageWeightsOf(plan: Pick<PricedPlan, "stages" | "contact_steps">, items: ReadonlyArray<ItemPrice>): StageWeights | null {
+  const inputs = stagePriceInputs(plan.stages, plan.contact_steps).map(({ itemKey: _item, ...rest }) => rest);
+  const index = new Map(plan.stages.map((s, i) => [s.key, i] as const));
+  const out: StageWeights = {};
+  for (const item of items) {
+    const idx = item.stageKeys.map((k) => index.get(k));
+    if (idx.length === 0 || idx.some((i) => i === undefined)) return null;
+    const own = idx as number[];
+    const delivered = own.filter((i) => plan.stages[i].deliver && Math.floor(plan.stages[i].planned_rows) > 0);
+    if (delivered.length === 0 || !(item.maxChargePoints > 0)) return null;
+    const rel = delivered.length >= 2 ? stageWeightsOf(own.map((i) => inputs[i]), own.map((i) => plan.stages[i].key)) : null;
+    if (delivered.length >= 2 && rel === null) return null;
+    const relOf = (i: number) => (rel ? rel[plan.stages[i].key]?.w ?? 0 : 1);
+    const den = delivered.reduce((n, i) => n + Math.floor(plan.stages[i].planned_rows) * relOf(i), 0);
+    if (!(den > 0)) return null;
+    for (const i of delivered) {
+      const rows = Math.floor(plan.stages[i].planned_rows);
+      const w = Math.round((item.maxChargePoints / den) * relOf(i) * 1e9);
+      if (!Number.isSafeInteger(w) || w <= 0) return null;
+      out[plan.stages[i].key] = { w, rows };
+    }
+  }
+  return Object.keys(out).length >= 2 ? out : null;
 }
 
 /**

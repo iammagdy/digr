@@ -75,6 +75,59 @@ export function planStageIssues(stages: ReadonlyArray<PlanStageLike>, d: Capabil
   return issues;
 }
 
+/**
+ * DT-20261205-mixed-items: THE ITEMS OF THE REQUEST A PLAN LEFT OUT. A first (root) stage of the discovery that some validated capability can serve and that no stage of the plan is bound to: the plan would be a partial plan for the request
+ * (the news of «٢٥ شركة و٥٠ خبر» planned away). Pure; the plan stages are bound exactly as `planStageIssues` binds them.
+ */
+export function unplannedRootStages(stages: ReadonlyArray<PlanStageLike>, d: CapabilityDiscovery): DiscoveryStage[] {
+  return unplannedItemStages(stages, d).map((u) => u.stage);
+}
+
+/** A plan stage as the item check reads it: its rows and whether it is delivered (absent: not checked, as a bare binding). */
+export interface PlanItemStageLike extends PlanStageLike { expected_rows?: number; deliver?: boolean }
+export interface UnplannedItem { stage: DiscoveryStage; why: "missing" | "count"; planned?: number }
+
+/**
+ * DT-20261205-mixed-items AMEND-1 (P0-2): THE ITEMS A PLAN DOES NOT COVER. Every item stage of the discovery (`stage.item`, the stage that delivers an item the customer asked for, under an added parent too; the root stages when the reading
+ * marks none) that a validated source can serve must be covered by ITS OWN delivered plan stage, one plan stage per item (a news stage cannot stand for two news items), bound exactly as `planStageIssues` binds. An item with a count is
+ * covered only by a stage that plans that count (a list of companies excepted: its count is the count proof's, checked by the count gate). A bridge (places with no reviews) covers nothing. Pure.
+ */
+export function unplannedItemStages(stages: ReadonlyArray<PlanItemStageLike>, d: CapabilityDiscovery): UnplannedItem[] {
+  const marked = d.stages.some((s) => s.stage.item === true);
+  const items = d.stages.filter((s) => (marked ? s.stage.item === true : s.stage.parentKey === null) && s.eligible.length > 0);
+  if (items.length === 0) return [];
+  const bound = bindPlanStages(stages, d);
+  const itemKeys = new Set(items.map((s) => s.stage.key));
+  const short = new Map<string, number>();
+  // which plan stage may stand for which item: delivered, bound to the item's place, and planning the item's count
+  const can = new Map<string, string[]>();
+  for (const st of stages) {
+    const key = String(st?.key ?? "");
+    if (st.deliver === false) continue;
+    const list: string[] = [];
+    for (const ds of bound.get(key) ?? []) {
+      if (!itemKeys.has(ds.stage.key)) continue;
+      const counted = ds.stage.volume !== null && ds.stage.operation !== "companies.discover" && typeof st.expected_rows === "number";
+      if (counted && Math.floor(Number(st.expected_rows)) !== ds.stage.volume) { short.set(ds.stage.key, Math.floor(Number(st.expected_rows))); continue; }
+      list.push(ds.stage.key);
+    }
+    if (list.length > 0) can.set(key, list);
+  }
+  // one plan stage per item: a maximum matching (augmenting paths; a plan has a handful of stages)
+  const owner = new Map<string, string>();
+  const tryAssign = (planKey: string, seen: Set<string>): boolean => {
+    for (const item of can.get(planKey) ?? []) {
+      if (seen.has(item)) continue;
+      seen.add(item);
+      const held = owner.get(item);
+      if (held === undefined || tryAssign(held, seen)) { owner.set(item, planKey); return true; }
+    }
+    return false;
+  };
+  for (const planKey of can.keys()) tryAssign(planKey, new Set());
+  return items.filter((s) => !owner.has(s.stage.key)).map((s) => (short.has(s.stage.key) ? { stage: s, why: "count" as const, planned: short.get(s.stage.key)! } : { stage: s, why: "missing" as const }));
+}
+
 export interface CapabilitySelectionStage {
   /** The plan's stage key. */
   stage_key: string;

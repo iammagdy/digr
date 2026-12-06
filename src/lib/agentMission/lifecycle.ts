@@ -46,7 +46,8 @@ export function repriceStoredPlan(plan: PricedPlan) {
   // a plan stored before the one pricing rule (no `rule` on its price) is approved at the price it showed: the old formula; a new one is priced again with the markup and the minimum it was priced with,
   // and with the provider-free unit it was sealed with (D-0404): a plan quoted before the marker carries none and re-prices exactly as it did
   if (plan.price.rule !== 2) return legacyPriceMissionByCode(plan.stages.map((s) => ({ rows: s.planned_rows, costPerRowUsd: s.measured_cost_per_row_usd, deliver: s.deliver })));
-  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints });
+  // AMEND-1 (P0-1): a card sealed item by item re-prices item by item; a basket quote re-prices as the basket it showed
+  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints, byItems: carriedRevision(plan.price).byItems });
 }
 
 /**
@@ -63,12 +64,29 @@ export async function perStageSettlementReady(client: any): Promise<boolean> {
   }
 }
 
+/**
+ * EX-1 (P0-1): two JSON values are the same value: objects by their fields whatever their order (a field holding `undefined` is a field JSON drops), arrays element by element in order, numbers, strings,
+ * booleans and null exactly. Used where a stored (JSONB) value is compared with the one the code computes again.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  const fields = (o: object) => Object.entries(o).filter(([, v]) => v !== undefined);
+  const left = fields(a);
+  const right = new Map(fields(b));
+  return left.length === right.size && left.every(([k, v]) => right.has(k) && sameValue(v, right.get(k)));
+}
+
 export async function approveMission(client: any, mission: { id: string; user_id: string; plan: PricedPlan }, options: { now?: Date; expiresInMinutes?: number; atomicMission?: { actorId: string; expectedUpdatedAt: string } } = {}): Promise<ApproveResult> {
   // a card quoted before a catalog price correction (DT-20261119-11 D7): refused before any price is recomputed, any quote made or any point reserved
   if (planNeedsRequote(mission.plan)) return fail("plan_changed");
   const price = repriceStoredPlan(mission.plan);
   const stored = mission.plan.price;
   if (price.unitPricePoints !== stored.unitPricePoints || price.reservePoints !== stored.reservePoints || price.deliveredRows !== stored.deliveredRows) return fail("plan_changed");
+  // AMEND-1 (P0-1): each item's own price (the settlement's weights) is the one the code computes again, never a stored number nobody recomputed
+  // EX-1 (P0-1): compared BY VALUE: the stored plan is JSONB, which keeps the fields but not their order; the items and each item's stage keys keep their order
+  if (!sameValue(price.items ?? null, stored.items ?? null)) return fail("plan_changed");
   if (price.overCap || price.deliveredRows > AGENT_MAX_DELIVERED_ROWS) return fail("quote_failed");
   // THE PAID SOURCES CONSENT AND THE FREE CLAIM (DT-20261204-free-route-price A4, D-0445), before anything is held: a stage running paid without ITS OWN confirmation refuses the whole approval (P0-2), and a
   // stage stored on its free side must still be provably free in its final stored form (P0-1)

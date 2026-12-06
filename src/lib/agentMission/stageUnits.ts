@@ -43,7 +43,7 @@ export function estimatedGroupKeys(stages: ReadonlyArray<Pick<PricedStage, "key"
 }
 
 /** The two units of a plan with an estimated people stage, or null when it has none (then the one-unit settlement applies, exactly as before). Pure: derived from the stored plan, so an edit can never leave them stale. */
-export function stageUnitsOf(plan: Pick<PricedPlan, "stages" | "contact_steps"> & { price: Pick<PricedPlan["price"], "settings" | "freeSourceUnitPoints"> }, settings?: MissionPricingSettings): StageUnits | null {
+export function stageUnitsOf(plan: Pick<PricedPlan, "stages" | "contact_steps"> & { price: Pick<PricedPlan["price"], "settings" | "freeSourceUnitPoints" | "items"> }, settings?: MissionPricingSettings): StageUnits | null {
   const group = estimatedGroupKeys(plan.stages);
   if (group.size === 0) return null;
   const cfg = settings ?? plan.price.settings;
@@ -54,7 +54,7 @@ export function stageUnitsOf(plan: Pick<PricedPlan, "stages" | "contact_steps"> 
   // a plan with no people to sell, or no companies to sell, has nothing to split: it is settled by the one unit (never an error here: the approval refuses what cannot be split)
   if (np <= 0 || nc <= 0 || baseStages.length === 0) return null;
   // the sealed provider-free unit of the stored plan (D-0404) travels with it, exactly as approval re-prices it
-  const free = { freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints };
+  const free = { freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints, byItems: carriedRevision(plan.price).byItems };
   const full = priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: cfg, ...free });
   const baseOnly = priceMissionByCode(stagePriceInputs(baseStages, plan.contact_steps), { settings: cfg, ...free });
   const base = baseOnly.unitPricePoints;
