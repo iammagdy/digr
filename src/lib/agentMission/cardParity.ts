@@ -32,6 +32,7 @@ function constraintMatchesFilter(c: StageConstraint, f: StageFilter): boolean {
     case "language":
       return f.lang === c.value;
     case "period":
+      if (typeof c.value === "object" && c.value !== null && "days" in c.value) return f.days === c.value.days;
       return typeof c.value === "object" && c.value !== null && "from" in c.value && f.from === c.value.from && f.to === c.value.to;
     case "place":
       return Array.isArray(c.value) && JSON.stringify(f.values ?? []) === JSON.stringify(c.value);
@@ -53,7 +54,7 @@ export function gapsOfConstraints(
     const isChild = stage ? stage.parent_key !== null : false;
     const unitAr = stage ? unitStr(stage) : "";
     for (const c of list) {
-      if (c.level === "full") continue;
+      if (c.level === "full" || c.waived) continue;
       const cls = CLS_OF_KIND[c.kind];
       if (!cls) continue;
       gaps.push({
@@ -115,7 +116,7 @@ export function cardParityIssues(plan: PricedPlan): string[] {
     for (const [stageKey, list] of Object.entries(constraints)) {
       const stage = plan.stages.find((s) => s.key === stageKey);
       for (const c of list) {
-        if (c.level !== "full" && c.level !== "partial") continue;
+        if ((c.level !== "full" && c.level !== "partial") || c.waived) continue;
         if (!stage) {
           issues.push(`missing_stage:${stageKey}:${c.kind}`);
           continue;
@@ -138,7 +139,7 @@ export function cardParityIssues(plan: PricedPlan): string[] {
     for (const line of shownLines) {
       const matching = allStageFilters.filter((x) => x.line === line);
       if (matching.length > 0) {
-        const backed = matching.some((x) => (constraints?.[x.stageKey] ?? []).some((c) => c.level === "full" && constraintMatchesFilter(c, x.filter)));
+        const backed = matching.some((x) => (constraints?.[x.stageKey] ?? []).some((c) => c.level === "full" && !c.waived && constraintMatchesFilter(c, x.filter)));
         if (!backed) issues.push(`unbacked_condition_line:${matching[0].stageKey}:${matching[0].filter.kind}`);
       }
     }
@@ -156,7 +157,7 @@ export function cardParityIssues(plan: PricedPlan): string[] {
   // (e) compiled.conditions.<k> === true requires a full constraint of kind k on some delivered stage
   if (plan.compiled?.conditions && constraints) {
     const deliveredKeys = new Set(plan.stages.filter((s) => s.deliver).map((s) => s.key));
-    const hasFull = (kind: FilterKind) => [...deliveredKeys].some((k) => (constraints[k] ?? []).some((c) => c.kind === kind && c.level === "full"));
+    const hasFull = (kind: FilterKind) => [...deliveredKeys].some((k) => (constraints[k] ?? []).some((c) => c.kind === kind && c.level === "full" && !c.waived));
     const cond = plan.compiled.conditions;
     if (cond.period && !hasFull("period")) issues.push("unbacked_condition_flag:period");
     if (cond.language && !hasFull("language")) issues.push("unbacked_condition_flag:language");
@@ -200,7 +201,7 @@ export function sealCardParity(planIn: PricedPlan): { plan: PricedPlan; issues: 
   if (plan.compiled?.constraints) {
     const constraints = plan.compiled.constraints;
     const deliveredKeys = new Set(plan.stages.filter((s) => s.deliver).map((s) => s.key));
-    const hasFull = (kind: FilterKind) => [...deliveredKeys].some((k) => (constraints[k] ?? []).some((c) => c.kind === kind && c.level === "full"));
+    const hasFull = (kind: FilterKind) => [...deliveredKeys].some((k) => (constraints[k] ?? []).some((c) => c.kind === kind && c.level === "full" && !c.waived));
     plan = {
       ...plan,
       compiled: {

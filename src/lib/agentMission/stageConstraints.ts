@@ -1,5 +1,5 @@
-import { stageLevel, type Level, type RecipeKeys, type StageShape } from "./enforcement";
-import { findFilterFields, resolveFilters, type FilterKind, type StageFilter } from "./filters";
+import { boundLevel, mappedFieldsOf, stageLevel, type Level, type RecipeKeys, type StageShape } from "./enforcement";
+import { resolveFilters, type FilterKind, type StageFilter } from "./filters";
 import type { Gap } from "./toolInput";
 
 /**
@@ -15,9 +15,11 @@ export interface StepAsk {
 
 export interface StageConstraint {
   kind: FilterKind;
-  value: string | { from: string; to: string } | string[] | true;
+  value: string | { from: string; to: string } | { days: number } | string[] | true;
   level: Level;
   recipes: number;
+  /** D-0502 fix 4: the customer switched this condition OFF on the ready card: nothing is promised, enforced or stated as a gap for it. */
+  waived?: true;
 }
 
 type DeclaredItem = {
@@ -72,12 +74,8 @@ export function compileStageConstraints(
     });
   }
 
-  const primaryFields = findFilterFields({
-    mappedKeys: primaryKeys,
-    columnKeys: shape.columns.map((c) => c.key),
-    textColumns: shape.textColumns,
-    columnTitles: Object.fromEntries(shape.columns.map((c) => [c.key, c.title_ar])),
-  });
+  // D-0502 fix 1: the binding reads only keys the primary recipe really maps (card columns never add a key)
+  const primaryFields = mappedFieldsOf(primaryKeys, shape);
 
   const filters: StageFilter[] = [];
   const gaps: Gap[] = [];
@@ -90,13 +88,19 @@ export function compileStageConstraints(
 
     if (level !== "none") {
       const bound = resolveFilters([item.buildFilter(level)], primaryFields, "stage");
-      const first = bound.filters[0];
+      let first = bound.filters[0];
       if (bound.issues.length > 0 || !first) {
         level = "none";
-        constraint.level = "none";
       } else {
-        filters.push({ ...first, level });
+        // D-0502 fix 1: FULL only when every runnable recipe maps the exact field this one binding reads; otherwise the level drops (partial: the text check still runs)
+        level = boundLevel(item.kind, ask.language, recipes, shape, first);
+        if (level !== "none") {
+          const rebuilt = resolveFilters([item.buildFilter(level)], primaryFields, "stage").filters[0];
+          if (rebuilt) first = rebuilt;
+          filters.push({ ...first, level });
+        }
       }
+      constraint.level = level;
     }
 
     if (level !== "full") {

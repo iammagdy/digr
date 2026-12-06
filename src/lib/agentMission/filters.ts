@@ -186,6 +186,9 @@ export function governmentUnclear(filters: ReadonlyArray<StageFilter> | undefine
   return f !== undefined && governmentVerdict(mapped, f.fields ?? (f.field ? [f.field] : [])) === "unclear";
 }
 
+/** D-0502 fix 1: a bound field this row does not carry at all (absent, null, empty text). False, 0, «no» are evidence and classify the row. */
+const unclassified = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+
 /** The FIRST enabled filter that rejects a mapped item, as its reason; null when the item passes every enabled filter. */
 export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, mapped: Record<string, unknown>, ctx: FilterContext): FilterReason | null {
   if (!filters || filters.length === 0) return null;
@@ -194,12 +197,15 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
     if (!isEnabled(f)) continue;
     switch (f.kind) {
       case "exclude_replies": {
+        // D-0502 fix 1: A FULL CONDITION THAT CANNOT CLASSIFY THE ROW does not pass it: the bound flag is absent on this row (another recipe's shape, a later page without it) → excluded with the filter's reason, never delivered as compliant or billed. An explicit false/0 IS evidence.
+        if (f.level === "full" && f.field && unclassified(mapped[f.field])) return "filter_reply";
         // the source's flag AND the text itself: a reply the source did not flag (a thread, a mention in front) still starts with the handle it answers
         const isReply = (f.field ? flagIsSet(mapped[f.field]) : false) || startsWithHandle(text);
         if (isReply) return "filter_reply";
         break;
       }
       case "exclude_reposts": {
+        if (f.level === "full" && f.field && unclassified(mapped[f.field])) return "filter_repost";
         const isRepost = f.field ? flagIsSet(mapped[f.field]) : /^\s*RT\s+@/.test(text);
         if (isRepost) return "filter_repost";
         break;
@@ -209,6 +215,8 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
         if (fromField) { if (fromField !== f.lang) return "filter_language"; break; }
         if (f.require_tag === true && f.lang === "en") return "filter_language";
         const share = arabicShare(text);
+        // D-0502 fix 1: a FULL language condition needs language evidence: no usable tag and no letters to read → not delivered as compliant
+        if (share === null && f.level === "full") return "filter_language";
         // a text with no letters of its own (only a link, a mention, an emoji) has no language to reject
         if (share === null) break;
         if (f.lang === "ar" ? share < 0.5 : share > 0.5) return "filter_language";
