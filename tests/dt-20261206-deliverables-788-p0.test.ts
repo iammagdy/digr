@@ -5,6 +5,8 @@ import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { ItemStore } from "../agent/src/items/itemStore";
 import { advanceMissionDelivery } from "../agent/src/missionSettlement";
 import { runExecution, type RunnerDeps } from "../agent/src/runMission";
+import { runEngine } from "../agent/src/engine/run";
+import { RAW_PATH, type Gateway } from "../agent/src/gateway";
 import { buildMissionFiles } from "../agent/src/workbook";
 import { MARKS_KEY } from "../src/lib/agentMission/rawMarks";
 import { markFenceOf } from "../agent/src/items/fence";
@@ -242,5 +244,90 @@ describe("P0 2: a chain of committed swaps delivers the last valid spare once (r
       { t: "swap", stage: "items", out: "a", in: "extra" },
     ] as never);
     expect(await visible(w, priced(REPLY), "items")).toEqual(["s1"]);
+  });
+});
+
+
+describe("D-0498 (#788 G2 r2 P0): a LIVE swap from a fallback still shown after a historic fenced replacement is written for the slot holder (real engine child stage)", () => {
+  const OK2 = { reply: false, repost: false, lang: "ar", langCode: "ar", inPeriod: true, named: null };
+  const BAD2 = { ...OK2, reply: true };
+  const postRow = (id: string, reply: boolean) => ({ id, name: reply ? "رد" : `منشور ${id}`, is_reply: reply, is_repost: false, lang: "ar", created: "2026-11-15T10:00:00Z", [MARKS_KEY]: reply ? BAD2 : OK2 });
+  /** posts (root, no replies) → comments (one per post, read by the engine; a post the source gives no comment is replaced by a spare) */
+  const enginePlan = (): PricedPlan => {
+    const p = tree(REPLY);
+    const [posts, comments] = p.stages;
+    const engine = { endpoint_id: "fx.comments", params: {}, cursor_param: "cursor", map_code: "return inputs.page", map_file_id: "page", parent_binding: { from: "id", param: "post_id" } };
+    return { ...p, stages: [posts, { ...comments, planned_rows: 1, expected_rows: 1, per_parent_rows: 1, endpoint_id: "fx.comments", engine } as unknown as PricedStage] };
+  };
+  /** the older worker: A accepted, B (a reply) and C kept out at the target; A's and B's comment streams ended empty; it swapped A → B, then stopped */
+  async function history(w: Awaited<ReturnType<typeof world>>, extra: unknown[] = []) {
+    const old = await ItemStore.open(w.store, MISSION);
+    const page = (parent: string) => ({ t: "page", stage: "comments", stream: `p:${parent}`, call_id: null, cursor_in: null, cursor_next: null, has_more: false, ended: true, rows_in_page: 0 });
+    await old.commit([
+      { t: "item", stage: "posts", id: "a", state: "accepted", by: "rule", row: postRow("a", false) },
+      { t: "item", stage: "posts", id: "b", state: "excluded", reason: "target_reached", row: postRow("b", true) },
+      { t: "item", stage: "posts", id: "c", state: "excluded", reason: "target_reached", row: postRow("c", false) },
+      page("a"),
+      { t: "swap", stage: "posts", out: "a", in: "b" },
+      page("b"),
+      ...extra,
+    ] as never);
+  }
+  /** the resumed engine reads ONLY the comments stage; the source gives C one comment and nothing for any other post */
+  async function resumeEngine(w: Awaited<ReturnType<typeof world>>, plan: PricedPlan) {
+    const items = await ItemStore.open(w.store, MISSION, { fence: markFenceOf(plan) });
+    const seen: Array<{ post: string; cAccepted: boolean }> = [];
+    let seq = 0;
+    const gateway = {
+      async tregCall(input: { endpoint_id?: unknown; params?: unknown }) {
+        const post = String((input.params as Record<string, unknown>)?.post_id ?? "");
+        seen.push({ post, cAccepted: items.acceptedRows("posts").some((r) => String(r.id) === "c") });
+        const rows = post === "c" ? [{ id: "comment-c", name: "تعليق على ج" }] : [];
+        const callId = `call_${String((seq += 1)).padStart(4, "0")}`;
+        await w.store.putFile(MISSION, RAW_PATH(callId), JSON.stringify(rows), "application/json");
+        return { ok: true as const, call_id: callId, http_status: 200, rows_in_page: rows.length, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: "" };
+      },
+    } as unknown as Gateway;
+    const outcome = await runEngine({ items, store: w.store, plan, missionId: MISSION, gateway, sandbox: async (_c, inputs) => ({ ok: true, resultJson: JSON.stringify(Object.values(inputs)[0]), logs: [] }), addEvent: async () => undefined, now: () => START, deadlineMs: START + 3_600_000, sleep: async () => undefined, onlyStages: new Set(["comments"]) });
+    return { outcome, items, seen };
+  }
+
+  it("MUST-PASS (HoCR regression): C is accepted before its comment is read, the swap is written B → C, the reopened log holds C and its comment -> 2 rows, 600 charged, 400 released", async () => {
+    const plan = enginePlan();
+    const w = await world(tree(REPLY));
+    await history(w);
+    const { outcome, items, seen } = await resumeEngine(w, plan);
+    expect(seen.filter((x) => x.post === "c")).toEqual([{ post: "c", cAccepted: true }]);
+    expect(outcome.stops.comments).not.toBe("internal_error");
+    expect(items.acceptedRows("posts").map((r) => String(r.id))).toEqual(["c"]);
+    expect(items.acceptedRows("comments").map((r) => String(r.id))).toEqual(["comment-c"]);
+    // the log as written: the live swap names the slot holder B, never the shown fallback A
+    const segments = (await w.store.listFiles(MISSION, "items")).map((f) => f.name);
+    const written: Array<{ out: string; in: string }> = [];
+    for (const f of segments) { const body = JSON.parse(String(await w.store.getFile(MISSION, f))); for (const op of body.ops ?? []) if (op.t === "swap") written.push({ out: op.out, in: op.in }); }
+    expect(written).toEqual([{ out: "a", in: "b" }, { out: "b", in: "c" }]);
+    // reopened (fenced and unfenced) readers agree
+    expect(await visible(w, tree(REPLY), "posts")).toEqual(["c"]);
+    expect(await visible(w, tree(REPLY), "comments")).toEqual(["comment-c"]);
+    expect((await ItemStore.open(w.store, MISSION)).acceptedRows("posts").map((r) => String(r.id))).toEqual(["c"]);
+    // the ordinary worker delivery from the reopened log, fake settlement
+    await runExecution(w.deps(finish()), w.record());
+    expect(await settled(w)).toEqual({ units: 2, charged: 600, released: 400, rows: 2 });
+  });
+
+  it("COUNTER an OLD duplicate A → C in the replayed log does not refill the slot (history-only check on replay): A stays shown, C stays out", async () => {
+    const w = await world(tree(REPLY));
+    await history(w, [{ t: "swap", stage: "posts", out: "a", in: "c" }]);
+    expect(await visible(w, tree(REPLY), "posts")).toEqual(["a"]);
+    const log = await ItemStore.open(w.store, MISSION, { fence: markFenceOf(tree(REPLY)) });
+    expect(log.item("posts", "c")?.state).toBe("excluded");
+  });
+
+  it("COUNTER a live swap with NO fence is stored exactly as given (no resolution without a fence)", async () => {
+    const w = await world(tree([]));
+    await history(w);
+    const live = await ItemStore.open(w.store, MISSION);
+    await live.commit([{ t: "swap", stage: "posts", out: "b", in: "c" }] as never);
+    expect(live.acceptedRows("posts").map((r) => String(r.id))).toEqual(["c"]);
   });
 });

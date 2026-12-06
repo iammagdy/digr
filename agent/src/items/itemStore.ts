@@ -189,6 +189,8 @@ export type SavedRowFence = ((stageKey: string, row: Row) => ItemReason | null) 
 const slotHolder = new WeakSet<object>();
 const fenced = new WeakSet<object>();
 const fallbackOf = new WeakMap<object, StoredItem>();
+/** D-0498 (#788 G2 r2 P0): the reverse of `fallbackOf`: for a row shown as a fallback, the fenced slot holder it is shown for (a live swap naming the shown row is written for the holder: `liveSwapOf`). */
+const holderOfShown = new WeakMap<object, StoredItem>();
 
 function swapOut(it: StoredItem): void { it.state = "excluded"; it.reason = "target_reached"; delete it.by; delete it.basis; }
 
@@ -204,11 +206,12 @@ function applyFenced(logs: Map<string, StageLog>, op: Op, fence: SavedRowFence |
     // what was shown for the outgoing slot: the outgoing row itself when visible, else the fallback still shown for it
     const shown = out.state === "accepted" ? out : fallbackOf.get(out);
     fallbackOf.delete(out);
+    if (shown) holderOfShown.delete(shown);
     const why = fence(inn.stage, inn.row);
     if (why !== null) {
       // a fenced spare is never shown: it holds the slot in history only (its visible state stays «kept out at the target», as before); the row shown so far stays shown as its fallback
       fenced.add(inn);
-      if (shown) fallbackOf.set(inn, shown);
+      if (shown) { fallbackOf.set(inn, shown); holderOfShown.set(shown, inn); }
       return;
     }
     inn.state = "accepted"; inn.by = "rule"; delete inn.reason; delete inn.basis;
@@ -224,6 +227,19 @@ function applyFenced(logs: Map<string, StageLog>, op: Op, fence: SavedRowFence |
   if (why === null) return;
   it.state = "excluded"; it.reason = why; delete it.by; delete it.basis;
   fenced.add(it);
+}
+
+/**
+ * D-0498 (#788 G2 r2 P0): A LIVE SWAP IS WRITTEN FOR THE SLOT'S HISTORIC HOLDER. The resumed engine swaps the parent it SEES; when that row is the fallback still shown for a fenced slot holder
+ * (history A → fenced B keeps A visible), the swap it writes is resolved to the holder before it is stored (A → C is written B → C), and the same op is applied to memory, so the log as written, a reopened
+ * reader and an unfenced reader all bring C in. Only `ItemStore.commit` (a live write) resolves; a replayed old op keeps the history-only check, so an old duplicate A → C never refills a slot.
+ */
+function liveSwapOf(logs: Map<string, StageLog>, op: Op): Op {
+  if (op.t !== "swap") return op;
+  const out = logs.get(op.stage)?.items.get(op.out);
+  if (!out || slotHolder.has(out)) return op;
+  const holder = holderOfShown.get(out);
+  return holder ? { ...op, out: holder.id } : op;
 }
 
 /**
@@ -398,8 +414,10 @@ export class ItemStore {
   }
 
   /** Appends ONE segment holding `ops` (create-only, retried, idempotent by its path), then applies them to memory. Throws when the segment cannot be stored: memory is then unchanged and nothing was lost. */
-  async commit(ops: Op[]): Promise<void> {
-    if (ops.length === 0) return;
+  async commit(input: Op[]): Promise<void> {
+    if (input.length === 0) return;
+    // D-0498: a live swap that names a fallback shown for a fenced slot holder is written for the holder (the same ops are stored and applied)
+    const ops = this.fence ? input.map((op) => liveSwapOf(this.logs, op)) : input;
     const seq = this.seq + 1;
     const path = segName(seq, this.writerId);
     const body = JSON.stringify({ v: 1, seq, writer: this.writerId, at: new Date().toISOString(), ops } satisfies Segment);
