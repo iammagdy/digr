@@ -70,6 +70,8 @@ import { CLARIFY_OPTIONS_AR, CLARIFY_QUESTION_AR, PLATFORM_OPTIONS_AR, PLATFORM_
 import { askedTextOf, buildRequestContract, platformsNamedIn } from "../../src/lib/agentMission/requestContract";
 import { briefNumbersAr, objectivesIssue, validateBrief, type ResearchBrief } from "../../src/lib/agentMission/researchBrief";
 import { decideTurn } from "../../src/lib/agentMission/conversationModel";
+import { getChatModel, type ChatModelCall } from "../../src/lib/agentMission/chatModel";
+import { LLM_CAP_REFUSAL_FILE, withLlmDailyMeter, type LlmCapRun, type LlmDailyMeter, type LlmDailyMeterFactory } from "./llmDailyMeter";
 import { readSemanticNormalizationFlag } from "../../src/lib/agentMission/semantic/flag";
 import { sealFinalPrice } from "../../src/lib/agentMission/finalPrice";
 import { accountIsTest, anyRedesignFlag, fallbackStageOf, redesignStagesOf } from "./redesign";
@@ -101,7 +103,7 @@ import { cardsWithDiscovery, chainCheckerFor, discoveryActive, modelSelector } f
 import { promisedTotalOf } from "../../src/lib/agentMission/promisedNumbers";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";
 import { publicPlanOf } from "../../src/lib/agentMission/overLimit";
-import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, llmPlannerOn, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
+import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
 import { workerCountAsk, type Understanding } from "./llmPlanner/planner";
@@ -192,6 +194,12 @@ export interface RunnerDeps {
    * gateway, model run or review changes at all. Present: every TREG and web call reserves its bound and every model request goes through the model gate.
    */
   spendGate?: WorkerSpendGate;
+  /** DT-20261206-unified-llm-cap (D-0492): the daily model cap's meter of each run (main.ts). Absent (tests that do not ask for it): nothing is metered or refused. */
+  llmDailyMeter?: LlmDailyMeterFactory;
+  /** The conversation model `decideTurn` uses in the worker (the meter puts its metered call here); absent: the chat's own transport. */
+  chatModel?: ChatModelCall;
+  /** The cap refusal of THIS claimed run, shared with the outer recovery (runMissionSafely). */
+  llmCapRun?: LlmCapRun;
 }
 
 /** ROUND 62: the model gate of one model run of this mission (every planning turn, every execution round); nothing when the gate is off. */
@@ -298,7 +306,7 @@ async function missionObjectivesBrief(
           numbersAr: briefNumbersAr({ customerTurns: [mission.request_text, mission.answer_text], prior: brief }),
           ...(options.capabilityLines && options.capabilityLines.length > 0 ? { capabilityLines: options.capabilityLines } : {}),
         },
-      }).catch(() => null);
+      }, deps.chatModel ?? getChatModel()).catch(() => null);
       if (refined?.brief?.ok) {
         const checked = validateBrief(refined.brief.brief, {
           customerTurns: [mission.request_text, mission.answer_text],
@@ -690,6 +698,50 @@ async function requeue(deps: RunnerDeps, mission: MissionRecord, status: "queued
  * DT-20261206-split-two-stage-baskets (D-0483, D-0484): THE ONE GATE before every card this worker publishes. A card of two or more items where one item has a follow-up stage (or a malformed
  * stage graph) is never shown: the run ends honestly, `plan` cleared, nothing held (basketShape.ts). True when it ended the run.
  */
+/** The planning's honest end when the daily model cap refused it (Designer-confirmed text; the same words as the planner's own failure). */
+export const PLANNING_CAP_AR = "تعذّر تجهيز الخطة الآن ولم يُخصم منك شيء. ابعت طلبك تاني بعد شوية.";
+
+/** DT-20261206-unified-llm-cap: the planning ends honestly after a cap refusal: unserved, no card, no question, nothing held. */
+async function llmCapEnds(deps: RunnerDeps, mission: MissionRecord, base: Record<string, unknown>): Promise<void> {
+  deps.log?.(`llm_cap_refused ${mission.id}`);
+  await deps.store.updateMission(mission.id, { ...base, ...clear, status: "unserved", plan: null, question_ar: null, summary_ar: PLANNING_CAP_AR });
+  await deps.store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR });
+  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+}
+
+/**
+ * The refusal marker of this mission: "present", "absent" (the storage said the object does not exist), or "unreadable" (two reads failed). HoCR v3 r2 P0 2:
+ * an unreadable marker is NOT absent: the caller ends the planning honestly (fail closed), it never requeues.
+ */
+async function readCapMarker(store: AgentStore, missionId: string): Promise<"present" | "absent" | "unreadable"> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return (await store.getFile(missionId, LLM_CAP_REFUSAL_FILE)) !== null ? "present" : "absent";
+    } catch { /* one more read */ }
+  }
+  return "unreadable";
+}
+
+/** The planning meter and its fence for one run (null without a factory: tests and tools that do not ask for it). */
+function planningMeterOf(deps: RunnerDeps, mission: MissionRecord): { deps: RunnerDeps; meter: LlmDailyMeter | null; run: LlmCapRun } {
+  const run = deps.llmCapRun ?? { refused: false };
+  if (!deps.llmDailyMeter) return { deps: { ...deps, llmCapRun: run }, meter: null, run };
+  const outer = deps;
+  const meter = deps.llmDailyMeter({ missionId: mission.id, userId: mission.user_id, phase: "planning", store: deps.store, run });
+  const wrapped = withLlmDailyMeter({ ...deps, llmCapRun: run }, meter, {
+    plannerModelName: LLM_PLANNER_MODEL,
+    defaultChatModel: getChatModel,
+    capEnd: {
+      summaryAr: PLANNING_CAP_AR,
+      afterFirst: async () => {
+        await outer.store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR });
+        await tell(outer, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+      },
+    },
+  });
+  return { deps: wrapped, meter, run };
+}
+
 async function splitBasketEnds(deps: RunnerDeps, mission: MissionRecord, plan: PricedPlan, base: Record<string, unknown>): Promise<boolean> {
   if (!isSplitBasket(plan.stages)) return false;
   deps.log?.(`split_basket ${mission.id} stages=${plan.stages.length}`);
@@ -914,7 +966,22 @@ const planHasCompanyPeople = (plan: { stages: ReadonlyArray<{ key: string; paren
 export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
   // ROUND 62: with the spend gate on, this mission's direct model requests (review.ts) are gated; off: deps unchanged
   deps = withMissionSpendGate(deps, mission.id);
+  // DT-20261206-unified-llm-cap (D-0492): every model call of this planning is metered and admitted against the daily cap; the store is fenced (a refused run publishes nothing)
+  const planningMeter = planningMeterOf(deps, mission);
+  deps = planningMeter.deps;
+  const capRun = planningMeter.run;
   const { store } = deps;
+  if (planningMeter.meter) {
+    // a refusal is honoured on EVERY start (a reclaim too, whatever the cap reads now); an unreadable marker fails closed (HoCR v3 r2 P0 2): honest end, never requeued
+    const marker = await readCapMarker(store, mission.id);
+    if (marker !== "absent") {
+      if (marker === "unreadable") await planningMeter.meter.markRefused();
+      else capRun.refused = true;
+      await llmCapEnds(deps, mission, {});
+      return;
+    }
+    if (!(await planningMeter.meter.allows())) { await llmCapEnds(deps, mission, {}); return; }
+  }
   const model = deps.models.planning;
   // a mission whose planning has started too many times (it keeps failing or keeps killing its worker) ends honestly instead of looping
   const started = await updateRunState(store, mission.id, (r) => ({ ...r, planningStarts: r.planningStarts + 1 }), deps.log);
@@ -1040,6 +1107,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       return;
     }
     const llmUsd = Number((llmBefore + r.costUsd).toFixed(6));
+    if (capRun.refused) { await llmCapEnds(deps, mission, { planning_llm_usd: llmUsd }); return; }
     deps.log?.(`llm_planner ${mission.id} kind=${r.kind}${r.kind === "cannot" ? ` detail=${r.detail}` : ""} usd=${r.costUsd.toFixed(4)}`);
     plannerRan = true;
     if (r.understanding) {
@@ -1183,6 +1251,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     const objectiveResult = plannerOnActive
       ? null
       : await missionObjectivesBrief(deps, mission, initialRunState, { capabilityLines: chatCapabilityLines(registry), semantic });
+    if (capRun.refused) { await llmCapEnds(deps, mission, {}); return; }
     const objectiveBriefRaw = objectiveResult?.brief ?? null;
     const objectiveBrief =
       forceCompaniesOnly && objectiveBriefRaw?.objectives && objectiveBriefRaw.objectives.some((o) => o.operation !== "people.discover")
@@ -1426,7 +1495,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // P0 (15 Nov 2026): «without repeating what was delivered»: the identities of what the conversation's earlier missions delivered (verified as this customer's), read BEFORE the plan is built so a planning sample never
   // chooses or counts one of them; a read that fails throws (the existing error path retries the planning): the customer's requirement is never silently dropped
   const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) });
-  const compiled = compiledActive ? await planByCompiler({ mission, gateway, store, catalog: deps.catalog, pricingSettings, ...(priorDelivery && priorDelivery.items > 0 ? { delivered: priorDeliveryMatcherOf(priorDelivery) } : {}), ...(discovered ? { cards: discovered.cards, chainIssues: chainCheckerFor(deps.catalog, access), discoveryRejected: discovered.rejected.map((r) => ({ endpointId: r.endpointId, reason: r.reason })), ...(selectCapability ? { selectCapability } : {}) } : {}), nowMs: planningNow, priorCalls: calls, ...(askEdits.length > 0 ? { askEdits } : {}), ...(stage2Questions ? { questionCards: true, ...(topicRelation ? { topicRelation } : {}) } : {}), ...(understand ? { understand } : {}), ...(occurrence ? { occurrence } : {}), ...(redesign.isTest ? { catalogOnly: true } : {}), askCount: true, choices, questionsAsked: prior?.questionsAsked ?? 0, answerIsChoice, ...(semantic ? { semantic: true } : {}), ...(deps.reviewCall ? { judge: planningJudge(deps.reviewCall, `${mission.request_text}${mission.answer_text ? ` — ${mission.answer_text}` : ""}`, { answer: mission.answer_text }), variants: topicVariants(deps.reviewCall), spec: () => missionResearchSpec(deps, store, mission) } : {}) }) : null;
+  const compiled = compiledActive ? await planByCompiler({ mission, gateway, store, catalog: deps.catalog, pricingSettings, halted: () => capRun.refused, ...(priorDelivery && priorDelivery.items > 0 ? { delivered: priorDeliveryMatcherOf(priorDelivery) } : {}), ...(discovered ? { cards: discovered.cards, chainIssues: chainCheckerFor(deps.catalog, access), discoveryRejected: discovered.rejected.map((r) => ({ endpointId: r.endpointId, reason: r.reason })), ...(selectCapability ? { selectCapability } : {}) } : {}), nowMs: planningNow, priorCalls: calls, ...(askEdits.length > 0 ? { askEdits } : {}), ...(stage2Questions ? { questionCards: true, ...(topicRelation ? { topicRelation } : {}) } : {}), ...(understand ? { understand } : {}), ...(occurrence ? { occurrence } : {}), ...(redesign.isTest ? { catalogOnly: true } : {}), askCount: true, choices, questionsAsked: prior?.questionsAsked ?? 0, answerIsChoice, ...(semantic ? { semantic: true } : {}), ...(deps.reviewCall ? { judge: planningJudge(deps.reviewCall, `${mission.request_text}${mission.answer_text ? ` — ${mission.answer_text}` : ""}`, { answer: mission.answer_text }), variants: topicVariants(deps.reviewCall), spec: () => missionResearchSpec(deps, store, mission) } : {}) }) : null;
+  if (capRun.refused) { await llmCapEnds(deps, mission, compiled?.llmCostUsd ? { planning_llm_usd: Number((Number((await store.getMission(mission.id))?.planning_llm_usd ?? mission.planning_llm_usd ?? 0) + compiled.llmCostUsd).toFixed(6)) } : {}); return; }
   // THE QUESTION BEFORE APPROVAL (live round 7): no video of the two pages read is about the topic; the plan is not made, the customer chooses (the same needs_input card as the topic question)
   if (compiled?.kind === "question") {
     // every question card counts toward the three a request may have; a count or comments question also waits for its answer
@@ -1474,6 +1544,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   }
   const llm = Number(llmBase + output.llmCostUsd);
   const base = { planning_llm_usd: Number(llm.toFixed(6)), ...clear };
+  if (capRun.refused) { await llmCapEnds(deps, mission, { planning_llm_usd: base.planning_llm_usd }); return; }
   // Gate 2 r2 P0-3: a count_unconfirmed stop wins over everything: no kept size fallback, no requeue, no recovery, no card; the count question at once, nothing held
   if (state.countStopped) {
     await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: Boolean(understoodPeople), proof: countProof, reason: "count_stop" }, { planning_llm_usd: base.planning_llm_usd });
@@ -1677,6 +1748,8 @@ export function continuationPrompt(mission: MissionRecord, plan: PricedPlan, cal
 export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
   // ROUND 62: with the spend gate on, this mission's direct model requests (review.ts) are gated; off: deps unchanged
   deps = withMissionSpendGate(deps, mission.id);
+  // DT-20261206-unified-llm-cap (D-0492, Q1 = A): execution is RECORDED only, never refused (a mission that holds a reserve runs as approved)
+  if (deps.llmDailyMeter) deps = withLlmDailyMeter(deps, deps.llmDailyMeter({ missionId: mission.id, userId: mission.user_id, phase: "execution", store: deps.store, run: deps.llmCapRun ?? { refused: false } }), { plannerModelName: LLM_PLANNER_MODEL, defaultChatModel: getChatModel });
   const { store } = deps;
   const model = deps.models.execution;
   const plan = mission.plan;
@@ -2309,6 +2382,13 @@ export async function recoverFromError(deps: RunnerDeps, mission: MissionRecord,
     const fresh = (await store.getMission(mission.id)) ?? mission;
     if (fresh.status !== "planning" && fresh.status !== "executing") return; // the run had already moved it on: nothing is left leased
     if (fresh.status === "planning") {
+      // DT-20261206-unified-llm-cap: a planning the daily cap refused is never put back in the queue: the honest end (nothing was held)
+      if (deps.llmCapRun?.refused) {
+        await deps.store.updateMission(fresh.id, { ...clear, status: "unserved", plan: null, question_ar: null, summary_ar: PLANNING_CAP_AR, error: message });
+        await deps.store.addEvent(fresh.id, { kind: "result", message_ar: PLANNING_CAP_AR });
+        await tell(deps, fresh, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+        return;
+      }
       if (await requeue(deps, fresh, "queued", { error: message }, "error")) return;
       await endPlanningUnserved(deps, fresh, message);
       return;
@@ -2330,6 +2410,8 @@ export async function recoverFromError(deps: RunnerDeps, mission: MissionRecord,
  * state (recoverFromError). Never throws.
  */
 export async function runMissionSafely(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
+  // DT-20261206-unified-llm-cap: the cap refusal of this run reaches the recovery below too (a refused planning is never requeued)
+  deps = { ...deps, llmCapRun: deps.llmCapRun ?? { refused: false } };
   try {
     if (mission.status === "planning") await runPlanning(deps, mission);
     else if (mission.status === "executing") await runExecution(deps, mission);

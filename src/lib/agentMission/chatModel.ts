@@ -40,6 +40,23 @@ export interface ChatModelDeps {
   model?: string;
 }
 
+/**
+ * S2 (DT-20261206-unified-llm-cap): builds the exact Anthropic Messages request bodies
+ * `callClaudeChatWith` sends across its up to 3 attempts (thinking off, 400 fallback without thinking, transient retry with thinking off).
+ */
+export function chatRequestBodies(input: ChatModelInput, model: string = chatModelName()): Array<Record<string, unknown>> {
+  const m = model.trim();
+  const maxTokens = Math.min(CHAT_MODEL_BRIEF_MAX_TOKENS, Math.max(1, Math.floor(input.maxTokens)));
+  const build = (withThinkingOff: boolean): Record<string, unknown> => ({
+    model: m,
+    max_tokens: maxTokens,
+    ...(withThinkingOff ? { thinking: { type: "disabled" } } : {}),
+    system: input.system,
+    messages: input.messages,
+  });
+  return [build(true), build(false), build(true)];
+}
+
 /** The request, with its dependencies named so a test can fake the network and the key (nothing in the product passes them). */
 export async function callClaudeChatWith(input: ChatModelInput, deps: ChatModelDeps = {}): Promise<ChatModelResult> {
   const fail = (failure: string): ChatModelResult => ({ ok: false, failure });
@@ -50,21 +67,21 @@ export async function callClaudeChatWith(input: ChatModelInput, deps: ChatModelD
   try {
     const key = await (deps.resolveKey ?? (async () => (await resolveProviderKey("anthropic")).key))();
     if (!key) return fail("no_key");
-    const model = (deps.model ?? chatModelName()).trim();
-    const send = (withThinkingOff: boolean) => (deps.fetchImpl ?? fetch)("https://api.anthropic.com/v1/messages", {
+    const bodies = chatRequestBodies(input, deps.model ?? chatModelName());
+    const send = (payload: Record<string, unknown>) => (deps.fetchImpl ?? fetch)("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       signal: controller.signal,
-      body: JSON.stringify({ model, max_tokens: Math.min(CHAT_MODEL_BRIEF_MAX_TOKENS, Math.max(1, Math.floor(input.maxTokens))), ...(withThinkingOff ? { thinking: { type: "disabled" } } : {}), system: input.system, messages: input.messages }),
+      body: JSON.stringify(payload),
     });
-    let response = await send(true);
+    let response = await send(bodies[0]);
     // the API refused the request while it carried the thinking parameter: the SAME request once more without it (as the product's other short calls do)
-    if (!response.ok && response.status === 400) response = await send(false);
+    if (!response.ok && response.status === 400) response = await send(bodies[1]);
     // ROUND 57: ONE more attempt after a short pause when the API was momentarily unavailable (13 Nov: 5 of 9 turns of a customer's conversation ended «http_503» and were answered by the keyword rules). The same timer bounds both
     // attempts, so the turn never waits longer than before.
     if (!response.ok && TRANSIENT_STATUSES.has(response.status) && !controller.signal.aborted) {
       await new Promise((r) => setTimeout(r, Math.max(0, deps.retryDelayMs ?? TRANSIENT_RETRY_DELAY_MS)));
-      if (!controller.signal.aborted) response = await send(true);
+      if (!controller.signal.aborted) response = await send(bodies[2]);
     }
     if (!response.ok) return fail(`http_${response.status}`);
     const data: any = await response.json();
