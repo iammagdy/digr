@@ -1,5 +1,5 @@
 import { TablesDB, Query } from "./dbCompat";
-import { resolveProviderLimits } from "../../lib/server/providerLimits";
+import { resolveProviderLimits, resolveProviderLimitsStrict } from "../../lib/server/providerLimits";
 
 export interface RateLimitConfig {
   /** Per-account burst protection: max USER messages per minute. No daily quota. */
@@ -34,13 +34,16 @@ function configuredCap(name: string, fallback: number): number {
   return Number.isFinite(configured) && configured >= 0 ? configured : fallback;
 }
 
+/** The customer's line when the daily model cap is reached (chat, research approval): honest and generic, never limits, quotas or "tomorrow". */
+export const SPEND_CAP_REASON_AR = "المساعد مشغول الآن، حاول بعد قليل.";
+
 function spendCapResult(): RateLimitCheckResult {
   return {
     allowed: false,
     statusCode: 503,
     type: "global_spend_cap",
     // Honest and generic: never mention limits, quotas, or "tomorrow".
-    reasonAr: "المساعد مشغول الآن، حاول بعد قليل.",
+    reasonAr: SPEND_CAP_REASON_AR,
   };
 }
 
@@ -229,12 +232,31 @@ export interface SpendCapOptions {
   now?: number;
 }
 
-export async function checkGlobalDailySpendCap(
-  tables: any,
-  config: RateLimitConfig = DEFAULT_RATE_LIMITS,
-  options: SpendCapOptions = {},
-): Promise<RateLimitCheckResult> {
-  let configuredLimit = config.globalDailySpendCapUsd;
+export interface LlmDailyCapState {
+  allowed: boolean;
+  totalUsd: number;
+  capUsd: number;
+}
+
+export interface LlmDailyCapOptions extends SpendCapOptions {
+  /**
+   * DT-20261206-unified-llm-cap (D-0492): the reader of a decision that must FAIL CLOSED (the worker's new planning, a research approval): the cap from the
+   * strict resolver (a settings read error throws), the day's sum read fresh (no cached sum, and nothing is written to the chat's cache). Off: the chat's reader.
+   */
+  strict?: boolean;
+  config?: RateLimitConfig;
+}
+
+/** THE one daily model-spend read: the day's `llm_usage` sum against the cap; `allowed` is `totalUsd < capUsd`. Any read error throws. */
+export async function llmDailyCapState(tables: any, options: LlmDailyCapOptions = {}): Promise<LlmDailyCapState> {
+  const configuredLimit = (options.config ?? DEFAULT_RATE_LIMITS).globalDailySpendCapUsd;
+  if (options.strict) {
+    if (!tables || typeof tables.from !== "function") throw new Error("llm_daily_cap_no_client");
+    const resolved = await resolveProviderLimitsStrict(tables);
+    const capUsd = resolved.source === "default" ? configuredCap("LLM_DAILY_SPEND_CAP_USD", configuredLimit) : resolved.limits.llmDailyUsd;
+    const totalUsd = await sumTodayLlmCostSupabase(tables, utcStartOfDay());
+    return { allowed: totalUsd < capUsd, totalUsd, capUsd };
+  }
 
   let cap: number;
   if (tables && typeof tables.from === "function") {
@@ -265,7 +287,16 @@ export async function checkGlobalDailySpendCap(
     totalCostUsd = await sumDailyUsageCost(tables);
   }
 
-  return totalCostUsd >= cap ? spendCapResult() : { allowed: true };
+  return { allowed: !(totalCostUsd >= cap), totalUsd: totalCostUsd, capUsd: cap };
+}
+
+export async function checkGlobalDailySpendCap(
+  tables: any,
+  config: RateLimitConfig = DEFAULT_RATE_LIMITS,
+  options: SpendCapOptions = {},
+): Promise<RateLimitCheckResult> {
+  const state = await llmDailyCapState(tables, { ...options, config });
+  return state.allowed ? { allowed: true } : spendCapResult();
 }
 
 /** Check an individual conversation context token cap. */

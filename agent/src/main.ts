@@ -25,6 +25,7 @@ import { anthropicPlannerModel } from "./llmPlanner/model";
 import { LLM_PLANNER_MODEL } from "./llmPlanner/run";
 import { anthropicReviewCall } from "./review";
 import { createSdkDriver } from "./sdkRuntime";
+import { createLlmDailyMeterFactory } from "./llmDailyMeter";
 import { abortActiveRuns, abortRunsOf } from "./sessions";
 import { ownedStore, type OwnedStore } from "./ownership";
 import { createSupabaseStore } from "./supabaseStore";
@@ -77,6 +78,7 @@ async function main() {
   const log = (line: string) => console.log(`[agent] ${line}`);
   // ROUND 62: the hard spend gate. DIGER_SPEND_GATE unset (production today): null, and nothing below changes. Observe is measurement only, NOT enforcement.
   const spendGate = workerSpendGateFromEnv(process.env, client, log);
+  const llmDailyMeter = createLlmDailyMeterFactory(client, { log });
 
   let models = resolveModels(process.env, {});
   const refreshModels = async () => { models = resolveModels(process.env, await store.readSettings().catch(() => ({}))); };
@@ -125,6 +127,8 @@ async function main() {
     log,
     // ROUND 62: present only when DIGER_SPEND_GATE is set (observe or enforce); each run then gates its gateways, its model runs and its review requests per mission
     ...(spendGate ? { spendGate } : {}),
+    // DT-20261206-unified-llm-cap (D-0492): every model call of every run is recorded in llm_usage (the one counter the chat's cap reads); new planning is admitted against the daily cap
+    llmDailyMeter,
   });
 
   const concurrency = parseConcurrency(process.env[AGENT_CONCURRENCY_ENV]);

@@ -89,6 +89,30 @@ export function parseVerdicts(text: string, n: number): boolean[] | null {
   return byRow.size === n ? Array.from({ length: n }, (_, i) => byRow.get(i + 1)!) : null;
 }
 
+const VERDICT_TOOL = "verdicts";
+
+/**
+ * S2 (DT-20261206-unified-llm-cap): builds the exact Anthropic Messages request bodies
+ * `anthropicReviewCall` sends across its retry attempts (4 when a tool/rows are requested, 2 otherwise),
+ * in exact attempt order so admission bounds and wire payloads share one source of truth.
+ */
+export function reviewRequestBodies(input: Parameters<ReviewCall>[0]): Array<Record<string, unknown>> {
+  const { model, system, user, maxTokens, rows, tool: structured } = input;
+  const toolWanted = Boolean(rows && rows > 0) || Boolean(structured);
+  const attempts: Array<[boolean, boolean]> = toolWanted ? [[true, true], [false, true], [true, false], [false, false]] : [[false, true], [false, false]];
+  return attempts.map(([withTool, thinkingOff]) => {
+    const payload: Record<string, unknown> = { model, max_tokens: maxTokens, ...(thinkingOff ? { thinking: { type: "disabled" } } : {}), system, messages: [{ role: "user", content: user }] };
+    if (withTool && rows && rows > 0) {
+      payload.tools = [{ name: VERDICT_TOOL, description: "Report one verdict per row, in the order given: 1 if the row is about what the customer means, 0 if it is not.", input_schema: { type: "object", properties: { [VERDICT_TOOL]: { type: "array", minItems: rows, maxItems: rows, items: { type: "integer", enum: [0, 1] } } }, required: [VERDICT_TOOL] } }];
+      payload.tool_choice = { type: "tool", name: VERDICT_TOOL };
+    } else if (withTool && structured) {
+      payload.tools = [{ name: structured.name, description: structured.description, input_schema: structured.schema }];
+      payload.tool_choice = { type: "tool", name: structured.name };
+    }
+    return payload;
+  });
+}
+
 /**
  * The real call: the Messages API over HTTPS with the key the worker already holds. Never throws; null on any failure.
  * THE SHAPE OF THE ANSWER IS ENFORCED (live, 2026-10-31: six answers in a row were not one 0/1 per row, so 50 companies stayed unjudged): when the number of rows is known the request forces ONE tool whose input is an array of exactly that
@@ -96,20 +120,12 @@ export function parseVerdicts(text: string, n: number): boolean[] | null {
  * asked once more without it.
  */
 export function anthropicReviewCall(apiKey: string, fetchFn: FetchFn = fetch as unknown as FetchFn, timeoutMs = 30_000): ReviewCall {
-  const VERDICT_TOOL = "verdicts";
-  return async ({ model, system, user, maxTokens, rows, tool: structured }) => {
-    const send = async (withTool: boolean, thinkingOff: boolean): Promise<{ res: any; body: any } | null> => {
+  return async (callInput) => {
+    const { rows, tool: structured } = callInput;
+    const send = async (payload: Record<string, unknown>): Promise<{ res: any; body: any } | null> => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const payload: Record<string, unknown> = { model, max_tokens: maxTokens, ...(thinkingOff ? { thinking: { type: "disabled" } } : {}), system, messages: [{ role: "user", content: user }] };
-        if (withTool && rows && rows > 0) {
-          payload.tools = [{ name: VERDICT_TOOL, description: "Report one verdict per row, in the order given: 1 if the row is about what the customer means, 0 if it is not.", input_schema: { type: "object", properties: { [VERDICT_TOOL]: { type: "array", minItems: rows, maxItems: rows, items: { type: "integer", enum: [0, 1] } } }, required: [VERDICT_TOOL] } }];
-          payload.tool_choice = { type: "tool", name: VERDICT_TOOL };
-        } else if (withTool && structured) {
-          payload.tools = [{ name: structured.name, description: structured.description, input_schema: structured.schema }];
-          payload.tool_choice = { type: "tool", name: structured.name };
-        }
         const res = await fetchFn("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
@@ -125,15 +141,13 @@ export function anthropicReviewCall(apiKey: string, fetchFn: FetchFn = fetch as 
       }
     };
     const refused400 = (g: { res: any } | null): boolean => Boolean(g && !(g.res as { ok?: boolean }).ok && (g.res as { status?: number }).status === 400);
-    const toolWanted = Boolean(rows && rows > 0) || Boolean(structured);
     // P0 (15 Nov 2026, msn_7365668c48162ce20bbd, msn_c6767995ad124f9edbec, msn_cfee23cdac3a2c7e4ab4): claude-haiku-5-5 THINKS BY DEFAULT when the request omits `thinking`, and its thinking counts toward
     // `max_tokens`. Every short text call of the worker (the topic's search variants at 300 tokens, the capability choice at 200, the channel names at 200) could end at the cap after a thinking block and BEFORE any text,
     // so the call "succeeded" with an empty answer: production kept `planning_variants.json` = {"terms":[]} for all three missions and the research query was never widened. Every call now asks for no thinking (accepted at the
     // default effort, as the web app's chat and review calls already do). A request the API refuses (HTTP 400, not billed) is asked again in this order, stopping at the first that is not refused: without the forced tool (still
     // without thinking), then with thinking left to the model (with the tool, then without it). At most four requests, only after refusals.
-    const attempts: Array<[boolean, boolean]> = toolWanted ? [[true, true], [false, true], [true, false], [false, false]] : [[false, true], [false, false]];
     let got: { res: any; body: any } | null = null;
-    for (const [tool, off] of attempts) { got = await send(tool, off); if (!refused400(got)) break; }
+    for (const payload of reviewRequestBodies(callInput)) { got = await send(payload); if (!refused400(got)) break; }
     if (!got || !(got.res as { ok?: boolean }).ok || !got.body) return null;
     const body = got.body as { content?: Array<{ type?: string; text?: string; name?: string; input?: { verdicts?: unknown } }>; usage?: Record<string, number>; stop_reason?: string };
     const blocks = body.content ?? [];
@@ -282,6 +296,23 @@ export type JsonModel = (call: { system: string; user: string; tool: { name: str
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>;
 
 /**
+ * S2 (DT-20261206-unified-llm-cap): builds the exact Anthropic Messages request bodies
+ * `anthropicJsonCall` sends across its 2 attempts (`between_tools` thinking, then model default).
+ */
+export function jsonRequestBodies(input: { model: string; system: string; user: string; tool: { name: string; description: string; schema: Record<string, unknown> }; maxTokens: number }): Array<Record<string, unknown>> {
+  const { model, system, user, tool, maxTokens } = input;
+  return [true, false].map((thinkingOff) => ({
+    model,
+    max_tokens: maxTokens,
+    ...(thinkingOff ? { thinking: { type: "between_tools" } } : {}),
+    system: `${system}\n\nAnswer with the JSON object only (${tool.description}).`,
+    messages: [{ role: "user", content: user }],
+    // STRUCTURED OUTPUT: the answer is guaranteed to match the schema (this model accepts no forced tool call)
+    output_config: { format: { type: "json_schema", schema: strictJsonSchema(tool.schema) } },
+  }));
+}
+
+/**
  * THE PLANNING MODEL'S REQUEST: one structured-output answer (`output_config.format`, a JSON schema), no thinking (`between_tools`): claude-sonnet-5-5 accepts neither a forced tool call nor `thinking: disabled` (both answered 400 on the worker dyno, 15 Nov 2026). Unlike the review's call, a refused request is never retried WITHOUT the tool (a free-text answer is useless to
  * the planner), and the API's own error is logged (status and the first words of its message: never a key), so a schema the API refuses is seen at once.
  */
@@ -289,19 +320,15 @@ export function anthropicJsonCall(apiKey: string, model: string, options: { fetc
   const fetchFn = options.fetchFn ?? (fetch as unknown as FetchLike);
   const timeoutMs = options.timeoutMs ?? 180_000;
   return async ({ system, user, tool, maxTokens }) => {
-    for (const thinkingOff of [true, false]) {
+    for (const payload of jsonRequestBodies({ model, system, user, tool, maxTokens })) {
+      const thinkingOff = Boolean(payload.thinking);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const res = await fetchFn("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-          body: JSON.stringify({
-            model, max_tokens: maxTokens, ...(thinkingOff ? { thinking: { type: "between_tools" } } : {}),
-            system: `${system}\n\nAnswer with the JSON object only (${tool.description}).`, messages: [{ role: "user", content: user }],
-            // STRUCTURED OUTPUT: the answer is guaranteed to match the schema (this model accepts no forced tool call)
-            output_config: { format: { type: "json_schema", schema: strictJsonSchema(tool.schema) } },
-          }),
+          body: JSON.stringify(payload),
           signal: controller.signal,
         });
         if (!res.ok) {

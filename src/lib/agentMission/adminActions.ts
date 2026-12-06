@@ -4,6 +4,7 @@ import { AGENT_SOURCE_MEASURE_WINDOW_MS, AGENT_ALLOWED_MODELS, AGENT_DYNO_MEMORY
 import { memoryWarning } from "./concurrency";
 import { latestBeat, workerAlive } from "./heartbeat";
 import { approveMissionOnce } from "./approval";
+import { llmCapAllowsApproval } from "./llmCapGate";
 import { ADDON_MARKER_COLUMN, hasAddonMarker, withoutMarkerColumn } from "./addonMarker";
 import { EXPIRED_SOCIAL_PLAN_AR, isStaleSocialPlan } from "./staleSocialPlan";
 import { modelPlanningForTests } from "./testSeam";
@@ -22,6 +23,8 @@ import { DEFAULT_MISSION_PRICING_SETTINGS, MISSION_PRICING_SETTING_KEY, missionP
  */
 export type ActionResult<T = Record<string, unknown>> = ({ ok: true } & T) | { ok: false; status: number; error: string };
 const bad = (status: number, error: string): { ok: false; status: number; error: string } => ({ ok: false, status, error });
+/** The admin page's line when the daily model cap refuses an approval (admin only, never a customer screen). */
+export const LLM_CAP_ADMIN_AR = "الحد اليومي لاستهلاك النموذج مكتمل؛ أعد المحاولة لاحقًا.";
 
 const MIN_TEXT = 3;
 const MAX_TEXT = 4000;
@@ -103,7 +106,10 @@ export async function approveFreeRerun(client: any, input: { id: string; adminId
   if (!mission.created_by || mission.created_by === mission.user_id || !isFreeRerunEvents(await freeRerunEventsOf(client, input.id))) return bad(403, "هذه ليست مهمة تشغيل مجاني.");
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا توجد خطة جاهزة للاعتماد.");
   if (!modelPlanningForTests() && isStaleSocialPlan(mission.plan)) return bad(410, EXPIRED_SOCIAL_PLAN_AR);
-  const approve = () => approveMissionOnce(client, { id: input.id, actorId: input.adminId, expectUserId: mission.user_id, messages: { insufficient_balance: "رصيد العميل لا يكفي للحجز." } });
+  // DT-20261206-unified-llm-cap (D-0492): the daily model cap ONCE, before the first approval and before any grant; both approvals below then skip it,
+  // so the customer is never granted the reserve and then refused by the cap
+  if (!(await llmCapAllowsApproval(client))) return bad(503, LLM_CAP_ADMIN_AR);
+  const approve = () => approveMissionOnce(client, { id: input.id, actorId: input.adminId, expectUserId: mission.user_id, llmCap: "admitted", messages: { insufficient_balance: "رصيد العميل لا يكفي للحجز." } });
   let r = await approve();
   let holdGranted = 0;
   if (!r.ok && r.code === "insufficient_balance") {
