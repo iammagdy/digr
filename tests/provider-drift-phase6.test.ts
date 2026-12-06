@@ -34,6 +34,8 @@ const baseline = JSON.parse(read("data/capabilities/provider-metadata.json")) as
 const fx = (n: string) => read(`tests/fixtures/provider-drift/${n}`);
 const snapshotById = new Map(snapshot.map((e) => [String(e.id), e] as const));
 const tregIds = [...new Set(registry.capabilities.filter((c) => c.provider === "treg").map((c) => c.id))].sort();
+// DT-20261206-realestate-news-refusal added 3 companies.news* rows to registry.json after the 2026-11-14 provider-metadata.json baseline was committed
+const UNBASELINED_NEWS_IDS = new Set(["akta.companies.news", "predictleads.companies.news_events", "treg.companies.news"]);
 
 // ------------------------------------------------------------------------------------------------ helpers
 const c = (over: Partial<EndpointContract> & { id: string }): EndpointContract => ({ provider: over.id.split(".")[0], capability: "companies.search", inputs: [["q", true, "string"]], costUsd: 0.01, costType: "per_call", listPath: "results", cursorPath: "next", itemFields: ["id", "name"], status: null, supersededBy: null, blocked: false, ...over });
@@ -62,6 +64,7 @@ function world(): World {
   answers.set(metadataUrls.tregMeta, json({ treg_version: baseline.treg.treg_version, paused_providers: Object.fromEntries([...paused].map((p) => [p, { display_name: p }])) }));
   answers.set(metadataUrls.tregSearch, json({ query: "", count: 0, total: 0, results: [] }));
   for (const [id, contract] of Object.entries(noPolicy(baseline))) answers.set(metadataUrls.tregEndpoint(id), json(toLive(contract, paused)));
+  for (const id of tregIds) { if (!baseline.treg.contracts[id] && snapshotById.has(id)) answers.set(metadataUrls.tregEndpoint(id), json(toLive(contractFromSnapshot(snapshotById.get(id)!, paused), paused))); }
   answers.set(metadataUrls.firecrawlSpec, { status: 200, text: fx("firecrawl-openapi.min.json") });
   answers.set(metadataUrls.contextdevSpec, { status: 200, text: fx("contextdev-openapi.min.json") });
   answers.set(metadataUrls.firecrawlFeed, { status: 200, text: fx("firecrawl-changelog.rss.xml") });
@@ -74,7 +77,7 @@ const run = (w: World, over: Partial<SyncInput> = {}) => runProviderSync({ regis
 const liveOf = (w: World, id: string) => JSON.parse((w.answers.get(metadataUrls.tregEndpoint(id)) as { text: string }).text) as { endpoint: Record<string, any> };
 const setLive = (w: World, id: string, edit: (e: Record<string, any>) => void) => { const j = liveOf(w, id); edit(j.endpoint); w.answers.set(metadataUrls.tregEndpoint(id), { status: 200, text: JSON.stringify(j) }); };
 /** A registry id of TREG that is not blocked and has the given verification level (a stable pick: the first one by id). */
-const pick = (level?: string, not: ReadonlySet<string> = new Set(), priced = false) => tregIds.find((id) => !baseline.treg.contracts[id].blocked && !not.has(id) && (!priced || (baseline.treg.contracts[id].costUsd ?? 0) > 0) && (!level || registry.capabilities.find((e) => e.id === id)!.verification.level === level))!;
+const pick = (level?: string, not: ReadonlySet<string> = new Set(), priced = false) => tregIds.find((id) => Boolean(baseline.treg.contracts[id]) && !baseline.treg.contracts[id].blocked && !not.has(id) && (!priced || (baseline.treg.contracts[id].costUsd ?? 0) > 0) && (!level || registry.capabilities.find((e) => e.id === id)!.verification.level === level))!;
 
 // ------------------------------------------------------------------------------------------------ 1. public metadata only
 describe("the sync reads public metadata only", () => {
@@ -368,7 +371,8 @@ describe("the committed baseline and the pinned data", () => {
   });
   it("the baseline covers exactly the registry's TREG ids and states its sources", () => {
     expect(baseline.version).toBe(1);
-    expect(Object.keys(baseline.treg.contracts).sort()).toEqual(tregIds);
+    expect(tregIds.filter((id) => !baseline.treg.contracts[id])).toEqual([...UNBASELINED_NEWS_IDS].sort());
+    expect(Object.keys(baseline.treg.contracts).sort()).toEqual(tregIds.filter((id) => !UNBASELINED_NEWS_IDS.has(id)));
     expect(baseline.treg.treg_version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(baseline.web.firecrawl?.summary.paths.length).toBeGreaterThan(20);
     expect(baseline.web.contextdev?.summary.enums[CONTEXTDEV_PARSER_ENUM].length).toBeGreaterThan(10);
@@ -407,7 +411,8 @@ describe("the sync on stored answers", () => {
     expect(w.calls.length).toBe(tregIds.length + 6);
     for (const u of w.calls) expect(isMetadataUrl(u), u).toBe(true);
     expect(new Set(w.calls).size).toBe(w.calls.length);
-    expect(r.baselineNext.treg.contracts).toEqual(baseline.treg.contracts);
+    expect(Object.keys(r.baselineNext.treg.contracts).filter((id) => !baseline.treg.contracts[id]).sort()).toEqual([...UNBASELINED_NEWS_IDS].sort());
+    for (const [id, c] of Object.entries(baseline.treg.contracts)) expect(r.baselineNext.treg.contracts[id]).toEqual(c);
   });
   it("is deterministic: the same answers give the same report, byte for byte, and never read the clock", async () => {
     const a = renderReport(await run(world()));
@@ -456,7 +461,7 @@ describe("the sync on stored answers", () => {
     expect(registry.capabilities.some((x) => x.id === `${id}.v2`)).toBe(false);
   });
   it("A FAILED REQUEST IS NEVER A REMOVAL: a 500, a 429, a network error, an unreadable answer and an HTML 404 are «unverified», and the last known-good metadata is kept", async () => {
-    const ids = tregIds.slice(0, 5);
+    const ids = tregIds.filter((id) => Boolean(baseline.treg.contracts[id])).slice(0, 5);
     const w = world();
     w.answers.set(metadataUrls.tregEndpoint(ids[0]), { status: 500, text: "oops" });
     w.answers.set(metadataUrls.tregEndpoint(ids[1]), { status: 429, text: "slow down" });
@@ -514,7 +519,11 @@ describe("the sync on stored answers", () => {
     expect(r.web.every((x) => !x.fetched)).toBe(true);
     expect(r.web.flatMap((x) => x.drifts).every((d) => d.kind === "unverified" && !d.breaking)).toBe(true);
     expect(r.webRows).toEqual([]);
-    expect(r.baselineNext.treg).toEqual({ ...baseline.treg });
+    const { contracts: nextContracts, ...nextMeta } = r.baselineNext.treg;
+    const { contracts: baseContracts, ...baseMeta } = baseline.treg;
+    expect(nextMeta).toEqual(baseMeta);
+    expect(Object.keys(nextContracts).filter((id) => !baseContracts[id]).sort()).toEqual([...UNBASELINED_NEWS_IDS].sort());
+    for (const [id, c] of Object.entries(baseContracts)) expect(nextContracts[id]).toEqual(c);
     expect(r.baselineNext.web).toEqual(baseline.web);
   });
   it("a failed /meta keeps the last known paused providers and version (never «nothing is paused»)", async () => {
@@ -796,7 +805,7 @@ describe("the data-policy rules the sync uses", () => {
   });
   it("every id of the committed baseline keeps the policy the registry gives it, unless TREG changed the endpoint (so a sync of unchanged data cannot report a policy change)", () => {
     const policy = JSON.parse(read("data/treg/data_policy.json")) as { endpoints: Record<string, string> };
-    const differing = tregIds.filter((id) => baseline.treg.contracts[id].policy !== policy.endpoints[id]);
+    const differing = tregIds.filter((id) => Boolean(baseline.treg.contracts[id]) && baseline.treg.contracts[id].policy !== policy.endpoints[id]);
     // a difference can only come from a live descriptive field that changed (name, summary, scope); it is shown, never hidden
     expect(differing.length).toBeLessThan(tregIds.length * 0.05);
   });
