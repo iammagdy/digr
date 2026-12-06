@@ -6,7 +6,7 @@ import { ItemStore } from "../../agent/src/items/itemStore";
 import { runEngine } from "../../agent/src/engine/run";
 import { runInSandbox } from "../../agent/src/sandbox";
 import { RAW_PATH, type Gateway } from "../../agent/src/gateway";
-import { buildMissionFiles } from "../../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./withSummary";
 import { missionFactsOf } from "../../agent/src/methodology";
 import { companyMailboxesOf } from "../../agent/src/runMission";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";

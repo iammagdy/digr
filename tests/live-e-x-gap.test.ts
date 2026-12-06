@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { threadCounterLinesOfPlan } from "../agent/src/threadCounters";
 import { buildAsk } from "../src/lib/agentMission/foundation/ask";
 import { compilePlan, parentInputs } from "../src/lib/agentMission/foundation/compilePlan";

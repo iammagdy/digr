@@ -1,3 +1,4 @@
+import { SUMMARY_SHEET_AR } from "../src/lib/modelPlanner/missionWorkbook";
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import {
@@ -60,7 +61,7 @@ function createFakeAdmin(opts: {
 
 async function makeWorkbook(sheets: Array<{ name: string; rows: Array<Array<string | number>> }>): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.addWorksheet("Summary");
+  wb.addWorksheet(SUMMARY_SHEET_AR);
   for (const s of sheets) {
     const ws = wb.addWorksheet(s.name);
     for (const r of s.rows) ws.addRow(r);

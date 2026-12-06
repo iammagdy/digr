@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { isEmailColumn } from "../../src/lib/agentMission/contactFinders";
 import { peopleWithoutRequestedContact, type BillablePlanLike, type ContactKindAsked, type UnbilledPeople } from "../../src/lib/agentMission/billableRows";
-import { SUMMARY_SHEET_AR } from "../../src/lib/modelPlanner/missionWorkbook";
+import { dataSheetsOf } from "../../src/lib/agentMission/workbookSheets";
 
 type Stage = BillablePlanLike["stages"][number];
 type Column = NonNullable<Stage["columns"]>[number];
@@ -60,9 +60,9 @@ export async function readDeliveredWorkbook(
   }
   const mismatch = { ok: false, code: "layout_mismatch" } as const;
   const worksheets = workbook.worksheets;
-  if (worksheets[0]?.name !== SUMMARY_SHEET_AR || worksheets.length !== layout.length + 1) return mismatch;
-
-  const dataSheets = workbook.worksheets.slice(1);
+  // D-0499: a workbook delivered after the data-only change has data sheets only; an older one has the summary sheet first. Either shape must hold exactly the layout's sheets.
+  const dataSheets = dataSheetsOf(workbook);
+  if (dataSheets.length !== layout.length) return mismatch;
   const stages = new Map(plan.stages.filter((stage) => stage.deliver).map((stage) => [stage.key, stage]));
   const data = new Map<string, Array<Record<string, unknown>>>();
   for (let index = 0; index < layout.length; index += 1) {

@@ -8,7 +8,7 @@ import { missionFileTitleAr, missionTitleAr, nounOfStageTitle } from "../src/lib
 import { customerMissionView } from "../src/lib/agentMission/customerView";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { HAS_NUMBER, shortfallReasonAr } from "../agent/src/runMission";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { renderEmailTemplate } from "../supabase/functions/send-email/templates";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
 import { replay } from "./helpers/agentReplay";

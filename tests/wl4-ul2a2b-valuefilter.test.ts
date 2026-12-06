@@ -1,3 +1,4 @@
+import { SUMMARY_SHEET_AR } from "../src/lib/modelPlanner/missionWorkbook";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -85,7 +86,7 @@ describe("through the real handler on a delivered agent workbook (5 companies, 3
   let bytes: Buffer;
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["اسم الشركة", "المدينة", "المقر والنطاق الجغرافي"]);
     for (const [n, c, l] of [["نايل", "القاهرة", "مصر الجديدة"], ["دلتا", "الإسكندرية", "سموحة"], ["الأهرام", "القاهرة", "الدقي"], ["ميتا", "الجيزة", "الهرم"], ["سيتي", "القاهرة", "التجمع"]]) ws.addRow([n, c, l]);

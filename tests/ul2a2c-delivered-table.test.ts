@@ -1,3 +1,4 @@
+import { SUMMARY_SHEET_AR } from "../src/lib/modelPlanner/missionWorkbook";
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { deliveredShapedXlsx, readDeliveredTable } from "../src/lib/agentMission/deliveredTable";
@@ -5,7 +6,7 @@ import { deliveredShapedXlsx, readDeliveredTable } from "../src/lib/agentMission
 describe("P6 / T6: deliveredShapedXlsx dynamic column width (S7)", () => {
   it("clamps width to [12, 48] from max(headerLength, p90 value length) + 2, and uses 32 for URL-form columns", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["قصير", "الموقع", "وصف تفصيلي طويل جدا"]);
     for (let i = 0; i < 10; i++) {
@@ -27,7 +28,7 @@ describe("P6 / T6: deliveredShapedXlsx dynamic column width (S7)", () => {
 
   it("sets mid-range width accurately (not hardcoded 18)", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["المدينة"]);
     for (let i = 0; i < 10; i++) {

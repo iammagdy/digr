@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { approvingReview, assertReplayInvariants, pagedAnswers, readWorkbook, replay } from "./helpers/agentReplay";
 import { callIds, companiesPage, emailFound, emailNotFound, employeesPage, fbCommentsPage, fbPostsPage, igHashtagPage, lastOutputId, mapsReviewsPage, mapsSearch, planningFlow, pagedCalls, tregResult, ttCommentsPage, ttVideosPage, xPage, type Results } from "./helpers/agentFakeWorld";
 import type { FakeStep } from "../agent/src/fakeDriver";

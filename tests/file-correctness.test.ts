@@ -6,7 +6,7 @@ import { comparableValue, reconcileParentColumns } from "../src/lib/agentMission
 import { fixFileWordingAr } from "../src/lib/agentMission/fileWording";
 import { customerMissionView } from "../src/lib/agentMission/customerView";
 import { jobFileIds } from "../src/lib/producedFormats";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import type { PricedPlan } from "../src/lib/agentMission/plan";
 
 /** Fix mission 9 (live retest of 2026-10-29 20:50-21:03 Cairo): the file's parent columns, dates, empty cells and the words about the files. The replay of the live mission is `tests/live-run-9-replay.test.ts`. */
@@ -178,8 +178,8 @@ describe("the words about the files match the files (live: «تم تسليم م�
     });
     expect(v.resultSummaryAr).toContain("تم تسليم ملف إكسل واحد من ورقتين مرتبطتين.");
     expect(v.resultSummaryAr).not.toContain("ملفين");
-    // CHANGED (round 32): the CSV of the data and the CSV of the methodology are offered after the Excel (still ONE workbook, no second Excel)
-    expect(v.files.map((f) => f.kind)).toEqual(["xlsx", "csv", "methodology"]);
+    // CHANGED (round 32): the CSV of the data is offered after the Excel (still ONE workbook, no second Excel). CHANGED (D-0499): no CSV of the methodology; the Excel holds data only
+    expect(v.files.map((f) => f.kind)).toEqual(["xlsx", "csv"]);
   });
 });
 

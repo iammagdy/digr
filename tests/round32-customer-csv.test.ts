@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NextRequest, NextResponse } from "next/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { csvExportFromWorkbook, packageCsvExport, METHODOLOGY_ENTRY_AR } from "../src/lib/server/csvFromExcel";
 import { parseCsv } from "../src/lib/server/excelFromCsv";
 import { csvText, csvCell } from "../src/lib/agentMission/csvText";
@@ -229,7 +229,7 @@ describe("9. no internal field, no provider address, no admin file", () => {
   });
   it("the methodology file is the first sheet, as text: the delivered counts and the limits are in it, and it is never a data row", async () => {
     const e = await csvExportFromWorkbook(worlds.tiktok.xlsx);
-    const m = csvRows(e.methodologyCsv);
+    const m = csvRows(e.methodologyCsv!);
     expect(m[0].slice(0, 3)).toEqual(["المرحلة", "الورقة", "العدد"]);
     expect(e.methodologyCsv).toMatch(/حدود هذا التسليم|الحدود/);
     expect(e.methodologyCsv).toContain("تم تسليم");
@@ -370,12 +370,12 @@ describe("15. the download controls (the markup contract; no browser was driven)
   const html = renderToStaticMarkup(createElement(AgentMissionCardBody, { view: done, isGuest: false }));
   const button = (testId: string) => html.match(new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>[\\s\\S]*?</button>`))?.[0] ?? "";
   it("the card offers the Excel first (unchanged), then «تنزيل CSV» and «منهجية CSV», every control a button of the card's own touch size; one short note says how a CSV of several stages arrives", () => {
-    expect(done.files.map((f) => [f.name, f.kind, f.labelAr])).toEqual([["result.xlsx", "xlsx", "تنزيل ملف إكسل"], ["result.csv", "csv", CSV_LABEL_AR], ["methodology.csv", "methodology", CSV_METHODOLOGY_LABEL_AR]]);
+    expect(done.files.map((f) => [f.name, f.kind, f.labelAr])).toEqual([["result.xlsx", "xlsx", "تنزيل ملف إكسل"], ["result.csv", "csv", CSV_LABEL_AR]]);  // CHANGED (D-0499): no methodology.csv on the card; the Excel holds data only
     expect([CSV_LABEL_AR, CSV_METHODOLOGY_LABEL_AR]).toEqual(["تنزيل ملف سي إس في", "منهجية سي إس في"]);
     const group = html.match(/<div[^>]*data-testid="agent-files"[^>]*>/)![0];
     expect(group).toContain("flex-wrap");
     expect(html.indexOf("تنزيل ملف إكسل")).toBeLessThan(html.indexOf(CSV_LABEL_AR));
-    for (const id of ["agent-file-csv", "agent-file-methodology"]) { const b = button(id); expect(b, id).toMatch(/type="button"/); expect(b, id).toContain("min-h-11"); }
+    for (const id of ["agent-file-csv"]) { const b = button(id); expect(b, id).toMatch(/type="button"/); expect(b, id).toContain("min-h-11"); }
     expect(button("agent-file-csv")).toContain(CSV_LABEL_AR);
     expect(html).toContain(CSV_PACKAGING_NOTE_AR);
     expect(CSV_PACKAGING_NOTE_AR.length).toBeLessThan(90);

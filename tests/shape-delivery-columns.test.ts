@@ -1,3 +1,4 @@
+import { SUMMARY_SHEET_AR } from "../src/lib/modelPlanner/missionWorkbook";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -9,7 +10,7 @@ describe("shape-delivery-columns (P4 / T4)", () => {
 
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["اسم الشركة", "المدينة", "الموقع"]);
     ws.addRow(["شركة النيل", "القاهرة", "https://nile.example"]);

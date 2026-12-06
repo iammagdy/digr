@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { buildAsk } from "../src/lib/agentMission/foundation/ask";
 import { buildRequestContract } from "../src/lib/agentMission/requestContract";
 import { fieldNotesAr, recoverFields } from "../src/lib/agentMission/foundation/discovery/fieldRecovery";

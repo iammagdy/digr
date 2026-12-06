@@ -81,18 +81,12 @@ describe("Stage 3 flags unset: today's companies missions give exactly what they
     // before the fix the test ran on the real clock: the day after the recording it gave this other file digest (the failure seen on 6 Nov 2026), with plan, rows and status equal
     const before = await digestOf(nextDay);
     expect({ plan: before.plan, rows: before.rows, status: before.status }).toEqual({ plan: expected.plan, rows: expected.rows, status: expected.status });
-    expect(before.file).not.toBe(expected.file);
+    // CHANGED (D-0499): the delivery-day cells lived ONLY in the summary sheet, which the delivered Excel no longer carries. The data sheets name no day, so the file is the same on another day (before the change it gave a different digest the day after the recording)
+    expect(before.file).toBe(expected.file);
     expect((await digestOf(recorded)).file).toBe(expected.file);
-    // every differing cell is a citation cell, and it names the day of ITS run (the date is checked, not normalised away)
     const a = (await cellsOf(recorded)).flatMap((sheet) => ((sheet as [string, unknown[][]])[1]).flat().map(String));
     const b = (await cellsOf(nextDay)).flatMap((sheet) => ((sheet as [string, unknown[][]])[1]).flat().map(String));
-    expect(a.length).toBe(b.length);
-    const diff = a.map((x, i) => [x, b[i]] as const).filter(([x, y]) => x !== y);
-    expect(diff.length).toBeGreaterThan(0);
-    for (const [x, y] of diff) {
-      expect(x.endsWith(RECORDED_DAY_AR)).toBe(true);
-      expect(y.endsWith("تاريخ التسليم: ٦ نوفمبر ٢٠٢٦.")).toBe(true);
-      expect(x.replace(RECORDED_DAY_AR, "")).toBe(y.replace("تاريخ التسليم: ٦ نوفمبر ٢٠٢٦.", ""));
-    }
+    expect(a).toEqual(b);
+    expect(a.some((x) => x.includes(RECORDED_DAY_AR))).toBe(false);
   }, 120_000);
 });

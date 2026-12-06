@@ -68,6 +68,6 @@ describe("Task 8: Preview Columns and Landing Copy", () => {
 
     // Verify Arabic format names in SHEETS
     const sheetNames = SHEETS.map((s) => s.name);
-    expect(sheetNames).toEqual(["ورقة المنهجية", "ملف بي دي إف", "ملف إكسل"]);
+    expect(sheetNames).toEqual(["أوراق البيانات", "ملف بي دي إف", "ملف إكسل"]);
   });
 });

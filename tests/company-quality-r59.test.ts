@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import type { PricedPlan } from "../src/lib/agentMission/plan";
 import { describedCompanyOf, identityConflictOf, qualityResultLineAr, isUnusableAddress, linkedinCompanyOf, nameIsDomain, VERIFICATION_NOTE_HEADER_AR, withCompanyQuality } from "../src/lib/agentMission/companyQuality";
 import { exactPlaceLabelAr, withoutRepeatedWords } from "../src/lib/agentMission/places";

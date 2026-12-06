@@ -13,7 +13,7 @@ export interface MethodologyMission {
   titleAr: string;
   deliveredUnits: number;
   /** The delivered workbook's path inside the mission's folder of the agent bucket. */
-  xlsx: { name: string; path: string };
+  xlsx: { name: string; path: string; /** The workbook's hash from the delivery's own file list: the stored methodology of a delivery after D-0499 is named by it (stored.ts). */ sha256?: string };
   requestText: string;
   createdAt: string | null;
 }
@@ -55,7 +55,7 @@ export function methodologyMissionOf(row: Row | null | undefined): MethodologyMi
     jobId,
     titleAr: title,
     deliveredUnits: delivered,
-    xlsx: { name: String(xlsx.name), path: String(xlsx.path) },
+    xlsx: { name: String(xlsx.name), path: String(xlsx.path), ...(typeof xlsx.sha256 === "string" ? { sha256: xlsx.sha256 } : {}) },
     requestText,
     createdAt: typeof row.created_at === "string" ? row.created_at : null,
   };

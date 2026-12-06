@@ -260,7 +260,7 @@ describe("E. an Excel sheet name is cut at a word boundary and never ends on Â«Ù
 
   it("the sheet name is used for nothing that is read back: the settlement count reads the sheets by position, the links use the names of the same build, and only the sheet-name function changed", () => {
     const finalize = src("agent/src/finalize.ts");
-    expect(finalize).toContain("wb.worksheets.slice(1)");
+    expect(finalize).toContain("dataSheetsOf(wb)");
     expect(finalize).not.toMatch(/getWorksheet|\.name\b/);
     const workbook = src("agent/src/workbook.ts");
     // the names are produced once, kept in a map, and read from that same map for the hyperlinks and the summary

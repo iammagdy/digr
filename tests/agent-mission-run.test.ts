@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { toArabicDigits } from "../src/lib/arabicDigits";
 import { approveMission, repriceStoredPlan } from "../src/lib/agentMission/lifecycle";

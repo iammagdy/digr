@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getValidatedAdditions } from "../../src/lib/treg/blockList";
 import { isCompanyStage } from "../../src/lib/agentMission/entities";
 import { getBalance } from "../../src/lib/supabase/ledger";
@@ -121,8 +122,9 @@ import { storeFirstVersion } from "./stage4/firstVersion";
 import { isPeopleStage, mailboxesOf } from "../../src/lib/agentMission/people";
 import { availableContactAnswerNote } from "../../src/lib/agentMission/contactQuestion";
 import { missionFactsOf } from "./methodology";
+import { storedMethodologyOf, storedMethodologyPath } from "../../src/lib/agentMission/methodology/stored";
 import { markFenceOf } from "./items/fence";
-import { advanceMissionDelivery, inspectMissionDelivery, type DeliveryReceipt } from "./missionSettlement";
+import { advanceMissionDelivery, bounded, inspectMissionDelivery, type DeliveryReceipt } from "./missionSettlement";
 import { GENERIC_ITEM_NOUN, itemNounOf, itemNounOfPlan } from "../../src/lib/agentMission/itemNoun";
 import type { AgentStore, CallRow, MissionRecord } from "./types";
 import type { SandboxResult } from "./sandbox";
@@ -2103,6 +2105,17 @@ async function prepareExecutionDelivery(deps: RunnerDeps, mission: MissionRecord
       },
     );
     workbook = built;
+    // D-0499: THE CUSTOMER'S EXCEL HOLDS DATA ONLY: the methodology the methodology PDF is written from is stored beside the file (methodology/stored.ts), named by the workbook's hash, created once. Storage write is optional and bounded:
+    // on failure, flag `methodology_not_stored` and continue normal workbook delivery and settlement (never lose the customer's data delivery over an optional sidecar write).
+    if (built.methodology) {
+      const xlsxSha = createHash("sha256").update(built.xlsx).digest("hex");
+      const payload = JSON.stringify(storedMethodologyOf(xlsxSha, built.methodology));
+      let stored: unknown = new Error("not stored");
+      for (let attempt = 0; attempt < 3 && stored !== null; attempt += 1) {
+        try { await bounded(() => store.putNew(mission.id, `${storedMethodologyPath(xlsxSha)}`, payload, "application/json")); stored = null; } catch (e) { stored = e; }
+      }
+      if (stored !== null) flags.push("methodology_not_stored");
+    } else flags.push("methodology_not_stored");
     qualityLine = qualityResultLineAr(built.companyQuality);
     // THE DELIVERY CONTRACT (round 14): what it found is recorded for the admin; the file only had its DESCRIPTION completed (a limits line, a precision cell, a mark cell), never a row or a value
     if (built.contract.violations.length > 0) {

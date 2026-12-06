@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { countWorkbookItems, countWorkbookSheets } from "../agent/src/finalize";
 import { METHODOLOGY_TITLE_AR, type MissionFacts, type StageRecord } from "../agent/src/methodology";
 import { plainSearchAr } from "../src/lib/agentMission/plainSearchAr";

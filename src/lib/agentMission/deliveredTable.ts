@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { cellText } from "../server/csvFromExcel";
 import { csvCell } from "./csvText";
+import { dataSheetsOf } from "./workbookSheets";
 import { withoutProviderHosts } from "./providerLabels";
 import { valueForm } from "../server/resultTable";
 import { escapeFormula } from "../server/normalizationPipeline";
@@ -54,8 +55,8 @@ export async function readDeliveredTable(
     return { error: "invalid" };
   }
 
-  const [summary, ...dataSheets] = wb.worksheets;
-  if (!summary || dataSheets.length === 0) {
+  const dataSheets = dataSheetsOf(wb);
+  if (dataSheets.length === 0) {
     return { error: "no_data_sheet" };
   }
 

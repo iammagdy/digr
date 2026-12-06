@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { checkDeliveryContract, parseDeliveredLine, type ContractInput } from "../src/lib/agentMission/foundation/deliveryContract";
 import { APPROX_DATES_KEY, DATE_PRECISION_TITLE_AR } from "../src/lib/agentMission/relativeDates";
 import { loadOverview } from "../src/lib/agentMission/adminActions";

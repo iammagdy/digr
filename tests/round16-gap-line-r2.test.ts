@@ -3,7 +3,7 @@ import { createMemoryStore } from "../agent/src/memoryStore";
 import { ItemStore } from "../agent/src/items/itemStore";
 import { runEngine } from "../agent/src/engine/run";
 import { RAW_PATH, type Gateway } from "../agent/src/gateway";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { alternativeRoutesOf, missionFactsOf, routesOfFacts } from "../agent/src/methodology";
 import { checkDeliveryContract, alternativeRoutesAr, alternativesGapLineAr, expectedCommentsOf, type ContractInput } from "../src/lib/agentMission/foundation/deliveryContract";
 import { reportedPlan, withPromiseCaps } from "../src/lib/agentMission/repliesCard";
