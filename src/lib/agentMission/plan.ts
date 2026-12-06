@@ -1412,12 +1412,27 @@ const NO_REPLIES_LINE = /الردود[^.]*(?:غير\s+متاح|غير\s+متوف
 const NEWEST_LINE = /(?:^|\s)(?:الأحدث|الاحدث|أحدث|احدث)(?:\s|$|،)/;
 const contradictedByCode = (plan: Pick<PricedPlan, "stages">, line: string): boolean =>
   (plan.stages.some((s) => s.replies_of !== undefined) && NO_REPLIES_LINE.test(line)) || (plan.stages.some((s) => s.chosen_most_engaged === true) && NEWEST_LINE.test(line));
-export function assumptionLinesOf(planIn: Pick<PricedPlan, "stages" | "assumptions_ar">): string[] {
+export function assumptionLinesOf(planIn: Pick<PricedPlan, "stages" | "assumptions_ar"> & { compiled?: PricedPlan["compiled"] }): string[] {
   const plan = { ...planIn, assumptions_ar: (planIn.assumptions_ar ?? []).filter((line) => !contradictedByCode(planIn, line)) };
-  const filters = plan.stages.flatMap((s) => s.filters ?? []);
+  const mixedKinds = new Set<string>();
+  if (planIn.compiled?.constraints) {
+    const deliveredKeys = new Set(plan.stages.filter((s) => s.deliver).map((s) => s.key));
+    const levelsByKind = new Map<string, Set<string>>();
+    for (const [k, list] of Object.entries(planIn.compiled.constraints)) {
+      if (deliveredKeys.size > 0 && !deliveredKeys.has(k)) continue;
+      for (const c of list) {
+        if (c.waived) continue;
+        const set = levelsByKind.get(c.kind) ?? new Set<string>();
+        set.add(c.level);
+        levelsByKind.set(c.kind, set);
+      }
+    }
+    for (const [kind, set] of levelsByKind) if (set.size > 1) mixedKinds.add(kind);
+  }
+  const filters = plan.stages.flatMap((s) => s.filters ?? []).filter((f) => !mixedKinds.has(f.kind));
   const childOf = (s: { key: string }) => plan.stages.find((c) => c.parent_key === s.key && c.deliver) ?? plan.stages.find((c) => c.parent_key === s.key);
   if (!plan.stages.some((s) => s.parent_key !== null)) return assumptionLinesShown(plan.assumptions_ar ?? [], filters);
-  const kept = (plan.assumptions_ar ?? []).filter((line) => !kindsPromisedBy(line).includes("language"));
+  const kept = (plan.assumptions_ar ?? []).filter((line) => !kindsPromisedBy(line).some((k) => k === "language" || mixedKinds.has(k)));
   const base = assumptionLinesShown(kept, filters.filter((f) => f.kind !== "language"));
   const scoped: string[] = [];
   for (const s of plan.stages) {

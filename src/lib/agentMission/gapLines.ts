@@ -15,17 +15,44 @@ export const COPY = {
   GAP_NONE_LANGUAGE: "المصدر لا يتيح تصفية اللغة، فقد تظهر نتائج بلغات أخرى. إن كان هذا مهمًا لك، اضغط «عدّل الطلب».",
   GAP_NONE_DATE: "المصدر لا يتيح تصفية الفترة الزمنية، فقد تظهر نتائج من تواريخ أخرى. إن كان هذا مهمًا لك، اضغط «عدّل الطلب».",
   GAP_NONE_COUNTRY: "المصدر لا يتيح تصفية البلد أو المكان، فقد تظهر نتائج من أماكن أخرى. إن كان هذا مهمًا لك، اضغط «عدّل الطلب».",
+  GAP_SCOPED_PARTIAL: "في {stage}: نصفّي {condition} بقدر ما يتيحه المصدر؛ وقد يمرّ بعض ما لا يطابق ويُسلَّم ويُحسب ضمن التكلفة.",
+  GAP_SCOPED_NONE: "في {stage}: المصدر لا يتيح تصفية {condition}، فقد تظهر نتائج لا تطابقه وتُسلَّم وتُحسب ضمن التكلفة. إن كان هذا مهمًا لك، اضغط «عدّل الطلب».",
+  ENFORCED_SCOPED: "في {stage}: نستبعد ما لا يطابق {condition} قبل التسليم ولا تدفع مقابله، وقد يقلّ العدد المسلَّم عن المطلوب.",
   METHOD_PARTIAL_SUFFIX: "(تصفية جزئية بقدر ما يتيحه المصدر)",
 } as const;
 
 export type CopyKey = keyof typeof COPY;
 
-export function fillCopy(key: CopyKey, vars: { count?: string; unit?: string; platform?: string; topic?: string } = {}): string {
+export const CONDITION_NOUN_AR: Record<string, string> = {
+  replies: "الردود",
+  reposts: "إعادات النشر",
+  language: "اللغة",
+  period: "الفترة الزمنية",
+  country: "البلد أو المكان",
+  other: "هذا الشرط",
+};
+
+const ORDINALS_AR = ["الأولى", "الثانية", "الثالثة", "الرابعة", "الخامسة", "السادسة", "السابعة", "الثامنة", "التاسعة", "العاشرة"];
+
+/** Designer D-0502 stage label rule: `مرحلة <unit>` when distinct, or `مرحلة <unit> <ordinal>` when 2+ stages share the same unit. */
+export function stageLabelOf(stageKey: string, unitOf: ReadonlyArray<{ key: string; unit: string }>): string {
+  const target = unitOf.find((s) => s.key === stageKey);
+  if (!target) return "هذه المرحلة";
+  const sameUnit = unitOf.filter((s) => s.unit === target.unit);
+  if (sameUnit.length <= 1) return `مرحلة ${target.unit}`;
+  const idx = sameUnit.findIndex((s) => s.key === stageKey);
+  const ord = ORDINALS_AR[idx] ?? `رقم ${idx + 1}`;
+  return `مرحلة ${target.unit} ${ord}`;
+}
+
+export function fillCopy(key: CopyKey, vars: { count?: string; unit?: string; platform?: string; topic?: string; stage?: string; condition?: string } = {}): string {
   return COPY[key]
     .replace(/\{count\}/g, vars.count ?? "")
     .replace(/\{unit\}/g, vars.unit ?? "")
     .replace(/\{platform\}/g, vars.platform ?? "")
     .replace(/\{topic\}/g, vars.topic ?? "")
+    .replace(/\{stage\}/g, vars.stage ?? "")
+    .replace(/\{condition\}/g, vars.condition ?? "")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -56,9 +83,15 @@ export function gapLinesAr(gaps: ReadonlyArray<Gap>): string[] {
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const g of gaps) {
-    const dedup = `${g.cls}|${g.unit_ar ?? ""}|${g.level ?? ""}`;
+    const dedup = `${g.cls}|${g.stage_ar ?? g.unit_ar ?? ""}|${g.level ?? ""}`;
     if (seen.has(dedup)) continue;
     const k = KEY_BY_CLS[g.cls];
+    if (g.stage_ar && (g.level === "partial" || g.level === "none")) {
+      seen.add(dedup);
+      const condition = CONDITION_NOUN_AR[g.cls] ?? CONDITION_NOUN_AR.other;
+      lines.push(fillCopy(g.level === "partial" ? "GAP_SCOPED_PARTIAL" : "GAP_SCOPED_NONE", { stage: g.stage_ar, condition }));
+      continue;
+    }
     if (g.level === "partial" && k && `GAP_PARTIAL_${k}` in COPY) {
       seen.add(dedup);
       lines.push(fillCopy(`GAP_PARTIAL_${k}` as CopyKey, { unit: g.unit_ar ?? "" }));

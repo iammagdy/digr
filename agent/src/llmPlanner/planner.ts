@@ -27,6 +27,11 @@ import { PLATFORM_AR } from "../../../src/lib/agentMission/platformLabels";
 export { PLATFORM_AR };
 import { COMPANIES_LABEL_AR, isPeopleNoun, isPeopleOfCompanyStep, peopleOfCompaniesAskOf, type PeopleOfCompaniesAsk } from "../../../src/lib/agentMission/childSources";
 import { ownTitleWords, sameNounStem } from "../../../src/lib/agentMission/quantity";
+import { runnableRecipesOf } from "../../../src/lib/agentMission/enforcement";
+import type { FilterKind } from "../../../src/lib/agentMission/filters";
+import { applyGapNotes } from "../../../src/lib/agentMission/gapLines";
+import { compileStageConstraints, type StageConstraint } from "../../../src/lib/agentMission/stageConstraints";
+import type { Gap } from "../../../src/lib/agentMission/toolInput";
 import { countAr, itemNounOf, itemNounFromCapability, coerceItemNoun, GENERIC_ITEM_NOUN, itemNounStored, unitNounBySingular } from "../../../src/lib/agentMission/itemNoun";
 import { countSupportedByMessage, countWrittenIn, isCountOfOtherNoun, isSingularPerParentCitation, tokensOf, wordNumbersIn, writtenElsewhere } from "../../../src/lib/agentMission/numberWords";
 import { effectiveChargeUsd } from "../asyncTreg";
@@ -163,7 +168,7 @@ export interface UnderstoodStep {
   key: string; title_ar: string; /** The singular unit word the planning model wrote for ONE row of this step, in the answer of its tool choice (a noun of the closed table); absent until the tool is chosen, and when the model wrote none or one outside the table. */ unit_noun?: string | null; platform: string; capability: string; parent: string | null; deliver: boolean;
   count: { total: number | null; per_parent: number | null; all: boolean };
   source: { kind: string; value: string } | null; topic: string | null; search_terms: string[]; period: { from: string; to: string } | null;
-  language?: string | null; country?: string | null; order?: "newest" | "top" | null; fields_wanted?: string[];
+  language?: "ar" | "en" | "other" | null; country?: string | null; exclude?: Array<"replies" | "reposts">; order?: "newest" | "top" | null; fields_wanted?: string[];
   entity?: string | null;
 }
 export interface Understanding {
@@ -392,12 +397,17 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
     const c = isObj(s.count) ? s.count : {};
     const src = isObj(s.source) && str(s.source.value) ? { kind: str(s.source.kind) || "account", value: str(s.source.value) } : null;
     const per = isObj(s.period) && /^\d{4}-\d{2}-\d{2}$/.test(str(s.period.from)) && /^\d{4}-\d{2}-\d{2}$/.test(str(s.period.to)) ? { from: str(s.period.from), to: str(s.period.to) } : null;
+    const langRaw = str(s.language).toLowerCase();
+    const language: "ar" | "en" | "other" | null = langRaw === "ar" || langRaw === "en" || langRaw === "other" ? langRaw : null;
+    const exclude = Array.isArray(s.exclude)
+      ? [...new Set(s.exclude.map(str).filter((x): x is "replies" | "reposts" => x === "replies" || x === "reposts"))]
+      : [];
     steps.push({
       key, title_ar: str(s.title_ar) || "العناصر", platform, capability, parent, deliver: s.deliver !== false,
       count: { total: int(c.total), per_parent: int(c.per_parent), all: c.all === true },
       source: src, topic: str(s.topic) || null,
       search_terms: Array.isArray(s.search_terms) ? [...new Set(s.search_terms.map(str).filter(Boolean))].slice(0, 12) : [],
-      period: per, language: str(s.language) || null, country: str(s.country) || null, order: s.order === "newest" || s.order === "top" ? s.order : null,
+      period: per, language, country: str(s.country) || null, ...(exclude.length > 0 ? { exclude } : {}), order: s.order === "newest" || s.order === "top" ? s.order : null,
       fields_wanted: Array.isArray(s.fields_wanted) ? s.fields_wanted.map(str).filter(Boolean).slice(0, 12) : [],
     });
   });
@@ -628,13 +638,13 @@ interface BuiltStep {
   /** Actual number of pages read on the active option during planning (excluding failed/empty probes of other options). */
   pagesRead?: number;
   /** A SECOND tool that also answered on a real page, with its own proven mapping: execution continues with it when the first tool's input sets run out (another index gives other items). */
-  second?: { option: ToolOption; mapCode: string; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
+  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
   /** Additional alternate tools across sub-providers that also answered on a real page. */
-  alternates?: Array<{ option: ToolOption; mapCode: string; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
+  alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
   sample?: PageSample;
   variantSamples?: Map<Record<string, unknown>, PageSample>;
   /** OUR OWN WEB SEARCH (Firecrawl / Context.dev) as the last fallback of a web or news search, proven on a real page: execution reads it after the catalog's tools run out. */
-  webFallbacks?: Array<{ option: ToolOption; mapCode: string }>;
+  webFallbacks?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[] }>;
   /** A lookup step resolved to the one named thing: its children are bound to that thing's own value, and it is not a stage of the plan. */
   lookup?: true;
   /** True on-topic accepted count from an account timeline scan (P0 DT-20261123-timeline-acceptance). */
@@ -970,11 +980,7 @@ export function requestPartsAr(steps: ReadonlyArray<UnderstoodStep>, said: Reado
   const first = top[0] ?? steps[0];
   if (!first) return [];
   const parts: string[] = [[...new Set((top.length > 0 ? top : steps).map((s) => platformAr(s.platform, s.capability, said)))].join(" و")];
-  const topic = String(first.topic ?? "").trim();
-  // the topic is shown as the customer-text check returns it: no Latin word the customer did not write, and a source they did not name replaced by «المصدر» (DT-20261118-09 S1, S2; FIX1: never the model's own text);
-  // a topic that is only that neutral word says nothing the first part has not said
-  const shown = topic && topic.length <= 60 ? customerSafe(topic, 60, said) : null;
-  if (shown !== null && shown !== PLATFORM_LABEL_FALLBACK_AR) parts.push(shown);
+  // HoCR G1 r2 fix 2 (D-0502): keep model-written topic prose internal on the public card (only code-owned platform + period parts).
   const from = dayAr(first.period?.from), to = dayAr(first.period?.to);
   if (from && to) {
     if (first.period?.from !== first.period?.to || said.some((w) => w.includes(first.period!.from))) {
@@ -1775,6 +1781,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               const entry = {
                 option: got2.option,
                 mapCode: code2,
+                mappedKeys: keysOfRows(rows2),
                 sample: pageSample(rows2, got2.checkedParams, got2.chargedUsd),
                 hasMore: got2.hasMore,
                 nextCursor: got2.nextCursor,
@@ -1812,7 +1819,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (map3) {
           const code3 = cardMapCode(pseudoCard(got3.option.endpoint, got3.listPath, map3, got3.items.length, carryFieldsOf(got3.items, map3), got3.items));
           const rows3 = runMap(code3, got3.page);
-          if (rows3.length > 0) { webFallbacks.push({ option: got3.option, mapCode: code3 }); webRows.push(...rows3); }
+          if (rows3.length > 0) { webFallbacks.push({ option: got3.option, mapCode: code3, mappedKeys: keysOfRows(rows3) }); webRows.push(...rows3); }
         }
       }
       deps.log?.(`llm_planner_web_fallback ${step.key} ${webTool.id} rows=${webRows.length}`);
@@ -1820,14 +1827,14 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const webIds = new Set((deps.webTools ?? []).map((w) => w.id));
     const taken = new Set<string>([got.option.endpoint.id, ...(second ? [second.option.endpoint.id] : []), ...(webTool && triedFirstWeb ? [webTool.id] : []), ...webFallbacks.map((w) => w.option.endpoint.id)]);
     const otherWeb = (deps.webTools ?? []).find((w) => !taken.has(w.id));
-    const proven = webFallbacks[0] ?? (webIds.has(got.option.endpoint.id) ? { option: got.option, mapCode } : second && webIds.has(second.option.endpoint.id) ? second : undefined);
+    const proven = webFallbacks[0] ?? (webIds.has(got.option.endpoint.id) ? { option: got.option, mapCode, mappedKeys: keysOfRows(sampleRows) } : second && webIds.has(second.option.endpoint.id) ? second : undefined);
     if (otherWeb && webEligible && searchOrNews) {
       if (proven && !proven.option.parent) {
         // R3-A: the different provider reuses the PROVEN option's inputs and map: 0 billed calls, 0 model calls.
         // The input sets are de-duplicated among THEMSELVES only (this is the only de-duplication in the change).
         const sets: Array<Record<string, unknown>> = [];
         for (const p of [proven.option.params, ...proven.option.more]) if (!sets.some((q) => JSON.stringify(q) === JSON.stringify(p))) sets.push(p);
-        webFallbacks.push({ option: { endpoint: otherWeb, params: sets[0], cursor: null, parent: null, more: sets.slice(1), notCarried: [] }, mapCode: proven.mapCode });
+        webFallbacks.push({ option: { endpoint: otherWeb, params: sets[0], cursor: null, parent: null, more: sets.slice(1), notCarried: [] }, mapCode: proven.mapCode, ...("mappedKeys" in proven && proven.mappedKeys ? { mappedKeys: proven.mappedKeys } : {}) });
       } else if (!proven && triedFirstWeb) {
         // R3-B: the first web tool gave nothing usable: ONE probe, ONE phrase, no retry
         const fcOption: ToolOption = { endpoint: otherWeb, params: { query: phrases[0], limit: 30 }, cursor: null, parent: null, more: [], notCarried: [] };
@@ -1837,7 +1844,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           if (mapFc) {
             const codeFc = cardMapCode(pseudoCard(gotFc.option.endpoint, gotFc.listPath, mapFc, gotFc.items.length, carryFieldsOf(gotFc.items, mapFc), gotFc.items));
             const rowsFc = runMap(codeFc, gotFc.page);
-            if (rowsFc.length > 0) { webFallbacks.push({ option: gotFc.option, mapCode: codeFc }); webRows.push(...rowsFc); }   // the sample rows feed the scout (extraRows, planner.ts:571)
+            if (rowsFc.length > 0) { webFallbacks.push({ option: gotFc.option, mapCode: codeFc, mappedKeys: keysOfRows(rowsFc) }); webRows.push(...rowsFc); }   // the sample rows feed the scout (extraRows, planner.ts:571)
           }
         }
         deps.log?.(`llm_planner_web_fallback ${step.key} ${otherWeb.id} rows=${webRows.length}`);
@@ -3704,15 +3711,18 @@ export function paidReasonOf(b: BuiltStep, catalog: TregCatalog): { paid_reason?
   return b.freeEmpty === true ? { paid_reason: "free_empty" } : {};
 }
 
+const keysOfRows = (rows: ReadonlyArray<Record<string, unknown>>): string[] => [...new Set(rows.flatMap((r) => Object.keys(r)))];
+
 /** The recipe's alternatives of a built step (each query variant of its own tool, the second tool, each alternate, each web fallback, with all their variants), exactly as the stage stores them. */
 function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<NonNullable<PricedStage["engine"]>["alternatives"]> {
+  const primaryKeys = keysOfRows(b.sampleRows);
   return isTotalOnlyChild
     ? []
     : [
-        ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
-        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.parent.from } } : {}) })) : []),
-        ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
-        ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page" }))),
+        ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", mapped_keys: primaryKeys, ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
+        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.mappedKeys ? { mapped_keys: b.second!.mappedKeys } : {}), ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.from } } : {}) })) : []),
+        ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.mappedKeys ? { mapped_keys: alt.mappedKeys } : {}), ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
+        ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page", ...(w.mappedKeys ? { mapped_keys: w.mappedKeys } : {}) }))),
       ];
 }
 
@@ -3720,6 +3730,8 @@ function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<No
 export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
   const stages: PricedStage[] = [];
   const notes: string[] = [];
+  const constraintsByStage: Record<string, StageConstraint[]> = {};
+  const allGaps: Gap[] = [];
   const safeLines = (u.assumptions_ar ?? []).map((a, i) => ({ text: customerSafe(a, 300, said), model: i < (u.modelAssumptionsN ?? Number.MAX_SAFE_INTEGER) })).filter((x): x is { text: string; model: boolean } => x.text !== null);
   const assumptions = safeLines.map((x) => x.text);
   const modelAssumptions = safeLines.filter((x) => x.model).map((x) => x.text);
@@ -3732,6 +3744,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const b = freeClass?.kind === "split" ? freeClass.free : measured;
     used.push(b);
     const s = b.step;
+    const stageUnitAr = unitNounBySingular(s.unit_noun) ? itemNounStored(unitNounBySingular(s.unit_noun)!) : itemNounOf(s.title_ar).plural;
     const parentRows = s.parent ? plannedOf.get(s.parent) ?? 0 : 0;
     const isConfiguredPaging = Boolean(missionPageOf(b.option.endpoint.id));
     const isTotalOnlyChild = Boolean(s.parent && s.count.total !== null && !s.count.per_parent && !s.count.all && isConfiguredPaging);
@@ -3745,8 +3758,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
         perParent = s.count.per_parent ?? (s.count.all ? ALL_CHILDREN_CAP : s.count.total ? Math.max(1, Math.ceil(s.count.total / Math.max(1, parentRows))) : DEFAULT_PER_PARENT);
       }
       planned = s.count.total ?? (perParent ?? DEFAULT_PER_PARENT) * Math.max(1, parentRows);
-      if (s.count.all) notes.push(`${s.title_ar}: نقرأ كل ما يعرضه المصدر لكل عنصر، بحد أقصى ${toArabicDigits(perParent ?? ALL_CHILDREN_CAP)} لكل عنصر، ولا ندفع إلا مقابل ما يُسلَّم.`);
-      else if (!s.count.per_parent && !s.count.total && perParent !== undefined) assumptions.push(`لم تحدد عدد ${s.title_ar} لكل عنصر، فاخترنا ${toArabicDigits(perParent)}؛ يمكنك تعديله قبل الموافقة.`);
+      if (s.count.all) notes.push(`${stageUnitAr}: نقرأ كل ما يعرضه المصدر لكل عنصر، بحد أقصى ${toArabicDigits(perParent ?? ALL_CHILDREN_CAP)} لكل عنصر، ولا ندفع إلا مقابل ما يُسلَّم.`);
+      else if (!s.count.per_parent && !s.count.total && perParent !== undefined) assumptions.push(`لم تحدد عدد ${stageUnitAr} لكل عنصر، فاخترنا ${toArabicDigits(perParent)}؛ يمكنك تعديله قبل الموافقة.`);
     } else {
       const total = s.count?.total ?? null;
       if (total !== null) {
@@ -3757,19 +3770,19 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
         const honestRemaining = (!b.timelineExhausted && b.hasMore && onTopicPerPage > 0) ? onTopicPerPage : 0;
         const reachable = Math.max(1, Math.min(b.timelineAcceptedCount + honestRemaining, DEFAULT_COUNT));
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
-        assumptions.push(`لم تحدد عدد ${s.title_ar}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
+        assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       } else {
         const sampleCount = b.sampleRows.length;
         const reachable = b.hasMore ? Math.max(1, Math.min(b.rowsPerPage * 2, 20)) : Math.max(1, sampleCount);
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
-        assumptions.push(`لم تحدد عدد ${s.title_ar}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
+        assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       }
     }
     planned = Math.max(1, Math.min(MAX_STEP_ITEMS, Math.floor(planned)));
     plannedOf.set(s.key, planned);
     // THE REAL SAMPLE IS SMALL (live X, 15 Nov 2026: the account's precise searches gave 0 and 2 for a request of 400): said before approval, with the honest consequence; the customer pays only for what is delivered
-    if (!s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${s.title_ar}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
-    if (b.option.notCarried.length > 0) notes.push(`${s.title_ar}: المصدر لا يتيح التصفية حسب ${b.option.notCarried.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
+    if (!s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
+    if (b.option.notCarried.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${b.option.notCarried.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog);
     const textCols = b.columns.filter((c) => ["text", "title", "content", "body", "full_text"].includes(c.key)).map((c) => c.key);
@@ -3814,7 +3827,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
         ...(carry.length > 0 ? { parent_carry_keys: carry } : {}),
       };
     };
-    stages.push({
+    const stageObject = {
       key: s.key, title_ar: s.title_ar, endpoint_id: b.option.endpoint.id, capability: s.capability,
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
       expected_rows: planned, planned_rows: planned, parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
@@ -3834,11 +3847,25 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(freeClass?.kind === "pending" ? paidReasonOf(measured, catalog!) : {}),
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
+        mapped_keys: keysOfRows(b.sampleRows),
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
         ...(isConfiguredPaging || alternatives.some((alt) => missionPageOf(alt.endpoint_id)) ? { catalog_paging: true as const } : {}),
         ...(isTotalOnlyChild ? { fill_total_across_parents: true as const } : {}),
         ...(alternatives.length > 0 ? { alternatives } : {}),
       },
+    };
+    const recipes = runnableRecipesOf(stageObject as unknown as Parameters<typeof runnableRecipesOf>[0]);
+    const cc = compileStageConstraints(
+      { period: s.period, language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [] },
+      recipes,
+      { columns: b.columns, textColumns: relevance?.text_columns, isChild: Boolean(s.parent), unitAr: stageUnitAr },
+      keysOfRows(b.sampleRows),
+    );
+    constraintsByStage[s.key] = cc.constraints;
+    allGaps.push(...cc.gaps);
+    stages.push({
+      ...stageObject,
+      ...(cc.filters.length > 0 ? { filters: cc.filters } : {}),
     } as unknown as PricedStage);
   }
   // a child binds to a field of its parent's row: that field is kept on the stored parent row even when it is not a column
@@ -3873,6 +3900,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   const reasons = new Set(stages.map((st) => st.paid_reason).filter((r): r is NonNullable<PricedStage["paid_reason"]> => r !== undefined));
   if (reasons.has("cost_unproven") && !notes.includes(FREE_ROUTE_COST_UNPROVEN_AR)) notes.push(FREE_ROUTE_COST_UNPROVEN_AR);
   if (reasons.has("free_empty") && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
+  const gapBox = { notes_ar: notes };
+  applyGapNotes(gapBox, allGaps);
+  if (gapBox.notes_ar !== notes) {
+    notes.splice(0, notes.length, ...gapBox.notes_ar);
+  }
+  const deliveredKeys = new Set(stages.filter((st) => st.deliver).map((st) => st.key));
+  const hasFull = (kind: FilterKind) => [...deliveredKeys].some((k) => (constraintsByStage[k] ?? []).some((c) => c.kind === kind && c.level === "full" && !c.waived));
   return {
     summary_ar: summary,
     notes_ar: notes,
@@ -3884,9 +3918,26 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     compiled: {
       by: "compiler",
       platform: steps[0]?.step.platform ?? "",
+      platform_ar: platforms,
       promises: Object.fromEntries(stages.map((s) => [s.key, { type: s.parent_key && u.steps.find((x) => x.key === s.key)?.count.all ? "open" : "exact", n: s.planned_rows }])),
-      conditions: { named: false, period: false, language: false, country: false, topic: false },
-      llm: { understanding_ar: u.understanding_ar, request_parts_ar: requestPartsAr(u.steps, said), steps: u.steps.map((s) => ({ key: s.key, platform: s.platform, capability: s.capability, source: s.source, topic: s.topic, period: s.period, terms: s.search_terms })) },
+      conditions: {
+        named: false,
+        topic: false,
+        period: hasFull("period"),
+        language: hasFull("language"),
+        country: hasFull("place"),
+        replies: hasFull("exclude_replies"),
+        reposts: hasFull("exclude_reposts"),
+      },
+      constraints: constraintsByStage,
+      llm: {
+        understanding_ar: u.understanding_ar,
+        request_parts_ar: requestPartsAr(u.steps, said),
+        steps: u.steps.map((s) => ({
+          key: s.key, platform: s.platform, capability: s.capability, source: s.source, topic: s.topic, period: s.period, terms: s.search_terms,
+          language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [],
+        })),
+      },
     } as PricedPlan["compiled"],
   } as PricedPlan;
 }

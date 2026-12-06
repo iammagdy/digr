@@ -1,0 +1,643 @@
+{
+ "id": "msn_9f1b1e1772e24a36ee1e",
+ "status": "completed",
+ "request_text": "عايز ١٠ بوستات عربي بس من آخر ٧ أيام عن العقارات في مصر من غير ردود",
+ "planning_model": "claude-haiku-5-5",
+ "plan": {
+  "price": {
+   "rule": 2,
+   "overCap": false,
+   "settings": {
+    "markup": 10,
+    "minChargePoints": 0
+   },
+   "minApplied": false,
+   "pricedUnder": 2,
+   "modelCostUsd": 0.013000000000000001,
+   "totalCostUsd": 0.0004875000000000001,
+   "deliveredRows": 10,
+   "reservePoints": 86,
+   "ruleUnitPoints": 7.418125,
+   "maxChargePoints": 75,
+   "minChargePoints": 0,
+   "providerCostUsd": 0.0004875000000000001,
+   "reviewBudgetUsd": 0.02727272727272727,
+   "unitPricePoints": 7.418125,
+   "costPerFinalRowUsd": 0.0013487500000000001,
+   "freeSourceUnitPoints": 5.5
+  },
+  "stages": [
+   {
+    "key": "posts",
+    "engine": {
+     "params": {
+      "limit": 50,
+      "query": "عقارات مصر lang:ar since:2026-11-29 until:2026-12-06",
+      "queryType": "Latest"
+     },
+     "built_by": "code",
+     "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"replies_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"views\":[\"viewCount\"],\"language\":[\"lang\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_inReplyToId\":[\"inReplyToId\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_is_reply\":[\"isReply\"],\"x_author_verified\":[\"authorVerified\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"replies_count\",\"shares\",\"views\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+     "endpoint_id": "anyapi.x.search.posts",
+     "map_file_id": "page",
+     "alternatives": [
+      {
+       "params": {
+        "limit": 50,
+        "query": "شقق للبيع في مصر lang:ar since:2026-11-29 until:2026-12-06",
+        "queryType": "Latest"
+       },
+       "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"replies_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"views\":[\"viewCount\"],\"language\":[\"lang\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_inReplyToId\":[\"inReplyToId\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_is_reply\":[\"isReply\"],\"x_author_verified\":[\"authorVerified\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"replies_count\",\"shares\",\"views\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+       "endpoint_id": "anyapi.x.search.posts",
+       "map_file_id": "page",
+       "cursor_param": "cursor"
+      },
+      {
+       "params": {
+        "limit": 50,
+        "query": "سوق العقارات المصري lang:ar since:2026-11-29 until:2026-12-06",
+        "queryType": "Latest"
+       },
+       "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"replies_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"views\":[\"viewCount\"],\"language\":[\"lang\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_inReplyToId\":[\"inReplyToId\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_is_reply\":[\"isReply\"],\"x_author_verified\":[\"authorVerified\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"replies_count\",\"shares\",\"views\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+       "endpoint_id": "anyapi.x.search.posts",
+       "map_file_id": "page",
+       "cursor_param": "cursor"
+      },
+      {
+       "params": {
+        "limit": 50,
+        "query": "أسعار العقارات في مصر lang:ar since:2026-11-29 until:2026-12-06",
+        "queryType": "Latest"
+       },
+       "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"replies_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"views\":[\"viewCount\"],\"language\":[\"lang\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_inReplyToId\":[\"inReplyToId\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_is_reply\":[\"isReply\"],\"x_author_verified\":[\"authorVerified\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"replies_count\",\"shares\",\"views\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+       "endpoint_id": "anyapi.x.search.posts",
+       "map_file_id": "page",
+       "cursor_param": "cursor"
+      },
+      {
+       "params": {
+        "limit": 50,
+        "query": "مشروعات عقارية مصر lang:ar since:2026-11-29 until:2026-12-06",
+        "queryType": "Latest"
+       },
+       "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"replies_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"views\":[\"viewCount\"],\"language\":[\"lang\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_inReplyToId\":[\"inReplyToId\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_is_reply\":[\"isReply\"],\"x_author_verified\":[\"authorVerified\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"replies_count\",\"shares\",\"views\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+       "endpoint_id": "anyapi.x.search.posts",
+       "map_file_id": "page",
+       "cursor_param": "cursor"
+      },
+      {
+       "params": {
+        "limit": 50,
+        "query": "وحدات سكنية القاهرة lang:ar since:2026-11-29 until:2026-12-06",
+        "queryType": "Latest"
+       },
+       "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"replies_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"views\":[\"viewCount\"],\"language\":[\"lang\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_inReplyToId\":[\"inReplyToId\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_is_reply\":[\"isReply\"],\"x_author_verified\":[\"authorVerified\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"replies_count\",\"shares\",\"views\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+       "endpoint_id": "anyapi.x.search.posts",
+       "map_file_id": "page",
+       "cursor_param": "cursor"
+      }
+     ],
+     "cursor_param": "cursor",
+     "parent_binding": null
+    },
+    "columns": [
+     {
+      "key": "text",
+      "title_ar": "النص"
+     },
+     {
+      "key": "author",
+      "title_ar": "الاسم"
+     },
+     {
+      "key": "username",
+      "title_ar": "الحساب"
+     },
+     {
+      "key": "posted_at",
+      "title_ar": "تاريخ النشر"
+     },
+     {
+      "key": "link",
+      "title_ar": "الرابط"
+     },
+     {
+      "key": "likes",
+      "title_ar": "الإعجابات"
+     },
+     {
+      "key": "replies_count",
+      "title_ar": "عدد الردود"
+     },
+     {
+      "key": "shares",
+      "title_ar": "المشاركات"
+     },
+     {
+      "key": "views",
+      "title_ar": "المشاهدات"
+     },
+     {
+      "key": "language",
+      "title_ar": "اللغة"
+     },
+     {
+      "key": "x_author_followers",
+      "title_ar": "عدد متابعي الكاتب"
+     },
+     {
+      "key": "x_quote_count",
+      "title_ar": "عدد الاقتباسات"
+     },
+     {
+      "key": "x_bookmark_count",
+      "title_ar": "عدد الحفظ"
+     },
+     {
+      "key": "x_is_reply",
+      "title_ar": "هل هو رد"
+     },
+     {
+      "key": "x_author_verified",
+      "title_ar": "حساب موثق"
+     }
+    ],
+    "deliver": true,
+    "title_ar": "المنشورات",
+    "relevance": {
+     "judge": "model",
+     "terms": [
+      "عقارات مصر",
+      "سوق العقارات المصري",
+      "شقق للبيع في مصر",
+      "أسعار العقارات في مصر",
+      "العقار في مصر",
+      "مشروعات عقارية مصر",
+      "شقق للبيع",
+      "وحدات سكنية القاهرة"
+     ],
+     "review": true,
+     "criterion": {
+      "brief": "١٠ منشورات عربية فقط من إكس عن العقارات في مصر خلال آخر ٧ أيام، بدون الردود",
+      "topic": "العقارات في مصر",
+      "entity": "",
+      "country": "مصر"
+     },
+     "subject_ar": "محتوى يتحدث فعلًا عن: عقارات مصر أو سوق العقارات المصري أو شقق للبيع في مصر أو أسعار العقارات في مصر أو العقار في مصر أو مشروعات عقارية مصر أو شقق للبيع أو وحدات سكنية القاهرة",
+     "accepted_ids": [
+      "2129665012864086308",
+      "2129663023350534172",
+      "2129626424613237230",
+      "2129622264190468333",
+      "2129621897969041861",
+      "2129621200699785582",
+      "2129618396862206011",
+      "2129616705496494459",
+      "2129586563692552382",
+      "2129582155902616006",
+      "2129580478730477770",
+      "2129575530324181097"
+     ],
+     "text_columns": [
+      "text"
+     ],
+     "min_own_words": 0
+    },
+    "capability": "x.search.posts",
+    "carry_keys": [
+     "c_id",
+     "c_url",
+     "c_authorId",
+     "c_authorName",
+     "c_conversationId",
+     "c_inReplyToId"
+    ],
+    "parent_key": null,
+    "endpoint_id": "anyapi.x.search.posts",
+    "measured_by": [
+     "call_0001",
+     "call_0004",
+     "call_0005"
+    ],
+    "sample_rows": [
+     {
+      "id": "2129665012864086308",
+      "c_id": "2129665012864086308",
+      "link": "https://x.com/AlArabiya_EGY/status/2129665012864086308",
+      "text": "⭕ لقيت فتاة تبلغ من العمر 17 عامًا مصرعها، وأصيبت سيدة، إثر انهيار عقار بشارع 20 مشمس البصل بمنطقة اللبان في الإسكندرية، حيث جرى نقل المصابة إلى المستشفى لتلقي العلاج، وتم اتخاذ الإجراءات القانونية.\n#العربية_مصر https://t.co/MxQzbevwkU",
+      "c_url": "https://x.com/AlArabiya_EGY/status/2129665012864086308",
+      "likes": 6,
+      "views": 1452,
+      "author": "العربية مصر",
+      "shares": 3,
+      "language": "ar",
+      "username": "AlArabiya_EGY",
+      "posted_at": "2026-12-06T19:51:20.000Z",
+      "c_authorId": "553785251",
+      "x_is_reply": false,
+      "c_authorName": "العربية مصر",
+      "c_inReplyToId": null,
+      "replies_count": 0,
+      "x_quote_count": 0,
+      "c_conversationId": "2129665012864086308",
+      "x_bookmark_count": 3,
+      "x_author_verified": true,
+      "x_author_followers": 1823737
+     },
+     {
+      "id": "2129663023350534172",
+      "c_id": "2129663023350534172",
+      "link": "https://x.com/BusinessmenEgy/status/2129663023350534172",
+      "text": "أمتار وكيلر ويليامز مصر توقعان شراكة استراتيجية لتوسيع فرص الاستثمار العقاري بنظام الملكية الجزئية وإتاحة حصص في العقارات المدرة للدخل.\n\n للتفاصيل: https://www.businessmen-eg.com/s/pNLM35\n\n#business_men https://t.co/NfsS1dIZwc",
+      "c_url": "https://x.com/BusinessmenEgy/status/2129663023350534172",
+      "likes": 0,
+      "views": 5,
+      "author": "Businessmen Egypt",
+      "shares": 0,
+      "language": "ar",
+      "username": "BusinessmenEgy",
+      "posted_at": "2026-12-06T19:43:26.000Z",
+      "c_authorId": "1443620746929090564",
+      "x_is_reply": false,
+      "c_authorName": "Businessmen Egypt",
+      "c_inReplyToId": null,
+      "replies_count": 0,
+      "x_quote_count": 0,
+      "c_conversationId": "2129663023350534172",
+      "x_bookmark_count": 0,
+      "x_author_verified": true,
+      "x_author_followers": 333
+     },
+     {
+      "id": "2129626424613237230",
+      "c_id": "2129626424613237230",
+      "link": "https://x.com/hoary_el/status/2129626424613237230",
+      "text": "استثمر ولا ارفض؟🤔مطورين مصر\nالمطور العقاري واحد من اهم العوامل الي تنجح استثمارك\n#realestate #ساويرس #اعمار #investment #ماونتن_فيو https://t.co/8CwBHjGVSe",
+      "c_url": "https://x.com/hoary_el/status/2129626424613237230",
+      "likes": 0,
+      "views": 13,
+      "author": "Gomaa Abd El_hakim",
+      "shares": 0,
+      "language": "ar",
+      "username": "hoary_el",
+      "posted_at": "2026-12-06T17:18:00.000Z",
+      "c_authorId": "826928481724407808",
+      "x_is_reply": false,
+      "c_authorName": "Gomaa Abd El_hakim",
+      "c_inReplyToId": null,
+      "replies_count": 0,
+      "x_quote_count": 0,
+      "c_conversationId": "2129626424613237230",
+      "x_bookmark_count": 0,
+      "x_author_verified": false,
+      "x_author_followers": 101
+     }
+    ],
+    "yield_share": 1,
+    "planned_rows": 10,
+    "review_share": 0,
+    "unit_noun_ar": {
+     "dual": "منشوران",
+     "plural": "منشورات",
+     "tamyiz": "منشورًا",
+     "dual_gen": "منشورين",
+     "feminine": false,
+     "singular": "منشور"
+    },
+    "expected_rows": 10,
+    "paid_option_seen": true,
+    "measured_from_calls": [
+     "call_0001",
+     "call_0004",
+     "call_0005"
+    ],
+    "measured_cost_per_row_usd": 4.8750000000000006e-05
+   }
+  ],
+  "compiled": {
+   "by": "compiler",
+   "llm": {
+    "steps": [
+     {
+      "key": "posts",
+      "terms": [
+       "عقارات مصر",
+       "سوق العقارات المصري",
+       "شقق للبيع في مصر",
+       "أسعار العقارات في مصر",
+       "العقار في مصر",
+       "مشروعات عقارية مصر",
+       "شقق للبيع",
+       "وحدات سكنية القاهرة"
+      ],
+      "topic": "العقارات في مصر",
+      "period": {
+       "to": "2026-12-06",
+       "from": "2026-11-29"
+      },
+      "source": null,
+      "platform": "x",
+      "capability": "x.search.posts"
+     }
+    ],
+    "request_parts_ar": [
+     "إكس",
+     "العقارات في مصر",
+     "٢٩ نوفمبر – ٦ ديسمبر ٢٠٢٦"
+    ],
+    "understanding_ar": "١٠ منشورات عربية فقط من إكس عن العقارات في مصر خلال آخر ٧ أيام، بدون الردود"
+   },
+   "platform": "x",
+   "promises": {
+    "posts": {
+     "n": 10,
+     "type": "exact"
+    }
+   },
+   "conditions": {
+    "named": false,
+    "topic": false,
+    "period": false,
+    "country": false,
+    "language": false
+   }
+  },
+  "notes_ar": [
+   "المنشورات: المصدر لا يتيح التصفية حسب الدولة، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».",
+   "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة، ونوسّع البحث بصيغ أخرى للموضوع نفسه حتى نصل إلى العدد أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
+  ],
+  "summary_ar": "١٠ منشورات عربية فقط من إكس عن العقارات في مصر خلال آخر ٧ أيام، بدون الردود. العدد المخطط: المنشورات: ١٠."
+ },
+ "plan_public": {
+  "edit": {
+   "stages": [
+    {
+     "key": "posts",
+     "target": 10,
+     "columns": [
+      {
+       "on": true,
+       "key": "text",
+       "locked": true,
+       "title_ar": "النص"
+      },
+      {
+       "on": true,
+       "key": "author",
+       "locked": false,
+       "title_ar": "الاسم"
+      },
+      {
+       "on": true,
+       "key": "username",
+       "locked": false,
+       "title_ar": "الحساب"
+      },
+      {
+       "on": true,
+       "key": "posted_at",
+       "locked": false,
+       "title_ar": "تاريخ النشر"
+      },
+      {
+       "on": true,
+       "key": "link",
+       "locked": false,
+       "title_ar": "الرابط"
+      },
+      {
+       "on": true,
+       "key": "likes",
+       "locked": false,
+       "title_ar": "الإعجابات"
+      },
+      {
+       "on": true,
+       "key": "replies_count",
+       "locked": false,
+       "title_ar": "عدد الردود"
+      },
+      {
+       "on": true,
+       "key": "shares",
+       "locked": false,
+       "title_ar": "المشاركات"
+      },
+      {
+       "on": true,
+       "key": "views",
+       "locked": false,
+       "title_ar": "المشاهدات"
+      },
+      {
+       "on": true,
+       "key": "language",
+       "locked": false,
+       "title_ar": "اللغة"
+      },
+      {
+       "on": true,
+       "key": "x_author_followers",
+       "locked": false,
+       "title_ar": "عدد متابعي الكاتب"
+      },
+      {
+       "on": true,
+       "key": "x_quote_count",
+       "locked": false,
+       "title_ar": "عدد الاقتباسات"
+      },
+      {
+       "on": true,
+       "key": "x_bookmark_count",
+       "locked": false,
+       "title_ar": "عدد الحفظ"
+      },
+      {
+       "on": true,
+       "key": "x_is_reply",
+       "locked": false,
+       "title_ar": "هل هو رد"
+      },
+      {
+       "on": true,
+       "key": "x_author_verified",
+       "locked": false,
+       "title_ar": "حساب موثق"
+      }
+     ],
+     "filters": [],
+     "title_ar": "المنشورات"
+    }
+   ],
+   "max_rows": 5000,
+   "target_stage_key": "posts"
+  },
+  "price": {
+   "delivered_rows": 10,
+   "reserve_points": 86,
+   "minimum_line_ar": "بتدفع على اللي يتسلّم بس، من غير حد أدنى، ولو ما اتسلّمش حاجة ما بيتخصمش حاجة.",
+   "max_charge_points": 75,
+   "min_charge_points": 0,
+   "unit_price_points": 7.418125
+  },
+  "stages": [
+   {
+    "key": "posts",
+    "columns": [
+     {
+      "key": "text",
+      "title_ar": "النص"
+     },
+     {
+      "key": "author",
+      "title_ar": "الاسم"
+     },
+     {
+      "key": "username",
+      "title_ar": "الحساب"
+     },
+     {
+      "key": "posted_at",
+      "title_ar": "تاريخ النشر"
+     },
+     {
+      "key": "link",
+      "title_ar": "الرابط"
+     },
+     {
+      "key": "likes",
+      "title_ar": "الإعجابات"
+     },
+     {
+      "key": "replies_count",
+      "title_ar": "عدد الردود"
+     },
+     {
+      "key": "shares",
+      "title_ar": "المشاركات"
+     },
+     {
+      "key": "views",
+      "title_ar": "المشاهدات"
+     },
+     {
+      "key": "language",
+      "title_ar": "اللغة"
+     },
+     {
+      "key": "x_author_followers",
+      "title_ar": "عدد متابعي الكاتب"
+     },
+     {
+      "key": "x_quote_count",
+      "title_ar": "عدد الاقتباسات"
+     },
+     {
+      "key": "x_bookmark_count",
+      "title_ar": "عدد الحفظ"
+     },
+     {
+      "key": "x_is_reply",
+      "title_ar": "هل هو رد"
+     },
+     {
+      "key": "x_author_verified",
+      "title_ar": "حساب موثق"
+     }
+    ],
+    "deliver": true,
+    "title_ar": "المنشورات",
+    "parent_key": null,
+    "links_whole": true,
+    "sample_rows": [
+     {
+      "link": "https://x.com/AlArabiya_EGY/status/2129665012864086308",
+      "text": "⭕ لقيت فتاة تبلغ من العمر 17 عامًا مصرعها، وأصيبت سيدة، إثر انهيار عقار بشارع 20 مشمس البصل بمنطقة اللبان في الإسكندرية،",
+      "likes": "٦",
+      "views": "١٤٥٢",
+      "author": "العربية مصر",
+      "shares": "٣",
+      "language": "العربية",
+      "username": "AlArabiya_EGY",
+      "posted_at": "2026-12-06T19:51:20.000Z",
+      "x_is_reply": "لا",
+      "replies_count": "٠",
+      "x_quote_count": "٠",
+      "x_bookmark_count": "٣",
+      "x_author_verified": "نعم",
+      "x_author_followers": "١٨٢٣٧٣٧"
+     },
+     {
+      "link": "https://x.com/BusinessmenEgy/status/2129663023350534172",
+      "text": "أمتار وكيلر ويليامز مصر توقعان شراكة استراتيجية لتوسيع فرص الاستثمار العقاري بنظام الملكية الجزئية وإتاحة حصص في العقارا",
+      "likes": "٠",
+      "views": "٥",
+      "author": "Businessmen Egypt",
+      "shares": "٠",
+      "language": "العربية",
+      "username": "BusinessmenEgy",
+      "posted_at": "2026-12-06T19:43:26.000Z",
+      "x_is_reply": "لا",
+      "replies_count": "٠",
+      "x_quote_count": "٠",
+      "x_bookmark_count": "٠",
+      "x_author_verified": "نعم",
+      "x_author_followers": "٣٣٣"
+     },
+     {
+      "link": "https://x.com/hoary_el/status/2129626424613237230",
+      "text": "استثمر ولا ارفض؟🤔مطورين مصر\nالمطور العقاري واحد من اهم العوامل الي تنجح استثمارك\n#realestate #ساويرس #اعمار #investment",
+      "likes": "٠",
+      "views": "١٣",
+      "author": "Gomaa Abd El_hakim",
+      "shares": "٠",
+      "language": "العربية",
+      "username": "hoary_el",
+      "posted_at": "2026-12-06T17:18:00.000Z",
+      "x_is_reply": "لا",
+      "replies_count": "٠",
+      "x_quote_count": "٠",
+      "x_bookmark_count": "٠",
+      "x_author_verified": "لا",
+      "x_author_followers": "١٠١"
+     }
+    ],
+    "yield_share": 1,
+    "item_noun_ar": {
+     "dual": "تغريدتان",
+     "plural": "تغريدات",
+     "tamyiz": "تغريدة",
+     "dual_gen": "تغريدتين",
+     "feminine": true,
+     "singular": "تغريدة"
+    },
+    "unit_noun_ar": {
+     "dual": "منشوران",
+     "plural": "منشورات",
+     "tamyiz": "منشورًا",
+     "dual_gen": "منشورين",
+     "feminine": false,
+     "singular": "منشور"
+    },
+    "expected_rows": 10
+   }
+  ],
+  "compiled": true,
+  "notes_ar": [
+   "المنشورات: المصدر لا يتيح التصفية حسب الدولة، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».",
+   "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة، ونوسّع البحث بصيغ أخرى للموضوع نفسه حتى نصل إلى العدد أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
+  ],
+  "summary_ar": "١٠ منشورات عربية فقط من إكس عن العقارات في مصر خلال آخر ٧ أيام، بدون الردود.",
+  "expected_minutes": 2,
+  "request_parts_ar": [
+   "إكس",
+   "العقارات في مصر",
+   "٢٩ نوفمبر – ٦ ديسمبر ٢٠٢٦"
+  ]
+ },
+ "delivered_units": 10,
+ "charged_points": "75",
+ "reserved_points": "86",
+ "unit_price_points": "7.418125",
+ "note": "read-only export by CTO from prod missions row (test account); user_id/job_id/quote_id/worker ids omitted"
+}

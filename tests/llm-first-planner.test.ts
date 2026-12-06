@@ -124,7 +124,7 @@ describe("one real page per step, priced by code from what it gave", () => {
     const st = r.plan.stages[0];
     expect(st).toMatchObject({ key: "tweets", planned_rows: 50, endpoint_id: "anyapi.x.search.posts", deliver: true });
     expect(st.relevance).toMatchObject({ judge: "model" });
-    expect(st.filters).toBeUndefined();
+    expect(st.filters).toEqual([{ kind: "period", field: "posted_at", from: "2021-11-15", to: "2026-11-15", level: "full" }]);
     expect(st.engine).toMatchObject({ built_by: "code", cursor_param: "cursor", params: { query: CHOICE_X.options[0].params.query } });
     expect(st.engine!.alternatives).toHaveLength(1);
     expect(st.sample_rows[0]).toMatchObject({ id: tweet(0).id, text: tweet(0).text, username: "SaudiMOH", link: tweet(0).url });

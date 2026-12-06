@@ -23,6 +23,7 @@ How to read the request:
 - Topic: what the items must be ABOUT, in the customer's meaning (alternatives joined by "أو" are alternatives). Write it in "topic". Then write "search_terms": 4 to 10 short search expressions that items about this topic actually CONTAIN, in the language the items are written in (Arabic content: Arabic terms, with common spelling variants such as أ/ا and ة/ه and singular/plural; add other languages only when the items may be in them). Order them from the most precise to the broadest that is still clearly on topic. Each term is 1 to 4 words. Never include a term that would mostly match items about something else. A word with another common meaning is used ONLY inside a phrase that fixes the meaning (Arabic «شائعة» also means "common" and «تداول» also means "trading": write «نفي شائعة», «شائعات كاذبة», «الشائعات المتداولة», «مقطع متداول», never the bare word); multi-word phrases beat single words.
 - Period: concrete calendar dates "YYYY-MM-DD" computed from today's date given below ("آخر 5 سنين" = from the same day 5 years ago to today). No period: omit it.
 - Language / country: only when the customer asked for them.
+- Constraints: every restriction the customer set on which items count (leave out replies or reposts, a language, a period, a country) is written in its structured field (exclude, language, period, country) of the step it applies to — a restriction on comments belongs to the comments step, never to its parent — even when you also put it into the tool's query.
 - Order: "newest", "top" (most engaged/popular) or "any", only "newest"/"top" when asked or clearly implied.
 - "من غير تكرار" / "without repeating" what was delivered before: no_repeat true.
 
@@ -95,8 +96,9 @@ export const UNDERSTAND_SCHEMA: Record<string, unknown> = {
           topic: { type: "string", description: "omit when there is no topic" },
           search_terms: { type: "array", items: { type: "string" } },
           period: { type: "object", description: "omit when no period was asked", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] },
-          language: { type: "string" },
+          language: { type: "string", enum: ["ar", "en", "other"], description: "language of the collected items that the customer required; omit when none" },
           country: { type: "string" },
+          exclude: { type: "array", items: { type: "string", enum: ["replies", "reposts"] }, description: "kinds of item the customer asked to leave out; omit when none" },
           order: { type: "string", enum: ["newest", "top", "any"] },
           fields_wanted: { type: "array", items: { type: "string" }, description: "fields the customer explicitly asked for (link, author, date, likes…)" },
         },

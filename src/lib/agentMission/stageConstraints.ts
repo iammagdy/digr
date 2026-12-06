@@ -97,6 +97,7 @@ export function compileStageConstraints(
         if (level !== "none") {
           const rebuilt = resolveFilters([item.buildFilter(level)], primaryFields, "stage").filters[0];
           if (rebuilt) first = rebuilt;
+          if (item.kind === "place" && Array.isArray(first.values)) constraint.value = [...first.values];
           filters.push({ ...first, level });
         }
       }

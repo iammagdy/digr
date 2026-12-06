@@ -116,7 +116,7 @@ describe("D-8: cardParity gate, 3 publish sites, static guard, C1, C3, M1d", () 
     });
     const sealed = sealCardParity(plan);
     expect(sealed.issues).toEqual([]);
-    expect(sealed.plan.summary_ar).toBe("جمع ١٠ تغريدة عن العقارات");
+    expect(sealed.plan.summary_ar).toBe("جمع ١٠ تغريدة");
     expect(sealed.plan.stages[0].title_ar).toBe("تغريدات");
     expect(customerPlanView(sealed.plan).stages[0].title_ar).toBe("جمع ١٠ تغريدة");
     expect(assumptionLinesOf(sealed.plan)).toContain("دون الردود.");

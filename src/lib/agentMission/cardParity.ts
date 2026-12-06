@@ -1,7 +1,7 @@
 import { toArabicDigits } from "../arabicDigits";
 import { RAW_CHILD_ENFORCED_KINDS, RAW_ROOT_ENFORCED_KINDS } from "./enforcement";
 import { filterLineAr, isEnabled, type FilterKind, type StageFilter } from "./filters";
-import { applyGapNotes, fillCopy, gapLinesAr } from "./gapLines";
+import { CONDITION_NOUN_AR, applyGapNotes, fillCopy, gapLinesAr, stageLabelOf } from "./gapLines";
 import { itemNounOf } from "./itemNoun";
 import { assumptionLinesOf, type PricedPlan } from "./plan";
 import type { StageConstraint } from "./stageConstraints";
@@ -26,22 +26,47 @@ const CLS_OF_KIND: Partial<Record<FilterKind, Gap["cls"]>> = {
   place: "country",
 };
 
-function constraintMatchesFilter(c: StageConstraint, f: StageFilter): boolean {
-  if (c.kind !== f.kind) return false;
-  switch (c.kind) {
+function canonicalFilterValue(f: StageFilter): unknown {
+  switch (f.kind) {
     case "language":
-      return f.lang === c.value;
+      return f.lang ?? null;
     case "period":
-      if (typeof c.value === "object" && c.value !== null && "days" in c.value) return f.days === c.value.days;
-      return typeof c.value === "object" && c.value !== null && "from" in c.value && f.from === c.value.from && f.to === c.value.to;
+      return f.days !== undefined ? { days: f.days } : { from: f.from ?? "", to: f.to ?? "" };
     case "place":
-      return Array.isArray(c.value) && JSON.stringify(f.values ?? []) === JSON.stringify(c.value);
+      return [...(f.values ?? [])].sort();
     case "exclude_replies":
     case "exclude_reposts":
-      return c.value === true;
-    default:
       return true;
+    default:
+      return null;
   }
+}
+
+function canonicalConstraintValue(c: StageConstraint): unknown {
+  if (c.kind === "place" && Array.isArray(c.value)) return [...c.value].sort();
+  return c.value;
+}
+
+function constraintMatchesFilter(c: StageConstraint, f: StageFilter): boolean {
+  if (c.kind !== f.kind) return false;
+  return JSON.stringify(canonicalConstraintValue(c)) === JSON.stringify(canonicalFilterValue(f));
+}
+
+function differsAcrossStages(
+  constraints: Record<string, StageConstraint[]> | undefined,
+  stages: ReadonlyArray<PricedPlan["stages"][number]>,
+  kind: FilterKind,
+): boolean {
+  if (!constraints) return false;
+  const levels = new Set<string>();
+  const deliveredKeys = new Set(stages.filter((s) => s.deliver).map((s) => s.key));
+  for (const [stageKey, list] of Object.entries(constraints)) {
+    if (deliveredKeys.size > 0 && !deliveredKeys.has(stageKey)) continue;
+    for (const c of list) {
+      if (c.kind === kind && !c.waived) levels.add(c.level);
+    }
+  }
+  return levels.size > 1;
 }
 
 export function gapsOfConstraints(
@@ -49,6 +74,7 @@ export function gapsOfConstraints(
   stages: ReadonlyArray<PricedPlan["stages"][number]>,
 ): Gap[] {
   const gaps: Gap[] = [];
+  const stageUnits = stages.map((s) => ({ key: s.key, unit: unitStr(s) }));
   for (const [stageKey, list] of Object.entries(constraints ?? {})) {
     const stage = stages.find((s) => s.key === stageKey);
     const isChild = stage ? stage.parent_key !== null : false;
@@ -57,18 +83,40 @@ export function gapsOfConstraints(
       if (c.level === "full" || c.waived) continue;
       const cls = CLS_OF_KIND[c.kind];
       if (!cls) continue;
+      const scoped = differsAcrossStages(constraints, stages, c.kind);
       gaps.push({
         cls,
         reason: c.level === "partial" ? "not_enforced" : "no_field",
         level: c.level,
         ...(isChild ? { unit_ar: unitAr } : {}),
+        ...(scoped ? { stage_ar: stageLabelOf(stageKey, stageUnits) } : {}),
       });
     }
   }
   return gaps;
 }
 
-/** PLAN §C3: neutral headline + delivered stage titles from Designer COPY; no-op without `plan.compiled?.llm`. */
+function scopedEnforcedLinesOf(
+  constraints: Record<string, StageConstraint[]> | undefined,
+  stages: ReadonlyArray<PricedPlan["stages"][number]>,
+): string[] {
+  if (!constraints) return [];
+  const stageUnits = stages.map((s) => ({ key: s.key, unit: unitStr(s) }));
+  const lines: string[] = [];
+  for (const s of stages) {
+    if (!s.deliver) continue;
+    for (const c of constraints[s.key] ?? []) {
+      if (c.level !== "full" || c.waived) continue;
+      if (!differsAcrossStages(constraints, stages, c.kind)) continue;
+      const cls = CLS_OF_KIND[c.kind];
+      if (!cls) continue;
+      lines.push(fillCopy("ENFORCED_SCOPED", { stage: stageLabelOf(s.key, stageUnits), condition: CONDITION_NOUN_AR[cls] ?? CONDITION_NOUN_AR.other }));
+    }
+  }
+  return lines;
+}
+
+/** PLAN §C3 + HoCR fix 2 (D-0502): neutral headline (no unchecked model topic prose) + neutral delivered stage titles from Designer COPY. */
 export function neutralModelFirstCard(plan: PricedPlan, platformAr?: string): PricedPlan {
   if (!plan.compiled?.llm) return plan;
   const delivered = plan.stages.filter((s) => s.deliver);
@@ -76,10 +124,7 @@ export function neutralModelFirstCard(plan: PricedPlan, platformAr?: string): Pr
   const first = delivered[0];
   const unit = first ? unitStr(first) : "";
   const platform = platformAr ?? plan.compiled.platform_ar ?? "";
-  const topic = plan.compiled.llm.steps.find((s) => typeof s.topic === "string" && s.topic.trim() !== "")?.topic?.trim() ?? "";
-  const summary_ar = topic
-    ? fillCopy("HEADLINE_NEUTRAL", { count: toArabicDigits(totalCount), unit, platform, topic })
-    : fillCopy("HEADLINE_NEUTRAL_NO_TOPIC", { count: toArabicDigits(totalCount), unit, platform });
+  const summary_ar = fillCopy("HEADLINE_NEUTRAL_NO_TOPIC", { count: toArabicDigits(totalCount), unit, platform });
 
   const stages = plan.stages.map((s) => {
     if (!s.deliver) return s;
@@ -132,16 +177,22 @@ export function cardParityIssues(plan: PricedPlan): string[] {
     }
   }
 
-  // (c) every filterLineAr-rendered condition line on the card must be backed by a full constraint of that stage/kind/value
+  // (c) HoCR fix 3: validate condition lines by stage key, kind, and canonical value (no cross-stage string-equality check)
   if (hasLlm) {
     const shownLines = assumptionLinesOf(plan);
     const allStageFilters = plan.stages.flatMap((s) => (s.filters ?? []).map((f) => ({ stageKey: s.key, filter: f, line: filterLineAr(f) })));
     for (const line of shownLines) {
       const matching = allStageFilters.filter((x) => x.line === line);
       if (matching.length > 0) {
-        const backed = matching.some((x) => (constraints?.[x.stageKey] ?? []).some((c) => c.level === "full" && !c.waived && constraintMatchesFilter(c, x.filter)));
-        if (!backed) issues.push(`unbacked_condition_line:${matching[0].stageKey}:${matching[0].filter.kind}`);
+        const kind = matching[0].filter.kind;
+        const mixed = differsAcrossStages(constraints, plan.stages, kind);
+        const backed = !mixed && matching.some((x) => (constraints?.[x.stageKey] ?? []).some((c) => c.level === "full" && !c.waived && constraintMatchesFilter(c, x.filter)));
+        if (!backed) issues.push(`unbacked_condition_line:${matching[0].stageKey}:${kind}`);
       }
+    }
+    const notes = new Set(plan.notes_ar ?? []);
+    for (const line of scopedEnforcedLinesOf(constraints, plan.stages)) {
+      if (!notes.has(line)) issues.push("missing_scoped_enforced_line");
     }
   }
 
@@ -177,6 +228,11 @@ export function cardParityIssues(plan: PricedPlan): string[] {
     }
   }
 
+  // (g) HoCR fix 2: model-written assumptions must never remain on the public card
+  if (hasLlm && plan.model_assumptions_ar && plan.model_assumptions_ar.length > 0) {
+    issues.push("unstripped_model_assumptions");
+  }
+
   return issues;
 }
 
@@ -189,8 +245,8 @@ export function sealCardParity(planIn: PricedPlan): { plan: PricedPlan; issues: 
   let plan = neutralModelFirstCard(planIn);
   if (plan.summary_ar !== planIn.summary_ar) fixed += 1;
 
-  // Step 2: remove model_assumptions_ar lines unless card_audit returned "clean" or "fixed"
-  if (plan.card_audit !== "clean" && plan.card_audit !== "fixed" && plan.model_assumptions_ar && plan.model_assumptions_ar.length > 0) {
+  // Step 2 (HoCR fix 2): ALWAYS remove model_assumptions_ar lines on EVERY audit outcome (clean, fixed, skipped, unverified)
+  if (plan.model_assumptions_ar && plan.model_assumptions_ar.length > 0) {
     const drop = new Set(plan.model_assumptions_ar);
     const kept = (plan.assumptions_ar ?? []).filter((l) => !drop.has(l));
     plan = { ...plan, assumptions_ar: kept, model_assumptions_ar: [] };
@@ -219,11 +275,31 @@ export function sealCardParity(planIn: PricedPlan): { plan: PricedPlan; issues: 
     };
   }
 
-  // Step 4: re-add gap lines from stored constraints
+  // Step 4: re-add gap lines and scoped enforced lines from stored constraints
   if (plan.compiled?.constraints) {
     const box = { notes_ar: [...(plan.notes_ar ?? [])] };
     const before = box.notes_ar.length;
     applyGapNotes(box, gapsOfConstraints(plan.compiled.constraints, plan.stages));
+    const scopedLines = scopedEnforcedLinesOf(plan.compiled.constraints, plan.stages);
+    if (scopedLines.length > 0 && plan.assumptions_ar && plan.assumptions_ar.length > 0) {
+      const mixedDrop = new Set(
+        plan.stages.flatMap((s) => (s.filters ?? []).filter((f) => differsAcrossStages(plan.compiled?.constraints, plan.stages, f.kind)).map((f) => filterLineAr(f))),
+      );
+      if (mixedDrop.size > 0) {
+        const nextAssumptions = plan.assumptions_ar.filter((l) => !mixedDrop.has(l));
+        if (nextAssumptions.length !== plan.assumptions_ar.length) {
+          fixed += plan.assumptions_ar.length - nextAssumptions.length;
+          plan = { ...plan, assumptions_ar: nextAssumptions };
+        }
+      }
+    }
+    const have = new Set(box.notes_ar);
+    for (const line of scopedLines) {
+      if (!have.has(line)) {
+        have.add(line);
+        box.notes_ar.push(line);
+      }
+    }
     if (box.notes_ar.length > before) {
       plan = { ...plan, notes_ar: box.notes_ar };
       fixed += box.notes_ar.length - before;
