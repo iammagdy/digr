@@ -124,7 +124,7 @@ import { availableContactAnswerNote } from "../../src/lib/agentMission/contactQu
 import { missionFactsOf } from "./methodology";
 import { storedMethodologyOf, storedMethodologyPath } from "../../src/lib/agentMission/methodology/stored";
 import { markFenceOf } from "./items/fence";
-import { advanceMissionDelivery, inspectMissionDelivery, type DeliveryReceipt } from "./missionSettlement";
+import { advanceMissionDelivery, bounded, inspectMissionDelivery, type DeliveryReceipt } from "./missionSettlement";
 import { GENERIC_ITEM_NOUN, itemNounOf, itemNounOfPlan } from "../../src/lib/agentMission/itemNoun";
 import type { AgentStore, CallRow, MissionRecord } from "./types";
 import type { SandboxResult } from "./sandbox";
@@ -2109,9 +2109,10 @@ async function prepareExecutionDelivery(deps: RunnerDeps, mission: MissionRecord
     // on failure, flag `methodology_not_stored` and continue normal workbook delivery and settlement (never lose the customer's data delivery over an optional sidecar write).
     if (built.methodology) {
       const xlsxSha = createHash("sha256").update(built.xlsx).digest("hex");
+      const payload = JSON.stringify(storedMethodologyOf(xlsxSha, built.methodology));
       let stored: unknown = new Error("not stored");
       for (let attempt = 0; attempt < 3 && stored !== null; attempt += 1) {
-        try { await store.putNew(mission.id, `${storedMethodologyPath(xlsxSha)}`, JSON.stringify(storedMethodologyOf(xlsxSha, built.methodology)), "application/json"); stored = null; } catch (e) { stored = e; }
+        try { await bounded(() => store.putNew(mission.id, `${storedMethodologyPath(xlsxSha)}`, payload, "application/json")); stored = null; } catch (e) { stored = e; }
       }
       if (stored !== null) flags.push("methodology_not_stored");
     } else flags.push("methodology_not_stored");

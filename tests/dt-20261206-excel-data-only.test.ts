@@ -250,6 +250,46 @@ describe("2. the methodology is stored at delivery, beside the xlsx, and is the 
     expect(src).not.toMatch(/if\s*\(\s*stored\s*!==\s*null\s*\)\s*throw\s+stored/);
     expect(src).toContain('if (stored !== null) flags.push("methodology_not_stored")');
   });
+  it("P0 MUST-PASS (stalled upload): 3 stalled result/methodology-* uploads time out via 8s bounded I/O -> delivery completes (3 rows, 900 charged, 100 released) + methodology_not_stored flagged", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(START);
+    const w = await world(tree(REPLY));
+    await oldLog(w, ROWS);
+    let methAttempts = 0;
+    const origPutNew = w.store.putNew.bind(w.store);
+    w.store.putNew = async (missionId: string, path: string, body: string | Buffer, contentType: string) => {
+      if (path.startsWith("result/methodology-")) {
+        methAttempts += 1;
+        return new Promise<void>(() => {});
+      }
+      return origPutNew(missionId, path, body, contentType);
+    };
+    const logs: string[] = [];
+    const baseDeps = w.deps(finish());
+    let settled = false;
+    let execErr: unknown = null;
+    const execPromise = runExecution({ ...baseDeps, log: (msg: string) => logs.push(msg) } as unknown as RunnerDeps, w.record())
+      .then(() => { settled = true; }, (e) => { execErr = e; settled = true; });
+    for (let i = 0; i < 20 && !settled; i += 1) {
+      await new Promise<void>((r) => setImmediate(r));
+      if (!settled && methAttempts <= 3) await vi.advanceTimersByTimeAsync(8_500);
+    }
+    await execPromise;
+    expect({ settled, execErr, methAttempts }).toEqual({ settled: true, execErr: null, methAttempts: 3 });
+
+    expect(methAttempts).toBe(3);
+    expect(w.record().status).toBe("completed");
+    expect(w.record().delivered_units).toBe(3);
+    const xlsx = (await w.store.getFileBytes(MISSION, "result/result.xlsx"))!;
+    expect(await countWorkbookItems(xlsx)).toBe(3);
+    expect(w.money.balance()).toBe(1_100);
+    expect(logs.some((l) => l.includes("settle_flags") && l.includes("methodology_not_stored"))).toBe(true);
+  });
+  it("MUTANT: runMission.ts must wrap the methodology JSON upload in bounded() 8s timeout", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("agent/src/runMission.ts", "utf8");
+    expect(src).toMatch(/bounded\(\(\)\s*=>\s*store\.putNew\(mission\.id,\s*`\$\{storedMethodologyPath\(xlsxSha\)\}`/);
+  });
 });
 
 describe("3. the PDF source: the stored object first, the older workbook as the fallback, never a silent failure", () => {
