@@ -1,5 +1,5 @@
 import { isLanguageColumn, languageLabelAr, languageOfTextAr, textColumnKeyOf } from "../../src/lib/agentMission/languageLabel";
-import { MARKS_KEY, MARK_COLUMNS_AR, markCellAr, markColumnsOf, type RowMarks } from "../../src/lib/agentMission/rawMarks";
+import { MARKS_KEY, MARK_COLUMNS_AR, markCellAr, namedMarkColumnShown, type RowMarks } from "../../src/lib/agentMission/rawMarks";
 import { columnSpec, headerHeightOf, rowHeightOf } from "./sheetLayout";
 import ExcelJS from "exceljs";
 import { requestedContactKinds, workbookThreadKey, type WorkbookBillingLayout, type WorkbookBillingSheet } from "./workbookBilling";
@@ -121,13 +121,19 @@ function numericColumn(values: unknown[], contact: boolean): boolean {
   return filled.length > 0 && filled.every((v) => /^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(v));
 }
 
-/** Two columns that say the same thing (same title, or the same values on at least 80% of the rows) are one column. */
-function sameValues(a: unknown[], b: unknown[]): boolean {
+/**
+ * Two columns are TWINS only when they say the same thing on EVERY row (D-0485 item 6): the same value (after trimming) in every row, and at least two different values in it (a column that reads the same on every row,
+ * e.g. one country, or a file of one row, is data, not a copy). Two columns equal on all rows but one are NOT twins: both stay.
+ */
+export function sameValues(a: unknown[], b: unknown[]): boolean {
   if (a.length === 0 || a.length !== b.length) return false;
-  let same = 0;
-  let any = false;
-  for (let i = 0; i < a.length; i += 1) { const x = text(a[i]).trim(); const y = text(b[i]).trim(); if (x || y) any = true; if (x === y && x !== "") same += 1; }
-  return any && same / a.length >= 0.8;
+  const distinct = new Set<string>();
+  for (let i = 0; i < a.length; i += 1) {
+    const x = text(a[i]).trim();
+    if (x !== text(b[i]).trim()) return false;
+    if (x !== "") distinct.add(x);
+  }
+  return distinct.size >= 2;
 }
 
 /**
@@ -160,9 +166,8 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
     const parentById = new Map(parentRows.map((r) => [text(r.id), r]));
     // the named-source verdict of a row is the mark column of the raw sheet («مطابق» / «غير مطابق»): the plan's own column of that key is not repeated beside it
     const rawMarked = stage.parent_key === null && rows.some((r) => r[MARKS_KEY] !== undefined);
+    const rawSheet = rawMarked;
     const own = readableColumns(stage).filter((c) => !(rawMarked && c.key === NAMED_MARK_KEY));
-    // A RAW DELIVERY (S1 items 1.1 and 1.2): its rows carry marks. Its first sheet gets the five mark columns, and no column is dropped for equalling another (the same values under two titles are both the customer's)
-    const rawSheet = stage.parent_key === null && rows.some((r) => r[MARKS_KEY] !== undefined);
     const columns: SheetColumn[] = [];
     const titles = new Set<string>();
     const sample = (get: (row: Row, parent: Row | null) => unknown) => rows.map((r) => get(r, parentById.get(text(r.parent_id)) ?? null));
@@ -182,7 +187,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
         const get = (_r: Row, parent: Row | null) => (parent ? (parentText ? parentText(parent) : parent[pc.key] ?? "") : "");
         const values = sample(get);
         const twin = own.find((c) => sameValues(values, rows.map((r) => r[c.key])));
-        if (twin && !rawSheet) continue;
+        if (twin) continue;
         const title = titles.has(pc.title_ar) || own.some((c) => c.title_ar === pc.title_ar) ? `${pc.title_ar} (${parentInfo.s.title_ar})` : pc.title_ar;
         titles.add(title);
         columns.push({ title, get, kind: "context", key: pc.key, link: isUrl(values.find((v) => text(v)) ?? "") });
@@ -217,7 +222,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
       const availability = isAvailabilityKey(plan, stage, c.key);
       // Identical missing-contact markers make no claim that two contact fields are the same.
       const unavailableContact = (c.kind === "work_email" || c.kind === "phone") && values.some((value) => value === NOT_AVAILABLE_AR);
-      if (!onlyContactOfKind && c.key !== COMMENT_KIND_KEY && !rawSheet && !availability && !unavailableContact && c.status_of === undefined && c.type_of === undefined && c.computed === undefined && taken.some((t) => sameValues(t, values))) continue;
+      if (!onlyContactOfKind && c.key !== COMMENT_KIND_KEY && !availability && !unavailableContact && c.status_of === undefined && c.type_of === undefined && c.computed === undefined && taken.some((t) => sameValues(t, values))) continue;
       titles.add(c.title_ar);
       taken.push(values);
       for (const kind of askedKinds) retainedContacts.add(kind);
@@ -232,7 +237,8 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
         if (!titles.has(title)) { titles.add(title); columns.push({ title, get: (r) => (isBlankCell(r[c.key]) ? "" : approxColumnsOf(r).includes(c.key) ? DATE_PRECISION_APPROX_AR : DATE_PRECISION_EXACT_AR), kind: "own", key: `__acc_${columns.length}` }); }
       }
     }
-    if (rawSheet) for (const k of markColumnsOf(stage.capability, rows, plan.compiled?.conditions)) columns.push({ title: MARK_COLUMNS_AR[k], get: (r) => markCellAr(k, r[MARKS_KEY] as Partial<RowMarks> | undefined), kind: "own", key: `__mark_${k}` });
+    // D-0485 item 4: the reply, repost, language and period marks are NOT columns of the customer's file: they are enforced as filters when the row is read (ingest.ts), so the file is data only. The named-source mark is the one that stays (rawMarks.ts namedMarkColumnShown)
+    if (rawSheet && namedMarkColumnShown(rows, plan.compiled?.conditions)) columns.push({ title: MARK_COLUMNS_AR.named, get: (r) => markCellAr("named", r[MARKS_KEY] as Partial<RowMarks> | undefined), kind: "own", key: "__mark_named" });
     layouts.push({ stageIndex, stage, rows, columns: columns.map((c) => (isNameColumn(c) ? { ...c, get: (row: Row, parent: Row | null) => withoutDirectionMarks(c.get(row, parent)) } : c)), hasParent: stage.parent_key !== null });
   });
   return layouts;

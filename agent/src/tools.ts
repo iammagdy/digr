@@ -30,6 +30,7 @@ import type { WebGateway } from "./webGateway";
 import { runInSandbox, type SandboxResult } from "./sandbox";
 import type { Reviewer } from "./review";
 import { ItemStore, readSnapshot, type StopReason } from "./items/itemStore";
+import { markFenceOf } from "./items/fence";
 import { drainPending, ingestRows } from "./items/ingest";
 import { mirrorLegacyFiles } from "./items/mirror";
 import { codeRunPath, deriveEngineSpecsChecked, type CodeRun } from "./engine/spec";
@@ -570,7 +571,7 @@ function previewOf(value: unknown): unknown {
  * from a copy in memory or from an object that may have been overwritten. A mission an older worker started (rows in `rows/<stage>.json`, no log) is read from that file.
  */
 export async function countDeliveredRows(store: AgentStore, missionId: string, plan: PricedPlan): Promise<{ delivered: number; perStage: Record<string, number> }> {
-  const snap = await readSnapshot(store, missionId);
+  const snap = await readSnapshot(store, missionId, markFenceOf(plan));
   const perStage: Record<string, number> = {};
   let delivered = 0;
   for (const stage of plan.stages) {
@@ -800,7 +801,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
   let itemsOpening: Promise<ItemStore> | null = null;
   const getItems = (): Promise<ItemStore> => {
     if (ctx.items) return Promise.resolve(ctx.items);
-    itemsOpening ??= ItemStore.open(store, mission.id, { legacyStages: (ctx.plan?.stages ?? []).map((s) => s.key) }).then((i) => (ctx.items = i));
+    itemsOpening ??= ItemStore.open(store, mission.id, { legacyStages: (ctx.plan?.stages ?? []).map((s) => s.key), fence: markFenceOf(ctx.plan) }).then((i) => (ctx.items = i));
     return itemsOpening;
   };
   /** The seen raw rows of the collect streams of THIS run (a later call returns only new rows); the position itself is in the log. */

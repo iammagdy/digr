@@ -1,5 +1,5 @@
 import { NAMED_MARK_KEY, NAMED_UNAVAILABLE_MARK_AR } from "./foundation/namedShortfall";
-import { arabicShare, flagIsSet, isEnabled, startsWithHandle, filterVerdict, type StageFilter } from "./filters";
+import { arabicShare, flagIsSet, isEnabled, startsWithHandle, filterVerdict, type FilterContext, type FilterKind, type FilterReason, type StageFilter } from "./filters";
 
 /**
  * THE MARKS OF A RAW ROW (docs/REDESIGN.md section 5, S1 items 1.1 and 1.2; owner decisions D7, D8). In raw delivery nothing is removed because of what it says; instead the row carries what is true of it, computed ONCE here and read by the
@@ -43,6 +43,40 @@ export function markVerdict(filters: ReadonlyArray<StageFilter> | undefined, map
   return { reply, repost, lang, inPeriod, named, ...(!account && own === NAMED_UNAVAILABLE_MARK_AR ? { namedUnavailable: true as const } : {}) };
 }
 
+/**
+ * The filter kinds whose marks become filters: a row one of them excludes is never delivered (D-0485 item 4). THE NAMED SOURCE IS NOT HERE: a post of another page that fills the count is the plan's own design (decision 7.5, «fill from other pages»),
+ * so its mark stays what it is today (open decision for the owner, PLAN.md Q1).
+ */
+export const MARK_FILTER_KINDS: ReadonlyArray<FilterKind> = ["exclude_replies", "exclude_reposts", "language", "period"];
+
+/**
+ * THE MARKS ACT AS A FILTER (D-0485 item 4, reversing D7/D8). A mark is no column of the customer's file: a row that the customer's enabled reply, repost, language or period condition excludes is not delivered and not counted
+ * (the delivered count is the rows of the file); it is kept with its reason, exactly as the non-raw rows are. A condition the customer did not ask for excludes nothing. Returns the reason, or null when the row stays. Pure: no I/O.
+ */
+export function markExclusion(filters: ReadonlyArray<StageFilter> | undefined, mapped: Record<string, unknown>, ctx: FilterContext): FilterReason | null {
+  const on = (filters ?? []).filter((f) => isEnabled(f) && MARK_FILTER_KINDS.includes(f.kind));
+  return on.length > 0 ? filterVerdict(on, mapped, ctx) : null;
+}
+
+/**
+ * THE SAME RULE READ FROM THE MARKS A ROW CARRIES (D-0485 item 4, amendment 1): the customer's enabled reply, repost, language or period condition against the row's OWN marks (`__marks`, written when the row was read: the period mark is judged at the moment of reading,
+ * never at delivery). Two readers use it and nobody else: the ingest, as a second look after `markExclusion` (so a row it accepts is never cut again), and the saved-row fence (agent/src/items/fence.ts), which cuts a row an OLDER worker saved while it still marked what it now excludes.
+ * A row with no marks, a mark that is unknown (null) or a condition the customer did not ask for is never excluded. Language «en»: the mark says only Arabic or other, so a text marked Arabic is the one it excludes. Pure: no I/O.
+ */
+export function marksExclusion(filters: ReadonlyArray<StageFilter> | undefined, marks: Partial<RowMarks> | null | undefined): FilterReason | null {
+  if (!marks || typeof marks !== "object") return null;
+  for (const f of filters ?? []) {
+    if (!isEnabled(f) || !MARK_FILTER_KINDS.includes(f.kind)) continue;
+    if (f.kind === "exclude_replies" && marks.reply === true) return "filter_reply";
+    if (f.kind === "exclude_reposts" && marks.repost === true) return "filter_repost";
+    if (f.kind === "language" && (f.lang === "en" ? marks.lang === "ar" : marks.lang === "other")) return "filter_language";
+    if (f.kind === "period" && marks.inPeriod === false) return "filter_period";
+  }
+  return null;
+}
+/** A saved row's verdict under the customer's mark conditions (see `marksExclusion`). */
+export const savedMarkExclusion = (filters: ReadonlyArray<StageFilter> | undefined, row: Record<string, unknown>): FilterReason | null => marksExclusion(filters, row[MARKS_KEY] as Partial<RowMarks> | undefined);
+
 /** The titles of the five mark columns, in the order they are added to the first sheet. */
 export const MARK_COLUMNS_AR = { reply: "رد أم أصلي", repost: "إعادة نشر", lang: "لغة النص", inPeriod: "ضمن الفترة المطلوبة", named: "المصدر المسمّى" } as const;
 export const MARK_COLUMN_ORDER: ReadonlyArray<keyof RowMarks> = ["reply", "repost", "lang", "inPeriod", "named"];
@@ -64,6 +98,14 @@ export function markColumnsOf(capability: string | null | undefined, rows: Reado
     if (k === "lang") return /review/i.test(capability) && held(k);
     return held(k);
   });
+}
+/**
+ * THE ONLY MARK COLUMN THAT STAYS (D-0485 item 4; the owner's decision on it is open, PLAN.md Q1): «المصدر المسمّى», because a post of another page may fill the count by design (decision 7.5) and the file must say which post is the named source's.
+ * It is shown when the request named a source, or when some row holds a verdict. The reply, repost, language and period marks are filters and no columns.
+ */
+export function namedMarkColumnShown(rows: ReadonlyArray<Record<string, unknown>>, conditions?: { named?: boolean } | null): boolean {
+  if (conditions?.named) return true;
+  return rows.some((r) => { const m = r[MARKS_KEY] as (Partial<RowMarks> & { namedUnavailable?: true }) | undefined; return m !== undefined && ((m.named !== null && m.named !== undefined) || m.namedUnavailable === true); });
 }
 const UNKNOWN_AR = "غير محدد";
 const yesNo = (v: boolean | null): string => (v === null ? UNKNOWN_AR : v ? "نعم" : "لا");

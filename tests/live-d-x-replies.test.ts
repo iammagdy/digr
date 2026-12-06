@@ -276,6 +276,6 @@ describe("D5: the file keeps the tweets and their replies apart (a tweet is not 
     expect(head.join("|")).toMatch(/لغة النص/);
     expect(head.join("|")).not.toMatch(/نوع التعليق|معرّف التعليق الأصلي/);
     const tweetsSheet = wb.worksheets.find((w) => w.rowCount === tweets.length + 1 && w !== repliesSheet && /تغريد/.test(w.name))!;
-    expect((tweetsSheet.getRow(1).values as unknown[]).map((v) => String(v ?? "")).join("|")).toMatch(/رد أم أصلي/);
+    expect((tweetsSheet.getRow(1).values as unknown[]).map((v) => String(v ?? "")).join("|")).not.toMatch(/رد أم أصلي|إعادة نشر|ضمن الفترة المطلوبة/); // CHANGED (D-0485): the marks are no columns of the file
   });
 });

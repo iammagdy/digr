@@ -168,8 +168,30 @@ function applyOp(logs: Map<string, StageLog>, op: Op): void {
   }
 }
 
+/**
+ * THE SAVED-ROW FENCE (D-0485 item 4, amendment 1): a rule over a row that was SAVED, applied to every op that could make an item accepted, while a log is read or written, by every reader that is given the plan's fence. A row an OLDER worker saved while it
+ * still only marked what the customer's condition now excludes is read as excluded (its reason is the condition's) before any count, resumed target, workbook or billable unit sees it: an `item` op that saves it accepted, a `resolve` that accepts it, and a `swap`
+ * that would bring it in (that swap is then not made: the parent it would have replaced stays). Nothing is written to the log: the fence is a pure function of the row and the plan, applied op by op in log order, so every reader folds the same state and a replay equals a live writer.
+ */
+export type SavedRowFence = (stageKey: string, row: Row) => ItemReason | null;
+
+function applyFenced(logs: Map<string, StageLog>, op: Op, fence: SavedRowFence | undefined): void {
+  if (!fence) { applyOp(logs, op); return; }
+  if (op.t === "swap") {
+    const inn = logs.get(op.stage)?.items.get(op.in);
+    if (inn?.row && fence(inn.stage, inn.row) !== null) return;
+  }
+  applyOp(logs, op);
+  if (op.t !== "item" && op.t !== "resolve") return;
+  const it = logs.get(op.stage)?.items.get(op.id);
+  if (!it || it.state !== "accepted" || !it.row) return;
+  const why = fence(it.stage, it.row);
+  if (why === null) return;
+  it.state = "excluded"; it.reason = why; delete it.by; delete it.basis;
+}
+
 /** Every barren-page counter is derived from the log (a page that added no new item), so a resumed run counts them as the first run did. The page op carries no «new items» field: the engine writes its items in the SAME segment. */
-export function foldSegments(segments: ReadonlyArray<Segment>): Map<string, StageLog> {
+export function foldSegments(segments: ReadonlyArray<Segment>, fence?: SavedRowFence): Map<string, StageLog> {
   const logs = new Map<string, StageLog>();
   for (const seg of segments) {
     const itemsInSegment = new Map<string, number>();
@@ -177,7 +199,7 @@ export function foldSegments(segments: ReadonlyArray<Segment>): Map<string, Stag
       if (op.t === "item") itemsInSegment.set(op.stage, (itemsInSegment.get(op.stage) ?? 0) + 1);
     }
     for (const op of seg.ops) {
-      applyOp(logs, op);
+      applyFenced(logs, op, fence);
       if (op.t === "page") {
         const s = logs.get(op.stage)!.streams.get(op.stream)!;
         s.barren = (itemsInSegment.get(op.stage) ?? 0) === 0 ? s.barren + 1 : 0;
@@ -267,9 +289,9 @@ function viewOf(logs: Map<string, StageLog>, segments: number, lastSeq: number):
 }
 
 /** A fresh reading of the whole log from storage, independent of any writer's memory: what the settlement and the files are built from. */
-export async function readSnapshot(store: AgentStore, missionId: string): Promise<ItemSnapshot> {
+export async function readSnapshot(store: AgentStore, missionId: string, fence?: SavedRowFence): Promise<ItemSnapshot> {
   const segments = await loadSegments(store, missionId);
-  return viewOf(foldSegments(segments), segments.length, segments.reduce((m, s) => Math.max(m, s.seq), 0));
+  return viewOf(foldSegments(segments, fence), segments.length, segments.reduce((m, s) => Math.max(m, s.seq), 0));
 }
 
 export const newWriterId = (): string => randomBytes(4).toString("hex");
@@ -284,13 +306,13 @@ export class ItemStore {
   private segments = 0;
   private chain: Promise<unknown> = Promise.resolve();
 
-  private constructor(private readonly store: AgentStore, readonly missionId: string, readonly writerId: string) {}
+  private constructor(private readonly store: AgentStore, readonly missionId: string, readonly writerId: string, private readonly fence?: SavedRowFence) {}
 
   /** Opens the log: reads every existing segment (a resumed mission continues from them). `legacy` lists stages whose rows an older version of the worker kept in `rows/<stage>.json`: imported once, only when the stage has no item yet. */
-  static async open(store: AgentStore, missionId: string, options: { writerId?: string; legacyStages?: ReadonlyArray<string> } = {}): Promise<ItemStore> {
-    const s = new ItemStore(store, missionId, options.writerId ?? newWriterId());
+  static async open(store: AgentStore, missionId: string, options: { writerId?: string; legacyStages?: ReadonlyArray<string>; fence?: SavedRowFence } = {}): Promise<ItemStore> {
+    const s = new ItemStore(store, missionId, options.writerId ?? newWriterId(), options.fence);
     const segments = await loadSegments(store, missionId);
-    s.logs = foldSegments(segments);
+    s.logs = foldSegments(segments, options.fence);
     s.segments = segments.length;
     s.seq = segments.reduce((m, x) => Math.max(m, x.seq), 0);
     for (const key of options.legacyStages ?? []) {
@@ -323,7 +345,7 @@ export class ItemStore {
     if (last) throw new Error(`item segment not stored: ${String((last as Error)?.message ?? last).slice(0, 120)}`);
     this.seq = seq;
     this.segments += 1;
-    for (const op of ops) applyOp(this.logs, op);
+    for (const op of ops) applyFenced(this.logs, op, this.fence);
     // barren pages: a page whose segment added no item of its stage
     const added = new Set(ops.filter((o) => o.t === "item").map((o) => o.stage));
     for (const op of ops) if (op.t === "page") { const st = this.logs.get(op.stage)!.streams.get(op.stream)!; st.barren = added.has(op.stage) ? 0 : st.barren + 1; }

@@ -119,6 +119,7 @@ import { storeFirstVersion } from "./stage4/firstVersion";
 import { isPeopleStage, mailboxesOf } from "../../src/lib/agentMission/people";
 import { availableContactAnswerNote } from "../../src/lib/agentMission/contactQuestion";
 import { missionFactsOf } from "./methodology";
+import { markFenceOf } from "./items/fence";
 import { advanceMissionDelivery, inspectMissionDelivery, type DeliveryReceipt } from "./missionSettlement";
 import { GENERIC_ITEM_NOUN, itemNounOf, itemNounOfPlan } from "../../src/lib/agentMission/itemNoun";
 import type { AgentStore, CallRow, MissionRecord } from "./types";
@@ -1794,7 +1795,7 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
   const reviewer = deps.reviewCall ? createReviewer({ call: deps.reviewCall, store, missionId: mission.id, requestText: `${mission.request_text}${mission.answer_text ? ` — ${mission.answer_text}` : ""}`, ...(researchSpec ? { spec: researchSpec, answer: mission.answer_text, known: await readJudged(store, mission.id, researchSpec.sig) } : {}), budgetUsd: reviewBudgetUsd, ceilingUsd: reviewCeilingUsdFor(reserve), log: deps.log }) : undefined;
   const reviewBefore = await readReviewState(store, mission.id);
   // THE ONE ITEM STORE: every item the engine or the model saves goes through it; a resumed mission continues from its log
-  const items = await ItemStore.open(store, mission.id, { legacyStages: plan.stages.map((s) => s.key) });
+  const items = await ItemStore.open(store, mission.id, { legacyStages: plan.stages.map((s) => s.key), fence: markFenceOf(plan) });
   const ctx: ToolContext = { phase: "execution", mission, plan, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, review: reviewer, items, ...(exclusion ? { exclusion } : {}), ...(priorDelivered ? { priorDelivered } : {}) };
   const savedBefore = Object.fromEntries(plan.stages.map((s) => [s.key, items.counts(s.key).accepted]));
   const llmBudget = Math.max(AGENT_EXECUTION_LLM_BUDGET_FLOOR_USD, holdValueUsd(reserve, AGENT_PRICING_BASIS) * AGENT_EXECUTION_LLM_BUDGET_SHARE);
@@ -1956,7 +1957,7 @@ async function prepareExecutionDelivery(deps: RunnerDeps, mission: MissionRecord
   const fresh = (await store.getMission(mission.id)) ?? mission;
   const spent = Number((fresh.planning_treg_usd ?? 0) + a.executionTregUsd);
   // Read the saved log only during the initial preparation. A storage fault leaves the durable finalization journal in control.
-  const log = await ItemStore.open(store, mission.id, { legacyStages: plan.stages.map((s) => s.key) });
+  const log = await ItemStore.open(store, mission.id, { legacyStages: plan.stages.map((s) => s.key), fence: markFenceOf(plan) });
   const snap = log.snapshotOfMemory();
   const flags: string[] = [];
   const rowsByStage: Record<string, Array<Record<string, unknown>>> = {};
