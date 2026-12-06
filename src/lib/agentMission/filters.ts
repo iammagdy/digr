@@ -48,6 +48,10 @@ export interface StageFilter {
   media?: MediaKind;
   /** place: the source itself was asked for the place (its own country or location input, recorded with the measuring call): an item that carries no evidence against it passes. Set by code. */
   by_source?: boolean;
+  /** DT-20261206-card-filter-parity: enforcement level (absent = full for older plans and the compiler). */
+  level?: "full" | "partial";
+  /** language (en with a language field): exclude rows whose language tag is missing/unusable. */
+  require_tag?: true;
 }
 
 export type FilterReason = "filter_reply" | "filter_repost" | "filter_language" | "filter_period" | "filter_account" | "filter_place" | "filter_government" | "filter_media";
@@ -78,11 +82,12 @@ export function parseFilters(input: unknown, label: string): { filters: StageFil
     const kind = raw.kind as FilterKind;
     if (seen.has(kind)) { issues.push(`${label}: filter «${kind}» is given twice`); continue; }
     seen.add(kind);
-    const f: StageFilter = { kind, ...(raw.enabled === false ? { enabled: false } : {}) };
+    const f: StageFilter = { kind, ...(raw.enabled === false ? { enabled: false } : {}), ...(raw.level === "full" || raw.level === "partial" ? { level: raw.level } : {}) };
     if (typeof raw.field === "string" && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(raw.field)) f.field = raw.field;
     if (kind === "language") {
       if (raw.lang !== "ar" && raw.lang !== "en") { issues.push(`${label}: filter «language» needs lang "ar" or "en"`); continue; }
       f.lang = raw.lang;
+      if (raw.require_tag === true) f.require_tag = true;
     }
     if (kind === "period") {
       const days = Number(raw.days);
@@ -202,6 +207,7 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
       case "language": {
         const fromField = f.field ? langCodeOf(mapped[f.field]) : null;
         if (fromField) { if (fromField !== f.lang) return "filter_language"; break; }
+        if (f.require_tag === true && f.lang === "en") return "filter_language";
         const share = arabicShare(text);
         // a text with no letters of its own (only a link, a mention, an emoji) has no language to reject
         if (share === null) break;
@@ -470,12 +476,13 @@ export const kindsPromisedBy = (text: string): FilterKind[] => PROMISE_RULES.fil
  * that no shown line promises gets its own sentence, built by code. So every promise on the card is backed by a switched-on check, whatever wording the model used, and nothing is said twice.
  */
 export function assumptionLinesShown(modelLines: ReadonlyArray<string>, filters: ReadonlyArray<StageFilter>): string[] {
-  const on = new Set(filters.filter(isEnabled).map((f) => f.kind));
+  const fullOn = filters.filter((f) => isEnabled(f) && f.level !== "partial");
+  const on = new Set(fullOn.map((f) => f.kind));
   const shown = modelLines.filter((line) => kindsPromisedBy(line).every((k) => on.has(k)));
   const covered = new Set(shown.flatMap(kindsPromisedBy));
   // a line that only says «من حسابات محددة» does not name them: the card always names the sources the customer named
   const namesAll = (f: StageFilter): boolean => (f.values ?? []).every((v) => shown.some((line) => normalizeText(line).includes(normalizeText(v))));
-  const added = [...new Set(filters.filter(isEnabled).filter((f) => !covered.has(f.kind) || (f.kind === "account" && !namesAll(f))).map(filterLineAr))];
+  const added = [...new Set(fullOn.filter((f) => !covered.has(f.kind) || (f.kind === "account" && !namesAll(f))).map(filterLineAr))];
   return [...shown, ...added];
 }
 
