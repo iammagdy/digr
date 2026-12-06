@@ -173,13 +173,6 @@ export const CAPABILITIES: CapabilityDef[] = [
     capabilityTags: ["page.read_structured", "scrape_json", "extract"],
   }),
   creditCapability({
-    id: "firecrawl.extract", provider: "firecrawl", operation: "extract.run", unit: "call", unitsPerCall: 1, credits: null,
-    fields: ["work_email", "office_phone", "decision_maker"], labelAr: "استخراج (Firecrawl)",
-    reliabilityNote: "UNVERIFIED: the billing page does not state the cost of the Extract endpoint. Not sold.",
-    sources: [FIRECRAWL_BILLING_URL],
-    capabilityTags: ["extract.run"],
-  }),
-  creditCapability({
     id: "firecrawl.agent", provider: "firecrawl", operation: "agent.run", unit: "call", unitsPerCall: 1, credits: null,
     fields: ["work_email", "office_phone", "decision_maker"], labelAr: "وكيل (Firecrawl)",
     reliabilityNote: "UNVERIFIED: the Agent costs are 'dynamic' (usage-based) and not a fixed price. Not sold.",

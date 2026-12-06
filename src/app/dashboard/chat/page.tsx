@@ -4,7 +4,7 @@ import { extractDraftFromQuery } from "@/lib/chat/extractDraftFromQuery";
 
 import { pointsAr } from "@/lib/pointsFormat";
 import { appendNewMessages, partCardMessagesOf, storedCardMissionOf } from "@/lib/agentMission/chatCards";
-import { METHODOLOGY_POINTS } from "@/lib/methodologyOffer";
+import { METHODOLOGY_DOWNLOAD_FAILED_AR, METHODOLOGY_POINTS, methodologyPurchaseOpen } from "@/lib/methodologyOffer";
 import { METHODOLOGY_CHOOSER_SENTENCE_AR } from "@/lib/agentMission/messageType";
 import { MethodologyChooser } from "@/components/mission/MethodologyOffer";
 import { fileNameFromDisposition } from "@/lib/downloadName";
@@ -1244,9 +1244,12 @@ export default function ChatWorkspacePage() {
     if (!activeJob?.jobId || !user) return;
     // Already bought: download it. The dialog (a second purchase) is never shown, and the server charges nothing again.
     if (methodologyPurchased) {
-      void confirmGenerateMethodology();
+      // the GET path only: it never charges and never rebuilds the file (the purchase route is closed while the switch is off)
+      const jobId = activeJob.jobId;
+      void saveMethodologyFile(jobId).then((ok) => { if (!ok) setMessages((prev) => [...prev, { id: `err_meth_${Date.now()}`, role: "assistant", content: METHODOLOGY_DOWNLOAD_FAILED_AR, createdAt: new Date().toISOString() }]); });
       return;
     }
+    if (!methodologyPurchaseOpen()) return;
     setMethodologyConfirmOpen(true);
   }
 
@@ -1268,7 +1271,7 @@ export default function ChatWorkspacePage() {
   }
 
   async function confirmGenerateMethodology() {
-    if (!activeJob?.jobId || !user || methodologyPurchasing) return;
+    if (!methodologyPurchaseOpen() || !activeJob?.jobId || !user || methodologyPurchasing) return;
     setMethodologyPurchasing(true);
     try {
       const jwtToken = await getAccessToken();
@@ -1945,7 +1948,7 @@ export default function ChatWorkspacePage() {
           </div>
         </>
       )}
-      {methodologyConfirmOpen && (
+      {methodologyPurchaseOpen() && methodologyConfirmOpen && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-ink/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !methodologyPurchasing) setMethodologyConfirmOpen(false); }}>
           <section role="alertdialog" aria-modal="true" aria-labelledby="methodology-purchase-title" className="w-full max-w-md rounded-2xl border border-ln bg-sf p-5 shadow-2xl" dir="rtl">
             <h2 id="methodology-purchase-title" className="m-0 text-lg font-semibold text-ink">صياغة المنهجية الرسمية</h2>

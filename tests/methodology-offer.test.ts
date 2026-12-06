@@ -7,6 +7,11 @@ import { isMethodologyPurchased } from "../src/lib/server/methodologyPurchase";
 import { methodologyMessageText } from "../src/lib/honestDisplay";
 import { generateMethodologyText } from "../src/functions/shared/fileGenerators";
 import { createStatefulSupabase } from "./helpers/statefulSupabase";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 /**
  * The methodology add-on (10 points) was reachable only from the «التقرير» tab, and that tab exists only for a job that produced a
@@ -34,7 +39,7 @@ describe("when the methodology add-on is offered", () => {
     const filesTab = canvas.slice(canvas.indexOf('{tab === "files" && ('));
     const offer = filesTab.slice(filesTab.indexOf('data-testid="methodology-offer"') - 140);
     // the call now also passes the rows loaded from the saved data (`savedRows`), so the offer is not drawn where the purchase would be refused
-    expect(offer).toContain("methodologyOffered({ status: jobStatus, delivered: deliveredCount, savedRows: records.length })");
+    expect(offer).toContain("methodologyOffered({ status: jobStatus, delivered: deliveredCount, savedRows: records.length, purchased: methodologyPurchased })");
     expect(offer).toContain("اكتب المنهجية الرسمية");
     expect(offer).toContain("formatNumber(METHODOLOGY_POINTS)");
     // not inside the per-format list: a job that produced only Excel still shows it
@@ -48,7 +53,7 @@ describe("when the methodology add-on is offered", () => {
 
   it("the report tab no longer shows the paid button for a job that delivered nothing", () => {
     const canvas = readFileSync("src/app/dashboard/chat/components/ResultsCanvas.tsx", "utf8");
-    expect((canvas.match(/methodologyOffered\(\{ status: jobStatus, delivered: deliveredCount, savedRows: records\.length \}\)/g) || []).length).toBe(2);
+    expect((canvas.match(/methodologyOffered\(\{ status: jobStatus, delivered: deliveredCount, savedRows: records\.length, purchased: methodologyPurchased \}\)/g) || []).length).toBe(2);
   });
 });
 

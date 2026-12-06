@@ -23,6 +23,11 @@ import { walletMonthStats } from "../src/lib/walletView";
 import { buildPriceRows, capacityForPoints } from "../src/lib/pricingPage";
 import { volumeForPointsCap } from "../src/lib/pointsCap";
 import { DEFAULT_PRICING_SETTINGS } from "../src/functions/shared/quotes";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 /**
  * PHASE 1 of the UI/UX audit: money and trust. The chat turns are sent in the EXACT shape the page sends: a typed message is the text itself, and a

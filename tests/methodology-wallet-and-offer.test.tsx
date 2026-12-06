@@ -15,6 +15,11 @@ import { calculateBalance } from "../src/lib/supabase/ledger";
 import { METHODOLOGY_CHARGE_PREFIX, groupMissionRows, isMethodologyChargeId, jobLedgerTotals, methodologyPurchaseLineAr } from "../src/lib/walletView";
 import { methodologyChargeId, methodologyOffered } from "../src/lib/methodologyOffer";
 import { ESTIMATE_MAX_VOLUME, estimateFormProblemAr, estimateMission } from "../src/lib/missionEstimate";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 const src = (file: string) => readFileSync(file, "utf8");
 
@@ -147,7 +152,7 @@ describe("2. methodology offer: not shown where the purchase would be refused (n
 
   it("the results panel passes the rows it loaded from the saved data to both places that draw the offer, and the route is not changed", () => {
     const panel = src("src/app/dashboard/chat/components/ResultsCanvas.tsx");
-    expect(panel.match(/methodologyOffered\(\{ status: jobStatus, delivered: deliveredCount, savedRows: records\.length \}\)/g)).toHaveLength(2);
+    expect(panel.match(/methodologyOffered\(\{ status: jobStatus, delivered: deliveredCount, savedRows: records\.length, purchased: methodologyPurchased \}\)/g)).toHaveLength(2);
     // the rows come from /api/jobs/<id>/data, which reads the same candidate files the purchase reads
     const data = src("src/app/api/jobs/[id]/data/route.ts");
     const methodology = src("src/app/api/jobs/[id]/methodology/route.ts");

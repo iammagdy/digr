@@ -56,7 +56,7 @@ describe("capability registry prices (read from the official docs on 2026-10-22)
   });
 
   it("a price that is not in the documentation is UNVERIFIED, has no cost and is never sold", () => {
-    for (const id of ["firecrawl.extract", "firecrawl.agent"]) {
+    for (const id of ["firecrawl.agent"]) {
       const cap = capabilityById(id)!;
       expect(cap.priceStatus).toBe("UNVERIFIED");
       expect(cap.creditsPerCall).toBeNull();

@@ -10,7 +10,8 @@ import { PRIVACY_REFUSAL_AR } from "./guardRules";
 import { checkCustomerText } from "./text";
 import { LLM_PLANNER_SETTING_KEY, llmPlannerOnValue } from "./llmPlannerFlag";
 import { decideTurn, type ChatType, type Decision, type OpenRequest, type OpenState } from "./conversationModel";
-import { FULL_RESEARCH_PREFIX_AR, clarifyReplyAr, greetingReplyAr, isFullResearchMethodologyAsk, methodologyReplyAr, methodologyTailAr, namesCollectibleData, otherReplyAr, serviceAnswerAr } from "./messageType";
+import { FULL_RESEARCH_PREFIX_AR, clarifyReplyAr, greetingReplyAr, isFullResearchMethodologyAsk, mentionsMethodology, methodologyReplyAr, methodologyTailAr, namesCollectibleData, otherReplyAr, serviceAnswerAr } from "./messageType";
+import { METHODOLOGY_PURCHASE_CLOSED_AR, methodologyPurchaseOpen } from "../methodologyOffer";
 import { listMethodologyMissions } from "./methodology/missions";
 import { buildRequestContract } from "./requestContract";
 import { renderRequestFromBrief } from "./researchBrief";
@@ -166,15 +167,36 @@ async function readHistory(sb: any, input: AgentChatTurnInput): Promise<Array<{ 
   } catch { return []; }
 }
 
+/**
+ * D-0488 (HoCR G1 r2 P0 A3): single persistence seam for closed-methodology enforcement.
+ * While METHODOLOGY_PURCHASE_OPEN=false, any turn whose decision type is `methodology_request`,
+ * or whose customer message or candidate reply names the methodology document, persists
+ * exactly `METHODOLOGY_PURCHASE_CLOSED_AR`.
+ */
+function enforceClosedMethodology(input: AgentChatTurnInput, contentAr: string, decisionType?: Decision["type"]): string {
+  if (methodologyPurchaseOpen() || contentAr.includes(METHODOLOGY_PURCHASE_CLOSED_AR)) return contentAr;
+  if (decisionType === "methodology_request" || mentionsMethodology(input.message) || mentionsMethodology(contentAr)) {
+    return METHODOLOGY_PURCHASE_CLOSED_AR;
+  }
+  return contentAr;
+}
+
 /** Writes the answer on the assistant message and ends the customer's message «completed» (as every early answer of the handler does), so it never stays «planning». */
-async function writeAnswer(input: AgentChatTurnInput, contentAr: string, plan?: { agentMissionId?: string; researchBrief?: ResearchBrief; researchGroup?: StoredResearchGroup }): Promise<void> {
+async function writeAnswer(
+  input: AgentChatTurnInput,
+  contentAr: string,
+  plan?: { agentMissionId?: string; researchBrief?: ResearchBrief; researchGroup?: StoredResearchGroup },
+  decisionType?: Decision["type"],
+): Promise<string> {
+  const finalContentAr = enforceClosedMethodology(input, contentAr, decisionType);
   const { sb } = input;
   try {
     await Promise.all([
-      sb.from("messages").update({ content_ar: contentAr, ...(plan ? { plan } : {}) }).eq("id", input.assistantMsgId),
+      sb.from("messages").update({ content_ar: finalContentAr, ...(plan ? { plan } : {}) }).eq("id", input.assistantMsgId),
       sb.from("messages").update({ request_status: "completed" }).eq("id", input.userMsgId),
     ]);
   } catch { /* shown anyway */ }
+  return finalContentAr;
 }
 
 /**
@@ -184,7 +206,10 @@ async function writeAnswer(input: AgentChatTurnInput, contentAr: string, plan?: 
 async function answerWithoutMission(input: AgentChatTurnInput, type: Exclude<ChatType, "data_request" | "edit_of_open_request">, decision: Decision): Promise<AgentChatTurnResult> {
   const { sb } = input;
   let contentAr: string;
-  if (type === "methodology_request") {
+  if (type === "methodology_request" && !methodologyPurchaseOpen()) {
+    // purchase closed: the code's one sentence is the whole answer. The model's prose, the lookup of delivered requests and the price/chooser tail are never used, so nothing offers or prices the PDF.
+    contentAr = METHODOLOGY_PURCHASE_CLOSED_AR;
+  } else if (type === "methodology_request") {
     const delivered = (await listMethodologyMissions(sb, input.userId)).length;
     // the model's sentences about what the document is; the part that carries the price and the chooser is the code's. A full research methodology is never promised.
     const mentionsScope = decision.reply !== null && decision.reply.includes("جمع البيانات");
@@ -195,8 +220,8 @@ async function answerWithoutMission(input: AgentChatTurnInput, type: Exclude<Cha
   else if (type === "service_question") contentAr = serviceAnswerAr(input.message);
   // front-door-2: a model reply the guard refused is never answered «not a data request» (the fixed text stays for a model that did not answer)
   else contentAr = decision.guarded ? clarifyReplyAr() : otherReplyAr();
-  await writeAnswer(input, contentAr);
-  return { ok: false, contentAr, status: 200 };
+  const persisted = await writeAnswer(input, contentAr, undefined, type);
+  return { ok: false, contentAr: persisted, status: 200 };
 }
 
 /**
@@ -333,8 +358,8 @@ async function answerAboutOpenRequest(input: AgentChatTurnInput, open: OpenReque
   // the model answered but its reply did not pass the guard: never «a temporary fault» (there was none); an approval or an instruction gets its own answer
   const kept = decision.source === "model" ? (revisionRefusalAr(input.message) ?? OPEN_KEPT_PLAIN_AR) : OPEN_KEPT_AR;
   const contentAr = decision.reply ?? byCode ?? (open.state === "plan_ready" ? kept : PLAN_NOT_READY_AR);
-  await writeAnswer(input, contentAr);
-  return { ok: false, contentAr, status: 200 };
+  const persisted = await writeAnswer(input, contentAr, undefined, decision.type);
+  return { ok: false, contentAr: persisted, status: 200 };
 }
 /** ROUND 57: the chat model could not read a follow-up while a plan is open: the plan is kept and the customer is told so (13 Nov: such a follow-up became a new mission of its words alone). */
 export const OPEN_KEPT_AR = "ما قدرتش أفهم رسالتك دي كويس بسبب خلل مؤقت عندنا. خطتك الحالية زي ما هي في البطاقة ومستنية اعتمادك، ومفيش حاجة اتغيّرت ولا اتخصمت. ابعت رسالتك تاني، أو لو هي تعديل على الخطة اكتب التعديل بوضوح.";

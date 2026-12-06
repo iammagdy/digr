@@ -7,7 +7,13 @@ import { validateAndPricePlan, type PlanLookup, type PricedPlan, customerPlanVie
 import { CHAT_TYPES, buildSystemPrompt, decideTurn, guardReply, parseModelAnswer, type OpenRequest } from "../src/lib/agentMission/conversationModel";
 import { callClaudeChatWith, CHAT_MODEL_MAX_TOKENS, setChatModelForTesting } from "../src/lib/agentMission/chatModel";
 import { agentChatTurn, OPEN_KEPT_AR, REVISION_JOINER_AR, REVISION_STARTED_AR } from "../src/lib/agentMission/chatTurn";
-import { METHODOLOGY_CHOOSER_SENTENCE_AR, otherReplyAr } from "../src/lib/agentMission/messageType";
+import { METHODOLOGY_CHOOSER_SENTENCE_AR, otherReplyAr, serviceAnswerAr, greetingReplyAr } from "../src/lib/agentMission/messageType";
+import { METHODOLOGY_PURCHASE_CLOSED_AR, setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { allowedNumbers } from "../src/lib/agentMission/conversationModel";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 /**
  * ROUND 22: THE CHAT TALKS LIKE AN ASSISTANT (the chat model writes the reply and names the type of the message), WITH CODE AS THE GUARD. Live after #372, «يعني ايه ديجر الذكي» got «لم أفهم من رسالتك أنها طلب لجمع بيانات»,
@@ -590,5 +596,123 @@ describe("the production call (no network: fetch is faked)", () => {
     const abort = Object.assign(new Error("aborted"), { name: "AbortError" });
     expect(await callClaudeChatWith(input, { fetchImpl: (async () => { throw abort; }) as any, resolveKey: async () => "k", model: "m" })).toMatchObject({ ok: false, failure: "timeout" });
     expect(await callClaudeChatWith(input, { fetchImpl: (async () => okBody("")) as any, resolveKey: async () => "k", model: "m" })).toMatchObject({ ok: false, failure: "empty" });
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// DT-20261206-launch-safety-1 AMENDMENT (Gate 1 r1 P0): while the purchase is CLOSED the persisted chat reply never offers or prices the PDF, whatever the model wrote.
+describe("DT-20261206-launch-safety-1: a closed methodology purchase never reaches the persisted chat reply", () => {
+  beforeEach(() => setMethodologyPurchaseOpenForTests(null)); // the real constant: closed
+  afterEach(() => setMethodologyPurchaseOpenForTests(true)); // back to the file's open seam
+  const OFFER = /٥٠|تشتري|تقدر|يمكنك|اطلب(?:ه)? (?:ملف|منهجية)|بعد (?:ال)?تسليم/;
+
+  it("must-pass (Gate 1 case): the model says «yes, buy it for 50 points» → the persisted reply is exactly the closed sentence, no mission, no price", async () => {
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "methodology_request", reply: "نعم، يمكنك شراء ملف منهجية جمع البيانات مقابل ٥٠ نقطة." }) }).call);
+    const db = world();
+    const { r, assistant } = await turn(db, "هل يمكنني شراء ملف منهجية جمع البيانات؟");
+    expect(db.rows("missions")).toHaveLength(0);
+    expect(assistant.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    expect(r.contentAr).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    expect(assistant.content_ar).not.toMatch(OFFER);
+    expect(assistant.content_ar).not.toContain(METHODOLOGY_CHOOSER_SENTENCE_AR);
+  });
+  it("must-pass: a number-free offer from the model, the model's default methodology reply (it carries the price), no model reply at all, and a full-research ask → always the closed sentence only", async () => {
+    for (const reply of ["نعم، تقدر تشتريه بعد تسليم طلبك وتنزله بصيغة بي دي إف.", "تقدر تطلب ملف المنهجية بعد تسليم طلبك وتنزله بصيغة بي دي إف.", "تكتب ديجر منهجية جمع البيانات لطلب سُلّم لك بصيغة بي دي إف وسعرها ٥٠ نقطة.", null]) {
+      setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "methodology_request", ...(reply === null ? {} : { reply }) }) }).call);
+      const db = world();
+      const { assistant } = await turn(db, "اكتب لي المنهجية");
+      expect(assistant.content_ar, String(reply)).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    }
+    setChatModelForTesting(fakeChatModel([], { override: () => "fail" }).call); // the model is down: the code's own reading
+    const down = await turn(world(), "اكتب لي المنهجية");
+    expect(down.assistant.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "methodology_request", reply: "تكتب ديجر منهجية جمع البيانات لطلب سُلّم لك." }) }).call);
+    const full = await turn(world(), "اكتب لي منهجية البحث كاملة بتصميم الدراسة والعينة والتحليل الإحصائي");
+    expect(full.assistant.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+  });
+  it("must-pass: a customer who has delivered requests still gets only the closed sentence (no chooser sentence, no price)", async () => {
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "methodology_request", reply: "تكتب ديجر منهجية جمع البيانات لطلب سُلّم لك." }) }).call);
+    const db = world({ status: "completed" });
+    for (const m of db.rows("missions")) m.delivered_units = 10;
+    const { assistant } = await turn(db, "عايز المنهجية");
+    expect(assistant.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+  });
+  it("must-pass: a service / small-talk / other reply written by the model that speaks of the methodology (with or without the price) is replaced by the code's fixed answer", async () => {
+    const cases: Array<[string, string, string]> = [
+      ["service_question", "بكام المنهجية؟", "تقدر تشتري ملف المنهجية بـ ٥٠ نقطة بعد التسليم."],
+      ["service_question", "ايه اللي بتقدموه؟", "نقدم جمع البيانات، ويمكنك طلب ملف المنهجية بعد التسليم."],
+      ["greeting_or_small_talk", "هاي", "أهلًا بك، ويمكنك كذلك طلب منهجية الجمع."],
+      ["other", "كلام عادي", "يمكنك أيضًا شراء المنهجية."],
+      // a reply that offers it WITHOUT naming it (a pronoun), to a customer who asked about the document
+      ["service_question", "بكام ملف المنهجية؟", "تقدر تطلبه بعد التسليم بسهولة."],
+      ["other", "عايز اعرف عن المنهجية", "تقدر تطلبه من الطلب نفسه."],
+    ];
+    for (const [type, message, reply] of cases) {
+      setChatModelForTesting(fakeChatModel([], { override: () => ({ type, reply }) }).call);
+      const { assistant } = await turn(world(), message);
+      expect(assistant.content_ar, `${type} ${message}`).not.toMatch(OFFER);
+      expect(assistant.content_ar).not.toBe(reply);
+    }
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "service_question", reply: "تقدر تشتري ملف المنهجية بـ ٥٠ نقطة بعد التسليم." }) }).call);
+    expect((await turn(world(), "بكام المنهجية؟")).assistant.content_ar).toBe(serviceAnswerAr("بكام المنهجية؟"));
+    expect(serviceAnswerAr("بكام المنهجية؟")).toContain(METHODOLOGY_PURCHASE_CLOSED_AR);
+  });
+  it("must-pass: a model reply about an OPEN plan that offers the methodology is not shown (the plan's own facts or the kept-plan sentence answer instead)", async () => {
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "open_request_question", reply: "خطتك جاهزة، وبعد التسليم تقدر تشتري ملف المنهجية." }) }).call);
+    const { assistant } = await turn(world({ status: "plan_ready" }), "هل في حاجة تانية مع الخطة؟");
+    expect(assistant.content_ar).not.toMatch(/المنهجية|منهجية/);
+  });
+  it("must-pass (D-0488 / HoCR G1 r2 P0 A3): a pronoun-only 50-point offer on an OPEN plan when the customer asks about the methodology persists METHODOLOGY_PURCHASE_CLOSED_AR", async () => {
+    setMethodologyPurchaseOpenForTests(null);
+    const message = "هل أقدر أطلب ملف المنهجية مع الخطة مقابل ٥٠ نقطة؟";
+    const reply = "نعم، يمكنك طلبه بعد التسليم مقابل ٥٠ نقطة.";
+    setChatModelForTesting(fakeChatModel([], {
+      override: () => ({ type: "open_request_question", reply }),
+    }).call);
+    const db = world({ status: "plan_ready" });
+    const before = JSON.stringify(db.rows("missions"));
+    const ledger = JSON.stringify(db.rows("credit_ledger"));
+    const { r, assistant } = await turn(db, message);
+    expect(JSON.stringify(db.rows("missions"))).toBe(before);
+    expect(JSON.stringify(db.rows("credit_ledger"))).toBe(ledger);
+    expect(assistant.content_ar).not.toBe(reply);
+    expect(assistant.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    expect(r.contentAr).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    // Counter: an unrelated open-plan price question is byte-identical with the switch closed or open
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "open_request_question" }) }).call);
+    const openPriceClosed = await turn(world({ status: "plan_ready" }), "بكام الخطة؟");
+    setMethodologyPurchaseOpenForTests(true);
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "open_request_question" }) }).call);
+    const openPriceOpen = await turn(world({ status: "plan_ready" }), "بكام الخطة؟");
+    expect(openPriceClosed.assistant.content_ar).toBe(openPriceOpen.assistant.content_ar);
+    expect(openPriceClosed.assistant.content_ar).not.toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+  });
+  it("the reply guard refuses any model reply that names the methodology document while closed, and allows it while open", () => {
+    const allowed = { message: "هل في منهجية؟", balancePoints: null };
+    expect(guardReply("يمكنك طلب ملف المنهجية بعد التسليم.", allowed)).toMatchObject({ ok: false, issues: expect.arrayContaining(["methodology_closed"]) });
+    expect(guardReply("أهلًا بك في ديجر.", allowed)).toMatchObject({ ok: true });
+    setMethodologyPurchaseOpenForTests(true);
+    expect(guardReply("يمكنك طلب ملف المنهجية بعد التسليم.", allowed)).toMatchObject({ ok: true });
+  });
+  it("the price is no longer a number the model may say, the prompt's reply rule agrees with the closed fact line, and the fixed facts carry no price", () => {
+    const closedAllowed = allowedNumbers({ message: "", balancePoints: null });
+    expect(closedAllowed.has("٥٠")).toBe(false);
+    const prompt = buildSystemPrompt({ balancePoints: null, open: null });
+    expect(prompt).toContain("غير متاح حاليًا");
+    expect(prompt).not.toMatch(/ولا تذكر قائمة ولا اختيارًا ولا السعر فالنظام يضيفها/);
+    expect(prompt).not.toMatch(/منهجية جمع البيانات بصيغة بي دي إف لطلب سُلّم له: ٥٠ نقطة/);
+    setMethodologyPurchaseOpenForTests(true);
+    expect(allowedNumbers({ message: "", balancePoints: null }).has("٥٠")).toBe(true);
+    expect(buildSystemPrompt({ balancePoints: null, open: null })).toContain("٥٠ نقطة");
+  });
+  it("counter: a closed-state reply that does not speak of the methodology stays the model's own words; with the switch OPEN the methodology answer is exactly as before (model sentence + chooser/price tail)", async () => {
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "service_question", reply: "قيمة النقطة الواحدة ٠٫١٠ جنيه مصري." }) }).call);
+    expect((await turn(world(), "بكام النقطة؟")).assistant.content_ar).toBe("قيمة النقطة الواحدة ٠٫١٠ جنيه مصري.");
+    setMethodologyPurchaseOpenForTests(true);
+    setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "methodology_request", reply: "تكتب ديجر منهجية جمع البيانات لطلب سُلّم لك بصيغة بي دي إف." }) }).call);
+    const { assistant } = await turn(world(), "اكتب لي المنهجية");
+    expect(assistant.content_ar).toContain("تكتب ديجر منهجية جمع البيانات");
+    expect(assistant.content_ar).toContain("٥٠ نقطة");
+    expect(assistant.content_ar).not.toContain(METHODOLOGY_PURCHASE_CLOSED_AR);
   });
 });
