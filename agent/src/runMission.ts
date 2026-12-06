@@ -104,6 +104,10 @@ import { promisedTotalOf } from "../../src/lib/agentMission/promisedNumbers";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";
 import { publicPlanOf } from "../../src/lib/agentMission/overLimit";
 import { sealCardParity } from "../../src/lib/agentMission/cardParity";
+
+const shouldWriteCardAudit = (p: PricedPlan, outcome: "skipped" | "clean" | "fixed" | "unverified"): boolean =>
+  Object.values(p.compiled?.constraints ?? {}).some((list) => list.length > 0) ||
+  Boolean(p.compiled?.llm && (outcome === "clean" || outcome === "fixed" || p.compiled.llm.steps?.some((st) => Boolean(st.period || st.language || st.country || (st.exclude && st.exclude.length > 0)))));
 import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
@@ -1134,7 +1138,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       let plan = r.plan;
       // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added (before the plan is scoped and stored)
       const audited = await withCardAudit({ plan, said: saidOfMission(mission, words), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
-      plan = { ...audited.plan, card_audit: audited.outcome };
+      plan = shouldWriteCardAudit(audited.plan, audited.outcome) ? { ...audited.plan, card_audit: audited.outcome } : audited.plan;
       if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
       if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
       if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
@@ -1633,7 +1637,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf, (fileId) => sizePages.get(fileId), (fileId) => sizeCalls.get(fileId)) : null;
     const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log, ...(sizeCard ? { size: sizeCard } : {}) });
-    plan = { ...audited.plan, card_audit: audited.outcome };
+    plan = shouldWriteCardAudit(audited.plan, audited.outcome) ? { ...audited.plan, card_audit: audited.outcome } : audited.plan;
     if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
     if (plan.capability_selection) plan = resealCapabilitySelection(plan);
     if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);

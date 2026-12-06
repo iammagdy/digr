@@ -86,7 +86,7 @@ export function neutralModelFirstCard(plan: PricedPlan, platformAr?: string): Pr
     const stageUnit = unitStr(s);
     return {
       ...s,
-      title_ar: fillCopy("STAGE_TITLE_NEUTRAL", { count: toArabicDigits(Number(s.planned_rows) || 0), unit: stageUnit, platform }),
+      card_title_ar: fillCopy("STAGE_TITLE_NEUTRAL", { count: toArabicDigits(Number(s.planned_rows) || 0), unit: stageUnit, platform }),
     };
   });
 
@@ -171,7 +171,7 @@ export function cardParityIssues(plan: PricedPlan): string[] {
     const expected = neutralModelFirstCard(plan);
     if (plan.summary_ar !== expected.summary_ar) issues.push("non_neutral_headline");
     for (let i = 0; i < plan.stages.length; i += 1) {
-      if (plan.stages[i]?.deliver && plan.stages[i].title_ar !== expected.stages[i]?.title_ar) {
+      if (plan.stages[i]?.deliver && (plan.stages[i].card_title_ar ?? plan.stages[i].title_ar) !== expected.stages[i]?.card_title_ar) {
         issues.push(`non_neutral_title:${plan.stages[i].key}`);
       }
     }

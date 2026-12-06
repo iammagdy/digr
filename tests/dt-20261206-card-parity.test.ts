@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { cardParityIssues, neutralModelFirstCard, sealCardParity } from "../src/lib/agentMission/cardParity";
 import { COPY } from "../src/lib/agentMission/gapLines";
-import { assumptionLinesOf, type PricedPlan } from "../src/lib/agentMission/plan";
+import { assumptionLinesOf, customerPlanView, type PricedPlan } from "../src/lib/agentMission/plan";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { stagePriceInputs } from "../src/lib/agentMission/plan";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
@@ -117,6 +117,8 @@ describe("D-8: cardParity gate, 3 publish sites, static guard, C1, C3, M1d", () 
     const sealed = sealCardParity(plan);
     expect(sealed.issues).toEqual([]);
     expect(sealed.plan.summary_ar).toBe("جمع ١٠ تغريدة عن العقارات");
+    expect(sealed.plan.stages[0].title_ar).toBe("تغريدات");
+    expect(customerPlanView(sealed.plan).stages[0].title_ar).toBe("جمع ١٠ تغريدة");
     expect(assumptionLinesOf(sealed.plan)).toContain("دون الردود.");
     expect(sealed.plan.notes_ar).toContain(COPY.GAP_NONE_COUNTRY);
     expect(sealed.plan.notes_ar?.some((n) => n === COPY.GAP_NONE_REPLIES)).toBe(false);
