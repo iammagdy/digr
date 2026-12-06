@@ -550,7 +550,6 @@
     {"id":"contextdev.parse.reddit-subreddit","provider":"contextdev","family":"reddit","level":"advertised","note":"Context.dev parser added 2026-10-30/31 (audit §4.3); not in sources.ts PARSERS"},
     {"id":"contextdev.parse.reddit-user","provider":"contextdev","family":"reddit","level":"advertised","note":"Context.dev parser added 2026-10-30/31 (audit §4.3); not in sources.ts PARSERS"},
     {"id":"contextdev.parse.tripadvisor-reviews","provider":"contextdev","family":"place_reviews","level":"advertised","note":"Context.dev parser added 2026-10-30/31 (audit §4.3); not in sources.ts PARSERS"},
-    {"id":"contextdev.parse.yelp","provider":"contextdev","family":"place_reviews","level":"advertised","note":"Context.dev parser added 2026-10-30/31 (audit §4.3); not in sources.ts PARSERS"},
-    {"id":"firecrawl.extract","provider":"firecrawl","family":"web","level":"deprecated","note":"Firecrawl /extract removed upstream 2026-12-10 (audit §4.2); listed only in the legacy chain (src/lib/multiProvider/catalog.ts)"}
+    {"id":"contextdev.parse.yelp","provider":"contextdev","family":"place_reviews","level":"advertised","note":"Context.dev parser added 2026-10-30/31 (audit §4.3); not in sources.ts PARSERS"}
   ]
 }

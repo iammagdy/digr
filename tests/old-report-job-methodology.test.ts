@@ -49,6 +49,11 @@ vi.mock("../src/lib/supabase/server", () => {
 
 import { POST } from "../src/app/api/jobs/[id]/methodology/route";
 import { METHODOLOGY_POINTS } from "../src/lib/methodologyOffer";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 const ROWS = [{ video_url: "https://example.com/p1", comment_text: "تعليق أول", author: "أحمد" }, { video_url: "https://example.com/p1", comment_text: "تعليق ثانٍ", author: "منى" }];
 const buy = () => POST(

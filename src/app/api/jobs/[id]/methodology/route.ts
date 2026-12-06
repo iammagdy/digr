@@ -3,6 +3,7 @@ import { createServerSideClient, createAdminClient } from "@/lib/supabase/server
 import { suspensionBlock } from "@/lib/server/accountSuspension";
 import { generateMethodologyText, generatePdfReport } from "@/functions/shared/fileGenerators";
 import { isMethodologyPurchased } from "@/lib/server/methodologyPurchase";
+import { METHODOLOGY_PURCHASE_CLOSED_AR, methodologyPurchaseOpen } from "@/lib/methodologyOffer";
 import { AGENT_BUCKET } from "@/lib/agentMission/constants";
 import { methodologyMissionOfJob, type MethodologyMission } from "@/lib/agentMission/methodology/missions";
 import { readWorkbookMethodology } from "@/lib/agentMission/methodology/readWorkbook";
@@ -82,6 +83,10 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  // DT-20261206-launch-safety-1 (D-0485): THE PURCHASE IS CLOSED (src/lib/methodologyOffer.ts). Refused FIRST: before the body is read, before any sign-in call, and before any ledger, storage or database call, so nothing is charged, uploaded or deleted (not even an already-bought file). The GET above is not touched: a bought file stays downloadable.
+  if (!methodologyPurchaseOpen()) {
+    return NextResponse.json({ success: false, purchaseClosed: true, error: METHODOLOGY_PURCHASE_CLOSED_AR }, { status: 403 });
+  }
   try {
     const { id: jobId } = await params;
     if (!jobId) {

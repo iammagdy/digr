@@ -65,6 +65,11 @@ vi.mock("../src/lib/supabase/server", () => {
 });
 
 import { GET, POST } from "../src/app/api/jobs/[id]/methodology/route";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 const JOB = "job_m21_1";
 const TITLE = "تعليقات منشورات قناة العربية - ٨ - ٤ نوفمبر ٢٠٢٦";

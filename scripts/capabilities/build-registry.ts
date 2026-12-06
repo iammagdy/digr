@@ -48,7 +48,6 @@ const ADVERTISED_ONLY: ArtifactInputs["advertisedOnly"] = [
   { id: "contextdev.parse.yelp", provider: "contextdev", family: "place_reviews", level: "advertised", note: "Context.dev parser added 2026-10-30/31 (audit §4.3); not in sources.ts PARSERS" },
   { id: "contextdev.parse.tripadvisor-reviews", provider: "contextdev", family: "place_reviews", level: "advertised", note: "Context.dev parser added 2026-10-30/31 (audit §4.3); not in sources.ts PARSERS" },
   { id: "contextdev.company.search", provider: "contextdev", family: "companies", level: "advertised", note: "Context.dev Company Search (audit §5); not implemented" },
-  { id: "firecrawl.extract", provider: "firecrawl", family: "web", level: "deprecated", note: "Firecrawl /extract removed upstream 2026-12-10 (audit §4.2); listed only in the legacy chain (src/lib/multiProvider/catalog.ts)" },
 ];
 
 const read = (p: string) => readFileSync(rel(p), "utf8");

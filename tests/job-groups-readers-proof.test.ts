@@ -89,6 +89,11 @@ vi.mock("@/lib/agentMission/methodology/pdf", async (importOriginal) => {
 });
 import { POST as artifactsPost } from "@/app/api/jobs/[id]/artifacts/route";
 import { POST as methodologyPost } from "@/app/api/jobs/[id]/methodology/route";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 const mk = (tag: string, n = 3) => JSON.stringify({ metadata: { title: tag, entityType: "companies" }, rows: Array.from({ length: n }, (_, i) => ({ company_name: `${tag}-${i + 1}`, company_website: `${tag.toLowerCase()}${i + 1}.example` })) });
 const namesOf = (tag: string, n = 3) => Array.from({ length: n }, (_, i) => `${tag}-${i + 1}`);

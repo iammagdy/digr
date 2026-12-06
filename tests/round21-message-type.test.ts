@@ -5,6 +5,11 @@ import { ChatHandler } from "../src/functions/shared/chatHandler";
 import { METHODOLOGY_CHOOSER_SENTENCE_AR, MESSAGE_TYPES, classifyMessage, greetingReplyAr, isFullResearchMethodologyAsk, methodologyReplyAr, otherReplyAr, serviceAnswerAr, type MessageType } from "../src/lib/agentMission/messageType";
 import { METHODOLOGY_POINTS } from "../src/lib/methodologyOffer";
 import { customerFacingAssistantCopy } from "../src/lib/customerFacingAssistantCopy";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 /**
  * ROUND 21, item 1: THE TYPE OF A CHAT MESSAGE, decided by code BEFORE planning. Live (4 Nov 2026): «هاي يا صاحبي» opened a mission card with plan steps, and «عايزك تعملي منهجية بحث تكون pdf» went to planning and ended with

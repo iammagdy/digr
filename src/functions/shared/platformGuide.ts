@@ -1,6 +1,7 @@
 import { APPROVED_CAPABILITY_CATALOG, type Capability } from "./capabilityRegistry";
 import { SOCIAL_CAPABILITIES } from "../../lib/socialSources";
 import { effectiveJobPointsCap } from "../../lib/jobPointsCap";
+import { methodologyPurchaseOpen } from "../../lib/methodologyOffer";
 
 export type GuideService = {
   slug: string;
@@ -18,7 +19,8 @@ export type GuideService = {
 export const PLATFORM_GUIDE = {
   product: {
     nameAr: "ديجر",
-    descriptionAr: "منصة بحث وجمع بيانات من الإنترنت لأي موضوع أو دولة أو لغة أو فترة يحددها العميل، مع ملفات منظمة ومنهجية منفصلة عند الطلب.",
+    // the «separate methodology on request» clause is an offer of the closed purchase: it is said only while the purchase is open (this text is read by /services and by the assistant's product guide)
+    descriptionAr: `منصة بحث وجمع بيانات من الإنترنت لأي موضوع أو دولة أو لغة أو فترة يحددها العميل، مع ملفات منظمة${methodologyPurchaseOpen() ? " ومنهجية منفصلة عند الطلب" : ""}.`,
     recordCap: effectiveJobPointsCap(),
     pointCap: effectiveJobPointsCap(),
     openTopics: ["الرياضة", "الشركات", "صناع القرار", "المحتوى الاجتماعي", "أي موضوع يحدده العميل لمنشورات وتعليقات وفيديوهات المنصات"],

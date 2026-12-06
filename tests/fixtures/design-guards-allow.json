@@ -1573,8 +1573,8 @@
       "pattern": "/كيف|ازاي|تعمل|تشتغل|بتعمل|بتشتغل|الخدمه|ديجر|مين|تقدم|تقدموا|بتقدموا|ايه هي|ما هي|ماهي|ماذا/"
     },
     {
-      "file": "src/lib/agentMission/messageType.ts",
-      "pattern": "/منهجي|methodolog/"
+      "file": "src/lib/methodologyOffer.ts",
+      "pattern": "/منهجي|methodolog/i"
     },
     {
       "file": "src/lib/agentMission/messageType.ts",

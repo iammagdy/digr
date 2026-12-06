@@ -7,6 +7,11 @@ import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard
 import { customerMissionView } from "../src/lib/agentMission/customerView";
 import { METHODOLOGY_CHOOSER_SENTENCE_AR } from "../src/lib/agentMission/messageType";
 import { checkCustomerText } from "../src/lib/agentMission/text";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 /** ROUND 21, item 3: what the customer SEES of the methodology: the price line before anything is asked, the confirmation inside the page, the bought state with a free download. */
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node);
