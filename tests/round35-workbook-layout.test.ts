@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { MAX_ROW_POINTS, columnSpec, headerHeightOf, linesOf, rowHeightOf } from "../agent/src/sheetLayout";
 import { csvExportFromWorkbook } from "../src/lib/server/csvFromExcel";
 import { WORLDS, worldOf, type WorldName } from "./helpers/round32Worlds";

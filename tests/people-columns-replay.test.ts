@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { assertReplayInvariants, readWorkbook } from "./helpers/agentReplay";
 import { cell, g1 } from "./helpers/g1World";
 import { llmCostFromUsage } from "../agent/src/llmCost";

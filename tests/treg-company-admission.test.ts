@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createGateway, readFundedExposure, recordPhaseSpendClaim } from "../agent/src/gateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";

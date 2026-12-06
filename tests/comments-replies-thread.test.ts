@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { assertReplayInvariants, readWorkbook } from "./helpers/agentReplay";
 import { LIVE_WORLD, cid, link, runG4, vid } from "./helpers/g4RepliesWorld";
 import { COMMENT_KIND_COMMENT_AR, COMMENT_KIND_REPLY_AR, COMMENT_KIND_TITLE_AR, REPLY_TO_TITLE_AR } from "../src/lib/agentMission/taskContracts";

@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { runEngine } from "../agent/src/engine/run";
 import { RAW_PATH, type Gateway } from "../agent/src/gateway";
 import { ingestRows } from "../agent/src/items/ingest";
@@ -8,7 +9,7 @@ import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { advanceMissionDelivery } from "../agent/src/missionSettlement";
 import { runExecution, type RunnerDeps } from "../agent/src/runMission";
 import { createSourceGateway, stageScopeOf } from "../agent/src/engine/sourceGateway";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { COMPANY_EVIDENCE_KEY, COMPANY_UNCERTAIN_KEY, companyEvidenceOf, companyRelationship, storedCompanyEvidence, withCompanyQuality } from "../src/lib/agentMission/companyQuality";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
 import { createJobCallBudget } from "../src/lib/server/callBudget";

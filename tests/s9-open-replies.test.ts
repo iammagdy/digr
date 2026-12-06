@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { readWorkbook, REPLAY_USER, assertReplayInvariants, weightedChargeOf } from "./helpers/agentReplay";
 import { runS4, LIVE9_COUNTERS } from "./helpers/s4World";
 import { editPlanForCustomer, loadCustomerMission } from "../src/lib/agentMission/customerActions";

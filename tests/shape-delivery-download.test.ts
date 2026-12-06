@@ -1,3 +1,4 @@
+import { SUMMARY_SHEET_AR } from "../src/lib/modelPlanner/missionWorkbook";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { NextRequest } from "next/server";
@@ -98,7 +99,7 @@ describe("shapeDeliveredDownload (P5 / T5)", () => {
   beforeEach(async () => {
     // 1-stage workbook
     const wb1 = new ExcelJS.Workbook();
-    wb1.addWorksheet("ملخص").addRow(["الملخص"]);
+    wb1.addWorksheet(SUMMARY_SHEET_AR).addRow(["الملخص"]);
     const sheet1 = wb1.addWorksheet("الشركات");
     sheet1.addRow(["اسم الشركة", "المدينة", "عدد الموظفين"]);
     sheet1.addRow(["شركة ألف", "القاهرة", 100]);
@@ -109,7 +110,7 @@ describe("shapeDeliveredDownload (P5 / T5)", () => {
 
     // 2-stage workbook
     const wb2 = new ExcelJS.Workbook();
-    wb2.addWorksheet("ملخص").addRow(["الملخص"]);
+    wb2.addWorksheet(SUMMARY_SHEET_AR).addRow(["الملخص"]);
     const s1 = wb2.addWorksheet("الشركات");
     s1.addRow(["اسم الشركة", "المدينة"]);
     s1.addRow(["ألف", "القاهرة"]);

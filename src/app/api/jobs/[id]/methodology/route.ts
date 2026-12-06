@@ -4,9 +4,8 @@ import { suspensionBlock } from "@/lib/server/accountSuspension";
 import { generateMethodologyText, generatePdfReport } from "@/functions/shared/fileGenerators";
 import { isMethodologyPurchased } from "@/lib/server/methodologyPurchase";
 import { METHODOLOGY_PURCHASE_CLOSED_AR, methodologyPurchaseOpen } from "@/lib/methodologyOffer";
-import { AGENT_BUCKET } from "@/lib/agentMission/constants";
 import { methodologyMissionOfJob, type MethodologyMission } from "@/lib/agentMission/methodology/missions";
-import { readWorkbookMethodology } from "@/lib/agentMission/methodology/readWorkbook";
+import { loadMissionMethodology } from "@/lib/agentMission/methodology/stored";
 import { buildMethodologyDocument, METHODOLOGY_DOC_TITLE_AR } from "@/lib/agentMission/methodology/document";
 import { renderMethodologyPdf } from "@/lib/agentMission/methodology/pdf";
 import { fileResponseFromUrl } from "@/lib/server/fileResponse";
@@ -83,11 +82,10 @@ async function ledgerBalance(admin: any, userId: string): Promise<number> {
  */
 async function missionMethodologyPdf(admin: any, mission: MethodologyMission): Promise<{ ok: true; pdf: Buffer; statement: string } | { ok: false; status: number; error: string }> {
   try {
-    const { data: blob, error } = await admin.storage.from(AGENT_BUCKET).download(`${mission.missionId}/${mission.xlsx.path}`);
-    if (error || !blob) return { ok: false, status: 409, error: "تعذر العثور على ملف النتائج؛ لم يتم خصم أي نقاط." };
-    const bytes = Buffer.from(typeof blob.arrayBuffer === "function" ? await blob.arrayBuffer() : blob);
-    const methodology = await readWorkbookMethodology(bytes);
-    if (!methodology) return { ok: false, status: 409, error: "ملف هذا الطلب لا يحمل قسم المنهجية المسجّل؛ لم يتم خصم أي نقاط." };
+    // D-0499: the methodology the worker stored beside the delivered file; an older delivery (its workbook still has the summary sheet) is read from the workbook, as before. Same refusals, none charged.
+    const loaded = await loadMissionMethodology(admin, mission);
+    if (!loaded.ok) return { ok: false, status: loaded.status, error: loaded.error };
+    const methodology = loaded.methodology;
     const doc = buildMethodologyDocument({ methodology, subtitleAr: mission.titleAr });
     const pdf = await renderMethodologyPdf(doc);
     const citation = methodology.items.find((i) => i.label === "صيغة الاستشهاد المقترحة")?.values[0];

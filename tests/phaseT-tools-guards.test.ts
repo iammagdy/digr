@@ -223,19 +223,15 @@ describe("Phase T Tools Guards & D-0213 / D-0214 Specifications (O13)", () => {
       const rawWorkbook = await store.getFileBytes(missionId, xlsxFile!.path);
       expect(rawWorkbook).toBeDefined();
 
+      // CHANGED (D-0499): the Excel holds data only, so the summary sheet is no longer a surface of the note. The delivered workbook has none, and the note travels in the methodology the worker stored beside it (the one-page PDF's source)
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.load(rawWorkbook as any);
-      const summarySheet = wb.getWorksheet("ملخص المهمة");
-      expect(summarySheet).toBeDefined();
-
-      let foundLimitLine = false;
-      summarySheet!.eachRow((row) => {
-        row.eachCell((cell) => {
-          if (String(cell.value ?? "").includes("فيه ٥ تغريدات ما قدرناش نتأكد من تاريخها.")) {
-            foundLimitLine = true;
-          }
-        });
-      });
+      expect(wb.getWorksheet("ملخص المهمة")).toBeUndefined();
+      const { createHash } = await import("node:crypto");
+      const { storedMethodologyPath } = await import("../src/lib/agentMission/methodology/stored");
+      const stored = await store.getFile(missionId, storedMethodologyPath(createHash("sha256").update(rawWorkbook as Buffer).digest("hex")));
+      expect(stored).not.toBeNull();
+      const foundLimitLine = JSON.stringify(JSON.parse(stored!)).includes("فيه ٥ تغريدات ما قدرناش نتأكد من تاريخها.");
       expect(foundLimitLine).toBe(true);
     });
   });

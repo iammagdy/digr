@@ -318,7 +318,8 @@ describe("FLOW 10: flags OFF -> every new route answers 404 first, and the ordin
     // REHEARSAL AGAINST main (Round 32, customer CSV): a CSV asked for by name is BUILT from the customer's own Excel and answered as the file itself (a CSV), so NO second link is signed. Before Round 32 the answer was the Excel through a second signed link.
     const csv = await api.file(MISSION, "name=result.csv");
     expect(csv.status).toBe(200);
-    expect(csv.headers.get("content-type") ?? "").toContain("csv");
+    // CHANGED (D-0499): the fixture's file has two DATA sheets (clients, notes) and no summary sheet, so the first sheet is no longer dropped as a «summary»: two stages are an archive
+    expect(csv.headers.get("content-type") ?? "").toContain("zip");
     expect(w.routes.signed).toEqual([`${MISSION}/result/result.xlsx`]);
     // refusals: a bad name, another customer's file, a missing file, a signed-out visitor
     expect((await api.file(MISSION, "name=../../etc/passwd")).status).toBe(400);

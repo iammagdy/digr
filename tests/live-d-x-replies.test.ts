@@ -10,7 +10,7 @@ import { runInSandbox } from "../agent/src/sandbox";
 import { redesignStagesOf } from "../agent/src/redesign";
 import { planByCompiler } from "../agent/src/compiled";
 import { RAW_PATH, type Gateway } from "../agent/src/gateway";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { buildShapeDigest } from "../src/lib/modelPlanner/digest";
 import { buildAsk } from "../src/lib/agentMission/foundation/ask";
 import { chooseCard, compilePlan, parentInputs } from "../src/lib/agentMission/foundation/compilePlan";

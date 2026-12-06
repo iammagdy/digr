@@ -10,7 +10,7 @@ import { customerMissionView, stagesView, type EventForCustomer } from "../src/l
 import { parentCountsOf } from "../src/lib/agentMission/parents";
 import { missionFileTitleAr } from "../src/lib/agentMission/fileNames";
 import { shortfallClauseAr } from "../agent/src/finalize";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { createFakeDriver, type FakeStep } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";

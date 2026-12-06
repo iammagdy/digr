@@ -626,7 +626,8 @@ export async function customerCsvFile(client: any, input: { id: string; userId: 
   let exp;
   try { exp = await csvExportFromWorkbook(bytes); } catch { return bad(500, CSV_UNREADABLE_AR); }
   const named = (kind: string) => missionDownloadName({ files: mission.files, kind, plan: mission.plan, requestText: mission.request_text, deliveredUnits: mission.delivered_units, date: mission.updated_at });
-  if (input.name === METHODOLOGY_FILE_NAME) return { ok: true, body: Buffer.from(exp.methodologyCsv, "utf8"), download: `منهجية - ${named("csv")}`.replace(/\s+/g, " "), kind: "csv" };
+  if (input.name === METHODOLOGY_FILE_NAME && exp.methodologyCsv === null) return bad(404, CSV_SOURCE_MISSING_AR);
+  if (input.name === METHODOLOGY_FILE_NAME) return { ok: true, body: Buffer.from(exp.methodologyCsv!, "utf8"), download: `منهجية - ${named("csv")}`.replace(/\s+/g, " "), kind: "csv" };
   const pack = packageCsvExport(exp);
   return { ok: true, body: pack.body, download: named(pack.kind), kind: pack.kind };
 }

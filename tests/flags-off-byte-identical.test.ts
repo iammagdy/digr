@@ -1,3 +1,4 @@
+import { dataSheetsOf } from "../src/lib/agentMission/workbookSheets";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -116,7 +117,7 @@ describe("every flag off: byte-identical to the code before this pull request", 
       const result = await make();
       assertBoundReplay(result);
       if (name === "g1_electromechanical" || name === "g2_petroleum") {
-        const people = (await readWorkbook(result)).worksheets[2];
+        const people = dataSheetsOf(await readWorkbook(result))[1]; // D-0499: the delivered workbook holds data sheets only (companies, people)
         const header = people.getRow(1).values as string[];
         for (const title of ["إيميل المسؤول المباشر", "هاتف / محمول المسؤول"]) {
           const col = header.indexOf(title);

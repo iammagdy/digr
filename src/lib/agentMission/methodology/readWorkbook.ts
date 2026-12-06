@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { dataSheetsOf, summarySheetOf } from "../workbookSheets";
 import { DATE_PRECISION_APPROX_AR, DATE_PRECISION_EXACT_AR, DATE_PRECISION_TITLE_AR } from "../relativeDates";
 
 /**
@@ -70,11 +71,19 @@ function sheetFacts(ws: ExcelJS.Worksheet): FileSheetFacts {
   return { name: ws.name, rows, columns: columns.filter((c) => !isKeyColumn(c.title)).map((c) => c.title), precision };
 }
 
-/** Reads the methodology section and the file's layout from the delivered workbook; null when the first sheet has no «المنهجية» section (an older file). */
+/** Reads the methodology section and the file's layout from the delivered workbook; null when the first sheet has no «المنهجية» section (an older file, or a data-only file: its methodology is stored beside it, methodology/stored.ts). */
 export async function readWorkbookMethodology(xlsx: Buffer | ArrayBuffer | Uint8Array): Promise<WorkbookMethodology | null> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(xlsx as unknown as ArrayBuffer);
-  const first = wb.worksheets[0];
+  return methodologyOfWorkbook(wb);
+}
+
+/**
+ * The same reading from a workbook already in memory (D-0499): the worker reads the methodology section of the workbook it has just built BEFORE it takes the summary sheet out, so what it stores at delivery is exactly what this reader gives for the same workbook
+ * with the summary in it (a test pins the two equal). Only a workbook whose first sheet is the summary sheet has a section to read.
+ */
+export function methodologyOfWorkbook(wb: ExcelJS.Workbook): WorkbookMethodology | null {
+  const first = summarySheetOf(wb);
   if (!first) return null;
   let start = -1;
   // the title bar is merged across the row, so every cell of it reads as the title
@@ -105,5 +114,5 @@ export async function readWorkbookMethodology(xlsx: Buffer | ArrayBuffer | Uint8
     else table.rows.push(cells);
   }
   if (items.length === 0) return null;
-  return { items, table, reasons, sheets: wb.worksheets.slice(1).map(sheetFacts) };
+  return { items, table, reasons, sheets: dataSheetsOf(wb).map(sheetFacts) };
 }
