@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { readDeliveredWorkbook } from "../agent/src/workbookBilling";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
 

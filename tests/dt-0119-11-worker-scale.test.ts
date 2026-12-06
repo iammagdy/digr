@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { createFakeDriver, type FakeStep } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { runExecution, runPlanning, type RunnerDeps } from "../agent/src/runMission";

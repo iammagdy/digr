@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { countWorkbookItems, countWorkbookSheets } from "../agent/src/finalize";
 import { buildMethodology, METHODOLOGY_TITLE_AR, NOT_RECORDED_AR, platformOfEndpoint, type MissionFacts, type StageRecord } from "../agent/src/methodology";
 import { checkCustomerText } from "../src/lib/agentMission/text";
@@ -101,15 +101,16 @@ describe("where the section is", () => {
     const { readFileSync, readdirSync, statSync } = await import("node:fs");
     const { join } = await import("node:path");
     const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? (f === "node_modules" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) ? [p] : []; });
-    const readers = [...walk("agent/src"), ...walk("src")].filter((p) => /xlsx\.load|readFile\(/.test(readFileSync(p, "utf8")) && /worksheets|getWorksheet/.test(readFileSync(p, "utf8"))).map((p) => p.replace(/\\/g, "/")).sort();
+    const readers = [...walk("agent/src"), ...walk("src")].filter((p) => /xlsx\.load|readFile\(/.test(readFileSync(p, "utf8")) && /worksheets|getWorksheet|dataSheetsOf|summarySheetOf/.test(readFileSync(p, "utf8"))).map((p) => p.replace(/\\/g, "/")).sort();
     // finalize.ts skips the first sheet (slice(1)); exclusionFileParser reads the CUSTOMER'S upload; extractionBenchmark reads a workbook of the old chat generator;
     // the invoice assistant's parseFiles reads the ADMIN'S OWN uploaded spreadsheets in memory (never a delivered file, never written back); the builders write, never read
     // CHANGED (round 21): the data-collection methodology PDF reads the «المنهجية» section and the sheets' layout of the DELIVERED file (read only, for the customer's PDF; never a settlement, nothing is written back)
     // CHANGED (round 32): the customer's CSV (csvFromExcel.ts) reads the DELIVERED workbook, read only, to write the CSV of each data sheet and `methodology.csv` (the first sheet as text); nothing is written back and no settlement reads it
     // CHANGED (D-0181, FX-M1): billing reads the emitted data sheets and skips methodology rows.
     expect(readers).toEqual(["agent/src/finalize.ts", "agent/src/workbookBilling.ts", "src/lib/agentMission/methodology/readWorkbook.ts", "src/lib/server/csvFromExcel.ts", "src/lib/server/exclusionFileParser.ts", "src/lib/server/invoices/chat/parseFiles.ts"]);
-    expect(readFileSync("agent/src/finalize.ts", "utf8")).toContain("wb.worksheets.slice(1)");
-    expect(readFileSync("agent/src/workbookBilling.ts", "utf8")).toContain("const dataSheets = workbook.worksheets.slice(1);");
+    // CHANGED (D-0499): «skips the first sheet» is now «reads the DATA sheets»: `dataSheetsOf` skips the summary sheet only when the workbook has one (an older delivery), and reads every sheet of a data-only one
+    expect(readFileSync("agent/src/finalize.ts", "utf8")).toContain("dataSheetsOf(wb)");
+    expect(readFileSync("agent/src/workbookBilling.ts", "utf8")).toContain("const dataSheets = dataSheetsOf(workbook);");
   });
 });
 

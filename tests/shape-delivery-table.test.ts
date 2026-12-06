@@ -1,3 +1,4 @@
+import { SUMMARY_SHEET_AR } from "../src/lib/modelPlanner/missionWorkbook";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -35,7 +36,7 @@ describe("deliveredTable (P3 / T3)", () => {
 
   it("P3 does not dedupe rows: fixture with two identical rows preserves both rows (Gate 1 item 6)", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["الاسم", "المدينة"]);
     ws.addRow(["أحمد", "القاهرة"]);
@@ -58,7 +59,7 @@ describe("deliveredTable (P3 / T3)", () => {
 
   it("sorting, filtering, column picking, and splitting across sheets", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["الاسم", "العمر", "المدينة"]);
     ws.addRow(["سارة", 25, "الجيزة"]);
@@ -99,7 +100,7 @@ describe("deliveredTable (P3 / T3)", () => {
 
   it("CSV round trip with commas, newlines, quotes, and UTF-8 BOM", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["الوصف", "الملاحظات"]);
     ws.addRow(['نص به "علامات تنصيص"', "سطر أول\nسطر ثان, مع فاصلة"]);
@@ -120,7 +121,7 @@ describe("deliveredTable (P3 / T3)", () => {
 
   it("text cell starting with «=» is formula-escaped and hyperlink is written as link", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["صيغة", "رابط"]);
     ws.addRow(["=SUM(A1:A10)", "https://diger.tech"]);
@@ -154,7 +155,7 @@ describe("deliveredTable (P3 / T3)", () => {
 
   it("empty header column is skipped", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["الاسم", "", "الهاتف"]);
     ws.addRow(["أحمد", "مهمل", "0100"]);
@@ -172,7 +173,7 @@ describe("deliveredTable (P3 / T3)", () => {
 
   it("exceeding maxRows returns too_many_rows", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["الاسم"]);
     for (let i = 0; i < 15; i++) {
@@ -196,7 +197,7 @@ describe("deliveredTable (P3 / T3)", () => {
 
   it("20k x 15 generated workbook: read + shape time printed and < 30 s (C6)", async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("BigData");
     const headers = Array.from({ length: 15 }, (_, i) => `عمود ${i + 1}`);
     ws.addRow(headers);

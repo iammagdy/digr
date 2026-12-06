@@ -2,7 +2,7 @@ import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { directEngine, pageOf, type Out } from "./helpers/engineDirect";
 import { pinnedSubsetOf } from "../agent/src/engine/run";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { buildMethodology, type MissionFacts, type StageRecord } from "../agent/src/methodology";
 import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { stagePriceInputs, type PricedPlan, type PricedStage } from "../src/lib/agentMission/plan";

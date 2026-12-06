@@ -56,7 +56,7 @@ describe.each(MISSIONS.filter((m) => [M12, YT1, FB].includes(m.id)))("$label", (
     for (const s of exp.stages) expect(s.csv.charCodeAt(0)).toBe(0xfeff);
     const total = exp.stages.reduce((n, s) => n + s.csv.split("\r\n").filter(Boolean).length - 1, 0);
     expect(total).toBeGreaterThanOrEqual(Object.values(r.rowsByStage).reduce((n, rows) => n + rows.length, 0));
-    expect(exp.methodologyCsv.length).toBeGreaterThan(0);
+    expect(exp.methodologyCsv!.length).toBeGreaterThan(0);
   });
 });
 

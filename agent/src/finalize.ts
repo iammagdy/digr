@@ -1,12 +1,13 @@
 import { PRIOR_DELIVERY_REASON_TEXT_AR } from "../../src/lib/agentMission/priorDelivery";
 import ExcelJS from "exceljs";
+import { dataSheetsOf } from "../../src/lib/agentMission/workbookSheets";
 import { EXCLUSION_REASON_TEXT_AR } from "../../src/lib/agentMission/customerExclusion";
 import type { StopReason } from "./items/itemStore";
 import { formatAr } from "../../src/lib/arabicDigits";
 import { countAr, GENERIC_ITEM_NOUN, knownItemNoun, type ItemNoun } from "../../src/lib/agentMission/itemNoun";
 
 /**
- * READING A FILE BACK. The count that settles a mission and is shown to the customer is the number of items in the file the customer downloads, counted from the file itself (the xlsx: every sheet after the summary, minus its
+ * READING A FILE BACK. The count that settles a mission and is shown to the customer is the number of items in the file the customer downloads, counted from the file itself (the xlsx: every data sheet after the summary, minus its
  * header row), never from a number kept somewhere else. Null when the bytes are not a workbook.
  */
 export async function countWorkbookItems(bytes: Buffer | Uint8Array): Promise<number | null> {
@@ -14,7 +15,7 @@ export async function countWorkbookItems(bytes: Buffer | Uint8Array): Promise<nu
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(bytes as unknown as ArrayBuffer);
     let n = 0;
-    wb.worksheets.slice(1).forEach((sheet) => { n += Math.max(0, sheet.actualRowCount - 1); });
+    dataSheetsOf(wb).forEach((sheet) => { n += Math.max(0, sheet.actualRowCount - 1); });
     return n;
   } catch {
     return null;
@@ -26,7 +27,7 @@ export async function countWorkbookSheets(bytes: Buffer | Uint8Array): Promise<n
   try {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(bytes as unknown as ArrayBuffer);
-    return wb.worksheets.slice(1).map((sheet) => Math.max(0, sheet.actualRowCount - 1));
+    return dataSheetsOf(wb).map((sheet) => Math.max(0, sheet.actualRowCount - 1));
   } catch {
     return null;
   }

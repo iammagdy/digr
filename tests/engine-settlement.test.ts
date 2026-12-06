@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { assertReplayInvariants, readWorkbook, replay, type ReplayResult } from "./helpers/agentReplay";
 import { tregResult, callIds, lastOutputId, planningFlow, type Results } from "./helpers/agentFakeWorld";
 import { ENDPOINT, PER_PAGE, TOPIC, page, pages, planning } from "./helpers/engineXScenario";

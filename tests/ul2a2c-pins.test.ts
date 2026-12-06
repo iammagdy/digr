@@ -1,3 +1,4 @@
+import { SUMMARY_SHEET_AR } from "../src/lib/modelPlanner/missionWorkbook";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { NextRequest } from "next/server";
@@ -67,7 +68,7 @@ import { GET } from "../src/app/api/jobs/[id]/download/route";
 
 async function makeWorkbook(rows: Array<Array<string | number>>): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.addWorksheet("Summary");
+  wb.addWorksheet(SUMMARY_SHEET_AR);
   const ws = wb.addWorksheet("الشركات");
   for (const r of rows) ws.addRow(r);
   return Buffer.from(await wb.xlsx.writeBuffer());

@@ -167,9 +167,9 @@ describe("the CSV reader and the Excel built from it", () => {
 });
 
 describe("the mission card and the file link", () => {
-  it("the card offers the Excel first and, for a mission that has its Excel, the CSV and the methodology's CSV (round 32); a mission that holds only a CSV is offered an Excel only", () => {
+  it("the card offers the Excel first and, for a mission that has its Excel, the CSV (round 32; D-0499: no methodology CSV, the methodology lives only in the PDF); a mission that holds only a CSV is offered an Excel only", () => {
     const excel = { name: "result.xlsx", kind: "xlsx", labelAr: "تنزيل ملف إكسل" };
-    expect(customerFilesOf([{ name: "result.xlsx", kind: "xlsx" }, { name: "result.csv", kind: "csv" }])).toEqual([excel, { name: "result.csv", kind: "csv", labelAr: "تنزيل ملف سي إس في" }, { name: "methodology.csv", kind: "methodology", labelAr: "منهجية سي إس في" }]);
+    expect(customerFilesOf([{ name: "result.xlsx", kind: "xlsx" }, { name: "result.csv", kind: "csv" }])).toEqual([excel, { name: "result.csv", kind: "csv", labelAr: "تنزيل ملف سي إس في" }]);
     expect(customerFilesOf([{ name: "result.csv", kind: "csv" }])).toEqual([excel]);
     expect(customerFilesOf([])).toEqual([]);
   });

@@ -84,7 +84,7 @@ export function methodologyAnswerAr(): string {
 /** The answer when the delivered job has no saved data to write the document from (the offer button is not shown for it either): nothing to press, nothing charged, and where what was delivered is summarised. */
 export function methodologyNoDataAr(): string {
   if (!methodologyPurchaseOpen()) return METHODOLOGY_PURCHASE_CLOSED_AR;
-  return "ملف المنهجية الرسمية غير متاح لهذا الطلب لأن بياناته المحفوظة غير موجودة، ولذلك لا يظهر زر شرائه ولن يُخصم منك شيء. ستجد في الورقة الأولى من ملف الإكسل ملخصًا لما سُلّم لك.";
+  return "ملف المنهجية الرسمية غير متاح لهذا الطلب لأن بياناته المحفوظة غير موجودة، ولذلك لا يظهر زر شرائه ولن يُخصم منك شيء.";
 }
 
 /** The ledger row that records a methodology purchase for a job: the single source of truth for "already purchased". */

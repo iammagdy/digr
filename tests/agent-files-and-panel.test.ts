@@ -1,8 +1,10 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it, vi } from "vitest";
+vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
 import { readFileSync } from "node:fs";
 import { arabicDateLabel, EXCEL_SHEET_NAME_MAX, missionFileTitleAr, nounOfStageTitle, wordBoundarySheetName } from "../src/lib/agentMission/fileNames";
-import { buildExcludedAdminCsv, buildMissionFiles } from "../agent/src/workbook";
+import { buildExcludedAdminCsv } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { closePageLine, customerMissionView, type EventForCustomer, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
 import { AGENT_CLOSE_PAGE_LINE_AR, AGENT_CLOSE_PAGE_NO_EMAIL_LINE_AR } from "../src/lib/agentMission/constants";
 import { userWillBeEmailed } from "../src/lib/agentMission/emailEligibility";

@@ -7,7 +7,7 @@ import { ItemStore } from "../agent/src/items/itemStore";
 import { runEngine } from "../agent/src/engine/run";
 import { runInSandbox } from "../agent/src/sandbox";
 import ExcelJS from "exceljs";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { APPROX_DATES_NOTE_AR, APPROX_WORD_AR } from "../src/lib/agentMission/relativeDates";
 import { buildMethodology } from "../agent/src/methodology";
 import { planByCompiler } from "../agent/src/compiled";
