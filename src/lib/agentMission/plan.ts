@@ -353,6 +353,8 @@ export interface PricedPlan {
   assumptions_ar?: string[];
   /** The lines of `assumptions_ar` the MODEL wrote (the rest are code's own): the card audit drops only these when it cannot check them. Absent: none known to be the model's. */
   model_assumptions_ar?: string[];
+  /** Internal audit outcome for D-8 cardParity gate (not copied by publicPlanOf). */
+  card_audit?: "skipped" | "clean" | "fixed" | "unverified";
   stages: PricedStage[];
   price: MissionPriceResult;
   /** THE CUSTOMER'S QUANTITY, read by code from their words (or set by them in the plan editor): the target of the stage that counts it. `target` equals `requested` unless the model proposed fewer, with a reason the card shows. */
