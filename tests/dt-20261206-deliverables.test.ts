@@ -262,7 +262,7 @@ describe("A2. the marks read as a rule (HoCR P0 A: the unit of the saved-row fen
     ["exclude_reposts", {}, { repost: false }],
     ["language", { lang: "ar" }, { lang: "ar" }],
     ["language", { lang: "ar" }, { lang: null }],
-    ["language", { lang: "en" }, { lang: "other" }],
+    ["language", { lang: "en" }, { lang: "other", langCode: null }],   // D-0497: a current worker judged it by its script (same rule as a fresh read); an older lossy «other» is excluded (see the P0 file)
     ["period", {}, { inPeriod: true }],
     ["period", {}, { inPeriod: null }],
   ] as const)("COUNTER %s %j with marks %j: nothing is excluded", (kind, extra, marks) => {

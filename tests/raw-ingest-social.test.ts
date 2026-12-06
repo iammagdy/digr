@@ -55,7 +55,7 @@ describe("raw mode keeps what the source gave", () => {
     ], true);
     const byId = new Map(items.acceptedRows("posts").map((r) => [String(r.id), r]));
     expect([...byId.keys()]).toEqual(["5"]);
-    expect(byId.get("5")![MARKS_KEY]).toEqual({ reply: false, repost: false, lang: "ar", inPeriod: true, named: null });
+    expect(byId.get("5")![MARKS_KEY]).toEqual({ reply: false, repost: false, lang: "ar", langCode: "ar", inPeriod: true, named: null });   // D-0497: langCode = what the row's own language field stated
     const why = new Map(items.excludedItems("posts").map((i) => [String(i.id), String(i.reason)]));
     expect(Object.fromEntries(why)).toEqual({ "1": "filter_language", "2": "filter_reply", "3": "filter_repost", "4": "filter_period" });
   });

@@ -17,7 +17,8 @@ const W = vi.hoisted(() => ({
   uploadFails: false,
   uploadLosesBody: false,
   signFails: false,
-  rpcMode: "ok" as "ok" | "errorNoCommit" | "commitThenError" | "commitThenThrow" | "throwNoCommit",
+  rpcMode: "ok" as "ok" | "errorNoCommit" | "commitThenError" | "commitThenThrow" | "throwNoCommit" | "refused" | "timeoutNoCommit" | "timeoutCommitLater" | "timeoutConnectionClass",
+  lateCommit: null as null | (() => void),
   ledgerReadFails: false,
   pdf: Buffer.from("%PDF-1.4 synthetic methodology"),
 }));
@@ -74,8 +75,15 @@ vi.mock("../src/lib/supabase/server", () => {
   };
   const rpc = async (name: string, args: Record<string, unknown>) => {
     W.ops.push(`rpc:${name}`);
-    if (W.rpcMode === "errorNoCommit") return { data: null, error: { message: "rpc failed" } };
+    // a PostgreSQL error from the function = the transaction rolled back (proven, nothing written)
+    if (W.rpcMode === "errorNoCommit") return { data: null, error: { code: "P0001", message: "Profile for user does not exist" } };
+    if (W.rpcMode === "refused") return { data: { success: false, error: "some_refusal" }, error: null };
     if (W.rpcMode === "throwNoCommit") throw new Error("network");
+    // a timeout: no SQLSTATE; the transaction never committed
+    if (W.rpcMode === "timeoutNoCommit") return { data: null, error: { message: "FetchError: request timed out" } };
+    if (W.rpcMode === "timeoutConnectionClass") return { data: null, error: { code: "08006", message: "connection failure" } };
+    // a timeout while the transaction is still in flight: it commits AFTER the route has answered (G1 r2 P0 4 probe)
+    if (W.rpcMode === "timeoutCommitLater") { W.lateCommit = () => { commit(args); }; return { data: null, error: { message: "FetchError: request timed out" } }; }
     const res = commit(args);
     if (W.rpcMode === "commitThenError") return { data: null, error: { message: "answer lost" } };
     if (W.rpcMode === "commitThenThrow") throw new Error("answer lost");
@@ -121,7 +129,7 @@ vi.stubGlobal("fetch", vi.fn(async (url: string) => {
 beforeEach(() => {
   setMethodologyPurchaseOpenForTests(true);
   W.ops = []; W.ledger = [{ id: "grant_1", user_id: "u1", delta: 1000 }]; W.stored = {}; W.removed = [];
-  W.uploadFails = false; W.uploadLosesBody = false; W.signFails = false; W.rpcMode = "ok"; W.ledgerReadFails = false;
+  W.uploadFails = false; W.uploadLosesBody = false; W.signFails = false; W.rpcMode = "ok"; W.ledgerReadFails = false; W.lateCommit = null;
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterAll(() => { setMethodologyPurchaseOpenForTests(null); vi.unstubAllGlobals(); });
@@ -179,17 +187,43 @@ describe("C2 signed URL fails → 0 charge", () => {
 });
 
 describe("C3 the purchase call fails → 0 charge, or the charged customer gets the file", () => {
-  for (const mode of ["errorNoCommit", "throwNoCommit"] as const) {
-    it(`${mode}: nothing written → 503 says no points were taken; the file is kept but never served unbought`, async () => {
+  for (const mode of ["errorNoCommit", "refused"] as const) {
+    it(`${mode}: PROVEN not charged (a rollback error / the function's own refusal) → 503 says no points were taken; the file is kept but never served unbought`, async () => {
       W.rpcMode = mode;
       const r = await buy();
       expect(r.status).toBe(503);
+      expect(r.body.purchaseUnconfirmed).toBeUndefined();
       expect(r.body.error).toContain("لم يتم خصم أي نقاط");
       expect(charges()).toEqual([]);
       expect(W.removed).toEqual([]);
       expect(await fileGetStatus()).toBe(402);
     });
   }
+  for (const mode of ["throwNoCommit", "timeoutNoCommit", "timeoutConnectionClass"] as const) {
+    it(`${mode}: AMBIGUOUS, lost answer before any commit → purchaseUnconfirmed (never the zero-charge wording), nothing charged, file kept`, async () => {
+      W.rpcMode = mode;
+      const r = await buy();
+      expect(r.status).toBe(503);
+      expect(r.body.purchaseUnconfirmed).toBe(true);
+      expect(r.body.error).not.toContain("لم يتم خصم");
+      expect(charges()).toEqual([]);
+      expect(W.removed).toEqual([]);
+      expect(fileReadable()).toBe(true);
+    });
+  }
+  it("timeoutCommitLater (G1 r2 P0 4): the ledger read sees no row, the charge commits AFTER the answer → the answer was purchaseUnconfirmed, and the bought file is then served", async () => {
+    W.rpcMode = "timeoutCommitLater";
+    const r = await buy();
+    expect(charges()).toEqual([]);                     // at answer time: no row visible
+    expect(r.status).toBe(503);
+    expect(r.body.purchaseUnconfirmed).toBe(true);
+    expect(r.body.error).not.toContain("لم يتم خصم");
+    W.lateCommit!();                                   // the in-flight transaction commits later
+    expect(net()).toBe(-50);
+    expect(fileReadable()).toBe(true);
+    expect(await fileGetStatus()).toBe(200);
+    expectFileOrNoCharge();
+  });
   for (const mode of ["commitThenError", "commitThenThrow"] as const) {
     it(`${mode}: the charge was written but its answer lost → the ledger is read back: 200 with the working link, the file kept, ONE charge`, async () => {
       W.rpcMode = mode;

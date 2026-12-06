@@ -41,6 +41,20 @@ async function storedPdfReadable(bucket: any, path: string, written?: Buffer): P
   }
 }
 
+/**
+ * D-0497 (G1 r2 P0 4): whether a failed purchase call PROVES that nothing was charged. Proven: the function answered and refused
+ * (`success: false`, no transport error), or the database returned a PostgreSQL error (a SQLSTATE code), which means the
+ * transaction rolled back, except the classes that do not prove a rollback to this caller (08 connection, 53 resources,
+ * 57 cancel/timeout/shutdown, 58 system). A thrown call, an error without a SQLSTATE (fetch/timeout) or an empty answer is not proof.
+ */
+function purchaseOutcomeProvenNotCharged(res: any, err: unknown): boolean {
+  if (!err) return Boolean(res && typeof res === "object" && res.success === false);
+  if (err instanceof Error) return false;
+  const code = typeof (err as { code?: unknown })?.code === "string" ? String((err as { code: string }).code) : "";
+  if (!/^[0-9A-Z]{5}$/.test(code)) return false;
+  return !["08", "53", "57", "58"].includes(code.slice(0, 2));
+}
+
 /** D-0496: the ledger row `chg_meth_<jobId>` read back after a failed purchase call (read only): written, not written, or unknown (the read failed). */
 async function methodologyChargeRow(admin: any, chargeId: string): Promise<{ state: "charged"; delta: number } | { state: "none" } | { state: "unknown" }> {
   try {
@@ -317,13 +331,15 @@ export async function POST(
       } else if (!purchaseErr && purchaseRes?.error === "insufficient_balance") {
         return NextResponse.json({ success: false, insufficient_balance: true, balance: purchaseRes.balance ?? 0, required: METHODOLOGY_DEFAULT_POINTS, error: "رصيد النقاط غير كافٍ؛ لم يتم الخصم." }, { status: 402 });
       } else {
-        // An error or an unreadable answer: the charge may still have been written (a lost answer). The ledger row decides.
+        // D-0497 (G1 r2 P0 4): the zero-charge answer is given ONLY when the outcome is PROVEN: the function's own refusal
+        // (an answer with success=false) or a database error that rolled the transaction back. A timeout, a network error, a
+        // throw or an empty answer is AMBIGUOUS: the charge may still commit after a ledger read that sees no row yet, so a
+        // visible row is a purchase and anything else is «unconfirmed» (the file is kept; the GET serves it once the row lands).
         const settled = await methodologyChargeRow(adminClient, methChgId);
-        if (settled.state === "none") {
-          return NextResponse.json({ success: false, error: "تعذر إتمام طلب صياغة المنهجية؛ لم يتم خصم أي نقاط." }, { status: 503 });
-        }
-        if (settled.state === "unknown") {
-          // Not known whether the charge was written: the stored file stays, so if it was, the bought file is served by the GET.
+        if (settled.state !== "charged") {
+          if (purchaseOutcomeProvenNotCharged(purchaseRes, purchaseErr)) {
+            return NextResponse.json({ success: false, error: "تعذر إتمام طلب صياغة المنهجية؛ لم يتم خصم أي نقاط." }, { status: 503 });
+          }
           return NextResponse.json({ success: false, purchaseUnconfirmed: true, error: METHODOLOGY_PURCHASE_UNCONFIRMED_AR }, { status: 503 });
         }
         chargedPoints = Math.abs(settled.delta);

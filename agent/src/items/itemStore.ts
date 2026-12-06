@@ -175,11 +175,28 @@ function applyOp(logs: Map<string, StageLog>, op: Op): void {
  */
 export type SavedRowFence = (stageKey: string, row: Row) => ItemReason | null;
 
+/**
+ * D-0497 (G1 r2 P0 2): the items that are excluded ONLY because the fence read them so (in the log they are accepted). A swap the older worker made with such a row as its
+ * outgoing parent still brings its compliant spare in (the log committed that swap), once: the outgoing row then counts as swapped out, so no second swap can use it.
+ * Fold-local (one per fold, never written to the log, never part of a snapshot).
+ */
+const fencedOnly = new WeakSet<object>();
+
 function applyFenced(logs: Map<string, StageLog>, op: Op, fence: SavedRowFence | undefined): void {
   if (!fence) { applyOp(logs, op); return; }
   if (op.t === "swap") {
-    const inn = logs.get(op.stage)?.items.get(op.in);
+    const log = logs.get(op.stage);
+    const inn = log?.items.get(op.in);
+    // an incoming spare the fence excludes is never brought in (the parent it would replace stays as it is)
     if (inn?.row && fence(inn.stage, inn.row) !== null) return;
+    const out = log?.items.get(op.out);
+    if (out && fencedOnly.has(out)) {
+      // the outgoing row was accepted in the log and is excluded only by the fence: the swap still happened. Promote a VALID spare (the same state rule as applyOp), keep the outgoing row excluded with its fence reason.
+      if (!inn || inn.state !== "excluded" || inn.reason !== "target_reached" || !inn.row) return;
+      inn.state = "accepted"; inn.by = "rule"; delete inn.reason;
+      fencedOnly.delete(out);
+      return;
+    }
   }
   applyOp(logs, op);
   if (op.t !== "item" && op.t !== "resolve") return;
@@ -188,6 +205,7 @@ function applyFenced(logs: Map<string, StageLog>, op: Op, fence: SavedRowFence |
   const why = fence(it.stage, it.row);
   if (why === null) return;
   it.state = "excluded"; it.reason = why; delete it.by; delete it.basis;
+  fencedOnly.add(it);
 }
 
 /** Every barren-page counter is derived from the log (a page that added no new item), so a resumed run counts them as the first run did. The page op carries no «new items» field: the engine writes its items in the SAME segment. */

@@ -1,5 +1,5 @@
 import { NAMED_MARK_KEY, NAMED_UNAVAILABLE_MARK_AR } from "./foundation/namedShortfall";
-import { arabicShare, flagIsSet, isEnabled, startsWithHandle, filterVerdict, type FilterContext, type FilterKind, type FilterReason, type StageFilter } from "./filters";
+import { arabicShare, flagIsSet, isEnabled, langCodeOf, startsWithHandle, filterVerdict, type FilterContext, type FilterKind, type FilterReason, type StageFilter } from "./filters";
 
 /**
  * THE MARKS OF A RAW ROW (docs/REDESIGN.md section 5, S1 items 1.1 and 1.2; owner decisions D7, D8). In raw delivery nothing is removed because of what it says; instead the row carries what is true of it, computed ONCE here and read by the
@@ -8,15 +8,19 @@ import { arabicShare, flagIsSet, isEnabled, startsWithHandle, filterVerdict, typ
  */
 export const MARKS_KEY = "__marks";
 export interface RowMarks { reply: boolean | null; repost: boolean | null; lang: "ar" | "other" | null; inPeriod: boolean | null; named: boolean | null }
+/**
+ * D-0497 (G1 r2 P0 1): what the source's own language field stated when the row was read: «ar», «en», «other» (an explicit other language, e.g. «fr»), or null (no usable field: `lang` came from the script).
+ * Written on every row a current worker marks; ABSENT on a row an older worker marked, whose `lang: "other"` is lossy (French and English alike). Not one of the five marks (no column, no `keyof RowMarks`).
+ */
+export interface MarkLangCode { langCode?: "ar" | "en" | "other" | null }
 /** ROUND 17: the marks of a row; `namedUnavailable` is set only when the row carries NO author, so `named` is unknown and the cell says «غير متاح من المصدر». */
-export type RowMarksNote = RowMarks & { namedUnavailable?: true };
+export type RowMarksNote = RowMarks & MarkLangCode & { namedUnavailable?: true };
 
 const REPLY_FIELD = /^(is_?reply|reply|in_?reply_?to.*|is_?comment_?reply)$/i;
 const REPOST_FIELD = /^(is_?repost|is_?retweet|retweeted|is_?share|reposted)$/i;
 const LANG_FIELD = /^(lang|language|comment_?language|lang_?code)$/i;
 
 const fieldOf = (row: Record<string, unknown>, re: RegExp): string | null => Object.keys(row).find((k) => re.test(k)) ?? null;
-const langCode = (v: unknown): string | null => { const t = String(v ?? "").trim().toLowerCase(); return /^[a-z]{2,3}(-[a-z]{2,4})?$/.test(t) ? t.slice(0, 2) : null; };
 
 /** What is true of one mapped row, from the stage's typed filters (their fields and values) and from the row itself when the stage declares no filter for it. Never removes anything. */
 export function markVerdict(filters: ReadonlyArray<StageFilter> | undefined, mapped: Record<string, unknown>, ctx: { textKey: string | null; now: number; listing?: boolean }): RowMarksNote {
@@ -30,7 +34,7 @@ export function markVerdict(filters: ReadonlyArray<StageFilter> | undefined, map
   const repost = repostField ? flagIsSet(mapped[repostField]) : /^\s*RT\s+@/.test(text);
   const langFilter = on.find((f) => f.kind === "language");
   const langField = langFilter?.field ?? fieldOf(mapped, LANG_FIELD);
-  const fromField = langField ? langCode(mapped[langField]) : null;
+  const fromField = langField ? langCodeOf(mapped[langField]) : null;
   let lang: RowMarks["lang"] = null;
   if (fromField) lang = fromField === "ar" ? "ar" : "other";
   else { const share = arabicShare(text); if (share !== null) lang = share >= 0.5 ? "ar" : "other"; }
@@ -40,7 +44,7 @@ export function markVerdict(filters: ReadonlyArray<StageFilter> | undefined, map
   // A source named by a page the compiler chose among the pool rows (Facebook): the row carries its own verdict («» = the named page, else the mismatch text), set by code when the plan was made
   const own = mapped[NAMED_MARK_KEY];
   const named = account ? filterVerdict([account], mapped, { textKey: ctx.textKey, now: ctx.now, ...(ctx.listing ? { listing: true } : {}) }) === null : typeof own === "string" ? (own === NAMED_UNAVAILABLE_MARK_AR ? null : own === "") : null;
-  return { reply, repost, lang, inPeriod, named, ...(!account && own === NAMED_UNAVAILABLE_MARK_AR ? { namedUnavailable: true as const } : {}) };
+  return { reply, repost, lang, langCode: fromField, inPeriod, named, ...(!account && own === NAMED_UNAVAILABLE_MARK_AR ? { namedUnavailable: true as const } : {}) };
 }
 
 /**
@@ -63,19 +67,44 @@ export function markExclusion(filters: ReadonlyArray<StageFilter> | undefined, m
  * never at delivery). Two readers use it and nobody else: the ingest, as a second look after `markExclusion` (so a row it accepts is never cut again), and the saved-row fence (agent/src/items/fence.ts), which cuts a row an OLDER worker saved while it still marked what it now excludes.
  * A row with no marks, a mark that is unknown (null) or a condition the customer did not ask for is never excluded. Language «en»: the mark says only Arabic or other, so a text marked Arabic is the one it excludes. Pure: no I/O.
  */
-export function marksExclusion(filters: ReadonlyArray<StageFilter> | undefined, marks: Partial<RowMarks> | null | undefined): FilterReason | null {
+export function marksExclusion(filters: ReadonlyArray<StageFilter> | undefined, marks: (Partial<RowMarks> & MarkLangCode) | null | undefined): FilterReason | null {
   if (!marks || typeof marks !== "object") return null;
   for (const f of filters ?? []) {
     if (!isEnabled(f) || !MARK_FILTER_KINDS.includes(f.kind)) continue;
     if (f.kind === "exclude_replies" && marks.reply === true) return "filter_reply";
     if (f.kind === "exclude_reposts" && marks.repost === true) return "filter_repost";
-    if (f.kind === "language" && (f.lang === "en" ? marks.lang === "ar" : marks.lang === "other")) return "filter_language";
+    if (f.kind === "language" && languageExcludedByMarks(f.lang === "en" ? "en" : "ar", marks)) return "filter_language";
     if (f.kind === "period" && marks.inPeriod === false) return "filter_period";
   }
   return null;
 }
-/** A saved row's verdict under the customer's mark conditions (see `marksExclusion`). */
-export const savedMarkExclusion = (filters: ReadonlyArray<StageFilter> | undefined, row: Record<string, unknown>): FilterReason | null => marksExclusion(filters, row[MARKS_KEY] as Partial<RowMarks> | undefined);
+/**
+ * D-0497 (G1 r2 P0 1): the language condition against a row's marks. The stated code decides when there is one («fr» is never English). Without it: Arabic is
+ * judged by the mark as before («ar» vs not); an English-only condition rejects a row marked Arabic, keeps a row a current worker judged by its script
+ * (`langCode: null`, the same rule as a fresh read) and REJECTS an older worker's lossy «other» (no `langCode` key): that mark cannot tell French from
+ * English, so it is never billed as a confirmed match. A row with no language at all (`lang: null`) has nothing to reject.
+ */
+function languageExcludedByMarks(want: "ar" | "en", marks: Partial<RowMarks> & MarkLangCode): boolean {
+  const code = marks.langCode;
+  if (code === "ar" || code === "en" || code === "other") return code !== want;
+  if (want === "ar") return marks.lang === "other";
+  if (marks.lang === "ar") return true;
+  return marks.lang === "other" && !("langCode" in marks);
+}
+
+/**
+ * A saved row's verdict under the customer's mark conditions (see `marksExclusion`). D-0497 (G1 r2 P0 1): an older worker's row carries no `langCode`; it is backfilled
+ * from the language the source recorded on the saved row itself (the language condition's own field, else a language column), so an old «fr» row is read as French, an old «en» row as English.
+ */
+export const savedMarkExclusion = (filters: ReadonlyArray<StageFilter> | undefined, row: Record<string, unknown>): FilterReason | null => {
+  const marks = row[MARKS_KEY] as (Partial<RowMarks> & MarkLangCode) | undefined;
+  if (!marks || typeof marks !== "object") return null;
+  const lf = (filters ?? []).find((f) => isEnabled(f) && f.kind === "language");
+  if (!lf || marks.langCode === "ar" || marks.langCode === "en" || marks.langCode === "other") return marksExclusion(filters, marks);
+  const field = lf.field && lf.field in row ? lf.field : fieldOf(row, LANG_FIELD);
+  const recorded = field ? langCodeOf(row[field]) : null;
+  return marksExclusion(filters, recorded ? { ...marks, langCode: recorded } : marks);
+};
 
 /** The titles of the five mark columns, in the order they are added to the first sheet. */
 export const MARK_COLUMNS_AR = { reply: "رد أم أصلي", repost: "إعادة نشر", lang: "لغة النص", inPeriod: "ضمن الفترة المطلوبة", named: "المصدر المسمّى" } as const;
