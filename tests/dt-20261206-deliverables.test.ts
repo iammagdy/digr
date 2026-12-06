@@ -192,9 +192,16 @@ describe("B2. every methods line has execution evidence (HoCR P0 B)", () => {
     expect(pdfDrawnText(pdf).join("\n")).not.toMatch(/قرأنا نصوص/);
     expect(pageCount(pdf)).toBe(1);
   });
-  it("COUNTER: the same plan where the page-reading stage ran keeps its line (reads recorded, or items recorded)", () => {
-    expect(methodsUsedAr(WITH_READ(), { stages: { pages: rec(), read: rec({ found: 0, accepted: 0, pages: 2 }) } }).some((l) => PAGE_READING.test(l))).toBe(true);
+  it("COUNTER: the same plan keeps the page-reading line ONLY when extracted page text items exist (empty response with pages > 0 omits it)", () => {
+    expect(methodsUsedAr(WITH_READ(), { stages: { pages: rec(), read: rec({ found: 0, accepted: 0, excluded: 0, pending: 0, unchecked: 0, pages: 2 }) } }).some((l) => PAGE_READING.test(l))).toBe(false);
     expect(methodsUsedAr(WITH_READ(), { stages: { pages: rec(), read: rec({ pages: undefined }) } }).some((l) => PAGE_READING.test(l))).toBe(true);
+  });
+  it("MUST-PASS (HoCR G1 r2 P0 3): a page-reading helper that ran with an empty response (pages > 0, 0 text items) never claims «قرأنا نصوص الصفحات» in methodsUsedAr or the PDF", async () => {
+    const facts = { requestText: "ابحث عن صفحات عن الموضوع", stages: { pages: rec(), read: rec({ found: 0, accepted: 0, excluded: 0, pending: 0, unchecked: 0, pages: 2 }) } };
+    expect(methodsUsedAr(WITH_READ(), facts).some((l) => PAGE_READING.test(l))).toBe(false);
+    const { doc, pdf } = await pagesOf(WITH_READ(), searchRows, facts);
+    expect(documentLines(doc).join("\n")).not.toMatch(PAGE_READING);
+    expect(pdfDrawnText(pdf).join("\n")).not.toMatch(/قرأنا نصوص/);
   });
   it("a mission with no recorded facts lists no method at all (a plan alone is no evidence), and the document has no method section", async () => {
     expect(methodsUsedAr(WITH_READ(), undefined)).toEqual([]);

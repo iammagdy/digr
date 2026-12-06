@@ -366,7 +366,12 @@ export function methodsUsedAr(plan: PricedPlan, facts: MissionFacts | undefined)
   const add = (line: string): void => { if (!out.includes(line)) out.push(line); };
   const record = (s: PricedStage): StageRecord | undefined => facts?.stages?.[s.key];
   const ran = plan.stages.filter((s) => ranRecord(record(s)));
-  for (const s of ran) { const op = plan.capability_selection?.stages.find((x) => x.stage_key === s.key)?.operation ?? operationOfCapability(s.capability); add((op && METHOD_OF_OPERATION[op]) || GENERIC_METHOD_AR); }
+  for (const s of ran) {
+    const op = plan.capability_selection?.stages.find((x) => x.stage_key === s.key)?.operation ?? operationOfCapability(s.capability);
+    // HoCR G1 r2 P0 3: a page-reading stage that returned an empty response (pages > 0, 0 extracted items) never claims completed text reading
+    if (op === "web.read" && !sawResults(record(s))) continue;
+    add((op && METHOD_OF_OPERATION[op]) || GENERIC_METHOD_AR);
+  }
   const seen = ran.filter((s) => sawResults(record(s)));
   const conditions = seen.flatMap((s) => (s.filters ?? []).filter(isEnabled).map((f) => filterLineAr(f).replace(/\.$/, "")));
   if (conditions.length > 0) add(`طبّقنا شروطك على كل نتيجة قبل تسليمها: ${[...new Set(conditions)].slice(0, 4).join("؛ ")}`);
