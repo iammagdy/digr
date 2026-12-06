@@ -25,6 +25,21 @@ export const METHODOLOGY_PURCHASE_CLOSED_AR = "شراء ملف المنهجية 
 export const METHODOLOGY_DOWNLOAD_FAILED_AR = "تعذّر تنزيل المنهجية الآن. حاول مرة أخرى.";
 
 /**
+ * D-0488 / D-0493: shared single closure rule for EVERY chat writer (`chatTurn.ts` `writeAnswer` + `chatHandler.ts` save & return).
+ * While METHODOLOGY_PURCHASE_OPEN=false, any turn whose decision type is `methodology_request`, or whose customer message or
+ * unguarded reply names the document, resolves to `METHODOLOGY_PURCHASE_CLOSED_AR` (preserving `serviceAnswerAr` on general price questions).
+ */
+export function enforceClosedMethodology(message: string, contentAr: string, decisionType?: string): string {
+  if (methodologyPurchaseOpen()) return contentAr;
+  const msgMentions = METHODOLOGY_MENTION_RE.test(plain(message));
+  if (decisionType === "methodology_request" || msgMentions) return METHODOLOGY_PURCHASE_CLOSED_AR;
+  if (!contentAr.includes(METHODOLOGY_PURCHASE_CLOSED_AR) && METHODOLOGY_MENTION_RE.test(plain(contentAr))) {
+    return METHODOLOGY_PURCHASE_CLOSED_AR;
+  }
+  return contentAr;
+}
+
+/**
  * Whether the methodology add-on is offered for a job: it needs at least one delivered record (a partial delivery counts) and a
  * finished job; a request that delivered nothing has nothing to document, and a running one is not complete yet. The offer does
  * not depend on which files the job produced: the document is generated from the saved data on request.

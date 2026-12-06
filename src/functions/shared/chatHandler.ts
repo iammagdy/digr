@@ -11,7 +11,7 @@ import { CAPACITY_LIMITED_REASON_AR, capStatementAr, volumeLimitStatementAr } fr
 import { balanceVerdictAr } from "../../lib/balanceVerdict";
 import { SOCIAL_DISCOVERY_IDS, SOCIAL_DISCOVERY_OWN_IDS, discoveryAnswerAsRequestText, FACEBOOK_POSTS_ONLY_UNAVAILABLE_AR, platformFollowUpStateAr, readSocialFacts, unsupportedPlatformAnswerAr, UNSUPPORTED_PLATFORM_AR, X_COMMENTS_UNAVAILABLE_AR, X_ONE_ACCOUNT_AR, X_REQUEST_NOT_SERVED_AR, socialDiscoveryIntroAr, socialDiscoveryItems, socialDiscoveryTrigger, otherFacebookServiceExists, FACEBOOK_TOPIC_OR_PAGE_AR, FACEBOOK_PAGE_LINK_RETRY_AR, facebookPageLinkAlreadyAsked, withLinkScheme } from "../../lib/socialDiscoveryCard";
 import { latestDeliveredJob } from "../../lib/server/conversationJobs";
-import { asksForMethodology, methodologyAnswerAr, methodologyNoDataAr, methodologyPurchasedAr, methodologyUnavailableAr } from "../../lib/methodologyOffer";
+import { asksForMethodology, enforceClosedMethodology, methodologyAnswerAr, methodologyNoDataAr, methodologyPurchasedAr, methodologyUnavailableAr } from "../../lib/methodologyOffer";
 import { isMethodologyPurchased, jobHasSavedData } from "../../lib/server/methodologyPurchase";
 import { stripMissingValueWords } from "../../lib/quoteScopeGaps";
 import { isInternalColumnKey, looksLikeFileShapingRequest, type PendingShapeSpec } from "../../lib/fileSpec";
@@ -4538,6 +4538,7 @@ export class ChatHandler {
       // 9. Update Assistant Message to 'ready'
       currentStep = "assistant_message_save";
       finalContentAr = stripMissingValueWords(scrubAssistantIdentity(deduplicateIntroText(finalContentAr)));
+      if (!methodologyOutput) finalContentAr = enforceClosedMethodology(shapingText, finalContentAr);
       const tSbMsgUpdateStart = Date.now();
       awaitsCount++;
       if (sb) {

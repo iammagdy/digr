@@ -11,7 +11,7 @@ import { checkCustomerText } from "./text";
 import { LLM_PLANNER_SETTING_KEY, llmPlannerOnValue } from "./llmPlannerFlag";
 import { decideTurn, type ChatType, type Decision, type OpenRequest, type OpenState } from "./conversationModel";
 import { FULL_RESEARCH_PREFIX_AR, clarifyReplyAr, greetingReplyAr, isFullResearchMethodologyAsk, mentionsMethodology, methodologyReplyAr, methodologyTailAr, namesCollectibleData, otherReplyAr, serviceAnswerAr } from "./messageType";
-import { METHODOLOGY_PURCHASE_CLOSED_AR, methodologyPurchaseOpen } from "../methodologyOffer";
+import { METHODOLOGY_PURCHASE_CLOSED_AR, enforceClosedMethodology, methodologyPurchaseOpen } from "../methodologyOffer";
 import { listMethodologyMissions } from "./methodology/missions";
 import { buildRequestContract } from "./requestContract";
 import { renderRequestFromBrief } from "./researchBrief";
@@ -167,20 +167,6 @@ async function readHistory(sb: any, input: AgentChatTurnInput): Promise<Array<{ 
   } catch { return []; }
 }
 
-/**
- * D-0488 (HoCR G1 r2 P0 A3): single persistence seam for closed-methodology enforcement.
- * While METHODOLOGY_PURCHASE_OPEN=false, any turn whose decision type is `methodology_request`,
- * or whose customer message or candidate reply names the methodology document, persists
- * exactly `METHODOLOGY_PURCHASE_CLOSED_AR`.
- */
-function enforceClosedMethodology(input: AgentChatTurnInput, contentAr: string, decisionType?: Decision["type"]): string {
-  if (methodologyPurchaseOpen() || contentAr.includes(METHODOLOGY_PURCHASE_CLOSED_AR)) return contentAr;
-  if (decisionType === "methodology_request" || mentionsMethodology(input.message) || mentionsMethodology(contentAr)) {
-    return METHODOLOGY_PURCHASE_CLOSED_AR;
-  }
-  return contentAr;
-}
-
 /** Writes the answer on the assistant message and ends the customer's message «completed» (as every early answer of the handler does), so it never stays «planning». */
 async function writeAnswer(
   input: AgentChatTurnInput,
@@ -188,7 +174,7 @@ async function writeAnswer(
   plan?: { agentMissionId?: string; researchBrief?: ResearchBrief; researchGroup?: StoredResearchGroup },
   decisionType?: Decision["type"],
 ): Promise<string> {
-  const finalContentAr = enforceClosedMethodology(input, contentAr, decisionType);
+  const finalContentAr = enforceClosedMethodology(input.message, contentAr, decisionType);
   const { sb } = input;
   try {
     await Promise.all([
@@ -197,6 +183,18 @@ async function writeAnswer(
     ]);
   } catch { /* shown anyway */ }
   return finalContentAr;
+}
+
+/** Persists via `writeAnswer` and returns the exact persisted string so the API response never diverges from storage (D-0493). */
+async function writeAndReturn(
+  input: AgentChatTurnInput,
+  contentAr: string,
+  plan?: { agentMissionId?: string; researchBrief?: ResearchBrief; researchGroup?: StoredResearchGroup },
+  decisionType?: Decision["type"],
+  extra?: { splitSummary?: true },
+): Promise<AgentChatTurnResult> {
+  const persisted = await writeAnswer(input, contentAr, plan, decisionType);
+  return { ok: false, contentAr: persisted, status: 200, ...(extra ?? {}) };
 }
 
 /**
@@ -254,10 +252,10 @@ async function noPlanReplyAr(sb: any, input: AgentChatTurnInput, reply: string):
 async function answerOpenRequest(input: AgentChatTurnInput, open: OpenRequest, decision: Decision): Promise<AgentChatTurnResult> {
   const { sb } = input;
   const card = async (contentAr: string): Promise<AgentChatTurnResult> => {
-    await writeAnswer(input, contentAr, { agentMissionId: open.id });
-    return { ok: true, missionId: open.id, contentAr };
+    const persisted = await writeAnswer(input, contentAr, { agentMissionId: open.id });
+    return { ok: true, missionId: open.id, contentAr: persisted };
   };
-  const text = async (contentAr: string): Promise<AgentChatTurnResult> => { await writeAnswer(input, contentAr); return { ok: false, contentAr, status: 200 }; };
+  const text = async (contentAr: string): Promise<AgentChatTurnResult> => writeAndReturn(input, contentAr);
   // ROUND 57: a request still QUEUED (no worker has picked it up, nothing planned, nothing held) is revised like a plan: two quick changes in a row both reach the plan
   if (open.state === "planning" && open.status === "queued" && decision.count === null && !decision.countRejected) {
     const refusal = revisionRefusalAr(input.message);
@@ -346,7 +344,7 @@ async function reviseOpenRequest(input: AgentChatTurnInput, open: OpenRequest): 
   // a request retyped in full («اكتب الطلب من جديد» puts its words in the box) is the request itself, never joined to its own copy
   const retyped = base !== "" && change.startsWith(base.slice(0, Math.min(40, base.length)));
   const combined = base === "" || retyped ? change : `${base} ${REVISION_JOINER_AR} ${change}`;
-  if (combined.length > REVISION_MAX_CHARS) { await writeAnswer(input, REVISION_TOO_LONG_AR); return { ok: false, contentAr: REVISION_TOO_LONG_AR, status: 200 }; }
+  if (combined.length > REVISION_MAX_CHARS) return writeAndReturn(input, REVISION_TOO_LONG_AR);
   console.info(JSON.stringify({ tag: "chat_revision", from: open.id, chars: combined.length }));
   return startMission(input, combined, { contentAr: REVISION_STARTED_AR });
 }
@@ -366,7 +364,10 @@ export const OPEN_KEPT_AR = "ما قدرتش أفهم رسالتك دي كويس
 
 /** ROUND 57: an explicit cancellation of the whole open request, applied by the existing cancel (compare-and-set; nothing is held before approval). Anything less explicit is told how. */
 async function cancelOpenRequest(input: AgentChatTurnInput, open: OpenRequest): Promise<AgentChatTurnResult> {
-  const say = async (contentAr: string, plan?: { agentMissionId: string }): Promise<AgentChatTurnResult> => { await writeAnswer(input, contentAr, plan); return plan ? { ok: true, missionId: plan.agentMissionId, contentAr } : { ok: false, contentAr, status: 200 }; };
+  const say = async (contentAr: string, plan?: { agentMissionId: string }): Promise<AgentChatTurnResult> => {
+    const persisted = await writeAnswer(input, contentAr, plan);
+    return plan ? { ok: true, missionId: plan.agentMissionId, contentAr: persisted } : { ok: false, contentAr: persisted, status: 200 };
+  };
   if (!isExplicitCancel(input.message)) return say(CANCEL_HOW_AR);
   if (open.state === "planning") return say(CANCEL_NOT_YET_AR);
   const r = await cancelForCustomer(input.sb, { id: open.id, userId: input.userId });
@@ -431,7 +432,7 @@ export async function agentChatTurn(input: AgentChatTurnInput): Promise<AgentCha
       // a question about the plan is answered, never planned again: the model sometimes types «where does this data come from?» as a data request or a change (13 Nov replay)
       if ((decision.type === "data_request" || (decision.type === "edit_of_open_request" && decision.count === null)) && isPlanQuestion(input.message)) return answerAboutOpenRequest(input, open, { ...decision, reply: null });
       if (decision.type === "data_request" && refersToOpenRequest(input.message)) {
-        if (open.state === "plan_ready") { const refusal = revisionRefusalAr(input.message); if (refusal) { await writeAnswer(input, refusal); return { ok: false, contentAr: refusal, status: 200 }; } return reviseOpenRequest(input, open); }
+        if (open.state === "plan_ready") { const refusal = revisionRefusalAr(input.message); if (refusal) return writeAndReturn(input, refusal); return reviseOpenRequest(input, open); }
         return answerOpenRequest(input, open, decision);
       }
     }
@@ -445,8 +446,7 @@ export async function agentChatTurn(input: AgentChatTurnInput): Promise<AgentCha
         const contentAr = capabilityLimitReplyAr(d);
         if (contentAr.trim() !== "") {
           console.info(JSON.stringify({ tag: "chat_message_type", type: decision.type, source: decision.source, brief: "words_unsupported_platform" }));
-          await writeAnswer(input, contentAr);
-          return { ok: false, contentAr, status: 200 };
+          return writeAndReturn(input, contentAr);
         }
       }
     }
@@ -454,8 +454,7 @@ export async function agentChatTurn(input: AgentChatTurnInput): Promise<AgentCha
     if (!open && (decision.fileTurn === "request" || isFollowUpOfEndedRequest(input.message))) {
       const ended = await endedRequestOfConversation(sb, input.conversationId, input.userId);
       if (!ended && decision.fileTurn === "request") {
-        await writeAnswer(input, REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR);
-        return { ok: false, contentAr: REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR, status: 200 };
+        return writeAndReturn(input, REQUEST_CHANGE_NEEDS_FULL_REQUEST_AR);
       }
       if (ended) {
         const change = input.message.replace(/\s+/g, " ").trim();
@@ -465,8 +464,7 @@ export async function agentChatTurn(input: AgentChatTurnInput): Promise<AgentCha
           return startMission(input, combined, { contentAr: FOLLOW_UP_STARTED_AR });
         }
         if (decision.fileTurn === "request") {
-          await writeAnswer(input, REVISION_TOO_LONG_AR);
-          return { ok: false, contentAr: REVISION_TOO_LONG_AR, status: 200 };
+          return writeAndReturn(input, REVISION_TOO_LONG_AR);
         }
       }
     }
@@ -504,7 +502,8 @@ async function startMission(input: AgentChatTurnInput, requestText: string, extr
   const noRepeat = extra.brief?.exclude_delivered === true || asksNoRepeat(customerWords.current, requestText);
   const priorDelivery = noRepeat ? { priorDelivery: { missionIds: await earlierMissionsOfConversation(sb, input.conversationId, input.userId, created.id) } } : {};
   if (noRepeat && extra.brief && extra.brief.exclude_delivered !== true) extra = { ...extra, brief: { ...extra.brief, exclude_delivered: true } };
-  const contentAr = withExclusionNote(extra.contentAr ?? (extra.noteAr ? `${extra.noteAr} ${AGENT_TURN_CONTENT_AR}` : AGENT_TURN_CONTENT_AR), exclusion.noteAr);
+  const noteAr = extra.noteAr ? enforceClosedMethodology(input.message, extra.noteAr) : null;
+  const contentAr = withExclusionNote(extra.contentAr ?? (noteAr ? `${noteAr} ${AGENT_TURN_CONTENT_AR}` : AGENT_TURN_CONTENT_AR), exclusion.noteAr);
   const derived = isUntitledConversation(input.conversationTitle) ? titleFromFirstRequest([{ role: "user", content: requestText }]) : null;
   try {
     await Promise.all([
@@ -637,8 +636,7 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     // (no second call is made: one call per message, the ceiling unchanged)
     if (decision.failure === "truncated" && ctx.registry && decision.type !== "greeting_or_small_talk" && decision.type !== "service_question" && decision.type !== "methodology_request") {
       ctx.outcome = "model_truncated";
-      await writeAnswer(input, TRUNCATED_AR);
-      return { ok: false, contentAr: TRUNCATED_AR, status: 200 };
+      return writeAndReturn(input, TRUNCATED_AR);
     }
     const pending = ctx.prior && ctx.prior.status === "needs_clarification" && !open;
     // a conversation in progress (a brief or a request being prepared) whose message could not be read: never a new mission from a fragment of words («٥٠٠ تعليق والردود كمان», «كمّل»; live evaluation 2026-11-12, E1 and J1);
@@ -646,8 +644,7 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     const nonRequest = decision.type === "greeting_or_small_talk" || decision.type === "service_question" || decision.type === "methodology_request";
     if (!pending && ctx.registry && (ctx.prior !== null || ctx.priorGroup || (open && open.state !== "needs_input")) && !nonRequest) {
       ctx.outcome = "model_unreadable_in_conversation";
-      await writeAnswer(input, MODEL_RETRY_AR);
-      return { ok: false, contentAr: MODEL_RETRY_AR, status: 200 };
+      return writeAndReturn(input, MODEL_RETRY_AR);
     }
     if (!pending || nonRequest) { ctx.outcome = "model_unavailable"; return null; }
     const joined = `${ctx.prior!.request}، ${input.message}`;
@@ -657,18 +654,16 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
   // a short follow-up the model did not read as a request («كمّل», «تمام») in a conversation whose parts are already prepared: nothing changes, and the customer is told so (live evaluation round 8, J1), never «this is not a request»
   if (decision.type === "other" && ctx.priorGroup && ctx.priorGroup.parts.some((p) => p.missionId) && currentMessageOf(ctx).trim().split(/\s+/).length <= 3) {
     ctx.outcome = "group_unchanged_other";
-    await writeAnswer(input, GROUP_UNCHANGED_AR);
-    return { ok: false, contentAr: GROUP_UNCHANGED_AR, status: 200 };
+    return writeAndReturn(input, GROUP_UNCHANGED_AR);
   }
   // «كمّل» (CONTINUE) in a conversation whose request is already prepared or being prepared, whatever type the model gave it (live evaluation round 51, J1 and Z12: the model read «كمّل» as small talk and asked «طلب جديد ولا تعديل؟»):
   // the research conversation goes on with what exists; nothing is created, approved, held or charged (an approval is only the card's button)
   if (decision.type !== "data_request" && decision.type !== "edit_of_open_request" && isContinueWord(currentMessageOf(ctx))) {
-    if (ctx.priorGroup && ctx.priorGroup.parts.some((p) => p.missionId)) { ctx.outcome = "group_unchanged_continue"; await writeAnswer(input, GROUP_UNCHANGED_AR); return { ok: false, contentAr: GROUP_UNCHANGED_AR, status: 200 }; }
+    if (ctx.priorGroup && ctx.priorGroup.parts.some((p) => p.missionId)) { ctx.outcome = "group_unchanged_continue"; return writeAndReturn(input, GROUP_UNCHANGED_AR); }
     if (open) {
       const contentAr = open.state === "planning" ? PLAN_NOT_READY_AR : open.state === "needs_input" && open.questionAr ? `${CONTINUE_QUESTION_AR} ${open.questionAr}` : CONTINUE_READY_AR;
       ctx.outcome = `continue_open_${open.state}`;
-      await writeAnswer(input, contentAr);
-      return { ok: false, contentAr, status: 200 };
+      return writeAndReturn(input, contentAr);
     }
   }
   if (decision.type !== "data_request" && decision.type !== "edit_of_open_request") { ctx.outcome = "not_a_request"; return null; }
@@ -690,11 +685,10 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     const ownUnnamed = selfReferenceUnresolved(ctx.customerTurns);
     const question = (!decision.overruled && decision.reply) || (ownUnnamed ? selfReferenceQuestionAr(ownUnnamed) : customerGaveTopic(ctx.customerTurns) ? missingQuestionAr(buildRequestContract(ctx.customerTurns.join(" "))) : TOPIC_QUESTION_AR);
     ctx.outcome = reason;
-    await writeAnswer(input, question, ctx.prior ? { researchBrief: { ...ctx.prior, status: "needs_clarification" } } : undefined);
-    return { ok: false, contentAr: question, status: 200 };
+    return writeAndReturn(input, question, ctx.prior ? { researchBrief: { ...ctx.prior, status: "needs_clarification" } } : undefined);
   };
   // a follow-up with no brief on a request whose parts are already prepared («كمّل», «تمام»): nothing changes, and the customer is told so (live evaluation round 4, J1)
-  if (!parsed && ctx.priorGroup && ctx.priorGroup.parts.some((p) => p.missionId)) { ctx.outcome = "group_unchanged_no_brief"; await writeAnswer(input, GROUP_UNCHANGED_AR); return { ok: false, contentAr: GROUP_UNCHANGED_AR, status: 200 }; }
+  if (!parsed && ctx.priorGroup && ctx.priorGroup.parts.some((p) => p.missionId)) { ctx.outcome = "group_unchanged_no_brief"; return writeAndReturn(input, GROUP_UNCHANGED_AR); }
   if (!parsed) {
     ctx.outcome = "none";
     const asked = await askInsteadOfWords("none");
@@ -703,21 +697,18 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     // replaced there. As when the model could not be read at all: nothing is prepared from a fragment of a conversation in progress; the customer sends it again and the open request is kept as it is.
     if ((ctx.prior !== null || ctx.priorGroup || (open && open.state !== "needs_input")) && researchNeedOf({ request: currentMessageOf(ctx) }).kind === "unknown") {
       ctx.outcome = "no_brief_in_conversation";
-      await writeAnswer(input, MODEL_RETRY_AR);
-      return { ok: false, contentAr: MODEL_RETRY_AR, status: 200 };
+      return writeAndReturn(input, MODEL_RETRY_AR);
     }
     if (!open && dependsOnConversation(ctx)) {
       ctx.outcome = "follow_up_without_reading";
-      await writeAnswer(input, RESTATE_REQUEST_AR);
-      return { ok: false, contentAr: RESTATE_REQUEST_AR, status: 200 };
+      return writeAndReturn(input, RESTATE_REQUEST_AR);
     }
     return null;
   }
   // MULTI-OBJECTIVE RESEARCH: a reading of SEVERAL parts that cannot be used as written is never replaced by one mission read from the words (it would silently keep one part and drop the others): the customer continues with one word
   const multiPartUnsafe = async (reason: string): Promise<AgentChatTurnResult> => {
     ctx.outcome = `multi_part_unsafe_${reason}`;
-    await writeAnswer(input, MULTI_PART_RETRY_AR, ctx.prior ? keptBriefPlan(ctx, ctx.prior) : undefined);
-    return { ok: false, contentAr: MULTI_PART_RETRY_AR, status: 200 };
+    return writeAndReturn(input, MULTI_PART_RETRY_AR, ctx.prior ? keptBriefPlan(ctx, ctx.prior) : undefined);
   };
   const multiPart = ctx.registry !== undefined && (decision.briefParts ?? 0) >= 2;
   // words that name no data are asked first (a model that invented parts the customer never named, M5); only then is a multi-part reading that cannot be used kept from being reduced to the words
@@ -726,7 +717,7 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
   if (!v.ok) {
     ctx.outcome = `rejected_${v.reason}`;
     // a private component is never planned: the same fixed answer as a typed one
-    if (v.contentAr) { await writeAnswer(input, v.contentAr); return { ok: false, contentAr: v.contentAr, status: 200 }; }
+    if (v.contentAr) return writeAndReturn(input, v.contentAr);
     const asked = await askInsteadOfWords(`rejected_${v.reason}`);
     if (asked) return asked;
     if (multiPart) return multiPartUnsafe(v.reason);
@@ -735,8 +726,7 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
       const understood = renderRequestFromBrief(parsed.brief) ?? (parsed.brief.topic || parsed.brief.source ? parsed.brief.request : null);
       ctx.outcome = `confirm_${v.reason}`;
       const contentAr = understood ? CONFIRM_UNDERSTANDING_AR(understood) : RESTATE_REQUEST_AR;
-      await writeAnswer(input, contentAr, understood ? { researchBrief: { ...parsed.brief, request: understood, status: "needs_clarification" } } : undefined);
-      return { ok: false, contentAr, status: 200 };
+      return writeAndReturn(input, contentAr, understood ? { researchBrief: { ...parsed.brief, request: understood, status: "needs_clarification" } } : undefined);
     }
     return null;
   }
@@ -754,15 +744,13 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
   if (ctx.registry && parts.length >= 2 && isNewRequest(ctx, open) && researchNeedOf({ request: ctx.customerTurns.join(" ") }).kind === "unknown") {
     ctx.outcome = "clarify_unnamed_parts";
     const question = (!decision.overruled && decision.reply && /[؟?]/.test(decision.reply) ? decision.reply : null) ?? missingQuestionAr(v.contract);
-    await writeAnswer(input, question, { researchBrief: { ...brief, status: "needs_clarification" } });
-    return { ok: false, contentAr: question, status: 200 };
+    return writeAndReturn(input, question, { researchBrief: { ...brief, status: "needs_clarification" } });
   }
   if (ctx.registry && (parts.length >= 2 || (ctx.priorGroup && parts.length >= 1))) {
     // the model still asks something it needs (a genuinely missing requirement): its question, with the whole brief kept
     if (brief.status === "needs_clarification" && decision.reply !== null) {
       ctx.outcome = "group_clarify";
-      await writeAnswer(input, decision.reply, keptBriefPlan(ctx, brief));
-      return { ok: false, contentAr: decision.reply, status: 200, splitSummary: true };
+      return writeAndReturn(input, decision.reply, keptBriefPlan(ctx, brief), undefined, { splitSummary: true });
     }
     return groupTurn(input, decision, open, { ...brief, status: "ready" }, parts, ctx);
   }
@@ -771,16 +759,14 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
   if (drift) {
     ctx.outcome = `drift_${drift.kind}`;
     const contentAr = conditionDriftAr(drift).replace("الجزء ده", "طلبك");
-    await writeAnswer(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
-    return { ok: false, contentAr, status: 200 };
+    return writeAndReturn(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
   }
   // THE CUSTOMER'S OWN BUSINESS, NOT NAMED (live evaluation round 9, D2: «محتاج معلومات عن منافسين شركتي»): no source can find «my company»; the chat asks which one, in the conversation, before any mission or card
   const ownUnnamed = selfReferenceUnresolved(ctx.customerTurns);
   if (ownUnnamed) {
     ctx.outcome = `clarify_self_reference_${ownUnnamed}`;
     const contentAr = (brief.status === "needs_clarification" && !decision.overruled && decision.reply) || selfReferenceQuestionAr(ownUnnamed);
-    await writeAnswer(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
-    return { ok: false, contentAr, status: 200 };
+    return writeAndReturn(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
   }
   if (decision.type === "edit_of_open_request" && open) return briefEditOfOpen(input, decision, open, brief, v.contract, ctx);
   // a new research request (or the next step of the discovery): a question while something that matters is missing, else a mission from the WHOLE request
@@ -793,8 +779,7 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     // the model asked nothing (or its question was blocked by the guard): the code asks what is missing, never a mission read from the words (live evaluation 2026-11-12, A1)
     const question = decision.reply ?? missingQuestionAr(v.contract);
     ctx.outcome = decision.reply === null ? "clarify_code_question" : "clarify";
-    await writeAnswer(input, question, { researchBrief: brief });
-    return { ok: false, contentAr: question, status: 200 };
+    return writeAndReturn(input, question, { researchBrief: brief });
   }
   // a request with NO TOPIC the customer gave (only a platform, «تيك توك»): the model may fill one in («عن الموضوع المطلوب»); it is asked, never planned (live evaluation 2026-11-12, S1)
   // P0 (15 Nov 2026): THE SEARCH INPUT IS IN THE BRIEF ITSELF. A social search needs something to search for (a topic) or someone to read (a source): the provider refuses a search with no query (`missing_params:query`). Whether SOME earlier message of the conversation
@@ -803,21 +788,18 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
   if (open === null && firstObjectives < 2 && brief.platforms.length === 1 && brief.content.length > 0 && brief.content.every((c) => SOCIAL_CONTENT.has(c)) && !brief.topic && !brief.source && !v.contract.topic && !v.contract.source.named && !v.contract.source.official) {
     const contentAr = ctx.customerTurns.length > 1 ? RESTATE_REQUEST_AR : TOPIC_QUESTION_AR;
     ctx.outcome = "clarify_search_input";
-    await writeAnswer(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
-    return { ok: false, contentAr, status: 200 };
+    return writeAndReturn(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
   }
   if (isNewRequest(ctx, open) && !brief.topic && !customerGaveTopic(ctx.customerTurns)) {
     ctx.outcome = "clarify_topic";
-    await writeAnswer(input, TOPIC_QUESTION_AR, { researchBrief: { ...brief, status: "needs_clarification" } });
-    return { ok: false, contentAr: TOPIC_QUESTION_AR, status: 200 };
+    return writeAndReturn(input, TOPIC_QUESTION_AR, { researchBrief: { ...brief, status: "needs_clarification" } });
   }
   // A NEW REQUEST'S OWN REQUIREMENTS: every number, period, place, language, field and «the replies» the customer wrote in this message must be in the sentence that will be planned; one the model left out is asked, never dropped
   const lostNow = isNewRequest(ctx, open) ? standaloneOnly(droppedRequirementsOf(currentMessageOf(ctx), [brief.request]), currentMessageOf(ctx)) : [];
   if (lostNow.length > 0) {
     ctx.outcome = "requirement_dropped";
     const contentAr = requirementMissingAr(lostNow);
-    await writeAnswer(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
-    return { ok: false, contentAr, status: 200 };
+    return writeAndReturn(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
   }
   const gated = await capabilityGate(input, brief, ctx);
   if (gated) return gated;
@@ -827,8 +809,7 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     const asUpdate = await briefEditOfOpen(input, { ...decision, type: "edit_of_open_request" }, open, brief, v.contract, ctx);
     if (asUpdate) return asUpdate;
     ctx.outcome = "planning_same_request";
-    await writeAnswer(input, PLAN_NOT_READY_AR);
-    return { ok: false, contentAr: PLAN_NOT_READY_AR, status: 200 };
+    return writeAndReturn(input, PLAN_NOT_READY_AR);
   }
   ctx.outcome = brief.status === "ready" ? "ready" : "ready_by_contract";
   return startMission(input, brief.request, { brief: { ...brief, status: "ready" }, noteAr: brief.status === "ready" ? decision.reply : null });
@@ -845,8 +826,7 @@ async function capabilityGate(input: AgentChatTurnInput, brief: ResearchBrief, c
   if (d.status === "needs_clarification" && d.messageAr) {
     ctx.outcome = "objectives_unresolved_ask";
     const contentAr = capabilityLimitReplyAr(d);
-    await writeAnswer(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
-    return { ok: false, contentAr, status: 200 };
+    return writeAndReturn(input, contentAr, { researchBrief: { ...brief, status: "needs_clarification" } });
   }
   if (d.status !== "unsupported" && d.status !== "partial" && d.status !== "blocked") return null;
   // a social request whose platform is served goes on: the social plan compiler has its own validated cards for the child steps (replies, comments) and states before approval, with the price, any step it cannot serve
@@ -854,8 +834,7 @@ async function capabilityGate(input: AgentChatTurnInput, brief: ResearchBrief, c
   if (d.status === "partial" && d.need.kind === "social" && (d.need.unresolved ?? []).length === 0) { ctx.outcome = "capability_partial_social_compiler"; return null; }
   ctx.outcome = `capability_${d.status}`;
   const contentAr = capabilityLimitReplyAr(d);
-  await writeAnswer(input, contentAr, d.status === "blocked" ? undefined : { researchBrief: { ...brief, status: "needs_clarification" } });
-  return { ok: false, contentAr, status: 200 };
+  return writeAndReturn(input, contentAr, d.status === "blocked" ? undefined : { researchBrief: { ...brief, status: "needs_clarification" } });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -997,8 +976,7 @@ async function groupTurn(input: AgentChatTurnInput, decision: Decision, open: Op
   if (judged.length > 0 && judged.every((j) => j.outcome === "refused_private")) {
     ctx.outcome = "group_privacy";
     const contentAr = judged.find((j) => j.noteAr)?.noteAr ?? PRIVACY_REFUSAL_AR;
-    await writeAnswer(input, contentAr);
-    return { ok: false, contentAr, status: 200 };
+    return writeAndReturn(input, contentAr);
   }
   // THE CUSTOMER'S INTENT ACROSS THE SPLIT: a requirement of the whole request that no part carries is asked (which part it belongs to), never dropped; a requirement a part states that the customer never wrote makes that part a question
   const partTexts = judged.map((j) => j.partBrief?.request ?? j.part.request ?? j.part.objectives.map((o) => o.what ?? "").join(" ").trim());
@@ -1037,8 +1015,7 @@ async function groupTurn(input: AgentChatTurnInput, decision: Decision, open: Op
       // nothing is prepared until the customer says where it belongs (a part that also states something they never wrote is asked in the same answer)
       ctx.outcome = "group_intent_dropped";
       const contentAr = [intentDroppedAr(lost), ...judged.filter((j) => j.outcome === "needs_clarification" && j.partBrief && j.noteAr).map((j) => `«${j.partBrief!.request}»: ${j.noteAr}`)].join("\n");
-      await writeAnswer(input, contentAr, keptBriefPlan(ctx, brief));
-      return { ok: false, contentAr, status: 200 };
+      return writeAndReturn(input, contentAr, keptBriefPlan(ctx, brief));
     }
   }
   const prior = ctx.priorGroup ?? null;
@@ -1066,8 +1043,7 @@ async function groupTurn(input: AgentChatTurnInput, decision: Decision, open: Op
   if (prior && toCreate.length === 0 && dropped.length === 0 && keptWithoutCard.length === 0 && judged.every((j) => j.outcome === "planned")) {
     if (decision.type === "edit_of_open_request" && open) { ctx.outcome = "group_unchanged_open"; return null; }
     ctx.outcome = "group_unchanged";
-    await writeAnswer(input, GROUP_UNCHANGED_AR);
-    return { ok: false, contentAr: GROUP_UNCHANGED_AR, status: 200 };
+    return writeAndReturn(input, GROUP_UNCHANGED_AR);
   }
   // withdraw what the customer removed or changed, only while it waits for them (compare-and-set: a part the worker or an approval took meanwhile is left as it is)
   const leftRunning: string[] = [];

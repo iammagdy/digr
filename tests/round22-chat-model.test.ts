@@ -6,7 +6,8 @@ import { fakeChatModel } from "./helpers/fakeChatModel";
 import { validateAndPricePlan, type PlanLookup, type PricedPlan, customerPlanView } from "../src/lib/agentMission/plan";
 import { CHAT_TYPES, buildSystemPrompt, decideTurn, guardReply, parseModelAnswer, type OpenRequest } from "../src/lib/agentMission/conversationModel";
 import { callClaudeChatWith, CHAT_MODEL_MAX_TOKENS, setChatModelForTesting } from "../src/lib/agentMission/chatModel";
-import { agentChatTurn, OPEN_KEPT_AR, REVISION_JOINER_AR, REVISION_STARTED_AR } from "../src/lib/agentMission/chatTurn";
+import { agentChatTurn, CHAT_RESEARCH_BRIEF_FLAG_KEY, OPEN_KEPT_AR, REVISION_JOINER_AR, REVISION_STARTED_AR } from "../src/lib/agentMission/chatTurn";
+import { CAPABILITY_DISCOVERY_FLAG_KEY } from "../src/lib/agentMission/capabilities";
 import { METHODOLOGY_CHOOSER_SENTENCE_AR, otherReplyAr, serviceAnswerAr, greetingReplyAr } from "../src/lib/agentMission/messageType";
 import { METHODOLOGY_PURCHASE_CLOSED_AR, setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
 import { allowedNumbers } from "../src/lib/agentMission/conversationModel";
@@ -654,7 +655,7 @@ describe("DT-20261206-launch-safety-1: a closed methodology purchase never reach
       expect(assistant.content_ar).not.toBe(reply);
     }
     setChatModelForTesting(fakeChatModel([], { override: () => ({ type: "service_question", reply: "تقدر تشتري ملف المنهجية بـ ٥٠ نقطة بعد التسليم." }) }).call);
-    expect((await turn(world(), "بكام المنهجية؟")).assistant.content_ar).toBe(serviceAnswerAr("بكام المنهجية؟"));
+    expect((await turn(world(), "بكام المنهجية؟")).assistant.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
     expect(serviceAnswerAr("بكام المنهجية؟")).toContain(METHODOLOGY_PURCHASE_CLOSED_AR);
   });
   it("must-pass: a model reply about an OPEN plan that offers the methodology is not shown (the plan's own facts or the kept-plan sentence answer instead)", async () => {
@@ -686,6 +687,37 @@ describe("DT-20261206-launch-safety-1: a closed methodology purchase never reach
     const openPriceOpen = await turn(world({ status: "plan_ready" }), "بكام الخطة؟");
     expect(openPriceClosed.assistant.content_ar).toBe(openPriceOpen.assistant.content_ar);
     expect(openPriceClosed.assistant.content_ar).not.toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+  });
+  it("must-pass (D-0493 / HoCR G2 r1 A3-2): brief-mode clarification returns AND persists METHODOLOGY_PURCHASE_CLOSED_AR, while an ordinary brief reply is byte-identical", async () => {
+    setMethodologyPurchaseOpenForTests(null);
+    const briefWorld = () => {
+      const db = world();
+      db.seed("agent_settings", [
+        { key: CHAT_RESEARCH_BRIEF_FLAG_KEY, value: true },
+        { key: CAPABILITY_DISCOVERY_FLAG_KEY, value: true },
+      ]);
+      return db;
+    };
+    const offerReply = "نعم، يمكنك طلبه بعد التسليم مقابل ٥٠ نقطة.";
+    setChatModelForTesting(fakeChatModel([], {
+      override: () => ({ type: "data_request", reply: offerReply }),
+    }).call);
+    const db = briefWorld();
+    const beforeLedger = JSON.stringify(db.rows("credit_ledger"));
+    const { r, assistant } = await turn(db, "عايز بيانات عن السياحة، وهل أقدر أطلب ملف المنهجية مقابل ٥٠ نقطة؟");
+    expect(db.rows("missions")).toHaveLength(0);
+    expect(JSON.stringify(db.rows("credit_ledger"))).toBe(beforeLedger);
+    expect(assistant.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    expect(r.contentAr).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    expect(r.contentAr).not.toMatch(/٥٠|تقدر|يمكنك/);
+    // Counter: ordinary brief-mode clarification without methodology mention is returned byte-identical
+    const ordinaryReply = "هل تقصد شركات السياحة أم أخبار السياحة؟";
+    setChatModelForTesting(fakeChatModel([], {
+      override: () => ({ type: "data_request", reply: ordinaryReply }),
+    }).call);
+    const ordinary = await turn(briefWorld(), "عايز بيانات عن السياحة");
+    expect(ordinary.assistant.content_ar).toBe(ordinaryReply);
+    expect(ordinary.r.contentAr).toBe(ordinaryReply);
   });
   it("the reply guard refuses any model reply that names the methodology document while closed, and allows it while open", () => {
     const allowed = { message: "هل في منهجية؟", balancePoints: null };
