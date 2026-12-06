@@ -41,7 +41,7 @@ const CASES: Case[] = [
     plannerModel: async () => ({
       input: { decision: "plan", understanding_ar: "منشورات وتعليقات وبيانات شركات.", steps: [
         { key: "posts", platform: "facebook", capability: "facebook.search.posts", parent: null },
-        { key: "handover", platform: "companies", capability: "companies.search.count", parent: null },
+        { key: "handover", platform: "companies", capability: "companies.search.count", parent: null, deliver: false },
       ] },
       costUsd: 0,
     }),

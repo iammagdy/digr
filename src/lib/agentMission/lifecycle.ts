@@ -64,6 +64,20 @@ export async function perStageSettlementReady(client: any): Promise<boolean> {
   }
 }
 
+/**
+ * EX-1 (P0-1): two JSON values are the same value: objects by their fields whatever their order (a field holding `undefined` is a field JSON drops), arrays element by element in order, numbers, strings,
+ * booleans and null exactly. Used where a stored (JSONB) value is compared with the one the code computes again.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  const fields = (o: object) => Object.entries(o).filter(([, v]) => v !== undefined);
+  const left = fields(a);
+  const right = new Map(fields(b));
+  return left.length === right.size && left.every(([k, v]) => right.has(k) && sameValue(v, right.get(k)));
+}
+
 export async function approveMission(client: any, mission: { id: string; user_id: string; plan: PricedPlan }, options: { now?: Date; expiresInMinutes?: number; atomicMission?: { actorId: string; expectedUpdatedAt: string } } = {}): Promise<ApproveResult> {
   // a card quoted before a catalog price correction (DT-20261119-11 D7): refused before any price is recomputed, any quote made or any point reserved
   if (planNeedsRequote(mission.plan)) return fail("plan_changed");
@@ -71,7 +85,8 @@ export async function approveMission(client: any, mission: { id: string; user_id
   const stored = mission.plan.price;
   if (price.unitPricePoints !== stored.unitPricePoints || price.reservePoints !== stored.reservePoints || price.deliveredRows !== stored.deliveredRows) return fail("plan_changed");
   // AMEND-1 (P0-1): each item's own price (the settlement's weights) is the one the code computes again, never a stored number nobody recomputed
-  if (JSON.stringify(price.items ?? null) !== JSON.stringify(stored.items ?? null)) return fail("plan_changed");
+  // EX-1 (P0-1): compared BY VALUE: the stored plan is JSONB, which keeps the fields but not their order; the items and each item's stage keys keep their order
+  if (!sameValue(price.items ?? null, stored.items ?? null)) return fail("plan_changed");
   if (price.overCap || price.deliveredRows > AGENT_MAX_DELIVERED_ROWS) return fail("quote_failed");
   // THE PAID SOURCES CONSENT AND THE FREE CLAIM (DT-20261204-free-route-price A4, D-0445), before anything is held: a stage running paid without ITS OWN confirmation refuses the whole approval (P0-2), and a
   // stage stored on its free side must still be provably free in its final stored form (P0-1)

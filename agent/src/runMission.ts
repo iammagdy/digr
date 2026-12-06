@@ -105,7 +105,7 @@ import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, llmPlannerOn, recordCountQuestion, 
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
 import { workerCountAsk, type Understanding } from "./llmPlanner/planner";
-import { carriesOtherItems, carriesSeveralItems, objectivesOfUnderstanding } from "./understoodItems";
+import { carriesOtherItems, carriesSeveralItems, itemRootsOf, objectivesOfUnderstanding } from "./understoodItems";
 import { CONTACT_ROW_CONCURRENCY, runContactEnrichment } from "./engine/contacts";
 import { runNamesStep } from "./namesAr";
 
@@ -280,10 +280,88 @@ type DiscoveryStageOf = CapabilityDiscovery["stages"][number];
 const hasDigit = (t: string): boolean => /\p{Nd}/u.test(t);
 const questionMarks = (t: string): number => [...t].filter((c) => c === "?" || c === "\u061F").length;
 
+const fitsItemName = (t: string): boolean => t !== "" && checkCustomerText(t, { maxChars: 60 }).issues.length === 0 && !hasDigit(t) && questionMarks(t) === 0;
 function itemNameAr(stage: DiscoveryStageOf, understanding: Understanding | null): string {
   const title = String(understanding?.steps.find((s) => s.key === stage.stage.itemId)?.title_ar ?? "").replace(/\s+/g, " ").trim();
-  const fits = (t: string) => t !== "" && checkCustomerText(t, { maxChars: 60 }).issues.length === 0 && !hasDigit(t) && questionMarks(t) === 0;
-  return fits(title) ? title : operationLabelAr(stage.stage.operation, stage.stage.platform);
+  return fitsItemName(title) ? title : operationLabelAr(stage.stage.operation, stage.stage.platform);
+}
+
+/**
+ * EX-1 (P0-3): THE ITEMS OF THIS REQUEST, kept with the mission. The understanding's own root items (understoodItems.ts) when it carries two or more, else none. Written by every planning run that read an understanding, so a
+ * later run that publishes a card without reading one (the answer to the recovery question) checks its card against the same items. Never a word list: the steps' own platform and capability.
+ */
+export const UNDERSTOOD_ITEMS_PATH = "state/understood-items.json";
+export interface UnderstoodItem { key: string; title_ar: string; platform: string; capability: string }
+const itemsOfUnderstanding = (u: Understanding | null): UnderstoodItem[] => {
+  // the items the customer asked to RECEIVE: a root the understanding marks as not delivered (an intermediate step) is no item of the card
+  const roots = u && carriesSeveralItems(u) ? itemRootsOf(u).filter((s) => s.deliver !== false) : [];
+  return roots.length < 2 ? [] : roots.map((s) => ({ key: s.key, title_ar: String((s as { title_ar?: unknown }).title_ar ?? ""), platform: String(s.platform ?? ""), capability: String(s.capability ?? "") }));
+};
+async function keepUnderstoodItems(store: RunnerDeps["store"], missionId: string, u: Understanding | null): Promise<void> {
+  await store.putFile(missionId, UNDERSTOOD_ITEMS_PATH, JSON.stringify({ version: 1, items: itemsOfUnderstanding(u) }), "application/json").catch(() => undefined);
+}
+async function understoodItemsOf(store: RunnerDeps["store"], missionId: string, u: Understanding | null): Promise<UnderstoodItem[]> {
+  if (u) return itemsOfUnderstanding(u);
+  try {
+    const text = await store.getFile(missionId, UNDERSTOOD_ITEMS_PATH);
+    const v = text ? (JSON.parse(text) as { version?: unknown; items?: unknown }) : null;
+    if (v?.version !== 1 || !Array.isArray(v.items)) return [];
+    return (v.items as Array<Record<string, unknown>>).filter((i) => ["key", "title_ar", "platform", "capability"].every((k) => typeof i?.[k] === "string")).map((i) => ({ key: String(i.key), title_ar: String(i.title_ar), platform: String(i.platform), capability: String(i.capability) }));
+  } catch { return []; }
+}
+
+/**
+ * EX-1 (P0-3): THE ITEMS A CARD LEAVES OUT, by the registry's own rules and independent of any feature switch: an item is covered only by a delivered stage that rows are planned for, whose source serves the item's own data operation
+ * (`operationOfCapability` of the item's step; the registry's operations of the stage's source, catalog tools, web tools and parsers alike), one stage per item (a maximum matching: one news stage never stands for two news items).
+ * An item whose capability maps to no operation is covered only by a source of exactly that capability. Pure.
+ */
+export function itemsLeftOut(plan: Pick<PricedPlan, "stages">, items: ReadonlyArray<UnderstoodItem>, catalog: TregCatalog): { covered: UnderstoodItem[]; missing: UnderstoodItem[] } {
+  if (items.length < 2) return { covered: [...items], missing: [] };
+  const registry = buildCapabilityRegistry(catalog, { isAllowed: () => true, webKeys: { firecrawl: true, contextdev: true } as never });
+  const servesOf = new Map<string, Set<string>>();
+  for (const c of registry.all) { const set = servesOf.get(c.id) ?? new Set<string>(); set.add(c.operation); servesOf.set(c.id, set); }
+  const kindOf = (capability: string): string => operationOfCapability(capability) ?? `capability:${capability}`;
+  const stages = plan.stages.filter((st) => st.deliver !== false && Math.floor(Number(st.planned_rows) || 0) > 0).map((st) => {
+    const serves = new Set(servesOf.get(st.endpoint_id) ?? []);
+    const capability = catalog.byId.get(st.endpoint_id)?.capability;
+    if (capability) { serves.add(kindOf(capability)); serves.add(`capability:${capability}`); }
+    return serves;
+  });
+  const owner = new Map<number, number>();
+  const assign = (item: number, seen: Set<number>): boolean => {
+    for (let k = 0; k < stages.length; k += 1) {
+      if (seen.has(k) || !stages[k].has(kindOf(items[item].capability))) continue;
+      seen.add(k);
+      const held = owner.get(k);
+      if (held === undefined || assign(held, seen)) { owner.set(k, item); return true; }
+    }
+    return false;
+  };
+  items.forEach((_, i) => { assign(i, new Set()); });
+  const matched = new Set(owner.values());
+  return { covered: items.filter((_, i) => matched.has(i)), missing: items.filter((_, i) => !matched.has(i)) };
+}
+
+/** The customer's name of an understood item: its step's own title (checked customer text), else the validated operation's name, else "" (the question then does not pass and the run ends honestly). */
+const understoodItemNameAr = (item: UnderstoodItem): string => {
+  const title = item.title_ar.replace(/\s+/g, " ").trim();
+  if (fitsItemName(title)) return title;
+  const op = operationOfCapability(item.capability);
+  return op ? operationLabelAr(op, item.platform || null) : "";
+};
+
+/**
+ * EX-1 (P0-3): THE ONE ITEMS GUARD, run right before EVERY card of a planning run is published (the planner's own card, the agent's card, the recovery's card), whatever the feature switches: when the request carries two or more
+ * understood items and the card leaves one out, the card is not published; the customer gets the closed items question (`askItemsScope`), nothing held. True when it asked (the run ends there).
+ */
+async function itemsGuardStops(deps: RunnerDeps, mission: MissionRecord, plan: PricedPlan, understanding: Understanding | null, base: Record<string, unknown>): Promise<boolean> {
+  const items = await understoodItemsOf(deps.store, mission.id, understanding);
+  if (items.length < 2) return false;
+  const { covered, missing } = itemsLeftOut(plan, items, deps.catalog);
+  if (missing.length === 0) return false;
+  deps.log?.(`items_dropped ${mission.id} ${missing.map((i) => i.key).join(",")}`);
+  await askItemsScope(deps, mission, { plan, covered: covered.map(understoodItemNameAr).filter(Boolean), missing: missing.map(understoodItemNameAr), base });
+  return true;
 }
 
 /** The rendered question (COPY.md), or null when it does not pass the customer-text rules (Arabic only, no digit, one question mark). */
@@ -296,22 +374,20 @@ export function itemsScopeQuestionOf(covered: string[], missing: string[]): stri
  * AMEND-1 (N1): A PLAN THAT COVERS ONLY SOME ITEMS is never shown: the final plan is kept in the mission's private state and the customer is asked ONE closed question naming what it covers and what it does not (the understanding's own
  * titles). Nothing is held. «كمّل بالمتاح» shows exactly this priced plan; anything else cancels with nothing charged (`answerItemsScope`). A question that does not pass the customer-text rules (or a plan that covers no item) ends honestly.
  */
-async function askItemsScope(deps: RunnerDeps, mission: MissionRecord, a: { plan: PricedPlan; discovery: CapabilityDiscovery; missing: DiscoveryStageOf[]; understanding: Understanding | null; base: Record<string, unknown> }): Promise<void> {
+async function askItemsScope(deps: RunnerDeps, mission: MissionRecord, a: { plan: PricedPlan; covered: string[]; missing: string[]; base: Record<string, unknown> }): Promise<void> {
   const { store } = deps;
-  const missingKeys = new Set(a.missing.map((s) => s.stage.key));
-  const items = a.discovery.stages.filter((s) => s.stage.item === true && s.eligible.length > 0);
-  const covered = items.filter((s) => !missingKeys.has(s.stage.key)).map((s) => itemNameAr(s, a.understanding));
-  const question = itemsScopeQuestionOf(covered, a.missing.map((s) => itemNameAr(s, a.understanding)));
+  const question = itemsScopeQuestionOf(a.covered, a.missing);
   if (question === null) {
     const sentence = "تعذّر تجهيز خطة تشمل كل ما طلبته، ولم يُخصم منك شيء. اكتب طلبك بالنطاق الذي يناسبك في رسالة جديدة.";
-    await store.updateMission(mission.id, { ...a.base, status: "unserved", summary_ar: sentence, ...clear });
+    await store.updateMission(mission.id, { ...a.base, status: "unserved", plan: null, summary_ar: sentence, ...clear });
     await store.addEvent(mission.id, { kind: "result", message_ar: sentence });
     await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
     return;
   }
   await store.putFile(mission.id, ITEMS_SCOPE_PATH, JSON.stringify({ plan: a.plan, options: [...ITEMS_SCOPE_OPTIONS_AR] }), "application/json");
   await updateRunState(store, mission.id, (r) => ({ ...r, itemsScope: "asked" }), deps.log);
-  await store.updateMission(mission.id, { ...a.base, status: "needs_input", question_ar: question, plan_public: { question_options: [...ITEMS_SCOPE_OPTIONS_AR] } as any, ...clear });
+  // EX-1 (P0-3): an accepted proposal is already written on the mission (tools.ts): the partial plan is cleared, it lives only in the private state until «كمّل بالمتاح»
+  await store.updateMission(mission.id, { ...a.base, status: "needs_input", plan: null, question_ar: question, plan_public: { question_options: [...ITEMS_SCOPE_OPTIONS_AR] } as any, ...clear });
   await store.addEvent(mission.id, { kind: "question", message_ar: question });
 }
 
@@ -1059,6 +1135,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         let plan = await withCustomerExclusion({ plan: pickedCtx.state.proposedPlan, mission, store, settings, read: deps.readMissionExclusion });
         const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
         plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
+        // EX-1 (P0-3): the one items guard (the recovery's card, read against the items the earlier run understood)
+        if (await itemsGuardStops(deps, mission, plan, null, {})) return;
         await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
         await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
         return;
@@ -1110,6 +1188,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     const llmUsd = Number((llmBefore + r.costUsd).toFixed(6));
     deps.log?.(`llm_planner ${mission.id} kind=${r.kind}${r.kind === "cannot" ? ` detail=${r.detail}` : ""} usd=${r.costUsd.toFixed(4)}`);
     plannerRan = true;
+    // EX-1 (P0-3): the items of this request, kept for a later run that publishes without reading the understanding again
+    if (r.understanding) await keepUnderstoodItems(store, mission.id, r.understanding);
     if (r.understanding) {
       plannerUnderstanding = r.understanding;
       understoodPeople = understoodPeopleOf(r.understanding.steps, r.understanding.people_of_companies, r.understanding.companies_count);
@@ -1159,6 +1239,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         const issue = countIssueOfPlan(plan, countProof, countCatalog, { measuredShort: plan.compiled?.by === "compiler", quantity: plan.quantity ?? null });
         if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: r.understanding, peopleWanted: planHasCompanyPeople(plan, countCatalog), proof: countProof, reason: `planner_${issue}` }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) }); return; }
       }
+      // EX-1 (P0-3): the one items guard (the planner's own card)
+      if (await itemsGuardStops(deps, mission, plan, plannerUnderstanding, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
       await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
@@ -1642,10 +1724,14 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       const left = unplannedItemStages(plan.stages.map((st) => ({ key: st.key, endpoint_id: st.endpoint_id, parent_key: st.parent_key, expected_rows: st.planned_rows, deliver: st.deliver })), discovery);
       if (left.length > 0) {
         deps.log?.(`items_unplanned ${mission.id} ${left.map((u) => `${u.stage.stage.key}:${u.why}`).join(",")}`);
-        await askItemsScope(deps, mission, { plan, discovery, missing: left.map((u) => u.stage), understanding: plannerUnderstanding, base: { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) } });
+        const missingKeys = new Set(left.map((u) => u.stage.stage.key));
+        const itemStages = discovery.stages.filter((s) => s.stage.item === true && s.eligible.length > 0);
+        await askItemsScope(deps, mission, { plan, covered: itemStages.filter((s) => !missingKeys.has(s.stage.key)).map((s) => itemNameAr(s, plannerUnderstanding)), missing: left.map((u) => itemNameAr(u.stage, plannerUnderstanding)), base: { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) } });
         return;
       }
     }
+    // EX-1 (P0-3): the one items guard, whatever the switches
+    if (await itemsGuardStops(deps, mission, plan, plannerUnderstanding, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) })) return;
     await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
     await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
     deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
