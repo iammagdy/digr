@@ -26,6 +26,8 @@ export interface NoCardEndInput {
    * capabilities); «data»: what the sources returned contradicts the request (no sampled row matches the stage's rule). Absent: no plan was proposed.
    */
   planRejections?: { count: number; last: "formal" | "data" };
+  /** DT-20261206-realestate-news-refusal: the capability discovery found validated sources for EVERY stage of the request (so a no-card end after our own plan refusals is never «our sources do not serve this»). */
+  sourcesAvailable?: boolean;
   /** DT-20261118-09 F2: the planner understood the people of the companies, and the endpoint ids of the catalog's people-of-company tools (from the catalog's own capability metadata, never a name list). */
   peopleAsked?: boolean;
   peopleEndpointIds?: ReadonlySet<string>;
@@ -35,6 +37,14 @@ export interface NoCardEndInput {
 // P0 (15 Nov 2026, msn_8824508f840f703dee69): a call refused because OUR request lacked an input the source requires (an X search with no query) is our malformed request, never «our sources do not serve this»
 const OWN_LIMIT = /^(over_budget|daily_cap|recording_unavailable|missing_params)/;
 const SOURCE_DOWN = /^source_unavailable/;
+
+/**
+ * DT-20261206-realestate-news-refusal: true only when the capability discovery found validated sources for EVERY stage of the request (at least one stage, each with an eligible source).
+ * Pure, so the «every, not some» rule is pinned by a unit test instead of living inline in runMission.ts.
+ */
+export function sourcesAvailableOf(discovery: { stages: ReadonlyArray<{ eligible: ReadonlyArray<unknown> }> } | null | undefined): boolean {
+  return Boolean(discovery) && discovery!.stages.length > 0 && discovery!.stages.every((s) => s.eligible.length > 0);
+}
 
 export function classifyNoCardEnd(input: NoCardEndInput): { cls: RefusalClass; reason: string } {
   if (input.endedWithoutAnswer) return { cls: "internal", reason: `no_plan(${(input.stop ?? "unknown").slice(0, 40)})` };
@@ -54,7 +64,7 @@ export function classifyNoCardEnd(input: NoCardEndInput): { cls: RefusalClass; r
   if (planning.length > 0 && real.length === 0 && planning.some((c) => c.status === "failed" || SOURCE_DOWN.test(String(c.refused_reason ?? "")))) return { cls: "internal", reason: "sources_failed" };
   if (input.claim === "empty" && real.length > 0 && real.every((c) => (c.rows_returned ?? 0) === 0)) return { cls: "empty_source", reason: "sample_empty" };
   // the sources gave rows and the planner proposed plans that code refused for their FORM, then gave up: the data may well be available, the failure is OUR planner's, never «our sources do not serve this» (defect C)
-  if (input.planRejections && input.planRejections.count > 0 && input.planRejections.last === "formal" && real.some((c) => (c.rows_returned ?? 0) > 0)) return { cls: "internal", reason: `plan_invalid_after_${Math.min(input.planRejections.count, 99)}_rejections` };
+  if (input.planRejections && input.planRejections.count > 0 && input.planRejections.last === "formal" && (real.some((c) => (c.rows_returned ?? 0) > 0) || input.sourcesAvailable === true)) return { cls: "internal", reason: `plan_invalid_after_${Math.min(input.planRejections.count, 99)}_rejections` };
   return { cls: "unsupported", reason: input.claim === "empty" ? "claimed_empty_but_rows_returned" : "not_served" };
 }
 
