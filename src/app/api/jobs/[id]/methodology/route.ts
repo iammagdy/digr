@@ -26,7 +26,7 @@ function methodologyDownloadName(jobId: string, mission: MethodologyMission | nu
 }
 
 /** D-0496: the answer when the purchase call failed and the ledger could not be read back either (whether the charge was written is unknown; the file is kept). Final words: Designer. */
-const METHODOLOGY_PURCHASE_UNCONFIRMED_AR = "تعذر التأكد من إتمام شراء المنهجية الآن. ملف المنهجية محفوظ؛ حدّث الصفحة بعد قليل، وإن ظهر الخصم في رصيدك فستجد الملف جاهزًا للتحميل.";
+const METHODOLOGY_PURCHASE_UNCONFIRMED_AR = "تعذّر التأكد من إتمام شراء المنهجية الآن. ملف المنهجية محفوظ ولن تدفع مرتين؛ قد يستغرق ظهور نتيجة الشراء قليلًا من الوقت، فإن ظهر الخصم فستجد الملف جاهزًا للتحميل، وإن لم يظهر بعد قليل فيمكنك المحاولة مرة أخرى بأمان دون أي خصم إضافي.";
 
 /** D-0496: whether the stored methodology file is there and readable (a storage read; any error = not readable). Just written: it reads back byte for byte as `written`. Kept from an earlier purchase: it reads back as a PDF. */
 async function storedPdfReadable(bucket: any, path: string, written?: Buffer): Promise<boolean> {
