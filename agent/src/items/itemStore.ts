@@ -173,39 +173,85 @@ function applyOp(logs: Map<string, StageLog>, op: Op): void {
  * still only marked what the customer's condition now excludes is read as excluded (its reason is the condition's) before any count, resumed target, workbook or billable unit sees it: an `item` op that saves it accepted, a `resolve` that accepts it, and a `swap`
  * that would bring it in (that swap is then not made: the parent it would have replaced stays). Nothing is written to the log: the fence is a pure function of the row and the plan, applied op by op in log order, so every reader folds the same state and a replay equals a live writer.
  */
-export type SavedRowFence = (stageKey: string, row: Row) => ItemReason | null;
+export type SavedRowFence = ((stageKey: string, row: Row) => ItemReason | null) & {
+  /** D-0257 (#788 G2 r1 P0 1): the stage a child stage's rows belong under (the plan's `parent_key`), so a fenced parent's descendants are fenced with it. Absent: no descendant rule. */
+  parentStageOf?: (stageKey: string) => string | null;
+};
 
 /**
- * D-0497 (G1 r2 P0 2): the items that are excluded ONLY because the fence read them so (in the log they are accepted). A swap the older worker made with such a row as its
- * outgoing parent still brings its compliant spare in (the log committed that swap), once: the outgoing row then counts as swapped out, so no second swap can use it.
- * Fold-local (one per fold, never written to the log, never part of a snapshot).
+ * D-0257 (#788 G2 r1 P0 2): HISTORY IS KEPT APART FROM VISIBILITY. Fold-local (keyed by the item objects of one fold; never written to the log, never part of a snapshot):
+ *  - `slotHolder`: the items that hold a slot in the log AS WRITTEN (accepted by an item/resolve op, or brought in by a committed swap), whatever the fence makes visible;
+ *  - `fenced`: the items the fence (or a fenced ancestor) excludes although the log accepted them;
+ *  - `fallbackOf`: for a fenced slot holder, the compliant row that stays visible in its place (a swap whose incoming spare is fenced keeps the outgoing parent).
+ * A swap is judged on the HISTORY (the outgoing item holds the slot, the incoming one was kept out at the target with its row), exactly as an unfenced reader judges it, for any chain length;
+ * visibility then follows: a compliant incoming spare is accepted and ends the slot (the outgoing row, or the fallback still shown for it, is swapped out), a fenced one is not shown and the row shown so far stays.
  */
-const fencedOnly = new WeakSet<object>();
+const slotHolder = new WeakSet<object>();
+const fenced = new WeakSet<object>();
+const fallbackOf = new WeakMap<object, StoredItem>();
+
+function swapOut(it: StoredItem): void { it.state = "excluded"; it.reason = "target_reached"; delete it.by; delete it.basis; }
 
 function applyFenced(logs: Map<string, StageLog>, op: Op, fence: SavedRowFence | undefined): void {
   if (!fence) { applyOp(logs, op); return; }
   if (op.t === "swap") {
     const log = logs.get(op.stage);
-    const inn = log?.items.get(op.in);
-    // an incoming spare the fence excludes is never brought in (the parent it would replace stays as it is)
-    if (inn?.row && fence(inn.stage, inn.row) !== null) return;
     const out = log?.items.get(op.out);
-    if (out && fencedOnly.has(out)) {
-      // the outgoing row was accepted in the log and is excluded only by the fence: the swap still happened. Promote a VALID spare (the same state rule as applyOp), keep the outgoing row excluded with its fence reason.
-      if (!inn || inn.state !== "excluded" || inn.reason !== "target_reached" || !inn.row) return;
-      inn.state = "accepted"; inn.by = "rule"; delete inn.reason;
-      fencedOnly.delete(out);
+    const inn = log?.items.get(op.in);
+    // the HISTORIC rule (applyOp's, read on the log as written): an id not in the state the swap needs leaves the log as it is
+    if (!out || !inn || !slotHolder.has(out) || inn.state !== "excluded" || inn.reason !== "target_reached" || !inn.row) return;
+    slotHolder.delete(out); slotHolder.add(inn);
+    // what was shown for the outgoing slot: the outgoing row itself when visible, else the fallback still shown for it
+    const shown = out.state === "accepted" ? out : fallbackOf.get(out);
+    fallbackOf.delete(out);
+    const why = fence(inn.stage, inn.row);
+    if (why !== null) {
+      // a fenced spare is never shown: it holds the slot in history only (its visible state stays «kept out at the target», as before); the row shown so far stays shown as its fallback
+      fenced.add(inn);
+      if (shown) fallbackOf.set(inn, shown);
       return;
     }
+    inn.state = "accepted"; inn.by = "rule"; delete inn.reason; delete inn.basis;
+    if (shown) swapOut(shown);
+    return;
   }
   applyOp(logs, op);
   if (op.t !== "item" && op.t !== "resolve") return;
   const it = logs.get(op.stage)?.items.get(op.id);
   if (!it || it.state !== "accepted" || !it.row) return;
+  slotHolder.add(it);
   const why = fence(it.stage, it.row);
   if (why === null) return;
   it.state = "excluded"; it.reason = why; delete it.by; delete it.basis;
-  fencedOnly.add(it);
+  fenced.add(it);
+}
+
+/**
+ * D-0257 (#788 G2 r1 P0 1): A FENCED PARENT TAKES ITS DESCENDANTS WITH IT. A fresh ingest only saves a child under an accepted parent; a row an older worker saved under a parent the fence now excludes is read as excluded too
+ * (the parent's reason), and so on down every level, before any count, resumed target, workbook or billable unit sees it. Descendants of a parent that stays visible (also a fallback) are kept. Run after a fold and after each commit.
+ */
+function fenceDescendants(logs: Map<string, StageLog>, fence: SavedRowFence | undefined): void {
+  const parentOf = fence?.parentStageOf;
+  if (!parentOf) return;
+  for (let changed = true, guard = 0; changed && guard < 32; guard += 1) {
+    changed = false;
+    for (const [stageKey, log] of logs) {
+      const parentStage = parentOf(stageKey);
+      if (!parentStage) continue;
+      const parents = logs.get(parentStage)?.items;
+      if (!parents) continue;
+      for (const it of log.items.values()) {
+        if (it.state !== "accepted" || !it.row) continue;
+        const pid = it.row.parent_id;
+        if (pid === undefined || pid === null || pid === "") continue;
+        const parent = parents.get(String(pid));
+        if (!parent || !fenced.has(parent)) continue;
+        it.state = "excluded"; it.reason = parent.reason ?? "filter_reply"; delete it.by; delete it.basis;
+        fenced.add(it);
+        changed = true;
+      }
+    }
+  }
 }
 
 /** Every barren-page counter is derived from the log (a page that added no new item), so a resumed run counts them as the first run did. The page op carries no «new items» field: the engine writes its items in the SAME segment. */
@@ -224,6 +270,7 @@ export function foldSegments(segments: ReadonlyArray<Segment>, fence?: SavedRowF
       }
     }
   }
+  fenceDescendants(logs, fence);
   return logs;
 }
 
@@ -364,6 +411,7 @@ export class ItemStore {
     this.seq = seq;
     this.segments += 1;
     for (const op of ops) applyFenced(this.logs, op, this.fence);
+    fenceDescendants(this.logs, this.fence);
     // barren pages: a page whose segment added no item of its stage
     const added = new Set(ops.filter((o) => o.t === "item").map((o) => o.stage));
     for (const op of ops) if (op.t === "page") { const st = this.logs.get(op.stage)!.streams.get(op.stream)!; st.barren = added.has(op.stage) ? 0 : st.barren + 1; }

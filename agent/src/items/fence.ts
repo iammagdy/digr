@@ -15,5 +15,9 @@ export function markFenceOf(plan: Pick<PricedPlan, "stages"> | null | undefined)
     if (on.length > 0) byStage.set(s.key, on);
   }
   if (byStage.size === 0) return undefined;
-  return (stageKey, row) => { const filters = byStage.get(stageKey); return filters ? savedMarkExclusion(filters, row) : null; };
+  // D-0257 (#788 G2 r1 P0 1): a child stage's rows follow their parent row: a fenced parent's descendants are fenced with it (itemStore.ts fenceDescendants)
+  const parentKey = new Map((plan?.stages ?? []).map((s) => [s.key, s.parent_key ?? null] as const));
+  const fence: SavedRowFence = (stageKey, row) => { const filters = byStage.get(stageKey); return filters ? savedMarkExclusion(filters, row) : null; };
+  fence.parentStageOf = (stageKey) => parentKey.get(stageKey) ?? null;
+  return fence;
 }
