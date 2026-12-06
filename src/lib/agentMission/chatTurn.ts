@@ -173,8 +173,9 @@ async function writeAnswer(
   contentAr: string,
   plan?: { agentMissionId?: string; researchBrief?: ResearchBrief; researchGroup?: StoredResearchGroup },
   decisionType?: Decision["type"],
+  fixedServiceAnswer = false,
 ): Promise<string> {
-  const finalContentAr = enforceClosedMethodology(input.message, contentAr, decisionType);
+  const finalContentAr = enforceClosedMethodology(input.message, contentAr, decisionType, fixedServiceAnswer);
   const { sb } = input;
   try {
     await Promise.all([
@@ -218,7 +219,8 @@ async function answerWithoutMission(input: AgentChatTurnInput, type: Exclude<Cha
   else if (type === "service_question") contentAr = serviceAnswerAr(input.message);
   // front-door-2: a model reply the guard refused is never answered «not a data request» (the fixed text stays for a model that did not answer)
   else contentAr = decision.guarded ? clarifyReplyAr() : otherReplyAr();
-  const persisted = await writeAnswer(input, contentAr, undefined, type);
+  const fixedServiceAnswer = type === "service_question" && decision.reply === null;
+  const persisted = await writeAnswer(input, contentAr, undefined, type, fixedServiceAnswer);
   return { ok: false, contentAr: persisted, status: 200 };
 }
 

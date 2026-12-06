@@ -29,11 +29,12 @@ export const METHODOLOGY_DOWNLOAD_FAILED_AR = "تعذّر تنزيل المنه�
  * While METHODOLOGY_PURCHASE_OPEN=false, any turn whose decision type is `methodology_request`, or whose customer message or
  * unguarded reply names the document, resolves to `METHODOLOGY_PURCHASE_CLOSED_AR` (preserving `serviceAnswerAr` on general price questions).
  */
-export function enforceClosedMethodology(message: string, contentAr: string, decisionType?: string): string {
+export function enforceClosedMethodology(message: string, contentAr: string, decisionType?: string, fixedServiceAnswer = false): string {
   if (methodologyPurchaseOpen()) return contentAr;
   const msgMentions = METHODOLOGY_MENTION_RE.test(plain(message));
   if (decisionType === "methodology_request" || msgMentions) return METHODOLOGY_PURCHASE_CLOSED_AR;
-  if (!contentAr.includes(METHODOLOGY_PURCHASE_CLOSED_AR) && METHODOLOGY_MENTION_RE.test(plain(contentAr))) {
+  if (fixedServiceAnswer) return contentAr;
+  if (METHODOLOGY_MENTION_RE.test(plain(contentAr))) {
     return METHODOLOGY_PURCHASE_CLOSED_AR;
   }
   return contentAr;
