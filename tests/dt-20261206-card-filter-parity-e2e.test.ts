@@ -35,7 +35,7 @@ function buildReplayPlan(excludeReplies: boolean): PricedPlan {
     ...baseStage,
     relevance: undefined,
     engine: {
-      ...(baseStage.engine as Record<string, unknown>),
+      ...(baseStage.engine as unknown as Record<string, unknown>),
       mapped_keys: primaryKeys,
       alternatives: ((baseStage.engine as { alternatives?: Array<Record<string, unknown>> })?.alternatives ?? []).map((alt) => ({
         ...alt,
@@ -243,7 +243,7 @@ describe("HoCR fix 3 (D-0502): per-stage scoped condition and gap lines when sta
             { key: "comments", platform: "x", capability: "x.post.comments", source: null, topic: null, period: null, terms: [], language: null, country: null, exclude: ["replies"] },
           ],
         },
-      },
+      } as PricedPlan["compiled"],
     };
 
     const gaps = gapsOfConstraints(twoStage.compiled!.constraints, twoStage.stages);

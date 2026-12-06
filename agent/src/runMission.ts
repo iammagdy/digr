@@ -1141,6 +1141,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added (before the plan is scoped and stored)
       const audited = await withCardAudit({ plan, said: saidOfMission(mission, words), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
       plan = shouldWriteCardAudit(audited.plan, audited.outcome) ? { ...audited.plan, card_audit: audited.outcome } : audited.plan;
+      if (audited.outcome === "skipped" && !plan.compiled?.llm && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
       if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
       if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
       plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
@@ -1639,6 +1640,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf, (fileId) => sizePages.get(fileId), (fileId) => sizeCalls.get(fileId)) : null;
     const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log, ...(sizeCard ? { size: sizeCard } : {}) });
     plan = shouldWriteCardAudit(audited.plan, audited.outcome) ? { ...audited.plan, card_audit: audited.outcome } : audited.plan;
+    if (audited.outcome === "skipped" && !plan.compiled?.llm && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
     if (plan.capability_selection) plan = resealCapabilitySelection(plan);
     if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
     if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);

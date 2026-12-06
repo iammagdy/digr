@@ -3720,7 +3720,7 @@ function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<No
     ? []
     : [
         ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", mapped_keys: primaryKeys, ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
-        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.mappedKeys ? { mapped_keys: b.second!.mappedKeys } : {}), ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.from } } : {}) })) : []),
+        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.mappedKeys ? { mapped_keys: b.second!.mappedKeys } : {}), ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.parent.from } } : {}) })) : []),
         ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.mappedKeys ? { mapped_keys: alt.mappedKeys } : {}), ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
         ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page", ...(w.mappedKeys ? { mapped_keys: w.mappedKeys } : {}) }))),
       ];
@@ -3744,7 +3744,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const b = freeClass?.kind === "split" ? freeClass.free : measured;
     used.push(b);
     const s = b.step;
-    const stageUnitAr = unitNounBySingular(s.unit_noun) ? itemNounStored(unitNounBySingular(s.unit_noun)!) : itemNounOf(s.title_ar).plural;
+    const stageUnitAr = unitNounBySingular(s.unit_noun)?.plural ?? itemNounOf(s.title_ar).plural;
     const parentRows = s.parent ? plannedOf.get(s.parent) ?? 0 : 0;
     const isConfiguredPaging = Boolean(missionPageOf(b.option.endpoint.id));
     const isTotalOnlyChild = Boolean(s.parent && s.count.total !== null && !s.count.per_parent && !s.count.all && isConfiguredPaging);
