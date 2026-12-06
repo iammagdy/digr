@@ -392,7 +392,9 @@ export interface CompiledMark {
   platform: string;
   promises: Record<string, { type: "exact" | "counter" | "open"; n: number; counter?: number; counted?: number; counted_comments?: number }>;
   /** The conditions the request set (round 14: the delivery contract checks that each has its mark column, filled): set by code from the Ask. */
-  conditions?: { named: boolean; period: boolean; language: boolean; country: boolean; topic: boolean };
+  conditions?: { named: boolean; period: boolean; language: boolean; country: boolean; topic: boolean; replies?: boolean; reposts?: boolean };
+  constraints?: Record<string, import("./stageConstraints").StageConstraint[]>;
+  platform_ar?: string;
   /** ROUND 17: the source the customer named (an account's handle, a page's name or link), so the delivery contract can check a row's named-source cell against the row's own author. Internal; never shown. */
   source_text?: string;
   /** ROUND 33 (catalog discovery): set ONLY when the parents were read by a tool derived from the catalog: which tool, how it was chosen among the validated candidates, and whether the pages showed the source complete, partial or unknown. Internal audit; the customer reads the plan's notes. */
@@ -407,7 +409,7 @@ export interface CompiledMark {
    */
   period_gate?: boolean;
   /** LLM-FIRST PLANNER (15 Nov 2026): set ONLY on a plan the planning model understood and code checked against the catalog (agent/src/llmPlanner): what the model understood, per step. Internal audit; the card shows the summary. */
-  llm?: { understanding_ar: string; steps: Array<{ key: string; platform: string; capability: string; source: { kind: string; value: string } | null; topic: string | null; period: { from: string; to: string } | null; terms: string[] }> };
+  llm?: { understanding_ar: string; steps: Array<{ key: string; platform: string; capability: string; source: { kind: string; value: string } | null; topic: string | null; period: { from: string; to: string } | null; terms: string[]; language?: string | null; country?: string | null; exclude?: string[] }> };
 }
 
 export interface UnservedStep {
@@ -1415,7 +1417,7 @@ export function assumptionLinesOf(planIn: Pick<PricedPlan, "stages" | "assumptio
   const base = assumptionLinesShown(kept, filters.filter((f) => f.kind !== "language"));
   const scoped: string[] = [];
   for (const s of plan.stages) {
-    const language = (s.filters ?? []).find((f) => f.kind === "language" && isEnabled(f));
+    const language = (s.filters ?? []).find((f) => f.kind === "language" && isEnabled(f) && f.level !== "partial");
     if (!language) continue;
     const name = LANGUAGE_NAME_AR[language.lang === "en" ? "en" : "ar"];
     const child = childOf(s);
