@@ -31,9 +31,10 @@ describe("firecrawl.extract is gone from every catalog and registry", () => {
     expect(capabilityById("firecrawl.scrape_json")!.costPerCallUsd).toBe(0.025);
     expect(CAPABILITIES.length).toBe(12);
   });
-  it("counter: the registry keeps its 488 capabilities and the 2 Firecrawl entries (search, scrape)", () => {
+  it("counter: the registry keeps its 491 capabilities (main after #785, minus firecrawl.extract) and the 2 Firecrawl entries (search, scrape)", () => {
     const a = JSON.parse(registryText) as { counts: { capabilities: number }; capabilities: Array<{ id: string; provider: string }> };
-    expect(a.counts.capabilities).toBe(488);
+    // PR #785 added 3 companies.news* rows (488 -> 491) after firecrawl.extract was removed
+    expect(a.counts.capabilities).toBe(491);
     expect(a.capabilities.filter((c) => c.provider === "firecrawl").map((c) => c.id).sort()).toEqual(["firecrawl.scrape", "firecrawl.search"]);
   });
 });
