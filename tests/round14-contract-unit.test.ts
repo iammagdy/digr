@@ -82,11 +82,11 @@ describe("R2..R4 through the real workbook: the description is completed, nothin
     expect(withIt.xlsx.length).toBeGreaterThan(1000);
     expect(JSON.stringify(rows)).toContain("تعليق 1");
   });
-  it("R4: a request that set a source, a period, a language, a country and a topic needs the five mark columns on the parent sheet; a sheet with none gets five violations, a blank mark cell is filled from the row", async () => {
+  it("R4: a request that set a source, a period, a language, a country and a topic needs the three columns that stay (source, topic, country) on the parent sheet (the period and the language are filters); a sheet with none gets three violations, a blank mark cell is filled from the row", async () => {
     const compiled = planOf([stage({ key: "posts", title_ar: "المنشورات", expected_rows: 1, planned_rows: 1, columns: [col("text", "نص المنشور")] })], { compiled: { by: "compiler", platform: "facebook", promises: { posts: { type: "exact", n: 1 } }, conditions: { named: true, period: true, language: true, country: true, topic: true } } });
     const built = await buildMissionFiles(compiled, { posts: [{ id: "p1", text: "منشور" }] }, undefined, undefined, { completeContract: false });
     const r4 = built.contract.violations.filter((v) => v.rule === "R4");
-    expect(r4.map((v) => v.expected)).toEqual(["عمود «المصدر المسمّى» في ورقة «المنشورات»", "عمود «ضمن الفترة المطلوبة» في ورقة «المنشورات»", "عمود «لغة النص» في ورقة «المنشورات»", "عمود «علاقة النص بالموضوع» في ورقة «المنشورات»", "عمود «الدولة» في ورقة «المنشورات»"]);
+    expect(r4.map((v) => v.expected)).toEqual(["عمود «المصدر المسمّى» في ورقة «المنشورات»", "عمود «علاقة النص بالموضوع» في ورقة «المنشورات»", "عمود «الدولة» في ورقة «المنشورات»"]); // CHANGED (D-0485): the period and the language are filters, not columns: no header is expected for them
     // no condition set: no violation
     const plain = planOf([stage({ key: "posts", title_ar: "المنشورات", expected_rows: 1, planned_rows: 1, columns: [col("text", "نص المنشور")] })], { compiled: { by: "compiler", platform: "facebook", promises: { posts: { type: "exact", n: 1 } }, conditions: { named: false, period: false, language: false, country: false, topic: false } } });
     expect((await buildMissionFiles(plain, { posts: [{ id: "p1", text: "منشور" }] }, undefined, undefined, { completeContract: false })).contract.violations.filter((v) => v.rule === "R4")).toEqual([]);

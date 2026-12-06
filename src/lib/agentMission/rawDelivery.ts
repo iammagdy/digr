@@ -15,7 +15,7 @@ export const EXISTING_REMOVAL_REASONS: ReadonlyArray<RemovalReason> = [
  * The only removals allowed in raw mode: the same record id twice (a duplicate is counted, never stored), an item whose parent is not saved, an item beyond the volume the customer bought (the count cap, D6) and the share of a named source
  * (stored under the reason `target_reached`).
  */
-export const ALLOWED_REMOVALS_RAW: ReadonlySet<RemovalReason> = new Set(["id_duplicate", "unknown_parent", "target_reached", "named_source_share", /** PHASE 5.3: a company in the customer's own approved exclusion list. */ "customer_exclusion", /** P0 (15 Nov 2026): an item an earlier mission of the conversation delivered, when the customer asked not to receive it again. */ "already_delivered"]);
+export const ALLOWED_REMOVALS_RAW: ReadonlySet<RemovalReason> = new Set(["id_duplicate", "unknown_parent", "target_reached", "named_source_share", /** PHASE 5.3: a company in the customer's own approved exclusion list. */ "customer_exclusion", /** P0 (15 Nov 2026): an item an earlier mission of the conversation delivered, when the customer asked not to receive it again. */ "already_delivered", /** D-0485 item 4: the customer's own reply, repost, language and period conditions are filters (rawMarks.ts markExclusion): a row one of them excludes is kept out with its reason. */ "filter_reply", "filter_repost", "filter_language", "filter_period"]);
 
 /**
  * P0 (15 Nov 2026, msn_cd5f32adadefb9bb971f / msn_dd7c2e9c131b8783bf2e): THE ONE EXCEPTION TO «CONTENT RULES ARE MARKS», for a plan the COMPILER made (`plan.compiled.by === "compiler"`): the rules the plan itself chose its top-level items by

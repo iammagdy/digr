@@ -5,7 +5,7 @@ import { createMemoryStore } from "../agent/src/memoryStore";
 import { ItemStore } from "../agent/src/items/itemStore";
 import { ingestRows } from "../agent/src/items/ingest";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
-import { MARKS_KEY, MARK_COLUMNS_AR, MARK_COLUMN_ORDER, markCellAr, type RowMarks } from "../src/lib/agentMission/rawMarks";
+import { MARKS_KEY, MARK_COLUMNS_AR, MARK_COLUMN_ORDER, type RowMarks } from "../src/lib/agentMission/rawMarks";
 import { checkCustomerLabel } from "../src/lib/agentMission/text";
 
 /**
@@ -26,25 +26,24 @@ const rawRows = [
 ];
 const plainRows = rawRows.map(({ [MARKS_KEY]: _m, ...r }) => r);
 
-describe("the mark columns of a raw delivery", () => {
-  it("the five titles are fixed and plain Arabic", () => {
+describe("D-0485 item 4: the mark columns of a raw delivery are gone (the marks are filters); only the named-source mark stays", () => {
+  it("the five titles are still fixed and plain Arabic (the named-source one is the only one a file can carry)", () => {
     expect(MARK_COLUMN_ORDER.map((k) => MARK_COLUMNS_AR[k])).toEqual(["رد أم أصلي", "إعادة نشر", "لغة النص", "ضمن الفترة المطلوبة", "المصدر المسمّى"]);
     for (const k of MARK_COLUMN_ORDER) expect(checkCustomerLabel(MARK_COLUMNS_AR[k]).issues).toEqual([]);
   });
-  it("header order: the stage's own columns, then the five marks, then the id", async () => {
-    const wb = await load((await buildMissionFiles(plan([POSTS]), { posts: rawRows })).xlsx);
-    expect(header(wb.getWorksheet("المنشورات")!)).toEqual(["نص المنشور", "الحساب", "الإعجابات", "عدد الإعجابات", "رد أم أصلي", "إعادة نشر", "لغة النص", "ضمن الفترة المطلوبة", "المصدر المسمّى", "المعرّف"]);
-  });
-  it("a duplicated column survives in raw mode (the same values under two titles are both delivered)", async () => {
-    const wb = await load((await buildMissionFiles(plan([POSTS]), { posts: rawRows })).xlsx);
+  it("header: the stage's own columns and the id, no reply, repost, language or period column (and no named column when nothing named a source)", async () => {
+    const wb = await load((await buildMissionFiles(plan([POSTS]), { posts: rawRows.map((r) => ({ ...r, [MARKS_KEY]: marks({ reply: true, lang: "other", inPeriod: false }) })) })).xlsx);
     const h = header(wb.getWorksheet("المنشورات")!);
-    expect(h).toContain("الإعجابات");
-    expect(h).toContain("عدد الإعجابات");
+    expect(h).toEqual(["نص المنشور", "الحساب", "الإعجابات", "المعرّف"]);
   });
-  it("the cells are the marks' words, row by row", async () => {
-    const sheet = (await load((await buildMissionFiles(plan([POSTS]), { posts: rawRows })).xlsx)).getWorksheet("المنشورات")!;
-    expect([5, 6, 7, 8, 9].map((c) => cell(sheet, 2, c))).toEqual(["أصلي", "لا", "العربية", "نعم", "غير محدد"]);
-    expect([5, 6, 7, 8, 9].map((c) => cell(sheet, 3, c))).toEqual(["رد", "لا", "لغة أخرى", "لا", "مطابق"]); // CHANGED (round 14): the named-source mark reads «مطابق» / «غير مطابق»
+  it("the named-source column stays when a row holds the verdict, and its cells are the verdict's words", async () => {
+    const sheet = (await load((await buildMissionFiles(plan([POSTS]), { posts: rawRows.map((r) => ({ ...r, [MARKS_KEY]: marks({}) })) })).xlsx)).getWorksheet("المنشورات")!;
+    expect(header(sheet)).not.toContain(MARK_COLUMNS_AR.named);
+    const named = rawRows.map((r, i) => (i === 1 ? { ...r, [MARKS_KEY]: marks({ named: true }) } : { ...r, [MARKS_KEY]: marks({ named: false }) }));
+    const withNamed = (await load((await buildMissionFiles(plan([POSTS]), { posts: named })).xlsx)).getWorksheet("المنشورات")!;
+    const at = header(withNamed).indexOf(MARK_COLUMNS_AR.named) + 1;
+    expect(at).toBeGreaterThan(0);
+    expect([cell(withNamed, 2, at), cell(withNamed, 3, at)]).toEqual(["غير مطابق", "مطابق"]);
   });
   it("rows with no marks (every flag off): no mark column, and the twin column is merged as it always was", async () => {
     const sheet = (await load((await buildMissionFiles(plan([POSTS]), { posts: plainRows })).xlsx)).getWorksheet("المنشورات")!;
@@ -57,19 +56,14 @@ describe("the mark columns of a raw delivery", () => {
   });
 });
 
-describe("the values come from the same verdict function as the ingest", () => {
-  it("rows stored by the raw ingest and written to the file: each mark cell equals markCellAr of the stored marks", async () => {
+describe("the marks stored by the raw ingest are still the verdict function's (the filter and the named column read them)", () => {
+  it("a language condition: the English row is kept out with its reason, the Arabic row stays with the mark «ar»", async () => {
     const s = { ...POSTS, columns: [{ key: "text", title_ar: "نص المنشور" }, { key: "lang", title_ar: "رمز اللغة" }], filters: [{ kind: "language", field: "lang", lang: "ar" }], planned_rows: 5 } as unknown as PricedStage;
     const p = plan([s]);
     const store = createMemoryStore();
     const items = await ItemStore.open(store, "msn_marks01");
     await ingestRows({ items, plan: p, addEvent: async () => undefined }, s, [{ id: "1", text: "نص عربي طويل هنا", lang: "ar" }, { id: "2", text: "English words only here", lang: "en" }], { silent: true, idField: null, raw: true, now: Date.now() });
-    const stored = items.acceptedRows("posts");
-    const sheet = (await load((await buildMissionFiles(p, { posts: stored })).xlsx)).getWorksheet("المنشورات")!;
-    const h = header(sheet);
-    const at = h.indexOf(MARK_COLUMNS_AR.lang) + 1;
-    expect(at).toBeGreaterThan(0);
-    stored.forEach((r, i) => expect(cell(sheet, i + 2, at)).toBe(markCellAr("lang", r[MARKS_KEY] as RowMarks)));
-    expect([cell(sheet, 2, at), cell(sheet, 3, at)]).toEqual(["العربية", "لغة أخرى"]);
+    expect(items.acceptedRows("posts").map((r) => [r.id, (r[MARKS_KEY] as RowMarks).lang])).toEqual([["1", "ar"]]);
+    expect(items.excludedItems("posts").map((i) => [i.id, i.reason])).toEqual([["2", "filter_language"]]);
   });
 });

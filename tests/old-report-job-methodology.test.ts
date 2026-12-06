@@ -10,6 +10,7 @@ const world = vi.hoisted(() => ({
   uploads: [] as string[],
   rpc: [] as Array<{ name: string; args: Record<string, unknown> }>,
   ledger: [] as string[],
+  stored: {} as Record<string, Buffer>,
 }));
 
 vi.mock("../src/lib/supabase/server", () => {
@@ -29,8 +30,8 @@ vi.mock("../src/lib/supabase/server", () => {
   };
   const storage = {
     from: () => ({
-      download: async (path: string) => (/data\.json$/.test(path) && world.data ? { data: { text: async () => JSON.stringify(world.data) }, error: null } : { data: null, error: new Error("not found") }),
-      upload: async (path: string) => { world.uploads.push(path); return { error: null }; },
+      download: async (path: string) => (/data\.json$/.test(path) && world.data ? { data: { text: async () => JSON.stringify(world.data) }, error: null } : world.stored[path] ? { data: new Blob([new Uint8Array(world.stored[path])]), error: null } : { data: null, error: new Error("not found") }),
+      upload: async (path: string, body: Buffer) => { world.uploads.push(path); world.stored[path] = Buffer.from(body); return { error: null }; },
       remove: async () => ({ error: null }),
       createSignedUrl: async (path: string) => ({ data: { signedUrl: `https://signed.example/${path}` }, error: null }),
     }),
@@ -61,7 +62,7 @@ const buy = () => POST(
   { params: Promise.resolve({ id: "job_old1" }) },
 );
 
-beforeEach(() => { world.data = null; world.uploads = []; world.rpc = []; world.ledger = []; vi.spyOn(console, "error").mockImplementation(() => {}); });
+beforeEach(() => { world.data = null; world.uploads = []; world.stored = {}; world.rpc = []; world.ledger = []; vi.spyOn(console, "error").mockImplementation(() => {}); });
 
 describe("the removed report's saved data: refused before anything is built, saved or charged", () => {
   it("410, the Arabic message says no points were taken, no file saved, no purchase call, no ledger row", async () => {

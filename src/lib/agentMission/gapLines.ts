@@ -2,14 +2,14 @@ import type { Gap } from "./toolInput";
 
 /**
  * THE HONEST GAP STATEMENT (docs/REDESIGN.md section 3, S1 item 1.7, owner decision D7). The ranking has already tried every other tool that can carry the customer's conditions; for each condition no tool can carry, the plan card says so, in plain Arabic and
- * before approval, and the customer chooses: go on (the rows are delivered with a column that marks them), change the request, or cancel. Nothing is charged before the choice. Pure; every sentence passes checkCustomerText (Arabic only, no source names).
+ * before approval, and the customer chooses: go on (D-0485: the condition is applied by code to every row read and a row it excludes is not delivered; only the named source keeps its column), change the request, or cancel. Nothing is charged before the choice. Pure; every sentence passes checkCustomerText (Arabic only, no source names).
  */
 const WHAT_AR: Record<string, { no: string; mark: string }> = {
-  date: { no: "الفترة الزمنية", mark: "فستصلك نتائج من أي تاريخ، وفي الملف عمود يبيّن هل كل نتيجة ضمن الفترة التي طلبتها." },
-  language: { no: "اللغة", mark: "فستصلك نتائج بلغات مختلفة، وفي الملف عمود يبيّن لغة كل نص." },
+  date: { no: "الفترة الزمنية", mark: "فنستبعد ما كان خارج الفترة التي طلبتها قبل التسليم، وما يُستبعد لا يُحسب ولا يُخصم، وقد يقلّ العدد المسلَّم عن المطلوب." },
+  language: { no: "اللغة", mark: "فنستبعد ما لم يكن باللغة التي طلبتها قبل التسليم، وما يُستبعد لا يُحسب ولا يُخصم، وقد يقلّ العدد المسلَّم عن المطلوب." },
   country: { no: "البلد", mark: "فقد تصلك نتائج من بلدان أخرى." },
   account: { no: "الحساب", mark: "فقد تصلك نتائج من حسابات أخرى، وفي الملف عمود يبيّن هل النتيجة من المصدر الذي سمّيته." },
-  replies: { no: "استبعاد الردود أو تضمينها", mark: "فقد تظهر الردود بين النتائج، وفي الملف عمود يبيّن هل كل نتيجة رد أم أصلية." },
+  replies: { no: "استبعاد الردود أو تضمينها", mark: "فنطبّق شرطك على الردود وإعادات النشر قبل التسليم، وما يُستبعد لا يُسلَّم ولا يُحسب ولا يُخصم، وقد يقلّ العدد المسلَّم عن المطلوب." },
 };
 export const GAP_CHOICE_LINE_AR = "يمكنك المتابعة كما هي، أو أن تعدّل الطلب، أو الإلغاء قبل الاعتماد، ولن يُخصم منك شيء قبل اعتمادك.";
 

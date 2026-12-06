@@ -312,9 +312,9 @@ describe("the period is a gate at execution exactly where the planning gated it 
     await ingestRows({ items, plan: { summary_ar: "x", stages: [s], price: {}, compiled } as unknown as PricedPlan, addEvent: async () => undefined }, s, rows, { silent: true, idField: null, raw: true });
     return items;
   };
-  it("a plan whose planning only MARKED the period (TikTok, an ordinary X search): the row stays, with its mark, as the card said", async () => {
+  it("a plan whose planning only MARKED the period (TikTok, an ordinary X search): D-0485: the period is a filter at execution, the row outside it is not delivered (the card says so: gapLines.ts)", async () => {
     const items = await run({ by: "compiler", platform: "tiktok", promises: {} });
-    expect(items.snapshotOfMemory().acceptedRows("videos").map((r) => r.id).sort()).toEqual(["in", "old"]);
+    expect(items.snapshotOfMemory().acceptedRows("videos").map((r) => r.id).sort()).toEqual(["in"]);
   });
   it("a plan whose planning chose inside the period (`period_gate`): the row outside it is never delivered or charged", async () => {
     const items = await run({ by: "compiler", platform: "x", promises: {}, period_gate: true });

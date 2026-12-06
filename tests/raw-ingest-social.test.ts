@@ -14,7 +14,7 @@ import type { FakeStep } from "../agent/src/fakeDriver";
 
 /**
  * S1 item 1.1: RAW INGEST (owner decisions D5, D6). With the flag active and a request built by code, an item is kept as the source gave it: the only removals are the same record id twice, an item of an unknown parent, an item beyond the volume bought
- * and the share of a named source. Every content rule (language, period, reply, repost, topic, same text from different people) becomes a MARK on the row, never a removal.
+ * and the share of a named source. Every content rule (topic, same text from different people) becomes a MARK on the row, never a removal. D-0485 item 4: the customer's reply, repost, language and period conditions are FILTERS (the row is kept out with its reason, not delivered, not counted).
  */
 afterEach(() => { vi.unstubAllGlobals(); });
 const NOW = Date.parse("2026-11-01T12:00:00Z");
@@ -45,7 +45,7 @@ describe("raw mode keeps what the source gave", () => {
     expect(items.acceptedRows("posts")).toHaveLength(1);
     expect(items.counts("posts").duplicates).toBe(1);
   });
-  it("(3) an English post, a reply, a repost and an out-of-period post are delivered, each with its marks", async () => {
+  it("(3) D-0485: an English post, a reply, a repost and an out-of-period post are NOT delivered (the customer's conditions filter), each kept out with its reason; the plain post is delivered with its marks", async () => {
     const items = await ingest([
       row("1", "AI is changing everything today", { lang: "en" }),
       row("2", "@someone الذكاء الاصطناعي رائع", { is_reply: true }),
@@ -54,12 +54,15 @@ describe("raw mode keeps what the source gave", () => {
       row("5", "الذكاء الاصطناعي عادي"),
     ], true);
     const byId = new Map(items.acceptedRows("posts").map((r) => [String(r.id), r]));
-    expect(byId.size).toBe(5);
-    expect(byId.get("1")![MARKS_KEY]).toMatchObject({ lang: "other" });
-    expect(byId.get("2")![MARKS_KEY]).toMatchObject({ reply: true });
-    expect(byId.get("3")![MARKS_KEY]).toMatchObject({ repost: true });
-    expect(byId.get("4")![MARKS_KEY]).toMatchObject({ inPeriod: false });
-    expect(byId.get("5")![MARKS_KEY]).toEqual({ reply: false, repost: false, lang: "ar", inPeriod: true, named: null });
+    expect([...byId.keys()]).toEqual(["5"]);
+    expect(byId.get("5")![MARKS_KEY]).toEqual({ reply: false, repost: false, lang: "ar", langCode: "ar", inPeriod: true, named: null });   // D-0497: langCode = what the row's own language field stated
+    const why = new Map(items.excludedItems("posts").map((i) => [String(i.id), String(i.reason)]));
+    expect(Object.fromEntries(why)).toEqual({ "1": "filter_language", "2": "filter_reply", "3": "filter_repost", "4": "filter_period" });
+  });
+  it("(3b) COUNTER: the same rows with no condition asked are all delivered, with their marks", async () => {
+    const s = stage({ filters: [] });
+    const items = await ingest([row("1", "AI is changing everything today", { lang: "en" }), row("2", "@someone الذكاء الاصطناعي رائع", { is_reply: true }), row("4", "الذكاء الاصطناعي قديم", { date: "2026-09-01T10:00:00Z" })], true, s);
+    expect(items.acceptedRows("posts")).toHaveLength(3);
   });
   it("(4) a text that has nothing to do with the topic is delivered", async () => {
     const items = await ingest([row("1", "أخبار الطقس اليوم مشمسة")], true);

@@ -141,11 +141,20 @@ export function arabicShare(text: string): number | null {
   return ar + la < 3 ? null : ar / (ar + la);
 }
 
-const langCodeOf = (v: unknown): "ar" | "en" | null => {
+/** Language tags that name no language: undetermined, no linguistic content, several, uncoded, and X's own «q…» tags (media only, hashtags only, cashtags only …). */
+const NOT_A_LANGUAGE = new Set(["und", "zxx", "mul", "mis", "art"]);
+/**
+ * The language a source's language field states. D-0497 (G1 r2 P0 1): AN EXPLICIT OTHER LANGUAGE IS NOT «UNKNOWN»: a well-formed language tag other than Arabic or English
+ * («fr», «fr-FR», «spa») is «other», so an English-only (or Arabic-only) condition rejects it instead of falling back to the script of the text (French is written in Latin letters too).
+ * Null only when the field says nothing usable (empty, a free word, «und», X's «qme»): then the script decides, as before.
+ */
+export const langCodeOf = (v: unknown): "ar" | "en" | "other" | null => {
   const t = normalizeText(String(v ?? ""));
   if (!t) return null;
-  if (t === "ar" || t.startsWith("ar-") || t === "arabic" || t === "عربي" || t === "عربيه") return "ar";
-  if (t === "en" || t.startsWith("en-") || t === "english" || t === "انجليزي" || t === "انجليزيه") return "en";
+  if (t === "ar" || t.startsWith("ar-") || t.startsWith("ar_") || t === "ara" || t === "arabic" || t === "عربي" || t === "عربيه") return "ar";
+  if (t === "en" || t.startsWith("en-") || t.startsWith("en_") || t === "eng" || t === "english" || t === "انجليزي" || t === "انجليزيه") return "en";
+  const tag = /^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})*$/.exec(t);
+  if (tag && !NOT_A_LANGUAGE.has(tag[1]) && !(tag[1].length === 3 && tag[1].startsWith("q"))) return "other";
   return null;
 };
 

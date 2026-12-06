@@ -158,7 +158,7 @@ describe("THE PLAN AND THE FILE, end to end on the five real items (planning two
       expect(sheet.rowCount - 1).toBe(5);
       for (let rr = 2; rr <= 6; rr += 1) for (const c of precisionCols) expect(sheet.getCell(rr, c).text, `row ${rr} col ${c}`).toBe("تقريبي");
       const dateCols = headers.map((h, i) => (!h.startsWith("دقة") && /النشر/.test(h) ? i + 1 : 0)).filter(Boolean);
-      expect(dateCols.length).toBeGreaterThanOrEqual(2);
+      expect(dateCols.length).toBeGreaterThanOrEqual(1); // CHANGED (D-0485 item 6): two date columns that name the same day on EVERY row are one column now (before: both stayed in a raw delivery)
       for (let rr = 2; rr <= 6; rr += 1) {
         const days = dateCols.map((c) => { const v = sheet.getCell(rr, c).value; expect(v, `row ${rr} col ${c}`).toBeInstanceOf(Date); return (v as Date).toISOString(); });
         // a day, never a made-up time of day, and both date columns of the row name the SAME day

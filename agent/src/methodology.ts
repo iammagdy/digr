@@ -1,7 +1,8 @@
 import { deliveryCompletenessLineAr } from "../../src/lib/agentMission/foundation/discovery/plan";
 import { EXCLUSION_POSSIBLE_MARK, exclusionMethodologyAr, exclusionPossibleLineAr } from "../../src/lib/agentMission/customerExclusion";
 import type { PricedPlan, PricedStage } from "../../src/lib/agentMission/plan";
-import type { ItemSnapshot, StopReason } from "./items/itemStore";
+import type { ItemSnapshot, StageCounts, StopReason } from "./items/itemStore";
+import { RELEVANCE_REASON_LIST } from "../../src/lib/agentMission/relevance";
 import { cairoText, dateOnlyText, isDateValues, parseDateOnly, parseMoment } from "../../src/lib/agentMission/dateCells";
 import { arabicDateLabel } from "../../src/lib/agentMission/fileNames";
 import { mediaScopeLineAr } from "../../src/lib/agentMission/foundation/discovery/media";
@@ -20,6 +21,7 @@ import { B2B_NOT_SEARCHED_AR, NOT_AVAILABLE_AR } from "../../src/lib/agentMissio
 import { threadCounterLinesOfPlan } from "./threadCounters";
 import { TOPIC_RELATION_KEY, topicRelationAr } from "../../src/lib/agentMission/foundation/topicChoice";
 import { PLATFORM_AR } from "../../src/lib/agentMission/platformLabels";
+import { operationOfCapability, type Operation } from "../../src/lib/agentMission/capabilities/registry";
 import { loadTregCatalog, type TregCatalog } from "../../src/lib/treg/catalog";
 import rawWebSources from "../../data/capabilities/web-sources.json";
 
@@ -48,6 +50,9 @@ export interface StageRecord {
   stop: StopReason | null;
   /** ROUND 16: for a comments stage, how many ALTERNATIVE routes answered for each parent (parent id -> number), read from the item store's own log of streams (`p:<parent>:alt<i>` with a page recorded). Absent when no alternative was ever read. */
   routes?: Record<string, number>;
+  /** D-0485 item 5 (amendment 1): what the stage really did, from the item store's own log. `pages` = source pages (reads) recorded for it; `relevanceChecked` = items a relevance check judged (accepted by a rule with its basis, accepted by the model, or left out by a judged reason: never «not reviewed» or «review failed»). Absent in older records. */
+  pages?: number;
+  relevanceChecked?: number;
 }
 
 /** The mission's recorded facts that the plan does not hold. Every field is optional: a missing one is written «غير مسجّل». */
@@ -78,12 +83,20 @@ export function alternativeRoutesOf(streams: ReadonlyMap<string, { pages: number
   return out;
 }
 
+/** The items a relevance check judged in a stage, from its counts (D-0485 item 5, amendment 1): accepted by a rule WITH its basis, accepted by the model, or left out by a judged reason. «Not reviewed» and «review failed» mean no check was done. */
+const NOT_JUDGED_REASONS: ReadonlyArray<string> = ["not_reviewed", "review_failed"];
+export function relevanceCheckedOf(c: Pick<StageCounts, "acceptedByModel" | "acceptedByRuleBasis" | "excludedByReason">): number {
+  const byRule = Object.values(c.acceptedByRuleBasis).reduce<number>((n, v) => n + (v ?? 0), 0);
+  const left = Object.entries(c.excludedByReason).reduce<number>((n, [reason, v]) => n + ((RELEVANCE_REASON_LIST as ReadonlyArray<string>).includes(reason) && !NOT_JUDGED_REASONS.includes(reason) ? (v ?? 0) : 0), 0);
+  return c.acceptedByModel + byRule + left;
+}
+
 export function missionFactsOf(input: { requestText: string | null | undefined; customerWords?: ReadonlyArray<string> | null; plan: PricedPlan; snap: ItemSnapshot; reviewStop: "budget" | "failed" | null; deliveredAt?: Date; filterNotesAr?: ReadonlyArray<string> }): MissionFacts {
   const stages: Record<string, StageRecord> = {};
   for (const s of input.plan.stages) {
     const c = input.snap.counts(s.key);
     const routes = alternativeRoutesOf(input.snap.stage(s.key).streams);
-    stages[s.key] = { found: c.found, duplicates: c.duplicates, accepted: c.accepted, excluded: c.excluded, pending: c.pending, unchecked: c.unchecked, acceptedByRule: c.acceptedByRule, acceptedByModel: c.acceptedByModel, excludedByReason: { ...c.excludedByReason } as Record<string, number>, stop: input.snap.stage(s.key).stop, ...(Object.keys(routes).length > 0 ? { routes } : {}) };
+    stages[s.key] = { found: c.found, duplicates: c.duplicates, accepted: c.accepted, excluded: c.excluded, pending: c.pending, unchecked: c.unchecked, acceptedByRule: c.acceptedByRule, acceptedByModel: c.acceptedByModel, excludedByReason: { ...c.excludedByReason } as Record<string, number>, stop: input.snap.stage(s.key).stop, ...(Object.keys(routes).length > 0 ? { routes } : {}), pages: c.pages, relevanceChecked: relevanceCheckedOf(c) };
   }
   return { requestText: input.requestText ?? null, ...(input.customerWords && input.customerWords.length > 0 ? { customerWords: [...input.customerWords] } : {}), deliveredAt: input.deliveredAt ?? new Date(), stages, reviewStop: input.reviewStop, ...(input.filterNotesAr && input.filterNotesAr.length > 0 ? { filterNotesAr: [...input.filterNotesAr] } : {}) };
 }
@@ -316,6 +329,58 @@ export function topicRelationLinesOf(stages: ReadonlyArray<PricedStage>, rowsByS
   return out;
 }
 
+/** THE LABEL OF THE METHODS ITEM (D-0485 item 5): the methodology PDF's one page is built from it (src/lib/agentMission/methodology/document.ts). */
+export const METHODS_LABEL = "الطرق المستخدمة";
+/** What each kind of step DID, in plain words (no tool, no provider, no code language is named). Keyed by the stage's typed operation, never by a word of the customer's text. */
+const METHOD_OF_OPERATION: Partial<Record<Operation, string>> = {
+  "social.parents": "بحثنا في المصادر العامة عن المنشورات والفيديوهات المطلوبة وقرأنا ما نُشر فيها علنًا",
+  "social.comments": "قرأنا التعليقات المنشورة علنًا على العناصر التي وجدناها",
+  "social.replies": "قرأنا الردود المنشورة علنًا على التعليقات",
+  "social.profile": "قرأنا بيانات الحسابات العامة المنشورة علنًا",
+  "companies.discover": "بحثنا في المصادر العامة للشركات وجمعنا ما نُشر عنها",
+  "company.contacts": "قرأنا صفحات الشركات العامة لاستخراج وسائل التواصل الرسمية المنشورة",
+  "company.enrich": "اطّلعنا على المواقع الرسمية للشركات لاستكمال بياناتها",
+  "people.discover": "بحثنا في الملفات المهنية العامة عن الأشخاص وأدوارهم",
+  "places.discover": "بحثنا في الخرائط العامة عن الأماكن المطلوبة",
+  "places.reviews": "قرأنا التقييمات المنشورة علنًا للأماكن",
+  "apps.discover": "بحثنا في المتاجر العامة عن التطبيقات المطلوبة",
+  "apps.reviews": "قرأنا التقييمات المنشورة علنًا للتطبيقات",
+  "web.search": "بحثنا في المصادر العامة على الويب بكلمات طلبك",
+  "web.read": "قرأنا نصوص الصفحات العامة التي ظهرت في البحث",
+  "catalog.data": "جمعنا البيانات المطلوبة من مصادر عامة متاحة",
+};
+const GENERIC_METHOD_AR = "جمعنا البيانات المطلوبة من مصادر عامة متاحة";
+
+/** A stage the mission really ran: the item store recorded reads (pages) or items for it. A stage that was only planned (a helper that never started) has neither. */
+const ranRecord = (r: StageRecord | undefined): r is StageRecord => r !== undefined && ((r.pages ?? 0) > 0 || r.found > 0 || r.accepted + r.excluded + r.pending + r.unchecked > 0);
+/** A stage whose results the checks really met: it recorded at least one item (new or repeated). */
+const sawResults = (r: StageRecord | undefined): r is StageRecord => r !== undefined && (r.found > 0 || r.accepted + r.excluded + r.pending + r.unchecked > 0);
+
+/**
+ * THE METHODS REALLY USED IN THIS MISSION, in words (D-0485 item 5). EVERY LINE COMES FROM EXECUTION EVIDENCE the item store recorded (amendment 1, HoCR Gate 1 P0 B): a step line only for a stage that recorded reads or items; the conditions, the de-duplication and
+ * the exclusion file only when some stage recorded items they were applied to; the relevance check only when the store recorded items it judged. A plan, a stage's configuration or an empty record is no evidence: a step that never ran is never listed, and a mission that
+ * recorded nothing lists nothing. Nothing is a fixed list. Pure: no I/O.
+ */
+export function methodsUsedAr(plan: PricedPlan, facts: MissionFacts | undefined): string[] {
+  const out: string[] = [];
+  const add = (line: string): void => { if (!out.includes(line)) out.push(line); };
+  const record = (s: PricedStage): StageRecord | undefined => facts?.stages?.[s.key];
+  const ran = plan.stages.filter((s) => ranRecord(record(s)));
+  for (const s of ran) {
+    const op = plan.capability_selection?.stages.find((x) => x.stage_key === s.key)?.operation ?? operationOfCapability(s.capability);
+    // HoCR G1 r2 P0 3: a page-reading stage that returned an empty response (pages > 0, 0 extracted items) never claims completed text reading
+    if (op === "web.read" && !sawResults(record(s))) continue;
+    add((op && METHOD_OF_OPERATION[op]) || GENERIC_METHOD_AR);
+  }
+  const seen = ran.filter((s) => sawResults(record(s)));
+  const conditions = seen.flatMap((s) => (s.filters ?? []).filter(isEnabled).map((f) => filterLineAr(f).replace(/\.$/, "")));
+  if (conditions.length > 0) add(`طبّقنا شروطك على كل نتيجة قبل تسليمها: ${[...new Set(conditions)].slice(0, 4).join("؛ ")}`);
+  if (ran.some((s) => (record(s)?.relevanceChecked ?? 0) > 0)) add("فحصنا صلة كل نتيجة بطلبك قبل تسليمها");
+  if (seen.length > 0) add(seen.some((s) => (record(s)?.duplicates ?? 0) > 0) ? "أزلنا النتائج المكررة" : "فحصنا النتائج بحثًا عن التكرار");
+  if (seen.length > 0 && plan.customer_exclusion?.applies) add("استبعدنا ما ورد في ملف الاستبعاد الذي أرفقته");
+  return out;
+}
+
 export function buildMethodology(input: { plan: PricedPlan; layouts: ReadonlyArray<MethodologyLayout>; rowsByStage: Record<string, Row[]>; facts?: MissionFacts }): MethodologyModel {
   const { plan, layouts, rowsByStage } = input;
   const facts = input.facts ?? {};
@@ -345,6 +410,9 @@ export function buildMethodology(input: { plan: PricedPlan; layouts: ReadonlyArr
 
   // 2. the platforms (or kinds of source) the stages read
   items.push({ label: "المنصات والمصادر المستخدمة", values: orNotRecorded(perStage((s) => sourceLabelAr(s.engine?.endpoint_id ?? s.endpoint_id))) });
+
+  // 2b. THE METHODS REALLY USED (D-0485 item 5): the one-page methodology document is built from this item
+  items.push({ label: METHODS_LABEL, values: methodsUsedAr(plan, facts) });
 
   // 3. what was searched for
   const searched = perStage((s) => { const l = searchedOf(s, stages); return l.length ? l.join("؛ ") : null; });

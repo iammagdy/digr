@@ -25,6 +25,59 @@ function methodologyDownloadName(jobId: string, mission: MethodologyMission | nu
   return mission ? `${METHODOLOGY_DOC_TITLE_AR} - ${mission.titleAr}.pdf` : `منهجية البحث - ${jobId.slice(0, 8)}.pdf`;
 }
 
+/** D-0496: the answer when the purchase call failed and the ledger could not be read back either (whether the charge was written is unknown; the file is kept). Final words: Designer. */
+const METHODOLOGY_PURCHASE_UNCONFIRMED_AR = "تعذّر التأكد من إتمام شراء المنهجية الآن. ملف المنهجية محفوظ ولن تدفع مرتين؛ قد يستغرق ظهور نتيجة الشراء قليلًا من الوقت، فإن ظهر الخصم فستجد الملف جاهزًا للتحميل، وإن لم يظهر بعد قليل فيمكنك المحاولة مرة أخرى بأمان دون أي خصم إضافي.";
+
+/** D-0496: whether the stored methodology file is there and readable (a storage read; any error = not readable). Just written: it reads back byte for byte as `written`. Kept from an earlier purchase: it reads back as a PDF. */
+async function storedPdfReadable(bucket: any, path: string, written?: Buffer): Promise<boolean> {
+  try {
+    const { data: blob, error } = await bucket.download(path);
+    if (error || !blob) return false;
+    const bytes = Buffer.from(typeof blob.arrayBuffer === "function" ? await blob.arrayBuffer() : blob);
+    if (written) return written.length > 0 && bytes.equals(written);
+    return bytes.length > 5 && bytes.subarray(0, 5).toString("latin1") === "%PDF-";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * D-0497 (G1 r2 P0 4): whether a failed purchase call PROVES that nothing was charged. Proven: the function answered and refused
+ * (`success: false`, no transport error), or the database returned a PostgreSQL error (a SQLSTATE code), which means the
+ * transaction rolled back, except the classes that do not prove a rollback to this caller (08 connection, 53 resources,
+ * 57 cancel/timeout/shutdown, 58 system). A thrown call, an error without a SQLSTATE (fetch/timeout) or an empty answer is not proof.
+ */
+function purchaseOutcomeProvenNotCharged(res: any, err: unknown): boolean {
+  if (!err) return Boolean(res && typeof res === "object" && res.success === false);
+  if (err instanceof Error) return false;
+  const code = typeof (err as { code?: unknown })?.code === "string" ? String((err as { code: string }).code) : "";
+  if (!/^[0-9A-Z]{5}$/.test(code)) return false;
+  return !["08", "53", "57", "58"].includes(code.slice(0, 2));
+}
+
+/** D-0496: the ledger row `chg_meth_<jobId>` read back after a failed purchase call (read only): written, not written, or unknown (the read failed). */
+async function methodologyChargeRow(admin: any, chargeId: string): Promise<{ state: "charged"; delta: number } | { state: "none" } | { state: "unknown" }> {
+  try {
+    const { data, error } = await admin.from("credit_ledger").select("id,delta").eq("id", chargeId).maybeSingle();
+    if (error) return { state: "unknown" };
+    if (!data?.id) return { state: "none" };
+    const delta = Number(data.delta);
+    return { state: "charged", delta: Number.isFinite(delta) ? delta : -METHODOLOGY_DEFAULT_POINTS };
+  } catch {
+    return { state: "unknown" };
+  }
+}
+
+/** The customer's balance from the ledger (display only; a failed read shows 0, as before). */
+async function ledgerBalance(admin: any, userId: string): Promise<number> {
+  try {
+    const { data: ledgerRows } = await admin.from("credit_ledger").select("delta").eq("user_id", userId);
+    return (ledgerRows || []).reduce((sum: number, row: { delta: unknown }) => sum + (Number(row.delta) || 0), 0);
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * THE METHODOLOGY OF A MISSION (round 21): written from the Excel file the customer received (its «المنهجية» section and its sheets), by code. A failed read of the file, a file with no such section or a failed render says why, and the caller charges nothing then.
  */
@@ -222,23 +275,12 @@ export async function POST(
       }
     }
 
-    const { error: saveError } = await methodologyBucket.upload(
-      methodologyPath,
-      methodologyPdf,
-      { contentType: "application/pdf", upsert: true },
-    );
-    if (saveError) {
-      return NextResponse.json({ success: false, error: "تعذر تجهيز ملف المنهجية؛ لم يتم خصم أي نقاط." }, { status: 503 });
-    }
+    // 4. D-0496 (charge-without-PDF): THE CUSTOMER IS CHARGED ONLY FOR A FILE THAT IS STORED, READABLE AND SIGNED IN THIS SAME ANSWER.
+    // Order: purchase lookup (read only) → a stored, read-back PDF → its signed link → the charge. Nothing after the charge can fail
+    // the answer, and no failure path removes the stored file (a concurrent request may already have bought it; an unbought file
+    // is never served: the GET refuses without the ledger row). Every failure before the charge therefore charges nothing, and a
+    // charge whose answer was lost is read back from the ledger so a charged customer always gets the file.
     const downloadName = methodologyDownloadName(jobId, mission);
-    const { data: methodologySigned, error: signError } = await methodologyBucket.createSignedUrl(methodologyPath, 60 * 60 * 24 * 90, {
-      download: downloadName,
-    });
-    if (signError || !methodologySigned?.signedUrl) {
-      await methodologyBucket.remove([methodologyPath]);
-      return NextResponse.json({ success: false, error: "تعذر تجهيز رابط تحميل المنهجية؛ لم يتم خصم أي نقاط." }, { status: 503 });
-    }
-
     const methChgId = `chg_meth_${jobId}`;
     const { data: existingMeth, error: existingErr } = await adminClient
       .from("credit_ledger")
@@ -246,34 +288,65 @@ export async function POST(
       .eq("id", methChgId)
       .maybeSingle();
     if (existingErr) {
-      await methodologyBucket.remove([methodologyPath]);
       return NextResponse.json({ success: false, error: "تعذر التحقق من عملية الشراء؛ لم يتم خصم أي نقاط." }, { status: 503 });
+    }
+
+    // A buyer's stored file is kept as it is when it still reads back as a PDF; a missing or broken one is rebuilt (no second charge).
+    const keptFile = existingMeth ? await storedPdfReadable(methodologyBucket, methodologyPath) : false;
+    if (!keptFile) {
+      const { error: saveError } = await methodologyBucket.upload(
+        methodologyPath,
+        methodologyPdf,
+        { contentType: "application/pdf", upsert: true },
+      );
+      if (saveError || !(await storedPdfReadable(methodologyBucket, methodologyPath, methodologyPdf))) {
+        return NextResponse.json({ success: false, error: "تعذر تجهيز ملف المنهجية؛ لم يتم خصم أي نقاط." }, { status: 503 });
+      }
+    }
+    const { data: methodologySigned, error: signError } = await methodologyBucket.createSignedUrl(methodologyPath, 60 * 60 * 24 * 90, {
+      download: downloadName,
+    });
+    if (signError || !methodologySigned?.signedUrl) {
+      return NextResponse.json({ success: false, error: "تعذر تجهيز رابط تحميل المنهجية؛ لم يتم خصم أي نقاط." }, { status: 503 });
     }
 
     let chargedPoints = 0;
     let currentBalance = 0;
     if (!existingMeth) {
-      const { data: purchaseRes, error: purchaseErr } = await adminClient.rpc("purchase_methodology_atomic", {
-        p_user_id: verifiedUserId,
-        p_job_id: jobId,
-        p_amount: METHODOLOGY_DEFAULT_POINTS,
-        p_note: `شراء صياغة المنهجية الأكاديمية للطلب ${jobId}`,
-      });
-      if (purchaseErr || !purchaseRes?.success) {
-        await methodologyBucket.remove([methodologyPath]);
-        if (purchaseRes?.error === "insufficient_balance") {
-          return NextResponse.json({ success: false, insufficient_balance: true, balance: purchaseRes.balance ?? 0, required: METHODOLOGY_DEFAULT_POINTS, error: "رصيد النقاط غير كافٍ؛ لم يتم الخصم." }, { status: 402 });
-        }
-        return NextResponse.json({ success: false, error: "تعذر إتمام طلب صياغة المنهجية؛ لم يتم خصم أي نقاط." }, { status: 503 });
+      let purchaseRes: any = null;
+      let purchaseErr: unknown = null;
+      try {
+        ({ data: purchaseRes, error: purchaseErr } = await adminClient.rpc("purchase_methodology_atomic", {
+          p_user_id: verifiedUserId,
+          p_job_id: jobId,
+          p_amount: METHODOLOGY_DEFAULT_POINTS,
+          p_note: `شراء صياغة المنهجية الأكاديمية للطلب ${jobId}`,
+        }));
+      } catch (rpcThrow) {
+        purchaseErr = rpcThrow ?? new Error("purchase_methodology_atomic threw");
       }
-      chargedPoints = Number(purchaseRes.charged ?? METHODOLOGY_DEFAULT_POINTS);
-      currentBalance = Number(purchaseRes.balance ?? 0);
+      if (!purchaseErr && purchaseRes?.success) {
+        chargedPoints = Number(purchaseRes.charged ?? METHODOLOGY_DEFAULT_POINTS);
+        currentBalance = Number(purchaseRes.balance ?? 0);
+      } else if (!purchaseErr && purchaseRes?.error === "insufficient_balance") {
+        return NextResponse.json({ success: false, insufficient_balance: true, balance: purchaseRes.balance ?? 0, required: METHODOLOGY_DEFAULT_POINTS, error: "رصيد النقاط غير كافٍ؛ لم يتم الخصم." }, { status: 402 });
+      } else {
+        // D-0497 (G1 r2 P0 4): the zero-charge answer is given ONLY when the outcome is PROVEN: the function's own refusal
+        // (an answer with success=false) or a database error that rolled the transaction back. A timeout, a network error, a
+        // throw or an empty answer is AMBIGUOUS: the charge may still commit after a ledger read that sees no row yet, so a
+        // visible row is a purchase and anything else is «unconfirmed» (the file is kept; the GET serves it once the row lands).
+        const settled = await methodologyChargeRow(adminClient, methChgId);
+        if (settled.state !== "charged") {
+          if (purchaseOutcomeProvenNotCharged(purchaseRes, purchaseErr)) {
+            return NextResponse.json({ success: false, error: "تعذر إتمام طلب صياغة المنهجية؛ لم يتم خصم أي نقاط." }, { status: 503 });
+          }
+          return NextResponse.json({ success: false, purchaseUnconfirmed: true, error: METHODOLOGY_PURCHASE_UNCONFIRMED_AR }, { status: 503 });
+        }
+        chargedPoints = Math.abs(settled.delta);
+        currentBalance = await ledgerBalance(adminClient, verifiedUserId);
+      }
     } else {
-      const { data: ledgerRows } = await adminClient
-        .from("credit_ledger")
-        .select("delta")
-        .eq("user_id", verifiedUserId);
-      currentBalance = (ledgerRows || []).reduce((sum, row) => sum + (Number(row.delta) || 0), 0);
+      currentBalance = await ledgerBalance(adminClient, verifiedUserId);
     }
 
     return NextResponse.json({
