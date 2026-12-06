@@ -13,9 +13,10 @@ import { MODEL_HAIKU, MODEL_SONNET } from "../src/lib/agentMission/constants";
 import { PROVIDER_LIMITS_KEY, flushProviderLimitsCache } from "../src/lib/server/providerLimits";
 import { resetSpendReadCacheForTesting } from "../src/functions/shared/rateLimits";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
+import { PLANNING_HALTED, planByCompiler } from "../agent/src/compiled";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { stagePriceInputs, type PricedPlan } from "../src/lib/agentMission/plan";
-import { NOT_ADMIN, USER_ID, fakeRecorder } from "./helpers/agentHarness";
+import { NOT_ADMIN, USER_ID, fakeRecorder, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 
 /**
@@ -25,7 +26,7 @@ vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempte
 
 const catalog = loadTregCatalog();
 
-function makeDb(opts: { usageUsd?: number; capUsd?: number; day?: string } = {}) {
+function makeDb(opts: { usageUsd?: number; capUsd?: number; day?: string; /** this usage read (1-based) answers an error once */ failReadAt?: number } = {}) {
   const day = opts.day ?? "2026-12-06";
   const rows: Array<{ id: number; user_id: string; model: string; reason: string; cost_usd: number; created_at: string }> =
     opts.usageUsd && opts.usageUsd > 0
@@ -60,6 +61,7 @@ function makeDb(opts: { usageUsd?: number; capUsd?: number; day?: string } = {})
           },
           then: (res: any) => {
             usageReads += 1;
+            if (opts.failReadAt === usageReads) return Promise.resolve({ data: null, error: { message: "transient read error" } }).then(res);
             const filtered = rows.filter((r) => !sinceIso || r.created_at >= sinceIso);
             return Promise.resolve({ data: filtered, error: null }).then(res);
           },
@@ -528,5 +530,91 @@ describe("DT-20261206-unified-llm-cap: C3, C4, C6, C7, C19, C21", () => {
       llmDailyMeter: createLlmDailyMeterFactory(db.client),
     } as never, mClean);
     expect(ran).toBe(true);
+  });
+});
+
+/** HoCR #787 G2 r1 P0 1: an X topic request planned by the compiler, every model call through the real planning meter. */
+async function compiledXPlanning(db: ReturnType<typeof makeDb>, id: string) {
+  const store = createMemoryStore();
+  Object.assign(store.settings, { redesign_flags: { x: "on" } });
+  const m = newMission({ id, user_id: USER_ID, status: "planning", request_text: "عايز ٢٠ تغريدة على إكس عن الشائعات الصحية وتصحيحها آخر شهر" });
+  store.missions.set(m.id, m);
+  const money = fakeMoneyClient();
+  const balance0 = money.balance();
+  const rec = fakeRecorder();
+  const log = { model: 0, provider: 0, modelAfterMarker: 0, providerAfterMarker: 0, marker: false };
+  const putNewStrict = store.putNewStrict.bind(store);
+  store.putNewStrict = async (mid, rel, content, type) => {
+    const out = await putNewStrict(mid, rel, content, type);
+    if (rel === LLM_CAP_REFUSAL_FILE) log.marker = true;
+    return out;
+  };
+  const reviewCall = vi.fn(async () => {
+    log.model += 1;
+    if (log.marker) log.modelAfterMarker += 1;
+    return { text: JSON.stringify({ terms: ["شائعات صحية"] }), usage: { input_tokens: 500, output_tokens: 50 } };
+  });
+  const tweet = (n: number) => ({ id: `t${n}`, text: `تصحيح الشائعات الصحية رقم ${n}`, authorName: "n", authorUsername: `u${n}`, createdUtc: "2026-12-01T10:00:00.000Z", url: `https://x.com/u${n}/status/t${n}`, isReply: false, lang: "ar", likeCount: 1, retweetCount: 0, replyCount: 0, quoteCount: 0, viewCount: 10 });
+  const call = vi.fn(async () => {
+    log.provider += 1;
+    if (log.marker) log.providerAfterMarker += 1;
+    return tregResult({ output: { data: { items: Array.from({ length: 25 }, (_, i) => tweet(i)), nextCursor: null } } }, 0.0005);
+  });
+  const driverRun = vi.fn(async () => ({ llmCostUsd: 0, turns: 0, stop: "end" as const }));
+  await runMissionSafely({
+    store, client: money.client, catalog, driver: { run: driverRun }, reviewCall,
+    recorder: rec.recorder, commit: rec.commit, call: call as never,
+    models: { planning: MODEL_HAIKU, execution: MODEL_HAIKU }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined, log: () => undefined,
+    llmDailyMeter: createLlmDailyMeterFactory(db.client),
+  } as never, m);
+  return { after: store.missions.get(m.id)!, store, log, driverRun, moneyUnchanged: money.balance() === balance0 };
+}
+
+describe("DT-20261206-unified-llm-cap #787 P0 fix: a refused run sends nothing more (C22)", () => {
+  it("C22 (P0 1, real compiler entry): one transient usage-read error on the first metered model call -> marker, then 0 model + 0 provider calls, unserved PLANNING_CAP_AR, 0 points; counter without the error runs the compiler and its provider reads", async () => {
+    // read 1 = the planning start's admission, read 2 = the first metered model call
+    const r = await compiledXPlanning(makeDb({ usageUsd: 1, capUsd: 20, failReadAt: 2 }), "msn_c22");
+    expect(r.log.marker).toBe(true);
+    expect(r.log.modelAfterMarker).toBe(0);
+    expect(r.log.providerAfterMarker).toBe(0);
+    expect(r.log.provider).toBe(0);
+    expect(r.driverRun).not.toHaveBeenCalled();
+    expect(r.after.status).toBe("unserved");
+    expect(r.after.summary_ar).toBe(PLANNING_CAP_AR);
+    expect(r.after.plan ?? null).toBeNull();
+    expect(r.after.reserved_points ?? 0).toBe(0);
+    expect(r.after.charged_points ?? 0).toBe(0);
+    expect(r.moneyUnchanged).toBe(true);
+    expect(r.store.events.filter((e) => e.mission_id === "msn_c22" && (e.kind === "plan" || e.kind === "question"))).toEqual([]);
+
+    // counter: the same request with no read error is planned by the compiler: model calls and provider reads happen, no marker
+    resetLlmMeterStateForTesting();
+    const c = await compiledXPlanning(makeDb({ usageUsd: 1, capUsd: 20 }), "msn_c22_ok");
+    expect(c.log.marker).toBe(false);
+    expect(c.log.model).toBeGreaterThan(0);
+    expect(c.log.provider).toBeGreaterThan(0);
+    expect(c.after.summary_ar).not.toBe(PLANNING_CAP_AR);
+  });
+
+  it("C22b (P0 1, planByCompiler): a stopped run reads nothing and returns PLANNING_HALTED; a stop after the model step stops before the read; counter: never stopped -> the pool is read", async () => {
+    const store = createMemoryStore();
+    const mission = { id: "msn_c22b", request_text: "عايز ٢٠ تغريدة على إكس عن الشائعات الصحية آخر شهر", answer_text: null, created_at: "2026-12-06T11:00:00.000Z" } as never;
+    const tregCall = vi.fn(async () => ({ ok: false, error: "not_found" }));
+    const base = { mission, gateway: { tregCall }, store, catalog, nowMs: Date.parse("2026-12-06T12:00:00.000Z") };
+    const stopped = await planByCompiler({ ...base, halted: () => true });
+    expect(stopped.kind).toBe("cannot");
+    expect(stopped.kind === "cannot" ? stopped.reason : null).toBe(PLANNING_HALTED);
+    expect(tregCall).not.toHaveBeenCalled();
+
+    // the stop comes from the model step (a refused variants call): no read follows it
+    let stop = false;
+    const variants = vi.fn(async () => { stop = true; return { terms: [], costUsd: 0, failed: true }; });
+    const later = await planByCompiler({ ...base, mission: { ...(mission as object), id: "msn_c22b2" } as never, variants: variants as never, halted: () => stop });
+    expect(later.kind === "cannot" ? later.reason : null).toBe(PLANNING_HALTED);
+    expect(tregCall).not.toHaveBeenCalled();
+
+    const free = await planByCompiler({ ...base, mission: { ...(mission as object), id: "msn_c22b3" } as never, halted: () => false });
+    expect(tregCall).toHaveBeenCalled();
+    expect(free.kind === "cannot" ? free.reason : null).not.toBe(PLANNING_HALTED);
   });
 });

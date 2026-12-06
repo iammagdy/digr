@@ -31,6 +31,12 @@ export const SDK_BUCKET_ROW_MIN_USD = 0.02;
 /** The input and output ceilings of ONE Agent SDK request, for the turn that may run past `maxBudgetUsd` (the SDK checks its budget after a turn). */
 export const SDK_INPUT_TOKEN_BOUND = 1_000_000;
 export const SDK_MAX_OUTPUT_TOKENS = 128_000;
+/**
+ * HoCR #787 G2 r1 P0 2: a usage row is submitted at most this many times (the first try and ONE retry), whatever the outcome of each (a lost
+ * acknowledgement may hide a committed row). After that it leaves the retry queue but its amount stays here as unresolved spend that admission counts,
+ * so this process never under-counts. Best-effort bound: at most one duplicate row per call.
+ */
+export const LLM_USAGE_INSERT_ATTEMPTS = 2;
 /** Failures that happen before anything is sent: nothing can have been billed. */
 const PRE_SEND_FAILURES = new Set(["disabled", "no_key", "disabled_in_tests", "llm_daily_cap"]);
 
@@ -39,11 +45,15 @@ export type MeterPhase = "planning" | "execution";
 /** The refusal state of ONE claimed run, shared by runPlanning and the outer recovery (runMissionSafely -> recoverFromError). */
 export interface LlmCapRun { refused: boolean }
 
+/** An admission that found the run already refused (the latch): denied without a read and without a second marker write. */
+const LATCHED = Symbol("llm_cap_latched");
+
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 const round6 = (usd: number): number => Number(Math.max(0, usd).toFixed(6));
 
 // ---------------------------------------------------------------- per-process state (one worker process = one copy)
-type PendingRow = { usd: number; day: string; failed: boolean; row: Record<string, unknown> | null };
+/** `row` null with `failed` true: the row left the retry queue (LLM_USAGE_INSERT_ATTEMPTS used); its amount is still counted for its day. */
+type PendingRow = { usd: number; day: string; failed: boolean; row: Record<string, unknown> | null; tries: number };
 const inFlight = new Map<number, number>();
 const pending = new Map<string, PendingRow>();
 let confirmedLog: Array<{ seq: number; usd: number; day: string }> = [];
@@ -64,13 +74,14 @@ export function resetLlmMeterStateForTesting(): void {
 }
 
 /** Test-only: what this process holds that the database may not show (in-flight envelopes, pending and failed rows). */
-export function llmMeterStateForTesting(): { inFlightUsd: number; pendingUsd: number; failedUsd: number; confirmedLog: number } {
+export function llmMeterStateForTesting(): { inFlightUsd: number; pendingUsd: number; failedUsd: number; confirmedLog: number; retryQueue: number } {
   let pendingUsd = 0;
   let failedUsd = 0;
-  for (const p of pending.values()) { if (p.failed) failedUsd += p.usd; else pendingUsd += p.usd; }
+  let retryQueue = 0;
+  for (const p of pending.values()) { if (p.failed) { failedUsd += p.usd; if (p.row) retryQueue += 1; } else pendingUsd += p.usd; }
   let inFlightUsd = 0;
   for (const v of inFlight.values()) inFlightUsd += v;
-  return { inFlightUsd, pendingUsd, failedUsd, confirmedLog: confirmedLog.length };
+  return { inFlightUsd, pendingUsd, failedUsd, confirmedLog: confirmedLog.length, retryQueue };
 }
 
 function addInFlight(usd: number): number {
@@ -154,6 +165,8 @@ export interface MeterContext {
 async function writeRow(client: any, key: string, log?: (line: string) => void): Promise<void> {
   const p = pending.get(key);
   if (!p || !p.row) return;
+  // every submission counts, whatever its outcome (HoCR #787 P0 2)
+  p.tries += 1;
   let ok = false;
   try {
     const res = await client.from("llm_usage").insert(p.row);
@@ -168,10 +181,12 @@ async function writeRow(client: any, key: string, log?: (line: string) => void):
   } else {
     still.failed = true;
     log?.(`llm_usage_not_recorded ${String(p.row.reason ?? "")} usd=${still.usd.toFixed(6)}`);
+    // no more submissions after the last allowed one: out of the retry queue, still counted here (unresolved)
+    if (still.tries >= LLM_USAGE_INSERT_ATTEMPTS) still.row = null;
   }
 }
 
-/** Every failed row of this process is tried once more (before each new row). */
+/** Every failed row of this process that still has a try left is tried once more (before each new row). */
 async function retryFailed(client: any, log?: (line: string) => void): Promise<void> {
   for (const [key, p] of [...pending.entries()]) if (p.failed && p.row) { p.failed = false; await writeRow(client, key, log); }
 }
@@ -186,7 +201,7 @@ export function createLlmDailyMeter(ctx: MeterContext): LlmDailyMeter {
   const pushPending = (usd: number, at: number, info: { model: string; tokensIn?: number; tokensOut?: number; latencyMs?: number }): string | null => {
     if (!(usd > 0)) return null;
     const key = `k${++nextKey}`;
-    pending.set(key, { usd, day: utcDay(at), failed: false, row: rowOf(usd, at, info) });
+    pending.set(key, { usd, day: utcDay(at), failed: false, row: rowOf(usd, at, info), tries: 0 });
     return key;
   };
   const flush = async (key: string | null) => {
@@ -199,7 +214,10 @@ export function createLlmDailyMeter(ctx: MeterContext): LlmDailyMeter {
     phase: ctx.phase,
     run: ctx.run,
     admit(boundUsd: number) {
-      const step = admitChain.then(async () => {
+      // THE LATCH (HoCR #787 G2 r1 P0 1): once this run was refused, every later admission of it is denied, whatever its size and whatever a later read says
+      if (ctx.run.refused) return Promise.resolve(null);
+      const step = admitChain.then(async (): Promise<number | null | typeof LATCHED> => {
+        if (ctx.run.refused) return LATCHED;
         // everything confirmed before this read starts is visible to it; what is confirmed DURING it is added back below
         confirmedLog = [];
         const seq0 = seq;
@@ -210,6 +228,8 @@ export function createLlmDailyMeter(ctx: MeterContext): LlmDailyMeter {
           return null;
         }
         const today = utcDay(now());
+        // unresolved rows of a past day no longer count anywhere: forgotten
+        for (const [k, p] of pending) if (p.failed && !p.row && p.day < today) pending.delete(k);
         let committed = state.totalUsd;
         for (const c of confirmedLog) if (c.seq > seq0 && c.day === today) committed += c.usd;
         for (const p of pending.values()) if (p.day === today) committed += p.usd;
@@ -220,6 +240,7 @@ export function createLlmDailyMeter(ctx: MeterContext): LlmDailyMeter {
       });
       admitChain = step.catch(() => undefined);
       return step.then(async (token) => {
+        if (token === LATCHED) return null;
         if (token === null) await meter.markRefused();
         return token;
       });
@@ -259,7 +280,7 @@ export function createLlmDailyMeter(ctx: MeterContext): LlmDailyMeter {
         if (!bucket) {
           const key = `k${++nextKey}`;
           bucket = { key, day, usd: 0, at };
-          pending.set(key, { usd: 0, day, failed: false, row: null });
+          pending.set(key, { usd: 0, day, failed: false, row: null, tries: 0 });
         }
         bucket.usd += delta;
         bucket.at = at;
@@ -318,6 +339,8 @@ const REFUSED_RUN: RunOutput = { llmCostUsd: 0, turns: 0, stop: "error", error: 
 /** A unit's in-flight token: admitted in planning (null = refused), simply counted in execution (never refused). A bound that cannot be computed refuses in planning. */
 async function startUnit(meter: LlmDailyMeter, bound: number | null): Promise<{ token: number | null; refused: boolean; bound: number }> {
   if (meter.phase === "planning") {
+    // the latch: a refused run sends nothing more (no second marker write either)
+    if (meter.run.refused) return { token: null, refused: true, bound: 0 };
     if (bound === null) { await meter.markRefused(); return { token: null, refused: true, bound: 0 }; }
     const token = await meter.admit(bound);
     return token === null ? { token: null, refused: true, bound } : { token, refused: false, bound };

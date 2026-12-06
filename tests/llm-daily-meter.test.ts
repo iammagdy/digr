@@ -33,6 +33,9 @@ function makeMeterClient(opts: {
   const capUsd = opts.capUsd ?? 20;
 
   let failNextInsert = false;
+  /** the next N inserts COMMIT but their acknowledgement is lost (the caller sees an error) */
+  let loseAcks = 0;
+  let inserts = 0;
   const holdInsertQueue: Array<{ resolve: (v: { error: null } | { error: { message: string } }) => void; promise: Promise<{ error: null } | { error: { message: string } }> }> = [];
   let holdNextRead: { resolve: () => void; promise: Promise<void> } | null = null;
   let onReadStarted: (() => void) | null = null;
@@ -61,6 +64,12 @@ function makeMeterClient(opts: {
           order: () => chain,
           range: () => chain,
           insert: async (row: Record<string, unknown>) => {
+            inserts += 1;
+            if (loseAcks > 0) {
+              loseAcks -= 1;
+              rows.push({ id: rows.length + 1, ...(row as any) });
+              return { error: { message: "connection reset (ack lost)" } };
+            }
             if (holdInsertQueue.length > 0) {
               const h = holdInsertQueue.shift()!;
               const res = await h.promise;
@@ -103,6 +112,9 @@ function makeMeterClient(opts: {
     client,
     rows,
     failNextInsert: () => { failNextInsert = true; },
+    loseNextAcks: (n: number) => { loseAcks = n; },
+    inserts: () => inserts,
+    recordedUsd: () => Number(rows.reduce((a, r) => a + Number(r.cost_usd), 0).toFixed(6)),
     holdNextInsert: () => {
       let resolve!: (v: { error: null } | { error: { message: string } }) => void;
       const promise = new Promise<{ error: null } | { error: { message: string } }>((r) => { resolve = r; });
@@ -385,8 +397,9 @@ describe("DT-20261206-unified-llm-cap: C5, C8, C9, C10a–c, C11, C12, C17, C18"
     expect(llmMeterStateForTesting().pendingUsd).toBe(0);
     expect(llmMeterStateForTesting().confirmedLog).toBe(1);
 
-    // Next read sees DB 19.95, prunes confirmedLog -> admit(0.04) = 19.99 < 20 -> admitted
-    expect(await meter.admit(0.04)).not.toBeNull();
+    // Next read sees DB 19.95, prunes confirmedLog -> admit(0.04) = 19.99 < 20 -> admitted (on another run: the refused one is latched, #787 P0 1)
+    const meterNext = createLlmDailyMeter({ client: db.client, store, missionId: "msn_c17_next", userId: "u1", phase: "planning", run: { refused: false } });
+    expect(await meterNext.admit(0.04)).not.toBeNull();
     expect(llmMeterStateForTesting().confirmedLog).toBe(0);
 
     // Counter (SDK form): observed 0.015 (< 0.02, unflushed) counts in pending immediately
@@ -480,5 +493,94 @@ describe("DT-20261206-unified-llm-cap: C5, C8, C9, C10a–c, C11, C12, C17, C18"
     expect(llmMeterStateForTesting().pendingUsd).toBeCloseTo(0.125, 6);
     relS1({ error: null });
     await endS1;
+  });
+});
+
+describe("DT-20261206-unified-llm-cap #787 P0 fix: the refusal latch (C23) and one retry per usage row (C24)", () => {
+  it("C23 (P0 1): refuse 0.12 at 19.90, then 0.05 on the SAME run is denied (no read, no second marker), also after a read recovers; counter: a different run the same day is admitted 0.05", async () => {
+    const db = makeMeterClient({ initialUsd: 19.9, capUsd: 20 });
+    const store = createMemoryStore();
+    const run: LlmCapRun = { refused: false };
+    const meter = createLlmDailyMeter({ client: db.client, store, missionId: "msn_c23", userId: "u1", phase: "planning", run });
+    expect(await meter.admit(0.12)).toBeNull();
+    expect(run.refused).toBe(true);
+    expect(await meter.admit(0.05)).toBeNull();
+    expect(await meter.admit(0)).toBeNull();
+    expect(await meter.allows()).toBe(false);
+    // the day's total drops far below the cap (a recovered read): the refused run still sends nothing
+    db.rows.splice(0, db.rows.length);
+    expect(await meter.admit(0.01)).toBeNull();
+    expect(llmMeterStateForTesting().inFlightUsd).toBe(0);
+
+    // counter: another run on the same day (19.90 again) is not latched; it is judged on the real total only
+    db.rows.push({ id: 1, cost_usd: 19.9, created_at: "2026-12-06T01:00:00.000Z", reason: "seed" });
+    const other: LlmCapRun = { refused: false };
+    const meterOther = createLlmDailyMeter({ client: db.client, store, missionId: "msn_c23_other", userId: "u1", phase: "planning", run: other });
+    expect(await meterOther.admit(0.05)).not.toBeNull();
+    expect(other.refused).toBe(false);
+    // and a wrapped planning model call of the refused run is never sent
+    const inner = vi.fn(async (_input: unknown) => ({ text: "x", usage: { input_tokens: 10, output_tokens: 10 } }));
+    const wrapped = withLlmDailyMeter({ store, driver: { run: async () => ({ llmCostUsd: 0, turns: 0, stop: "end" as const }) }, reviewCall: inner }, meter, { plannerModelName: MODEL_SONNET, defaultChatModel: () => async () => ({ ok: false, failure: "disabled" }) });
+    expect(await wrapped.reviewCall!({ model: MODEL_HAIKU, system: "s", user: "u", maxTokens: 10 })).toBeNull();
+    expect(inner).not.toHaveBeenCalled();
+  });
+
+  it("C24 (P0 2): commits with 2+ lost acks -> a row is inserted at most twice; HoCR seed 19.45 + 0.20/0.02/0.02 -> recorded 19.89 (not 20.09), local admission still counts the unresolved 0.20", async () => {
+    const db = makeMeterClient({ initialUsd: 19.45, capUsd: 20 });
+    const store = createMemoryStore();
+    const meter = createLlmDailyMeter({ client: db.client, store, missionId: "msn_c24", userId: "u1", phase: "execution", run: { refused: false } });
+    db.loseNextAcks(5);
+    await meter.end(null, 0.2, { model: MODEL_HAIKU });
+    db.loseNextAcks(1); // the 0.20 retry commits and loses its ack again
+    await meter.end(null, 0.02, { model: MODEL_HAIKU });
+    await meter.end(null, 0.02, { model: MODEL_HAIKU });
+    expect(db.rows.filter((r) => Number(r.cost_usd) === 0.2).length).toBe(2);
+    expect(db.recordedUsd()).toBe(19.89);
+    // the 0.20 left the retry queue but is still counted here
+    expect(llmMeterStateForTesting().retryQueue).toBe(0);
+    expect(llmMeterStateForTesting().failedUsd).toBeCloseTo(0.2, 6);
+    // more records never replay it
+    await meter.end(null, 0.01, { model: MODEL_HAIKU });
+    expect(db.rows.filter((r) => Number(r.cost_usd) === 0.2).length).toBe(2);
+    // admission counts at least the real spend 19.69 + 0.01: DB 19.90 + unresolved 0.20 -> a 0.05 call is refused
+    const planning = createLlmDailyMeter({ client: db.client, store, missionId: "msn_c24_p", userId: "u1", phase: "planning", run: { refused: false } });
+    expect(await planning.admit(0.05)).toBeNull();
+  });
+
+  it("C24 counters: clean ack -> one insert; one real failure then success -> one stored row; an unresolved row still counts locally after it leaves the retry queue", async () => {
+    const clean = makeMeterClient({ initialUsd: 10, capUsd: 20 });
+    const m1 = createLlmDailyMeter({ client: clean.client, store: createMemoryStore(), missionId: "msn_c24_c1", userId: "u1", phase: "execution", run: { refused: false } });
+    await m1.end(null, 0.2, { model: MODEL_HAIKU });
+    expect(clean.inserts()).toBe(1);
+    expect(clean.rows.length).toBe(2);
+
+    resetLlmMeterStateForTesting();
+    const once = makeMeterClient({ initialUsd: 10, capUsd: 20 });
+    const m2 = createLlmDailyMeter({ client: once.client, store: createMemoryStore(), missionId: "msn_c24_c2", userId: "u1", phase: "execution", run: { refused: false } });
+    once.failNextInsert();
+    await m2.end(null, 0.2, { model: MODEL_HAIKU });
+    await m2.end(null, 0.03, { model: MODEL_HAIKU });
+    expect(once.rows.filter((r) => Number(r.cost_usd) === 0.2).length).toBe(1);
+    expect(llmMeterStateForTesting().failedUsd).toBe(0);
+
+    // two real failures (nothing committed): out of the retry queue, never in the DB, still counted for admission
+    resetLlmMeterStateForTesting();
+    const lost = makeMeterClient({ initialUsd: 19.45, capUsd: 20 });
+    const store = createMemoryStore();
+    const m3 = createLlmDailyMeter({ client: lost.client, store, missionId: "msn_c24_c3", userId: "u1", phase: "execution", run: { refused: false } });
+    lost.failNextInsert();
+    await m3.end(null, 0.2, { model: MODEL_HAIKU });
+    lost.failNextInsert();
+    await m3.end(null, 0.0, { model: MODEL_HAIKU }); // a zero-cost end writes nothing and retries nothing
+    expect(llmMeterStateForTesting().retryQueue).toBe(1);
+    lost.failNextInsert();
+    await m3.end(null, 0.01, { model: MODEL_HAIKU }); // the retry of 0.20 fails: no try left
+    expect(llmMeterStateForTesting().retryQueue).toBe(0);
+    expect(lost.rows.filter((r) => Number(r.cost_usd) === 0.2).length).toBe(0);
+    expect(llmMeterStateForTesting().failedUsd).toBeCloseTo(0.2, 6);
+    const p = createLlmDailyMeter({ client: lost.client, store, missionId: "msn_c24_c3p", userId: "u1", phase: "planning", run: { refused: false } });
+    // DB 19.46 + unresolved 0.20 + 0.40 >= 20 -> refused; without the local amount it would pass (19.86)
+    expect(await p.admit(0.4)).toBeNull();
+    expect(await createLlmDailyMeter({ client: lost.client, store, missionId: "msn_c24_c3q", userId: "u1", phase: "planning", run: { refused: false } }).admit(0.3)).not.toBeNull();
   });
 });
