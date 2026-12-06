@@ -91,22 +91,27 @@ async function readRow(client: any, key: string): Promise<unknown | undefined> {
   return data?.value !== undefined ? data.value : undefined;
 }
 
-async function readFromStore(client: any): Promise<ResolvedProviderLimits> {
+/** The settings row over the legacy pricing row over the constants (one rule for the cached and the strict reader). */
+function mergeLimits(storedRaw: unknown, legacyRaw: unknown): ResolvedProviderLimits {
   const base = defaultProviderLimits();
   let source: LimitsSource = "default";
+  const stored = normalizeStoredLimits(storedRaw);
+  const legacy = legacyRaw && typeof legacyRaw === "object" ? (legacyRaw as Record<string, unknown>) : {};
+  const merged: ProviderLimits = { ...base };
+  if (typeof legacy.providerDailySpendCapUsd === "number" && legacy.providerDailySpendCapUsd > 0 && validUsd(legacy.providerDailySpendCapUsd)) {
+    merged.dailyUsd = legacy.providerDailySpendCapUsd; source = "legacy";
+  }
+  if (typeof legacy.llmDailySpendCapUsd === "number" && legacy.llmDailySpendCapUsd > 0 && validUsd(legacy.llmDailySpendCapUsd)) {
+    merged.llmDailyUsd = legacy.llmDailySpendCapUsd; source = "legacy";
+  }
+  if (Object.keys(stored).length > 0) { Object.assign(merged, stored); source = "settings"; }
+  return { limits: merged, source };
+}
+
+async function readFromStore(client: any): Promise<ResolvedProviderLimits> {
+  const base = defaultProviderLimits();
   try {
-    const stored = normalizeStoredLimits(await readRow(client, PROVIDER_LIMITS_KEY));
-    const legacyRaw = await readRow(client, "pricing");
-    const legacy = legacyRaw && typeof legacyRaw === "object" ? (legacyRaw as Record<string, unknown>) : {};
-    const merged: ProviderLimits = { ...base };
-    if (typeof legacy.providerDailySpendCapUsd === "number" && legacy.providerDailySpendCapUsd > 0 && validUsd(legacy.providerDailySpendCapUsd)) {
-      merged.dailyUsd = legacy.providerDailySpendCapUsd; source = "legacy";
-    }
-    if (typeof legacy.llmDailySpendCapUsd === "number" && legacy.llmDailySpendCapUsd > 0 && validUsd(legacy.llmDailySpendCapUsd)) {
-      merged.llmDailyUsd = legacy.llmDailySpendCapUsd; source = "legacy";
-    }
-    if (Object.keys(stored).length > 0) { Object.assign(merged, stored); source = "settings"; }
-    return { limits: merged, source };
+    return mergeLimits(await readRow(client, PROVIDER_LIMITS_KEY), await readRow(client, "pricing"));
   } catch {
     // The store is unreadable: keep working on the current constants and say so once, with nothing secret in the line.
     console.warn("[provider_limits:fallback_to_defaults]");
@@ -125,6 +130,25 @@ export async function resolveProviderLimits(client?: any, options?: { forceRefre
   const value = await readFromStore(client);
   cache = { at: now, value };
   return value;
+}
+
+/** A read that FAILS (an error answer or a thrown client) throws; a row that is simply absent is undefined. */
+async function readRowStrict(client: any, key: string): Promise<unknown | undefined> {
+  const { data, error } = await client.from("settings_private").select("value").eq("key", key).maybeSingle();
+  if (error) throw new Error("provider_limits_read_failed");
+  return data?.value !== undefined ? data.value : undefined;
+}
+
+/**
+ * DT-20261206-unified-llm-cap (D-0492, v3.1 P0 4): the limits for a decision that must FAIL CLOSED (the worker's new planning, a research approval).
+ * The same rule as `resolveProviderLimits`, read fresh every time: a settings read that fails THROWS (never the constants), a value that is simply missing
+ * keeps the usual fallback (D-0491 Q4). It neither reads nor writes the shared 30-second cache, so an error can never leave a fallback behind for anyone.
+ */
+export async function resolveProviderLimitsStrict(client: any): Promise<ResolvedProviderLimits> {
+  if (!client || typeof client.from !== "function") throw new Error("provider_limits_no_client");
+  const storedRaw = await readRowStrict(client, PROVIDER_LIMITS_KEY);
+  const legacyRaw = await readRowStrict(client, "pricing");
+  return mergeLimits(storedRaw, legacyRaw);
 }
 
 // ---- Validation (the same rules in the route and, again, in the SQL function) -----------------------------------
