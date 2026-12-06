@@ -5,6 +5,7 @@ import { foldArabicIndicDigits, foldSeparatorMarks } from "../../src/lib/arabicN
 import { numberOfToken } from "../../src/lib/agentMission/arabicNumberWords";
 import type { PlannerModel } from "./llmPlanner/planner";
 import { B2B_PLATFORMS } from "./llmPlanner/run";
+import { isOtherOperationCapability } from "../../src/lib/agentMission/capabilities/registry";
 import { deliveryRecipesOf } from "../../src/lib/agentMission/sizeWire";
 import type { SizeCard } from "./sizeEnforce";
 
@@ -253,7 +254,8 @@ export async function withCardAudit(input: { plan: PricedPlan; said: ReadonlyArr
   const size = input.size?.strict ? input.size : null;
   // D-0371 G1: strict size mode with no proven size (no A2 range, or its exact wire is not on every recipe) → the copy fails closed on a skipped and an unavailable audit
   const sizeOpen = size !== null && (!size.ask || !size.proofOf(size.ask.min, size.ask.max));
-  const company = plan.stages.some((s) => s.deliver && B2B_PLATFORMS.has(catalog.byId.get(s.endpoint_id)?.platform ?? ""));
+  // DT-20261206-realestate-news-refusal: by what the stage reads (registry operation), not by the platform key alone (company news is filed under `companies`)
+  const company = plan.stages.some((s) => { const ep = catalog.byId.get(s.endpoint_id); return s.deliver && B2B_PLATFORMS.has(ep?.platform ?? "") && !isOtherOperationCapability(ep?.capability); });
   if (!model || !company) {
     if (size && sizeOpen) { log?.("card_audit size_unproven skipped"); return { plan: sizeFailClosed(plan, size), outcome: "fixed", unbacked: 1, costUsd: 0 }; }
     return { plan, outcome: "skipped", unbacked: 0, costUsd: 0 };

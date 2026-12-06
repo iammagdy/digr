@@ -24,7 +24,7 @@ import { MISSION_PRICING_SETTING_KEY, normalizeMissionPricingSettings } from "..
 import { planningBudgetFacts, webPlanningCeilingUsd } from "../../src/lib/agentMission/planningBudget";
 import { sourceHealth, statsFromCalls } from "../../src/lib/agentMission/sourceRanking";
 import { loadRegistryArtifact, minLevelFor, routingFactsOf } from "../../src/lib/agentMission/capabilities/routingFacts";
-import { classifyNoCardEnd, noCardSentenceAr, refusalSentenceAr } from "../../src/lib/agentMission/refusal";
+import { classifyNoCardEnd, noCardSentenceAr, refusalSentenceAr, sourcesAvailableOf } from "../../src/lib/agentMission/refusal";
 import { parentCountsOf, parentsBelowShare } from "../../src/lib/agentMission/parents";
 import { unbilledLineAr } from "../../src/lib/agentMission/billableRows";
 import { planningJudge, topicVariants } from "./researchJudge";
@@ -81,7 +81,7 @@ import { modelPlanningForTests } from "../../src/lib/agentMission/testSeam";
 import { SOCIAL_NOT_OFFERED_AR } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { policyVerdict } from "../../src/lib/treg/dataPolicy";
-import { operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
+import { isOtherOperationCapability, operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
 import { namedShortfallChoiceOf } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { promiseShortfallAr, repliesShortfallAr } from "./repliesShortfall";
 import { TOPIC_OPTIONS_AR, topicMeaningOf, topicQuestionAr } from "../../src/lib/agentMission/topicMeaning";
@@ -337,11 +337,13 @@ export function needFromPlannerUnderstanding(
   const hasCompanyPhone = steps.some((s) => s.capability === "company.contacts");
   const hasCompanyStep =
     Boolean(opts.understoodCompanies) ||
-    steps.some((s) => s.parent === null && (s.platform === "companies" || s.capability.startsWith("companies.")));
+    // DT-20261206-realestate-news-refusal: a step the registry maps to another operation (company news = a news search) is not the companies' own, whatever its platform key
+    steps.some((s) => s.parent === null && (s.platform === "companies" || s.capability.startsWith("companies.")) && !isOtherOperationCapability(s.capability));
   const hasPlaceStep = steps.some((s) => s.platform === "places" || s.capability.startsWith("places."));
   const hasReviewStep = steps.some((s) => s.capability === "places.reviews" || s.capability === "apps.reviews");
   const hasAppStep = steps.some((s) => s.platform === "apps" || s.capability.startsWith("apps."));
-  const hasWebStep = steps.some((s) => s.platform === "web" || s.capability.startsWith("web."));
+  // DT-20261206-realestate-news-refusal: a step the registry maps to a web operation (a news search filed under another platform key) is a web step
+  const hasWebStep = steps.some((s) => s.platform === "web" || s.capability.startsWith("web.") || (operationOfCapability(s.capability) ?? "").startsWith("web."));
   const hasPeopleStep = steps.some((s) => s.platform === "people" || isPeopleOfCompanyStep(s));
   const understoodCount =
     opts.understoodCompanies?.expected_rows ??
@@ -1594,7 +1596,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     // NO CARD: exactly one of four honest classes, decided by code from what the planning really did (src/lib/agentMission/refusal.ts), never from the model's own words
     const planningCalls = await store.listCalls(mission.id);
-    const verdict = classifyNoCardEnd({ claim: state.finish?.kind ?? (state.finish ? "unsupported" : null), endedWithoutAnswer: !state.finish && !forceClassifyFromCalls, stop: output.error ? `${output.stop}: ${output.error}` : String(output.stop ?? ""), calls: planningCalls, ...(state.planRejections ? { planRejections: state.planRejections } : {}), ...(understoodPeople ? { peopleAsked: true, peopleEndpointIds: new Set(deps.catalog.endpoints.filter((e) => e.capability && PEOPLE_OF_COMPANY_CAPABILITIES.has(e.capability)).map((e) => e.id)) } : {}) });
+    const verdict = classifyNoCardEnd({ claim: state.finish?.kind ?? (state.finish ? "unsupported" : null), endedWithoutAnswer: !state.finish && !forceClassifyFromCalls, stop: output.error ? `${output.stop}: ${output.error}` : String(output.stop ?? ""), calls: planningCalls, ...(state.planRejections ? { planRejections: state.planRejections } : {}), ...(sourcesAvailableOf(discovery) ? { sourcesAvailable: true } : {}), ...(understoodPeople ? { peopleAsked: true, peopleEndpointIds: new Set(deps.catalog.endpoints.filter((e) => e.capability && PEOPLE_OF_COMPANY_CAPABILITIES.has(e.capability)).map((e) => e.id)) } : {}) });
     const issueCategories = state.planRejections?.lastCategories ?? [];
     const finishOrigin: "model_finish" | "code_forced_cap" | "sdk_stop" = !state.finish ? "sdk_stop" : (state.finishOrigin ?? "model_finish");
     deps.log?.(`no_card ${mission.id} class=${verdict.cls} reason=${verdict.reason} origin=${finishOrigin}${issueCategories.length ? ` issues=${issueCategories.join(",")}` : ""}`);

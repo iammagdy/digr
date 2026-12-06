@@ -123,7 +123,8 @@ const PIPELINE_OPERATION_RULES: ReadonlyArray<{ re: RegExp; operation: Operation
   { re: /^companies\.emails\.(list|role)$/, operation: "company.contacts" },
   { re: /^(google\.serp\.(maps|local)|bing\.maps\.search|tripadvisor\.search\.businesses|yelp\.business\.search|apple-maps\.places)$/, operation: "places.discover" },
   { re: /^(google\.maps\.reviews|tripadvisor\.business\.reviews|yelp\.business\.reviews|apple-maps\.reviews)$/, operation: "places.reviews" },
-  { re: /^(web\.search|google\.serp\.organic|google\.serp\.news|bing\.serp\.organic|web\.search\.news)$/, operation: "web.search" },
+  // DT-20261206-realestate-news-refusal: `companies.news` (recent news about a company OR an industry: query, industry, country and date inputs) is a news search like the others; a stage reads only the sources whose inputs accept its query (a source that needs a company domain is never eligible)
+  { re: /^(web\.search|google\.serp\.organic|google\.serp\.news|bing\.serp\.organic|web\.search\.news|companies\.news)$/, operation: "web.search" },
   { re: /^(web\.extract|web\.scrape\.structured)$/, operation: "web.read" },
   { re: /^(google-play|app-store)\.search\.apps$/, operation: "apps.discover" },
   { re: /^(google-play|app-store)\.reviews$/, operation: "apps.reviews" },
@@ -160,6 +161,16 @@ export function operationOfCapability(capability: string | null | undefined): Op
   for (const r of PIPELINE_OPERATION_RULES) if (r.re.test(c)) return r.operation;
   return null;
 }
+
+/**
+ * DT-20261206-realestate-news-refusal. The operations only the company and people path plans. A capability the registry maps to ANY OTHER operation (news search, maps, social, apps) is never that path's, whatever platform key the catalog files it under
+ * (company news is filed under the `companies` platform): `agent/src/llmPlanner/run.ts` `handsOverToB2B` and `agent/src/runMission.ts` read the capability through this, never the platform key alone. A capability with no operation stays as it was.
+ */
+export const B2B_OPERATIONS: ReadonlySet<string> = new Set(["companies.discover", "company.contacts", "company.enrich", "people.discover"]);
+export const isOtherOperationCapability = (capability: string | null | undefined): boolean => {
+  const op = operationOfCapability(capability);
+  return op !== null && !B2B_OPERATIONS.has(op);
+};
 
 const FIELD_RULES: ReadonlyArray<[OutputClass, RegExp]> = [
   ["app_ref", /^(app_?id|product_?id|bundle_?id)$/i],
