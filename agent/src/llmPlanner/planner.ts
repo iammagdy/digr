@@ -980,7 +980,11 @@ export function requestPartsAr(steps: ReadonlyArray<UnderstoodStep>, said: Reado
   const first = top[0] ?? steps[0];
   if (!first) return [];
   const parts: string[] = [[...new Set((top.length > 0 ? top : steps).map((s) => platformAr(s.platform, s.capability, said)))].join(" و")];
-  // HoCR G1 r2 fix 2 (D-0502): keep model-written topic prose internal on the public card (only code-owned platform + period parts).
+  const topic = String(first.topic ?? "").trim();
+  // the topic is shown as the customer-text check returns it: no Latin word the customer did not write, and a source they did not name replaced by «المصدر» (DT-20261118-09 S1, S2; FIX1: never the model's own text);
+  // a topic that is only that neutral word says nothing the first part has not said
+  const shown = topic && topic.length <= 60 ? customerSafe(topic, 60, said) : null;
+  if (shown !== null && shown !== PLATFORM_LABEL_FALLBACK_AR) parts.push(shown);
   const from = dayAr(first.period?.from), to = dayAr(first.period?.to);
   if (from && to) {
     if (first.period?.from !== first.period?.to || said.some((w) => w.includes(first.period!.from))) {

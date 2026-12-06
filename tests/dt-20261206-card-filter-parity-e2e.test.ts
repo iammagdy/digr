@@ -185,10 +185,21 @@ describe("HoCR fix 2 (D-0502): public card uses code-owned fields only, never mo
     }
   });
 
-  it("neutralModelFirstCard uses HEADLINE_NEUTRAL_NO_TOPIC and requestPartsAr omits model topic prose", () => {
-    const plan = neutralModelFirstCard(buildReplayPlan(true));
+  it("neutralModelFirstCard uses proper Arabic count agreement and does not mutate stage objects; requestPartsAr keeps platform, topic, and period", async () => {
+    const { customerPlanView } = await import("../src/lib/agentMission/plan");
+    const base = buildReplayPlan(true);
+    const plan = neutralModelFirstCard(base);
     expect(plan.summary_ar).toBe("جمع ١٠ منشورات");
     expect(plan.summary_ar).not.toContain("شائعة");
+    expect(plan.stages[0].card_title_ar).toBeUndefined();
+    expect(customerPlanView(plan).stages[0].title_ar).toBe("جمع ١٠ منشورات");
+
+    // 14 news items -> «جمع ١٤ خبرًا» (never «١٤ عناصر»)
+    const newsPlan: PricedPlan = {
+      ...plan,
+      stages: [{ ...plan.stages[0], planned_rows: 14, unit_noun_ar: { singular: "خبر", dual: "خبران", dualGen: "خبرين", plural: "أخبار", tamyiz: "خبرًا", feminine: false } as unknown as PricedStage["unit_noun_ar"] }],
+    };
+    expect(customerPlanView(newsPlan).stages[0].title_ar).toBe("جمع ١٤ خبرًا");
 
     const parts = requestPartsAr([
       {
@@ -200,14 +211,13 @@ describe("HoCR fix 2 (D-0502): public card uses code-owned fields only, never mo
         deliver: true,
         count: { total: 10, per_parent: null, all: false },
         source: null,
-        topic: "تغريدات بدون ردود بالإنجليزي فقط",
+        topic: "لقاح الإنفلونزا",
         search_terms: [],
         period: { from: "2026-12-01", to: "2026-12-06" },
       },
-    ], ["بدون ردود"]);
+    ], ["لقاح الإنفلونزا"]);
     expect(parts[0]).toBe("إكس");
-    expect(parts.join(" ")).not.toContain("بدون ردود");
-    expect(parts.join(" ")).not.toContain("بالإنجليزي");
+    expect(parts[1]).toBe("لقاح الإنفلونزا");
   });
 });
 

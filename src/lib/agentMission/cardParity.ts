@@ -1,8 +1,7 @@
-import { toArabicDigits } from "../arabicDigits";
 import { RAW_CHILD_ENFORCED_KINDS, RAW_ROOT_ENFORCED_KINDS } from "./enforcement";
 import { filterLineAr, isEnabled, type FilterKind, type StageFilter } from "./filters";
 import { CONDITION_NOUN_AR, applyGapNotes, fillCopy, gapLinesAr, stageLabelOf } from "./gapLines";
-import { itemNounOf } from "./itemNoun";
+import { countAr, itemNounOf, type ItemNoun } from "./itemNoun";
 import { assumptionLinesOf, type PricedPlan } from "./plan";
 import type { StageConstraint } from "./stageConstraints";
 import type { Gap } from "./toolInput";
@@ -11,12 +10,27 @@ import type { Gap } from "./toolInput";
  * DT-20261206-card-filter-parity (D-0500, PLAN v2 §C3–C4): CODE-OWNED NEUTRAL CARD AND PUBLICATION GATE BEFORE EVERY `plan_ready` WRITE.
  * Pure: no I/O.
  */
-const unitStr = (s: PricedPlan["stages"][number]): string => {
+const stageNounOf = (s: PricedPlan["stages"][number]): ItemNoun => {
   const u = (s as { unit_noun_ar?: unknown }).unit_noun_ar;
-  if (typeof u === "string") return u;
-  if (u && typeof u === "object" && "plural" in u && typeof (u as { plural?: unknown }).plural === "string") return (u as { plural: string }).plural;
-  return itemNounOf(s.title_ar).plural;
+  if (u && typeof u === "object" && "singular" in u && "plural" in u) return u as ItemNoun;
+  if (typeof u === "string" && u.trim()) return itemNounOf(u);
+  return itemNounOf(s.title_ar);
 };
+
+const unitStr = (s: PricedPlan["stages"][number]): string => stageNounOf(s).plural;
+
+/** D-0505: render-time neutral stage title with proper Arabic count agreement (e.g. «جمع ١٤ خبرًا», «جمع ١٠ شركات»). */
+export function neutralStageTitleAr(s: PricedPlan["stages"][number]): string {
+  return `جمع ${countAr(Number(s.planned_rows) || 0, stageNounOf(s))}`;
+}
+
+/** D-0505: code-owned neutral headline with proper Arabic count agreement. */
+export function neutralHeadlineAr(plan: PricedPlan): string {
+  const delivered = plan.stages.filter((s) => s.deliver);
+  const totalCount = delivered.reduce((n, s) => n + (Number(s.planned_rows) || 0), 0);
+  const first = delivered[0];
+  return first ? `جمع ${countAr(totalCount, stageNounOf(first))}` : "جمع العناصر";
+}
 
 const CLS_OF_KIND: Partial<Record<FilterKind, Gap["cls"]>> = {
   exclude_replies: "replies",
@@ -116,26 +130,10 @@ function scopedEnforcedLinesOf(
   return lines;
 }
 
-/** PLAN §C3 + HoCR fix 2 (D-0502): neutral headline (no unchecked model topic prose) + neutral delivered stage titles from Designer COPY. */
-export function neutralModelFirstCard(plan: PricedPlan, platformAr?: string): PricedPlan {
+/** PLAN §C3 + HoCR fix 2 + D-0505: neutral headline only; stage card_title_ar is computed at render time in customerPlanView so stage/money objects stay identical. */
+export function neutralModelFirstCard(plan: PricedPlan, _platformAr?: string): PricedPlan {
   if (!plan.compiled?.llm) return plan;
-  const delivered = plan.stages.filter((s) => s.deliver);
-  const totalCount = delivered.reduce((n, s) => n + (Number(s.planned_rows) || 0), 0);
-  const first = delivered[0];
-  const unit = first ? unitStr(first) : "";
-  const platform = platformAr ?? plan.compiled.platform_ar ?? "";
-  const summary_ar = fillCopy("HEADLINE_NEUTRAL_NO_TOPIC", { count: toArabicDigits(totalCount), unit, platform });
-
-  const stages = plan.stages.map((s) => {
-    if (!s.deliver) return s;
-    const stageUnit = unitStr(s);
-    return {
-      ...s,
-      card_title_ar: fillCopy("STAGE_TITLE_NEUTRAL", { count: toArabicDigits(Number(s.planned_rows) || 0), unit: stageUnit, platform }),
-    };
-  });
-
-  return { ...plan, summary_ar, stages };
+  return { ...plan, summary_ar: neutralHeadlineAr(plan) };
 }
 
 /** PLAN §C4 (a)–(f); only (b) and (e) without `compiled.llm`. */
@@ -217,15 +215,10 @@ export function cardParityIssues(plan: PricedPlan): string[] {
     if (cond.reposts && !hasFull("exclude_reposts")) issues.push("unbacked_condition_flag:reposts");
   }
 
-  // (f) model-first headline and delivered stage titles match neutral C3 code text
+  // (f) model-first headline matches neutral C3 code text (stage titles are computed at render time in customerPlanView)
   if (hasLlm) {
     const expected = neutralModelFirstCard(plan);
     if (plan.summary_ar !== expected.summary_ar) issues.push("non_neutral_headline");
-    for (let i = 0; i < plan.stages.length; i += 1) {
-      if (plan.stages[i]?.deliver && (plan.stages[i].card_title_ar ?? plan.stages[i].title_ar) !== expected.stages[i]?.card_title_ar) {
-        issues.push(`non_neutral_title:${plan.stages[i].key}`);
-      }
-    }
   }
 
   // (g) HoCR fix 2: model-written assumptions must never remain on the public card

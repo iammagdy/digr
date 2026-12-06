@@ -116,9 +116,9 @@ describe("D-8: cardParity gate, 3 publish sites, static guard, C1, C3, M1d", () 
     });
     const sealed = sealCardParity(plan);
     expect(sealed.issues).toEqual([]);
-    expect(sealed.plan.summary_ar).toBe("جمع ١٠ تغريدة");
+    expect(sealed.plan.summary_ar).toBe("جمع ١٠ تغريدات");
     expect(sealed.plan.stages[0].title_ar).toBe("تغريدات");
-    expect(customerPlanView(sealed.plan).stages[0].title_ar).toBe("جمع ١٠ تغريدة");
+    expect(customerPlanView(sealed.plan).stages[0].title_ar).toBe("جمع ١٠ تغريدات");
     expect(assumptionLinesOf(sealed.plan)).toContain("دون الردود.");
     expect(sealed.plan.notes_ar).toContain(COPY.GAP_NONE_COUNTRY);
     expect(sealed.plan.notes_ar?.some((n) => n === COPY.GAP_NONE_REPLIES)).toBe(false);
