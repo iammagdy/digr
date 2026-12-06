@@ -1,6 +1,7 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { MODEL_SONNET } from "../../../src/lib/agentMission/constants";
 import { isPeopleOfCompanyStep } from "../../../src/lib/agentMission/childSources";
+import { isOtherOperationCapability } from "../../../src/lib/agentMission/capabilities/registry";
 import { cairoDayOf } from "../../../src/lib/agentMission/cairoTime";
 import { RAW_PATH, type FundedSchedule, type Gateway, type GatewayCallResult } from "../gateway";
 import { callTregWithAsync } from "../asyncTreg";
@@ -30,8 +31,14 @@ export const LLM_PLANNER_STATE_FILE = "state/llm_planner.json";
  */
 export const B2B_PLATFORMS: ReadonlySet<string> = new Set(["companies", "people"]);
 /** Company and people research goes on to its own path: a step on a B2B platform key OR a step whose tool is a people-of-company capability (the catalog files those under «linkedin» too). */
+/**
+ * DT-20261206-realestate-news-refusal: a step belongs to the B2B path by what it DOES, not by the platform key alone: the catalog files company news (and other non-company data) under the `companies` platform, and a news step handed over was read as a company list and refused by the plan check
+ * (a live request). A step on a B2B platform whose capability the registry maps to another operation (registry.ts `isOtherOperationCapability`) stays here, with the planner that plans everything else; a capability with no operation is handed over as before.
+ */
+export const isB2BStep = (s: { platform: string; capability?: string | null }): boolean =>
+  isPeopleOfCompanyStep(s) || (B2B_PLATFORMS.has(s.platform) && !isOtherOperationCapability(s.capability));
 export const handsOverToB2B = (u: { steps: ReadonlyArray<{ platform: string; capability?: string | null }>; people_of_companies?: { asked: boolean } | null }, catalogHasPeople = false): boolean =>
-  u.steps.some((s) => B2B_PLATFORMS.has(s.platform) || isPeopleOfCompanyStep(s)) || (catalogHasPeople && u.people_of_companies?.asked === true);
+  u.steps.some(isB2BStep) || (catalogHasPeople && u.people_of_companies?.asked === true);
 /** Whether the planner plans what the model understood: not a company-and-people request, and not a request whose required answer says the people of the companies were asked while this catalog can give them (DT-20261118-08: code acts on the answer even when the model wrote no people step). */
 export function acceptOf(catalog: TregCatalog, access: AccountAccess | null): (u: Understanding) => boolean {
   const catalogHasPeople = peopleOfCompanyCapabilitiesOf(catalog, access).length > 0;
