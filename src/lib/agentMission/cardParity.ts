@@ -11,6 +11,13 @@ import type { Gap } from "./toolInput";
  * DT-20261206-card-filter-parity (D-0500, PLAN v2 §C3–C4): CODE-OWNED NEUTRAL CARD AND PUBLICATION GATE BEFORE EVERY `plan_ready` WRITE.
  * Pure: no I/O.
  */
+const unitStr = (s: PricedPlan["stages"][number]): string => {
+  const u = (s as { unit_noun_ar?: unknown }).unit_noun_ar;
+  if (typeof u === "string") return u;
+  if (u && typeof u === "object" && "plural" in u && typeof (u as { plural?: unknown }).plural === "string") return (u as { plural: string }).plural;
+  return itemNounOf(s.title_ar).plural;
+};
+
 const CLS_OF_KIND: Partial<Record<FilterKind, Gap["cls"]>> = {
   exclude_replies: "replies",
   exclude_reposts: "reposts",
@@ -44,7 +51,7 @@ export function gapsOfConstraints(
   for (const [stageKey, list] of Object.entries(constraints ?? {})) {
     const stage = stages.find((s) => s.key === stageKey);
     const isChild = stage ? stage.parent_key !== null : false;
-    const unitAr = stage ? (stage.unit_noun_ar ?? itemNounOf(stage.title_ar).plural) : "";
+    const unitAr = stage ? unitStr(stage) : "";
     for (const c of list) {
       if (c.level === "full") continue;
       const cls = CLS_OF_KIND[c.kind];
@@ -66,7 +73,7 @@ export function neutralModelFirstCard(plan: PricedPlan, platformAr?: string): Pr
   const delivered = plan.stages.filter((s) => s.deliver);
   const totalCount = delivered.reduce((n, s) => n + (Number(s.planned_rows) || 0), 0);
   const first = delivered[0];
-  const unit = first ? (first.unit_noun_ar ?? itemNounOf(first.title_ar).plural) : "";
+  const unit = first ? unitStr(first) : "";
   const platform = platformAr ?? plan.compiled.platform_ar ?? "";
   const topic = plan.compiled.llm.steps.find((s) => typeof s.topic === "string" && s.topic.trim() !== "")?.topic?.trim() ?? "";
   const summary_ar = topic
@@ -75,7 +82,7 @@ export function neutralModelFirstCard(plan: PricedPlan, platformAr?: string): Pr
 
   const stages = plan.stages.map((s) => {
     if (!s.deliver) return s;
-    const stageUnit = s.unit_noun_ar ?? itemNounOf(s.title_ar).plural;
+    const stageUnit = unitStr(s);
     return {
       ...s,
       title_ar: fillCopy("STAGE_TITLE_NEUTRAL", { count: toArabicDigits(Number(s.planned_rows) || 0), unit: stageUnit, platform }),

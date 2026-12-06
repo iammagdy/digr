@@ -207,6 +207,6 @@ describe("D-8: cardParity gate, 3 publish sites, static guard, C1, C3, M1d", () 
     );
     const after = store.missions.get(m.id)!;
     expect(after.status, String(after.error)).toBe("unserved");
-    expect(store.events.some((e) => (e.counts as Record<string, number> | null)?.card_parity_blocked > 0)).toBe(true);
+    expect(store.events.some((e) => ((e.counts as Record<string, number> | null)?.card_parity_blocked ?? 0) > 0)).toBe(true);
   });
 });

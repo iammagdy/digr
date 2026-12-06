@@ -24,20 +24,20 @@ const stageOf = (key: string, parent_key: string | null, filters: any[], cols: A
   filters,
 });
 
-const tmpStore = () => new ItemStore(createMemoryStore(), "msn_1");
+const tmpStore = () => ItemStore.open(createMemoryStore(), "msn_1");
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 
 describe("D-3: raw root place, raw child replies/period, en require_tag, and child language control", () => {
   it("T2a: raw root place filter excludes non-Egypt row", async () => {
-    const items = tmpStore();
+    const items = await tmpStore();
     const stage = stageOf("posts", null, [{ kind: "place", values: ["مصر"], places: ["EG"], fields: ["country"], level: "full" }], [
       { key: "text", title_ar: "النص" },
       { key: "country", title_ar: "الدولة" },
     ]);
     const plan = planOf([stage]);
     const r = await ingestRows(
-      { items, plan, missionId: "msn_1", addEvent: async () => undefined },
+      { items, plan, addEvent: async () => undefined },
       stage,
       [
         { id: "1", text: "منشور في القاهرة", country: "EG" },
@@ -47,11 +47,11 @@ describe("D-3: raw root place, raw child replies/period, en require_tag, and chi
     );
     expect(r.counts.accepted).toBe(1);
     expect(r.counts.excluded).toBe(1);
-    expect(items.view().acceptedRows("posts").map((x) => x.id)).toEqual(["1"]);
+    expect(items.acceptedRows("posts").map((x: any) => x.id)).toEqual(["1"]);
   });
 
   it("T2b: raw child enforces replies and period", async () => {
-    const items = tmpStore();
+    const items = await tmpStore();
     const parent = stageOf("posts", null, [], [{ key: "text", title_ar: "النص" }]);
     const child = stageOf(
       "comments",
@@ -67,9 +67,9 @@ describe("D-3: raw root place, raw child replies/period, en require_tag, and chi
       ],
     );
     const plan = planOf([parent, child]);
-    await ingestRows({ items, plan, missionId: "msn_1", addEvent: async () => undefined }, parent, [{ id: "p1", text: "parent" }], { raw: true, now: NOW, targetRows: 10 });
+    await ingestRows({ items, plan, addEvent: async () => undefined }, parent, [{ id: "p1", text: "parent" }], { raw: true, now: NOW, targetRows: 10 });
     const r = await ingestRows(
-      { items, plan, missionId: "msn_1", addEvent: async () => undefined },
+      { items, plan, addEvent: async () => undefined },
       child,
       [
         { id: "c1", parent_id: "p1", text: "ok comment", is_reply: false, created_at: "2026-12-03T10:00:00Z" },
@@ -80,11 +80,11 @@ describe("D-3: raw root place, raw child replies/period, en require_tag, and chi
     );
     expect(r.counts.accepted).toBe(1);
     expect(r.counts.excluded).toBe(2);
-    expect(items.view().acceptedRows("comments").map((x) => x.id)).toEqual(["c1"]);
+    expect(items.acceptedRows("comments").map((x: any) => x.id)).toEqual(["c1"]);
   });
 
   it("T2d: en with require_tag=true excludes French text with no tag", async () => {
-    const items = tmpStore();
+    const items = await tmpStore();
     const stage = stageOf(
       "posts",
       null,
@@ -96,7 +96,7 @@ describe("D-3: raw root place, raw child replies/period, en require_tag, and chi
     );
     const plan = planOf([stage]);
     const r = await ingestRows(
-      { items, plan, missionId: "msn_1", addEvent: async () => undefined },
+      { items, plan, addEvent: async () => undefined },
       stage,
       [
         { id: "1", text: "English text here", lang: "en" },
@@ -107,11 +107,11 @@ describe("D-3: raw root place, raw child replies/period, en require_tag, and chi
     );
     expect(r.counts.accepted).toBe(1);
     expect(r.counts.excluded).toBe(2);
-    expect(items.view().acceptedRows("posts").map((x) => x.id)).toEqual(["1"]);
+    expect(items.acceptedRows("posts").map((x: any) => x.id)).toEqual(["1"]);
   });
 
   it("control: raw child with a language filter does NOT apply it (CHILD_RAW_FILTER_KINDS)", async () => {
-    const items = tmpStore();
+    const items = await tmpStore();
     const parent = stageOf("posts", null, [], [{ key: "text", title_ar: "النص" }]);
     const child = stageOf(
       "comments",
@@ -123,9 +123,9 @@ describe("D-3: raw root place, raw child replies/period, en require_tag, and chi
       ],
     );
     const plan = planOf([parent, child]);
-    await ingestRows({ items, plan, missionId: "msn_1", addEvent: async () => undefined }, parent, [{ id: "p1", text: "parent" }], { raw: true, now: NOW, targetRows: 10 });
+    await ingestRows({ items, plan, addEvent: async () => undefined }, parent, [{ id: "p1", text: "parent" }], { raw: true, now: NOW, targetRows: 10 });
     const r = await ingestRows(
-      { items, plan, missionId: "msn_1", addEvent: async () => undefined },
+      { items, plan, addEvent: async () => undefined },
       child,
       [{ id: "c1", parent_id: "p1", text: "تعليق عربي", lang: "ar" }],
       { raw: true, now: NOW, targetRows: 10 },
