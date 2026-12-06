@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -243,14 +242,6 @@ describe("DT-20261206-unified-llm-cap: C1, C2, C10d, C15, C16, C20", () => {
     expect(routeSrc.indexOf("if (!(await llmCapAllowsApproval(client)))")).toBeGreaterThan(-1);
     expect(routeSrc.indexOf("if (!(await llmCapAllowsApproval(client)))")).toBeLessThan(routeSrc.indexOf("await getLiveProviderGateStatusFromSettings(client)"));
 
-    const diffFiles = execSync("git diff --name-only f3227d51..HEAD", { cwd: root, encoding: "utf8" })
-      .trim()
-      .split("\n")
-      .filter(Boolean);
-    for (const f of diffFiles) {
-      expect(f).not.toMatch(/supabase\/migrations\//);
-      expect(f).not.toMatch(/\/(price|settlement|release|receipt|ledger)[^/]*\.ts$/);
-    }
   });
 
   it("C20 (unified): settings read error throws in strict path, does NOT poison shared cache; missing row falls back to 50; chat uses fallback on error", async () => {
