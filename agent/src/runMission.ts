@@ -19,6 +19,7 @@ import {
 import { executionBudgetUsd, reviewBudgetUsdFor, reviewCeilingUsdFor } from "../../src/lib/agentMission/price";
 import { planUsesWithdrawnEndpoint } from "../../src/lib/agentMission/catalogPriceGuard";
 import { PLAN_CHANGED_AR } from "../../src/lib/agentMission/lifecycle";
+import { isSplitBasket, SPLIT_BASKET_END_AR } from "../../src/lib/agentMission/basketShape";
 import { MISSION_PRICING_SETTING_KEY, normalizeMissionPricingSettings } from "../../src/lib/missionPricing";
 import { planningBudgetFacts, webPlanningCeilingUsd } from "../../src/lib/agentMission/planningBudget";
 import { sourceHealth, statsFromCalls } from "../../src/lib/agentMission/sourceRanking";
@@ -682,6 +683,19 @@ async function requeue(deps: RunnerDeps, mission: MissionRecord, status: "queued
 }
 
 /** The customer's notice (in-site and e-mail); never lets a failed notice change the mission. */
+/**
+ * DT-20261206-split-two-stage-baskets (D-0483, D-0484): THE ONE GATE before every card this worker publishes. A card of two or more items where one item has a follow-up stage (or a malformed
+ * stage graph) is never shown: the run ends honestly, `plan` cleared, nothing held (basketShape.ts). True when it ended the run.
+ */
+async function splitBasketEnds(deps: RunnerDeps, mission: MissionRecord, plan: PricedPlan, base: Record<string, unknown>): Promise<boolean> {
+  if (!isSplitBasket(plan.stages)) return false;
+  deps.log?.(`split_basket ${mission.id} stages=${plan.stages.length}`);
+  await deps.store.updateMission(mission.id, { ...base, ...clear, status: "unserved", plan: null, summary_ar: SPLIT_BASKET_END_AR });
+  await deps.store.addEvent(mission.id, { kind: "result", message_ar: SPLIT_BASKET_END_AR });
+  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+  return true;
+}
+
 async function tell(deps: RunnerDeps, mission: MissionRecord, jobId: string | null, kind: MissionNoticeKind, facts: MissionNoticeFacts): Promise<void> {
   try { await deps.notify?.({ userId: mission.user_id, missionId: mission.id, jobId, kind, facts }); } catch (e) { deps.log?.(`notice_failed ${mission.id} ${String((e as Error)?.message ?? e).slice(0, 120)}`); }
 }
@@ -973,6 +987,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         let plan = await withCustomerExclusion({ plan: pickedCtx.state.proposedPlan, mission, store, settings, read: deps.readMissionExclusion });
         const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
         plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
+        if (await splitBasketEnds(deps, mission, plan, {})) return;
         await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
         await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
         return;
@@ -1073,6 +1088,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         const issue = countIssueOfPlan(plan, countProof, countCatalog, { measuredShort: plan.compiled?.by === "compiler", quantity: plan.quantity ?? null });
         if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: r.understanding, peopleWanted: planHasCompanyPeople(plan, countCatalog), proof: countProof, reason: `planner_${issue}` }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) }); return; }
       }
+      if (await splitBasketEnds(deps, mission, plan, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
       await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
@@ -1545,6 +1561,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
     // P0: what earlier missions of the conversation delivered, excluded at the customer's request: pinned on the plan (private copy + digest) before it is shown
     plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
+    if (await splitBasketEnds(deps, mission, plan, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) })) return;
     await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
     await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
     deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);

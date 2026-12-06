@@ -22,6 +22,7 @@ import { listOpenMissions, openLimitMessageAr, type OpenMissionView } from "./op
 import { excelFromCsv } from "../server/excelFromCsv";
 import { csvExportFromWorkbook, METHODOLOGY_FILE_NAME, packageCsvExport } from "../server/csvFromExcel";
 import { ADDON_MARKER_COLUMN, hasAddonMarker, withoutAddonRows } from "./addonMarker";
+import { isSplitBasket } from "./basketShape";
 
 /**
  * What a CUSTOMER does with a mission, on the server, with the service-role client and an explicit owner check on every call (a customer reaches only their own missions; the browser never
@@ -360,6 +361,8 @@ export async function approveForCustomer(client: any, input: { id: string; userI
   if (mission.status !== "plan_ready") return bad(409, "لا توجد خطة جاهزة للاعتماد.");
   // MONEY PR 7d: a review, review-fix or edit request of a DELIVERED file is a row of this table whose plan is `{ addon }`, not a mission plan. It is approved by its own function (a later task), never here: refused BEFORE anything is read or held
   if (hasAddonMarker(mission)) return bad(409, NOT_A_MISSION_AR);
+  // DT-20261206-split-two-stage-baskets (D-0484): the shape fence FIRST, before any price, cap, wallet or top-up answer (a card that may not be held is never offered a top-up)
+  if (isSplitBasket((mission.plan as PricedPlan | null)?.stages)) return bad(409, APPROVE_MESSAGES.plan_changed);
   // PR B: a social plan the compiler did not build is refused BEFORE the reserve (nothing is held, no money function is called)
   if (!modelPlanningForTests() && isStaleSocialPlan(mission.plan)) return bad(410, EXPIRED_SOCIAL_PLAN_AR);
   const snapshot: ApprovalSnapshot = {
@@ -442,6 +445,8 @@ export async function editPlanForCustomer(client: any, input: { id: string; user
   if (!r.ok) return bad(400, r.errorAr);
   // capability_discovery_v1 plans only: the customer's edit is the one change of the stored parameters allowed before approval; the record of the approved scope follows it (no record: unchanged)
   const edited = resealCapabilitySelection(r.plan);
+  // DT-20261206-split-two-stage-baskets (D-0484): an edit never saves a card that may not be held as one basket (restoring a follow-up stage beside another item)
+  if (isSplitBasket(edited.stages)) return bad(409, APPROVE_MESSAGES.plan_changed);
   const upd = await saveReadyPlan(client, mission, edited);
   if (upd.error) return bad(500, "تعذّر حفظ تعديلك.");
   if (!Array.isArray(upd.data) || upd.data.length !== 1) return staleApproval();
@@ -468,6 +473,8 @@ export async function previewPaidSourcesForCustomer(client: any, input: { id: st
 }
 
 function saveReadyPlan(client: any, mission: ApprovalSnapshot, plan: PricedPlan) {
+  // DT-20261206-split-two-stage-baskets (D-0484): the last line under every web save of a ready card (its callers refuse first)
+  if (isSplitBasket(plan.stages)) throw new Error("split_shape");
   const previous = Date.parse(mission.updated_at);
   const next = new Date(Number.isFinite(previous) ? Math.max(Date.now(), previous + 1) : Date.now()).toISOString();
   const update = client.from(MISSION_TABLE).update({
@@ -498,6 +505,7 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   if (!matchesOffer(input.offer, view.offer)) return affordabilityChanged(409);
   const { hold_cap_preview: _preview, ...selected } = candidate;
   const next = resealCapabilitySelection(selected);
+  if (isSplitBasket(next.stages)) return affordabilityChanged(409);
   const price = checkedPrice(next);
   if (!price || price.overCap || price.reservePoints !== view.offer.reservePoints
     || price.reservePoints > limit
