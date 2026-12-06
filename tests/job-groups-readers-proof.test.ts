@@ -181,7 +181,7 @@ describe("case (1) FROZEN: frozen = A, every data.json (both buckets) = B => eve
     const order = S.ops.map((o) => o.op);                                       // the charge is the LAST step: generated, uploaded, signed, then the rpc
     expect(order.indexOf("rpc")).toBeGreaterThan(order.indexOf("gen:PDF"));
     expect(order.indexOf("rpc")).toBeGreaterThan(order.indexOf("upload"));
-    expect(downloads()).toEqual([`results:${frozenPath}`]);
+    expect(downloads()).toEqual([`results:${frozenPath}`, "results:u/j/methodology-addon.pdf"]);   // D-0496: + the read-back of the saved file before the charge
   });
   it("R-5 readJobDatasetText returns exactly the frozen text A; R-6 jobHasSavedData is true; both read only the frozen copy", async () => {
     seed({ mutable: B });
@@ -302,7 +302,7 @@ describe("case (8) NOT A GROUP PART: today's behaviour is kept (the first readab
       expect(out.status).toBe(200);
       expect(gens()).toEqual([`PDF:${namesOf("O").join(",")}`]);
       expect(rpcs().length).toBe(1);
-      expect(downloads()).toEqual(["results:u/j/data.json"]);
+      expect(downloads()).toEqual(["results:u/j/data.json", "results:u/j/methodology-addon.pdf"]);   // D-0496: + the read-back of the saved file
     });
     it(`${label}: R-5 returns the text of that first data.json and R-6 is true`, async () => {
       seedOrdinary(); mutate();
@@ -345,7 +345,7 @@ describe("compiled-mission regression (PR-5 r2): a delivered, owned COMPILED MIS
     expect(out.body.downloadName).toContain(".pdf"); expect(out.body.downloadName).not.toContain("منهجية البحث -");   // the mission's own name, not the saved-data job name
     expect(S.tables).toContain("missions");
     expect(S.tables).not.toContain("job_group_parts"); expect(S.tables).not.toContain("job_group_frozen");           // NEVER queried
-    expect(downloads()).toEqual([`agent-missions:${MISSION.id}/result.xlsx`]);                                         // the workbook, and no data.json of either bucket
+    expect(downloads()).toEqual([`agent-missions:${MISSION.id}/result.xlsx`, "results:u/j/methodology-addon.pdf"]);                                         // the workbook, and no data.json of either bucket
     expect(S.ops.filter((o) => o.op === "wb:read").map((o) => o.bytes)).toEqual(["WORKBOOK-BYTES"]);
     expect(S.ops.filter((o) => o.op === "wb:render").length).toBe(1);
     expect(gens()).toEqual([]);                                                                                        // the saved-data PDF generator was not used

@@ -22,6 +22,7 @@ const world = vi.hoisted(() => ({
   removed: [] as string[],
   signed: [] as Array<{ bucket: string; path: string; download?: string }>,
   rpc: [] as Array<{ name: string; args: Record<string, unknown>; uploadsSoFar: number }>,
+  stored: {} as Record<string, Buffer>,
 }));
 
 vi.mock("../src/lib/supabase/server", () => {
@@ -42,9 +43,9 @@ vi.mock("../src/lib/supabase/server", () => {
   };
   const storage = {
     from: (bucket: string) => ({
-      download: async (path: string) => (bucket === "agent-missions" && world.xlsx ? { data: new Blob([new Uint8Array(world.xlsx)]), error: null } : { data: null, error: { message: "not found" } }),
-      upload: async (path: string, body: Buffer) => { world.uploads.push({ bucket, path, body }); return { error: null }; },
-      remove: async (paths: string[]) => { world.removed.push(...paths); return { error: null }; },
+      download: async (path: string) => (bucket === "agent-missions" && world.xlsx ? { data: new Blob([new Uint8Array(world.xlsx)]), error: null } : world.stored[`${bucket}/${path}`] ? { data: new Blob([new Uint8Array(world.stored[`${bucket}/${path}`])]), error: null } : { data: null, error: { message: "not found" } }),
+      upload: async (path: string, body: Buffer) => { world.uploads.push({ bucket, path, body }); world.stored[`${bucket}/${path}`] = Buffer.from(body); return { error: null }; },
+      remove: async (paths: string[]) => { world.removed.push(...paths); for (const p of paths) delete world.stored[`${bucket}/${p}`]; return { error: null }; },
       createSignedUrl: async (path: string, _ttl: number, o?: { download?: string }) => { world.signed.push({ bucket, path, download: o?.download }); return { data: { signedUrl: `https://signed.example/${bucket}/${path}` }, error: null }; },
     }),
   };
@@ -102,6 +103,7 @@ beforeEach(() => {
   world.removed = [];
   world.signed = [];
   world.rpc = [];
+  world.stored = {};
 });
 
 describe("the price", () => {
@@ -158,7 +160,7 @@ describe("a delivered compiled mission: one charge of 50 points, the existing le
     expect(Number(world.rpc[0].args.p_amount)).toBe(METHODOLOGY_POINTS);
   });
 
-  it("idempotent: a second purchase of the same mission charges nothing (the ledger row exists), builds the file again and the balance is unchanged", async () => {
+  it("idempotent: a second purchase of the same mission charges nothing (the ledger row exists), keeps the stored file (D-0496: no new upload while it reads back) and the balance is unchanged", async () => {
     await buy();
     world.uploads = [];
     world.rpc = [];
@@ -168,10 +170,10 @@ describe("a delivered compiled mission: one charge of 50 points, the existing le
     expect(world.rpc).toEqual([]);
     expect(world.ledger).toHaveLength(1);
     expect(world.balance).toBe(950);
-    expect(world.uploads).toHaveLength(1);
+    expect(world.uploads).toHaveLength(0);
   });
 
-  it("not enough points: nothing is charged, the saved file is removed, and the answer says so", async () => {
+  it("not enough points: nothing is charged, the saved file is kept but never served (D-0496: no failure path removes the file), and the answer says so", async () => {
     world.balance = 10;
     const res = await buy();
     const json = await res.json();
@@ -179,7 +181,8 @@ describe("a delivered compiled mission: one charge of 50 points, the existing le
     expect(json.insufficient_balance).toBe(true);
     expect(json.required).toBe(50);
     expect(world.ledger).toEqual([]);
-    expect(world.removed).toEqual([`u1/${JOB}/methodology-addon.pdf`]);
+    expect(world.removed).toEqual([]);
+    expect((await call("GET", undefined, "?file=1")).status).toBe(402);
   });
 
   it("the delivered file cannot be read: nothing is charged and nothing is saved", async () => {
