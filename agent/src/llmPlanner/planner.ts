@@ -1645,7 +1645,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   // 2-4. EVERY STEP, parents first (the model's order already is: a parent must be an earlier step)
   const built = new Map<string, BuiltStep>();
   const findings: ScoutFinding[] = [];
-  const unserved: Array<{ what_ar: string; reason_ar: string }> = [];
+  // D-0506 P0-4: each unavailable step carries its typed stage key, so the card seal can tell a disclosed step from a silently omitted one
+  const unserved: Array<{ key?: string; what_ar: string; reason_ar: string }> = [];
   const normScope = (v: string | null | undefined): string => String(v ?? "").trim().toLowerCase().replace(/^@/, "");
   const sameScopeText = (a: string | null | undefined, b: string | null | undefined): boolean => {
     const na = normScope(a);
@@ -1656,7 +1657,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const loopSteps = u.steps;
   for (const step of loopSteps) {
     const parent = step.parent ? built.get(step.parent) ?? null : null;
-    if (step.parent && !parent) { unserved.push({ what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة الخطوة التي تسبقها، فلن تُضاف هذه الخطوة ولن تُحسب في السعر." }); continue; }
+    if (step.parent && !parent) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة الخطوة التي تسبقها، فلن تُضاف هذه الخطوة ولن تُحسب في السعر." }); continue; }
     if (u.accepts_available && !step.parent && input.priorScout && input.priorScout.length > 0) {
       // r11 fix: match on structure only — platform, normalised source, and stepKey/capability/single-step.
       // Do NOT compare topic text: the model may rephrase the topic between turns (live msn_c41586cf).
@@ -1719,7 +1720,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     }
     await say(customerSafe(`نختار المصدر المناسب لجمع ${step.title_ar} من ${platformAr(step.platform, step.capability, said)} ونجرب عينة حقيقية منه.`, 200, said));
     const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, deps, cost);
-    if (candidates.length === 0) { unserved.push({ what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (candidates.length === 0) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     deps.log?.(`llm_planner_options ${step.key} ${options.map((o) => o.endpoint.id).join(",") || "none"}`);
     const trace = { empties: 0, failures: 0, uncertain: false, emptyFreeIds: new Set<string>() };
     // D-0468 (defensive): a root step whose chosen tool lists companies is never probed without the count gate's proof
@@ -1735,17 +1736,17 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // a source that answered with nothing, for every input set tried, is a finding too (the customer is asked; a tool that failed is not "nothing found")
     // (a tool that answered empty on its searches is evidence even when another option of the step failed to answer at all: live 16 Nov, the second option was refused)
     if (!got && !step.parent && trace.empties > 0 && !trace.uncertain) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: trace.empties });
-    if (!got) { unserved.push({ what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (!got) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const mapAnswer = await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got.option.endpoint, got.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
     const map = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
     // the source answered, but nothing usable came back for a top-level step (a named account that does not exist answers with a stray item): for the customer that is «nothing found», so they are asked, not told «unreadable»
     const noUsable = (): void => { if (!step.parent) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: Math.max(1, trace.empties + 1) }); };
-    if (!map) { noUsable(); unserved.push({ what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (!map) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const carry = carryFieldsOf(got.items, map);
     const card = pseudoCard(got.option.endpoint, got.listPath, map, got.items.length, carry, got.items);
     const mapCode = cardMapCode(card);
     const sampleRows = runMap(mapCode, got.page);
-    if (sampleRows.length === 0) { noUsable(); unserved.push({ what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (sampleRows.length === 0) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const sample = pageSample(sampleRows, got.checkedParams, got.chargedUsd);
     const variantSamples = new Map<Record<string, unknown>, PageSample>();
     const columns: PlanColumn[] = [...COLUMN_ORDER.filter((k) => map.fields[k] || (k === "link" && map.linkTemplate)).map((k) => ({ key: k, title_ar: COLUMN_TITLES[k] })), ...map.extra.map((e) => ({ key: e.key, title_ar: e.title_ar }))];
@@ -3731,7 +3732,7 @@ function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<No
 }
 
 /** The plan in the shape every later part already reads (the card, the price, approval, the engine, the file, settlement). */
-export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
+export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ key?: string; what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
   const stages: PricedStage[] = [];
   const notes: string[] = [];
   const constraintsByStage: Record<string, StageConstraint[]> = {};

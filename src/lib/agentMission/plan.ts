@@ -1,5 +1,6 @@
 import { PR5_COPY } from "./refusal";
 import { neutralStageTitleAr } from "./cardParity";
+import { OWN_SOURCE_LABELS, PLATFORM_AR } from "./platformLabels";
 import { getValidatedAdditions } from "../treg/blockList";
 import { sampleCellText } from "./sampleLinks";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX, AGENT_PEOPLE_PAGES_DEFAULT, AGENT_PEOPLE_PAGES_MAX, MAX_COLUMNS_PER_STAGE, MAX_PLAN_STAGES, MAX_SAMPLE_ROWS_PER_STAGE, NAMES_STEP_USD_PER_PERSON } from "./constants";
@@ -27,6 +28,7 @@ import { repliesLinesAr } from "./repliesCard";
 import { childCardTitleAr, childRuleLinesAr } from "./childItems";
 import { platformCostNotesAr } from "./platformNotes";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
+import { unsharedKindsOf } from "./conditionLayout";
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
 import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
@@ -1374,21 +1376,82 @@ export function targetStageKey(plan: Pick<PricedPlan, "stages" | "quantity">): s
   return plan.quantity?.stage_key ?? plan.stages.find((s) => s.deliver)?.key ?? null;
 }
 
+function stageEditorTitleAr(s: PricedPlan["stages"][number], plan: PricedPlan): string {
+  return plan.compiled?.llm ? neutralStageTitleAr(s) : s.title_ar;
+}
+
+function publicStageTitleAr(s: PricedPlan["stages"][number], plan: PricedPlan): string {
+  return plan.compiled?.llm ? neutralStageTitleAr(s) : (s.card_title_ar ?? childCardTitleAr(s, plan.stages));
+}
+
+function publicRequestPartsAr(plan: PricedPlan): string[] {
+  const llm = (plan.compiled as { llm?: { request_parts_ar?: unknown[]; steps?: Array<{ key?: string; platform?: string; source?: { kind?: string; value?: string } | null }> } } | undefined)?.llm;
+  if (!llm) return [];
+  // D-0506 P0-1: on model-first cards, build request_parts_ar from structured code-owned fields only (never free-text model topic prose):
+  // 1) platform from the stages that actually built the card, 2) role and source from structured fields, 3) period/language/place from enforced filters only.
+  const parts: string[] = [];
+  const steps = Array.isArray(llm.steps) ? llm.steps : [];
+  const platforms = [...new Set(plan.stages.map((s) => {
+    const st = steps.find((x) => x.key === s.key);
+    const p = st?.platform ? PLATFORM_AR[st.platform] : undefined;
+    return p ?? (typeof plan.compiled?.platform_ar === "string" && plan.compiled.platform_ar ? plan.compiled.platform_ar : undefined);
+  }).filter((x): x is string => Boolean(x)))];
+  if (platforms.length > 0) parts.push(platforms.join(" و"));
+  else if (typeof plan.compiled?.platform_ar === "string" && plan.compiled.platform_ar) parts.push(plan.compiled.platform_ar);
+
+  for (const raw of Array.isArray(llm.request_parts_ar) ? llm.request_parts_ar : []) {
+    const s = String(raw).trim();
+    if (OWN_SOURCE_LABELS.includes(s) && !parts.includes(s)) parts.push(s);
+  }
+
+  for (const s of plan.stages) {
+    const st = steps.find((x) => x.key === s.key);
+    if (st?.source?.value && st.source.kind !== "url" && !/^https?:\/\//i.test(st.source.value)) {
+      const val = String(st.source.value).trim();
+      if (val && !parts.includes(val)) parts.push(val);
+    }
+    if (s.role_preference) {
+      const roleLabel = roleDefOf(s.role_preference.role)?.pluralAr;
+      if (roleLabel && !parts.includes(roleLabel)) parts.push(roleLabel);
+    }
+  }
+
+  for (const s of plan.stages) {
+    for (const f of s.filters ?? []) {
+      if (!isEnabled(f) || f.level === "partial") continue;
+      if (f.kind === "period") {
+        const label = f.days !== undefined ? `آخر ${toArabicDigits(f.days)} يومًا` : (f.from && f.to ? `${formatIsoForCustomer(f.from)} – ${formatIsoForCustomer(f.to)}` : "");
+        if (label && !parts.includes(label)) parts.push(label);
+      } else if (f.kind === "language") {
+        const label = f.lang === "en" ? "الإنجليزية" : "العربية";
+        if (!parts.includes(label)) parts.push(label);
+      } else if (f.kind === "place" && Array.isArray(f.values) && f.values.length > 0) {
+        const label = f.values.join("، ");
+        if (!parts.includes(label)) parts.push(label);
+      }
+    }
+  }
+  return parts.slice(0, 5);
+}
+
 export function planEditorView(plan: PricedPlan): PlanEditorView {
   return {
     max_rows: AGENT_MAX_DELIVERED_ROWS,
     target_stage_key: targetStageKey(plan),
     stages: plan.stages.map((s) => {
+      const titleAr = stageEditorTitleAr(s, plan);
       // the replies stage is the comments' own (its columns are theirs, its cap is code's): the customer sees one switch on the comments stage, nothing of its own
-      if (s.replies_of !== undefined) return { key: s.key, title_ar: s.title_ar, target: s.planned_rows, columns: [], filters: [] };
+      if (s.replies_of !== undefined) return { key: s.key, title_ar: titleAr, target: s.planned_rows, columns: [], filters: [] };
       const locked = lockedColumnKeys(s);
       const hasReplies = plan.stages.some((x) => x.replies_of === s.key);
       const offReplies = plan.replies_off?.replies_of === s.key;
+      const parentStage = plan.stages.find((p) => p.key === s.parent_key);
+      const parentTitle = parentStage ? stageEditorTitleAr(parentStage, plan) : "";
       return {
-        key: s.key, title_ar: s.title_ar, target: s.planned_rows,
-        ...(hasReplies || offReplies ? { replies: { on: hasReplies, label_ar: s.parent_key === null ? `تضمين الردود على ${s.title_ar} في الملف (يدخل في السعر)` : "تضمين الردود على التعليقات في الملف (يدخل في السعر)", ...(hasReplies ? { per_comment: plan.stages.find((x) => x.replies_of === s.key)!.per_parent_rows ?? AGENT_REPLIES_PER_COMMENT_DEFAULT, per_comment_max: AGENT_REPLIES_PER_COMMENT_MAX, per_comment_label_ar: s.parent_key === null ? "عدد الردود لكل عنصر" : "عدد الردود لكل تعليق" } : {}) } } : {}),
-        ...(s.parent_key !== null && s.deliver && Number(s.pages_per_parent) >= 1 && s.role_preference ? { pages: Math.floor(Number(s.pages_per_parent)), pages_max: AGENT_PEOPLE_PAGES_MAX, pages_label_ar: `عدد صفحات البحث لكل ${itemNounOf(plan.stages.find((p) => p.key === s.parent_key)?.title_ar ?? "").singular}` } : {}),
-        ...(s.parent_key !== null && s.deliver && s.per_parent_rows ? { per_parent: s.per_parent_rows, per_parent_label_ar: `عدد «${s.title_ar}» لكل ${itemNounOf(plan.stages.find((p) => p.key === s.parent_key)?.title_ar ?? "").singular}` } : {}),
+        key: s.key, title_ar: titleAr, target: s.planned_rows,
+        ...(hasReplies || offReplies ? { replies: { on: hasReplies, label_ar: s.parent_key === null ? `تضمين الردود على ${titleAr} في الملف (يدخل في السعر)` : "تضمين الردود على التعليقات في الملف (يدخل في السعر)", ...(hasReplies ? { per_comment: plan.stages.find((x) => x.replies_of === s.key)!.per_parent_rows ?? AGENT_REPLIES_PER_COMMENT_DEFAULT, per_comment_max: AGENT_REPLIES_PER_COMMENT_MAX, per_comment_label_ar: s.parent_key === null ? "عدد الردود لكل عنصر" : "عدد الردود لكل تعليق" } : {}) } } : {}),
+        ...(s.parent_key !== null && s.deliver && Number(s.pages_per_parent) >= 1 && s.role_preference ? { pages: Math.floor(Number(s.pages_per_parent)), pages_max: AGENT_PEOPLE_PAGES_MAX, pages_label_ar: `عدد صفحات البحث لكل ${itemNounOf(parentTitle).singular}` } : {}),
+        ...(s.parent_key !== null && s.deliver && s.per_parent_rows ? { per_parent: s.per_parent_rows, per_parent_label_ar: `عدد «${titleAr}» لكل ${itemNounOf(parentTitle).singular}` } : {}),
         columns: [...s.columns.filter((c) => !isInternalColumn(c)).map((c) => ({ key: c.key, title_ar: c.title_ar, on: true, locked: locked.has(c.key) })), ...(s.hidden_columns ?? []).map((c) => ({ key: c.key, title_ar: c.title_ar, on: false, locked: false }))],
         filters: (s.filters ?? []).map((f) => ({ kind: f.kind, label_ar: filterLabelAr(f), enabled: isEnabled(f), line_ar: filterLineAr({ ...f, enabled: true }), ...(f.lang ? { lang: f.lang } : {}), ...(f.days !== undefined ? { days: f.days } : {}) })),
         // D-0458: a paid-only stage has no choice to make (no free side), so the editor shows no switch for it
@@ -1414,23 +1477,10 @@ const NEWEST_LINE = /(?:^|\s)(?:الأحدث|الاحدث|أحدث|احدث)(?:\
 const contradictedByCode = (plan: Pick<PricedPlan, "stages">, line: string): boolean =>
   (plan.stages.some((s) => s.replies_of !== undefined) && NO_REPLIES_LINE.test(line)) || (plan.stages.some((s) => s.chosen_most_engaged === true) && NEWEST_LINE.test(line));
 export function assumptionLinesOf(planIn: Pick<PricedPlan, "stages" | "assumptions_ar"> & { compiled?: PricedPlan["compiled"] }): string[] {
-  const plan = { ...planIn, assumptions_ar: (planIn.assumptions_ar ?? []).filter((line) => !contradictedByCode(planIn, line)) };
-  const mixedKinds = new Set<string>();
-  if (planIn.compiled?.constraints) {
-    const deliveredKeys = new Set(plan.stages.filter((s) => s.deliver).map((s) => s.key));
-    const levelsByKind = new Map<string, Set<string>>();
-    for (const [k, list] of Object.entries(planIn.compiled.constraints)) {
-      if (deliveredKeys.size > 0 && !deliveredKeys.has(k)) continue;
-      for (const c of list) {
-        if (c.waived) continue;
-        const set = levelsByKind.get(c.kind) ?? new Set<string>();
-        set.add(c.level);
-        levelsByKind.set(c.kind, set);
-      }
-    }
-    for (const [kind, set] of levelsByKind) if (set.size > 1) mixedKinds.add(kind);
-  }
-  const filters = plan.stages.flatMap((s) => s.filters ?? []).filter((f) => !mixedKinds.has(f.kind));
+  // D-0506 P0-3: on a model-first card an unscoped line may state only a SHARED condition (every delivered stage, full, same value: conditionLayout.ts); every other constrained kind is said per stage by the seal's scoped lines
+  const mixedKinds: Set<string> = unsharedKindsOf(planIn);
+  const plan = { ...planIn, stages: mixedKinds.size > 0 ? planIn.stages.map((s) => (s.filters ? { ...s, filters: s.filters.filter((f) => !mixedKinds.has(f.kind)) } : s)) : planIn.stages, assumptions_ar: (planIn.assumptions_ar ?? []).filter((line) => !contradictedByCode(planIn, line)) };
+  const filters = plan.stages.flatMap((s) => s.filters ?? []);
   const childOf = (s: { key: string }) => plan.stages.find((c) => c.parent_key === s.key && c.deliver) ?? plan.stages.find((c) => c.parent_key === s.key);
   if (!plan.stages.some((s) => s.parent_key !== null)) return assumptionLinesShown(plan.assumptions_ar ?? [], filters);
   const kept = (plan.assumptions_ar ?? []).filter((line) => !kindsPromisedBy(line).some((k) => k === "language" || mixedKinds.has(k)));
@@ -1530,14 +1580,20 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
     ...(plan.compiled?.by === "compiler" ? { compiled: true } : {}),
     ...(notes.length ? { notes_ar: notes } : {}),
     ...(assumptions.length ? { assumptions_ar: assumptions } : {}),
-    ...(Array.isArray((plan.compiled as any)?.llm?.request_parts_ar) && (plan.compiled as any).llm.request_parts_ar.length > 0 ? { request_parts_ar: ((plan.compiled as any).llm.request_parts_ar as unknown[]).map(String).slice(0, 5) } : {}),
+    ...(() => {
+      if (plan.compiled?.llm) {
+        const parts = publicRequestPartsAr(plan);
+        return parts.length > 0 ? { request_parts_ar: parts } : {};
+      }
+      return Array.isArray((plan.compiled as any)?.llm?.request_parts_ar) && (plan.compiled as any).llm.request_parts_ar.length > 0 ? { request_parts_ar: ((plan.compiled as any).llm.request_parts_ar as unknown[]).map(String).slice(0, 5) } : {};
+    })(),
     ...(plan.quantity ? { quantity: { requested: plan.quantity.requested, target: plan.quantity.target, stage_key: plan.quantity.stage_key } } : {}),
     ...(plan.unserved_steps && plan.unserved_steps.length > 0 ? { unserved_ar: plan.unserved_steps.map(unservedStepLineAr) } : {}),
     stages: plan.stages.map((s) => {
       const columns = s.columns.filter((c) => !isInternalColumn(c));
       const epNoun = (endpointMetadataOverlay as Record<string, any>)[s.endpoint_id]?.item_noun_ar;
       return {
-        key: s.key, title_ar: s.card_title_ar ?? (plan.compiled?.llm && s.deliver ? neutralStageTitleAr(s) : childCardTitleAr(s, plan.stages)), expected_rows: s.planned_rows, parent_key: s.parent_key, deliver: s.deliver, columns,
+        key: s.key, title_ar: publicStageTitleAr(s, plan), expected_rows: s.planned_rows, parent_key: s.parent_key, deliver: s.deliver, columns,
         // NOV 7 2026: a link is never cut (a cut permalink opened nothing); every other cell keeps its limit. `links_whole` marks a stage written under that rule (sampleLinks.ts)
         sample_rows: s.sample_rows.filter((r) => sampleRowPasses(s, r, now)).slice(0, CUSTOMER_SAMPLE_ROWS).map((r) => Object.fromEntries(columns.map((c) => [c.key, approxSampleCellAr(r, c.key) ?? sampleCellText(s.engine?.built_by === "code" ? formatSampleValueAr(r[c.key], { column: isLanguageColumn(c.title_ar, c.key) ? "language" : undefined }) : String(r[c.key] ?? ""), SAMPLE_CELL_CHARS)]))),
         links_whole: true,

@@ -219,6 +219,44 @@ describe("HoCR fix 2 (D-0502): public card uses code-owned fields only, never mo
     expect(parts[0]).toBe("إكس");
     expect(parts[1]).toBe("لقاح الإنفلونزا");
   });
+
+  it("D-0506 P0-1 MUST-PASS: model writes «بدون ردود» into topic and title with exclude: [] -> claim appears NOWHERE in plan_public, edit.stages, or request_parts_ar", async () => {
+    const { customerPlanView } = await import("../src/lib/agentMission/plan");
+    const base = buildReplayPlan(false);
+    const poisoned: PricedPlan = {
+      ...base,
+      stages: [
+        {
+          ...base.stages[0],
+          title_ar: "تغريدات بدون ردود",
+          card_title_ar: "تغريدات بدون ردود",
+        } as unknown as PricedStage,
+      ],
+      compiled: {
+        ...base.compiled!,
+        llm: {
+          ...base.compiled!.llm!,
+          request_parts_ar: ["إكس", "موضوع بدون ردود"],
+          steps: [
+            {
+              ...base.compiled!.llm!.steps[0],
+              topic: "موضوع بدون ردود",
+              exclude: [],
+            },
+          ],
+        },
+      } as PricedPlan["compiled"],
+    };
+    const sealed = sealCardParity(poisoned);
+    expect(sealed.issues).toEqual([]);
+    const pub = customerPlanView(sealed.plan);
+    const serialized = JSON.stringify(pub);
+    expect(serialized).not.toContain("بدون ردود");
+    expect(serialized).not.toContain("دون الردود");
+    expect(pub.request_parts_ar).toEqual(["إكس", "العربية", "١ ديسمبر ٢٠٢٦ – ٦ ديسمبر ٢٠٢٦"]);
+    expect(pub.stages[0].title_ar).toBe("جمع ١٠ منشورات");
+    expect(pub.edit.stages[0].title_ar).toBe("جمع ١٠ منشورات");
+  });
 });
 
 describe("HoCR fix 3 (D-0502): per-stage scoped condition and gap lines when stages differ", () => {
