@@ -127,8 +127,6 @@
         top: 0; left: 0;
         padding: 2px 7px;
         background: rgba(15, 58, 69, 0.84);
-        backdrop-filter: blur(4px);
-        -webkit-backdrop-filter: blur(4px);
         border: 1px solid rgba(200, 150, 62, 0.45);
         border-radius: 6px;
         color: #FAF8F4;
@@ -202,22 +200,39 @@
       }
 
       /* ===== Toast + activity log ===== */
-      .toast {
+      /* The toast, the loading pill and the error box live in ONE column under the header (#statusStack),
+         so they can never sit on each other or on the header. */
+      .status-stack {
         position: absolute;
-        top: 76px;
+        top: var(--stack-top, 76px);
         left: 50%;
         transform: translateX(-50%);
         z-index: 70;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        width: max-content;
+        max-width: calc(100% - 24px);
+        pointer-events: none;
+      }
+      .status-stack > .err { pointer-events: auto; }
+      .toast {
+        position: relative;
         background: var(--gold);
         color: var(--teal-deep);
-        border-radius: 999px;
+        border-radius: 18px;
         padding: 7px 20px;
         font-size: 14px;
         font-weight: 700;
-        white-space: nowrap;
-        max-width: calc(100% - 24px);
+        text-align: center;
+        max-width: 100%;
         overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
         box-shadow: 0 10px 24px rgba(15, 58, 69, .22);
         /* informational only: never swallow a tap meant for a person
            underneath, especially in the short landscape layout where
@@ -282,10 +297,14 @@
       .presets-bar button.active { background: #C8963E; color: #FFFDF8; }
       .presets-bar button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
       html[data-hatch-target="tv"] .presets-bar { display: none; }
-      @media (max-width: 1100px) {
+      @media (min-width: 1001px) and (max-width: 1100px) {
         /* lift the bar above the centred hint so they never overlap */
         .presets-bar { bottom: calc(52px + env(safe-area-inset-bottom, 0px)); }
       }
+      /* The hint is wider than the space between the camera bar and the log below 1001 px: hide it there. */
+      @media (max-width: 1000px) { .hint { display: none; } }
+      /* While a card is open the log and the hint step aside so the card never covers them. */
+      #bubble:not([hidden]) ~ .log-panel, #bubble:not([hidden]) ~ .hint { visibility: hidden; }
       @media (max-width: 820px) {
         /* hint is hidden on mobile: bar goes back to the bottom, compact */
         .presets-bar { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 3px; }
@@ -379,11 +398,7 @@
       /* ===== Loading pill: the ONE loading indicator for the whole
          office, centred below the top bar — never above a nameplate ===== */
       .loading-pill {
-        position: absolute;
-        top: 76px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 32;
+        position: relative;
         display: flex;
         align-items: center;
         gap: 8px;
@@ -461,10 +476,9 @@
       }
 
       .err {
-        position: absolute;
-        top: 76px;
-        inset-inline: 16px;
-        z-index: 90;
+        position: relative;
+        width: max-content;
+        max-width: min(640px, 100%);
         background: #9C3B2E;
         color: #fff;
         border-radius: 10px;
@@ -475,9 +489,20 @@
         white-space: pre-wrap;
         overflow-wrap: anywhere;
         overflow: auto;
-        max-height: calc(100% - 100px);
+        max-height: 40vh;
       }
       .err[hidden] { display: none; }
+      /* Keyboard / TV-remote focus ring on a desk nameplate (outline, so the plate never changes size). */
+      .desk-plate.kbd-focus {
+        background: var(--gold);
+        color: var(--teal-deep);
+        outline: 3px solid var(--gold-bright);
+        outline-offset: 2px;
+      }
+      html[data-hatch-target="tv"] .desk-plate.kbd-focus { outline-width: 4px; outline-offset: 3px; }
+      #scene:focus { outline: none; }
+      /* Low quality tier: drop the two full-screen decorative layers. */
+      html[data-office-quality="low"] .sweep, html[data-office-quality="low"] #vignette { display: none; }
 
       /* ===== TV: 960x540, inside the overscan margin, big focus ===== */
       html[data-hatch-target="tv"] body { font-size: 14px; }
@@ -493,7 +518,8 @@
       html[data-hatch-target="tv"] .speech-bubble { font-size: 14px; max-width: 210px; padding: 7px 11px 8px; }
       html[data-hatch-target="tv"] .log-panel { width: 252px; max-height: 30%; bottom: 6px; inset-inline-end: 6px; padding: 6px 9px 7px; }
       html[data-hatch-target="tv"] .log-panel li:nth-child(n+5) { display: none; }
-      html[data-hatch-target="tv"] .toast { top: 62px; font-size: 13px; }
+      html[data-hatch-target="tv"] .toast { font-size: 13px; }
+      html[data-hatch-target="tv"] .badge { font-size: 11px; padding: 2px 8px; }
       html[data-hatch-target="tv"] .hint { display: none; }
       html[data-hatch-target="tv"] .bubble button:focus-visible {
         outline: 4px solid var(--gold);
@@ -512,7 +538,16 @@
         .desk-plate { font-size: 9px; }
         .speech-bubble { font-size: 14.5px; max-width: 210px; }
         .log-panel { display: none; }
-        .toast { top: 70px; font-size: 13px; }
+        .toast { font-size: 13px; }
+      }
+      /* Narrow phones: the header is a 2 x 2 grid (never a 4-row column), badges take a full row. */
+      @media (max-width: 520px) {
+        .entrance { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 6px 12px; }
+        .entrance .spacer { display: none; }
+        .entrance .fact { gap: 6px; font-size: 13px; }
+        .entrance .fact .num, .entrance .fact .clock { font-size: 16px; }
+        .entrance .place { font-size: 16px; }
+        .entrance .badge { grid-column: 1 / -1; justify-self: start; }
       }
 
       @media (prefers-reduced-motion: reduce) {
@@ -531,8 +566,6 @@
         <div id="walknames" aria-hidden="true"></div>
         <div id="speech" aria-hidden="true"></div>
         <div class="sweep" id="sweep" aria-hidden="true"></div>
-        <div class="toast" id="toast" hidden></div>
-
         <section class="entrance" aria-label="Entrance">
           <span class="place">Diger <b>Office</b></span>
           <span class="fact">Time <span class="clock" id="clock">--:--:--</span></span>
@@ -543,8 +576,11 @@
           <span class="badge" id="connBadge" hidden>Connection lost — showing last known data</span>
         </section>
 
-        <div class="loading-pill" id="loadingPill">Loading office data…</div>
-        <div class="err" id="errBox" hidden></div>
+        <div class="status-stack" id="statusStack">
+          <div class="toast" id="toast" hidden></div>
+          <div class="loading-pill" id="loadingPill">Loading office data…</div>
+          <div class="err" id="errBox" hidden></div>
+        </div>
 
         <div class="bubble" id="bubble" hidden role="status"></div>
 
@@ -1016,14 +1052,22 @@
           if (bubble.hidden || !selectedId) return;
           var pos = deskPos[selectedId];
           if (!pos || !pos.visible) { return; }
-          var bw = bubble.offsetWidth, bh = bubble.offsetHeight;
+          var o = window.__office;
+          if (o && o.flushOverlaySizes) o.flushOverlaySizes();
+          var size = o && o.measureEl ? o.measureEl(bubble) : { w: bubble.offsetWidth, h: bubble.offsetHeight };
+          var bw = size.w, bh = size.h;
+          var vw = o && o.viewW ? o.viewW() : wrap.clientWidth;
+          var vh = o && o.viewH ? o.viewH() : wrap.clientHeight;
+          var topGuard = o && o.topGuard ? o.topGuard() : 6;
+          var bottomGuard = o && o.guardBottom ? o.guardBottom() : 6;
           var x = pos.x - bw / 2;
           var y = pos.y - pos.h - bh - 10;
-          if (y < 64) y = pos.y + pos.h + 10;
-          x = Math.max(6, Math.min(x, wrap.clientWidth - bw - 6));
-          y = Math.max(6, Math.min(y, wrap.clientHeight - bh - 6));
-          bubble.style.left = x + "px";
-          bubble.style.top = y + "px";
+          if (y < Math.max(64, topGuard)) y = pos.y + pos.h + 10;
+          x = Math.max(6, Math.min(x, vw - bw - 6));
+          y = Math.max(topGuard, Math.min(y, vh - bh - bottomGuard));
+          var left = x + "px", top = y + "px";
+          if (bubble.style.left !== left) bubble.style.left = left;
+          if (bubble.style.top !== top) bubble.style.top = top;
         }
         function selectPerson(p) {
           /* Clicking a SLEEPING person wakes them: jolt, speech bubble,
@@ -1042,6 +1086,7 @@
           selectedId = p.name;
           syncSelection();
           fillBubble(p);
+          toastEl.hidden = true;
           bubble.hidden = false;
           positionBubble();
         }
@@ -1050,9 +1095,6 @@
           selectedId = null;
           syncSelection();
         }
-        document.addEventListener("keydown", function (e) {
-          if (e.key === "Escape") { closeBubble(); trackedName = null; }
-        });
 
         /* ===== Clock (Africa/Cairo), kept apart from the working count ===== */
         var clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
@@ -1099,13 +1141,79 @@
         /* Meetings are autonomous now — the routine team meeting and
            the CTO 1-on-1s run themselves in the 3D layer below. */
 
-        /* ===== TV D-pad: spatial arrow navigation ===== */
-        document.addEventListener("keydown", function (e) {
-          var dirs = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
-          var d = dirs[e.key];
-          if (!d) return;
+        /* ===== Keyboard and TV remote begin (DT-20261207-office-smooth) =====
+           Arrows move a visible focus ring between the 12 people (a class on
+           the desk nameplate). At the edge, Left/Right turn the camera and
+           Up/Down tilt it. OK / Enter / Space opens the card (a sleeping
+           person is woken first, exactly like a click). Back / Escape closes
+           the card. While a card button has focus the arrows move between the
+           card's buttons. PageDown / PageUp (ChannelDown / ChannelUp) step to
+           the next / previous person in reading order, Home resets the view,
+           + and - zoom. ===== */
+        var plateAnchors = {};            // name -> { x, y, visible }: desk nameplate anchor on screen, written by the 3D layer
+        var kbdFocusName = null;
+        var BACK_KEYS = ["Escape", "BrowserBack", "GoBack", "XF86Back"];
+        var OK_KEYS = ["Enter", " ", "Select", "OK"];
+        function kbdIsBack(e) { return BACK_KEYS.indexOf(e.key) >= 0 || e.keyCode === 10009 || e.keyCode === 461; }
+        function kbdIsOk(e) { return OK_KEYS.indexOf(e.key) >= 0 || e.keyCode === 13 || e.keyCode === 32; }
+        function kbdSetFocus(name) {
+          if (kbdFocusName && plateEls[kbdFocusName]) plateEls[kbdFocusName].classList.remove("kbd-focus");
+          kbdFocusName = name;
+          if (name && plateEls[name]) plateEls[name].classList.add("kbd-focus");
+        }
+        function kbdVisibleNames() {
+          return PEOPLE.map(function (p) { return p.name; }).filter(function (n) { var a = plateAnchors[n]; return a && a.visible; });
+        }
+        /* next name from `from` in direction (dx, dy), or null at the edge */
+        function kbdPick(anchors, names, from, dx, dy) {
+          var f = anchors[from];
+          if (!f) return null;
+          var best = null, bestScore = Infinity;
+          names.forEach(function (n) {
+            if (n === from) return;
+            var a = anchors[n];
+            var along = dx !== 0 ? (a.x - f.x) * dx : (a.y - f.y) * dy;
+            var cross = Math.abs(dx !== 0 ? (a.y - f.y) : (a.x - f.x));
+            if (along <= 4) return;
+            var score = along + cross * 2.2;
+            if (score < bestScore) { bestScore = score; best = n; }
+          });
+          return best;
+        }
+        function kbdCentreName(anchors, names, w, h) {
+          var best = null, bestD = Infinity;
+          names.forEach(function (n) {
+            var d = Math.hypot(anchors[n].x - w / 2, anchors[n].y - h / 2);
+            if (d < bestD) { bestD = d; best = n; }
+          });
+          return best;
+        }
+        function kbdReadingOrder(anchors, names) {
+          return names.slice().sort(function (a, b) {
+            var ra = Math.round(anchors[a].y / 30), rb = Math.round(anchors[b].y / 30);
+            return ra !== rb ? ra - rb : anchors[a].x - anchors[b].x;
+          });
+        }
+        function kbdArrow(dx, dy) {
+          var names = kbdVisibleNames();
+          if (!names.length) return;
+          if (!kbdFocusName || names.indexOf(kbdFocusName) < 0) {
+            kbdSetFocus(kbdCentreName(plateAnchors, names, wrap.clientWidth, wrap.clientHeight));
+            return;
+          }
+          var next = kbdPick(plateAnchors, names, kbdFocusName, dx, dy);
+          if (next) { kbdSetFocus(next); return; }
+          if (window.__office3d && window.__office3d.nudgeView) window.__office3d.nudgeView(-dx * 0.16, dy * 0.07);
+        }
+        function kbdStep(delta) {
+          var names = kbdVisibleNames();
+          if (!names.length) return;
+          var order = kbdReadingOrder(plateAnchors, names);
+          var i = order.indexOf(kbdFocusName);
+          kbdSetFocus(order[i < 0 ? 0 : (i + delta + order.length) % order.length]);
+        }
+        function moveButtonFocus(e, d) {
           var cur = document.activeElement;
-          if (!cur || cur === document.body || cur.tagName === "INPUT") return;
           var items = Array.prototype.slice.call(document.querySelectorAll("button, input"))
             .filter(function (el) { return el.offsetParent !== null; });
           var cr = cur.getBoundingClientRect();
@@ -1123,11 +1231,55 @@
             if (score < bestScore) { bestScore = score; best = el; }
           });
           if (best) { e.preventDefault(); best.focus(); }
+        }
+        document.addEventListener("keydown", function (e) {
+          if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+          var active = document.activeElement;
+          var tag = active ? active.tagName : "";
+          if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+          var o3 = window.__office3d;
+          if (kbdIsBack(e)) {
+            var wasOpen = !bubble.hidden;
+            var was = selectedId;
+            if (wasOpen) {
+              e.preventDefault();
+              closeBubble();
+              if (was) kbdSetFocus(was);
+              var sceneEl = document.getElementById("scene");
+              if (sceneEl) sceneEl.focus({ preventScroll: true });
+            }
+            if (trackedName) { trackedName = null; if (!wasOpen) e.preventDefault(); }
+            return;
+          }
+          var d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+          var onButton = active && active !== document.body && (tag === "BUTTON" || bubble.contains(active));
+          if (onButton) { if (d) moveButtonFocus(e, d); return; }
+          if (d) { e.preventDefault(); kbdArrow(d[0], d[1]); return; }
+          if (kbdIsOk(e)) {
+            if (!kbdFocusName) return;
+            var person = PEOPLE.filter(function (p) { return p.name === kbdFocusName; })[0];
+            if (!person) return;
+            e.preventDefault();
+            selectPerson(person);
+            if (!bubble.hidden) {
+              var first = bubble.querySelector(".b-actions button");
+              if (first) first.focus({ preventScroll: true });
+            }
+            return;
+          }
+          if (e.key === "PageDown" || e.key === "ChannelDown") { e.preventDefault(); kbdStep(1); return; }
+          if (e.key === "PageUp" || e.key === "ChannelUp") { e.preventDefault(); kbdStep(-1); return; }
+          if (e.key === "Home" && o3 && o3.goHome) { e.preventDefault(); o3.goHome(); return; }
+          if ((e.key === "+" || e.key === "=") && o3 && o3.zoomBy) { e.preventDefault(); o3.zoomBy(0.88); return; }
+          if ((e.key === "-" || e.key === "_") && o3 && o3.zoomBy) { e.preventDefault(); o3.zoomBy(1.14); return; }
         });
+        document.addEventListener("pointerdown", function () { kbdSetFocus(null); });
+        /* ===== Keyboard and TV remote end ===== */
 
         /* ===== Living-office ticker: status pills refresh every couple
            of seconds (drinking countdowns, wake windows, feed changes) ===== */
         setInterval(function () {
+          if (window.__office && window.__office.invalidateViewport) window.__office.invalidateViewport();
           syncLabelStates();
           if (selectedId && !bubble.hidden) {
             var p2 = PEOPLE.filter(function (x) { return x.name === selectedId; })[0];
@@ -1175,6 +1327,7 @@
           speechEls: speechEls,
           sim: sim,
           wrap: wrap,
+          plateAnchors: plateAnchors,
           selectPerson: selectPerson,
           closeBubble: closeBubble,
           positionBubble: positionBubble,
@@ -1211,12 +1364,92 @@
         var wrap = O.wrap;
         var container = document.getElementById("scene");
 
+        /* ===== quality governor begin (DT-20261207-office-smooth) =====
+           Three tiers. "high" is exactly the old fixed look. The page starts
+           on "high" on a normal desktop, and on "low" on a TV, on a software
+           renderer, on a low-memory device, or when the address asks for it
+           (#office_quality=low). It only ever steps DOWN, one tier at a time,
+           when the measured frame time stays high. Antialiasing can only be
+           chosen when the renderer is created, so it is a start-up choice;
+           pixel ratio, shadow cost and frame rate change live. */
+        var QUALITY_TIERS = [
+          { name: "high",   dprMax: 1.5, pixelBudget: 0,       shadowSize: 1024, shadowEvery: 1, idleFps: 0,  activeFps: 0,  walkerShadow: true  },
+          { name: "medium", dprMax: 1,   pixelBudget: 2100000, shadowSize: 1024, shadowEvery: 3, idleFps: 30, activeFps: 0,  walkerShadow: true  },
+          { name: "low",    dprMax: 1,   pixelBudget: 1000000, shadowSize: 512,  shadowEvery: 4, idleFps: 30, activeFps: 30, walkerShadow: false }
+        ];
+        function pickStartTier(env) {
+          for (var i = 0; i < QUALITY_TIERS.length; i++) {
+            if (QUALITY_TIERS[i].name === env.forced) return i;
+          }
+          if (env.tv || env.software) return 2;
+          if (env.deviceMemory && env.deviceMemory <= 2) return 2;
+          return 0;
+        }
+        /* step(ts, rendered) is called on EVERY animation frame (also the
+           ones the frame cap skips) with the frame timestamp in ms. It returns
+           the new tier index when the average gap between frames stayed above
+           the limit for a whole 2 s window, else -1. */
+        function createQualityGovernor(startIndex, nowMs) {
+          var g = {
+            index: startIndex, hold: true, locked: false, lastTs: 0, winStart: 0, sum: 0, n: 0, floorMs: 0, warmUntil: nowMs + 3000,
+            step: function (ts, rendered) {
+              var d = g.lastTs ? ts - g.lastTs : 0;
+              g.lastTs = ts;
+              if (d <= 0 || d > 1000) { g.winStart = 0; return -1; }
+              if (g.hold || g.locked || ts < g.warmUntil) { g.winStart = 0; return -1; }
+              if (!rendered && (g.floorMs === 0 || d < g.floorMs)) g.floorMs = d;
+              if (!g.winStart) { g.winStart = ts; g.sum = 0; g.n = 0; return -1; }
+              g.sum += Math.min(d, 100);
+              g.n++;
+              if (ts - g.winStart < 2000) return -1;
+              var avg = g.sum / g.n;
+              var refresh = Math.min(34, Math.max(8, g.floorMs || 16.7));
+              var limit = Math.max(22, refresh * 1.3);
+              g.winStart = 0; g.floorMs = 0;
+              if (avg > limit && g.index < QUALITY_TIERS.length - 1) {
+                g.index++;
+                g.warmUntil = ts + 2500;
+                return g.index;
+              }
+              return -1;
+            }
+          };
+          return g;
+        }
+        /* ===== quality governor end ===== */
+        var qualityParams = new URLSearchParams(location.hash.slice(1));
+        var qualityEnv = {
+          forced: String(qualityParams.get("office_quality") || "").toLowerCase(),
+          tv: document.documentElement.dataset.hatchTarget === "tv",
+          software: false,
+          deviceMemory: Number(navigator.deviceMemory) || 0
+        };
+        var qualityIndex = pickStartTier(qualityEnv);
+        var tier = QUALITY_TIERS[qualityIndex];
         function getRenderPixelRatio() {
           if (window.matchMedia && window.matchMedia("(max-width: 767px)").matches) return 1;
-          return Math.min(window.devicePixelRatio || 1, 1.5);
+          var ratio = Math.min(window.devicePixelRatio || 1, tier.dprMax);
+          if (tier.pixelBudget) {
+            var cssPixels = Math.max(1, (wrap.clientWidth || 1) * (wrap.clientHeight || 1));
+            ratio = Math.max(0.35, Math.min(ratio, Math.sqrt(tier.pixelBudget / cssPixels)));
+          }
+          return ratio;
         }
-        var renderer = new THREE.WebGLRenderer({ antialias: true });
+        var renderer = new THREE.WebGLRenderer({ antialias: qualityIndex < 2 });
         renderer.setPixelRatio(getRenderPixelRatio());
+        try {
+          var gpuInfo = renderer.getContext().getExtension("WEBGL_debug_renderer_info");
+          var gpuName = gpuInfo ? String(renderer.getContext().getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL)) : "";
+          if (/swiftshader|llvmpipe|software|basic render/i.test(gpuName) && !qualityEnv.forced && qualityIndex < 2) {
+            qualityEnv.software = true;
+            qualityIndex = pickStartTier(qualityEnv);
+            tier = QUALITY_TIERS[qualityIndex];
+            renderer.setPixelRatio(getRenderPixelRatio());
+          }
+        } catch (gpuErr) { /* no renderer info: keep the chosen tier */ }
+        var governor = createQualityGovernor(qualityIndex, performance.now());
+        governor.locked = !!qualityEnv.forced;   /* a tier asked for in the address stays put */
+        window.setTimeout(function () { governor.hold = false; }, 60000);
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2302,6 +2535,7 @@
               var loaded = glbChars[person.name];
               return loaded && loaded.seated && loaded.walker;
             })) fitCameraToPeople();
+            if (O.onModelBuilt) O.onModelBuilt(p, slot, holder);
           };
           var entry = glbGetModel(url);
           if (entry.gltf) build(entry.gltf);
@@ -3307,7 +3541,10 @@
         el.addEventListener("pointercancel", endPointer);
         el.addEventListener("wheel", function (e) {
           e.preventDefault();
-          goal.radius = Math.max(17, Math.min(Math.max(74, home.radius), goal.radius * (1 + e.deltaY * 0.0011)));
+          /* wheel lines (Firefox mouse) and trackpad pinch (ctrl + wheel) become pixel-like steps; one notch stays at most 120 */
+          var wheelStep = e.deltaY * (e.deltaMode === 1 ? 33 : (e.deltaMode === 2 ? 400 : 1)) * (e.ctrlKey ? 8 : 1);
+          wheelStep = Math.max(-120, Math.min(120, wheelStep));
+          goal.radius = Math.max(17, Math.min(Math.max(74, home.radius), goal.radius * (1 + wheelStep * 0.0011)));
         }, { passive: false });
         el.addEventListener("dblclick", function () { goal = { theta: home.theta, phi: home.phi, radius: home.radius, tx: home.tx, ty: home.ty, tz: home.tz }; });
 
@@ -3410,7 +3647,7 @@
         function projectTo(x, y, z) {
           v3.set(x, y, z).project(camera);
           if (v3.z > 1) return null;
-          return { x: (v3.x * 0.5 + 0.5) * wrap.clientWidth, y: (-v3.y * 0.5 + 0.5) * wrap.clientHeight };
+          return { x: (v3.x * 0.5 + 0.5) * (viewW || wrap.clientWidth), y: (-v3.y * 0.5 + 0.5) * (viewH || wrap.clientHeight) };
         }
         function headAnchor(p) {
           /* person sits at local (0, head ~2.05, -1.08) inside the desk group */
@@ -3665,11 +3902,73 @@
         var layoutDirty = true;
         var lastLayoutCamera = null;
         var lastLayoutPeople = null;
-        function layoutOverlays() {
-          var W = wrap.clientWidth, H = wrap.clientHeight;
-          var wrapRect = wrap.getBoundingClientRect();
+        /* ----- cached sizes: the per-frame overlay pass never reads layout.
+           Viewport size + header bottom are measured on resize; each
+           overlay's box is measured once and kept until its text or class
+           changes (MutationObserver) or the viewport/fonts change. ----- */
+        var sizeCache = new Map();
+        var sizeObserver = null;
+        var viewW = 0, viewH = 0, headerBottom = 70, guardBottom = 6, stackBottom = 0, viewDirty = true;
+        function flushOverlaySizes() {
+          if (!sizeObserver) { sizeCache.clear(); return; }
+          if (sizeObserver.takeRecords().length) sizeCache.clear();
+        }
+        function measureEl(el) {
+          var c = sizeCache.get(el);
+          if (!c) {
+            c = { w: el.offsetWidth, h: el.offsetHeight };
+            if (c.w && c.h) sizeCache.set(el, c);
+          }
+          return c;
+        }
+        function measureViewport() {
+          viewW = wrap.clientWidth;
+          viewH = wrap.clientHeight;
           var barEl = document.querySelector(".entrance");
-          var minTop = barEl ? Math.max(30, barEl.getBoundingClientRect().bottom - wrapRect.top + 4) : 70;
+          var wrapTop = wrap.getBoundingClientRect().top;
+          headerBottom = barEl ? Math.max(30, barEl.getBoundingClientRect().bottom - wrapTop + 4) : 70;
+          var barPresets = document.querySelector(".presets-bar");
+          guardBottom = barPresets && barPresets.offsetWidth ? Math.max(6, viewH - (barPresets.getBoundingClientRect().top - wrapTop) + 6) : 6;
+          wrap.style.setProperty("--stack-top", (headerBottom + 4) + "px");
+          var stackNode = document.getElementById("statusStack");
+          stackBottom = stackNode && stackNode.offsetHeight > 0 ? stackNode.getBoundingClientRect().bottom - wrapTop + 6 : 0;
+          sizeCache.clear();
+          viewDirty = false;
+        }
+        function invalidateViewport() { viewDirty = true; layoutDirty = true; }
+        (function observeOverlaySizes() {
+          if (window.MutationObserver) {
+            sizeObserver = new window.MutationObserver(function () { sizeCache.clear(); });
+            ["tags", "plates", "labels", "walknames", "speech", "bubble"].forEach(function (id) {
+              var node = document.getElementById(id);
+              if (node) sizeObserver.observe(node, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"] });
+            });
+          }
+          var stackEl = document.getElementById("statusStack");
+          if (stackEl && window.MutationObserver) {
+            new window.MutationObserver(invalidateViewport).observe(stackEl, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden", "class"] });
+          }
+          if (window.ResizeObserver) {
+            var ro = new window.ResizeObserver(invalidateViewport);
+            ro.observe(wrap);
+            var barNode = document.querySelector(".entrance");
+            if (barNode) ro.observe(barNode);
+          }
+          if (document.fonts && document.fonts.ready) document.fonts.ready.then(invalidateViewport);
+        })();
+        O.measureEl = measureEl;
+        O.viewW = function () { return viewW || wrap.clientWidth; };
+        O.viewH = function () { return viewH || wrap.clientHeight; };
+        O.headerBottom = function () { return headerBottom; };
+        O.guardBottom = function () { return guardBottom; };
+        O.topGuard = function () { return Math.max(headerBottom, stackBottom) + 2; };
+        O.invalidateViewport = invalidateViewport;
+        O.flushOverlaySizes = flushOverlaySizes;
+        function layoutOverlays() {
+          flushOverlaySizes();
+          if (viewDirty) measureViewport();
+          var W = viewW, H = viewH;
+          var minTop = headerBottom;
           /* Snap (no slew) when the short-viewport mode or the roster changes. */
           var shortMode = H <= 500;
           if (shortMode !== lastOverlayShortMode) {
@@ -3686,7 +3985,8 @@
              transform is written — so the pass works off real boxes. */
           function addRect(el, kind, name, ax, ay) {
             if (!el || el.style.display === "none") return;
-            var w = el.offsetWidth, h = el.offsetHeight;
+            var box = measureEl(el);
+            var w = box.w, h = box.h;
             if (!w || !h) return;
             rects.push({ el: el, kind: kind, name: name, ax: ax, ay: ay, cx: ax, cy: ay, w: w, h: h });
           }
@@ -3696,7 +3996,9 @@
             if (plate) {
               var fa = deskFrontAnchor(p);
               var ps = projectTo(fa.x, 0.72, fa.z);
-              if (!ps || ps.x < -60 || ps.x > W + 60 || ps.y < -20 || ps.y > H + 20) plate.style.display = "none";
+              var psHidden = !ps || ps.x < -60 || ps.x > W + 60 || ps.y < -20 || ps.y > H + 20;
+              O.plateAnchors[p.name] = { x: ps ? ps.x : 0, y: ps ? ps.y : 0, visible: !psHidden };
+              if (psHidden) plate.style.display = "none";
               else {
                 plate.style.display = "";
                 addRect(plate, "plate", p.name, ps.x, ps.y + (PLATE_DY[p.name] || 0));
@@ -3722,13 +4024,13 @@
                 var fs = projectTo(ap.fx, 0.05, ap.fz);
                 if (fs) {
                   wn.style.display = "";
-                  addRect(wn, "walk", p.name, fs.x, fs.y + 10 + wn.offsetHeight / 2);
+                  addRect(wn, "walk", p.name, fs.x, fs.y + 10 + measureEl(wn).h / 2);
                 } else wn.style.display = "none";
               } else wn.style.display = "none";
             }
             /* speech bubble floats above the status pill while visible */
             if (sb && sb.style.display !== "none") {
-              addRect(sb, "speech", p.name, s.x, s.y - 44 - sb.offsetHeight / 2);
+              addRect(sb, "speech", p.name, s.x, s.y - 44 - measureEl(sb).h / 2);
             }
             if (!lbl) return;
             /* While the feed is loading there is no status pill at all:
@@ -3740,20 +4042,24 @@
               return;
             }
             lbl.style.display = "";
-            addRect(lbl, "pill", p.name, s.x, s.y - 9 - lbl.offsetHeight / 2);
+            addRect(lbl, "pill", p.name, s.x, s.y - 9 - measureEl(lbl).h / 2);
           });
           O.ROOM_TAGS.forEach(function (t) {
             var tag = O.tagEls[t.id];
             if (!tag) return;
             var s = projectTo(t.pos[0], 0.15, t.pos[1]);
-            if (!s) { tag.style.display = "none"; return; }
+            if (!s || s.x < 0 || s.x > W || s.y < 0 || s.y > H) { tag.style.display = "none"; return; }
             tag.style.display = "";
-            addRect(tag, "tag", t.title, s.x, s.y + tag.offsetHeight / 2);
+            addRect(tag, "tag", t.title, s.x, s.y + measureEl(tag).h / 2);
           });
           /* Relax all visible overlays together; leashes bound every move. */
           relaxOverlays(rects, W, H, minTop);
           rects.forEach(function (r) {
-            r.el.style.transform = "translate(" + r.cx.toFixed(1) + "px," + r.cy.toFixed(1) + "px) translate(-50%,-50%)";
+            /* hard clamp: a label whose anchor is near an edge slides along it instead of being cut off */
+            r.cx = Math.max(r.w / 2 + 2, Math.min(W - r.w / 2 - 2, r.cx));
+            r.cy = Math.max(minTop + r.h / 2, Math.min(H - r.h / 2 - 2, r.cy));
+            var tr = "translate(" + r.cx.toFixed(1) + "px," + r.cy.toFixed(1) + "px) translate(-50%,-50%)";
+            if (r.el.__tr !== tr) { r.el.__tr = tr; r.el.style.transform = tr; }
           });
           O.positionBubble();
           layoutDirty = false;
@@ -3798,6 +4104,7 @@
           if (!w || !h) return;
           renderer.setPixelRatio(getRenderPixelRatio());
           renderer.setSize(w, h, false);
+          measureViewport();
           camera.aspect = w / h;
           camera.updateProjectionMatrix();
           fitCameraToPeople();
@@ -3839,6 +4146,37 @@
            updated by the UI layer, which owns their DOM) ----- */
         scene.updateMatrixWorld(true);
         applyOfficeShadowPolicy(scene);
+        function muteWalkerShadows() {
+          Object.keys(walkers).forEach(function (name) {
+            walkers[name].group.traverse(function (o) { if (o.isMesh) o.castShadow = false; });
+          });
+        }
+        function applyQualityTier(index) {
+          qualityIndex = index;
+          tier = QUALITY_TIERS[index];
+          if (key.shadow.mapSize.x !== tier.shadowSize) {
+            key.shadow.mapSize.set(tier.shadowSize, tier.shadowSize);
+            if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
+          }
+          renderer.shadowMap.autoUpdate = tier.shadowEvery === 1;
+          renderer.shadowMap.needsUpdate = true;
+          shadowTick = 0;
+          if (!tier.walkerShadow) muteWalkerShadows();
+          document.documentElement.dataset.officeQuality = tier.name;
+          window.__officeQuality = tier.name;
+          renderer.setPixelRatio(getRenderPixelRatio());
+          renderer.setSize(wrap.clientWidth, wrap.clientHeight, false);
+          layoutDirty = true;
+        }
+        applyQualityTier(qualityIndex);
+        O.onModelBuilt = function (person, slot, holder) {
+          if (slot !== "seated" && !tier.walkerShadow) holder.traverse(function (o) { if (o.isMesh) o.castShadow = false; });
+          var all = O.PEOPLE.every(function (q) {
+            var loaded = glbChars[q.name];
+            return loaded && loaded.seated && loaded.walker;
+          });
+          if (all) { governor.hold = false; governor.warmUntil = performance.now() + 3000; }
+        };
         window.__office3d = {
           camera: camera,
           scene: scene,
@@ -3883,6 +4221,16 @@
             goal.tx = Math.max(-11, Math.min(11, ap.fx));
             goal.tz = Math.max(-9, Math.min(9, ap.fz));
             goal.radius = Math.max(19, Math.min(goal.radius, 24));
+          },
+          nudgeView: function (dTheta, dPhi) {
+            goal.theta += dTheta;
+            goal.phi = Math.max(0.5, Math.min(1.25, goal.phi + dPhi));
+          },
+          zoomBy: function (factor) {
+            goal.radius = Math.max(17, Math.min(Math.max(74, home.radius), goal.radius * factor));
+          },
+          goHome: function () {
+            goal = { theta: home.theta, phi: home.phi, radius: home.radius, tx: home.tx, ty: home.ty, tz: home.tz };
           }
         };
         applyLightScene();
@@ -3915,11 +4263,50 @@
         function scheduleFrame() {
           if (document.hidden || frameScheduled) return;
           frameScheduled = true;
-          requestAnimationFrame(frame);
+          var gen = frameGen;
+          requestAnimationFrame(function (ts) { if (gen === frameGen) frame(ts); });
         }
-        function frame() {
+        var MAX_CATCHUP_STEPS = 3;
+        var frameGen = 0;
+        var lastFrameAt = 0;
+        var lastRenderAt = 0;
+        var shadowTick = 0;
+        var ctxLost = false;
+        function restartFrameLoop() {
+          frameGen++;
+          frameScheduled = false;
+          lastRenderAt = 0;
+          governor.lastTs = 0;
+          animationClock.getDelta();
+          layoutDirty = true;
+          scheduleFrame();
+        }
+        function watchdogTick() {
+          if (document.hidden) return;
+          if (performance.now() - lastFrameAt > 2500) restartFrameLoop();
+        }
+        function isInteracting() {
+          if (pointers.size > 0) return true;
+          return Math.abs(goal.theta - cur.theta) > 0.0015 || Math.abs(goal.phi - cur.phi) > 0.0015 ||
+            Math.abs(goal.radius - cur.radius) > 0.02 || Math.abs(goal.tx - cur.tx) > 0.01 || Math.abs(goal.tz - cur.tz) > 0.01;
+        }
+        function renderWanted(nowMs) {
+          var cap = isInteracting() ? tier.activeFps : tier.idleFps;
+          if (!cap) return true;
+          return nowMs - lastRenderAt >= 1000 / cap - 2;
+        }
+        function frame(ts) {
           frameScheduled = false;
           if (document.hidden) return;
+          var nowMs = typeof ts === "number" ? ts : performance.now();
+          lastFrameAt = nowMs;
+          var wanted = !ctxLost && renderWanted(nowMs);
+          var stepTo = governor.step(nowMs, wanted);
+          if (stepTo >= 0) {
+            try { applyQualityTier(stepTo); } catch (tierErr) { reportFrameError(tierErr); }
+          }
+          if (!wanted) { scheduleFrame(); return; }
+          lastRenderAt = nowMs;
           try {
             frameNo++;
             var rawDt = Math.max(0.001, animationClock.getDelta());
@@ -3928,7 +4315,7 @@
             if (rawDt > 0.25) rawDt = 0.25;
 
             subAcc += rawDt;
-            var maxSteps = 8;
+            var maxSteps = MAX_CATCHUP_STEPS;
             while (subAcc >= SUB_DT && maxSteps > 0) {
               updateLife(SUB_DT, t);
               subAcc -= SUB_DT;
@@ -3939,16 +4326,24 @@
 
             updateMonitorGlow();
             glbTick(rawDt);
+          } catch (err) {
+            reportFrameError(err);
+          }
+          try {
             var tracked = O.getTracked ? O.getTracked() : null;
-            if (tracked && activePos[tracked]) {
-              goal.tx += (Math.max(-11, Math.min(11, activePos[tracked].fx)) - goal.tx) * 0.08;
-              goal.tz += (Math.max(-9, Math.min(9, activePos[tracked].fz)) - goal.tz) * 0.08;
+            /* a frame the cap skipped still counts: damp the camera once per 1/60 s that passed (1-3 times) */
+            var camSteps = Math.max(1, Math.min(3, Math.round(rawDt * 60)));
+            for (var cs = 0; cs < camSteps; cs++) {
+              if (tracked && activePos[tracked]) {
+                goal.tx += (Math.max(-11, Math.min(11, activePos[tracked].fx)) - goal.tx) * 0.08;
+                goal.tz += (Math.max(-9, Math.min(9, activePos[tracked].fz)) - goal.tz) * 0.08;
+              }
+              cur.theta += (goal.theta - cur.theta) * 0.09;
+              cur.phi += (goal.phi - cur.phi) * 0.09;
+              cur.radius += (goal.radius - cur.radius) * 0.07;
+              cur.tx += (goal.tx - cur.tx) * 0.09;
+              cur.tz += (goal.tz - cur.tz) * 0.09;
             }
-            cur.theta += (goal.theta - cur.theta) * 0.09;
-            cur.phi += (goal.phi - cur.phi) * 0.09;
-            cur.radius += (goal.radius - cur.radius) * 0.07;
-            cur.tx += (goal.tx - cur.tx) * 0.09;
-            cur.tz += (goal.tz - cur.tz) * 0.09;
             var sp = Math.sin(cur.phi);
             camera.position.set(
               cur.tx + cur.radius * sp * Math.sin(cur.theta),
@@ -3956,7 +4351,10 @@
               cur.tz + cur.radius * sp * Math.cos(cur.theta)
             );
             camera.lookAt(cur.tx, cur.ty + 0.4, cur.tz);
-
+          } catch (err) {
+            reportFrameError(err);
+          }
+          try {
             if (!REDUCED) {
               Object.keys(chars).forEach(function (name) {
                 var c = chars[name], st = states[name] || "loading";
@@ -4012,6 +4410,14 @@
                 pf.material.opacity = 0.32 * (1 - cyc) * Math.min(1, cyc * 5);
               });
             }
+          } catch (err) {
+            reportFrameError(err);
+          }
+          try {
+            if (tier.shadowEvery > 1) {
+              shadowTick++;
+              if (shadowTick >= tier.shadowEvery) { shadowTick = 0; renderer.shadowMap.needsUpdate = true; }
+            }
             renderer.render(scene, camera);
             layoutIfNeeded();
             if (!modelLoadingStarted) {
@@ -4030,10 +4436,57 @@
           scheduleFrame();
         });
         scheduleFrame();
+        /* ===== resilience begin: watchdog + WebGL context loss ===== */
+        window.setInterval(watchdogTick, 1000);
+        window.addEventListener("pageshow", restartFrameLoop);
+        window.addEventListener("focus", function () { if (!document.hidden && performance.now() - lastFrameAt > 500) restartFrameLoop(); });
+        var ctxRestoreTries = 0;
+        /* kept from before any loss: a lost context no longer hands out extensions */
+        var loseExt = null;
+        try { loseExt = renderer.getContext().getExtension("WEBGL_lose_context"); } catch (extErr) { /* none: the browser restores on its own */ }
+        function ctxToast(text) {
+          var tEl = document.getElementById("toast");
+          if (!tEl) return;
+          if (text) { tEl.textContent = text; tEl.hidden = false; } else { tEl.hidden = true; }
+        }
+        function tryRestoreContext() {
+          if (!ctxLost) return;
+          ctxRestoreTries++;
+          try {
+            if (loseExt) loseExt.restoreContext();
+          } catch (restoreErr) { /* the browser restores it on its own */ }
+          if (ctxRestoreTries >= 20) {
+            /* last resort after about a minute: one reload, never in a loop */
+            try {
+              var stamp = Number(window.sessionStorage.getItem("officeCtxReload") || 0);
+              if (Date.now() - stamp > 300000) { window.sessionStorage.setItem("officeCtxReload", String(Date.now())); window.location.reload(); }
+            } catch (storageErr) { /* no storage: keep waiting */ }
+            return;
+          }
+          window.setTimeout(tryRestoreContext, 3000);
+        }
+        renderer.domElement.addEventListener("webglcontextlost", function (e) {
+          e.preventDefault();
+          ctxLost = true;
+          ctxRestoreTries = 0;
+          ctxToast("Restoring the 3D view…");
+          window.setTimeout(tryRestoreContext, 1500);
+        });
+        renderer.domElement.addEventListener("webglcontextrestored", function () {
+          ctxLost = false;
+          ctxToast("");
+          renderer.shadowMap.needsUpdate = true;
+          shadowTick = 0;
+          renderer.setPixelRatio(getRenderPixelRatio());
+          renderer.setSize(wrap.clientWidth, wrap.clientHeight, false);
+          restartFrameLoop();
+        });
+        /* ===== resilience end ===== */
 
+        var sceneBox = document.getElementById("scene");
+        if (sceneBox) sceneBox.setAttribute("tabindex", "-1");
         if (document.documentElement.dataset.hatchTarget === "tv") {
-          var first = document.getElementById("scene");
-          if (first) { first.setAttribute("tabindex", "-1"); first.focus({ preventScroll: true }); }
+          if (sceneBox) sceneBox.focus({ preventScroll: true });
         }
         }
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
