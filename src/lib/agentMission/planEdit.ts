@@ -11,6 +11,7 @@ import { countedQuantities } from "./quantity";
 import { repliesEstimateFor } from "./replies";
 import { childCountOf } from "./childCount";
 import { splitPromise } from "./completeCount";
+import { reenforceEditedPlan } from "./editEnforcement";
 
 /**
  * THE CUSTOMER EDITS THE PLAN ITSELF (the card's «عدّل الخطة»), without cancelling and retyping: the number of items, the period, the language, each exclusion the card shows (replies, reposts, accounts, places) on or off, and the main
@@ -283,6 +284,15 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
   if (plan.assumptions_ar) plan.assumptions_ar = plan.assumptions_ar.filter((a) => !kindsPromisedBy(a).some((k) => changedKinds.has(k)));
   if (stalePromise(plan.summary_ar)) plan.summary_ar = editedHeadlineAr(entityStagesOfPriced(plan.stages)) ?? `تجمع لك ${countAr(plan.stages.filter((s) => s.deliver).reduce((n, s) => n + s.planned_rows, 0), itemNounOfPlan(plan))} بحسب خطتك المعدّلة.`;
   for (const s of plan.stages) if (s.how_ar && stalePromise(s.how_ar)) delete s.how_ar;
+
+  // D-0502 fix 4: A MODEL-FIRST CARD'S ENFORCEMENT IS DERIVED AGAIN from the edited filters and the stored recipe evidence (level, English tag requirement, constraints, gap lines), before the yield reads the filters; an edit no recipe can enforce is refused, never saved as a promise
+  {
+    const re = reenforceEditedPlan(plan);
+    if (!re.ok) return fail("هذا الخيار غير متاح لهذه الخطة.");
+    plan.stages = re.plan.stages;
+    if (re.plan.notes_ar) plan.notes_ar = re.plan.notes_ar;
+    plan.compiled = re.plan.compiled;
+  }
 
   // 3. THE YIELD again where the measured page is available: a filter switched on changes how many items of a page match, and the price rests on the cost per MATCHING item
   for (const s of plan.stages) {

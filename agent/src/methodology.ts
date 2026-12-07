@@ -8,6 +8,7 @@ import { arabicDateLabel } from "../../src/lib/agentMission/fileNames";
 import { mediaScopeLineAr } from "../../src/lib/agentMission/foundation/discovery/media";
 import { countAr, itemNounOf, itemNounOfPlan, knownItemNoun } from "../../src/lib/agentMission/itemNoun";
 import { filterLineAr, isEnabled, type StageFilter } from "../../src/lib/agentMission/filters";
+import { COPY } from "../../src/lib/agentMission/gapLines";
 import { APPROX_DATES_NOTE_AR, DATE_PRECISION_TITLE_AR, approxColumnsOf, dateUnreadColumnsOf } from "../../src/lib/agentMission/relativeDates";
 import { unresolvedSourcesLineAr } from "../../src/lib/agentMission/namedSources";
 import { formatAr, toArabicDigits } from "../../src/lib/arabicDigits";
@@ -432,7 +433,7 @@ export function buildMethodology(input: { plan: PricedPlan; layouts: ReadonlyArr
   items.push({ label: "الفترة التي غطّتها النتائج", values: orNotRecorded(coveredLines) });
 
   // 5. the filters, as the plan stated them, and the removal of repeats
-  const filterLines = perStage((s) => { const on = (s.filters ?? []).filter(isEnabled).map((f) => filterLineAr(f).replace(/\.$/, "")); return on.length ? on.join("؛ ") : null; });
+  const filterLines = perStage((s) => { const on = (s.filters ?? []).filter(isEnabled).map((f) => filterLineAr(f).replace(/\.$/, "") + (f.level === "partial" ? COPY.METHOD_PARTIAL_SUFFIX : "")); return on.length ? on.join("؛ ") : null; });
   const dedupe = perStage((s) => { const r = facts.stages?.[s.key]; return r ? (r.duplicates > 0 ? `أُزيل ${fmt(r.duplicates)} من النتائج المكررة` : "لم يظهر تكرار") : null; });
   items.push({ label: "المرشّحات المطبّقة", values: filterLines.length ? filterLines : ["لا مرشّحات في خطتك المعتمدة"] });
   items.push({ label: "إزالة المكرر", values: orNotRecorded(dedupe) });

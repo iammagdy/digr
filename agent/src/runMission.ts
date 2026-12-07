@@ -104,6 +104,11 @@ import { cardsWithDiscovery, chainCheckerFor, discoveryActive, modelSelector } f
 import { promisedTotalOf } from "../../src/lib/agentMission/promisedNumbers";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";
 import { publicPlanOf } from "../../src/lib/agentMission/overLimit";
+import { sealCardParity } from "../../src/lib/agentMission/cardParity";
+
+const shouldWriteCardAudit = (p: PricedPlan, outcome: "skipped" | "clean" | "fixed" | "unverified"): boolean =>
+  Object.values(p.compiled?.constraints ?? {}).some((list) => list.length > 0) ||
+  Boolean(p.compiled?.llm && (outcome === "clean" || outcome === "fixed" || p.compiled.llm.steps?.some((st) => Boolean(st.period || st.language || st.country || (st.exclude && st.exclude.length > 0)))));
 import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
@@ -1060,6 +1065,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
         plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
         if (await splitBasketEnds(deps, mission, plan, {})) return;
+        { const sealed = sealCardParity(plan); plan = sealed.plan;
+          if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
+          if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
         await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
         await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
         return;
@@ -1132,8 +1140,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       let plan = r.plan;
       // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added (before the plan is scoped and stored)
       const audited = await withCardAudit({ plan, said: saidOfMission(mission, words), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
-      plan = audited.plan;
-      if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
+      plan = shouldWriteCardAudit(audited.plan, audited.outcome) ? { ...audited.plan, card_audit: audited.outcome } : audited.plan;
+      if (audited.outcome === "skipped" && !plan.compiled?.llm && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
       if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
       if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
       plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
@@ -1162,6 +1170,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: r.understanding, peopleWanted: planHasCompanyPeople(plan, countCatalog), proof: countProof, reason: `planner_${issue}` }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) }); return; }
       }
       if (await splitBasketEnds(deps, mission, plan, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
+      { const sealed = sealCardParity(plan); plan = sealed.plan;
+        if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
+        if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
       await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
@@ -1628,8 +1639,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf, (fileId) => sizePages.get(fileId), (fileId) => sizeCalls.get(fileId)) : null;
     const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log, ...(sizeCard ? { size: sizeCard } : {}) });
-    plan = audited.plan;
-    if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
+    plan = shouldWriteCardAudit(audited.plan, audited.outcome) ? { ...audited.plan, card_audit: audited.outcome } : audited.plan;
+    if (audited.outcome === "skipped" && !plan.compiled?.llm && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
     if (plan.capability_selection) plan = resealCapabilitySelection(plan);
     if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
     if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
@@ -1638,6 +1649,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     // P0: what earlier missions of the conversation delivered, excluded at the customer's request: pinned on the plan (private copy + digest) before it is shown
     plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
     if (await splitBasketEnds(deps, mission, plan, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) })) return;
+    { const sealed = sealCardParity(plan); plan = sealed.plan;
+      if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
+      if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
     await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
     await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
     deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);

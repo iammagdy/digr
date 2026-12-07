@@ -1,0 +1,94 @@
+{
+  "id": "msn_synthetic_parity_01",
+  "status": "completed",
+  "request_text": "جمع ١٠ منشورات عربية عن موضوع تجريبي بدون ردود",
+  "unit_price_points": 7.418125,
+  "reserved_points": 86,
+  "plan": {
+    "summary_ar": "جمع ١٠ منشورات",
+    "notes_ar": [
+      "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة حتى نصل إليه أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
+    ],
+    "stages": [
+      {
+        "key": "posts",
+        "title_ar": "منشورات",
+        "unit_noun_ar": {
+          "singular": "منشور",
+          "dual": "منشوران",
+          "dual_gen": "منشورين",
+          "plural": "منشورات",
+          "tamyiz": "منشورًا",
+          "feminine": false
+        },
+        "endpoint_id": "anyapi.x.search.posts",
+        "capability": "x.search.posts",
+        "parent_key": null,
+        "deliver": true,
+        "planned_rows": 10,
+        "expected_rows": 10,
+        "yield_share": 1,
+        "review_share": 0,
+        "measured_by": ["call_syn_01"],
+        "measured_from_calls": ["call_syn_01"],
+        "measured_cost_per_row_usd": 0.0001,
+        "columns": [
+          { "key": "text", "title_ar": "النص" },
+          { "key": "author", "title_ar": "الاسم" },
+          { "key": "username", "title_ar": "الحساب" },
+          { "key": "posted_at", "title_ar": "تاريخ النشر" },
+          { "key": "link", "title_ar": "الرابط" },
+          { "key": "likes", "title_ar": "الإعجابات" },
+          { "key": "replies_count", "title_ar": "عدد الردود" },
+          { "key": "shares", "title_ar": "المشاركات" },
+          { "key": "views", "title_ar": "المشاهدات" },
+          { "key": "language", "title_ar": "اللغة" },
+          { "key": "x_author_followers", "title_ar": "عدد متابعي الكاتب" },
+          { "key": "x_quote_count", "title_ar": "عدد الاقتباسات" },
+          { "key": "x_bookmark_count", "title_ar": "عدد الحفظ" },
+          { "key": "x_is_reply", "title_ar": "هل هو رد" },
+          { "key": "x_author_verified", "title_ar": "حساب موثق" }
+        ],
+        "sample_rows": [
+          {
+            "id": "syn_post_1",
+            "text": "منشور تجريبي حول الموضوع الأول",
+            "author": "كاتب تجريبي",
+            "username": "sample_author_1",
+            "posted_at": "2026-12-04T10:00:00Z",
+            "link": "https://example.test/post/1",
+            "likes": 12,
+            "replies_count": 2,
+            "shares": 3,
+            "views": 150,
+            "language": "ar",
+            "x_author_followers": 500,
+            "x_quote_count": 0,
+            "x_bookmark_count": 1,
+            "x_is_reply": false,
+            "x_author_verified": false
+          }
+        ],
+        "engine": {
+          "endpoint_id": "anyapi.x.search.posts",
+          "params": { "query": "موضوع تجريبي", "limit": 20, "queryType": "Latest" },
+          "cursor_param": "cursor",
+          "map_code": "const items = Array.isArray(page?.data?.items) ? page.data.items : []; return items;",
+          "map_file_id": "page",
+          "built_by": "code",
+          "parent_binding": null,
+          "alternatives": []
+        }
+      }
+    ],
+    "price": {
+      "deliveredRows": 10,
+      "unitPricePoints": 7.418125,
+      "reservePoints": 86,
+      "maxChargePoints": 75,
+      "totalCostUsd": 0.001,
+      "costPerFinalRowUsd": 0.0001,
+      "overCap": false
+    }
+  }
+}

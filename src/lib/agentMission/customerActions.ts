@@ -23,6 +23,7 @@ import { excelFromCsv } from "../server/excelFromCsv";
 import { csvExportFromWorkbook, METHODOLOGY_FILE_NAME, packageCsvExport } from "../server/csvFromExcel";
 import { ADDON_MARKER_COLUMN, hasAddonMarker, withoutAddonRows } from "./addonMarker";
 import { isSplitBasket } from "./basketShape";
+import { sealCardParity } from "./cardParity";
 
 /**
  * What a CUSTOMER does with a mission, on the server, with the service-role client and an explicit owner check on every call (a customer reaches only their own missions; the browser never
@@ -444,7 +445,13 @@ export async function editPlanForCustomer(client: any, input: { id: string; user
   const r = applyPlanEdits(plan, input.edits, { yieldRows: (s: PricedStage) => rows.get(s.key) ?? null });
   if (!r.ok) return bad(400, r.errorAr);
   // capability_discovery_v1 plans only: the customer's edit is the one change of the stored parameters allowed before approval; the record of the approved scope follows it (no record: unchanged)
-  const edited = resealCapabilitySelection(r.plan);
+  const resealed = resealCapabilitySelection(r.plan);
+  // D-0502 fix 4: a model-first ready card is sealed again before it is saved (neutral card, gap lines, conditions from the re-derived constraints); a card that still does not match its enforcement is not saved
+  // (only a card built with stage constraints, i.e. sealed at publication by this release; an older card keeps today's edit, byte for byte)
+  const parity = Boolean(resealed.compiled?.llm && resealed.compiled?.constraints);
+  const sealed = parity ? sealCardParity(resealed) : null;
+  if (sealed && sealed.issues.length > 0) return bad(400, "تعذّر حفظ تعديلك.");
+  const edited = sealed ? sealed.plan : resealed;
   // DT-20261206-split-two-stage-baskets (D-0484): an edit never saves a card that may not be held as one basket (restoring a follow-up stage beside another item)
   if (isSplitBasket(edited.stages)) return bad(409, APPROVE_MESSAGES.plan_changed);
   const upd = await saveReadyPlan(client, mission, edited);

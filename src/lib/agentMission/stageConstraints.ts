@@ -1,0 +1,118 @@
+import { boundLevel, mappedFieldsOf, stageLevel, type Level, type RecipeKeys, type StageShape } from "./enforcement";
+import { resolveFilters, type FilterKind, type StageFilter } from "./filters";
+import type { Gap } from "./toolInput";
+
+/**
+ * DT-20261206-card-filter-parity (D-0500, PLAN v2 §C1–C2): COMPILES CUSTOMER-DECLARED CONSTRAINTS FOR ONE STAGE.
+ * Pure: no I/O.
+ */
+export interface StepAsk {
+  period: { from: string; to: string } | null;
+  language: "ar" | "en" | "other" | null;
+  country: string | null;
+  exclude: ReadonlyArray<"replies" | "reposts">;
+}
+
+export interface StageConstraint {
+  kind: FilterKind;
+  value: string | { from: string; to: string } | { days: number } | string[] | true;
+  level: Level;
+  recipes: number;
+  /** D-0502 fix 4: the customer switched this condition OFF on the ready card: nothing is promised, enforced or stated as a gap for it. */
+  waived?: true;
+}
+
+type DeclaredItem = {
+  kind: FilterKind;
+  cls: Gap["cls"];
+  value: StageConstraint["value"];
+  buildFilter: (level: "full" | "partial") => StageFilter;
+};
+
+export function compileStageConstraints(
+  ask: StepAsk,
+  recipes: ReadonlyArray<RecipeKeys>,
+  shape: StageShape & { unitAr: string },
+  primaryKeys: ReadonlyArray<string>,
+): { filters: StageFilter[]; gaps: Gap[]; constraints: StageConstraint[] } {
+  const declared: DeclaredItem[] = [];
+  if (ask.exclude.includes("replies")) {
+    declared.push({ kind: "exclude_replies", cls: "replies", value: true, buildFilter: () => ({ kind: "exclude_replies" }) });
+  }
+  if (ask.exclude.includes("reposts")) {
+    declared.push({ kind: "exclude_reposts", cls: "reposts", value: true, buildFilter: () => ({ kind: "exclude_reposts" }) });
+  }
+  if (ask.language !== null) {
+    const lang = ask.language;
+    declared.push({
+      kind: "language",
+      cls: "language",
+      value: lang,
+      buildFilter: (lv) => ({
+        kind: "language",
+        lang: lang === "en" ? "en" : "ar",
+        ...(lang === "en" && lv === "full" ? { require_tag: true as const } : {}),
+      }),
+    });
+  }
+  if (ask.period !== null) {
+    const period = ask.period;
+    declared.push({
+      kind: "period",
+      cls: "date",
+      value: period,
+      buildFilter: () => ({ kind: "period", from: period.from, to: period.to }),
+    });
+  }
+  if (ask.country !== null) {
+    const country = ask.country;
+    declared.push({
+      kind: "place",
+      cls: "country",
+      value: [country],
+      buildFilter: () => ({ kind: "place", values: [country] }),
+    });
+  }
+
+  // D-0502 fix 1: the binding reads only keys the primary recipe really maps (card columns never add a key)
+  const primaryFields = mappedFieldsOf(primaryKeys, shape);
+
+  const filters: StageFilter[] = [];
+  const gaps: Gap[] = [];
+  const constraints: StageConstraint[] = [];
+
+  for (const item of declared) {
+    let level = stageLevel(item.kind, ask.language, recipes, shape);
+    const constraint: StageConstraint = { kind: item.kind, value: item.value, level, recipes: recipes.length };
+    constraints.push(constraint);
+
+    if (level !== "none") {
+      const bound = resolveFilters([item.buildFilter(level)], primaryFields, "stage");
+      let first = bound.filters[0];
+      if (bound.issues.length > 0 || !first) {
+        level = "none";
+      } else {
+        // D-0502 fix 1: FULL only when every runnable recipe maps the exact field this one binding reads; otherwise the level drops (partial: the text check still runs)
+        level = boundLevel(item.kind, ask.language, recipes, shape, first);
+        if (level !== "none") {
+          const rebuilt = resolveFilters([item.buildFilter(level)], primaryFields, "stage").filters[0];
+          if (rebuilt) first = rebuilt;
+          if (item.kind === "place" && Array.isArray(first.values)) constraint.value = [...first.values];
+          filters.push({ ...first, level });
+        }
+      }
+      constraint.level = level;
+    }
+
+    if (level !== "full") {
+      gaps.push({
+        cls: item.cls,
+        reason: level === "partial" ? "not_enforced" : "no_field",
+        level,
+        ...(shape.isChild ? { unit_ar: shape.unitAr } : {}),
+      });
+    }
+  }
+
+  return { filters, gaps, constraints };
+}

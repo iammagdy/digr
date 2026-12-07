@@ -28,7 +28,7 @@ export interface Understood {
   nowMs?: number;
 }
 export type GapReason = "no_field" | "not_enforced" | "not_in_enum" | "unknown_format";
-export interface Gap { cls: ConditionClass; reason: GapReason }
+export interface Gap { cls: ConditionClass | "reposts"; reason: GapReason; level?: "full" | "partial" | "none"; unit_ar?: string; stage_ar?: string }
 export interface RefusedField { field: string; reason: "unknown_field" | "not_in_enum" }
 export interface BuiltInput {
   /** True when every base field is a real input of the endpoint with an allowed value: only then is the recipe «built by code». */
