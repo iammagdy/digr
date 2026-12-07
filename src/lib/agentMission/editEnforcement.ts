@@ -38,6 +38,16 @@ export function reenforceEditedPlan(planIn: PricedPlan): { ok: true; plan: Price
     const shape = { columns: [...stage.columns, ...(stage.hidden_columns ?? [])], textColumns: stage.relevance?.text_columns, isChild: stage.parent_key !== null };
     next[stageKey] = list.map((c) => {
       if (!CONSTRAINED.includes(c.kind)) return c;
+      // D-0512 / D-0514: place is never enforced on an ordinary model-first card; a place filter stored by an earlier build (25ad1c83) is removed on any edit,
+      // EXCEPT a verified funded recipe whose place filter is already bound (funded_recipe_version === 1).
+      if (c.kind === "place") {
+        const isFundedBound = stage.engine?.funded_recipe_version === 1
+          && (stage.filters ?? []).some((x) => x.kind === "place");
+        if (!isFundedBound) {
+          stage.filters = (stage.filters ?? []).filter((x) => x.kind !== "place");
+          return { kind: c.kind, value: c.value, level: "none" as Level, recipes: recipes.length };
+        }
+      }
       const f = (stage.filters ?? []).find((x) => x.kind === c.kind);
       // declared but never compiled (no recipe could show it): the gap stays exactly as planned
       if (!f) return c;
