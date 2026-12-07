@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { customerPlanView, type PricedPlan, type PricedStage } from "../src/lib/agentMission/plan";
-import { sealCardParity } from "../src/lib/agentMission/cardParity";
+import { neutralHeadlineAr, sealCardParity } from "../src/lib/agentMission/cardParity";
 
 const fixturePath = resolve(__dirname, "fixtures/dt-20261206-card-filter-parity/plan.json");
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8")) as { plan: PricedPlan };
@@ -266,5 +266,108 @@ describe("D-0509 counter-cases: legacy cards and role/platform chips unchanged",
     const pub = customerPlanView(plan);
     expect(pub.request_parts_ar).toContain("إكس");
     expect(pub.request_parts_ar).toContain("مديرون");
+  });
+});
+
+describe("D-0510 P0: neutralHeadlineAr per-noun counts and 1b scoped period noun", () => {
+  function multiStageHeadlinePlan(stages: Array<{ key: string; noun: string; rows: number; deliver: boolean }>): PricedPlan {
+    const plan = baseLlmPlan();
+    plan.stages = stages.map((st, idx) => ({
+      ...plan.stages[0],
+      key: st.key,
+      title_ar: st.noun,
+      unit_noun_ar: st.noun,
+      planned_rows: st.rows,
+      expected_rows: st.rows,
+      deliver: st.deliver,
+      parent_key: idx === 0 ? null : stages[0].key,
+      filters: [],
+    })) as unknown as PricedStage[];
+    plan.compiled!.constraints = Object.fromEntries(stages.map((st) => [st.key, []]));
+    plan.compiled!.llm!.steps = stages.map((st) => ({
+      ...plan.compiled!.llm!.steps[0],
+      key: st.key,
+      exclude: [],
+      period: null,
+      language: null,
+      country: null,
+    }));
+    return plan;
+  }
+
+  it("10 tweets + 50 comments -> «جمع ١٠ تغريدات و٥٠ تعليقًا» and seal issues []", () => {
+    const plan = multiStageHeadlinePlan([
+      { key: "tweets", noun: "تغريدات", rows: 10, deliver: true },
+      { key: "comments", noun: "تعليقات", rows: 50, deliver: true },
+    ]);
+    expect(neutralHeadlineAr(plan)).toBe("جمع ١٠ تغريدات و٥٠ تعليقًا");
+    const sealed = sealCardParity(plan);
+    expect(sealed.issues).toEqual([]);
+    expect(sealed.plan.summary_ar).toBe("جمع ١٠ تغريدات و٥٠ تعليقًا");
+  });
+
+  it("two delivered stages with the same noun -> summed, seal issues []", () => {
+    const plan = multiStageHeadlinePlan([
+      { key: "tweets_1", noun: "تغريدات", rows: 10, deliver: true },
+      { key: "tweets_2", noun: "تغريدات", rows: 25, deliver: true },
+    ]);
+    expect(neutralHeadlineAr(plan)).toBe("جمع ٣٥ تغريدة");
+    const sealed = sealCardParity(plan);
+    expect(sealed.issues).toEqual([]);
+    expect(sealed.plan.summary_ar).toBe("جمع ٣٥ تغريدة");
+  });
+
+  it("one stage -> byte-identical to single-noun count, seal issues []", () => {
+    const plan = multiStageHeadlinePlan([{ key: "tweets", noun: "تغريدات", rows: 10, deliver: true }]);
+    expect(neutralHeadlineAr(plan)).toBe("جمع ١٠ تغريدات");
+    const sealed = sealCardParity(plan);
+    expect(sealed.issues).toEqual([]);
+    expect(sealed.plan.summary_ar).toBe("جمع ١٠ تغريدات");
+  });
+
+  it("helper (non-delivered) stages are not counted in headline, seal issues []", () => {
+    const plan = multiStageHeadlinePlan([
+      { key: "companies", noun: "شركات", rows: 5, deliver: false },
+      { key: "tweets", noun: "تغريدات", rows: 10, deliver: true },
+      { key: "comments", noun: "تعليقات", rows: 50, deliver: true },
+    ]);
+    expect(neutralHeadlineAr(plan)).toBe("جمع ١٠ تغريدات و٥٠ تعليقًا");
+    const sealed = sealCardParity(plan);
+    expect(sealed.issues).toEqual([]);
+  });
+
+  it("1b: scoped period line reads «…ما لا يطابق الفترة الزمنية من … إلى …» and not «هذا الشرط»", () => {
+    const plan = baseLlmPlan();
+    const posts: PricedStage = {
+      ...plan.stages[0],
+      key: "posts",
+      unit_noun_ar: "تغريدات",
+      deliver: true,
+      parent_key: null,
+      filters: [{ kind: "period", field: "posted_at", from: "2026-12-04", to: "2026-12-06", level: "full" }],
+    } as unknown as PricedStage;
+    const comments: PricedStage = {
+      ...plan.stages[0],
+      key: "comments",
+      unit_noun_ar: "تعليقات",
+      deliver: true,
+      parent_key: "posts",
+      filters: [],
+    } as unknown as PricedStage;
+    plan.stages = [posts, comments];
+    plan.compiled!.constraints = {
+      posts: [{ kind: "period", value: { from: "2026-12-04", to: "2026-12-06" }, level: "full", recipes: 1 }],
+      comments: [],
+    };
+    plan.compiled!.llm!.steps = [
+      { ...plan.compiled!.llm!.steps[0], key: "posts", exclude: [], period: { from: "2026-12-04", to: "2026-12-06" }, language: null, country: null },
+      { ...plan.compiled!.llm!.steps[0], key: "comments", exclude: [], period: null, language: null, country: null },
+    ];
+    const sealed = sealCardParity(plan);
+    expect(sealed.issues).toEqual([]);
+    const scopedNote = (sealed.plan.notes_ar ?? []).find((n) => n.includes("نستبعد ما لا يطابق"));
+    expect(scopedNote).toBeDefined();
+    expect(scopedNote).toContain("ما لا يطابق الفترة الزمنية من ٢٠٢٦-١٢-٠٤ إلى ٢٠٢٦-١٢-٠٦");
+    expect(scopedNote).not.toContain("هذا الشرط");
   });
 });

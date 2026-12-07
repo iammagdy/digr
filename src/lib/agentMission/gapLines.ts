@@ -28,6 +28,7 @@ export const CONDITION_NOUN_AR: Record<string, string> = {
   reposts: "إعادات النشر",
   language: "اللغة",
   period: "الفترة الزمنية",
+  date: "الفترة الزمنية",
   country: "البلد أو المكان",
   other: "هذا الشرط",
 };

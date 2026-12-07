@@ -25,12 +25,19 @@ export function neutralStageTitleAr(s: PricedPlan["stages"][number]): string {
   return `جمع ${countAr(Number(s.planned_rows) || 0, stageNounOf(s))}`;
 }
 
-/** D-0505: code-owned neutral headline with proper Arabic count agreement. */
+/** D-0505 + D-0510: code-owned neutral headline with proper Arabic count agreement per distinct plural noun. */
 export function neutralHeadlineAr(plan: PricedPlan): string {
   const delivered = plan.stages.filter((s) => s.deliver);
-  const totalCount = delivered.reduce((n, s) => n + (Number(s.planned_rows) || 0), 0);
-  const first = delivered[0];
-  return first ? `جمع ${countAr(totalCount, stageNounOf(first))}` : "جمع العناصر";
+  if (delivered.length === 0) return "جمع العناصر";
+  const byPlural = new Map<string, { count: number; noun: ItemNoun }>();
+  for (const s of delivered) {
+    const noun = stageNounOf(s);
+    const n = Number(s.planned_rows) || 0;
+    const prev = byPlural.get(noun.plural);
+    if (prev) prev.count += n;
+    else byPlural.set(noun.plural, { count: n, noun });
+  }
+  return `جمع ${[...byPlural.values()].map((g) => countAr(g.count, g.noun)).join(" و")}`;
 }
 
 const CLS_OF_KIND: Partial<Record<FilterKind, Gap["cls"]>> = {
