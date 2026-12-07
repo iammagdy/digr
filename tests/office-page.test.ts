@@ -33,7 +33,7 @@ function parsePeopleFromHtml(html: string): any[] {
   return vm.runInContext(pCode + "; PEOPLE;", ctx);
 }
 
-function createOfficeFrameHarness() {
+function createOfficeFrameHarness(overrides: Record<string, unknown> = {}) {
   const html = readFileSync("public/office/index.html", "utf8");
   const layoutStart = html.indexOf("function layoutIfNeeded()");
   const layoutEnd = html.indexOf("\n        /* ----- resize ----- */", layoutStart);
@@ -90,7 +90,13 @@ function createOfficeFrameHarness() {
       Object.assign(lastLayoutPeople.person, activePos.person);
     },
     reportFrameError: (error: unknown) => { throw error; },
+    performance: { now: () => 0 },
+    governor: { step: () => -1, lastTs: 0 },
+    tier: { idleFps: 0, activeFps: 0, shadowEvery: 1 },
+    pointers: new Map(),
+    applyQualityTier: () => undefined,
     Math,
+    ...overrides,
   });
   vm.runInContext(
     `${html.slice(layoutStart, layoutEnd)}\n` +
@@ -104,10 +110,10 @@ function createOfficeFrameHarness() {
     ctx,
     events,
     listeners,
-    renderFrame() {
-      const callback = callbacks.shift();
+    renderFrame(timestamp?: number) {
+      const callback = (callbacks.shift() as ((ts?: number) => void) | undefined);
       if (!callback) throw new Error("no animation frame was scheduled");
-      callback();
+      callback(timestamp);
     },
     scheduleFrame() {
       vm.runInContext("scheduleFrame()", ctx);
@@ -1256,5 +1262,618 @@ describe("DT-20261130-office-redesign: office page contract & 3D redesign verifi
     expect(() => {
       execFileSync("node", ["--check"], { input: lastScript, stdio: ["pipe", "pipe", "pipe"] });
     }).not.toThrow();
+  });
+});
+
+describe("DT-20261207-office-smooth: tiers, frame cap, cached overlay sizes, resilience, remote control", () => {
+  const html = readFileSync("public/office/index.html", "utf8");
+  const between = (start: string, end: string) => {
+    const a = html.indexOf(start);
+    const b = html.indexOf(end, a + start.length);
+    if (a < 0 || b <= a) throw new Error(`office block missing: ${start}`);
+    return html.slice(a, b);
+  };
+
+  describe("quality governor", () => {
+    const load = () => {
+      const code = between("/* ===== quality governor begin", "/* ===== quality governor end ===== */");
+      const ctx = vm.createContext({ Math });
+      vm.runInContext(code, ctx);
+      return ctx as unknown as {
+        QUALITY_TIERS: Array<Record<string, unknown>>;
+        pickStartTier: (env: Record<string, unknown>) => number;
+        createQualityGovernor: (start: number, now: number) => { index: number; hold: boolean; step: (ts: number, rendered: boolean) => number };
+      };
+    };
+
+    it("keeps the desktop tier exactly as the old fixed settings and orders the tiers high, medium, low", () => {
+      const { QUALITY_TIERS } = load();
+      expect(QUALITY_TIERS.map((t) => t.name)).toEqual(["high", "medium", "low"]);
+      expect(QUALITY_TIERS[0]).toMatchObject({ dprMax: 1.5, pixelBudget: 0, shadowSize: 1024, shadowEvery: 1, idleFps: 0, activeFps: 0, walkerShadow: true });
+      expect(QUALITY_TIERS[2]).toMatchObject({ dprMax: 1, shadowEvery: 4, walkerShadow: false });
+    });
+
+    it.each([
+      [{ forced: "", tv: false, software: false, deviceMemory: 0 }, 0],
+      [{ forced: "", tv: true, software: false, deviceMemory: 0 }, 2],
+      [{ forced: "", tv: false, software: true, deviceMemory: 0 }, 2],
+      [{ forced: "", tv: false, software: false, deviceMemory: 2 }, 2],
+      [{ forced: "", tv: false, software: false, deviceMemory: 8 }, 0],
+      [{ forced: "high", tv: true, software: true, deviceMemory: 2 }, 0],
+      [{ forced: "medium", tv: false, software: false, deviceMemory: 0 }, 1],
+      [{ forced: "low", tv: false, software: false, deviceMemory: 0 }, 2],
+      [{ forced: "ultra", tv: false, software: false, deviceMemory: 0 }, 0],
+    ])("picks the start tier for %j as %i", (env, expected) => {
+      expect(load().pickStartTier(env)).toBe(expected);
+    });
+
+    const run = (g: { step: (ts: number, rendered: boolean) => number }, from: number, to: number, gap: number, rendered = true) => {
+      const stepped: number[] = [];
+      for (let ts = from; ts <= to; ts += gap) {
+        const r = g.step(ts, rendered);
+        if (r >= 0) stepped.push(r);
+      }
+      return stepped;
+    };
+
+    it("steps down one tier per slow 2 s window, never below low, and settles 2.5 s after each step", () => {
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      expect(run(g, 3000, 12000, 40)).toEqual([1, 2]);
+      expect(run(g, 12040, 24000, 40)).toEqual([]);
+    });
+
+    it("never steps down on a smooth 60 Hz run, on one 900 ms hiccup, or on a 30 Hz display whose skipped frames show the refresh", () => {
+      const smooth = load().createQualityGovernor(0, 0);
+      smooth.hold = false;
+      expect(run(smooth, 3000, 30000, 16.7)).toEqual([]);
+
+      const hiccup = load().createQualityGovernor(0, 0);
+      hiccup.hold = false;
+      const seen: number[] = [];
+      let ts = 3000;
+      for (let i = 0; i < 300; i++) {
+        ts += i === 60 ? 900 : 16.7;
+        const r = hiccup.step(ts, true);
+        if (r >= 0) seen.push(r);
+      }
+      expect(seen).toEqual([]);
+
+      const slowDisplay = load().createQualityGovernor(1, 0);
+      slowDisplay.hold = false;
+      expect(run(slowDisplay, 3000, 30000, 33.3, false)).toEqual([]);
+    });
+
+    it("never steps down when the tier was asked for in the address (locked)", () => {
+      const g = load().createQualityGovernor(0, 0) as unknown as { hold: boolean; locked: boolean; step: (ts: number, r: boolean) => number };
+      g.hold = false;
+      g.locked = true;
+      expect(run(g, 3000, 20000, 40)).toEqual([]);
+    });
+
+    it("holds while the models load and restarts its window after a gap longer than a second", () => {
+      const held = load().createQualityGovernor(0, 0);
+      expect(run(held, 3000, 20000, 60)).toEqual([]);
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      run(g, 3000, 4500, 40);
+      g.step(9000, true);
+      expect(run(g, 9040, 10900, 40)).toEqual([]);
+    });
+  });
+
+  describe("frame loop", () => {
+    it("catches up at most MAX_CATCHUP_STEPS simulation steps per frame, not 8", () => {
+      let steps = 0;
+      const harness = createOfficeFrameHarness({
+        animationClock: { getDelta: () => 0.25, elapsedTime: 1 },
+        updateLife: () => { steps++; },
+      });
+      harness.scheduleFrame();
+      harness.renderFrame(1000);
+      const cap = vm.runInContext("MAX_CATCHUP_STEPS", harness.ctx) as number;
+      expect(cap).toBeLessThanOrEqual(3);
+      expect(steps).toBe(cap);
+    });
+
+    it.each([
+      ["idle low tier renders every other 60 Hz frame", { idleFps: 30, activeFps: 30, shadowEvery: 1 }, 0, [true, false, true, false]],
+      ["uncapped high tier renders every frame", { idleFps: 0, activeFps: 0, shadowEvery: 1 }, 0, [true, true, true, true]],
+      ["a drag renders every frame on a tier with an active rate of 0", { idleFps: 30, activeFps: 0, shadowEvery: 1 }, 1, [true, true, true, true]],
+    ])("%s", (_name, tierSetting, pointerCount, expected) => {
+      const steps: Array<[number, boolean]> = [];
+      const pointers = new Map<number, number>();
+      for (let i = 0; i < (pointerCount as number); i++) pointers.set(i, i);
+      const harness = createOfficeFrameHarness({
+        tier: tierSetting,
+        pointers,
+        governor: { lastTs: 0, step: (ts: number, rendered: boolean) => { steps.push([ts, rendered]); return -1; } },
+      });
+      harness.scheduleFrame();
+      [1000, 1016.7, 1033.4, 1050.1].forEach((ts) => harness.renderFrame(ts));
+      expect(steps.map(([, rendered]) => rendered)).toEqual(expected);
+      expect(harness.events.filter((e) => e === "render").length).toBe((expected as boolean[]).filter(Boolean).length);
+      expect(steps.map(([ts]) => ts)).toEqual([1000, 1016.7, 1033.4, 1050.1]);
+    });
+
+    it("refreshes the shadow map only every shadowEvery-th rendered frame on a reduced tier", () => {
+      const shadowMap = { needsUpdate: false };
+      let updates = 0;
+      Object.defineProperty(shadowMap, "needsUpdate", { get: () => false, set: (v: boolean) => { if (v) updates++; } });
+      const harness = createOfficeFrameHarness({ tier: { idleFps: 0, activeFps: 0, shadowEvery: 4 }, renderer: { render: () => undefined, shadowMap } });
+      harness.scheduleFrame();
+      for (let i = 0; i < 8; i++) harness.renderFrame(1000 + i * 16.7);
+      expect(updates).toBe(2);
+    });
+
+    it("keeps rendering when the simulation throws, and reports the error once per frame", () => {
+      const errors: unknown[] = [];
+      const harness = createOfficeFrameHarness({
+        animationClock: { getDelta: () => 0.02, elapsedTime: 1 },
+        updateLife: () => { throw new Error("sim failed"); },
+        reportFrameError: (err: unknown) => { errors.push(err); },
+      });
+      harness.scheduleFrame();
+      harness.renderFrame(1000);
+      expect(harness.events).toContain("render");
+      expect(errors).toHaveLength(1);
+    });
+
+    it("still moves the camera and renders when the character animation throws", () => {
+      const errors: unknown[] = [];
+      const harness = createOfficeFrameHarness({
+        animationClock: { getDelta: () => 0.02, elapsedTime: 1 },
+        glbTick: () => { throw new Error("animation failed"); },
+        reportFrameError: (err: unknown) => { errors.push(err); },
+      });
+      harness.ctx.goal.theta = 1;
+      harness.scheduleFrame();
+      harness.renderFrame(1000);
+      expect(errors).toHaveLength(1);
+      expect(harness.ctx.cur.theta).toBeGreaterThan(0);
+      expect(harness.events).toContain("render");
+    });
+
+    it("renders nothing while the WebGL context is lost but keeps the animation loop alive", () => {
+      const harness = createOfficeFrameHarness();
+      harness.scheduleFrame();
+      vm.runInContext("ctxLost = true", harness.ctx);
+      harness.renderFrame(1000);
+      expect(harness.events).toEqual([]);
+      expect(harness.callbacks).toHaveLength(1);
+    });
+
+    it("restarts a stalled loop from the watchdog and lets only the new loop run", () => {
+      let now = 1000;
+      const harness = createOfficeFrameHarness({ performance: { now: () => now } });
+      harness.scheduleFrame();
+      harness.renderFrame(1000);
+      expect(harness.callbacks).toHaveLength(1);
+      now = 5000;
+      vm.runInContext("watchdogTick()", harness.ctx);
+      expect(harness.callbacks).toHaveLength(2);
+      const stale = harness.callbacks.shift()!;
+      (stale as (ts?: number) => void)(5016);
+      expect(harness.events.filter((e) => e === "render")).toHaveLength(1);
+      harness.renderFrame(5016);
+      expect(harness.events.filter((e) => e === "render")).toHaveLength(2);
+      expect(harness.callbacks).toHaveLength(1);
+    });
+
+    it("does not restart the loop from the watchdog while the tab is hidden or the loop is healthy", () => {
+      let now = 1000;
+      const harness = createOfficeFrameHarness({ performance: { now: () => now } });
+      harness.scheduleFrame();
+      harness.renderFrame(1000);
+      now = 1900;
+      vm.runInContext("watchdogTick()", harness.ctx);
+      expect(harness.callbacks).toHaveLength(1);
+      now = 9000;
+      (harness.ctx.document as { hidden: boolean }).hidden = true;
+      vm.runInContext("watchdogTick()", harness.ctx);
+      expect(harness.callbacks).toHaveLength(1);
+    });
+  });
+
+  describe("no layout reads in the per-frame path", () => {
+    it("keeps size and layout reads out of layoutOverlays and the viewport-driven helpers", () => {
+      const body = between("        function layoutOverlays() {", "        function layoutIfNeeded() {");
+      expect(body).not.toMatch(/offsetWidth|offsetHeight|clientWidth|clientHeight|getBoundingClientRect|querySelector|getComputedStyle/);
+    });
+
+    it("has no backdrop-filter anywhere in the page styles", () => {
+      const styles = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");
+      expect(styles.length).toBeGreaterThan(1000);
+      expect(styles).not.toMatch(/backdrop-filter/);
+    });
+
+    it("reads a box once, serves it from the cache, and reads again after a content mutation or a viewport change", () => {
+      const code = between("var sizeCache = new Map();", "        O.measureEl = measureEl;");
+      let reads = 0;
+      const cssVars: Record<string, string> = {};
+      let records: unknown[] = [];
+      class FakeObserver {
+        observe() {}
+        takeRecords() { const r = records; records = []; return r; }
+      }
+      const el = { get offsetWidth() { reads++; return 80; }, offsetHeight: 20 };
+      const ctx = vm.createContext({
+        Map,
+        Math,
+        window: { MutationObserver: FakeObserver },
+        document: { getElementById: () => ({}), querySelector: () => ({ offsetWidth: 0, getBoundingClientRect: () => ({ top: 0, bottom: 50 }) }), fonts: undefined },
+        wrap: { clientWidth: 900, clientHeight: 500, getBoundingClientRect: () => ({ top: 0 }), style: { setProperty: (name: string, value: string) => { cssVars[name] = value; } } },
+        layoutDirty: false,
+      });
+      vm.runInContext(`${code}\nthis.api = { measureEl, flushOverlaySizes, measureViewport };`, ctx);
+      const api = (ctx as unknown as { api: { measureEl: (e: unknown) => { w: number; h: number }; flushOverlaySizes: () => void; measureViewport: () => void } }).api;
+      expect(api.measureEl(el)).toEqual({ w: 80, h: 20 });
+      api.flushOverlaySizes();
+      api.measureEl(el);
+      expect(reads).toBe(1);
+      records = [{ type: "characterData" }];
+      api.flushOverlaySizes();
+      api.measureEl(el);
+      expect(reads).toBe(2);
+      api.measureViewport();
+      api.measureEl(el);
+      expect(reads).toBe(3);
+      expect(cssVars["--stack-top"]).toBe("58px");
+    });
+
+    it("keeps the toast, the loading pill and the error box in one status column under the header", () => {
+      const stack = html.match(/<div class="status-stack" id="statusStack">([\s\S]*?)<\/div>\s*\n\s*<div class="bubble"/);
+      expect(stack).not.toBeNull();
+      expect(stack![1]).toContain('id="toast"');
+      expect(stack![1]).toContain('id="loadingPill"');
+      expect(stack![1]).toContain('id="errBox"');
+      const styles = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");
+      const css = postcss.parse(styles);
+      for (const selector of [".toast", ".loading-pill", ".err"]) {
+        const rule = css.nodes.find((node) => node.type === "rule" && node.selector === selector);
+        if (!rule || !("nodes" in rule)) throw new Error(`${selector} rule missing`);
+        const decls = (rule.nodes ?? []).filter((n) => n.type === "decl").map((n) => [(n as any).prop, (n as any).value]);
+        expect(decls).toContainEqual(["position", "relative"]);
+        expect(decls.map((d) => d[0])).not.toContain("top");
+      }
+    });
+
+    it("hides a room tag whose anchor is off the screen instead of dragging it to the edge", () => {
+      const body = between("        function layoutOverlays() {", "        function layoutIfNeeded() {");
+      expect(body).toContain('if (!s || s.x < 0 || s.x > W || s.y < 0 || s.y > H) { tag.style.display = "none"; return; }');
+    });
+
+    it("dismisses the toast when a card opens so the two never share the strip under the header", () => {
+      const body = between("        function selectPerson(p) {", "        function closeBubble() {");
+      expect(body).toMatch(/toastEl\.hidden = true;\s*bubble\.hidden = false;/);
+    });
+
+    it("places the card below the person when the space above would run under the header or the status column", () => {
+      const code = between("        function positionBubble() {", "        function selectPerson(p) {");
+      const style: Record<string, string> = {};
+      const ctx = vm.createContext({
+        Math,
+        bubble: { hidden: false, style },
+        selectedId: "salem",
+        deskPos: { salem: { visible: true, x: 200, y: 200, h: 10 } },
+        wrap: { clientWidth: 400, clientHeight: 400 },
+        window: { __office: { flushOverlaySizes: () => undefined, measureEl: () => ({ w: 100, h: 80 }), viewW: () => 400, viewH: () => 400, topGuard: () => 120, guardBottom: () => 6 } },
+      });
+      vm.runInContext(code + "\npositionBubble();", ctx);
+      /* above would be y = 200 - 10 - 80 - 10 = 100, which is under the 120 px guard, so the card goes below: 200 + 10 + 10 */
+      expect(style.top).toBe("220px");
+    });
+
+    it("clamps every projected overlay inside the screen and below the header before writing its transform", () => {
+      const body = between("        function layoutOverlays() {", "        function layoutIfNeeded() {");
+      expect(body).toMatch(/r\.cx = Math\.max\(r\.w \/ 2 \+ 2, Math\.min\(W - r\.w \/ 2 - 2, r\.cx\)\);/);
+      expect(body).toMatch(/r\.cy = Math\.max\(minTop \+ r\.h \/ 2, Math\.min\(H - r\.h \/ 2 - 2, r\.cy\)\);/);
+    });
+  });
+
+  describe("WebGL context loss", () => {
+    const load = () => {
+      const code = between("/* ===== resilience begin", "/* ===== resilience end ===== */");
+      const handlers: Record<string, (e?: unknown) => void> = {};
+      const timers: Array<{ cb: () => void; ms: number }> = [];
+      const toast = { hidden: true, textContent: "" };
+      const calls = { restore: 0, restart: 0, reload: 0, needsUpdate: false, lost: false };
+      const store: Record<string, string> = {};
+      const ctx = vm.createContext({
+        Math, Number, Date,
+        ctxLost: false,
+        shadowTick: 5,
+        lastFrameAt: 0,
+        performance: { now: () => 0 },
+        watchdogTick: () => undefined,
+        restartFrameLoop: () => { calls.restart++; },
+        getRenderPixelRatio: () => 1,
+        wrap: { clientWidth: 100, clientHeight: 50 },
+        document: { hidden: false, getElementById: () => toast },
+        renderer: {
+          domElement: { addEventListener: (name: string, fn: (e?: unknown) => void) => { handlers[name] = fn; } },
+          getContext: () => ({ getExtension: () => (calls.lost ? null : { restoreContext: () => { calls.restore++; } }) }),
+          setPixelRatio: () => undefined,
+          setSize: () => undefined,
+          shadowMap: { set needsUpdate(v: boolean) { calls.needsUpdate = v; } },
+        },
+        window: {
+          setInterval: () => 0,
+          addEventListener: () => undefined,
+          setTimeout: (cb: () => void, ms: number) => timers.push({ cb, ms }),
+          sessionStorage: { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } },
+          location: { reload: () => { calls.reload++; } },
+        },
+      });
+      vm.runInContext(code, ctx);
+      return { ctx, handlers, timers, toast, calls, store };
+    };
+
+    it("pauses on loss, shows a notice, asks for a restore, and resumes the loop on restore without a reload", () => {
+      const h = load();
+      let prevented = false;
+      h.handlers.webglcontextlost({ preventDefault: () => { prevented = true; h.calls.lost = true; } });
+      expect(prevented).toBe(true);
+      expect(vm.runInContext("ctxLost", h.ctx)).toBe(true);
+      expect(h.toast.hidden).toBe(false);
+      expect(h.timers[0].ms).toBe(1500);
+      h.timers.shift()!.cb();
+      expect(h.calls.restore).toBe(1);
+      expect(h.timers[0].ms).toBe(3000);
+      h.handlers.webglcontextrestored();
+      expect(vm.runInContext("ctxLost", h.ctx)).toBe(false);
+      expect(h.toast.hidden).toBe(true);
+      expect(h.calls.restart).toBe(1);
+      expect(h.calls.needsUpdate).toBe(true);
+      expect(h.calls.reload).toBe(0);
+    });
+
+    it("reloads once as the last resort after 20 failed restores, and never twice within five minutes", () => {
+      const h = load();
+      h.handlers.webglcontextlost({ preventDefault: () => { h.calls.lost = true; } });
+      for (let i = 0; i < 25 && h.timers.length; i++) h.timers.shift()!.cb();
+      expect(h.calls.restore).toBe(20);
+      expect(h.calls.reload).toBe(1);
+      h.handlers.webglcontextlost({ preventDefault: () => undefined });
+      for (let i = 0; i < 25 && h.timers.length; i++) h.timers.shift()!.cb();
+      expect(h.calls.reload).toBe(1);
+    });
+  });
+
+  describe("keyboard and TV remote", () => {
+    const names = EXPECTED_FEED_KEYS;
+    type Anchor = { x: number; y: number; visible: boolean };
+    const gridAnchors = (): Record<string, Anchor> => Object.fromEntries(names.map((n, i) => [n, { x: 100 + (i % 3) * 120, y: 100 + Math.floor(i / 3) * 70, visible: true }]));
+
+    const load = (anchors: Record<string, Anchor> = gridAnchors(), extra: Record<string, unknown> = {}) => {
+      const code = between("/* ===== Keyboard and TV remote begin", "/* ===== Keyboard and TV remote end ===== */");
+      const handlers: Record<string, (e: any) => void> = {};
+      const classes: Record<string, Set<string>> = Object.fromEntries(names.map((n) => [n, new Set<string>()]));
+      const spies = { selected: [] as string[], closed: 0, nudge: [] as number[][], home: 0, zoom: [] as number[], focusedButton: 0 };
+      const bubble = {
+        hidden: true,
+        contains: (el: unknown) => el === state.cardButton,
+        querySelector: () => ({ focus: () => { spies.focusedButton++; } }),
+      };
+      const state: { cardButton: unknown; active: unknown } = { cardButton: { tagName: "BUTTON" }, active: null };
+      const body = { tagName: "BODY" };
+      const ctx = vm.createContext({
+        Math, Array, Object,
+        PEOPLE: names.map((name) => ({ name })),
+        plateEls: Object.fromEntries(names.map((n) => [n, { classList: { add: (c: string) => classes[n].add(c), remove: (c: string) => classes[n].delete(c) } }])),
+        bubble,
+        selectedId: null,
+        trackedName: "someone",
+        wrap: { clientWidth: 400, clientHeight: 400 },
+        selectPerson: (p: { name: string }) => { spies.selected.push(p.name); bubble.hidden = false; (ctx as any).selectedId = p.name; },
+        closeBubble: () => { spies.closed++; bubble.hidden = true; (ctx as any).selectedId = null; },
+        document: {
+          body,
+          get activeElement() { return state.active ?? body; },
+          addEventListener: (name: string, fn: (e: any) => void) => { handlers[name] = fn; },
+          getElementById: () => ({ focus: () => undefined }),
+          querySelectorAll: () => [],
+        },
+        window: { __office3d: { nudgeView: (a: number, b: number) => spies.nudge.push([a, b]), goHome: () => { spies.home++; }, zoomBy: (f: number) => spies.zoom.push(f) } },
+        ...extra,
+      });
+      vm.runInContext(code, ctx);
+      Object.assign((ctx as any).plateAnchors, anchors);
+      const press = (key: string, props: Record<string, unknown> = {}) => {
+        let prevented = false;
+        handlers.keydown({ key, keyCode: 0, defaultPrevented: false, preventDefault: () => { prevented = true; }, ...props });
+        return prevented;
+      };
+      const focused = () => names.find((n) => classes[n].has("kbd-focus")) ?? null;
+      return { ctx: ctx as any, press, focused, spies, bubble, state, handlers, classes };
+    };
+
+    it("puts the ring on the person nearest the screen centre on the first arrow press and moves nothing else", () => {
+      const k = load();
+      expect(k.press("ArrowRight")).toBe(true);
+      expect(k.focused()).toBe("salem");
+      expect(k.spies.nudge).toEqual([]);
+      expect(k.spies.selected).toEqual([]);
+    });
+
+    it.each([
+      ["ArrowRight", "salem", "alatra"],
+      ["ArrowLeft", "salem", "hagras"],
+      ["ArrowDown", "salem", "ashraf"],
+      ["ArrowUp", "ashraf", "salem"],
+    ])("%s moves the ring from %s to the next person in that direction, %s", (key, from, to) => {
+      const k = load();
+      k.press("ArrowRight");
+      if (from !== "salem") { k.press("ArrowDown"); }
+      expect(k.focused()).toBe(from);
+      k.press(key);
+      expect(k.focused()).toBe(to);
+    });
+
+    it.each([
+      ["ArrowRight", [-0.16, 0]],
+      ["ArrowLeft", [0.16, 0]],
+      ["ArrowUp", [0, -0.07]],
+      ["ArrowDown", [0, 0.07]],
+    ])("%s at the edge turns or tilts the camera instead of moving the ring", (key, expected) => {
+      const anchors: Record<string, Anchor> = Object.fromEntries(names.map((n) => [n, { x: 200, y: 200, visible: false }]));
+      anchors.nafady = { x: 200, y: 200, visible: true };
+      const k = load(anchors);
+      k.press("ArrowRight");
+      expect(k.focused()).toBe("nafady");
+      k.press(key);
+      expect(k.focused()).toBe("nafady");
+      expect(k.spies.nudge[k.spies.nudge.length - 1].map((v) => Math.abs(v) < 1e-9 ? 0 : v)).toEqual(expected);
+    });
+
+    it("opens the focused person's card on OK, Enter or Space and moves the focus into the card", () => {
+      for (const [key, keyCode] of [["Enter", 13], ["Enter", 0], [" ", 32], [" ", 0], ["Select", 0], ["OK", 0]] as Array<[string, number]>) {
+        const k = load();
+        k.press("ArrowRight");
+        expect(k.press(key, { keyCode })).toBe(true);
+        expect(k.spies.selected).toEqual(["salem"]);
+        expect(k.spies.focusedButton).toBe(1);
+      }
+    });
+
+    it("does nothing on OK when no person has the ring yet", () => {
+      const k = load();
+      expect(k.press("Enter")).toBe(false);
+      expect(k.spies.selected).toEqual([]);
+    });
+
+    it.each([
+      [{ key: "Escape" }],
+      [{ key: "Backspace" }],
+      [{ key: "", keyCode: 8 }],
+      [{ key: "BrowserBack" }],
+      [{ key: "GoBack" }],
+      [{ key: "XF86Back" }],
+      [{ key: "Unidentified", keyCode: 10009 }],
+      [{ key: "Unidentified", keyCode: 461 }],
+    ])("Back key %j closes an open card, keeps the ring on that person, and clears tracking", (back) => {
+      const k = load();
+      k.press("ArrowRight");
+      k.press("Enter");
+      expect(k.bubble.hidden).toBe(false);
+      expect(k.press((back as { key: string }).key, back as Record<string, unknown>)).toBe(true);
+      expect(k.spies.closed).toBe(1);
+      expect(k.bubble.hidden).toBe(true);
+      expect(k.focused()).toBe("salem");
+      expect(vm.runInContext("trackedName", k.ctx)).toBe(null);
+    });
+
+    it("lets a Back key through when no card is open and nothing is tracked, and still clears tracking on Escape", () => {
+      const k = load();
+      vm.runInContext("trackedName = null", k.ctx);
+      expect(k.press("BrowserBack")).toBe(false);
+      expect(k.press("Backspace")).toBe(false);
+      expect(k.spies.closed).toBe(0);
+      const t = load();
+      expect(t.press("Escape")).toBe(true);
+      expect(vm.runInContext("trackedName", t.ctx)).toBe(null);
+      expect(t.press("Escape")).toBe(false);
+    });
+
+    it("keeps Backspace working inside an INPUT without closing the open card or preventing default", () => {
+      const k = load();
+      k.press("ArrowRight");
+      k.press("Enter");
+      expect(k.bubble.hidden).toBe(false);
+      k.state.active = { tagName: "INPUT" };
+      expect(k.press("Backspace")).toBe(false);
+      expect(k.spies.closed).toBe(0);
+      expect(k.bubble.hidden).toBe(false);
+    });
+
+    it("leaves the arrows to the card buttons while a card button has the focus", () => {
+      const k = load();
+      k.press("ArrowRight");
+      const before = k.focused();
+      k.state.cardButton = { tagName: "BUTTON", getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) };
+      k.state.active = k.state.cardButton;
+      k.press("ArrowRight");
+      expect(k.focused()).toBe(before);
+      expect(k.spies.nudge).toEqual([]);
+    });
+
+    it("ignores keys with Ctrl, Meta or Alt, and keys typed into a text field", () => {
+      const k = load();
+      expect(k.press("ArrowRight", { ctrlKey: true })).toBe(false);
+      k.state.active = { tagName: "INPUT" };
+      expect(k.press("ArrowRight")).toBe(false);
+      expect(k.focused()).toBe(null);
+    });
+
+    it("steps through all 12 people in reading order with PageDown and returns to the start", () => {
+      const k = load();
+      const seen: string[] = [];
+      for (let i = 0; i < 12; i++) { k.press("PageDown"); seen.push(k.focused()!); }
+      expect(new Set(seen).size).toBe(12);
+      k.press("PageDown");
+      expect(k.focused()).toBe(seen[0]);
+      k.press("PageUp");
+      expect(k.focused()).toBe(seen[11]);
+    });
+
+    it("every person can reach every other person with the four arrows on the desk grid", () => {
+      const anchors = gridAnchors();
+      const k = load(anchors);
+      const pick = (from: string, dx: number, dy: number) => vm.runInContext(`kbdPick(plateAnchors, ${JSON.stringify(names)}, ${JSON.stringify(from)}, ${dx}, ${dy})`, k.ctx) as string | null;
+      for (const start of names) {
+        const seen = new Set([start]);
+        const queue = [start];
+        while (queue.length) {
+          const at = queue.shift()!;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const next = pick(at, dx, dy);
+            if (next && !seen.has(next)) { seen.add(next); queue.push(next); }
+          }
+        }
+        expect(seen.size).toBe(12);
+      }
+    });
+
+    it("sets Home, plus and minus to the view reset and zoom", () => {
+      const k = load();
+      k.press("Home");
+      k.press("+");
+      k.press("-");
+      expect(k.spies.home).toBe(1);
+      expect(k.spies.zoom).toEqual([0.88, 1.14]);
+    });
+
+    it("drops the ring on a pointer press so the mouse and the remote never show two highlights", () => {
+      const k = load();
+      k.press("ArrowRight");
+      expect(k.focused()).toBe("salem");
+      k.handlers.pointerdown({});
+      expect(k.focused()).toBe(null);
+    });
+  });
+
+  describe("mouse wheel and trackpad zoom", () => {
+    const zoom = (event: Record<string, unknown>, radius = 40) => {
+      const start = html.indexOf('el.addEventListener("wheel", function (e) {');
+      const end = html.indexOf("\n        }, { passive: false });", start) + "\n        }, { passive: false });".length;
+      const handlers: Record<string, (e: unknown) => void> = {};
+      const goal = { radius };
+      const ctx = vm.createContext({ el: { addEventListener: (n: string, h: (e: unknown) => void) => { handlers[n] = h; } }, goal, home: { radius: 40 }, Math });
+      vm.runInContext(html.slice(start, end), ctx);
+      handlers.wheel({ preventDefault: () => undefined, ...event });
+      return goal.radius;
+    };
+
+    it("zooms by the same step for 3 wheel lines (Firefox) as for 99 pixels", () => {
+      expect(zoom({ deltaY: 3, deltaMode: 1 })).toBeCloseTo(zoom({ deltaY: 99, deltaMode: 0 }), 6);
+    });
+
+    it("makes a small trackpad pinch (ctrl + wheel) zoom by a visible step", () => {
+      expect(zoom({ deltaY: -5, ctrlKey: true })).toBeCloseTo(40 * (1 - 40 * 0.0011), 6);
+    });
+
+    it("never zooms by more than 120 units in one event", () => {
+      expect(zoom({ deltaY: 5000 })).toBeCloseTo(40 * (1 + 120 * 0.0011), 6);
+    });
   });
 });
