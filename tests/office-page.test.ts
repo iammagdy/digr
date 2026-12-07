@@ -95,6 +95,8 @@ function createOfficeFrameHarness(overrides: Record<string, unknown> = {}) {
     tier: { idleFps: 0, activeFps: 0, shadowEvery: 1 },
     pointers: new Map(),
     applyQualityTier: () => undefined,
+    officeDiag: { errSeq: 0, frameOk: () => undefined },
+    diagPanel: null,
     Math,
     ...overrides,
   });
@@ -1351,14 +1353,14 @@ describe("DT-20261207-office-smooth: tiers, frame cap, cached overlay sizes, res
       expect(run(g, 3000, 20000, 40)).toEqual([]);
     });
 
-    it("holds while the models load and restarts its window after a gap longer than a second", () => {
+    it("holds while the models load and restarts its window after a gap longer than five seconds", () => {
       const held = load().createQualityGovernor(0, 0);
       expect(run(held, 3000, 20000, 60)).toEqual([]);
       const g = load().createQualityGovernor(0, 0);
       g.hold = false;
       run(g, 3000, 4500, 40);
-      g.step(9000, true);
-      expect(run(g, 9040, 10900, 40)).toEqual([]);
+      g.step(11000, true);
+      expect(run(g, 11040, 12900, 40)).toEqual([]);
     });
   });
 
@@ -1874,6 +1876,494 @@ describe("DT-20261207-office-smooth: tiers, frame cap, cached overlay sizes, res
 
     it("never zooms by more than 120 units in one event", () => {
       expect(zoom({ deltaY: 5000 })).toBeCloseTo(40 * (1 + 120 * 0.0011), 6);
+    });
+  });
+});
+
+
+describe("DT-20261207-office-tv-error: muted errors, banner, debug panel, TV start, first paint", () => {
+  const html = readFileSync("public/office/index.html", "utf8");
+  const between = (start: string, end: string) => {
+    const a = html.indexOf(start);
+    const b = html.indexOf(end, a + start.length);
+    if (a < 0 || b <= a) throw new Error(`office block missing: ${start}`);
+    return html.slice(a, b);
+  };
+
+  describe("error report (global handler + banner)", () => {
+    type Box = { hidden: boolean; textContent: string; attrs: Record<string, string>; setAttribute: (k: string, v: string) => void; getAttribute: (k: string) => string | null };
+    const load = (opts: { three?: boolean; now?: () => number } = {}) => {
+      const code = between("/* ===== error report begin", "/* ===== error report end ===== */");
+      const box: Box = {
+        hidden: true, textContent: "", attrs: {},
+        setAttribute(k, v) { box.attrs[k] = v; },
+        getAttribute(k) { return k in box.attrs ? box.attrs[k] : null; },
+      };
+      const handlers: Record<string, (e: any) => void> = {};
+      let now = 1000;
+      const win: Record<string, unknown> = { addEventListener: (n: string, fn: (e: any) => void) => { handlers[n] = fn; } };
+      if (opts.three !== false) win.THREE = {};
+      const ctx = vm.createContext({ window: win, document: {}, errBox: box, performance: { now: opts.now ?? (() => now) }, String, Number, Math });
+      vm.runInContext(code, ctx);
+      const diag = (win as any).__officeDiag;
+      return { box, diag, fire: (e: Record<string, unknown>) => handlers.error(e), reject: (e: Record<string, unknown>) => handlers.unhandledrejection(e), tick: (ms: number) => { now += ms; }, setNow: (v: number) => { now = v; } };
+    };
+
+    it("A1: a muted error (Script error., no error object, no file or line 0) never shows the red box but is counted and kept", () => {
+      const r = load();
+      r.fire({ message: "Script error.", filename: "", lineno: 0, colno: 0, error: null });
+      r.fire({ message: "", filename: "", lineno: 0, error: null });
+      r.fire({ message: "Script error.", filename: "https://cdn.example/x.js", lineno: 0, error: null });
+      expect(r.box.hidden).toBe(true);
+      expect(r.box.textContent).toBe("");
+      expect(r.diag.mutedCount).toBe(3);
+      expect(r.diag.errors).toHaveLength(3);
+      expect(r.diag.errors.every((e: any) => e.muted === true)).toBe(true);
+    });
+
+    it("A2: a real error from the page's own script still shows the box with its message", () => {
+      const r = load();
+      r.fire({ message: "Uncaught ReferenceError: foo is not defined", filename: "https://diger.tech/office", lineno: 812, error: new ReferenceError("foo is not defined") });
+      expect(r.box.hidden).toBe(false);
+      expect(r.box.textContent).toBe("Something went wrong rendering the scene: Uncaught ReferenceError: foo is not defined");
+      expect(r.diag.mutedCount).toBe(0);
+      expect(r.diag.errors[0]).toMatchObject({ muted: false, file: "https://diger.tech/office", line: 812 });
+    });
+
+    it("A2 counter: 'Script error.' that carries an error object or a real file and line is NOT muted", () => {
+      const withObject = load();
+      withObject.fire({ message: "Script error.", filename: "", lineno: 0, error: new Error("x") });
+      expect(withObject.box.hidden).toBe(false);
+      const withFile = load();
+      withFile.fire({ message: "Script error.", filename: "https://diger.tech/office", lineno: 7, error: null });
+      expect(withFile.box.hidden).toBe(false);
+      const realEmpty = load();
+      realEmpty.fire({ message: "", filename: "https://diger.tech/office", lineno: 7, error: null });
+      expect(realEmpty.box.hidden).toBe(false);
+      expect(realEmpty.box.textContent).toContain("unknown error");
+    });
+
+    it("keeps the old rule: no red box before the 3D library exists, but the error is still recorded", () => {
+      const r = load({ three: false });
+      r.fire({ message: "boom", filename: "https://diger.tech/office", lineno: 3, error: new Error("boom") });
+      expect(r.box.hidden).toBe(true);
+      expect(r.diag.total).toBe(1);
+    });
+
+    it("ignores the harmless ResizeObserver loop notices (counted, no red box)", () => {
+      const r = load();
+      r.fire({ message: "ResizeObserver loop completed with undelivered notifications.", filename: "", lineno: 0, error: null });
+      r.fire({ message: "ResizeObserver loop limit exceeded", filename: "", lineno: 0, error: null });
+      expect(r.box.hidden).toBe(true);
+      expect(r.diag.mutedCount).toBe(2);
+      expect(r.diag.errors[0].benign).toBe(true);
+    });
+
+    it("A5: never prints a data: URL, in the box or in the kept record", () => {
+      const r = load();
+      const uri = "data:application/javascript;base64," + "A".repeat(3000);
+      r.fire({ message: "Uncaught TypeError at " + uri, filename: uri, lineno: 4, error: new Error("x") });
+      expect(r.box.textContent).toContain("[data URL omitted]");
+      expect(r.box.textContent).not.toContain("data:");
+      expect(r.box.textContent.length).toBeLessThan(600);
+      expect(JSON.stringify(r.diag.errors)).not.toContain("data:");
+    });
+
+    it("keeps only the last 3 errors but counts all of them, and records unhandled rejections without a red box", () => {
+      const r = load();
+      for (let i = 1; i <= 5; i++) r.fire({ message: "e" + i, filename: "https://diger.tech/office", lineno: i, error: new Error("e" + i) });
+      r.reject({ reason: new Error("model failed") });
+      expect(r.diag.total).toBe(6);
+      expect(r.diag.errors.map((e: any) => e.message)).toEqual(["e4", "e5", "model failed"]);
+      expect(r.diag.errors[2].rejection).toBe(true);
+    });
+
+    it("A4: the box hides itself after 10 drawn frames AND 5 s with no new error, and only then", () => {
+      const r = load();
+      r.fire({ message: "late", filename: "https://diger.tech/office", lineno: 1, error: new Error("late") });
+      for (let i = 0; i < 9; i++) r.diag.frameOk();
+      r.tick(6000);
+      r.diag.frameOk();   /* 10th frame, 6 s later */
+      expect(r.box.hidden).toBe(true);
+      expect(r.box.textContent).toBe("");
+      expect(r.diag.softAt).toBe(0);
+    });
+
+    it("A4 counters: 100 frames in under 5 s, or 9 frames over 60 s, or a new error in between, keep the box", () => {
+      const fast = load();
+      fast.fire({ message: "a", filename: "f", lineno: 1, error: new Error("a") });
+      fast.tick(4900);
+      for (let i = 0; i < 100; i++) fast.diag.frameOk();
+      expect(fast.box.hidden).toBe(false);
+      const few = load();
+      few.fire({ message: "a", filename: "f", lineno: 1, error: new Error("a") });
+      few.tick(60000);
+      for (let i = 0; i < 9; i++) few.diag.frameOk();
+      expect(few.box.hidden).toBe(false);
+      const again = load();
+      again.fire({ message: "a", filename: "f", lineno: 1, error: new Error("a") });
+      for (let i = 0; i < 8; i++) again.diag.frameOk();
+      again.tick(6000);
+      again.fire({ message: "b", filename: "f", lineno: 2, error: new Error("b") });
+      again.diag.frameOk(); again.diag.frameOk();
+      expect(again.box.hidden).toBe(false);
+      expect(again.diag.softFrames).toBe(2);
+    });
+
+    it("A4 counter: a message that is not a soft error (3D library missing, written by the page) is never hidden", () => {
+      const r = load();
+      r.box.hidden = false;
+      r.box.textContent = "Could not load the 3D library — try refreshing the page.";
+      r.diag.softAt = 0;
+      r.tick(60000);
+      for (let i = 0; i < 100; i++) r.diag.frameOk();
+      expect(r.box.hidden).toBe(false);
+      /* even when an earlier soft error armed the timer, a box without the soft mark stays */
+      r.diag.softAt = 1;
+      r.box.attrs = {};
+      for (let i = 0; i < 100; i++) r.diag.frameOk();
+      expect(r.box.hidden).toBe(false);
+    });
+
+    it("A3: the frame-error path marks its box as soft (same hide-again rule) and keeps its message with the stack", () => {
+      const start = html.indexOf("function reportFrameError(err)");
+      const end = html.indexOf("\n        var animationClock =", start);
+      const box = { hidden: true, textContent: "" };
+      let marked = 0;
+      const ctx = vm.createContext({ console: { error: () => undefined }, document: { getElementById: () => box }, window: { console: { error: () => undefined }, __officeDiag: { markSoft: () => { marked++; } } } });
+      vm.runInContext(`${html.slice(start, end)}; var e1 = new Error("frame failure"); reportFrameError(e1); reportFrameError(e1);`, ctx);
+      expect(box.hidden).toBe(false);
+      expect(box.textContent).toContain("Something went wrong rendering the 3D scene:\nframe failure");
+      expect(marked).toBe(1);
+    });
+
+    it("the probe error of the debug panel is kept as the probe result and never shown or counted as an error", () => {
+      const r = load();
+      r.diag.probeAt = 1000;
+      r.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      expect(r.diag.probe).toMatchObject({ muted: true });
+      expect(r.box.hidden).toBe(true);
+      expect(r.diag.total).toBe(0);
+      r.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      expect(r.diag.total).toBe(1);   /* only the first error after the probe was the probe */
+      const late = load();
+      late.diag.probeAt = 1000;
+      late.tick(5000);
+      late.fire({ message: "real", filename: "f", lineno: 1, error: new Error("real") });
+      expect(late.diag.probe).toBeNull();
+      expect(late.box.hidden).toBe(false);
+    });
+  });
+
+  describe("render loop hooks", () => {
+    it("tells the error box a frame was drawn only when that frame raised no new error", () => {
+      let oks = 0;
+      const diag = { errSeq: 0, frameOk: () => { oks++; } };
+      const h = createOfficeFrameHarness({
+        animationClock: { getDelta: () => 0.02, elapsedTime: 1 },
+        officeDiag: diag,
+        reportFrameError: () => { diag.errSeq++; },
+        updateLife: () => { if (shouldFail) throw new Error("sim"); },
+      });
+      let shouldFail = false;
+      h.scheduleFrame(); h.renderFrame(1000);
+      expect(oks).toBe(1);
+      shouldFail = true;
+      h.renderFrame(1050);
+      expect(oks).toBe(1);
+      shouldFail = false;
+      h.renderFrame(1100);
+      expect(oks).toBe(2);
+    });
+
+    it("feeds the debug panel one timestamp per drawn frame, and nothing when the panel is off or the cap skipped the frame", () => {
+      const stamps: number[] = [];
+      const h = createOfficeFrameHarness({ animationClock: { getDelta: () => 0.02, elapsedTime: 1 }, diagPanel: { frame: (t: number) => stamps.push(t) }, tier: { idleFps: 30, activeFps: 30, shadowEvery: 1 } });
+      h.scheduleFrame(); h.renderFrame(1000);
+      h.renderFrame(1010);   /* skipped by the 30 fps cap */
+      h.renderFrame(1040);
+      expect(stamps).toEqual([1000, 1040]);
+      const off = createOfficeFrameHarness({ animationClock: { getDelta: () => 0.02, elapsedTime: 1 }, diagPanel: null });
+      off.scheduleFrame();
+      expect(() => off.renderFrame(1000)).not.toThrow();
+    });
+  });
+
+  describe("debug panel (opt-in #office_debug=1)", () => {
+    type El = { id: string; style: { cssText: string }; textContent: string; attrs: Record<string, string>; setAttribute: (k: string, v: string) => void; src?: string; onerror?: () => void };
+    const load = (search = "", hash = "", extra: Record<string, unknown> = {}) => {
+      const code = between("/* ===== debug panel begin", "/* ===== debug panel end ===== */");
+      const created: El[] = []; const appended: El[] = []; const headAppended: El[] = []; const intervals: Array<() => void> = [];
+      const diag: any = { errors: [], total: 0, mutedCount: 0, errSeq: 0, probe: null, probeAt: 0, safeText: (v: unknown) => String(v).replace(/data:[^\s"'<>)]*/gi, "[data URL omitted]"), frameOk: () => undefined };
+      const win: any = { __officeDiag: diag, innerWidth: 1920, innerHeight: 1080, __t3a: 100, __t3b: 460, __officeModelsAt: 14500, devicePixelRatio: 1, setInterval: (fn: () => void) => { intervals.push(fn); return 1; } };
+      const ctx = vm.createContext({
+        window: win, qualityParams: new URLSearchParams(hash), location: { search },
+        URLSearchParams, Math, String, Number,
+        qualityLog: [{ at: 4300, tier: "low", why: "TV address (hatch_target=tv)" }],
+        gpuName: "", screen: { width: 1920, height: 1080 },
+        navigator: { userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 TV Safari/537.36" },
+        renderer: { getPixelRatio: () => 0.69, domElement: { width: 1333, height: 750 } },
+        performance: { now: () => 12345, getEntriesByType: () => [{ domContentLoadedEventEnd: 4324 }] },
+        document: {
+          createElement: (tag: string) => { const el: El = { id: "", style: { cssText: "" }, textContent: "", attrs: {}, setAttribute(k, v) { el.attrs[k] = v; } }; (el as any).tag = tag; created.push(el); return el; },
+          body: { appendChild: (el: El) => appended.push(el) },
+          head: { appendChild: (el: El) => headAppended.push(el) },
+        },
+        ...extra,
+      });
+      vm.runInContext(code, ctx);
+      return { ctx: ctx as any, created, appended, headAppended, intervals, diag, win };
+    };
+
+    it("B off by default: nothing is created, appended, timed or probed", () => {
+      const p = load("", "");
+      expect(p.ctx.diagPanel).toBeNull();
+      expect(p.created).toHaveLength(0);
+      expect(p.appended).toHaveLength(0);
+      expect(p.headAppended).toHaveLength(0);
+      expect(p.intervals).toHaveLength(0);
+      expect(p.diag.probeAt).toBe(0);
+      expect(load("", "office_quality=low&office_debug=0").ctx.diagPanel).toBeNull();
+      expect(load("?office_debug=true", "").ctx.diagPanel).toBeNull();
+    });
+
+    it("B on with the hash or with the query: one panel, ignored by pointer and screen readers, never focusable, fixed position", () => {
+      for (const p of [load("", "office_debug=1"), load("?office_debug=1", ""), load("", "hatch_target=tv&office_debug=1")]) {
+        expect(p.ctx.diagPanel).not.toBeNull();
+        expect(p.appended).toHaveLength(1);
+        const el = p.appended[0];
+        expect(el.id).toBe("officeDebug");
+        expect(el.attrs["aria-hidden"]).toBe("true");
+        expect(el.attrs.tabindex).toBeUndefined();
+        expect(el.style.cssText).toContain("position:fixed");
+        expect(el.style.cssText).toContain("pointer-events:none");
+        expect(el.style.cssText).toContain("user-select:none");
+        expect(p.intervals).toHaveLength(1);
+      }
+    });
+
+    it("B2: text is large enough for a TV (at least 16 px, 1.35 vw) and the panel is clipped to 56 vw", () => {
+      const css = load("", "office_debug=1").appended[0].style.cssText;
+      expect(css).toContain("font-size:max(16px,1.35vw)");
+      expect(css).toContain("max-width:56vw");
+    });
+
+    it("B1: shows fps avg/min of the last 10 s, tier and why, GPU n/a, UA, pixel ratio and canvas, load times, errors and the probe", () => {
+      const p = load("", "office_debug=1");
+      const panel = p.ctx.diagPanel;
+      [0, 500, 1000, 1500, 2000, 2400].forEach((t) => panel.frame(t));
+      p.diag.total = 2; p.diag.mutedCount = 1;
+      p.diag.errors.push({ muted: true, message: "Script error.", file: "", line: 0 }, { muted: false, message: "Uncaught TypeError: x", file: "https://diger.tech/office", line: 99 });
+      p.diag.probe = { muted: true, message: "Script error." };
+      const text: string = panel.text();
+      expect(text).toContain("FPS  avg 2.1  min 2.0  (last 10 s)");
+      expect(text).toContain("TIER low  at 4.3 s  because TV address (hatch_target=tv)");
+      expect(text).toContain("GPU  n/a");
+      expect(text).toContain("UA   Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5)");
+      expect(text).toContain("SCREEN  1920x1080  view 1920x1080  dpr 1  render ratio 0.69  canvas 1333x750");
+      expect(text).toContain("LOAD  3D lib 360 ms  page ready 4.3 s  first frame 12.3 s  all models 14.5 s");
+      expect(text).toContain("ERRORS  2 seen, 1 muted or ignored");
+      expect(text).toContain("muted Script error.");
+      expect(text).toContain("real Uncaught TypeError: x  office:99");
+      expect(text).toContain("PROBE  a data: script error arrives MUTED");
+    });
+
+    it("B1: the tier line is followed by every later step with its reason, and a real GPU string is printed as is", () => {
+      const p = load("", "office_debug=1", { gpuName: "Mali-G52" });
+      p.ctx.qualityLog.push({ at: 31000, tier: "medium", why: "governor: slow frames, average 160 ms" });
+      const text: string = p.ctx.diagPanel.text();
+      expect(text).toContain("GPU  Mali-G52");
+      expect(text).toContain("  then medium  at 31.0 s  because governor: slow frames, average 160 ms");
+    });
+
+    it("B1: the fps window keeps only the last 10 s and reports the slowest gap as min", () => {
+      const panel = load("", "office_debug=1").ctx.diagPanel;
+      for (let t = 0; t <= 10000; t += 100) panel.frame(t);      /* 10 fps for the first 10 s ... */
+      for (let t = 11000; t <= 20000; t += 1000) panel.frame(t); /* ... then 1 fps for the next 10 s */
+      expect(panel.text()).toContain("FPS  avg 1.0  min 1.0  (last 10 s)");
+    });
+
+    it("B1: never prints a data: URL from the user agent, and the probe is one tiny data: script that reports being blocked", () => {
+      const p = load("", "office_debug=1", { navigator: { userAgent: "UA data:text/plain;base64,AAAA more" } });
+      expect(p.ctx.diagPanel.text()).not.toContain("data:text");
+      expect(p.headAppended).toHaveLength(1);
+      const probe = p.headAppended[0];
+      expect(probe.src).toMatch(/^data:application\/javascript,/);
+      expect(probe.src!.length).toBeLessThan(160);
+      expect(p.diag.probeAt).toBe(12345);
+      probe.onerror!();
+      expect(p.diag.probe).toMatchObject({ blocked: true });
+      expect(p.ctx.diagPanel.text()).toContain("PROBE  a data: script error arrives blocked");
+    });
+
+    it("B3: sends nothing and stores nothing (no fetch, XHR, beacon, socket, storage in the panel block)", () => {
+      const block = between("/* ===== debug panel begin", "/* ===== debug panel end ===== */");
+      for (const word of ["fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "localStorage", "sessionStorage", "indexedDB", "document.cookie", "Image("]) {
+        expect(block).not.toContain(word);
+      }
+    });
+
+    it("B1: the page stamps the 3D library load and the moment all 24 models are built", () => {
+      const a = html.indexOf("window.__t3a = performance.now();");
+      const lib = html.indexOf('<script src="data:application/javascript;base64,');
+      const b = html.indexOf("window.__t3b = performance.now();");
+      expect(a).toBeGreaterThan(0);
+      expect(lib).toBeGreaterThan(a);
+      expect(b).toBeGreaterThan(lib);
+      expect(html.slice(a, lib)).not.toContain("<script src=");
+      expect(between("O.onModelBuilt = function", "window.__office3d = {")).toContain("window.__officeModelsAt = performance.now();");
+    });
+
+    it("B2: the panel never moves a label: it is outside the stage and not part of any overlay or tab-order query", () => {
+      const block = between("/* ===== debug panel begin", "/* ===== debug panel end ===== */");
+      expect(block).toContain("document.body.appendChild(el)");
+      expect(block).not.toContain("wrap.appendChild");
+      expect(block).not.toContain("layoutOverlays");
+    });
+  });
+
+  describe("TV start tier", () => {
+    const load = () => {
+      const code = between("/* ===== quality governor begin", "/* ===== quality governor end ===== */");
+      const ctx = vm.createContext({ Math });
+      vm.runInContext(code, ctx);
+      return ctx as any;
+    };
+
+    const TV = {
+      tizen: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36",
+      webos: "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Safari/537.36 WebAppManager",
+      bravia: "Mozilla/5.0 (Linux; Android 11; BRAVIA 4K GB Build/RTT2.200503.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/108.0.5359.128 Mobile Safari/537.36",
+      fire: "Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/88.0.4324.152 Mobile Safari/537.36",
+      cast: "Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.0 Safari/537.36 CrKey/1.56.500000",
+      hbbtv: "Opera/9.80 (Linux mips; U; HbbTV/1.1.1 (; Philips; ; ; ; ) CE-HTML/1.0 NETTV/3.2.1; en) Presto/2.6.33 Version/10.70",
+      tizenOnly: "Mozilla/5.0 (Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.0 Safari/537.36",
+      androidTv: "Mozilla/5.0 (Linux; Android 10; Android TV Build/QTG3.200305.006) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.101 Safari/537.36",
+    } as const;
+    const NOT_TV = {
+      win: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Safari/605.1.15",
+      linuxFirefox: "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0",
+      iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1",
+      pixel: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+      galaxy: "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+      fold: "Mozilla/5.0 (Linux; Android 14; SM-F946B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+      ipad: "Mozilla/5.0 (iPad; CPU OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1",
+      chromeOs: "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      afterWord: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 AFTERNOON/1.0",
+    } as const;
+
+    it.each(Object.entries(TV))("recognises the TV user agent %s", (_name, ua) => {
+      expect(load().tvUserAgentToken(ua)).not.toBe("");
+    });
+
+    it.each(Object.entries(NOT_TV))("C3: a normal browser user agent (%s) has no TV token", (_name, ua) => {
+      expect(load().tvUserAgentToken(ua)).toBe("");
+    });
+
+    it("an empty or missing user agent is not a TV", () => {
+      const g = load();
+      expect(g.tvUserAgentToken("")).toBe("");
+      expect(g.tvUserAgentToken(undefined)).toBe("");
+    });
+
+    it("a TV browser without the Hatch hash starts on low; a normal desktop with a real GPU still starts on high", () => {
+      const g = load();
+      expect(g.pickStartTier({ forced: "", tv: false, tvUa: "Tizen", software: false, deviceMemory: 0 })).toBe(2);
+      expect(g.pickStartTier({ forced: "", tv: false, tvUa: "", software: false, deviceMemory: 0 })).toBe(0);
+      expect(g.pickStartTier({ forced: "", tv: false, tvUa: "", software: false, deviceMemory: 8 })).toBe(0);
+    });
+
+    it("C4: #office_quality still wins over every TV signal, in both directions", () => {
+      const g = load();
+      expect(g.pickStartTier({ forced: "high", tv: true, tvUa: "Tizen", software: true, deviceMemory: 1 })).toBe(0);
+      expect(g.pickStartTier({ forced: "medium", tv: true, tvUa: "Tizen", software: true, deviceMemory: 1 })).toBe(1);
+      expect(g.pickStartTier({ forced: "low", tv: false, tvUa: "", software: false, deviceMemory: 8 })).toBe(2);
+      expect(g.pickStartTier({ forced: "ultra", tv: false, tvUa: "", software: false, deviceMemory: 8 })).toBe(0);
+    });
+
+    it("B1: says why the start tier was chosen, in the same order the choice is made", () => {
+      const g = load();
+      const env = { forced: "", tv: false, tvUa: "", software: false, deviceMemory: 0 };
+      expect(g.startTierReason({ ...env, forced: "high", tv: true })).toBe("address asks office_quality=high");
+      expect(g.startTierReason({ ...env, tv: true, tvUa: "Tizen" })).toBe("TV address (hatch_target=tv)");
+      expect(g.startTierReason({ ...env, tvUa: "Tizen" })).toBe("TV browser (Tizen)");
+      expect(g.startTierReason({ ...env, software: true })).toBe("software GPU");
+      expect(g.startTierReason({ ...env, deviceMemory: 2 })).toBe("low memory (2 GB)");
+      expect(g.startTierReason(env)).toBe("default (desktop)");
+      expect(g.startTierReason({ ...env, forced: "ultra" })).toBe("default (desktop)");
+    });
+
+    it("the page feeds the real user agent into the start choice and logs every tier change with its reason", () => {
+      expect(html).toContain("tvUa: tvUserAgentToken(navigator.userAgent),");
+      expect(html).toContain("var qualityWhy = startTierReason(qualityEnv);");
+      expect(html).toContain('qualityLog.push({ at: performance.now(), tier: tier.name, why: why || "" });');
+      expect(html).toContain("applyQualityTier(qualityIndex, qualityWhy);");
+      expect(html).toContain('applyQualityTier(stepTo, "governor: slow frames, average " + Math.round(governor.lastAvg || 0) + " ms")');
+    });
+  });
+
+  describe("governor on a very slow device", () => {
+    const load = () => {
+      const code = between("/* ===== quality governor begin", "/* ===== quality governor end ===== */");
+      const ctx = vm.createContext({ Math });
+      vm.runInContext(code, ctx);
+      return ctx as any;
+    };
+    const runGaps = (g: any, gap: number, from: number, to: number) => { const steps: number[] = []; for (let t = from; t <= to; t += gap) { const r = g.step(t, true); if (r >= 0) steps.push(r); } return steps; };
+
+    it("steps down on frames 1.4 s apart (a device under 1 fps used to be skipped), one tier per window", () => {
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      const steps = runGaps(g, 1400, 3000, 40000);
+      expect(steps).toEqual([1, 2]);
+      expect(g.lastAvg).toBeGreaterThan(22);
+    });
+
+    it("a gap longer than five seconds ends the slow window instead of completing it", () => {
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      const steps = runGaps(g, 30, 3000, 4500);     /* slow frames, window not yet 2 s old */
+      steps.push(...runGaps(g, 30, 10500, 11000));   /* after a 6 s sleep: a new, short window */
+      expect(steps).toEqual([]);
+    });
+
+    it("a gap longer than five seconds (sleep, tab in the background) still restarts the window, and one 1.2 s hiccup in a 60 Hz run never steps", () => {
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      expect(runGaps(g, 16.7, 3000, 5000)).toEqual([]);
+      g.step(5000 + 6000, true);
+      expect(g.winStart).toBe(0);
+      const h = load().createQualityGovernor(0, 0);
+      h.hold = false;
+      const out = [...runGaps(h, 16.7, 3000, 6000)];
+      h.step(7200, true);
+      out.push(...runGaps(h, 16.7, 7216, 12000));
+      expect(out).toEqual([]);
+    });
+  });
+
+  describe("first paint before the scene build", () => {
+    it("starts the 3D scene from a timer that runs after a drawn frame, never synchronously in DOMContentLoaded", () => {
+      const code = between("        function startAfterFirstPaint()", "      })();\n    </script>\n</body>");
+      for (const readyState of ["loading", "interactive", "complete"]) {
+        const calls: string[] = []; const rafs: Array<() => void> = []; const timers: Array<{ fn: () => void; ms: number }> = []; const dcl: Array<() => void> = [];
+        const ctx = vm.createContext({
+          document: { readyState, addEventListener: (n: string, fn: () => void) => { if (n === "DOMContentLoaded") dcl.push(fn); } },
+          window: { requestAnimationFrame: (fn: () => void) => rafs.push(fn), setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }) },
+          start: () => calls.push("start"),
+        });
+        vm.runInContext(code.replace(/\n\s*\}\s*$/, "\n"), ctx);
+        if (readyState === "loading") { expect(dcl).toHaveLength(1); dcl[0](); } else { expect(dcl).toHaveLength(0); }
+        expect(calls).toEqual([]);
+        expect(rafs).toHaveLength(1);
+        rafs[0]();
+        expect(calls).toEqual([]);
+        expect(timers).toHaveLength(1);
+        expect(timers[0].ms).toBe(0);
+        timers[0].fn();
+        expect(calls).toEqual(["start"]);
+      }
     });
   });
 });
