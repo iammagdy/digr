@@ -199,9 +199,10 @@ describe("DT-20261207-place-filter-bind (PLAN v3, D-0512/D-0513)", () => {
   it("T7b: count-only edit on stored 25ad1c83 card strips place filter, sets place constraint none, adds GAP_NONE_COUNTRY, and ingests 80 rows", async () => {
     const stored = structuredClone(STORED_PLAN);
     const stageKey = stored.stages[0].key;
-    const res = applyPlanEdits(stored, { stages: [{ key: stageKey, planned_rows: 90 }] }, { now: NOW });
+    const res = applyPlanEdits(stored, { count: 90 }, { now: NOW });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
+    expect(res.plan.stages[0].planned_rows).toBe(90);
     expect(res.plan.stages[0].filters?.some((f) => f.kind === "place")).toBe(false);
     const placeConstraint = res.plan.compiled?.constraints?.[stageKey]?.find((c) => c.kind === "place");
     expect(placeConstraint?.level).toBe("none");

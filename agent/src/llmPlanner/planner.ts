@@ -1287,7 +1287,18 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   const option = { ...selected, params: firstParams, cursor: offsetKey ?? null, more: [] };
   const built: BuiltStep = { step: quoteStep, option, columns, sampleRows, carryKeys: [], rowsPerPage: sampleRows.length,
     callIds: [first.call_id], hasMore: first.has_more === true, mapCode: "" };
-  const plan = assemblePlan(understanding, [built], [], settings, customerSaidOf(input), undefined, deps.catalog);
+  const fundedPlaceBound = Boolean(
+    filterKey
+    && isObj(params[filterKey])
+    && result.filterFields
+    && Object.entries(params[filterKey] as Record<string, unknown>).some(([key, value]) => {
+      if (CONDITION_KIND_OF_FILTER[key] !== "location") return false;
+      if (!(Array.isArray(value) ? value.length > 0 : typeof value === "string" && value.trim() !== "")) return false;
+      const proofField = result.filterFields![key];
+      return typeof proofField === "string" && Boolean(result.fields?.includes(proofField));
+    }),
+  );
+  const plan = assemblePlan(understanding, [built], [], settings, customerSaidOf(input), undefined, deps.catalog, { allowFundedPlace: fundedPlaceBound });
   const stage = plan.stages[0];
   if (!stage?.engine || stage.planned_rows !== rows) return fail("funded_schedule_changed");
   stage.measured_cost_per_row_usd = providerCostPerDeliveredRow();
@@ -3732,7 +3743,7 @@ function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<No
 }
 
 /** The plan in the shape every later part already reads (the card, the price, approval, the engine, the file, settlement). */
-export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ key?: string; what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
+export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ key?: string; what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog, options?: { allowFundedPlace?: boolean }): PricedPlan {
   const stages: PricedStage[] = [];
   const notes: string[] = [];
   const constraintsByStage: Record<string, StageConstraint[]> = {};
@@ -3865,6 +3876,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       recipes,
       { columns: b.columns, textColumns: relevance?.text_columns, isChild: Boolean(s.parent), unitAr: stageUnitAr },
       keysOfRows(b.sampleRows),
+      { allowFundedPlace: options?.allowFundedPlace },
     );
     constraintsByStage[s.key] = cc.constraints;
     allGaps.push(...cc.gaps);

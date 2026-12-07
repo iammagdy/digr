@@ -7,7 +7,9 @@ import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createGateway, readFundedExposure, recordPhaseSpendClaim } from "../agent/src/gateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { assemblePlan, fundedEstimateNote, tieFundedFilters } from "../agent/src/llmPlanner/planner";
-import { pendingPaidStages } from "../src/lib/agentMission/plan";
+import { customerPlanView, pendingPaidStages } from "../src/lib/agentMission/plan";
+import { sealCardParity } from "../src/lib/agentMission/cardParity";
+import { COPY } from "../src/lib/agentMission/gapLines";
 import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { sizeAskOf } from "../agent/src/sizeEnforce";
 import { researchRelevanceOf } from "../src/lib/agentMission/foundation/compilePlan";
@@ -1339,6 +1341,29 @@ describe("D-0313 P0-1: the asked conditions come apart from the tool choice and 
     expect(call).toBeDefined();
     expect(world.mission().status).toBe("plan_ready");
     expect(sentFilters(world)).toEqual([{ headquarters_countries: ["Egypt"], industries: ["Software Development"] }]);
+  });
+
+  it("D-0514 funded Egypt company keeps place filter and no «other countries» gap on initial build and after count edit", async () => {
+    const request = "عايز ٢٥ شركة برمجيات في مصر";
+    const world = await plan({ request, understanding: softwareUnderstanding, filters: { headquarters_countries: ["Egypt"], industries: ["Software Development"] } });
+    expect(world.mission().status).toBe("plan_ready");
+    const builtPlan = world.mission().plan!;
+    const stageKey = builtPlan.stages[0].key;
+    const placeConstraint = builtPlan.compiled?.constraints?.[stageKey]?.find((c) => c.kind === "place");
+    expect(placeConstraint?.level).not.toBe("none");
+    expect(builtPlan.stages[0].filters?.some((f) => f.kind === "place")).toBe(true);
+    expect(builtPlan.notes_ar ?? []).not.toContain(COPY.GAP_NONE_COUNTRY);
+    expect(sealCardParity(builtPlan).issues).toEqual([]);
+    const pub = customerPlanView(builtPlan);
+    expect(pub.notes_ar ?? []).not.toContain(COPY.GAP_NONE_COUNTRY);
+
+    const edited = applyPlanEdits(builtPlan, { count: 15 }, { now: Date.now() });
+    expect(edited.ok).toBe(true);
+    if (!edited.ok) return;
+    expect(edited.plan.stages[0].planned_rows).toBe(15);
+    expect(edited.plan.stages[0].filters?.some((f) => f.kind === "place")).toBe(true);
+    expect(edited.plan.notes_ar ?? []).not.toContain(COPY.GAP_NONE_COUNTRY);
+    expect(sealCardParity(edited.plan).issues).toEqual([]);
   });
 
   it("must-pass (4): an ordinary non-companies request makes no conditions call and its tool choice is the ordinary one", async () => {
