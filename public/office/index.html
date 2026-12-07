@@ -1152,9 +1152,9 @@
            + and - zoom. ===== */
         var plateAnchors = {};            // name -> { x, y, visible }: desk nameplate anchor on screen, written by the 3D layer
         var kbdFocusName = null;
-        var BACK_KEYS = ["Escape", "BrowserBack", "GoBack", "XF86Back"];
+        var BACK_KEYS = ["Escape", "Backspace", "BrowserBack", "GoBack", "XF86Back"];
         var OK_KEYS = ["Enter", " ", "Select", "OK"];
-        function kbdIsBack(e) { return BACK_KEYS.indexOf(e.key) >= 0 || e.keyCode === 10009 || e.keyCode === 461; }
+        function kbdIsBack(e) { return BACK_KEYS.indexOf(e.key) >= 0 || e.keyCode === 8 || e.keyCode === 10009 || e.keyCode === 461; }
         function kbdIsOk(e) { return OK_KEYS.indexOf(e.key) >= 0 || e.keyCode === 13 || e.keyCode === 32; }
         function kbdSetFocus(name) {
           if (kbdFocusName && plateEls[kbdFocusName]) plateEls[kbdFocusName].classList.remove("kbd-focus");

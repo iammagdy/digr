@@ -1744,6 +1744,8 @@ describe("DT-20261207-office-smooth: tiers, frame cap, cached overlay sizes, res
 
     it.each([
       [{ key: "Escape" }],
+      [{ key: "Backspace" }],
+      [{ key: "", keyCode: 8 }],
       [{ key: "BrowserBack" }],
       [{ key: "GoBack" }],
       [{ key: "XF86Back" }],
@@ -1765,10 +1767,23 @@ describe("DT-20261207-office-smooth: tiers, frame cap, cached overlay sizes, res
       const k = load();
       vm.runInContext("trackedName = null", k.ctx);
       expect(k.press("BrowserBack")).toBe(false);
+      expect(k.press("Backspace")).toBe(false);
+      expect(k.spies.closed).toBe(0);
       const t = load();
       expect(t.press("Escape")).toBe(true);
       expect(vm.runInContext("trackedName", t.ctx)).toBe(null);
       expect(t.press("Escape")).toBe(false);
+    });
+
+    it("keeps Backspace working inside an INPUT without closing the open card or preventing default", () => {
+      const k = load();
+      k.press("ArrowRight");
+      k.press("Enter");
+      expect(k.bubble.hidden).toBe(false);
+      k.state.active = { tagName: "INPUT" };
+      expect(k.press("Backspace")).toBe(false);
+      expect(k.spies.closed).toBe(0);
+      expect(k.bubble.hidden).toBe(false);
     });
 
     it("leaves the arrows to the card buttons while a card button has the focus", () => {
