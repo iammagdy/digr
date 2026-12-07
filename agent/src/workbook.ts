@@ -196,6 +196,9 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
     }
     // 2. the stage's own readable columns, without a repeated title or a copy of another column
     const taken: unknown[][] = columns.map((c) => sample(c.get));
+    // DT-20261207 (D-0485 item 6): the row key «المعرّف» is a SYSTEM column the writer appends after this layout, so a plan column that holds the very same values on every row (a company's domain IS its id) was never compared with it and the file showed both.
+    // The data column that repeats the key goes; the key stays (the review and edit tools, the reply threads and the sheet links read it by its header). Not on the reference's own sheets (the owner's fixed columns), not for a contact column. A column of web links (http/https, the writer's own link check) is never dropped, even on a mixed column: it is the clickable link, the id cell is plain text. The PARENT key «معرّف الأصل» is not compared: a child's column that repeats it (the company's website on a person row) describes the parent and stays.
+    const keyVectors: unknown[][] = referencedKeys.has(stage.key) ? [] : [rows.map((r) => r.id)];
     // the reference's computed and bilingual columns (taskContracts.ts): the marker and the notes from the delivered people's titles, a decision maker's title and name as «العربية (English)»
     const isManagerStage = managerStages.includes(stage);
     const ACTIVITY_COLUMN_TITLE_AR = "النشاط والتخصص";
@@ -223,7 +226,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
       const availability = isAvailabilityKey(plan, stage, c.key);
       // Identical missing-contact markers make no claim that two contact fields are the same.
       const unavailableContact = (c.kind === "work_email" || c.kind === "phone") && values.some((value) => value === NOT_AVAILABLE_AR);
-      if (!onlyContactOfKind && c.key !== COMMENT_KIND_KEY && !availability && !unavailableContact && c.status_of === undefined && c.type_of === undefined && c.computed === undefined && taken.some((t) => sameValues(t, values))) continue;
+      if (!onlyContactOfKind && c.key !== COMMENT_KIND_KEY && !availability && !unavailableContact && c.status_of === undefined && c.type_of === undefined && c.computed === undefined && (taken.some((t) => sameValues(t, values)) || (c.kind === undefined && !values.some((v) => isUrl(v)) && keyVectors.some((t) => sameValues(t, values))))) continue;
       titles.add(c.title_ar);
       taken.push(values);
       for (const kind of askedKinds) retainedContacts.add(kind);
