@@ -38,6 +38,11 @@ export function reenforceEditedPlan(planIn: PricedPlan): { ok: true; plan: Price
     const shape = { columns: [...stage.columns, ...(stage.hidden_columns ?? [])], textColumns: stage.relevance?.text_columns, isChild: stage.parent_key !== null };
     next[stageKey] = list.map((c) => {
       if (!CONSTRAINED.includes(c.kind)) return c;
+      // D-0512: place is never enforced on a model-first card; a place filter stored by an earlier build (25ad1c83) is removed on any edit, and the constraint is not carried
+      if (c.kind === "place") {
+        stage.filters = (stage.filters ?? []).filter((x) => x.kind !== "place");
+        return { kind: c.kind, value: c.value, level: "none" as Level, recipes: recipes.length };
+      }
       const f = (stage.filters ?? []).find((x) => x.kind === c.kind);
       // declared but never compiled (no recipe could show it): the gap stays exactly as planned
       if (!f) return c;

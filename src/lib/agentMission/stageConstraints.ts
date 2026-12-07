@@ -82,7 +82,9 @@ export function compileStageConstraints(
   const constraints: StageConstraint[] = [];
 
   for (const item of declared) {
-    let level = stageLevel(item.kind, ask.language, recipes, shape);
+    // D-0512: place is never enforced on the model-first path (no proven item-level place field: a key named like a place or a URL is not one). Not carried: no filter,
+    // the honest GAP_NONE place line, rows delivered. The by_source/company path and the funded route are not here and stay as they are.
+    let level: Level = item.kind === "place" ? "none" : stageLevel(item.kind, ask.language, recipes, shape);
     const constraint: StageConstraint = { kind: item.kind, value: item.value, level, recipes: recipes.length };
     constraints.push(constraint);
 
