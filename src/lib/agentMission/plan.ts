@@ -28,7 +28,7 @@ import { repliesLinesAr } from "./repliesCard";
 import { childCardTitleAr, childRuleLinesAr } from "./childItems";
 import { platformCostNotesAr } from "./platformNotes";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
-import { unsharedKindsOf } from "./conditionLayout";
+import { conditionLayoutOf, unsharedKindsOf } from "./conditionLayout";
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
 import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
@@ -1384,11 +1384,30 @@ function publicStageTitleAr(s: PricedPlan["stages"][number], plan: PricedPlan): 
   return plan.compiled?.llm ? neutralStageTitleAr(s) : (s.card_title_ar ?? childCardTitleAr(s, plan.stages));
 }
 
+function valueContainsSource(value: unknown, needle: string): boolean {
+  if (typeof value === "string") return value.toLowerCase().includes(needle);
+  if (Array.isArray(value)) return value.some((item) => valueContainsSource(item, needle));
+  if (value && typeof value === "object") return Object.values(value).some((v) => valueContainsSource(v, needle));
+  return false;
+}
+
+function recipeCarriesSource(engine: EngineSpec | undefined, sourceText: string): boolean {
+  if (!engine) return false;
+  const exact = sourceText.trim().toLowerCase();
+  const bare = exact.replace(/^@+/u, "");
+  if (!bare) return false;
+  if (engine.sources?.some((entry) => entry.names.some((n) => {
+    const t = n.trim().toLowerCase();
+    return t === exact || t.replace(/^@+/u, "") === bare;
+  }))) return true;
+  return valueContainsSource(engine.params, bare);
+}
+
 function publicRequestPartsAr(plan: PricedPlan): string[] {
-  const llm = (plan.compiled as { llm?: { request_parts_ar?: unknown[]; steps?: Array<{ key?: string; platform?: string; source?: { kind?: string; value?: string } | null }> } } | undefined)?.llm;
+  const llm = (plan.compiled as { llm?: { request_parts_ar?: unknown[]; steps?: Array<{ key?: string; platform?: string }> } } | undefined)?.llm;
   if (!llm) return [];
-  // D-0506 P0-1: on model-first cards, build request_parts_ar from structured code-owned fields only (never free-text model topic prose):
-  // 1) platform from the stages that actually built the card, 2) role and source from structured fields, 3) period/language/place from enforced filters only.
+  // D-0506 P0-1 + D-0509: on model-first cards, build request_parts_ar from structured code-owned fields only (never free-text model topic or source.value prose):
+  // 1) platform from the stages that actually built the card, 2) safe fixed labels + code-verified named source tied to the actual recipe + role, 3) period/language/place solely from conditionLayoutOf(plan).shared.
   const parts: string[] = [];
   const steps = Array.isArray(llm.steps) ? llm.steps : [];
   const platforms = [...new Set(plan.stages.map((s) => {
@@ -1404,31 +1423,35 @@ function publicRequestPartsAr(plan: PricedPlan): string[] {
     if (OWN_SOURCE_LABELS.includes(s) && !parts.includes(s)) parts.push(s);
   }
 
-  for (const s of plan.stages) {
-    const st = steps.find((x) => x.key === s.key);
-    if (st?.source?.value && st.source.kind !== "url" && !/^https?:\/\//i.test(st.source.value)) {
-      const val = String(st.source.value).trim();
-      if (val && !parts.includes(val)) parts.push(val);
+  if (plan.compiled?.conditions?.named === true && typeof plan.compiled?.source_text === "string") {
+    const rawSource = plan.compiled.source_text.trim();
+    if (rawSource && !/^https?:\/\//i.test(rawSource)) {
+      const checked = checkCustomerText(rawSource, { maxChars: 60 });
+      if (checked.issues.length === 0 && plan.stages.some((s) => recipeCarriesSource(s.engine, rawSource)) && !parts.includes(checked.text)) {
+        parts.push(checked.text);
+      }
     }
+  }
+
+  for (const s of plan.stages) {
     if (s.role_preference) {
       const roleLabel = roleDefOf(s.role_preference.role)?.pluralAr;
       if (roleLabel && !parts.includes(roleLabel)) parts.push(roleLabel);
     }
   }
 
-  for (const s of plan.stages) {
-    for (const f of s.filters ?? []) {
-      if (!isEnabled(f) || f.level === "partial") continue;
-      if (f.kind === "period") {
-        const label = f.days !== undefined ? `آخر ${toArabicDigits(f.days)} يومًا` : (f.from && f.to ? `${formatIsoForCustomer(f.from)} – ${formatIsoForCustomer(f.to)}` : "");
-        if (label && !parts.includes(label)) parts.push(label);
-      } else if (f.kind === "language") {
-        const label = f.lang === "en" ? "الإنجليزية" : "العربية";
-        if (!parts.includes(label)) parts.push(label);
-      } else if (f.kind === "place" && Array.isArray(f.values) && f.values.length > 0) {
-        const label = f.values.join("، ");
-        if (!parts.includes(label)) parts.push(label);
-      }
+  const layout = conditionLayoutOf(plan);
+  for (const entry of layout?.shared ?? []) {
+    const f = entry.filter;
+    if (f.kind === "period") {
+      const label = f.days !== undefined ? `آخر ${toArabicDigits(f.days)} يومًا` : (f.from && f.to ? `${formatIsoForCustomer(f.from)} – ${formatIsoForCustomer(f.to)}` : "");
+      if (label && !parts.includes(label)) parts.push(label);
+    } else if (f.kind === "language") {
+      const label = f.lang === "en" ? "الإنجليزية" : "العربية";
+      if (!parts.includes(label)) parts.push(label);
+    } else if (f.kind === "place" && Array.isArray(f.values) && f.values.length > 0) {
+      const label = f.values.join("، ");
+      if (!parts.includes(label)) parts.push(label);
     }
   }
   return parts.slice(0, 5);
