@@ -53,11 +53,11 @@ describe("1. a data column that repeats the row's own id is removed (must-pass: 
     const { sheet } = await companySheet(cols, companyRows(5, (_i, r) => { r.website = r.id; }));
     expect(planned(header(sheet))).toEqual(["النص", "الدولة", "المعرّف"]);
   });
-  it("a child sheet: a data column that repeats the CHILD'S own id goes too (people whose id is their profile page)", async () => {
+  it("a child sheet: a data column that repeats the CHILD'S own id goes too (people whose id is an opaque handle, not a link)", async () => {
     const parent = stage({ key: "companies", title_ar: "الشركات", columns: [{ key: "name", title_ar: "الاسم" }] });
     const child = stage({ key: "people", title_ar: "الموظفون", parent_key: "companies", columns: [{ key: "pname", title_ar: "اسم الموظف" }, { key: "profile", title_ar: "الصفحة" }] });
     const parents = DOMAINS.slice(0, 2).map((d, i) => ({ id: d, name: `شركة ${i + 1}` }));
-    const kids = DOMAINS.slice(0, 2).flatMap((d, i) => [0, 1].map((k) => ({ id: `https://x.example/in/${i}-${k}`, parent_id: d, pname: `موظف ${i}-${k}`, profile: `https://x.example/in/${i}-${k}` })));
+    const kids = DOMAINS.slice(0, 2).flatMap((d, i) => [0, 1].map((k) => ({ id: `in-${i}-${k}`, parent_id: d, pname: `موظف ${i}-${k}`, profile: `in-${i}-${k}` })));
     const wb = await load((await buildMissionFiles(plan([parent, child]), { companies: parents, people: kids })).xlsx);
     const people = wb.getWorksheet("الموظفون")!;
     expect(header(people)).toEqual(["الاسم", "اسم الموظف", "المعرّف", "معرّف الأصل"]);
@@ -173,5 +173,99 @@ describe("3. billing, counts and the file's keys are unchanged", () => {
     const sheet = (await load((await buildMissionFiles(p, { posts: rows })).xlsx)).getWorksheet("المنشورات")!;
     expect(header(sheet)).toEqual(["نص المنشور", "الإعجابات", "المعرّف"]);
     expect(column(sheet, "المعرّف")).toEqual(["r1", "r2", "r3"]);
+  });
+});
+
+/**
+ * AMENDMENT 1/1 (D-0508, Code Reviewer Gate 1 r1 note N1): a column that repeats the id is NOT dropped when its values are web links (http/https), because it is the clickable link; the id cell is plain text (Stage 4 reads it) and is not made a link.
+ * The guard is the very check the writer uses to turn a column into a link (`isUrl`, workbook.ts), no word or provider list; a mixed column (some rows links, some not) is kept (fail safe).
+ */
+const cell = (s: ExcelJS.Worksheet, title: string, row: number) => s.getRow(row).getCell(header(s).indexOf(title) + 1).value as unknown;
+const PAGES = DOMAINS.map((d) => `https://pages.example/company/${d}`);
+const linkRows = (urls = PAGES, tweak: (i: number, row: Record<string, unknown>) => void = () => undefined) => urls.map((u, i) => { const row: Record<string, unknown> = { id: u, page: u, name: `شركة ${i + 1}`, country: "مصر" }; tweak(i, row); return row; });
+const LINK_COLUMNS = [{ key: "page", title_ar: "صفحة الشركة" }, { key: "name", title_ar: "النص" }, { key: "country", title_ar: "الدولة" }];
+
+describe("4. AMENDMENT: a column of web links that repeats the id is kept (it is the clickable link)", () => {
+  for (const marked of [false, true]) {
+    it(`${marked ? "raw (marked) sheet" : "plain sheet"}: the company sheet whose id is a page URL keeps the link column, each cell stays a hyperlink to the same URL, 5 rows`, async () => {
+      const { sheet, built } = await companySheet(LINK_COLUMNS, linkRows(), {}, marked);
+      expect(header(sheet)).toEqual(expect.arrayContaining(["صفحة الشركة", "المعرّف"]));
+      for (let i = 0; i < 5; i += 1) {
+        const v = cell(sheet, "صفحة الشركة", i + 2) as { text?: string; hyperlink?: string };
+        expect(v.hyperlink).toBe(PAGES[i]);
+        expect(v.text).toBe(PAGES[i]);
+      }
+      expect(sheet.rowCount).toBe(6);
+      expect(await countWorkbookItems(built.xlsx)).toBe(5);
+      expect(built.billingLayout[0].headers).toEqual(header(sheet));
+    });
+  }
+  it("a people (child) sheet whose id is the profile URL keeps the profile column as a hyperlink; the count and the billing layout are the same", async () => {
+    const parent = stage({ key: "companies", title_ar: "الشركات", columns: [{ key: "name", title_ar: "الاسم" }] });
+    const child = stage({ key: "people", title_ar: "الموظفون", parent_key: "companies", columns: [{ key: "pname", title_ar: "اسم الموظف" }, { key: "profile", title_ar: "الصفحة" }] });
+    const parents = DOMAINS.slice(0, 2).map((d, i) => ({ id: d, name: `شركة ${i + 1}` }));
+    const kids = DOMAINS.slice(0, 2).flatMap((d, i) => [0, 1].map((k) => ({ id: `https://x.example/in/${i}-${k}`, parent_id: d, pname: `موظف ${i}-${k}`, profile: `https://x.example/in/${i}-${k}` })));
+    const built = await buildMissionFiles(plan([parent, child]), { companies: parents, people: kids });
+    const people = (await load(built.xlsx)).getWorksheet("الموظفون")!;
+    expect(header(people)).toEqual(["الاسم", "اسم الموظف", "الصفحة", "المعرّف", "معرّف الأصل"]);
+    kids.forEach((k, i) => expect((cell(people, "الصفحة", i + 2) as { hyperlink?: string }).hyperlink).toBe(k.id));
+    expect(people.rowCount).toBe(5);
+    expect(await countWorkbookItems(built.xlsx)).toBe(6);
+    expect(built.billingLayout[1].headers).toEqual(header(people));
+  });
+  it("FAIL SAFE mixed: some rows are links and some are not (a column equal to the id on every row) → kept", async () => {
+    const urls = [PAGES[0], PAGES[1], DOMAINS[2], DOMAINS[3], DOMAINS[4]];
+    const { sheet } = await companySheet(LINK_COLUMNS, linkRows(urls));
+    expect(header(sheet)).toContain("صفحة الشركة");
+    expect(column(sheet, "صفحة الشركة")).toEqual(urls);
+  });
+  it("FAIL SAFE a single link row among bare values is enough to keep the column", async () => {
+    const urls = [DOMAINS[0], DOMAINS[1], DOMAINS[2], DOMAINS[3], PAGES[4]];
+    const { sheet } = await companySheet(LINK_COLUMNS, linkRows(urls));
+    expect(header(sheet)).toContain("صفحة الشركة");
+  });
+  it("the id cell stays plain text, not a hyperlink (Stage 4 reads it): out of scope, pinned", async () => {
+    const { sheet } = await companySheet(LINK_COLUMNS, linkRows());
+    const id = cell(sheet, "المعرّف", 2) as unknown;
+    expect(typeof id === "object" && id !== null && "hyperlink" in (id as object)).toBe(false);
+    expect(column(sheet, "المعرّف")).toEqual(PAGES);
+  });
+  it("the rows Stage 4 reads are the same: each id is read from the «المعرّف» column when the link column stays", async () => {
+    const { wb } = await companySheet(LINK_COLUMNS, linkRows());
+    const sheet = dataSheetsOf(wb)[0];
+    const cells = Array.from({ length: sheet.rowCount }, (_, i) => (sheet.getRow(i + 1).values as unknown[]).slice(1).map((v) => String(v && typeof v === "object" && "text" in v ? (v as { text: unknown }).text : v ?? "")));
+    const v = firstVersionFromCells({ missionId: "msn_x", createdAt: "2026-12-07T00:00:00Z", cells: { [sheet.name]: cells } });
+    expect(v.sheets[0].rows.map((r) => r.id)).toEqual(PAGES);
+  });
+  it("COUNTER (v1 unchanged) the company sheet whose id is a bare domain: «النطاق» = id on all rows is still dropped", async () => {
+    const { sheet } = await companySheet();
+    expect(header(sheet)).not.toContain("النطاق");
+  });
+  it("COUNTER a value with no http/https scheme (a «www.» address) is not a link for the writer and is still dropped as a twin", async () => {
+    const www = DOMAINS.map((d) => `www.${d}`);
+    const { sheet } = await companySheet(LINK_COLUMNS, linkRows(www));
+    expect(header(sheet)).not.toContain("صفحة الشركة");
+    expect(column(sheet, "المعرّف")).toEqual(www);
+  });
+  it("COUNTER links equal to the id on all rows but one are kept anyway (both stay, as before)", async () => {
+    const { sheet } = await companySheet(LINK_COLUMNS, linkRows(PAGES, (i, r) => { if (i === 4) r.page = "https://pages.example/other"; }));
+    expect(header(sheet)).toContain("صفحة الشركة");
+  });
+  it("COUNTER a one-row file keeps its link column", async () => {
+    const { sheet } = await companySheet(LINK_COLUMNS, linkRows(PAGES.slice(0, 1)));
+    expect(header(sheet)).toContain("صفحة الشركة");
+  });
+  it("COUNTER a non-link column that equals the id on a sheet whose OTHER column holds links is still dropped (the guard is per column)", async () => {
+    const cols = [{ key: "page", title_ar: "صفحة الشركة" }, { key: "copy", title_ar: "نسخة" }, { key: "name", title_ar: "النص" }];
+    const rows = DOMAINS.map((d, i) => ({ id: d, page: `https://pages.example/${d}`, copy: d, name: `شركة ${i + 1}` }));
+    const { sheet } = await companySheet(cols, rows);
+    expect(header(sheet)).toContain("صفحة الشركة");
+    expect(header(sheet)).not.toContain("نسخة");
+  });
+  it("COUNTER (unchanged since the first PR) two plan columns of links that are equal on every row and are NOT the id: one is still collapsed", async () => {
+    const cols = [{ key: "a", title_ar: "رابط أ" }, { key: "b", title_ar: "رابط ب" }, { key: "name", title_ar: "النص" }];
+    const rows = DOMAINS.map((d, i) => ({ id: `r${i}`, a: `https://pages.example/${d}`, b: `https://pages.example/${d}`, name: `شركة ${i + 1}` }));
+    const { sheet } = await companySheet(cols, rows);
+    expect(["رابط أ", "رابط ب"].filter((t) => header(sheet).includes(t))).toHaveLength(1);
   });
 });
