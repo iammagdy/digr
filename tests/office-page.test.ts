@@ -1900,13 +1900,15 @@ describe("DT-20261207-office-tv-error: muted errors, banner, debug panel, TV sta
         getAttribute(k) { return k in box.attrs ? box.attrs[k] : null; },
       };
       const handlers: Record<string, (e: any) => void> = {};
+      const timers: Array<{ fn: () => void; ms: number }> = [];
+      const doc = { hidden: false };
       let now = 1000;
-      const win: Record<string, unknown> = { addEventListener: (n: string, fn: (e: any) => void) => { handlers[n] = fn; } };
+      const win: Record<string, unknown> = { addEventListener: (n: string, fn: (e: any) => void) => { handlers[n] = fn; }, setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; } };
       if (opts.three !== false) win.THREE = {};
-      const ctx = vm.createContext({ window: win, document: {}, errBox: box, performance: { now: opts.now ?? (() => now) }, String, Number, Math });
+      const ctx = vm.createContext({ window: win, document: doc, errBox: box, performance: { now: opts.now ?? (() => now) }, String, Number, Math });
       vm.runInContext(code, ctx);
       const diag = (win as any).__officeDiag;
-      return { box, diag, fire: (e: Record<string, unknown>) => handlers.error(e), reject: (e: Record<string, unknown>) => handlers.unhandledrejection(e), tick: (ms: number) => { now += ms; }, setNow: (v: number) => { now = v; } };
+      return { box, diag, win, doc, timers, fire: (e: Record<string, unknown>) => handlers.error(e), reject: (e: Record<string, unknown>) => handlers.unhandledrejection(e), tick: (ms: number) => { now += ms; }, setNow: (v: number) => { now = v; } };
     };
 
     it("A1: a muted error (Script error., no error object, no file or line 0) never shows the red box but is counted and kept", () => {
@@ -2037,21 +2039,104 @@ describe("DT-20261207-office-tv-error: muted errors, banner, debug panel, TV sta
       expect(marked).toBe(1);
     });
 
-    it("the probe error of the debug panel is kept as the probe result and never shown or counted as an error", () => {
+    it("N3: the probe consumes only its own event: the readable one by its marker, the muted one by the flag its script just set", () => {
+      const readable = load();
+      readable.diag.probeAt = 1000;
+      readable.fire({ message: "Uncaught Error: office-probe", filename: "data:application/javascript,window.__officeProbeRan=1;throw", lineno: 1, error: new Error("office-probe") });
+      expect(readable.diag.probe).toMatchObject({ muted: false });
+      expect(readable.diag.total).toBe(0);
+      expect(readable.box.hidden).toBe(true);
+      const muted = load();
+      muted.diag.probeAt = 1000;
+      muted.win.__officeProbeRan = 1;
+      muted.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      expect(muted.diag.probe).toMatchObject({ muted: true });
+      expect(muted.diag.total).toBe(0);
+      expect(muted.timers).toHaveLength(0);   /* the probe's muted event must not arm the start watch */
+    });
+
+    it("N3: any other error while the panel waits for its probe is recorded normally (real: box + list; muted: counted)", () => {
       const r = load();
       r.diag.probeAt = 1000;
-      r.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
-      expect(r.diag.probe).toMatchObject({ muted: true });
-      expect(r.box.hidden).toBe(true);
-      expect(r.diag.total).toBe(0);
-      r.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
-      expect(r.diag.total).toBe(1);   /* only the first error after the probe was the probe */
+      r.fire({ message: "Uncaught TypeError: x is not a function", filename: "https://diger.tech/office", lineno: 55, error: new TypeError("x") });
+      expect(r.diag.probe).toBeNull();
+      expect(r.diag.total).toBe(1);
+      expect(r.box.hidden).toBe(false);
+      const m = load();
+      m.diag.probeAt = 1000;
+      m.fire({ message: "Script error.", filename: "", lineno: 0, error: null });   /* muted, probe script has NOT run (no flag) */
+      expect(m.diag.probe).toBeNull();
+      expect(m.diag.mutedCount).toBe(1);
       const late = load();
       late.diag.probeAt = 1000;
-      late.tick(5000);
-      late.fire({ message: "real", filename: "f", lineno: 1, error: new Error("real") });
-      expect(late.diag.probe).toBeNull();
-      expect(late.box.hidden).toBe(false);
+      late.tick(60000);   /* a slow TV may run the probe script late: no time limit */
+      late.win.__officeProbeRan = 1;
+      late.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      expect(late.diag.probe).toMatchObject({ muted: true });
+    });
+
+    it("N3: once the probe has its result, a probe-looking error is an ordinary error", () => {
+      const r = load();
+      r.diag.probeAt = 1000;
+      r.diag.probe = { muted: false, message: "done" };
+      r.fire({ message: "Uncaught Error: office-probe", filename: "", lineno: 1, error: new Error("office-probe") });
+      expect(r.diag.total).toBe(1);
+    });
+
+    it("N2: a muted error with no frame drawn for 20 s shows the generic box (never the raw text); it is soft, so it hides when frames come", () => {
+      const r = load();
+      r.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      expect(r.box.hidden).toBe(true);
+      expect(r.timers).toHaveLength(1);
+      expect(r.timers[0].ms).toBe(20000);
+      r.timers[0].fn();
+      expect(r.box.hidden).toBe(false);
+      expect(r.box.textContent).toBe("The 3D scene did not start. Try refreshing the page.");
+      expect(r.box.textContent).not.toContain("Script error");
+      expect(r.box.attrs["data-soft"]).toBe("1");
+      for (let i = 0; i < 10; i++) r.diag.frameOk();
+      r.tick(6000);
+      r.diag.frameOk();
+      expect(r.box.hidden).toBe(true);
+    });
+
+    it("N2 counters: frames keep drawing = no box (A1 holds); one timer for many muted errors; benign and real errors do not arm it", () => {
+      const drawing = load();
+      drawing.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      drawing.diag.frameOk();
+      drawing.timers[0].fn();
+      expect(drawing.box.hidden).toBe(true);
+      expect(drawing.diag.watchFrames).toBe(-1);
+      const many = load();
+      for (let i = 0; i < 5; i++) many.fire({ message: "", filename: "", lineno: 0, error: null });
+      expect(many.timers).toHaveLength(1);
+      const other = load();
+      other.fire({ message: "ResizeObserver loop limit exceeded", filename: "", lineno: 0, error: null });
+      other.fire({ message: "real", filename: "https://diger.tech/office", lineno: 1, error: new Error("real") });
+      expect(other.timers).toHaveLength(0);
+    });
+
+    it("N2 counters: a hidden tab waits and re-checks; a box that is already visible is left alone; a later muted error arms the watch again", () => {
+      const hidden = load();
+      hidden.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      hidden.doc.hidden = true;
+      hidden.timers[0].fn();
+      expect(hidden.box.hidden).toBe(true);
+      expect(hidden.timers).toHaveLength(2);
+      hidden.doc.hidden = false;
+      hidden.timers[1].fn();
+      expect(hidden.box.hidden).toBe(false);
+      const shown = load();
+      shown.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      shown.box.hidden = false; shown.box.textContent = "Could not load the 3D library — try refreshing the page.";
+      shown.timers[0].fn();
+      expect(shown.box.textContent).toBe("Could not load the 3D library — try refreshing the page.");
+      const again = load();
+      again.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      again.diag.frameOk();
+      again.timers[0].fn();
+      again.fire({ message: "Script error.", filename: "", lineno: 0, error: null });
+      expect(again.timers).toHaveLength(2);
     });
   });
 
@@ -2190,6 +2275,7 @@ describe("DT-20261207-office-tv-error: muted errors, banner, debug panel, TV sta
       const probe = p.headAppended[0];
       expect(probe.src).toMatch(/^data:application\/javascript,/);
       expect(probe.src!.length).toBeLessThan(160);
+      expect(probe.src).toContain("window.__officeProbeRan=1;throw%20new%20Error(%27office-probe%27)");
       expect(p.diag.probeAt).toBe(12345);
       probe.onerror!();
       expect(p.diag.probe).toMatchObject({ blocked: true });
@@ -2326,6 +2412,61 @@ describe("DT-20261207-office-tv-error: muted errors, banner, debug panel, TV sta
       const steps = runGaps(g, 30, 3000, 4500);     /* slow frames, window not yet 2 s old */
       steps.push(...runGaps(g, 30, 10500, 11000));   /* after a 6 s sleep: a new, short window */
       expect(steps).toEqual([]);
+    });
+
+    /* the replay of the Gate 1 probe (gov.mjs): a smooth 60 Hz run with ONE stall, every start phase of the 2 s window */
+    const stallRun = (stall: number, offset: number) => {
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      let ts = 4000; let steps = 0; let inserted = false;
+      const t0 = ts + 6000 + offset;
+      while (ts < 24000) {
+        let d = 16.7;
+        if (!inserted && ts >= t0) { d = stall; inserted = true; }
+        ts += d;
+        if (g.step(ts, true) >= 0) steps++;
+      }
+      return steps;
+    };
+
+    it.each([900, 1200, 2000, 3000, 4500, 6000])("N1: one %i ms stall on a smooth 60 Hz run never steps down, in any of 343 start phases", (stall) => {
+      let stepped = 0;
+      for (let offset = 0; offset < 2400; offset += 7) if (stallRun(stall, offset) > 0) stepped++;
+      expect(stepped).toBe(0);
+    });
+
+    it("N1: a device whose frames are 2.5 s apart (under 0.5 fps) still steps high → medium → low, after two slow windows in a row each", () => {
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      const steps = runGaps(g, 2500, 3000, 90000);
+      expect(steps).toEqual([1, 2]);
+    });
+
+    it("N1: two single-sample slow windows in a row step down, but a smooth window between them clears the first", () => {
+      const seq = (frames: number[]) => { const g = load().createQualityGovernor(0, 0); g.hold = false; const out: number[] = []; for (const t of frames) { const r = g.step(t, true); if (r >= 0) out.push(r); } return out; };
+      /* 3000 resets, 3100 opens window A, 5600 closes it with ONE sample of 2.5 s, 5616.7 opens window B, 8116.7 closes it the same way */
+      expect(seq([3000, 3100, 5600, 5616.7, 8116.7])).toEqual([1]);
+      /* the same two stalls with 2.5 s of smooth 60 Hz between them: the smooth window clears the first */
+      const smooth: number[] = [3000, 3100, 5600];
+      for (let t = 5616.7; t <= 7640; t += 16.7) smooth.push(t);   /* window B (smooth) closes at 7620 and window C opens at 7637 */
+      smooth.push(smooth[smooth.length - 1] + 2500);                /* C is closed by one 2.5 s stall: a single slow window, not two in a row */
+      expect(seq(smooth)).toEqual([]);
+    });
+
+    it("N1: the worst sample is remembered per window: a stall in the previous window does not hide a mildly slow next one", () => {
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      const steps: number[] = [];
+      const take = (r: number) => { if (r >= 0) steps.push(r); };
+      take(g.step(3000, true)); take(g.step(3100, true)); take(g.step(5600, true));   /* window A closed by a 2.5 s stall */
+      for (let t = 5600 + 22.5; t <= 5600 + 22.5 * 120; t += 22.5) take(g.step(t, true));   /* window B: every frame 22.5 ms (limit 22) */
+      expect(steps).toEqual([1]);
+    });
+
+    it("N1: a real slow run (every frame 70 ms) still steps after one window, so only the single-stall case changed", () => {
+      const g = load().createQualityGovernor(0, 0);
+      g.hold = false;
+      expect(runGaps(g, 70, 3000, 8000).length).toBe(1);
     });
 
     it("a gap longer than five seconds (sleep, tab in the background) still restarts the window, and one 1.2 s hiccup in a 60 Hz run never steps", () => {

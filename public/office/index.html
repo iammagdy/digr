@@ -617,6 +617,25 @@
         var officeDiag = window.__officeDiag = {
           errors: [], total: 0, mutedCount: 0, softAt: 0, softFrames: 0, errSeq: 0, probeAt: 0, probe: null,
           HEALTHY_MS: 5000, HEALTHY_FRAMES: 10,
+          /* A muted error is not shown, but if it stops the scene the visitor must not face an empty page: when no frame is
+             drawn within START_WAIT_MS after the first muted error, show a generic (never the raw "Script error.") soft box.
+             20 s is longer than the slowest measured first frame (14.3 s, 2160p, 4x CPU throttle, software GL). */
+          START_WAIT_MS: 20000, okFrames: 0, watchFrames: -1,
+          watchStart: function () {
+            if (officeDiag.watchFrames >= 0) return;
+            officeDiag.watchFrames = officeDiag.okFrames;
+            window.setTimeout(officeDiag.watchCheck, officeDiag.START_WAIT_MS);
+          },
+          watchCheck: function () {
+            var drawn = officeDiag.okFrames > officeDiag.watchFrames;
+            officeDiag.watchFrames = -1;
+            if (drawn || !errBox) return;
+            if (document.hidden) { officeDiag.watchStart(); return; }
+            if (!errBox.hidden) return;
+            errBox.hidden = false;
+            errBox.textContent = "The 3D scene did not start. Try refreshing the page.";
+            officeDiag.markSoft();
+          },
           safeText: function (value) { return String(value).replace(/data:[^\s"'<>)]*/gi, "[data URL omitted]"); },
           record: function (entry) {
             officeDiag.total++;
@@ -630,6 +649,7 @@
             if (errBox) errBox.setAttribute("data-soft", "1");
           },
           frameOk: function () {
+            officeDiag.okFrames++;
             if (!officeDiag.softAt || !errBox || errBox.hidden) return;
             officeDiag.softFrames++;
             if (officeDiag.softFrames >= officeDiag.HEALTHY_FRAMES && performance.now() - officeDiag.softAt >= officeDiag.HEALTHY_MS) {
@@ -645,12 +665,16 @@
           var muted = (message === "" || message === "Script error.") && !(e && e.error) && (!file || line === 0);
           var benign = /^ResizeObserver loop/i.test(message);
           var shown = officeDiag.safeText(message);
-          if (officeDiag.probeAt && !officeDiag.probe && performance.now() - officeDiag.probeAt < 3000) {
+          /* the probe's own event: readable = its message or file carries the marker; muted = no details, but the probe script
+             has just set its flag (it throws in the same task). Any other error is recorded below as usual. */
+          var ownProbe = /office-probe/.test(message) || file.indexOf("data:application/javascript,window.__officeProbeRan") === 0 ||
+            (muted && window.__officeProbeRan === 1);
+          if (officeDiag.probeAt && !officeDiag.probe && ownProbe) {
             officeDiag.probe = { muted: muted, message: shown.slice(0, 80) };
             return;
           }
           officeDiag.record({ muted: muted, benign: benign, message: shown.slice(0, 200), file: officeDiag.safeText(file).slice(0, 120), line: line });
-          if (muted || benign) { officeDiag.mutedCount++; return; }
+          if (muted || benign) { officeDiag.mutedCount++; if (muted) officeDiag.watchStart(); return; }
           if (!window.THREE) return;
           errBox.hidden = false;
           errBox.textContent = "Something went wrong rendering the scene: " + (shown.slice(0, 500) || "unknown error");
@@ -1461,27 +1485,38 @@
            the limit for a whole 2 s window, else -1. */
         function createQualityGovernor(startIndex, nowMs) {
           var g = {
-            index: startIndex, hold: true, locked: false, lastTs: 0, winStart: 0, sum: 0, n: 0, floorMs: 0, warmUntil: nowMs + 3000,
+            index: startIndex, hold: true, locked: false, lastTs: 0, winStart: 0, sum: 0, n: 0, floorMs: 0, warmUntil: nowMs + 3000, maxD: 0, pending: 0,
             step: function (ts, rendered) {
               var d = g.lastTs ? ts - g.lastTs : 0;
               g.lastTs = ts;
               if (d <= 0 || d > 5000) { g.winStart = 0; return -1; }
               if (g.hold || g.locked || ts < g.warmUntil) { g.winStart = 0; return -1; }
               if (!rendered && (g.floorMs === 0 || d < g.floorMs)) g.floorMs = d;
-              if (!g.winStart) { g.winStart = ts; g.sum = 0; g.n = 0; return -1; }
-              g.sum += Math.min(d, 100);
+              if (!g.winStart) { g.winStart = ts; g.sum = 0; g.n = 0; g.maxD = 0; return -1; }
+              var sample = Math.min(d, 100);
+              g.sum += sample;
               g.n++;
+              if (sample > g.maxD) g.maxD = sample;
               if (ts - g.winStart < 2000) return -1;
               var avg = g.sum / g.n;
               var refresh = Math.min(34, Math.max(8, g.floorMs || 16.7));
               var limit = Math.max(22, refresh * 1.3);
               g.winStart = 0; g.floorMs = 0;
               if (avg > limit && g.index < QUALITY_TIERS.length - 1) {
+                /* One long stall (a 2-5 s gap) fills a whole window by itself and must not step a smooth device down:
+                   a window needs a second slow sample (the average without its worst sample is still over the limit).
+                   A window with a single sample (frames more than 2 s apart) needs two such windows in a row. */
+                var trusted;
+                if (g.n >= 2) { trusted = (g.sum - g.maxD) / (g.n - 1) > limit; g.pending = 0; }
+                else { g.pending++; trusted = g.pending >= 2; }
+                if (!trusted) return -1;
+                g.pending = 0;
                 g.lastAvg = avg;
                 g.index++;
                 g.warmUntil = ts + 2500;
                 return g.index;
               }
+              g.pending = 0;
               return -1;
             }
           };
@@ -4367,7 +4402,7 @@
           /* one tiny data: script that throws, to see whether this browser hides errors from data: scripts */
           officeDiag.probeAt = performance.now();
           var probeEl = document.createElement("script");
-          probeEl.src = "data:application/javascript,setTimeout(function(){throw%20new%20Error(%27office-probe%27)},0)";
+          probeEl.src = "data:application/javascript,window.__officeProbeRan=1;throw%20new%20Error(%27office-probe%27)";
           probeEl.onerror = function () { officeDiag.probe = { blocked: true, muted: false, message: "" }; };
           document.head.appendChild(probeEl);
           el.textContent = panel.text();
