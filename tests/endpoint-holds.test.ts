@@ -1,0 +1,54 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { blockedEndpointReason } from "../src/lib/treg/blockList";
+import { categoryOf, isListableOnServices, policyRuleOf } from "../src/lib/treg/dataPolicy";
+
+const HELD_IDS = [
+  "crawl4ai.web.crawl",
+  "crawl4ai.ai-search.chatgpt.scrape",
+  "crawl4ai.tiktok-shop.product.detail",
+] as const;
+
+describe("DT-20261208-crawl4ai-fix F3: data-driven endpoint holds", () => {
+  it.each(HELD_IDS)("1) %s is blocked by B6_held_contract, policy_blocked, and not listable", (id) => {
+    expect(categoryOf(id)).toBe("blocked");
+    expect(policyRuleOf(id)).toBe("B6_held_contract");
+    expect(blockedEndpointReason(id)).toBe("policy_blocked");
+    expect(isListableOnServices(id)).toBe(false);
+  });
+
+  it("2) every id in data/treg/endpoint_holds.json exists in data/treg/treg_catalog_sellable.json", () => {
+    const holds = JSON.parse(readFileSync("data/treg/endpoint_holds.json", "utf8")) as { holds: Record<string, unknown> };
+    const snap = JSON.parse(readFileSync("data/treg/treg_catalog_sellable.json", "utf8")) as { endpoints: Array<{ id: string }> };
+    const ids = new Set(snap.endpoints.map((e) => e.id));
+    for (const id of Object.keys(holds.holds)) {
+      expect(ids.has(id), id).toBe(true);
+    }
+  });
+
+  it("4) every other endpoint keeps its origin/main category (only the 3 held ids changed)", () => {
+    const policy = JSON.parse(readFileSync("data/treg/data_policy.json", "utf8")) as { endpoints: Record<string, string> };
+    const heldSet = new Set<string>(HELD_IDS);
+    for (const id of HELD_IDS) expect(policy.endpoints[id]).toBe("blocked");
+    const rest = Object.entries(policy.endpoints)
+      .filter(([k]) => !heldSet.has(k))
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    const restHash = createHash("sha256").update(JSON.stringify(rest)).digest("hex");
+    expect(restHash).toBe("b078113bda29d292afcc0dc538df28cc758f44d99fa488daa58c343a2bc2ca9d");
+  });
+
+  it("5) sibling crawl4ai endpoints stay unblocked", () => {
+    for (const id of ["crawl4ai.web.search", "crawl4ai.web.scrape", "crawl4ai.x.user.posts", "crawl4ai.google.serp.maps"]) {
+      expect(categoryOf(id), id).toBe("public");
+      expect(blockedEndpointReason(id), id).toBeNull();
+    }
+  });
+
+  it("6) cost/price/catalog files remain byte-identical to origin/main", () => {
+    const sha = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
+    expect(sha("data/treg/treg_catalog_sellable.json")).toBe("5d8a125d5a563d892cfabceef2a21a0429191bba8017e2707d1bf626035315cc");
+    expect(sha("data/treg/price_sync.json")).toBe("210192fae6574b411caa187ebd6e3efc993a4ba1cb33663403a8baeed7ea936b");
+    expect(sha("data/treg/wallet_estimate_costs.json")).toBe("54fe168a3258df5096310e827af53b2fa60a395f74d034d1f983ce70667fea6c");
+  });
+});

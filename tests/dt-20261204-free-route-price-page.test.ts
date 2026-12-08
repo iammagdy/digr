@@ -106,7 +106,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
         expect(routePageRows(e), `${key} ${e.id} page rows`).toBe(pageRows(e));
       }
     }
-    expect(routes).toBe(2399);
+    expect(routes).toBe(2396); // DT-20261208-crawl4ai-fix F3: 3 held crawl4ai ids are blocked (data/treg/endpoint_holds.json)
   });
   it("the page-size definition is the gateway's: one shared name list, the same default", () => {
     expect(PAGE_DEFAULT_ROWS).toBe(GATEWAY_DEFAULT_PAGE_ROWS);
