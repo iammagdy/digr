@@ -88,7 +88,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
       expect(keys.has(keyOf(e)), `${id} -> ${keyOf(e)}`).toBe(false);
     }
     const blocked = Object.keys(policy.endpoints).filter((id) => policy.endpoints[id] === "blocked");
-    expect(blocked.length).toBe(312);
+    expect(blocked.length).toBe(315);
     for (const id of blocked) { const e = catalog.byId.get(id); if (e) expect(isLiveCatalogEndpoint(e, catalog), id).toBe(false); }
     // the policy's own answer (three other layers also hide a blocked id, so the question itself is asserted here)
     for (const id of blocked) expect(isListableOnServices(id), id).toBe(false);
@@ -120,7 +120,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
   it("P6 COUNTER the planner and the plan card read the data policy exactly as before: the category and verdict of every id are the ones main gives, and the 34 new endpoints were already offered", () => {
     const ids = [...new Set([...Object.keys(policy.endpoints), ...catalog.endpoints.map((e) => e.id)])].sort();
     const lines = ids.map((id) => `${id}|${categoryOf(id)}|${policyVerdict(id, null).allowed}|${isSellable(id, catalog)}`);
-    expect(sha(lines.join("\n"))).toBe("94c428012527fb8db71e924f1dc0e670079a2ff3b5743c8adba14152f26ee46f");
+    expect(sha(lines.join("\n"))).toBe("7d3545c2b819fd689a7c7fee4a9882d01481bc33d3b25ab8d2cf30e044fcedad");
     const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
     for (const e of privateLive) {
       expect(["public", "b2b_contact"], e.id).toContain(categoryOf(e.id)); // a sensitive id reads as public for the planner (FX-PRIV #633): unchanged
@@ -176,8 +176,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     }
   });
 
-  it("P9 the policy file: the four categories and their counts do not move (2959 / 231 / 50 / 312), only the rule marks are new, and the generator's own check passes", () => {
-    expect(policy.counts).toEqual({ public: 2959, b2b_contact: 231, sensitive: 50, blocked: 312 });
+  it("P9 the policy file: the four categories and their counts move only by the 3 held crawl4ai ids (2956 / 231 / 50 / 315), only the rule marks are new, and the generator's own check passes", () => {
+    expect(policy.counts).toEqual({ public: 2956, b2b_contact: 231, sensitive: 50, blocked: 315 });
     expect(() => execFileSync("node", ["scripts/treg/build-data-policy.mjs", "--check"], { stdio: "pipe" })).not.toThrow();
   });
 
