@@ -13,7 +13,7 @@ import { childCountOf } from "./childCount";
 import { splitPromise } from "./completeCount";
 import { reenforceEditedPlan } from "./editEnforcement";
 import { loadTregCatalog, type TregCatalog } from "../treg/catalog";
-import { ONE_SHOT_NOTE_MARK, oneShotNoteAr, oneShotSizeOf, sealJobSize } from "../treg/asyncJobs";
+import { ONE_SHOT_NOTE_MARK, oneShotNoteAr, oneShotSizeOf, sealJobCopies } from "../treg/asyncJobs";
 
 /**
  * THE CUSTOMER EDITS THE PLAN ITSELF (the card's «عدّل الخطة»), without cancelling and retyping: the number of items, the period, the language, each exclusion the card shows (replies, reposts, accounts, places) on or off, and the main
@@ -170,8 +170,9 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
       if (cap === null) continue;
       const asked = s.planned_rows;
       if (asked > cap) { s.requested_rows = asked; setRows(s, cap); plan.notes_ar.push(oneShotNoteAr(asked, cap)); } else delete s.requested_rows;
-      if (s.engine) s.engine = { ...s.engine, params: sealJobSize(catalog.byId.get(s.endpoint_id), s.engine.params, s.planned_rows) };
     }
+    // Gate 2 P0-2: every runnable copy of a job-only source (the recipe, its alternatives, the side copies) follows the applied count
+    sealJobCopies(plan.stages, catalog).forEach((sealed, i) => { if (sealed !== plan.stages[i]) Object.assign(plan.stages[i], sealed); });
     if (plan.notes_ar.length === 0) delete plan.notes_ar;
     const applied = target.planned_rows;
     plan.quantity = { requested: count, stage_key: target.key, target: applied, source: "edit" };

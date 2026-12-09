@@ -4,7 +4,11 @@ import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { executionBudgetUsd } from "../src/lib/agentMission/price";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
-import { jobIdOf, jobPollIdsOf, sealJobSize, usageUsdOf, type JobConfig } from "../src/lib/treg/asyncJobs";
+import { jobIdOf, jobPollIdsOf, sealJobCopies, sealJobSize, usageUsdOf, type JobConfig } from "../src/lib/treg/asyncJobs";
+import { executeTregCall, requestTimeoutOf } from "../src/functions/shared/tregClient";
+import { runTregJob } from "../agent/src/tregJob";
+import { assemblePlan, probeStep, probeTimeoutMsOf, PLANNER_PROBE_TIMEOUT_MS } from "../agent/src/llmPlanner/planner";
+import { readFileSync } from "node:fs";
 import { toolDescribeEndpoint } from "../src/lib/modelPlanner/tools";
 import type { TregCallOptions, TregCallResult } from "../src/functions/shared/tregClient";
 import { fakeRecorder, NOT_ADMIN, USER_ID } from "./helpers/agentHarness";
@@ -359,5 +363,133 @@ describe("D-0528 pin: a non-job sync and a non-job async endpoint keep base's es
     expect(estimateCallUsd(catalog.byId.get(c.id)!, c.params, catalog)).toBe(c.estimate);
     expect({ ok: r.ok, calls: sent.length, header: sent.map((s) => Number(s.routeMaxCostUsd)), wire: sent.map((s) => s.params), reserved: rec.rows.map((x) => x.reservedUsd), committed: rec.rows.map((x) => x.committedUsd), refused: (r as { refused?: string }).refused ?? null })
       .toEqual({ ok: c.ok, calls: c.calls, header: c.header, wire: c.calls ? [c.params] : [], reserved: c.reserved, committed: c.committed, refused: c.refused });
+  });
+});
+
+
+describe("Gate 2 P0-2: the VALIDATED sample params reach every runnable copy, sealed at the approved count, and the real gateway runs them", () => {
+  const crawl = catalog.byId.get(CRAWL)!;
+  const step = (total: number) => ({ key: "pages", title_ar: "صفحات الموقع", platform: crawl.platform, capability: crawl.capability, parent: null, deliver: true, count: { total, per_parent: null, all: false }, source: null, topic: null, search_terms: [], period: null });
+  async function sampleThenRun(optionParams: Record<string, unknown>, total: number) {
+    const probed: Array<Record<string, unknown>> = [];
+    const got = await probeStep(step(total) as never, [{ endpoint: crawl, params: optionParams, cursor: null, parent: null, more: [], notCarried: [] } as never], null, {
+      probe: async (_id: string, params: Record<string, unknown>) => { probed.push(params); return { ok: true, call_id: "call_s", rows_in_page: 2, has_more: false, next_cursor: null }; },
+      readPage: async () => pages(2), catalog, log: () => undefined,
+    } as never, { left: 4 });
+    if (!got) throw new Error("no sample");
+    const b = { step: step(total), option: got.option, mapCode: "return []", columns: [{ key: "url", title_ar: "الرابط" }], carryKeys: [], sampleRows: [{ url: "https://a.example/p0" }], rowsPerPage: 2, callIds: got.callIds, hasMore: false,
+      sample: { rowsPerPage: 2, chargedUsd: 0.00075, checkedParams: got.checkedParams } } as never;
+    const card = assemblePlan({ understanding_ar: "صفحات موقع", assumptions_ar: [], steps: [step(total)] } as never, [b], [], undefined, [], undefined, catalog);
+    const w = world({ budgetUsd: 0.05, polls: [done(2, 0.75)] });
+    const engine = card.stages[0].engine!;
+    const r = await w.gateway.tregCall({ endpoint_id: engine.endpoint_id, params: engine.params });
+    return { probed, option: got.option.params, engine: engine.params, ok: r.ok, submits: w.treg.sent.filter((x) => x.wire.endpointId === CRAWL).map((x) => x.wire.params), transportCalls: w.treg.call.mock.calls.length };
+  }
+  it("an option with NO count field, 3 pages asked: sample, card recipe and dispatch all read 3; one submit and one poll", async () => {
+    const r = await sampleThenRun({ url: "https://a.example" }, 3);
+    expect(r.probed).toEqual([{ url: "https://a.example", max_pages: 3 }]);
+    expect(r.option).toEqual({ url: "https://a.example", max_pages: 3 });
+    expect(r.engine).toEqual({ url: "https://a.example", max_pages: 3 });
+    expect([r.ok, r.submits, r.transportCalls]).toEqual([true, [{ url: "https://a.example", max_pages: 3 }], 2]);
+  });
+  it("an option with a DIFFERENT valid count (7), 3 pages asked: the stale 7 never reaches the card or the dispatch", async () => {
+    const r = await sampleThenRun({ url: "https://a.example", max_pages: 7 }, 3);
+    expect([r.probed[0].max_pages, r.option.max_pages, r.engine.max_pages, r.submits[0]]).toEqual([3, 3, 3, { url: "https://a.example", max_pages: 3 }]);
+    expect(r.ok).toBe(true);
+  });
+  it("100 asked: the card is 25 pages and every copy reads 25", async () => {
+    const r = await sampleThenRun({ url: "https://a.example" }, 100);
+    expect([r.probed[0].max_pages, r.engine.max_pages, r.submits[0]?.max_pages]).toEqual([25, 25, 25]);
+  });
+  it("sealJobCopies reseals the recipe, its job-only alternatives and the side copies at the stage's count; another stage is returned as it is", () => {
+    const stage: { planned_rows: number; engine: unknown; paid_sources?: unknown } = { planned_rows: 4, engine: { endpoint_id: CRAWL, params: { url: "u" }, alternatives: [{ endpoint_id: CRAWL, params: { url: "v", max_pages: 9 } }, { endpoint_id: "crawl4ai.web.search", params: { q: "x" } }] },
+      paid_sources: { with_paid: { alternatives: [{ endpoint_id: CRAWL, params: { url: "w", max_pages: 25 } }] } } };
+    const other: { planned_rows: number; engine: unknown; paid_sources?: unknown } = { planned_rows: 4, engine: { endpoint_id: "crawl4ai.web.search", params: { q: "x" } } };
+    const [a, b] = sealJobCopies([stage, other], catalog);
+    expect(a.engine).toEqual({ endpoint_id: CRAWL, params: { url: "u", max_pages: 4 }, alternatives: [{ endpoint_id: CRAWL, params: { url: "v", max_pages: 4 } }, { endpoint_id: "crawl4ai.web.search", params: { q: "x" } }] });
+    expect(a.paid_sources).toEqual({ with_paid: { alternatives: [{ endpoint_id: CRAWL, params: { url: "w", max_pages: 4 } }] } });
+    expect(b).toBe(other);
+  });
+});
+
+describe("Gate 2 P0-3: the planner waits for a job-only sample under the job's one deadline; ordinary sources keep 30 s", () => {
+  const crawl = catalog.byId.get(CRAWL)!;
+  const search = catalog.byId.get("crawl4ai.web.search")!;
+  const step = { key: "pages", title_ar: "صفحات", platform: "web", capability: crawl.capability, parent: null, deliver: true, count: { total: 2, per_parent: null, all: false }, source: null, topic: null, search_terms: [], period: null };
+  async function sampleAfter(endpoint: typeof crawl, params: Record<string, unknown>, ms: number) {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      // the production planning seam: no probeTimeoutMs override (agent/src/llmPlanner/run.ts sets none)
+      const pending = probeStep({ ...step, capability: endpoint.capability } as never, [{ endpoint, params, cursor: null, parent: null, more: [], notCarried: [] } as never], null, {
+        probe: (_id: string) => { calls += 1; return new Promise((resolve) => setTimeout(() => resolve({ ok: true, call_id: "call_late", rows_in_page: 2, has_more: false, next_cursor: null }), ms)); },
+        readPage: async () => pages(2), catalog, log: () => undefined,
+      } as never, { left: 4 });
+      await vi.advanceTimersByTimeAsync(ms + 1_000);
+      return { got: await pending, calls };
+    } finally { vi.useRealTimers(); }
+  }
+  it("production sets no override, and the limits are the job's deadline + grace (195 s) for a job-only source, 30 s otherwise", () => {
+    expect(readFileSync("agent/src/llmPlanner/run.ts", "utf8")).not.toContain("probeTimeoutMs");
+    expect(probeTimeoutMsOf(crawl)).toBe(195_000);
+    expect(probeTimeoutMsOf(crawl, 30)).toBe(195_000);
+    expect(probeTimeoutMsOf(search)).toBe(PLANNER_PROBE_TIMEOUT_MS);
+    expect(PLANNER_PROBE_TIMEOUT_MS).toBe(30_000);
+  });
+  it("a crawl that finishes after 45 s (inside the job limit) is a real sample", async () => {
+    const r = await sampleAfter(crawl, { url: "https://a.example" }, 45_000);
+    expect(r.got?.option.endpoint.id).toBe(CRAWL);
+    expect(r.calls).toBe(1);
+  });
+  it("COUNTER an ordinary source that answers after 45 s is still dropped at 30 s", async () => {
+    const r = await sampleAfter(search, { q: "x" }, 45_000);
+    expect(r.got).toBeNull();
+  });
+  it("COUNTER a crawl past the job limit (200 s) is dropped", async () => {
+    const r = await sampleAfter(crawl, { url: "https://a.example" }, 200_000);
+    expect(r.got).toBeNull();
+  });
+});
+
+describe("Gate 2 P0-4: the REAL transport never sends after the job's deadline, Retry-After included; ordinary retries are unchanged", () => {
+  const cfg = { ...(catalog.byId.get(CRAWL)!.async_config as unknown as JobConfig), max_age: 12 };
+  const respond = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+  async function withFetch<T>(handler: (url: string, init: RequestInit) => Response, body: (sent: number[]) => Promise<T>): Promise<{ out: T; sent: number[] }> {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-09T12:00:00Z"));
+    const sent: number[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => { sent.push(Date.now()); return handler(String(url), init); });
+    try { return { out: await body(sent), sent }; } finally {
+      vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempted"); });
+      vi.useRealTimers();
+    }
+  }
+  const sleep = async (ms: number) => { vi.setSystemTime(Date.now() + ms); };
+  const base = { userId: USER_ID, jobId: "job_c4ai", token: "fake-token" };
+  it("a 12 s job: the poll at 10 s gets 429 Retry-After 10; no second request is sent, and the job ends as a timeout with nothing after 12 s", async () => {
+    const { out, sent } = await withFetch((url) => (/crawl\.status/.test(url) ? respond(429, { error: "rate_limited" }, { "retry-after": "10" }) : respond(200, { data: { job_id: "j1", status: "pending" } })), async () => {
+      const t0 = Date.now();
+      const r = await runTregJob({ cfg, call: (w) => executeTregCall({ ...w, sleep }), wire: { ...base, endpointId: CRAWL, method: "POST", params: { url: "https://a.example", max_pages: 1 }, routeMaxCostUsd: 0.01, singleAttempt: true } as TregCallOptions, requestTimeoutMs: 90_000, clock: { now: () => Date.now(), sleep } });
+      return { r, t0 };
+    });
+    expect(out.r.failure).toBe("job_timeout");
+    expect(sent.map((t) => t - out.t0)).toEqual([0, 10_000]);
+    for (const t of sent) expect(t - out.t0).toBeLessThan(12_000);
+  });
+  it("COUNTER the same 429 Retry-After 10 on an ordinary call (no deadline): the transport waits 10 s and retries once, as before", async () => {
+    let n = 0;
+    const { out, sent } = await withFetch(() => { n += 1; return n === 1 ? respond(429, { error: "rate_limited" }, { "retry-after": "10" }) : respond(200, { results: [] }, { "x-treg-cost-micro": "150" }); }, async () => {
+      const t0 = Date.now();
+      const r = await executeTregCall({ ...base, endpointId: "crawl4ai.web.search", method: "GET", params: { q: "x" }, sleep, routeMaxCostUsd: 0.01, singleAttempt: true });
+      return { r, t0 };
+    });
+    expect(sent.map((t) => t - out.t0)).toEqual([0, 10_000]);
+    expect(out.r.ok).toBe(true);
+  });
+  it("requestTimeoutOf: the per-request limit clipped to the deadline; unchanged without one", () => {
+    expect(requestTimeoutOf(90_000, undefined, 0)).toBe(90_000);
+    expect(requestTimeoutOf(90_000, 5_000, 0)).toBe(5_000);
+    expect(requestTimeoutOf(undefined, 5_000, 0)).toBe(5_000);
+    expect(requestTimeoutOf(90_000, 5_000, 9_000)).toBe(1);
   });
 });

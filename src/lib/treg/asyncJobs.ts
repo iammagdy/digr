@@ -18,6 +18,13 @@ export interface JobConfig {
   size?: { param: string; max: number };
 }
 
+/** The longest a job may run (submit and polls together), seconds. */
+export const JOB_MAX_AGE_S = 180;
+/** The one deadline of a job (submit and polls together), ms: its catalog max_age, at most JOB_MAX_AGE_S. */
+export const jobDeadlineMsOf = (cfg: Pick<JobConfig, "max_age">): number => Math.min(cfg.max_age ?? JOB_MAX_AGE_S, JOB_MAX_AGE_S) * 1000;
+/** What the planner waits for a job-only sample beyond the job's own deadline (the gateway's reservation before the submit and its settlement after the answer). */
+export const JOB_PLANNER_GRACE_MS = 15_000;
+
 /** USD of one TREG credit. */
 export const CREDIT_USD = 0.001;
 
@@ -104,6 +111,27 @@ export function sealJobSize(endpoint: Pick<CatalogEndpoint, "async_config"> | nu
   if (!cfg?.size) return params;
   const asked = typeof count === "number" && Number.isFinite(count) && count >= 1 ? Math.floor(count) : cfg.size.max;
   return { ...params, [cfg.size.param]: Math.max(1, Math.min(cfg.size.max, asked)) };
+}
+
+/**
+ * DT-20261208-crawl4ai-fix Gate 2 P0-2: every RUNNABLE copy of a job-only source on a plan's stages (the recipe, its alternatives, the free/paid side copies) is resealed at the stage's approved count. A stage
+ * that names no job-only source is returned as it is (the same object).
+ */
+export function sealJobCopies<S extends { planned_rows: number; engine?: unknown; paid_sources?: unknown }>(stages: ReadonlyArray<S>, catalog: Pick<TregCatalog, "byId">): S[] {
+  const names = (v: unknown): boolean => Array.isArray(v) ? v.some(names) : isRecord(v) && ((typeof v.endpoint_id === "string" && jobConfigOf(catalog.byId.get(v.endpoint_id))?.size !== undefined) || Object.values(v).some(names));
+  const walk = (v: unknown, rows: number): unknown => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, rows));
+    if (!isRecord(v)) return v;
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) out[k] = walk(x, rows);
+    if (typeof out.endpoint_id === "string" && isRecord(out.params)) out.params = sealJobSize(catalog.byId.get(out.endpoint_id), out.params, rows);
+    return out;
+  };
+  return stages.map((s) => (!names(s.engine) && !names(s.paid_sources)) ? s : {
+    ...s,
+    ...(s.engine !== undefined ? { engine: walk(s.engine, s.planned_rows) } : {}),
+    ...(s.paid_sources !== undefined ? { paid_sources: walk(s.paid_sources, s.planned_rows) } : {}),
+  });
 }
 
 /** The words every one-shot note carries (an edit replaces the earlier note by them). */

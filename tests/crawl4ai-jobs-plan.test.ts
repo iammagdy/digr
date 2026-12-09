@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadTregCatalog, applyPriceCorrections, DECLARED_PRICE_CORRECTIONS, CATALOG_PRICE_REV } from "../src/lib/treg/catalog";
 import { ONE_SHOT_NOTE_MARK, oneShotSizeOf } from "../src/lib/treg/asyncJobs";
 import { assemblePlan, stageCostPerRawRowUsd } from "../agent/src/llmPlanner/planner";
@@ -11,6 +11,12 @@ import { validateAndPricePlan, type PlanLookup, type PricedPlan } from "../src/l
 import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { planNeedsRequote } from "../src/lib/agentMission/catalogPriceGuard";
 import { NOT_ADMIN } from "./helpers/agentHarness";
+import { createMemoryStore, newMission } from "../agent/src/memoryStore";
+import { advanceMissionDelivery } from "../agent/src/missionSettlement";
+import type { RunnerDeps } from "../agent/src/runMission";
+import { approveMission } from "../src/lib/agentMission/lifecycle";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
+import { fakeMoneyClient } from "./helpers/agentMoney";
 
 /**
  * DT-20261208-crawl4ai-fix PLAN-v3 (D-0527): the per-page price (3.575 points a delivered page, D-0521), the one-shot size (25 pages a crawl) on the plan and edit paths, and the price revision. No network.
@@ -47,13 +53,12 @@ describe("M13: the price of a page", () => {
     expect(stageCostPerRawRowUsd(b, catalog)).toBeCloseTo(0.004875, 12);
     expect(unitOf(stageCostPerRawRowUsd(b, catalog))).toBeCloseTo(26.8125, 6);
   });
-  it("M1-M4 the customer's charge at 3.575: 1 page 4 points, 25 pages 90 points, 0 pages (or a failed job) 0", () => {
-    expect(chargeAtUnit(1, 3.575)).toBe(4);
-    expect(chargeAtUnit(25, 3.575)).toBe(90);
-    expect(chargeAtUnit(0, 3.575)).toBe(0);
-  });
-  it("M5 the reserve covers the charge of every delivered count up to the volume, V = 1..500", () => {
-    for (let v = 1; v <= 500; v += 1) expect(reserveAtUnit(v, 3.575), `V=${v}`).toBeGreaterThanOrEqual(chargeAtUnit(v, 3.575));
+  it("M5 on the REAL built card of every count 1..25: the hold covers the charge of every delivered count up to it, and 0 pages are charged 0", () => {
+    for (let n = 1; n <= 25; n += 1) {
+      const p = plan(n, n);
+      expect(chargeAtUnit(0, p.price.unitPricePoints)).toBe(0);
+      for (let d = 1; d <= n; d += 1) expect(p.price.reservePoints, `n=${n} d=${d}`).toBeGreaterThanOrEqual(chargeAtUnit(d, p.price.unitPricePoints));
+    }
   });
 });
 
@@ -83,7 +88,7 @@ describe("M18a / M18c: the plan path caps a job-only stage at its one-shot size 
     expect((s as { requested_rows?: number }).requested_rows).toBe(100);
     expect((p.notes_ar ?? []).filter((n) => n.includes(ONE_SHOT_NOTE_MARK))).toHaveLength(1);
     expect(p.price.deliveredRows).toBe(25);
-    expect(p.price.reservePoints).toBe(reserveAtUnit(25, p.price.unitPricePoints));
+    expect([p.price.unitPricePoints, p.price.reservePoints, p.price.maxChargePoints]).toEqual([6.435, 186, 161]); // the real card's numbers (D-0530 option A), not derived from its own price
   });
   it("M18c asked 10 pages: planned 10, no note, no requested_rows", () => {
     const p = plan(10, 10);
@@ -135,5 +140,69 @@ describe("M10f: the job-only poll is not offered (planner view, /services)", () 
     expect(isPollOnlyEndpoint(catalog.byId.get(POLL)!, catalog)).toBe(true);
     expect(candidatesFor(catalog, NOT_ADMIN, "web", "web.crawl.status", 50).map((e) => e.id)).not.toContain(POLL);
     expect(JSON.stringify(getLiveServicesCatalog(catalog))).not.toContain(`"${POLL}"`);
+  });
+});
+
+/**
+ * Gate 2 P0-1 (D-0530, option A): the customer rate is the EXISTING rule for every mission: the provider's 3.575 points a page plus the request's model and planning cost, spread over the planned pages.
+ * These numbers are read from the REAL built card (assemblePlan with a plain sample: 0.25 credit a crawl + 0.25 a page), the REAL edited card (applyPlanEdits) and the REAL settlement (approveMission on the money fake,
+ * then advanceMissionDelivery over a real workbook), never from a literal.
+ */
+describe("P0-1 (D-0530 option A): the real card, edit, hold and settlement numbers", () => {
+  const card = (n: number) => {
+    const b = built({ rows: n, chargedUsd: 0.00025 * (n + 1) }, n);
+    (b as { option: { params: Record<string, unknown> } }).option.params = { url: "https://a.example" };
+    return assemblePlan({ understanding_ar: "صفحات موقع", assumptions_ar: [], steps: [(b as { step: unknown }).step] } as never, [b], [], undefined, [], undefined, catalog);
+  };
+  const numbers = (p: PricedPlan) => [p.price.unitPricePoints, p.price.reservePoints, p.price.maxChargePoints];
+  it.each([[1, 75.075, 87, 76], [3, 27.408334, 95, 83], [10, 10.725, 124, 108], [25, 6.435, 186, 161]])("a built card of %i page(s): unit %d, hold %d, full charge %d (provider 3.575/page + the model cost $0.013)", (n, unit, hold, full) => {
+    const p = card(n);
+    expect(numbers(p)).toEqual([unit, hold, full]);
+    expect(p.price.providerCostUsd).toBeCloseTo(0.00065 * n, 12);
+    expect(p.price.modelCostUsd).toBeCloseTo(0.013, 12);
+    expect(unitOf((p.price.providerCostUsd ?? 0) / n)).toBe(3.575);
+    expect(p.stages[0].engine?.params).toEqual({ url: "https://a.example", max_pages: n });
+  });
+  it("the edited card: 10 -> 25 and 10 -> 3 are priced by the same rule, and the run's size follows", () => {
+    const up = applyPlanEdits(card(10), { count: 25 }, { catalog });
+    const down = applyPlanEdits(card(10), { count: 3 }, { catalog });
+    if (!up.ok || !down.ok) throw new Error("edit refused");
+    expect([...numbers(up.plan), up.plan.stages[0].engine?.params.max_pages]).toEqual([6.435, 186, 161, 25]);
+    expect([...numbers(down.plan), down.plan.stages[0].engine?.params.max_pages]).toEqual([27.408334, 95, 83, 3]);
+  });
+});
+
+describe("P0-1 (D-0530 option A): the real settlement of a real 10-page card (approveMission on the money fake, a real workbook, advanceMissionDelivery)", () => {
+  const START = Date.parse("2026-12-09T10:00:00Z");
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(START); });
+  afterEach(() => vi.useRealTimers());
+  const card10 = () => {
+    const b = built({ rows: 10, chargedUsd: 0.00275 }, 10);
+    return assemblePlan({ understanding_ar: "صفحات موقع", assumptions_ar: [], steps: [(b as { step: unknown }).step] } as never, [b], [], undefined, [], undefined, catalog);
+  };
+  async function settle(delivered: number) {
+    const plan = { ...card10(), summary_ar: "ستحصل على صفحات الموقع." } as PricedPlan;
+    const money = fakeMoneyClient({ balance: 10_000 });
+    const approved = await approveMission(money.client, { id: "msn_c4ai_settle", user_id: "u_c4ai", plan });
+    if (!approved.ok) throw new Error(`not approved: ${approved.code}`);
+    const store = createMemoryStore();
+    store.missions.set("msn_c4ai_settle", newMission({ id: "msn_c4ai_settle", user_id: "u_c4ai", plan, status: "executing", worker_id: "first", job_id: approved.jobId, quote_id: approved.quoteId,
+      lease_until: new Date(START + 120000).toISOString(), reserved_points: approved.reservePoints, unit_price_points: approved.unitPricePoints }));
+    money.bindDeliveryMissions({ get: (id) => store.missions.get(id), park: (id, due) => Object.assign(store.missions.get(id)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const deps = { store, client: money.client, ownerId: "first", call: vi.fn(async () => { throw new Error("a provider was called"); }), driver: { run: vi.fn() }, models: { execution: "fixture" } } as unknown as RunnerDeps;
+    const rows = Array.from({ length: delivered }, (_, i) => ({ id: `p${i}`, url: `https://a.example/p${i}` }));
+    const workbook = await buildMissionFiles(plan, { pages: rows });
+    const result = await advanceMissionDelivery(deps, { ...store.missions.get("msn_c4ai_settle")! }, async () => ({ workbook, notes: { date: new Date(START).toISOString(), llm: 0, executionTregUsd: 0, costUsd: 0, summary: null, outputError: null } }));
+    if (typeof result === "string") throw new Error(result);
+    return { approved, receipt: result.receipt };
+  }
+  it("the quote holds 124 at 10.725 a page; 10 pages delivered -> 108 charged, 16 back", async () => {
+    const { approved, receipt } = await settle(10);
+    expect([approved.unitPricePoints, approved.reservePoints]).toEqual([10.725, 124]);
+    expect(receipt).toMatchObject({ charged_credits: 108, refunded_credits: 16 });
+  });
+  it("4 of 10 pages delivered -> ceil(4 x 10.725) = 43 charged, 81 back", async () => {
+    const { receipt } = await settle(4);
+    expect(receipt).toMatchObject({ charged_credits: 43, refunded_credits: 81 });
   });
 });

@@ -1,7 +1,7 @@
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { getPath } from "../../src/lib/treg/shapeReader";
-import { jobIdOf, usageUsdOf, type JobConfig } from "../../src/lib/treg/asyncJobs";
+import { JOB_MAX_AGE_S, jobDeadlineMsOf, jobIdOf, usageUsdOf, type JobConfig } from "../../src/lib/treg/asyncJobs";
 
 /**
  * ONE JOB, ONE PAID CALL (DT-20261208-crawl4ai-fix, D-0527 P0-1/P0-3/M12). A job-only source (src/lib/treg/asyncJobs.ts) answers its submit with a job id; this runs the submit, polls the job's
@@ -19,7 +19,7 @@ export interface JobClock {
 }
 
 export const JOB_MAX_POLLS = 30;
-export const JOB_DEFAULT_MAX_AGE_S = 180;
+export const JOB_DEFAULT_MAX_AGE_S = JOB_MAX_AGE_S;
 /** No poll is sent with less than this left before the deadline. */
 export const JOB_MIN_POLL_WINDOW_MS = 1_000;
 
@@ -54,8 +54,13 @@ export async function runTregJob(input: {
 }): Promise<JobRun> {
   const { cfg, call, wire } = input;
   const clock = input.clock ?? realClock;
-  const submit = await call(wire);
-  if (!submit.ok) return { result: submit, polls: 0 };
+  // P0-3/P0-4 (Gate 2): ONE deadline covers the submit and every poll; the transport gets it as an absolute wall-clock time, so none of its own retries can pass it
+  const started = clock.now();
+  const deadline = started + jobDeadlineMsOf(cfg);
+  const wallDeadline = (): number => Date.now() + Math.max(0, deadline - clock.now());
+  const submit = await call({ ...wire, timeoutMs: Math.max(1, Math.min(wire.timeoutMs ?? input.requestTimeoutMs, deadline - clock.now())), deadlineAt: wallDeadline() });
+  // a refused submit: its status and charge stand, its raw error body is never passed on as data
+  if (!submit.ok) return { result: { ...submit, data: null }, polls: 0 };
 
   const charges = [classifyTregCharge(submit)];
   const headerSum = (): number | null => (charges.every((c) => c.known) ? Number(charges.reduce((n, c) => n + (c.known ? c.usd : 0), 0).toFixed(9)) : null);
@@ -63,8 +68,6 @@ export async function runTregJob(input: {
   // the submit was taken (ok) but no job id can be read: a job may be running that can never be read; its cost is unknown
   if (jobId === null) return { result: failed(submit, "job_id_missing", 502, "the source accepted the job but its job id could not be read"), chargeUsd: null, failure: "job_id_missing", polls: 0 };
 
-  const started = clock.now();
-  const deadline = started + Math.min(cfg.max_age ?? JOB_DEFAULT_MAX_AGE_S, JOB_DEFAULT_MAX_AGE_S) * 1000;
   const intervalMs = Math.min(Math.max(cfg.interval ?? 2, 1), 30) * 1000;
   const success = new Set(cfg.status.success ?? []);
   const failure = new Set([...(cfg.status.failure ?? []), ...(cfg.status.billed_failure ?? [])]);
@@ -91,7 +94,9 @@ export async function runTregJob(input: {
         stepId: `${wire.stepId ?? "job"}_poll${polls}`,
         idempotencyKey: `${wire.idempotencyKey ?? "job"}_poll${polls}`,
         timeoutMs: Math.max(1, Math.min(input.requestTimeoutMs, left)),
+        deadlineAt: wallDeadline(),
         singleAttempt: true,
+        skipControlProbe: true,
       });
     } catch {
       // a poll that threw may have been answered: the job is still unread, and the deadline decides

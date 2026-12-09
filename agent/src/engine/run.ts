@@ -1,4 +1,6 @@
 import { ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
+import { sealJobCopies } from "../../../src/lib/treg/asyncJobs";
+import { loadTregCatalog } from "../../../src/lib/treg/catalog";
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { COMPANY_BRANCH_FIELDS, COMPANY_SOURCE_ID_KEY } from "../../../src/lib/agentMission/companyQuality";
 import { isCompanyStage } from "../../../src/lib/agentMission/entities";
@@ -105,8 +107,9 @@ export async function runEngine(deps: EngineDeps): Promise<EngineOutcome> {
     : (plan.price.listedRate ? executionFundingSchedule(stagePriceInputs(plan.stages)) : null);
   for (const stage of plan.stages) {
     if (deps.onlyStages && !deps.onlyStages.has(stage.key)) continue;
-    const spec = stage.engine;
-    if (!spec) throw new Error(`stage ${stage.key} has no engine recipe`);
+    if (!stage.engine) throw new Error(`stage ${stage.key} has no engine recipe`);
+    // DT-20261208-crawl4ai-fix Gate 2 P0-2: a job-only source's recipe and every alternative of it run at the stage's approved count, whatever copy of the recipe reached here
+    const spec = sealJobCopies([stage], loadTregCatalog())[0].engine!;
     const stageFunding = schedule?.get(stage.key);
     const outcome = plan.price.listedRate && !stageFunding
       ? { reason: "need_new_plan" as const, aborted: null }

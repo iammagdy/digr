@@ -345,7 +345,8 @@ async function planInner(deps: CompiledPlanningDeps, cost: { usd: number }, seen
       // P0 (15 Nov 2026): a recorded EMPTY page is a page too (msn_cd5f32adadefb9bb971f paid the same empty cursor page twice, once per planning run)
       if ((row.phase ?? "planning") !== "planning" || (row.status !== "ok" && row.status !== "empty") || row.endpoint_id !== endpointId || recorded.has(row.id) || !sameInputs(row.params_digest ?? {}, params)) continue;
       const callId = String(row.id).split(":").pop()!;
-      const saved = await deps.store.getFile(deps.mission.id, RAW_PATH(callId));
+      // a saved page that cannot be read (a storage error) is not reused: the source is read again through the gateway
+      const saved = await deps.store.getFile(deps.mission.id, RAW_PATH(callId)).catch(() => null);
       let page: unknown = null;
       try { page = saved === null ? null : JSON.parse(saved); } catch { page = null; }
       if (page === null) continue;
