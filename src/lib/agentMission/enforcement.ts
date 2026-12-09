@@ -11,6 +11,11 @@ export type Level = "full" | "partial" | "none";
 
 export interface RecipeKeys {
   mappedKeys: ReadonlyArray<string> | null;
+  /**
+   * DT-20261209-place-filter-v3: the mapped keys that carry the ROW'S OWN trusted place on this recipe (recorded by the planner from the catalog's place-field data, per recipe).
+   * Absent: the recipe predates the record (legacy/funded reading by key names). `[]`: this recipe has no trusted place. Never inferred from a key's name.
+   */
+  placeKeys?: ReadonlyArray<string> | null;
 }
 
 export interface StageShape {
@@ -54,6 +59,7 @@ export function recipeLevel(kind: FilterKind, lang: "ar" | "en" | "other" | null
     case "period":
       return f.date ? "full" : "none";
     case "place":
+      if (keys.placeKeys !== undefined) return keys.placeKeys !== null && keys.placeKeys.length > 0 ? "full" : "none";
       return f.place !== null || f.placeFields.length > 0 ? "full" : "none";
     default:
       return "none";
@@ -93,6 +99,7 @@ export function boundLevel(kind: FilterKind, lang: "ar" | "en" | "other" | null,
   const mapsExact = (r: RecipeKeys): boolean => {
     if (r.mappedKeys === null || reads.length === 0) return false;
     const keys = new Set(r.mappedKeys);
+    if (kind === "place" && r.placeKeys !== undefined) return reads.some((k) => r.placeKeys?.includes(k) === true && keys.has(k));
     return kind === "place" ? reads.some((k) => keys.has(k)) : reads.every((k) => keys.has(k));
   };
   if (recipes.every(mapsExact)) return "full";
@@ -102,7 +109,7 @@ export function boundLevel(kind: FilterKind, lang: "ar" | "en" | "other" | null,
 }
 
 /** One runnable recipe as stored on the plan: what its mapping gives (`mapped_keys`, recorded by the planner from the recipe's own measured rows) and how to tell it apart. */
-interface StoredRecipe { endpoint_id?: string; params?: unknown; map_code?: string; mapped_keys?: ReadonlyArray<string> }
+interface StoredRecipe { endpoint_id?: string; params?: unknown; map_code?: string; mapped_keys?: ReadonlyArray<string>; place_keys?: ReadonlyArray<string> }
 interface RecipeStage {
   engine?: (StoredRecipe & { sources?: ReadonlyArray<{ params?: unknown }>; alternatives?: ReadonlyArray<StoredRecipe> }) | null;
   paid_sources?: { free_only?: { alternatives?: ReadonlyArray<StoredRecipe> }; with_paid?: { alternatives?: ReadonlyArray<StoredRecipe> } } | null;
@@ -123,7 +130,7 @@ export function runnableRecipesOf(stage: RecipeStage): RecipeKeys[] {
     const id = JSON.stringify([r.endpoint_id ?? "", r.map_code ?? "", r.params ?? null]);
     if (seen.has(id)) return;
     seen.add(id);
-    out.push({ mappedKeys: Array.isArray(r.mapped_keys) ? [...r.mapped_keys] : null });
+    out.push({ mappedKeys: Array.isArray(r.mapped_keys) ? [...r.mapped_keys] : null, ...(Array.isArray(r.place_keys) ? { placeKeys: [...r.place_keys] } : {}) });
   };
   const engine = stage.engine ?? null;
   if (engine) {
@@ -137,7 +144,9 @@ export function runnableRecipesOf(stage: RecipeStage): RecipeKeys[] {
   const stored = [...(stage.pinned_rows ?? []), ...(stage.spare_rows ?? [])];
   if (stored.length > 0) {
     const common = stored.slice(1).reduce<string[]>((keys, row) => keys.filter((k) => Object.prototype.hasOwnProperty.call(row, k)), Object.keys(stored[0]));
-    out.push({ mappedKeys: common });
+    // the stored rows were read with the stage's own recipe: its trusted place keys that every stored row carries (absent record: absent)
+    const enginePlace = Array.isArray(engine?.place_keys) ? engine!.place_keys!.filter((k) => common.includes(k)) : undefined;
+    out.push({ mappedKeys: common, ...(enginePlace ? { placeKeys: enginePlace } : {}) });
   }
   return out;
 }

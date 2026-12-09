@@ -202,6 +202,14 @@ const isoCountryOf = (value: string): string | null => {
   return null;
 };
 
+/** DT-20261209-place-filter-v3: what a place TEXT key says it holds, by the same reading `placeVerdict` uses for it («country»: a country or its ISO code; «city»; «address»: an address or a free location text); null for any other key. */
+export function placeKeyKind(key: string): "country" | "city" | "address" | null {
+  if (COUNTRY_FIELD_KEY.test(key)) return "country";
+  if (CITY_FIELD_KEY.test(key)) return "city";
+  if (ADDRESS_FIELD_KEY.test(key)) return "address";
+  return null;
+}
+
 export type PlaceVerdict = "pass" | "other_place" | "no_evidence";
 
 /**

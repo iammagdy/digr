@@ -317,7 +317,10 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
     if (!s.relevance) continue;
     const mapped = ctx.yieldRows?.(s) ?? null;
     if (!mapped || mapped.length === 0) continue;
-    const enabled = (s.filters ?? []).filter(isEnabled);
+    // D-0532 (DT-20261209-place-filter-v3, Gate 1 P0-1): a place filter bound to the recipes' trusted place record (`engine.place_keys`) is NOT read for the yield: the plan was priced without it (assemblePlan, yield 1), so the edit
+    // price stays the plan's rule and never follows the place pass rate. Funded-place and legacy plans carry no `engine.place_keys`: their filters are read exactly as before.
+    const trustedPlace = Array.isArray((s.engine as { place_keys?: unknown } | null | undefined)?.place_keys);
+    const enabled = (s.filters ?? []).filter((f) => isEnabled(f) && !(trustedPlace && f.kind === "place"));
     const textKey = textKeyOf(s, Object.keys(mapped[0] ?? {}));
     const passing = mapped.filter((r) => filterVerdict(enabled.flatMap(yieldReadOf), r, { textKey, now }) === null);
     const { counts } = classifyRows(s.relevance, passing);

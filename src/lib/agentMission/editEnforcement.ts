@@ -38,12 +38,13 @@ export function reenforceEditedPlan(planIn: PricedPlan): { ok: true; plan: Price
     const shape = { columns: [...stage.columns, ...(stage.hidden_columns ?? [])], textColumns: stage.relevance?.text_columns, isChild: stage.parent_key !== null };
     next[stageKey] = list.map((c) => {
       if (!CONSTRAINED.includes(c.kind)) return c;
-      // D-0512 / D-0514: place is never enforced on an ordinary model-first card; a place filter stored by an earlier build (25ad1c83) is removed on any edit,
-      // EXCEPT a verified funded recipe whose place filter is already bound (funded_recipe_version === 1).
+      // D-0512 / D-0514: a place filter stored by an earlier build (25ad1c83) is removed on any edit, EXCEPT a verified funded recipe whose place filter is already bound (funded_recipe_version === 1).
+      // D-0522 (v3): and EXCEPT a place filter bound from the recipes' own trusted place keys (every runnable recipe recorded `place_keys`): that one is re-derived below like any other filter.
       if (c.kind === "place") {
-        const isFundedBound = stage.engine?.funded_recipe_version === 1
-          && (stage.filters ?? []).some((x) => x.kind === "place");
-        if (!isFundedBound) {
+        const placeBound = (stage.filters ?? []).some((x) => x.kind === "place");
+        const isFundedBound = stage.engine?.funded_recipe_version === 1 && placeBound;
+        const isTrustedBound = placeBound && recipes.length > 0 && recipes.every((r) => r.placeKeys !== undefined);
+        if (!isFundedBound && !isTrustedBound) {
           stage.filters = (stage.filters ?? []).filter((x) => x.kind !== "place");
           return { kind: c.kind, value: c.value, level: "none" as Level, recipes: recipes.length };
         }
