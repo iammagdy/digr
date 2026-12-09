@@ -570,7 +570,7 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
 
       // 3. Loader boundary
       const catalog = loadTregPriceBaseline({ additions: validResult });
-      expect(catalog.count).toBe(3279);
+      expect(catalog.count).toBe(3280);
       expect(catalog.byId.has("synthetic.company.search")).toBe(true);
       expect(catalog.byId.has("synthetic.company.count")).toBe(true);
       expect(catalog.byId.has("synthetic.company.schema")).toBe(true);
@@ -619,7 +619,7 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
       expect(policyRuleOf("synthetic.company.search")).toBe("catalog_additions_explicit");
 
       const catalog = loadTregCatalog();
-      expect(catalog.count).toBe(3279);
+      expect(catalog.count).toBe(3280);
       expect(catalog.byId.has("synthetic.company.search")).toBe(true);
     });
 

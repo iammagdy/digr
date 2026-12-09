@@ -138,8 +138,8 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
     expect(multiEndpointIds.sort()).toEqual(expectedMultiOperations.sort());
     expect(new Set(multiEndpointIds).size).toBe(9);
 
-    // Total contracts in memory: 3,276 + 9 = 3,285
-    expect(contracts.length).toBe(3285);
+    // Total contracts in memory: 3,277 + 9 = 3,286 (DT-20261208-crawl4ai-fix: + crawl4ai.web.crawl.status)
+    expect(contracts.length).toBe(3286);
 
     for (const contract of contracts) {
       const parsed = AdapterContractSchema.safeParse(contract);
@@ -157,15 +157,15 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
     expect(existsSync(coveragePath)).toBe(true);
     const report = JSON.parse(readFileSync(coveragePath, "utf-8"));
 
-    expect(report.total_endpoints).toBe(3277);
+    expect(report.total_endpoints).toBe(3276);
     expect(report.total_platform_families).toBe(106);
     expect(report.contracts.full).toBeGreaterThan(0);
     expect(report.contracts.partial).toBeGreaterThan(0);
     expect(report.contracts.unknown).toBeGreaterThan(0);
-    expect(report.contracts.full + report.contracts.partial + report.contracts.unknown).toBe(3277);
+    expect(report.contracts.full + report.contracts.partial + report.contracts.unknown).toBe(3276);
 
-    expect(report.coverage_percent.full).toBeCloseTo((report.contracts.full / 3277) * 100, 1);
-    expect(report.coverage_percent.actionable).toBeCloseTo(((report.contracts.full + report.contracts.partial) / 3277) * 100, 1);
+    expect(report.coverage_percent.full).toBeCloseTo((report.contracts.full / 3276) * 100, 1);
+    expect(report.coverage_percent.actionable).toBeCloseTo(((report.contracts.full + report.contracts.partial) / 3276) * 100, 1);
 
     const platformKeys = Object.keys(report.by_platform_family);
     expect(platformKeys.length).toBe(106);
@@ -385,7 +385,7 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
   it("Mutant Proof (P5: Coverage Report): Missing coverage report fails assertion", () => {
     expect(existsSync(coveragePath)).toBe(true);
     const report = JSON.parse(readFileSync(coveragePath, "utf-8"));
-    expect(report.total_endpoints).toBe(3277);
+    expect(report.total_endpoints).toBe(3276);
   });
 
   // -----------------------------------------------------------------------------------------
