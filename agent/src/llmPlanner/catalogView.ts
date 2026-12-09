@@ -381,6 +381,9 @@ function tregCandidatesFor(catalog: TregCatalog, access: AccountAccess | null, p
     const related = group
       ? usable.filter((e) => !chosen.includes(e) && fallbackGroupOf(e) === group).sort(rank)
       : usable.filter((e) => !chosen.includes(e)).sort(rank);
+    // DT-20261209-crawl-routing F4 (the live cause): a SITE-PAGES capability (sitePagesCapabilitiesOf: catalog structure only) has no group, so «related» is the whole platform and, ranked together, it pushed every
+    // site-crawl tool out of a sourced step's list (live: «N pages of this link» was offered web searches and fetches only). Its own tools come first; every other capability is ranked exactly as before.
+    if (sitePagesCapabilitiesOf(catalog, access).some((c) => c.capability === capability)) return [...chosen, ...related].slice(0, max);
     return [...chosen, ...related].sort(rank).slice(0, max);
   }
   // a capability the catalog names differently (or did not name): the same platform's tools whose capability shares the last word (posts, comments, replies …)

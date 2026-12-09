@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../src/lib/treg/catalog";
-import { describeForModel, JOB_ONE_CALL_NOTE, peopleOfCompanyHint, platformIndex, sitePagesCapabilitiesOf, sitePagesHint, candidatesFor, callUsdOf } from "../agent/src/llmPlanner/catalogView";
+import { capabilityOf, usableEndpoint, describeForModel, JOB_ONE_CALL_NOTE, peopleOfCompanyHint, platformIndex, sitePagesCapabilitiesOf, sitePagesHint, candidatesFor, callUsdOf } from "../agent/src/llmPlanner/catalogView";
 import { assemblePlan, understandRequest, type PlannerModel } from "../agent/src/llmPlanner/planner";
 import { UNDERSTAND_SYSTEM } from "../agent/src/llmPlanner/prompts";
 import endpointMetadataOverlay from "../data/treg/endpoint_metadata_overlay.json";
@@ -104,5 +104,33 @@ describe("F3 + price: the page noun, and the D-0530 card price unchanged", () =>
     } as never;
     const p = assemblePlan({ understanding_ar: "صفحات موقع", assumptions_ar: [], steps: [(b as { step: unknown }).step] } as never, [b], [], undefined, [], undefined, catalog);
     expect([p.price.unitPricePoints, p.price.reservePoints, p.price.maxChargePoints]).toEqual([27.408334, 95, 83]);
+  });
+});
+
+describe("M6 F4 (the live cause): a sourced site-crawl step is offered its own tools; every other list is unchanged", () => {
+  it("web.crawl with a source link: all 8 site-crawl tools, crawl4ai.web.crawl among them (main: 0 of them, web searches and fetches only)", () => {
+    const ids = candidatesFor(catalog, null, "web", "web.crawl", 8, { hasSource: true }).map((e) => e.id);
+    expect(ids).toHaveLength(8);
+    expect(ids).toContain(CRAWL);
+    for (const id of ids) expect(capabilityOf(catalog.byId.get(id)!), id).toBe("web.crawl");
+  });
+  it("fail-first: with no site-pages capability in the catalog the sourced web.crawl list holds no web.crawl tool (main's behaviour)", () => {
+    const ids = candidatesFor(noSize, null, "web", "web.crawl", 8, { hasSource: true }).map((e) => e.id);
+    expect(ids.filter((id) => capabilityOf(noSize.byId.get(id)!) === "web.crawl")).toEqual([]);
+  });
+  it("counter: every other (platform, capability), sourced or not, gets exactly the list it gets without the site-pages rule", () => {
+    const pairs = new Map<string, [string, string]>();
+    for (const e of catalog.endpoints) if (usableEndpoint(e, catalog, null)) pairs.set(`${e.platform}|${capabilityOf(e)}`, [e.platform, capabilityOf(e)]);
+    let compared = 0;
+    for (const [key, [platform, capability]] of pairs) {
+      if (key === "web|web.crawl") continue;
+      for (const hasSource of [true, false]) {
+        const now = candidatesFor(catalog, null, platform, capability, 8, { hasSource }).map((e) => e.id);
+        const without = candidatesFor(noSize, null, platform, capability, 8, { hasSource }).map((e) => e.id);
+        expect(now, `${key} hasSource=${hasSource}`).toEqual(without);
+        compared += 1;
+      }
+    }
+    expect(compared).toBeGreaterThan(1900);
   });
 });
