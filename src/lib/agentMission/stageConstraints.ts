@@ -36,6 +36,24 @@ export function compileStageConstraints(
   primaryKeys: ReadonlyArray<string>,
   options?: { allowFundedPlace?: boolean },
 ): { filters: StageFilter[]; gaps: Gap[]; constraints: StageConstraint[] } {
+  const out = compileWith(ask, recipes, shape, primaryKeys, options);
+  // DT-20261209-x-replies fix 1 (Gate 2 r1 P0-1): the plan was priced without reading the reply flag; main bound the reply condition WITHOUT the mapper's prefixed flag. When the opt-in changes that binding,
+  // the filter keeps main's binding for the edit's yield read only (`yield_filter`: main's filter, or null when main had none); delivery, level, card and gaps use the new binding. Same binding: nothing is added.
+  const reply = out.filters.find((f) => f.kind === "exclude_replies");
+  if (reply) {
+    const before = compileWith(ask, recipes, { ...shape, prefixedReplyFlag: false }, primaryKeys, options).filters.find((f) => f.kind === "exclude_replies") ?? null;
+    if (before === null || before.field !== reply.field || before.level !== reply.level) reply.yield_filter = before;
+  }
+  return out;
+}
+
+function compileWith(
+  ask: StepAsk,
+  recipes: ReadonlyArray<RecipeKeys>,
+  shape: StageShape & { unitAr: string },
+  primaryKeys: ReadonlyArray<string>,
+  options: { allowFundedPlace?: boolean } | undefined,
+): { filters: StageFilter[]; gaps: Gap[]; constraints: StageConstraint[] } {
   const declared: DeclaredItem[] = [];
   if (ask.exclude.includes("replies")) {
     declared.push({ kind: "exclude_replies", cls: "replies", value: true, buildFilter: () => ({ kind: "exclude_replies" }) });

@@ -52,7 +52,12 @@ export interface StageFilter {
   level?: "full" | "partial";
   /** language (en with a language field): exclude rows whose language tag is missing/unusable. */
   require_tag?: true;
+  /** DT-20261209-x-replies fix 1, PRICING ONLY: the binding main gave this reply condition (null: main had no filter), set by code (stageConstraints.ts) only when the mapper's prefixed flag changed it. The edit's yield read uses it (`yieldReadOf`); delivery never reads it. */
+  yield_filter?: StageFilter | null;
 }
+
+/** The filter the edit's yield read applies: the stored pricing binding when compilation recorded one (null: none), else the filter itself. */
+export const yieldReadOf = (f: StageFilter): StageFilter[] => (f.yield_filter === undefined ? [f] : f.yield_filter === null ? [] : [f.yield_filter]);
 
 export type FilterReason = "filter_reply" | "filter_repost" | "filter_language" | "filter_period" | "filter_account" | "filter_place" | "filter_government" | "filter_media";
 export const FILTER_REASONS: ReadonlyArray<FilterReason> = ["filter_reply", "filter_repost", "filter_language", "filter_period", "filter_account", "filter_place", "filter_government", "filter_media"];
