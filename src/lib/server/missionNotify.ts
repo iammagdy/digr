@@ -1,4 +1,5 @@
 import { buildMissionNotice, noticeTitleAr, type MissionNoticeFacts, type MissionNoticeKind } from "../agentMission/notices";
+import { unservedResultLinesOf } from "../agentMission/unservedResult";
 import { userWillBeEmailed } from "../agentMission/emailEligibility";
 import { openJobHref } from "../requestLinks";
 import { conversationOfMissionId } from "./jobConversation";
@@ -15,11 +16,16 @@ export async function sendMissionNotice(client: any, input: { userId: string; mi
   const out = { inApp: false, email: false };
   try {
     let title: string | null = null;
+    // the lines of what a delivery could not bring: read from the mission's STORED public plan (no new copy); only a delivery says them, a mission planned before the field existed has none
+    let unservedResultAr: string[] = [];
     try {
-      const { data: mission } = await client.from("missions").select("plan,request_text").eq("id", input.missionId).maybeSingle();
-      if (mission) title = noticeTitleAr({ plan: mission.plan ?? null, requestText: mission.request_text ?? null });
+      const { data: mission } = await client.from("missions").select("plan,plan_public,request_text").eq("id", input.missionId).maybeSingle();
+      if (mission) {
+        title = noticeTitleAr({ plan: mission.plan ?? null, requestText: mission.request_text ?? null });
+        if (input.kind === "completed" || input.kind === "partial") unservedResultAr = unservedResultLinesOf(mission.plan_public?.unserved_result_ar, mission.request_text ?? "");
+      }
     } catch { /* the notice says «مهمتك» */ }
-    const notice = buildMissionNotice(input.kind, input.facts, title);
+    const notice = buildMissionNotice(input.kind, unservedResultAr.length > 0 ? { ...input.facts, unservedResultAr } : input.facts, title);
     const conversationId = input.kind === "started" ? null : await conversationOfMissionId(client, input.userId, input.missionId);
     // the button opens THIS request: its own conversation with its card and files; without a conversation (an older request) the list opens on that job
     const path = conversationId ? (input.jobId ? openJobHref({ jobId: input.jobId, conversationId }) : `/dashboard/chat?c=${encodeURIComponent(conversationId)}`) : input.jobId ? `${notice.link}?job=${encodeURIComponent(input.jobId)}` : notice.link;

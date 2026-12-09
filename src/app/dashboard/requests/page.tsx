@@ -26,6 +26,8 @@ import { STALLED_LINE_AR, isJobStalled } from "@/lib/jobStall";
 import { closePageLineAr } from "@/lib/driverMode";
 import MissionPlanInline from "@/components/mission/MissionPlanInline";
 import OpenMissionsList from "@/components/mission/OpenMissionsList";
+import UnservedResultNote from "@/components/mission/UnservedResultNote";
+import { rowUnservedLinesOf, unservedLinesByJobOf } from "@/lib/agentMission/unservedResult";
 import { MODEL_PLAN_SLUG } from "@/lib/modelPlanner/constants";
 import { useDriverMode } from "@/hooks/useDriverMode";
 import { deliveredOfAr, GENERIC_ITEM_NOUN, itemNounOfPlan, knownItemNoun } from "@/lib/agentMission/itemNoun";
@@ -134,6 +136,8 @@ export default function RequestsPage() {
   const [nounByJob, setNounByJob] = useState<Record<string, string>>({});
   // the promised number of a FINISHED agent mission whose replies were judged against their counters (one number on every surface: the file and the chat say it; the job keeps the card's estimate)
   const [promisedByJob, setPromisedByJob] = useState<Record<string, number>>({});
+  // what a delivered agent mission could not bring (its stored result lines: the same text as the result card); a job without any is absent
+  const [unservedByJob, setUnservedByJob] = useState<Record<string, string[]>>({});
   const [titles, setTitles] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -215,7 +219,7 @@ export default function RequestsPage() {
           .order("created_at", { ascending: false })
           .limit(100),
         // AGENT missions: the mission names its job; the assistant message that shows its card names the mission and the conversation
-        inGroups((ids) => supabase.from("missions").select("id, job_id, delivered_units, stages:plan_public->stages, files, compiled:plan_public->compiled").eq("user_id", user.id).in("job_id", ids)),
+        inGroups((ids) => supabase.from("missions").select("id, job_id, delivered_units, stages:plan_public->stages, files, compiled:plan_public->compiled, unserved:plan_public->unserved_result_ar, request_text").eq("user_id", user.id).in("job_id", ids)),
         supabase
           .from("messages")
           .select("conversation_id, plan")
@@ -342,6 +346,7 @@ export default function RequestsPage() {
       setQuotes(qMap);
       setNounByJob(nounMap);
       setPromisedByJob(promisedMap);
+      setUnservedByJob(unservedLinesByJobOf((missionsRes?.data || []) as any[]));
 
       const tMap: Record<string, string> = {};
       for (const c of (convRes.data || []) as any[]) {
@@ -538,6 +543,7 @@ export default function RequestsPage() {
               {k === "running" && progressByJob[j.$id] && <p className="m-0 text-[13px] leading-[1.8] text-ink2" data-testid="request-progress">{progressByJob[j.$id]}</p>}
               {stalled && <p role="status" className="m-0 text-[13px] font-medium leading-[1.8] text-ink" data-testid="request-stalled">{STALLED_LINE_AR}</p>}
               {note && <p className="m-0 text-xs leading-[1.7] text-ink2" data-testid="request-note">{pluralizeStoredCountsAr(note)}</p>}
+              <UnservedResultNote lines={rowUnservedLinesOf(k, nothingDelivered, unservedByJob[j.$id])} />
               {(k === "refunded" || k === "partial") && <ReportProblemButton jobId={j.$id} className="self-start" />}
               {j.templateSlug === MODEL_PLAN_SLUG && k === "running" && <MissionPlanInline jobId={j.$id} live={k === "running"} />}
               <div className="flex flex-wrap gap-2">

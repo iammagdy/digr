@@ -48,6 +48,8 @@ export interface MissionNoticeFacts {
   /** A free re-run by the Diger team: the money line says nothing was paid. */
   free?: boolean;
   filterNotesAr?: ReadonlyArray<string>;
+  /** DT-20261209-partial-delivery-r3: the lines of what the delivery could not bring, ALREADY guarded (`unservedResultLinesOf`, read from the stored `plan_public.unserved_result_ar`); the notice says them after the money line and the filter note, and says nothing when there are none. */
+  unservedResultAr?: ReadonlyArray<string>;
 }
 
 export interface MissionNotice {
@@ -191,6 +193,9 @@ export function buildMissionNotice(kind: MissionNoticeKind, f: MissionNoticeFact
   if (kind === "completed" || kind === "partial") {
     const partial = kind === "partial";
     const filterNote = (f.filterNotesAr ?? []).map((s) => customerSafeText(s, "")).filter(Boolean).join(" ");
+    // what the delivery could not bring, one sentence per part, after the filter note (the same text as the result card); with none, `detail2` and the body are exactly what they were
+    const missedNote = (f.unservedResultAr ?? []).filter((x) => typeof x === "string" && x.trim() !== "").join(" ");
+    const detail2 = [filterNote, missedNote].filter(Boolean).join(" ");
     const subject = boundedSubject(t, partial ? " — تسليم جزئي" : " — النتائج جاهزة");
     const preheader = partial
       ? fitPreheader(`تم تسليم ${counts.deliveredSummary}، والملفات متاحة للتحميل.`, "تم تسليم جزء من طلبك، والملفات متاحة للتحميل.", subject)
@@ -203,8 +208,8 @@ export function buildMissionNotice(kind: MissionNoticeKind, f: MissionNoticeFact
       : `تم استخراج ${counts.deliveredSummary} بنجاح وفق شروط طلبك. يمكنك الآن تنزيل ملف الإكسل ومراجعة البيانات.`;
     const title = partial ? `«${t}»: تسليم جزئي (${counts.deliveredSummary})` : `«${t}»: النتائج جاهزة`;
     return {
-      kind, title, body: `${lead} ${money}${filterNote ? ` ${filterNote}` : ""}`, link: REQUESTS,
-      email: { subject, preheader, heading, lead, detail1: money, detail2: filterNote, buttonLabel: "افتح طلبك وحمّل الملفات" },
+      kind, title, body: `${lead} ${money}${detail2 ? ` ${detail2}` : ""}`, link: REQUESTS,
+      email: { subject, preheader, heading, lead, detail1: money, detail2, buttonLabel: "افتح طلبك وحمّل الملفات" },
     };
   }
 
