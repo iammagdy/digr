@@ -1,4 +1,5 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
+import { askedNotCarried, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
@@ -1711,7 +1712,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const loopSteps = u.steps;
   for (const step of loopSteps) {
     const parent = step.parent ? built.get(step.parent) ?? null : null;
-    if (step.parent && !parent) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة الخطوة التي تسبقها، فلن تُضاف هذه الخطوة ولن تُحسب في السعر." }); continue; }
+    if (step.parent && !parent) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR }); continue; }
     if (u.accepts_available && !step.parent && input.priorScout && input.priorScout.length > 0) {
       // r11 fix: match on structure only — platform, normalised source, and stepKey/capability/single-step.
       // Do NOT compare topic text: the model may rephrase the topic between turns (live msn_c41586cf).
@@ -2501,6 +2502,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   // D-0523: the parts the index cannot serve are told on the card with the steps the tools could not serve; `listed` above is decided from the tool-level list alone, so no price path changes
   const disclosed = [...unserved, ...unavailableDisclosure(u, said)];
   if (disclosed.length > unserved.length) deps.log?.(`llm_planner_unavailable n=${disclosed.length - unserved.length}`);
+  // DT-20261209-card-honesty (a): a delivered step that bindLookups left out of the plan is told on the card like every other step the plan cannot run (no stage, no price)
+  disclosed.push(...droppedStepsOf(original, bound, unserved));
   const plan = assemblePlan(u, quoted, disclosed, deps.pricingSettings, said, listed && { ...listed, catalog: deps.catalog }, deps.catalog);
   if (!listed) return { kind: "plan", plan, understanding: u, costUsd };
   const balance = deps.availablePoints ? await deps.availablePoints() : undefined;
@@ -3868,7 +3871,9 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     plannedOf.set(s.key, planned);
     // THE REAL SAMPLE IS SMALL (live X, 15 Nov 2026: the account's precise searches gave 0 and 2 for a request of 400): said before approval, with the honest consequence; the customer pays only for what is delivered
     if (!s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
-    if (b.option.notCarried.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${b.option.notCarried.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
+    // DT-20261209-card-honesty (b): only the conditions this step carries (the model's list is its own claim)
+    const askedGap = askedNotCarried(b.option.notCarried, s);
+    if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog);
     const textCols = b.columns.filter((c) => ["text", "title", "content", "body", "full_text"].includes(c.key)).map((c) => c.key);
