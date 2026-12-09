@@ -1,0 +1,527 @@
+{
+ "endpoints": {
+  "anyapi.facebook.events": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "placeName"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.facebook.events_search": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "placeName"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.facebook.marketplace": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "locationName"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.facebook.marketplace_location_search": {
+   "fields": [
+    {
+     "kind": "city",
+     "path": "city"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.facebook.page_contact": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.google.serp.maps": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.google.serp.maps.place": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.instagram.search_locations": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    },
+    {
+     "kind": "city",
+     "path": "city"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.linkedin.company.people": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.linkedin.search.jobs": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.linkedin.search.jobs.full": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.linkedin.search_companies": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.linkedin.search_profiles": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.linkedin.search_profiles_email": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.linkedin.search_profiles_thin": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.linkedin.user.profile.full": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.maps.contacts": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    },
+    {
+     "kind": "city",
+     "path": "city"
+    },
+    {
+     "kind": "country_code",
+     "path": "countryCode"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.tiktok.followers": {
+   "fields": [
+    {
+     "kind": "country_code",
+     "path": "region"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.tiktok.following": {
+   "fields": [
+    {
+     "kind": "country_code",
+     "path": "region"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.tiktok.search.videos": {
+   "fields": [
+    {
+     "kind": "country_code",
+     "path": "region"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.tiktok.trending_feed": {
+   "fields": [
+    {
+     "kind": "country_code",
+     "path": "region"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.twitter.followers": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "anyapi.twitter.search_users": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "apify.google.serp.maps": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    },
+    {
+     "kind": "country_code",
+     "path": "country_code"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.airbnb.listing.detail": {
+   "fields": [
+    {
+     "kind": "city",
+     "path": "city"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.booking.hotel.detail": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    },
+    {
+     "kind": "city",
+     "path": "city"
+    },
+    {
+     "kind": "country",
+     "path": "country"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.ebay.product.detail": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.facebook.marketplace.item.detail": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.glassdoor.search.jobs": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.google.serp.maps": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.hackernews.jobs.hiring": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.linkedin.search.jobs": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.linkedin.search.people": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.linkedin.user.profile": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.remoteok.search.jobs": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.tiktok.video.detail": {
+   "fields": [
+    {
+     "kind": "country_code",
+     "path": "region"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.x.user.profile": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.yelp.business.profile": {
+   "fields": [
+    {
+     "kind": "city",
+     "path": "address.city"
+    },
+    {
+     "kind": "country",
+     "path": "address.country"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.youtube.channel.profile": {
+   "fields": [
+    {
+     "kind": "country",
+     "path": "country"
+    }
+   ],
+   "owner": "item"
+  },
+  "crawl4ai.zillow.property.detail": {
+   "fields": [
+    {
+     "kind": "city",
+     "path": "address.city"
+    }
+   ],
+   "owner": "item"
+  },
+  "influencersclub.creators.socials": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "justoneapi.x.linkedin-get-company-employees-v1": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "litescrape.apple_maps.places": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    },
+    {
+     "kind": "country",
+     "path": "structured_address.country"
+    },
+    {
+     "kind": "country_code",
+     "path": "structured_address.country_code"
+    },
+    {
+     "kind": "city",
+     "path": "structured_address.locality"
+    },
+    {
+     "kind": "city",
+     "path": "structured_address.sub_locality"
+    }
+   ],
+   "owner": "item"
+  },
+  "litescrape.duckduckgo.maps.search": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    },
+    {
+     "kind": "city",
+     "path": "city"
+    }
+   ],
+   "owner": "item"
+  },
+  "litescrape.google.serp.local": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    }
+   ],
+   "owner": "item"
+  },
+  "litescrape.tripadvisor.search.general": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "scrapecreators.x.v1-facebook-marketplace-search": {
+   "fields": [
+    {
+     "kind": "city",
+     "path": "location.city"
+    }
+   ],
+   "owner": "item"
+  },
+  "serpapi.x.duckduckgo-maps": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    },
+    {
+     "kind": "city",
+     "path": "city"
+    }
+   ],
+   "owner": "item"
+  },
+  "serpapi.x.ebay-search": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "serpapi.x.tripadvisor-search": {
+   "fields": [
+    {
+     "kind": "location",
+     "path": "location"
+    }
+   ],
+   "owner": "item"
+  },
+  "serper.google.serp.maps": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    }
+   ],
+   "owner": "item"
+  },
+  "serper.google.serp.places": {
+   "fields": [
+    {
+     "kind": "address",
+     "path": "address"
+    }
+   ],
+   "owner": "item"
+  }
+ },
+ "rule": "item-owned place fields only: the entity the row IS (a listing, a job, an event, a profile, a video); never an author or a fallback's field. Reviewed list; paths come from the catalog example item.",
+ "snapshot": "TREG live catalog, describe pass 2026-10-27, read-only, balance unchanged 0.806 USD",
+ "version": 1
+}

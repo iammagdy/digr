@@ -1,5 +1,6 @@
 import { boundLevel, mappedFieldsOf, stageLevel, type Level, type RecipeKeys, type StageShape } from "./enforcement";
 import { resolveFilters, type FilterKind, type StageFilter } from "./filters";
+import { placeEntry, placeKeyKind, placeKeysOfValues, placeLabelsAr } from "./places";
 import type { Gap } from "./toolInput";
 
 /**
@@ -28,6 +29,23 @@ type DeclaredItem = {
   value: StageConstraint["value"];
   buildFilter: (level: "full" | "partial") => StageFilter;
 };
+
+/**
+ * DT-20261209-place-filter-v3 (D-0522): THE PLACE FILTER OF A MODEL-FIRST STAGE, from the row's OWN trusted place keys (recorded per recipe by the planner from the catalog's place-field data), never from a key's name.
+ * One filter bound to the place keys EVERY runnable recipe has (a fallback's keys never prove place for the primary); a city asked needs a city or address key (a country-only key cannot prove a city). Null: nothing trusted
+ * on some recipe, the place is outside the table, or the stage is a child: the place is then not enforced and the card says so.
+ */
+export function trustedPlaceFilter(country: string | null, recipes: ReadonlyArray<RecipeKeys>, shape: Pick<StageShape, "isChild">): StageFilter | null {
+  if (!country || shape.isChild || recipes.length === 0) return null;
+  const entries = placeKeysOfValues([country]).map((k) => placeEntry(k)).filter((e): e is NonNullable<typeof e> => e !== null);
+  if (entries.length === 0) return null;
+  const lists = recipes.map((r) => (r.placeKeys ?? []).filter((k) => placeKeyKind(k) !== null));
+  if (lists.some((l) => l.length === 0)) return null;
+  const common = lists[0].filter((k) => lists.every((l) => l.includes(k)));
+  const usable = entries.some((e) => e.kind === "city") ? common.filter((k) => placeKeyKind(k) !== "country") : common;
+  if (usable.length === 0) return null;
+  return { kind: "place", field: usable[0], fields: usable, places: entries.map((e) => e.key), values: placeLabelsAr(entries) };
+}
 
 export function compileStageConstraints(
   ask: StepAsk,
@@ -83,13 +101,17 @@ export function compileStageConstraints(
   const constraints: StageConstraint[] = [];
 
   for (const item of declared) {
-    // D-0512 / D-0514: place is never enforced on the ordinary model-first path (no proven item-level place field: a key named like a place or a URL is not one).
-    // Only a verified funded country binding (allowFundedPlace) retains the existing place compilation.
-    let level: Level = item.kind === "place" && !options?.allowFundedPlace ? "none" : stageLevel(item.kind, ask.language, recipes, shape);
+    // D-0512 / D-0514: a place is never bound by a key's NAME on the ordinary model-first path (a key named like a place or a URL is not one); a verified funded country binding (allowFundedPlace) keeps the existing place compilation.
+    // D-0522 (v3): there the place is enforced only from the row's own trusted place keys (trustedPlaceFilter, recorded per recipe from the catalog's place-field data); otherwise it stays `none` with the honest gap line.
+    const trusted = item.kind === "place" && !options?.allowFundedPlace ? trustedPlaceFilter(ask.country, recipes, shape) : null;
+    let level: Level = item.kind === "place" && !options?.allowFundedPlace ? (trusted ? "full" : "none") : stageLevel(item.kind, ask.language, recipes, shape);
     const constraint: StageConstraint = { kind: item.kind, value: item.value, level, recipes: recipes.length };
     constraints.push(constraint);
 
-    if (level !== "none") {
+    if (trusted) {
+      constraint.value = [...(trusted.values ?? [])];
+      filters.push({ ...trusted, level: "full" });
+    } else if (level !== "none") {
       const bound = resolveFilters([item.buildFilter(level)], primaryFields, "stage");
       let first = bound.filters[0];
       if (bound.issues.length > 0 || !first) {

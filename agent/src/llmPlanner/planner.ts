@@ -117,6 +117,8 @@ export interface PriorScoutStepSnapshot {
   mapCode: string;
   columns: PlanColumn[];
   carryKeys: string[];
+  /** D-0522 (v3): the trusted place keys of the recipe (absent on a snapshot an older worker wrote: no trusted place). */
+  placeKeys?: string[];
   found: number;
   requested: number;
   acceptedIds: string[];
@@ -234,6 +236,7 @@ import { impersonalAr } from "../../../src/lib/agentMission/roles";
 import { foldArabicIndicDigits, foldSeparatorMarks, isArabicComma, trimEdges } from "../../../src/lib/arabicNormalize";
 import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
 import { knownItemNoun } from "../../../src/lib/agentMission/itemNoun";
+import { withTrustedPlace } from "./placeBinding";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../../../src/lib/agentMission/quantity";
 import { JOB_PLANNER_GRACE_MS, jobConfigOf, jobDeadlineMsOf, oneShotNoteAr, oneShotSizeOfEndpoint, sealJobCopies, sealJobSize } from "../../../src/lib/treg/asyncJobs";
 export { impersonalAr };
@@ -671,13 +674,16 @@ interface PageSample {
 }
 
 interface BuiltStep {
-  step: UnderstoodStep; option: ToolOption; mapCode: string; columns: PlanColumn[]; carryKeys: string[]; sampleRows: Array<Record<string, unknown>>; rowsPerPage: number; callIds: string[]; hasMore: boolean; nextCursor?: string | null;
+  step: UnderstoodStep; option: ToolOption; mapCode: string; columns: PlanColumn[]; carryKeys: string[];
+  /** D-0522 (v3): the mapped keys that carry the row's OWN trusted place on this recipe (placeBinding.ts). Set only when the step asked a place; absent: nothing trusted (the place is not enforced). */
+  placeKeys?: string[];
+  sampleRows: Array<Record<string, unknown>>; rowsPerPage: number; callIds: string[]; hasMore: boolean; nextCursor?: string | null;
   /** Actual number of pages read on the active option during planning (excluding failed/empty probes of other options). */
   pagesRead?: number;
   /** A SECOND tool that also answered on a real page, with its own proven mapping: execution continues with it when the first tool's input sets run out (another index gives other items). */
-  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
+  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
   /** Additional alternate tools across sub-providers that also answered on a real page. */
-  alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
+  alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
   sample?: PageSample;
   variantSamples?: Map<Record<string, unknown>, PageSample>;
   /** OUR OWN WEB SEARCH (Firecrawl / Context.dev) as the last fallback of a web or news search, proven on a real page: execution reads it after the catalog's tools run out. */
@@ -1740,6 +1746,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           mapCode: snap.mapCode,
           columns: [...snap.columns],
           carryKeys: [...snap.carryKeys],
+          ...(step.country ? { placeKeys: [...(snap.placeKeys ?? [])] } : {}),
           sampleRows: snap.sampleRows.map((r) => ({ ...r })),
           sample: restoredSample,
           rowsPerPage: Math.max(1, snap.rowsPerPage),
@@ -1786,10 +1793,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (!got && !step.parent && trace.empties > 0 && !trace.uncertain) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: trace.empties });
     if (!got) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const mapAnswer = await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got.option.endpoint, got.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
-    const map = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
+    const modelMap = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
     // the source answered, but nothing usable came back for a top-level step (a named account that does not exist answers with a stray item): for the customer that is «nothing found», so they are asked, not told «unreadable»
     const noUsable = (): void => { if (!step.parent) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: Math.max(1, trace.empties + 1) }); };
-    if (!map) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (!modelMap) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    // D-0522 (v3): a place asked is read from the catalog's trusted place fields of this tool (never the model's pick of path); no place asked: the map is untouched
+    const placed = withTrustedPlace(got.option.endpoint.id, modelMap, Boolean(step.country));
+    const map = placed.map;
     const carry = carryFieldsOf(got.items, map);
     const card = pseudoCard(got.option.endpoint, got.listPath, map, got.items.length, carry, got.items);
     const mapCode = cardMapCode(card);
@@ -1826,7 +1836,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         let map2 = checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got2.option.endpoint, got2.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got2.items);
         if (!map2) map2 = fallbackMap(got2.items);
         if (map2) {
-          const enriched = enrichedMap(map2, got2.items);
+          const enriched0 = enrichedMap(map2, got2.items);
+          const placed2 = enriched0 ? withTrustedPlace(got2.option.endpoint.id, enriched0, Boolean(step.country)) : null;
+          const enriched = placed2?.map ?? null;
           if (enriched) {
             const code2 = cardMapCode(pseudoCard(got2.option.endpoint, got2.listPath, enriched, got2.items.length, carryFieldsOf(got2.items, enriched), got2.items));
             const rows2 = runMap(code2, got2.page);
@@ -1835,6 +1847,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
                 option: got2.option,
                 mapCode: code2,
                 mappedKeys: keysOfRows(rows2),
+                ...(step.country ? { placeKeys: placed2!.placeKeys } : {}),
                 sample: pageSample(rows2, got2.checkedParams, got2.chargedUsd),
                 hasMore: got2.hasMore,
                 nextCursor: got2.nextCursor,
@@ -1912,7 +1925,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns, carryKeys: Object.keys(carry), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns, carryKeys: Object.keys(carry), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -2256,6 +2269,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (builtStep && primaryWasEmpty) {
           builtStep.option = second.option;
           builtStep.mapCode = second.mapCode;
+          // D-0522 (v3): the promoted recipe brings ITS OWN trusted place keys with its mapping (the old primary's never prove the new one's rows)
+          if (builtStep.placeKeys !== undefined) builtStep.placeKeys = [...(second.placeKeys ?? [])];
           builtStep.sample = second.sample;
           builtStep.rowsPerPage = Math.max(1, second.rowsPerPage ?? second.sample?.rowsPerPage ?? secondRows.length);
           builtStep.hasMore = Boolean(second.hasMore);
@@ -2436,6 +2451,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           mapCode: b.mapCode,
           columns: [...b.columns],
           carryKeys: [...b.carryKeys],
+          ...(b.placeKeys ? { placeKeys: [...b.placeKeys] } : {}),
           found: f.found,
           requested: f.requested,
           acceptedIds: [...(b.acceptedIds ?? b.sampleRows.map((r) => deriveItemId(r)).filter((id): id is string => Boolean(id)))],
@@ -3777,13 +3793,15 @@ const keysOfRows = (rows: ReadonlyArray<Record<string, unknown>>): string[] => [
 /** The recipe's alternatives of a built step (each query variant of its own tool, the second tool, each alternate, each web fallback, with all their variants), exactly as the stage stores them. */
 function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<NonNullable<PricedStage["engine"]>["alternatives"]> {
   const primaryKeys = keysOfRows(b.sampleRows);
+  // D-0522 (v3): when the step asked a place, EVERY recipe records its trusted place keys (none: `[]`), so a recipe without them never proves place for the stage; no place asked: nothing is recorded (the plan is unchanged)
+  const placeOf = (keys?: string[]): { place_keys?: string[] } => (b.step.country ? { place_keys: [...(keys ?? [])] } : {});
   return isTotalOnlyChild
     ? []
     : [
-        ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", mapped_keys: primaryKeys, ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
-        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.mappedKeys ? { mapped_keys: b.second!.mappedKeys } : {}), ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.parent.from } } : {}) })) : []),
-        ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.mappedKeys ? { mapped_keys: alt.mappedKeys } : {}), ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
-        ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page", ...(w.mappedKeys ? { mapped_keys: w.mappedKeys } : {}) }))),
+        ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", mapped_keys: primaryKeys, ...placeOf(b.placeKeys), ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
+        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.mappedKeys ? { mapped_keys: b.second!.mappedKeys } : {}), ...placeOf(b.second!.placeKeys), ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.parent.from } } : {}) })) : []),
+        ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.mappedKeys ? { mapped_keys: alt.mappedKeys } : {}), ...placeOf(alt.placeKeys), ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
+        ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page", ...(w.mappedKeys ? { mapped_keys: w.mappedKeys } : {}), ...placeOf([]) }))),
       ];
 }
 
@@ -3916,6 +3934,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
         mapped_keys: keysOfRows(b.sampleRows),
+        ...(s.country ? { place_keys: [...(b.placeKeys ?? [])] } : {}),
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
         ...(isConfiguredPaging || alternatives.some((alt) => missionPageOf(alt.endpoint_id)) ? { catalog_paging: true as const } : {}),
         ...(isTotalOnlyChild ? { fill_total_across_parents: true as const } : {}),
