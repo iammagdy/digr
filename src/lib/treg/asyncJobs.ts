@@ -39,7 +39,7 @@ export function jobConfigOf(endpoint: Pick<CatalogEndpoint, "async_config"> | nu
   return c as unknown as JobConfig;
 }
 
-export function isJobOnlyEndpoint(catalog: TregCatalog, id: string): boolean {
+export function isJobOnlyEndpoint(catalog: Pick<TregCatalog, "byId">, id: string): boolean {
   return jobConfigOf(catalog.byId.get(id)) !== null;
 }
 
