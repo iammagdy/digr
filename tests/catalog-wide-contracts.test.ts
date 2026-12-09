@@ -106,7 +106,7 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
   // -----------------------------------------------------------------------------------------
   // Scenario 5 & Universal Schema Validity
   // -----------------------------------------------------------------------------------------
-  it("Scenario 5: All 3,276 generated contracts parse successfully against the Zod AdapterContractSchema without throwing errors", () => {
+  it("Scenario 5: All 3,277 generated contracts parse successfully against the Zod AdapterContractSchema without throwing errors", () => {
     expect(existsSync(contractsPath)).toBe(true);
     const contracts = loadAdapterContracts(contractsPath);
 

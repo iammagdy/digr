@@ -24,8 +24,8 @@ describe("THE TREG DISCOVERY REPORT AGAINST THE REPOSITORY SNAPSHOT (read from d
     "tikhub.youtube.search.videos", "tikhub.youtube.channel.videos", "tikhub.youtube.video.comments",
     "tikhub.x.instagram-v2-search-reels", "scrapecreators.x.v1-instagram-search-hashtag", "anyapi.instagram.user.posts",
   ];
-  it("all six endpoints of the report are PRESENT in the sellable catalog snapshot (3,276 endpoints), none own-account, none a write action", () => {
-    // the base snapshot (3,276) plus exactly the reviewed additions that are active (PR-3: the four company rows)
+  it("all six endpoints of the report are PRESENT in the sellable catalog snapshot (3,277 endpoints), none own-account, none a write action", () => {
+    // the base snapshot (3,277 with crawl4ai.web.crawl.status) plus exactly the reviewed additions that are active (PR-3: the four company rows)
     const added = catalog.endpoints.filter((e) => VALIDATED_ADDITIONS.byId.has(e.id)).map((e) => e.id).sort();
     expect(added).toEqual(VALIDATED_ADDITIONS.endpoints.map((e) => e.id).sort());
     expect(added).toHaveLength(4);

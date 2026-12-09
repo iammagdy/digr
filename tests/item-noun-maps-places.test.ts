@@ -27,10 +27,10 @@ describe("the 14 Google Maps / local endpoints count places", () => {
     expect(overlay["treg.web.search"].item_noun_ar.singular).toBe("مقال");
     expect(overlay["treg.google.serp.organic"].item_noun_ar.singular).toBe("مقال");
   });
-  it("the rest of the overlay is untouched: same 3306 keys, with the B3 reviewed labels distribution", () => {
+  it("the rest of the overlay is untouched: same 3307 keys (DT-20261208-crawl4ai-fix: + crawl4ai.web.crawl.status), with the B3 reviewed labels distribution", () => {
     const counts: Record<string, number> = {};
     for (const v of Object.values(overlay)) counts[v.item_noun_ar.singular] = (counts[v.item_noun_ar.singular] ?? 0) + 1;
-    expect(Object.keys(overlay)).toHaveLength(3306);
+    expect(Object.keys(overlay)).toHaveLength(3307);
     expect(counts["مقال"]).toBe(113);
     expect(counts["مكان"]).toBe(48);
     expect(counts["تغريدة"]).toBe(42);
