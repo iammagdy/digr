@@ -1,0 +1,343 @@
+import { describe, expect, it, vi } from "vitest";
+import { createGateway, RAW_PATH, estimateCallUsd, readFundedExposure } from "../agent/src/gateway";
+import { createMemoryStore, newMission } from "../agent/src/memoryStore";
+import { createJobCallBudget } from "../src/lib/server/callBudget";
+import { executionBudgetUsd } from "../src/lib/agentMission/price";
+import { loadTregCatalog } from "../src/lib/treg/catalog";
+import { jobIdOf, jobPollIdsOf, sealJobSize, usageUsdOf, type JobConfig } from "../src/lib/treg/asyncJobs";
+import { toolDescribeEndpoint } from "../src/lib/modelPlanner/tools";
+import type { TregCallOptions, TregCallResult } from "../src/functions/shared/tregClient";
+import { fakeRecorder, NOT_ADMIN, USER_ID } from "./helpers/agentHarness";
+
+/**
+ * DT-20261208-crawl4ai-fix PLAN-v3 (D-0527): a JOB-ONLY source runs as ONE gateway call (submit, polls on the transport, the finished answer), one reservation and one settlement.
+ * The real gateway, a fake TREG with the documented contract (the submit header is a HOLD of 0.25 x (max_pages + 1) credits and a header below it is refused 402 route_max_cost at $0; the finished
+ * job's usage.cost is its TOTAL cost; a poll is free) and a fake clock. No network.
+ */
+vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempted"); });
+const catalog = loadTregCatalog();
+const MISSION = "msn_c4ai";
+const CRAWL = "crawl4ai.web.crawl";
+const CHAT = "crawl4ai.ai-search.chatgpt.scrape";
+const SHOP = "crawl4ai.tiktok-shop.product.detail";
+const POLL = "crawl4ai.web.crawl.status";
+const CLIENT = { from: () => ({ insert: async () => ({ error: null }), update: () => ({ eq: async () => ({}) }), select: () => ({ eq: () => ({ gte: () => ({ lt: async () => ({ data: [], error: null }) }) }) }) }) };
+const pages = (n: number) => Array.from({ length: n }, (_, i) => ({ url: `https://a.example/p${i}`, title: `page ${i}`, markdown: `text ${i}` }));
+const crawlParams = (n: number | undefined) => ({ url: "https://a.example", ...(n === undefined ? {} : { max_pages: n }) });
+const paramsOf = (id: string, n = 3) => (id === CRAWL ? crawlParams(n) : id === CHAT ? { prompt: "best crawlers" } : { product: "1732509604120924773" });
+
+interface PollStep { status?: string; results?: unknown; usage?: number; truncated?: boolean; costMicro?: number; http?: number; throws?: boolean; body?: unknown }
+interface FakeOpts {
+  submitBody?: unknown; submitCostMicro?: number; submitHttp?: number; polls: PollStep[];
+  /** ms each request takes on the fake clock */ latencyMs?: number; /** ms a sleep overshoots */ oversleepMs?: number;
+}
+
+function fakeTreg(o: FakeOpts) {
+  let t = 1_000_000;
+  const clock = { now: () => t, sleep: async (ms: number) => { t += ms + (o.oversleepMs ?? 0); } };
+  const sent: Array<{ at: number; wire: TregCallOptions }> = [];
+  let pollIndex = 0;
+  const base = (data: unknown, costMicro: number, http = 200): TregCallResult => ({ ok: http === 200, httpStatus: http, tregCallId: `t${sent.length}`, costMicro, latencyMs: 1, data, isRouteMaxCost: false, isPlatformBalanceLow: false });
+  const call = vi.fn(async (w: TregCallOptions): Promise<TregCallResult> => {
+    sent.push({ at: t, wire: w });
+    t += o.latencyMs ?? 0;
+    if (w.endpointId !== POLL) {
+      const n = Number((w.params as Record<string, unknown>).max_pages ?? 100);
+      const holdUsd = w.endpointId === CRAWL ? 0.00025 * (n + 1) : 0.0032;
+      if (!(Number(w.routeMaxCostUsd) >= holdUsd - 1e-12)) return { ...base(null, 0, 402), error: "route_max_cost", isRouteMaxCost: true };
+      if (o.submitHttp && o.submitHttp !== 200) return base(null, o.submitCostMicro ?? 0, o.submitHttp);
+      return base(o.submitBody ?? { data: { job_id: "j1", status: "pending" } }, o.submitCostMicro ?? Math.round(holdUsd * 1e6));
+    }
+    const step = o.polls[Math.min(pollIndex, o.polls.length - 1)];
+    pollIndex += 1;
+    if (step.throws) throw new Error("socket hang up");
+    if (step.http && step.http !== 200) return base(null, 0, step.http);
+    const body = step.body !== undefined ? step.body : {
+      status: step.status ?? "running",
+      ...(step.results !== undefined ? { results: step.results } : {}),
+      ...(step.truncated !== undefined ? { results_truncated: step.truncated } : {}),
+      ...(step.usage !== undefined ? { usage: { cost: step.usage } } : {}),
+    };
+    return base(body, step.costMicro ?? 0);
+  });
+  return { call, clock, sent, polls: () => sent.filter((s) => s.wire.endpointId === POLL) };
+}
+
+function world(o: FakeOpts & { budgetUsd?: number; store?: ReturnType<typeof createMemoryStore>; recordsSpend?: boolean }) {
+  const store = o.store ?? createMemoryStore();
+  if (!store.missions.has(MISSION)) store.missions.set(MISSION, newMission({ id: MISSION, user_id: USER_ID, request_text: "x", status: "executing", job_id: "job_c4ai" }));
+  const rec = fakeRecorder({ dailyCapUsd: 100 });
+  const treg = fakeTreg(o);
+  const budget = createJobCallBudget({ ceilingUsd: o.budgetUsd ?? 1, spentUsd: 0 });
+  const gateway = createGateway({
+    store, client: CLIENT, missionId: MISSION, userId: USER_ID, jobId: "job_c4ai", phase: "execution", access: NOT_ADMIN, catalog, budget, recorder: rec.recorder, commit: rec.commit,
+    call: treg.call, defaultPurpose: "test", counter: { seq: 0 }, jobClock: treg.clock,
+    ...(o.recordsSpend ? { providerAdmission: { run: (c: () => Promise<never>) => c(), ownsPhase: async () => true, recordsSpend: () => true } } : {}),
+  } as Parameters<typeof createGateway>[0]);
+  return { store, rec, treg, budget, gateway };
+}
+const run = (w: ReturnType<typeof world>, id = CRAWL, params: Record<string, unknown> = paramsOf(id)) => w.gateway.tregCall({ endpoint_id: id, params });
+const done = (n: number, usage?: number, extra: Partial<PollStep> = {}): PollStep => ({ status: "done", results: pages(n), ...(usage !== undefined ? { usage } : {}), ...extra });
+async function ledgers(w: ReturnType<typeof world>) {
+  const calls = await w.store.listCalls(MISSION);
+  const row = calls.filter((c) => c.status !== "refused");
+  return {
+    budget: Number(w.budget.spentUsd().toFixed(9)),
+    committed: w.rec.rows.map((r) => r.committedUsd),
+    callRows: row.map((c) => Number(c.cost_usd)),
+    calls,
+  };
+}
+
+describe("M8: the job id: the configured path first, then data.job_id; only a non-blank string", () => {
+  const cfg = catalog.byId.get(CRAWL)!.async_config as unknown as JobConfig;
+  it.each([
+    [{ job_id: "j1" }, "j1"], [{ data: { job_id: "j1" } }, "j1"], [{ job_id: "j1", data: { job_id: "j2" } }, "j1"],
+    [{ job_id: "" }, null], [{ job_id: "  " }, null], [{ job_id: {} }, null], [{ job_id: true }, null], [{ job_id: 7 }, null], [{}, null], [null, null],
+  ])("%j -> %s", (body, id) => expect(jobIdOf(body, cfg)).toBe(id));
+  it("usage.cost is credits: 6.5 credits = $0.0065; a missing, negative or non-number usage is not a usage", () => {
+    expect(usageUsdOf({ usage: { cost: 6.5 } }, cfg)).toBe(0.0065);
+    for (const bad of [{}, { usage: { cost: -1 } }, { usage: { cost: "6.5" } }, { usage: null }]) expect(usageUsdOf(bad, cfg)).toBeNull();
+  });
+});
+
+describe("M1 / M2 / M3: one job, one call, one settlement through the real gateway (usage settles, the hold header never adds)", () => {
+  it.each([CRAWL, CHAT, SHOP])("%s: submit {data:{job_id}} -> one poll of the status endpoint with that id -> the results are the rows; nothing else is a call", async (id) => {
+    const w = world({ polls: [{ status: "running" }, done(3, 0.75)] });
+    const r = await run(w, id);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.rows_in_page).toBe(3);
+    const polls = w.treg.polls();
+    expect(polls).toHaveLength(2);
+    expect(polls[0].wire.params).toEqual({ id: "j1" });
+    expect(polls[0].wire.method).toBe("GET");
+    expect(JSON.parse((await w.store.getFile(MISSION, RAW_PATH(r.call_id)))!)).toEqual(pages(3));
+    const l = await ledgers(w);
+    expect(l.calls).toHaveLength(1);
+    expect(l.calls[0].endpoint_id).toBe(id);
+    expect(l.budget).toBe(0.00075);
+    expect(l.committed).toEqual([0.00075]);
+    expect(l.callRows).toEqual([0.00075]);
+    expect((r as { charge_usd?: number }).charge_usd).toBe(0.00075);
+  });
+  it.each([[1, 0.5, 0.0005], [25, 6.5, 0.0065]])("M1/M2 web.crawl %i page(s): usage %d credits -> $%d booked once on every ledger", async (n, usage, usd) => {
+    const w = world({ budgetUsd: executionBudgetUsd(Math.ceil(n * 3.575 * 1.15)), polls: [done(n, usage)] });
+    const r = await run(w, CRAWL, crawlParams(n));
+    expect(r.ok && r.rows_in_page).toBe(n);
+    const l = await ledgers(w);
+    expect([l.budget, ...l.committed, ...l.callRows]).toEqual([usd, usd, usd]);
+  });
+  it("M3: done with results [] -> ok, 0 rows, no envelope row; usage 0.25 credits (the crawl fee) booked once", async () => {
+    const w = world({ polls: [done(0, 0.25)] });
+    const r = await run(w);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.rows_in_page).toBe(0);
+    expect(JSON.parse((await w.store.getFile(MISSION, RAW_PATH(r.call_id)))!)).toEqual([]);
+    expect((await ledgers(w)).budget).toBe(0.00025);
+  });
+});
+
+describe("M6: the job's ONE charge, for both attribution cases (PLAN-v3 §0 table)", () => {
+  it.each([
+    ["M6u usage separate: hold header 0.0065 on submit, polls 0, usage 3.25 credits", { submitCostMicro: 6500, polls: [done(3, 3.25)] }, 0.00325],
+    ["M6h no usage: submit header 0.001 + terminal poll header 0.002", { submitCostMicro: 1000, polls: [done(3, undefined, { costMicro: 2000 })] }, 0.003],
+    ["M6e header = usage: terminal poll header 0.0065 and usage 6.5 credits", { submitCostMicro: 0, polls: [done(3, 6.5, { costMicro: 6500 })] }, 0.0065],
+  ] as const)("%s -> booked once", async (_name, o, usd) => {
+    const w = world({ ...o, polls: [...o.polls] });
+    expect((await run(w)).ok).toBe(true);
+    const l = await ledgers(w);
+    expect([l.budget, ...l.committed, ...l.callRows]).toEqual([usd, usd, usd]);
+  });
+  it("M6t the job never finishes by the deadline: the charge is unknown, the WHOLE reservation stays booked on every ledger, no raw file", async () => {
+    const w = world({ budgetUsd: 0.05, polls: [{ status: "running" }] });
+    const r = await run(w);
+    expect(r.ok).toBe(false);
+    expect((r as { http_status?: number }).http_status).toBe(504);
+    const l = await ledgers(w);
+    const reserved = w.rec.rows[0].reservedUsd;
+    expect(reserved).toBeGreaterThan(0.0065);
+    expect([l.budget, ...l.committed, ...l.callRows]).toEqual([reserved, reserved, reserved]);
+    expect(await w.store.getFile(MISSION, RAW_PATH(r.call_id))).toBeNull();
+  });
+  it("M6r a refused submit (402 route_max_cost, the header below the hold) books 0 and sends no poll", async () => {
+    const w = world({ budgetUsd: 0.005, polls: [done(1, 0.5)] });
+    const r = await run(w, CRAWL, crawlParams(25));
+    expect(r.ok).toBe(false);
+    expect(w.treg.polls()).toHaveLength(0);
+    expect((await ledgers(w)).budget).toBe(0);
+  });
+  it.each([["failed", 1.0], ["cancelled", 0.5]])("M6f a %s job (billed failure): usage %d credits booked once, 0 rows, no raw file", async (status, usage) => {
+    const w = world({ polls: [{ status, usage }] });
+    const r = await run(w);
+    expect(r.ok).toBe(false);
+    expect((await ledgers(w)).budget).toBe(Number((usage * 0.001).toFixed(9)));
+    expect(await w.store.getFile(MISSION, RAW_PATH(r.call_id))).toBeNull();
+  });
+  it("M6x restart while the job runs: the claim written before the send has no receipt, so a fresh reader counts the whole reservation and the phase is unproven", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const w = world({ budgetUsd: 0.05, recordsSpend: true, polls: [done(2, 0.75)] });
+    const realCall = w.treg.call.getMockImplementation()!;
+    w.treg.call.mockImplementation(async (o: TregCallOptions) => { if (o.endpointId === POLL) await gate; return realCall(o); });
+    const pending = run(w);
+    await new Promise((r) => setTimeout(r, 20));
+    const mid = await readFundedExposure(w.store, MISSION, "execution", await w.store.listCalls(MISSION));
+    expect(mid.proven).toBe(false);
+    expect(mid.totalMicros).toBe(Math.round(w.rec.rows[0].reservedUsd * 1e6));
+    release();
+    expect((await pending).ok).toBe(true);
+    const after = await readFundedExposure(w.store, MISSION, "execution", await w.store.listCalls(MISSION));
+    expect(after.proven).toBe(true);
+    expect(after.totalMicros).toBe(750);
+  });
+  it("M6 retry: job 1 times out, job 2 finishes; two calls, two receipts (reservation, then usage); never merged", async () => {
+    const w = world({ budgetUsd: 0.05, polls: [{ status: "running" }] });
+    const first = await run(w);
+    expect(first.ok).toBe(false);
+    const reserved = w.rec.rows[0].reservedUsd;
+    const w2 = world({ store: w.store, budgetUsd: 0.05, polls: [done(3, 1.0)] });
+    w2.rec.rows.push(...w.rec.rows);
+    const second = await run(w2);
+    expect(second.ok).toBe(true);
+    const calls = (await w.store.listCalls(MISSION)).filter((c) => c.status !== "refused").map((c) => Number(c.cost_usd));
+    expect(calls).toEqual([reserved, 0.001]);
+  });
+});
+
+describe("P0-1: what is not a usable answer never looks like one (typed failures, no raw file)", () => {
+  it.each([
+    ["job id missing (ok submit, no id)", { submitBody: { data: { status: "pending" } }, polls: [done(1, 0.5)] }, 0],
+    ["a refused poll (404)", { polls: [{ http: 404 }] }, 1],
+    ["truncated terminal answer", { polls: [done(2, 0.75, { truncated: true })] }, 1],
+    ["a finished job whose results are not an array", { polls: [{ status: "done", results: { a: 1 }, usage: 0.5 }] }, 1],
+  ] as const)("%s -> ok:false, 0 rows, no raw file", async (_n, o, polls) => {
+    const w = world({ budgetUsd: 0.05, ...o, polls: [...o.polls] } as FakeOpts);
+    const r = await run(w);
+    expect(r.ok).toBe(false);
+    expect(w.treg.polls()).toHaveLength(polls);
+    expect(await w.store.getFile(MISSION, RAW_PATH(r.call_id))).toBeNull();
+  });
+  it("M9 a truncated answer still books its usage (and only it)", async () => {
+    const w = world({ polls: [done(2, 0.75, { truncated: true })] });
+    await run(w);
+    expect((await ledgers(w)).budget).toBe(0.00075);
+  });
+  it("M1f a poll that throws, answers 5xx or an unreadable body keeps polling; the deadline ends it with the reservation booked", async () => {
+    const w = world({ budgetUsd: 0.05, polls: [{ throws: true }, { http: 503 }, { body: null }, { body: "oops" }] });
+    const r = await run(w);
+    expect((r as { http_status?: number }).http_status).toBe(504);
+    expect(w.treg.polls().length).toBeGreaterThan(4);
+  });
+  it("M1w the results cannot be saved: raw_unsaved, ok:false, no call id with rows; its usage is booked", async () => {
+    const w = world({ polls: [done(2, 0.75)] });
+    const put = w.store.putFile.bind(w.store);
+    w.store.putFile = async (m, p, c, t) => { if (p.startsWith("raw/")) throw new Error("storage down"); return put(m, p, c, t); };
+    const r = await run(w);
+    expect(r.ok).toBe(false);
+    expect(await w.store.getFile(MISSION, RAW_PATH(r.call_id))).toBeNull();
+    expect((await ledgers(w)).budget).toBe(0.00075);
+  });
+});
+
+describe("P0-2: one sealed size, and the header funds the provider's hold", () => {
+  it.each([[undefined], [0], [26], [2.5], ["5"], [-1]])("M11 a web.crawl call with max_pages %j is refused before any reservation or request", async (n) => {
+    const w = world({ polls: [done(1, 0.5)] });
+    const r = await run(w, CRAWL, { url: "https://a.example", ...(n === undefined ? {} : { max_pages: n }) });
+    expect(r.ok).toBe(false);
+    expect("refused" in r && r.refused).toBe("missing_params");
+    expect(w.treg.call).not.toHaveBeenCalled();
+    expect(w.rec.rows).toHaveLength(0);
+  });
+  it("M11 the estimate is the sealed size x $0.0005 (never the 10-row default)", () => {
+    const e = catalog.byId.get(CRAWL)!;
+    expect(estimateCallUsd(e, crawlParams(1), catalog)).toBeCloseTo(0.0005, 12);
+    expect(estimateCallUsd(e, crawlParams(25), catalog)).toBeCloseTo(0.0125, 12);
+  });
+  it("M11 for every approved count 1..25 at 3.575 points, the execution money (the header) covers the provider's plain hold, and the real gateway's submit is accepted", async () => {
+    for (let n = 1; n <= 25; n += 1) {
+      const money = executionBudgetUsd(Math.ceil(n * 3.575 * 1.15));
+      expect(money, `n=${n}`).toBeGreaterThanOrEqual(0.00025 * (n + 1));
+      const w = world({ budgetUsd: money, polls: [done(n, 0.25 * (n + 1))] });
+      const r = await run(w, CRAWL, crawlParams(n));
+      expect(r.ok, `n=${n}`).toBe(true);
+      expect(w.treg.sent[0].wire.params).toMatchObject({ max_pages: n });
+    }
+  });
+  it("M2h hard pages measured by the sample raise the quote, so execution money covers a hard-page job; M2o an overrun is booked as it is and the next call is refused", async () => {
+    const hardUsd = 0.00025 + 0.0037 * 25;
+    const unit = Math.max(0.0005, hardUsd / 25) * 1.3 * 5500;
+    const money = executionBudgetUsd(Math.ceil(25 * unit * 1.15));
+    expect(money).toBeGreaterThanOrEqual(hardUsd);
+    const plain = world({ budgetUsd: executionBudgetUsd(Math.ceil(25 * 3.575 * 1.15)), polls: [done(25, hardUsd * 1000)] });
+    expect((await run(plain, CRAWL, crawlParams(25))).ok).toBe(true);
+    expect((await ledgers(plain)).budget).toBeCloseTo(hardUsd, 9);
+    const next = await run(plain, CRAWL, crawlParams(1));
+    expect(next.ok).toBe(false);
+    expect("refused" in next && next.refused).toBe("over_budget");
+  });
+  it("sealJobSize: the asked count, clamped to 1..25; no count -> 25; other endpoints untouched", () => {
+    const e = catalog.byId.get(CRAWL)!;
+    expect(sealJobSize(e, { url: "u" }, 10)).toEqual({ url: "u", max_pages: 10 });
+    expect(sealJobSize(e, { url: "u", max_pages: 500 }, 100)).toEqual({ url: "u", max_pages: 25 });
+    expect(sealJobSize(e, { url: "u" }, null)).toEqual({ url: "u", max_pages: 25 });
+    expect(sealJobSize(e, { url: "u" }, 0)).toEqual({ url: "u", max_pages: 25 });
+    expect(sealJobSize(catalog.byId.get(CHAT)!, { prompt: "p" }, 10)).toEqual({ prompt: "p" });
+  });
+});
+
+describe("M12: the deadline (180 s) with real latency: no poll after it, a late answer is not read", () => {
+  it("5 s latency, 10 s interval, done visible at the 11th poll (answer at ~170 s) -> success; every poll's time limit fits what is left", async () => {
+    const w = world({ latencyMs: 5_000, polls: [...Array(10).fill({ status: "running" }), done(2, 0.75)] });
+    const r = await run(w);
+    expect(r.ok).toBe(true);
+    const start = w.treg.sent[0].at + 5_000;
+    for (const p of w.treg.polls()) {
+      expect(p.at - start).toBeLessThanOrEqual(180_000 - 1_000);
+      expect(Number(p.wire.timeoutMs)).toBeLessThanOrEqual(180_000 - (p.at - start));
+    }
+  });
+  it("an answer that comes back after the deadline is not read: timeout, the reservation booked", async () => {
+    const w = world({ budgetUsd: 0.05, latencyMs: 9_000, polls: [...Array(9).fill({ status: "running" }), done(2, 0.75)] });
+    const r = await run(w);
+    expect((r as { http_status?: number }).http_status).toBe(504);
+  });
+  it("a scheduler that oversleeps never sends after the deadline", async () => {
+    const w = world({ budgetUsd: 0.05, oversleepMs: 15_000, polls: [{ status: "running" }] });
+    await run(w);
+    const start = w.treg.sent[0].at;
+    for (const p of w.treg.polls()) expect(p.at - start).toBeLessThan(180_000);
+  });
+});
+
+describe("M10: the status poll of a job-only source is internal; other async polls are unchanged", () => {
+  it("M10a a direct call to crawl4ai.web.crawl.status with another mission's job id is refused at admission: no request, no reservation", async () => {
+    const w = world({ polls: [done(1, 0.5)] });
+    const r = await w.gateway.tregCall({ endpoint_id: POLL, params: { id: "j_other_mission" } });
+    expect(r.ok).toBe(false);
+    expect("refused" in r && r.refused).toBe("blocked");
+    expect(w.treg.call).not.toHaveBeenCalled();
+    expect(w.rec.rows).toHaveLength(0);
+  });
+  it("M10c the fence is ONLY the job-only polls: sixtyfour.jobs.get and the dataforseo task-get polls are not in it", () => {
+    const fenced = jobPollIdsOf(catalog);
+    expect([...fenced]).toEqual([POLL]);
+    for (const id of ["sixtyfour.jobs.get", "dataforseo.x.serp-google-jobs-task-get-advanced", "replicate.predictions.get"]) expect(fenced.has(id), id).toBe(false);
+  });
+  it("M10d describe_endpoint refuses the job-only poll and still describes the job tool itself", () => {
+    expect(toolDescribeEndpoint({ id: POLL }, NOT_ADMIN, catalog).ok).toBe(false);
+    expect(toolDescribeEndpoint({ id: CRAWL }, NOT_ADMIN, catalog).ok).toBe(true);
+  });
+});
+
+describe("M14: synchronous and other async endpoints keep today's path (no job run, no poll)", () => {
+  it("crawl4ai.web.search: one request, its own header charge", async () => {
+    const w = world({ polls: [done(1, 0.5)] });
+    w.treg.call.mockImplementation(async () => ({ ok: true, httpStatus: 200, tregCallId: "t", costMicro: 300, latencyMs: 1, data: { results: [{ url: "https://x.example", title: "x" }] }, isRouteMaxCost: false, isPlatformBalanceLow: false }));
+    const r = await w.gateway.tregCall({ endpoint_id: "crawl4ai.web.search", params: { q: "x" } });
+    expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
+    expect(w.treg.call).toHaveBeenCalledTimes(1);
+    expect((await ledgers(w)).budget).toBe(0.0003);
+  });
+});

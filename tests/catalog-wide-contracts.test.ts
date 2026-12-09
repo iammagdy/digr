@@ -118,7 +118,7 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
       (c) => c.capability_tags && c.capability_tags.length > 0
     );
 
-    // 1. TREG contracts equal the TREG sellable count (3,276)
+    // 1. TREG contracts equal the TREG sellable count (3,277)
     expect(tregContracts.length).toBe(3277);
 
     // 2. Separately assert every Firecrawl/Context.dev operation supported by adapters has exactly one contract (9 today)
