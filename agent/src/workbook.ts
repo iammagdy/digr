@@ -243,7 +243,8 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
       columns.push({ title: c.title_ar, get: special ? (r) => special(r) : ownText ? (r) => ownText(r) : counterWords ? (r) => (isBlankCell(r[c.key]) ? COUNTER_UNAVAILABLE_AR : r[c.key]) : (r) => r[c.key], kind: "own", contact: c.kind !== undefined, link: values.some((v) => isUrl(v)), key: c.key, ...(availability ? { availability: true } : {}) });
       // EVERY APPROXIMATE DATE SAYS SO IN THE FILE (round 14): a date column that holds any date computed from a relative time gets a column beside it, «دقة التاريخ»: «تقريبي» for a computed day, «دقيق» for a real moment, empty when there is no date. The date cell itself stays a date (sortable, filterable);
       // the word «تقريبًا» in its number format stays too, but a reader of values never saw it
-      if (rows.some((r) => approxColumnsOf(r).includes(c.key))) {
+      // DT-20261209-grid-headers-2: «دقة التاريخ» exists only when some row holds a computed date, so on a LIVE sheet it appeared with the first such row: a running sheet is laid out without it, the finished sheet and the file as before
+      if (!running && rows.some((r) => approxColumnsOf(r).includes(c.key))) {
         const several = own.filter((x) => rows.some((r) => approxColumnsOf(r).includes(x.key))).length > 1;
         const title = several ? `${DATE_PRECISION_TITLE_AR} (${c.title_ar})` : DATE_PRECISION_TITLE_AR;
         if (!titles.has(title)) { titles.add(title); columns.push({ title, get: (r) => (isBlankCell(r[c.key]) ? "" : approxColumnsOf(r).includes(c.key) ? DATE_PRECISION_APPROX_AR : DATE_PRECISION_EXACT_AR), kind: "own", key: `__acc_${columns.length}` }); }
@@ -488,7 +489,9 @@ export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, c
   const mailed = withCompanyMailboxes(plan, cleaned.rowsByStage, companyMailboxes);
   // ROUND 59: THE COMPANY ROWS ARE CHECKED (companyQuality.ts): a conflicting identity or a duplicate site is flagged in «ملاحظات التحقق», an unusable address is left out, a city written twice is said once; never a row removed or a value invented
   const quality = withCompanyQuality(mailed.layoutPlan, mailed.rowsByStage);
-  const { rowsByStage, layoutPlan } = quality;
+  // DT-20261209-grid-headers-2: «ملاحظات التحقق» is added the first time a company holds a note (a duplicate site on row 2, a company the details step has not reached yet), so on a LIVE sheet the headers moved while rows landed
+  // (and the column could vanish again when the details arrived). A running sheet is laid out WITHOUT it; the finished sheet and the file keep the rule as it was (the column when some company holds a note). Rows, notes and the delivery lines are untouched.
+  const { rowsByStage, layoutPlan } = running ? { rowsByStage: quality.rowsByStage, layoutPlan: mailed.layoutPlan } : quality;
   // the replies sit in their comments' sheet (withThreads); everything else below (the counts, the summary, the methodology) reads the stages' own rows
   const threaded = withThreads(layoutPlan, rowsByStage);
   const layouts = layoutOf(threaded.layoutPlan, threaded.rowsByStage, running);

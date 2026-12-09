@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import type { LiveData, LiveWindow } from "@/lib/agentMission/stage2/livePoller";
 import type { LiveRow } from "@/lib/agentMission/stage2/liveSheet";
 import { ARRIVAL_MS, MAX_WINDOW_ROWS, WINDOW_ROWS, colKindOf, revealGapMs, type ColKind } from "@/lib/agentMission/stage2/liveSheetView";
+import { dropStaleLayouts, takeInWindow } from "@/lib/agentMission/stage2/liveRowCache";
 
 /**
  * THE LIVE SHEET'S ROWS ON THE SCREEN (the Claude Design handoff «Diger live sheet», 16 Nov 2026). The route answers one window of one sheet per poll; this hook keeps every row it has
@@ -46,6 +47,7 @@ export function useLiveRows(data: LiveData, onWindow: (w: Partial<LiveWindow>) =
   const primed = useRef(false);
   const arrived = useRef(new Map<string, number>());
   const kindsLocked = useRef(new Map<string, ColKind[]>());
+  const laidOutAs = useRef(new Map<string, string>());
   const lastRowAt = useRef<number | null>(null);
   const lastReveal = useRef<LiveReveal | null>(null);
   const seq = useRef(0);
@@ -56,14 +58,15 @@ export function useLiveRows(data: LiveData, onWindow: (w: Partial<LiveWindow>) =
 
   // take in the answer (idempotent: the same answer twice changes nothing)
   useMemo(() => {
+    // a sheet laid out again with other headers: the rows held under the old ones are dropped (and what was read from them), never drawn under the new headers; the window is asked again
+    const emptied = dropStaleLayouts(cache.current, laidOutAs.current, data.sheets);
+    for (const k of emptied) kindsLocked.current.delete(k);
+    if (emptied.length > 0) lastAsk.current = null;
     const key = data.window.stageKey;
     if (key) {
       let m = cache.current.get(key);
       if (!m) { m = new Map(); cache.current.set(key, m); }
-      const rows = data.window.rows as LiveRowX[];
-      // a row at a known index with another id: the sheet was laid out again (the final file's order); what this screen held of it is dropped
-      if (rows.some((r, i) => { const old = m!.get(data.window.offset + i); return old !== undefined && old.id !== r.id; })) m.clear();
-      rows.forEach((r, i) => m!.set(data.window.offset + i, r));
+      takeInWindow(m, data.window.offset, data.window.rows as LiveRowX[]);
     }
     for (const s of data.sheets) {
       const m = cache.current.get(s.stageKey);
