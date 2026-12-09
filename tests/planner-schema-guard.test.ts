@@ -40,7 +40,10 @@ describe("P0 hotfix: planner output schema complexity guard against 474a8f5f", (
     // DT-20261206-card-filter-parity (D-0505, CTO APPROVED): the required `exclude` array on step items adds 1 required property; optional count stays <= 15. Any other growth still fails.
     const NEXT5_REQUIRED_ADDED = 4;
     const D0505_REQUIRED_ADDED = 1;
-    expect(current.total).toBeLessThanOrEqual(baseline.total + NEXT5_REQUIRED_ADDED + D0505_REQUIRED_ADDED);
+    // DT-20261209-partial-delivery (D-0523, NEEDS CTO APPROVAL): the required `unavailable_parts` array adds 3 required properties (the array + what_ar + why_ar); the optional count stays <= 15.
+    const D0523_REQUIRED_ADDED = 3;
+    expect(current.total).toBeLessThanOrEqual(baseline.total + NEXT5_REQUIRED_ADDED + D0505_REQUIRED_ADDED + D0523_REQUIRED_ADDED);
+    expect((UNDERSTAND_SCHEMA as any).properties.unavailable_parts.items.required).toEqual(["what_ar", "why_ar"]);
     expect(Object.keys((UNDERSTAND_SCHEMA as any).properties.company_count.properties)).toEqual(["value", "quote", "size_text"]);
     expect((UNDERSTAND_SCHEMA as any).properties.company_count.required).toEqual(["value", "quote", "size_text"]);
 

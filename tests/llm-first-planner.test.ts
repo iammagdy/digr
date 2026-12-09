@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { readSnapshot } from "../agent/src/items/itemStore";
-import { REFUSED_REQUEST_AR, checkFieldMap, checkOptions, checkUnderstanding, planWithLlm, type LlmPlannerDeps, type PlannerModel } from "../agent/src/llmPlanner/planner";
+import { REFUSED_REQUEST_AR, UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR, checkFieldMap, checkOptions, checkUnderstanding, planWithLlm, type LlmPlannerDeps, type PlannerModel } from "../agent/src/llmPlanner/planner";
 import { platformIndex, candidatesFor } from "../agent/src/llmPlanner/catalogView";
+import { UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM } from "../agent/src/llmPlanner/prompts";
+import { customerPlanView, unservedStepLineAr } from "../src/lib/agentMission/plan";
+import { readFileSync } from "node:fs";
+import { sealCardParity } from "../src/lib/agentMission/cardParity";
 import { llmPlannerOnValue } from "../src/lib/agentMission/llmPlannerFlag";
 import type { ReviewCall } from "../agent/src/review";
 import type { TregCallOptions } from "../src/functions/shared/tregClient";
@@ -526,5 +530,166 @@ describe("a request the model declines", () => {
     const r = await planWithLlm({ words: ["٥٠ تغريدة"], request: "" }, deps);
     expect(r.kind).toBe("cannot");
     if (r.kind === "cannot") expect(r.reason_ar).toBe("");
+  });
+});
+
+describe("DT-20261209-partial-delivery (D-0523): one part of the request is impossible → the possible part is planned, the missing part is told on the card before approval, nothing is charged for it", () => {
+  // the model is scripted: these tests prove what CODE does with an answer that carries `unavailable_parts` (not how often the real model writes one)
+  const WORDS = ["٥٠ تغريدة من حساب وزارة الصحة السعودية عن الشائعات خلال آخر خمس سنوات ومعاهم قائمة اللي تابعوا الحساب"];
+  const MISSING = [{ what_ar: "قائمة متابعي الحساب", why_ar: "المصدر لا ينشر هذه القائمة" }];
+  const run = async (understood: unknown, extra: Partial<LlmPlannerDeps> = {}, input: Record<string, unknown> = { words: WORDS, request: "" }) => {
+    const m = scriptedModel({ request_plan: [understood], tool_choice: [CHOICE_X], field_map: [MAP_X] });
+    const deps: LlmPlannerDeps = {
+      model: async ({ system, user, tool, maxTokens }) => { const got = await m.call({ model: "m", system, user, tool, maxTokens }); return got ? { input: JSON.parse(got.text), costUsd: 0.01 } : null; },
+      catalog, access: null, today: "2026-11-15",
+      probe: async () => ({ ok: true, call_id: "call_0001", http_status: 200, rows_in_page: 20, has_more: true, next_cursor: "c2", shape: null, first_rows: [], warnings: [], saved: "call_0001" }),
+      readPage: async () => xPage(0, 20, "c2"),
+      ...extra,
+    };
+    return { r: await planWithLlm(input as never, deps), m };
+  };
+
+  it("MUST-PASS 1: a possible part + an impossible part → a plan of the possible part, the missing part named with its reason on the card", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: MISSING });
+    expect(r.kind).toBe("plan");
+    if (r.kind !== "plan") return;
+    expect(r.plan.stages).toHaveLength(1);
+    expect(r.plan.stages[0]).toMatchObject({ key: "tweets", planned_rows: 50, deliver: true });
+    expect(r.plan.unserved_steps).toEqual([{ what_ar: "قائمة متابعي الحساب", reason_ar: "المصدر لا ينشر هذه القائمة" }]);
+    const line = unservedStepLineAr(r.plan.unserved_steps![0]);
+    expect(customerPlanView(r.plan).unserved_ar).toEqual([line]);
+    expect(line).toContain("قائمة متابعي الحساب");
+    expect(line).toContain("المصدر لا ينشر هذه القائمة");
+    expect(sealCardParity(r.plan).issues).toEqual([]);
+  });
+
+  it("MUST-PASS 1 (charge): the price is exactly the price of the same request without the impossible part: nothing is priced for it", async () => {
+    const withPart = (await run({ ...UNDERSTOOD_X, unavailable_parts: MISSING })).r;
+    const without = (await run({ ...UNDERSTOOD_X, unavailable_parts: [] })).r;
+    expect(withPart.kind).toBe("plan");
+    expect(without.kind).toBe("plan");
+    if (withPart.kind !== "plan" || without.kind !== "plan") return;
+    expect(withPart.plan.price).toEqual(without.plan.price);
+    expect(withPart.plan.stages.map((x) => [x.key, x.planned_rows, x.deliver])).toEqual(without.plan.stages.map((x) => [x.key, x.planned_rows, x.deliver]));
+  });
+
+  it("MUST-PASS 2: a fully possible request is unchanged: no unserved line whether the list is empty or absent, and the plan is identical", async () => {
+    const empty = (await run({ ...UNDERSTOOD_X, unavailable_parts: [] })).r;
+    const absent = (await run({ ...UNDERSTOOD_X })).r;
+    expect(empty.kind).toBe("plan");
+    expect(absent.kind).toBe("plan");
+    if (empty.kind !== "plan" || absent.kind !== "plan") return;
+    expect(empty.plan.unserved_steps).toBeUndefined();
+    expect(customerPlanView(empty.plan).unserved_ar).toBeUndefined();
+    expect(JSON.stringify(empty.plan)).toBe(JSON.stringify(absent.plan));
+  });
+
+  it("MUST-PASS 3: nothing possible → an honest refusal with the model's reason; nothing is probed or read", async () => {
+    const { r } = await run({ decision: "cannot", understanding_ar: "طلب لا نخدمه", cannot_ar: "لا نجمع هذا النوع من البيانات.", steps: [], unavailable_parts: [] }, {
+      probe: async () => { throw new Error("nothing is probed"); }, readPage: async () => { throw new Error("nothing is read"); },
+    });
+    expect(r.kind).toBe("cannot");
+    if (r.kind === "cannot") { expect(r.reason_ar).toBe("لا نجمع هذا النوع من البيانات."); expect(r.understanding?.steps).toEqual([]); }
+  });
+
+  it("MUST-PASS 3 (counter): the possible part's tool answers nothing at all → still «cannot», never a plan that delivers nothing", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: MISSING }, { probe: async () => ({ ok: false, call_id: "call_0001", http_status: 500, error: "x", refused: undefined } as never) });
+    expect(r.kind).toBe("cannot");
+  });
+
+  it("a part the model cannot word safely (a Latin word) is still told, with the fixed words: never silently dropped", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: [{ what_ar: "followers list", why_ar: "not published by the source" }, { what_ar: "followers list", why_ar: "duplicate" }] });
+    expect(r.kind).toBe("plan");
+    if (r.kind === "plan") expect(r.plan.unserved_steps).toEqual([{ what_ar: "جزء من طلبك", reason_ar: "لا يتوفر لدينا مصدر يعطيه الآن" }]);
+  });
+
+  it("MUST-PASS 4: a customer who already answered is never re-asked: the answer reaches the model, and a plan with an unavailable part is a plan, not a question", async () => {
+    const { r, m } = await run({ ...UNDERSTOOD_X, unavailable_parts: MISSING }, {}, { words: WORDS, request: "", exchanges: [{ question: "من أي حساب؟", answer: "حساب وزارة الصحة السعودية" }] });
+    expect(r.kind).toBe("plan");
+    expect(m.seen[0].user).toContain("حساب وزارة الصحة السعودية");
+    expect(m.seen.map((x) => x.tool)).not.toContain("ask_question");
+  });
+
+  it("the prompt tells the model to plan the possible parts and list the impossible ones, with no platform or provider name in the new text", () => {
+    expect(UNDERSTAND_SYSTEM).toContain("unavailable_parts");
+    const start = UNDERSTAND_SYSTEM.indexOf('A request with SEVERAL parts');
+    const text = UNDERSTAND_SYSTEM.slice(start, start + 1600);
+    expect(text).toMatch(/NOT refused as a whole/);
+    expect(text).toMatch(/Use decision "cannot" ONLY when no part/);
+    expect(text).toContain("never ask the customer whether to go on without it");
+    expect(text).toContain("as an illustration only");
+    expect(text).not.toMatch(/tiktok|instagram|youtube|facebook|reddit|linkedin|twitter|\bx\b|treg|apify|tikhub|scrapecreators|anyapi|crawl4ai/i);
+    expect((UNDERSTAND_SCHEMA as any).required).toContain("unavailable_parts");
+  });
+
+  it("what code reads from the answer: absent or malformed is none; at most four; ask and cannot never carry it", () => {
+    const base = { ...UNDERSTOOD_X };
+    const read = (extra: unknown) => { const c = checkUnderstanding({ ...base, unavailable_parts: extra }, catalog, null); return c.ok ? c.value.unavailable : "invalid"; };
+    expect(read(undefined)).toBeUndefined();
+    expect(read("nope")).toBeUndefined();
+    expect(read([{}, 5, null])).toBeUndefined();
+    expect(read([{ what_ar: "أ", why_ar: "ب" }])).toEqual([{ what_ar: "أ", why_ar: "ب" }]);
+    expect((read(Array.from({ length: 6 }, (_, i) => ({ what_ar: `ج${i}`, why_ar: "د" }))) as unknown[]).length).toBe(4);
+    const cannot = checkUnderstanding({ decision: "cannot", understanding_ar: "س", cannot_ar: "ص", steps: [], unavailable_parts: MISSING }, catalog, null);
+    expect(cannot.ok && cannot.value.unavailable).toBeFalsy();
+  });
+
+  // PR #797 fix push 1/1 (D-0257): live replay row c run 3 — the model planned a helper step (probed, answered nothing) AND listed the WHOLE request as unavailable; the customer was told the generic «no results now» instead of the true reason
+  const WHOLE = [{ what_ar: "أسماء وأعمار وبلد كل شخص شاهد فيديوهات القناة", why_ar: "المنصة لا تعرض هويات من شاهدوا الفيديوهات ولا أعمارهم ولا بلدانهم لأحد، وهي بيانات خاصة." }];
+  const FAILING = { probe: async () => ({ ok: false, call_id: "call_0001", http_status: 500, error: "x", refused: undefined } as never) };
+  const GENERIC = "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن";
+  it("FIX1 (i): a plan whose served step produced nothing while the WHOLE request is unavailable → «cannot» with the model's own reason (what + why), never the generic «no results now», and no plan (nothing charged)", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: WHOLE }, FAILING);
+    expect(r.kind).toBe("cannot");
+    if (r.kind !== "cannot") return;
+    expect(r.detail).toBe("no_step_served");
+    expect(r.reason_ar).toContain("أسماء وأعمار وبلد كل شخص شاهد فيديوهات القناة");
+    expect(r.reason_ar).toContain("المنصة لا تعرض هويات من شاهدوا الفيديوهات");
+    expect(r.reason_ar).not.toContain(GENERIC);
+    expect("plan" in r).toBe(false);
+  });
+  it("FIX1 (i, words the card cannot show): a Latin word in the model's reason → the fixed Arabic fallback words, still never the generic text", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: [{ what_ar: "viewers list", why_ar: "not published by the source" }] }, FAILING);
+    expect(r.kind).toBe("cannot");
+    if (r.kind === "cannot") { expect(r.reason_ar).toContain("جزء من طلبك"); expect(r.reason_ar).toContain("لا يتوفر لدينا مصدر يعطيه الآن"); expect(r.reason_ar).not.toContain(GENERIC); }
+  });
+  it("FIX1 (ii, counter): nothing unavailable + the step produced nothing → the generic reason, exactly as before", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: [] }, FAILING);
+    expect(r.kind).toBe("cannot");
+    if (r.kind === "cannot") { expect(r.reason_ar).toContain(GENERIC); expect(r.detail).toBe("no_step_served"); }
+  });
+  it("FIX1 (ii, counter): the served step DID answer and a part is unavailable → still the plan with the missing line (no cannot)", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: WHOLE });
+    expect(r.kind).toBe("plan");
+    if (r.kind === "plan") expect(r.plan.unserved_steps).toEqual([{ what_ar: WHOLE[0].what_ar, reason_ar: WHOLE[0].why_ar }]);
+  });
+  it("FIX1 (ii): the fully-impossible plain «cannot» keeps the model's cannot_ar word for word", async () => {
+    const { r } = await run({ decision: "cannot", understanding_ar: "طلب لا نخدمه", cannot_ar: "لا نجمع هذا النوع من البيانات.", steps: [], unavailable_parts: [] });
+    expect(r.kind === "cannot" && r.reason_ar).toBe("لا نجمع هذا النوع من البيانات.");
+  });
+  it("FIX1 (prompt): a step only for what the customer asked to RECEIVE; no helper/stand-in step; every asked part unavailable → «cannot» with cannot_ar from those reasons", () => {
+    expect(UNDERSTAND_SYSTEM).toContain("A step exists ONLY for something the customer asked to RECEIVE");
+    expect(UNDERSTAND_SYSTEM).toContain("never a helper, stand-in or look-alike step");
+    expect(UNDERSTAND_SYSTEM).toContain("When EVERY part the customer asked to receive is unavailable, the decision is \"cannot\"");
+    expect(UNDERSTAND_SYSTEM).toContain("cannot_ar states those parts' reasons");
+  });
+  it("FIX1 (source pin): both «no step delivered» refusals take their reason from noServedReasonAr; the helper reads only the schema field (no word list)", () => {
+    const src = readFileSync(new URL("../agent/src/llmPlanner/planner.ts", import.meta.url), "utf8");
+    expect(src.match(/reason_ar: noServedReasonAr\(u, said, /g)?.length).toBe(2);
+    const body = src.slice(src.indexOf("export function noServedReasonAr("), src.indexOf("/** What code checks in the model's understanding"));
+    expect(body).toContain("unavailableDisclosure(u, said)");
+    expect(body).not.toMatch(/\.test\(|\.match\(|includes\(/);
+  });
+
+  it("a request handed over to the company/people path is handed over exactly as before (no unavailable line is carried there)", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: MISSING }, { accept: () => false });
+    expect(r.kind === "cannot" && r.detail === "handed_over").toBe(true);
+  });
+  it("no price path changes: the quoted-list route is still decided from the tool-level unserved list alone, and the unavailable parts only reach assemblePlan (source pin)", () => {
+    const src = readFileSync(new URL("../agent/src/llmPlanner/planner.ts", import.meta.url), "utf8");
+    expect(src).toContain("const listed = unserved.length === 0 ? listedQuoteOf(original, deps.pricingSettings) : undefined;");
+    expect(src).toContain("const disclosed = [...unserved, ...unavailableDisclosure(u, said)];");
+    expect(src.match(/assemblePlan\(u, quoted, disclosed,/g)?.length).toBe(1);
+    expect(src.match(/b === step \? alternate : b\), disclosed,/g)?.length).toBe(1);
   });
 });
