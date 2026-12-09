@@ -114,9 +114,11 @@ describe("M6 F4 (the live cause): a sourced site-crawl step is offered its own t
     expect(ids).toContain(CRAWL);
     for (const id of ids) expect(capabilityOf(catalog.byId.get(id)!), id).toBe("web.crawl");
   });
-  it("fail-first: with no site-pages capability in the catalog the sourced web.crawl list holds no web.crawl tool (main's behaviour)", () => {
+  it("fail-first: with no site-pages capability in the catalog the general rule gives >= 6 web.crawl tools without crawl4ai (F4 pinned)", () => {
     const ids = candidatesFor(noSize, null, "web", "web.crawl", 8, { hasSource: true }).map((e) => e.id);
-    expect(ids.filter((id) => capabilityOf(noSize.byId.get(id)!) === "web.crawl")).toEqual([]);
+    const crawlIds = ids.filter((id) => capabilityOf(noSize.byId.get(id)!) === "web.crawl");
+    expect(crawlIds.length).toBeGreaterThanOrEqual(6);
+    expect(crawlIds).not.toContain(CRAWL);
   });
   it("counter: every other (platform, capability), sourced or not, gets exactly the list it gets without the site-pages rule", () => {
     const pairs = new Map<string, [string, string]>();

@@ -286,6 +286,33 @@ export function capabilityTagsOf(e: CatalogEndpoint): string[] {
   return Array.from(set);
 }
 
+/**
+ * DT-20261209-source-candidates (O17 prototype v2): A SOURCED STEP SEES ITS OWN TOOLS. The rank cut is kept, then its lowest-ranked other tools are swapped for the step's next own tools
+ * until it holds min(own, n - keep) own tools; `keep` other tools of the old cut always stay (`prefer`ed ones first: a search-kind tool when the step also searches). A cut that already holds that many own tools is returned unchanged.
+ */
+export const OWN_CUT_KEEP_OTHERS = 2;
+export function ownFirstCut(list: ReadonlyArray<CatalogEndpoint>, own: (e: CatalogEndpoint) => boolean, n: number, rank: (a: CatalogEndpoint, b: CatalogEndpoint) => number, prefer: (e: CatalogEndpoint) => boolean = () => false): CatalogEndpoint[] {
+  const size = Math.max(0, n);
+  const cut = list.slice(0, size);
+  const othersInCut = cut.filter((e) => !own(e));
+  const kept = new Set([...othersInCut.filter(prefer), ...othersInCut.filter((e) => !prefer(e))].slice(0, OWN_CUT_KEEP_OTHERS));
+  const ownIds = new Set(list.filter(own).map((e) => e.id));
+  const target = Math.min(ownIds.size, Math.max(0, size - OWN_CUT_KEEP_OTHERS));
+  const inCut = new Set(cut.map((e) => e.id));
+  const waiting: CatalogEndpoint[] = [];
+  for (const e of list) if (own(e) && !inCut.has(e.id)) { inCut.add(e.id); waiting.push(e); }
+  let have = new Set(cut.filter(own).map((e) => e.id)).size;
+  while (have < target && waiting.length > 0) {
+    let drop = -1;
+    for (let i = cut.length - 1; i >= 0; i--) if (!own(cut[i]) && !kept.has(cut[i])) { drop = i; break; }
+    if (drop === -1) break;
+    cut.splice(drop, 1);
+    cut.push(waiting.shift()!);
+    have++;
+  }
+  return cut.sort(rank);
+}
+
 export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null, platform: string, capability: string, max = 8, options: { alsoSearch?: boolean; hasSource?: boolean; web?: ReadonlyArray<CatalogEndpoint>; parsers?: ReadonlyArray<CatalogEndpoint>; circuitBreaker?: EndpointCircuitBreaker; includeFunded?: boolean } = {}): CatalogEndpoint[] {
   const cb = options.circuitBreaker ?? getCircuitBreaker();
   const parserHits = (options.parsers ?? []).filter((e) => e.platform === platform && capabilityOf(e) === capability && cb.isAvailable(e.id));
@@ -341,7 +368,8 @@ export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null
     }
   }
 
-  return prioritizeFreeExact(combined.sort(rank).slice(0, max));
+  const sourced = Boolean(options.alsoSearch || options.hasSource);
+  return prioritizeFreeExact(sourced ? ownFirstCut(combined.sort(rank), (e) => capabilityOf(e) === capability, max, rank, (e) => options.alsoSearch === true && isSearchKind(capabilityOf(e))) : combined.sort(rank).slice(0, max));
 }
 
 let registryFallbackGroups: Map<string, string> | null = null;
@@ -381,10 +409,11 @@ function tregCandidatesFor(catalog: TregCatalog, access: AccountAccess | null, p
     const related = group
       ? usable.filter((e) => !chosen.includes(e) && fallbackGroupOf(e) === group).sort(rank)
       : usable.filter((e) => !chosen.includes(e)).sort(rank);
-    // DT-20261209-crawl-routing F4 (the live cause): a SITE-PAGES capability (sitePagesCapabilitiesOf: catalog structure only) has no group, so «related» is the whole platform and, ranked together, it pushed every
-    // site-crawl tool out of a sourced step's list (live: «N pages of this link» was offered web searches and fetches only). Its own tools come first; every other capability is ranked exactly as before.
+    // DT-20261209-crawl-routing F4 (kept): a SITE-PAGES capability (sitePagesCapabilitiesOf: catalog structure only) has no complement, so its own tools fill the list
     if (sitePagesCapabilitiesOf(catalog, access).some((c) => c.capability === capability)) return [...chosen, ...related].slice(0, max);
-    return [...chosen, ...related].sort(rank).slice(0, max);
+    const sorted = [...chosen, ...related].sort(rank);
+    // DT-20261209-source-candidates: every other sourced non-search step keeps its own tools in the cut (ownFirstCut); a search step's sourced list is unchanged
+    return isSearchKind(capability) ? sorted.slice(0, max) : ownFirstCut(sorted, (e) => capabilityOf(e) === capability, max, rank, (e) => options.alsoSearch === true && isSearchKind(capabilityOf(e)));
   }
   // a capability the catalog names differently (or did not name): the same platform's tools whose capability shares the last word (posts, comments, replies …)
   const last = capability.split(".").pop() ?? "";
