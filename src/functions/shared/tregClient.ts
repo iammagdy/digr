@@ -64,6 +64,8 @@ export interface TregCallOptions {
 
 /** DT-20261208-crawl4ai-fix P0-4: no request is started with less than this left before a caller's absolute deadline. */
 export const DEADLINE_MIN_REQUEST_MS = 1_000;
+/** The error of a call that sent nothing because the caller's absolute deadline had passed (or less than DEADLINE_MIN_REQUEST_MS was left) when its request would have started. */
+export const DEADLINE_PASSED_ERROR = "deadline_passed";
 /** One request's time limit: the caller's per-request limit, clipped to what is left before its absolute deadline (at least 1 ms; undefined when neither is set). */
 export function requestTimeoutOf(timeoutMs: number | undefined, deadlineAt: number | undefined, now: number = Date.now()): number | undefined {
   const own = timeoutMs && timeoutMs > 0 ? timeoutMs : undefined;
@@ -654,8 +656,17 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
   let retried429 = false;
 
   const stepKey = (options.callBudget && options.jobId && options.stepId) ? `${options.jobId}:${options.stepId}:${options.page ?? 1}` : null;
+  /** DT-20261209-crawl4ai-deadline: whether THIS call already dispatched a request (its answer, and its known or unknown charge, then stands). */
+  let dispatched = false;
 
   while (true) {
+    // DT-20261209-crawl4ai-deadline (P0-4 residual, D-0531): the caller's ABSOLUTE deadline is checked here, after the key was chosen (the pool and the key resolver may take time), immediately before the
+    // request and before a new attempt is counted. Expired, or less than the minimum request window left: nothing is dispatched. A call that sent nothing returns a refusal with a known zero charge; a call
+    // that already sent a request keeps that request's answer. No deadline: this check does not exist.
+    if (options.deadlineAt !== undefined && Date.now() + DEADLINE_MIN_REQUEST_MS > options.deadlineAt) {
+      if (!dispatched) return refusedCall({ error: DEADLINE_PASSED_ERROR, httpStatus: 0 });
+      break;
+    }
     if (stepKey && options.callBudget) {
       const attemptsMap = getStepAttempts(options.callBudget);
       const cur = attemptsMap.get(stepKey) ?? 0;
@@ -678,6 +689,7 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
 
     lastNetErr = null;
     try {
+      dispatched = true;
       response = await fetch(targetUrl, {
         method,
         headers,
