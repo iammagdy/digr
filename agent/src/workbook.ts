@@ -126,7 +126,7 @@ function numericColumn(values: unknown[], contact: boolean): boolean {
  * Two columns are TWINS only when they say the same thing on EVERY row (D-0485 item 6): the same value (after trimming) in every row, and at least two different values in it (a column that reads the same on every row,
  * e.g. one country, or a file of one row, is data, not a copy). Two columns equal on all rows but one are NOT twins: both stay.
  */
-export function sameValues(a: unknown[], b: unknown[]): boolean {
+export function sameValues(a: unknown[], b: unknown[], minDistinct = 2): boolean {
   if (a.length === 0 || a.length !== b.length) return false;
   const distinct = new Set<string>();
   for (let i = 0; i < a.length; i += 1) {
@@ -134,8 +134,15 @@ export function sameValues(a: unknown[], b: unknown[]): boolean {
     if (x !== text(b[i]).trim()) return false;
     if (x !== "") distinct.add(x);
   }
-  return distinct.size >= 2;
+  return distinct.size >= minDistinct;
 }
+
+/**
+ * DT-20261209-grid-twins: a column that repeats the row key is dropped when the rows say so on every row (at least two different values). A file of ONE row keeps its columns (D-0485), but a live sheet that is still
+ * filling and holds one row so far must not show the column for that row and hide it from the second row on (the grid's headers moved while rows landed): while running, a single row is judged as the rows that follow
+ * will be. Row keys are different from row to row, so with two rows or more the answer is the same as the file's. The finished sheet and the file use the file's rule.
+ */
+export const keyTwinMinDistinct = (rowCount: number, running: boolean): number => (running && rowCount === 1 ? 1 : 2);
 
 /**
  * A POST, TWEET OR COMMENT WITH NO TEXT (a picture, a video, a sticker) shows a clear Arabic marker in the file instead of an empty cell, so nobody thinks data is missing. The marker is for the file only: the item itself, its id and its de-duplication are untouched.
@@ -150,7 +157,8 @@ function textGetter(stage: PricedStage, key: string): ((row: Row) => unknown) | 
   return (row) => (isBlankText(row[key]) ? marker : row[key]);
 }
 
-export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): SheetLayout[] {
+/** `running` (DT-20261209-grid-twins): the layout is for a LIVE sheet that is still filling. Only the row-key twin check reads it (see `keyTwinMinDistinct`); the file and the finished sheet pass nothing. */
+export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, running = false): SheetLayout[] {
   const stageByKey = new Map(plan.stages.map((s, i) => [s.key, { s, i }]));
   const layouts: SheetLayout[] = [];
   // THE REFERENCE'S SHEETS (taskContracts.ts, audit 2026-11 reference A): for «companies and their decision makers» each sheet starts with «م» (a running number of its rows), the decision-maker marker and the per-company notes are computed from the delivered people's titles, and the title and name cells read «العربية (English)»
@@ -226,7 +234,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
       const availability = isAvailabilityKey(plan, stage, c.key);
       // Identical missing-contact markers make no claim that two contact fields are the same.
       const unavailableContact = (c.kind === "work_email" || c.kind === "phone") && values.some((value) => value === NOT_AVAILABLE_AR);
-      if (!onlyContactOfKind && c.key !== COMMENT_KIND_KEY && !availability && !unavailableContact && c.status_of === undefined && c.type_of === undefined && c.computed === undefined && (taken.some((t) => sameValues(t, values)) || (c.kind === undefined && !values.some((v) => isUrl(v)) && keyVectors.some((t) => sameValues(t, values))))) continue;
+      if (!onlyContactOfKind && c.key !== COMMENT_KIND_KEY && !availability && !unavailableContact && c.status_of === undefined && c.type_of === undefined && c.computed === undefined && (taken.some((t) => sameValues(t, values)) || (c.kind === undefined && !values.some((v) => isUrl(v)) && keyVectors.some((t) => sameValues(t, values, keyTwinMinDistinct(values.length, running)))))) continue;
       titles.add(c.title_ar);
       taken.push(values);
       for (const kind of askedKinds) retainedContacts.add(kind);
@@ -457,7 +465,7 @@ function runContract(a: { requestText?: string; plan: PricedPlan; rowsByStage: R
  * the companies' own e-mails as a column, the replies under their comments, and the layout of every sheet. Exported so the Stage 2 live sheet (`agent/src/stage2/liveSnapshot.ts`) lays out
  * the rows a customer watches with the SAME code as the file they download. Pure.
  */
-export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, companyMailboxes?: CompanyMailboxes) {
+export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, companyMailboxes?: CompanyMailboxes, running = false) {
   // BEFORE THE FILE IS WRITTEN: every value of a child row that describes its parent must be its OWN parent's (parentColumns.ts); a mapping that copied the first company's website onto every person is repaired here and reported to the admin
   // A person's contact field has its own evidence and must not inherit an address or phone from the parent.
   const personContactFields = new Map<string, Set<string>>();
@@ -483,7 +491,7 @@ export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, c
   const { rowsByStage, layoutPlan } = quality;
   // the replies sit in their comments' sheet (withThreads); everything else below (the counts, the summary, the methodology) reads the stages' own rows
   const threaded = withThreads(layoutPlan, rowsByStage);
-  const layouts = layoutOf(threaded.layoutPlan, threaded.rowsByStage);
+  const layouts = layoutOf(threaded.layoutPlan, threaded.rowsByStage, running);
   return { providers, reconciled, cleaned, rowsByStage, threaded, layouts, qualityLines: quality.limitLines, qualityReports: quality.reports };
 }
 
@@ -491,8 +499,8 @@ export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, c
  * THE SHEETS OF A DELIVERY AS THEY ARE WRITTEN: `fileLayoutsOf`, then the methodology and the delivery contract, whose completions fill a missing mark or precision cell from data already in
  * the row (moved here unchanged from `buildMissionFiles`). Exported for the Stage 2 live sheet: what the customer watches is laid out and completed by the same code as the file.
  */
-export function deliveredSheetsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, facts?: MissionFacts, companyMailboxes?: CompanyMailboxes, options: { repliesJudged?: boolean; approvedPlan?: PricedPlan; completeContract?: boolean; now?: number; incompleteCells?: ReadonlyArray<{ stage: string; rowId: string; column: string }>; markMissingCells?: boolean } = {}) {
-  const { providers, reconciled, cleaned, rowsByStage, threaded, layouts, qualityLines, qualityReports } = fileLayoutsOf(plan, rowsIn, companyMailboxes);
+export function deliveredSheetsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, facts?: MissionFacts, companyMailboxes?: CompanyMailboxes, options: { repliesJudged?: boolean; approvedPlan?: PricedPlan; completeContract?: boolean; now?: number; incompleteCells?: ReadonlyArray<{ stage: string; rowId: string; column: string }>; markMissingCells?: boolean; /** The live sheet is still filling (liveSnapshot.ts): see `keyTwinMinDistinct`. */ running?: boolean } = {}) {
+  const { providers, reconciled, cleaned, rowsByStage, threaded, layouts, qualityLines, qualityReports } = fileLayoutsOf(plan, rowsIn, companyMailboxes, options.running === true);
   // THE DELIVERY CONTRACT (round 14, foundation/deliveryContract.ts): it checks the four rules on the file as it is about to be written. It is not a filter: it never removes a row or changes a value. R2, R3 and R4 only COMPLETE the description (a missing limits line, a precision cell, a mark cell
   // filled from data already in the row); R1 only reports. What it found is returned for the worker to record.
   const factsWithIncomplete = facts

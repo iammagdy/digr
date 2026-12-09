@@ -146,7 +146,7 @@ export interface LiveSnapshotInput {
 
 export function buildLiveSnapshot(input: LiveSnapshotInput): LiveSnapshotWithScope {
   const { plan, rowsByStage, repliesJudged } = deliveryRowsOf(input.plan, input.snap);
-  const { rowsByStage: laidRows, layouts } = deliveredSheetsOf(plan, rowsByStage, input.facts, input.companyMailboxes, { repliesJudged, approvedPlan: input.plan, now: input.nowMs });
+  const { rowsByStage: laidRows, layouts } = deliveredSheetsOf(plan, rowsByStage, input.facts, input.companyMailboxes, { repliesJudged, approvedPlan: input.plan, now: input.nowMs, running: input.status !== "done" });
   const newPipeline = Object.values(laidRows).some((rows) => rows.some((r) => r[MARKS_KEY] !== undefined));
   const incompleteList = input.facts?.incompleteCells ?? [];
   const incompleteKeys = new Set(incompleteList.map((x) => `${x.stage}|${x.rowId}|${x.column}`));
