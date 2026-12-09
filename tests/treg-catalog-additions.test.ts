@@ -25,7 +25,7 @@ import {
   isSellable,
 } from "../src/lib/treg/catalog";
 
-const EXPECTED_SNAPSHOT_SHA = "5d8a125d5a563d892cfabceef2a21a0429191bba8017e2707d1bf626035315cc";
+const EXPECTED_SNAPSHOT_SHA = "731d29a633bc8ddd10d80146a9a9b8007488e926aaaa98a1417dbfdcc2b7065b";
 const EXPECTED_WRITE_ACTIONS_SHA = "0570489d74ee86b4abc14e7e66764546cbb0eae924c63d2518823ed179754909";
 
 function makeSyntheticEndpoint(overrides: Record<string, unknown> = {}) {
@@ -177,14 +177,14 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
       const writeBytes = readFileSync("data/treg/treg_write_actions.json");
       expect(createHash("sha256").update(writeBytes).digest("hex")).toBe(EXPECTED_WRITE_ACTIONS_SHA);
 
-      expect(BLOCK_LIST_SIZES.sellable).toBe(3276);
+      expect(BLOCK_LIST_SIZES.sellable).toBe(3277);
       expect(BLOCK_LIST_SIZES.writeActions).toBe(276);
-      expect(CATALOG_SNAPSHOT.count).toBe(3276);
-      expect(DATA_POLICY_COUNTS.public).toBe(2956);
+      expect(CATALOG_SNAPSHOT.count).toBe(3277);
+      expect(DATA_POLICY_COUNTS.public).toBe(2960);
 
       const catalog = loadTregCatalog();
-      expect(catalog.count).toBe(3276 + 4);
-      expect(catalog.endpoints).toHaveLength(3276 + 4);
+      expect(catalog.count).toBe(3277 + 4);
+      expect(catalog.endpoints).toHaveLength(3277 + 4);
     });
   });
 
@@ -508,9 +508,9 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
         expect(category).toBe("blocked");
       }
 
-      // 4. Catalog loader boundary: additions not merged, count stays 3276
+      // 4. Catalog loader boundary: additions not merged, count stays 3277
       const baseline = loadTregPriceBaseline({ additions: result });
-      expect(baseline.count).toBe(3276);
+      expect(baseline.count).toBe(3277);
       if (candidateId === "anyapi.x.user.posts") {
         // Base entries remain in the base snapshot and sellable (F2)
         expect(baseline.byId.has(candidateId)).toBe(true);
@@ -602,7 +602,7 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
         writeFileSync(path.join(tmpDir, "treg_write_actions.json"), readFileSync(path.join(baseDir, "treg_write_actions.json")));
 
         const customCatalog = loadTregPriceBaseline({ dir: tmpDir, additions: validResult });
-        expect(customCatalog.count).toBe(3276);
+        expect(customCatalog.count).toBe(3277);
         expect(customCatalog.byId.has("synthetic.company.search")).toBe(false);
       } finally {
         rmSync(tmpDir, { recursive: true, force: true });
