@@ -1341,7 +1341,7 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
       return typeof proofField === "string" && Boolean(result.fields?.includes(proofField));
     }),
   );
-  const plan = assemblePlan(understanding, [built], [], settings, customerSaidOf(input), undefined, deps.catalog, { allowFundedPlace: fundedPlaceBound });
+  const plan = assemblePlan(understanding, [built], [], settings, customerSaidOf(input), undefined, deps.catalog, { allowFundedPlace: fundedPlaceBound, funded: true });
   const stage = plan.stages[0];
   if (!stage?.engine || stage.planned_rows !== rows) return fail("funded_schedule_changed");
   stage.measured_cost_per_row_usd = providerCostPerDeliveredRow();
@@ -3806,7 +3806,7 @@ function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<No
 }
 
 /** The plan in the shape every later part already reads (the card, the price, approval, the engine, the file, settlement). */
-export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ key?: string; what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog, options?: { allowFundedPlace?: boolean }): PricedPlan {
+export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ key?: string; what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog, options?: { allowFundedPlace?: boolean; funded?: boolean }): PricedPlan {
   const stages: PricedStage[] = [];
   const notes: string[] = [];
   const constraintsByStage: Record<string, StageConstraint[]> = {};
@@ -3934,7 +3934,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
         mapped_keys: keysOfRows(b.sampleRows),
-        ...(s.country ? { place_keys: [...(b.placeKeys ?? [])] } : {}),
+        // D-0532 amend (gate: treg-company-admission D-0514): the FUNDED route binds its place through its own proven filter (allowFundedPlace), never through the trusted record: no place_keys there
+        ...(s.country && options?.funded !== true ? { place_keys: [...(b.placeKeys ?? [])] } : {}),
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
         ...(isConfiguredPaging || alternatives.some((alt) => missionPageOf(alt.endpoint_id)) ? { catalog_paging: true as const } : {}),
         ...(isTotalOnlyChild ? { fill_total_across_parents: true as const } : {}),
