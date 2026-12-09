@@ -8,4 +8,4 @@
 ## Files Changed
 - `agent/src/workbook.ts`: added `keyTwinMinDistinct(rowCount, running)` and threaded `running` through `layoutOf`, `fileLayoutsOf`, and `deliveredSheetsOf` (default `false` so final files are unchanged).
 - `agent/src/stage2/liveSnapshot.ts`: passed `running: input.status !== "done"` to `deliveredSheetsOf`.
-- `tests/dt-20261209-grid-twins.test.ts`: 13 tests covering steady live grid headers/row 1, URL and non-URL identifiers, reference-sheet exemption, unchanged 1-row/5-row files, and counter-cases.
+- `tests/dt-20261209-grid-twins.test.ts`: 14 tests covering steady live grid headers/row 1, URL and non-URL identifiers, reference-sheet exemption, unchanged 1-row/5-row files, and counter-cases.

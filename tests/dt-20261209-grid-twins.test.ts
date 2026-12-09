@@ -98,6 +98,20 @@ describe("(1) NO FLICKER: the grid's headers and its first row do not move while
     expect(sameValues(["a"], ["a"], 1)).toBe(true);
     expect(sameValues(["a", "b"], ["a", "b"])).toBe(true);
   });
+  it("E1 parent-context twin is NOT judged ahead: a child's own column equal to the parent's context column on ONE row keeps both, as the file does", () => {
+    const p = plan([
+      stage({ key: "companies", title_ar: "شركات", columns: [{ key: "name", title_ar: "الاسم" }] }),
+      stage({ key: "people", title_ar: "الموظفون", parent_key: "companies", columns: [{ key: "pname", title_ar: "اسم الموظف" }] }),
+    ]);
+    const rows: Record<string, Array<Record<string, unknown>>> = {
+      companies: [{ id: "a.com", name: "شركة" }],
+      people: [{ id: "p1", parent_id: "a.com", pname: "شركة" }],
+    };
+    const multiSnap = { acceptedRows: (k: string, limit?: number) => (rows[k] ?? []).slice(0, limit), stage: () => ({}) as never, lastSeq: 9 } as never;
+    const run = buildLiveSnapshot({ missionId: "m", plan: p, snap: multiSnap, status: "running", nowMs: 0 }).sheets.map((sh) => sh.headers);
+    const done = buildLiveSnapshot({ missionId: "m", plan: p, snap: multiSnap, status: "done", nowMs: 0 }).sheets.map((sh) => sh.headers);
+    expect(run).toEqual(done);
+  });
 });
 
 describe("(2) Y2: the reference sheets keep a NON-URL column that repeats the id (the exemption is pinned on its own, not by a URL)", () => {
