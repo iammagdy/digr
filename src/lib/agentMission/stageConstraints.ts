@@ -37,14 +37,25 @@ export function compileStageConstraints(
   options?: { allowFundedPlace?: boolean },
 ): { filters: StageFilter[]; gaps: Gap[]; constraints: StageConstraint[] } {
   const out = compileWith(ask, recipes, shape, primaryKeys, options);
-  // DT-20261209-x-replies fix 1 (Gate 2 r1 P0-1): the plan was priced without reading the reply flag; main bound the reply condition WITHOUT the mapper's prefixed flag. When the opt-in changes that binding,
+  if (!ask.exclude.includes("replies")) return out;
+  // DT-20261209-x-replies fix 2 (Gate 2 r2 P0): main's compilation (without the mapper's prefixed flag) is computed on every requested replies condition, also when the opt-in emits
+  // no reply filter. When main's binding is STRONGER (a fallback maps main's titled field but neither the text nor the prefixed flag), main's whole result stands: its filter,
+  // constraint and gap together. The flag touches only the reply binding, so every other condition is the same in both results.
+  const main = compileWith(ask, recipes, { ...shape, prefixedReplyFlag: false }, primaryKeys, options);
+  if (REPLY_RANK[replyLevelOf(main)] > REPLY_RANK[replyLevelOf(out)]) return main;
+  // DT-20261209-x-replies fix 1 (Gate 2 r1 P0-1): the plan was priced without reading the reply flag. When the opt-in is equally strong or stronger but changes main's binding,
   // the filter keeps main's binding for the edit's yield read only (`yield_filter`: main's filter, or null when main had none); delivery, level, card and gaps use the new binding. Same binding: nothing is added.
   const reply = out.filters.find((f) => f.kind === "exclude_replies");
   if (reply) {
-    const before = compileWith(ask, recipes, { ...shape, prefixedReplyFlag: false }, primaryKeys, options).filters.find((f) => f.kind === "exclude_replies") ?? null;
+    const before = main.filters.find((f) => f.kind === "exclude_replies") ?? null;
     if (before === null || before.field !== reply.field || before.level !== reply.level) reply.yield_filter = before;
   }
   return out;
+}
+
+const REPLY_RANK: Record<Level, number> = { none: 0, partial: 1, full: 2 };
+function replyLevelOf(r: { constraints: StageConstraint[] }): Level {
+  return r.constraints.find((c) => c.kind === "exclude_replies")?.level ?? "none";
 }
 
 function compileWith(

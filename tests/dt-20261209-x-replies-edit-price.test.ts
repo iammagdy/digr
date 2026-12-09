@@ -149,3 +149,87 @@ describe("X-REPLIES fix 1: the pricing binding is code's, from main's own compil
     expect(yieldReadOf(f)).toEqual([f]);
   });
 });
+
+// DT-20261209-x-replies fix 2 (Gate 2 r2 P0, HoCR replay): a runnable fallback that maps main's titled reply field but neither the text nor the prefixed flag. The opt-in binding cannot serve it,
+// so compilation dropped the reply filter: replies reached the customer and the price after an edit fell (count 20: 112/128 → 94/108). Main's stronger result now stands whole. Fake model, fake providers, no paid call.
+const twoSourcePage = { output: { data: { nextCursor: "c2", items: Array.from({ length: 12 }, (_, i) => ({ ...tw(i + 1, i % 2 === 1), replyState: i % 2 === 1 })) } } };
+const fallbackPage = { output: { data: { nextCursor: "f2", items: Array.from({ length: 12 }, (_, i) => ({ id: `2789${i}`, url: `https://x.com/f${i}/status/2789${i}`, replyState: i % 2 === 1 })) } } };
+async function freshTwoSourcePlan(): Promise<PricedPlan> {
+  const answers: Record<string, unknown[]> = {
+    request_plan: [{ decision: "plan", understanding_ar: "تغريدات عن العقارات.", assumptions_ar: [], steps: [step(["replies"])] }],
+    tool_choice: [{ options: [choice.options[0], { endpoint_id: "justoneapi.x.twitter-search-v1", params: { keyword: "شقق للبيع" }, cursor_input: "cursor", parent_input: null, more_params: [] }] }],
+    field_map: [
+      // the primary maps the source's flag twice: under an ordinary title (the new prefixed flag) and under main's reply title
+      { fields: { id: ["id"], text: ["text"], author: ["authorName"], username: ["authorUsername"], posted_at: ["createdUtc"], link: ["url"], likes: ["likeCount"] }, link_template: null, extra: [{ key: "is_reply", title_ar: "حالة التغريدة", path: ["isReply"] }, { key: "reply_state", title_ar: "هل هو رد", path: ["replyState"] }] },
+      // the fallback maps only main's titled field: no text, no prefixed flag
+      { fields: { id: ["id"], link: ["url"] }, link_template: null, extra: [{ key: "reply_state", title_ar: "هل هو رد", path: ["replyState"] }] },
+    ],
+  };
+  const model: PlannerModel = async ({ tool }) => { const next = (answers[tool?.name ?? "none"] ?? []).shift(); return next === undefined ? null : { input: next as never, costUsd: 0 }; };
+  let n = 0;
+  const pages: Record<string, unknown> = {};
+  const deps: LlmPlannerDeps = { model, catalog, access: null, today: "2026-12-09",
+    probe: async (endpointId) => { const id = `call_000${++n}`; const fallback = endpointId !== "anyapi.x.search.posts"; pages[id] = fallback ? fallbackPage : twoSourcePage; return { ok: true, call_id: id, http_status: 200, rows_in_page: 12, has_more: true, next_cursor: fallback ? "f2" : "c2", shape: null, first_rows: [], warnings: [], saved: id }; },
+    readPage: async (id) => pages[id] ?? null };
+  const r = await planWithLlm({ words: ["تغريدات عقارات بدون الردود"], request: "" }, deps);
+  if (r.kind !== "plan") throw new Error(`no plan: ${r.kind}`);
+  return r.plan as PricedPlan;
+}
+
+describe("X-REPLIES fix 2: a fallback the new binding cannot serve keeps main's reply filter", () => {
+  it("P0 replay: the planner stores the fallback; the plan keeps main's full filter, constraint and condition; edits to 5 and 20 equal main (82/94, 112/128)", async () => {
+    const plan = await freshTwoSourcePlan();
+    const engine = plan.stages[0].engine as { alternatives?: Array<{ endpoint_id: string; mapped_keys?: string[] }> };
+    expect(engine.alternatives?.map((a) => a.endpoint_id)).toEqual(["justoneapi.x.twitter-search-v1"]);
+    expect(engine.alternatives?.[0].mapped_keys).toContain("x_reply_state");
+    expect(engine.alternatives?.[0].mapped_keys).not.toContain("text");
+    expect(plan.stages[0].filters).toEqual([{ kind: "exclude_replies", field: "x_reply_state", level: "full" }]);
+    const compiled = plan.compiled as { constraints: Record<string, Array<{ kind: string; level: string }>>; conditions: { replies: boolean } };
+    expect(compiled.constraints.posts).toEqual([{ kind: "exclude_replies", value: true, level: "full", recipes: 2 }]);
+    expect(compiled.conditions.replies).toBe(true);
+    const rows = runMap((plan.stages[0] as { engine: { map_code: string } }).engine.map_code, twoSourcePage) as Record<string, unknown>[];
+    const out = [5, 20].map((count) => { const e = applyPlanEdits(plan, { count }, { yieldRows: () => rows, now: NOW }); if (!e.ok) throw new Error(e.errorAr); return e.plan; });
+    expect(out[0].price).toEqual(MAIN_TITLED_EDIT5);
+    expect(out[1].price).toEqual(MAIN_TITLED_EDIT20);
+    expect(out.map((p) => [p.price.maxChargePoints, p.price.reservePoints, p.stages[0].yield_share])).toEqual([[82, 94, 0.25], [112, 128, 0.25]]);
+    // delivery: a reply from either recipe is excluded (the fallback's rows carry only main's titled field)
+    for (const p of [plan, ...out]) {
+      expect(filterVerdict(p.stages[0].filters, { id: "1", x_reply_state: true }, ctx)).toBe("filter_reply");
+      expect(filterVerdict(p.stages[0].filters, { id: "2", x_reply_state: false }, ctx)).toBeNull();
+    }
+  });
+});
+
+describe("X-REPLIES fix 2: main's binding stands whole when it is stronger (Code Reviewer N1 included)", () => {
+  const shape = { columns: [{ key: "text", title_ar: "النص" }, { key: "x_is_reply", title_ar: "حالة التغريدة" }, { key: "x_reply_state", title_ar: "هل هو رد" }, { key: "is_reply", title_ar: "رد" }, { key: "reply_to", title_ar: "رد على" }], textColumns: ["text"], isChild: false, unitAr: "تغريدات" };
+  const ask = { period: null, language: "ar" as const, country: null, exclude: ["replies" as const, "reposts" as const] };
+  const compile = (recipes: string[][]) => compileStageConstraints(ask, recipes.map((mappedKeys) => ({ mappedKeys })), shape, recipes[0]);
+  const replyOf = (r: ReturnType<typeof compile>) => ({ filter: r.filters.find((f) => f.kind === "exclude_replies") ?? null, constraint: r.constraints.find((c) => c.kind === "exclude_replies"), gap: r.gaps.find((g) => g.cls === "replies") ?? null });
+  it("HoCR: primary maps both flags, fallback only main's titled field → main's full filter, no gap, no pricing binding", () => {
+    const r = replyOf(compile([["id", "text", "x_is_reply", "x_reply_state"], ["id", "x_reply_state"]]));
+    expect(r).toEqual({ filter: { kind: "exclude_replies", field: "x_reply_state", level: "full" }, constraint: { kind: "exclude_replies", value: true, level: "full", recipes: 2 }, gap: null });
+  });
+  it.each([
+    ["an exact reply key", ["id", "is_reply"]],
+    ["main's titled field", ["id", "x_reply_state"]],
+    ["a reply-to key", ["id", "reply_to"]],
+  ])("N1: primary maps the prefixed flag, the fallback maps %s and no text → main's partial text check and its gap (not level none)", (_label, fallback) => {
+    const r = replyOf(compile([["id", "text", "x_is_reply"], fallback]));
+    expect(r).toEqual({ filter: { kind: "exclude_replies", level: "partial" }, constraint: { kind: "exclude_replies", value: true, level: "partial", recipes: 2 }, gap: { cls: "replies", reason: "not_enforced", level: "partial" } });
+  });
+  it("COUNTER: the new binding equally strong but different → the fix 1 pricing-only binding, not main's result", () => {
+    const r = replyOf(compile([["id", "text", "x_is_reply"], ["id", "text", "x_reply_state"]]));
+    expect(r.filter).toEqual({ kind: "exclude_replies", field: "x_is_reply", level: "partial", yield_filter: { kind: "exclude_replies", level: "partial" } });
+  });
+  it("COUNTER: the new binding stronger → kept (the opt-in still wins where it serves every recipe)", () => {
+    expect(replyOf(compile([["id", "x_is_reply"], ["id", "x_is_reply"]])).filter).toEqual({ kind: "exclude_replies", field: "x_is_reply", level: "full", yield_filter: null });
+    expect(replyOf(compile([["id", "text", "x_is_reply"]])).filter).toEqual({ kind: "exclude_replies", field: "x_is_reply", level: "full", yield_filter: { kind: "exclude_replies", level: "partial" } });
+  });
+  it("other conditions are the same whichever result stands", () => {
+    const a = compile([["id", "text", "x_is_reply", "x_reply_state", "lang"], ["id", "x_reply_state"]]);
+    const b = compileStageConstraints({ ...ask, exclude: ["reposts"] }, [["id", "text", "x_is_reply", "x_reply_state", "lang"], ["id", "x_reply_state"]].map((mappedKeys) => ({ mappedKeys })), shape, ["id", "text", "x_is_reply", "x_reply_state", "lang"]);
+    expect(a.constraints.filter((c) => c.kind !== "exclude_replies")).toEqual(b.constraints);
+    expect(a.filters.filter((f) => f.kind !== "exclude_replies")).toEqual(b.filters);
+    expect(a.gaps.filter((g) => g.cls !== "replies")).toEqual(b.gaps);
+  });
+});
