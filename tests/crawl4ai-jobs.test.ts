@@ -213,7 +213,7 @@ describe("P0-1: what is not a usable answer never looks like one (typed failures
     ["truncated terminal answer", { polls: [done(2, 0.75, { truncated: true })] }, 1],
     ["a finished job whose results are not an array", { polls: [{ status: "done", results: { a: 1 }, usage: 0.5 }] }, 1],
   ] as const)("%s -> ok:false, 0 rows, no raw file", async (_n, o, polls) => {
-    const w = world({ budgetUsd: 0.05, ...o, polls: [...o.polls] } as FakeOpts);
+    const w = world({ budgetUsd: 0.05, ...o, polls: [...o.polls] } as unknown as FakeOpts);
     const r = await run(w);
     expect(r.ok).toBe(false);
     expect(w.treg.polls()).toHaveLength(polls);
