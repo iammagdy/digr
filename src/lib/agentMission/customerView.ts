@@ -11,7 +11,8 @@ export const THINKING_COUNT_KEY = "thinking";
 import { checkCustomerText, customerSafeText, NEUTRAL_CUSTOMER_TEXT_AR } from "./text";
 import { isExpiredMission } from "../requests/expiry";
 import { deliveredChargedLineAr } from "../jobs/requestStatus";
-import { SOURCE_LABEL_FALLBACK_AR, foreignLatinIn, latinWordsOf, writtenLatinWords } from "./shownWords";
+import { SOURCE_LABEL_FALLBACK_AR } from "./shownWords";
+import { customerLineGuardOf } from "./lineGuard";
 import { formatAr, normalizeDigits, toArabicDigits } from "../arabicDigits";
 import type { ProgressSample } from "../jobEta";
 import { FILES_STEP_TITLE_AR, PLANNING_STEP_TITLES, type PanelStep } from "../missionView";
@@ -781,15 +782,8 @@ export function guardViewText(v: CustomerMissionView, requestText = ""): Custome
   // not routed is a field the test «every string of the view is clean» finds (tests/dt09-fix1-card.test.ts). A text with no Latin word and no source label of the code's own table is exactly what customerSafeText returns.
   // 1. an internal phrase becomes its Arabic meaning (customerSafeText); 2. a source label of the code's own table the customer did not write becomes «المصدر»; 3. a Latin word the customer did not write removes the line
   // (a word the customer wrote is theirs to see). The data cells of the samples and the file names are the customer's data, not messages, and are left as they are.
-  const written = writtenLatinWords([requestText]);
-  const m = (s: string): string => {
-    const t0 = String(s ?? "").trim();
-    if (!t0) return "";
-    const t = t0;
-    if (latinWordsOf(t).length === 0) return customerSafeText(t);
-    if (foreignLatinIn(t, written).length > 0) return /[؀-ۿ]/.test(t) ? "" : customerSafeText(t, "");
-    return /[A-Za-z0-9]+_[A-Za-z0-9_]+/.test(t) ? customerSafeText(t) : toArabicDigits(t);
-  };
+  // DT-20261209-partial-delivery-r3: the line guard moved WHOLE into lineGuard.ts (the orders page and the e-mail show the same stored lines through the same guard); the body is unchanged
+  const m = customerLineGuardOf(requestText);
   const nm = (s: string | null | undefined): string | null => (s === null || s === undefined ? null : m(s) || null);
   const colTitle = (s: string | null | undefined, i: number): string => {
     const out = m(String(s ?? ""));

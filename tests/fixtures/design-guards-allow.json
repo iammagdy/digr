@@ -778,10 +778,6 @@
     },
     {
       "file": "src/lib/agentMission/customerView.ts",
-      "pattern": "/[؀-ۿ]/"
-    },
-    {
-      "file": "src/lib/agentMission/customerView.ts",
       "pattern": "/[0-9٠-٩]/"
     },
     {
