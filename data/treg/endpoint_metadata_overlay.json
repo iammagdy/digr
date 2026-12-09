@@ -25642,12 +25642,12 @@
   },
   "crawl4ai.web.crawl": {
     "item_noun_ar": {
-      "singular": "عنصر",
-      "dual": "عنصران",
-      "dual_gen": "عنصرين",
-      "plural": "عناصر",
-      "tamyiz": "عنصرًا",
-      "feminine": false
+      "singular": "صفحة",
+      "dual": "صفحتان",
+      "dual_gen": "صفحتين",
+      "plural": "صفحات",
+      "tamyiz": "صفحة",
+      "feminine": true
     }
   },
   "crawl4ai.web.crawl.status": {
