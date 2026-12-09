@@ -84,6 +84,8 @@ export interface CustomerMissionView {
   requestPartsAr: string[];
   /** The steps the customer asked for that the plan leaves out, each with the reason (shown BEFORE approval; the customer approves the rest or edits the request). */
   unservedAr: string[];
+  /** DT-20261209-partial-delivery-r2: one plain line per part the plan left out, drawn on the RESULT card after delivery (never among the money lines). */
+  unservedResultAr: string[];
   /** The ready answers of the agent's one question (the customer taps one). */
   questionOptionsAr: string[];
   stages: CustomerStageView[];
@@ -730,7 +732,7 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
     ? [...rawQuestionOptions].sort((a, b) => (b.includes("وسّع") ? 1 : 0) - (a.includes("وسّع") ? 1 : 0))
     : rawQuestionOptions;
   const view: CustomerMissionView = {
-    id: mission.id, phase, summaryAr: plan?.summary_ar ? String(plan.summary_ar) : null, notesAr: Array.isArray(plan?.notes_ar) ? dedupeNearIdentical(plan.notes_ar.map(String)) : [], requestPartsAr: Array.isArray(plan?.request_parts_ar) ? plan.request_parts_ar.map(String).filter(Boolean).slice(0, 5) : [], assumptionsAr: Array.isArray(plan?.assumptions_ar) ? dedupeNearIdentical(plan.assumptions_ar.map(String)) : [], unservedAr: Array.isArray(plan?.unserved_ar) ? dedupeNearIdentical(plan.unserved_ar.map(String)) : [],
+    id: mission.id, phase, summaryAr: plan?.summary_ar ? String(plan.summary_ar) : null, notesAr: Array.isArray(plan?.notes_ar) ? dedupeNearIdentical(plan.notes_ar.map(String)) : [], requestPartsAr: Array.isArray(plan?.request_parts_ar) ? plan.request_parts_ar.map(String).filter(Boolean).slice(0, 5) : [], assumptionsAr: Array.isArray(plan?.assumptions_ar) ? dedupeNearIdentical(plan.assumptions_ar.map(String)) : [], unservedAr: Array.isArray(plan?.unserved_ar) ? dedupeNearIdentical(plan.unserved_ar.map(String)) : [], unservedResultAr: Array.isArray(plan?.unserved_result_ar) ? dedupeNearIdentical(plan.unserved_result_ar.map(String)) : [],
     questionOptionsAr, stages, totalRows: total, totalRowsAr: countAr(total, itemNounOfPlan(plan)), headlineCountAr: headlineCountArOf(plan, total), countLinesAr: countLinesOf(plan),
     samples: plan ? samplesView(plan) : null, fileContentsAr: plan ? fileContentsAr(plan) : null, priceLineAr: plan ? priceLineAr(plan) : null, priceFacts: plan ? priceFactsOf(plan).facts : [], priceNoteAr: plan ? priceFactsOf(plan).noteAr : null, priceExplainAr: plan ? priceExplainOf(plan) : [], questionAr: phase === "question" ? mission.question_ar : null,
     queueLineAr: q.lineAr, queuePosition: q.position, steps, currentLineAr, delayAr, remainingAr,
@@ -797,7 +799,7 @@ export function guardViewText(v: CustomerMissionView, requestText = ""): Custome
   const answers = (a: ReadonlyArray<string> | undefined): string[] => list(a).filter((x) => x !== SOURCE_LABEL_FALLBACK_AR);
   return {
     ...v,
-    summaryAr: v.summaryAr !== null && v.summaryAr.trim() !== "" ? m(v.summaryAr) || NEUTRAL_HEADLINE_AR : nm(v.summaryAr), notesAr: list(v.notesAr), requestPartsAr: list(v.requestPartsAr), assumptionsAr: list(v.assumptionsAr), unservedAr: list(v.unservedAr), questionOptionsAr: answers(v.questionOptionsAr),
+    summaryAr: v.summaryAr !== null && v.summaryAr.trim() !== "" ? m(v.summaryAr) || NEUTRAL_HEADLINE_AR : nm(v.summaryAr), notesAr: list(v.notesAr), requestPartsAr: list(v.requestPartsAr), assumptionsAr: list(v.assumptionsAr), unservedAr: list(v.unservedAr), unservedResultAr: list(v.unservedResultAr), questionOptionsAr: answers(v.questionOptionsAr),
     stages: v.stages.map((s) => ({ ...s, titleAr: m(s.titleAr) || "مرحلة", noteAr: nm(s.noteAr) })),
     samples: v.samples ? { ...v.samples, stageTitleAr: m(v.samples.stageTitleAr) || "مرحلة", columns: v.samples.columns.map((c, i) => ({ ...c, titleAr: colTitle(c.titleAr, i) })) } : null,
     fileContentsAr: nm(v.fileContentsAr), priceLineAr: nm(v.priceLineAr), priceFacts: (v.priceFacts ?? []).map((f) => ({ labelAr: m(f.labelAr), valueAr: m(f.valueAr) })), priceNoteAr: nm(v.priceNoteAr), priceExplainAr: list(v.priceExplainAr), countLinesAr: list(v.countLinesAr), headlineCountAr: nm(v.headlineCountAr ?? null),

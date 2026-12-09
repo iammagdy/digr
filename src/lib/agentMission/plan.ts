@@ -1489,6 +1489,8 @@ const withArticle = (word: string): string => (word.startsWith("ال") ? word : 
 
 /** The sentence about a step the customer asked for and the plan leaves out, built here from the step and the reason, shown on the card before approval. */
 export const unservedStepLineAr = (u: UnservedStep): string => `لم تُضَف إلى الخطة خطوة «${u.what_ar}»: ${u.reason_ar.replace(/[.،\s]+$/, "")}. يمكنك اعتماد باقي الخطة كما هي، أو تعديل طلبك قبل الاعتماد.`;
+/** DT-20261209-partial-delivery-r2 (O4): the same step told AFTER the delivery, on the result card: what could not be brought and why, from the step's own two texts (the ones the plan card showed); no price, no choice. */
+export const unservedResultLineAr = (u: UnservedStep): string => `لم نتمكّن من جلب: «${u.what_ar}» — السبب: ${u.reason_ar.replace(/[.،\s]+$/, "")}.`;
 
 /**
  * THE ASSUMPTION LINES OF THE CARD. The language and the topic are rules for choosing the PARENTS and the top-level items; the items of a child stage (comments, replies, reviews, employees) are delivered as the source gives them. So in a plan with a child stage a line
@@ -1611,7 +1613,7 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
       return Array.isArray((plan.compiled as any)?.llm?.request_parts_ar) && (plan.compiled as any).llm.request_parts_ar.length > 0 ? { request_parts_ar: ((plan.compiled as any).llm.request_parts_ar as unknown[]).map(String).slice(0, 5) } : {};
     })(),
     ...(plan.quantity ? { quantity: { requested: plan.quantity.requested, target: plan.quantity.target, stage_key: plan.quantity.stage_key } } : {}),
-    ...(plan.unserved_steps && plan.unserved_steps.length > 0 ? { unserved_ar: plan.unserved_steps.map(unservedStepLineAr) } : {}),
+    ...(plan.unserved_steps && plan.unserved_steps.length > 0 ? { unserved_ar: plan.unserved_steps.map(unservedStepLineAr), unserved_result_ar: plan.unserved_steps.map(unservedResultLineAr) } : {}),
     stages: plan.stages.map((s) => {
       const columns = s.columns.filter((c) => !isInternalColumn(c));
       const epNoun = (endpointMetadataOverlay as Record<string, any>)[s.endpoint_id]?.item_noun_ar;

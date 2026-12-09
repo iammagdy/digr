@@ -677,6 +677,11 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       ) : null}
       {(finished || v.phase === "unserved") && !headlineAr && v.resultSummaryAr && v.resultSummaryAr !== v.endLineAr ? <p className="m-0 text-[13px] leading-[1.9] text-ink2" data-testid="agent-result-summary">{v.resultSummaryAr}</p> : null}
       {v.phase === "partial" && v.partialReasonAr ? <p className="m-0 text-[13px] leading-[1.9] text-ink2" data-testid="agent-partial-reason">{v.partialReasonAr}</p> : null}
+      {finished && (v.unservedResultAr?.length ?? 0) > 0 ? (
+        <div className="rounded-[12px] border border-ln2 bg-sf2 px-3 py-2" role="note" data-testid="agent-unserved-result">
+          <ul className="m-0 list-disc pe-4 text-[13px] leading-[1.75] text-ink">{v.unservedResultAr.map((a) => <li key={a}>{a}</li>)}</ul>
+        </div>
+      ) : null}
       {(v.phase === "unserved" || v.phase === "failed") && v.resultLinesAr.length > 0 ? (
         <div className="flex flex-col gap-1" data-testid="agent-result-lines">{v.resultLinesAr.map((line) => <MoneyLine key={line} border={false}>{line}</MoneyLine>)}</div>
       ) : null}

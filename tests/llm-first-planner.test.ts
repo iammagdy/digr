@@ -634,6 +634,13 @@ describe("DT-20261209-partial-delivery (D-0523): one part of the request is impo
     expect(cannot.ok && cannot.value.unavailable).toBeFalsy();
   });
 
+  it("R2 (O4, MUST-PASS 5): the unavailable part reaches the public plan's RESULT line too (the same what + reason the plan card shows), once", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: MISSING });
+    expect(r.kind).toBe("plan");
+    if (r.kind !== "plan") return;
+    expect(customerPlanView(r.plan).unserved_result_ar).toEqual(["لم نتمكّن من جلب: «قائمة متابعي الحساب» — السبب: المصدر لا ينشر هذه القائمة."]);
+  });
+
   // PR #797 fix push 1/1 (D-0257): live replay row c run 3 — the model planned a helper step (probed, answered nothing) AND listed the WHOLE request as unavailable; the customer was told the generic «no results now» instead of the true reason
   const WHOLE = [{ what_ar: "أسماء وأعمار وبلد كل شخص شاهد فيديوهات القناة", why_ar: "المنصة لا تعرض هويات من شاهدوا الفيديوهات ولا أعمارهم ولا بلدانهم لأحد، وهي بيانات خاصة." }];
   const FAILING = { probe: async () => ({ ok: false, call_id: "call_0001", http_status: 500, error: "x", refused: undefined } as never) };
