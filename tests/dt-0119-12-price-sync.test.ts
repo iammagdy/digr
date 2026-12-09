@@ -214,7 +214,9 @@ it("only the proven fixture rates change and all other catalog fields are retain
   ]);
   // DT-20261203-treg-ce-v2 (D-0427): the withdrawals change no rate, so the revision stays (no re-quote); the fixture-proven rate entries stay exactly the ones on disk
   const onDisk = JSON.parse(readFileSync(path.join(catalogDir, "price_sync.json"), "utf8")) as { revision: number; entries: Array<{ withdrawn?: true }> };
-  expect(file).toEqual({ revision: onDisk.revision, entries: onDisk.entries.filter((entry) => !entry.withdrawn) });
+  // DT-20261208-crawl4ai-fix: revision 3 comes from the declared web.crawl correction (catalog.ts), not from a sync: the fixture sync still rebuilds revision 2's entries, and only the revision moved
+  expect(onDisk.revision).toBe(3);
+  expect(file).toEqual({ revision: 2, entries: onDisk.entries.filter((entry) => !entry.withdrawn) });
 
   const rates = new Map(file.entries.map((entry) => [entry.id, entry.now?.usd]));
   const assertOnlyProvenPricesChanged = (catalog: TregCatalog) => {

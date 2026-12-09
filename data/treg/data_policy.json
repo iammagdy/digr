@@ -3,7 +3,7 @@
  "generatedBy": "scripts/treg/build-data-policy.mjs",
  "snapshot": {
   "file": "treg_catalog_sellable.json",
-  "sha256": "731d29a633bc8ddd10d80146a9a9b8007488e926aaaa98a1417dbfdcc2b7065b",
+  "sha256": "000bae2c8ecce9372b221af160b6dad19ba1685c672d90898620a50f50c29935",
   "endpoints": 3277,
   "writeActions": 276
  },

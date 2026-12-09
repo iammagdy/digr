@@ -25,7 +25,7 @@ import {
   isSellable,
 } from "../src/lib/treg/catalog";
 
-const EXPECTED_SNAPSHOT_SHA = "731d29a633bc8ddd10d80146a9a9b8007488e926aaaa98a1417dbfdcc2b7065b";
+const EXPECTED_SNAPSHOT_SHA = "000bae2c8ecce9372b221af160b6dad19ba1685c672d90898620a50f50c29935";
 const EXPECTED_WRITE_ACTIONS_SHA = "0570489d74ee86b4abc14e7e66764546cbb0eae924c63d2518823ed179754909";
 
 function makeSyntheticEndpoint(overrides: Record<string, unknown> = {}) {

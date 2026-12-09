@@ -29,7 +29,7 @@ describe("THE TREG DISCOVERY REPORT AGAINST THE REPOSITORY SNAPSHOT (read from d
     const added = catalog.endpoints.filter((e) => VALIDATED_ADDITIONS.byId.has(e.id)).map((e) => e.id).sort();
     expect(added).toEqual(VALIDATED_ADDITIONS.endpoints.map((e) => e.id).sort());
     expect(added).toHaveLength(4);
-    expect(catalog.endpoints.length).toBe(3276 + added.length);
+    expect(catalog.endpoints.length).toBe(3277 + added.length); // DT-20261208-crawl4ai-fix: the snapshot gained crawl4ai.web.crawl.status
     for (const id of REPORT) { const e = catalog.byId.get(id); expect(e, id).toBeDefined(); expect(e!.scope).not.toBe("own_account"); expect(catalog.writeIds.has(id), id).toBe(false); }
   });
   it("what the repository does with each: a hand-written card (verified, or catalog_only with 0 calls ever), a card DERIVED from the catalog, or a refusal WITH A REASON", () => {

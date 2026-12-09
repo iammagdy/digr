@@ -9,16 +9,16 @@ const sha = (file: string) => createHash("sha256").update(readFileSync(file)).di
 
 describe("the committed data files are the attached files, unchanged", () => {
   it("sizes and sha256", () => {
-    expect(statSync(SNAPSHOT).size).toBe(10_389_806);
-    expect(sha(SNAPSHOT)).toBe("5d8a125d5a563d892cfabceef2a21a0429191bba8017e2707d1bf626035315cc");
+    expect(statSync(SNAPSHOT).size).toBe(10_393_106); // DT-20261208-crawl4ai-fix: job_only async_config on 3 crawl4ai tools + crawl4ai.web.crawl.status
+    expect(sha(SNAPSHOT)).toBe("000bae2c8ecce9372b221af160b6dad19ba1685c672d90898620a50f50c29935");
     expect(statSync(WRITES).size).toBe(90_183);
     expect(sha(WRITES)).toBe("0570489d74ee86b4abc14e7e66764546cbb0eae924c63d2518823ed179754909");
   });
 
   it("the snapshot says what it is", () => {
     const head = JSON.parse(readFileSync(SNAPSHOT, "utf-8"));
-    expect(head.count).toBe(3276);
-    expect(head.endpoints).toHaveLength(3276);
+    expect(head.count).toBe(3277);
+    expect(head.endpoints).toHaveLength(3277);
     expect(head.excluded).toEqual({ own_account: 652, write: 29, paused: 12 });
     expect(head.source).toContain("describe pass 2026-10-27");
     expect(head.note).toContain("Field TYPES in examples can differ from live calls");
@@ -29,9 +29,9 @@ describe("the typed catalog (no network)", () => {
   const catalog = loadTregCatalog();
 
   it("loads once and keeps every endpoint, with unique ids and the write list apart", () => {
-    expect(catalog.count).toBe(3276 + 4);
-    expect(catalog.endpoints).toHaveLength(3276 + 4);
-    expect(catalog.byId.size).toBe(3276 + 4);
+    expect(catalog.count).toBe(3277 + 4);
+    expect(catalog.endpoints).toHaveLength(3277 + 4);
+    expect(catalog.byId.size).toBe(3277 + 4);
     expect(catalog.writeIds.size).toBe(276);
     expect(catalog.excluded).toEqual({ own_account: 652, write: 29, paused: 12 });
     expect(loadTregCatalog()).toBe(catalog);

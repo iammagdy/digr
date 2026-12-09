@@ -38,7 +38,7 @@ describe("stale cards that still depend on a withdrawn endpoint", () => {
   it("the fixture ids are what they claim: LIVE sellable, the two withdrawn ids withdrawn, revision unchanged", () => {
     expect(isSellable(LIVE, catalog)).toBe(true);
     for (const id of [WITHDRAWN, WITHDRAWN_FINDER]) { expect(isSellable(id, catalog), id).toBe(false); expect(catalog.withdrawnIds?.has(id), id).toBe(true); }
-    expect(CATALOG_PRICE_REV).toBe(2);
+    expect(CATALOG_PRICE_REV).toBe(3); // the withdrawals bumped nothing; revision 3 is the later web.crawl correction (DT-20261208-crawl4ai-fix)
   });
 
   it("F1 a mixed stale card (live + withdrawn stage) → plan_changed before any quote or reserve: 0 held, 0 charged, the existing re-plan message", async () => {
