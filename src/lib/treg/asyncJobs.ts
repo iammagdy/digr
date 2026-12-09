@@ -44,8 +44,12 @@ export function isJobOnlyEndpoint(catalog: TregCatalog, id: string): boolean {
 }
 
 /** The poll endpoints of the job-only sources: called only by the gateway inside a job, never admitted on their own. Other async polls are not in this set. */
+const pollIdsCache = new WeakMap<TregCatalog, Set<string>>();
 export function jobPollIdsOf(catalog: TregCatalog): Set<string> {
+  const hit = pollIdsCache.get(catalog);
+  if (hit) return hit;
   const ids = new Set<string>();
+  pollIdsCache.set(catalog, ids);
   for (const e of catalog.endpoints) {
     const cfg = jobConfigOf(e);
     if (cfg) ids.add(cfg.poll.endpoint);
@@ -73,7 +77,10 @@ export function usageUsdOf(body: unknown, cfg: Pick<JobConfig, "usage">): number
 
 /** The one-shot size of a job source: the most rows one call can give (the size input's bound), or null for a source with no size. */
 export function oneShotSizeOf(catalog: TregCatalog, id: string): number | null {
-  const cfg = jobConfigOf(catalog.byId.get(id));
+  return oneShotSizeOfEndpoint(catalog.byId.get(id));
+}
+export function oneShotSizeOfEndpoint(endpoint: Pick<CatalogEndpoint, "async_config"> | null | undefined): number | null {
+  const cfg = jobConfigOf(endpoint);
   return cfg?.size ? cfg.size.max : null;
 }
 
@@ -97,4 +104,13 @@ export function sealJobSize(endpoint: Pick<CatalogEndpoint, "async_config"> | nu
   if (!cfg?.size) return params;
   const asked = typeof count === "number" && Number.isFinite(count) && count >= 1 ? Math.floor(count) : cfg.size.max;
   return { ...params, [cfg.size.param]: Math.max(1, Math.min(cfg.size.max, asked)) };
+}
+
+/** The words every one-shot note carries (an edit replaces the earlier note by them). */
+export const ONE_SHOT_NOTE_MARK = "بحد أقصى في المرة الواحدة";
+
+/** The card's sentence for a count above a source's one-shot size: what was asked, what one call reads, and that only what is delivered is paid. */
+export function oneShotNoteAr(asked: number, cap: number, unitAr?: string): string {
+  const ar = (n: number) => String(n).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+  return `${unitAr ? `${unitAr}: ` : ""}طلبت ${ar(asked)}، والمصدر يقرأ ${ar(cap)} ${ONE_SHOT_NOTE_MARK}، فالخطة ${ar(cap)} وتدفع فقط مقابل ما يُسلَّم.`;
 }

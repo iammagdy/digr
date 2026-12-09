@@ -1,4 +1,5 @@
 import type { EngineSpec, PricedPlan } from "../../../src/lib/agentMission/plan";
+import { sealJobSize } from "../../../src/lib/treg/asyncJobs";
 import { proveMappedRows } from "../../../src/lib/agentMission/contract";
 import { CHILD_RAW_FILTER_KINDS, filterVerdict, findFilterFields, isEnabled, refitFilters, type StageFilter } from "../../../src/lib/agentMission/filters";
 import { alternativesOf, nameWords, sourceNameMatches, unresolvedSources } from "../../../src/lib/agentMission/namedSources";
@@ -202,6 +203,8 @@ export async function deriveEngineSpecsChecked(plan: PricedPlan, deps: DeriveDep
       // a source with no next page and a flat price per call is asked for everything its limit allows (a lower limit only makes the one answer smaller)
       const lifted = stage.parent_key === null && !sources ? liftedVolume(endpoint, params) : null;
       if (lifted) params[lifted.param] = lifted.to;
+      // DT-20261208-crawl4ai-fix P0-2/P0-4: a job-only source's run reads exactly the count the plan approved (its sealed size input, at most its one-shot size)
+      Object.assign(params, sealJobSize(endpoint, params, stage.planned_rows));
       const window = stage.parent_key === null && !sources ? dateWindowOf(endpoint, params) : null;
       specs.set(stage.key, { endpoint_id: stage.endpoint_id, params, cursor_param: cursorParam, map_code: mapCode, map_file_id: callId, parent_binding: binding, ...(proof.idField !== "id" ? { id_field: proof.idField } : {}), ...(window ? { window } : {}), ...(sources ? { sources } : {}), ...(sources && listing ? { source_listing: true } : {}), ...(builtBy ? { built_by: builtBy } : {}), ...(stageGaps.length > 0 ? { gaps: stageGaps } : {}) });
       if (stageGaps.length > 0) gapsOut.set(stage.key, stageGaps);

@@ -250,6 +250,8 @@ export interface PricedStage extends ProposedStage {
   recovery_conditions?: { call_id: string; applied: string[]; waived: string[] };
   /** Rows the stage will collect at most (the agent's estimate, checked against its parent). */
   planned_rows: number;
+  /** DT-20261208-crawl4ai-fix P0-4: the count the customer asked when it is above what the stage's source can read in one call (its one-shot size); `planned_rows` is that size and the card says so. */
+  requested_rows?: number;
   /** Measured cost per row of this stage, USD (internal). */
   measured_cost_per_row_usd: number;
   measured_from_calls: string[];

@@ -235,6 +235,7 @@ import { foldArabicIndicDigits, foldSeparatorMarks, isArabicComma, trimEdges } f
 import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
 import { knownItemNoun } from "../../../src/lib/agentMission/itemNoun";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../../../src/lib/agentMission/quantity";
+import { oneShotNoteAr, oneShotSizeOfEndpoint, sealJobSize } from "../../../src/lib/treg/asyncJobs";
 export { impersonalAr };
 
 /** What the card says in place of the name of a source the customer did not write (DT-20261118-09 S2: «خرائط جوجل», «لينكدإن» reached the card of a customer who had named no source). */
@@ -2514,6 +2515,8 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
     refusedEndpoints?: Set<string>,
   ): Promise<Probed | null> => {
     const reviewed = missionPageOf(option.endpoint.id);
+    // DT-20261208-crawl4ai-fix P0-2: a job-only source is sampled at the size the step asks (1 to its one-shot size): the sample, the quote and the run read the same crawl
+    params = sealJobSize(option.endpoint, params, step.count?.total ?? null);
     budget.left -= 1;
     const r = await callProbeWithTimeout(deps.probe, option.endpoint.id, params, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
     const rAny = r as { call_ids?: string[] };
@@ -2551,7 +2554,8 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
             maxTokens: 1000,
           });
           const rew = answer?.input;
-          const rewrittenParams = isObj(rew) && isObj((rew as any).rewritten_params) ? ((rew as any).rewritten_params as Record<string, unknown>) : null;
+          const rewrittenRaw = isObj(rew) && isObj((rew as any).rewritten_params) ? ((rew as any).rewritten_params as Record<string, unknown>) : null;
+          const rewrittenParams = rewrittenRaw ? sealJobSize(option.endpoint, rewrittenRaw, step.count?.total ?? null) : null;
           if (rewrittenParams && Object.keys(rewrittenParams).length > 0 && JSON.stringify(rewrittenParams) !== JSON.stringify(params)) {
             deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} retry_rewritten: ${JSON.stringify(rewrittenParams)}`);
             budget.left -= 1;
@@ -3795,6 +3799,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       }
     }
     planned = Math.max(1, Math.min(MAX_STEP_ITEMS, Math.floor(planned)));
+    // DT-20261208-crawl4ai-fix P0-4: a job-only source reads at most its one-shot size in one call (no next page): the plan promises that many, and the count the customer asked is kept and said before approval
+    const oneShot = oneShotSizeOfEndpoint(b.option.endpoint);
+    const requestedRows = oneShot !== null && planned > oneShot ? planned : undefined;
+    if (requestedRows !== undefined && oneShot !== null) {
+      planned = oneShot;
+      notes.push(oneShotNoteAr(requestedRows, oneShot, stageUnitAr));
+    }
     plannedOf.set(s.key, planned);
     // THE REAL SAMPLE IS SMALL (live X, 15 Nov 2026: the account's precise searches gave 0 and 2 for a request of 400): said before approval, with the honest consequence; the customer pays only for what is delivered
     if (!s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
@@ -3846,7 +3857,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const stageObject = {
       key: s.key, title_ar: s.title_ar, endpoint_id: b.option.endpoint.id, capability: s.capability,
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
-      expected_rows: planned, planned_rows: planned, parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
+      expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: b.sampleRows.slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
       yield_share: 1, review_share: 0,

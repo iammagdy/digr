@@ -83,7 +83,8 @@ export async function callTregWithAsync(
   const endpoint = deps.catalog.byId.get(endpointId);
   const cfg = endpoint?.async_config as AsyncConfig | undefined | null;
 
-  if (!res.ok || !cfg?.poll?.endpoint || !cfg.poll.param?.name) {
+  // a JOB-ONLY source (DT-20261208-crawl4ai-fix) was already run to its end inside the gateway's one call: its answer is final, never polled again
+  if (!res.ok || !cfg?.poll?.endpoint || !cfg.poll.param?.name || (cfg as { job_only?: unknown }).job_only === true) {
     return res;
   }
 
