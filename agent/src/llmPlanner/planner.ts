@@ -388,7 +388,7 @@ export function unavailableDisclosure(u: Pick<Understanding, "unavailable">, sai
 export function noServedReasonAr(u: Pick<Understanding, "unavailable">, said: ReadonlyArray<string>, generic: string): string {
   const told = unavailableDisclosure(u, said);
   if (told.length === 0) return generic;
-  return told.map((x) => `«${x.what_ar}»: ${x.reason_ar.replace(/[.،\s]+$/u, "")}`).join("؛ ") + ".";
+  return told.map((x) => `«${x.what_ar}»: ${x.reason_ar.replace(/[\p{Po}\s]+$/u, "")}`).join("؛ ") + ".";
 }
 
 /** What code checks in the model's understanding: catalog names, keys, parents, numbers. The error text goes back to the model once. */
