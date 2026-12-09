@@ -32,6 +32,8 @@ export function mappedFieldsOf(mappedKeys: ReadonlyArray<string>, shape: Pick<St
     columnKeys: [],
     textColumns: shape.textColumns?.filter((k) => mapped.has(k)),
     columnTitles: Object.fromEntries(shape.columns.filter((c) => mapped.has(c.key)).map((c) => [c.key, c.title_ar])),
+    // DT-20261209-x-replies: only the model-first recipe mapper reads the mapper's `x_is_reply`; the legacy validator and the engine refit keep the old default (their price is measured from it)
+    prefixedReplyFlag: true,
   });
 }
 

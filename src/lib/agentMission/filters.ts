@@ -295,6 +295,12 @@ const ENTITY_KEY = /(^|_)(website|website_url|url|domain|site|name|company_name|
 const LANG_KEY = /^(lang|language|lang_code|language_code)$/i;
 
 const pick = (keys: ReadonlyArray<string>, re: RegExp): string | null => keys.find((k) => re.test(k)) ?? null;
+/** The prefix the planner's field mapper puts on the key of every EXTRA column it mints (`checkFieldMap` in llmPlanner/planner.ts: `x_${key}`): a reply flag the model maps as an extra («is_reply») reaches the filters as `x_is_reply`. */
+export const EXTRA_KEY_PREFIX = "x_";
+/** DT-20261209-x-replies: the boolean-shaped reply flags only (an «is …» key: the value says yes or no). A prefixed key is read as a flag ONLY when what follows the prefix is one of these; a prefixed id or counter («x_in_reply_to_id», «x_reply_total_cnt», «x_parent_comment_count») is never a flag: a root post's id is null and its reply's is not, so reading it as a flag would drop the whole thread. */
+const BOOLEAN_REPLY_FLAG_KEY = /^(is_?reply|isreply|is_comment_reply)$/i;
+/** Like `pick`, and (when `prefixed` is on) a key that carries the mapper's extra prefix is also read WITHOUT it, but only when the rest is a boolean-shaped reply flag. The exact key always wins. */
+const pickReplyFlag = (keys: ReadonlyArray<string>, prefixed: boolean): string | null => pick(keys, REPLY_FLAG_KEY) ?? (prefixed ? keys.find((k) => k.startsWith(EXTRA_KEY_PREFIX) && BOOLEAN_REPLY_FLAG_KEY.test(k.slice(EXTRA_KEY_PREFIX.length))) ?? null : null);
 
 export interface FilterFields { text: string | null; date: string | null; account: string | null; /** Every mapped field that names the author (handle and display names). */ accountFields: string[]; place: string | null; /** Every mapped field that can carry evidence of a place: a location text, a website, a phone. */ placeFields: string[]; replyFlag: string | null; repostFlag: string | null; lang: string | null; /** Every mapped field that can say what a company is: its website, name, description, type. */ entityFields: string[]; /** Every mapped field that can prove a video or an image (a video field, a type field, a link). */ mediaFields: Record<MediaKind, string[]> }
 
@@ -302,7 +308,7 @@ export interface FilterFields { text: string | null; date: string | null; accoun
  * The mapped fields the checks can read, found by CODE from what the mapping really gives (the keys of the mapped items, the stage's columns, the relevance rule's text columns). Never the model's guess.
  * `mappedKeys` is the union of the keys of the items of the measured page (the proof's rows); with none, the columns' keys stand in.
  */
-export function findFilterFields(input: { mappedKeys: ReadonlyArray<string>; columnKeys: ReadonlyArray<string>; textColumns?: ReadonlyArray<string>; columnTitles?: Readonly<Record<string, string>> }): FilterFields {
+export function findFilterFields(input: { mappedKeys: ReadonlyArray<string>; columnKeys: ReadonlyArray<string>; textColumns?: ReadonlyArray<string>; columnTitles?: Readonly<Record<string, string>>; /** DT-20261209-x-replies: OPT-IN, used only by the model-first recipe mapper (`mappedFieldsOf`): also read the mapper's `x_`-prefixed boolean reply flag. Off for every other caller (the legacy validator, the engine-spec refit): their result, and the price measured from it, is unchanged. */ prefixedReplyFlag?: boolean }): FilterFields {
   const keys = [...new Set([...input.mappedKeys, ...input.columnKeys])];
   const titleOf = (k: string) => input.columnTitles?.[k] ?? "";
   const byTitle = (re: RegExp): string | null => keys.find((k) => re.test(titleOf(k))) ?? null;
@@ -313,7 +319,7 @@ export function findFilterFields(input: { mappedKeys: ReadonlyArray<string>; col
     accountFields: [...new Set([...keys.filter((k) => ACCOUNT_KEY.test(k) || AUTHOR_NAME_KEY.test(k)), ...keys.filter((k) => /^(?:القناة|الحساب|الصفحة|الناشر|المصدر|الكاتب|اسم المستخدم)$/.test(titleOf(k)))])],
     place: pick(keys, PLACE_KEY) ?? byTitle(/مكان|موقع|مدينة|دولة|عنوان/),
     placeFields: [...new Set([...keys.filter((k) => isPlaceEvidenceKey(k)), ...keys.filter((k) => /مكان|موقع|مدينة|دولة|عنوان|بلد/.test(titleOf(k)))])],
-    replyFlag: pick(keys, REPLY_FLAG_KEY) ?? byTitle(/هل هي رد|هل هو رد/),
+    replyFlag: pickReplyFlag(keys, input.prefixedReplyFlag === true) ?? byTitle(/هل هي رد|هل هو رد/),
     repostFlag: pick(keys, REPOST_FLAG_KEY),
     lang: pick(keys, LANG_KEY),
     mediaFields: { video: mediaFieldsOf([...keys, ...keys.filter((k) => /فيديو|ريل|مقطع/.test(titleOf(k)))], "video"), image: mediaFieldsOf(keys, "image") },
