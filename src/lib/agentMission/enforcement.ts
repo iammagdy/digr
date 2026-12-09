@@ -17,6 +17,8 @@ export interface StageShape {
   columns: ReadonlyArray<{ key: string; title_ar: string }>;
   textColumns?: ReadonlyArray<string>;
   isChild: boolean;
+  /** DT-20261209-x-replies fix 1: `false` only to rebuild the reply binding main gave (the mapper's prefixed flag not read), for the edit's yield read (stageConstraints.ts `yield_filter`). Absent: read. */
+  prefixedReplyFlag?: false;
 }
 
 const LEVEL_RANK: Record<Level, number> = { none: 0, partial: 1, full: 2 };
@@ -25,13 +27,15 @@ const LEVEL_RANK: Record<Level, number> = { none: 0, partial: 1, full: 2 };
  * D-0502 fix 1 (HoCR G1 r2 item 1): THE FIELDS ONE RECIPE REALLY MAPS. Only the keys the recipe's mapping gives can be evidence; the stage's card columns never add a key
  * (a column the primary recipe fills says nothing about a fallback). Column titles only LABEL keys the recipe maps (a mapped key titled «هل هو رد» is the reply flag).
  */
-export function mappedFieldsOf(mappedKeys: ReadonlyArray<string>, shape: Pick<StageShape, "columns" | "textColumns">) {
+export function mappedFieldsOf(mappedKeys: ReadonlyArray<string>, shape: Pick<StageShape, "columns" | "textColumns" | "prefixedReplyFlag">) {
   const mapped = new Set(mappedKeys);
   return findFilterFields({
     mappedKeys,
     columnKeys: [],
     textColumns: shape.textColumns?.filter((k) => mapped.has(k)),
     columnTitles: Object.fromEntries(shape.columns.filter((c) => mapped.has(c.key)).map((c) => [c.key, c.title_ar])),
+    // DT-20261209-x-replies: only the model-first recipe mapper reads the mapper's `x_is_reply`; the legacy validator and the engine refit keep the old default (their price is measured from it)
+    prefixedReplyFlag: shape.prefixedReplyFlag !== false,
   });
 }
 

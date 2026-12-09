@@ -1,7 +1,7 @@
 import { toArabicDigits } from "../arabicDigits";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_PEOPLE_PAGES_MAX, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX } from "./constants";
 import { textKeyOf } from "./contract";
-import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, type FilterKind } from "./filters";
+import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, yieldReadOf, type FilterKind } from "./filters";
 import { countAr, itemNounOf, itemNounOfPlan, type ItemNoun } from "./itemNoun";
 import { editedHeadlineAr, entityStagesOfPriced } from "./entityCount";
 import { PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, applyPaidSourcesSide, cheaperPaidSourcesDefault, lockedColumnKeys, pendingPaidStages, stagePriceInputs, targetStageKey, type PlanColumn, type PricedPlan, type PricedStage } from "./plan";
@@ -319,7 +319,7 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
     if (!mapped || mapped.length === 0) continue;
     const enabled = (s.filters ?? []).filter(isEnabled);
     const textKey = textKeyOf(s, Object.keys(mapped[0] ?? {}));
-    const passing = mapped.filter((r) => filterVerdict(enabled, r, { textKey, now }) === null);
+    const passing = mapped.filter((r) => filterVerdict(enabled.flatMap(yieldReadOf), r, { textKey, now }) === null);
     const { counts } = classifyRows(s.relevance, passing);
     s.sample_examined = mapped.length;
     s.sample_matching = counts.match;
