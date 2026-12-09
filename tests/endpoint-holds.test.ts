@@ -10,12 +10,14 @@ const HELD_IDS = [
   "crawl4ai.tiktok-shop.product.detail",
 ] as const;
 
-describe("DT-20261208-crawl4ai-fix F3: data-driven endpoint holds", () => {
-  it.each(HELD_IDS)("1) %s is blocked by B6_held_contract, policy_blocked, and not listable", (id) => {
-    expect(categoryOf(id)).toBe("blocked");
-    expect(policyRuleOf(id)).toBe("B6_held_contract");
-    expect(blockedEndpointReason(id)).toBe("policy_blocked");
-    expect(isListableOnServices(id)).toBe(false);
+describe("DT-20261208-crawl4ai-fix: data-driven endpoint holds (F3 hold, released by F1+F2)", () => {
+  it.each(HELD_IDS)("1) %s is released: the hold list is empty and the tool is public again", (id) => {
+    const holds = JSON.parse(readFileSync("data/treg/endpoint_holds.json", "utf8")) as { holds: Record<string, unknown> };
+    expect(holds.holds).toEqual({});
+    expect(categoryOf(id)).toBe("public");
+    expect(policyRuleOf(id)).toBeNull();
+    expect(blockedEndpointReason(id)).toBeNull();
+    expect(isListableOnServices(id)).toBe(true);
   });
 
   it("2) every id in data/treg/endpoint_holds.json exists in data/treg/treg_catalog_sellable.json", () => {
@@ -27,12 +29,12 @@ describe("DT-20261208-crawl4ai-fix F3: data-driven endpoint holds", () => {
     }
   });
 
-  it("4) every other endpoint keeps its origin/main category (only the 3 held ids changed)", () => {
+  it("4) every other endpoint keeps its origin/main category (only the 3 released ids and the new status poll differ)", () => {
     const policy = JSON.parse(readFileSync("data/treg/data_policy.json", "utf8")) as { endpoints: Record<string, string> };
-    const heldSet = new Set<string>(HELD_IDS);
-    for (const id of HELD_IDS) expect(policy.endpoints[id]).toBe("blocked");
+    const changed = new Set<string>([...HELD_IDS, "crawl4ai.web.crawl.status"]);
+    for (const id of changed) expect(policy.endpoints[id]).toBe("public");
     const rest = Object.entries(policy.endpoints)
-      .filter(([k]) => !heldSet.has(k))
+      .filter(([k]) => !changed.has(k))
       .sort((a, b) => a[0].localeCompare(b[0]));
     const restHash = createHash("sha256").update(JSON.stringify(rest)).digest("hex");
     expect(restHash).toBe("b078113bda29d292afcc0dc538df28cc758f44d99fa488daa58c343a2bc2ca9d");
@@ -45,10 +47,16 @@ describe("DT-20261208-crawl4ai-fix F3: data-driven endpoint holds", () => {
     }
   });
 
-  it("6) cost/price/catalog files remain byte-identical to origin/main", () => {
+  it("6) the wallet estimates are byte-identical to origin/main; price_sync.json changed only its revision (2 -> 3)", () => {
     const sha = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
-    expect(sha("data/treg/treg_catalog_sellable.json")).toBe("5d8a125d5a563d892cfabceef2a21a0429191bba8017e2707d1bf626035315cc");
-    expect(sha("data/treg/price_sync.json")).toBe("210192fae6574b411caa187ebd6e3efc993a4ba1cb33663403a8baeed7ea936b");
     expect(sha("data/treg/wallet_estimate_costs.json")).toBe("54fe168a3258df5096310e827af53b2fa60a395f74d034d1f983ce70667fea6c");
+    const sync = readFileSync("data/treg/price_sync.json", "utf8");
+    expect(createHash("sha256").update(sync.replace('"revision": 3', '"revision": 2')).digest("hex")).toBe("210192fae6574b411caa187ebd6e3efc993a4ba1cb33663403a8baeed7ea936b");
+  });
+
+  it("7) the policy generator holds nothing, and does not stop, when the holds file is missing (#796 review P2)", async () => {
+    const mod = (await import("../scripts/treg/build-data-policy.mjs")) as { readHeldIds: (file?: string) => Set<string> };
+    expect(mod.readHeldIds("/nonexistent/endpoint_holds.json").size).toBe(0);
+    expect(mod.readHeldIds().size).toBe(0);
   });
 });

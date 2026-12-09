@@ -32,6 +32,11 @@ export interface TregCallOptions {
   testScenario?: string;
   /** Give up on this one call after this long, so a slow source cannot outlast the worker's own time limit. */
   timeoutMs?: number;
+  /**
+   * DT-20261208-crawl4ai-fix P0-4: an ABSOLUTE wall-clock deadline (epoch ms) for this call and every internal retry of it (a job's submit and polls). No request starts, and no Retry-After wait is taken, that would end past it,
+   * and each request's own time limit is clipped to what is left. Absent: unchanged behaviour.
+   */
+  deadlineAt?: number;
   /** The catalog's own scope of the endpoint when the caller knows it («own_account» is never called). */
   endpointScope?: string | null;
   /** The job's USD budget, asked BEFORE this call (and before every retry): a call that would pass it is not made. */
@@ -55,6 +60,16 @@ export interface TregCallOptions {
   skipControlProbe?: boolean;
   /** Circuit breaker instance to record to or query. */
   circuitBreaker?: EndpointCircuitBreaker;
+}
+
+/** DT-20261208-crawl4ai-fix P0-4: no request is started with less than this left before a caller's absolute deadline. */
+export const DEADLINE_MIN_REQUEST_MS = 1_000;
+/** One request's time limit: the caller's per-request limit, clipped to what is left before its absolute deadline (at least 1 ms; undefined when neither is set). */
+export function requestTimeoutOf(timeoutMs: number | undefined, deadlineAt: number | undefined, now: number = Date.now()): number | undefined {
+  const own = timeoutMs && timeoutMs > 0 ? timeoutMs : undefined;
+  if (deadlineAt === undefined) return own;
+  const left = Math.max(1, deadlineAt - now);
+  return own === undefined ? left : Math.min(own, left);
 }
 
 interface FundedTransportBinding {
@@ -668,16 +683,17 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
         headers,
         body: requestBody,
         ...(role ? { redirect: "error" as const } : {}),
-        signal:
-          options.timeoutMs && options.timeoutMs > 0 && typeof AbortSignal !== "undefined" && AbortSignal.timeout
-            ? AbortSignal.timeout(options.timeoutMs)
-            : undefined,
+        signal: (() => {
+          const ms = requestTimeoutOf(options.timeoutMs, options.deadlineAt);
+          return ms && ms > 0 && typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
+        })(),
       });
 
       // HTTP 429 with Retry-After (delay and retry once if <= 10 seconds)
       if (!role && response.status === 429 && !retried429) {
         const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
-        if (retryAfter !== null && retryAfter <= 10) {
+        // P0-4: a retry that could only start (or finish its wait) past the caller's absolute deadline is not taken: the 429 stands
+        if (retryAfter !== null && retryAfter <= 10 && !(options.deadlineAt !== undefined && Date.now() + Math.max(50, retryAfter * 1000) + DEADLINE_MIN_REQUEST_MS > options.deadlineAt)) {
           if (stepKey && options.callBudget) {
             const attemptsMap = getStepAttempts(options.callBudget);
             if ((attemptsMap.get(stepKey) ?? 0) >= 4) {
@@ -705,6 +721,8 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
           }
           retried429 = true;
           await sleepFn(Math.max(50, retryAfter * 1000));
+          // the clock is read again after the wait: a late wake never sends past the deadline
+          if (options.deadlineAt !== undefined && Date.now() + DEADLINE_MIN_REQUEST_MS > options.deadlineAt) break;
           continue;
         }
       }

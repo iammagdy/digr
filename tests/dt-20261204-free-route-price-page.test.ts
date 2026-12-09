@@ -97,7 +97,9 @@ describe("P1: every route of every non-listed row: the page's replay is the real
       if (isFreeRow(eps)) continue;
       for (const e of rank(eps)) {
         let planner1: ReturnType<typeof replay>, t1: ReturnType<typeof replay>, t100: ReturnType<typeof replay>;
-        try { planner1 = replay(e, 1, 1, false); t1 = replay(e, 1, pageRows(e), false); t100 = replay(e, 100, pageRows(e), false); } catch { expect(() => routeReplay(e, catalog), `${key} ${e.id}`).toThrow(); continue; }
+        // DT-20261208-crawl4ai-fix: the plan of a job-only source is capped at its one-shot size (tested in crawl4ai-jobs-plan); the page's rate arithmetic is replayed without that cap
+        const priced = (e.async_config as { job_only?: unknown } | null)?.job_only === true ? ({ ...e, async_config: null } as CatalogEndpoint) : e;
+        try { planner1 = replay(priced, 1, 1, false); t1 = replay(priced, 1, pageRows(e), false); t100 = replay(priced, 100, pageRows(e), false); } catch { expect(() => routeReplay(e, catalog), `${key} ${e.id}`).toThrow(); continue; }
         const mine = routeReplay(e, catalog);
         routes++;
         expect(mine.n, `${key} ${e.id} N`).toBe(planner1.max);
@@ -106,7 +108,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
         expect(routePageRows(e), `${key} ${e.id} page rows`).toBe(pageRows(e));
       }
     }
-    expect(routes).toBe(2396); // DT-20261208-crawl4ai-fix F3: 3 held crawl4ai ids are blocked (data/treg/endpoint_holds.json)
+    expect(routes).toBe(2399); // DT-20261208-crawl4ai-fix: the 3 crawl4ai job tools are released again (holds empty); their status poll is not a route
   });
   it("the page-size definition is the gateway's: one shared name list, the same default", () => {
     expect(PAGE_DEFAULT_ROWS).toBe(GATEWAY_DEFAULT_PAGE_ROWS);

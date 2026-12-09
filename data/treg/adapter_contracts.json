@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "total": 3276,
+  "total": 3277,
   "generated_at": "2026-11-23T15:40:48.018Z",
   "endpoints": [
     {
@@ -359633,6 +359633,70 @@
       "needs_session": false,
       "schema_fingerprint": "3e8b860b6c32dc75b859f3d59c56dfcc0410bacdc623eb3d0d90f36d8720efb0",
       "drifted": false
+    },
+    {
+      "endpoint_id": "crawl4ai.web.crawl.status",
+      "provider": "crawl4ai",
+      "platform_family": "web",
+      "category": "SEO/AEO",
+      "capability": "web.crawl.status",
+      "contract_status": "partial",
+      "inputs_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "in": "path",
+            "required": true,
+            "minimum": null,
+            "maximum": null,
+            "default": null,
+            "enum": null,
+            "note": null
+          },
+          "results_limit": {
+            "type": "integer",
+            "in": "query",
+            "required": false,
+            "minimum": 1,
+            "maximum": 500,
+            "default": null,
+            "enum": null,
+            "note": "the most pages returned in this answer"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "outputs_schema": {
+        "list_path": "results",
+        "cursor_path": null,
+        "item_fields": null,
+        "example_response_trimmed": null
+      },
+      "pagination": {
+        "style": null,
+        "page_size_param": null,
+        "max_page_size": null,
+        "cursor_param": null,
+        "cursor_path": null,
+        "automated_paging_ready": false
+      },
+      "query_syntax": null,
+      "needs_session": false,
+      "schema_fingerprint": "3e8b860b6c32dc75b859f3d59c56dfcc0410bacdc623eb3d0d90f36d8720efb0",
+      "drifted": false,
+      "cost": {
+        "unit": "call",
+        "usd": 0,
+        "credits": null,
+        "currency": "USD"
+      },
+      "observed": {
+        "ok_rate": 0.9996,
+        "samples": 5415
+      }
     }
   ]
 }

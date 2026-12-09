@@ -106,7 +106,7 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
   // -----------------------------------------------------------------------------------------
   // Scenario 5 & Universal Schema Validity
   // -----------------------------------------------------------------------------------------
-  it("Scenario 5: All 3,276 generated contracts parse successfully against the Zod AdapterContractSchema without throwing errors", () => {
+  it("Scenario 5: All 3,277 generated contracts parse successfully against the Zod AdapterContractSchema without throwing errors", () => {
     expect(existsSync(contractsPath)).toBe(true);
     const contracts = loadAdapterContracts(contractsPath);
 
@@ -118,8 +118,8 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
       (c) => c.capability_tags && c.capability_tags.length > 0
     );
 
-    // 1. TREG contracts equal the TREG sellable count (3,276)
-    expect(tregContracts.length).toBe(3276);
+    // 1. TREG contracts equal the TREG sellable count (3,277)
+    expect(tregContracts.length).toBe(3277);
 
     // 2. Separately assert every Firecrawl/Context.dev operation supported by adapters has exactly one contract (9 today)
     expect(multiProviderContracts.length).toBe(9);
@@ -138,8 +138,8 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
     expect(multiEndpointIds.sort()).toEqual(expectedMultiOperations.sort());
     expect(new Set(multiEndpointIds).size).toBe(9);
 
-    // Total contracts in memory: 3,276 + 9 = 3,285
-    expect(contracts.length).toBe(3285);
+    // Total contracts in memory: 3,277 + 9 = 3,286 (DT-20261208-crawl4ai-fix: + crawl4ai.web.crawl.status)
+    expect(contracts.length).toBe(3286);
 
     for (const contract of contracts) {
       const parsed = AdapterContractSchema.safeParse(contract);

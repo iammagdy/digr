@@ -1,4 +1,5 @@
 import { buildAsk, channelNamesOf, type Ask } from "../../src/lib/agentMission/foundation/ask";
+import { isJobOnlyEndpoint } from "../../src/lib/treg/asyncJobs";
 import { CLARIFY_QUESTION_AR } from "../../src/lib/agentMission/semantic/conditions";
 import { isOccurrenceAnswer, isRecurringEvent, occurrenceChoiceOf, OCCURRENCE_OPTIONS_AR, OCCURRENCE_QUESTION_AR, OCCURRENCE_YEAR_QUESTION_AR, type Occurrence } from "../../src/lib/agentMission/foundation/occurrence";
 import { checkChannelsAgainstWords } from "../../src/lib/agentMission/foundation/understand";
@@ -344,10 +345,13 @@ async function planInner(deps: CompiledPlanningDeps, cost: { usd: number }, seen
       // P0 (15 Nov 2026): a recorded EMPTY page is a page too (msn_cd5f32adadefb9bb971f paid the same empty cursor page twice, once per planning run)
       if ((row.phase ?? "planning") !== "planning" || (row.status !== "ok" && row.status !== "empty") || row.endpoint_id !== endpointId || recorded.has(row.id) || !sameInputs(row.params_digest ?? {}, params)) continue;
       const callId = String(row.id).split(":").pop()!;
-      const saved = await deps.store.getFile(deps.mission.id, RAW_PATH(callId));
+      // a saved page that cannot be read (a storage error) is not reused: the source is read again through the gateway
+      const saved = await deps.store.getFile(deps.mission.id, RAW_PATH(callId)).catch(() => null);
       let page: unknown = null;
       try { page = saved === null ? null : JSON.parse(saved); } catch { page = null; }
       if (page === null) continue;
+      // DT-20261208-crawl4ai-fix P0-1: a job-only source's saved page is reused only when it is the job's validated results array
+      if (isJobOnlyEndpoint(deps.catalog, endpointId) && !Array.isArray(page)) continue;
       recorded.add(row.id);
       const endpoint = deps.catalog.byId.get(endpointId);
       const reading = endpoint ? buildShapeDigest(page, endpoint as never).reading : null;

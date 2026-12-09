@@ -1,0 +1,137 @@
+import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
+import { classifyTregCharge } from "../../src/lib/server/tregCharge";
+import { getPath } from "../../src/lib/treg/shapeReader";
+import { JOB_MAX_AGE_S, jobDeadlineMsOf, jobIdOf, usageUsdOf, type JobConfig } from "../../src/lib/treg/asyncJobs";
+
+/**
+ * ONE JOB, ONE PAID CALL (DT-20261208-crawl4ai-fix, D-0527 P0-1/P0-3/M12). A job-only source (src/lib/treg/asyncJobs.ts) answers its submit with a job id; this runs the submit, polls the job's
+ * status endpoint straight on the transport (a poll is never an admitted call: no call row, no raw file, no second booking) and returns ONE result for the gateway to settle once:
+ *   - a finished job with a `results` array: ok, the array is the data;
+ *   - anything else (no job id, a refused or unreadable poll, a failed, cancelled, truncated or unusable result, the deadline): a typed failure with no data.
+ * THE CHARGE (TREG, docs 2026-12-09: the submit header is a HOLD, the finished job's `usage.cost` is its TOTAL cost settled against that hold, a poll is free):
+ *   - usage.cost present on the terminal answer: that, once (the headers are never added to it);
+ *   - no usage, every header known: the sum of the headers (the case where TREG reports the charge per answer);
+ *   - otherwise (the deadline, a cut request, a job that may still run): UNKNOWN (null), and the gateway keeps the whole reservation booked.
+ */
+export interface JobClock {
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+}
+
+export const JOB_MAX_POLLS = 30;
+export const JOB_DEFAULT_MAX_AGE_S = JOB_MAX_AGE_S;
+/** No poll is sent with less than this left before the deadline. */
+export const JOB_MIN_POLL_WINDOW_MS = 1_000;
+
+export type JobFailure = "job_id_missing" | "poll_refused" | "job_failed" | "job_truncated" | "job_unusable" | "job_timeout";
+
+export interface JobRun {
+  /** The answer the gateway records: the submit's own when it was not ok; else a finished job (data = the results array) or a typed failure (data null). */
+  result: TregCallResult;
+  /** The job's charge (USD) when it is known; null when it is not. Undefined when no job started (a refused submit: its own charge stands). */
+  chargeUsd?: number | null;
+  failure?: JobFailure;
+  polls: number;
+}
+
+const realClock: JobClock = { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now: () => Date.now() };
+
+function failed(base: TregCallResult, failure: JobFailure, httpStatus: number, message: string): TregCallResult {
+  return { ...base, ok: false, httpStatus, data: null, error: failure, errorDetails: message, detail: message, isRouteMaxCost: false, isPlatformBalanceLow: false };
+}
+
+export async function runTregJob(input: {
+  cfg: JobConfig;
+  /** The transport (the gateway's own `call`). */
+  call: (wire: TregCallOptions) => Promise<TregCallResult>;
+  /** The submit, exactly as the gateway built it (header, idempotency key, token). */
+  wire: TregCallOptions;
+  /** The poll endpoint's scope (the transport checks it like any other). */
+  pollScope?: string | null;
+  /** Per-request transport time limit (the gateway's). */
+  requestTimeoutMs: number;
+  clock?: JobClock;
+}): Promise<JobRun> {
+  const { cfg, call, wire } = input;
+  const clock = input.clock ?? realClock;
+  // P0-3/P0-4 (Gate 2): ONE deadline covers the submit and every poll; the transport gets it as an absolute wall-clock time, so none of its own retries can pass it
+  const started = clock.now();
+  const deadline = started + jobDeadlineMsOf(cfg);
+  const wallDeadline = (): number => Date.now() + Math.max(0, deadline - clock.now());
+  const submit = await call({ ...wire, timeoutMs: Math.max(1, Math.min(wire.timeoutMs ?? input.requestTimeoutMs, deadline - clock.now())), deadlineAt: wallDeadline() });
+  // a refused submit: its status and charge stand, its raw error body is never passed on as data
+  if (!submit.ok) return { result: { ...submit, data: null }, polls: 0 };
+
+  const charges = [classifyTregCharge(submit)];
+  const headerSum = (): number | null => (charges.every((c) => c.known) ? Number(charges.reduce((n, c) => n + (c.known ? c.usd : 0), 0).toFixed(9)) : null);
+  const jobId = jobIdOf(submit.data, cfg);
+  // the submit was taken (ok) but no job id can be read: a job may be running that can never be read; its cost is unknown
+  if (jobId === null) return { result: failed(submit, "job_id_missing", 502, "the source accepted the job but its job id could not be read"), chargeUsd: null, failure: "job_id_missing", polls: 0 };
+
+  const intervalMs = Math.min(Math.max(cfg.interval ?? 2, 1), 30) * 1000;
+  const success = new Set(cfg.status.success ?? []);
+  const failure = new Set([...(cfg.status.failure ?? []), ...(cfg.status.billed_failure ?? [])]);
+  let polls = 0;
+  let last: TregCallResult = submit;
+  const timeout = (): JobRun => ({ result: { ...failed(last, "job_timeout", 504, "the job did not finish in time"), timedOut: true }, chargeUsd: null, failure: "job_timeout", polls });
+
+  while (polls < JOB_MAX_POLLS) {
+    if (deadline - clock.now() < JOB_MIN_POLL_WINDOW_MS) return timeout();
+    await clock.sleep(Math.min(intervalMs, deadline - clock.now()));
+    // the clock is read again after the pause: a late wake never sends a poll past the deadline
+    const left = deadline - clock.now();
+    if (left < JOB_MIN_POLL_WINDOW_MS) return timeout();
+    polls += 1;
+    let poll: TregCallResult;
+    try {
+      poll = await call({
+        ...wire,
+        endpointId: cfg.poll.endpoint,
+        method: "GET",
+        params: { [cfg.poll.param.name]: jobId },
+        allowedParamKeys: [cfg.poll.param.name],
+        endpointScope: input.pollScope ?? undefined,
+        stepId: `${wire.stepId ?? "job"}_poll${polls}`,
+        idempotencyKey: `${wire.idempotencyKey ?? "job"}_poll${polls}`,
+        timeoutMs: Math.max(1, Math.min(input.requestTimeoutMs, left)),
+        deadlineAt: wallDeadline(),
+        singleAttempt: true,
+        skipControlProbe: true,
+      });
+    } catch {
+      // a poll that threw may have been answered: the job is still unread, and the deadline decides
+      continue;
+    }
+    // an answer that came back after the deadline is not read (the job's cost is then unknown)
+    if (clock.now() > deadline) return timeout();
+    last = poll;
+    if (!poll.ok) {
+      if (poll.timedOut === true || poll.httpStatus === 0 || poll.httpStatus >= 500 || poll.httpStatus === 429) continue;
+      // the source refused to read this job (4xx): the job may still run and bill; its cost is unknown
+      return { result: failed(poll, "poll_refused", poll.httpStatus || 502, "the source refused to read the job"), chargeUsd: null, failure: "poll_refused", polls };
+    }
+    const body = poll.data;
+    if (body === null || typeof body !== "object") continue;
+    charges.push(classifyTregCharge(poll));
+    const state = getPath(body, cfg.status.path);
+    const terminalCharge = (): number | null => usageUsdOf(body, cfg) ?? headerSum();
+    if (failure.has(state as never)) {
+      return { result: failed(poll, "job_failed", 502, "the job failed at the source"), chargeUsd: terminalCharge(), failure: "job_failed", polls };
+    }
+    if (!success.has(state as never)) continue;
+    if (cfg.result.truncated_path && getPath(body, cfg.result.truncated_path) === true) {
+      return { result: failed(poll, "job_truncated", 502, "the job's pages did not fit one answer"), chargeUsd: terminalCharge(), failure: "job_truncated", polls };
+    }
+    const results = getPath(body, cfg.result.path);
+    if (!Array.isArray(results)) {
+      return { result: failed(poll, "job_unusable", 502, "the finished job gave no readable results"), chargeUsd: terminalCharge(), failure: "job_unusable", polls };
+    }
+    const chargeUsd = terminalCharge();
+    return {
+      result: { ...poll, ok: true, httpStatus: 200, data: results, costMicro: chargeUsd === null ? 0 : Math.round(chargeUsd * 1_000_000), timedOut: false },
+      chargeUsd,
+      polls,
+    };
+  }
+  return timeout();
+}

@@ -5912,6 +5912,14 @@
     },
     {
       "file": "src/lib/treg/catalog.ts",
+      "token": "crawl4ai"
+    },
+    {
+      "file": "src/lib/treg/catalog.ts",
+      "token": "crawl4ai.web.crawl"
+    },
+    {
+      "file": "src/lib/treg/catalog.ts",
       "token": "findymail"
     },
     {

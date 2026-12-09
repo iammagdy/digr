@@ -4,7 +4,7 @@ import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
 import { knownColumnTitleAr } from "../../../src/lib/agentMission/taskContracts";
 import { unitCost } from "../../../src/lib/modelPlanner/pricing";
-import { endpointCostUsd, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
+import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
 import { buildShapeDigest, digestValue } from "../../../src/lib/modelPlanner/digest";
@@ -235,6 +235,7 @@ import { foldArabicIndicDigits, foldSeparatorMarks, isArabicComma, trimEdges } f
 import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
 import { knownItemNoun } from "../../../src/lib/agentMission/itemNoun";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../../../src/lib/agentMission/quantity";
+import { JOB_PLANNER_GRACE_MS, jobConfigOf, jobDeadlineMsOf, oneShotNoteAr, oneShotSizeOfEndpoint, sealJobCopies, sealJobSize } from "../../../src/lib/treg/asyncJobs";
 export { impersonalAr };
 
 /** What the card says in place of the name of a source the customer did not write (DT-20261118-09 S2: «خرائط جوجل», «لينكدإن» reached the card of a customer who had named no source). */
@@ -274,6 +275,15 @@ const filled = (v: unknown): boolean => v !== null && v !== undefined && v !== "
 
 /** Maximum time (ms) a single planning probe call may wait before timing out and moving to the next catalog route (Root Cause C, CTO Amendment 2: 30s). */
 export const PLANNER_PROBE_TIMEOUT_MS = 30_000;
+
+/**
+ * DT-20261208-crawl4ai-fix Gate 2 P0-3: how long the planner waits for ONE sample of this source. A job-only source (catalog `async_config.job_only`) is waited for under its bounded job contract: the job's one
+ * deadline for the submit and every poll, plus the gateway's grace. Every other source keeps the ordinary limit (PLANNER_PROBE_TIMEOUT_MS, or the caller's override).
+ */
+export function probeTimeoutMsOf(endpoint: Pick<CatalogEndpoint, "async_config">, override?: number): number {
+  const cfg = jobConfigOf(endpoint);
+  return cfg ? jobDeadlineMsOf(cfg) + JOB_PLANNER_GRACE_MS : override ?? PLANNER_PROBE_TIMEOUT_MS;
+}
 
 async function callProbeWithTimeout(
   probe: LlmPlannerDeps["probe"],
@@ -2006,7 +2016,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           }
 
           const nextParams = { ...got.option.params, [cursorKey]: currentCursor };
-          const rNext = await callProbeWithTimeout(deps.probe, got.option.endpoint.id, nextParams, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
+          const rNext = await callProbeWithTimeout(deps.probe, got.option.endpoint.id, nextParams, probeTimeoutMsOf(got.option.endpoint, deps.probeTimeoutMs));
           if (!rNext.ok) break;
           cursorPagesProbed += 1;
           if (rNext.call_id) { got.callIds.push(rNext.call_id); probeCallCount += 1; }
@@ -2158,7 +2168,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               break;
             }
             const nextParams = { ...second.option.params, [secondCursorKey]: secCursor };
-            const rNext = await callProbeWithTimeout(deps.probe, second.option.endpoint.id, nextParams, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
+            const rNext = await callProbeWithTimeout(deps.probe, second.option.endpoint.id, nextParams, probeTimeoutMsOf(second.option.endpoint, deps.probeTimeoutMs));
             if (!rNext.ok) break;
             secondPagesProbed += 1;
             if (rNext.call_id) {
@@ -2544,8 +2554,10 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
     refusedEndpoints?: Set<string>,
   ): Promise<Probed | null> => {
     const reviewed = missionPageOf(option.endpoint.id);
+    // DT-20261208-crawl4ai-fix P0-2: a job-only source is sampled at the size the step asks (1 to its one-shot size): the sample, the quote and the run read the same crawl
+    params = sealJobSize(option.endpoint, params, step.count?.total ?? null);
     budget.left -= 1;
-    const r = await callProbeWithTimeout(deps.probe, option.endpoint.id, params, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
+    const r = await callProbeWithTimeout(deps.probe, option.endpoint.id, params, probeTimeoutMsOf(option.endpoint, deps.probeTimeoutMs));
     const rAny = r as { call_ids?: string[] };
     if (Array.isArray(rAny.call_ids) && rAny.call_ids.length > 0) {
       for (const cid of rAny.call_ids) callIds.push(cid);
@@ -2581,11 +2593,12 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
             maxTokens: 1000,
           });
           const rew = answer?.input;
-          const rewrittenParams = isObj(rew) && isObj((rew as any).rewritten_params) ? ((rew as any).rewritten_params as Record<string, unknown>) : null;
+          const rewrittenRaw = isObj(rew) && isObj((rew as any).rewritten_params) ? ((rew as any).rewritten_params as Record<string, unknown>) : null;
+          const rewrittenParams = rewrittenRaw ? sealJobSize(option.endpoint, rewrittenRaw, step.count?.total ?? null) : null;
           if (rewrittenParams && Object.keys(rewrittenParams).length > 0 && JSON.stringify(rewrittenParams) !== JSON.stringify(params)) {
             deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} retry_rewritten: ${JSON.stringify(rewrittenParams)}`);
             budget.left -= 1;
-            const rRewritten = await callProbeWithTimeout(deps.probe, option.endpoint.id, rewrittenParams, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
+            const rRewritten = await callProbeWithTimeout(deps.probe, option.endpoint.id, rewrittenParams, probeTimeoutMsOf(option.endpoint, deps.probeTimeoutMs));
             callIds.push(rRewritten.call_id);
             if (rRewritten.ok && (reviewed || rRewritten.rows_in_page > 0)) {
               const pageRewritten = await deps.readPage(rRewritten.call_id);
@@ -2637,7 +2650,9 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
       return null;
     }
     // the input set that answered becomes the first one, the others follow it
-    const reordered: ToolOption = setIndex === 0 ? option : { ...option, params: allSets[setIndex], more: allSets.filter((_, j) => j !== setIndex) };
+    const reorderedRaw: ToolOption = setIndex === 0 ? option : { ...option, params: allSets[setIndex], more: allSets.filter((_, j) => j !== setIndex) };
+    // Gate 2 P0-2: a job-only source keeps the VALIDATED sample params (sealed above), never the model's raw input set: the recipe the card carries is the one that was sampled
+    const reordered: ToolOption = jobConfigOf(option.endpoint) ? { ...reorderedRaw, params } : reorderedRaw;
     return {
       option: reordered, page, items: reading.rows, listPath: reading.listPath, callIds,
       hasMore: reviewed ? Boolean(reading.nextCursor) && reading.hasMore !== false : Boolean(r.next_cursor) || r.has_more === true,
@@ -2723,7 +2738,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
         maxTokens: 1000,
       });
       const got = answer?.input;
-      const broaderParams = isObj(got) && isObj(got.broader_params) ? (got.broader_params as Record<string, unknown>) : null;
+      const broaderParams = isObj(got) && isObj(got.broader_params) ? sealJobSize(option.endpoint, got.broader_params as Record<string, unknown>, step.count?.total ?? null) : null;
       if (broaderParams && Object.keys(broaderParams).length > 0 && JSON.stringify(broaderParams) !== JSON.stringify(option.params) && budget.left > 0) {
         deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} trying broader variant: ${JSON.stringify(broaderParams)}`);
         budget.left -= 1;
@@ -2973,7 +2988,7 @@ export async function scoutYield(
   // a refused or failed measurement (the gateway lets planning sample a source twice) ends the measuring: what was gathered before it decides, provided at least one more search was read than the first
   const stopped = (): { found: number; exhausted: boolean; sets: number } => ({ found: ids.size, exhausted: !reviewed && measured >= 1 && ids.size < Math.max(1, Math.ceil(a.requested * SCOUT_SHORT_SHARE)), sets });
   const read = async (params: Record<string, unknown>, firstParams: Record<string, unknown>): Promise<{ ok: true; rows: Array<Record<string, unknown>>; next: string | null } | { ok: false; transient?: boolean }> => {
-    const r = await deps.probe(a.option.endpoint.id, params);
+    const r = await deps.probe(a.option.endpoint.id, sealJobSize(a.option.endpoint, params, a.requested));
     sets += 1;
     if (!r.ok) {
       const status = Number((r as any).http_status);
@@ -3825,6 +3840,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       }
     }
     planned = Math.max(1, Math.min(MAX_STEP_ITEMS, Math.floor(planned)));
+    // DT-20261208-crawl4ai-fix P0-4: a job-only source reads at most its one-shot size in one call (no next page): the plan promises that many, and the count the customer asked is kept and said before approval
+    const oneShot = oneShotSizeOfEndpoint(b.option.endpoint);
+    const requestedRows = oneShot !== null && planned > oneShot ? planned : undefined;
+    if (requestedRows !== undefined && oneShot !== null) {
+      planned = oneShot;
+      notes.push(oneShotNoteAr(requestedRows, oneShot, stageUnitAr));
+    }
     plannedOf.set(s.key, planned);
     // THE REAL SAMPLE IS SMALL (live X, 15 Nov 2026: the account's precise searches gave 0 and 2 for a request of 400): said before approval, with the honest consequence; the customer pays only for what is delivered
     if (!s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
@@ -3876,7 +3898,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const stageObject = {
       key: s.key, title_ar: s.title_ar, endpoint_id: b.option.endpoint.id, capability: s.capability,
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
-      expected_rows: planned, planned_rows: planned, parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
+      expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: b.sampleRows.slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
       yield_share: 1, review_share: 0,
@@ -3915,6 +3937,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(cc.filters.length > 0 ? { filters: cc.filters } : {}),
     } as unknown as PricedStage);
   }
+  // Gate 2 P0-2: every runnable copy of a job-only source (the recipe, its alternatives, the side copies) is sealed at the stage's approved count
+  stages.splice(0, stages.length, ...sealJobCopies(stages, catalog ?? loadTregCatalog()));
   // a child binds to a field of its parent's row: that field is kept on the stored parent row even when it is not a column
   for (const st of stages) {
     if (!st.parent_key) continue;

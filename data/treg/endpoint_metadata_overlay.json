@@ -25650,6 +25650,16 @@
       "feminine": false
     }
   },
+  "crawl4ai.web.crawl.status": {
+    "item_noun_ar": {
+      "singular": "عنصر",
+      "dual": "عنصران",
+      "dual_gen": "عنصرين",
+      "plural": "عناصر",
+      "tamyiz": "عنصرًا",
+      "feminine": false
+    }
+  },
   "firecrawl.web.crawl": {
     "item_noun_ar": {
       "singular": "عنصر",

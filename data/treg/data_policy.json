@@ -3,8 +3,8 @@
  "generatedBy": "scripts/treg/build-data-policy.mjs",
  "snapshot": {
   "file": "treg_catalog_sellable.json",
-  "sha256": "5d8a125d5a563d892cfabceef2a21a0429191bba8017e2707d1bf626035315cc",
-  "endpoints": 3276,
+  "sha256": "000bae2c8ecce9372b221af160b6dad19ba1685c672d90898620a50f50c29935",
+  "endpoints": 3277,
   "writeActions": 276
  },
  "categories": {
@@ -110,16 +110,15 @@
   }
  ],
  "counts": {
-  "public": 2956,
+  "public": 2960,
   "b2b_contact": 231,
   "sensitive": 50,
-  "blocked": 315
+  "blocked": 312
  },
  "ruleCounts": {
   "B1_write_action": 276,
   "B3_private_message_deep_link": 2,
   "B5_catalog_class": 34,
-  "B6_held_contract": 3,
   "C1_people_contact_finders": 78,
   "C2_work_email": 10,
   "C3_professional_profile": 143,
@@ -193,8 +192,6 @@
   "contactout.people.work_email.available": "C1_people_contact_finders",
   "coresignal.people.enrich": "C3_professional_profile",
   "coresignal.people.search": "C3_professional_profile",
-  "crawl4ai.ai-search.chatgpt.scrape": "B6_held_contract",
-  "crawl4ai.tiktok-shop.product.detail": "B6_held_contract",
   "crawl4ai.watch.budget.add": "B1_write_action",
   "crawl4ai.watch.budget.get": "B5_catalog_class",
   "crawl4ai.watch.changes": "B5_catalog_class",
@@ -205,7 +202,6 @@
   "crawl4ai.watch.list": "B5_catalog_class",
   "crawl4ai.watch.update": "B1_write_action",
   "crawl4ai.watch.version": "B5_catalog_class",
-  "crawl4ai.web.crawl": "B6_held_contract",
   "crawl4ai.web.scrape.job.start": "B5_catalog_class",
   "crunchbase.people.enrich": "C3_professional_profile",
   "crunchbase.people.search": "C3_professional_profile",
@@ -1142,7 +1138,7 @@
   "coresignal.companies.search": "public",
   "coresignal.people.enrich": "b2b_contact",
   "coresignal.people.search": "b2b_contact",
-  "crawl4ai.ai-search.chatgpt.scrape": "blocked",
+  "crawl4ai.ai-search.chatgpt.scrape": "public",
   "crawl4ai.airbnb.listing.detail": "public",
   "crawl4ai.amazon.product.detail": "public",
   "crawl4ai.amazon.product.reviews": "public",
@@ -1209,7 +1205,7 @@
   "crawl4ai.substack.publication.posts": "public",
   "crawl4ai.telegram.channel.posts": "public",
   "crawl4ai.threads.user.posts": "public",
-  "crawl4ai.tiktok-shop.product.detail": "blocked",
+  "crawl4ai.tiktok-shop.product.detail": "public",
   "crawl4ai.tiktok.search.videos": "public",
   "crawl4ai.tiktok.user.profile": "public",
   "crawl4ai.tiktok.user.videos": "public",
@@ -1230,7 +1226,8 @@
   "crawl4ai.watch.version": "blocked",
   "crawl4ai.weather.forecast.daily": "public",
   "crawl4ai.web.answer": "public",
-  "crawl4ai.web.crawl": "blocked",
+  "crawl4ai.web.crawl": "public",
+  "crawl4ai.web.crawl.status": "public",
   "crawl4ai.web.extract.batch": "public",
   "crawl4ai.web.extract.estimate": "public",
   "crawl4ai.web.extract.structured": "public",

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { catalogSearch, describeEndpoint, type CatalogEndpoint, type CatalogHit, type TregCatalog, loadTregCatalog } from "../treg/catalog";
 import { blockedEndpointReason } from "../treg/blockList";
+import { jobPollIdsOf } from "../treg/asyncJobs";
 import { categoryOf, policyVerdict, type AccountAccess } from "../treg/dataPolicy";
 import { digestFromCatalogExample } from "./digest";
 import { SAMPLE_ROWS_REQUESTED } from "./constants";
@@ -110,7 +111,8 @@ export function toolDescribeEndpoint(input: { id?: string }, access: AccountAcce
   const e = describeEndpoint(id, catalog);
   if (!e) return { ok: false, reason: "unknown", message: `«${id}» is not an endpoint of the catalog` };
   const verdict = policyVerdict(id, access);
-  if (!verdict.allowed || blockedEndpointReason(id, e.scope)) return { ok: false, reason: "not_allowed", message: "this endpoint cannot be used for this customer" };
+  // DT-20261208-crawl4ai-fix: the status endpoint of a job-only source is read only by the gateway inside its job, never described or called on its own
+  if (!verdict.allowed || blockedEndpointReason(id, e.scope) || jobPollIdsOf(catalog).has(id)) return { ok: false, reason: "not_allowed", message: "this endpoint cannot be used for this customer" };
   const example = digestFromCatalogExample(e);
   return {
     ok: true,

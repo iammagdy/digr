@@ -378,7 +378,9 @@ export { CATALOG_PRICE_REV } from "./priceRev";
 export const DECLARED_PRICE_CORRECTIONS: ReadonlyArray<PriceCorrection> = [
   { id: "findymail.search.employees", why: "TREG's live page: billed PER PERSON (1 credit per contact), `count` default 1, maximum 3; the snapshot says a per-call unit and no limits (D-0135)",
     was: { unit: "call", usd: 0.0198, input: { name: "count", default: null, minimum: null, maximum: null } }, now: { unit: "result", usd: 0.0198, input: { name: "count", default: 1, minimum: 1, maximum: 3 } } },
-  ...["blitzapi.people.employee-finder", "blitzapi.people.search", "blitzapi.people.waterfall-icp"].map((id): PriceCorrection => ({ id, why: "TREG's live page and the 2026-11-14 provider sync: 0.001 USD per record (D-0135)", was: { unit: "record", usd: 0.000495 }, now: { unit: "record", usd: 0.001 } })),
+  ...["blitzapi.people.employee-finder", "blitzapi.people.search", "blitzapi.people.waterfall-icp"].map((id): PriceCorrection => ({ id, why: "TREG's live page and the 2026-11-14 provider sync: 0.001 USD per record (D-0135)", was: { unit: "record", usd: 0.000495 }, now: { unit: "record", usd: 0.001 } })),  // DT-20261208-crawl4ai-fix (D-0521, per page): TREG's live price is 0.25 credit a crawl + 0.25 a page, settled by the finished job's usage.cost; $0.0005 a delivered page covers the crawl fee for any page count, and one crawl reads 25 pages at most
+  { id: "crawl4ai.web.crawl", why: "TREG live 2026-12-01: 0.25 credit a crawl + 0.25 a page (per_result), settled by the finished job's usage.cost; priced per delivered page, 25 pages a crawl at most (D-0521, DT-20261208-crawl4ai-fix)",
+    was: { unit: "call", usd: 0.07515, input: { name: "max_pages", default: 100, minimum: null, maximum: 500 } }, now: { unit: "result", usd: 0.0005, input: { name: "max_pages", default: 25, minimum: 1, maximum: 25 } } },
 ];
 
 const sameValue = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);

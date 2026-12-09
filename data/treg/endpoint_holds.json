@@ -1,21 +1,5 @@
 {
   "version": 1,
   "note": "Endpoints held (category blocked) until Diger supports the provider's current contract. Remove an entry to release it.",
-  "holds": {
-    "crawl4ai.web.crawl": {
-      "reason": "async contract changed upstream 2026-12-07 (job id under data, new poll id); unsupported until DT-20261208-crawl4ai-fix F1+F2",
-      "since": "2026-12-08",
-      "task": "DT-20261208-crawl4ai-fix"
-    },
-    "crawl4ai.ai-search.chatgpt.scrape": {
-      "reason": "became async upstream 2026-12-07 (job id under data, new poll id); unsupported until DT-20261208-crawl4ai-fix F1+F2",
-      "since": "2026-12-08",
-      "task": "DT-20261208-crawl4ai-fix"
-    },
-    "crawl4ai.tiktok-shop.product.detail": {
-      "reason": "became async upstream 2026-12-07 (job id under data, new poll id); unsupported until DT-20261208-crawl4ai-fix F1+F2",
-      "since": "2026-12-08",
-      "task": "DT-20261208-crawl4ai-fix"
-    }
-  }
+  "holds": {}
 }

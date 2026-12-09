@@ -20,7 +20,7 @@
  * A sensitive rule WITHOUT `listed` (advertising ids, personality, home address) is never listed. A blocked endpoint is never listed.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -91,6 +91,12 @@ export function classificationLookup(rows) {
   };
 }
 
+/** The ids held by data/treg/endpoint_holds.json (DT-20261208-crawl4ai-fix): an empty hold list, or no file at all, holds nothing (the generator never stops for a missing file). */
+export function readHeldIds(file = HOLDS) {
+  if (!existsSync(file)) return new Set();
+  return new Set(Object.keys(JSON.parse(readFileSync(file, "utf-8")).holds || {}));
+}
+
 export function build() {
   const snapshotText = readFileSync(SNAPSHOT);
   const snapshot = JSON.parse(snapshotText.toString("utf-8"));
@@ -98,7 +104,7 @@ export function build() {
   const writeIds = new Set(writes.map((w) => w.id));
   const lookup = classificationLookup(JSON.parse(readFileSync(CLASSIFICATION, "utf-8")));
   const classBlockedIds = new Set(snapshot.endpoints.filter((e) => CLASS_BLOCKED.includes(lookup(e)?.cls)).map((e) => e.id));
-  const heldIds = new Set(Object.keys(JSON.parse(readFileSync(HOLDS, "utf-8")).holds || {}));
+  const heldIds = readHeldIds();
   const ctx = { writeIds, classBlockedIds, heldIds };
   const endpoints = {};
   const rules = {};
