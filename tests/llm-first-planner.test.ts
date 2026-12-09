@@ -634,6 +634,53 @@ describe("DT-20261209-partial-delivery (D-0523): one part of the request is impo
     expect(cannot.ok && cannot.value.unavailable).toBeFalsy();
   });
 
+  // PR #797 fix push 1/1 (D-0257): live replay row c run 3 — the model planned a helper step (probed, answered nothing) AND listed the WHOLE request as unavailable; the customer was told the generic «no results now» instead of the true reason
+  const WHOLE = [{ what_ar: "أسماء وأعمار وبلد كل شخص شاهد فيديوهات القناة", why_ar: "المنصة لا تعرض هويات من شاهدوا الفيديوهات ولا أعمارهم ولا بلدانهم لأحد، وهي بيانات خاصة." }];
+  const FAILING = { probe: async () => ({ ok: false, call_id: "call_0001", http_status: 500, error: "x", refused: undefined } as never) };
+  const GENERIC = "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن";
+  it("FIX1 (i): a plan whose served step produced nothing while the WHOLE request is unavailable → «cannot» with the model's own reason (what + why), never the generic «no results now», and no plan (nothing charged)", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: WHOLE }, FAILING);
+    expect(r.kind).toBe("cannot");
+    if (r.kind !== "cannot") return;
+    expect(r.detail).toBe("no_step_served");
+    expect(r.reason_ar).toContain("أسماء وأعمار وبلد كل شخص شاهد فيديوهات القناة");
+    expect(r.reason_ar).toContain("المنصة لا تعرض هويات من شاهدوا الفيديوهات");
+    expect(r.reason_ar).not.toContain(GENERIC);
+    expect("plan" in r).toBe(false);
+  });
+  it("FIX1 (i, words the card cannot show): a Latin word in the model's reason → the fixed Arabic fallback words, still never the generic text", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: [{ what_ar: "viewers list", why_ar: "not published by the source" }] }, FAILING);
+    expect(r.kind).toBe("cannot");
+    if (r.kind === "cannot") { expect(r.reason_ar).toContain("جزء من طلبك"); expect(r.reason_ar).toContain("لا يتوفر لدينا مصدر يعطيه الآن"); expect(r.reason_ar).not.toContain(GENERIC); }
+  });
+  it("FIX1 (ii, counter): nothing unavailable + the step produced nothing → the generic reason, exactly as before", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: [] }, FAILING);
+    expect(r.kind).toBe("cannot");
+    if (r.kind === "cannot") { expect(r.reason_ar).toContain(GENERIC); expect(r.detail).toBe("no_step_served"); }
+  });
+  it("FIX1 (ii, counter): the served step DID answer and a part is unavailable → still the plan with the missing line (no cannot)", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: WHOLE });
+    expect(r.kind).toBe("plan");
+    if (r.kind === "plan") expect(r.plan.unserved_steps).toEqual([{ what_ar: WHOLE[0].what_ar, reason_ar: WHOLE[0].why_ar }]);
+  });
+  it("FIX1 (ii): the fully-impossible plain «cannot» keeps the model's cannot_ar word for word", async () => {
+    const { r } = await run({ decision: "cannot", understanding_ar: "طلب لا نخدمه", cannot_ar: "لا نجمع هذا النوع من البيانات.", steps: [], unavailable_parts: [] });
+    expect(r.kind === "cannot" && r.reason_ar).toBe("لا نجمع هذا النوع من البيانات.");
+  });
+  it("FIX1 (prompt): a step only for what the customer asked to RECEIVE; no helper/stand-in step; every asked part unavailable → «cannot» with cannot_ar from those reasons", () => {
+    expect(UNDERSTAND_SYSTEM).toContain("A step exists ONLY for something the customer asked to RECEIVE");
+    expect(UNDERSTAND_SYSTEM).toContain("never a helper, stand-in or look-alike step");
+    expect(UNDERSTAND_SYSTEM).toContain("When EVERY part the customer asked to receive is unavailable, the decision is \"cannot\"");
+    expect(UNDERSTAND_SYSTEM).toContain("cannot_ar states those parts' reasons");
+  });
+  it("FIX1 (source pin): both «no step delivered» refusals take their reason from noServedReasonAr; the helper reads only the schema field (no word list)", () => {
+    const src = readFileSync(new URL("../agent/src/llmPlanner/planner.ts", import.meta.url), "utf8");
+    expect(src.match(/reason_ar: noServedReasonAr\(u, said, /g)?.length).toBe(2);
+    const body = src.slice(src.indexOf("export function noServedReasonAr("), src.indexOf("/** What code checks in the model's understanding"));
+    expect(body).toContain("unavailableDisclosure(u, said)");
+    expect(body).not.toMatch(/\.test\(|\.match\(|includes\(/);
+  });
+
   it("a request handed over to the company/people path is handed over exactly as before (no unavailable line is carried there)", async () => {
     const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: MISSING }, { accept: () => false });
     expect(r.kind === "cannot" && r.detail === "handed_over").toBe(true);

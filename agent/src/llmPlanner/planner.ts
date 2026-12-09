@@ -384,6 +384,13 @@ export function unavailableDisclosure(u: Pick<Understanding, "unavailable">, sai
   return out;
 }
 
+/** PR #797 fix 1/1 (D-0257): when NO step delivered anything and the model itself said part of the request is unavailable, the customer is told THAT (the part and the model's own reason, shown only if safe, else the fixed words), not the generic «no results now» of a step the customer never asked to receive. Reads only the schema field `unavailable`; with none, the generic reason is returned unchanged. */
+export function noServedReasonAr(u: Pick<Understanding, "unavailable">, said: ReadonlyArray<string>, generic: string): string {
+  const told = unavailableDisclosure(u, said);
+  if (told.length === 0) return generic;
+  return told.map((x) => `«${x.what_ar}»: ${x.reason_ar.replace(/[.،\s]+$/u, "")}`).join("؛ ") + ".";
+}
+
 /** What code checks in the model's understanding: catalog names, keys, parents, numbers. The error text goes back to the model once. */
 export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: AccountAccess | null, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): { ok: true; value: Understanding } | { ok: false; error: string } {
   if (!isObj(u)) return { ok: false, error: "the answer is not an object" };
@@ -2436,7 +2443,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   }
   costUsd = cost.usd;
   // a plan delivers something: when only an intermediate step was read (live, 16 Nov 2026: the Amazon product was found, its reviews tool timed out three times), the customer is told honestly, never priced at zero rows nor sent to another path
-  if (![...built.values()].some((b) => b.step.deliver)) return { kind: "cannot", reason_ar: unserved.find((x) => x.reason_ar)?.reason_ar ?? "", understanding: u, costUsd, detail: "no_step_served" };
+  if (![...built.values()].some((b) => b.step.deliver)) return { kind: "cannot", reason_ar: noServedReasonAr(u, said, unserved.find((x) => x.reason_ar)?.reason_ar ?? ""), understanding: u, costUsd, detail: "no_step_served" };
 
   // THE CUSTOMER ACCEPTED WHAT EXISTS (their answer to the question about what the real search found): the plan targets what was found, and says so (live, 16 Nov 2026: after «سلّمني الموجود» the plan still read
   // «هتستلم ٢٠ تقييمًا» and the end «١٠ من ٢٠»)
@@ -2462,7 +2469,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const original = [...built.values()];
   const bound = bindLookups(original);
   const delivered = bound.filter((b) => b.step.deliver);
-  if (delivered.length === 0) return { kind: "cannot", reason_ar: "لم نجد مصدرًا متاحًا الآن يعطي ما طلبته.", understanding: u, costUsd, detail: "no_step_served" };
+  if (delivered.length === 0) return { kind: "cannot", reason_ar: noServedReasonAr(u, said, "لم نجد مصدرًا متاحًا الآن يعطي ما طلبته."), understanding: u, costUsd, detail: "no_step_served" };
   const listed = unserved.length === 0 ? listedQuoteOf(original, deps.pricingSettings) : undefined;
   const quoted = listed ? checkedFundingSteps(bound) : bound;
   // D-0523: the parts the index cannot serve are told on the card with the steps the tools could not serve; `listed` above is decided from the tool-level list alone, so no price path changes
