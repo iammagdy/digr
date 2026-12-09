@@ -173,7 +173,7 @@ export interface UnderstoodStep {
 }
 export interface Understanding {
   /** How many of the first `assumptions_ar` lines the MODEL wrote (code appends its own after them): the card audit drops only those on an outage. Absent: all of them. */ modelAssumptionsN?: number;
-  decision: "plan" | "ask" | "cannot"; understanding_ar: string; /** the essential inputs an «ask» says are missing (DT-20261119-03); only the valid kinds */ missing?: string[]; question_ar?: string; options_ar?: string[]; cannot_ar?: string; assumptions_ar?: string[]; no_repeat?: boolean; /** the customer's answer to a question about what the search found accepted what exists */ accepts_available?: boolean; /** the required answer: the people of the companies were asked (DT-20261118-08); present only when asked */ people_of_companies?: PeopleOfCompaniesAsk; /** the companies' count the customer's own words support, set by code (withCheckedCompaniesCount); never the model's total */ companies_count?: number; steps: UnderstoodStep[];
+  decision: "plan" | "ask" | "cannot"; understanding_ar: string; /** the essential inputs an «ask» says are missing (DT-20261119-03); only the valid kinds */ missing?: string[]; question_ar?: string; options_ar?: string[]; cannot_ar?: string; /** DT-20261209-partial-delivery (D-0523): the parts the model says the index cannot serve, beside the steps it can (decision plan only; absent = none) */ unavailable?: Array<{ what_ar: string; why_ar: string }>; assumptions_ar?: string[]; no_repeat?: boolean; /** the customer's answer to a question about what the search found accepted what exists */ accepts_available?: boolean; /** the required answer: the people of the companies were asked (DT-20261118-08); present only when asked */ people_of_companies?: PeopleOfCompaniesAsk; /** the companies' count the customer's own words support, set by code (withCheckedCompaniesCount); never the model's total */ companies_count?: number; steps: UnderstoodStep[];
   /** DT-20261205-size-one-pr: the model's reading of the companies count (S1 schema); its value and quote only ever AGREE with code's evidence, they never prove a count alone */ company_ask?: { value: number; quote: string; size_text: string };
   /** DT-20261205-size-one-pr (D-0468): set by the count gate only: the companies count (and people per company) proven by evidence or confirmed by the customer */ count_gate?: { by: "evidence" | "confirmed"; companies: number; per_company?: number };
 }
@@ -365,6 +365,25 @@ export function askIsEarned(
   const standing = u.people_of_companies?.asked === true ? kinds.filter((k) => k === "place") : kinds;
   return standing.length > 0;
 }
+/** DT-20261209-partial-delivery (D-0523): what the model said the index cannot serve, read tolerantly (absent or malformed = none; at most 4; an entry with neither text is dropped). */
+export function unavailablePartsOf(v: unknown): Array<{ what_ar: string; why_ar: string }> {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((p) => (isObj(p) && (str(p.what_ar) !== "" || str(p.why_ar) !== "") ? [{ what_ar: str(p.what_ar), why_ar: str(p.why_ar) }] : [])).slice(0, 4);
+}
+/** The words shown when the model's own cannot be shown as written (a Latin word, a handle, a link): the part is still told, never silently dropped. */
+export const UNAVAILABLE_WHAT_FALLBACK_AR = "جزء من طلبك";
+export const UNAVAILABLE_WHY_FALLBACK_AR = "لا يتوفر لدينا مصدر يعطيه الآن";
+/** The unavailable parts as the card's own «not added» lines (plan.unserved_steps): shown BEFORE the customer approves, never priced (they carry no stage). */
+export function unavailableDisclosure(u: Pick<Understanding, "unavailable">, said: ReadonlyArray<string>): Array<{ what_ar: string; reason_ar: string }> {
+  const out: Array<{ what_ar: string; reason_ar: string }> = [];
+  for (const p of u.unavailable ?? []) {
+    const what_ar = customerSafe(p.what_ar, 120, said) ?? UNAVAILABLE_WHAT_FALLBACK_AR;
+    if (out.some((x) => x.what_ar === what_ar)) continue;
+    out.push({ what_ar, reason_ar: customerSafe(p.why_ar, 200, said) ?? UNAVAILABLE_WHY_FALLBACK_AR });
+  }
+  return out;
+}
+
 /** What code checks in the model's understanding: catalog names, keys, parents, numbers. The error text goes back to the model once. */
 export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: AccountAccess | null, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): { ok: true; value: Understanding } | { ok: false; error: string } {
   if (!isObj(u)) return { ok: false, error: "the answer is not an object" };
@@ -413,7 +432,8 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
   });
   if (errors.length > 0) return { ok: false, error: errors.join("; ") };
   if (!steps.some((s) => s.deliver)) steps.forEach((s) => { s.deliver = true; });
-  return { ok: true, value: { ...base, steps } };
+  const unavailable = unavailablePartsOf(u.unavailable_parts);
+  return { ok: true, value: { ...base, ...(unavailable.length > 0 ? { unavailable } : {}), steps } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2445,7 +2465,10 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   if (delivered.length === 0) return { kind: "cannot", reason_ar: "لم نجد مصدرًا متاحًا الآن يعطي ما طلبته.", understanding: u, costUsd, detail: "no_step_served" };
   const listed = unserved.length === 0 ? listedQuoteOf(original, deps.pricingSettings) : undefined;
   const quoted = listed ? checkedFundingSteps(bound) : bound;
-  const plan = assemblePlan(u, quoted, unserved, deps.pricingSettings, said, listed && { ...listed, catalog: deps.catalog }, deps.catalog);
+  // D-0523: the parts the index cannot serve are told on the card with the steps the tools could not serve; `listed` above is decided from the tool-level list alone, so no price path changes
+  const disclosed = [...unserved, ...unavailableDisclosure(u, said)];
+  if (disclosed.length > unserved.length) deps.log?.(`llm_planner_unavailable n=${disclosed.length - unserved.length}`);
+  const plan = assemblePlan(u, quoted, disclosed, deps.pricingSettings, said, listed && { ...listed, catalog: deps.catalog }, deps.catalog);
   if (!listed) return { kind: "plan", plan, understanding: u, costUsd };
   const balance = deps.availablePoints ? await deps.availablePoints() : undefined;
   const available = balance === undefined ? Infinity : balance ?? 0;
@@ -2455,7 +2478,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   for (const step of quoted) {
     if (!step.second) continue;
     const alternate = { ...step, ...step.second, rowsPerPage: step.second.sample!.rowsPerPage, second: undefined, variantSamples: undefined };
-    const candidate = assemblePlan(u, quoted.map((b) => b === step ? alternate : b), unserved, deps.pricingSettings, said, { ...listed, catalog: deps.catalog }, deps.catalog);
+    const candidate = assemblePlan(u, quoted.map((b) => b === step ? alternate : b), disclosed, deps.pricingSettings, said, { ...listed, catalog: deps.catalog }, deps.catalog);
     if (fundedPlanFits(candidate.stages, candidate.price) && candidate.price.reservePoints <= available) return { kind: "plan", plan: candidate, understanding: u, costUsd };
   }
   return { ...fundedCountQuestion(plan, u, balance === undefined ? undefined : available), understanding: u, costUsd };
