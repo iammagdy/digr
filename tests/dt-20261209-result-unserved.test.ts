@@ -60,7 +60,7 @@ describe("R2: the result card after delivery", () => {
     expect(v.phase).toBe("partial");
     expect(v.unservedResultAr).toHaveLength(2);
     const out = html(v);
-    for (const line of v.unservedResultAr) expect(count(out, line)).toBe(1);
+    for (const line of v.unservedResultAr ?? []) expect(count(out, line)).toBe(1);
     expect(out).toContain('data-testid="agent-unserved-result"');
     // the card's pre-approval box and its approve-without button are for the plan, not for the result
     expect(out).not.toContain('data-testid="agent-unserved"');
@@ -69,11 +69,11 @@ describe("R2: the result card after delivery", () => {
   it("MUST-PASS 1 (done): a delivery that fills the request while a part is missing is told too", () => {
     const v = customerMissionView({ mission: row(partialPublic([MODEL_PART]), { delivered_units: 20, charged_points: 100 }), events: [] });
     expect(v.phase).toBe("done");
-    expect(count(html(v), v.unservedResultAr[0])).toBe(1);
+    expect(count(html(v), v.unservedResultAr![0])).toBe(1);
   });
   it("MUST-PASS 2: no unserved step → no block, and the card is byte-identical to the card with the block taken out", () => {
     const without = customerMissionView({ mission: row(partialPublic()), events: [] });
-    expect(without.unservedResultAr).toEqual([]);
+    expect("unservedResultAr" in without).toBe(false);
     const htmlWithout = html(without);
     expect(htmlWithout).not.toContain("agent-unserved-result");
     const withLine = customerMissionView({ mission: row(partialPublic([MODEL_PART])), events: [] });
@@ -113,7 +113,7 @@ describe("R2: the result card after delivery", () => {
     const old = { ...partialPublic([MODEL_PART]) } as Record<string, unknown>;
     delete old.unserved_result_ar;
     const v = customerMissionView({ mission: row(old), events: [] });
-    expect(v.unservedResultAr).toEqual([]);
+    expect("unservedResultAr" in v).toBe(false);
     expect(html(v)).not.toContain("agent-unserved-result");
   });
   it("the line passes the customer text check (Arabic, no Latin word, no raw id)", () => {
@@ -127,12 +127,12 @@ describe("R2: the result card after delivery", () => {
   it("P2 pin: identical unserved parts merge into one line", () => {
     const v = customerMissionView({ mission: row(partialPublic([MODEL_PART, MODEL_PART])), events: [] });
     expect(v.unservedResultAr).toEqual([unservedResultLineAr(MODEL_PART)]);
-    expect(count(html(v), v.unservedResultAr[0])).toBe(1);
+    expect(count(html(v), v.unservedResultAr![0])).toBe(1);
   });
   it("P2 pin: the text guard strips a Latin unserved part so it is not shown", () => {
     const latinPart = { what_ar: "follower_ids", reason_ar: "API limit" };
     const v = customerMissionView({ mission: row(partialPublic([latinPart])), events: [] });
-    expect(v.unservedResultAr).toEqual([]);
+    expect("unservedResultAr" in v).toBe(false);
     expect(html(v)).not.toContain("agent-unserved-result");
   });
 });
