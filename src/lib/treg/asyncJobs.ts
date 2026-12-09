@@ -1,0 +1,100 @@
+import type { CatalogEndpoint, TregCatalog } from "./catalog";
+import { getPath } from "./shapeReader";
+
+/**
+ * JOB-ONLY SOURCES (DT-20261208-crawl4ai-fix, D-0527): a catalog endpoint whose `async_config.job_only` is true answers a submit with a JOB, never with data. The gateway runs the whole
+ * job (submit, polls, the finished answer) inside ONE paid call (agent/src/tregJob.ts): one reservation, one settlement. Everything here is pure and reads only the catalog's own data.
+ */
+export interface JobConfig {
+  id_from: string;
+  id_fallbacks?: string[];
+  job_only: true;
+  poll: { endpoint: string; param: { in?: string; name: string } };
+  status: { path: string; progress?: unknown[]; success?: unknown[]; failure?: unknown[]; billed_failure?: unknown[] };
+  result: { path: string; truncated_path?: string };
+  usage?: { path: string; unit: "credit" | "usd" };
+  interval?: number;
+  max_age?: number;
+  size?: { param: string; max: number };
+}
+
+/** USD of one TREG credit. */
+export const CREDIT_USD = 0.001;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The endpoint's job config when it is a well-formed job-only config; null otherwise (then the endpoint is never treated as a job). */
+export function jobConfigOf(endpoint: Pick<CatalogEndpoint, "async_config"> | null | undefined): JobConfig | null {
+  const c = endpoint?.async_config as unknown;
+  if (!isRecord(c) || c.job_only !== true) return null;
+  const poll = c.poll as Record<string, unknown> | undefined;
+  const param = isRecord(poll) ? (poll.param as Record<string, unknown> | undefined) : undefined;
+  const status = c.status as Record<string, unknown> | undefined;
+  const result = c.result as Record<string, unknown> | undefined;
+  if (typeof c.id_from !== "string" || !c.id_from || !isRecord(poll) || typeof poll.endpoint !== "string" || !poll.endpoint) return null;
+  if (!isRecord(param) || typeof param.name !== "string" || !param.name) return null;
+  if (!isRecord(status) || typeof status.path !== "string" || !isRecord(result) || typeof result.path !== "string") return null;
+  const size = c.size as Record<string, unknown> | undefined;
+  if (size !== undefined && (!isRecord(size) || typeof size.param !== "string" || !Number.isSafeInteger(size.max) || (size.max as number) < 1)) return null;
+  return c as unknown as JobConfig;
+}
+
+export function isJobOnlyEndpoint(catalog: TregCatalog, id: string): boolean {
+  return jobConfigOf(catalog.byId.get(id)) !== null;
+}
+
+/** The poll endpoints of the job-only sources: called only by the gateway inside a job, never admitted on their own. Other async polls are not in this set. */
+export function jobPollIdsOf(catalog: TregCatalog): Set<string> {
+  const ids = new Set<string>();
+  for (const e of catalog.endpoints) {
+    const cfg = jobConfigOf(e);
+    if (cfg) ids.add(cfg.poll.endpoint);
+  }
+  return ids;
+}
+
+/** The job id of a submit answer: the configured path, then each fallback, in order; only a non-blank string counts. */
+export function jobIdOf(body: unknown, cfg: Pick<JobConfig, "id_from" | "id_fallbacks">): string | null {
+  for (const path of [cfg.id_from, ...(cfg.id_fallbacks ?? [])]) {
+    const v = getPath(body, path);
+    if (typeof v === "string" && v.trim() !== "") return v;
+  }
+  return null;
+}
+
+/** The finished job's own total cost in USD (`usage.cost`), or null when the answer does not carry a usable one. */
+export function usageUsdOf(body: unknown, cfg: Pick<JobConfig, "usage">): number | null {
+  if (!cfg.usage) return null;
+  const v = getPath(body, cfg.usage.path);
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
+  const usd = cfg.usage.unit === "credit" ? v * CREDIT_USD : v;
+  return Number(usd.toFixed(9));
+}
+
+/** The one-shot size of a job source: the most rows one call can give (the size input's bound), or null for a source with no size. */
+export function oneShotSizeOf(catalog: TregCatalog, id: string): number | null {
+  const cfg = jobConfigOf(catalog.byId.get(id));
+  return cfg?.size ? cfg.size.max : null;
+}
+
+/** The sealed size of a job call: the size input's value when it is a whole number from 1 to the one-shot size; null when it is absent or anything else (the call is refused, never defaulted). */
+export function jobSizeOf(endpoint: Pick<CatalogEndpoint, "async_config"> | null | undefined, params: Record<string, unknown>): number | null {
+  const cfg = jobConfigOf(endpoint);
+  if (!cfg?.size) return null;
+  const v = params[cfg.size.param];
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 1 && v <= cfg.size.max ? v : null;
+}
+
+/** Is a job call's size input missing or out of bounds (the gateway refuses it before any reservation)? False for a job source with no size and for any other endpoint. */
+export function jobSizeInvalid(endpoint: Pick<CatalogEndpoint, "async_config"> | null | undefined, params: Record<string, unknown>): boolean {
+  const cfg = jobConfigOf(endpoint);
+  return Boolean(cfg?.size) && jobSizeOf(endpoint, params) === null;
+}
+
+/** Seals a job source's size input at the asked count: a whole number from 1 to the one-shot size (no count asked: the one-shot size). Other endpoints are returned as they are. */
+export function sealJobSize(endpoint: Pick<CatalogEndpoint, "async_config"> | null | undefined, params: Record<string, unknown>, count: number | null | undefined): Record<string, unknown> {
+  const cfg = jobConfigOf(endpoint);
+  if (!cfg?.size) return params;
+  const asked = typeof count === "number" && Number.isFinite(count) && count >= 1 ? Math.floor(count) : cfg.size.max;
+  return { ...params, [cfg.size.param]: Math.max(1, Math.min(cfg.size.max, asked)) };
+}
