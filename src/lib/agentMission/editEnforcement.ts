@@ -54,7 +54,10 @@ export function reenforceEditedPlan(planIn: PricedPlan): { ok: true; plan: Price
       if (!f) return c;
       if (!isEnabled(f)) return { kind: c.kind, value: c.value, level: c.level, recipes: c.recipes, waived: true as const };
       const lang = f.kind === "language" ? (f.lang === "en" ? "en" : "ar") : null;
-      const level: Level = boundLevel(f.kind, lang, recipes, shape, f);
+      let level: Level = boundLevel(f.kind, lang, recipes, shape, f);
+      // DT-20261209-x-replies-p1 (HoCR P1 on #804): the quote kept main's reply binding where it was stronger (stageConstraints.ts), read WITHOUT the mapper's prefixed flag. The edit reads it the
+      // same way, only when the opt-in reading gives none (otherwise it is never weaker than main's: the opt-in only adds a reply flag), so every edit accepted before is unchanged.
+      if (level === "none" && f.kind === "exclude_replies") level = boundLevel(f.kind, lang, recipes, { ...shape, prefixedReplyFlag: false }, f);
       if (level === "none") { refused.push(`${stageKey}:${f.kind}`); return c; }
       f.level = level;
       if (f.kind === "language") { if (f.lang === "en" && level === "full") f.require_tag = true; else delete f.require_tag; }
