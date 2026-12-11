@@ -75,6 +75,7 @@ describe("M15: only web.crawl's price moved; revision 3 re-quotes old web.crawl 
     const card = (endpoint: string, rev: number) => ({ stages: [{ endpoint_id: endpoint }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(CRAWL, 2))).toBe(true);
     expect(planNeedsRequote(card(CRAWL, CATALOG_PRICE_REV))).toBe(false);
+    expect(planNeedsRequote(card(CRAWL, 3))).toBe(false); // DT-20261212-r6-oldpath (Gate 1 r1 P0-2): revision 4 changed no crawl price, so a revision-3 crawl card is not re-quoted
     expect(planNeedsRequote(card("crawl4ai.web.search", 2))).toBe(false);
   });
 });

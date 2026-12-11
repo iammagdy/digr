@@ -181,6 +181,8 @@ export interface ToolContext {
   peopleOfCompanies?: boolean;
   /** The people step the planner understood, with its own title and count (DT-20261118-05): the plan check treats it as a step the customer asked for, whatever the wording. */
   understoodPeople?: UnderstoodPeopleSummary;
+  /** DT-20261212-r6-oldpath (Gate 1 r1 P0-1): the parts the planner confirmed unavailable (its checked disclosure), handed to every plan check of this run (proposal and recovery) before pricing. */
+  disclosedUnavailable?: ReadonlyArray<{ what_ar: string; reason_ar: string }>;
   /** The companies parent step the planner understood (used to preserve scale count/title when recovering from saved evidence). */
   understoodCompanies?: UnderstoodCompaniesSummary;
   /** The Arabic title of the asked people role from the planner (e.g. «مدير»). */
@@ -363,6 +365,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       pricingSettings: ctx.pricingSettings,
       holdCapPoints: effectiveJobPointsCap(),
       ...(ctx.understoodPeople ? { understoodPeople: ctx.understoodPeople } : {}),
+      ...(ctx.disclosedUnavailable && ctx.disclosedUnavailable.length > 0 ? { confirmedUnavailable: ctx.disclosedUnavailable } : {}),
       ...countLookupOf(ctx),
       ...(ctx.companyOnlyIntent === true ? { companyOnlyIntent: true } : {}),
       ...(planningDecidedNoPeople(ctx) ? { plannerDecidedNoPeople: true } : {}),

@@ -231,6 +231,12 @@ export interface PlanLookup {
    * people stage under the companies' stage that cites no measured call is then priced by `costPerPersonUsd` (its `estimated` flag set), on one of `endpointIds`. Absent: a stage must cite a measured call with rows, as always.
    */
   peopleEstimate?: PeopleEstimate;
+  /**
+   * DT-20261212-r6-oldpath (Gate 1 r1 P0-1): the parts of the request the planner itself confirmed unavailable (its checked `unavailable`, already shown-safe), handed over BEFORE validation. A per-parent step the customer asked for and
+   * the plan lacks is accepted as unavailable when one of these parts names that step's noun: it is carried tagged (`unavailable: true`) so the possible-only basket and its cap preview stay. The source guards below still apply first:
+   * a step the catalog can serve, a step priced by estimate, or one whose saved calls returned rows is never waived by it.
+   */
+  confirmedUnavailable?: ReadonlyArray<{ what_ar: string; reason_ar: string }>;
   /** The endpoints this mission has called so far and the most rows one call of each gave. */
   endpointsCalled?(): ReadonlyMap<string, { rows: number }>;
   /** Saved successful calls with positive rows per endpoint, ranked usable/linked first, so repair names exact call IDs and row paths. */
@@ -1153,10 +1159,16 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   if (missingAsks.length > 0) {
     const given = Array.isArray(input.unserved_steps) ? input.unserved_steps : [];
     const parentNoun = itemNounOf(topTitles[0] ?? "").singular;
+    const confirmedParts = lookup.confirmedUnavailable ?? [];
+    const usedParts = new Set<number>();
     missingAsks.forEach((q, i) => {
       const what = `${q.noun} لكل ${parentNoun}`;
       const g = isRecord(given[i]) ? given[i] : null;
-      const reason = g && g.reason_ar !== undefined ? checkCustomerText(g.reason_ar, { maxChars: 200 }) : null;
+      // the planner's confirmed part that names this step's noun (the customer's own noun, never a word list): it replaces the model's free reason, and the guards below still decide
+      const partAt = confirmedParts.findIndex((p, k) => !usedParts.has(k) && p.what_ar.split(/\s+/).some((w) => w.length >= 3 && sameNounStem(w, q.noun!)));
+      const confirmed = partAt >= 0 ? confirmedParts[partAt] : null;
+      if (confirmed) usedParts.add(partAt);
+      const reason = confirmed ? { text: confirmed.reason_ar, issues: [] as string[] } : g && g.reason_ar !== undefined ? checkCustomerText(g.reason_ar, { maxChars: 200 }) : null;
       if (reason && lookup.peopleEstimate !== undefined && isPeopleNoun(q.noun ?? "")) {
         issues.push(`the step «${what}» is priced by an ESTIMATE and cannot be declared unserved: the people sources you sampled answered empty and the catalog still has sources for it. Add the people stage (parent_key = the companies' stage, deliver true, per_parent_rows ${q.value}) with measured_by [] and no sample_rows, endpoint_id one of ${lookup.peopleEstimate.endpointIds.slice(0, 6).join(", ")}, and drop unserved_steps for it`);
         return;
@@ -1197,6 +1209,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
         }
       }
       if (!reason) issues.push(`the customer asked for a step the plan does not have: «${what}» (${q.value} per ${parentNoun}). Add a stage for it (parent_key = the stage of the ${parentNoun}, per_parent_rows ${q.value}) after sampling a source that gives it, or, when no source can, pass unserved_steps: [{reason_ar}] (one Arabic sentence, no number, saying honestly why this step is not in the plan; one entry per missing step, in the request's order). The customer is shown the missing step BEFORE approving; it is never dropped silently${serving.length ? `. The catalog HAS sources for this step: ${serving.slice(0, 4).map((x) => x.id).join(", ")}; sample one with a company of your first sample and add the stage` : ""}`);
+      else if (confirmed) unserved.push({ what_ar: confirmed.what_ar, reason_ar: confirmed.reason_ar, unavailable: true });
       else if (reason.issues.length || /[0-9٠-٩]/.test(reason.text)) issues.push(`unserved_steps[${i}].reason_ar: ${[...reason.issues, ...(/[0-9٠-٩]/.test(reason.text) ? ["no number in the reason"] : [])].join("; ")}`);
       else unserved.push({ what_ar: what, reason_ar: reason.text });
     });
