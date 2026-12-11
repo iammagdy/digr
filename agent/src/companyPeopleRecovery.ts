@@ -873,8 +873,10 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
       },
       coLookup,
     );
+    // DT-20261212-r6-oldpath (D-0537): an over-limit plan with the validator's locked preview (hold_cap_preview) is carried as general recovery does: the customer picks a smaller count, direct approval stays locked
+    const acceptedOf = (c: typeof checked) => (c.ok ? c.plan : c.overCapPlan ?? null);
     // D-0308 R2: a chosen call's conditions note is never dropped to pass the check (no note-less card): no plan, and the caller asks the same closed question again
-    const chosenChecked = checked.ok || !noteAr || selectedCompanyCall
+    const chosenChecked = acceptedOf(checked) || !noteAr || selectedCompanyCall
       ? checked
       : validateAndPricePlan(
           {
@@ -885,11 +887,12 @@ export async function recoverCompanyPeopleFromSavedEvidence(params: {
           },
           coLookup,
         );
-    if (!chosenChecked.ok) {
-      log?.(`company_people_recovery_co_validate_failed ${mission.id} ${chosenChecked.issues.slice(0, 3).join("; ")}`);
+    const accepted = acceptedOf(chosenChecked);
+    if (!accepted) {
+      log?.(`company_people_recovery_co_validate_failed ${mission.id} ${chosenChecked.ok ? "" : chosenChecked.issues.slice(0, 3).join("; ")}`);
       return null;
     }
-    const fin = await finalizePlan(chosenChecked.plan, evMap, { skipAdvice: true });
+    const fin = await finalizePlan(accepted, evMap, { skipAdvice: true });
     if (!fin.ok) {
       log?.(`company_people_recovery_co_finalize_failed ${mission.id} ${(fin.issues ?? fin.advice ?? []).slice(0, 3).join("; ")}`);
       return null;
