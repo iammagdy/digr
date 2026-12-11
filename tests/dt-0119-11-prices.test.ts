@@ -97,9 +97,10 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
     expect(est(after)!.endpointIds).not.toContain(FIND);
     expect(est(before)!.endpointIds).toContain(FIND);
   });
-  it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135, crawl4ai.web.crawl (DT-20261208-crawl4ai-fix) and sixtyfour.people.email.reverse (DT-20261212-r6-oldpath)", () => {
+  const SIXTYFOUR = ["companies.intelligence.start", "companies.search", "people.email.find.personal", "people.email.find.work", "people.email.reverse", "people.email.verify", "people.intelligence.start", "linkedin.enrich", "people.phone.find", "people.phone.reverse", "people.qualify.start", "people.search"].map((s) => `sixtyfour.${s}`);
+  it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135, crawl4ai.web.crawl (DT-20261208-crawl4ai-fix) and the 12 sixtyfour rows at $0.30/credit (DT-20261212-r6-oldpath)", () => {
     const ids = before.endpoints.filter((e) => JSON.stringify([e.cost, e.inputs]) !== JSON.stringify([after.byId.get(e.id)!.cost, after.byId.get(e.id)!.inputs])).map((e) => e.id).sort();
-    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl", "sixtyfour.people.email.reverse"].sort());
+    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl", ...SIXTYFOUR].sort());
   });
 });
 

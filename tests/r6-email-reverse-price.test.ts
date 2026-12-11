@@ -42,27 +42,52 @@ describe("case 5: the reverse e-mail lookup counts the miss", () => {
     expect(row.cost).toMatchObject({ usd: 0.12, failed_or_empty_billed: "not billed on failure (billed on success only)" });
   });
   it("a correction whose billing words do not match the snapshot stops the load", () => {
-    const fresh = parseCatalog(JSON.parse(readFileSync(SNAPSHOT, "utf8")));
+    const fresh = parseCatalog(JSON.parse(readFileSync(SNAPSHOT, "utf8")), []);
     const c = DECLARED_PRICE_CORRECTIONS.find((x) => x.id === ID)!;
     const wrong: PriceCorrection = { ...c, was: { ...c.was, failed_or_empty_billed: "billed" } };
     expect(() => applyPriceCorrections(fresh, [wrong])).toThrow(/expected/);
-    expect(applyPriceCorrections(parseCatalog(JSON.parse(readFileSync(SNAPSHOT, "utf8"))), [c])).toEqual([{ id: ID, state: "applied" }]);
+    expect(applyPriceCorrections(parseCatalog(JSON.parse(readFileSync(SNAPSHOT, "utf8")), []), [c])).toEqual([{ id: ID, state: "applied" }]);
   });
 });
 
-describe("case 5: no other price changes", () => {
-  it("a sample of rows is identical to main (all Sixtyfour rows, the routed helpers, one row per billing group, every earlier correction)", () => {
-    const pin = JSON.parse(readFileSync("tests/fixtures/r6-price-pin-main.json", "utf8")) as Record<string, { cost: unknown; inputs: unknown }>;
-    expect(Object.keys(pin).length).toBeGreaterThanOrEqual(30);
-    expect(pin[ID]).toBeUndefined();
-    for (const [id, want] of Object.entries(pin)) {
+describe("case 5 (amendment 1): only the provider's twelve rows move, each by the new credit rate", () => {
+  const pin = JSON.parse(readFileSync("tests/fixtures/r6-price-pin-main.json", "utf8")) as Record<string, { cost: Record<string, unknown> | null; inputs: unknown }>;
+  const PREFIX = "sixtyfour.";
+  // TREG live 2026-12-12 (sixtyfour-credit-sync-20261212): the same credits at 0.30 USD (was 0.24); two rows are billed on a miss
+  const NOW: Record<string, { unit: string; usd: number; billedOnMiss?: true }> = {
+    "sixtyfour.people.email.reverse": { unit: "call", usd: 0.15, billedOnMiss: true }, "sixtyfour.linkedin.enrich": { unit: "call", usd: 0.09, billedOnMiss: true },
+    "sixtyfour.people.email.find.work": { unit: "call", usd: 0.15 }, "sixtyfour.people.email.find.personal": { unit: "call", usd: 0.6 }, "sixtyfour.people.email.verify": { unit: "call", usd: 0.03 },
+    "sixtyfour.people.phone.find": { unit: "call", usd: 0.9 }, "sixtyfour.people.phone.reverse": { unit: "call", usd: 0.9 }, "sixtyfour.people.qualify.start": { unit: "call", usd: 0.15 },
+    "sixtyfour.companies.intelligence.start": { unit: "call", usd: 0.3 }, "sixtyfour.people.intelligence.start": { unit: "call", usd: 0.3 },
+    "sixtyfour.companies.search": { unit: "result", usd: 0.03 }, "sixtyfour.people.search": { unit: "result", usd: 0.03 },
+  };
+  it("the twelve rows are exactly the provider's priced rows, each at the new price and the same credits", () => {
+    expect([...catalog.byId.keys()].filter((id) => id.startsWith(PREFIX)).sort()).toEqual(Object.keys(NOW).sort());
+    for (const [id, want] of Object.entries(NOW)) {
+      const e = catalog.byId.get(id)!;
+      expect(e.cost, id).toMatchObject({ unit: want.unit, usd: want.usd });
+      expect(tregPricingOf(e).billedOnFailure, id).toBe(want.billedOnMiss ? true : e.cost?.type === "per_result" ? true : false);
+      const main = pin[id];
+      if (main) {
+        expect(want.usd / (main.cost!.usd as number), id).toBeCloseTo(1.25, 10); // the credit rate moved, not the credits
+        const { usd: _a, failed_or_empty_billed: _b, ...restMain } = main.cost!;
+        const { usd: _c, failed_or_empty_billed: _d, ...restNow } = e.cost as unknown as Record<string, unknown>;
+        expect(restNow, id).toStrictEqual(restMain);
+        expect(e.inputs, id).toStrictEqual(main.inputs);
+      }
+    }
+  });
+  it("a sample of other rows is identical to main (the routed helpers, one row per billing group, every earlier correction)", () => {
+    const others = Object.entries(pin).filter(([id]) => !id.startsWith(PREFIX));
+    expect(others.length).toBeGreaterThanOrEqual(20);
+    for (const [id, want] of others) {
       const e = catalog.byId.get(id)!;
       expect({ cost: e.cost ?? null, inputs: e.inputs }, id).toStrictEqual(want);
     }
   });
-  it("every other endpoint's cost and inputs hash to main's value", () => {
-    const rows = [...catalog.byId.values()].filter((e) => e.id !== ID).sort((a, b) => a.id.localeCompare(b.id)).map((e) => [e.id, e.cost ?? null, e.inputs]);
-    expect(rows).toHaveLength(3280);
-    expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("8f40f38b0da7617cc650cf75f44183424067b4e6acdaf7f37eb1d524e506e1bb");
+  it("every non-Sixtyfour endpoint's cost and inputs hash to main's value", () => {
+    const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id)).map((e) => [e.id, e.cost ?? null, e.inputs]);
+    expect(rows).toHaveLength(3269);
+    expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("eb322f058e92f6ff7d788fa173e2956abeaf6e83f5a4b324d9a13de5903aa81e");
   });
 });
