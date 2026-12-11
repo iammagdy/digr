@@ -95,6 +95,8 @@ export interface RunState {
   finishRefusals: number;
   /** How many times a PLANNING that had real rows in hand was told not to give up for the yield or the price of a source (a limit: the model is never stuck). */
   giveUpRefusals: number;
+  /** DT-20261212-r6-oldpath: true once this planning run has sent back a cannot_serve that tried to refuse for already-disclosed unavailable parts (at most once per mission). */
+  unavailableRefused?: true;
   /** How many times a PLANNING that no source had given a row to was told to reach more sources of the catalog before it gives up (a limit: the model is never stuck). */
   giveUpNoRowsRefusals: number;
   /** How many times a plan was sent back to try the people sources / the phone sources before it settles (a limit: the planner is never stuck). */
@@ -162,7 +164,7 @@ export const countLookupOf = (ctx: Pick<ToolContext, "countProof" | "catalog">):
 export interface ToolContext {
   /** DT-20261205-size-one-pr (D-0468): the proven / confirmed count (null: not proven; company list roots are then never planned or sent). */
   countProof?: CountProof | null;
-  plannerUnderstanding?: GiveUpUnderstandingInput | null;
+  plannerUnderstanding?: (GiveUpUnderstandingInput & { unavailable?: ReadonlyArray<{ what_ar: string; why_ar?: string }> }) | null;
   /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
   sizeAsk?: SizeAsk;
   /**
@@ -1365,6 +1367,15 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           if (withRows.length > 0) {
             state.giveUpRefusals += 1;
             return err("do not end without a plan: you hold real rows from the sources. A dear source, a low share of matching items, few comments per post or an item that is out of the topic is never a reason to refuse: code prices the plan from the measured cost per MATCHING item (a low yield only raises the price) and the card tells the customer the price and the rule; the customer decides. Build the plan from what you sampled: relevance to keep only matching parents, per_parent_rows and expected_rows as the samples show, and target_reason_ar (one sentence, no number) when the sources give fewer than the customer asked. End with cannot_serve only when NO source of the catalog does this job, or every sampled item fails what the stage needs");
+          }
+          const unavailableParts = (ctx.disclosedUnavailable && ctx.disclosedUnavailable.length > 0
+            ? ctx.disclosedUnavailable
+            : ctx.plannerUnderstanding?.unavailable) ?? [];
+          if (!state.unavailableRefused && (ctx.plannerUnderstanding?.steps?.length ?? 0) >= 1 && unavailableParts.length > 0) {
+            state.giveUpRefusals += 1;
+            state.unavailableRefused = true;
+            const listed = unavailableParts.map((p) => `«${p.what_ar}»`).join(", ");
+            return err(`do not end with cannot_serve because of the unavailable parts (${listed}): those parts are already told to the customer on the card as not added, so plan and propose the remaining servable steps`);
           }
         }
         // NO GIVE-UP BEFORE THE CATALOG WAS REALLY ASKED: no sample gave a row, and fewer than three sources of the request's job were reached (a refused or unavailable call reaches nothing): the untried sources are named, a named channel's own listing first

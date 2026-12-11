@@ -182,9 +182,9 @@ export interface Understanding {
 }
 
 export type LlmPlanResult =
-  | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule; /** D-0308 R1: the held values offered on the card */ fundedOffer?: FundedOffer }
+  | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule; /** D-0308 R1: the held values offered on the card */ fundedOffer?: FundedOffer; /** DT-20261212-r6-oldpath: checked unavailable lines carried for downstream consumers */ disclosed_unavailable?: Array<{ what_ar: string; reason_ar: string }> }
   | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** DT-20261205-size-one-pr: a count question (code-built) */ countAsk?: CountAsk; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer }
-  | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason; /** the conditions the funded tool choice mapped before it handed over */ requestedConditions?: FundedCondition[] };
+  | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason; /** the conditions the funded tool choice mapped before it handed over */ requestedConditions?: FundedCondition[]; /** DT-20261212-r6-oldpath: checked unavailable lines handed over to the old path */ disclosed_unavailable?: Array<{ what_ar: string; reason_ar: string }> };
 
 /** Why the funded company route was not taken; every hand-over with an active manifest carries one. */
 export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "people_asked" | "no_serving_row" | "no_valid_option" | "model_cannot"
@@ -1342,7 +1342,8 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
       return typeof proofField === "string" && Boolean(result.fields?.includes(proofField));
     }),
   );
-  const plan = assemblePlan(understanding, [built], [], settings, customerSaidOf(input), undefined, deps.catalog, { allowFundedPlace: fundedPlaceBound, funded: true });
+  const disclosedUnavailable = unavailableDisclosure(understanding, customerSaidOf(input));
+  const plan = assemblePlan(understanding, [built], disclosedUnavailable, settings, customerSaidOf(input), undefined, deps.catalog, { allowFundedPlace: fundedPlaceBound, funded: true });
   const stage = plan.stages[0];
   if (!stage?.engine || stage.planned_rows !== rows) return fail("funded_schedule_changed");
   stage.measured_cost_per_row_usd = providerCostPerDeliveredRow();
@@ -1357,7 +1358,7 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   if (heldNote) plan.notes_ar = [...(plan.notes_ar ?? []), heldNote];
   // DT-20261205-size-one-pr (D-0468 r4a b): the card that prices fewer than the confirmed count says so, in the existing «accepted what exists» line (asked N, the source has M)
   if (acceptedShort) plan.assumptions_ar = [...(plan.assumptions_ar ?? []), acceptedAvailableAr(acceptedShort.requested, stage.title_ar, acceptedShort.found)];
-  return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule, ...(offer ? { fundedOffer: offer } : {}) };
+  return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule, ...(offer ? { fundedOffer: offer } : {}), ...(disclosedUnavailable.length > 0 ? { disclosed_unavailable: disclosedUnavailable } : {}) };
 }
 
 /** Arabic letters, digits and spaces folded the same way on both sides, so a quote is located in the customer's text whatever its spelling variant; positions are positions in the folded text. */
@@ -1677,7 +1678,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const said = customerSaidOf(input);
   if (u.decision === "ask") return { kind: "question", question_ar: customerSafe(u.question_ar, 400, said) ?? GENERIC_QUESTION_AR, options_ar: (u.options_ar ?? []).map((o) => customerSafe(o, 80, said)).filter((o): o is string => o !== null), understanding: u, costUsd };
   // a «cannot» (live: «لم يثبت أي مصدر متاح…») is not the answer when the caller's other path serves what was understood: the people of the companies the catalog can give (DT-20261118-08)
-  if (u.decision === "cannot") return deps.accept && !deps.accept(u) ? { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "handed_over", ...(deps.fundedProbe ? { fundedSkip: "model_cannot" as const } : {}) } : { kind: "cannot", reason_ar: customerSafe(u.cannot_ar ?? u.understanding_ar, 400, said) ?? "", understanding: u, costUsd, detail: "model_cannot" };
+  if (u.decision === "cannot") {
+    if (deps.accept && !deps.accept(u)) {
+      const disclosed = unavailableDisclosure(u, said);
+      return { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "handed_over", ...(deps.fundedProbe ? { fundedSkip: "model_cannot" as const } : {}), ...(disclosed.length > 0 ? { disclosed_unavailable: disclosed } : {}) };
+    }
+    return { kind: "cannot", reason_ar: customerSafe(u.cannot_ar ?? u.understanding_ar, 400, said) ?? "", understanding: u, costUsd, detail: "model_cannot" };
+  }
   // ROUTE CHECK (DT-20261129-route-card-truth): a one-step request the general planner would plan is offered the company search too; the model decides and the choice is logged
   await withRoutedStep(u, said, deps, ask, (text, maxChars) => customerSafe(text, maxChars, said));
   // THE COUNT GATE (DT-20261205-size-one-pr, D-0468): after the route check (a step it moved into the company search is gated too), before the hand-over, the funded route and every probe
@@ -1691,7 +1698,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const funded = await planFundedCompany(input, u, deps, cost);
     if (!("skip" in funded)) return funded;
     const kept = funded.requestedConditions ?? [];
-    return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip, ...(kept.length > 0 ? { requestedConditions: kept } : {}) };
+    const disclosed = unavailableDisclosure(u, said);
+    return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip, ...(kept.length > 0 ? { requestedConditions: kept } : {}), ...(disclosed.length > 0 ? { disclosed_unavailable: disclosed } : {}) };
   }
   deps.onUnderstanding?.(u);
   const say = async (line: string | null, counts?: Record<string, number>): Promise<void> => { if (line && deps.onProgress) await (counts ? deps.onProgress(line, counts) : deps.onProgress(line)).catch(() => undefined); };
@@ -2501,21 +2509,23 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const quoted = listed ? checkedFundingSteps(bound) : bound;
   // D-0523: the parts the index cannot serve are told on the card with the steps the tools could not serve; `listed` above is decided from the tool-level list alone, so no price path changes
   const disclosed = [...unserved, ...unavailableDisclosure(u, said)];
+  const uDisclosed = disclosed.slice(unserved.length);
   if (disclosed.length > unserved.length) deps.log?.(`llm_planner_unavailable n=${disclosed.length - unserved.length}`);
   // DT-20261209-card-honesty (a): a delivered step that bindLookups left out of the plan is told on the card like every other step the plan cannot run (no stage, no price)
   disclosed.push(...droppedStepsOf(original, bound, unserved));
   const plan = assemblePlan(u, quoted, disclosed, deps.pricingSettings, said, listed && { ...listed, catalog: deps.catalog }, deps.catalog);
-  if (!listed) return { kind: "plan", plan, understanding: u, costUsd };
+  const disclosedField = uDisclosed.length > 0 ? { disclosed_unavailable: uDisclosed } : {};
+  if (!listed) return { kind: "plan", plan, understanding: u, costUsd, ...disclosedField };
   const balance = deps.availablePoints ? await deps.availablePoints() : undefined;
   const available = balance === undefined ? Infinity : balance ?? 0;
-  if (fundedPlanFits(plan.stages, plan.price) && plan.price.reservePoints <= available) return { kind: "plan", plan, understanding: u, costUsd };
+  if (fundedPlanFits(plan.stages, plan.price) && plan.price.reservePoints <= available) return { kind: "plan", plan, understanding: u, costUsd, ...disclosedField };
 
   // Try an independently measured route on its own before offering a smaller total.
   for (const step of quoted) {
     if (!step.second) continue;
     const alternate = { ...step, ...step.second, rowsPerPage: step.second.sample!.rowsPerPage, second: undefined, variantSamples: undefined };
     const candidate = assemblePlan(u, quoted.map((b) => b === step ? alternate : b), disclosed, deps.pricingSettings, said, { ...listed, catalog: deps.catalog }, deps.catalog);
-    if (fundedPlanFits(candidate.stages, candidate.price) && candidate.price.reservePoints <= available) return { kind: "plan", plan: candidate, understanding: u, costUsd };
+    if (fundedPlanFits(candidate.stages, candidate.price) && candidate.price.reservePoints <= available) return { kind: "plan", plan: candidate, understanding: u, costUsd, ...disclosedField };
   }
   return { ...fundedCountQuestion(plan, u, balance === undefined ? undefined : available), understanding: u, costUsd };
 }
