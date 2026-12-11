@@ -44,7 +44,7 @@ describe("T7 (D8): the declared correction layer checks the WHOLE old tuple and 
     expect(real.byId.get(FIND)!.cost).toMatchObject({ unit: "result", usd: 0.0198 });
     expect(real.byId.get(FIND)!.inputs.find((i) => i.name === "count")).toMatchObject({ default: 1, minimum: 1, maximum: 3 });
     for (const id of BLITZ) expect(real.byId.get(id)!.cost?.usd).toBe(0.001);
-    expect(CATALOG_PRICE_REV).toBe(3); // DT-20261208-crawl4ai-fix: the web.crawl correction is revision 3
+    expect(CATALOG_PRICE_REV).toBe(4); // DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4
   });
   it("T8 parity: the stage3 card copy of the blitz employee-finder price equals the catalog", () => {
     const card = B2B_CARDS.find((c) => c.endpointId === "blitzapi.people.employee-finder")!;
@@ -97,9 +97,9 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
     expect(est(after)!.endpointIds).not.toContain(FIND);
     expect(est(before)!.endpointIds).toContain(FIND);
   });
-  it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135 and crawl4ai.web.crawl (DT-20261208-crawl4ai-fix)", () => {
+  it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135, crawl4ai.web.crawl (DT-20261208-crawl4ai-fix) and sixtyfour.people.email.reverse (DT-20261212-r6-oldpath)", () => {
     const ids = before.endpoints.filter((e) => JSON.stringify([e.cost, e.inputs]) !== JSON.stringify([after.byId.get(e.id)!.cost, after.byId.get(e.id)!.inputs])).map((e) => e.id).sort();
-    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl"].sort());
+    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl", "sixtyfour.people.email.reverse"].sort());
   });
 });
 

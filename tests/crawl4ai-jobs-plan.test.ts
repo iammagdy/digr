@@ -63,18 +63,18 @@ describe("M13: the price of a page", () => {
 });
 
 describe("M15: only web.crawl's price moved; revision 3 re-quotes old web.crawl cards", () => {
-  it("the revision is 3 and web.crawl is a declared correction that applies on a fresh catalog", () => {
-    expect(CATALOG_PRICE_REV).toBe(3);
+  it("the revision is at least 3 (4 since DT-20261212-r6-oldpath) and web.crawl is a declared correction that applies on a fresh catalog", () => {
+    expect(CATALOG_PRICE_REV).toBeGreaterThanOrEqual(3);
     expect(DECLARED_PRICE_CORRECTIONS.map((c) => c.id)).toContain(CRAWL);
     expect(applyPriceCorrections(loadTregCatalog()).find((x) => x.id === CRAWL)?.state).toBe("already_correct");
   });
   it("the other job tools keep their own cost objects (per call)", () => {
     for (const id of ["crawl4ai.ai-search.chatgpt.scrape", "crawl4ai.tiktok-shop.product.detail"]) expect(catalog.byId.get(id)!.cost?.unit, id).not.toBe("result");
   });
-  it("a web.crawl card priced under revision 2 needs a re-quote; under 3 it does not; a card with no corrected endpoint never does", () => {
+  it("a web.crawl card priced under revision 2 needs a re-quote; under the current revision it does not; a card with no corrected endpoint never does", () => {
     const card = (endpoint: string, rev: number) => ({ stages: [{ endpoint_id: endpoint }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(CRAWL, 2))).toBe(true);
-    expect(planNeedsRequote(card(CRAWL, 3))).toBe(false);
+    expect(planNeedsRequote(card(CRAWL, CATALOG_PRICE_REV))).toBe(false);
     expect(planNeedsRequote(card("crawl4ai.web.search", 2))).toBe(false);
   });
 });

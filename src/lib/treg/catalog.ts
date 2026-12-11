@@ -372,6 +372,8 @@ export interface PriceTuple {
   usd: number | null;
   /** The size input of the endpoint (by name): its default, minimum and maximum. */
   input?: { name: string; default: unknown; minimum: unknown; maximum: unknown };
+  /** The catalog's words on whether a failed or empty call is billed (`cost.failed_or_empty_billed`); compared and written only when the correction names it. */
+  failed_or_empty_billed?: string;
 }
 export interface PriceCorrection { id: string; why: string; was: PriceTuple; now: PriceTuple }
 export { CATALOG_PRICE_REV } from "./priceRev";
@@ -381,14 +383,24 @@ export const DECLARED_PRICE_CORRECTIONS: ReadonlyArray<PriceCorrection> = [
   ...["blitzapi.people.employee-finder", "blitzapi.people.search", "blitzapi.people.waterfall-icp"].map((id): PriceCorrection => ({ id, why: "TREG's live page and the 2026-11-14 provider sync: 0.001 USD per record (D-0135)", was: { unit: "record", usd: 0.000495 }, now: { unit: "record", usd: 0.001 } })),  // DT-20261208-crawl4ai-fix (D-0521, per page): TREG's live price is 0.25 credit a crawl + 0.25 a page, settled by the finished job's usage.cost; $0.0005 a delivered page covers the crawl fee for any page count, and one crawl reads 25 pages at most
   { id: "crawl4ai.web.crawl", why: "TREG live 2026-12-01: 0.25 credit a crawl + 0.25 a page (per_result), settled by the finished job's usage.cost; priced per delivered page, 25 pages a crawl at most (D-0521, DT-20261208-crawl4ai-fix)",
     was: { unit: "call", usd: 0.07515, input: { name: "max_pages", default: 100, minimum: null, maximum: 500 } }, now: { unit: "result", usd: 0.0005, input: { name: "max_pages", default: 25, minimum: 1, maximum: 25 } } },
+  // DT-20261212-r6-oldpath (D-0535): every call is costed at this price (no hit discount), so a billed miss is in the estimate and the hold; the customer still pays only for delivered rows
+  { id: "sixtyfour.people.email.reverse", why: "TREG live 2026-12-10: 0.5 credit = 0.15 USD a call, billed also on a miss (an answer with no name); the exact cost_credits settles the charge (provider report 20261210, DT-20261212-r6-oldpath)",
+    was: { unit: "call", usd: 0.12, failed_or_empty_billed: "not billed on failure (billed on success only)" }, now: { unit: "call", usd: 0.15, failed_or_empty_billed: "billed on failure/miss (an answer with no name)" } },
 ];
 
 const sameValue = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);
-function tupleOf(e: CatalogEndpoint, input: PriceTuple["input"]): PriceTuple {
+const billedWordsOf = (e: CatalogEndpoint): string | null => {
+  const v = (e.cost as { failed_or_empty_billed?: unknown } | null | undefined)?.failed_or_empty_billed;
+  return typeof v === "string" ? v : null;
+};
+function tupleOf(e: CatalogEndpoint, ref: PriceTuple): PriceTuple {
+  const input = ref.input;
   const i = input ? e.inputs.find((x) => x.name === input.name) : undefined;
-  return { unit: e.cost?.unit ?? null, usd: e.cost?.usd ?? null, ...(input ? { input: { name: input.name, default: i?.default ?? null, minimum: i?.minimum ?? null, maximum: i?.maximum ?? null } } : {}) };
+  const billed = ref.failed_or_empty_billed !== undefined ? billedWordsOf(e) : null;
+  return { unit: e.cost?.unit ?? null, usd: e.cost?.usd ?? null, ...(input ? { input: { name: input.name, default: i?.default ?? null, minimum: i?.minimum ?? null, maximum: i?.maximum ?? null } } : {}), ...(billed !== null ? { failed_or_empty_billed: billed } : {}) };
 }
-const tuplesEqual = (a: PriceTuple, b: PriceTuple): boolean => sameValue(a.unit, b.unit) && sameValue(a.usd, b.usd) && (!b.input || (!!a.input && sameValue(a.input.default, b.input.default) && sameValue(a.input.minimum, b.input.minimum) && sameValue(a.input.maximum, b.input.maximum)));
+const tuplesEqual = (a: PriceTuple, b: PriceTuple): boolean => sameValue(a.unit, b.unit) && sameValue(a.usd, b.usd) && (!b.input || (!!a.input && sameValue(a.input.default, b.input.default) && sameValue(a.input.minimum, b.input.minimum) && sameValue(a.input.maximum, b.input.maximum)))
+  && (b.failed_or_empty_billed === undefined || sameValue(a.failed_or_empty_billed, b.failed_or_empty_billed));
 
 /** Applies the corrections to a catalog object. Returns what happened per entry; throws on a missing endpoint or an unexpected tuple. Pure apart from the catalog it is given (tests pass a fresh parse). */
 export function applyPriceCorrections(catalog: TregCatalog, corrections: ReadonlyArray<PriceCorrection> = DECLARED_PRICE_CORRECTIONS): Array<{ id: string; state: "applied" | "already_correct" }> {
@@ -396,10 +408,10 @@ export function applyPriceCorrections(catalog: TregCatalog, corrections: Readonl
   for (const c of corrections) {
     const e = catalog.byId.get(c.id);
     if (!e) throw new Error(`catalog price correction for ${c.id}: the endpoint is not in the snapshot`);
-    const have = tupleOf(e, c.was.input);
+    const have = tupleOf(e, c.was);
     if (tuplesEqual(have, c.now) && !tuplesEqual(have, c.was)) { out.push({ id: c.id, state: "already_correct" }); continue; }
     if (!tuplesEqual(have, c.was)) throw new Error(`catalog price correction for ${c.id}: the snapshot holds ${JSON.stringify(have)}, expected ${JSON.stringify(c.was)} (or the corrected ${JSON.stringify(c.now)}): decide before the next load`);
-    if (e.cost) e.cost = { ...e.cost, unit: c.now.unit, usd: c.now.usd };
+    if (e.cost) e.cost = { ...e.cost, unit: c.now.unit, usd: c.now.usd, ...(c.now.failed_or_empty_billed !== undefined ? { failed_or_empty_billed: c.now.failed_or_empty_billed } : {}) };
     if (c.now.input) {
       const name = c.now.input.name;
       e.inputs = e.inputs.map((i) => (i.name === name ? { ...i, default: c.now.input!.default, minimum: c.now.input!.minimum as number | null, maximum: c.now.input!.maximum as number | null } : i));
