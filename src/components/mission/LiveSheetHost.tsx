@@ -116,7 +116,7 @@ export function LiveSheetMobileSwitch({
 export function LiveSheetMobileBar({ data, onOpen }: { data: LiveData | null; onOpen: () => void }) {
   const counter = sheetCounterText(data);
   const tone = dotToneOf(data);
-  const label = counter ? `${LIVE_MOBILE_TAB_SHEET_AR} · ${counter} — افتح` : `${LIVE_MOBILE_TAB_SHEET_AR} — افتح`;
+  const label = counter ? `${LIVE_MOBILE_TAB_SHEET_AR}: ${counter} — افتح` : `${LIVE_MOBILE_TAB_SHEET_AR} — افتح`;
   return (
     <div className="shrink-0 px-3 pb-2 lg:hidden">
       <button
@@ -148,7 +148,7 @@ export function LiveSheetReopenBar({ data, onReopen }: { data: LiveData | null; 
         type="button"
         onClick={onReopen}
         data-testid="live-sheet-reopen"
-        className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-full border border-ln2 bg-sf px-3.5 text-[12.5px] font-semibold text-ink hover:bg-sf2"
+        className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-ln2 bg-sf px-3.5 text-[12.5px] font-semibold text-ink hover:bg-sf2"
       >
         <LiveSheetDot tone={tone} />
         <span>{counter ? `${LIVE_REOPEN_AR} · ${counter}` : LIVE_REOPEN_AR}</span>
@@ -225,7 +225,7 @@ export function LiveSheetSplitPanel({
               type="button"
               onClick={() => onDownload(excelName)}
               data-testid="live-split-download"
-              className="min-h-9 cursor-pointer rounded-full border-0 bg-ac px-3.5 text-[12.5px] font-semibold text-onac hover:opacity-90"
+              className="min-h-11 cursor-pointer rounded-full border-0 bg-ac px-3.5 text-[12.5px] font-semibold text-onac hover:opacity-90"
             >
               {LIVE_DOWNLOAD_EXCEL_AR}
             </button>
@@ -234,7 +234,7 @@ export function LiveSheetSplitPanel({
             type="button"
             onClick={onHide}
             data-testid="live-split-hide"
-            className="hidden min-h-9 cursor-pointer items-center rounded-full border border-ln2 bg-transparent px-3 text-[12.5px] text-ink hover:bg-sf2 lg:inline-flex"
+            className="hidden min-h-11 cursor-pointer items-center rounded-full border border-ln2 bg-transparent px-3 text-[12.5px] text-ink hover:bg-sf2 lg:inline-flex"
           >
             {LIVE_HIDE_AR}
           </button>
@@ -244,7 +244,7 @@ export function LiveSheetSplitPanel({
             aria-label={fullScreen ? LIVE_EXIT_FULLSCREEN_AR : LIVE_FULLSCREEN_AR}
             aria-pressed={fullScreen}
             data-testid="live-split-fullscreen"
-            className="hidden min-h-9 min-w-9 cursor-pointer items-center justify-center rounded-lg border border-ln bg-transparent text-ink2 hover:bg-sf2 hover:text-ink lg:inline-flex"
+            className="hidden min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-ln bg-transparent text-ink2 hover:bg-sf2 hover:text-ink lg:inline-flex"
           >
             {fullScreen ? (
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

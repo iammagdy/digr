@@ -32,7 +32,7 @@ describe("DT-20261212-livesheet-layout: customer Arabic copy", () => {
       LIVE_DOWNLOAD_EXCEL_AR,
       LIVE_MOBILE_TAB_CHAT_AR,
       `${LIVE_MOBILE_TAB_SHEET_AR} (٩ من ٣٠)`,
-      `${LIVE_MOBILE_TAB_SHEET_AR} · ٩ من ٣٠ — افتح`,
+      `${LIVE_MOBILE_TAB_SHEET_AR}: ٩ من ٣٠ — افتح`,
     ];
     for (const s of strings) {
       expect(checkCustomerText(s).issues, s).toEqual([]);
@@ -98,7 +98,7 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
     expect(sw).toContain(`${LIVE_MOBILE_TAB_SHEET_AR} (٩ من ٣٠)`);
 
     const bar = renderToStaticMarkup(createElement(LiveSheetMobileBar, { data, onOpen: () => undefined }));
-    expect(bar).toContain(`${LIVE_MOBILE_TAB_SHEET_AR} · ٩ من ٣٠ — افتح`);
+    expect(bar).toContain(`${LIVE_MOBILE_TAB_SHEET_AR}: ٩ من ٣٠ — افتح`);
 
     const reopen = renderToStaticMarkup(createElement(LiveSheetReopenBar, { data, onReopen: () => undefined }));
     expect(reopen).toContain(`${LIVE_REOPEN_AR} · ٩ من ٣٠`);

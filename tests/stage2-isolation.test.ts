@@ -18,6 +18,7 @@ const WIRING: ReadonlyArray<string> = [
   "src/components/mission/LiveSheetParts.tsx", // the live sheet's dot, counter, bar and status line: draws only what the route sent (the whitelisted work-log lines)
   "src/hooks/useLiveRows.ts", // the live sheet's rows on screen: keeps the rows the route sent and picks the window to ask; reached only through the panel above
   "src/components/mission/LiveSheetPanel.tsx", // S10: polls only when the mission answer says DIGER_STAGE2_LIVE_SHEET is on (requests page)
+  "src/components/mission/LiveSheetHost.tsx", // S10: split-view wiring; mounts the live panel/grid only when the page has a sheet from the flagged live route
   "src/components/mission/AgentMissionCard.tsx", // S4: shows the card only when the answer carries it and the page asked for Stage 2 (the requests page)
   "src/app/dashboard/chat/page.tsx", // LAUNCH ROUND: imports only the pure placement rule (the last card of a mission carries the live sheet); the sheet itself appears only when the mission answer says DIGER_STAGE2_LIVE_SHEET is on
 ];
