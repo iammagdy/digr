@@ -33,3 +33,8 @@
 - **التعديل (`agent/src/llmPlanner/planner.ts`)**: بعد حساب `measured_cost_per_row_usd` وتسعير الخطة وفحص الملاءمة (`funded`)، إضافة صفحة احتياطية واحدة (`maxPages += 1`, `maxTotalMicros = maxPages * maxPerCallMicros`) فقط عندما `pageSize !== null && !acceptedShort && maxPages + 1 <= enginePageCapFor(rows)` وبشرط أن تغطي ميزانية التنفيذ الحالية (`executionBudgetUsd(plan.price.reservePoints)`) التكلفة الإضافية، ثم ضبط `stage.max_pages = maxPages` بعدها.
 - **الحياد المالي**: السعر والحجز (`unitPricePoints`، `reservePoints`، `maxChargePoints`) والتكلفة المقاسة لكل صف والعروض المصغرة (`largestFundedRows`) تبقى كما هي تمامًا بدون تغيير.
 - **الاختبار**: `tests/dt-20261212-pagecap-slack.test.ts` (الحالات الثمانية من `PLAN-pagecap-LA.md` §4).
+
+## Fix push 1 (Amendment 3) — Bushehr PR-2 (#827)
+- **السبب (HoCR-827-G2.md P0-1)**: بعد استنفاد أسئلة التوسيع (`scoutAllowed = false`) في حالة النتيجة الصفرية الكاملة (`all-zero`)، لم يحذف `dropZeroParts` الخطوة لعدم وجود خطوة مستقلة قابلة للتسليم، فتم تسعير خطوة صفرية في حدود التسعير (`planner.ts:2684`).
+- **التعديل (`661d2d32`)**: إضافة شرط `|| [...built.values()].some((b) => b.step.deliver && zeroOf(b))` عند حدود التسعير في `agent/src/llmPlanner/planner.ts` لإرجاع `cannot/no_step_served` بدون خطة أو سعر أو حجز، مع اختبار `FB-8` في `tests/dt-20261212-bushehr-pr2-fallback.test.ts`.
+- **إصلاح CI (`O-827-CIFIX`)**: حذف اختبار `FB-6` المعتمد على `git diff origin/main` واستيراد `execFileSync` من `tests/dt-20261212-bushehr-pr2-fallback.test.ts` لأنه يفشل في بيئة CI لعدم توفر `origin/main` (وقد تحقّق HoCR يدويًا من عدم مساس الحلقات).

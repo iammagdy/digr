@@ -1177,7 +1177,7 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
     const cost = { usd: 0 };
     const q = await scoutQuestion(understanding, [weakFinding], { words: ["SaudiMOH", "شائعات"], request: "" }, { model: mockModel, catalog }, cost);
     expect(q.question_ar).toContain("٧");
-    expect(q.options_ar[0]).toContain("سلّمني الـ٧");
+    expect(q.options_ar[0]).toBe("سلّمني الموجود فقط");
     expect(q.options_ar.length).toBeGreaterThanOrEqual(2);
 
     // When customer selects «سلّمني الـ٧», accepts_available is set to true
@@ -2217,7 +2217,7 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       expect(r1.scoutSnapshot![0].found).toBe(1);
       expect(r1.scoutSnapshot![0].acceptedIds).toEqual(["1466135018154205187"]);
       expect(r1.question_ar).toContain("تغريدة واحدة");
-      expect(r1.options_ar[0]).toBe("سلّمني الموجود فقط (تغريدة واحدة، بحد أقصى ٧٢ نقطة)"); // D-0404: no minimum, the price of the found tweet
+      expect(r1.options_ar[0]).toBe("سلّمني الموجود فقط"); // D-0574 fallback: stem-only take_found option
 
       // Round 2 (Must-pass A2): Customer answers the last scout question -> reuses priorScout without re-probing
       const mockProbeR2 = vi.fn().mockRejectedValue(new Error("Round 2 must not re-probe when priorScout is restored on accepts_available"));
@@ -2419,8 +2419,8 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
         },
         { usd: 0 },
       );
-      // take_found is put first when present
-      expect(qStructured.options_ar[0]).toContain("سلّمني الـ٥");
+      // take_found is put first when present (D-0574 fallback: code stem only, model stem ignored)
+      expect(qStructured.options_ar[0]).toBe("سلّمني الموجود فقط");
       // platform_search is matched and stamped with code facts
       expect(qStructured.options_ar[1]).toContain("ابحث في كل إكس");
       // unknown_route is dropped, duplicate platform_search is dropped
@@ -2435,8 +2435,8 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
         access,
       );
       expect(factsOne[0].kind).toBe("take_found");
-      expect(factsOne[0].max_price_points).toBe(72); // D-0404: no minimum (it was 200)
-      expect(factsOne[0].label_ar).toBe("سلّمني الموجود فقط (تغريدة واحدة، بحد أقصى ٧٢ نقطة)");
+      expect(factsOne[0].max_price_points).toBeNull(); // D-0574 fallback: stem-only take_found
+      expect(factsOne[0].label_ar).toBe("سلّمني الموجود فقط");
     });
 
     it("Must-Pass 3 (Amendment A3 & Per-Route Honesty): one price source matching assemblePlan for found = 1 and found above minimum, zero 0.0005 fallback, and distinct per-route adds ~N vs up to N", () => {
@@ -2488,9 +2488,8 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
         catalog,
       );
       const take1 = facts1.find((f) => f.kind === "take_found")!;
-      expect(take1.max_price_points).toBe(card1.price.maxChargePoints);
-      // D-0404: no minimum, so the hold keeps its 15% margin over the most that is charged (both were the 200 minimum)
-      expect(take1.max_price_points).toBe(72);
+      expect(take1.max_price_points).toBeNull(); // D-0574 fallback: stem-only take_found
+      expect(card1.price.maxChargePoints).toBe(72);
       expect(card1.price.reservePoints).toBe(83);
 
       // A3 Case 2 (Counter-case): found = 1500 (above 200-pt minimum) -> option max_price_points == card maxChargePoints == card reservePoints > 200
@@ -2511,7 +2510,7 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       );
       const takeAboveMin = factsAboveMin.find((f) => f.kind === "take_found")!;
       expect(cardAboveMin.price.maxChargePoints).toBeGreaterThan(200);
-      expect(takeAboveMin.max_price_points).toBe(cardAboveMin.price.maxChargePoints);
+      expect(takeAboveMin.max_price_points).toBeNull(); // D-0574 fallback: stem-only take_found
       expect(cardAboveMin.price.reservePoints).toBe(494);
       expect(takeAboveMin.min_applied).toBe(false);
 
@@ -2660,8 +2659,8 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       if (r1.kind !== "question") throw new Error("Expected question in Turn 1");
       expect(r1.scout).toBe(true);
       expect(r1.question_ar).toContain("تغريدتين");
-      // take_found option contains count (2 / تغريدتين) and its most price (no minimum since D-0404; it was the 200 minimum fee)
-      expect(r1.options_ar[0]).toContain("سلّمني الموجود فقط (تغريدتين، بحد أقصى ٧٤ نقطة)");
+      // D-0574 fallback: take_found option is stem-only (no count, no price)
+      expect(r1.options_ar[0]).toBe("سلّمني الموجود فقط");
       // Web widening option must use news/article noun ("مقالات"), never tweets ("تغريدات")
       expect(r1.options_ar[2]).toContain("مقالات");
       expect(r1.options_ar[2]).not.toContain("تغريدة");
