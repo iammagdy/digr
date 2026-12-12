@@ -8,7 +8,7 @@ import { OPEN_REPLIES_FLOOR } from "./foundation/openReplies";
 import { holdLimitOf, type HoldLimit } from "./holdLimit";
 import { pointsAr } from "../pointsFormat";
 import { formatAr } from "../arabicDigits";
-import { applyPlanEdits } from "./planEdit";
+import { applyPlanEdits, hasStaleCapNoteAr } from "./planEdit";
 import { repriceStoredPlan } from "./lifecycle";
 
 /**
@@ -113,9 +113,10 @@ function withCommentsPerPost(plan: PricedPlan, perPost: number): PricedPlan | nu
     promises[r.replies.key] = { type: "open", n: estimate, counted: seenReplies, counted_comments: seenComments };
   }
   // the sentences say the new numbers (nothing of the full plan's counts stays on the card)
-  const word = copy.compiled!.platform === "youtube" ? "فيديو" : "منشور";
+  const word = itemNounOf(r.parent.title_ar).singular;
   const per = formatAr(n);
-  const lines = (copy.notes_ar ?? []).filter((x) => !x.startsWith("التعليقات:") && !x.startsWith("الردود:") && !x.startsWith("هذه نسخة أصغر"));
+  const oldCap = Number(plan.stages.find((x) => x.key === r.comments.key)?.per_parent_rows ?? 0);
+  const lines = (copy.notes_ar ?? []).filter((x) => !x.startsWith("التعليقات:") && !x.startsWith("الردود:") && !x.startsWith("هذه نسخة أصغر") && !hasStaleCapNoteAr(x, oldCap));
   const notes = [
     `هذه نسخة أصغر من الخطة الكاملة: حتى ${per} تعليق من كل ${word}، لتناسب الحد المسموح للحجز.`,
     ...lines,
@@ -172,9 +173,15 @@ export function affordableVersionOf(plan: PricedPlan, limitPoints: number): Affo
   if (!basket) {
     const smaller = smallerVersionOf(plan, limitPoints);
     if (!smaller || !repriceAffordable(smaller.plan, limitPoints)) return null;
-    const comments = rolesOf(smaller.plan)?.comments;
-    if (!comments) return null;
-    return { kind: "per_post", count: smaller.per_post, plan: smaller.plan, countAr: countAr(smaller.per_post, itemNounOf(comments.title_ar)) };
+    const roles = rolesOf(smaller.plan);
+    if (!roles) return null;
+    const parentNoun = itemNounOf(roles.parent.title_ar);
+    return {
+      kind: "per_post",
+      count: smaller.per_post,
+      plan: smaller.plan,
+      countAr: `${countAr(roles.parent.planned_rows, parentNoun)} مع ${countAr(smaller.per_post, itemNounOf(roles.comments.title_ar))} لكل ${parentNoun.singular}`,
+    };
   }
 
   const { root, child } = basket;

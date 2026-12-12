@@ -1,4 +1,4 @@
-import { toArabicDigits } from "../arabicDigits";
+import { formatAr, toArabicDigits } from "../arabicDigits";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_PEOPLE_PAGES_MAX, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX } from "./constants";
 import { textKeyOf } from "./contract";
 import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, yieldReadOf, type FilterKind } from "./filters";
@@ -77,6 +77,74 @@ export function restateNounCount(text: string, from: number, to: number, noun: I
   return text.replace(new RegExp(alternatives.join("|"), "gu"), countAr(to, noun));
 }
 
+const isDigitOrSep = (ch: string | undefined): boolean =>
+  ch !== undefined && ((ch >= "0" && ch <= "9") || (ch >= "٠" && ch <= "٩") || ch === "٬" || ch === ",");
+
+const isSpace = (ch: string | undefined): boolean =>
+  ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+
+export function capPhraseAr(n: number): string {
+  return `بحد أقصى ${formatAr(n)}`;
+}
+
+function capPhraseFormsAr(n: number): string[] {
+  const formatted = capPhraseAr(n);
+  const digits = `بحد أقصى ${toArabicDigits(n)}`;
+  return formatted === digits ? [formatted] : [formatted, digits];
+}
+
+function findCapPhrase(text: string, forms: string[], fromPos: number): { idx: number; end: number } | null {
+  let pos = fromPos;
+  while (pos < text.length) {
+    let bestIdx = -1;
+    let bestLen = 0;
+    for (const form of forms) {
+      const idx = text.indexOf(form, pos);
+      if (idx >= 0 && (bestIdx < 0 || idx < bestIdx || (idx === bestIdx && form.length > bestLen))) {
+        bestIdx = idx;
+        bestLen = form.length;
+      }
+    }
+    if (bestIdx < 0) return null;
+    const end = bestIdx + bestLen;
+    if (!isDigitOrSep(text[end])) return { idx: bestIdx, end };
+    pos = bestIdx + 1;
+  }
+  return null;
+}
+
+export function replaceCapPhraseAr(text: string, from: number, to: number): string {
+  if (!text || from === to) return text;
+  const forms = capPhraseFormsAr(from);
+  const replacement = capPhraseAr(to);
+  let out = "";
+  let last = 0;
+  while (true) {
+    const match = findCapPhrase(text, forms, last);
+    if (!match) break;
+    out += text.slice(last, match.idx) + replacement;
+    last = match.end;
+  }
+  return last === 0 ? text : out + text.slice(last);
+}
+
+export function hasStaleCapNoteAr(text: string, oldCap: number): boolean {
+  if (!text || oldCap <= 0) return false;
+  const forms = capPhraseFormsAr(oldCap);
+  let pos = 0;
+  while (true) {
+    const match = findCapPhrase(text, forms, pos);
+    if (!match) return false;
+    let j = match.end;
+    while (j < text.length && isSpace(text[j])) j++;
+    if (j > match.end && text.startsWith("لكل", j)) {
+      const after = text[j + 3];
+      if (after === undefined || isSpace(after)) return true;
+    }
+    pos = match.idx + 1;
+  }
+}
+
 /** The count per item of the parent moved in every sentence of the plan that states it with the stage's noun: the stage's title, the headline, each explanation, the assumptions. */
 function restatePerParent(plan: PricedPlan, stage: PricedStage, from: number, to: number): void {
   const noun = itemNounOf(stage.title_ar);
@@ -85,6 +153,10 @@ function restatePerParent(plan: PricedPlan, stage: PricedStage, from: number, to
   plan.summary_ar = restateNounCount(plan.summary_ar, from, to, noun);
   for (const s of plan.stages) if (s.how_ar) s.how_ar = restateNounCount(s.how_ar, from, to, noun);
   if (plan.assumptions_ar) plan.assumptions_ar = plan.assumptions_ar.map((a) => restateNounCount(a, from, to, noun));
+  // the planner's cap note («... بحد أقصى ٥٠٠ لكل عنصر») is our own sentence: its number follows the customer's edit, never left saying the old cap (whole-number match only to avoid prefix collisions like 50 vs 500)
+  if (plan.notes_ar) {
+    plan.notes_ar = plan.notes_ar.map((n) => replaceCapPhraseAr(n, from, to));
+  }
 }
 
 /** The sentences of the plan that carry a count, kept consistent with the new target; a sentence whose count cannot be moved is replaced by a sentence built here (never left saying the old number). */
@@ -247,7 +319,7 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
         continue;
       }
       const per = Number(e.per_parent);
-      const cap = Math.max(100, largest);
+      const cap = Math.max(100, largest, Number(stage.per_parent_rows) || 0, Number(stage.children_cap_per_parent) || 0);
       if (!Number.isInteger(per) || per < 1 || per > cap) return fail(`العدد لكل ${itemNounOf(parent.title_ar).singular} لازم يكون رقمًا صحيحًا من ${toArabicDigits(1)} إلى ${toArabicDigits(cap)}${largest > 100 ? "، أو اكتب «كل»" : ""}.`);
       const perBefore = stage.per_parent_rows ?? per;
       stage.per_parent_rows = per;
