@@ -24,7 +24,7 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 /** What the sheet shows before the worker's first snapshot (the route said «waiting»): no sheet, no row, no number. */
 export const LIVE_EMPTY_DATA: LiveData = { changed: true, cursor: "", status: "running", delivered: 0, promised: null, counterAr: "", workLog: [], sheets: [], window: { stageKey: "", offset: 0, rows: [] }, truncated: false, retryAfterMs: null };
 
-export function LiveSheetView({ data, onWindow, reach = "ok", onShown }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: LiveReach; onShown?: (delivered: number) => void }) {
+export function LiveSheetView({ data, onWindow, reach = "ok", onShown, panelMode = false, fullHeight = false, maxCards }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: LiveReach; onShown?: (delivered: number) => void; panelMode?: boolean; fullHeight?: boolean; maxCards?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"desktop" | "phone">("desktop");
   useIsoLayoutEffect(() => {
@@ -38,8 +38,8 @@ export function LiveSheetView({ data, onWindow, reach = "ok", onShown }: { data:
     return () => ro.disconnect();
   }, []);
   return (
-    <div ref={ref} className="w-full min-w-0" data-testid="live-sheet" data-status={data.status} data-mode={mode}>
-      {mode === "desktop" ? <LiveSheetGrid data={data} onWindow={onWindow} reach={reach} onShown={onShown} /> : <LiveSheetCards data={data} onWindow={onWindow} reach={reach} onShown={onShown} />}
+    <div ref={ref} className={`w-full min-w-0 ${fullHeight ? "flex min-h-0 flex-1 flex-col" : ""}`} data-testid="live-sheet" data-status={data.status} data-mode={mode}>
+      {mode === "desktop" ? <LiveSheetGrid data={data} onWindow={onWindow} reach={reach} onShown={onShown} panelMode={panelMode} fullHeight={fullHeight} /> : <LiveSheetCards data={data} onWindow={onWindow} reach={reach} onShown={onShown} panelMode={panelMode} fullHeight={fullHeight} maxCards={maxCards} />}
     </div>
   );
 }

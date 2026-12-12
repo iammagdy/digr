@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type UIEvent } from "react";
 import { formatAr } from "@/lib/arabicDigits";
 import type { LiveData, LiveWindow } from "@/lib/agentMission/stage2/livePoller";
 import type { LiveCell } from "@/lib/agentMission/stage2/liveSheet";
@@ -28,12 +28,22 @@ const noop = () => undefined;
 
 export const liveTitleOf = (rows: Pick<LiveRows, "doneShown">): string => (rows.doneShown ? LIVE_FINAL_TITLE_AR : LIVE_GRID_TITLE_AR);
 
-interface Col { h: string; kind: ColKind; w: number; grow: boolean }
+interface Col { h: string; kind: ColKind; w: number; grow: number }
+
+const colGrowWeight = (kind: ColKind): number => {
+  if (kind === "long") return 2;
+  if (kind === "link" || kind === "emptycol") return 0;
+  return 1;
+};
+
+const colStyle = (col: Col): CSSProperties => (
+  col.grow > 0 ? { flex: `${col.grow} 0 ${col.w}px`, minWidth: col.w } : { width: col.w, minWidth: col.w, flex: "none" }
+);
 
 /** One cell as the grid draws it (one line, ellipsis, the full value in its title). */
 function GridCell({ c, col }: { c: LiveCell; col: Col }) {
   const center = col.kind === "number" || col.kind === "link" || c.k === "number";
-  const style = { width: col.w, flex: col.grow ? `1 0 ${col.w}px` : "none" } as const;
+  const style = colStyle(col);
   const base = `flex min-w-0 items-center overflow-hidden border-b border-e border-ln px-2 ${center ? "justify-center" : ""}`;
   if (c.k === "link") {
     return (
@@ -123,7 +133,7 @@ export function LiveSheetTabs({ rows, onPick, variant = "desk" }: { rows: LiveRo
   );
 }
 
-export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: "ok" | "failing"; onShown?: (delivered: number) => void }) {
+export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, panelMode = false, fullHeight = false }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: "ok" | "failing"; onShown?: (delivered: number) => void; panelMode?: boolean; fullHeight?: boolean }) {
   const rows = useLiveRows(data, onWindow);
   const running = !rows.doneShown && data.status === "running";
   useNow(rows.doneShown && rows.pending === 0 ? null : 1000);
@@ -131,6 +141,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
   const [following, setFollowing] = useState(data.status === "running");
   const [newCount, setNewCount] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
+  const [visibleRows, setVisibleRows] = useState(VISIBLE_ROWS);
   const [detail, setDetail] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const progUntil = useRef(0);
@@ -139,6 +150,21 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
   const R = active?.shown ?? 0;
   const headers = active?.headers ?? [];
   const shownAll = rows.sheets.reduce((a, s) => a + s.shown, 0);
+
+  useIsoLayoutEffect(() => {
+    if (!fullHeight) return undefined;
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const bodyH = Math.max(0, el.clientHeight - HEADER_HEIGHT);
+      if (bodyH > 0) setVisibleRows(Math.max(VISIBLE_ROWS, Math.ceil(bodyH / ROW_HEIGHT)));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fullHeight]);
 
   useEffect(() => { onShown?.(rows.shownDelivered); }, [rows.shownDelivered, onShown]);
 
@@ -164,7 +190,8 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
   // the window to ask: the newest rows while following, else the rows around what the customer looks at
   const first = Math.floor(scrollTop / ROW_HEIGHT);
   useEffect(() => { if (following && data.status === "running") rows.follow(); }, [following, data.status, rows.follow]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!following && !folded) rows.viewRange(first, first + VISIBLE_ROWS); }, [following, folded, first, rows.viewRange]); // eslint-disable-line react-hooks/exhaustive-deps
+  const effectiveVisibleRows = fullHeight ? visibleRows : VISIBLE_ROWS;
+  useEffect(() => { if (!following && !folded) rows.viewRange(first, first + effectiveVisibleRows); }, [following, folded, first, effectiveVisibleRows, rows.viewRange]); // eslint-disable-line react-hooks/exhaustive-deps
   // where the grid opens: at the newest row while following, else at the top (a sheet turned, the grid unfolded)
   useIsoLayoutEffect(() => {
     const el = scrollRef.current;
@@ -195,36 +222,44 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
   const jumpNew = () => { setFollowing(true); setNewCount(0); toBottom(true); };
 
   const kinds = rows.kinds;
-  const cols: Col[] = headers.map((h, i) => ({ h, kind: kinds[i] ?? "short", w: COL_WIDTH[kinds[i] ?? "short"], grow: false }));
-  const longI = cols.findIndex((c) => c.kind === "long");
-  if (longI >= 0) cols[longI].grow = true;
-  const skeletonCols: Col[] = SKELETON_WIDTHS.map((w, i) => ({ h: "", kind: "short", w, grow: i === 0 }));
+  const cols: Col[] = headers.map((h, i) => {
+    const kind = kinds[i] ?? "short";
+    return { h, kind, w: COL_WIDTH[kind], grow: colGrowWeight(kind) };
+  });
+  if (cols.length > 0 && cols.every((c) => c.grow === 0)) {
+    for (const c of cols) c.grow = 1;
+  }
+  const skeletonCols: Col[] = SKELETON_WIDTHS.map((w, i) => ({ h: "", kind: "short", w, grow: i === 0 ? 2 : 1 }));
   const drawCols = cols.length > 0 ? cols : skeletonCols;
   const totalW = ROW_NUMBER_WIDTH + drawCols.reduce((a, c) => a + c.w, 0);
 
   let start = Math.max(0, first - 20);
-  let end = Math.min(R, first + VISIBLE_ROWS + 20);
+  let end = Math.min(R, first + effectiveVisibleRows + 20);
   if (R <= 80) { start = 0; end = R; }
   const t = Date.now();
   const title = liveTitleOf(rows);
   const line = statusLineOf({ status: data.status, failing: reach === "failing", shown: shownAll, pending: rows.pending, workLog: data.workLog, lastRowAt: rows.lastRowAt, sinceMs: rows.sinceMs, nowMs: t });
   const waiting = R === 0 && running;
-  const fillers = Math.max(0, VISIBLE_ROWS - R);
+  const fillers = Math.max(0, effectiveVisibleRows - R);
   const showChip = running && !following && newCount > 0 && detail === null;
   const detailRow = detail !== null && detail < R ? rows.rowAt(detail) : undefined;
 
   return (
-    <section dir="rtl" lang="ar" data-testid="live-grid" aria-label={title} onKeyDown={onRootKey} className="relative w-full min-w-0 overflow-hidden rounded-[12px] border border-ln bg-sf text-ink">
-      <div className="flex min-h-12 items-center gap-2.5 px-3.5" data-testid="live-grid-head-line">
-        <LiveSheetDot tone={line.tone} />
-        <h3 className="m-0 whitespace-nowrap text-[15px] font-semibold text-ink">{title}</h3>
-        <div className="min-w-0 flex-1" />
-        <LiveSheetCounter delivered={rows.shownDelivered} promised={data.promised} />
-        <button type="button" aria-expanded={!folded} onClick={() => { setFolded((f) => !f); setDetail(null); }} className="hit min-h-[30px] shrink-0 whitespace-nowrap rounded-[8px] border border-ln bg-transparent px-2.5 text-[12.5px] text-ink2 hover:bg-sf2 hover:text-ink" data-testid="live-fold">{folded ? showSheetAr(R) : LIVE_HIDE_AR}</button>
-      </div>
-      <LiveSheetBar delivered={rows.shownDelivered} promised={data.promised} />
+    <section dir="rtl" lang="ar" data-testid="live-grid" aria-label={title} onKeyDown={onRootKey} className={`relative w-full min-w-0 overflow-hidden bg-sf text-ink ${panelMode ? "flex flex-1 min-h-0 flex-col rounded-none border-0" : "rounded-[12px] border border-ln"}`}>
+      {!panelMode ? (
+        <>
+          <div className="flex min-h-12 items-center gap-2.5 px-3.5" data-testid="live-grid-head-line">
+            <LiveSheetDot tone={line.tone} />
+            <h3 className="m-0 whitespace-nowrap text-[15px] font-semibold text-ink">{title}</h3>
+            <div className="min-w-0 flex-1" />
+            <LiveSheetCounter delivered={rows.shownDelivered} promised={data.promised} />
+            <button type="button" aria-expanded={!folded} onClick={() => { setFolded((f) => !f); setDetail(null); }} className="hit min-h-[30px] shrink-0 whitespace-nowrap rounded-[8px] border border-ln bg-transparent px-2.5 text-[12.5px] text-ink2 hover:bg-sf2 hover:text-ink" data-testid="live-fold">{folded ? showSheetAr(R) : LIVE_HIDE_AR}</button>
+          </div>
+          <LiveSheetBar delivered={rows.shownDelivered} promised={data.promised} />
+        </>
+      ) : null}
       {!folded ? (
-        <div className="relative">
+        <div className={`relative ${fullHeight ? "flex min-h-0 flex-1 flex-col" : ""}`}>
           <div
             ref={scrollRef}
             role="grid"
@@ -238,14 +273,14 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
             onTouchMove={markUser}
             onKeyDown={onGridKey}
             data-testid="live-grid-scroll"
-            className="ls-grid relative overflow-auto bg-sf outline-offset-[-2px]"
-            style={{ height: HEADER_HEIGHT + VISIBLE_ROWS * ROW_HEIGHT }}
+            className={`ls-grid relative overflow-auto bg-sf outline-offset-[-2px] ${fullHeight ? "min-h-0 flex-1" : ""}`}
+            style={fullHeight ? undefined : { height: HEADER_HEIGHT + VISIBLE_ROWS * ROW_HEIGHT }}
           >
-            <div style={{ width: totalW, minWidth: "100%" }}>
+            <div style={{ minWidth: totalW, width: "100%" }}>
               <div role="row" aria-rowindex={1} className="sticky top-0 z-[3] flex bg-sf2" style={{ height: HEADER_HEIGHT }} data-testid="live-grid-head">
                 <div role="columnheader" aria-label={LIVE_ROW_NUMBER_LABEL_AR} className="sticky start-0 z-[4] shrink-0 border-b border-e border-b-ln2 border-e-ln bg-sf2" style={{ width: ROW_NUMBER_WIDTH }} />
                 {drawCols.map((c, i) => (
-                  <div key={`${c.h}-${i}`} role="columnheader" title={c.h || undefined} className={`flex items-center overflow-hidden whitespace-nowrap border-b border-e border-b-ln2 border-e-ln bg-sf2 px-2 text-[12px] font-semibold ${c.kind === "emptycol" ? "text-fnt" : "text-ink"} ${c.kind === "number" || c.kind === "link" ? "justify-center" : ""}`} style={{ width: c.w, flex: c.grow ? `1 0 ${c.w}px` : "none" }}>
+                  <div key={`${c.h}-${i}`} role="columnheader" title={c.h || undefined} className={`flex items-center overflow-hidden whitespace-nowrap border-b border-e border-b-ln2 border-e-ln bg-sf2 px-2 text-[12px] font-semibold ${c.kind === "emptycol" ? "text-fnt" : "text-ink"} ${c.kind === "number" || c.kind === "link" ? "justify-center" : ""}`} style={colStyle(c)}>
                     {c.h ? <span className="truncate" data-testid="live-grid-header">{c.h}</span> : <span className="skeleton block h-2 w-1/2 rounded" />}
                   </div>
                 ))}
@@ -275,7 +310,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
                     <div role="rowheader" className="sticky start-0 z-[2] flex shrink-0 items-center justify-center border-b border-e border-ln bg-sf2 text-[11px] [font-variant-numeric:tabular-nums]" style={{ width: ROW_NUMBER_WIDTH, color: sel ? "var(--ink)" : "var(--mut)", fontWeight: sel ? 700 : 400, boxShadow: `inset -3px 0 0 ${sel ? "var(--ac)" : edge ? "var(--gold)" : "transparent"}` }}>{formatAr(i + 1)}</div>
                     {cells
                       ? cols.map((col, j) => <GridCell key={j} c={cells[j]} col={col} />)
-                      : drawCols.map((col, j) => <div key={j} role="gridcell" className="border-b border-e border-ln" style={{ width: col.w, flex: col.grow ? `1 0 ${col.w}px` : "none" }} />)}
+                      : drawCols.map((col, j) => <div key={j} role="gridcell" className="border-b border-e border-ln" style={colStyle(col)} />)}
                   </div>
                 );
               })}
@@ -283,7 +318,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
                 <div key={`f${k}`} aria-hidden="true" className="flex bg-sf" style={{ height: ROW_HEIGHT }} data-testid={waiting && k < 5 ? "live-grid-skeleton" : undefined}>
                   <div className="sticky start-0 z-[2] shrink-0 border-b border-e border-ln bg-sf2" style={{ width: ROW_NUMBER_WIDTH }} />
                   {drawCols.map((col, j) => (
-                    <div key={j} className={`flex items-center border-b border-e border-ln px-2 ${col.kind === "number" || col.kind === "link" ? "justify-center" : ""}`} style={{ width: col.w, flex: col.grow ? `1 0 ${col.w}px` : "none" }}>
+                    <div key={j} className={`flex items-center border-b border-e border-ln px-2 ${col.kind === "number" || col.kind === "link" ? "justify-center" : ""}`} style={colStyle(col)}>
                       {waiting && k < 5 ? <span className="skeleton block h-2 rounded" style={{ width: `${Math.max(24, [78, 62, 54, 70, 40, 36, 30][j % 7] - ((k * 7) % 20))}%` }} /> : null}
                     </div>
                   ))}
