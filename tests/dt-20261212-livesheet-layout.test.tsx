@@ -16,7 +16,7 @@ import {
   LiveSheetSplitPanel,
 } from "../src/components/mission/LiveSheetHost";
 import { LiveSheetCards } from "../src/components/mission/LiveSheetCards";
-import { LiveSheetGrid } from "../src/components/mission/LiveSheetGrid";
+import { LiveSheetGrid, rowsFitBox } from "../src/components/mission/LiveSheetGrid";
 import { LIVE_FINAL_TITLE_AR, LIVE_GRID_TITLE_AR, LIVE_HIDE_AR } from "../src/lib/agentMission/stage2/liveSheetView";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 
@@ -33,6 +33,7 @@ describe("DT-20261212-livesheet-layout: customer Arabic copy", () => {
       LIVE_MOBILE_TAB_CHAT_AR,
       `${LIVE_MOBILE_TAB_SHEET_AR} (٩ من ٣٠)`,
       `${LIVE_MOBILE_TAB_SHEET_AR}: ٩ من ٣٠ — افتح`,
+      `${LIVE_REOPEN_AR}: ٩ من ٣٠`,
     ];
     for (const s of strings) {
       expect(checkCustomerText(s).issues, s).toEqual([]);
@@ -101,7 +102,8 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
     expect(bar).toContain(`${LIVE_MOBILE_TAB_SHEET_AR}: ٩ من ٣٠ — افتح`);
 
     const reopen = renderToStaticMarkup(createElement(LiveSheetReopenBar, { data, onReopen: () => undefined }));
-    expect(reopen).toContain(`${LIVE_REOPEN_AR} · ٩ من ٣٠`);
+    expect(reopen).toContain(`${LIVE_REOPEN_AR}: ٩ من ٣٠`);
+    expect(reopen).not.toContain("·");
   });
 
   it("mobile full-height cards show >= 8 rows when maxCards=50 (instead of PEEK=3)", async () => {
@@ -141,10 +143,39 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
       },
     };
     const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
-    expect(html).toContain("min-width:708px;width:100%");
-    expect(html).toContain("flex:1 0 150px;min-width:150px");
-    expect(html).toContain("flex:1 0 130px;min-width:130px");
-    expect(html).toContain("flex:1 0 84px;min-width:84px");
+    expect(html).toContain("min-width:576px;width:100%");
+    expect(html).toContain("flex:2 0 130px;min-width:130px");
+    expect(html).toContain("flex:1 0 96px;min-width:96px");
+    expect(html).toContain("width:114px;min-width:114px;flex:none");
+  });
+
+  it("LiveSheetGrid keeps long headers like الموقع الإلكتروني unclipped and prioritizes company/industry over country/employees", async () => {
+    const base = await liveAnswer({ sheet: "comments", offset: 0, limit: 2 });
+    const data = {
+      ...base,
+      sheets: [{ stageKey: "leads", nameAr: "النتائج", total: 1, shown: 1, headers: ["الشركة", "القطاع", "الدولة", "الموقع الإلكتروني", "عدد الموظفين"] }],
+      window: {
+        stageKey: "leads",
+        offset: 0,
+        rows: [{
+          id: "r1",
+          parentId: null,
+          cells: [
+            { k: "text" as const, v: "شركة الاتصالات السعودية" },
+            { k: "text" as const, v: "Software Development" },
+            { k: "text" as const, v: "السعودية" },
+            { k: "link" as const, v: "https://example.com" },
+            { k: "number" as const, v: "2500" },
+          ],
+        }],
+      },
+    };
+    const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
+    expect(html).toContain("flex:2 0 150px;min-width:150px");
+    expect(html).toContain("flex:2 0 130px;min-width:130px");
+    expect(html).toContain("flex:1 0 96px;min-width:96px");
+    expect(html).toContain("width:152px;min-width:152px;flex:none");
+    expect(html).toContain("width:114px;min-width:114px;flex:none");
   });
 });
 
@@ -162,5 +193,53 @@ describe("DT-20261212-livesheet-layout: chat page & card wiring", () => {
     const card = readFileSync("src/components/mission/AgentMissionCard.tsx", "utf8");
     expect(card).toContain("useLiveSheetHost");
     expect(card).toContain("LiveSheetHostBridge");
+  });
+});
+
+describe("DT-20261212-livesheet-layout-b: row 1 never opens under the sticky header", () => {
+  it("rowsFitBox: 3 rows in a 720px box fit (open at the top); 30 rows do not (follow the bottom)", () => {
+    expect(rowsFitBox(720, 3)).toBe(true);
+    expect(rowsFitBox(30 + 3 * 32, 3)).toBe(true);
+    expect(rowsFitBox(720, 29)).toBe(false);
+  });
+
+  it("every scroll-to-bottom path in LiveSheetGrid checks rowsFit and the header stays sticky", () => {
+    const src = readFileSync("src/components/mission/LiveSheetGrid.tsx", "utf8");
+    expect(src).toContain("if (rowsFit(el)) { el.scrollTop = 0; return; }");
+    expect(src).toContain("if (following && !rowsFit(el))");
+    expect(src).toContain("sticky top-0");
+  });
+});
+
+describe("O-825B-GUARD: short columns size from values, not header names", () => {
+  const makeSheet = async (header: string, values: string[]) => {
+    const base = await liveAnswer({ sheet: "comments", offset: 0, limit: values.length });
+    return {
+      ...base,
+      sheets: [{ stageKey: "leads", nameAr: "النتائج", total: values.length, shown: values.length, headers: [header] }],
+      window: {
+        stageKey: "leads",
+        offset: 0,
+        rows: values.map((v, i) => ({ id: `r${i}`, parentId: null, cells: [{ k: "text" as const, v }] })),
+      },
+    };
+  };
+
+  it("A & B: header «الدولة» and header «xyz» with short values produce the exact same width <= 120 and grow 1", async () => {
+    const a = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("الدولة", ["السعودية", "مصر"]), panelMode: true, fullHeight: true }));
+    const b = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("xyz", ["السعودية", "مصر"]), panelMode: true, fullHeight: true }));
+    const matchA = a.match(/flex:(\d+) 0 (\d+)px;min-width:(\d+)px/);
+    const matchB = b.match(/flex:(\d+) 0 (\d+)px;min-width:(\d+)px/);
+    expect(matchA).not.toBeNull();
+    expect(matchB).not.toBeNull();
+    expect(Number(matchA![1])).toBe(1);
+    expect(Number(matchA![2])).toBeLessThanOrEqual(120);
+    expect(matchA![0]).toBe(matchB![0]);
+  });
+
+  it("C: header «المدينة» with long values (~34 chars) uses normal short width (150) and grow 2", async () => {
+    const longVal = "المدينة المنورة - المنطقة المركزية";
+    const c = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("المدينة", [longVal]), panelMode: true, fullHeight: true }));
+    expect(c).toContain("flex:2 0 150px;min-width:150px");
   });
 });

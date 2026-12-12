@@ -28,12 +28,24 @@ const noop = () => undefined;
 
 export const liveTitleOf = (rows: Pick<LiveRows, "doneShown">): string => (rows.doneShown ? LIVE_FINAL_TITLE_AR : LIVE_GRID_TITLE_AR);
 
+/** true while every real row (plus the header) fits the box: then "the bottom" is the top, so row 1 never hides under the sticky header */
+export const rowsFitBox = (clientHeight: number, realRows: number): boolean => HEADER_HEIGHT + realRows * ROW_HEIGHT <= clientHeight;
+
 interface Col { h: string; kind: ColKind; w: number; grow: number }
 
-const colGrowWeight = (kind: ColKind): number => {
-  if (kind === "long") return 2;
-  if (kind === "link" || kind === "emptycol") return 0;
-  return 1;
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const headerMinWidth = (h: string): number => (h ? Math.min(220, Math.ceil(h.length * 7.5) + 24) : 0);
+
+const colBaseWidth = (kind: ColKind, h: string, maxLen: number): number => {
+  const base = kind === "short" ? clamp(Math.ceil(maxLen * 7.5) + 24, 96, COL_WIDTH.short) : COL_WIDTH[kind];
+  return Math.max(base, headerMinWidth(h));
+};
+
+const colGrowWeight = (kind: ColKind, maxLen: number): number => {
+  if (kind === "long") return 3;
+  if (kind === "link" || kind === "emptycol" || kind === "number" || kind === "date" || kind === "id") return 0;
+  if (kind === "short") return maxLen <= 14 ? 1 : 2;
+  return 2;
 };
 
 const colStyle = (col: Col): CSSProperties => (
@@ -149,6 +161,8 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const active = rows.active;
   const R = active?.shown ?? 0;
   const headers = active?.headers ?? [];
+  const realRowsRef = useRef(0);
+  realRowsRef.current = R;
   const shownAll = rows.sheets.reduce((a, s) => a + s.shown, 0);
 
   useIsoLayoutEffect(() => {
@@ -168,9 +182,12 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
 
   useEffect(() => { onShown?.(rows.shownDelivered); }, [rows.shownDelivered, onShown]);
 
+  // the empty filler rows make the body a little taller than the box: while every real row fits, the bottom is the top
+  const rowsFit = (el: HTMLElement) => rowsFitBox(el.clientHeight, realRowsRef.current);
   const toBottom = useCallback((smooth: boolean) => {
     const el = scrollRef.current;
     if (!el) return;
+    if (rowsFit(el)) { el.scrollTop = 0; return; }
     progUntil.current = Date.now() + 500;
     const go = () => { if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: smooth && !reducedMotion() ? "smooth" : "auto" }); else el.scrollTop = el.scrollHeight; };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(go); else go();
@@ -186,7 +203,12 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealSeq]);
   // the end: the position stays, nothing follows any more
-  useEffect(() => { if (rows.doneShown) { setFollowing(false); setNewCount(0); } }, [rows.doneShown]);
+  useEffect(() => {
+    if (!rows.doneShown) return;
+    setFollowing(false); setNewCount(0);
+    const el = scrollRef.current;
+    if (el && rowsFit(el)) el.scrollTop = 0;
+  }, [rows.doneShown]); // eslint-disable-line react-hooks/exhaustive-deps
   // the window to ask: the newest rows while following, else the rows around what the customer looks at
   const first = Math.floor(scrollTop / ROW_HEIGHT);
   useEffect(() => { if (following && data.status === "running") rows.follow(); }, [following, data.status, rows.follow]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -196,7 +218,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   useIsoLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (following) { progUntil.current = Date.now() + 500; el.scrollTop = el.scrollHeight; } else el.scrollTop = 0;
+    if (following && !rowsFit(el)) { progUntil.current = Date.now() + 500; el.scrollTop = el.scrollHeight; } else el.scrollTop = 0;
     setScrollTop(el.scrollTop);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.stageKey, folded]);
@@ -221,10 +243,26 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   };
   const jumpNew = () => { setFollowing(true); setNewCount(0); toBottom(true); };
 
+  let start = Math.max(0, first - 20);
+  let end = Math.min(R, first + effectiveVisibleRows + 20);
+  if (R <= 80) { start = 0; end = R; }
+
+  const colMaxLen = headers.map((h) => h.length);
+  for (let i = start; i < end; i++) {
+    const r = rows.rowAt(i);
+    if (!r) continue;
+    const cells = displayCellsOf(r, headers);
+    for (let j = 0; j < headers.length; j++) {
+      const c = cells[j];
+      if (c) colMaxLen[j] = Math.max(colMaxLen[j], cellTextOf(c).length);
+    }
+  }
+
   const kinds = rows.kinds;
   const cols: Col[] = headers.map((h, i) => {
     const kind = kinds[i] ?? "short";
-    return { h, kind, w: COL_WIDTH[kind], grow: colGrowWeight(kind) };
+    const maxLen = colMaxLen[i] ?? h.length;
+    return { h, kind, w: colBaseWidth(kind, h, maxLen), grow: colGrowWeight(kind, maxLen) };
   });
   if (cols.length > 0 && cols.every((c) => c.grow === 0)) {
     for (const c of cols) c.grow = 1;
@@ -232,10 +270,6 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const skeletonCols: Col[] = SKELETON_WIDTHS.map((w, i) => ({ h: "", kind: "short", w, grow: i === 0 ? 2 : 1 }));
   const drawCols = cols.length > 0 ? cols : skeletonCols;
   const totalW = ROW_NUMBER_WIDTH + drawCols.reduce((a, c) => a + c.w, 0);
-
-  let start = Math.max(0, first - 20);
-  let end = Math.min(R, first + effectiveVisibleRows + 20);
-  if (R <= 80) { start = 0; end = R; }
   const t = Date.now();
   const title = liveTitleOf(rows);
   const line = statusLineOf({ status: data.status, failing: reach === "failing", shown: shownAll, pending: rows.pending, workLog: data.workLog, lastRowAt: rows.lastRowAt, sinceMs: rows.sinceMs, nowMs: t });
