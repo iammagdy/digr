@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { carriesOtherItems, carriesSeveralItems, itemStepsOf, objectivesOfUnderstanding } from "../agent/src/understoodItems";
-import { itemsLeftOut, type UnderstoodItem } from "../agent/src/runMission";
+import { itemsLeftOut, runPlanning, UNDERSTOOD_ITEMS_PATH, type UnderstoodItem } from "../agent/src/runMission";
+import { RECOVERY_CHOICE_PATH } from "../agent/src/companyPeopleRecovery";
+import { createFakeDriver } from "../agent/src/fakeDriver";
+import { createMemoryStore, newMission } from "../agent/src/memoryStore";
+import { paramsSignature } from "../agent/src/gateway";
 import { isOwnDataOf } from "../src/lib/agentMission/capabilities/need";
 import { unservedStepLineAr, type PricedStage } from "../src/lib/agentMission/plan";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
+import { fakeRecorder, NOT_ADMIN, USER_ID } from "./helpers/agentHarness";
+import { fakeMoneyClient } from "./helpers/agentMoney";
 import { COMPANIES } from "./helpers/a1World";
-import { COUNTER, NEWS_EP, companiesOnlyPlan, runCase, sample } from "./helpers/childItemWorld";
+import { COUNTER, NEWS_EP, companiesOnlyPlan, runCase, sample, step } from "./helpers/childItemWorld";
 
 /**
  * DT-20261205-mixed-items child-item fix (D-0550): THE MUST-PASS CASES. Red on the base 2ec34625 (the live drop), green on the fix. Synthetic rows; the model and the driver are fakes; no provider, no money.
@@ -110,5 +116,82 @@ describe("D-0550 the live request verbatim, news as a CHILD step, «٣ شركا�
     expect(r.mission.question_ar).toContain(NEWS_TITLE);
     expect(r.mission.plan ?? null).toBeNull();
     expect(r.money.calls.map((c) => c.name)).toEqual([]);
+  });
+});
+
+describe("D-0553 addition: deliver:false, replies-under-posts, unresolved child items, and resumed v2/v3", () => {
+  it("replies directly under posts stays one item (own data through implied-parent chain)", () => {
+    const postsReplies = { steps: [step("posts", "instagram", "instagram.search.posts", 3), step("rep", "instagram", "instagram.comment.replies", null, "posts")] };
+    expect(isOwnDataOf("social.replies", "social.parents")).toBe(true);
+    expect(itemStepsOf(postsReplies).map((s) => s.key)).toEqual(["posts"]);
+    expect(carriesSeveralItems(postsReplies)).toBe(false);
+  });
+
+  it("companies -> web.extract child (delivered) and companies -> op-null child ask the closed question and never give plan_ready", async () => {
+    const webExtract = await runCase(
+      { words: "عايز ٣ شركات برمجيات في السعودية وقراءة موقع كل شركة", answer: "٣ شركات", peopleAsked: false, steps: [LIVE.steps[0], { ...step("site", "web", "web.extract", null, "companies"), title_ar: "قراءة موقع كل شركة" }] },
+      [...sample, companiesOnlyPlan],
+    );
+    expect(webExtract.mission.status).toBe("needs_input");
+    expect(webExtract.mission.question_ar).toContain("تحب نكمّل إزاي");
+    expect(webExtract.mission.plan ?? null).toBeNull();
+    expect(webExtract.money.calls).toEqual([]);
+
+    const opNull = await runCase(
+      { words: "عايز ٣ شركات برمجيات في السعودية وبيانات مخصصة لكل شركة", answer: "٣ شركات", peopleAsked: false, steps: [LIVE.steps[0], { ...step("custom", "nowhere", "nowhere.unknown.thing", null, "companies"), title_ar: "بيانات مخصصة" }] },
+      [...sample, companiesOnlyPlan],
+    );
+    expect(opNull.mission.status).toBe("unserved");
+    expect(opNull.mission.status).not.toBe("plan_ready");
+    expect(opNull.mission.plan ?? null).toBeNull();
+    expect(opNull.money.calls).toEqual([]);
+  });
+
+  it("resumed mission with a v3 file and with a v2 file both read cleanly without items_coverage_unreadable", async () => {
+    for (const payload of [
+      {
+        version: 3,
+        items: [
+          { key: "companies", title_ar: "شركات", platform: "companies", capability: "companies.search", count: 3 },
+          { key: "news", title_ar: NEWS_TITLE, platform: "web", capability: "web.search.news", count: null, parent: "companies" },
+        ],
+      },
+      {
+        version: 2,
+        items: [
+          { key: "companies", title_ar: "شركات", platform: "companies", capability: "companies.search", count: 3 },
+          { key: "news", title_ar: NEWS_TITLE, platform: "web", capability: "web.search.news", count: null },
+        ],
+      },
+    ]) {
+      const store = createMemoryStore();
+      const m = newMission({ id: `msn_resume_v${payload.version}`, user_id: USER_ID, status: "planning", request_text: LIVE_WORDS, answer_text: "توصيل الشركات الموجودة الآن" });
+      store.missions.set(m.id, m);
+      await store.putFile(m.id, UNDERSTOOD_ITEMS_PATH, JSON.stringify(payload), "application/json");
+      const options = [{ label: "توصيل الشركات الموجودة الآن", kind: "deliver" as const, callId: "call_0001", noteAr: "شركات." }];
+      await store.putFile(m.id, RECOVERY_CHOICE_PATH, JSON.stringify({
+        version: 1,
+        question: "اختر",
+        digest: paramsSignature({ question: "اختر", options: options.map((o) => [o.label, o.kind, o.callId ?? ""]) }),
+        options,
+      }), "application/json");
+      const logs: string[] = [];
+      const money = fakeMoneyClient();
+      const rec = fakeRecorder();
+      await runPlanning({
+        store,
+        client: money.client,
+        catalog,
+        driver: createFakeDriver([...sample, companiesOnlyPlan]),
+        recorder: rec.recorder,
+        commit: rec.commit,
+        call: (async () => ({ ok: false, error: "unused" })) as never,
+        models: { planning: "claude-haiku-5-5", execution: "claude-haiku-5-5" },
+        resolveAccess: async () => NOT_ADMIN,
+        notify: async () => undefined,
+        log: (l: string) => logs.push(l),
+      } as never, m);
+      expect(logs.some((l) => l.startsWith("items_coverage_unreadable"))).toBe(false);
+    }
   });
 });

@@ -51,6 +51,7 @@ export function itemStepsOf(u: UnderstoodItemsInput | null | undefined): Underst
     if (company && s.key !== company.key && ofCompanyChain(s)) return false;
     const parentKey = parentOf(s);
     if (parentKey === null) return true;
+    if (s.deliver === false) return false;
     const parent = byKey.get(parentKey);
     const parentOp = parent ? operationOfStep(parent) : null;
     if (parentOp === null) return false;

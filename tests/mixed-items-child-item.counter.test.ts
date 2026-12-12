@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { needFromPlannerUnderstanding } from "../agent/src/runMission";
 import { researchNeedOf } from "../src/lib/agentMission/capabilities/need";
-import { carriesOtherItems, carriesSeveralItems, objectivesOfUnderstanding } from "../agent/src/understoodItems";
+import { carriesOtherItems, carriesSeveralItems, itemStepsOf, objectivesOfUnderstanding } from "../agent/src/understoodItems";
 import { COUNTER, bothPlan, companiesOnlyPlan, fingerprint, newsSample, runCase, sample, step, understood } from "./helpers/childItemWorld";
 
 /**
@@ -70,5 +70,25 @@ describe("D-0550 counter-cases: the whole planning run is byte-identical to the 
   it("the same four with capability discovery OFF", async () => {
     for (const c of [COUNTER.people, COUNTER.contacts, COUNTER.companiesOnly]) expect(fingerprint(await runCase(c, [...sample, companiesOnlyPlan], { flag: false }))).toMatchSnapshot();
     expect(fingerprint(await runCase(COUNTER.case3, [], { flag: false }))).toMatchSnapshot();
+  });
+  it("deliver:false helper intermediate (with and without mails below it) stays one item and matches base discovery", async () => {
+    const helperSiteOnly = { words: "عايز ٣ شركات برمجيات في السعودية", answer: "٣ شركات", peopleAsked: false, steps: [step("companies", "companies", "companies.search", 3), { ...step("site", "web", "web.extract", null, "companies"), deliver: false }] };
+    const helperSiteThenMails = { words: "عايز ٣ شركات برمجيات في السعودية وإيميلاتها", answer: "٣ شركات", peopleAsked: false, steps: [step("companies", "companies", "companies.search", 3), { ...step("site", "web", "web.extract", null, "companies"), deliver: false }, step("mails", "companies", "companies.emails.list", null, "site")] };
+    for (const c of [helperSiteOnly, helperSiteThenMails]) {
+      expect(itemStepsOf({ steps: c.steps }).map((s) => s.key)).toEqual(["companies"]);
+      expect(carriesSeveralItems({ steps: c.steps })).toBe(false);
+      expect(carriesOtherItems({ steps: c.steps })).toBe(false);
+    }
+    const baseOnly = fingerprint(await runCase(COUNTER.companiesOnly, [...sample, companiesOnlyPlan]));
+    const fpOnly = fingerprint(await runCase(helperSiteOnly, [...sample, companiesOnlyPlan]));
+    expect(fpOnly.discovery).toEqual(baseOnly.discovery);
+    expect(fpOnly.items).toEqual(baseOnly.items);
+    expect(fpOnly.status).toBe(baseOnly.status);
+
+    const baseContacts = fingerprint(await runCase(COUNTER.contacts, [...sample, companiesOnlyPlan]));
+    const fpMails = fingerprint(await runCase(helperSiteThenMails, [...sample, companiesOnlyPlan]));
+    expect(fpMails.discovery).toEqual(baseContacts.discovery);
+    expect(fpMails.items).toEqual(baseContacts.items);
+    expect(fpMails.status).toBe(baseContacts.status);
   });
 });

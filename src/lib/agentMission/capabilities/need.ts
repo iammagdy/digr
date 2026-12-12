@@ -345,7 +345,13 @@ const IMPLIED_PARENT: Partial<Record<NeedObjective["operation"], NeedObjective["
  * plus the people of the companies. Read from the registry's operations only. Anything else under a parent (news, posts, places, apps … about each company) is an item of its own (agent/src/understoodItems.ts `itemStepsOf`).
  */
 export function isOwnDataOf(child: string, parent: string): boolean {
-  return IMPLIED_PARENT[child as NeedObjective["operation"]] === parent || (child === "people.discover" && parent === "companies.discover");
+  let cur: string | undefined = child;
+  for (let i = 0; i < 4 && cur; i++) {
+    const next: string | undefined = IMPLIED_PARENT[cur as NeedObjective["operation"]];
+    if (next === parent) return true;
+    cur = next;
+  }
+  return child === "people.discover" && parent === "companies.discover";
 }
 const BASE_KEY: Record<NeedObjective["operation"], (o: NeedObjective, rootChild: boolean) => string> = {
   "social.parents": (o) => `${o.platform}_parents`, "social.comments": (o) => `${o.platform}_comments`, "social.replies": (o) => `${o.platform}_replies`,
