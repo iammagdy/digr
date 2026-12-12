@@ -30,7 +30,7 @@ import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
 import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
 import { jobConfigOf, jobPollIdsOf, jobSizeInvalid, jobSizeOf } from "../../src/lib/treg/asyncJobs";
-import { runTregJob, type JobClock } from "./tregJob";
+import { runTregJob, type JobChargeSource, type JobClock } from "./tregJob";
 import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
 
 /**
@@ -39,6 +39,8 @@ import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
  * Keys are sorted, so the order inputs were written in does not matter. Not a secret: inputs never carry a token.
  */
 export const PARAMS_SIG_KEY = "__params_sig";
+/** DT-20261212-crawl4ai-usage-cost F2: the trace-only flag of a job-only call row (where its booked amount came from). Never part of the inputs' signature; no catalog input has this name. */
+export const COST_BASIS_KEY = "cost_basis";
 export function paramsSignature(params: Record<string, unknown>): string {
   const canon = (v: unknown): unknown => (Array.isArray(v) ? v.map(canon) : v !== null && typeof v === "object" ? Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v);
   return createHash("sha256").update(JSON.stringify(canon(params))).digest("hex").slice(0, 32);
@@ -779,7 +781,7 @@ export function createGateway(deps: GatewayDeps) {
     await deps.store.addCall({
       id: `${deps.missionId}:${row.id}`, mission_id: deps.missionId, phase: deps.phase, endpoint_id: row.endpoint_id,
       // parameter NAMES and short values; never a token (the call carries none in its params)
-      params_digest: { ...Object.fromEntries(Object.entries(row.params).slice(0, 20).map(([k, v]) => [k, typeof v === "string" ? clip(v, k.startsWith("_") ? 300 : 80) : v])), [PARAMS_SIG_KEY]: paramsSignature(Object.fromEntries(Object.entries(row.params).filter(([k]) => k !== "_why" && k !== "_failure" && k !== VALIDATION_CLASS_KEY && k !== VALIDATION_SIG_KEY))) },
+      params_digest: { ...Object.fromEntries(Object.entries(row.params).slice(0, 20).map(([k, v]) => [k, typeof v === "string" ? clip(v, k.startsWith("_") ? 300 : 80) : v])), [PARAMS_SIG_KEY]: paramsSignature(Object.fromEntries(Object.entries(row.params).filter(([k]) => k !== "_why" && k !== "_failure" && k !== VALIDATION_CLASS_KEY && k !== VALIDATION_SIG_KEY && k !== COST_BASIS_KEY))) },
       status: row.status, refused_reason: row.refused_reason ?? null, http_status: row.http_status ?? null, rows_returned: row.rows ?? null,
       cost_usd: row.cost_usd ?? 0, estimate_usd: row.estimate_usd ?? 0, provider_cost_id: row.provider_cost_id ?? null, storage_path: row.storage_path ?? null, duration_ms: row.duration_ms ?? null,
     });
@@ -1208,6 +1210,8 @@ export function createGateway(deps: GatewayDeps) {
       // THIS call's own charge: a number when TREG reported one (zero stays zero), null when it is not known (never a reported zero)
       // DT-20261208-crawl4ai-fix P0-3: a job-only call's ONE charge, from its terminal answer (runTregJob): usage once, or the headers' sum, or null (unknown: the whole reservation stays booked). Undefined: not a job.
       let jobCharge: number | null | undefined;
+      // DT-20261212-crawl4ai-usage-cost F2: where jobCharge came from (trace only; no amount reads it)
+      let jobChargeSource: JobChargeSource | undefined;
       const knownChargeUsd = (): number | null => {
         if (thrown) return null;
         if (jobCharge !== undefined) return jobCharge;
@@ -1232,6 +1236,7 @@ export function createGateway(deps: GatewayDeps) {
             const job = await runTregJob({ cfg: jobCfg, call, wire, pollScope: deps.catalog.byId.get(jobCfg.poll.endpoint)?.scope ?? null, requestTimeoutMs: GATEWAY_CALL_TIMEOUT_MS, ...(deps.jobClock ? { clock: deps.jobClock } : {}) });
             res = job.result;
             if (job.chargeUsd !== undefined) jobCharge = job.chargeUsd;
+            jobChargeSource = job.chargeSource;
           } else {
             res = await call(claim
               ? bindFundedTregTransport(wire, { missionId: deps.missionId, phase: deps.phase, maxMicros: claim.reservedMicros })
@@ -1245,6 +1250,19 @@ export function createGateway(deps: GatewayDeps) {
         const charge = knownChargeUsd();
         actualUsd = charge === null ? reservedUsd : charge;
         return { result: null, costUsd: actualUsd, ok: Boolean(r?.ok) };
+      };
+      // F2: a job-only call that started a job (or threw) records the basis of its booked amount, LAST in its trace (the 20-key digest cut can only drop this flag), plus one log line. Other calls: nothing.
+      const costBasisOf = (): "usage" | "headers" | "reserved_unknown" | null => {
+        if (!jobCfg || claim || !performed) return null;
+        if (thrown) return "reserved_unknown";
+        if (jobChargeSource === undefined) return null;
+        return jobChargeSource === "unknown" ? "reserved_unknown" : jobChargeSource;
+      };
+      const withCostBasis = (params: Record<string, unknown>): Record<string, unknown> => {
+        const basis = costBasisOf();
+        if (basis === null) return params;
+        console.log(JSON.stringify({ tag: "treg_job_charge", endpointId, callId: id, basis, bookedUsd: actualUsd, reservedUsd }));
+        return { ...params, [COST_BASIS_KEY]: basis };
       };
       const purpose = clip(input.purpose, 300) || clip(deps.defaultPurpose, 300);
       // the gate's settlement: what TREG reported, 0 when nothing was sent, and UNKNOWN (the whole bound stays spent) for a cut call or a charge TREG did not report
@@ -1333,7 +1351,7 @@ export function createGateway(deps: GatewayDeps) {
 
       if (!result) {
         await commit(deps.client, { costId: reservation.costId, costUsd: actualUsd, units: 0, capabilityId, status: "failed", durationMs, jobId: deps.jobId });
-        await logCall({ id, endpoint_id: endpointId, params: { ...trace, _failure: "the call did not complete (no answer)" }, status: "failed", cost_usd: actualUsd, estimate_usd: estimate, provider_cost_id: reservation.costId, duration_ms: durationMs });
+        await logCall({ id, endpoint_id: endpointId, params: withCostBasis({ ...trace, _failure: "the call did not complete (no answer)" }), status: "failed", cost_usd: actualUsd, estimate_usd: estimate, provider_cost_id: reservation.costId, duration_ms: durationMs });
         return withFacts({ ok: false, call_id: id, failed: true, http_status: 0, message: "the call did not complete; it may be tried once more" } as GatewayCallResult);
       }
       if (result.blocked) {
@@ -1365,7 +1383,7 @@ export function createGateway(deps: GatewayDeps) {
       const failure = result.ok ? null : clip(`${result.paymentScope === "endpoint" ? "endpoint_payment_refused: " : result.isRouteMaxCost ? "route_max_cost: " : ""}${result.errorDetails || result.detail || result.error || "the source answered with an error"}`, 160);
       const typedValidation = !result.ok && result.validationFailure === true && validationSig !== null;
       if (typedValidation) failedValidation.add(validationSig!);
-      await logCall({ id, endpoint_id: endpointId, params: failure ? { ...(typedValidation ? { [VALIDATION_CLASS_KEY]: "validation", [VALIDATION_SIG_KEY]: validationSig } : {}), ...trace, _failure: failure, ...(result.isRouteMaxCost ? { _failure_kind: "price_cap" } : result.paymentScope === "endpoint" ? { _failure_kind: "endpoint_payment" } : {}) } : trace, status: status === "success" ? "ok" : status, http_status: result.httpStatus, rows, cost_usd: actualUsd, estimate_usd: estimate, provider_cost_id: reservation.costId, storage_path: storagePath, duration_ms: durationMs });
+      await logCall({ id, endpoint_id: endpointId, params: withCostBasis(failure ? { ...(typedValidation ? { [VALIDATION_CLASS_KEY]: "validation", [VALIDATION_SIG_KEY]: validationSig } : {}), ...trace, _failure: failure, ...(result.isRouteMaxCost ? { _failure_kind: "price_cap" } : result.paymentScope === "endpoint" ? { _failure_kind: "endpoint_payment" } : {}) } : trace), status: status === "success" ? "ok" : status, http_status: result.httpStatus, rows, cost_usd: actualUsd, estimate_usd: estimate, provider_cost_id: reservation.costId, storage_path: storagePath, duration_ms: durationMs });
 
       if (!result.ok) {
         return withFacts({ ok: false, call_id: id, failed: true, http_status: result.httpStatus, message: clip(result.errorDetails || result.detail || result.error || "the source answered with an error", 240) } as GatewayCallResult);

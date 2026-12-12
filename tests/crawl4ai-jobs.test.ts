@@ -493,3 +493,85 @@ describe("Gate 2 P0-4: the REAL transport never sends after the job's deadline, 
     expect(requestTimeoutOf(90_000, 5_000, 9_000)).toBe(1);
   });
 });
+
+describe("DT-20261212-crawl4ai-usage-cost F1/F2 (D-0540): a job-only call row says where its booked amount came from; every amount stays base's (T5, values measured on base fb011d0c with this same harness)", () => {
+  const unknownPolls = (w: ReturnType<typeof world>) => {
+    const real = w.treg.call.getMockImplementation()!;
+    w.treg.call.mockImplementation(async (o: TregCallOptions) => { const r = await real(o); return o.endpointId === POLL ? { ...r, costUnreported: true } : r; });
+  };
+  const SIG3 = "06ae4959509f6624a5a344e700f0eb22";
+  // base fb011d0c: charge_usd (planner-facing), budget, provider_costs commit, call row; the reservation is 0.05 in every case
+  const CASES: Array<{ name: string; mk: () => ReturnType<typeof world>; ok: boolean; charge: number | null; booked: number; basis: string; failure?: string }> = [
+    { name: "T1 finished, usage 3.25 credits, hold header 0.0065 on submit", mk: () => world({ submitCostMicro: 6500, polls: [done(3, 3.25)] }), ok: true, charge: 0.00325, booked: 0.00325, basis: "usage" },
+    { name: "T2 finished, no usage, submit 0.001 + terminal poll 0.002", mk: () => world({ submitCostMicro: 1000, polls: [done(3, undefined, { costMicro: 2000 })] }), ok: true, charge: 0.003, booked: 0.003, basis: "headers" },
+    { name: "T3 finished, no usage, the terminal poll reports no charge", mk: () => { const w = world({ budgetUsd: 0.05, submitCostMicro: 1000, polls: [done(3)] }); unknownPolls(w); return w; }, ok: true, charge: null, booked: 0.05, basis: "reserved_unknown" },
+    { name: "T4 failed job with usage 0.25 credits", mk: () => world({ polls: [{ status: "failed", usage: 0.25 }] }), ok: false, charge: 0.00025, booked: 0.00025, basis: "usage", failure: "the job failed at the source" },
+    { name: "T4 COUNTER failed job, no usage, the poll reports no charge", mk: () => { const w = world({ budgetUsd: 0.05, submitCostMicro: 1000, polls: [{ status: "failed" }] }); unknownPolls(w); return w; }, ok: false, charge: null, booked: 0.05, basis: "reserved_unknown", failure: "the job failed at the source" },
+    { name: "COUNTER M6t timeout", mk: () => world({ budgetUsd: 0.05, polls: [{ status: "running" }] }), ok: false, charge: null, booked: 0.05, basis: "reserved_unknown", failure: "the job did not finish in time" },
+    { name: "COUNTER the transport throws on submit", mk: () => { const w = world({ budgetUsd: 0.05, polls: [done(1, 0.5)] }); w.treg.call.mockImplementation(async () => { throw new Error("socket hang up"); }); return w; }, ok: false, charge: null, booked: 0.05, basis: "reserved_unknown", failure: "the call did not complete (no answer)" },
+  ];
+  it.each(CASES)("$name -> cost_basis $basis, amounts = base", async (c) => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const w = c.mk();
+      const r = await run(w);
+      const l = await ledgers(w);
+      expect(r.ok).toBe(c.ok);
+      // T5 money pin: strictly base's values on every ledger and the planner-facing charge
+      expect((r as { charge_usd?: number | null }).charge_usd).toStrictEqual(c.charge);
+      expect((r as { reserved_usd?: number }).reserved_usd).toStrictEqual(0.05);
+      expect({ budget: l.budget, committed: l.committed, reserved: w.rec.rows.map((x) => x.reservedUsd), callRows: l.callRows })
+        .toStrictEqual({ budget: c.booked, committed: [c.booked], reserved: [0.05], callRows: [c.booked] });
+      expect(w.rec.commit).toHaveBeenCalledTimes(1);
+      // the flag is the LAST key; the inputs' signature is base's (compiled.ts reuse is unchanged)
+      expect(l.calls).toHaveLength(1);
+      expect(l.calls[0].params_digest).toStrictEqual({ url: "https://a.example", max_pages: 3, ...(c.failure ? { _failure: c.failure } : {}), cost_basis: c.basis, __params_sig: SIG3 });
+      const lines = log.mock.calls.map((a) => String(a[0])).filter((s) => s.includes("treg_job_charge")).map((s) => JSON.parse(s));
+      expect(lines).toStrictEqual([{ tag: "treg_job_charge", endpointId: CRAWL, callId: l.calls[0].id.split(":").pop(), basis: c.basis, bookedUsd: c.booked, reservedUsd: 0.05 }]);
+    } finally { log.mockRestore(); }
+  });
+  it("T6 replay: the source answers done on every poll -> the first terminal answer is read once: one poll, one commit, one call row, usage booked once", async () => {
+    const w = world({ polls: [done(3, 1.0), done(3, 1.0)] });
+    const r = await run(w);
+    expect(r.ok).toBe(true);
+    expect(w.treg.polls()).toHaveLength(1);
+    expect(w.rec.commit).toHaveBeenCalledTimes(1);
+    const l = await ledgers(w);
+    expect(l.calls).toHaveLength(1);
+    expect([l.budget, ...l.committed, ...l.callRows]).toStrictEqual([0.001, 0.001, 0.001]);
+    expect(l.calls[0].params_digest.cost_basis).toBe("usage");
+  });
+  it("COUNTER a refused submit (no job started): no cost_basis, no log line, 0 booked (= M6r)", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const w = world({ budgetUsd: 0.005, polls: [done(1, 0.5)] });
+      expect((await run(w, CRAWL, crawlParams(25))).ok).toBe(false);
+      const l = await ledgers(w);
+      expect(l.budget).toBe(0);
+      expect(l.calls.every((c) => !("cost_basis" in c.params_digest))).toBe(true);
+      expect(log.mock.calls.some((a) => String(a[0]).includes("treg_job_charge"))).toBe(false);
+    } finally { log.mockRestore(); }
+  });
+  it("COUNTER a non-job call (crawl4ai.web.search): no cost_basis key, no log line, its own header charge", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const w = world({ polls: [done(1, 0.5)] });
+      w.treg.call.mockImplementation(async () => ({ ok: true, httpStatus: 200, tregCallId: "t", costMicro: 300, latencyMs: 1, data: { results: [{ url: "https://x.example", title: "x" }] }, isRouteMaxCost: false, isPlatformBalanceLow: false }));
+      expect((await w.gateway.tregCall({ endpoint_id: "crawl4ai.web.search", params: { q: "x" } })).ok).toBe(true);
+      const l = await ledgers(w);
+      expect(l.budget).toBe(0.0003);
+      expect(Object.keys(l.calls[0].params_digest)).not.toContain("cost_basis");
+      expect(log.mock.calls.some((a) => String(a[0]).includes("treg_job_charge"))).toBe(false);
+    } finally { log.mockRestore(); }
+  });
+  it("F1 runTregJob: chargeSource is set exactly when chargeUsd is (refused submit: neither)", async () => {
+    const cfg = catalog.byId.get(CRAWL)!.async_config as unknown as JobConfig;
+    const runOf = async (o: FakeOpts, hold = 0.05) => { const t = fakeTreg(o); return runTregJob({ cfg, call: t.call, wire: { endpointId: CRAWL, method: "POST", params: crawlParams(3), routeMaxCostUsd: hold, userId: USER_ID, jobId: "job_c4ai" }, requestTimeoutMs: 30_000, clock: t.clock }); };
+    const u = await runOf({ polls: [done(3, 3.25)] });
+    expect([u.chargeUsd, u.chargeSource]).toStrictEqual([0.00325, "usage"]);
+    const h = await runOf({ submitCostMicro: 1000, polls: [done(3, undefined, { costMicro: 2000 })] });
+    expect([h.chargeUsd, h.chargeSource]).toStrictEqual([0.003, "headers"]);
+    const refused = await runOf({ polls: [done(3, 3.25)] }, 0);
+    expect([refused.chargeUsd, refused.chargeSource]).toStrictEqual([undefined, undefined]);
+  });
+});
