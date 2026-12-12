@@ -1,7 +1,7 @@
 import { MISSION_EVENTS_TABLE, MISSION_TABLE } from "./constants";
 import { effectiveJobPointsCap } from "../jobPointsCap";
 import { approveMission, PLAN_CHANGED_AR, repriceStoredPlan } from "./lifecycle";
-import { isSplitBasket } from "./basketShape";
+import { refusesBasket } from "./itemSettlement";
 import { llmCapAllowsApproval, SPEND_CAP_REASON_AR } from "./llmCapGate";
 import type { PricedPlan } from "./plan";
 
@@ -39,7 +39,7 @@ export async function approveMissionOnce(client: any, input: ApprovalInput): Pro
     return bad(409, STALE_MISSION_PLAN_AR, "stale_plan");
   }
   // DT-20261206-split-two-stage-baskets (D-0484): the shape fence first, before the cap check and any money call (the admin approvals come through here too)
-  if (isSplitBasket(mission.plan.stages)) return bad(409, input.messages?.plan_changed ?? PLAN_CHANGED_AR, "plan_changed");
+  if (refusesBasket(mission.plan)) return bad(409, input.messages?.plan_changed ?? PLAN_CHANGED_AR, "plan_changed");
 
   if (mission.plan.hold_cap_preview || repriceStoredPlan(mission.plan).reservePoints > effectiveJobPointsCap()) {
     return bad(409, input.messages?.quote_failed ?? "المهمة أكبر من الحد المسموح للحجز الواحد.", "quote_failed");

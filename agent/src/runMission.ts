@@ -21,7 +21,8 @@ import {
 import { executionBudgetUsd, reviewBudgetUsdFor, reviewCeilingUsdFor } from "../../src/lib/agentMission/price";
 import { planUsesWithdrawnEndpoint } from "../../src/lib/agentMission/catalogPriceGuard";
 import { PLAN_CHANGED_AR } from "../../src/lib/agentMission/lifecycle";
-import { isSplitBasket, SPLIT_BASKET_END_AR } from "../../src/lib/agentMission/basketShape";
+import { SPLIT_BASKET_END_AR } from "../../src/lib/agentMission/basketShape";
+import { refusesBasket } from "../../src/lib/agentMission/itemSettlement";
 import { MISSION_PRICING_SETTING_KEY, normalizeMissionPricingSettings } from "../../src/lib/missionPricing";
 import { planningBudgetFacts, webPlanningCeilingUsd } from "../../src/lib/agentMission/planningBudget";
 import { sourceHealth, statsFromCalls } from "../../src/lib/agentMission/sourceRanking";
@@ -634,6 +635,8 @@ async function answerItemsScope(deps: RunnerDeps, mission: MissionRecord, proof:
   if (issue) { await askCountNow(deps, mission, { catalog: proof.catalog, understanding: null, peopleWanted: planHasCompanyPeople(plan, proof.catalog), proof: proof.countProof, reason: `items_scope_${issue}` }); return true; }
   { const sealed = sealCardParity(plan); plan = sealed.plan;
     if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return true; } }
+  // DT-20261212-iran-split-p0 A (HoCR P1-2): the kept card passes the same fence as every published card, right before its plan_ready write
+  if (await splitBasketEnds(deps, mission, plan, {})) return true;
   await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
   await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
   deps.log?.(`items_scope_continue ${mission.id}`);
@@ -1113,7 +1116,7 @@ function planningMeterOf(deps: RunnerDeps, mission: MissionRecord): { deps: Runn
 }
 
 async function splitBasketEnds(deps: RunnerDeps, mission: MissionRecord, plan: PricedPlan, base: Record<string, unknown>): Promise<boolean> {
-  if (!isSplitBasket(plan.stages)) return false;
+  if (!refusesBasket(plan)) return false;
   deps.log?.(`split_basket ${mission.id} stages=${plan.stages.length}`);
   await deps.store.updateMission(mission.id, { ...base, ...clear, status: "unserved", plan: null, summary_ar: SPLIT_BASKET_END_AR });
   await deps.store.addEvent(mission.id, { kind: "result", message_ar: SPLIT_BASKET_END_AR });
