@@ -51,7 +51,8 @@ describe("T-S1: the quote and the hold scale with 50 / 100 / 200 companies x 1-2
       // never below main's price for the same card: the correction only raises a stored price
       const was = card(before, id, n, k, contacts);
       expect(a.maxCharge).toBeGreaterThanOrEqual(was.maxCharge);
-      if (id === AIARK) expect(a).toEqual(was);
+      // DT-20261212-catalog-cost-drift PR-2 (D-0555): aiark bills per result, not per call of 10 rows, so its person costs the full $0.0026335 (was / 10): its card rises
+      if (id === AIARK) expect(a.unit).toBeGreaterThan(was.unit);
     });
   }
   it("the 50 / 100 / 200 table (printed for the PR)", () => { expect(rows.length).toBe(54); });

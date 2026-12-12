@@ -107,6 +107,15 @@ export interface CatalogCost {
   per: number | null;
   billing_note: string | null;
   failed_or_empty_billed: string | null;
+  /**
+   * THE DECLARED BASIS (DT-20261212-catalog-cost-drift PR-2, D-0549/D-0551): set ONLY by a declared correction (the snapshot never has them). `page_priced`: one call is billed as one page whatever rows it returns, and a page returns
+   * `rows_per_page_measured` rows at most (measured); `min_call_usd` / `max_call_usd`: what one call is billed at least / at most; `reported_charge`: where the answer reports the call's own charge.
+   */
+  page_priced?: boolean;
+  rows_per_page_measured?: number;
+  min_call_usd?: number;
+  max_call_usd?: number;
+  reported_charge?: { path: string };
 }
 
 export interface CatalogItemField { type: string; example: string }
@@ -375,12 +384,17 @@ export interface PriceTuple {
   input?: { name: string; default: unknown; minimum: unknown; maximum: unknown };
   /** The catalog's words on whether a failed or empty call is billed (`cost.failed_or_empty_billed`); compared and written only when the correction names it. */
   failed_or_empty_billed?: string;
+  /** The catalog's billing type and its `per` (DT-20261212-catalog-cost-drift PR-2): compared and written only when the correction names them. */
+  type?: string | null;
+  per?: number | null;
+  /** The declared basis this correction sets (`now` only; CatalogCost's declared fields): written as given, never read from a snapshot. */
+  basis?: Pick<CatalogCost, "page_priced" | "rows_per_page_measured" | "min_call_usd" | "max_call_usd" | "reported_charge">;
 }
 /**
  * `sinceRev` (DT-20261212-r6-oldpath, Gate 1 r1 P0-2): the catalog price revision this correction first took effect in. A card priced under an older revision that depends on this endpoint (a stage, its recipe or alternative, or a priced
  * contact helper), or on a routed endpoint whose price is read from it, is re-quoted at approval; a card that depends on none of them is not. Absent on the corrections of revisions 1 to 3 (their frozen rule: catalogPriceGuard.ts).
  */
-export interface PriceCorrection { id: string; why: string; was: PriceTuple; now: PriceTuple; sinceRev?: number }
+export interface PriceCorrection { id: string; why: string; was: PriceTuple; now: PriceTuple; sinceRev?: number; quoteFloor?: true }
 export { CATALOG_PRICE_REV } from "./priceRev";
 export const DECLARED_PRICE_CORRECTIONS: ReadonlyArray<PriceCorrection> = [
   { id: "findymail.search.employees", why: "TREG's live page: billed PER PERSON (1 credit per contact), `count` default 1, maximum 3; the snapshot says a per-call unit and no limits (D-0135)",
@@ -402,10 +416,12 @@ function tupleOf(e: CatalogEndpoint, ref: PriceTuple): PriceTuple {
   const input = ref.input;
   const i = input ? e.inputs.find((x) => x.name === input.name) : undefined;
   const billed = ref.failed_or_empty_billed !== undefined ? billedWordsOf(e) : null;
-  return { unit: e.cost?.unit ?? null, usd: e.cost?.usd ?? null, ...(input ? { input: { name: input.name, default: i?.default ?? null, minimum: i?.minimum ?? null, maximum: i?.maximum ?? null } } : {}), ...(billed !== null ? { failed_or_empty_billed: billed } : {}) };
+  return { unit: e.cost?.unit ?? null, usd: e.cost?.usd ?? null, ...(input ? { input: { name: input.name, default: i?.default ?? null, minimum: i?.minimum ?? null, maximum: i?.maximum ?? null } } : {}), ...(billed !== null ? { failed_or_empty_billed: billed } : {}),
+    ...(ref.type !== undefined ? { type: e.cost?.type ?? null } : {}), ...(ref.per !== undefined ? { per: e.cost?.per ?? null } : {}) };
 }
 const tuplesEqual = (a: PriceTuple, b: PriceTuple): boolean => sameValue(a.unit, b.unit) && sameValue(a.usd, b.usd) && (!b.input || (!!a.input && sameValue(a.input.default, b.input.default) && sameValue(a.input.minimum, b.input.minimum) && sameValue(a.input.maximum, b.input.maximum)))
-  && (b.failed_or_empty_billed === undefined || sameValue(a.failed_or_empty_billed, b.failed_or_empty_billed));
+  && (b.failed_or_empty_billed === undefined || sameValue(a.failed_or_empty_billed, b.failed_or_empty_billed))
+  && (b.type === undefined || sameValue(a.type, b.type)) && (b.per === undefined || sameValue(a.per, b.per));
 
 /** Applies the corrections to a catalog object. Returns what happened per entry; throws on a missing endpoint or an unexpected tuple. Pure apart from the catalog it is given (tests pass a fresh parse). */
 export function applyPriceCorrections(catalog: TregCatalog, corrections: ReadonlyArray<PriceCorrection> = DECLARED_PRICE_CORRECTIONS): Array<{ id: string; state: "applied" | "already_correct" }> {
@@ -416,7 +432,8 @@ export function applyPriceCorrections(catalog: TregCatalog, corrections: Readonl
     const have = tupleOf(e, c.was);
     if (tuplesEqual(have, c.now) && !tuplesEqual(have, c.was)) { out.push({ id: c.id, state: "already_correct" }); continue; }
     if (!tuplesEqual(have, c.was)) throw new Error(`catalog price correction for ${c.id}: the snapshot holds ${JSON.stringify(have)}, expected ${JSON.stringify(c.was)} (or the corrected ${JSON.stringify(c.now)}): decide before the next load`);
-    if (e.cost) e.cost = { ...e.cost, unit: c.now.unit, usd: c.now.usd, ...(c.now.failed_or_empty_billed !== undefined ? { failed_or_empty_billed: c.now.failed_or_empty_billed } : {}) };
+    if (e.cost) e.cost = { ...e.cost, unit: c.now.unit, usd: c.now.usd, ...(c.now.failed_or_empty_billed !== undefined ? { failed_or_empty_billed: c.now.failed_or_empty_billed } : {}),
+      ...(c.now.type !== undefined ? { type: c.now.type } : {}), ...(c.now.per !== undefined ? { per: c.now.per } : {}), ...(c.now.basis ?? {}) };
     if (c.now.input) {
       const name = c.now.input.name;
       e.inputs = e.inputs.map((i) => (i.name === name ? { ...i, default: c.now.input!.default, minimum: c.now.input!.minimum as number | null, maximum: c.now.input!.maximum as number | null } : i));
@@ -427,6 +444,11 @@ export function applyPriceCorrections(catalog: TregCatalog, corrections: Readonl
 }
 
 export const PINNED_PRICE_IDS: ReadonlySet<string> = new Set(DECLARED_PRICE_CORRECTIONS.map((entry) => entry.id));
+/**
+ * THE QUOTE FLOOR (DT-20261212-catalog-cost-drift PR-2, r2 P0-2): the corrected endpoints whose declared price is a FLOOR on every quote. A sample saved before the correction (or a cheaper one measured after it) never prices
+ * a card below the declared basis: every quoting path takes the larger of the two (modelPlanner/pricing.ts `declaredFloorRowUsd`). From the correction data (`quoteFloor`): no id is named here.
+ */
+export const QUOTE_FLOOR_IDS: ReadonlySet<string> = new Set(DECLARED_PRICE_CORRECTIONS.filter((entry) => entry.quoteFloor === true).map((entry) => entry.id));
 export const SYNCED_PRICE_IDS: ReadonlySet<string> = new Set(priceSync.entries.map((entry: { id: string }) => entry.id));
 
 const cache = new Map<string, TregCatalog>();

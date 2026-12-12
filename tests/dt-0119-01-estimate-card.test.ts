@@ -193,36 +193,37 @@ describe("the people stage priced by an estimate: the card", () => {
 });
 
 describe("the money end to end: approve -> a model-carried run -> settle per stage, on the money fake (the SQL's rules)", () => {
-  // the plan the customer approved: 5 companies + 10 people, hold 2,585, today's blended unit 149.835704, the card's full charge 2,248
-  it("(a) every person delivered: charged EXACTLY the card's full charge 2,248, the rest of the hold released; the per-stage function settled, the one-unit function never", async () => {
+  // DT-20261212-catalog-cost-drift PR-2 (D-0555): the companies stage is tomba at its real page price ($0.0089, D-0549), so every amount here moved by that one page (hold 2,585 -> 2,638, full charge 2,248 -> 2,294)
+  // the plan the customer approved: 5 companies + 10 people, hold 2,638, today's blended unit 152.915704, the card's full charge 2,294
+  it("(a) every person delivered: charged EXACTLY the card's full charge 2,294, the rest of the hold released; the per-stage function settled, the one-unit function never", async () => {
     const r = await world([2, 2, 2, 2, 2]);
     const m: any = r.mission;
-    expect(m).toMatchObject({ status: "completed", delivered_units: 15, charged_points: 2248, reserved_points: 2585, unit_price_points: 149.835704 });
+    expect(m).toMatchObject({ status: "completed", delivered_units: 15, charged_points: 2294, reserved_points: 2638, unit_price_points: 152.915704 });
     expect(m.error ?? null).toBeNull();
-    expect(planOf(r).price).toMatchObject({ maxChargePoints: 2248, reservePoints: 2585 });
+    expect(planOf(r).price).toMatchObject({ maxChargePoints: 2294, reservePoints: 2638 });
     const x = money(r);
     expect(x.names.filter((n) => n === "settle_job_by_stage_atomic").length).toBe(2); // the approval's probe + the settlement
     expect(x.names).not.toContain("settle_job_atomic");
     expect(x.names.indexOf("settle_job_by_stage_atomic")).toBeLessThan(x.names.indexOf("create_quote_atomic"));
-    expect(x.ledger.find((l) => l.type === "charge")!.delta).toBe(-2248);
-    expect(x.ledger.find((l) => l.type === "release")!.delta).toBe(2585);
-    expect(r.money.balance()).toBe(r.initialBalance - 2248);
+    expect(x.ledger.find((l) => l.type === "charge")!.delta).toBe(-2294);
+    expect(x.ledger.find((l) => l.type === "release")!.delta).toBe(2638);
+    expect(r.money.balance()).toBe(r.initialBalance - 2294);
   }, 120_000);
-  it("(b) NO person delivered: the customer pays the companies at their own unit only (today's rule would charge 5 x 149.835704 = 749), the rest is released, and the customer is told what was charged", async () => {
+  it("(b) NO person delivered: the customer pays the companies at their own unit only (today's rule would charge 5 x 152.915704 = 765), the rest is released, and the customer is told what was charged", async () => {
     const r = await world([0, 0, 0, 0, 0]);
     const m: any = r.mission;
     const units = stageUnitsOf(planOf(r))!;
     expect(units.base * 5).toBeLessThan(749);
-    expect(m).toMatchObject({ status: "completed", delivered_units: 5, charged_points: 373 });
+    expect(m).toMatchObject({ status: "completed", delivered_units: 5, charged_points: 419 });
     expect(m.error ?? null).toBeNull();
-    expect(r.money.balance()).toBe(r.initialBalance - 373);
+    expect(r.money.balance()).toBe(r.initialBalance - 419);
     expect(money(r).names).not.toContain("settle_job_atomic");
     expect(r.finalView.resultSummaryAr).toMatch(/لم يُخصم إلا مقابل ما سُلّم/);
   }, 120_000);
-  it("(c) some people: 2 companies with 2 people, 3 with none: the 5 companies at their unit + the 4 people at theirs (today's rule: 9 x 149.835704 = 1,348)", async () => {
+  it("(c) some people: 2 companies with 2 people, 3 with none: the 5 companies at their unit + the 4 people at theirs (today's rule: 9 x 152.915704 = 1,377)", async () => {
     const r = await world([2, 2, 0, 0, 0]);
-    expect(r.mission).toMatchObject({ status: "completed", delivered_units: 9, charged_points: 1123 });
-    expect(r.money.balance()).toBe(r.initialBalance - 1123);
+    expect(r.mission).toMatchObject({ status: "completed", delivered_units: 9, charged_points: 1169 });
+    expect(r.money.balance()).toBe(r.initialBalance - 1169);
   }, 120_000);
   // D-0117 (DT-20261119-06 PART B): the people WITHOUT a requested contact are delivered but not charged, on the per-stage path too: the estimated group's count loses them, the companies' count is untouched, the charge is the lower-of of the billable counts (never above today's)
   it("(e) D-0117: all 10 people delivered, only the first person of three companies carries a contact: the per-stage function settles 5 companies + 3 people (not 10), the charge is the lower-of of those counts, the file keeps every person, the customer is told 7 were not charged", async () => {
@@ -230,9 +231,9 @@ describe("the money end to end: approve -> a model-carried run -> settle per sta
     const r = await replay({ request, planning: planFlow(), execution: execution(), answers: answers([2, 2, 2, 2, 2], (slug, first) => first && ["orascom-em", "nile-em", "delta-em"].includes(slug)) as any, deps: withUnderstanding });
     const m: any = r.mission;
     const units = stageUnitsOf(planOf(r))!;
-    const expected = settlementChargeByStage({ base: 5, estimated: 3 }, units, 149.835704, 2585);
-    expect(expected).toBeLessThan(2248);
-    expect(m).toMatchObject({ status: "completed", delivered_units: 15, charged_points: expected, reserved_points: 2585 });
+    const expected = settlementChargeByStage({ base: 5, estimated: 3 }, units, 152.915704, 2638);
+    expect(expected).toBeLessThan(2294);
+    expect(m).toMatchObject({ status: "completed", delivered_units: 15, charged_points: expected, reserved_points: 2638 });
     const settle = [...r.money.calls].reverse().find((c) => c.name === "settle_job_by_stage_atomic")!;
     expect((settle.args as any).p_units).toEqual({ base: 5, estimated: 3 });
     expect(money(r).names).not.toContain("settle_job_atomic");
@@ -240,7 +241,7 @@ describe("the money end to end: approve -> a model-carried run -> settle per sta
     expect(JSON.parse((await r.store.getFile(r.missionId, "rows/people.json"))!)).toHaveLength(10);
     expect(r.store.events.some((e) => e.kind === "result" && e.message_ar === unbilledLineAr(7, ["email", "phone"]))).toBe(true);
   }, 120_000);
-  it("the units come from the plan the customer APPROVED even when the run widens a stage (an open people stage: the run's own copy of the plan raises its planned rows to what the job may deliver): the charge of 5 companies + 4 people stays 1,123", async () => {
+  it("the units come from the plan the customer APPROVED even when the run widens a stage (an open people stage: the run's own copy of the plan raises its planned rows to what the job may deliver): the charge of 5 companies + 4 people stays 1,169", async () => {
     const r = await replay({ request, planning: planFlow(), execution: execution(), answers: answers([2, 2, 0, 0, 0]) as any, deps: withUnderstanding,
       // the same people stage, now «every person of each company» (children_open, 4 per company): the price inputs are untouched, so the approval still prices the same card
       beforeApproval: async ({ store, missionId }) => {
@@ -249,7 +250,7 @@ describe("the money end to end: approve -> a model-carried run -> settle per sta
         await store.updateMission(missionId, { plan });
       } });
     const m: any = r.mission;
-    expect(m).toMatchObject({ status: "completed", delivered_units: 9, charged_points: 1123 });
+    expect(m).toMatchObject({ status: "completed", delivered_units: 9, charged_points: 1169 });
     // the database charges from the prices of the accepted quote; the run's own expectation (from the APPROVED plan's units) must equal it, or the mission is flagged «charge X differs from the expected Y» for the admin
     expect(m.error ?? null).toBeNull();
     expect(money(r).names).not.toContain("settle_job_atomic");
@@ -260,7 +261,7 @@ describe("the money end to end: approve -> a model-carried run -> settle per sta
     const r = await world([0, 0, 0, 0, 0]);
     // after the run the stored plan's people rows are what was delivered (0), so units from THAT plan would not exist; the charge above was settled per stage all the same
     expect(money(r).names.filter((n) => n === "settle_job_by_stage_atomic").length).toBe(2);
-    expect((r.mission as any).charged_points).toBe(373);
+    expect((r.mission as any).charged_points).toBe(419);
   }, 120_000);
 });
 

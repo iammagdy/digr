@@ -1,5 +1,5 @@
 import type { CatalogEndpoint, TregCatalog } from "./treg/catalog";
-import { unitCost } from "./modelPlanner/pricing";
+import { declaredRowUsd, unitCost } from "./modelPlanner/pricing";
 import { priceMissionByCode } from "./agentMission/price";
 import { DEFAULT_MISSION_PRICING_SETTINGS } from "./missionPricing";
 import { effectiveJobPointsCap } from "./jobPointsCap";
@@ -23,21 +23,23 @@ export const routePageRows = (e: CatalogEndpoint): number => {
   return Math.max(1, Math.floor(input?.maximum ? Math.min(n, input.maximum) : n));
 };
 
-/** The cost of one delivered row of a route on a page of `rpp` rows (USD), as the planner's `stageCostPerRawRowUsd` takes it for a page that charged the catalog price. */
-const perRowUsd = (e: CatalogEndpoint, catalog: TregCatalog, rpp: number): number => {
+/** The cost of one delivered row of a route on a page of `rpp` rows for a request of `rows` (USD), as the planner's `stageCostPerRawRowUsd` takes it for a page that charged the catalog price (its declared basis included). */
+const perRowUsd = (e: CatalogEndpoint, catalog: TregCatalog, rpp: number, rows?: number): number => {
   const uc = unitCost(e, catalog);
   if (!uc) throw new Error("unpriceable");
-  return (uc.unit === "record" ? uc.usd : uc.usd / rpp) * VARIANT_OVERLAP_FACTOR;
+  return declaredRowUsd(e, uc, rpp, rows) * VARIANT_OVERLAP_FACTOR;
 };
+/** A page-priced route's page is the rows it was measured to give (DT-20261212-catalog-cost-drift PR-2, D-0549); any other route's is the gateway's page. */
+const replayPageRows = (e: CatalogEndpoint): number => (e.cost?.page_priced === true && Number(e.cost.rows_per_page_measured) > 0 ? Number(e.cost.rows_per_page_measured) : routePageRows(e));
 
 const cardMax = (rows: number, usd: number) => priceMissionByCode([{ rows, costPerRowUsd: usd, deliver: true }], { settings: DEFAULT_MISSION_PRICING_SETTINGS });
 
 /** One paid route's replay: `n` = the card's maximum charge for ONE item on a one-item page; `r` = the per-item rate (100 items minus 1, over 99, on the route's own page size). */
 export function routeReplay(e: CatalogEndpoint, catalog: TregCatalog): { n: number; overCap: boolean; r: number } {
-  const one = cardMax(1, perRowUsd(e, catalog, 1));
-  const rpp = routePageRows(e);
-  const t1 = cardMax(1, perRowUsd(e, catalog, rpp));
-  const t100 = cardMax(100, perRowUsd(e, catalog, rpp));
+  const one = cardMax(1, perRowUsd(e, catalog, 1, 1));
+  const rpp = replayPageRows(e);
+  const t1 = cardMax(1, perRowUsd(e, catalog, rpp, 1));
+  const t100 = cardMax(100, perRowUsd(e, catalog, rpp, 100));
   return { n: one.maxChargePoints, overCap: one.overCap || one.reservePoints > effectiveJobPointsCap(), r: (t100.maxChargePoints - t1.maxChargePoints) / 99 };
 }
 

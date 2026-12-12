@@ -5,7 +5,7 @@ import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
 import { knownColumnTitleAr } from "../../../src/lib/agentMission/taskContracts";
-import { unitCost } from "../../../src/lib/modelPlanner/pricing";
+import { declaredRowUsd, unitCost } from "../../../src/lib/modelPlanner/pricing";
 import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
@@ -3237,7 +3237,7 @@ export function priceStageForOption(arg: {
   }
   let costPerRow: number;
   try {
-    costPerRow = stageCostPerRawRowUsd(b, arg.catalog);
+    costPerRow = stageCostPerRawRowUsd(b, arg.catalog, rows);
   } catch {
     return null;
   }
@@ -3679,7 +3679,7 @@ export function bindLookups(steps: ReadonlyArray<BuiltStep>): BuiltStep[] {
 }
 
 /** Provider cost per RAW row collected by this stage (USD), respecting per-record vs per-call units, routed worst sibling, documented free endpoints, and measured sample overruns. */
-export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): number {
+export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog, plannedRows?: number): number {
   const rawEp = b.option.endpoint;
   const endpoint = rawEp.cost === undefined && catalog ? (catalog.byId.get(rawEp.id) ?? rawEp) : rawEp;
   const rowsPerPage = Math.max(1, b.rowsPerPage);
@@ -3698,7 +3698,8 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): numb
 
   const uc = unitCost(endpoint, catalog);
   if (uc) {
-    const catalogPerRow = (uc.unit === "record" ? uc.usd : uc.usd / rowsPerPage) * VARIANT_OVERLAP_FACTOR;
+    // DT-20261212-catalog-cost-drift PR-2: the declared basis (a per-call minimum, a page-priced call over the rows a page really gives and the stage collects); unchanged for every endpoint that declares neither
+    const catalogPerRow = declaredRowUsd(endpoint, uc, rowsPerPage, plannedRows) * VARIANT_OVERLAP_FACTOR;
     return Math.max(catalogPerRow, measuredPerRow);
   }
 
@@ -3911,7 +3912,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const askedGap = askedNotCarried(b.option.notCarried, s);
     if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
     const rowsPerPage = Math.max(1, b.rowsPerPage);
-    const costPerRow = stageCostPerRawRowUsd(b, catalog);
+    const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
     const textCols = b.columns.filter((c) => ["text", "title", "content", "body", "full_text"].includes(c.key)).map((c) => c.key);
     const askTopic = s.topic ? {
       topic: { text: s.topic, relation: "about" as const, alternatives: s.search_terms },

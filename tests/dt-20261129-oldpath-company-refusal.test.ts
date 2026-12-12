@@ -812,7 +812,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
         expect(apPeople.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-mainRefReserve);
       }
 
-      // 1c) Customer answers "companies only" ("نكمّل بالشركات بس") -> forceCompaniesOnly companies card (86 by the rule; it was the 200 minimum before D-0404)
+      // 1c) Customer answers "companies only" ("نكمّل بالشركات بس") -> forceCompaniesOnly companies card (139 by the rule: tomba's real page, D-0555 revision 5; 86 before; it was the 200 minimum before D-0404)
       const rCoOnly = await runOldPath({
       countProof: { companies: 5, per_company: 1 }, // DT-20261205-size-one-pr (D-0468): the confirmed count of this world
         id: `msn_op_pin1_co_d${discOn ? "1" : "0"}`,
@@ -828,12 +828,12 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
       const pCo = rCoOnly.mission.plan as PricedPlan;
       expect(pCo.stages).toHaveLength(1);
       expect(pCo.stages.some((s) => s.parent_key !== null)).toBe(false);
-      expect(pCo.price.reservePoints).toBe(86);
+      expect(pCo.price.reservePoints).toBe(139);
       const apCo = await approveMissionQuote(rCoOnly.mission);
       expect(apCo.res.ok).toBe(true);
       if (apCo.res.ok) {
-        expect(apCo.res.reservePoints).toBe(86);
-        expect(apCo.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-86);
+        expect(apCo.res.reservePoints).toBe(139);
+        expect(apCo.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-139);
       }
     }
   }, 30_000);
@@ -913,10 +913,10 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     expect(pExplicit.stages.map((s) => s.key)).toEqual(["companies", "people"]);
     expect(pExplicit.stages.find((s) => s.key === "people")?.per_parent_rows).toBe(2);
     expect(pNamed.price.reservePoints).toBeGreaterThanOrEqual(1564);
-    expect(pExplicit.price.reservePoints).toBe(2569);
+    expect(pExplicit.price.reservePoints).toBe(2622); // DT-20261212-catalog-cost-drift PR-2 (D-0555): the tomba companies stage at its real page (2,569 before)
     const apExplicit = await approveMissionQuote(rExplicit.mission);
     expect(apExplicit.res, JSON.stringify(apExplicit.res)).toMatchObject({ ok: true });
-    if (apExplicit.res.ok) expect(apExplicit.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-2569);
+    if (apExplicit.res.ok) expect(apExplicit.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-2622);
   }, 30_000);
 
   it("P0 FIX (D-0343): interrupted question publication requeues at 0 money; second worker claim stays needs_input idempotently (no 1920 hold, approval impossible)", async () => {
@@ -1123,7 +1123,7 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     });
     expect(rHocrCo.mission.status).toBe("plan_ready");
     expect((rHocrCo.mission.plan as PricedPlan).stages.map((s) => s.key)).toEqual(["companies"]);
-    expect((rHocrCo.mission.plan as PricedPlan).price.reservePoints).toBe(86); // the rule's price (it was the 200 minimum before D-0404)
+    expect((rHocrCo.mission.plan as PricedPlan).price.reservePoints).toBe(139); // the rule's price (86 before tomba's real page, D-0555) (it was the 200 minimum before D-0404)
 
     // Explicit per-company count on same HoCR base text -> main price immediately
     const rHocrExpMain = await runOldPath({

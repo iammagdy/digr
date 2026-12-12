@@ -11,6 +11,7 @@ import { isPeopleStage, stageKindByCapability } from "./people";
 import { buildCompanySteps, buildContactSteps, isEmailColumn, type ContactAids, type ContactStep, type FinderInfo, type FinderKind } from "./contactFinders";
 import { peopleConditionedOnContactIssues } from "./contactQuestion";
 import { PEOPLE_ESTIMATE_NOTE_AR, type PeopleEstimate } from "./peopleEstimate";
+import { declaredFloorRowUsd } from "../modelPlanner/pricing";
 import { estimateMissionMinutes, measuredCostPerRowUsd, priceMissionByCode, type ExecutionFundingRoute, type ListedMissionRate, type MissionPriceResult, type StagePriceInput } from "./price";
 import { classifyRows, searchQueryOf, validateRelevanceSpec, type RelevanceSpec } from "./relevance";
 import { minimumLineAr, type MissionPricingSettings } from "../missionPricing";
@@ -485,9 +486,14 @@ export const stagePriceInputs = (stages: ReadonlyArray<PricedStage>, steps?: Rea
   const items = itemKeysOfStages(stages);
   return stagePriceInputsOf(stages, steps, options).map((input, i) => (items ? { ...input, itemKey: items.get(stages[i].key)!, stageKey: stages[i].key, parentKey: stages[i].parent_key } : input));
 };
+/**
+ * DT-20261212-catalog-cost-drift PR-2 (r2 P0-2): every quote, re-price, edit, approval and funding schedule reads a stage's cost here, so a stage of an endpoint with a declared floor (catalog.ts `QUOTE_FLOOR_IDS`) is priced at the
+ * larger of its saved sample and the declared basis (modelPlanner/pricing.ts `declaredFloorRowUsd`). Zero for every other endpoint: their prices do not move.
+ */
+const stageOwnCostPerRowUsd = (s: PricedStage, withoutDepth: boolean): number => Math.max(depthCostPerRowUsd(s, withoutDepth), declaredFloorRowUsd(s.endpoint_id, s.planned_rows));
 const stagePriceInputsOf = (stages: ReadonlyArray<PricedStage>, steps?: ReadonlyArray<ContactStep>, options: { withoutDepth?: boolean } = {}): StagePriceInput[] => stages.map((s) => ({
   rows: s.planned_rows,
-  costPerRowUsd: depthCostPerRowUsd(s, options.withoutDepth === true)
+  costPerRowUsd: stageOwnCostPerRowUsd(s, options.withoutDepth === true)
     + (steps ?? []).filter((x) => x.stage_key === s.key).reduce((n, x) => n + Math.max(0, x.per_person_usd), 0)
     + (options.withoutDepth !== true && namesAreWritten(s) ? NAMES_STEP_USD_PER_PERSON : 0),
   deliver: s.deliver,

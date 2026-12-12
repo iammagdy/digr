@@ -62,7 +62,7 @@ export const B2B_CARDS: ReadonlyArray<B2BCard> = [
   U({ endpointId: "icypeas.companies.search", role: "companies.search", carries: ["sector", "country"], needs: [], page: { list: ["leads"], cursor: null }, costUsd: 0.00038, costUnit: "result",
     reader: { kind: "list", fields: { id: ["_id"], name: ["name"], website: ["website"], activity: ["industry"], hq: ["address"], hq_phone: ["phone"], employees: ["numberOfEmployees"], founded: ["foundedYear"], linkedin: ["url"] } },
     note: `${NO_PAGE} The free-text query carries the sector and the country words.` }),
-  V({ endpointId: "tomba.companies.search.reveal", role: "companies.search", carries: ["sector", "country"], needs: [], page: { list: ["data", "companies"], cursor: null }, costUsd: 0.000178, costUnit: "row",
+  V({ endpointId: "tomba.companies.search.reveal", role: "companies.search", carries: ["sector", "country"], needs: [], page: { list: ["data", "companies"], cursor: null }, costUsd: 0.0089, costUnit: "call",
     // the four stored pages echo `meta.filters` with exactly these two fields (`location_country.include`, `industry.include`); the catalog documents the same shape with an ISO code («IE») and lowercase industry words.
     // GUESS (docs/STAGE-3.md section 10): the sector words come from entities.ts `sectorEnglishWords`; whether they are tomba's own industry words is not shown by a stored page (the stored values are anonymised).
     request: { country: ["filters", "location_country", "include"], sector: ["filters", "industry", "include"], fixed: { page: 1 } },

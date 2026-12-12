@@ -1,4 +1,5 @@
-import { endpointCostUsd, type CatalogEndpoint, type TregCatalog, loadTregCatalog } from "../treg/catalog";
+import { QUOTE_FLOOR_IDS, endpointCostUsd, type CatalogEndpoint, type TregCatalog, loadTregCatalog } from "../treg/catalog";
+import { LIMIT_PARAM_NAMES } from "../treg/limitParamNames";
 import { unitPricePointsFromCost } from "../recordPricing";
 import { SAMPLE_ROWS_REQUESTED } from "./constants";
 
@@ -20,7 +21,13 @@ export const PER_CALL_UNITS: ReadonlySet<string> = new Set(["call", "page", "ste
 
 export type CostBasis = "catalog" | "routed_worst_sibling" | "measured_average";
 
-export interface CallCost { usd: number; unit: "record" | "call"; basis: CostBasis }
+export interface CallCost {
+  usd: number;
+  unit: "record" | "call";
+  basis: CostBasis;
+  /** DT-20261212-catalog-cost-drift PR-2 (D-0551): what one call is billed at least (the declared `min_call_usd`); present only on an endpoint that declares it, so every other cost is unchanged. */
+  minCallUsd?: number;
+}
 
 /** The cost of one catalog unit of an endpoint, and whether it is per record or per call. Null when the snapshot has no usable price or unit. */
 export function unitCost(endpoint: CatalogEndpoint, catalog: TregCatalog = loadTregCatalog(), measuredAvgCallUsd?: number | null): CallCost | null {
@@ -34,7 +41,55 @@ export function unitCost(endpoint: CatalogEndpoint, catalog: TregCatalog = loadT
     const worst = Math.max(own ?? 0, ...sibling);
     return worst > 0 ? { usd: worst, unit: kind, basis: "routed_worst_sibling" } : null;
   }
-  return own !== null && own > 0 ? { usd: own, unit: kind, basis: "catalog" } : null;
+  if (own === null || !(own > 0)) return null;
+  const minCall = endpoint.cost?.min_call_usd;
+  return typeof minCall === "number" && minCall > 0 ? { usd: own, unit: kind, basis: "catalog", minCallUsd: minCall } : { usd: own, unit: kind, basis: "catalog" };
+}
+
+/**
+ * THE DECLARED BASIS OF ONE RAW ROW (DT-20261212-catalog-cost-drift PR-2, D-0549/D-0551), USD, from the catalog price `uc` of `endpoint` on a call that returns `rowsPerCall` rows for a stage that collects `plannedRows` at most:
+ *  - a per-record price with a declared minimum per call (`min_call_usd`): the record price, never below the minimum spread over the rows one call returns (a call of fewer rows still pays the minimum);
+ *  - a page-priced call (`page_priced`): the page price over the rows one page really gives, at most `rows_per_page_measured`, at most the rows the stage collects (a stage of 3 rows pays a whole page for them);
+ *  - any other price: as before (a record price, or the call price over the rows of a call).
+ */
+export function declaredRowUsd(endpoint: CatalogEndpoint, uc: CallCost, rowsPerCall: number, plannedRows?: number): number {
+  const planned = typeof plannedRows === "number" && plannedRows > 0 ? plannedRows : Infinity;
+  if (uc.unit === "record") return typeof uc.minCallUsd === "number" && uc.minCallUsd > 0 ? Math.max(uc.usd, uc.minCallUsd / Math.max(1, Math.min(rowsPerCall, planned))) : uc.usd;
+  const measured = endpoint.cost?.page_priced === true && Number(endpoint.cost.rows_per_page_measured) > 0 ? Number(endpoint.cost.rows_per_page_measured) : null;
+  if (measured === null) return uc.usd / Math.max(1, rowsPerCall);
+  return uc.usd / Math.max(1, Math.floor(Math.min(rowsPerCall, measured, planned)));
+}
+
+/** The most rows one call of `endpoint` can return: its declared measured page, else its size input's maximum; null when neither says. */
+function maxRowsPerCallOf(endpoint: CatalogEndpoint): number | null {
+  if (endpoint.cost?.page_priced === true && Number(endpoint.cost.rows_per_page_measured) > 0) return Number(endpoint.cost.rows_per_page_measured);
+  const max = Number(endpoint.inputs.find((i) => LIMIT_PARAM_NAMES.includes(i.name))?.maximum);
+  return Number.isFinite(max) && max > 0 ? max : null;
+}
+
+/**
+ * THE QUOTE FLOOR OF A STAGE (DT-20261212-catalog-cost-drift PR-2, r2 P0-2): for an endpoint whose correction declares a floor (`QUOTE_FLOOR_IDS`), the declared basis of one raw row for a stage that collects `plannedRows`
+ * (a call returns as many rows as the stage needs, up to the most one call gives); 0 for every other endpoint, so nothing else moves. Every quoting path prices a stage at the larger of its saved sample and this floor
+ * (plan.ts `stagePriceInputs`), so a sample saved before the correction, or a cheaper one measured after it, never sells below the declared price.
+ */
+export function declaredFloorRowUsd(endpointId: string | null | undefined, plannedRows: number, catalog: TregCatalog = loadTregCatalog()): number {
+  if (typeof endpointId !== "string" || !QUOTE_FLOOR_IDS.has(endpointId)) return 0;
+  const endpoint = catalog.byId.get(endpointId);
+  const uc = endpoint ? unitCost(endpoint, catalog) : null;
+  if (!endpoint || !uc) return 0;
+  const planned = Math.max(1, Math.floor(Number(plannedRows) || 1));
+  const rowsPerCall = Math.min(planned, maxRowsPerCallOf(endpoint) ?? planned);
+  return declaredRowUsd(endpoint, uc, rowsPerCall, planned);
+}
+
+/**
+ * THE MOST ONE REQUEST MAY HOLD for an endpoint that declares what one call is billed at most (`max_call_usd`, D-0551): 1.2 times that, rounded up to the micro-dollar (the gateway never reserves the whole money left for one
+ * call of a source whose dearest call is known). Null for every other endpoint.
+ */
+export function declaredRequestCapUsd(endpoint: CatalogEndpoint): number | null {
+  const max = endpoint.cost?.max_call_usd;
+  if (!(typeof max === "number" && max > 0)) return null;
+  return Math.ceil(Number((max * 1.2 * 1e6).toFixed(3))) / 1e6;
 }
 
 export interface StepMeasure {
@@ -67,7 +122,9 @@ export function priceStep(cost: CallCost, measure: StepMeasure): StepPrice {
 
 /** What a call may cost for the job's budget check: the call price, or the price of the page a per-record endpoint is asked for. */
 export function callEstimateUsd(cost: CallCost, pageRows: number = SAMPLE_ROWS_REQUESTED): number {
-  return cost.unit === "call" ? cost.usd : cost.usd * Math.max(1, pageRows);
+  const usd = cost.unit === "call" ? cost.usd : cost.usd * Math.max(1, pageRows);
+  // D-0551: a call is billed its declared minimum at least, whatever rows it returns (an empty answer included)
+  return typeof cost.minCallUsd === "number" && cost.minCallUsd > usd ? cost.minCallUsd : usd;
 }
 
 export interface PlanPrice {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../agent/src/workbook", async (orig) => (await import("./helpers/keepSummary")).keepSummaryModule(await orig<typeof import("../agent/src/workbook")>()));
-import { assertReplayInvariants, readWorkbook, replay, weightedChargeOf } from "./helpers/agentReplay";
+import { assertReplayInvariants, readWorkbook, replay } from "./helpers/agentReplay";
+import { independentStageCharge } from "./helpers/independentStageCharge";
 import { callIds, tregResult, type Results } from "./helpers/agentFakeWorld";
 import { firstOutputId } from "./helpers/agentRelevance";
 import { readSnapshot } from "../agent/src/items/itemStore";
@@ -84,9 +85,12 @@ describe("A1/A2 replay: role mailboxes and nameless rows are company e-mails, no
     // the four rows that are not people are kept with their reason (and their address), never delivered as people
     expect(snap.counts("people").excludedByReason.not_a_person).toBe(4);
     const unit = r.plannedPlan.price.unitPricePoints;
-    // D-0429: 3 of 5 companies and 3 of the planned people: charged by stage weight, never above the one unit
-    expect(Number(r.mission.charged_points)).toBe(weightedChargeOf(r, { companies: 3, people: 3 }));
-    expect(Number(r.mission.charged_points)).toBeLessThan(settlementCharge({ deliveredUnits: 6, unitPricePoints: unit, reservedPoints: r.plannedPlan.price.reservePoints }).chargedPoints);
+    // D-0429: 3 of 5 companies and 3 of the planned people: charged by stage weight only when the weights make it cheaper, never above the one unit.
+    // DT-20261212-catalog-cost-drift PR-2 (D-0555): the companies stage is tomba at its real page price, so 3 companies weigh more than the one unit; the lower-of rule charges the one unit (no split)
+    const oneUnit = settlementCharge({ deliveredUnits: 6, unitPricePoints: unit, reservedPoints: r.plannedPlan.price.reservePoints }).chargedPoints;
+    expect(Number(r.mission.charged_points)).toBe(oneUnit);
+    expect(([...r.money.receipts.values()][0] as { stage_billable?: unknown } | undefined)?.stage_billable).toBeUndefined();
+    expect(independentStageCharge(r.mission.plan as never, Number(r.mission.unit_price_points), Number(r.mission.reserved_points), { companies: 3, people: 3 })).toBe(oneUnit);
     expect(r.mission.delivered_units).toBe(6);
   });
 

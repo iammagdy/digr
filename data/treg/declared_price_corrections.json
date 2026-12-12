@@ -1,6 +1,6 @@
 {
-  "revision": 4,
-  "note": "Declared price corrections of catalog price revision 4 (DT-20261212-r6-oldpath, D-0535). Applied by src/lib/treg/catalog.ts exactly like its inline entries: each `was` tuple must match the snapshot or the load throws.",
+  "revision": 5,
+  "note": "Declared price corrections of catalog price revisions 4 (DT-20261212-r6-oldpath, D-0535) and 5 (DT-20261212-catalog-cost-drift PR-2, D-0549/D-0551/D-0555). Applied by src/lib/treg/catalog.ts exactly like its inline entries: each `was` tuple must match the snapshot or the load throws. `quoteFloor`: the declared basis is a floor on every quote (a saved sample never prices below it).",
   "corrections": [
     {
       "id": "sixtyfour.people.email.reverse",
@@ -161,6 +161,71 @@
         "usd": 0.03
       },
       "sinceRev": 4
+    },
+    {
+      "id": "aiark.people.search",
+      "why": "TREG's live page: 0.5 credit a returned person (per result; the size input is fixed to one, so one call is one person and the price per row is unchanged at 0.0026335 USD); an empty page is free (D-0555, DT-20261212-catalog-cost-drift PR-2)",
+      "was": {
+        "unit": "call",
+        "usd": 0.0026335,
+        "type": "per_success"
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.0026335,
+        "type": "per_result"
+      },
+      "sinceRev": 5,
+      "quoteFloor": true
+    },
+    {
+      "id": "tomba.companies.search.reveal",
+      "why": "TREG's live page (D-0549): 1 credit = 0.0089 USD a page of companies, whatever rows the page returns (the snapshot's 0.000178 a row assumed 50 rows a page; 69 real pages returned 3,344 rows, 48 a page); an empty page is not billed (DT-20261212-catalog-cost-drift PR-2)",
+      "was": {
+        "unit": "row",
+        "usd": 0.000178,
+        "type": "per_call",
+        "per": 50,
+        "failed_or_empty_billed": "billed per call regardless of results unless upstream fails before dispatch"
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0089,
+        "type": "per_success",
+        "per": 1,
+        "failed_or_empty_billed": "empty page not billed",
+        "basis": {
+          "page_priced": true,
+          "rows_per_page_measured": 48
+        }
+      },
+      "sinceRev": 5,
+      "quoteFloor": true
+    },
+    {
+      "id": "anyapi.web.crawl",
+      "why": "Measured average (D-0551): 0.00125 USD a crawled page, at least 0.0045 USD and at most 0.0347 USD a call; the answer reports its own charge (costUsd); empty and not-found answers are billed (DT-20261212-catalog-cost-drift PR-2)",
+      "was": {
+        "unit": "call",
+        "usd": 0.0045,
+        "type": "per_success",
+        "failed_or_empty_billed": "not billed on failure (billed on success only)"
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.00125,
+        "type": "per_result",
+        "failed_or_empty_billed": "billed (empty and not-found answers are billed)",
+        "basis": {
+          "min_call_usd": 0.0045,
+          "max_call_usd": 0.0347,
+          "reported_charge": {
+            "path": "costUsd"
+          }
+        }
+      },
+      "sinceRev": 5,
+      "quoteFloor": true
     }
   ]
 }

@@ -6,7 +6,7 @@ import { categoryOf, policyVerdict, type AccountAccess } from "../treg/dataPolic
 import { digestFromCatalogExample } from "./digest";
 import { SAMPLE_ROWS_REQUESTED } from "./constants";
 import { ProposePlanSchema } from "./types";
-import { unitCost } from "./pricing";
+import { declaredRowUsd, unitCost } from "./pricing";
 import { applyReverseOrder } from "../treg/reverseOrder";
 
 /** The tools the planning model gets. `catalog_search` and `describe_endpoint` are local (zero cost); `sample_call` is a REAL call under the exploration caps; `propose_plan` ends the loop when it validates. */
@@ -61,16 +61,19 @@ const clip = (s: unknown, n: number): string => String(s ?? "").replace(/\s+/g, 
 function costLabel(e: CatalogEndpoint, catalog: TregCatalog): string {
   const c = unitCost(e, catalog);
   if (!c) return "not priced (cannot be sold)";
-  return `${c.usd} USD per ${c.unit}${e.kind === "routed" ? " (worst case of the providers behind it)" : ""}`;
+  // DT-20261212-catalog-cost-drift PR-2: a declared per-call minimum or a page-priced call is said (absent on every other endpoint, whose label is unchanged)
+  const declared = `${typeof c.minCallUsd === "number" ? ` (at least ${c.minCallUsd} USD a call)` : ""}${e.cost?.page_priced === true && Number(e.cost.rows_per_page_measured) > 0 ? ` (one page of up to ${e.cost.rows_per_page_measured} rows)` : ""}`;
+  return `${c.usd} USD per ${c.unit}${e.kind === "routed" ? " (worst case of the providers behind it)" : ""}${declared}`;
 }
 
 /** What one record costs from this endpoint, as the planner shows it (USD): a per-record price as is; a per-call price over the rows a call usually returns (its page size, at most 20). Null when it has no usable price. */
 export function estimatedCostPerRecordUsd(e: CatalogEndpoint, catalog: TregCatalog): number | null {
   const c = unitCost(e, catalog);
   if (!c) return null;
-  if (c.unit === "record") return c.usd;
+  if (c.unit === "record" && c.minCallUsd === undefined) return c.usd;
   const limit = e.inputs.find((i) => ["limit", "count", "page_size", "per_page", "size", "num", "max_results"].includes(i.name))?.maximum ?? 20;
-  return c.usd / Math.max(1, Math.min(20, limit));
+  const pageRows = e.cost?.page_priced === true && Number(e.cost.rows_per_page_measured) > 0 ? Number(e.cost.rows_per_page_measured) : Math.max(1, Math.min(20, limit));
+  return declaredRowUsd(e, c, pageRows);
 }
 
 /** One candidate as the planner sees it (the same shape for every ranking): its rank, price label, inputs and observed rate. */
