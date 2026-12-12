@@ -80,7 +80,7 @@ function RowSheet({ rows, index, onIndex, onClose }: { rows: LiveRows; index: nu
   );
 }
 
-export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: "ok" | "failing"; onShown?: (delivered: number) => void }) {
+export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown, panelMode = false, fullHeight = false, maxCards }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: "ok" | "failing"; onShown?: (delivered: number) => void; panelMode?: boolean; fullHeight?: boolean; maxCards?: number }) {
   const rows = useLiveRows(data, onWindow);
   useNow(rows.doneShown && rows.pending === 0 ? null : 1000);
   const [detail, setDetail] = useState<number | null>(null);
@@ -96,22 +96,30 @@ export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown }:
   const title = liveTitleOf(rows);
   const shownAll = rows.sheets.reduce((a, s) => a + s.shown, 0);
   const line = statusLineOf({ status: data.status, failing: reach === "failing", shown: shownAll, pending: rows.pending, workLog: data.workLog, lastRowAt: rows.lastRowAt, sinceMs: rows.sinceMs, nowMs: t });
+  const limit = maxCards ?? PEEK;
   const peek: number[] = [];
-  for (let i = Math.max(0, R - PEEK); i < R; i += 1) if (rows.rowAt(i)) peek.push(i);
+  for (let i = Math.max(0, R - limit); i < R; i += 1) if (rows.rowAt(i)) peek.push(i);
 
   return (
-    <section dir="rtl" lang="ar" data-testid="live-cards" aria-label={title} className="w-full min-w-0 overflow-hidden rounded-[20px] border border-ln bg-sf text-ink">
-      <div className="flex flex-col gap-2 px-4 pb-3 pt-3.5">
-        <div className="flex items-center gap-2.5">
-          <LiveSheetDot tone={line.tone} />
-          <h3 className="m-0 min-w-0 flex-1 truncate text-[14.5px] font-semibold">{title}</h3>
-          <LiveSheetCounter delivered={rows.shownDelivered} promised={data.promised} size="phone" />
+    <section dir="rtl" lang="ar" data-testid="live-cards" aria-label={title} className={`w-full min-w-0 overflow-hidden bg-sf text-ink ${fullHeight ? "flex min-h-0 flex-1 flex-col rounded-none border-0" : "rounded-[20px] border border-ln"}`}>
+      {!panelMode ? (
+        <div className="flex flex-col gap-2 px-4 pb-3 pt-3.5">
+          <div className="flex items-center gap-2.5">
+            <LiveSheetDot tone={line.tone} />
+            <h3 className="m-0 min-w-0 flex-1 truncate text-[14.5px] font-semibold">{title}</h3>
+            <LiveSheetCounter delivered={rows.shownDelivered} promised={data.promised} size="phone" />
+          </div>
+          <LiveSheetBar delivered={rows.shownDelivered} promised={data.promised} thick={4} rule={false} />
+          <LiveStatusLine line={line} wrap />
+          <LiveSheetTabs rows={rows} variant="phone" onPick={(k) => { rows.setActive(k); setDetail(null); }} />
         </div>
-        <LiveSheetBar delivered={rows.shownDelivered} promised={data.promised} thick={4} rule={false} />
-        <LiveStatusLine line={line} wrap />
-        <LiveSheetTabs rows={rows} variant="phone" onPick={(k) => { rows.setActive(k); setDetail(null); }} />
-      </div>
-      <div className="border-t border-ln" role="list" aria-label={active?.nameAr ?? title}>
+      ) : (
+        <div className="flex shrink-0 flex-col gap-2 border-b border-ln bg-sf2 px-4 py-2">
+          <LiveStatusLine line={line} wrap />
+          <LiveSheetTabs rows={rows} variant="phone" onPick={(k) => { rows.setActive(k); setDetail(null); }} />
+        </div>
+      )}
+      <div className={`border-t border-ln ${fullHeight ? "min-h-0 flex-1 overflow-y-auto border-t-0" : ""}`} role="list" aria-label={active?.nameAr ?? title}>
         {peek.map((i) => {
           const r = rows.rowAt(i)!;
           const cells = displayCellsOf(r, active!.headers);
