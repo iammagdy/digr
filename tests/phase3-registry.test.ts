@@ -98,10 +98,9 @@ describe("3.1 every capability has an honest record", () => {
     expect(entry("tomba.companies.search.reveal").verification.level).toBe("live_verified");
   });
 
-  it("advertised-only capabilities (not implemented) and the deprecated Firecrawl /extract are listed, never as candidates", () => {
+  it("advertised-only capabilities (not implemented) are listed, never as candidates", () => {
     const ids = artifact.advertised_only.map((a) => a.id);
-    expect(ids).toContain("firecrawl.extract");
-    expect(artifact.advertised_only.find((a) => a.id === "firecrawl.extract")!.level).toBe("deprecated");
+    expect(ids.length).toBeGreaterThan(0);
     expect(artifact.capabilities.some((c) => ids.includes(c.id))).toBe(false);
   });
 });

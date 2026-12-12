@@ -158,7 +158,7 @@ describe("discovery of the mixed need (real catalog and registry)", () => {
     expect(d.stages.map((s) => [s.stage.key, s.stage.volume, s.eligible.length > 0])).toEqual([["companies", 25, true], ["web_results", 50, true]]);
   });
   it("counter: a news source nobody can serve → partial, the reason and the closed scope in the messages (the part is named, the companies stay)", () => {
-    const noWeb = buildCapabilityRegistry({ ...catalog, endpoints: catalog.endpoints.filter((e) => !/^(web\.search|google\.serp\.news|google\.serp\.organic|bing\.serp\.organic|web\.search\.news)$/.test(e.capability ?? "")) } as typeof catalog, { isAllowed: () => true, webKeys: { firecrawl: false, contextdev: false } as never });
+    const noWeb = buildCapabilityRegistry({ ...catalog, endpoints: catalog.endpoints.filter((e) => !/^(web\.search|google\.serp\.news|google\.serp\.organic|bing\.serp\.organic|web\.search\.news|companies\.news)$/.test(e.capability ?? "")) } as typeof catalog, { isAllowed: () => true, webKeys: { firecrawl: false, contextdev: false } as never });
     const d = discoverCapabilities(needFromPlannerUnderstanding(base, understanding([companies(25), news(50)]), opts()), noWeb);
     expect(d.status).toBe("partial");
     expect(d.unsupported.map((u) => u.operation)).toEqual(["web.search"]);

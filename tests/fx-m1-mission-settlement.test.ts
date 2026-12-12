@@ -5,7 +5,7 @@ import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { createSupabaseStore } from "../agent/src/supabaseStore";
 import { advanceMissionDelivery, type DeliveryPreparation } from "../agent/src/missionSettlement";
 import { runExecution, type RunnerDeps } from "../agent/src/runMission";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
 import { fakeMoneyClient, quoteJobId } from "./helpers/agentMoney";
 

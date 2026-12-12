@@ -1,5 +1,5 @@
 import { formatAr, normalizeDigits, toArabicDigits } from "../arabicDigits";
-import { METHODOLOGY_POINTS } from "../methodologyOffer";
+import { METHODOLOGY_MENTION_RE, METHODOLOGY_POINTS, methodologyPurchaseOpen } from "../methodologyOffer";
 import { DEFAULT_MISSION_PRICING_SETTINGS, minimumLineAr } from "../missionPricing";
 import { PROVIDER_NAME_PATTERN } from "../publicCapabilityIds";
 import { BRAND_CONTEXTDEV, BRAND_FIRECRAWL, BRAND_TREG, DATA_PROVIDER_IDS } from "../multiProvider/types";
@@ -220,7 +220,9 @@ export function buildSystemPrompt(input: { balancePoints: number | null; open: O
     `- قيمة النقطة الواحدة ${POINT_VALUE_EGP_AR} جنيه مصري.`,
     "- لا يُخصم شيء قبل موافقة العميل على الخطة والسعر.",
     "- لا يدفع العميل إلا مقابل ما سُلّم له فعلًا.",
-    `- منهجية جمع البيانات بصيغة بي دي إف لطلب سُلّم له: ${toArabicDigits(METHODOLOGY_POINTS)} نقطة. تصف كيف جُمعت بيانات ذلك الطلب (المصادر والفترة والخطوات والأعداد المسلّمة وحدود التسليم) وليست منهجية بحث كاملة.`,
+    methodologyPurchaseOpen()
+      ? `- منهجية جمع البيانات بصيغة بي دي إف لطلب سُلّم له: ${toArabicDigits(METHODOLOGY_POINTS)} نقطة. تصف كيف جُمعت بيانات ذلك الطلب (المصادر والفترة والخطوات والأعداد المسلّمة وحدود التسليم) وليست منهجية بحث كاملة.`
+      : "- شراء ملف منهجية جمع البيانات غير متاح حاليًا: لا تعرضه ولا تذكر له سعرًا ولا تعد به، وإن طُلب فقل إنه غير متاح حاليًا ولم يُخصم شيء.",
   );
   if (input.balancePoints !== null && Number.isFinite(input.balancePoints)) lines.push(`- رصيد العميل الآن: ${formatAr(Math.max(0, Math.floor(input.balancePoints)))} نقطة.`);
   lines.push("", "حالة الطلب المفتوح:");
@@ -263,7 +265,9 @@ export function buildSystemPrompt(input: { balancePoints: number | null; open: O
     "refers_to_open_request: قيمة boolean (true أو false). تكون true فقط إذا كانت الرسالة تشير صراحة إلى الطلب المفتوح القائم أو تعدل خطته أو تستفسر عنه؛ وتكون false إذا كانت طلباً جديداً مستقلاً (مثل طلب جمع بيانات عن موضوع آخر) أو سؤالاً عاماً أو عن الحساب، أو إذا لم يكن هناك طلب مفتوح أصلاً.",
     "account_topic: مع account_question فقط، واحدة من: name أو email أو password أو delete أو topup؛ وإلا null.",
     "open_plan_question_kind: مع open_request_question فقط، حدد نوع السؤال بإحدى هذه القيم إذا طابقها تمامًا: sources (عن المصادر من أين تأتي البيانات) أو relevance (عن التأكد من صلة البيانات أو تخصص الشركات) أو blank (عن الخانات الفاضية في الملف إذا لم توجد أرقام أو إيميلات في المصدر؛ انتبه: السؤال عن قائمة الأعمدة التي ستكون في الملف ليس blank بل أجب عنه في reply واجعل هذا الحقل null) أو cost (عن تقليل التكلفة أو التوفير) أو price (عن السعر الإجمالي والحجز وهل يزيد) أو count (عن عدد العناصر وهل هي شركات) أو duplicates (عن التكرار وحذفه)؛ وإلا null.",
-    "reply: ردّك على العميل لأنواع greeting_or_small_talk وservice_question وother، وجملة أو جملتان لـ methodology_request (اشرح أن ديجر تكتب منهجية جمع البيانات لطلب سُلّم له بصيغة بي دي إف، ولا تذكر قائمة ولا اختيارًا ولا السعر فالنظام يضيفها)، وفارغ \"\" لـ data_request وedit_of_open_request وcancel_open_request وaccount_question وtrust_question.",
+    methodologyPurchaseOpen()
+      ? "reply: ردّك على العميل لأنواع greeting_or_small_talk وservice_question وother، وجملة أو جملتان لـ methodology_request (اشرح أن ديجر تكتب منهجية جمع البيانات لطلب سُلّم له بصيغة بي دي إف، ولا تذكر قائمة ولا اختيارًا ولا السعر فالنظام يضيفها)، وفارغ \"\" لـ data_request وedit_of_open_request وcancel_open_request وaccount_question وtrust_question."
+      : "reply: ردّك على العميل لأنواع greeting_or_small_talk وservice_question وother، وجملة واحدة لـ methodology_request: أن شراء ملف المنهجية غير متاح حاليًا، بلا سعر ولا وعد ولا عرض (النظام يكتب الرد النهائي)، وفارغ \"\" لـ data_request وedit_of_open_request وcancel_open_request وaccount_question وtrust_question.",
     "reply في open_request_question: أجب عن سؤاله نفسه مباشرة من حقائق الخطة أعلاه فقط (المصادر والخطوات والأعمدة والافتراضات والسعر والحجز). اذكر ما في الخطة بأسمائه كما هو. إن لم تذكر الحقائق شيئًا عمّا سأل عنه فقل ذلك بصدق ولا تَعِد به. وإن كان ما يطلبه يحتاج تغيير الخطة فقل إنك تقدر تجهّز له خطة معدّلة بسعرها قبل أي خصم لو أكّد.",
     "لا تقل أبدًا إنك عدّلت الخطة أو أضفت إليها أو حذفت منها أو ألغيتها أو اعتمدتها؛ النظام وحده يفعل ذلك.",
     "",
@@ -392,7 +396,8 @@ const numbersIn = (text: string): string[] => text.match(NUMBER) ?? [];
 
 /** The numbers a reply may say: the code's own facts, the balance, and the numbers the customer wrote in this message. */
 export function allowedNumbers(input: { message: string; balancePoints: number | null; extraAr?: string[] }): Set<string> {
-  const set = new Set<string>([POINT_VALUE_EGP_AR, toArabicDigits(METHODOLOGY_POINTS)]);
+  // the methodology's price is a fact the model may say only while the purchase is open
+  const set = new Set<string>(methodologyPurchaseOpen() ? [POINT_VALUE_EGP_AR, toArabicDigits(METHODOLOGY_POINTS)] : [POINT_VALUE_EGP_AR]);
   if (input.balancePoints !== null && Number.isFinite(input.balancePoints)) { const b = Math.max(0, Math.floor(input.balancePoints)); set.add(formatAr(b)); set.add(toArabicDigits(b)); }
   const written = toArabicDigits(normalizeDigits(String(input.message ?? "")));
   for (const n of numbersIn(written)) set.add(n);
@@ -432,6 +437,8 @@ export function guardReply(reply: string, allowed: { message: string; balancePoi
   if (text.length > MAX_REPLY_CHARS) issues.push("too_long");
   if (LATIN_OR_PERSIAN_DIGIT.test(text)) issues.push("latin_digit");
   if (EMOJI.test(text)) issues.push("emoji");
+  // purchase closed: NO model reply, of any type and in any flow, may speak of the methodology document (it is the code that answers about it); the reply is refused and the code's fixed answer is used
+  if (!methodologyPurchaseOpen() && METHODOLOGY_MENTION_RE.test(text)) issues.push("methodology_closed");
   if (VENDOR.test(text)) issues.push("model_name");
   if (PROVIDER_NAME_PATTERN.test(text) || REGISTRY_PROVIDER_PATTERN.test(text)) issues.push("provider_name");
   const onlyCustomerLatin = !hasLatinWord(withoutCustomerLatin(text, [allowed.message, ...(allowed.customerTexts ?? [])]));

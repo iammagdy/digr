@@ -14,7 +14,7 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
   it("is generated from the snapshot and is up to date (the script's own check passes)", () => {
     expect(() => execFileSync("node", ["scripts/treg/build-data-policy.mjs", "--check"], { stdio: "pipe" })).not.toThrow();
     expect(policy.snapshot.sha256).toBe(createHash("sha256").update(readFileSync("data/treg/treg_catalog_sellable.json")).digest("hex"));
-    expect(policy.snapshot.endpoints).toBe(3276);
+    expect(policy.snapshot.endpoints).toBe(3277);
     expect(policy.snapshot.writeActions).toBe(276);
   });
 
@@ -22,14 +22,14 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
     const ids = new Set<string>([...snapshot.endpoints.map((e: any) => e.id), ...writes.map((w) => w.id)]);
     expect(Object.keys(policy.endpoints).length).toBe(ids.size);
     for (const id of ids) expect(["public", "b2b_contact", "sensitive", "blocked"], id).toContain(categoryOf(id));
-    expect(DATA_POLICY_COUNTS).toEqual({ public: 2959, b2b_contact: 231, sensitive: 50, blocked: 312 });
+    expect(DATA_POLICY_COUNTS).toEqual({ public: 2960, b2b_contact: 231, sensitive: 50, blocked: 312 });
     expect(DATA_POLICY_COUNTS.public + DATA_POLICY_COUNTS.b2b_contact + DATA_POLICY_COUNTS.sensitive + DATA_POLICY_COUNTS.blocked).toBe(ids.size);
     expect(categoryOf("not.an.endpoint")).toBe("unclassified");
   });
 
   it("BLOCKED: all 276 write actions, the two private-messaging deep links; apollo and datagma are blocked by NAME (they are not in the snapshot)", () => {
     for (const w of writes) expect(categoryOf(w.id), w.id).toBe("blocked");
-    expect(endpointIdsOf("blocked").filter((id) => !["B1_write_action", "B5_catalog_class"].includes(policyRuleOf(id) ?? "")).sort()).toEqual([
+    expect(endpointIdsOf("blocked").filter((id) => !["B1_write_action", "B5_catalog_class", "B6_held_contract"].includes(policyRuleOf(id) ?? "")).sort()).toEqual([
       "tikhub.x.douyin-app-v3-open-douyin-app-to-send-private-message", "tikhub.x.tiktok-app-v3-open-tiktok-app-to-send-private-message",
     ]);
     for (const id of endpointIdsOf("blocked")) expect(blockedEndpointReason(id), id).not.toBeNull();
@@ -103,7 +103,7 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
     expect(md).toContain("| sensitive | 50 |");
     expect(md).toContain("| blocked | 312 |");
     expect(md).toContain("| b2b_contact | 231 |");
-    expect(md).toContain("| public | 2959 |");
+    expect(md).toContain("| public | 2960 |");
     for (const id of endpointIdsOf("sensitive")) expect(md, id).toContain(`\`${id}\``);
   });
 });

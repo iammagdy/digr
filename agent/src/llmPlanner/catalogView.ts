@@ -13,6 +13,7 @@ import { PLATFORM_AR } from "../../../src/lib/agentMission/platformLabels";
 import { getCircuitBreaker, type EndpointCircuitBreaker } from "../../../src/lib/treg/circuitBreaker";
 import { getMultiProviderContracts, type MultiProviderContract } from "../../../src/lib/multiProvider/catalog";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
+import { jobConfigOf } from "../../../src/lib/treg/asyncJobs";
 
 /** The endpoints Diger has proven on stored real pages and in production (the reviewed list): ranked first and marked for the model. */
 const PROVEN: ReadonlySet<string> = new Set(((productionEligible as { ids?: unknown }).ids as string[] | undefined) ?? []);
@@ -285,6 +286,33 @@ export function capabilityTagsOf(e: CatalogEndpoint): string[] {
   return Array.from(set);
 }
 
+/**
+ * DT-20261209-source-candidates (O17 prototype v2): A SOURCED STEP SEES ITS OWN TOOLS. The rank cut is kept, then its lowest-ranked other tools are swapped for the step's next own tools
+ * until it holds min(own, n - keep) own tools; `keep` other tools of the old cut always stay (`prefer`ed ones first: a search-kind tool when the step also searches). A cut that already holds that many own tools is returned unchanged.
+ */
+export const OWN_CUT_KEEP_OTHERS = 2;
+export function ownFirstCut(list: ReadonlyArray<CatalogEndpoint>, own: (e: CatalogEndpoint) => boolean, n: number, rank: (a: CatalogEndpoint, b: CatalogEndpoint) => number, prefer: (e: CatalogEndpoint) => boolean = () => false): CatalogEndpoint[] {
+  const size = Math.max(0, n);
+  const cut = list.slice(0, size);
+  const othersInCut = cut.filter((e) => !own(e));
+  const kept = new Set([...othersInCut.filter(prefer), ...othersInCut.filter((e) => !prefer(e))].slice(0, OWN_CUT_KEEP_OTHERS));
+  const ownIds = new Set(list.filter(own).map((e) => e.id));
+  const target = Math.min(ownIds.size, Math.max(0, size - OWN_CUT_KEEP_OTHERS));
+  const inCut = new Set(cut.map((e) => e.id));
+  const waiting: CatalogEndpoint[] = [];
+  for (const e of list) if (own(e) && !inCut.has(e.id)) { inCut.add(e.id); waiting.push(e); }
+  let have = new Set(cut.filter(own).map((e) => e.id)).size;
+  while (have < target && waiting.length > 0) {
+    let drop = -1;
+    for (let i = cut.length - 1; i >= 0; i--) if (!own(cut[i]) && !kept.has(cut[i])) { drop = i; break; }
+    if (drop === -1) break;
+    cut.splice(drop, 1);
+    cut.push(waiting.shift()!);
+    have++;
+  }
+  return cut.sort(rank);
+}
+
 export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null, platform: string, capability: string, max = 8, options: { alsoSearch?: boolean; hasSource?: boolean; web?: ReadonlyArray<CatalogEndpoint>; parsers?: ReadonlyArray<CatalogEndpoint>; circuitBreaker?: EndpointCircuitBreaker; includeFunded?: boolean } = {}): CatalogEndpoint[] {
   const cb = options.circuitBreaker ?? getCircuitBreaker();
   const parserHits = (options.parsers ?? []).filter((e) => e.platform === platform && capabilityOf(e) === capability && cb.isAvailable(e.id));
@@ -340,7 +368,8 @@ export function candidatesFor(catalog: TregCatalog, access: AccountAccess | null
     }
   }
 
-  return prioritizeFreeExact(combined.sort(rank).slice(0, max));
+  const sourced = Boolean(options.alsoSearch || options.hasSource);
+  return prioritizeFreeExact(sourced ? ownFirstCut(combined.sort(rank), (e) => capabilityOf(e) === capability, max, rank, (e) => options.alsoSearch === true && isSearchKind(capabilityOf(e))) : combined.sort(rank).slice(0, max));
 }
 
 let registryFallbackGroups: Map<string, string> | null = null;
@@ -380,7 +409,11 @@ function tregCandidatesFor(catalog: TregCatalog, access: AccountAccess | null, p
     const related = group
       ? usable.filter((e) => !chosen.includes(e) && fallbackGroupOf(e) === group).sort(rank)
       : usable.filter((e) => !chosen.includes(e)).sort(rank);
-    return [...chosen, ...related].sort(rank).slice(0, max);
+    // DT-20261209-crawl-routing F4 (kept): a SITE-PAGES capability (sitePagesCapabilitiesOf: catalog structure only) has no complement, so its own tools fill the list
+    if (sitePagesCapabilitiesOf(catalog, access).some((c) => c.capability === capability)) return [...chosen, ...related].slice(0, max);
+    const sorted = [...chosen, ...related].sort(rank);
+    // DT-20261209-source-candidates: every other sourced non-search step keeps its own tools in the cut (ownFirstCut); a search step's sourced list is unchanged
+    return isSearchKind(capability) ? sorted.slice(0, max) : ownFirstCut(sorted, (e) => capabilityOf(e) === capability, max, rank, (e) => options.alsoSearch === true && isSearchKind(capabilityOf(e)));
   }
   // a capability the catalog names differently (or did not name): the same platform's tools whose capability shares the last word (posts, comments, replies …)
   const last = capability.split(".").pop() ?? "";
@@ -412,12 +445,15 @@ function fundedFiltersContract(e: CatalogEndpoint): { filters_rule?: string; fil
 export function describeForModel(e: CatalogEndpoint, catalog?: TregCatalog): Record<string, unknown> {
   const cat = catalog && typeof catalog === "object" && "byId" in catalog ? catalog : undefined;
   const o = e.observed ?? {};
-  const isAsync = Boolean((e.async_config as any)?.poll?.endpoint);
+  // DT-20261209-crawl-routing F2: a JOB-ONLY source runs its whole job inside the gateway's one call (agent/src/tregJob.ts) and answers with the finished items; the model is told so, never «async»
+  const job = jobConfigOf(e);
+  const isAsync = !job && Boolean((e.async_config as any)?.poll?.endpoint);
   return {
     id: e.id,
     capability: capabilityOf(e),
     what: clip(e.summary ?? e.name, 400),
     ...(isAsync ? { is_async: true } : {}),
+    ...(job ? { runs_as_one_call: true, one_call_note: JOB_ONE_CALL_NOTE, ...(job.size ? { count_input: job.size.param, count_max: job.size.max } : {}) } : {}),
     inputs: e.inputs.map((i) => ({
       name: i.name, type: i.type, required: i.required,
       ...(Array.isArray(i.enum) && i.enum.length > 0 ? { enum: i.enum.slice(0, 20) } : {}),
@@ -436,6 +472,37 @@ export function describeForModel(e: CatalogEndpoint, catalog?: TregCatalog): Rec
     measured: { ok_rate: num(o.ok_rate), returns_rows_rate: num(o.hit_rate), p50_ms: num(o.p50_ms) },
     ...fundedFiltersContract(e),
   };
+}
+
+/** DT-20261209-crawl-routing F2: what the model reads for a job-only source (no provider, tool or customer word). */
+export const JOB_ONE_CALL_NOTE = "This tool runs its whole job in this one call and answers with the finished items; never plan a separate status or results call for it, whatever its description says.";
+
+/**
+ * SITE PAGES (DT-20261209-crawl-routing F1, O14): from the catalog's own STRUCTURE, the capabilities that read several pages of ONE website from a start link: a usable job-only tool whose job has a page count
+ * (`async_config.size`) and a required input whose catalog example is an http(s) link. The planner is told, so «N pages of this site» is planned there and not as a web search or a one-link fetch. Nothing here reads
+ * the customer's words, and no capability, platform or provider is named in code: an empty string when the catalog has no such tool (the planner's prompt is then exactly main's).
+ */
+const isWebLink = (v: unknown): boolean => {
+  if (typeof v !== "string") return false;
+  try { const u = new URL(v); return u.protocol === "http:" || u.protocol === "https:"; } catch { return false; }
+};
+export function sitePagesCapabilitiesOf(catalog: TregCatalog, access: AccountAccess | null): Array<{ capability: string; countInput: string; max: number }> {
+  const byCap = new Map<string, { capability: string; countInput: string; max: number }>();
+  for (const e of catalog.endpoints) {
+    const job = jobConfigOf(e);
+    if (!job?.size || !usableEndpoint(e, catalog, access)) continue;
+    if (!e.inputs.some((i) => i.required === true && isWebLink(i.example))) continue;
+    const capability = capabilityOf(e);
+    const was = byCap.get(capability);
+    if (!was || job.size.max > was.max) byCap.set(capability, { capability, countInput: job.size.param, max: job.size.max });
+  }
+  return [...byCap.values()].sort((a, b) => (a.capability < b.capability ? -1 : a.capability > b.capability ? 1 : 0));
+}
+export function sitePagesHint(catalog: TregCatalog, access: AccountAccess | null): string {
+  const caps = sitePagesCapabilitiesOf(catalog, access);
+  if (caps.length === 0) return "";
+  const list = caps.map((c) => `${c.capability} (up to ${c.max} pages in one request)`).join(", ");
+  return `SITE PAGES (from this catalog): ${list} read the pages of ONE website, starting from a link and following that site's own links. When the customer gives a link to a website and wants several of its pages or the content of the site (more than one page), plan that capability: the link as the step's source and the number of pages as its count. A capability that reads only the links it is given reads one page per link: use it when the customer wants the page of one link, or gave the links themselves. A search capability finds pages across the whole web, not the pages of that one site.`;
 }
 
 /**

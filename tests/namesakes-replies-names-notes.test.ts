@@ -9,7 +9,8 @@ import { fileLink } from "../src/lib/agentMission/adminActions";
 import { customerSafeText, isInternalPhrase } from "../src/lib/agentMission/text";
 import { customerMissionView, type CustomerMissionView } from "../src/lib/agentMission/customerView";
 import { buildMissionNotice } from "../src/lib/agentMission/notices";
-import { buildMissionFiles, workbookNoteAr } from "../agent/src/workbook";
+import { workbookNoteAr } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import type { PricedPlan } from "../src/lib/agentMission/plan";
 
 /**

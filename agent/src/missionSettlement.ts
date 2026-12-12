@@ -85,7 +85,7 @@ class DeliveryFault extends Error {
   constructor(readonly code: FaultCode) { super(code); }
 }
 
-async function bounded<T>(work: () => PromiseLike<T>): Promise<T> {
+export async function bounded<T>(work: () => PromiseLike<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

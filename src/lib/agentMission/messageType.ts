@@ -1,6 +1,6 @@
 import { toArabicDigits } from "../arabicDigits";
 import { isReviewPlanMessage, isRetrySamePlanMessage } from "../retryMessage";
-import { METHODOLOGY_POINTS } from "../methodologyOffer";
+import { METHODOLOGY_MENTION_RE, METHODOLOGY_POINTS, METHODOLOGY_PURCHASE_CLOSED_AR, methodologyPurchaseOpen } from "../methodologyOffer";
 import { DEFAULT_MISSION_PRICING_SETTINGS, minimumLineAr } from "../missionPricing";
 
 /**
@@ -44,7 +44,9 @@ const FILLER_WORDS = set("يا صاحبي صديقي باشا غالي دكتو�
 
 const THANKS_RE = /(?:^| )(?:شكر|تسلم|ميرسي|مشكور|متشكر|تشكرات|thanks|thank)/;
 const QUESTION_WORDS = set("كام بكام بكم كم ازاي كيف هل ايه ما ماذا مين من ليه لماذا فين امتي متي ممكن");
-const METHODOLOGY_RE = /منهجي|methodolog/;
+const METHODOLOGY_RE = METHODOLOGY_MENTION_RE;
+/** Whether a written reply speaks of the methodology document (the chat uses it only while the purchase is closed, to replace a model reply of another type that would offer it). */
+export const mentionsMethodology = (text: string): boolean => METHODOLOGY_MENTION_RE.test(normalize(text));
 /** Words that say the customer wants the WHOLE research methodology of a study, not how data was collected. */
 const FULL_RESEARCH_RE = /تصميم (?:ال)?(?:دراسه|بحث)|عينه (?:ال)?(?:دراسه|بحث)|مجتمع (?:ال)?(?:دراسه|بحث)|فرضيات|الاطار النظري|الدراسات السابقه|التحليل الاحصائي|ادوات (?:ال)?(?:دراسه|بحث|تحليل)|المنهج (?:ال)?(?:وصفي|تجريبي|كمي|كيفي|شبه)|منهج (?:وصفي|تجريبي|كمي|كيفي)|مشكله (?:ال)?(?:دراسه|بحث)|حدود (?:ال)?دراسه|اسئله (?:ال)?(?:دراسه|بحث)/;
 const FULL_RESEARCH_WEAK_RE = /تصميم|عينه|تحليل/g;
@@ -145,7 +147,7 @@ const NOTHING_BEFORE_APPROVAL_AR = "لا يُخصم شيء قبل موافقتك
 const HOW_IT_WORKS_AR = "تكتب لنا ما تريد جمعه، فنجهّز لك خطة بالعدد والسعر، وتعتمدها بزر «اعتمد» فنبدأ الجمع ونسلّمك النتيجة في ملف إكسل.";
 const WHAT_WE_DO_AR = "ديجر تجمع بيانات البحث من وسائل التواصل الاجتماعي ومن مصادر الشركات والأشخاص، وتسلّمها لك في ملف إكسل منظم.";
 
-const methodologyPriceAr = (): string => `منهجية جمع البيانات بصيغة بي دي إف لطلب سُلّم لك: ${toArabicDigits(METHODOLOGY_POINTS)} نقطة.`;
+const methodologyPriceAr = (): string => !methodologyPurchaseOpen() ? METHODOLOGY_PURCHASE_CLOSED_AR : `منهجية جمع البيانات بصيغة بي دي إف لطلب سُلّم لك: ${toArabicDigits(METHODOLOGY_POINTS)} نقطة.`;
 
 /** A greeting, small talk or thanks: short, friendly, formal Arabic that says what Diger does and invites a request. */
 export function greetingReplyAr(message: string): string {
@@ -193,6 +195,7 @@ export const FULL_RESEARCH_PREFIX_AR = "تكتب ديجر حاليًا منهج�
  * document is and the offer to start a data request. The model may write the sentences before it (round 22) but never this part: it carries the price.
  */
 export function methodologyTailAr(delivered: number): string {
+  if (!methodologyPurchaseOpen()) return METHODOLOGY_PURCHASE_CLOSED_AR;
   if (delivered > 0) return `${METHODOLOGY_CHOOSER_SENTENCE_AR} منهجية الجمع لهذا الطلب: ${toArabicDigits(METHODOLOGY_POINTS)} نقطة، ولا يُخصم شيء قبل تأكيدك.`;
   return `ليس لديك طلب مُسلَّم حتى الآن، فاكتب لي ما تريد جمعه لنبدأ، وبعد تسليمه تطلب منهجيته بسعر ${toArabicDigits(METHODOLOGY_POINTS)} نقطة.`;
 }
@@ -202,6 +205,8 @@ export function methodologyTailAr(delivered: number): string {
  * A clear ask for a full research methodology gets one honest sentence first.
  */
 export function methodologyReplyAr(input: { text: string; delivered: number }): string {
+  // closed: the code's one sentence and nothing else (no «we write it» prefix, no description that reads as an offer)
+  if (!methodologyPurchaseOpen()) return METHODOLOGY_PURCHASE_CLOSED_AR;
   const prefix = isFullResearchMethodologyAsk(input.text) ? FULL_RESEARCH_PREFIX_AR : "";
   if (input.delivered > 0) return `${prefix}${methodologyTailAr(input.delivered)}`;
   return `${prefix}تصف المنهجية كيف جُمعت بيانات طلب نفّذته عبر ديجر: المصادر والفترة وما بُحث عنه والخطوات والأعداد المسلّمة وحدود التسليم. ${methodologyTailAr(0)}`;

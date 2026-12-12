@@ -1231,3 +1231,114 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
     expect(after.sent).toEqual([]);
   });
 });
+
+/* ───────────── DT-20261212-r6-oldpath (D-0537): companies-only recovery carries the validator's locked preview ───────────── */
+import { createElement as r6El } from "react";
+import { renderToStaticMarkup as r6Render } from "react-dom/server";
+import { AgentMissionCardBody as R6Card } from "../src/components/mission/AgentMissionCard";
+import { approveForCustomer as r6Approve, editPlanForCustomer as r6Edit, loadCustomerMission as r6Load, smallerVersionForCustomer as r6Smaller } from "../src/lib/agentMission/customerActions";
+import { publicPlanOf as r6Public } from "../src/lib/agentMission/overLimit";
+import { createMemoryDb as r6Db } from "./helpers/memoryDb";
+import { replayClient as r6Replay } from "./helpers/agentReplay";
+import type { PricedPlan } from "../src/lib/agentMission/plan";
+
+describe("DT-20261212-r6-oldpath P0-1 rest: companies-only recovery keeps the locked over-limit preview", () => {
+  const R6_REQ = "عايز ٢٠٠ شركة برمجيات في مصر ومن كل شركة اتنين من المديرين";
+  const R6_PART = { what_ar: "اتنين من المديرين لكل شركة", reason_ar: "لا يتوفر لدينا مصدر يعطيه الآن" };
+  const r6Understanding = understandingOf([{ ...companiesStep, count: { total: 200, all: false } }]);
+  const r6Steps = [tombaCall(FULL_FILTERS)];
+  const withDisclosure = (on: boolean) => { inject.recovery = (real, ctx, ...rest) => { if (on) (ctx as ToolContext).disclosedUnavailable = [R6_PART]; return real(ctx, ...rest); }; };
+  async function companiesOnly(id: string, cap: string, disclose: boolean, r6Answers: OldPathWorld["answers"]) {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", cap);
+    const first = await oldPath({ id, request: R6_REQ, understanding: r6Understanding, countProof: { companies: 200, per_company: 2 }, steps: r6Steps, answers: r6Answers });
+    const choice = JSON.parse((await first.store.getFile(first.mission.id, RECOVERY_CHOICE_PATH)) ?? "null");
+    withDisclosure(disclose);
+    const after = await oldPath({ store: first.store, id, answer: choice?.options?.[0]?.label ?? null, steps: [], answers: {} });
+    return { first, choice, after };
+  }
+
+  const pricey = { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.02) };
+  const cheap = { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) };
+  async function readyWorld(r: Awaited<ReturnType<typeof companiesOnly>>) {
+    const plan = r.after.mission.plan!;
+    const db = r6Db();
+    db.seed("missions", [{ ...r.after.mission, plan_public: r6Public(plan as never), updated_at: r.after.mission.created_at }]);
+    const { client } = r6Replay(db, r.after.money);
+    const owner = { id: r.after.mission.id, userId: USER_ID };
+    const approve = (approvalVersion: unknown) => r6Approve(client, { ...owner, isGuest: false, emailVerified: true, approvalVersion });
+    const holds = () => r.after.money.ledger.filter((row) => row.type === "reserve").map((row) => -row.delta);
+    return { plan, client, owner, approve, holds, money: r.after.money };
+  }
+
+  it("must-pass: 200 companies + 2 managers each, managers disclosed unavailable, cap 600 → the selected call's locked possible-only preview; direct approval locked with 0 quote/hold; the smaller offer approves within the cap", async () => {
+    const r = await companiesOnly("msn_r6_co_offer", "600", true, pricey);
+    const picked = r.choice.options[0];
+    expect(r.after.mission.status).toBe("plan_ready");
+    expect(r.after.sent).toEqual([]);
+    const plan = r.after.mission.plan as PricedPlan;
+    expect(plan.hold_cap_preview).toBe(true);
+    expect(plan.price.reservePoints).toBeGreaterThan(600);
+    expect(plan.stages).toHaveLength(1);
+    expect(plan.unserved_steps).toEqual([{ ...R6_PART, unavailable: true }]);
+    expect(plan.stages[0].recovery_conditions?.call_id).toBe(picked.callId);
+    expect(plan.stages[0].measured_by).toEqual([picked.callId]);
+    expect(plan.assumptions_ar).toContain(picked.noteAr);
+    const w = await readyWorld(r);
+    const preview = await r6Load(w.client, w.owner);
+    if (!preview.ok || !preview.view.affordability?.offer) throw new Error("expected a capped offer for the locked preview");
+    const offer = preview.view.affordability.offer;
+    expect(offer.reservePoints).toBeLessThanOrEqual(600);
+    expect(r6Render(r6El(R6Card, { view: preview.view, isGuest: false, authoritative: true }))).not.toContain('data-testid="agent-approve"');
+    expect(await w.approve(preview.view.approvalVersion)).toMatchObject({ ok: false, status: 409, code: "affordability_changed" });
+    expect(w.money.quotes.size).toBe(0);
+    expect(w.money.jobs.size).toBe(0);
+    expect(w.holds()).toEqual([]);
+    expect(await r6Smaller(w.client, { ...w.owner, approvalVersion: preview.view.approvalVersion, offer })).toMatchObject({ ok: true, status: "plan_ready" });
+    const ready = await r6Load(w.client, w.owner);
+    if (!ready.ok) throw new Error(ready.error);
+    expect(ready.view.affordability).toMatchObject({ mode: "ready", reservePoints: offer.reservePoints });
+    expect(await w.approve(ready.view.approvalVersion)).toMatchObject({ ok: true, reservePoints: offer.reservePoints });
+    expect(w.money.quotes.size).toBe(1);
+    expect(w.holds()).toEqual([offer.reservePoints]);
+  });
+
+  it("must-pass: the same locked preview, edited by the customer to a count within the cap → offered at the edited possible-only count (still locked: 0 quote/hold), then approves at that price (one quote, one hold)", async () => {
+    const r = await companiesOnly("msn_r6_co_edit", "600", true, pricey);
+    const w = await readyWorld(r);
+    const plan = w.plan as PricedPlan;
+    const count = Math.max(1, Math.floor(400 / (plan.price.reservePoints / plan.price.deliveredRows)));
+    expect(count).toBeLessThan(plan.price.deliveredRows);
+    expect(await r6Edit(w.client, { ...w.owner, edits: { count } })).toMatchObject({ ok: true, status: "plan_ready" });
+    const edited = await r6Load(w.client, w.owner);
+    if (!edited.ok || !edited.view.affordability?.offer) throw new Error("expected the edited count as the offer");
+    const offer = edited.view.affordability.offer;
+    expect(offer).toMatchObject({ kind: "count", count });
+    expect(offer.reservePoints).toBeLessThanOrEqual(600);
+    expect(await w.approve(edited.view.approvalVersion)).toMatchObject({ ok: false, status: 409, code: "affordability_changed" });
+    expect(w.money.quotes.size).toBe(0);
+    expect(w.holds()).toEqual([]);
+    expect(await r6Smaller(w.client, { ...w.owner, approvalVersion: edited.view.approvalVersion, offer })).toMatchObject({ ok: true, status: "plan_ready" });
+    const ready = await r6Load(w.client, w.owner);
+    if (!ready.ok) throw new Error(ready.error);
+    expect(ready.view.affordability).toMatchObject({ mode: "ready", reservePoints: offer.reservePoints });
+    expect(await w.approve(ready.view.approvalVersion)).toMatchObject({ ok: true, reservePoints: offer.reservePoints });
+    expect(w.money.quotes.size).toBe(1);
+    expect(w.holds()).toEqual([offer.reservePoints]);
+  });
+
+  it("counter: under the cap the companies-only card is unchanged vs main (no disclosure: the same price, no preview, the selected call's note and conditions)", async () => {
+    const r = await companiesOnly("msn_r6_co_under", "", false, cheap);
+    expect(r.after.mission.status).toBe("plan_ready");
+    const plan = r.after.mission.plan as PricedPlan;
+    expect(plan.hold_cap_preview).toBeUndefined();
+    expect(plan.price.reservePoints).toBe(105);
+    expect(plan.stages[0].recovery_conditions?.call_id).toBe(r.choice.options[0].callId);
+    expect(plan.assumptions_ar).toContain(r.choice.options[0].noteAr);
+    const withPart = await companiesOnly("msn_r6_co_under_part", "", true, cheap);
+    const p2 = withPart.after.mission.plan as PricedPlan;
+    expect(p2.hold_cap_preview).toBeUndefined();
+    expect(p2.price.reservePoints).toBe(105);
+    expect(p2.unserved_steps).toEqual([{ ...R6_PART, unavailable: true }]);
+  });
+
+});

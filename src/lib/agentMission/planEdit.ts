@@ -1,7 +1,7 @@
 import { toArabicDigits } from "../arabicDigits";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_PEOPLE_PAGES_MAX, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX } from "./constants";
 import { textKeyOf } from "./contract";
-import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, type FilterKind } from "./filters";
+import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, yieldReadOf, type FilterKind } from "./filters";
 import { countAr, itemNounOf, itemNounOfPlan, type ItemNoun } from "./itemNoun";
 import { editedHeadlineAr, entityStagesOfPriced } from "./entityCount";
 import { PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, applyPaidSourcesSide, cheaperPaidSourcesDefault, lockedColumnKeys, pendingPaidStages, stagePriceInputs, targetStageKey, type PlanColumn, type PricedPlan, type PricedStage } from "./plan";
@@ -11,6 +11,9 @@ import { countedQuantities } from "./quantity";
 import { repliesEstimateFor } from "./replies";
 import { childCountOf } from "./childCount";
 import { splitPromise } from "./completeCount";
+import { reenforceEditedPlan } from "./editEnforcement";
+import { loadTregCatalog, type TregCatalog } from "../treg/catalog";
+import { ONE_SHOT_NOTE_MARK, oneShotNoteAr, oneShotSizeOf, sealJobCopies } from "../treg/asyncJobs";
 
 /**
  * THE CUSTOMER EDITS THE PLAN ITSELF (the card's «عدّل الخطة»), without cancelling and retyping: the number of items, the period, the language, each exclusion the card shows (replies, reposts, accounts, places) on or off, and the main
@@ -47,6 +50,8 @@ export interface EditContext {
   /** The mapped items of the page a stage's yield was measured on (null: unavailable, the measured yield stays). */
   yieldRows?: (stage: PricedStage) => Array<Record<string, unknown>> | null;
   now?: number;
+  /** The catalog the one-shot sizes are read from (tests pass one; default: the loaded catalog). */
+  catalog?: TregCatalog;
 }
 
 /** A count written in a sentence of the plan, moved to the new count (Arabic-Indic or Western digits, standing alone). */
@@ -156,8 +161,22 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
       changed.set(s.key, rows / Math.max(1, s.planned_rows));
       setRows(s, rows);
     }
-    plan.quantity = { requested: count, stage_key: target.key, target: count, source: "edit" };
-    restateCounts(plan, before, count);
+    // DT-20261208-crawl4ai-fix P0-4: a stage whose source reads at most N in one call (a job-only source's one-shot size) is planned at N; the asked count is kept and said before approval,
+    // and the run's sealed size follows the planned count
+    const catalog = ctx.catalog ?? loadTregCatalog();
+    plan.notes_ar = (plan.notes_ar ?? []).filter((n) => !n.includes(ONE_SHOT_NOTE_MARK));
+    for (const s of plan.stages) {
+      const cap = oneShotSizeOf(catalog, s.endpoint_id);
+      if (cap === null) continue;
+      const asked = s.planned_rows;
+      if (asked > cap) { s.requested_rows = asked; setRows(s, cap); plan.notes_ar.push(oneShotNoteAr(asked, cap)); } else delete s.requested_rows;
+    }
+    // Gate 2 P0-2: every runnable copy of a job-only source (the recipe, its alternatives, the side copies) follows the applied count
+    sealJobCopies(plan.stages, catalog).forEach((sealed, i) => { if (sealed !== plan.stages[i]) Object.assign(plan.stages[i], sealed); });
+    if (plan.notes_ar.length === 0) delete plan.notes_ar;
+    const applied = target.planned_rows;
+    plan.quantity = { requested: count, stage_key: target.key, target: applied, source: "edit" };
+    restateCounts(plan, before, applied);
     // a title that carries the stage's own count follows it (it is the sheet's name and the stage's line on the card)
     for (const x of plan.stages) { const was = rowsBefore.get(x.key); if (was !== undefined && was !== x.planned_rows) x.title_ar = restateNounCount(x.title_ar, was, x.planned_rows, itemNounOf(x.title_ar)); }
   }
@@ -284,14 +303,26 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
   if (stalePromise(plan.summary_ar)) plan.summary_ar = editedHeadlineAr(entityStagesOfPriced(plan.stages)) ?? `تجمع لك ${countAr(plan.stages.filter((s) => s.deliver).reduce((n, s) => n + s.planned_rows, 0), itemNounOfPlan(plan))} بحسب خطتك المعدّلة.`;
   for (const s of plan.stages) if (s.how_ar && stalePromise(s.how_ar)) delete s.how_ar;
 
+  // D-0502 fix 4: A MODEL-FIRST CARD'S ENFORCEMENT IS DERIVED AGAIN from the edited filters and the stored recipe evidence (level, English tag requirement, constraints, gap lines), before the yield reads the filters; an edit no recipe can enforce is refused, never saved as a promise
+  {
+    const re = reenforceEditedPlan(plan);
+    if (!re.ok) return fail("هذا الخيار غير متاح لهذه الخطة.");
+    plan.stages = re.plan.stages;
+    if (re.plan.notes_ar) plan.notes_ar = re.plan.notes_ar;
+    plan.compiled = re.plan.compiled;
+  }
+
   // 3. THE YIELD again where the measured page is available: a filter switched on changes how many items of a page match, and the price rests on the cost per MATCHING item
   for (const s of plan.stages) {
     if (!s.relevance) continue;
     const mapped = ctx.yieldRows?.(s) ?? null;
     if (!mapped || mapped.length === 0) continue;
-    const enabled = (s.filters ?? []).filter(isEnabled);
+    // D-0532 (DT-20261209-place-filter-v3, Gate 1 P0-1): a place filter bound to the recipes' trusted place record (`engine.place_keys`) is NOT read for the yield: the plan was priced without it (assemblePlan, yield 1), so the edit
+    // price stays the plan's rule and never follows the place pass rate. Funded-place and legacy plans carry no `engine.place_keys`: their filters are read exactly as before.
+    const trustedPlace = Array.isArray((s.engine as { place_keys?: unknown } | null | undefined)?.place_keys);
+    const enabled = (s.filters ?? []).filter((f) => isEnabled(f) && !(trustedPlace && f.kind === "place"));
     const textKey = textKeyOf(s, Object.keys(mapped[0] ?? {}));
-    const passing = mapped.filter((r) => filterVerdict(enabled, r, { textKey, now }) === null);
+    const passing = mapped.filter((r) => filterVerdict(enabled.flatMap(yieldReadOf), r, { textKey, now }) === null);
     const { counts } = classifyRows(s.relevance, passing);
     s.sample_examined = mapped.length;
     s.sample_matching = counts.match;

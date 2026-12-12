@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import ExcelJS from "exceljs";
 import { beforeAll, describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { planByCompiler } from "../agent/src/compiled";
 import { createMemoryStore } from "../agent/src/memoryStore";
 import { customerMissionView } from "../src/lib/agentMission/customerView";

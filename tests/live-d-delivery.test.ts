@@ -5,7 +5,7 @@ import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { createMemoryStore } from "../agent/src/memoryStore";
 import { planByCompiler, type CompiledPlanning } from "../agent/src/compiled";
 import { NO_ABOUT_OPTIONS_AR } from "../src/lib/agentMission/foundation/topicChoice";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { customerMissionView } from "../src/lib/agentMission/customerView";
 import { customerPlanView, type PricedPlan } from "../src/lib/agentMission/plan";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../src/lib/agentMission/repliesCard";

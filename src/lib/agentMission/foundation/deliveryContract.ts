@@ -275,6 +275,8 @@ function r4(input: ContractInput): ContractViolation[] {
   const textKey = textKeyOf(parent, []);
   for (const cond of Object.keys(MARK_HEADER) as Condition[]) {
     if (!conditions[cond]) continue;
+    // D-0485 item 4: the period and the language are FILTERS (ingest.ts markExclusion), not columns: no header is expected for them
+    if (cond === "period" || cond === "language") continue;
     const header = MARK_HEADER[cond];
     if (!sheet.headers.includes(header)) { out.push({ rule: "R4", sheet: sheet.title, rowId: null, expected: `عمود «${header}» في ورقة «${sheet.title}»`, found: "لا عمود" }); continue; }
     for (const sr of sheet.rows) {

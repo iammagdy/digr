@@ -6,7 +6,7 @@ import { useBalance } from "@/hooks/useBalance";
 import { toArabicDigits } from "@/lib/arabicDigits";
 import { GENERIC_ITEM_NOUN, countAr } from "@/lib/agentMission/itemNoun";
 import { fileNameFromDisposition } from "@/lib/downloadName";
-import { METHODOLOGY_POINTS } from "@/lib/methodologyOffer";
+import { METHODOLOGY_DOWNLOAD_FAILED_AR, METHODOLOGY_POINTS, methodologyPurchaseOpen } from "@/lib/methodologyOffer";
 import { pointsAr } from "@/lib/pointsFormat";
 
 /**
@@ -63,7 +63,7 @@ async function saveMethodologyFile(jobId: string): Promise<string | null> {
   const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/methodology?file=1`, { headers: await authHeaders(), cache: "no-store" });
   if (!res.ok) {
     const json = await res.json().catch(() => null);
-    return String(json?.error || "تعذّر تنزيل المنهجية الآن.");
+    return String(json?.error || METHODOLOGY_DOWNLOAD_FAILED_AR);
   }
   const blobUrl = URL.createObjectURL(await res.blob());
   const link = document.createElement("a");
@@ -103,7 +103,18 @@ export function MethodologyOffer({ jobId, titleAr, deliveredUnits, purchased: bo
     }
   }
 
-  return <MethodologyOfferBody titleAr={titleAr} deliveredUnits={deliveredUnits} purchased={bought} step={step} error={error} onAsk={() => setStep("confirm")} onConfirm={() => void buy()} onCancel={() => setStep("idle")} onDownload={() => void buy()} />;
+  // a bought file is fetched by the GET path only (it never charges and never rebuilds); the purchase switch is read here too: closed and not bought = nothing is drawn (no empty box)
+  async function download() {
+    if (step === "busy") return;
+    setStep("busy");
+    setError(null);
+    const saveError = await saveMethodologyFile(jobId);
+    if (saveError) setError(saveError);
+    setStep("idle");
+  }
+
+  if (!methodologyPurchaseOpen() && !bought) return null;
+  return <MethodologyOfferBody titleAr={titleAr} deliveredUnits={deliveredUnits} purchased={bought} step={step} error={error} onAsk={() => setStep("confirm")} onConfirm={() => void buy()} onCancel={() => setStep("idle")} onDownload={() => void (bought ? download() : buy())} />;
 }
 
 /** The chooser the chat draws under the methodology answer: the customer's delivered requests, each with its price line and button. */
@@ -120,6 +131,8 @@ export function MethodologyChooser({ onCharged }: { onCharged?: () => void }) {
     })();
     return () => { alive = false; };
   }, []);
+  // purchase closed: the chooser draws nothing at all (a request's bought file is downloaded from its own results panel / mission card)
+  if (!methodologyPurchaseOpen()) return null;
   if (list === null) return <div dir="rtl" data-testid="methodology-chooser" role="status" className="mt-3 rounded-[14px] border border-ln bg-sf p-3 text-[13px] text-ink2">جارٍ تجهيز قائمة طلباتك…</div>;
   if (list.length === 0) return <div dir="rtl" data-testid="methodology-chooser" className="mt-3 rounded-[14px] border border-ln bg-sf p-3 text-[13px] leading-[1.8] text-ink2">لا يوجد لديك طلب مُسلَّم تُكتب له منهجية جمع حاليًا.</div>;
   return (

@@ -4,7 +4,7 @@ import { loadTregCatalog } from "../../src/lib/treg/catalog";
 import { createMemoryStore } from "../../agent/src/memoryStore";
 import { planByCompiler } from "../../agent/src/compiled";
 import { NO_ABOUT_OPTIONS_AR } from "../../src/lib/agentMission/foundation/topicChoice";
-import { buildMissionFiles } from "../../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./withSummary";
 import { buildAsk } from "../../src/lib/agentMission/foundation/ask";
 import { compilePlan, parentInputs } from "../../src/lib/agentMission/foundation/compilePlan";
 import { cardOf, mapPage } from "../../src/lib/agentMission/foundation/toolCards";

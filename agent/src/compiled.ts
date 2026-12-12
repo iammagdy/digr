@@ -1,4 +1,5 @@
 import { buildAsk, channelNamesOf, type Ask } from "../../src/lib/agentMission/foundation/ask";
+import { isJobOnlyEndpoint } from "../../src/lib/treg/asyncJobs";
 import { CLARIFY_QUESTION_AR } from "../../src/lib/agentMission/semantic/conditions";
 import { isOccurrenceAnswer, isRecurringEvent, occurrenceChoiceOf, OCCURRENCE_OPTIONS_AR, OCCURRENCE_QUESTION_AR, OCCURRENCE_YEAR_QUESTION_AR, type Occurrence } from "../../src/lib/agentMission/foundation/occurrence";
 import { checkChannelsAgainstWords } from "../../src/lib/agentMission/foundation/understand";
@@ -104,6 +105,18 @@ export interface CompiledPlanningDeps {
    * and the planning judgment and the search-vocabulary step read it with the customer's own words. Absent: the subject the code derives, as before.
    */
   spec?: () => Promise<{ spec: ResearchSpec; costUsd: number } | null>;
+  /**
+   * DT-20261206-unified-llm-cap (HoCR #787 G2 r1 P0 1): the run's planning was STOPPED (the daily model cap refused it). Once true, the compiler sends
+   * nothing more: no provider read (not even a saved page or a fallback candidate), and it returns at once with `PLANNING_HALTED`. A model answer that
+   * failed because of it is never treated as an optional failure to plan around. Absent: never stopped (today's behaviour).
+   */
+  halted?: () => boolean;
+}
+/** The reason of the compiler's result when the run's planning was stopped (`halted`): the caller ends the planning itself, it never shows this. */
+export const PLANNING_HALTED = "planning_halted";
+/** Thrown at the first provider read after the stop; caught by planByCompiler, which returns `PLANNING_HALTED`. */
+class PlanningHalted extends Error {
+  constructor(readonly ask: Ask, readonly reads: { pool: number; exposure: number }) { super(PLANNING_HALTED); }
 }
 export type CompiledPlanning =
   | { kind: "plan"; plan: PricedPlan; ask: Ask; result: Extract<CompileResult, { ok: true }>; reads: { pool: number; exposure: number }; discovery?: DiscoveryMark }
@@ -145,7 +158,18 @@ export async function planByCompiler(deps: CompiledPlanningDeps): Promise<WithCo
     deps = { ...deps, spec: () => (once ??= ask0().then((r) => { if (r) cost.usd += Math.max(0, Number(r.costUsd) || 0); return r ? { spec: r.spec, costUsd: 0 } : null; }).catch(() => null)) };
   }
   const seen: { pages: Array<{ card: ToolCard; page: unknown; nextCursor: string | null; hasMore: boolean | null }>; choice?: DiscoveryMark["selection"]; evaluation?: DiscoveryEvaluation; media?: MediaMark; fields?: FieldReport[] } = { pages: [] };
-  let result = await planInner(deps, cost, seen);
+  let result: CompiledPlanning;
+  try {
+    result = await planInner(deps, cost, seen);
+  } catch (e) {
+    if (!(e instanceof PlanningHalted)) throw e;
+    result = { kind: "cannot", ask: e.ask, reason: PLANNING_HALTED, reads: e.reads };
+  }
+  // a stop seen at any point of the run is terminal: no card, no question, no plan from what was read before it
+  if (deps.halted?.()) {
+    const stopped: CompiledPlanning = { kind: "cannot", ask: result.ask, reason: PLANNING_HALTED, reads: result.reads };
+    return cost.usd > 0 ? { ...stopped, llmCostUsd: cost.usd } : stopped;
+  }
   // ROUND 30: a plan made from an account the customer gave (the request named none) says so: the results are that account's, not all of Instagram
   const given = deps.choices?.instagramAccount;
   if (result.kind === "plan" && result.ask.platform === "instagram" && given && result.ask.source.text === given) {
@@ -314,15 +338,20 @@ async function planInner(deps: CompiledPlanningDeps, cost: { usd: number }, seen
     return r;
   };
   const readOnce = async (endpointId: string, params: Record<string, unknown>, using?: ToolCard): Promise<{ callId: string; page: unknown; nextCursor: string | null; hasMore: boolean | null } | { failed: true; refused: boolean }> => {
+    // the run's planning was stopped (daily model cap): nothing more is read, the compiler returns now
+    if (deps.halted?.()) throw new PlanningHalted(ask, reads);
     // A PAGE ALREADY READ for this mission (a re-planning after the customer's answer) is served from its saved page: no call, no cost, and not counted against the gateway's samples
     for (const row of deps.priorCalls ?? []) {
       // P0 (15 Nov 2026): a recorded EMPTY page is a page too (msn_cd5f32adadefb9bb971f paid the same empty cursor page twice, once per planning run)
       if ((row.phase ?? "planning") !== "planning" || (row.status !== "ok" && row.status !== "empty") || row.endpoint_id !== endpointId || recorded.has(row.id) || !sameInputs(row.params_digest ?? {}, params)) continue;
       const callId = String(row.id).split(":").pop()!;
-      const saved = await deps.store.getFile(deps.mission.id, RAW_PATH(callId));
+      // a saved page that cannot be read (a storage error) is not reused: the source is read again through the gateway
+      const saved = await deps.store.getFile(deps.mission.id, RAW_PATH(callId)).catch(() => null);
       let page: unknown = null;
       try { page = saved === null ? null : JSON.parse(saved); } catch { page = null; }
       if (page === null) continue;
+      // DT-20261208-crawl4ai-fix P0-1: a job-only source's saved page is reused only when it is the job's validated results array
+      if (isJobOnlyEndpoint(deps.catalog, endpointId) && !Array.isArray(page)) continue;
       recorded.add(row.id);
       const endpoint = deps.catalog.byId.get(endpointId);
       const reading = endpoint ? buildShapeDigest(page, endpoint as never).reading : null;

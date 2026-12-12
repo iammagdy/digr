@@ -18,6 +18,7 @@ const LIVE_7539 = "عايز ٥ شركات مصرية في قطاع الكهرو�
 // D-0117 CHANGED (DT-20261119-06 PART B, Megz's decision: a delivered person is charged only if a contact the customer asked for reached the file): the fixture was re-written on the PART B branch: the ONLY strings that moved are the three `status` values «completed:15:2234:» -> «completed:15:745:» (the finders of these worlds find nothing, so the 10 people are delivered but not charged); plan, rows and file digests are unchanged.
 // D-0429 CHANGED (DT-20261203-blended-settle): the same three `status` values «completed:15:745:» -> «completed:15:349:» (5 companies + 0 billable people are charged at the companies' own stage share, not the blended unit; tests/dt09-money-unchanged.test.ts checks 349 is exactly the weighted charge); plan, rows and file digests are unchanged.
 const DIGESTS = new URL("./fixtures/stage3-flags-off.json", import.meta.url);
+// DT-20261212-r6-oldpath CHANGED: only the `plan` digests of the three worlds (g1, g2, live_7539_words) were re-pinned: the plan price carries `pricedUnder` 4 instead of 3 (CATALOG_PRICE_REV 4, the Sixtyfour $0.30/credit correction); with that one stamp set back to 3 the old pins match. rows, file and status (money) are byte-identical.
 const sha = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
 /**
  * THE CLOCK OF THE RECORDING. The delivered file's citation line («... تاريخ التسليم: ٥ نوفمبر ٢٠٢٦.», agent/src/methodology.ts) names the Cairo DAY of delivery, which is real data: the digests were
@@ -81,18 +82,12 @@ describe("Stage 3 flags unset: today's companies missions give exactly what they
     // before the fix the test ran on the real clock: the day after the recording it gave this other file digest (the failure seen on 6 Nov 2026), with plan, rows and status equal
     const before = await digestOf(nextDay);
     expect({ plan: before.plan, rows: before.rows, status: before.status }).toEqual({ plan: expected.plan, rows: expected.rows, status: expected.status });
-    expect(before.file).not.toBe(expected.file);
+    // CHANGED (D-0499): the delivery-day cells lived ONLY in the summary sheet, which the delivered Excel no longer carries. The data sheets name no day, so the file is the same on another day (before the change it gave a different digest the day after the recording)
+    expect(before.file).toBe(expected.file);
     expect((await digestOf(recorded)).file).toBe(expected.file);
-    // every differing cell is a citation cell, and it names the day of ITS run (the date is checked, not normalised away)
     const a = (await cellsOf(recorded)).flatMap((sheet) => ((sheet as [string, unknown[][]])[1]).flat().map(String));
     const b = (await cellsOf(nextDay)).flatMap((sheet) => ((sheet as [string, unknown[][]])[1]).flat().map(String));
-    expect(a.length).toBe(b.length);
-    const diff = a.map((x, i) => [x, b[i]] as const).filter(([x, y]) => x !== y);
-    expect(diff.length).toBeGreaterThan(0);
-    for (const [x, y] of diff) {
-      expect(x.endsWith(RECORDED_DAY_AR)).toBe(true);
-      expect(y.endsWith("تاريخ التسليم: ٦ نوفمبر ٢٠٢٦.")).toBe(true);
-      expect(x.replace(RECORDED_DAY_AR, "")).toBe(y.replace("تاريخ التسليم: ٦ نوفمبر ٢٠٢٦.", ""));
-    }
+    expect(a).toEqual(b);
+    expect(a.some((x) => x.includes(RECORDED_DAY_AR))).toBe(false);
   }, 120_000);
 });

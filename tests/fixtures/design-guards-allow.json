@@ -778,10 +778,6 @@
     },
     {
       "file": "src/lib/agentMission/customerView.ts",
-      "pattern": "/[؀-ۿ]/"
-    },
-    {
-      "file": "src/lib/agentMission/customerView.ts",
       "pattern": "/[0-9٠-٩]/"
     },
     {
@@ -1573,8 +1569,8 @@
       "pattern": "/كيف|ازاي|تعمل|تشتغل|بتعمل|بتشتغل|الخدمه|ديجر|مين|تقدم|تقدموا|بتقدموا|ايه هي|ما هي|ماهي|ماذا/"
     },
     {
-      "file": "src/lib/agentMission/messageType.ts",
-      "pattern": "/منهجي|methodolog/"
+      "file": "src/lib/methodologyOffer.ts",
+      "pattern": "/منهجي|methodolog/i"
     },
     {
       "file": "src/lib/agentMission/messageType.ts",
@@ -5909,6 +5905,14 @@
     {
       "file": "src/lib/treg/catalog.ts",
       "token": "blitzapi.people.waterfall-icp"
+    },
+    {
+      "file": "src/lib/treg/catalog.ts",
+      "token": "crawl4ai"
+    },
+    {
+      "file": "src/lib/treg/catalog.ts",
+      "token": "crawl4ai.web.crawl"
     },
     {
       "file": "src/lib/treg/catalog.ts",

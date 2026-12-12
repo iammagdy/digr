@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { buildB2BAsk } from "../src/lib/agentMission/stage3/b2bAsk";
 import { buildB2BDelivery } from "../src/lib/agentMission/stage3/b2bDelivery";
 import { compileB2BPlan, B2B_NOT_SEARCHED_AR, type Attempt } from "../src/lib/agentMission/stage3/b2bCompile";

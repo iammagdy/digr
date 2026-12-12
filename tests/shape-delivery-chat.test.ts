@@ -1,3 +1,4 @@
+import { SUMMARY_SHEET_AR } from "../src/lib/modelPlanner/missionWorkbook";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -14,7 +15,7 @@ describe("shape-delivery-chat (P7 / T7)", () => {
 
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook();
-    wb.addWorksheet("Summary");
+    wb.addWorksheet(SUMMARY_SHEET_AR);
     const ws = wb.addWorksheet("Data");
     ws.addRow(["اسم الشركة", "المدينة", "مجال النشاط"]);
     ws.addRow(["شركة النيل للطاقة", "القاهرة", "كهرباء"]);

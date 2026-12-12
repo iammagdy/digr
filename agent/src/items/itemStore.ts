@@ -168,8 +168,110 @@ function applyOp(logs: Map<string, StageLog>, op: Op): void {
   }
 }
 
+/**
+ * THE SAVED-ROW FENCE (D-0485 item 4, amendment 1): a rule over a row that was SAVED, applied to every op that could make an item accepted, while a log is read or written, by every reader that is given the plan's fence. A row an OLDER worker saved while it
+ * still only marked what the customer's condition now excludes is read as excluded (its reason is the condition's) before any count, resumed target, workbook or billable unit sees it: an `item` op that saves it accepted, a `resolve` that accepts it, and a `swap`
+ * that would bring it in (that swap is then not made: the parent it would have replaced stays). Nothing is written to the log: the fence is a pure function of the row and the plan, applied op by op in log order, so every reader folds the same state and a replay equals a live writer.
+ */
+export type SavedRowFence = ((stageKey: string, row: Row) => ItemReason | null) & {
+  /** D-0257 (#788 G2 r1 P0 1): the stage a child stage's rows belong under (the plan's `parent_key`), so a fenced parent's descendants are fenced with it. Absent: no descendant rule. */
+  parentStageOf?: (stageKey: string) => string | null;
+};
+
+/**
+ * D-0257 (#788 G2 r1 P0 2): HISTORY IS KEPT APART FROM VISIBILITY. Fold-local (keyed by the item objects of one fold; never written to the log, never part of a snapshot):
+ *  - `slotHolder`: the items that hold a slot in the log AS WRITTEN (accepted by an item/resolve op, or brought in by a committed swap), whatever the fence makes visible;
+ *  - `fenced`: the items the fence (or a fenced ancestor) excludes although the log accepted them;
+ *  - `fallbackOf`: for a fenced slot holder, the compliant row that stays visible in its place (a swap whose incoming spare is fenced keeps the outgoing parent).
+ * A swap is judged on the HISTORY (the outgoing item holds the slot, the incoming one was kept out at the target with its row), exactly as an unfenced reader judges it, for any chain length;
+ * visibility then follows: a compliant incoming spare is accepted and ends the slot (the outgoing row, or the fallback still shown for it, is swapped out), a fenced one is not shown and the row shown so far stays.
+ */
+const slotHolder = new WeakSet<object>();
+const fenced = new WeakSet<object>();
+const fallbackOf = new WeakMap<object, StoredItem>();
+/** D-0498 (#788 G2 r2 P0): the reverse of `fallbackOf`: for a row shown as a fallback, the fenced slot holder it is shown for (a live swap naming the shown row is written for the holder: `liveSwapOf`). */
+const holderOfShown = new WeakMap<object, StoredItem>();
+
+function swapOut(it: StoredItem): void { it.state = "excluded"; it.reason = "target_reached"; delete it.by; delete it.basis; }
+
+function applyFenced(logs: Map<string, StageLog>, op: Op, fence: SavedRowFence | undefined): void {
+  if (!fence) { applyOp(logs, op); return; }
+  if (op.t === "swap") {
+    const log = logs.get(op.stage);
+    const out = log?.items.get(op.out);
+    const inn = log?.items.get(op.in);
+    // the HISTORIC rule (applyOp's, read on the log as written): an id not in the state the swap needs leaves the log as it is
+    if (!out || !inn || !slotHolder.has(out) || inn.state !== "excluded" || inn.reason !== "target_reached" || !inn.row) return;
+    slotHolder.delete(out); slotHolder.add(inn);
+    // what was shown for the outgoing slot: the outgoing row itself when visible, else the fallback still shown for it
+    const shown = out.state === "accepted" ? out : fallbackOf.get(out);
+    fallbackOf.delete(out);
+    if (shown) holderOfShown.delete(shown);
+    const why = fence(inn.stage, inn.row);
+    if (why !== null) {
+      // a fenced spare is never shown: it holds the slot in history only (its visible state stays «kept out at the target», as before); the row shown so far stays shown as its fallback
+      fenced.add(inn);
+      if (shown) { fallbackOf.set(inn, shown); holderOfShown.set(shown, inn); }
+      return;
+    }
+    inn.state = "accepted"; inn.by = "rule"; delete inn.reason; delete inn.basis;
+    if (shown) swapOut(shown);
+    return;
+  }
+  applyOp(logs, op);
+  if (op.t !== "item" && op.t !== "resolve") return;
+  const it = logs.get(op.stage)?.items.get(op.id);
+  if (!it || it.state !== "accepted" || !it.row) return;
+  slotHolder.add(it);
+  const why = fence(it.stage, it.row);
+  if (why === null) return;
+  it.state = "excluded"; it.reason = why; delete it.by; delete it.basis;
+  fenced.add(it);
+}
+
+/**
+ * D-0498 (#788 G2 r2 P0): A LIVE SWAP IS WRITTEN FOR THE SLOT'S HISTORIC HOLDER. The resumed engine swaps the parent it SEES; when that row is the fallback still shown for a fenced slot holder
+ * (history A → fenced B keeps A visible), the swap it writes is resolved to the holder before it is stored (A → C is written B → C), and the same op is applied to memory, so the log as written, a reopened
+ * reader and an unfenced reader all bring C in. Only `ItemStore.commit` (a live write) resolves; a replayed old op keeps the history-only check, so an old duplicate A → C never refills a slot.
+ */
+function liveSwapOf(logs: Map<string, StageLog>, op: Op): Op {
+  if (op.t !== "swap") return op;
+  const out = logs.get(op.stage)?.items.get(op.out);
+  if (!out || slotHolder.has(out)) return op;
+  const holder = holderOfShown.get(out);
+  return holder ? { ...op, out: holder.id } : op;
+}
+
+/**
+ * D-0257 (#788 G2 r1 P0 1): A FENCED PARENT TAKES ITS DESCENDANTS WITH IT. A fresh ingest only saves a child under an accepted parent; a row an older worker saved under a parent the fence now excludes is read as excluded too
+ * (the parent's reason), and so on down every level, before any count, resumed target, workbook or billable unit sees it. Descendants of a parent that stays visible (also a fallback) are kept. Run after a fold and after each commit.
+ */
+function fenceDescendants(logs: Map<string, StageLog>, fence: SavedRowFence | undefined): void {
+  const parentOf = fence?.parentStageOf;
+  if (!parentOf) return;
+  for (let changed = true, guard = 0; changed && guard < 32; guard += 1) {
+    changed = false;
+    for (const [stageKey, log] of logs) {
+      const parentStage = parentOf(stageKey);
+      if (!parentStage) continue;
+      const parents = logs.get(parentStage)?.items;
+      if (!parents) continue;
+      for (const it of log.items.values()) {
+        if (it.state !== "accepted" || !it.row) continue;
+        const pid = it.row.parent_id;
+        if (pid === undefined || pid === null || pid === "") continue;
+        const parent = parents.get(String(pid));
+        if (!parent || !fenced.has(parent)) continue;
+        it.state = "excluded"; it.reason = parent.reason ?? "filter_reply"; delete it.by; delete it.basis;
+        fenced.add(it);
+        changed = true;
+      }
+    }
+  }
+}
+
 /** Every barren-page counter is derived from the log (a page that added no new item), so a resumed run counts them as the first run did. The page op carries no «new items» field: the engine writes its items in the SAME segment. */
-export function foldSegments(segments: ReadonlyArray<Segment>): Map<string, StageLog> {
+export function foldSegments(segments: ReadonlyArray<Segment>, fence?: SavedRowFence): Map<string, StageLog> {
   const logs = new Map<string, StageLog>();
   for (const seg of segments) {
     const itemsInSegment = new Map<string, number>();
@@ -177,13 +279,14 @@ export function foldSegments(segments: ReadonlyArray<Segment>): Map<string, Stag
       if (op.t === "item") itemsInSegment.set(op.stage, (itemsInSegment.get(op.stage) ?? 0) + 1);
     }
     for (const op of seg.ops) {
-      applyOp(logs, op);
+      applyFenced(logs, op, fence);
       if (op.t === "page") {
         const s = logs.get(op.stage)!.streams.get(op.stream)!;
         s.barren = (itemsInSegment.get(op.stage) ?? 0) === 0 ? s.barren + 1 : 0;
       }
     }
   }
+  fenceDescendants(logs, fence);
   return logs;
 }
 
@@ -267,9 +370,9 @@ function viewOf(logs: Map<string, StageLog>, segments: number, lastSeq: number):
 }
 
 /** A fresh reading of the whole log from storage, independent of any writer's memory: what the settlement and the files are built from. */
-export async function readSnapshot(store: AgentStore, missionId: string): Promise<ItemSnapshot> {
+export async function readSnapshot(store: AgentStore, missionId: string, fence?: SavedRowFence): Promise<ItemSnapshot> {
   const segments = await loadSegments(store, missionId);
-  return viewOf(foldSegments(segments), segments.length, segments.reduce((m, s) => Math.max(m, s.seq), 0));
+  return viewOf(foldSegments(segments, fence), segments.length, segments.reduce((m, s) => Math.max(m, s.seq), 0));
 }
 
 export const newWriterId = (): string => randomBytes(4).toString("hex");
@@ -284,13 +387,13 @@ export class ItemStore {
   private segments = 0;
   private chain: Promise<unknown> = Promise.resolve();
 
-  private constructor(private readonly store: AgentStore, readonly missionId: string, readonly writerId: string) {}
+  private constructor(private readonly store: AgentStore, readonly missionId: string, readonly writerId: string, private readonly fence?: SavedRowFence) {}
 
   /** Opens the log: reads every existing segment (a resumed mission continues from them). `legacy` lists stages whose rows an older version of the worker kept in `rows/<stage>.json`: imported once, only when the stage has no item yet. */
-  static async open(store: AgentStore, missionId: string, options: { writerId?: string; legacyStages?: ReadonlyArray<string> } = {}): Promise<ItemStore> {
-    const s = new ItemStore(store, missionId, options.writerId ?? newWriterId());
+  static async open(store: AgentStore, missionId: string, options: { writerId?: string; legacyStages?: ReadonlyArray<string>; fence?: SavedRowFence } = {}): Promise<ItemStore> {
+    const s = new ItemStore(store, missionId, options.writerId ?? newWriterId(), options.fence);
     const segments = await loadSegments(store, missionId);
-    s.logs = foldSegments(segments);
+    s.logs = foldSegments(segments, options.fence);
     s.segments = segments.length;
     s.seq = segments.reduce((m, x) => Math.max(m, x.seq), 0);
     for (const key of options.legacyStages ?? []) {
@@ -311,8 +414,10 @@ export class ItemStore {
   }
 
   /** Appends ONE segment holding `ops` (create-only, retried, idempotent by its path), then applies them to memory. Throws when the segment cannot be stored: memory is then unchanged and nothing was lost. */
-  async commit(ops: Op[]): Promise<void> {
-    if (ops.length === 0) return;
+  async commit(input: Op[]): Promise<void> {
+    if (input.length === 0) return;
+    // D-0498: a live swap that names a fallback shown for a fenced slot holder is written for the holder (the same ops are stored and applied)
+    const ops = this.fence ? input.map((op) => liveSwapOf(this.logs, op)) : input;
     const seq = this.seq + 1;
     const path = segName(seq, this.writerId);
     const body = JSON.stringify({ v: 1, seq, writer: this.writerId, at: new Date().toISOString(), ops } satisfies Segment);
@@ -323,7 +428,8 @@ export class ItemStore {
     if (last) throw new Error(`item segment not stored: ${String((last as Error)?.message ?? last).slice(0, 120)}`);
     this.seq = seq;
     this.segments += 1;
-    for (const op of ops) applyOp(this.logs, op);
+    for (const op of ops) applyFenced(this.logs, op, this.fence);
+    fenceDescendants(this.logs, this.fence);
     // barren pages: a page whose segment added no item of its stage
     const added = new Set(ops.filter((o) => o.t === "item").map((o) => o.stage));
     for (const op of ops) if (op.t === "page") { const st = this.logs.get(op.stage)!.streams.get(op.stream)!; st.barren = added.has(op.stage) ? 0 : st.barren + 1; }

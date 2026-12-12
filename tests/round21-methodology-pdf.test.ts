@@ -74,7 +74,7 @@ describe.each(MISSIONS)("the methodology PDF of $label", ({ input }) => {
   it("the delivered file carries the «المنهجية» section and the reader finds its lines, its counts table and its sheets", () => {
     expect(methodology).not.toBeNull();
     const labels = methodology!.items.map((i) => i.label);
-    for (const l of ["طلبك (بكلماتك)", "المنصات والمصادر المستخدمة", "ما بُحث عنه", "حدود هذا التسليم", "صيغة الاستشهاد المقترحة"]) expect(labels, l).toContain(l);
+    for (const l of ["طلبك (بكلماتك)", "الطرق المستخدمة", "المنصات والمصادر المستخدمة", "ما بُحث عنه", "حدود هذا التسليم", "صيغة الاستشهاد المقترحة"]) expect(labels, l).toContain(l);
     expect(methodology!.table.head).toEqual(["المرحلة", "قُرئ", "استُبعد", "سُلّم", "ملاحظة"]);
     expect(methodology!.table.rows.length).toBeGreaterThan(0);
     expect(methodology!.sheets.length).toBeGreaterThan(0);
@@ -84,20 +84,17 @@ describe.each(MISSIONS)("the methodology PDF of $label", ({ input }) => {
     expect(pdf.subarray(0, 5).toString("latin1")).toBe("%PDF-");
     expect(pdf.subarray(-6).toString("latin1")).toContain("%%EOF");
     expect(doc.title).toBe(METHODOLOGY_DOC_TITLE_AR);
-    expect(doc.sections.map((s) => s.heading)).toEqual(expect.arrayContaining(["عن هذا المستند", "الطلب كما فُهم", "ما بُحث عنه والفترة الزمنية", "الأعداد المسلّمة", "حدود هذا التسليم", "ملف النتائج وعلاماته"]));
+    expect(doc.sections.map((s) => s.heading)).toEqual(expect.arrayContaining(["الطرق التي استُخدمت في هذه المهمة", "ما طُلب وما سُلّم", "حدود هذا التسليم", "عن هذا المستند"])); // CHANGED (D-0485 item 5): ONE page: the methods, the request and counts, the limits
+    expect((pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length, "one page").toBe(1);
+    expect(doc.brand).toBe("ديجر");
   });
 
-  it("EVERY NUMBER IN THE PDF IS A NUMBER OF THE DELIVERED FILE (read back from the PDF's own bytes, in their reading order), and every number of the file's methodology section is in the PDF", () => {
+  it("EVERY NUMBER IN THE PDF IS A NUMBER OF THE DELIVERED FILE (read back from the PDF's own bytes, in their reading order), and every number it draws is the file's", () => {
     const inPdf = numbersOf(drawn.join("\n"));
     expect(inPdf.length).toBeGreaterThan(0);
     const foreign = inPdf.filter((n) => !fileNumbers.has(n));
     expect(foreign, `numbers in the PDF that the delivered file does not state: ${foreign.join(" ")}`).toEqual([]);
-    const section = new Set<string>();
-    for (const i of methodology!.items) for (const v of i.values) for (const n of numbersOf(v)) section.add(n);
-    for (const row of [methodology!.table.head, ...methodology!.table.rows]) for (const c of row) for (const n of numbersOf(c)) section.add(n);
-    const pdfSet = new Set(inPdf);
-    const missing = [...section].filter((n) => !pdfSet.has(n));
-    expect(missing, `numbers of the file's methodology missing from the PDF: ${missing.join(" ")}`).toEqual([]);
+    // CHANGED (D-0485 item 5): the PDF is ONE page, so it carries a part of the file's methodology section: every number it draws is the file's (above), not every number of the section
   });
 
   it("the PDF is exactly the document: the letters and digits drawn are the document's (nothing missing, nothing added, nothing lost at a page break)", () => {
@@ -128,15 +125,13 @@ describe.each(MISSIONS)("the methodology PDF of $label", ({ input }) => {
     for (const line of documentLines(doc)) {
       expect(line, line).not.toMatch(FORBIDDEN);
       expect(line, line).not.toMatch(PROVIDER_NAME_PATTERN);
+      expect(line, line).not.toMatch(/python|بايثون|بايثن/i); // D-0485 item 5: no code language
     }
   });
 
   it("the fixed sentences and headings pass the customer-text check (no «صف» or «سجل», no mixed scripts)", () => {
     const fixed = [doc.title, ...doc.sections.map((s) => s.heading), ...doc.sections.flatMap((s) => s.blocks.filter((b) => b.kind === "label" || (b.kind === "paragraph" && (s.heading === "عن هذا المستند"))).map((b) => ("text" in b ? b.text : "")))];
     for (const t of fixed) expect(checkCustomerText(t, { maxChars: 600 }).issues, t).toEqual([]);
-    // and the sheet lines (which the code writes around the file's own names)
-    const layout = doc.sections.find((s) => s.heading === "ملف النتائج وعلاماته")!;
-    for (const b of layout.blocks) if (b.kind === "bullet") expect(b.text, b.text).not.toMatch(/سجل|سجلات|صفوف|صف /);
   });
 
   it("no number of its own: no date, no page number, no count the file does not state (the sentences written by the code carry no digit)", () => {

@@ -3,8 +3,8 @@
  "generatedBy": "scripts/treg/build-data-policy.mjs",
  "snapshot": {
   "file": "treg_catalog_sellable.json",
-  "sha256": "5d8a125d5a563d892cfabceef2a21a0429191bba8017e2707d1bf626035315cc",
-  "endpoints": 3276,
+  "sha256": "000bae2c8ecce9372b221af160b6dad19ba1685c672d90898620a50f50c29935",
+  "endpoints": 3277,
   "writeActions": 276
  },
  "categories": {
@@ -42,6 +42,11 @@
    "id": "B5_catalog_class",
    "category": "blocked",
    "note": "the reviewed catalog classification (scripts/catalog/classification.json) marks it as own-account or write/action"
+  },
+  {
+   "id": "B6_held_contract",
+   "category": "blocked",
+   "note": "held until the provider's current contract is supported (data/treg/endpoint_holds.json)"
   },
   {
    "id": "S1_personal_contact",
@@ -105,7 +110,7 @@
   }
  ],
  "counts": {
-  "public": 2959,
+  "public": 2960,
   "b2b_contact": 231,
   "sensitive": 50,
   "blocked": 312
@@ -1222,6 +1227,7 @@
   "crawl4ai.weather.forecast.daily": "public",
   "crawl4ai.web.answer": "public",
   "crawl4ai.web.crawl": "public",
+  "crawl4ai.web.crawl.status": "public",
   "crawl4ai.web.extract.batch": "public",
   "crawl4ai.web.extract.estimate": "public",
   "crawl4ai.web.extract.structured": "public",

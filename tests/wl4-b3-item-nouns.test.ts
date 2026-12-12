@@ -34,7 +34,7 @@ describe("the overlay is exactly what the labels say", () => {
       expect(overlay[id].item_noun_ar, id).toEqual(overlayFormsOf(table.get(noun)!));
       expect(coerceItemNoun(overlay[id].item_noun_ar), id).not.toBeNull();
     }
-    expect(Object.keys(overlay)).toHaveLength(3306);
+    expect(Object.keys(overlay)).toHaveLength(3307); // DT-20261208-crawl4ai-fix: + crawl4ai.web.crawl.status
   });
   it("the generator is a fixed point: applying the labels to the overlay changes nothing", () => {
     expect(applyLabels(overlay, labels)).toEqual(overlay);

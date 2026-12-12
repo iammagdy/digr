@@ -574,7 +574,9 @@ describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate st
     expect(users.sort()).toEqual([
       "agent/src/driver.ts", "agent/src/gateway.ts", "agent/src/main.ts", "agent/src/runMission.ts", "agent/src/sdkOptions.ts", "agent/src/sdkRuntime.ts",
       "agent/src/spendGateKeys.ts", "agent/src/spendGateWiring.ts", "agent/src/webGateway.ts",
-    ]);
+      // DT-20261206-unified-llm-cap S3: the daily model-cap meter reads only the pure bound math (spendGate/modelBound).
+      "agent/src/llmDailyMeter.ts",
+    ].sort());
     expect(users.filter((u) => u.startsWith("src/"))).toEqual([]);
   });
 });

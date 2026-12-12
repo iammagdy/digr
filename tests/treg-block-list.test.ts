@@ -25,9 +25,9 @@ describe("the hard block list", () => {
   it("the lists are the committed files, unchanged", () => {
     expect(writeActions).toHaveLength(276);
     expect(BLOCK_LIST_SIZES.writeActions).toBe(276);
-    expect(BLOCK_LIST_SIZES.sellable).toBe(3276);
-    expect(index.ids).toHaveLength(3276);
-    expect(CATALOG_SNAPSHOT.count).toBe(3276);
+    expect(BLOCK_LIST_SIZES.sellable).toBe(3277); // DT-20261208-crawl4ai-fix: + crawl4ai.web.crawl.status
+    expect(index.ids).toHaveLength(3277);
+    expect(CATALOG_SNAPSHOT.count).toBe(3277);
     expect(CATALOG_SNAPSHOT.excluded).toEqual({ own_account: 652, write: 29, paused: 12 });
     const bytes = readFileSync("data/treg/treg_write_actions.json");
     expect(createHash("sha256").update(bytes).digest("hex")).toBe("0570489d74ee86b4abc14e7e66764546cbb0eae924c63d2518823ed179754909");

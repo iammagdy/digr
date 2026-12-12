@@ -31,6 +31,7 @@ import type { WebGateway } from "./webGateway";
 import { runInSandbox, type SandboxResult } from "./sandbox";
 import type { Reviewer } from "./review";
 import { ItemStore, readSnapshot, type StopReason } from "./items/itemStore";
+import { markFenceOf } from "./items/fence";
 import { drainPending, ingestRows } from "./items/ingest";
 import { mirrorLegacyFiles } from "./items/mirror";
 import { codeRunPath, deriveEngineSpecsChecked, type CodeRun } from "./engine/spec";
@@ -95,6 +96,8 @@ export interface RunState {
   finishRefusals: number;
   /** How many times a PLANNING that had real rows in hand was told not to give up for the yield or the price of a source (a limit: the model is never stuck). */
   giveUpRefusals: number;
+  /** DT-20261212-r6-oldpath: true once this planning run has sent back a cannot_serve that tried to refuse for already-disclosed unavailable parts (at most once per mission). */
+  unavailableRefused?: true;
   /** How many times a PLANNING that no source had given a row to was told to reach more sources of the catalog before it gives up (a limit: the model is never stuck). */
   giveUpNoRowsRefusals: number;
   /** How many times a plan was sent back to try the people sources / the phone sources before it settles (a limit: the planner is never stuck). */
@@ -166,7 +169,7 @@ export const countLookupOf = (ctx: Pick<ToolContext, "countProof" | "catalog">):
 export interface ToolContext {
   /** DT-20261205-size-one-pr (D-0468): the proven / confirmed count (null: not proven; company list roots are then never planned or sent). */
   countProof?: CountProof | null;
-  plannerUnderstanding?: GiveUpUnderstandingInput | null;
+  plannerUnderstanding?: (GiveUpUnderstandingInput & { unavailable?: ReadonlyArray<{ what_ar: string; why_ar?: string }> }) | null;
   /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
   sizeAsk?: SizeAsk;
   /**
@@ -185,6 +188,8 @@ export interface ToolContext {
   peopleOfCompanies?: boolean;
   /** The people step the planner understood, with its own title and count (DT-20261118-05): the plan check treats it as a step the customer asked for, whatever the wording. */
   understoodPeople?: UnderstoodPeopleSummary;
+  /** DT-20261212-r6-oldpath (Gate 1 r1 P0-1): the parts the planner confirmed unavailable (its checked disclosure), handed to every plan check of this run (proposal and recovery) before pricing. */
+  disclosedUnavailable?: ReadonlyArray<{ what_ar: string; reason_ar: string }>;
   /** The companies parent step the planner understood (used to preserve scale count/title when recovering from saved evidence). */
   understoodCompanies?: UnderstoodCompaniesSummary;
   /** The Arabic title of the asked people role from the planner (e.g. «مدير»). */
@@ -369,6 +374,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       ...(carriesSeveralItems(ctx.plannerUnderstanding as UnderstoodItemsInput | null | undefined) ? { byItems: true } : {}),
       holdCapPoints: effectiveJobPointsCap(),
       ...(ctx.understoodPeople ? { understoodPeople: ctx.understoodPeople } : {}),
+      ...(ctx.disclosedUnavailable && ctx.disclosedUnavailable.length > 0 ? { confirmedUnavailable: ctx.disclosedUnavailable } : {}),
       ...countLookupOf(ctx),
       ...(ctx.companyOnlyIntent === true ? { companyOnlyIntent: true } : {}),
       ...(planningDecidedNoPeople(ctx) ? { plannerDecidedNoPeople: true } : {}),
@@ -577,7 +583,7 @@ function previewOf(value: unknown): unknown {
  * from a copy in memory or from an object that may have been overwritten. A mission an older worker started (rows in `rows/<stage>.json`, no log) is read from that file.
  */
 export async function countDeliveredRows(store: AgentStore, missionId: string, plan: PricedPlan): Promise<{ delivered: number; perStage: Record<string, number> }> {
-  const snap = await readSnapshot(store, missionId);
+  const snap = await readSnapshot(store, missionId, markFenceOf(plan));
   const perStage: Record<string, number> = {};
   let delivered = 0;
   for (const stage of plan.stages) {
@@ -807,7 +813,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
   let itemsOpening: Promise<ItemStore> | null = null;
   const getItems = (): Promise<ItemStore> => {
     if (ctx.items) return Promise.resolve(ctx.items);
-    itemsOpening ??= ItemStore.open(store, mission.id, { legacyStages: (ctx.plan?.stages ?? []).map((s) => s.key) }).then((i) => (ctx.items = i));
+    itemsOpening ??= ItemStore.open(store, mission.id, { legacyStages: (ctx.plan?.stages ?? []).map((s) => s.key), fence: markFenceOf(ctx.plan) }).then((i) => (ctx.items = i));
     return itemsOpening;
   };
   /** The seen raw rows of the collect streams of THIS run (a later call returns only new rows); the position itself is in the log. */
@@ -1386,6 +1392,15 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           if (withRows.length > 0) {
             state.giveUpRefusals += 1;
             return err("do not end without a plan: you hold real rows from the sources. A dear source, a low share of matching items, few comments per post or an item that is out of the topic is never a reason to refuse: code prices the plan from the measured cost per MATCHING item (a low yield only raises the price) and the card tells the customer the price and the rule; the customer decides. Build the plan from what you sampled: relevance to keep only matching parents, per_parent_rows and expected_rows as the samples show, and target_reason_ar (one sentence, no number) when the sources give fewer than the customer asked. End with cannot_serve only when NO source of the catalog does this job, or every sampled item fails what the stage needs");
+          }
+          const unavailableParts = (ctx.disclosedUnavailable && ctx.disclosedUnavailable.length > 0
+            ? ctx.disclosedUnavailable
+            : ctx.plannerUnderstanding?.unavailable) ?? [];
+          if (!state.unavailableRefused && (ctx.plannerUnderstanding?.steps?.length ?? 0) >= 1 && unavailableParts.length > 0) {
+            state.giveUpRefusals += 1;
+            state.unavailableRefused = true;
+            const listed = unavailableParts.map((p) => `«${p.what_ar}»`).join(", ");
+            return err(`do not end with cannot_serve because of the unavailable parts (${listed}): those parts are already told to the customer on the card as not added, so plan and propose the remaining servable steps`);
           }
         }
         // NO GIVE-UP BEFORE THE CATALOG WAS REALLY ASKED: no sample gave a row, and fewer than three sources of the request's job were reached (a refused or unavailable call reaches nothing): the untried sources are named, a named channel's own listing first

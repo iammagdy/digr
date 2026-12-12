@@ -48,7 +48,16 @@ export interface StageFilter {
   media?: MediaKind;
   /** place: the source itself was asked for the place (its own country or location input, recorded with the measuring call): an item that carries no evidence against it passes. Set by code. */
   by_source?: boolean;
+  /** DT-20261206-card-filter-parity: enforcement level (absent = full for older plans and the compiler). */
+  level?: "full" | "partial";
+  /** language (en with a language field): exclude rows whose language tag is missing/unusable. */
+  require_tag?: true;
+  /** DT-20261209-x-replies fix 1, PRICING ONLY: the binding main gave this reply condition (null: main had no filter), set by code (stageConstraints.ts) only when the mapper's prefixed flag changed it. The edit's yield read uses it (`yieldReadOf`); delivery never reads it. */
+  yield_filter?: StageFilter | null;
 }
+
+/** The filter the edit's yield read applies: the stored pricing binding when compilation recorded one (null: none), else the filter itself. */
+export const yieldReadOf = (f: StageFilter): StageFilter[] => (f.yield_filter === undefined ? [f] : f.yield_filter === null ? [] : [f.yield_filter]);
 
 export type FilterReason = "filter_reply" | "filter_repost" | "filter_language" | "filter_period" | "filter_account" | "filter_place" | "filter_government" | "filter_media";
 export const FILTER_REASONS: ReadonlyArray<FilterReason> = ["filter_reply", "filter_repost", "filter_language", "filter_period", "filter_account", "filter_place", "filter_government", "filter_media"];
@@ -78,11 +87,12 @@ export function parseFilters(input: unknown, label: string): { filters: StageFil
     const kind = raw.kind as FilterKind;
     if (seen.has(kind)) { issues.push(`${label}: filter «${kind}» is given twice`); continue; }
     seen.add(kind);
-    const f: StageFilter = { kind, ...(raw.enabled === false ? { enabled: false } : {}) };
+    const f: StageFilter = { kind, ...(raw.enabled === false ? { enabled: false } : {}), ...(raw.level === "full" || raw.level === "partial" ? { level: raw.level } : {}) };
     if (typeof raw.field === "string" && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(raw.field)) f.field = raw.field;
     if (kind === "language") {
       if (raw.lang !== "ar" && raw.lang !== "en") { issues.push(`${label}: filter «language» needs lang "ar" or "en"`); continue; }
       f.lang = raw.lang;
+      if (raw.require_tag === true) f.require_tag = true;
     }
     if (kind === "period") {
       const days = Number(raw.days);
@@ -141,11 +151,20 @@ export function arabicShare(text: string): number | null {
   return ar + la < 3 ? null : ar / (ar + la);
 }
 
-const langCodeOf = (v: unknown): "ar" | "en" | null => {
+/** Language tags that name no language: undetermined, no linguistic content, several, uncoded, and X's own «q…» tags (media only, hashtags only, cashtags only …). */
+const NOT_A_LANGUAGE = new Set(["und", "zxx", "mul", "mis", "art"]);
+/**
+ * The language a source's language field states. D-0497 (G1 r2 P0 1): AN EXPLICIT OTHER LANGUAGE IS NOT «UNKNOWN»: a well-formed language tag other than Arabic or English
+ * («fr», «fr-FR», «spa») is «other», so an English-only (or Arabic-only) condition rejects it instead of falling back to the script of the text (French is written in Latin letters too).
+ * Null only when the field says nothing usable (empty, a free word, «und», X's «qme»): then the script decides, as before.
+ */
+export const langCodeOf = (v: unknown): "ar" | "en" | "other" | null => {
   const t = normalizeText(String(v ?? ""));
   if (!t) return null;
-  if (t === "ar" || t.startsWith("ar-") || t === "arabic" || t === "عربي" || t === "عربيه") return "ar";
-  if (t === "en" || t.startsWith("en-") || t === "english" || t === "انجليزي" || t === "انجليزيه") return "en";
+  if (t === "ar" || t.startsWith("ar-") || t.startsWith("ar_") || t === "ara" || t === "arabic" || t === "عربي" || t === "عربيه") return "ar";
+  if (t === "en" || t.startsWith("en-") || t.startsWith("en_") || t === "eng" || t === "english" || t === "انجليزي" || t === "انجليزيه") return "en";
+  const tag = /^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})*$/.exec(t);
+  if (tag && !NOT_A_LANGUAGE.has(tag[1]) && !(tag[1].length === 3 && tag[1].startsWith("q"))) return "other";
   return null;
 };
 
@@ -172,6 +191,9 @@ export function governmentUnclear(filters: ReadonlyArray<StageFilter> | undefine
   return f !== undefined && governmentVerdict(mapped, f.fields ?? (f.field ? [f.field] : [])) === "unclear";
 }
 
+/** D-0502 fix 1: a bound field this row does not carry at all (absent, null, empty text). False, 0, «no» are evidence and classify the row. */
+const unclassified = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+
 /** The FIRST enabled filter that rejects a mapped item, as its reason; null when the item passes every enabled filter. */
 export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, mapped: Record<string, unknown>, ctx: FilterContext): FilterReason | null {
   if (!filters || filters.length === 0) return null;
@@ -180,12 +202,15 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
     if (!isEnabled(f)) continue;
     switch (f.kind) {
       case "exclude_replies": {
+        // D-0502 fix 1: A FULL CONDITION THAT CANNOT CLASSIFY THE ROW does not pass it: the bound flag is absent on this row (another recipe's shape, a later page without it) → excluded with the filter's reason, never delivered as compliant or billed. An explicit false/0 IS evidence.
+        if (f.level === "full" && f.field && unclassified(mapped[f.field])) return "filter_reply";
         // the source's flag AND the text itself: a reply the source did not flag (a thread, a mention in front) still starts with the handle it answers
         const isReply = (f.field ? flagIsSet(mapped[f.field]) : false) || startsWithHandle(text);
         if (isReply) return "filter_reply";
         break;
       }
       case "exclude_reposts": {
+        if (f.level === "full" && f.field && unclassified(mapped[f.field])) return "filter_repost";
         const isRepost = f.field ? flagIsSet(mapped[f.field]) : /^\s*RT\s+@/.test(text);
         if (isRepost) return "filter_repost";
         break;
@@ -193,7 +218,10 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
       case "language": {
         const fromField = f.field ? langCodeOf(mapped[f.field]) : null;
         if (fromField) { if (fromField !== f.lang) return "filter_language"; break; }
+        if (f.require_tag === true && f.lang === "en") return "filter_language";
         const share = arabicShare(text);
+        // D-0502 fix 1: a FULL language condition needs language evidence: no usable tag and no letters to read → not delivered as compliant
+        if (share === null && f.level === "full") return "filter_language";
         // a text with no letters of its own (only a link, a mention, an emoji) has no language to reject
         if (share === null) break;
         if (f.lang === "ar" ? share < 0.5 : share > 0.5) return "filter_language";
@@ -272,6 +300,12 @@ const ENTITY_KEY = /(^|_)(website|website_url|url|domain|site|name|company_name|
 const LANG_KEY = /^(lang|language|lang_code|language_code)$/i;
 
 const pick = (keys: ReadonlyArray<string>, re: RegExp): string | null => keys.find((k) => re.test(k)) ?? null;
+/** The prefix the planner's field mapper puts on the key of every EXTRA column it mints (`checkFieldMap` in llmPlanner/planner.ts: `x_${key}`): a reply flag the model maps as an extra («is_reply») reaches the filters as `x_is_reply`. */
+export const EXTRA_KEY_PREFIX = "x_";
+/** DT-20261209-x-replies: the boolean-shaped reply flags only (an «is …» key: the value says yes or no). A prefixed key is read as a flag ONLY when what follows the prefix is one of these; a prefixed id or counter («x_in_reply_to_id», «x_reply_total_cnt», «x_parent_comment_count») is never a flag: a root post's id is null and its reply's is not, so reading it as a flag would drop the whole thread. */
+const BOOLEAN_REPLY_FLAG_KEY = /^(is_?reply|isreply|is_comment_reply)$/i;
+/** Like `pick`, and (when `prefixed` is on) a key that carries the mapper's extra prefix is also read WITHOUT it, but only when the rest is a boolean-shaped reply flag. The exact key always wins. */
+const pickReplyFlag = (keys: ReadonlyArray<string>, prefixed: boolean): string | null => pick(keys, REPLY_FLAG_KEY) ?? (prefixed ? keys.find((k) => k.startsWith(EXTRA_KEY_PREFIX) && BOOLEAN_REPLY_FLAG_KEY.test(k.slice(EXTRA_KEY_PREFIX.length))) ?? null : null);
 
 export interface FilterFields { text: string | null; date: string | null; account: string | null; /** Every mapped field that names the author (handle and display names). */ accountFields: string[]; place: string | null; /** Every mapped field that can carry evidence of a place: a location text, a website, a phone. */ placeFields: string[]; replyFlag: string | null; repostFlag: string | null; lang: string | null; /** Every mapped field that can say what a company is: its website, name, description, type. */ entityFields: string[]; /** Every mapped field that can prove a video or an image (a video field, a type field, a link). */ mediaFields: Record<MediaKind, string[]> }
 
@@ -279,7 +313,7 @@ export interface FilterFields { text: string | null; date: string | null; accoun
  * The mapped fields the checks can read, found by CODE from what the mapping really gives (the keys of the mapped items, the stage's columns, the relevance rule's text columns). Never the model's guess.
  * `mappedKeys` is the union of the keys of the items of the measured page (the proof's rows); with none, the columns' keys stand in.
  */
-export function findFilterFields(input: { mappedKeys: ReadonlyArray<string>; columnKeys: ReadonlyArray<string>; textColumns?: ReadonlyArray<string>; columnTitles?: Readonly<Record<string, string>> }): FilterFields {
+export function findFilterFields(input: { mappedKeys: ReadonlyArray<string>; columnKeys: ReadonlyArray<string>; textColumns?: ReadonlyArray<string>; columnTitles?: Readonly<Record<string, string>>; /** DT-20261209-x-replies: OPT-IN, used only by the model-first recipe mapper (`mappedFieldsOf`): also read the mapper's `x_`-prefixed boolean reply flag. Off for every other caller (the legacy validator, the engine-spec refit): their result, and the price measured from it, is unchanged. */ prefixedReplyFlag?: boolean }): FilterFields {
   const keys = [...new Set([...input.mappedKeys, ...input.columnKeys])];
   const titleOf = (k: string) => input.columnTitles?.[k] ?? "";
   const byTitle = (re: RegExp): string | null => keys.find((k) => re.test(titleOf(k))) ?? null;
@@ -290,7 +324,7 @@ export function findFilterFields(input: { mappedKeys: ReadonlyArray<string>; col
     accountFields: [...new Set([...keys.filter((k) => ACCOUNT_KEY.test(k) || AUTHOR_NAME_KEY.test(k)), ...keys.filter((k) => /^(?:القناة|الحساب|الصفحة|الناشر|المصدر|الكاتب|اسم المستخدم)$/.test(titleOf(k)))])],
     place: pick(keys, PLACE_KEY) ?? byTitle(/مكان|موقع|مدينة|دولة|عنوان/),
     placeFields: [...new Set([...keys.filter((k) => isPlaceEvidenceKey(k)), ...keys.filter((k) => /مكان|موقع|مدينة|دولة|عنوان|بلد/.test(titleOf(k)))])],
-    replyFlag: pick(keys, REPLY_FLAG_KEY) ?? byTitle(/هل هي رد|هل هو رد/),
+    replyFlag: pickReplyFlag(keys, input.prefixedReplyFlag === true) ?? byTitle(/هل هي رد|هل هو رد/),
     repostFlag: pick(keys, REPOST_FLAG_KEY),
     lang: pick(keys, LANG_KEY),
     mediaFields: { video: mediaFieldsOf([...keys, ...keys.filter((k) => /فيديو|ريل|مقطع/.test(titleOf(k)))], "video"), image: mediaFieldsOf(keys, "image") },
@@ -461,12 +495,13 @@ export const kindsPromisedBy = (text: string): FilterKind[] => PROMISE_RULES.fil
  * that no shown line promises gets its own sentence, built by code. So every promise on the card is backed by a switched-on check, whatever wording the model used, and nothing is said twice.
  */
 export function assumptionLinesShown(modelLines: ReadonlyArray<string>, filters: ReadonlyArray<StageFilter>): string[] {
-  const on = new Set(filters.filter(isEnabled).map((f) => f.kind));
+  const fullOn = filters.filter((f) => isEnabled(f) && f.level !== "partial");
+  const on = new Set(fullOn.map((f) => f.kind));
   const shown = modelLines.filter((line) => kindsPromisedBy(line).every((k) => on.has(k)));
   const covered = new Set(shown.flatMap(kindsPromisedBy));
   // a line that only says «من حسابات محددة» does not name them: the card always names the sources the customer named
   const namesAll = (f: StageFilter): boolean => (f.values ?? []).every((v) => shown.some((line) => normalizeText(line).includes(normalizeText(v))));
-  const added = [...new Set(filters.filter(isEnabled).filter((f) => !covered.has(f.kind) || (f.kind === "account" && !namesAll(f))).map(filterLineAr))];
+  const added = [...new Set(fullOn.filter((f) => !covered.has(f.kind) || (f.kind === "account" && !namesAll(f))).map(filterLineAr))];
   return [...shown, ...added];
 }
 

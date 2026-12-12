@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import type { PricedPlan } from "../src/lib/agentMission/plan";
 
 /** A plan the way the site stores it (stages with readable columns, kinds, helper stages); the files are built from it and the saved rows. */

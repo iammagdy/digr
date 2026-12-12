@@ -5,6 +5,7 @@ import { sendMissionNotice } from "@/lib/server/missionNotify";
 import { resolveMissionViewer, safeMissionId } from "@/lib/server/missionViewer";
 import { getLiveProviderGateStatusFromSettings } from "@/lib/server/providerGate";
 import { getBusyState } from "@/lib/server/busyState";
+import { llmCapAllowsApproval, SPEND_CAP_REASON_AR } from "@/lib/agentMission/llmCapGate";
 import { countActiveJobs, evaluateConcurrentJobs } from "@/lib/server/concurrentJobs";
 import { askCardForCustomer, askEditForCustomer, stage2FlagForMission } from "@/lib/agentMission/stage2/askEditAction";
 import { methodologyMissionById } from "@/lib/agentMission/methodology/missions";
@@ -56,6 +57,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const r = await approveForCustomer(client, {
       id, userId: viewer.userId, isGuest: viewer.isGuest, emailVerified: viewer.emailVerified, approvalVersion: body.approvalVersion,
       precheck: async () => {
+        // DT-20261206-unified-llm-cap (D-0492): the daily model cap first, before the wallet and any top-up prompt (approveMissionOnce asks it again before the money call)
+        if (!(await llmCapAllowsApproval(client))) return { ok: false, status: 503, error: SPEND_CAP_REASON_AR };
         const gate = await getLiveProviderGateStatusFromSettings(client);
         if (!gate.isReady) return { ok: false, status: 503, error: gate.messageAr };
         const busy = await getBusyState(client);

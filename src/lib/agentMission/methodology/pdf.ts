@@ -65,49 +65,58 @@ function wrap(doc: PDFKit.PDFDocument, text: string, width: number): string[] {
   return lines;
 }
 
+/** The page the drawing ran past (a fit attempt that does not fit throws it; the last attempt never throws, it stops drawing). */
+class OnePageOverflow extends Error {}
+/** The size of everything drawn in this attempt (1 = the full size); the renderer lowers it until the document fits ONE page. */
+let SCALE = 1;
+const px = (n: number): number => n * SCALE;
+
 class Cursor {
   y = PAGE.margin;
-  constructor(readonly doc: PDFKit.PDFDocument) {}
-  /** Starts a new page when `height` does not fit in what is left of this one. */
-  ensure(height: number): void {
-    if (this.y + height > BOTTOM) { this.doc.addPage(); this.y = PAGE.margin; }
+  full = false;
+  constructor(readonly doc: PDFKit.PDFDocument, readonly strict: boolean) {}
+  /** True when `height` fits in what is left of THE page. The document is one page (D-0485 item 5): it never adds a second. A non-final attempt that does not fit throws; the final one stops drawing (the caps of document.ts keep it from getting there). */
+  ensure(height: number): boolean {
+    if (this.full) return false;
+    if (this.y + height > BOTTOM) { if (!this.strict) throw new OnePageOverflow(); this.full = true; return false; }
+    return true;
   }
 }
 
 function paragraph(c: Cursor, text: string, opts: { size: number; bold?: boolean; color?: string; x1?: number; gap?: number }): void {
   const { doc } = c;
-  doc.font(opts.bold ? "ArabicBold" : "ArabicRegular").fontSize(opts.size).fillColor(opts.color ?? INK);
+  doc.font(opts.bold ? "ArabicBold" : "ArabicRegular").fontSize(px(opts.size)).fillColor(opts.color ?? INK);
   const x1 = opts.x1 ?? X1;
-  const lineHeight = opts.size * 1.75;
+  const lineHeight = px(opts.size) * 1.75;
   for (const line of wrap(doc, text, x1 - X0)) {
-    c.ensure(lineHeight);
+    if (!c.ensure(lineHeight)) return;
     put(doc, line, X0, x1, c.y, "right");
     c.y += lineHeight;
   }
-  c.y += opts.gap ?? 3;
+  c.y += px(opts.gap ?? 3);
 }
 
 function bullet(c: Cursor, text: string): void {
   const { doc } = c;
-  const size = 10.5;
+  const size = px(10.5);
   doc.font("ArabicRegular").fontSize(size).fillColor(INK);
   const x1 = X1 - 14;
   const lineHeight = size * 1.75;
   const lines = wrap(doc, text, x1 - X0);
-  c.ensure(lineHeight);
+  if (!c.ensure(lineHeight)) return;
   doc.circle(X1 - 4, c.y + lineHeight / 2 - 1, 1.8).fill(GOLD);
   doc.fillColor(INK);
   for (const line of lines) {
-    c.ensure(lineHeight);
+    if (!c.ensure(lineHeight)) return;
     put(doc, line, X0, x1, c.y, "right");
     c.y += lineHeight;
   }
-  c.y += 2;
+  c.y += px(2);
 }
 
 function table(c: Cursor, head: string[], rows: string[][]): void {
   const { doc } = c;
-  const size = 9.5;
+  const size = px(9.5);
   const cols = head.length;
   // the first column (the stage) takes more room; the others share the rest
   const first = cols > 2 ? CONTENT_WIDTH * 0.3 : CONTENT_WIDTH / cols;
@@ -120,7 +129,7 @@ function table(c: Cursor, head: string[], rows: string[][]): void {
     const wrapped = cells.map((t, i) => cellLines(t, i));
     const lineHeight = size * 1.7;
     const height = Math.max(1, ...wrapped.map((w) => w.length)) * lineHeight + 8;
-    c.ensure(height);
+    if (!c.ensure(height)) return;
     wrapped.forEach((lines, i) => {
       const x1 = xRight(i);
       const x0 = x1 - widths[i];
@@ -133,7 +142,7 @@ function table(c: Cursor, head: string[], rows: string[][]): void {
   };
   draw(head, { bold: true, fill: NAVY, color: "#FFFFFF" });
   rows.forEach((r, k) => draw(head.map((_, i) => r[i] ?? ""), { bold: false, fill: k % 2 ? NAVY_LIGHT : null, color: INK }));
-  c.y += 8;
+  c.y += px(8);
 }
 
 function block(c: Cursor, b: DocBlock): void {
@@ -143,8 +152,10 @@ function block(c: Cursor, b: DocBlock): void {
   else table(c, b.head, b.rows);
 }
 
-/** The document as a PDF (the bytes). `compress: false` is for tests, which read the text back out of the file. */
-export function renderMethodologyPdf(document: MethodologyDocument, options: { compress?: boolean } = {}): Promise<Buffer> {
+/** The sizes tried, largest first: the first that fits ONE page is the one drawn. The last never throws (document.ts caps keep it from being needed). */
+const FIT_SCALES: ReadonlyArray<number> = [1, 0.93, 0.86, 0.8, 0.74];
+
+function drawOnce(document: MethodologyDocument, scale: number, strict: boolean, options: { compress?: boolean }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const regular = getRegularFontBuffer();
     const bold = getBoldFontBuffer();
@@ -162,28 +173,43 @@ export function renderMethodologyPdf(document: MethodologyDocument, options: { c
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
     try {
-      // the title band
+      SCALE = scale;
+      // the title band: Diger's navy and gold, the brand name at the right, the title and the request in the middle
       doc.rect(0, 0, PAGE.width, 92).fill(NAVY);
+      doc.font("ArabicBold").fontSize(12).fillColor(GOLD);
+      put(doc, document.brand, X0, X1, 12, "right");
       doc.font("ArabicBold").fontSize(20).fillColor("#FFFFFF");
-      put(doc, document.title, X0, X1, 24, "center");
+      put(doc, document.title, X0, X1, 28, "center");
       doc.font("ArabicRegular").fontSize(11).fillColor("#CBD5E1");
       const subtitleLines = wrap(doc, document.subtitle, CONTENT_WIDTH).slice(0, 2);
-      subtitleLines.forEach((line, i) => put(doc, line, X0, X1, 54 + i * 18, "center"));
+      subtitleLines.forEach((line, i) => put(doc, line, X0, X1, 58 + i * 16, "center"));
       doc.rect(0, 92, PAGE.width, 3).fill(GOLD);
-      const c = new Cursor(doc);
-      c.y = 116;
+      const c = new Cursor(doc, strict);
+      c.y = 112;
       for (const section of document.sections) {
-        c.ensure(60);
+        if (!c.ensure(px(60))) break;
         paragraph(c, section.heading, { size: 14, bold: true, color: NAVY, gap: 0 });
         doc.moveTo(X0, c.y).lineTo(X1, c.y).lineWidth(1).stroke(GOLD);
-        c.y += 8;
+        c.y += px(8);
         for (const b of section.blocks) block(c, b);
-        c.y += 8;
+        c.y += px(8);
       }
       void GREY;
       doc.end();
     } catch (e) {
+      doc.end();
       reject(e);
+    } finally {
+      SCALE = 1;
     }
   });
+}
+
+/** The document as ONE PDF page (the bytes): drawn at the largest size at which it fits. `compress: false` is for tests, which read the text back out of the file. */
+export async function renderMethodologyPdf(document: MethodologyDocument, options: { compress?: boolean } = {}): Promise<Buffer> {
+  for (let i = 0; i < FIT_SCALES.length; i += 1) {
+    const last = i === FIT_SCALES.length - 1;
+    try { return await drawOnce(document, FIT_SCALES[i], last, options); } catch (e) { if (!(e instanceof OnePageOverflow) || last) throw e; }
+  }
+  throw new Error("unreachable");
 }

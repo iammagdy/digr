@@ -3,7 +3,7 @@ import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { ItemStore } from "../agent/src/items/itemStore";
 import { advanceMissionDelivery } from "../agent/src/missionSettlement";
 import { runExecution, type RunnerDeps } from "../agent/src/runMission";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { approveMission, PLAN_CHANGED_AR } from "../src/lib/agentMission/lifecycle";
 import { planEndpointIds, planUsesWithdrawnEndpoint } from "../src/lib/agentMission/catalogPriceGuard";
 import { stagePriceInputs, type PricedPlan, type PricedStage } from "../src/lib/agentMission/plan";

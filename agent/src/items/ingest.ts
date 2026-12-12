@@ -14,7 +14,8 @@ import { namedSourceOf, SOURCE_KEY } from "../../../src/lib/agentMission/namedSo
 import { looksLikeDateColumn, parseMoment } from "../../../src/lib/agentMission/dateCells";
 import { APPROX_DATES_KEY, DATE_UNREAD_KEY, approxColumnsOf, approxDayOf, approxDayOfMs, derivedRelativeDay, parseRelativeAge } from "../../../src/lib/agentMission/relativeDates";
 import { CHILD_RAW_FILTER_KINDS, filterVerdict, governmentUnclear, isEnabled } from "../../../src/lib/agentMission/filters";
-import { MARKS_KEY, markVerdict } from "../../../src/lib/agentMission/rawMarks";
+import { RAW_CHILD_ENFORCED_KINDS, RAW_ROOT_ENFORCED_KINDS } from "../../../src/lib/agentMission/enforcement";
+import { MARK_FILTER_KINDS, MARKS_KEY, markExclusion, markVerdict, marksExclusion } from "../../../src/lib/agentMission/rawMarks";
 import type { MissionEventInput } from "../types";
 import { formatJudgeRowText, type Reviewer } from "../review";
 import type { ItemReason, ItemStore, Op, Row, StageCounts } from "./itemStore";
@@ -349,7 +350,22 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       }
     }
     // RAW DELIVERY: what is true of the row is written on it as marks (reply, repost, language, period, named source); nothing is removed for it (rawMarks.ts)
-    if (rawMode && !isChild) row[MARKS_KEY] = markVerdict(stage.filters, raw, { textKey: textKeyOf(stage, Object.keys(raw)), now, ...(quota?.defaultSource ? { listing: true } : {}) });
+    if (rawMode && !isChild) {
+      const markCtx = { textKey: textKeyOf(stage, Object.keys(raw)), now, ...(quota?.defaultSource ? { listing: true } : {}) };
+      const marks = markVerdict(stage.filters, raw, markCtx);
+      // D-0485 item 4: A MARK THE CUSTOMER'S CONDITION EXCLUDES IS A FILTER: the row is not delivered and not counted (kept with its reason), so the file holds data only and its count is its rows
+      const markWhy = markExclusion(stage.filters, raw, { ...markCtx, cairoDays: true }) ?? marksExclusion(stage.filters, marks);
+      if (markWhy) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: markWhy, row }); continue; }
+      const rootOn = (stage.filters ?? []).filter((f) => isEnabled(f) && RAW_ROOT_ENFORCED_KINDS.includes(f.kind) && !MARK_FILTER_KINDS.includes(f.kind));
+      const rootWhy = rootOn.length > 0 ? filterVerdict(rootOn, raw, { textKey: markCtx.textKey, now, cairoDays: true }) : null;
+      if (rootWhy) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: rootWhy, row }); continue; }
+      row[MARKS_KEY] = marks;
+    }
+    if (rawMode && isChild) {
+      const childOn = (stage.filters ?? []).filter((f) => isEnabled(f) && RAW_CHILD_ENFORCED_KINDS.includes(f.kind));
+      const childWhy = childOn.length > 0 ? filterVerdict(childOn, raw, { textKey: textKeyOf(stage, Object.keys(raw)), now, cairoDays: true }) : null;
+      if (childWhy) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: childWhy, row }); continue; }
+    }
     // A DATE THE SOURCE GIVES ONLY AS A RELATIVE TIME («قبل ٤ أيام», «4 days ago») is written as the approximate day it stands for (from the moment the item was read) and the item is marked, so the file says the date is approximate (relativeDates.ts)
     const approxColumns: string[] = [];
     const unreadColumns: string[] = [];

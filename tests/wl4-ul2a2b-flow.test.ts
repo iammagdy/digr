@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { ChatHandler } from "../src/functions/shared/chatHandler";
+import { METHODOLOGY_PURCHASE_CLOSED_AR, setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
 import { clearBriefCacheForTesting } from "../src/functions/shared/briefManager";
 import { chatModelName, setChatModelForTesting, type ChatModelCall, type ChatModelInput } from "../src/lib/agentMission/chatModel";
 import { deterministicShapeSpec, fileEditAnswerAr, unsupportedFileEdit, validateFileSpec, type DatasetColumn } from "../src/lib/fileSpec";
@@ -372,5 +373,49 @@ describe("the turn is read once", () => {
       await w.ask(text);
       expect(w.calls.length, text).toBe(expected);
     }
+  });
+});
+
+describe("DT-20261206-launch-safety-1 (D-0493 / HoCR G2 r1 A3-1): file-shaping writer enforces closed methodology before storage and return", () => {
+  it("must-pass: shaping reply offering the methodology PDF for 50 points persists and returns METHODOLOGY_PURCHASE_CLOSED_AR (no mission/job/quote/ledger change)", async () => {
+    setMethodologyPurchaseOpenForTests(null);
+    const w = world({
+      decide: () => ({ type: "other", file_turn: "shape" }),
+      shape: { kind: "answer", answerAr: "يمكنك شراء ملف المنهجية مقابل ٥٠ نقطة." },
+    });
+    const beforeLedger = JSON.stringify(w.db.rows("credit_ledger"));
+    const r = await w.ask("رتبهم زي ما تحب، وهل في ملف تاني مقابل ٥٠ نقطة");
+    expect(r.contentAr).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    const storedAssistant = w.db.rows("messages").filter((m: any) => m.role === "assistant").pop();
+    expect(storedAssistant?.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    expect(JSON.stringify(w.db.rows("credit_ledger"))).toBe(beforeLedger);
+    w.nothingStarted();
+  });
+  it("must-pass (D-0495 / HoCR G2 r2): mixed shaping reply (closure + paid offer) resolves to exact METHODOLOGY_PURCHASE_CLOSED_AR even when closure is present", async () => {
+    setMethodologyPurchaseOpenForTests(null);
+    const w = world({
+      decide: () => ({ type: "other", file_turn: "shape" }),
+      shape: { kind: "answer", answerAr: `${METHODOLOGY_PURCHASE_CLOSED_AR} يمكنك شراء ملف المنهجية مقابل ٥٠ نقطة.` },
+    });
+    const beforeLedger = JSON.stringify(w.db.rows("credit_ledger"));
+    const r = await w.ask("رتبهم زي ما تحب، وهل في ملف تاني مقابل ٥٠ نقطة");
+    expect(r.contentAr).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    const storedAssistant = w.db.rows("messages").filter((m: any) => m.role === "assistant").pop();
+    expect(storedAssistant?.content_ar).toBe(METHODOLOGY_PURCHASE_CLOSED_AR);
+    expect(JSON.stringify(w.db.rows("credit_ledger"))).toBe(beforeLedger);
+    w.nothingStarted();
+  });
+  it("counter: an ordinary shaping answer with no methodology offer is returned and stored byte-identical", async () => {
+    setMethodologyPurchaseOpenForTests(null);
+    const ordinaryAnswer = "البيانات مرتبة حسب الشركة في الملف الحالي.";
+    const w = world({
+      decide: () => ({ type: "other", file_turn: "shape" }),
+      shape: { kind: "answer", answerAr: ordinaryAnswer },
+    });
+    const r = await w.ask("رتبهم زي ما تحب");
+    expect(r.contentAr).toBe(ordinaryAnswer);
+    const storedAssistant = w.db.rows("messages").filter((m: any) => m.role === "assistant").pop();
+    expect(storedAssistant?.content_ar).toBe(ordinaryAnswer);
+    w.nothingStarted();
   });
 });

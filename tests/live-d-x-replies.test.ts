@@ -10,7 +10,7 @@ import { runInSandbox } from "../agent/src/sandbox";
 import { redesignStagesOf } from "../agent/src/redesign";
 import { planByCompiler } from "../agent/src/compiled";
 import { RAW_PATH, type Gateway } from "../agent/src/gateway";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { buildShapeDigest } from "../src/lib/modelPlanner/digest";
 import { buildAsk } from "../src/lib/agentMission/foundation/ask";
 import { chooseCard, compilePlan, parentInputs } from "../src/lib/agentMission/foundation/compilePlan";
@@ -276,6 +276,6 @@ describe("D5: the file keeps the tweets and their replies apart (a tweet is not 
     expect(head.join("|")).toMatch(/لغة النص/);
     expect(head.join("|")).not.toMatch(/نوع التعليق|معرّف التعليق الأصلي/);
     const tweetsSheet = wb.worksheets.find((w) => w.rowCount === tweets.length + 1 && w !== repliesSheet && /تغريد/.test(w.name))!;
-    expect((tweetsSheet.getRow(1).values as unknown[]).map((v) => String(v ?? "")).join("|")).toMatch(/رد أم أصلي/);
+    expect((tweetsSheet.getRow(1).values as unknown[]).map((v) => String(v ?? "")).join("|")).not.toMatch(/رد أم أصلي|إعادة نشر|ضمن الفترة المطلوبة/); // CHANGED (D-0485): the marks are no columns of the file
   });
 });

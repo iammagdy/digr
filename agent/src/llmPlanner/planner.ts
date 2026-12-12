@@ -1,10 +1,11 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
+import { askedNotCarried, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
 import { knownColumnTitleAr } from "../../../src/lib/agentMission/taskContracts";
 import { unitCost } from "../../../src/lib/modelPlanner/pricing";
-import { endpointCostUsd, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
+import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
 import { buildShapeDigest, digestValue } from "../../../src/lib/modelPlanner/digest";
@@ -27,11 +28,16 @@ import { PLATFORM_AR } from "../../../src/lib/agentMission/platformLabels";
 export { PLATFORM_AR };
 import { COMPANIES_LABEL_AR, isPeopleNoun, isPeopleOfCompanyStep, peopleOfCompaniesAskOf, type PeopleOfCompaniesAsk } from "../../../src/lib/agentMission/childSources";
 import { ownTitleWords, sameNounStem } from "../../../src/lib/agentMission/quantity";
+import { runnableRecipesOf } from "../../../src/lib/agentMission/enforcement";
+import type { FilterKind } from "../../../src/lib/agentMission/filters";
+import { applyGapNotes } from "../../../src/lib/agentMission/gapLines";
+import { compileStageConstraints, type StageConstraint } from "../../../src/lib/agentMission/stageConstraints";
+import type { Gap } from "../../../src/lib/agentMission/toolInput";
 import { countAr, itemNounOf, itemNounFromCapability, coerceItemNoun, GENERIC_ITEM_NOUN, itemNounStored, unitNounBySingular } from "../../../src/lib/agentMission/itemNoun";
 import { countSupportedByMessage, countWrittenIn, isCountOfOtherNoun, isSingularPerParentCitation, tokensOf, wordNumbersIn, writtenElsewhere } from "../../../src/lib/agentMission/numberWords";
 import { effectiveChargeUsd } from "../asyncTreg";
 import { sendableFilter, canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
-import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, capabilityOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
+import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, capabilityOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, sitePagesHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
 import { validateInputShape } from "../tools";
 import { buildScoutSchema, DECIDE_IT_AR_EN, UNDERSTAND_SCHEMA_NO_ASK, FIELD_MAP_SCHEMA, FIELD_MAP_SYSTEM, FIELD_MAP_TOOL, SCOUT_SCHEMA, SCOUT_SYSTEM, SCOUT_TOOL, CONDITIONS_SYSTEM, CONDITIONS_TOOL, conditionsSchema, TOOL_CHOICE_SCHEMA, TOOL_CHOICE_SCHEMA_FUNDED, TOOL_CHOICE_SYSTEM, TOOL_CHOICE_SYSTEM_FUNDED, TOOL_CHOICE_TOOL, UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM, UNDERSTAND_TOOL } from "./prompts";
 import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../../src/lib/agentMission/refusal";
@@ -112,6 +118,8 @@ export interface PriorScoutStepSnapshot {
   mapCode: string;
   columns: PlanColumn[];
   carryKeys: string[];
+  /** D-0522 (v3): the trusted place keys of the recipe (absent on a snapshot an older worker wrote: no trusted place). */
+  placeKeys?: string[];
   found: number;
   requested: number;
   acceptedIds: string[];
@@ -163,20 +171,20 @@ export interface UnderstoodStep {
   key: string; title_ar: string; /** The singular unit word the planning model wrote for ONE row of this step, in the answer of its tool choice (a noun of the closed table); absent until the tool is chosen, and when the model wrote none or one outside the table. */ unit_noun?: string | null; platform: string; capability: string; parent: string | null; deliver: boolean;
   count: { total: number | null; per_parent: number | null; all: boolean };
   source: { kind: string; value: string } | null; topic: string | null; search_terms: string[]; period: { from: string; to: string } | null;
-  language?: string | null; country?: string | null; order?: "newest" | "top" | null; fields_wanted?: string[];
+  language?: "ar" | "en" | "other" | null; country?: string | null; exclude?: Array<"replies" | "reposts">; order?: "newest" | "top" | null; fields_wanted?: string[];
   entity?: string | null;
 }
 export interface Understanding {
   /** How many of the first `assumptions_ar` lines the MODEL wrote (code appends its own after them): the card audit drops only those on an outage. Absent: all of them. */ modelAssumptionsN?: number;
-  decision: "plan" | "ask" | "cannot"; understanding_ar: string; /** the essential inputs an «ask» says are missing (DT-20261119-03); only the valid kinds */ missing?: string[]; question_ar?: string; options_ar?: string[]; cannot_ar?: string; assumptions_ar?: string[]; no_repeat?: boolean; /** the customer's answer to a question about what the search found accepted what exists */ accepts_available?: boolean; /** the required answer: the people of the companies were asked (DT-20261118-08); present only when asked */ people_of_companies?: PeopleOfCompaniesAsk; /** the companies' count the customer's own words support, set by code (withCheckedCompaniesCount); never the model's total */ companies_count?: number; steps: UnderstoodStep[];
+  decision: "plan" | "ask" | "cannot"; understanding_ar: string; /** the essential inputs an «ask» says are missing (DT-20261119-03); only the valid kinds */ missing?: string[]; question_ar?: string; options_ar?: string[]; cannot_ar?: string; /** DT-20261209-partial-delivery (D-0523): the parts the model says the index cannot serve, beside the steps it can (decision plan only; absent = none) */ unavailable?: Array<{ what_ar: string; why_ar: string }>; assumptions_ar?: string[]; no_repeat?: boolean; /** the customer's answer to a question about what the search found accepted what exists */ accepts_available?: boolean; /** the required answer: the people of the companies were asked (DT-20261118-08); present only when asked */ people_of_companies?: PeopleOfCompaniesAsk; /** the companies' count the customer's own words support, set by code (withCheckedCompaniesCount); never the model's total */ companies_count?: number; steps: UnderstoodStep[];
   /** DT-20261205-size-one-pr: the model's reading of the companies count (S1 schema); its value and quote only ever AGREE with code's evidence, they never prove a count alone */ company_ask?: { value: number; quote: string; size_text: string };
   /** DT-20261205-size-one-pr (D-0468): set by the count gate only: the companies count (and people per company) proven by evidence or confirmed by the customer */ count_gate?: { by: "evidence" | "confirmed"; companies: number; per_company?: number };
 }
 
 export type LlmPlanResult =
-  | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule; /** D-0308 R1: the held values offered on the card */ fundedOffer?: FundedOffer }
+  | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule; /** D-0308 R1: the held values offered on the card */ fundedOffer?: FundedOffer; /** DT-20261212-r6-oldpath: checked unavailable lines carried for downstream consumers */ disclosed_unavailable?: Array<{ what_ar: string; reason_ar: string }> }
   | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** DT-20261205-size-one-pr: a count question (code-built) */ countAsk?: CountAsk; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer }
-  | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason; /** the conditions the funded tool choice mapped before it handed over */ requestedConditions?: FundedCondition[] };
+  | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason; /** the conditions the funded tool choice mapped before it handed over */ requestedConditions?: FundedCondition[]; /** DT-20261212-r6-oldpath: checked unavailable lines handed over to the old path */ disclosed_unavailable?: Array<{ what_ar: string; reason_ar: string }> };
 
 /** Why the funded company route was not taken; every hand-over with an active manifest carries one. */
 export type FundedSkipReason = "no_probe" | "not_single_delivered_step" | "people_asked" | "no_serving_row" | "no_valid_option" | "model_cannot"
@@ -229,7 +237,9 @@ import { impersonalAr } from "../../../src/lib/agentMission/roles";
 import { foldArabicIndicDigits, foldSeparatorMarks, isArabicComma, trimEdges } from "../../../src/lib/arabicNormalize";
 import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
 import { knownItemNoun } from "../../../src/lib/agentMission/itemNoun";
+import { withTrustedPlace } from "./placeBinding";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../../../src/lib/agentMission/quantity";
+import { JOB_PLANNER_GRACE_MS, jobConfigOf, jobDeadlineMsOf, oneShotNoteAr, oneShotSizeOfEndpoint, sealJobCopies, sealJobSize } from "../../../src/lib/treg/asyncJobs";
 export { impersonalAr };
 
 /** What the card says in place of the name of a source the customer did not write (DT-20261118-09 S2: «خرائط جوجل», «لينكدإن» reached the card of a customer who had named no source). */
@@ -269,6 +279,15 @@ const filled = (v: unknown): boolean => v !== null && v !== undefined && v !== "
 
 /** Maximum time (ms) a single planning probe call may wait before timing out and moving to the next catalog route (Root Cause C, CTO Amendment 2: 30s). */
 export const PLANNER_PROBE_TIMEOUT_MS = 30_000;
+
+/**
+ * DT-20261208-crawl4ai-fix Gate 2 P0-3: how long the planner waits for ONE sample of this source. A job-only source (catalog `async_config.job_only`) is waited for under its bounded job contract: the job's one
+ * deadline for the submit and every poll, plus the gateway's grace. Every other source keeps the ordinary limit (PLANNER_PROBE_TIMEOUT_MS, or the caller's override).
+ */
+export function probeTimeoutMsOf(endpoint: Pick<CatalogEndpoint, "async_config">, override?: number): number {
+  const cfg = jobConfigOf(endpoint);
+  return cfg ? jobDeadlineMsOf(cfg) + JOB_PLANNER_GRACE_MS : override ?? PLANNER_PROBE_TIMEOUT_MS;
+}
 
 async function callProbeWithTimeout(
   probe: LlmPlannerDeps["probe"],
@@ -360,6 +379,32 @@ export function askIsEarned(
   const standing = u.people_of_companies?.asked === true ? kinds.filter((k) => k === "place") : kinds;
   return standing.length > 0;
 }
+/** DT-20261209-partial-delivery (D-0523): what the model said the index cannot serve, read tolerantly (absent or malformed = none; at most 4; an entry with neither text is dropped). */
+export function unavailablePartsOf(v: unknown): Array<{ what_ar: string; why_ar: string }> {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((p) => (isObj(p) && (str(p.what_ar) !== "" || str(p.why_ar) !== "") ? [{ what_ar: str(p.what_ar), why_ar: str(p.why_ar) }] : [])).slice(0, 4);
+}
+/** The words shown when the model's own cannot be shown as written (a Latin word, a handle, a link): the part is still told, never silently dropped. */
+export const UNAVAILABLE_WHAT_FALLBACK_AR = "جزء من طلبك";
+export const UNAVAILABLE_WHY_FALLBACK_AR = "لا يتوفر لدينا مصدر يعطيه الآن";
+/** The unavailable parts as the card's own «not added» lines (plan.unserved_steps): shown BEFORE the customer approves, never priced (they carry no stage). */
+export function unavailableDisclosure(u: Pick<Understanding, "unavailable">, said: ReadonlyArray<string>): Array<{ what_ar: string; reason_ar: string }> {
+  const out: Array<{ what_ar: string; reason_ar: string }> = [];
+  for (const p of u.unavailable ?? []) {
+    const what_ar = customerSafe(p.what_ar, 120, said) ?? UNAVAILABLE_WHAT_FALLBACK_AR;
+    if (out.some((x) => x.what_ar === what_ar)) continue;
+    out.push({ what_ar, reason_ar: customerSafe(p.why_ar, 200, said) ?? UNAVAILABLE_WHY_FALLBACK_AR });
+  }
+  return out;
+}
+
+/** PR #797 fix 1/1 (D-0257): when NO step delivered anything and the model itself said part of the request is unavailable, the customer is told THAT (the part and the model's own reason, shown only if safe, else the fixed words), not the generic «no results now» of a step the customer never asked to receive. Reads only the schema field `unavailable`; with none, the generic reason is returned unchanged. */
+export function noServedReasonAr(u: Pick<Understanding, "unavailable">, said: ReadonlyArray<string>, generic: string): string {
+  const told = unavailableDisclosure(u, said);
+  if (told.length === 0) return generic;
+  return told.map((x) => `«${x.what_ar}»: ${x.reason_ar.replace(/[\p{Po}\s]+$/u, "")}`).join("؛ ") + ".";
+}
+
 /** What code checks in the model's understanding: catalog names, keys, parents, numbers. The error text goes back to the model once. */
 export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: AccountAccess | null, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): { ok: true; value: Understanding } | { ok: false; error: string } {
   if (!isObj(u)) return { ok: false, error: "the answer is not an object" };
@@ -392,18 +437,24 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
     const c = isObj(s.count) ? s.count : {};
     const src = isObj(s.source) && str(s.source.value) ? { kind: str(s.source.kind) || "account", value: str(s.source.value) } : null;
     const per = isObj(s.period) && /^\d{4}-\d{2}-\d{2}$/.test(str(s.period.from)) && /^\d{4}-\d{2}-\d{2}$/.test(str(s.period.to)) ? { from: str(s.period.from), to: str(s.period.to) } : null;
+    const langRaw = str(s.language).toLowerCase();
+    const language: "ar" | "en" | "other" | null = langRaw === "ar" || langRaw === "en" || langRaw === "other" ? langRaw : null;
+    const exclude = Array.isArray(s.exclude)
+      ? [...new Set(s.exclude.map(str).filter((x): x is "replies" | "reposts" => x === "replies" || x === "reposts"))]
+      : [];
     steps.push({
       key, title_ar: str(s.title_ar) || "العناصر", platform, capability, parent, deliver: s.deliver !== false,
       count: { total: int(c.total), per_parent: int(c.per_parent), all: c.all === true },
       source: src, topic: str(s.topic) || null,
       search_terms: Array.isArray(s.search_terms) ? [...new Set(s.search_terms.map(str).filter(Boolean))].slice(0, 12) : [],
-      period: per, language: str(s.language) || null, country: str(s.country) || null, order: s.order === "newest" || s.order === "top" ? s.order : null,
+      period: per, language, country: str(s.country) || null, ...(exclude.length > 0 ? { exclude } : {}), order: s.order === "newest" || s.order === "top" ? s.order : null,
       fields_wanted: Array.isArray(s.fields_wanted) ? s.fields_wanted.map(str).filter(Boolean).slice(0, 12) : [],
     });
   });
   if (errors.length > 0) return { ok: false, error: errors.join("; ") };
   if (!steps.some((s) => s.deliver)) steps.forEach((s) => { s.deliver = true; });
-  return { ok: true, value: { ...base, steps } };
+  const unavailable = unavailablePartsOf(u.unavailable_parts);
+  return { ok: true, value: { ...base, ...(unavailable.length > 0 ? { unavailable } : {}), steps } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -624,17 +675,20 @@ interface PageSample {
 }
 
 interface BuiltStep {
-  step: UnderstoodStep; option: ToolOption; mapCode: string; columns: PlanColumn[]; carryKeys: string[]; sampleRows: Array<Record<string, unknown>>; rowsPerPage: number; callIds: string[]; hasMore: boolean; nextCursor?: string | null;
+  step: UnderstoodStep; option: ToolOption; mapCode: string; columns: PlanColumn[]; carryKeys: string[];
+  /** D-0522 (v3): the mapped keys that carry the row's OWN trusted place on this recipe (placeBinding.ts). Set only when the step asked a place; absent: nothing trusted (the place is not enforced). */
+  placeKeys?: string[];
+  sampleRows: Array<Record<string, unknown>>; rowsPerPage: number; callIds: string[]; hasMore: boolean; nextCursor?: string | null;
   /** Actual number of pages read on the active option during planning (excluding failed/empty probes of other options). */
   pagesRead?: number;
   /** A SECOND tool that also answered on a real page, with its own proven mapping: execution continues with it when the first tool's input sets run out (another index gives other items). */
-  second?: { option: ToolOption; mapCode: string; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
+  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
   /** Additional alternate tools across sub-providers that also answered on a real page. */
-  alternates?: Array<{ option: ToolOption; mapCode: string; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
+  alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
   sample?: PageSample;
   variantSamples?: Map<Record<string, unknown>, PageSample>;
   /** OUR OWN WEB SEARCH (Firecrawl / Context.dev) as the last fallback of a web or news search, proven on a real page: execution reads it after the catalog's tools run out. */
-  webFallbacks?: Array<{ option: ToolOption; mapCode: string }>;
+  webFallbacks?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[] }>;
   /** A lookup step resolved to the one named thing: its children are bound to that thing's own value, and it is not a stage of the plan. */
   lookup?: true;
   /** True on-topic accepted count from an account timeline scan (P0 DT-20261123-timeline-acceptance). */
@@ -777,7 +831,7 @@ const countQuestionResult = (ask: CountAsk, u: Understanding, costUsd: number): 
 /** 1. UNDERSTAND, with one retry carrying code's objection. */
 export async function understandRequest(input: LlmPlannerInput, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "log" | "fundedProbe" | "parserTools">, cost: { usd: number; refused?: boolean } = { usd: 0 }): Promise<{ ok: true; value: Understanding } | { ok: false; error: string; understanding?: Understanding }> {
   const ask = asker(deps, cost);
-  const system = `${UNDERSTAND_SYSTEM}\n\nCATALOG INDEX (platform: capability(number of tools), …):\n${platformIndex(deps.catalog, deps.access, Boolean(deps.fundedProbe), deps.parserTools ?? [])}${peopleOfCompanyHint(deps.catalog, deps.access) ? `\n\n${peopleOfCompanyHint(deps.catalog, deps.access)}` : ""}`;
+  const system = `${UNDERSTAND_SYSTEM}\n\nCATALOG INDEX (platform: capability(number of tools), …):\n${platformIndex(deps.catalog, deps.access, Boolean(deps.fundedProbe), deps.parserTools ?? [])}${peopleOfCompanyHint(deps.catalog, deps.access) ? `\n\n${peopleOfCompanyHint(deps.catalog, deps.access)}` : ""}${sitePagesHint(deps.catalog, deps.access) ? `\n\n${sitePagesHint(deps.catalog, deps.access)}` : ""}`;
   const tool = { name: UNDERSTAND_TOOL, description: "The collection plan for the customer's request.", schema: UNDERSTAND_SCHEMA };
   const userPrompt = understandPrompt(input, deps.today);
   const said = customerSaidOf(input);
@@ -1277,7 +1331,19 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   const option = { ...selected, params: firstParams, cursor: offsetKey ?? null, more: [] };
   const built: BuiltStep = { step: quoteStep, option, columns, sampleRows, carryKeys: [], rowsPerPage: sampleRows.length,
     callIds: [first.call_id], hasMore: first.has_more === true, mapCode: "" };
-  const plan = assemblePlan(understanding, [built], [], settings, customerSaidOf(input), undefined, deps.catalog);
+  const fundedPlaceBound = Boolean(
+    filterKey
+    && isObj(params[filterKey])
+    && result.filterFields
+    && Object.entries(params[filterKey] as Record<string, unknown>).some(([key, value]) => {
+      if (CONDITION_KIND_OF_FILTER[key] !== "location") return false;
+      if (!(Array.isArray(value) ? value.length > 0 : typeof value === "string" && value.trim() !== "")) return false;
+      const proofField = result.filterFields![key];
+      return typeof proofField === "string" && Boolean(result.fields?.includes(proofField));
+    }),
+  );
+  const disclosedUnavailable = unavailableDisclosure(understanding, customerSaidOf(input));
+  const plan = assemblePlan(understanding, [built], disclosedUnavailable, settings, customerSaidOf(input), undefined, deps.catalog, { allowFundedPlace: fundedPlaceBound, funded: true });
   const stage = plan.stages[0];
   if (!stage?.engine || stage.planned_rows !== rows) return fail("funded_schedule_changed");
   stage.measured_cost_per_row_usd = providerCostPerDeliveredRow();
@@ -1292,7 +1358,7 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   if (heldNote) plan.notes_ar = [...(plan.notes_ar ?? []), heldNote];
   // DT-20261205-size-one-pr (D-0468 r4a b): the card that prices fewer than the confirmed count says so, in the existing «accepted what exists» line (asked N, the source has M)
   if (acceptedShort) plan.assumptions_ar = [...(plan.assumptions_ar ?? []), acceptedAvailableAr(acceptedShort.requested, stage.title_ar, acceptedShort.found)];
-  return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule, ...(offer ? { fundedOffer: offer } : {}) };
+  return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule, ...(offer ? { fundedOffer: offer } : {}), ...(disclosedUnavailable.length > 0 ? { disclosed_unavailable: disclosedUnavailable } : {}) };
 }
 
 /** Arabic letters, digits and spaces folded the same way on both sides, so a quote is located in the customer's text whatever its spelling variant; positions are positions in the folded text. */
@@ -1612,7 +1678,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const said = customerSaidOf(input);
   if (u.decision === "ask") return { kind: "question", question_ar: customerSafe(u.question_ar, 400, said) ?? GENERIC_QUESTION_AR, options_ar: (u.options_ar ?? []).map((o) => customerSafe(o, 80, said)).filter((o): o is string => o !== null), understanding: u, costUsd };
   // a «cannot» (live: «لم يثبت أي مصدر متاح…») is not the answer when the caller's other path serves what was understood: the people of the companies the catalog can give (DT-20261118-08)
-  if (u.decision === "cannot") return deps.accept && !deps.accept(u) ? { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "handed_over", ...(deps.fundedProbe ? { fundedSkip: "model_cannot" as const } : {}) } : { kind: "cannot", reason_ar: customerSafe(u.cannot_ar ?? u.understanding_ar, 400, said) ?? "", understanding: u, costUsd, detail: "model_cannot" };
+  if (u.decision === "cannot") {
+    if (deps.accept && !deps.accept(u)) {
+      const disclosed = unavailableDisclosure(u, said);
+      return { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "handed_over", ...(deps.fundedProbe ? { fundedSkip: "model_cannot" as const } : {}), ...(disclosed.length > 0 ? { disclosed_unavailable: disclosed } : {}) };
+    }
+    return { kind: "cannot", reason_ar: customerSafe(u.cannot_ar ?? u.understanding_ar, 400, said) ?? "", understanding: u, costUsd, detail: "model_cannot" };
+  }
   // ROUTE CHECK (DT-20261129-route-card-truth): a one-step request the general planner would plan is offered the company search too; the model decides and the choice is logged
   await withRoutedStep(u, said, deps, ask, (text, maxChars) => customerSafe(text, maxChars, said));
   // THE COUNT GATE (DT-20261205-size-one-pr, D-0468): after the route check (a step it moved into the company search is gated too), before the hand-over, the funded route and every probe
@@ -1626,7 +1698,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const funded = await planFundedCompany(input, u, deps, cost);
     if (!("skip" in funded)) return funded;
     const kept = funded.requestedConditions ?? [];
-    return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip, ...(kept.length > 0 ? { requestedConditions: kept } : {}) };
+    const disclosed = unavailableDisclosure(u, said);
+    return { kind: "cannot", reason_ar: "", understanding: u, costUsd: cost.usd, detail: "handed_over", fundedSkip: funded.skip, ...(kept.length > 0 ? { requestedConditions: kept } : {}), ...(disclosed.length > 0 ? { disclosed_unavailable: disclosed } : {}) };
   }
   deps.onUnderstanding?.(u);
   const say = async (line: string | null, counts?: Record<string, number>): Promise<void> => { if (line && deps.onProgress) await (counts ? deps.onProgress(line, counts) : deps.onProgress(line)).catch(() => undefined); };
@@ -1635,7 +1708,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   // 2-4. EVERY STEP, parents first (the model's order already is: a parent must be an earlier step)
   const built = new Map<string, BuiltStep>();
   const findings: ScoutFinding[] = [];
-  const unserved: Array<{ what_ar: string; reason_ar: string }> = [];
+  // D-0506 P0-4: each unavailable step carries its typed stage key, so the card seal can tell a disclosed step from a silently omitted one
+  const unserved: Array<{ key?: string; what_ar: string; reason_ar: string }> = [];
   const normScope = (v: string | null | undefined): string => String(v ?? "").trim().toLowerCase().replace(/^@/, "");
   const sameScopeText = (a: string | null | undefined, b: string | null | undefined): boolean => {
     const na = normScope(a);
@@ -1646,7 +1720,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const loopSteps = u.steps;
   for (const step of loopSteps) {
     const parent = step.parent ? built.get(step.parent) ?? null : null;
-    if (step.parent && !parent) { unserved.push({ what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة الخطوة التي تسبقها، فلن تُضاف هذه الخطوة ولن تُحسب في السعر." }); continue; }
+    if (step.parent && !parent) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR }); continue; }
     if (u.accepts_available && !step.parent && input.priorScout && input.priorScout.length > 0) {
       // r11 fix: match on structure only — platform, normalised source, and stepKey/capability/single-step.
       // Do NOT compare topic text: the model may rephrase the topic between turns (live msn_c41586cf).
@@ -1681,6 +1755,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           mapCode: snap.mapCode,
           columns: [...snap.columns],
           carryKeys: [...snap.carryKeys],
+          ...(step.country ? { placeKeys: [...(snap.placeKeys ?? [])] } : {}),
           sampleRows: snap.sampleRows.map((r) => ({ ...r })),
           sample: restoredSample,
           rowsPerPage: Math.max(1, snap.rowsPerPage),
@@ -1709,7 +1784,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     }
     await say(customerSafe(`نختار المصدر المناسب لجمع ${step.title_ar} من ${platformAr(step.platform, step.capability, said)} ونجرب عينة حقيقية منه.`, 200, said));
     const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, deps, cost);
-    if (candidates.length === 0) { unserved.push({ what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (candidates.length === 0) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     deps.log?.(`llm_planner_options ${step.key} ${options.map((o) => o.endpoint.id).join(",") || "none"}`);
     const trace = { empties: 0, failures: 0, uncertain: false, emptyFreeIds: new Set<string>() };
     // D-0468 (defensive): a root step whose chosen tool lists companies is never probed without the count gate's proof
@@ -1725,17 +1800,20 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // a source that answered with nothing, for every input set tried, is a finding too (the customer is asked; a tool that failed is not "nothing found")
     // (a tool that answered empty on its searches is evidence even when another option of the step failed to answer at all: live 16 Nov, the second option was refused)
     if (!got && !step.parent && trace.empties > 0 && !trace.uncertain) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: trace.empties });
-    if (!got) { unserved.push({ what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (!got) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const mapAnswer = await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got.option.endpoint, got.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
-    const map = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
+    const modelMap = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
     // the source answered, but nothing usable came back for a top-level step (a named account that does not exist answers with a stray item): for the customer that is «nothing found», so they are asked, not told «unreadable»
     const noUsable = (): void => { if (!step.parent) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: Math.max(1, trace.empties + 1) }); };
-    if (!map) { noUsable(); unserved.push({ what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (!modelMap) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    // D-0522 (v3): a place asked is read from the catalog's trusted place fields of this tool (never the model's pick of path); no place asked: the map is untouched
+    const placed = withTrustedPlace(got.option.endpoint.id, modelMap, Boolean(step.country));
+    const map = placed.map;
     const carry = carryFieldsOf(got.items, map);
     const card = pseudoCard(got.option.endpoint, got.listPath, map, got.items.length, carry, got.items);
     const mapCode = cardMapCode(card);
     const sampleRows = runMap(mapCode, got.page);
-    if (sampleRows.length === 0) { noUsable(); unserved.push({ what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    if (sampleRows.length === 0) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const sample = pageSample(sampleRows, got.checkedParams, got.chargedUsd);
     const variantSamples = new Map<Record<string, unknown>, PageSample>();
     const columns: PlanColumn[] = [...COLUMN_ORDER.filter((k) => map.fields[k] || (k === "link" && map.linkTemplate)).map((k) => ({ key: k, title_ar: COLUMN_TITLES[k] })), ...map.extra.map((e) => ({ key: e.key, title_ar: e.title_ar }))];
@@ -1767,7 +1845,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         let map2 = checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got2.option.endpoint, got2.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got2.items);
         if (!map2) map2 = fallbackMap(got2.items);
         if (map2) {
-          const enriched = enrichedMap(map2, got2.items);
+          const enriched0 = enrichedMap(map2, got2.items);
+          const placed2 = enriched0 ? withTrustedPlace(got2.option.endpoint.id, enriched0, Boolean(step.country)) : null;
+          const enriched = placed2?.map ?? null;
           if (enriched) {
             const code2 = cardMapCode(pseudoCard(got2.option.endpoint, got2.listPath, enriched, got2.items.length, carryFieldsOf(got2.items, enriched), got2.items));
             const rows2 = runMap(code2, got2.page);
@@ -1775,6 +1855,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               const entry = {
                 option: got2.option,
                 mapCode: code2,
+                mappedKeys: keysOfRows(rows2),
+                ...(step.country ? { placeKeys: placed2!.placeKeys } : {}),
                 sample: pageSample(rows2, got2.checkedParams, got2.chargedUsd),
                 hasMore: got2.hasMore,
                 nextCursor: got2.nextCursor,
@@ -1812,7 +1894,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (map3) {
           const code3 = cardMapCode(pseudoCard(got3.option.endpoint, got3.listPath, map3, got3.items.length, carryFieldsOf(got3.items, map3), got3.items));
           const rows3 = runMap(code3, got3.page);
-          if (rows3.length > 0) { webFallbacks.push({ option: got3.option, mapCode: code3 }); webRows.push(...rows3); }
+          if (rows3.length > 0) { webFallbacks.push({ option: got3.option, mapCode: code3, mappedKeys: keysOfRows(rows3) }); webRows.push(...rows3); }
         }
       }
       deps.log?.(`llm_planner_web_fallback ${step.key} ${webTool.id} rows=${webRows.length}`);
@@ -1820,14 +1902,14 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const webIds = new Set((deps.webTools ?? []).map((w) => w.id));
     const taken = new Set<string>([got.option.endpoint.id, ...(second ? [second.option.endpoint.id] : []), ...(webTool && triedFirstWeb ? [webTool.id] : []), ...webFallbacks.map((w) => w.option.endpoint.id)]);
     const otherWeb = (deps.webTools ?? []).find((w) => !taken.has(w.id));
-    const proven = webFallbacks[0] ?? (webIds.has(got.option.endpoint.id) ? { option: got.option, mapCode } : second && webIds.has(second.option.endpoint.id) ? second : undefined);
+    const proven = webFallbacks[0] ?? (webIds.has(got.option.endpoint.id) ? { option: got.option, mapCode, mappedKeys: keysOfRows(sampleRows) } : second && webIds.has(second.option.endpoint.id) ? second : undefined);
     if (otherWeb && webEligible && searchOrNews) {
       if (proven && !proven.option.parent) {
         // R3-A: the different provider reuses the PROVEN option's inputs and map: 0 billed calls, 0 model calls.
         // The input sets are de-duplicated among THEMSELVES only (this is the only de-duplication in the change).
         const sets: Array<Record<string, unknown>> = [];
         for (const p of [proven.option.params, ...proven.option.more]) if (!sets.some((q) => JSON.stringify(q) === JSON.stringify(p))) sets.push(p);
-        webFallbacks.push({ option: { endpoint: otherWeb, params: sets[0], cursor: null, parent: null, more: sets.slice(1), notCarried: [] }, mapCode: proven.mapCode });
+        webFallbacks.push({ option: { endpoint: otherWeb, params: sets[0], cursor: null, parent: null, more: sets.slice(1), notCarried: [] }, mapCode: proven.mapCode, ...("mappedKeys" in proven && proven.mappedKeys ? { mappedKeys: proven.mappedKeys } : {}) });
       } else if (!proven && triedFirstWeb) {
         // R3-B: the first web tool gave nothing usable: ONE probe, ONE phrase, no retry
         const fcOption: ToolOption = { endpoint: otherWeb, params: { query: phrases[0], limit: 30 }, cursor: null, parent: null, more: [], notCarried: [] };
@@ -1837,7 +1919,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           if (mapFc) {
             const codeFc = cardMapCode(pseudoCard(gotFc.option.endpoint, gotFc.listPath, mapFc, gotFc.items.length, carryFieldsOf(gotFc.items, mapFc), gotFc.items));
             const rowsFc = runMap(codeFc, gotFc.page);
-            if (rowsFc.length > 0) { webFallbacks.push({ option: gotFc.option, mapCode: codeFc }); webRows.push(...rowsFc); }   // the sample rows feed the scout (extraRows, planner.ts:571)
+            if (rowsFc.length > 0) { webFallbacks.push({ option: gotFc.option, mapCode: codeFc, mappedKeys: keysOfRows(rowsFc) }); webRows.push(...rowsFc); }   // the sample rows feed the scout (extraRows, planner.ts:571)
           }
         }
         deps.log?.(`llm_planner_web_fallback ${step.key} ${otherWeb.id} rows=${webRows.length}`);
@@ -1852,7 +1934,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns, carryKeys: Object.keys(carry), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns, carryKeys: Object.keys(carry), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -1956,7 +2038,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           }
 
           const nextParams = { ...got.option.params, [cursorKey]: currentCursor };
-          const rNext = await callProbeWithTimeout(deps.probe, got.option.endpoint.id, nextParams, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
+          const rNext = await callProbeWithTimeout(deps.probe, got.option.endpoint.id, nextParams, probeTimeoutMsOf(got.option.endpoint, deps.probeTimeoutMs));
           if (!rNext.ok) break;
           cursorPagesProbed += 1;
           if (rNext.call_id) { got.callIds.push(rNext.call_id); probeCallCount += 1; }
@@ -2108,7 +2190,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               break;
             }
             const nextParams = { ...second.option.params, [secondCursorKey]: secCursor };
-            const rNext = await callProbeWithTimeout(deps.probe, second.option.endpoint.id, nextParams, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
+            const rNext = await callProbeWithTimeout(deps.probe, second.option.endpoint.id, nextParams, probeTimeoutMsOf(second.option.endpoint, deps.probeTimeoutMs));
             if (!rNext.ok) break;
             secondPagesProbed += 1;
             if (rNext.call_id) {
@@ -2196,6 +2278,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (builtStep && primaryWasEmpty) {
           builtStep.option = second.option;
           builtStep.mapCode = second.mapCode;
+          // D-0522 (v3): the promoted recipe brings ITS OWN trusted place keys with its mapping (the old primary's never prove the new one's rows)
+          if (builtStep.placeKeys !== undefined) builtStep.placeKeys = [...(second.placeKeys ?? [])];
           builtStep.sample = second.sample;
           builtStep.rowsPerPage = Math.max(1, second.rowsPerPage ?? second.sample?.rowsPerPage ?? secondRows.length);
           builtStep.hasMore = Boolean(second.hasMore);
@@ -2376,6 +2460,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           mapCode: b.mapCode,
           columns: [...b.columns],
           carryKeys: [...b.carryKeys],
+          ...(b.placeKeys ? { placeKeys: [...b.placeKeys] } : {}),
           found: f.found,
           requested: f.requested,
           acceptedIds: [...(b.acceptedIds ?? b.sampleRows.map((r) => deriveItemId(r)).filter((id): id is string => Boolean(id)))],
@@ -2393,7 +2478,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   }
   costUsd = cost.usd;
   // a plan delivers something: when only an intermediate step was read (live, 16 Nov 2026: the Amazon product was found, its reviews tool timed out three times), the customer is told honestly, never priced at zero rows nor sent to another path
-  if (![...built.values()].some((b) => b.step.deliver)) return { kind: "cannot", reason_ar: unserved.find((x) => x.reason_ar)?.reason_ar ?? "", understanding: u, costUsd, detail: "no_step_served" };
+  if (![...built.values()].some((b) => b.step.deliver)) return { kind: "cannot", reason_ar: noServedReasonAr(u, said, unserved.find((x) => x.reason_ar)?.reason_ar ?? ""), understanding: u, costUsd, detail: "no_step_served" };
 
   // THE CUSTOMER ACCEPTED WHAT EXISTS (their answer to the question about what the real search found): the plan targets what was found, and says so (live, 16 Nov 2026: after «سلّمني الموجود» the plan still read
   // «هتستلم ٢٠ تقييمًا» and the end «١٠ من ٢٠»)
@@ -2419,21 +2504,28 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   const original = [...built.values()];
   const bound = bindLookups(original);
   const delivered = bound.filter((b) => b.step.deliver);
-  if (delivered.length === 0) return { kind: "cannot", reason_ar: "لم نجد مصدرًا متاحًا الآن يعطي ما طلبته.", understanding: u, costUsd, detail: "no_step_served" };
+  if (delivered.length === 0) return { kind: "cannot", reason_ar: noServedReasonAr(u, said, "لم نجد مصدرًا متاحًا الآن يعطي ما طلبته."), understanding: u, costUsd, detail: "no_step_served" };
   const listed = unserved.length === 0 ? listedQuoteOf(original, deps.pricingSettings) : undefined;
   const quoted = listed ? checkedFundingSteps(bound) : bound;
-  const plan = assemblePlan(u, quoted, unserved, deps.pricingSettings, said, listed && { ...listed, catalog: deps.catalog }, deps.catalog);
-  if (!listed) return { kind: "plan", plan, understanding: u, costUsd };
+  // D-0523: the parts the index cannot serve are told on the card with the steps the tools could not serve; `listed` above is decided from the tool-level list alone, so no price path changes
+  const disclosed = [...unserved, ...unavailableDisclosure(u, said)];
+  const uDisclosed = disclosed.slice(unserved.length);
+  if (disclosed.length > unserved.length) deps.log?.(`llm_planner_unavailable n=${disclosed.length - unserved.length}`);
+  // DT-20261209-card-honesty (a): a delivered step that bindLookups left out of the plan is told on the card like every other step the plan cannot run (no stage, no price)
+  disclosed.push(...droppedStepsOf(original, bound, unserved));
+  const plan = assemblePlan(u, quoted, disclosed, deps.pricingSettings, said, listed && { ...listed, catalog: deps.catalog }, deps.catalog);
+  const disclosedField = uDisclosed.length > 0 ? { disclosed_unavailable: uDisclosed } : {};
+  if (!listed) return { kind: "plan", plan, understanding: u, costUsd, ...disclosedField };
   const balance = deps.availablePoints ? await deps.availablePoints() : undefined;
   const available = balance === undefined ? Infinity : balance ?? 0;
-  if (fundedPlanFits(plan.stages, plan.price) && plan.price.reservePoints <= available) return { kind: "plan", plan, understanding: u, costUsd };
+  if (fundedPlanFits(plan.stages, plan.price) && plan.price.reservePoints <= available) return { kind: "plan", plan, understanding: u, costUsd, ...disclosedField };
 
   // Try an independently measured route on its own before offering a smaller total.
   for (const step of quoted) {
     if (!step.second) continue;
     const alternate = { ...step, ...step.second, rowsPerPage: step.second.sample!.rowsPerPage, second: undefined, variantSamples: undefined };
-    const candidate = assemblePlan(u, quoted.map((b) => b === step ? alternate : b), unserved, deps.pricingSettings, said, { ...listed, catalog: deps.catalog }, deps.catalog);
-    if (fundedPlanFits(candidate.stages, candidate.price) && candidate.price.reservePoints <= available) return { kind: "plan", plan: candidate, understanding: u, costUsd };
+    const candidate = assemblePlan(u, quoted.map((b) => b === step ? alternate : b), disclosed, deps.pricingSettings, said, { ...listed, catalog: deps.catalog }, deps.catalog);
+    if (fundedPlanFits(candidate.stages, candidate.price) && candidate.price.reservePoints <= available) return { kind: "plan", plan: candidate, understanding: u, costUsd, ...disclosedField };
   }
   return { ...fundedCountQuestion(plan, u, balance === undefined ? undefined : available), understanding: u, costUsd };
 }
@@ -2491,8 +2583,10 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
     refusedEndpoints?: Set<string>,
   ): Promise<Probed | null> => {
     const reviewed = missionPageOf(option.endpoint.id);
+    // DT-20261208-crawl4ai-fix P0-2: a job-only source is sampled at the size the step asks (1 to its one-shot size): the sample, the quote and the run read the same crawl
+    params = sealJobSize(option.endpoint, params, step.count?.total ?? null);
     budget.left -= 1;
-    const r = await callProbeWithTimeout(deps.probe, option.endpoint.id, params, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
+    const r = await callProbeWithTimeout(deps.probe, option.endpoint.id, params, probeTimeoutMsOf(option.endpoint, deps.probeTimeoutMs));
     const rAny = r as { call_ids?: string[] };
     if (Array.isArray(rAny.call_ids) && rAny.call_ids.length > 0) {
       for (const cid of rAny.call_ids) callIds.push(cid);
@@ -2528,11 +2622,12 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
             maxTokens: 1000,
           });
           const rew = answer?.input;
-          const rewrittenParams = isObj(rew) && isObj((rew as any).rewritten_params) ? ((rew as any).rewritten_params as Record<string, unknown>) : null;
+          const rewrittenRaw = isObj(rew) && isObj((rew as any).rewritten_params) ? ((rew as any).rewritten_params as Record<string, unknown>) : null;
+          const rewrittenParams = rewrittenRaw ? sealJobSize(option.endpoint, rewrittenRaw, step.count?.total ?? null) : null;
           if (rewrittenParams && Object.keys(rewrittenParams).length > 0 && JSON.stringify(rewrittenParams) !== JSON.stringify(params)) {
             deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} retry_rewritten: ${JSON.stringify(rewrittenParams)}`);
             budget.left -= 1;
-            const rRewritten = await callProbeWithTimeout(deps.probe, option.endpoint.id, rewrittenParams, deps.probeTimeoutMs ?? PLANNER_PROBE_TIMEOUT_MS);
+            const rRewritten = await callProbeWithTimeout(deps.probe, option.endpoint.id, rewrittenParams, probeTimeoutMsOf(option.endpoint, deps.probeTimeoutMs));
             callIds.push(rRewritten.call_id);
             if (rRewritten.ok && (reviewed || rRewritten.rows_in_page > 0)) {
               const pageRewritten = await deps.readPage(rRewritten.call_id);
@@ -2584,7 +2679,9 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
       return null;
     }
     // the input set that answered becomes the first one, the others follow it
-    const reordered: ToolOption = setIndex === 0 ? option : { ...option, params: allSets[setIndex], more: allSets.filter((_, j) => j !== setIndex) };
+    const reorderedRaw: ToolOption = setIndex === 0 ? option : { ...option, params: allSets[setIndex], more: allSets.filter((_, j) => j !== setIndex) };
+    // Gate 2 P0-2: a job-only source keeps the VALIDATED sample params (sealed above), never the model's raw input set: the recipe the card carries is the one that was sampled
+    const reordered: ToolOption = jobConfigOf(option.endpoint) ? { ...reorderedRaw, params } : reorderedRaw;
     return {
       option: reordered, page, items: reading.rows, listPath: reading.listPath, callIds,
       hasMore: reviewed ? Boolean(reading.nextCursor) && reading.hasMore !== false : Boolean(r.next_cursor) || r.has_more === true,
@@ -2670,7 +2767,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
         maxTokens: 1000,
       });
       const got = answer?.input;
-      const broaderParams = isObj(got) && isObj(got.broader_params) ? (got.broader_params as Record<string, unknown>) : null;
+      const broaderParams = isObj(got) && isObj(got.broader_params) ? sealJobSize(option.endpoint, got.broader_params as Record<string, unknown>, step.count?.total ?? null) : null;
       if (broaderParams && Object.keys(broaderParams).length > 0 && JSON.stringify(broaderParams) !== JSON.stringify(option.params) && budget.left > 0) {
         deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} trying broader variant: ${JSON.stringify(broaderParams)}`);
         budget.left -= 1;
@@ -2920,7 +3017,7 @@ export async function scoutYield(
   // a refused or failed measurement (the gateway lets planning sample a source twice) ends the measuring: what was gathered before it decides, provided at least one more search was read than the first
   const stopped = (): { found: number; exhausted: boolean; sets: number } => ({ found: ids.size, exhausted: !reviewed && measured >= 1 && ids.size < Math.max(1, Math.ceil(a.requested * SCOUT_SHORT_SHARE)), sets });
   const read = async (params: Record<string, unknown>, firstParams: Record<string, unknown>): Promise<{ ok: true; rows: Array<Record<string, unknown>>; next: string | null } | { ok: false; transient?: boolean }> => {
-    const r = await deps.probe(a.option.endpoint.id, params);
+    const r = await deps.probe(a.option.endpoint.id, sealJobSize(a.option.endpoint, params, a.requested));
     sets += 1;
     if (!r.ok) {
       const status = Number((r as any).http_status);
@@ -3704,22 +3801,29 @@ export function paidReasonOf(b: BuiltStep, catalog: TregCatalog): { paid_reason?
   return b.freeEmpty === true ? { paid_reason: "free_empty" } : {};
 }
 
+const keysOfRows = (rows: ReadonlyArray<Record<string, unknown>>): string[] => [...new Set(rows.flatMap((r) => Object.keys(r)))];
+
 /** The recipe's alternatives of a built step (each query variant of its own tool, the second tool, each alternate, each web fallback, with all their variants), exactly as the stage stores them. */
 function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<NonNullable<PricedStage["engine"]>["alternatives"]> {
+  const primaryKeys = keysOfRows(b.sampleRows);
+  // D-0522 (v3): when the step asked a place, EVERY recipe records its trusted place keys (none: `[]`), so a recipe without them never proves place for the stage; no place asked: nothing is recorded (the plan is unchanged)
+  const placeOf = (keys?: string[]): { place_keys?: string[] } => (b.step.country ? { place_keys: [...(keys ?? [])] } : {});
   return isTotalOnlyChild
     ? []
     : [
-        ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
-        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.parent.from } } : {}) })) : []),
-        ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
-        ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page" }))),
+        ...b.option.more.map((params) => ({ endpoint_id: b.option.endpoint.id, params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page", mapped_keys: primaryKeys, ...placeOf(b.placeKeys), ...(b.option.parent ? { parent_binding: { param: b.option.parent.param, from: b.option.parent.from } } : {}) })),
+        ...(b.second ? [b.second.option.params, ...b.second.option.more].map((params) => ({ endpoint_id: b.second!.option.endpoint.id, params, cursor_param: b.second!.option.cursor, map_code: b.second!.mapCode, map_file_id: "page", ...(b.second!.mappedKeys ? { mapped_keys: b.second!.mappedKeys } : {}), ...placeOf(b.second!.placeKeys), ...(b.second!.option.parent ? { parent_binding: { param: b.second!.option.parent.param, from: b.second!.option.parent.from } } : {}) })) : []),
+        ...(b.alternates ?? []).flatMap((alt) => [alt.option.params, ...alt.option.more].map((params) => ({ endpoint_id: alt.option.endpoint.id, params, cursor_param: alt.option.cursor, map_code: alt.mapCode, map_file_id: "page", ...(alt.mappedKeys ? { mapped_keys: alt.mappedKeys } : {}), ...placeOf(alt.placeKeys), ...(alt.option.parent ? { parent_binding: { param: alt.option.parent.param, from: alt.option.parent.from } } : {}) }))),
+        ...(b.webFallbacks ?? []).flatMap((w) => [w.option.params, ...w.option.more].map((params) => ({ endpoint_id: w.option.endpoint.id, params, cursor_param: null, map_code: w.mapCode, map_file_id: "page", ...(w.mappedKeys ? { mapped_keys: w.mappedKeys } : {}), ...placeOf([]) }))),
       ];
 }
 
 /** The plan in the shape every later part already reads (the card, the price, approval, the engine, the file, settlement). */
-export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog): PricedPlan {
+export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ key?: string; what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog, options?: { allowFundedPlace?: boolean; funded?: boolean }): PricedPlan {
   const stages: PricedStage[] = [];
   const notes: string[] = [];
+  const constraintsByStage: Record<string, StageConstraint[]> = {};
+  const allGaps: Gap[] = [];
   const safeLines = (u.assumptions_ar ?? []).map((a, i) => ({ text: customerSafe(a, 300, said), model: i < (u.modelAssumptionsN ?? Number.MAX_SAFE_INTEGER) })).filter((x): x is { text: string; model: boolean } => x.text !== null);
   const assumptions = safeLines.map((x) => x.text);
   const modelAssumptions = safeLines.filter((x) => x.model).map((x) => x.text);
@@ -3732,6 +3836,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const b = freeClass?.kind === "split" ? freeClass.free : measured;
     used.push(b);
     const s = b.step;
+    const stageUnitAr = unitNounBySingular(s.unit_noun)?.plural ?? itemNounOf(s.title_ar).plural;
     const parentRows = s.parent ? plannedOf.get(s.parent) ?? 0 : 0;
     const isConfiguredPaging = Boolean(missionPageOf(b.option.endpoint.id));
     const isTotalOnlyChild = Boolean(s.parent && s.count.total !== null && !s.count.per_parent && !s.count.all && isConfiguredPaging);
@@ -3745,8 +3850,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
         perParent = s.count.per_parent ?? (s.count.all ? ALL_CHILDREN_CAP : s.count.total ? Math.max(1, Math.ceil(s.count.total / Math.max(1, parentRows))) : DEFAULT_PER_PARENT);
       }
       planned = s.count.total ?? (perParent ?? DEFAULT_PER_PARENT) * Math.max(1, parentRows);
-      if (s.count.all) notes.push(`${s.title_ar}: نقرأ كل ما يعرضه المصدر لكل عنصر، بحد أقصى ${toArabicDigits(perParent ?? ALL_CHILDREN_CAP)} لكل عنصر، ولا ندفع إلا مقابل ما يُسلَّم.`);
-      else if (!s.count.per_parent && !s.count.total && perParent !== undefined) assumptions.push(`لم تحدد عدد ${s.title_ar} لكل عنصر، فاخترنا ${toArabicDigits(perParent)}؛ يمكنك تعديله قبل الموافقة.`);
+      if (s.count.all) notes.push(`${stageUnitAr}: نقرأ كل ما يعرضه المصدر لكل عنصر، بحد أقصى ${toArabicDigits(perParent ?? ALL_CHILDREN_CAP)} لكل عنصر، ولا ندفع إلا مقابل ما يُسلَّم.`);
+      else if (!s.count.per_parent && !s.count.total && perParent !== undefined) assumptions.push(`لم تحدد عدد ${stageUnitAr} لكل عنصر، فاخترنا ${toArabicDigits(perParent)}؛ يمكنك تعديله قبل الموافقة.`);
     } else {
       const total = s.count?.total ?? null;
       if (total !== null) {
@@ -3757,19 +3862,28 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
         const honestRemaining = (!b.timelineExhausted && b.hasMore && onTopicPerPage > 0) ? onTopicPerPage : 0;
         const reachable = Math.max(1, Math.min(b.timelineAcceptedCount + honestRemaining, DEFAULT_COUNT));
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
-        assumptions.push(`لم تحدد عدد ${s.title_ar}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
+        assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       } else {
         const sampleCount = b.sampleRows.length;
         const reachable = b.hasMore ? Math.max(1, Math.min(b.rowsPerPage * 2, 20)) : Math.max(1, sampleCount);
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
-        assumptions.push(`لم تحدد عدد ${s.title_ar}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
+        assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       }
     }
     planned = Math.max(1, Math.min(MAX_STEP_ITEMS, Math.floor(planned)));
+    // DT-20261208-crawl4ai-fix P0-4: a job-only source reads at most its one-shot size in one call (no next page): the plan promises that many, and the count the customer asked is kept and said before approval
+    const oneShot = oneShotSizeOfEndpoint(b.option.endpoint);
+    const requestedRows = oneShot !== null && planned > oneShot ? planned : undefined;
+    if (requestedRows !== undefined && oneShot !== null) {
+      planned = oneShot;
+      notes.push(oneShotNoteAr(requestedRows, oneShot, stageUnitAr));
+    }
     plannedOf.set(s.key, planned);
     // THE REAL SAMPLE IS SMALL (live X, 15 Nov 2026: the account's precise searches gave 0 and 2 for a request of 400): said before approval, with the honest consequence; the customer pays only for what is delivered
-    if (!s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${s.title_ar}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
-    if (b.option.notCarried.length > 0) notes.push(`${s.title_ar}: المصدر لا يتيح التصفية حسب ${b.option.notCarried.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
+    if (!s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
+    // DT-20261209-card-honesty (b): only the conditions this step carries (the model's list is its own claim)
+    const askedGap = askedNotCarried(b.option.notCarried, s);
+    if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog);
     const textCols = b.columns.filter((c) => ["text", "title", "content", "body", "full_text"].includes(c.key)).map((c) => c.key);
@@ -3814,10 +3928,10 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
         ...(carry.length > 0 ? { parent_carry_keys: carry } : {}),
       };
     };
-    stages.push({
+    const stageObject = {
       key: s.key, title_ar: s.title_ar, endpoint_id: b.option.endpoint.id, capability: s.capability,
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
-      expected_rows: planned, planned_rows: planned, parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
+      expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: b.sampleRows.slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
       yield_share: 1, review_share: 0,
@@ -3834,13 +3948,32 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(freeClass?.kind === "pending" ? paidReasonOf(measured, catalog!) : {}),
       engine: {
         endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
+        mapped_keys: keysOfRows(b.sampleRows),
+        // D-0532 amend (gate: treg-company-admission D-0514): the FUNDED route binds its place through its own proven filter (allowFundedPlace), never through the trusted record: no place_keys there
+        ...(s.country && options?.funded !== true ? { place_keys: [...(b.placeKeys ?? [])] } : {}),
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
         ...(isConfiguredPaging || alternatives.some((alt) => missionPageOf(alt.endpoint_id)) ? { catalog_paging: true as const } : {}),
         ...(isTotalOnlyChild ? { fill_total_across_parents: true as const } : {}),
         ...(alternatives.length > 0 ? { alternatives } : {}),
       },
+    };
+    const recipes = runnableRecipesOf(stageObject as unknown as Parameters<typeof runnableRecipesOf>[0]);
+    const cc = compileStageConstraints(
+      { period: s.period, language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [] },
+      recipes,
+      { columns: b.columns, textColumns: relevance?.text_columns, isChild: Boolean(s.parent), unitAr: stageUnitAr },
+      keysOfRows(b.sampleRows),
+      { allowFundedPlace: options?.allowFundedPlace },
+    );
+    constraintsByStage[s.key] = cc.constraints;
+    allGaps.push(...cc.gaps);
+    stages.push({
+      ...stageObject,
+      ...(cc.filters.length > 0 ? { filters: cc.filters } : {}),
     } as unknown as PricedStage);
   }
+  // Gate 2 P0-2: every runnable copy of a job-only source (the recipe, its alternatives, the side copies) is sealed at the stage's approved count
+  stages.splice(0, stages.length, ...sealJobCopies(stages, catalog ?? loadTregCatalog()));
   // a child binds to a field of its parent's row: that field is kept on the stored parent row even when it is not a column
   for (const st of stages) {
     if (!st.parent_key) continue;
@@ -3873,6 +4006,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   const reasons = new Set(stages.map((st) => st.paid_reason).filter((r): r is NonNullable<PricedStage["paid_reason"]> => r !== undefined));
   if (reasons.has("cost_unproven") && !notes.includes(FREE_ROUTE_COST_UNPROVEN_AR)) notes.push(FREE_ROUTE_COST_UNPROVEN_AR);
   if (reasons.has("free_empty") && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
+  const gapBox = { notes_ar: notes };
+  applyGapNotes(gapBox, allGaps);
+  if (gapBox.notes_ar !== notes) {
+    notes.splice(0, notes.length, ...gapBox.notes_ar);
+  }
+  const deliveredKeys = new Set(stages.filter((st) => st.deliver).map((st) => st.key));
+  const hasFull = (kind: FilterKind) => [...deliveredKeys].some((k) => (constraintsByStage[k] ?? []).some((c) => c.kind === kind && c.level === "full" && !c.waived));
   return {
     summary_ar: summary,
     notes_ar: notes,
@@ -3884,9 +4024,26 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     compiled: {
       by: "compiler",
       platform: steps[0]?.step.platform ?? "",
+      platform_ar: platforms,
       promises: Object.fromEntries(stages.map((s) => [s.key, { type: s.parent_key && u.steps.find((x) => x.key === s.key)?.count.all ? "open" : "exact", n: s.planned_rows }])),
-      conditions: { named: false, period: false, language: false, country: false, topic: false },
-      llm: { understanding_ar: u.understanding_ar, request_parts_ar: requestPartsAr(u.steps, said), steps: u.steps.map((s) => ({ key: s.key, platform: s.platform, capability: s.capability, source: s.source, topic: s.topic, period: s.period, terms: s.search_terms })) },
+      conditions: {
+        named: false,
+        topic: false,
+        period: hasFull("period"),
+        language: hasFull("language"),
+        country: hasFull("place"),
+        replies: hasFull("exclude_replies"),
+        reposts: hasFull("exclude_reposts"),
+      },
+      constraints: constraintsByStage,
+      llm: {
+        understanding_ar: u.understanding_ar,
+        request_parts_ar: requestPartsAr(u.steps, said),
+        steps: u.steps.map((s) => ({
+          key: s.key, platform: s.platform, capability: s.capability, source: s.source, topic: s.topic, period: s.period, terms: s.search_terms,
+          language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [],
+        })),
+      },
     } as PricedPlan["compiled"],
   } as PricedPlan;
 }

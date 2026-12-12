@@ -23,6 +23,11 @@ vi.mock("../src/lib/server/trustedEmailVerification", () => ({ resolveTrustedEma
 import { authenticateUser } from "../src/lib/server/userAuth";
 import { resolveMissionViewer } from "../src/lib/server/missionViewer";
 import { SUSPENDED_AR, SUSPENSION_UNKNOWN_AR, forgetSuspension } from "../src/lib/server/accountSuspension";
+import { setMethodologyPurchaseOpenForTests } from "../src/lib/methodologyOffer";
+import { afterAll as afterAllPurchaseOpen } from "vitest";
+// DT-20261206-launch-safety-1: this file pins the methodology PURCHASE flow, so it runs with the purchase switch open (the switch itself is closed in production)
+setMethodologyPurchaseOpenForTests(true);
+afterAllPurchaseOpen(() => setMethodologyPurchaseOpenForTests(null));
 
 const req = () => new NextRequest("http://localhost/api/x", { headers: { authorization: "Bearer token" } });
 beforeEach(() => { state.bannedUntil = null; state.outage = "none"; state.lookups = 0; forgetSuspension(); });
@@ -115,6 +120,8 @@ describe("QA FAIL at 6af74613: another instance's «not banned» memory does not
   });
   it("the methodology purchase on instance B: remembered «not banned», then banned elsewhere: 403 before anything is read or charged; with the service down: 503", async () => {
     const b = await instance();
+    // a fresh copy of the modules (resetModules): the purchase switch is opened on THIS copy, because this test pins the sign-in checks of the purchase route (the switch is closed in production)
+    (await import("../src/lib/methodologyOffer")).setMethodologyPurchaseOpenForTests(true);
     const route = await import("../src/app/api/jobs/[id]/methodology/route");
     const call = () => route.POST(new NextRequest("http://localhost/api/jobs/job1/methodology", { method: "POST", headers: { authorization: "Bearer token", "content-type": "application/json" }, body: JSON.stringify({ confirmed: true, expectedPoints: 50 }) }), { params: Promise.resolve({ id: "job1" }) });
     expect(await b.auth.authenticateUser(req())).toMatchObject({ ok: true }); // B's memory: active

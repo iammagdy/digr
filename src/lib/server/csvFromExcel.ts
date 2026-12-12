@@ -3,19 +3,21 @@ import { zipSync, strToU8 } from "fflate";
 import { csvCell } from "../agentMission/csvText";
 import { APPROX_WORD_AR } from "../agentMission/relativeDates";
 import { withoutProviderHosts } from "../agentMission/providerLabels";
+import { dataSheetsOf, summarySheetOf } from "../agentMission/workbookSheets";
 
 /**
  * THE CUSTOMER'S CSV (round 32). A customer's CSV is built FROM THE MISSION'S OWN EXCEL, the file the customer already has, so the two always say the same thing, for every mission ever delivered (the worker stored only one CSV, the deepest stage's,
  * which is not the whole delivery of a mission with more than one stage, so that stored file is never what a customer gets).
  *
- *   - one CSV per DATA SHEET of the workbook (every delivered stage; the first sheet is the summary and the methodology and is not a stage): the sheet's header row, then its rows, in the sheet's own order and columns;
+ *   - one CSV per DATA SHEET of the workbook (every delivered stage; an older workbook's first sheet is the summary and the methodology and is not a stage; a data-only workbook has none): the sheet's header row, then its rows, in the sheet's own order and columns;
  *   - the first sheet (what each sheet holds, the counts, the methodology and the limits of the delivery) is a CSV of its own, `methodology.csv`: ordinary data tables never carry a note row;
  *   - a text cell that starts like a formula gets the same apostrophe mark as the worker's CSV (csvText.ts), a date is written as the worker's CSV writes it, a link is its address, a missing value is empty;
  *   - the same last look as the worker's file: an address of a data provider is taken out of every cell (an older mission's file is read again here, so it is cleaned again; providerLabels.ts).
  * Pure: nothing is read from or written to any store here.
  */
 export interface CsvStageFile { /** The sheet's name (the stage's title). */ sheet: string; /** The CSV text, UTF-8 with a byte-order mark, CRLF between rows. */ csv: string; /** Rows below the header. */ rows: number }
-export interface CsvExport { stages: CsvStageFile[]; methodologyCsv: string }
+/** `methodologyCsv` is null for a workbook with no summary sheet (D-0499: a workbook delivered after the data-only change holds data sheets only; the methodology is the PDF). */
+export interface CsvExport { stages: CsvStageFile[]; methodologyCsv: string | null }
 
 const BOM = "﻿";
 const DATE_TIME_FORMAT = "yyyy-mm-dd hh:mm";
@@ -58,8 +60,9 @@ const toCsv = (rows: string[][]): string => `${BOM}${rows.map((r) => r.map((c) =
 export async function csvExportFromWorkbook(xlsx: ArrayBuffer | Uint8Array | Buffer): Promise<CsvExport> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load((xlsx instanceof ArrayBuffer ? xlsx : Buffer.from(xlsx as Uint8Array)) as unknown as ArrayBuffer);
-  const [summary, ...dataSheets] = wb.worksheets;
-  if (!summary || dataSheets.length === 0) throw new Error("workbook has no data sheet");
+  const summary = summarySheetOf(wb);
+  const dataSheets = dataSheetsOf(wb);
+  if (dataSheets.length === 0) throw new Error("workbook has no data sheet");
 
   const stages: CsvStageFile[] = dataSheets.map((sheet) => {
     const width = Math.max(1, sheet.columnCount);
@@ -68,7 +71,8 @@ export async function csvExportFromWorkbook(xlsx: ArrayBuffer | Uint8Array | Buf
     return { sheet: sheet.name, csv: toCsv(rows), rows: Math.max(0, rows.length - 1) };
   });
 
-  // the first sheet: every row that has anything, as wide as the widest row (a rectangular table; a note or a block is its first cells)
+  // the first sheet of an older workbook: every row that has anything, as wide as the widest row (a rectangular table; a note or a block is its first cells). A data-only workbook has none: no methodology CSV.
+  if (!summary) return { stages, methodologyCsv: null };
   const width = Math.max(1, summary.columnCount);
   const grid: string[][] = [];
   for (let r = 1; r <= summary.rowCount; r += 1) {
@@ -99,7 +103,9 @@ export function packageCsvExport(exp: CsvExport): CsvPackage {
     entries.push(name);
     files[name] = strToU8(s.csv);
   });
-  entries.push(METHODOLOGY_ENTRY_AR);
-  files[METHODOLOGY_ENTRY_AR] = strToU8(exp.methodologyCsv);
+  if (exp.methodologyCsv !== null) {
+    entries.push(METHODOLOGY_ENTRY_AR);
+    files[METHODOLOGY_ENTRY_AR] = strToU8(exp.methodologyCsv);
+  }
   return { kind: "zip", body: Buffer.from(zipSync(files, { level: 6 })), entries, rows };
 }

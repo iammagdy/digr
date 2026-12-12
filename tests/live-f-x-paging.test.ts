@@ -9,7 +9,7 @@ import { runInSandbox } from "../agent/src/sandbox";
 import { redesignStagesOf } from "../agent/src/redesign";
 import { createGateway, estimateCallUsd, RAW_PATH, type Gateway } from "../agent/src/gateway";
 import ExcelJS from "exceljs";
-import { buildMissionFiles } from "../agent/src/workbook";
+import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
 import { threadCounterLinesOfPlan } from "../agent/src/threadCounters";
 import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { buildShapeDigest } from "../src/lib/modelPlanner/digest";

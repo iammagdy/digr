@@ -3,7 +3,7 @@
   "recordedMissions": {
     "msn_c41586cf9d40986250d0": {
       "rule": 2,
-      "pricedUnder": 2,
+      "pricedUnder": 4,
       "totalCostUsd": 0.000025069767441860464,
       "providerCostUsd": 0.000025069767441860464,
       "modelCostUsd": 0.013000000000000001,
@@ -25,7 +25,7 @@
     },
     "msn_f91f7e220bbf60fd7c9c": {
       "rule": 2,
-      "pricedUnder": 2,
+      "pricedUnder": 4,
       "totalCostUsd": 0.0001531578947368421,
       "providerCostUsd": 0.0001531578947368421,
       "modelCostUsd": 0.013000000000000001,
@@ -92,7 +92,7 @@
   },
   "b2bPrice": {
     "rule": 2,
-    "pricedUnder": 2,
+    "pricedUnder": 4,
     "totalCostUsd": 0.7003436561839325,
     "providerCostUsd": 0.7003436561839325,
     "modelCostUsd": 0.026000000000000002,
@@ -126,7 +126,7 @@
   "listedMissions": {
     "fbComments": {
       "rule": 2,
-      "pricedUnder": 2,
+      "pricedUnder": 4,
       "totalCostUsd": 0.20133333333333334,
       "providerCostUsd": 0.20133333333333334,
       "modelCostUsd": 0.026000000000000002,
@@ -153,7 +153,7 @@
     },
     "yt5": {
       "rule": 2,
-      "pricedUnder": 2,
+      "pricedUnder": 4,
       "totalCostUsd": 0,
       "providerCostUsd": 0,
       "modelCostUsd": 0.013000000000000001,
@@ -179,7 +179,7 @@
     },
     "yt60": {
       "rule": 2,
-      "pricedUnder": 2,
+      "pricedUnder": 4,
       "totalCostUsd": 0,
       "providerCostUsd": 0,
       "modelCostUsd": 0.013000000000000001,

@@ -1,0 +1,166 @@
+{
+  "revision": 4,
+  "note": "Declared price corrections of catalog price revision 4 (DT-20261212-r6-oldpath, D-0535). Applied by src/lib/treg/catalog.ts exactly like its inline entries: each `was` tuple must match the snapshot or the load throws.",
+  "corrections": [
+    {
+      "id": "sixtyfour.people.email.reverse",
+      "why": "TREG live 2026-12-10: 0.5 credit = 0.15 USD a call, billed also on a miss (an answer with no name); the exact cost_credits settles the charge (provider report 20261210, DT-20261212-r6-oldpath)",
+      "was": {
+        "unit": "call",
+        "usd": 0.12,
+        "failed_or_empty_billed": "not billed on failure (billed on success only)"
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.15,
+        "failed_or_empty_billed": "billed on failure/miss (an answer with no name)"
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.linkedin.enrich",
+      "why": "TREG live 2026-12-12: 0.3 credit = 0.09 USD a call; its own note: a nonexistent profile link answered 200 and was charged 0.3 credit, so a miss is billed (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.072,
+        "failed_or_empty_billed": "not billed on failure (billed on success only)"
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.09,
+        "failed_or_empty_billed": "billed on failure/miss (a nonexistent profile link is charged)"
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.people.email.find.work",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.12
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.15
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.people.email.find.personal",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.48
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.6
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.people.email.verify",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.024
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.03
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.people.phone.find",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.72
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.9
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.people.phone.reverse",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.72
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.9
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.people.qualify.start",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.12
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.15
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.companies.intelligence.start",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.24
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.3
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.people.intelligence.start",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "call",
+        "usd": 0.24
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.3
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.companies.search",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "result",
+        "usd": 0.024
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.03
+      },
+      "sinceRev": 4
+    },
+    {
+      "id": "sixtyfour.people.search",
+      "why": "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
+      "was": {
+        "unit": "result",
+        "usd": 0.024
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.03
+      },
+      "sinceRev": 4
+    }
+  ]
+}

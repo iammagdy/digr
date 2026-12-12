@@ -1,0 +1,2162 @@
+{
+ "adyntel.google.ads.transparency": {
+  "cost": {
+   "unit": "page",
+   "usd": 0.011,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "One credit for a result page; extract_text=true costs one extra credit. HTTP 204 misses are free.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "company_domain",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "tesla.com",
+    "note": null
+   },
+   {
+    "name": "media_type",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": [
+     "text",
+     "image",
+     "video"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "continuation_token",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "extract_text",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": false,
+    "example": null,
+    "note": "Adds one credit when true."
+   }
+  ]
+ },
+ "aiark.people.preview": {
+  "cost": {
+   "unit": "page",
+   "usd": 0.005267,
+   "type": "per_call",
+   "currency": "credit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "One credit per served page. A live one-row page reported X-Credit -1.0 and reduced the balance by one credit; rejected input was free.",
+   "failed_or_empty_billed": "billed per call regardless of results unless upstream fails before dispatch"
+  },
+  "inputs": [
+   {
+    "name": "account",
+    "in": "body",
+    "type": "object",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": {
+     "domain": {
+      "any": {
+       "include": [
+        "example.com"
+       ]
+      }
+     }
+    },
+    "note": "Native company filters from the AI Ark schema."
+   },
+   {
+    "name": "contact",
+    "in": "body",
+    "type": "object",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": {
+     "seniority": {
+      "any": {
+       "include": [
+        "founder"
+       ]
+      }
+     }
+    },
+    "note": "Native person"
+   },
+   {
+    "name": "lists",
+    "in": "body",
+    "type": "object",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Exclude temporary people_id lists created with aiark.lists.upsert."
+   },
+   {
+    "name": "page",
+    "in": "body",
+    "type": "integer",
+    "required": true,
+    "enum": null,
+    "minimum": 0,
+    "maximum": null,
+    "default": null,
+    "example": 0,
+    "note": null
+   },
+   {
+    "name": "size",
+    "in": "body",
+    "type": "integer",
+    "required": true,
+    "enum": [
+     1
+    ],
+    "minimum": 1,
+    "maximum": 100,
+    "default": null,
+    "example": 1,
+    "note": null
+   }
+  ]
+ },
+ "akta.companies.industry.resolve": {
+  "cost": {
+   "unit": "call",
+   "usd": 0,
+   "type": "free",
+   "currency": "USD",
+   "value": 0,
+   "per": 1,
+   "billing_note": "the endpoint page documents it as free (0 credits) and Akta's rate card carries no line item for it either way; OBSERVED credits_consumed 0.00 on live calls 2026-07-28 and 2026-07-31, so free is measured here, not just documented",
+   "failed_or_empty_billed": "free (no charge)"
+  },
+  "inputs": [
+   {
+    "name": "query",
+    "in": "query",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "graphic design software",
+    "note": "free-text industry term"
+   }
+  ]
+ },
+ "akta.companies.reviews": {
+  "cost": {
+   "unit": "review",
+   "usd": 0.0015,
+   "type": "per_result",
+   "currency": "credit",
+   "value": 1.5,
+   "per": 50,
+   "billing_note": "1.5 Akta credits per 50 reviews returned",
+   "failed_or_empty_billed": "billed per returned result/record (empty result incurs 0 or base rate)"
+  },
+  "inputs": [
+   {
+    "name": "company",
+    "in": "query",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "https://canva.com",
+    "note": "company website or Akta UUID"
+   },
+   {
+    "name": "limit",
+    "in": "query",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": 10,
+    "note": "reviews to return, default 10, max 100"
+   },
+   {
+    "name": "offset",
+    "in": "query",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "records to skip, default 0"
+   }
+  ]
+ },
+ "blitzapi.people.employee-finder": {
+  "cost": {
+   "unit": "record",
+   "usd": 0.001,
+   "type": "per_result",
+   "currency": "credit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "One record per returned person, company or job; fair_usage.records_used settled exactly against the free key-info balance in live calls. Empty pages use zero records.",
+   "failed_or_empty_billed": "billed per returned result/record (empty result incurs 0 or base rate)"
+  },
+  "inputs": [
+   {
+    "name": "company_linkedin_url",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "https://www.linkedin.com/company/blitz-api",
+    "note": null
+   },
+   {
+    "name": "country_code",
+    "in": "body",
+    "type": "array[string]",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "ISO two-letter codes or WORLD."
+   },
+   {
+    "name": "continent",
+    "in": "body",
+    "type": "array[string]",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "sales_region",
+    "in": "body",
+    "type": "array[string]",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "job_level",
+    "in": "body",
+    "type": "array[string]",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "job_function",
+    "in": "body",
+    "type": "array[string]",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "min_connections_count",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "is_recent_hire",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "max_results",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": 1,
+    "maximum": 50,
+    "default": 10,
+    "example": 1,
+    "note": null
+   },
+   {
+    "name": "page",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": 1,
+    "maximum": null,
+    "default": 1,
+    "example": null,
+    "note": null
+   }
+  ]
+ },
+ "blitzapi.people.search": {
+  "cost": {
+   "unit": "record",
+   "usd": 0.001,
+   "type": "per_result",
+   "currency": "credit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "One record per returned person, company or job; fair_usage.records_used settled exactly against the free key-info balance in live calls. Empty pages use zero records.",
+   "failed_or_empty_billed": "billed per returned result/record (empty result incurs 0 or base rate)"
+  },
+  "inputs": [
+   {
+    "name": "company",
+    "in": "body",
+    "type": "object",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": {
+     "linkedin_url": [
+      "https://www.linkedin.com/company/example"
+     ]
+    },
+    "note": "Company firmographic filters; use a LinkedIn company URL to target a specific employer.",
+    "fields": {
+     "linkedin_url": {
+      "type": "array[string]",
+      "example": [
+       "https://www.linkedin.com/company/example"
+      ]
+     }
+    }
+   },
+   {
+    "name": "people",
+    "in": "body",
+    "type": "object",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Job title, level, function and location filters."
+   },
+   {
+    "name": "max_results",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": 1,
+    "maximum": 50,
+    "default": 10,
+    "example": 1,
+    "note": null
+   },
+   {
+    "name": "cursor",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Cursor from the prior page."
+   }
+  ]
+ },
+ "blitzapi.people.waterfall-icp": {
+  "cost": {
+   "unit": "record",
+   "usd": 0.001,
+   "type": "per_result",
+   "currency": "credit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "One record per returned person, company or job; fair_usage.records_used settled exactly against the free key-info balance in live calls. Empty pages use zero records.",
+   "failed_or_empty_billed": "billed per returned result/record (empty result incurs 0 or base rate)"
+  },
+  "inputs": [
+   {
+    "name": "company_linkedin_url",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "https://www.linkedin.com/company/blitz-api",
+    "note": null
+   },
+   {
+    "name": "cascade",
+    "in": "body",
+    "type": "array[object]",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Each tier requires include_title and may set exclude_title, location and current-job options."
+   },
+   {
+    "name": "max_results",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": 1,
+    "maximum": 100,
+    "default": 10,
+    "example": 1,
+    "note": null
+   },
+   {
+    "name": "profile_min_connections",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   }
+  ]
+ },
+ "brightdata.instagram.user.profile": {
+  "cost": {
+   "unit": "record",
+   "usd": 0.0015,
+   "type": "per_result",
+   "currency": "USD",
+   "value": 0.0015,
+   "per": 1,
+   "billing_note": "$1.50 per 1000 records — one profile is one record; pay-per-success",
+   "failed_or_empty_billed": "not billed on failure or empty reply"
+  },
+  "inputs": [
+   {
+    "name": "dataset_id",
+    "in": "query",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "gd_l1vikfch901nx3by4",
+    "note": "pinned to the documented Instagram — Profiles dataset"
+   },
+   {
+    "name": "format",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "json",
+    "note": null
+   },
+   {
+    "name": "input",
+    "in": "body",
+    "type": "array",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": [
+     {
+      "url": "https://www.instagram.com/instagram"
+     }
+    ],
+    "note": "one object per profile URL — a username alone is not accepted"
+   }
+  ]
+ },
+ "crawl4ai.ai-search.chatgpt.scrape": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.0032,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 3.2,
+   "per": 1,
+   "billing_note": "treg's account price: 3.2 credits a call whatever pages the run fetched, second-source records included; a reply with no rows, a refused input and a failed run are free. The x-c4-cost header settles the actual charge.",
+   "failed_or_empty_billed": "not billed on failure or empty reply"
+  },
+  "inputs": [
+   {
+    "name": "country",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "us",
+    "note": "default "
+   },
+   {
+    "name": "prompt",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "What are the best open-source web crawlers for LLM pipelines?",
+    "note": null
+   },
+   {
+    "name": "web_search",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": true,
+    "note": "default True"
+   }
+  ]
+ },
+ "crawl4ai.web.crawl": {
+  "cost": {
+   "unit": "result",
+   "usd": 0.0005,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 75.15,
+   "per": 1,
+   "billing_note": "Each page fetched at treg's scrape price of 0.15 credits; the finished job's usage.cost settles the call (0.150 observed 2026-10-11 for a one-page job). The 75.15-credit hold is the 500-page maximum.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "url",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "https://docs.crawl4ai.com/",
+    "note": "the start page, an http(s) URL"
+   },
+   {
+    "name": "depth",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": 5,
+    "default": 2,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "max_pages",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": 1,
+    "maximum": 25,
+    "default": 25,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "include",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "follow only matching URLs: a path prefix or a glob with *"
+   },
+   {
+    "name": "exclude",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "never follow matching URLs, same form as include"
+   },
+   {
+    "name": "include_subdomains",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": false,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "content",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": [
+     "md",
+     "html",
+     "none"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": "md",
+    "example": null,
+    "note": null
+   }
+  ]
+ },
+ "dataforseo.x.on-page-content-parsing-live": {
+  "cost": {
+   "unit": "unknown",
+   "usd": null,
+   "type": null,
+   "currency": null,
+   "value": null,
+   "per": 1,
+   "billing_note": null,
+   "failed_or_empty_billed": null
+  },
+  "inputs": [
+   {
+    "name": "url",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "https://dataforseo.com/blog/a-versatile-alternative-to-google-trends-exploring-the-power-of-dataforseo-trends-api",
+    "note": "URL of the content to parse required field URL of the page to parse example: https://www.fujielectric.com/"
+   },
+   {
+    "name": "custom_user_agent",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "custom user agent optional field custom user agent for crawling a website example: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.116 Safari/537.36 default value: Mozilla/5.0 (compatible; RSiteAuditor)"
+   },
+   {
+    "name": "browser_preset",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "preset for browser screen parameters optional field if you use this field, you don’t need to indicate browser_screen_width, browser_screen_height, browser_screen_scale_factor possible values: desktop, mobile, tablet desktop preset will apply the following values: browser_screen_width: 1920 browser_s"
+   },
+   {
+    "name": "browser_screen_width",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "browser screen width optional field you can set a custom browser screen width to perform audit for a particular device; if you use this field, you don’t need to indicate browser_preset as it will be ignored; Note: to use this parameter, set enable_javascript or enable_browser_rendering to true minim"
+   },
+   {
+    "name": "browser_screen_height",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "browser screen height optional field you can set a custom browser screen height to perform audit for a particular device; if you use this field, you don’t need to indicate browser_preset as it will be ignored; Note: to use this parameter, set enable_javascript or enable_browser_rendering to true min"
+   },
+   {
+    "name": "browser_screen_scale_factor",
+    "in": "body",
+    "type": "number",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "browser screen scale factor optional field you can set a custom browser screen resolution ratio to perform audit for a particular device; if you use this field, you don’t need to indicate browser_preset as it will be ignored; Note: to use this parameter, set enable_javascript or enable_browser_rende"
+   },
+   {
+    "name": "store_raw_html",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "store HTML of a crawled page optional field set to true if you want to get the HTML of the page using the OnPage Raw HTML endpoint default value: false"
+   },
+   {
+    "name": "disable_cookie_popup",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "disable the cookie popup optional field set to true if you want to disable the popup requesting cookie consent from the user; default value: false"
+   },
+   {
+    "name": "accept_language",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "language header for accessing the website optional field all locale formats are supported (xx, xx-XX, xxx-XX, etc.) Note: if you do not specify this parameter, some websites may deny access; in this case, pages will be returned with the \"type\":\"broken in the response array"
+   },
+   {
+    "name": "enable_javascript",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "load javascript on a page optional field set to true if you want to load the scripts available on a page default value: false Note: if you use this parameter, additional charges will apply; learn more about the cost of tasks with this parameter in our help article; the cost can be calculated on the "
+   },
+   {
+    "name": "enable_browser_rendering",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "emulate browser rendering to measure Core Web Vitals optional field by using this parameter you will be able to emulate a browser when loading a web page; enable_browser_rendering loads styles, images, fonts, animations, videos, and other resources on a page; default value: false set to true to obta"
+   },
+   {
+    "name": "enable_xhr",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "enable XMLHttpRequest on a page optional field set to true if you want our crawler to request data from a web server using the XMLHttpRequest object default value: false if you use this field, enable_javascript must be set to true;"
+   },
+   {
+    "name": "switch_pool",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "switch proxy pool optional field if true, additional proxy pools will be used to obtain the requested data; the parameter can be used if a multitude of tasks is set simultaneously, resulting in occasional rate-limit and/or site_unreachable errors"
+   },
+   {
+    "name": "ip_pool_for_scan",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "proxy pool optional field you can choose a location of the proxy pool that will be used to obtain the requested data; the parameter can be used if page content is inaccessible in one of the locations, resulting in occasional site_unreachable errors possible values: us, de"
+   },
+   {
+    "name": "markdown_view",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "return page content as markdown optional field if set to true, the markdown-formatted content of the page will be returned in the page_as_markdown field of the response; default value: false"
+   }
+  ]
+ },
+ "findymail.search.employees": {
+  "cost": {
+   "unit": "result",
+   "usd": 0.0198,
+   "type": "per_result",
+   "currency": "credit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "1 finder credit per contact found; `count` caps the spend",
+   "failed_or_empty_billed": "billed per returned result/record (empty result incurs 0 or base rate)"
+  },
+  "inputs": [
+   {
+    "name": "website",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "stripe.com",
+    "note": "the company website or domain"
+   },
+   {
+    "name": "job_titles",
+    "in": "body",
+    "type": "array[string]",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": [
+     "Head of Engineering"
+    ],
+    "note": "job titles to match"
+   },
+   {
+    "name": "count",
+    "in": "body",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": 1,
+    "maximum": 3,
+    "default": 1,
+    "example": 1,
+    "note": "how many contacts to return, max 5 — THIS IS THE PRICE DIAL (1 finder credit per contact returned)"
+   }
+  ]
+ },
+ "finnhub.company.news": {
+  "cost": {
+   "unit": "call",
+   "usd": 0,
+   "type": "per_call",
+   "currency": "credit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "$0 on treg's key: a TRIAL POOL of 50 calls per team per day served on treg's free-tier finnhub key (fx.yaml kind: treg_trial). Past the allowance the call is refused with a connect-your-own-key hint. With your own key: unmetered, your plan's limits",
+   "failed_or_empty_billed": "free (no charge)"
+  },
+  "inputs": [
+   {
+    "name": "symbol",
+    "in": "query",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "AAPL",
+    "note": null
+   },
+   {
+    "name": "from",
+    "in": "query",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "2026-08-10",
+    "note": "YYYY-MM-DD"
+   },
+   {
+    "name": "to",
+    "in": "query",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "2026-08-15",
+    "note": "YYYY-MM-DD"
+   }
+  ]
+ },
+ "getleadsio.companies.acquisitions.feed": {
+  "cost": {
+   "unit": "record",
+   "usd": 0,
+   "type": "per_result",
+   "currency": "credit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "One credit per returned record; a live zero-record response reported queryCreditsUsed=0.",
+   "failed_or_empty_billed": "free (no charge)"
+  },
+  "inputs": [
+   {
+    "name": "limit",
+    "in": "query",
+    "type": "integer",
+    "required": false,
+    "enum": null,
+    "minimum": 1,
+    "maximum": 200,
+    "default": 50,
+    "example": 1,
+    "note": null
+   },
+   {
+    "name": "since",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "YYYY-MM-DD"
+   },
+   {
+    "name": "min_confidence",
+    "in": "query",
+    "type": "number",
+    "required": false,
+    "enum": null,
+    "minimum": 0,
+    "maximum": 1,
+    "default": 0.5,
+    "example": 0.5,
+    "note": null
+   },
+   {
+    "name": "acquirer",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "target",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "has_amount",
+    "in": "query",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "min_amount",
+    "in": "query",
+    "type": "number",
+    "required": false,
+    "enum": null,
+    "minimum": 0,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   }
+  ]
+ },
+ "getleadsio.companies.enrich": {
+  "cost": {
+   "usd": 0.0009,
+   "unit": "call",
+   "type": "per_success",
+   "currency": "USD",
+   "value": 0.0009,
+   "per": 1,
+   "failed_or_empty_billed": "free (no charge)"
+  },
+  "inputs": [
+   {
+    "name": "domain",
+    "in": "query",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "example.com",
+    "note": null
+   }
+  ]
+ },
+ "getleadsio.companies.search.columns": {
+  "cost": {
+   "usd": 0,
+   "unit": "call",
+   "type": "free",
+   "currency": "USD",
+   "value": 0,
+   "per": 1
+  },
+  "inputs": []
+ },
+ "moz.web.anchors.list": {
+  "cost": {
+   "unit": "quota_row",
+   "usd": 0.006667,
+   "type": "quota_rows",
+   "currency": "unit",
+   "value": 1,
+   "per": 1,
+   "billing_note": "1 row per returned anchor-text phrase; `limit` (1-50) sets the ceiling OBSERVED 2026-07-31 — measured against POST /v2/usage_data (free) immediately before and after this exact test_request; rows_consumed moved by exactly this value.",
+   "failed_or_empty_billed": null
+  },
+  "inputs": [
+   {
+    "name": "target",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "moz.com",
+    "note": null
+   },
+   {
+    "name": "scope",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "root_domain",
+    "note": "page | subdomain | root_domain (default page)"
+   },
+   {
+    "name": "limit",
+    "in": "body",
+    "type": "number",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": 1,
+    "note": "1-50, default 25"
+   },
+   {
+    "name": "next_token",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   }
+  ]
+ },
+ "sixtyfour.companies.intelligence.start": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.24,
+   "type": "per_success",
+   "currency": "credit",
+   "value": null,
+   "per": 1,
+   "billing_note": "The terminal job reports charge_credits; micro is 0.3 and low is 1 credit.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "target_company",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Company name, domain or LinkedIn URL."
+   },
+   {
+    "name": "struct",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Requested output fields and natural-language descriptions."
+   },
+   {
+    "name": "tier",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "micro",
+     "low"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "micro",
+    "note": null
+   },
+   {
+    "name": "research_plan",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "field_confidence",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   }
+  ]
+ },
+ "sixtyfour.companies.search": {
+  "cost": {
+   "unit": "result",
+   "usd": 0.024,
+   "type": "per_result",
+   "currency": "credit",
+   "value": 0.1,
+   "per": 1,
+   "billing_note": "0.1 credit per returned row, up to one credit for this page; charge_credits settles the exact amount.",
+   "failed_or_empty_billed": "billed per returned result/record (empty result incurs 0 or base rate)"
+  },
+  "inputs": [
+   {
+    "name": "query",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Natural-language query."
+   },
+   {
+    "name": "mode",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "company"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "company",
+    "note": null
+   },
+   {
+    "name": "page_size",
+    "in": "body",
+    "type": "integer",
+    "required": true,
+    "enum": [
+     10
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": 10,
+    "note": null
+   },
+   {
+    "name": "max_results",
+    "in": "body",
+    "type": "integer",
+    "required": true,
+    "enum": [
+     10
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": 10,
+    "note": null
+   },
+   {
+    "name": "persist_history",
+    "in": "body",
+    "type": "boolean",
+    "required": true,
+    "enum": [
+     false
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": false,
+    "note": null
+   },
+   {
+    "name": "output_shape",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "raw"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "raw",
+    "note": null
+   }
+  ]
+ },
+ "sixtyfour.linkedin.enrich": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.072,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 0.3,
+   "per": 1,
+   "billing_note": "A deliberately nonexistent LinkedIn URL returned HTTP 200 and consumed 0.3 credit; the response has no charge field.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "linkedin_url",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "A full person or company LinkedIn URL."
+   },
+   {
+    "name": "struct",
+    "in": "body",
+    "type": "object",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Optional requested output fields."
+   }
+  ]
+ },
+ "sixtyfour.people.email.find.personal": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.48,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 2,
+   "per": 1,
+   "billing_note": "2 credits for a found personal email; the live miss reported cost_credits 0. Exact cost_credits controls settlement.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "lead",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Person identifiers such as name, company, domain or LinkedIn URL."
+   },
+   {
+    "name": "verify_emails",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": true,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "mode",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "PERSONAL"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "PERSONAL",
+    "note": null
+   }
+  ]
+ },
+ "sixtyfour.people.email.find.work": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.12,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 0.5,
+   "per": 1,
+   "billing_note": "0.5 credit for a found work email. The response's cost_credits settles the exact charge, including a free miss.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "lead",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Person identifiers such as name, company, domain or LinkedIn URL."
+   },
+   {
+    "name": "verify_emails",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": true,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "mode",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "PROFESSIONAL"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "PROFESSIONAL",
+    "note": null
+   }
+  ]
+ },
+ "sixtyfour.people.email.verify": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.024,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 0.1,
+   "per": 1,
+   "billing_note": "0.1 credit for a definitive verdict; the verification adapter marks UNKNOWN as a free miss.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "email",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "nobody@example.invalid",
+    "note": null
+   }
+  ]
+ },
+ "sixtyfour.people.intelligence.start": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.24,
+   "type": "per_success",
+   "currency": "credit",
+   "value": null,
+   "per": 1,
+   "billing_note": "The terminal job reports charge_credits; micro is 0.3 and low is 1 credit.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "lead_info",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "One person's identifiers."
+   },
+   {
+    "name": "struct",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Requested output fields and natural-language descriptions."
+   },
+   {
+    "name": "tier",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "micro",
+     "low"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "micro",
+    "note": null
+   },
+   {
+    "name": "research_plan",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "field_confidence",
+    "in": "body",
+    "type": "boolean",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   }
+  ]
+ },
+ "sixtyfour.people.phone.find": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.72,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 3,
+   "per": 1,
+   "billing_note": "3 credits for the single phone field returned by /find-phone; an empty phone is free. Reported cost_credits settles the actual charge.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "lead",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Person identifiers such as name, email, company or LinkedIn URL."
+   }
+  ]
+ },
+ "sixtyfour.people.phone.reverse": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.72,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 3,
+   "per": 1,
+   "billing_note": "3 credits for a resolved phone. A live miss reported cost_credits 0; exact cost_credits controls settlement.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "lead",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null,
+    "properties": {
+     "phone": {
+      "type": "string",
+      "required": true
+     }
+    }
+   }
+  ]
+ },
+ "sixtyfour.people.qualify.start": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.12,
+   "type": "per_success",
+   "currency": "credit",
+   "value": 0.5,
+   "per": 1,
+   "billing_note": "The terminal job reports charge_credits; the live evaluation cost 0.5 credit.",
+   "failed_or_empty_billed": "not billed on failure (billed on success only)"
+  },
+  "inputs": [
+   {
+    "name": "data",
+    "in": "body",
+    "type": "object",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Lead or record to evaluate."
+   },
+   {
+    "name": "qualification_criteria",
+    "in": "body",
+    "type": "array",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Criteria objects accepted by Sixtyfour."
+   },
+   {
+    "name": "references",
+    "in": "body",
+    "type": "array",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Optional reference URLs."
+   },
+   {
+    "name": "struct",
+    "in": "body",
+    "type": "object",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": null
+   },
+   {
+    "name": "max_tool_calls",
+    "in": "body",
+    "type": "integer",
+    "required": true,
+    "enum": [
+     10
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": 10,
+    "note": null
+   }
+  ]
+ },
+ "sixtyfour.people.search": {
+  "cost": {
+   "unit": "result",
+   "usd": 0.024,
+   "type": "per_result",
+   "currency": "credit",
+   "value": 0.1,
+   "per": 1,
+   "billing_note": "0.1 credit per returned row, up to one credit for this page; charge_credits settles the exact amount.",
+   "failed_or_empty_billed": "billed per returned result/record (empty result incurs 0 or base rate)"
+  },
+  "inputs": [
+   {
+    "name": "query",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "Natural-language query."
+   },
+   {
+    "name": "mode",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "people"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "people",
+    "note": null
+   },
+   {
+    "name": "page_size",
+    "in": "body",
+    "type": "integer",
+    "required": true,
+    "enum": [
+     10
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": 10,
+    "note": null
+   },
+   {
+    "name": "max_results",
+    "in": "body",
+    "type": "integer",
+    "required": true,
+    "enum": [
+     10
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": 10,
+    "note": null
+   },
+   {
+    "name": "persist_history",
+    "in": "body",
+    "type": "boolean",
+    "required": true,
+    "enum": [
+     false
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": false,
+    "note": null
+   },
+   {
+    "name": "output_shape",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "raw"
+    ],
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": "raw",
+    "note": null
+   }
+  ]
+ },
+ "treg.ai-search.perplexity.answer": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.0024,
+   "type": "per_success",
+   "currency": "USD",
+   "value": 0.0024,
+   "per": 1,
+   "billing_note": "NOT free: misses are billed too. the children's range $0.0024–$0.005861 per hit, 0% markup; you pay the child that served AND every child tried before it that bills a miss (2 of 2 do), up to X-Treg-Route-Max-Cost (default $1 a call). X-Treg-Route-Exclude them, or X-Treg-Route-Waterfall: 0, to pay for one provider only",
+   "failed_or_empty_billed": "billed on failure/miss (routed waterfall)"
+  },
+  "inputs": [
+   {
+    "name": "prompt",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of prompt)"
+   },
+   {
+    "name": "country",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "filter — default 'US'; ISO 3166-1 alpha-2: where the question is asked from"
+   }
+  ]
+ },
+ "treg.google.serp.maps": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.00015,
+   "type": "per_success",
+   "currency": "USD",
+   "value": 0.00015,
+   "per": 1,
+   "billing_note": "NOT free: misses are billed too. the children's range $0.00015–$0.015 per hit, 0% markup; you pay the child that served AND every child tried before it that bills a miss (2 of 5 do), up to X-Treg-Route-Max-Cost (default $1 a call). X-Treg-Route-Exclude them, or X-Treg-Route-Waterfall: 0, to pay for one provider only",
+   "failed_or_empty_billed": "billed on failure/miss (routed waterfall)"
+  },
+  "inputs": [
+   {
+    "name": "q",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of q)"
+   },
+   {
+    "name": "country",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "filter — default 'us'; ISO country code; mapped to each provider's location code / gl"
+   },
+   {
+    "name": "language",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "filter — default 'en'"
+   }
+  ]
+ },
+ "treg.people.email.find": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.000495,
+   "type": "per_success",
+   "currency": "USD",
+   "value": 0.000495,
+   "per": 1,
+   "billing_note": "NOT free: misses are billed too. the children's range $0.000495–$0.15 per hit, 0% markup; you pay the child that served AND every child tried before it that bills a miss (1 of 24 do), up to X-Treg-Route-Max-Cost (default $1 a call). X-Treg-Route-Exclude them, or X-Treg-Route-Waterfall: 0, to pay for one provider only",
+   "failed_or_empty_billed": "billed on failure/miss (routed waterfall)"
+  },
+  "inputs": [
+   {
+    "name": "domain",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of domain+full_name, domain+first_name+last_name)"
+   },
+   {
+    "name": "full_name",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of domain+full_name)"
+   },
+   {
+    "name": "first_name",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of domain+first_name+last_name)"
+   },
+   {
+    "name": "last_name",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of domain+first_name+last_name)"
+   },
+   {
+    "name": "linkedin_url",
+    "in": "body",
+    "type": "url",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of linkedin_url)"
+   },
+   {
+    "name": "linkedin_handle",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of linkedin_handle)"
+   }
+  ]
+ },
+ "treg.people.email.find.personal": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.04,
+   "type": "per_success",
+   "currency": "USD",
+   "value": 0.04,
+   "per": 1,
+   "billing_note": "the children's range $0.04–$0.48 per hit, 0% markup; you pay the child that served AND every child tried before it that bills a miss (0 of 5 do), up to X-Treg-Route-Max-Cost (default $1 a call). X-Treg-Route-Exclude them, or X-Treg-Route-Waterfall: 0, to pay for one provider only",
+   "failed_or_empty_billed": "billed on failure/miss (routed waterfall)"
+  },
+  "inputs": [
+   {
+    "name": "linkedin_url",
+    "in": "body",
+    "type": "url",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of linkedin_url)"
+   },
+   {
+    "name": "linkedin_handle",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of linkedin_handle)"
+   },
+   {
+    "name": "email",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of email)"
+   }
+  ]
+ },
+ "treg.people.phone.find": {
+  "cost": {
+   "unit": "call",
+   "usd": 0.000495,
+   "type": "per_success",
+   "currency": "USD",
+   "value": 0.000495,
+   "per": 1,
+   "billing_note": "the children's range $0.000495–$0.7488 per hit, 0% markup; you pay the child that served AND every child tried before it that bills a miss (0 of 15 do), up to X-Treg-Route-Max-Cost (default $1 a call). X-Treg-Route-Exclude them, or X-Treg-Route-Waterfall: 0, to pay for one provider only",
+   "failed_or_empty_billed": "billed on failure/miss (routed waterfall)"
+  },
+  "inputs": [
+   {
+    "name": "linkedin_url",
+    "in": "body",
+    "type": "url",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of linkedin_url)"
+   },
+   {
+    "name": "email",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of email)"
+   },
+   {
+    "name": "domain",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of domain+full_name, domain+first_name+last_name)"
+   },
+   {
+    "name": "full_name",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of domain+full_name)"
+   },
+   {
+    "name": "first_name",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of domain+first_name+last_name)"
+   },
+   {
+    "name": "last_name",
+    "in": "body",
+    "type": "str",
+    "required": false,
+    "enum": null,
+    "minimum": null,
+    "maximum": null,
+    "default": null,
+    "example": null,
+    "note": "identity key (part of domain+first_name+last_name)"
+   }
+  ]
+ }
+}

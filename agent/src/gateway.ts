@@ -29,6 +29,8 @@ import { callMoney, floorMicroUsd } from "../../src/lib/server/callBudget";
 import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
 import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
+import { jobConfigOf, jobPollIdsOf, jobSizeInvalid, jobSizeOf } from "../../src/lib/treg/asyncJobs";
+import { runTregJob, type JobClock } from "./tregJob";
 import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
 
 /**
@@ -258,6 +260,8 @@ export interface GatewayDeps {
   /** Commits a cost row; a real commit resolves true/false (F5: an unacknowledged release stops the amount ladder), a fake may resolve to nothing (taken as acknowledged). */
   commit?: (...args: Parameters<typeof commitTregSpend>) => Promise<boolean | void>;
   call?: (options: TregCallOptions) => Promise<TregCallResult>;
+  /** DT-20261208-crawl4ai-fix: the pause and the clock of a job-only source's polls (tests pass a fake; default: real time). */
+  jobClock?: JobClock;
   /** The worker's own TREG key (TREG_TOKEN): used while the TREG key pool's switch is OFF or the pool cannot be read (then it is the main key); with the switch ON the pool's active key is used. */
   token?: string;
   /** Used as the purpose of a sensitive lookup when the model gives none. */
@@ -313,7 +317,8 @@ export const isZeroFreeEndpoint = (endpoint: CatalogEndpoint): boolean =>
 export function estimateCallUsd(endpoint: CatalogEndpoint, params: Record<string, unknown>, catalog: TregCatalog): number {
   if (isZeroFreeEndpoint(endpoint)) return 0;
   const cost = unitCost(endpoint, catalog);
-  if (cost) return Math.max(callEstimateUsd(cost, pageRowsOf(endpoint, params)), 0.000001);
+  // a job-only source's rows are its sealed size input (DT-20261208-crawl4ai-fix P0-2): the sample, the quote, the estimate and the call all use one size
+  if (cost) return Math.max(callEstimateUsd(cost, jobSizeOf(endpoint, params) ?? pageRowsOf(endpoint, params)), 0.000001);
   const catalogUsd = endpointCostUsd(endpoint);
   return catalogUsd !== null && catalogUsd > 0 ? catalogUsd : GATEWAY_UNKNOWN_PRICE_ESTIMATE_USD;
 }
@@ -949,6 +954,8 @@ export function createGateway(deps: GatewayDeps) {
       const isCatalogPoll = Boolean(endpoint && isCatalogPollEndpoint(endpointId, deps.catalog));
       const blocked = blockedEndpointReason(endpointId, endpoint?.scope ?? null);
       if (blocked) return reject(id, endpointId, params, blocked === "not_sellable" ? "not_sellable" : "blocked", blocked);
+      // DT-20261208-crawl4ai-fix (D-0527): the status endpoint of a JOB-ONLY source reads a job by its id; only the gateway calls it, inside that job's own paid call (runTregJob), never on its own
+      if (jobPollIdsOf(deps.catalog).has(endpointId)) return reject(id, endpointId, params, "blocked", "poll_internal");
       if (!endpoint || !isSellable(endpointId, deps.catalog) || (!hasUsablePrice(endpoint, deps.catalog) && !isCatalogPoll)) {
         return reject(id, endpointId, params, "not_sellable");
       }
@@ -958,6 +965,9 @@ export function createGateway(deps: GatewayDeps) {
       else if (funded.role !== "delivery" && (!member || !isZeroFreeEndpoint(member.endpoint) || !isZeroFreeEndpoint(endpoint))) {
         return fundedRefusal("blocked");
       }
+      // DT-20261208-crawl4ai-fix P0-2: a job-only source runs as ONE job inside this call; its size input is SEALED (a whole number from 1 to the one-shot size, the count the plan approved), never defaulted
+      const jobCfg = funded ? null : jobConfigOf(endpoint);
+      if (jobCfg?.size && jobSizeInvalid(endpoint, params)) return reject(id, endpointId, params, "missing_params", jobCfg.size.param);
 
       // 3: data policy
       const verdict = policyVerdict(endpointId, deps.access);
@@ -1196,8 +1206,11 @@ export function createGateway(deps: GatewayDeps) {
       let ownershipRefused = false;
       let actualUsd = 0;
       // THIS call's own charge: a number when TREG reported one (zero stays zero), null when it is not known (never a reported zero)
+      // DT-20261208-crawl4ai-fix P0-3: a job-only call's ONE charge, from its terminal answer (runTregJob): usage once, or the headers' sum, or null (unknown: the whole reservation stays booked). Undefined: not a job.
+      let jobCharge: number | null | undefined;
       const knownChargeUsd = (): number | null => {
         if (thrown) return null;
+        if (jobCharge !== undefined) return jobCharge;
         // DT-20261119-11 F3: the ONE shared reading (tregCharge.ts): a reported charge wins (a 500 that reports 0.04 is 0.04), a documented free refusal is a known zero, anything uncertain is UNKNOWN
         const c = classifyTregCharge(res as TregCallResult | null);
         return c.known ? c.usd : null;
@@ -1214,9 +1227,16 @@ export function createGateway(deps: GatewayDeps) {
             stepId: id, page: 1, idempotencyKey: claim ? `agent_${deps.missionId}_${deps.phase}_${claim.requestDigest}` : `agent_${deps.missionId}_${id}`, routeMaxCostUsd: headerUsd, ...(chosen.attempts === 1 && maxAttempts > 1 ? { singleAttempt: true } : {}), timeoutMs: GATEWAY_CALL_TIMEOUT_MS,
             endpointScope: endpoint.scope, sensitiveAccess: { allowed: true }, ...(deps.token ? (noKeyPool || funded ? { token: deps.token } : { legacyToken: deps.token }) : {}),
           };
-          res = await call(claim
-            ? bindFundedTregTransport(wire, { missionId: deps.missionId, phase: deps.phase, maxMicros: claim.reservedMicros })
-            : wire);
+          if (jobCfg && !claim) {
+            // the whole job (submit, polls, the finished answer) inside this ONE call, under this one reservation, settled once below
+            const job = await runTregJob({ cfg: jobCfg, call, wire, pollScope: deps.catalog.byId.get(jobCfg.poll.endpoint)?.scope ?? null, requestTimeoutMs: GATEWAY_CALL_TIMEOUT_MS, ...(deps.jobClock ? { clock: deps.jobClock } : {}) });
+            res = job.result;
+            if (job.chargeUsd !== undefined) jobCharge = job.chargeUsd;
+          } else {
+            res = await call(claim
+              ? bindFundedTregTransport(wire, { missionId: deps.missionId, phase: deps.phase, maxMicros: claim.reservedMicros })
+              : wire);
+          }
         } catch {
           thrown = true;
         }
@@ -1248,7 +1268,7 @@ export function createGateway(deps: GatewayDeps) {
       }
 
       const durationMs = Date.now() - started;
-      const result = res as TregCallResult | null;
+      let result = res as TregCallResult | null;
       // THIS call's reservation is settled once: its known charge (zero stays zero, never clipped), or the whole reserved amount when the charge is unknown
       settleHeld(held, knownChargeUsd());
       await settleSpendRecord(actualUsd);
@@ -1326,6 +1346,10 @@ export function createGateway(deps: GatewayDeps) {
       let storagePath: string | null = null;
       if (result.data !== null && result.data !== undefined) {
         try { await deps.store.putFile(deps.missionId, RAW_PATH(id), JSON.stringify(result.data), "application/json"); storagePath = RAW_PATH(id); } catch { storagePath = null; }
+      }
+      // DT-20261208-crawl4ai-fix P0-1: a finished job whose results could not be saved is NOT a usable answer (no call id is offered for its rows); its charge is settled as it is
+      if (jobCfg && result.ok && storagePath === null) {
+        result = { ...result, ok: false, httpStatus: 502, data: null, error: "raw_unsaved", errorDetails: "the job's results could not be saved", detail: "the job's results could not be saved" };
       }
       const { digest, reading } = result.ok
         ? buildShapeDigest(result.data, endpoint, {

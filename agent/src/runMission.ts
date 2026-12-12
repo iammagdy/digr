@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getValidatedAdditions } from "../../src/lib/treg/blockList";
 import { isCompanyStage } from "../../src/lib/agentMission/entities";
 import { getBalance } from "../../src/lib/supabase/ledger";
@@ -20,11 +21,12 @@ import {
 import { executionBudgetUsd, reviewBudgetUsdFor, reviewCeilingUsdFor } from "../../src/lib/agentMission/price";
 import { planUsesWithdrawnEndpoint } from "../../src/lib/agentMission/catalogPriceGuard";
 import { PLAN_CHANGED_AR } from "../../src/lib/agentMission/lifecycle";
+import { isSplitBasket, SPLIT_BASKET_END_AR } from "../../src/lib/agentMission/basketShape";
 import { MISSION_PRICING_SETTING_KEY, normalizeMissionPricingSettings } from "../../src/lib/missionPricing";
 import { planningBudgetFacts, webPlanningCeilingUsd } from "../../src/lib/agentMission/planningBudget";
 import { sourceHealth, statsFromCalls } from "../../src/lib/agentMission/sourceRanking";
 import { loadRegistryArtifact, minLevelFor, routingFactsOf } from "../../src/lib/agentMission/capabilities/routingFacts";
-import { classifyNoCardEnd, noCardSentenceAr, refusalSentenceAr } from "../../src/lib/agentMission/refusal";
+import { classifyNoCardEnd, noCardSentenceAr, refusalSentenceAr, sourcesAvailableOf } from "../../src/lib/agentMission/refusal";
 import { parentCountsOf, parentsBelowShare } from "../../src/lib/agentMission/parents";
 import { unbilledLineAr } from "../../src/lib/agentMission/billableRows";
 import { planningJudge, topicVariants } from "./researchJudge";
@@ -70,6 +72,8 @@ import { CLARIFY_OPTIONS_AR, CLARIFY_QUESTION_AR, PLATFORM_OPTIONS_AR, PLATFORM_
 import { askedTextOf, buildRequestContract, platformsNamedIn } from "../../src/lib/agentMission/requestContract";
 import { briefNumbersAr, objectivesIssue, validateBrief, type ResearchBrief } from "../../src/lib/agentMission/researchBrief";
 import { decideTurn } from "../../src/lib/agentMission/conversationModel";
+import { getChatModel, type ChatModelCall } from "../../src/lib/agentMission/chatModel";
+import { LLM_CAP_REFUSAL_FILE, withLlmDailyMeter, type LlmCapRun, type LlmDailyMeter, type LlmDailyMeterFactory } from "./llmDailyMeter";
 import { readSemanticNormalizationFlag } from "../../src/lib/agentMission/semantic/flag";
 import { sealFinalPrice } from "../../src/lib/agentMission/finalPrice";
 import { accountIsTest, anyRedesignFlag, fallbackStageOf, redesignStagesOf } from "./redesign";
@@ -81,7 +85,7 @@ import { modelPlanningForTests } from "../../src/lib/agentMission/testSeam";
 import { SOCIAL_NOT_OFFERED_AR } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { policyVerdict } from "../../src/lib/treg/dataPolicy";
-import { operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, needOfUnderstoodItems, unplannedItemStages, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
+import { isOtherOperationCapability, operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, needOfUnderstoodItems, unplannedItemStages, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
 import { namedShortfallChoiceOf } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { promiseShortfallAr, repliesShortfallAr } from "./repliesShortfall";
 import { TOPIC_OPTIONS_AR, topicMeaningOf, topicQuestionAr } from "../../src/lib/agentMission/topicMeaning";
@@ -101,7 +105,12 @@ import { cardsWithDiscovery, chainCheckerFor, discoveryActive, modelSelector } f
 import { promisedTotalOf } from "../../src/lib/agentMission/promisedNumbers";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";
 import { publicPlanOf } from "../../src/lib/agentMission/overLimit";
-import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, llmPlannerOn, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
+import { sealCardParity } from "../../src/lib/agentMission/cardParity";
+
+const shouldWriteCardAudit = (p: PricedPlan, outcome: "skipped" | "clean" | "fixed" | "unverified"): boolean =>
+  Object.values(p.compiled?.constraints ?? {}).some((list) => list.length > 0) ||
+  Boolean(p.compiled?.llm && (outcome === "clean" || outcome === "fixed" || p.compiled.llm.steps?.some((st) => Boolean(st.period || st.language || st.country || (st.exclude && st.exclude.length > 0)))));
+import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, readPlannerState, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
 import { workerCountAsk, type Understanding } from "./llmPlanner/planner";
@@ -120,7 +129,9 @@ import { storeFirstVersion } from "./stage4/firstVersion";
 import { isPeopleStage, mailboxesOf } from "../../src/lib/agentMission/people";
 import { availableContactAnswerNote } from "../../src/lib/agentMission/contactQuestion";
 import { missionFactsOf } from "./methodology";
-import { advanceMissionDelivery, inspectMissionDelivery, type DeliveryReceipt } from "./missionSettlement";
+import { storedMethodologyOf, storedMethodologyPath } from "../../src/lib/agentMission/methodology/stored";
+import { markFenceOf } from "./items/fence";
+import { advanceMissionDelivery, bounded, inspectMissionDelivery, type DeliveryReceipt } from "./missionSettlement";
 import { GENERIC_ITEM_NOUN, itemNounOf, itemNounOfPlan } from "../../src/lib/agentMission/itemNoun";
 import type { AgentStore, CallRow, MissionRecord } from "./types";
 import type { SandboxResult } from "./sandbox";
@@ -192,6 +203,12 @@ export interface RunnerDeps {
    * gateway, model run or review changes at all. Present: every TREG and web call reserves its bound and every model request goes through the model gate.
    */
   spendGate?: WorkerSpendGate;
+  /** DT-20261206-unified-llm-cap (D-0492): the daily model cap's meter of each run (main.ts). Absent (tests that do not ask for it): nothing is metered or refused. */
+  llmDailyMeter?: LlmDailyMeterFactory;
+  /** The conversation model `decideTurn` uses in the worker (the meter puts its metered call here); absent: the chat's own transport. */
+  chatModel?: ChatModelCall;
+  /** The cap refusal of THIS claimed run, shared with the outer recovery (runMissionSafely). */
+  llmCapRun?: LlmCapRun;
 }
 
 /** ROUND 62: the model gate of one model run of this mission (every planning turn, every execution round); nothing when the gate is off. */
@@ -414,6 +431,8 @@ async function answerItemsScope(deps: RunnerDeps, mission: MissionRecord, proof:
   // D-0468 1: a card is published only with a proven count (the same check as every card)
   const issue = countIssueOfPlan(plan, proof.countProof, proof.catalog, { quantity: plan.quantity ?? null });
   if (issue) { await askCountNow(deps, mission, { catalog: proof.catalog, understanding: null, peopleWanted: planHasCompanyPeople(plan, proof.catalog), proof: proof.countProof, reason: `items_scope_${issue}` }); return true; }
+  { const sealed = sealCardParity(plan); plan = sealed.plan;
+    if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return true; } }
   await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
   await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
   deps.log?.(`items_scope_continue ${mission.id}`);
@@ -449,7 +468,7 @@ async function missionObjectivesBrief(
           numbersAr: briefNumbersAr({ customerTurns: [mission.request_text, mission.answer_text], prior: brief }),
           ...(options.capabilityLines && options.capabilityLines.length > 0 ? { capabilityLines: options.capabilityLines } : {}),
         },
-      }).catch(() => null);
+      }, deps.chatModel ?? getChatModel()).catch(() => null);
       if (refined?.brief?.ok) {
         const checked = validateBrief(refined.brief.brief, {
           customerTurns: [mission.request_text, mission.answer_text],
@@ -489,11 +508,13 @@ export function needFromPlannerUnderstanding(
   const hasCompanyPhone = steps.some((s) => s.capability === "company.contacts");
   const hasCompanyStep =
     Boolean(opts.understoodCompanies) ||
-    steps.some((s) => s.parent === null && (s.platform === "companies" || s.capability.startsWith("companies.")));
+    // DT-20261206-realestate-news-refusal: a step the registry maps to another operation (company news = a news search) is not the companies' own, whatever its platform key
+    steps.some((s) => s.parent === null && (s.platform === "companies" || s.capability.startsWith("companies.")) && !isOtherOperationCapability(s.capability));
   const hasPlaceStep = steps.some((s) => s.platform === "places" || s.capability.startsWith("places."));
   const hasReviewStep = steps.some((s) => s.capability === "places.reviews" || s.capability === "apps.reviews");
   const hasAppStep = steps.some((s) => s.platform === "apps" || s.capability.startsWith("apps."));
-  const hasWebStep = steps.some((s) => s.platform === "web" || s.capability.startsWith("web."));
+  // DT-20261206-realestate-news-refusal: a step the registry maps to a web operation (a news search filed under another platform key) is a web step
+  const hasWebStep = steps.some((s) => s.platform === "web" || s.capability.startsWith("web.") || (operationOfCapability(s.capability) ?? "").startsWith("web."));
   const hasPeopleStep = steps.some((s) => s.platform === "people" || isPeopleOfCompanyStep(s));
   const understoodCount =
     opts.understoodCompanies?.expected_rows ??
@@ -842,6 +863,63 @@ async function requeue(deps: RunnerDeps, mission: MissionRecord, status: "queued
 }
 
 /** The customer's notice (in-site and e-mail); never lets a failed notice change the mission. */
+/**
+ * DT-20261206-split-two-stage-baskets (D-0483, D-0484): THE ONE GATE before every card this worker publishes. A card of two or more items where one item has a follow-up stage (or a malformed
+ * stage graph) is never shown: the run ends honestly, `plan` cleared, nothing held (basketShape.ts). True when it ended the run.
+ */
+/** The planning's honest end when the daily model cap refused it (Designer-confirmed text; the same words as the planner's own failure). */
+export const PLANNING_CAP_AR = "تعذّر تجهيز الخطة الآن ولم يُخصم منك شيء. ابعت طلبك تاني بعد شوية.";
+
+/** DT-20261206-unified-llm-cap: the planning ends honestly after a cap refusal: unserved, no card, no question, nothing held. */
+async function llmCapEnds(deps: RunnerDeps, mission: MissionRecord, base: Record<string, unknown>): Promise<void> {
+  deps.log?.(`llm_cap_refused ${mission.id}`);
+  await deps.store.updateMission(mission.id, { ...base, ...clear, status: "unserved", plan: null, question_ar: null, summary_ar: PLANNING_CAP_AR });
+  await deps.store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR });
+  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+}
+
+/**
+ * The refusal marker of this mission: "present", "absent" (the storage said the object does not exist), or "unreadable" (two reads failed). HoCR v3 r2 P0 2:
+ * an unreadable marker is NOT absent: the caller ends the planning honestly (fail closed), it never requeues.
+ */
+async function readCapMarker(store: AgentStore, missionId: string): Promise<"present" | "absent" | "unreadable"> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return (await store.getFile(missionId, LLM_CAP_REFUSAL_FILE)) !== null ? "present" : "absent";
+    } catch { /* one more read */ }
+  }
+  return "unreadable";
+}
+
+/** The planning meter and its fence for one run (null without a factory: tests and tools that do not ask for it). */
+function planningMeterOf(deps: RunnerDeps, mission: MissionRecord): { deps: RunnerDeps; meter: LlmDailyMeter | null; run: LlmCapRun } {
+  const run = deps.llmCapRun ?? { refused: false };
+  if (!deps.llmDailyMeter) return { deps: { ...deps, llmCapRun: run }, meter: null, run };
+  const outer = deps;
+  const meter = deps.llmDailyMeter({ missionId: mission.id, userId: mission.user_id, phase: "planning", store: deps.store, run });
+  const wrapped = withLlmDailyMeter({ ...deps, llmCapRun: run }, meter, {
+    plannerModelName: LLM_PLANNER_MODEL,
+    defaultChatModel: getChatModel,
+    capEnd: {
+      summaryAr: PLANNING_CAP_AR,
+      afterFirst: async () => {
+        await outer.store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR });
+        await tell(outer, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+      },
+    },
+  });
+  return { deps: wrapped, meter, run };
+}
+
+async function splitBasketEnds(deps: RunnerDeps, mission: MissionRecord, plan: PricedPlan, base: Record<string, unknown>): Promise<boolean> {
+  if (!isSplitBasket(plan.stages)) return false;
+  deps.log?.(`split_basket ${mission.id} stages=${plan.stages.length}`);
+  await deps.store.updateMission(mission.id, { ...base, ...clear, status: "unserved", plan: null, summary_ar: SPLIT_BASKET_END_AR });
+  await deps.store.addEvent(mission.id, { kind: "result", message_ar: SPLIT_BASKET_END_AR });
+  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+  return true;
+}
+
 async function tell(deps: RunnerDeps, mission: MissionRecord, jobId: string | null, kind: MissionNoticeKind, facts: MissionNoticeFacts): Promise<void> {
   try { await deps.notify?.({ userId: mission.user_id, missionId: mission.id, jobId, kind, facts }); } catch (e) { deps.log?.(`notice_failed ${mission.id} ${String((e as Error)?.message ?? e).slice(0, 120)}`); }
 }
@@ -1057,7 +1135,22 @@ const planHasCompanyPeople = (plan: { stages: ReadonlyArray<{ key: string; paren
 export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
   // ROUND 62: with the spend gate on, this mission's direct model requests (review.ts) are gated; off: deps unchanged
   deps = withMissionSpendGate(deps, mission.id);
+  // DT-20261206-unified-llm-cap (D-0492): every model call of this planning is metered and admitted against the daily cap; the store is fenced (a refused run publishes nothing)
+  const planningMeter = planningMeterOf(deps, mission);
+  deps = planningMeter.deps;
+  const capRun = planningMeter.run;
   const { store } = deps;
+  if (planningMeter.meter) {
+    // a refusal is honoured on EVERY start (a reclaim too, whatever the cap reads now); an unreadable marker fails closed (HoCR v3 r2 P0 2): honest end, never requeued
+    const marker = await readCapMarker(store, mission.id);
+    if (marker !== "absent") {
+      if (marker === "unreadable") await planningMeter.meter.markRefused();
+      else capRun.refused = true;
+      await llmCapEnds(deps, mission, {});
+      return;
+    }
+    if (!(await planningMeter.meter.allows())) { await llmCapEnds(deps, mission, {}); return; }
+  }
   const model = deps.models.planning;
   // a mission whose planning has started too many times (it keeps failing or keeps killing its worker) ends honestly instead of looping
   const started = await updateRunState(store, mission.id, (r) => ({ ...r, planningStarts: r.planningStarts + 1 }), deps.log);
@@ -1125,8 +1218,10 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       return;
     }
     if (choice && picked?.kind === "deliver" && picked.callId && picked.noteAr) {
+      const plannerState = await readPlannerState(store, mission.id);
+      const pickedDisclosed = plannerState.disclosedUnavailable;
       const pickedGateway = createGateway({ countProof: countProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(0), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
-      const pickedCtx: ToolContext = { countProof, phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
+      const pickedCtx: ToolContext = { countProof, phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), ...(pickedDisclosed && pickedDisclosed.length > 0 ? { disclosedUnavailable: pickedDisclosed } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
       const rec = await recoverCompanyPeoplePlan(pickedCtx, deps.log);
       if (rec.kind === "plan" && pickedCtx.state.proposedPlan) {
         // D-0468 1: the recovery's card is published only with a proven count
@@ -1135,6 +1230,10 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         let plan = await withCustomerExclusion({ plan: pickedCtx.state.proposedPlan, mission, store, settings, read: deps.readMissionExclusion });
         const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
         plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
+        if (await splitBasketEnds(deps, mission, plan, {})) return;
+        { const sealed = sealCardParity(plan); plan = sealed.plan;
+          if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
+          if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
         // EX-1 (P0-3): the one items guard (the recovery's card, read against the items the earlier run understood)
         if (await itemsGuardStops(deps, mission, plan, null, {})) return;
         await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
@@ -1155,6 +1254,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   let peopleRoleTitleAr: string | null = null;
   let understoodCompanies: UnderstoodCompaniesSummary | undefined;
   let plannerUnderstanding: Understanding | null = null;
+  let plannerDisclosed: Array<{ what_ar: string; reason_ar: string }> = [];
   // the planner ran and answered (a plan, a question, a hand-over, or a failure to read it): the agent path below is never allowed to ask the customer (DT-20261119-03 R2)
   let plannerRan = false;
   if (deps.plannerModel && llmPlannerOn(settings) && !(deps.spendGate && deps.spendGate.active(mission.id))) {
@@ -1186,10 +1286,12 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       return;
     }
     const llmUsd = Number((llmBefore + r.costUsd).toFixed(6));
+    if (capRun.refused) { await llmCapEnds(deps, mission, { planning_llm_usd: llmUsd }); return; }
     deps.log?.(`llm_planner ${mission.id} kind=${r.kind}${r.kind === "cannot" ? ` detail=${r.detail}` : ""} usd=${r.costUsd.toFixed(4)}`);
     plannerRan = true;
     // EX-1 (P0-3): the items of this request, kept for a later run that publishes without reading the understanding again
     if (r.understanding) await keepUnderstoodItems(store, mission.id, r.understanding);
+    plannerDisclosed = r.kind !== "question" ? (r.disclosed_unavailable ?? []) : [];
     if (r.understanding) {
       plannerUnderstanding = r.understanding;
       understoodPeople = understoodPeopleOf(r.understanding.steps, r.understanding.people_of_companies, r.understanding.companies_count);
@@ -1210,8 +1312,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       let plan = r.plan;
       // CARD AUDIT (DT-20261129-route-card-truth): a numeric condition the card states as applied is backed by the plan, or its claim leaves the card and the honest line is added (before the plan is scoped and stored)
       const audited = await withCardAudit({ plan, said: saidOfMission(mission, words), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log });
-      plan = audited.plan;
-      if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
+      plan = shouldWriteCardAudit(audited.plan, audited.outcome) ? { ...audited.plan, card_audit: audited.outcome } : audited.plan;
+      if (audited.outcome === "skipped" && !plan.compiled?.llm && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
       if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
       if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
       plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
@@ -1239,8 +1341,12 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         const issue = countIssueOfPlan(plan, countProof, countCatalog, { measuredShort: plan.compiled?.by === "compiler", quantity: plan.quantity ?? null });
         if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: r.understanding, peopleWanted: planHasCompanyPeople(plan, countCatalog), proof: countProof, reason: `planner_${issue}` }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) }); return; }
       }
+      if (await splitBasketEnds(deps, mission, plan, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
       // EX-1 (P0-3): the one items guard (the planner's own card)
       if (await itemsGuardStops(deps, mission, plan, plannerUnderstanding, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
+      { const sealed = sealCardParity(plan); plan = sealed.plan;
+        if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
+        if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
       await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
@@ -1334,6 +1440,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     const objectiveResult = plannerOnActive
       ? null
       : await missionObjectivesBrief(deps, mission, initialRunState, { capabilityLines: chatCapabilityLines(registry), semantic });
+    if (capRun.refused) { await llmCapEnds(deps, mission, {}); return; }
     const objectiveBriefRaw = objectiveResult?.brief ?? null;
     const objectiveBrief =
       forceCompaniesOnly && objectiveBriefRaw?.objectives && objectiveBriefRaw.objectives.some((o) => o.operation !== "people.discover")
@@ -1423,7 +1530,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // DT-20261205-thinking-line-fix: a marked live line written through this store tells the run's quiet clock that the card's headline changed (an unmarked event does not; the same rule as customerView.ts discoveryLine)
   let activeWatch: ThinkingWatch | null = null;
   const observedStore = observeVisibleLines(store, () => activeWatch?.noteVisible());
-  const ctx: ToolContext = { countProof, ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store: observedStore, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
+  const ctx: ToolContext = { countProof, ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store: observedStore, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(plannerDisclosed.length > 0 ? { disclosedUnavailable: plannerDisclosed } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
   if (socialRedesignActive(ctx) && !mission.answer_text) {
@@ -1456,7 +1563,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     activeWatch = watch;
     watch.noteVisible(); // the run starts with the card's last line on screen: the clock runs from here, not only from the first source line
     try {
-      return await deps.driver.run({ phase: "planning", missionId: mission.id, systemPrompt: loadSystemPrompt("planning", deps.systemPromptFile, { web: Boolean(web) }), userPrompt, tools: withSourceProgress(toolsOf(), { addEvent: (e) => store.addEvent(mission.id, e), state: sourceProgress, watch, ...(discovery && discovery.stages.length > 0 ? { stagesTotal: discovery.stages.length } : {}) }), state, model, maxTurns: AGENT_PLANNING_MAX_TURNS, maxBudgetUsd: AGENT_PLANNING_LLM_BUDGET_USD, wallMs: AGENT_PLANNING_WALL_MS, onUsage: checkpoint, onTurn: (t) => recordTurn(deps, mission.id, t), ...modelGateOf(deps, mission.id) });
+      return await deps.driver.run({ phase: "planning", missionId: mission.id, systemPrompt: loadSystemPrompt("planning", deps.systemPromptFile, { web: Boolean(web), disclosed: plannerDisclosed.length > 0 }), userPrompt, tools: withSourceProgress(toolsOf(), { addEvent: (e) => store.addEvent(mission.id, e), state: sourceProgress, watch, ...(discovery && discovery.stages.length > 0 ? { stagesTotal: discovery.stages.length } : {}) }), state, model, maxTurns: AGENT_PLANNING_MAX_TURNS, maxBudgetUsd: AGENT_PLANNING_LLM_BUDGET_USD, wallMs: AGENT_PLANNING_WALL_MS, onUsage: checkpoint, onTurn: (t) => recordTurn(deps, mission.id, t), ...modelGateOf(deps, mission.id) });
     } catch (e) {
       return { llmCostUsd: 0, turns: 0, stop: "error", error: String((e as Error)?.message ?? e).slice(0, 300) } as Awaited<ReturnType<ModelDriver["run"]>>;
     } finally {
@@ -1579,7 +1686,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // P0 (15 Nov 2026): «without repeating what was delivered»: the identities of what the conversation's earlier missions delivered (verified as this customer's), read BEFORE the plan is built so a planning sample never
   // chooses or counts one of them; a read that fails throws (the existing error path retries the planning): the customer's requirement is never silently dropped
   const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) });
-  const compiled = compiledActive ? await planByCompiler({ mission, gateway, store, catalog: deps.catalog, pricingSettings, ...(priorDelivery && priorDelivery.items > 0 ? { delivered: priorDeliveryMatcherOf(priorDelivery) } : {}), ...(discovered ? { cards: discovered.cards, chainIssues: chainCheckerFor(deps.catalog, access), discoveryRejected: discovered.rejected.map((r) => ({ endpointId: r.endpointId, reason: r.reason })), ...(selectCapability ? { selectCapability } : {}) } : {}), nowMs: planningNow, priorCalls: calls, ...(askEdits.length > 0 ? { askEdits } : {}), ...(stage2Questions ? { questionCards: true, ...(topicRelation ? { topicRelation } : {}) } : {}), ...(understand ? { understand } : {}), ...(occurrence ? { occurrence } : {}), ...(redesign.isTest ? { catalogOnly: true } : {}), askCount: true, choices, questionsAsked: prior?.questionsAsked ?? 0, answerIsChoice, ...(semantic ? { semantic: true } : {}), ...(deps.reviewCall ? { judge: planningJudge(deps.reviewCall, `${mission.request_text}${mission.answer_text ? ` — ${mission.answer_text}` : ""}`, { answer: mission.answer_text }), variants: topicVariants(deps.reviewCall), spec: () => missionResearchSpec(deps, store, mission) } : {}) }) : null;
+  const compiled = compiledActive ? await planByCompiler({ mission, gateway, store, catalog: deps.catalog, pricingSettings, halted: () => capRun.refused, ...(priorDelivery && priorDelivery.items > 0 ? { delivered: priorDeliveryMatcherOf(priorDelivery) } : {}), ...(discovered ? { cards: discovered.cards, chainIssues: chainCheckerFor(deps.catalog, access), discoveryRejected: discovered.rejected.map((r) => ({ endpointId: r.endpointId, reason: r.reason })), ...(selectCapability ? { selectCapability } : {}) } : {}), nowMs: planningNow, priorCalls: calls, ...(askEdits.length > 0 ? { askEdits } : {}), ...(stage2Questions ? { questionCards: true, ...(topicRelation ? { topicRelation } : {}) } : {}), ...(understand ? { understand } : {}), ...(occurrence ? { occurrence } : {}), ...(redesign.isTest ? { catalogOnly: true } : {}), askCount: true, choices, questionsAsked: prior?.questionsAsked ?? 0, answerIsChoice, ...(semantic ? { semantic: true } : {}), ...(deps.reviewCall ? { judge: planningJudge(deps.reviewCall, `${mission.request_text}${mission.answer_text ? ` — ${mission.answer_text}` : ""}`, { answer: mission.answer_text }), variants: topicVariants(deps.reviewCall), spec: () => missionResearchSpec(deps, store, mission) } : {}) }) : null;
+  if (capRun.refused) { await llmCapEnds(deps, mission, compiled?.llmCostUsd ? { planning_llm_usd: Number((Number((await store.getMission(mission.id))?.planning_llm_usd ?? mission.planning_llm_usd ?? 0) + compiled.llmCostUsd).toFixed(6)) } : {}); return; }
   // THE QUESTION BEFORE APPROVAL (live round 7): no video of the two pages read is about the topic; the plan is not made, the customer chooses (the same needs_input card as the topic question)
   if (compiled?.kind === "question") {
     // every question card counts toward the three a request may have; a count or comments question also waits for its answer
@@ -1628,6 +1736,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   }
   const llm = Number(llmBase + output.llmCostUsd);
   const base = { planning_llm_usd: Number(llm.toFixed(6)), ...clear };
+  if (capRun.refused) { await llmCapEnds(deps, mission, { planning_llm_usd: base.planning_llm_usd }); return; }
   // Gate 2 r2 P0-3: a count_unconfirmed stop wins over everything: no kept size fallback, no requeue, no recovery, no card; the count question at once, nothing held
   if (state.countStopped) {
     await askCountNow(deps, mission, { catalog: countCatalog, understanding: plannerUnderstanding, peopleWanted: Boolean(understoodPeople), proof: countProof, reason: "count_stop" }, { planning_llm_usd: base.planning_llm_usd });
@@ -1709,8 +1818,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     const sizeCard = plannerRan ? sizeCardOf(sizeConditions, saidOfMission(mission, cardWords), plan.stages, declaredSizeInputOf, (fileId) => sizePages.get(fileId), (fileId) => sizeCalls.get(fileId)) : null;
     const audited = await withCardAudit({ plan, said: saidOfMission(mission, cardWords), model: deps.auditModel ?? (llmPlannerOn(settings) ? deps.plannerModel : undefined), catalog: deps.catalog, log: deps.log, ...(sizeCard ? { size: sizeCard } : {}) });
-    plan = audited.plan;
-    if (audited.outcome === "skipped" && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
+    plan = shouldWriteCardAudit(audited.plan, audited.outcome) ? { ...audited.plan, card_audit: audited.outcome } : audited.plan;
+    if (audited.outcome === "skipped" && !plan.compiled?.llm && plan.model_assumptions_ar) { const { model_assumptions_ar: _tag, ...untagged } = plan; plan = untagged as typeof plan; }
     if (plan.capability_selection) plan = resealCapabilitySelection(plan);
     if (audited.outcome === "unverified") await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: تعذّر تدقيق عبارات الكارت.", counts: { adm_flag: 0, card_audit_unverified: 1 } }).catch(() => undefined);
     if (audited.outcome !== "skipped") deps.log?.(`card_audit_stored ${mission.id} notes=${plan.notes_ar?.length ?? 0} assumptions=${plan.assumptions_ar?.length ?? 0}`);
@@ -1718,6 +1827,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     plan = await withCustomerExclusion({ plan, mission, store, settings, read: deps.readMissionExclusion });
     // P0: what earlier missions of the conversation delivered, excluded at the customer's request: pinned on the plan (private copy + digest) before it is shown
     plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
+    if (await splitBasketEnds(deps, mission, plan, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) })) return;
     // AMEND-1 (P0-2, N1): NO CARD THAT SILENTLY DROPS AN ITEM, whatever path built it (the model's proposal, the size fallback, the company-people recovery, a code-built plan): every item a validated source serves is covered by its own
     // delivered stage with its count; otherwise the customer chooses (continue with the covered items, priced, or cancel), with nothing held
     if (discovery && carriesSeveralItems(plannerUnderstanding)) {
@@ -1732,6 +1842,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     // EX-1 (P0-3): the one items guard, whatever the switches
     if (await itemsGuardStops(deps, mission, plan, plannerUnderstanding, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) })) return;
+    { const sealed = sealCardParity(plan); plan = sealed.plan;
+      if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
+      if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
     await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
     await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
     deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
@@ -1764,7 +1877,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     // NO CARD: exactly one of four honest classes, decided by code from what the planning really did (src/lib/agentMission/refusal.ts), never from the model's own words
     const planningCalls = await store.listCalls(mission.id);
-    const verdict = classifyNoCardEnd({ claim: state.finish?.kind ?? (state.finish ? "unsupported" : null), endedWithoutAnswer: !state.finish && !forceClassifyFromCalls, stop: output.error ? `${output.stop}: ${output.error}` : String(output.stop ?? ""), calls: planningCalls, ...(state.planRejections ? { planRejections: state.planRejections } : {}), ...(understoodPeople ? { peopleAsked: true, peopleEndpointIds: new Set(deps.catalog.endpoints.filter((e) => e.capability && PEOPLE_OF_COMPANY_CAPABILITIES.has(e.capability)).map((e) => e.id)) } : {}) });
+    const verdict = classifyNoCardEnd({ claim: state.finish?.kind ?? (state.finish ? "unsupported" : null), endedWithoutAnswer: !state.finish && !forceClassifyFromCalls, stop: output.error ? `${output.stop}: ${output.error}` : String(output.stop ?? ""), calls: planningCalls, ...(state.planRejections ? { planRejections: state.planRejections } : {}), ...(sourcesAvailableOf(discovery) ? { sourcesAvailable: true } : {}), ...(understoodPeople ? { peopleAsked: true, peopleEndpointIds: new Set(deps.catalog.endpoints.filter((e) => e.capability && PEOPLE_OF_COMPANY_CAPABILITIES.has(e.capability)).map((e) => e.id)) } : {}) });
     const issueCategories = state.planRejections?.lastCategories ?? [];
     const finishOrigin: "model_finish" | "code_forced_cap" | "sdk_stop" = !state.finish ? "sdk_stop" : (state.finishOrigin ?? "model_finish");
     deps.log?.(`no_card ${mission.id} class=${verdict.cls} reason=${verdict.reason} origin=${finishOrigin}${issueCategories.length ? ` issues=${issueCategories.join(",")}` : ""}`);
@@ -1844,6 +1957,8 @@ export function continuationPrompt(mission: MissionRecord, plan: PricedPlan, cal
 export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
   // ROUND 62: with the spend gate on, this mission's direct model requests (review.ts) are gated; off: deps unchanged
   deps = withMissionSpendGate(deps, mission.id);
+  // DT-20261206-unified-llm-cap (D-0492, Q1 = A): execution is RECORDED only, never refused (a mission that holds a reserve runs as approved)
+  if (deps.llmDailyMeter) deps = withLlmDailyMeter(deps, deps.llmDailyMeter({ missionId: mission.id, userId: mission.user_id, phase: "execution", store: deps.store, run: deps.llmCapRun ?? { refused: false } }), { plannerModelName: LLM_PLANNER_MODEL, defaultChatModel: getChatModel });
   const { store } = deps;
   const model = deps.models.execution;
   const plan = mission.plan;
@@ -1962,7 +2077,7 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
   const reviewer = deps.reviewCall ? createReviewer({ call: deps.reviewCall, store, missionId: mission.id, requestText: `${mission.request_text}${mission.answer_text ? ` — ${mission.answer_text}` : ""}`, ...(researchSpec ? { spec: researchSpec, answer: mission.answer_text, known: await readJudged(store, mission.id, researchSpec.sig) } : {}), budgetUsd: reviewBudgetUsd, ceilingUsd: reviewCeilingUsdFor(reserve), log: deps.log }) : undefined;
   const reviewBefore = await readReviewState(store, mission.id);
   // THE ONE ITEM STORE: every item the engine or the model saves goes through it; a resumed mission continues from its log
-  const items = await ItemStore.open(store, mission.id, { legacyStages: plan.stages.map((s) => s.key) });
+  const items = await ItemStore.open(store, mission.id, { legacyStages: plan.stages.map((s) => s.key), fence: markFenceOf(plan) });
   const ctx: ToolContext = { phase: "execution", mission, plan, store, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, review: reviewer, items, ...(exclusion ? { exclusion } : {}), ...(priorDelivered ? { priorDelivered } : {}) };
   const savedBefore = Object.fromEntries(plan.stages.map((s) => [s.key, items.counts(s.key).accepted]));
   const llmBudget = Math.max(AGENT_EXECUTION_LLM_BUDGET_FLOOR_USD, holdValueUsd(reserve, AGENT_PRICING_BASIS) * AGENT_EXECUTION_LLM_BUDGET_SHARE);
@@ -2124,7 +2239,7 @@ async function prepareExecutionDelivery(deps: RunnerDeps, mission: MissionRecord
   const fresh = (await store.getMission(mission.id)) ?? mission;
   const spent = Number((fresh.planning_treg_usd ?? 0) + a.executionTregUsd);
   // Read the saved log only during the initial preparation. A storage fault leaves the durable finalization journal in control.
-  const log = await ItemStore.open(store, mission.id, { legacyStages: plan.stages.map((s) => s.key) });
+  const log = await ItemStore.open(store, mission.id, { legacyStages: plan.stages.map((s) => s.key), fence: markFenceOf(plan) });
   const snap = log.snapshotOfMemory();
   const flags: string[] = [];
   const rowsByStage: Record<string, Array<Record<string, unknown>>> = {};
@@ -2197,6 +2312,17 @@ async function prepareExecutionDelivery(deps: RunnerDeps, mission: MissionRecord
       },
     );
     workbook = built;
+    // D-0499: THE CUSTOMER'S EXCEL HOLDS DATA ONLY: the methodology the methodology PDF is written from is stored beside the file (methodology/stored.ts), named by the workbook's hash, created once. Storage write is optional and bounded:
+    // on failure, flag `methodology_not_stored` and continue normal workbook delivery and settlement (never lose the customer's data delivery over an optional sidecar write).
+    if (built.methodology) {
+      const xlsxSha = createHash("sha256").update(built.xlsx).digest("hex");
+      const payload = JSON.stringify(storedMethodologyOf(xlsxSha, built.methodology));
+      let stored: unknown = new Error("not stored");
+      for (let attempt = 0; attempt < 3 && stored !== null; attempt += 1) {
+        try { await bounded(() => store.putNew(mission.id, `${storedMethodologyPath(xlsxSha)}`, payload, "application/json")); stored = null; } catch (e) { stored = e; }
+      }
+      if (stored !== null) flags.push("methodology_not_stored");
+    } else flags.push("methodology_not_stored");
     qualityLine = qualityResultLineAr(built.companyQuality);
     // THE DELIVERY CONTRACT (round 14): what it found is recorded for the admin; the file only had its DESCRIPTION completed (a limits line, a precision cell, a mark cell), never a row or a value
     if (built.contract.violations.length > 0) {
@@ -2476,6 +2602,13 @@ export async function recoverFromError(deps: RunnerDeps, mission: MissionRecord,
     const fresh = (await store.getMission(mission.id)) ?? mission;
     if (fresh.status !== "planning" && fresh.status !== "executing") return; // the run had already moved it on: nothing is left leased
     if (fresh.status === "planning") {
+      // DT-20261206-unified-llm-cap: a planning the daily cap refused is never put back in the queue: the honest end (nothing was held)
+      if (deps.llmCapRun?.refused) {
+        await deps.store.updateMission(fresh.id, { ...clear, status: "unserved", plan: null, question_ar: null, summary_ar: PLANNING_CAP_AR, error: message });
+        await deps.store.addEvent(fresh.id, { kind: "result", message_ar: PLANNING_CAP_AR });
+        await tell(deps, fresh, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+        return;
+      }
       if (await requeue(deps, fresh, "queued", { error: message }, "error")) return;
       await endPlanningUnserved(deps, fresh, message);
       return;
@@ -2497,6 +2630,8 @@ export async function recoverFromError(deps: RunnerDeps, mission: MissionRecord,
  * state (recoverFromError). Never throws.
  */
 export async function runMissionSafely(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
+  // DT-20261206-unified-llm-cap: the cap refusal of this run reaches the recovery below too (a refused planning is never requeued)
+  deps = { ...deps, llmCapRun: deps.llmCapRun ?? { refused: false } };
   try {
     if (mission.status === "planning") await runPlanning(deps, mission);
     else if (mission.status === "executing") await runExecution(deps, mission);

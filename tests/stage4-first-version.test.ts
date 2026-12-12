@@ -81,6 +81,8 @@ describe("flag on: version 1 equals the delivered file", () => {
       .filter((k) => !k.includes("/versions/") && !/\/(items|state|rows)\//.test(k))
       .map((k) => k.replace(/\/settlement\/candidate-[a-f0-9-]{36}\.xlsx$/, "/settlement/candidate.xlsx")
         .replace(/\/sealed\/[a-f0-9]{64}\//, "/sealed/<sha>/")
+        // D-0499: the stored methodology is named by the hash of its workbook; both runs store one, the hash is not what is compared
+        .replace(/\/result\/methodology-[a-f0-9]{64}\.json$/, "/result/methodology-<sha>.json")
         // the phase-spend journal names each claim with a generated key: normalize only that key
         .replace(/\/phase-spend\/(planning|execution)\/[0-9a-f-]{36}\.(claim|receipt)\.json$/, "/phase-spend/$1/<key>.$2.json")).sort();
     expect(names(on)).toEqual(names(off));

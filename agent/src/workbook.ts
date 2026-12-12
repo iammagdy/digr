@@ -1,5 +1,5 @@
 import { isLanguageColumn, languageLabelAr, languageOfTextAr, textColumnKeyOf } from "../../src/lib/agentMission/languageLabel";
-import { MARKS_KEY, MARK_COLUMNS_AR, markCellAr, markColumnsOf, type RowMarks } from "../../src/lib/agentMission/rawMarks";
+import { MARKS_KEY, MARK_COLUMNS_AR, markCellAr, namedMarkColumnShown, type RowMarks } from "../../src/lib/agentMission/rawMarks";
 import { columnSpec, headerHeightOf, rowHeightOf } from "./sheetLayout";
 import ExcelJS from "exceljs";
 import { requestedContactKinds, workbookThreadKey, type WorkbookBillingLayout, type WorkbookBillingSheet } from "./workbookBilling";
@@ -23,6 +23,7 @@ import { formatAr, toArabicDigits } from "../../src/lib/arabicDigits";
 import { parentCountsOf } from "../../src/lib/agentMission/parents";
 import { isTextItemStage, textKeyOf } from "../../src/lib/agentMission/contract";
 import { buildMethodology, routesOfFacts, type MissionFacts } from "./methodology";
+import { methodologyOfWorkbook, type WorkbookMethodology } from "../../src/lib/agentMission/methodology/readWorkbook";
 import { B2B_NOT_SEARCHED_AR, COMMENT_KIND_COMMENT_AR, COMMENT_KIND_KEY, COMMENT_KIND_REPLY_AR, COMMENT_KIND_TITLE_AR, DECISION_MAKER_NO_AR, DECISION_MAKER_YES_AR, NOT_AVAILABLE_AR, NO_DECISION_MAKERS_NOTE_AR, PERSON_NAME_TITLE_AR, PERSON_TITLE_TITLE_AR, REPLY_TO_KEY, REPLY_TO_TITLE_AR, ROW_NUMBER_TITLE_AR, contractTypeOf } from "../../src/lib/agentMission/taskContracts";
 import { bilingualActivity, bilingualName, bilingualTitle } from "../../src/lib/agentMission/titleLexicon";
 import { titleFieldOf, titleTierOf } from "../../src/lib/agentMission/roles";
@@ -121,14 +122,27 @@ function numericColumn(values: unknown[], contact: boolean): boolean {
   return filled.length > 0 && filled.every((v) => /^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(v));
 }
 
-/** Two columns that say the same thing (same title, or the same values on at least 80% of the rows) are one column. */
-function sameValues(a: unknown[], b: unknown[]): boolean {
+/**
+ * Two columns are TWINS only when they say the same thing on EVERY row (D-0485 item 6): the same value (after trimming) in every row, and at least two different values in it (a column that reads the same on every row,
+ * e.g. one country, or a file of one row, is data, not a copy). Two columns equal on all rows but one are NOT twins: both stay.
+ */
+export function sameValues(a: unknown[], b: unknown[], minDistinct = 2): boolean {
   if (a.length === 0 || a.length !== b.length) return false;
-  let same = 0;
-  let any = false;
-  for (let i = 0; i < a.length; i += 1) { const x = text(a[i]).trim(); const y = text(b[i]).trim(); if (x || y) any = true; if (x === y && x !== "") same += 1; }
-  return any && same / a.length >= 0.8;
+  const distinct = new Set<string>();
+  for (let i = 0; i < a.length; i += 1) {
+    const x = text(a[i]).trim();
+    if (x !== text(b[i]).trim()) return false;
+    if (x !== "") distinct.add(x);
+  }
+  return distinct.size >= minDistinct;
 }
+
+/**
+ * DT-20261209-grid-twins: a column that repeats the row key is dropped when the rows say so on every row (at least two different values). A file of ONE row keeps its columns (D-0485), but a live sheet that is still
+ * filling and holds one row so far must not show the column for that row and hide it from the second row on (the grid's headers moved while rows landed): while running, a single row is judged as the rows that follow
+ * will be. Row keys are different from row to row, so with two rows or more the answer is the same as the file's. The finished sheet and the file use the file's rule.
+ */
+export const keyTwinMinDistinct = (rowCount: number, running: boolean): number => (running && rowCount === 1 ? 1 : 2);
 
 /**
  * A POST, TWEET OR COMMENT WITH NO TEXT (a picture, a video, a sticker) shows a clear Arabic marker in the file instead of an empty cell, so nobody thinks data is missing. The marker is for the file only: the item itself, its id and its de-duplication are untouched.
@@ -143,7 +157,8 @@ function textGetter(stage: PricedStage, key: string): ((row: Row) => unknown) | 
   return (row) => (isBlankText(row[key]) ? marker : row[key]);
 }
 
-export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): SheetLayout[] {
+/** `running` (DT-20261209-grid-twins): the layout is for a LIVE sheet that is still filling. Only the row-key twin check reads it (see `keyTwinMinDistinct`); the file and the finished sheet pass nothing. */
+export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, running = false): SheetLayout[] {
   const stageByKey = new Map(plan.stages.map((s, i) => [s.key, { s, i }]));
   const layouts: SheetLayout[] = [];
   // THE REFERENCE'S SHEETS (taskContracts.ts, audit 2026-11 reference A): for «companies and their decision makers» each sheet starts with «م» (a running number of its rows), the decision-maker marker and the per-company notes are computed from the delivered people's titles, and the title and name cells read «العربية (English)»
@@ -160,9 +175,8 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
     const parentById = new Map(parentRows.map((r) => [text(r.id), r]));
     // the named-source verdict of a row is the mark column of the raw sheet («مطابق» / «غير مطابق»): the plan's own column of that key is not repeated beside it
     const rawMarked = stage.parent_key === null && rows.some((r) => r[MARKS_KEY] !== undefined);
+    const rawSheet = rawMarked;
     const own = readableColumns(stage).filter((c) => !(rawMarked && c.key === NAMED_MARK_KEY));
-    // A RAW DELIVERY (S1 items 1.1 and 1.2): its rows carry marks. Its first sheet gets the five mark columns, and no column is dropped for equalling another (the same values under two titles are both the customer's)
-    const rawSheet = stage.parent_key === null && rows.some((r) => r[MARKS_KEY] !== undefined);
     const columns: SheetColumn[] = [];
     const titles = new Set<string>();
     const sample = (get: (row: Row, parent: Row | null) => unknown) => rows.map((r) => get(r, parentById.get(text(r.parent_id)) ?? null));
@@ -182,7 +196,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
         const get = (_r: Row, parent: Row | null) => (parent ? (parentText ? parentText(parent) : parent[pc.key] ?? "") : "");
         const values = sample(get);
         const twin = own.find((c) => sameValues(values, rows.map((r) => r[c.key])));
-        if (twin && !rawSheet) continue;
+        if (twin) continue;
         const title = titles.has(pc.title_ar) || own.some((c) => c.title_ar === pc.title_ar) ? `${pc.title_ar} (${parentInfo.s.title_ar})` : pc.title_ar;
         titles.add(title);
         columns.push({ title, get, kind: "context", key: pc.key, link: isUrl(values.find((v) => text(v)) ?? "") });
@@ -190,6 +204,9 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
     }
     // 2. the stage's own readable columns, without a repeated title or a copy of another column
     const taken: unknown[][] = columns.map((c) => sample(c.get));
+    // DT-20261207 (D-0485 item 6): the row key «المعرّف» is a SYSTEM column the writer appends after this layout, so a plan column that holds the very same values on every row (a company's domain IS its id) was never compared with it and the file showed both.
+    // The data column that repeats the key goes; the key stays (the review and edit tools, the reply threads and the sheet links read it by its header). Not on the reference's own sheets (the owner's fixed columns), not for a contact column. A column of web links (http/https, the writer's own link check) is never dropped, even on a mixed column: it is the clickable link, the id cell is plain text. The PARENT key «معرّف الأصل» is not compared: a child's column that repeats it (the company's website on a person row) describes the parent and stays.
+    const keyVectors: unknown[][] = referencedKeys.has(stage.key) ? [] : [rows.map((r) => r.id)];
     // the reference's computed and bilingual columns (taskContracts.ts): the marker and the notes from the delivered people's titles, a decision maker's title and name as «العربية (English)»
     const isManagerStage = managerStages.includes(stage);
     const ACTIVITY_COLUMN_TITLE_AR = "النشاط والتخصص";
@@ -217,7 +234,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
       const availability = isAvailabilityKey(plan, stage, c.key);
       // Identical missing-contact markers make no claim that two contact fields are the same.
       const unavailableContact = (c.kind === "work_email" || c.kind === "phone") && values.some((value) => value === NOT_AVAILABLE_AR);
-      if (!onlyContactOfKind && c.key !== COMMENT_KIND_KEY && !rawSheet && !availability && !unavailableContact && c.status_of === undefined && c.type_of === undefined && c.computed === undefined && taken.some((t) => sameValues(t, values))) continue;
+      if (!onlyContactOfKind && c.key !== COMMENT_KIND_KEY && !availability && !unavailableContact && c.status_of === undefined && c.type_of === undefined && c.computed === undefined && (taken.some((t) => sameValues(t, values)) || (c.kind === undefined && !values.some((v) => isUrl(v)) && keyVectors.some((t) => sameValues(t, values, keyTwinMinDistinct(values.length, running)))))) continue;
       titles.add(c.title_ar);
       taken.push(values);
       for (const kind of askedKinds) retainedContacts.add(kind);
@@ -226,13 +243,15 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>): 
       columns.push({ title: c.title_ar, get: special ? (r) => special(r) : ownText ? (r) => ownText(r) : counterWords ? (r) => (isBlankCell(r[c.key]) ? COUNTER_UNAVAILABLE_AR : r[c.key]) : (r) => r[c.key], kind: "own", contact: c.kind !== undefined, link: values.some((v) => isUrl(v)), key: c.key, ...(availability ? { availability: true } : {}) });
       // EVERY APPROXIMATE DATE SAYS SO IN THE FILE (round 14): a date column that holds any date computed from a relative time gets a column beside it, «دقة التاريخ»: «تقريبي» for a computed day, «دقيق» for a real moment, empty when there is no date. The date cell itself stays a date (sortable, filterable);
       // the word «تقريبًا» in its number format stays too, but a reader of values never saw it
-      if (rows.some((r) => approxColumnsOf(r).includes(c.key))) {
+      // DT-20261209-grid-headers-2: «دقة التاريخ» exists only when some row holds a computed date, so on a LIVE sheet it appeared with the first such row: a running sheet is laid out without it, the finished sheet and the file as before
+      if (!running && rows.some((r) => approxColumnsOf(r).includes(c.key))) {
         const several = own.filter((x) => rows.some((r) => approxColumnsOf(r).includes(x.key))).length > 1;
         const title = several ? `${DATE_PRECISION_TITLE_AR} (${c.title_ar})` : DATE_PRECISION_TITLE_AR;
         if (!titles.has(title)) { titles.add(title); columns.push({ title, get: (r) => (isBlankCell(r[c.key]) ? "" : approxColumnsOf(r).includes(c.key) ? DATE_PRECISION_APPROX_AR : DATE_PRECISION_EXACT_AR), kind: "own", key: `__acc_${columns.length}` }); }
       }
     }
-    if (rawSheet) for (const k of markColumnsOf(stage.capability, rows, plan.compiled?.conditions)) columns.push({ title: MARK_COLUMNS_AR[k], get: (r) => markCellAr(k, r[MARKS_KEY] as Partial<RowMarks> | undefined), kind: "own", key: `__mark_${k}` });
+    // D-0485 item 4: the reply, repost, language and period marks are NOT columns of the customer's file: they are enforced as filters when the row is read (ingest.ts), so the file is data only. The named-source mark is the one that stays (rawMarks.ts namedMarkColumnShown)
+    if (rawSheet && namedMarkColumnShown(rows, plan.compiled?.conditions)) columns.push({ title: MARK_COLUMNS_AR.named, get: (r) => markCellAr("named", r[MARKS_KEY] as Partial<RowMarks> | undefined), kind: "own", key: "__mark_named" });
     layouts.push({ stageIndex, stage, rows, columns: columns.map((c) => (isNameColumn(c) ? { ...c, get: (row: Row, parent: Row | null) => withoutDirectionMarks(c.get(row, parent)) } : c)), hasParent: stage.parent_key !== null });
   });
   return layouts;
@@ -447,7 +466,7 @@ function runContract(a: { requestText?: string; plan: PricedPlan; rowsByStage: R
  * the companies' own e-mails as a column, the replies under their comments, and the layout of every sheet. Exported so the Stage 2 live sheet (`agent/src/stage2/liveSnapshot.ts`) lays out
  * the rows a customer watches with the SAME code as the file they download. Pure.
  */
-export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, companyMailboxes?: CompanyMailboxes) {
+export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, companyMailboxes?: CompanyMailboxes, running = false) {
   // BEFORE THE FILE IS WRITTEN: every value of a child row that describes its parent must be its OWN parent's (parentColumns.ts); a mapping that copied the first company's website onto every person is repaired here and reported to the admin
   // A person's contact field has its own evidence and must not inherit an address or phone from the parent.
   const personContactFields = new Map<string, Set<string>>();
@@ -470,10 +489,12 @@ export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, c
   const mailed = withCompanyMailboxes(plan, cleaned.rowsByStage, companyMailboxes);
   // ROUND 59: THE COMPANY ROWS ARE CHECKED (companyQuality.ts): a conflicting identity or a duplicate site is flagged in «ملاحظات التحقق», an unusable address is left out, a city written twice is said once; never a row removed or a value invented
   const quality = withCompanyQuality(mailed.layoutPlan, mailed.rowsByStage);
-  const { rowsByStage, layoutPlan } = quality;
+  // DT-20261209-grid-headers-2: «ملاحظات التحقق» is added the first time a company holds a note (a duplicate site on row 2, a company the details step has not reached yet), so on a LIVE sheet the headers moved while rows landed
+  // (and the column could vanish again when the details arrived). A running sheet is laid out WITHOUT it; the finished sheet and the file keep the rule as it was (the column when some company holds a note). Rows, notes and the delivery lines are untouched.
+  const { rowsByStage, layoutPlan } = running ? { rowsByStage: quality.rowsByStage, layoutPlan: mailed.layoutPlan } : quality;
   // the replies sit in their comments' sheet (withThreads); everything else below (the counts, the summary, the methodology) reads the stages' own rows
   const threaded = withThreads(layoutPlan, rowsByStage);
-  const layouts = layoutOf(threaded.layoutPlan, threaded.rowsByStage);
+  const layouts = layoutOf(threaded.layoutPlan, threaded.rowsByStage, running);
   return { providers, reconciled, cleaned, rowsByStage, threaded, layouts, qualityLines: quality.limitLines, qualityReports: quality.reports };
 }
 
@@ -481,8 +502,8 @@ export function fileLayoutsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, c
  * THE SHEETS OF A DELIVERY AS THEY ARE WRITTEN: `fileLayoutsOf`, then the methodology and the delivery contract, whose completions fill a missing mark or precision cell from data already in
  * the row (moved here unchanged from `buildMissionFiles`). Exported for the Stage 2 live sheet: what the customer watches is laid out and completed by the same code as the file.
  */
-export function deliveredSheetsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, facts?: MissionFacts, companyMailboxes?: CompanyMailboxes, options: { repliesJudged?: boolean; approvedPlan?: PricedPlan; completeContract?: boolean; now?: number; incompleteCells?: ReadonlyArray<{ stage: string; rowId: string; column: string }>; markMissingCells?: boolean } = {}) {
-  const { providers, reconciled, cleaned, rowsByStage, threaded, layouts, qualityLines, qualityReports } = fileLayoutsOf(plan, rowsIn, companyMailboxes);
+export function deliveredSheetsOf(plan: PricedPlan, rowsIn: Record<string, Row[]>, facts?: MissionFacts, companyMailboxes?: CompanyMailboxes, options: { repliesJudged?: boolean; approvedPlan?: PricedPlan; completeContract?: boolean; now?: number; incompleteCells?: ReadonlyArray<{ stage: string; rowId: string; column: string }>; markMissingCells?: boolean; /** The live sheet is still filling (liveSnapshot.ts): see `keyTwinMinDistinct`. */ running?: boolean } = {}) {
+  const { providers, reconciled, cleaned, rowsByStage, threaded, layouts, qualityLines, qualityReports } = fileLayoutsOf(plan, rowsIn, companyMailboxes, options.running === true);
   // THE DELIVERY CONTRACT (round 14, foundation/deliveryContract.ts): it checks the four rules on the file as it is about to be written. It is not a filter: it never removes a row or changes a value. R2, R3 and R4 only COMPLETE the description (a missing limits line, a precision cell, a mark cell
   // filled from data already in the row); R1 only reports. What it found is returned for the worker to record.
   const factsWithIncomplete = facts
@@ -500,7 +521,7 @@ export function deliveredSheetsOf(plan: PricedPlan, rowsIn: Record<string, Row[]
   return { providers, reconciled, cleaned, rowsByStage, threaded, layouts, methodology, contract, qualityReports };
 }
 
-export async function buildMissionFiles(plan: PricedPlan, rowsIn: Record<string, Row[]>, facts?: MissionFacts, companyMailboxes?: CompanyMailboxes, options: { repliesJudged?: boolean; /** The plan as the customer approved it (the card's number): the contract checks the promised number against it. */ approvedPlan?: PricedPlan; /** Complete the description (a missing limits line, a precision cell, a mark cell) where the delivery contract finds it missing. Default true; tests run with false to see the violations of the code itself. */ completeContract?: boolean; now?: number; /** STAGE 3 S2: lines added to the summary's «حدود هذا التسليم» (a B2B delivery's gaps, marks and removed exact duplicates, `stage3/b2bDelivery.ts`). Absent or empty: the file is exactly what it was. */ extraLimitLines?: ReadonlyArray<string>; incompleteCells?: ReadonlyArray<{ stage: string; rowId: string; column: string }>; markMissingCells?: boolean } = {}): Promise<{ xlsx: Buffer; csv: string; billingLayout: WorkbookBillingLayout; /** The delivery contract (round 14): what it found before any completion, and what was completed. */ contract: { violations: ContractViolation[]; completed: Completion[]; error?: string }; /** Wrong parent-describing values of a child sheet that were replaced from the row's own parent (for the admin only). */ parentFixes: ParentColumnFix[]; /** What was taken out of the customer's cells because it named a data provider (for the admin only). */ providerFixes: ProviderCleanReport & { final: number }; /** ROUND 59: what the company check found (companyQuality.ts), for the delivery line. */ companyQuality: CompanyQualityReport[] }> {
+export async function buildMissionFiles(plan: PricedPlan, rowsIn: Record<string, Row[]>, facts?: MissionFacts, companyMailboxes?: CompanyMailboxes, options: { repliesJudged?: boolean; /** The plan as the customer approved it (the card's number): the contract checks the promised number against it. */ approvedPlan?: PricedPlan; /** Complete the description (a missing limits line, a precision cell, a mark cell) where the delivery contract finds it missing. Default true; tests run with false to see the violations of the code itself. */ completeContract?: boolean; now?: number; /** STAGE 3 S2: lines added to the summary's «حدود هذا التسليم» (a B2B delivery's gaps, marks and removed exact duplicates, `stage3/b2bDelivery.ts`). Absent or empty: the file is exactly what it was. */ extraLimitLines?: ReadonlyArray<string>; incompleteCells?: ReadonlyArray<{ stage: string; rowId: string; column: string }>; markMissingCells?: boolean; /** D-0499: keep the summary sheet in the xlsx (the shape of a workbook delivered before the data-only change). Default false: the delivered workbook holds data sheets only. Only tests of the older shape set it. */ keepSummarySheet?: boolean } = {}): Promise<{ /** The methodology the workbook states, read from its own summary sheet before the sheet is taken out (D-0499): the worker stores it beside the delivered file. */ methodology: WorkbookMethodology | null; xlsx: Buffer; csv: string; billingLayout: WorkbookBillingLayout; /** The delivery contract (round 14): what it found before any completion, and what was completed. */ contract: { violations: ContractViolation[]; completed: Completion[]; error?: string }; /** Wrong parent-describing values of a child sheet that were replaced from the row's own parent (for the admin only). */ parentFixes: ParentColumnFix[]; /** What was taken out of the customer's cells because it named a data provider (for the admin only). */ providerFixes: ProviderCleanReport & { final: number }; /** ROUND 59: what the company check found (companyQuality.ts), for the delivery line. */ companyQuality: CompanyQualityReport[] }> {
   const { providers, reconciled, cleaned, rowsByStage, threaded, layouts, methodology, contract, qualityReports } = deliveredSheetsOf(plan, rowsIn, facts, companyMailboxes, options);
   // STAGE 3 S2: the lines a B2B delivery states (each gap, each mark, the exact duplicates removed) join the limits row of the summary; with none, nothing changes
   if (options.extraLimitLines && options.extraLimitLines.length > 0) {
@@ -734,6 +755,10 @@ export async function buildMissionFiles(plan: PricedPlan, rowsIn: Record<string,
     const sheet = wb.getWorksheet(binding.name)!;
     binding.headers = binding.headers.map((_, index) => sheet.getCell(1, index + 1).text);
   }
+  // D-0499: THE CUSTOMER'S EXCEL HOLDS DATA ONLY. The summary sheet (what each sheet holds, the counts, the methodology, the limits) is read once, here, by the very reader the methodology PDF used to read the delivered file with, and the sheet is taken out; the
+  // data sheets are written exactly as they were (nothing in them points at the summary). What the reader gave is returned for the worker to store beside the file.
+  const methodologyStated = methodologyOfWorkbook(wb);
+  if (options.keepSummarySheet !== true) wb.removeWorksheet(summary.id);
   const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
 
   // the CSV: the deepest delivered stage, the same columns as its sheet
@@ -766,5 +791,5 @@ export async function buildMissionFiles(plan: PricedPlan, rowsIn: Record<string,
   // the CSV gets the same last look
   const csvOut = withoutProviderUrls(`﻿${lines.join("\r\n")}`, providers);
   if (csvOut !== `﻿${lines.join("\r\n")}`) finalFixes += 1;
-  return { xlsx, csv: csvOut, billingLayout, contract, parentFixes: reconciled.fixes, providerFixes: { ...cleaned.report, final: finalFixes }, companyQuality: qualityReports };
+  return { methodology: methodologyStated, xlsx, csv: csvOut, billingLayout, contract, parentFixes: reconciled.fixes, providerFixes: { ...cleaned.report, final: finalFixes }, companyQuality: qualityReports };
 }

@@ -35,7 +35,7 @@ export interface PaidPathGroup {
 export const PAID_PATH_GROUPS: ReadonlyArray<PaidPathGroup> = [
   {
     id: "worker.treg", title: "Worker: TREG provider calls (planning samples, execution pages, engine stages, contact finders, add-on re-reads)", kind: "provider", campaign: "gated",
-    files: ["agent/src/gateway.ts", "agent/src/runMission.ts", "src/functions/shared/tregClient.ts"],
+    files: ["agent/src/gateway.ts", "agent/src/tregJob.ts", "agent/src/runMission.ts", "src/functions/shared/tregClient.ts"],
     bound: "the X-Treg-Route-Max-Cost sent (TREG refuses above it before billing) times 4 attempts (the call and up to 3 key-pool hops, which are documented as unbilled but are NOT relied on)",
     mechanism: "gateBefore: spend_reserve of the bound, per attempt, random key; settle with the reported X-Treg-Cost-Micro; a cut call, a thrown call or an unreported charge settles UNKNOWN (the whole bound stays spent)",
     safeInCampaign: true,

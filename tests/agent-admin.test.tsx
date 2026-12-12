@@ -93,10 +93,11 @@ describe("approve reserves through the existing functions and hands the mission 
     expect(row).toMatchObject({ status: "approved", job_id: r.jobId, reserved_points: r.reservePoints, unit_price_points: r.unitPricePoints, approved_by: "adm-1", lease_until: null });
     expect(money.calls.map((c) => c.name)).toEqual(["create_quote_atomic", "accept_quote_atomic", "claim_job_chunk"]);
     expect(money.ledger.find((l) => l.type === "reserve")!.delta).toBe(-r.reservePoints);
-    // only the agent's own tables (and profiles, read) were touched; no money table
-    expect(new Set(touched)).toEqual(new Set(["profiles", "missions", "mission_events"]));
+    // only the agent's own tables (and profiles, llm_usage, settings_private, read) were touched; no money table
+    expect(new Set(touched)).toEqual(new Set(["profiles", "missions", "mission_events", "llm_usage", "settings_private"]));
     for (const t of written) expect(MONEY_TABLES).not.toContain(t);
     expect(written.filter((t) => t === "profiles")).toHaveLength(0);
+    expect(written.filter((t) => t === "llm_usage" || t === "settings_private")).toHaveLength(0);
     expect(db.rows("mission_events").map((e) => e.kind)).toContain("system");
   });
 

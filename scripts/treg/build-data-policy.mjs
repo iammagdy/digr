@@ -20,7 +20,7 @@
  * A sensitive rule WITHOUT `listed` (advertising ids, personality, home address) is never listed. A blocked endpoint is never listed.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +28,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const SNAPSHOT = path.join(ROOT, "data/treg/treg_catalog_sellable.json");
 const WRITES = path.join(ROOT, "data/treg/treg_write_actions.json");
 const CLASSIFICATION = path.join(ROOT, "scripts/catalog/classification.json");
+const HOLDS = path.join(ROOT, "data/treg/endpoint_holds.json");
 const OUT = path.join(ROOT, "data/treg/data_policy.json");
 const LISTS = path.join(ROOT, "docs/proposals/agent-loop/DATA_POLICY_LISTS.md");
 
@@ -44,6 +45,7 @@ export const RULES = [
   { id: "B3_private_message_deep_link", category: "blocked", note: "private-messaging deep links", test: (e) => /open-[a-z0-9-]+-app-to-send-private-message/i.test(e.id) || (/deep link/i.test(e.name || "") && /private message/i.test(`${e.name} ${e.summary}`)) },
   { id: "B4_paused_provider", category: "blocked", note: "paused providers", test: (e) => PAUSED_PROVIDERS.includes(String(e.provider || e.id.split(".")[0]).toLowerCase()) },
   { id: "B5_catalog_class", category: "blocked", note: "the reviewed catalog classification (scripts/catalog/classification.json) marks it as own-account or write/action", test: (e, ctx) => Boolean(ctx.classBlockedIds?.has(e.id)) },
+  { id: "B6_held_contract", category: "blocked", note: "held until the provider's current contract is supported (data/treg/endpoint_holds.json)", test: (e, ctx) => Boolean(ctx.heldIds?.has(e.id)) },
 
   // -------------------------------------------------------------- sensitive
   { id: "S1_personal_contact", category: "sensitive", listed: true, note: "personal email or phone finders", test: (e) => tok("personal").test(e.id) || /\.personal(\.|$)/.test(e.capability || "") || /personal[_-]?(email|phone)/i.test(e.id) },
@@ -89,6 +91,12 @@ export function classificationLookup(rows) {
   };
 }
 
+/** The ids held by data/treg/endpoint_holds.json (DT-20261208-crawl4ai-fix): an empty hold list, or no file at all, holds nothing (the generator never stops for a missing file). */
+export function readHeldIds(file = HOLDS) {
+  if (!existsSync(file)) return new Set();
+  return new Set(Object.keys(JSON.parse(readFileSync(file, "utf-8")).holds || {}));
+}
+
 export function build() {
   const snapshotText = readFileSync(SNAPSHOT);
   const snapshot = JSON.parse(snapshotText.toString("utf-8"));
@@ -96,7 +104,8 @@ export function build() {
   const writeIds = new Set(writes.map((w) => w.id));
   const lookup = classificationLookup(JSON.parse(readFileSync(CLASSIFICATION, "utf-8")));
   const classBlockedIds = new Set(snapshot.endpoints.filter((e) => CLASS_BLOCKED.includes(lookup(e)?.cls)).map((e) => e.id));
-  const ctx = { writeIds, classBlockedIds };
+  const heldIds = readHeldIds();
+  const ctx = { writeIds, classBlockedIds, heldIds };
   const endpoints = {};
   const rules = {};
   const counts = { public: 0, b2b_contact: 0, sensitive: 0, blocked: 0 };

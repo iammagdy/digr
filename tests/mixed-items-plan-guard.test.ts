@@ -45,7 +45,7 @@ describe("unplannedRootStages (pure)", () => {
   });
   it("counter: a stage with no validated source is never «left out» (the customer was asked about it before the planning)", () => {
     const h = makeHarness({ phase: "planning" });
-    const noWeb = buildCapabilityRegistry({ ...h.catalog, endpoints: h.catalog.endpoints.filter((e) => !/^(web\.search|google\.serp\.news|google\.serp\.organic|bing\.serp\.organic|web\.search\.news)$/.test(e.capability ?? "")) } as typeof h.catalog, { isAllowed: () => true, webKeys: { firecrawl: false, contextdev: false } as never });
+    const noWeb = buildCapabilityRegistry({ ...h.catalog, endpoints: h.catalog.endpoints.filter((e) => !/^(web\.search|google\.serp\.news|google\.serp\.organic|bing\.serp\.organic|web\.search\.news|companies\.news)$/.test(e.capability ?? "")) } as typeof h.catalog, { isAllowed: () => true, webKeys: { firecrawl: false, contextdev: false } as never });
     const need = needFromPlannerUnderstanding(base, understanding([COMPANIES(), NEWS()]), { understoodPeople: null, understoodCompanies: undefined, forceCompaniesOnly: false, isRecoveryRetry: false });
     const d = discoverCapabilities(need, noWeb);
     const companies = d.stages.find((s) => s.stage.key === "companies")!;
