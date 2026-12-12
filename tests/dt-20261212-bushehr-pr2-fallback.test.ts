@@ -19,12 +19,14 @@ type ScenarioCase =
   | "duplicate"
   | "cap-readable"
   | "not-scarce-12"
-  | "not-scarce-50";
+  | "not-scarce-50"
+  | "all-zero";
 
 interface ScenarioOpts {
   priorScout?: any;
   renamed?: boolean;
   stampModelStem?: boolean;
+  exhaustedScouting?: boolean;
 }
 
 const makeRow = (id = "1", text = "الأحداث في الكويت اليوم") => ({
@@ -211,7 +213,7 @@ async function runScenario(kind: ScenarioCase, opts: ScenarioOpts = {}) {
   };
 
   const result = await planWithLlm(
-    { words: [words], request: words, scoutAllowed: !priorScout, priorScout },
+    { words: [words], request: words, scoutAllowed: !priorScout && !opts.exhaustedScouting, priorScout },
     deps,
   );
   return { result, probes, facts: scoutFacts };
@@ -481,5 +483,13 @@ describe("DT-20261212 Bushehr PR-2 (D-0574 fallback)", () => {
       catalog,
     });
     expect(y50Price).toMatchObject({ maxChargePoints: 88, reservePoints: 101 });
+  });
+
+  it("FB-8 (HoCR 827 P0-1): definite-zero request after scouting is exhausted -> cannot/no_step_served, no price, no hold", async () => {
+    const first = await runScenario("all-zero");
+    expect(first.result.kind).toBe("question");
+    const next = await runScenario("all-zero", { exhaustedScouting: true });
+    expect(next.result).toMatchObject({ kind: "cannot", detail: "no_step_served" });
+    expect(next.result).not.toHaveProperty("plan");
   });
 });

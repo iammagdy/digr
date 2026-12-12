@@ -2681,7 +2681,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   // 5. PRICE
   await say("بنجهز العدد والسعر من العينة الحقيقية.", { planning_price: 1 });
   dropZeroParts(built, unserved);
-  if (![...built.values()].some((b) => b.step.deliver)) return { kind: "cannot", reason_ar: "لم نجد نتائج مطابقة للشروط المحددة لتسليمها دون توسيع البحث.", understanding: u, costUsd, detail: "no_step_served" };
+  if (![...built.values()].some((b) => b.step.deliver) || [...built.values()].some((b) => b.step.deliver && zeroOf(b))) return { kind: "cannot", reason_ar: "لم نجد نتائج مطابقة للشروط المحددة لتسليمها دون توسيع البحث.", understanding: u, costUsd, detail: "no_step_served" };   // AMEND3: no card while a definite-zero deliverable remains
   const original = [...built.values()];
   const bound = bindLookups(original);
   const delivered = bound.filter((b) => b.step.deliver);
