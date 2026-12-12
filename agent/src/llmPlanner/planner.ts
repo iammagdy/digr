@@ -2585,7 +2585,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const b = f.builtStep ?? built.get(f.step.key);
     const n = judgedFoundOf(b);
     if (n === null) continue;
-    f.found = n;
+    if (!((f.probedWebRows ?? 0) > 0)) f.found = n;   // AMEND2: web-proof rows (unjudged extraRows) keep main's count (R6); the judged count fixes scoutYield's own unjudged reads only
     const ev = judgedEvidenceOf(b)!;
     if (ev.matching >= 1 && ev.matching / ev.examined < SCARCE_YIELD_SHARE) f.exhausted = true;   // scarcity trigger only (CTO 0.1)
   }
