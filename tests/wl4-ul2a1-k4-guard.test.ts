@@ -104,7 +104,7 @@ describe("K4: a general question with an unapproved plan card open never cancels
     expect(edit.calls.length - callsBefore).toBe(1);
     expect(edit.calls.at(-1)!.open).toBe(true);
     // the stub card has no stored plan, so the real edit routine (customerActions) refuses: the edit path WAS reached, exactly as before the guard; no mission was added
-    expect(r.contentAr).toBe("لا يمكن تعديل الخطة الآن.");
+    expect(r.contentAr).toBe("تعذّر تطبيق التعديل: لا يمكن تعديل الخطة الآن.");
     expect(w.db.rows("missions")).toHaveLength(1);
     nothingStarted(w);
     const refers = scriptedModel({ open: () => ({ ...DATA, refers_to_open_request: true }), alone: (m) => (m === OPEN_REQUEST ? DATA : SERVICE) });

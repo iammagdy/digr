@@ -12,6 +12,7 @@ import { LATIN_WORD_ISSUE, checkCustomerText, hasLatinWord } from "./text";
 import { countSupportedByMessage, normalizeWords, wordNumbersIn, writtenNumbers } from "./numberWords";
 import { planFactsLinesAr, planNumbersAr, planFollowUpAnswerAr, unsupportedClaimIssues, type OpenPlanFacts, type PlanQuestionKind } from "./openPlanFacts";
 import { accountAnswerAr, TRUST_REPLY_AR, type AccountTopic } from "./guardRules";
+import type { PlanEdits } from "./planEdit";
 
 /**
  * THE CHAT TALKS LIKE AN ASSISTANT, WITH CODE AS THE GUARD (round 22). The chat model names the type of every message and, for a message that is not a data request, writes the reply. Everything it says or decides is checked here:
@@ -63,12 +64,20 @@ export interface TurnContext {
   brief?: { enabled: boolean; soFar: ResearchBrief | null; numbersAr?: string[]; /** UNIFIED CAPABILITY DISCOVERY (capability_discovery_v1): the kinds of public data that can be collected now, written by code from the registry (no provider name). */ capabilityLines?: string[] };
 }
 
+export interface ChildCountAnswer {
+  stage_key: string;
+  per_parent?: number | "all";
+  total?: number;
+  text?: string;
+}
+
 export interface ParsedAnswer {
   type: ChatType;
   reason: string;
   reply: string;
   count: number | null;
   countText?: string | null;
+  child_counts?: ChildCountAnswer[];
   account_topic?: AccountTopic;
   open_plan_question_kind?: PlanQuestionKind;
   refers_to_open_request?: boolean;
@@ -103,6 +112,12 @@ export interface Decision {
   overruled?: boolean;
   /** ROUND 57: the model gave a count the customer never wrote (it is dropped): such an edit changes nothing, it is never planned again. */
   countRejected?: boolean;
+  /** EG PR-2 (DT-20261212): validated structured PlanEdits (root count + per-parent child_counts) for edit_of_open_request. */
+  edits?: PlanEdits;
+  /** EG PR-2 (DT-20261212): code validation failure message for a child total edit (e.g. total < parents). */
+  editReasonAr?: string;
+  /** EG PR-2 (DT-20261212): the customer restated the exact numbers the plan already has (no-op). */
+  editNoop?: boolean;
   /** Brief mode: the status the model's raw brief states («needs_clarification»: the model itself says something is missing), before any check. */
   briefRawStatus?: string | null;
   /** SAFE SIDE: whether the message refers to the open request (validated boolean). */
@@ -260,8 +275,9 @@ export function buildSystemPrompt(input: { balancePoints: number | null; open: O
     "- other: أي شيء آخر لا يطلب جمع بيانات من الكتالوج: سؤال عام أو معرفي (حتى لو ذكر اسم منصة مثل «إيه هو هاكر نيوز؟» أو «مين اخترع جيت هب؟»)، طلب إبداعي أو ترجمة (قصيدة، ترجمة نص)، أو طلب خدمة غير موجودة في الكتالوج أعلاه (مثل توليد صور أو فيديو أو رسائل خاصة). والمحتوى غير المنشور للعامة (رسائل أو محادثات خاصة لشخص أو لرقم، حسابات مغلقة) غير متاح دائمًا ونوعه other. إذا كان الطلب غير متاح في الكتالوج، أخبر العميل بصدق أنه غير متاح حاليًا واقترح عليه أقرب الخيارات المتاحة من الكتالوج؛ وreply هنا إلزامي: جملة تقول بصدق إنه غير متاح، ثم بديل عام متاح (مثل منشورات أو بيانات عامة عن الموضوع نفسه)، وليس فيه طمأنة عن الدفع. أما أرقام الهواتف والبريد وبيانات التواصل لأفراد أو شركات فيخدمها الكتالوج وتبقى data_request.",
     "عند الشك بين data_request وأي نوع آخر اختر data_request؛ فرفض طلب حقيقي أسوأ من تجهيز خطة لتحية.",
     "reason: سبب قصير جدًا لاختيارك (لا يراه العميل).",
-    "count: في edit_of_open_request فقط، وإذا كتب العميل عددًا جديدًا لعناصر الطلب فاكتبه كما كتبه رقمًا صحيحًا؛ وإلا null. لا تضع فيه فترة زمنية ولا رقمًا لم يكتبه.",
+    "count: في edit_of_open_request فقط، عدد العناصر الرئيسية (الخطوة الأولى/الأعلى) فقط، رقمًا صحيحًا كما كتبه العميل؛ وإلا null. لا تضع فيه فترة زمنية ولا رقمًا لم يكتبه، ولا تضع فيه عدد العناصر الفرعية لكل عنصر.",
     "count_text: مع count فقط: الكلمات نفسها من رسالة العميل التي كتب بها العدد (مثل «شركتين» أو «اتنين» أو «عشر»)، كما هي في رسالته حرفيًا؛ وإلا null.",
+    "child_counts: في edit_of_open_request فقط عندما يعطي العميل عددًا للخطوة الفرعية: مصفوفة [{stage_key, per_parent, per_parent_text}] إذا كان العدد لكل عنصر («لكل فيديو»، «من كل منشور»، «في كل صفحة»)، أو [{stage_key, total, total_text}] إذا كان إجماليًا للخطوة الفرعية («٥٠٠ تعليق إجمالي» — ولا تقسم أنت أبدًا، النظام يقسم). استعمل key الخطوة من الحقائق أعلاه. ويمكن أن تكون per_parent الكلمة \"all\" إذا طلب كل ما في المصدر. أمثلة: «٣ فيديوهات و٥٠ تعليق لكل فيديو» → count:3, child_counts:[{stage_key:\"<child key>\",per_parent:50,per_parent_text:\"٥٠\"}]؛ «خليها ٥٠ تعليق لكل فيديو» → count:null, child_counts:[{stage_key:\"<child key>\",per_parent:50,per_parent_text:\"٥٠\"}].",
     "refers_to_open_request: قيمة boolean (true أو false). تكون true فقط إذا كانت الرسالة تشير صراحة إلى الطلب المفتوح القائم أو تعدل خطته أو تستفسر عنه؛ وتكون false إذا كانت طلباً جديداً مستقلاً (مثل طلب جمع بيانات عن موضوع آخر) أو سؤالاً عاماً أو عن الحساب، أو إذا لم يكن هناك طلب مفتوح أصلاً.",
     "account_topic: مع account_question فقط، واحدة من: name أو email أو password أو delete أو topup؛ وإلا null.",
     "open_plan_question_kind: مع open_request_question فقط، حدد نوع السؤال بإحدى هذه القيم إذا طابقها تمامًا: sources (عن المصادر من أين تأتي البيانات) أو relevance (عن التأكد من صلة البيانات أو تخصص الشركات) أو blank (عن الخانات الفاضية في الملف إذا لم توجد أرقام أو إيميلات في المصدر؛ انتبه: السؤال عن قائمة الأعمدة التي ستكون في الملف ليس blank بل أجب عنه في reply واجعل هذا الحقل null) أو cost (عن تقليل التكلفة أو التوفير) أو price (عن السعر الإجمالي والحجز وهل يزيد) أو count (عن عدد العناصر وهل هي شركات) أو duplicates (عن التكرار وحذفه)؛ وإلا null.",
@@ -348,18 +364,50 @@ export function parseModelAnswer(text: string): ParsedAnswer | null {
   const VALID_ACCOUNT_TOPICS = new Set<AccountTopic>(["name", "email", "password", "delete", "topup"]);
   const VALID_PLAN_KINDS = new Set<PlanQuestionKind>(["sources", "relevance", "blank", "cost", "price", "count", "duplicates"]);
 
+  const parsedChildCounts = parseChildCounts(raw.child_counts);
+
   return {
     type: raw.type,
     reason: oneLine(typeof raw.reason === "string" ? raw.reason : "", 200),
     reply: typeof raw.reply === "string" ? raw.reply.replace(/\s+/g, " ").trim() : "",
     count: raw.count !== null && raw.count !== undefined && Number.isInteger(n) && n >= 1 ? n : null,
     countText: typeof raw.count_text === "string" && raw.count_text.trim() !== "" ? raw.count_text.trim().slice(0, 40) : null,
+    ...(parsedChildCounts ? { child_counts: parsedChildCounts } : {}),
     account_topic: rawAccountTopic && VALID_ACCOUNT_TOPICS.has(rawAccountTopic as AccountTopic) ? (rawAccountTopic as AccountTopic) : undefined,
     open_plan_question_kind: rawKind && VALID_PLAN_KINDS.has(rawKind as PlanQuestionKind) ? (rawKind as PlanQuestionKind) : undefined,
     ...(rawRefers !== undefined ? { refers_to_open_request: rawRefers } : {}),
     ...(rawFileTurn && (FILE_TURNS as readonly string[]).includes(rawFileTurn) ? { file_turn: rawFileTurn as FileTurn } : {}),
     ...(brief !== undefined ? { brief } : {}),
   };
+}
+
+function parseChildCounts(raw: unknown): ChildCountAnswer[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 5) return undefined;
+  const out: ChildCountAnswer[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.stage_key !== "string") continue;
+    const stage_key = obj.stage_key.trim();
+    if (!stage_key || stage_key.length > 40) continue;
+    const rawPer = obj.per_parent;
+    const rawTot = obj.total;
+    const perNum = Number(rawPer);
+    const totNum = Number(rawTot);
+    const perValid = rawPer === "all" || (rawPer !== null && rawPer !== undefined && typeof rawPer !== "boolean" && Number.isInteger(perNum) && perNum >= 1);
+    const totValid = rawTot !== null && rawTot !== undefined && typeof rawTot !== "boolean" && Number.isInteger(totNum) && totNum >= 1;
+    if (!perValid && !totValid) continue;
+    const rawText = typeof obj.per_parent_text === "string" ? obj.per_parent_text
+      : typeof obj.total_text === "string" ? obj.total_text
+      : typeof obj.text === "string" ? obj.text : "";
+    const text = rawText.trim().slice(0, 40);
+    out.push({
+      stage_key,
+      ...(perValid ? { per_parent: rawPer === "all" ? "all" : perNum } : { total: totNum }),
+      ...(text ? { text } : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /**
@@ -457,6 +505,79 @@ export function guardReply(reply: string, allowed: { message: string; balancePoi
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // the words of a message, normalised, and the check that a count the model returned is one the customer wrote: numberWords.ts (shared with the planner, DT-20261118-08)
 const supportedCount = countSupportedByMessage;
+
+function occurrencesOfNumber(message: string, target: number): number {
+  const digits = normalizeDigits(message).split("٬").join("").split(",").join("").match(/\d+/g) ?? [];
+  const digitHits = digits.filter((d) => Number(d) === target).length;
+  const wordHits = wordNumbersIn(message, 1).filter((w) => w === target).length;
+  return digitHits + wordHits;
+}
+
+/** Validates and converts the model's count + child_counts into PlanEdits using only the message and the plan's own facts. */
+export function editsFromAnswer(
+  message: string,
+  answer: Pick<ParsedAnswer, "count" | "countText" | "child_counts">,
+  facts: OpenPlanFacts | null,
+): { edits?: PlanEdits; countRejected?: boolean; reasonAr?: string; noop?: boolean } {
+  let rootCount = supportedCount(message, answer.count, answer.countText ?? null);
+  const countRejected = answer.count !== null && rootCount === null;
+  const rootStage = facts?.stages.find((s) => s.parentKey === null || s.parentKey === undefined) ?? facts?.stages[0] ?? null;
+  const currentRootRows = rootStage?.rows ?? null;
+
+  const stages: Array<{ key: string; per_parent: number | "all" }> = [];
+  const childNumbers: number[] = [];
+
+  for (const c of answer.child_counts ?? []) {
+    const stage = facts?.stages.find((s) => s.key === c.stage_key);
+    if (!stage || !stage.key || stage.parentKey === null || stage.parentKey === undefined || stage.perParent === null) continue;
+    if (c.per_parent === "all") {
+      stages.push({ key: stage.key, per_parent: "all" });
+    } else if (typeof c.per_parent === "number") {
+      if (countSupportedByMessage(message, c.per_parent, c.text ?? null) === null) continue;
+      childNumbers.push(c.per_parent);
+      stages.push({ key: stage.key, per_parent: c.per_parent });
+    } else if (typeof c.total === "number") {
+      if (countSupportedByMessage(message, c.total, c.text ?? null) === null) continue;
+      childNumbers.push(c.total);
+      const parentsAfterEdit = rootCount ?? currentRootRows ?? 0;
+      if (parentsAfterEdit > 0) {
+        const perParent = Math.floor(c.total / parentsAfterEdit);
+        if (perParent < 1) {
+          return { ...(countRejected ? { countRejected } : {}), reasonAr: "العدد الإجمالي أقل من عدد العناصر، اكتب عدد التعليقات لكل عنصر." };
+        }
+        stages.push({ key: stage.key, per_parent: perParent });
+      }
+    }
+  }
+
+  let sawNoop = false;
+  if (rootCount !== null && childNumbers.includes(rootCount) && occurrencesOfNumber(message, rootCount) <= 1) {
+    rootCount = null;
+  }
+  if (rootCount !== null && currentRootRows !== null && rootCount === currentRootRows) {
+    rootCount = null;
+    sawNoop = true;
+  }
+
+  const changedStages = stages.filter((s) => {
+    const factStage = facts?.stages.find((f) => f.key === s.key);
+    if (factStage && typeof s.per_parent === "number" && factStage.perParent === s.per_parent) {
+      sawNoop = true;
+      return false;
+    }
+    return true;
+  });
+
+  const edits: PlanEdits = {};
+  if (rootCount !== null) edits.count = rootCount;
+  if (changedStages.length > 0) edits.stages = changedStages;
+  const hasEdits = edits.count !== undefined || (edits.stages && edits.stages.length > 0);
+  return {
+    ...(hasEdits ? { edits } : {}),
+    ...(countRejected ? { countRejected } : {}),
+    ...(!hasEdits && sawNoop ? { noop: true } : {}),
+  };
+}
 
 /**
  * Fallback when the chat model fails (timeout, 529, or unreadable JSON).
@@ -600,9 +721,19 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     // brief mode: the model's discovery question or short note is shown only when the guard passes it; the brief is checked against the schema here and against the conversation by the caller
     const brief = answer.brief === undefined ? null : parseBrief(answer.brief);
     const guard = answer.reply.trim() === "" ? null : guardReply(answer.reply, allowed);
-    const count = type === "edit_of_open_request" ? supportedCount(ctx.message, answer.count, answer.countText ?? null) : null;
+    const editRes = type === "edit_of_open_request" ? editsFromAnswer(ctx.message, answer, ctx.open?.facts ?? null) : null;
+    const count = editRes?.edits?.count ?? null;
     const rawStatus = answer.brief && typeof answer.brief === "object" && typeof (answer.brief as Record<string, unknown>).status === "string" ? String((answer.brief as Record<string, unknown>).status) : null;
-    return { ...model_(guard?.ok ? guard.text : null, guard !== null && !guard.ok, count), brief, briefParts: rawPartsOf(answer.brief), briefRawStatus: rawStatus };
+    return {
+      ...model_(guard?.ok ? guard.text : null, guard !== null && !guard.ok, count),
+      ...(editRes?.edits ? { edits: editRes.edits } : {}),
+      ...(editRes?.countRejected ? { countRejected: true } : {}),
+      ...(editRes?.reasonAr ? { editReasonAr: editRes.reasonAr } : {}),
+      ...(editRes?.noop ? { editNoop: true } : {}),
+      brief,
+      briefParts: rawPartsOf(answer.brief),
+      briefRawStatus: rawStatus,
+    };
   }
   if (type === "account_question") {
     const validTopics = new Set<AccountTopic>(["name", "email", "password", "delete", "topup"]);
@@ -627,7 +758,17 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     return model_(guard.ok ? guard.text : null, guard !== null && !guard.ok, null);
   }
   if (type === "data_request" || type === "cancel_open_request") return model_(null, false, null);
-  if (type === "edit_of_open_request") { const count = supportedCount(ctx.message, answer.count, answer.countText ?? null); return { ...model_(null, false, count), ...(answer.count !== null && count === null ? { countRejected: true } : {}) }; }
+  if (type === "edit_of_open_request") {
+    const editRes = editsFromAnswer(ctx.message, answer, ctx.open?.facts ?? null);
+    const count = editRes.edits?.count ?? null;
+    return {
+      ...model_(null, false, count),
+      ...(editRes.edits ? { edits: editRes.edits } : {}),
+      ...(editRes.countRejected ? { countRejected: true } : {}),
+      ...(editRes.reasonAr ? { editReasonAr: editRes.reasonAr } : {}),
+      ...(editRes.noop ? { editNoop: true } : {}),
+    };
+  }
   const guard = guardReply(answer.reply, allowed);
   if (guard.ok) return model_(guard.text, false, null);
   // the reply was long, had a Latin digit, an emoji or a number the facts do not give: ONE more try with the reasons, so the customer reads a natural answer and not the fixed text

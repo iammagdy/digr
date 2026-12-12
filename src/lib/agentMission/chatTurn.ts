@@ -5,6 +5,7 @@ import { MISSION_TABLE } from "./constants";
 import { ADDON_MARKER_COLUMN, hasAddonMarker } from "./addonMarker";
 import { getBalance } from "../supabase/ledger";
 import { answerForCustomer, cancelForCustomer, createCustomerMission, editPlanForCustomer } from "./customerActions";
+import { EDIT_NOOP_AR, editFailedAr } from "./editNote";
 import { isExplicitCancel, openPlanFactsOf, planFollowUpAnswerAr, planQuestionKind, refersToOpenRequest } from "./openPlanFacts";
 import { PRIVACY_REFUSAL_AR } from "./guardRules";
 import { checkCustomerText } from "./text";
@@ -259,7 +260,7 @@ async function answerOpenRequest(input: AgentChatTurnInput, open: OpenRequest, d
   };
   const text = async (contentAr: string): Promise<AgentChatTurnResult> => writeAndReturn(input, contentAr);
   // ROUND 57: a request still QUEUED (no worker has picked it up, nothing planned, nothing held) is revised like a plan: two quick changes in a row both reach the plan
-  if (open.state === "planning" && open.status === "queued" && decision.count === null && !decision.countRejected) {
+  if (open.state === "planning" && open.status === "queued" && decision.count === null && !decision.edits && !decision.countRejected) {
     const refusal = revisionRefusalAr(input.message);
     return refusal ? text(refusal) : reviseOpenRequest(input, open);
   }
@@ -268,17 +269,20 @@ async function answerOpenRequest(input: AgentChatTurnInput, open: OpenRequest, d
     const r = await answerForCustomer(sb, { id: open.id, userId: input.userId, text: input.message });
     return r.ok ? card(ANSWER_RECEIVED_AR) : text(r.error);
   }
+  if (decision.editReasonAr) return card(editFailedAr(decision.editReasonAr));
+  const edits = decision.edits ?? (decision.count !== null ? { count: decision.count } : null);
   // ROUND 57: a change the card's editor cannot apply by itself (a place, a column, a source, more data) is a REVISION of the same request: planned again from the customer's whole request with the change, never the
   // generic «use the button» (13 Nov) and never a new mission of the change's words alone
-  if (decision.count === null) {
+  if (!edits) {
+    if (decision.editNoop) return card(EDIT_NOOP_AR);
     // a count the customer never wrote changes nothing (as before); approval and instructions to the system are never a change of the request
     if (decision.countRejected) return text(EDIT_IN_CARD_AR);
     const refusal = revisionRefusalAr(input.message);
     if (refusal) return text(refusal);
     return reviseOpenRequest(input, open);
   }
-  const r = await editPlanForCustomer(sb, { id: open.id, userId: input.userId, edits: { count: decision.count } });
-  return r.ok ? card(PLAN_EDITED_AR) : text(r.error);
+  const r = await editPlanForCustomer(sb, { id: open.id, userId: input.userId, edits });
+  return r.ok ? card(r.editedAr === EDIT_NOOP_AR ? EDIT_NOOP_AR : r.editedAr) : card(editFailedAr(r.error));
 }
 
 /** ROUND 57: what the customer reads when a change of the open plan is planned again (the card below it shows the revised plan; the replaced one says it was cancelled and nothing was charged). */
