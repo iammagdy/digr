@@ -34,7 +34,7 @@ import { executionSpecFor, readJudged, researchSpecFor, type ResearchSpec } from
 import type { StoredCustomerWords } from "../../src/lib/agentMission/customerWords";
 import { ensureOwned, isOwnershipError } from "./ownership";
 import { compensateFreeRerun } from "../../src/lib/agentMission/freeRerun";
-import { customerPlanView, namesAreWritten, requestedRowsOf, type PricedPlan } from "../../src/lib/agentMission/plan";
+import { customerPlanView, namesAreWritten, requestedRowsOf, withUnavailableParts, type PricedPlan } from "../../src/lib/agentMission/plan";
 import { topLevelFactsOf } from "../../src/lib/agentMission/repliesCard";
 import { toArabicDigits } from "../../src/lib/arabicDigits";
 import { RELEVANCE_REASON_LIST, type RelevanceReason } from "../../src/lib/agentMission/relevance";
@@ -85,7 +85,7 @@ import { modelPlanningForTests } from "../../src/lib/agentMission/testSeam";
 import { SOCIAL_NOT_OFFERED_AR } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { policyVerdict } from "../../src/lib/treg/dataPolicy";
-import { isOtherOperationCapability, operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, needOfUnderstoodItems, unplannedItemStages, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
+import { isOtherOperationCapability, operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, needOfUnderstoodItems, unplannedItemStages, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, whyUnsupportedAr, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
 import { namedShortfallChoiceOf } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { promiseShortfallAr, repliesShortfallAr } from "./repliesShortfall";
 import { TOPIC_OPTIONS_AR, topicMeaningOf, topicQuestionAr } from "../../src/lib/agentMission/topicMeaning";
@@ -114,7 +114,7 @@ import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, re
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
 import { workerCountAsk, type Understanding } from "./llmPlanner/planner";
-import { carriesOtherItems, carriesSeveralItems, itemRootsOf, objectivesOfUnderstanding } from "./understoodItems";
+import { carriesOtherItems, carriesSeveralItems, childItemKeysOf, itemStepsOf, objectivesOfUnderstanding } from "./understoodItems";
 import { CONTACT_ROW_CONCURRENCY, runContactEnrichment } from "./engine/contacts";
 import { runNamesStep } from "./namesAr";
 
@@ -304,6 +304,41 @@ function itemNameAr(stage: DiscoveryStageOf, understanding: Understanding | null
 }
 
 /**
+ * D-0550: CHILD ITEMS NO SOURCE SERVES. A partial discovery whose every missing stage lies under a child item (a stage marked `item` with a parent: news about each company) while everything else is served: those items leave the
+ * discovery (planned without them) and are told on the card, item by item, by the understanding's own title and discovery's own reason. Anything else (a missing root, a part the model could not map): null, the question stays.
+ */
+export function childItemsNoSourceServes(d: CapabilityDiscovery, u: Understanding | null): { discovery: CapabilityDiscovery; parts: Map<string, { what_ar: string; reason_ar: string }> } | null {
+  if (d.status !== "partial" || (d.need.unresolved ?? []).length > 0) return null;
+  const missing = d.unsupported.filter((m) => m.reason !== "unsupported_platform");
+  if (missing.length === 0) return null;
+  const byKey = new Map(d.stages.map((s) => [s.stage.key, s] as const));
+  const headOf = (key: string): DiscoveryStageOf | null => {
+    for (let s = byKey.get(key), hops = 0; s && hops <= d.stages.length; s = s.stage.parentKey ? byKey.get(s.stage.parentKey) : undefined, hops += 1) {
+      if (s.stage.item === true && s.stage.parentKey !== null) return s;
+    }
+    return null;
+  };
+  const heads = new Map<string, { head: DiscoveryStageOf; reasons: Array<(typeof missing)[number]["reason"]> }>();
+  for (const m of missing) {
+    const head = headOf(m.stageKey);
+    if (!head) return null;
+    const entry = heads.get(head.stage.key) ?? { head, reasons: [] };
+    entry.reasons.push(m.reason);
+    heads.set(head.stage.key, entry);
+  }
+  const dropped = new Set(heads.keys());
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const s of d.stages) if (!dropped.has(s.stage.key) && s.stage.parentKey !== null && dropped.has(s.stage.parentKey)) { dropped.add(s.stage.key); grew = true; }
+  }
+  const kept = d.stages.filter((s) => !dropped.has(s.stage.key));
+  if (kept.length === 0 || !kept.every((s) => s.eligible.length > 0)) return null;
+  const parts = new Map<string, { what_ar: string; reason_ar: string }>();
+  for (const { head, reasons } of heads.values()) parts.set(head.stage.itemId ?? head.stage.key, { what_ar: itemNameAr(head, u), reason_ar: whyUnsupportedAr(reasons) });
+  return { discovery: { ...d, stages: kept, unsupported: [], limitations: d.limitations.filter((l) => !dropped.has(l.stageKey)), status: "supported", messageAr: null, alternativeAr: null }, parts };
+}
+
+/**
  * EX-1 (P0-3): THE ITEMS OF THIS REQUEST, kept with the mission. The understanding's own root items (understoodItems.ts) when it carries two or more, else none. Written by every planning run that read an understanding, so a
  * later run that publishes a card without reading one (the answer to the recovery question) checks its card against the same items. Never a word list: the steps' own platform and capability.
  */
@@ -316,7 +351,8 @@ export type ReadUnderstoodItemsResult =
 
 const itemsOfUnderstanding = (u: Understanding | null): UnderstoodItem[] => {
   // the items the customer asked to RECEIVE: a root the understanding marks as not delivered (an intermediate step) is no item of the card
-  const roots = u && carriesSeveralItems(u) ? itemRootsOf(u).filter((s) => s.deliver !== false) : [];
+  // D-0550: the items are the roots AND the child steps that are not their parent's own data (understoodItems.ts `itemStepsOf`); a child item names its parent
+  const roots = u && carriesSeveralItems(u) ? itemStepsOf(u).filter((s) => s.deliver !== false) : [];
   if (roots.length < 2 || !u) return [];
   const counts = objectivesOfUnderstanding(u).counts;
   return roots.map((s) => ({
@@ -325,11 +361,14 @@ const itemsOfUnderstanding = (u: Understanding | null): UnderstoodItem[] => {
     platform: String(s.platform ?? ""),
     capability: String(s.capability ?? ""),
     count: counts[s.key] ?? null,
+    ...(s.parent ? { parent: s.parent } : {}),
   }));
 };
 async function keepUnderstoodItems(store: RunnerDeps["store"], missionId: string, u: Understanding | null, log?: (l: string) => void): Promise<void> {
   try {
-    await store.putFile(missionId, UNDERSTOOD_ITEMS_PATH, JSON.stringify({ version: 2, items: itemsOfUnderstanding(u) }), "application/json");
+    const items = itemsOfUnderstanding(u);
+    // D-0550: version 3 only when a child item is kept (a file without one stays byte-identical to version 2)
+    await store.putFile(missionId, UNDERSTOOD_ITEMS_PATH, JSON.stringify({ version: items.some((i) => i.parent) ? 3 : 2, items }), "application/json");
   } catch {
     log?.(`items_coverage_unsaved ${missionId}`);
   }
@@ -344,7 +383,7 @@ async function readUnderstoodItems(store: RunnerDeps["store"], missionId: string
   if (text === null) return { ok: false, why: "missing" };
   try {
     const v = JSON.parse(text) as { version?: unknown; items?: unknown };
-    if ((v?.version !== 1 && v?.version !== 2) || !Array.isArray(v.items)) return { ok: false, why: "malformed" };
+    if ((v?.version !== 1 && v?.version !== 2 && v?.version !== 3) || !Array.isArray(v.items)) return { ok: false, why: "malformed" };
     const items: UnderstoodItem[] = [];
     for (const raw of v.items) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, why: "malformed" };
@@ -356,7 +395,7 @@ async function readUnderstoodItems(store: RunnerDeps["store"], missionId: string
         items.push({ key: r.key, title_ar: r.title_ar, platform: r.platform, capability: r.capability, count: null });
       } else {
         if (!isValidUnderstoodItemRecord(r)) return { ok: false, why: "malformed" };
-        items.push({ key: r.key, title_ar: r.title_ar, platform: r.platform, capability: r.capability, count: r.count });
+        items.push({ key: r.key, title_ar: r.title_ar, platform: r.platform, capability: r.capability, count: r.count, ...(v.version === 3 && r.parent ? { parent: r.parent } : {}) });
       }
     }
     return { ok: true, items };
@@ -396,13 +435,16 @@ export function itemsLeftOut(
       const planned = Math.floor(Number(st.planned_rows) || 0);
       const reqRaw = (st as { requested_rows?: unknown }).requested_rows;
       const requested = typeof reqRaw === "number" && Number.isFinite(reqRaw) ? Math.floor(reqRaw) : undefined;
-      return { pairs, planned, requested };
+      // D-0550: whether the stage runs once per parent row (a child item is carried only by such a stage)
+      const perParent = typeof (st as { parent_key?: unknown }).parent_key === "string";
+      return { pairs, planned, requested, perParent };
     });
 
   const servesItem = (stageIdx: number, item: UnderstoodItem): boolean => {
     const op = kindOf(item.capability);
     const bound = op.startsWith("social.");
     const itemPlat = item.platform || null;
+    if (item.parent && !stages[stageIdx].perParent) return false;
     return stages[stageIdx].pairs.some((p) => p.operation === op && (!bound || !itemPlat || p.platform === itemPlat));
   };
   const coversCount = (stageIdx: number, item: UnderstoodItem): boolean => {
@@ -500,6 +542,7 @@ async function itemsGuardStops(
   plan: PricedPlan,
   src: { items: UnderstoodItem[] } | { understanding: Understanding | null },
   base: Record<string, unknown>,
+  childUnserved?: ReadonlyMap<string, { what_ar: string; reason_ar: string }>,
 ): Promise<boolean> {
   let items: UnderstoodItem[];
   if ("items" in src) {
@@ -527,9 +570,18 @@ async function itemsGuardStops(
     }
     applyShortNotes(plan, lines);
   }
-  if (missing.length === 0) return false;
-  deps.log?.(`items_dropped ${mission.id} ${missing.map((i) => i.key).join(",")}`);
-  await askItemsScope(deps, mission, { plan, covered: covered.map(understoodItemNameAr).filter(Boolean), missing: missing.map(understoodItemNameAr), base });
+  // D-0550: a child item discovery found NO source for is told on the card (the «لم تُضَف» line + the note before approval); the plan, its price and its hold stay what is planned. Any other missing item: the closed question.
+  const told = missing.filter((i) => i.parent && childUnserved?.has(i.key));
+  if (told.length > 0) {
+    const parts = told.map((i) => childUnserved!.get(i.key)!);
+    deps.log?.(`items_child_unserved ${mission.id} ${told.map((i) => i.key).join(",")}`);
+    plan.unserved_steps = withUnavailableParts(plan, parts).unserved_steps;
+    applyShortNotes(plan, parts.map((p) => `لا نقدر حاليًا على جمع: ${p.what_ar}، لأن ${p.reason_ar}.`));
+  }
+  const asked = missing.filter((i) => !told.includes(i));
+  if (asked.length === 0) return false;
+  deps.log?.(`items_dropped ${mission.id} ${asked.map((i) => i.key).join(",")}`);
+  await askItemsScope(deps, mission, { plan, covered: covered.map(understoodItemNameAr).filter(Boolean), missing: asked.map(understoodItemNameAr), base });
   return true;
 }
 
@@ -682,7 +734,7 @@ export function needFromPlannerUnderstanding(
   // An explicit «without the people» choice drops only the people of the companies, never another item; a count answer is not such a choice (see plannerDecidedCompaniesOnly).
   if (carriesSeveralItems(understanding)) {
     const items = objectivesOfUnderstanding(understanding, { dropPeople: opts.forceCompaniesOnly, addPeople: Boolean(opts.understoodPeople || opts.isRecoveryRetry) && !opts.forceCompaniesOnly });
-    return needOfUnderstoodItems(items.objectives, items.counts, conditions);
+    return needOfUnderstoodItems(items.objectives, items.counts, conditions, childItemKeysOf(understanding));
   }
 
   if (opts.forceCompaniesOnly) {
@@ -1419,6 +1471,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   let understoodCompanies: UnderstoodCompaniesSummary | undefined;
   let plannerUnderstanding: Understanding | null = null;
   let plannerDisclosed: Array<{ what_ar: string; reason_ar: string }> = [];
+  // D-0550: the child items discovery found no source for (set by the discovery below; the planner's own card comes before it and has none)
+  let childItemsUnserved: Map<string, { what_ar: string; reason_ar: string }> | undefined;
   // the planner ran and answered (a plan, a question, a hand-over, or a failure to read it): the agent path below is never allowed to ask the customer (DT-20261119-03 R2)
   let plannerRan = false;
   if (deps.plannerModel && llmPlannerOn(settings) && !(deps.spendGate && deps.spendGate.active(mission.id))) {
@@ -1507,7 +1561,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       }
       if (await splitBasketEnds(deps, mission, plan, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
       // EX-1 (P0-3): the one items guard (the planner's own card)
-      if (await itemsGuardStops(deps, mission, plan, { understanding: plannerUnderstanding }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
+      if (await itemsGuardStops(deps, mission, plan, { understanding: plannerUnderstanding }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) }, childItemsUnserved)) return;
       { const sealed = sealCardParity(plan); plan = sealed.plan;
         if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
         if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
@@ -1618,13 +1672,20 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       : rawNeed;
     const discovered = discoverCapabilities(effectiveNeed, registry, { enrichWebsites: readWebViaTregFlag(settings, mission.user_id), ...(routing ? { routing } : {}) });
     const remainingStages = forceCompaniesOnly ? discovered.stages.filter((s) => s.stage.operation !== "people.discover") : discovered.stages;
-    const effectiveDiscovery: CapabilityDiscovery = forceCompaniesOnly && remainingStages.length !== discovered.stages.length
+    const trimmedDiscovery: CapabilityDiscovery = forceCompaniesOnly && remainingStages.length !== discovered.stages.length
       ? {
           ...discovered,
           stages: remainingStages,
           status: remainingStages.length > 0 && remainingStages.every((s) => s.eligible.length > 0) ? "supported" : discovered.status,
         }
       : discovered;
+    // D-0550: a child item no source serves is planned without and told on the card (never the reduced-scope question, never a silent drop)
+    const childOut = compiledActive ? null : childItemsNoSourceServes(trimmedDiscovery, plannerUnderstanding);
+    if (childOut) {
+      childItemsUnserved = childOut.parts;
+      plannerDisclosed = [...plannerDisclosed, ...childOut.parts.values()];
+    }
+    const effectiveDiscovery: CapabilityDiscovery = childOut?.discovery ?? trimmedDiscovery;
     discovery = effectiveDiscovery;
     await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: اكتشاف المصادر القادرة على الطلب.", counts: { capability_discovery: 1, stages: effectiveDiscovery.stages.length, eligible: effectiveDiscovery.stages.reduce((n, s) => n + s.eligible.length, 0), unsupported: effectiveDiscovery.unsupported.length, limitations: effectiveDiscovery.limitations.length } }).catch(() => undefined);
     deps.log?.(`capability_discovery ${mission.id} status=${effectiveDiscovery.status} ${effectiveDiscovery.stages.map((s) => `${s.stage.key}:${s.selected ?? "none"}`).join("|")}`);
@@ -2005,7 +2066,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       }
     }
     // EX-1 (P0-3): the one items guard, whatever the switches
-    if (await itemsGuardStops(deps, mission, plan, { understanding: plannerUnderstanding }, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) })) return;
+    if (await itemsGuardStops(deps, mission, plan, { understanding: plannerUnderstanding }, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) }, childItemsUnserved)) return;
     { const sealed = sealCardParity(plan); plan = sealed.plan;
       if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
       if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }

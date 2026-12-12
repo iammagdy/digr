@@ -166,14 +166,15 @@ function needOfObjectives(objectives: ReadonlyArray<BriefObjective>, text: strin
  * becomes its own chain of stages and each root item keeps the count the understanding gave it (`counts`: objective id → rows), so «٢٥ شركة و٥٠ خبر» is two stages with 25 and 50, never the first chain with the one count. A step no operation serves
  * stays UNRESOLVED (asked about before any plan). The conditions are the caller's (read from the understanding's steps); no count is read from words.
  */
-export function needOfUnderstoodItems(objectives: ReadonlyArray<BriefObjective>, counts: Readonly<Record<string, number>>, conditions: ResearchNeed["conditions"]): ResearchNeed {
+export function needOfUnderstoodItems(objectives: ReadonlyArray<BriefObjective>, counts: Readonly<Record<string, number>>, conditions: ResearchNeed["conditions"], childItems: ReadonlySet<string> = new Set()): ResearchNeed {
   const read = needOfObjectives(objectives, "", { request: "" });
   return {
     ...read,
     count: null,
     conditions,
     topic: null,
-    objectives: (read.objectives ?? []).map((o) => (o.parent === null ? { ...o, item: true as const, ...(typeof counts[o.id] === "number" ? { itemCount: counts[o.id] } : {}) } : o)),
+    // D-0550: a child item (not its parent's own data) is marked as an item too, with its own count when it has one
+    objectives: (read.objectives ?? []).map((o) => (o.parent === null || childItems.has(o.id) ? { ...o, item: true as const, ...(typeof counts[o.id] === "number" ? { itemCount: counts[o.id] } : {}) } : o)),
   };
 }
 
@@ -339,6 +340,13 @@ function stageShape(op: NeedObjective["operation"], hasChild: boolean, isRoot: b
 }
 /** The step an objective needs before it when the model wrote it alone (comments are read from posts, reviews from places …): added by code, as the chain requires, never a new goal. */
 const IMPLIED_PARENT: Partial<Record<NeedObjective["operation"], NeedObjective["operation"]>> = { "social.comments": "social.parents", "social.replies": "social.comments", "company.contacts": "companies.discover", "places.reviews": "places.discover", "web.read": "web.search", "apps.reviews": "apps.discover" };
+/**
+ * D-0550: WHETHER A CHILD'S DATA IS ITS PARENT'S OWN DATA (the people and contacts of the companies, the comments of posts, the replies of comments, the reviews of places and apps, the pages of web results): the chain table above
+ * plus the people of the companies. Read from the registry's operations only. Anything else under a parent (news, posts, places, apps … about each company) is an item of its own (agent/src/understoodItems.ts `itemStepsOf`).
+ */
+export function isOwnDataOf(child: string, parent: string): boolean {
+  return IMPLIED_PARENT[child as NeedObjective["operation"]] === parent || (child === "people.discover" && parent === "companies.discover");
+}
 const BASE_KEY: Record<NeedObjective["operation"], (o: NeedObjective, rootChild: boolean) => string> = {
   "social.parents": (o) => `${o.platform}_parents`, "social.comments": (o) => `${o.platform}_comments`, "social.replies": (o) => `${o.platform}_replies`,
   "companies.discover": () => "companies", "company.contacts": () => "company_contacts", "places.discover": () => "places", "places.reviews": () => "place_reviews",

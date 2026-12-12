@@ -1353,12 +1353,15 @@ export interface UnderstoodItemRecord {
   platform: string;
   capability: string;
   count: number | null;
+  /** D-0550: the understood step this item hangs under (a child item: news about each company), absent or null for a root item. */
+  parent?: string | null;
 }
 export function isValidUnderstoodItemRecord(v: unknown): v is UnderstoodItemRecord {
   if (!v || typeof v !== "object" || Array.isArray(v)) return false;
   const r = v as Record<string, unknown>;
   const countOk = r.count === null || (typeof r.count === "number" && Number.isSafeInteger(r.count) && r.count > 0);
-  return typeof r.key === "string" && typeof r.title_ar === "string" && typeof r.platform === "string" && typeof r.capability === "string" && countOk;
+  const parentOk = r.parent === undefined || r.parent === null || (typeof r.parent === "string" && r.parent !== "");
+  return typeof r.key === "string" && typeof r.title_ar === "string" && typeof r.platform === "string" && typeof r.capability === "string" && countOk && parentOk;
 }
 export interface RecoveryChoice { version: 1; question: string; options: RecoveryChoiceOption[]; digest: string; understoodCompanies?: UnderstoodCompaniesSummary; items?: UnderstoodItemRecord[] }
 

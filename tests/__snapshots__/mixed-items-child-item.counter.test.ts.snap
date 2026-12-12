@@ -1,0 +1,1139 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > case3 force=false 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": false,
+    "phone": false,
+  },
+  "count": 3,
+  "kind": "companies",
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "words",
+  "topic": null,
+  "unsupportedPlatform": null,
+  "websites": false,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > case3 force=true 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": false,
+    "phone": false,
+  },
+  "count": 3,
+  "kind": "companies",
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "words",
+  "topic": null,
+  "unsupportedPlatform": null,
+  "websites": false,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > companiesOnly force=false 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": false,
+    "phone": false,
+  },
+  "count": 3,
+  "kind": "companies",
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "words",
+  "topic": null,
+  "unsupportedPlatform": null,
+  "websites": false,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > companiesOnly force=true 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": false,
+    "phone": false,
+  },
+  "count": 3,
+  "kind": "companies",
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "words",
+  "topic": null,
+  "unsupportedPlatform": null,
+  "websites": false,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > contacts force=false 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": true,
+    "phone": false,
+  },
+  "count": 3,
+  "kind": "companies",
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "words",
+  "topic": null,
+  "unsupportedPlatform": null,
+  "websites": true,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > contacts force=true 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": true,
+    "phone": false,
+  },
+  "count": 3,
+  "kind": "companies",
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "words",
+  "topic": null,
+  "unsupportedPlatform": null,
+  "websites": true,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > people force=false 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": false,
+    "phone": false,
+  },
+  "count": 3,
+  "kind": "companies",
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "words",
+  "topic": null,
+  "unsupportedPlatform": null,
+  "websites": false,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > people force=true 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": false,
+    "phone": false,
+  },
+  "count": 3,
+  "kind": "companies",
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "words",
+  "topic": null,
+  "unsupportedPlatform": null,
+  "websites": false,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > rootNews force=false 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": false,
+    "phone": false,
+  },
+  "count": null,
+  "kind": "mixed",
+  "objectives": [
+    {
+      "contacts": [],
+      "id": "companies",
+      "item": true,
+      "itemCount": 3,
+      "operation": "companies.discover",
+      "parent": null,
+      "platform": null,
+    },
+    {
+      "contacts": [],
+      "id": "news",
+      "item": true,
+      "itemCount": 3,
+      "operation": "web.search",
+      "parent": null,
+      "platform": null,
+    },
+  ],
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "objectives",
+  "topic": null,
+  "unresolved": [],
+  "unsupportedPlatform": null,
+  "websites": false,
+}
+`;
+
+exports[`D-0550 counter-cases: the need each counter request gives discovery is byte-identical > people, contacts, companies-only and case 3, with and without the companies-only switch > rootNews force=true 1`] = `
+{
+  "appStore": null,
+  "comments": false,
+  "conditions": {
+    "country": true,
+    "language": false,
+    "period": false,
+  },
+  "contacts": {
+    "email": false,
+    "phone": false,
+  },
+  "count": null,
+  "kind": "mixed",
+  "objectives": [
+    {
+      "contacts": [],
+      "id": "companies",
+      "item": true,
+      "itemCount": 3,
+      "operation": "companies.discover",
+      "parent": null,
+      "platform": null,
+    },
+    {
+      "contacts": [],
+      "id": "news",
+      "item": true,
+      "itemCount": 3,
+      "operation": "web.search",
+      "parent": null,
+      "platform": null,
+    },
+  ],
+  "people": false,
+  "platforms": [],
+  "privacy": "ok",
+  "replies": false,
+  "reviews": false,
+  "source": "objectives",
+  "topic": null,
+  "unresolved": [],
+  "unsupportedPlatform": null,
+  "websites": false,
+}
+`;
+
+exports[`D-0550 counter-cases: the understanding helpers say what they say today > comments under posts and reviews under places stay one item (own data of the parent) > places-reviews objectives 1`] = `
+{
+  "counts": {
+    "places": 10,
+  },
+  "objectives": [
+    {
+      "contacts": [],
+      "id": "places",
+      "operation": "places.discover",
+      "parent": null,
+      "platform": null,
+      "what": null,
+    },
+    {
+      "contacts": [],
+      "id": "reviews",
+      "operation": "places.reviews",
+      "parent": "places",
+      "platform": null,
+      "what": null,
+    },
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the understanding helpers say what they say today > comments under posts and reviews under places stay one item (own data of the parent) > posts-comments objectives 1`] = `
+{
+  "counts": {
+    "posts": 10,
+  },
+  "objectives": [
+    {
+      "contacts": [],
+      "id": "posts",
+      "operation": "social.parents",
+      "parent": null,
+      "platform": "x",
+      "what": null,
+    },
+    {
+      "contacts": [],
+      "id": "comments",
+      "operation": "social.comments",
+      "parent": "posts",
+      "platform": "x",
+      "what": null,
+    },
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > companies → contacts children 1`] = `
+{
+  "discovery": [
+    "capability_discovery msn_child_item status=supported companies:quickenrich.companies.search|company_emails:tomba.companies.emails.list",
+  ],
+  "items": "{"version":2,"items":[]}",
+  "money": [],
+  "plan_public": {
+    "question_options": [
+      "سلّمني الشركات اللي لقيتوها",
+      "عدّل الطلب",
+    ],
+  },
+  "price": null,
+  "question": "لقينا شركات ببعض الشروط المطلوبة، تحب نكمّل إزاي؟
+سلّمني الشركات اللي لقيتوها: باقي الشروط اللي طلبتها: مش متأكدين منه",
+  "status": "needs_input",
+  "userPrompt": [
+    "The customer's mission (Arabic):
+«عايز ٣ شركات برمجيات في السعودية وإيميلات التواصل بتاعتهم»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+No page is saved yet.
+
+Plan it now.
+
+VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the account's policy, the providers' keys and caps; ranked by ability to serve the request first, then price):
+- stage companies (companies.discover; must give: name, website)
+    (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
+    1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
+    4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
+    5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
+    6. parallel.companies.search [treg] gives name/website/url/text; takes query; one call, up to 5 rows; 0.001000 USD/row
+    7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
+    8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
+- stage company_emails (company.contacts, child of companies; must give: email)
+    1. tomba.companies.emails.list [treg] gives unknown fields (prove them on a sample); takes domain; pages; 0.000445 USD/row
+    2. icypeas.companies.emails.role [treg] gives unknown fields (prove them on a sample); takes domain; one call, up to 5 rows; 0.003800 USD/row
+Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
+Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.
+
+The customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage.",
+    "The customer's mission (Arabic):
+«عايز ٣ شركات برمجيات في السعودية وإيميلات التواصل بتاعتهم»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+Pages ALREADY saved for this mission (use them with run_code before paying for the same data again):
+- call_0001: endpoint tomba.companies.search.reveal, params {"query":"software","page":1,"_why":"the cheaper sources return no author or link fields in their catalog description","__params_sig":"4fca3d5bc83d04ecc6a4b4f3dadca4fe"}, 3 rows, planning
+
+Plan it now.
+
+VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the account's policy, the providers' keys and caps; ranked by ability to serve the request first, then price):
+- stage companies (companies.discover; must give: name, website)
+    (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
+    1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
+    4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
+    5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
+    6. parallel.companies.search [treg] gives name/website/url/text; takes query; one call, up to 5 rows; 0.001000 USD/row
+    7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
+    8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
+- stage company_emails (company.contacts, child of companies; must give: email)
+    1. tomba.companies.emails.list [treg] gives unknown fields (prove them on a sample); takes domain; pages; 0.000445 USD/row
+    2. icypeas.companies.emails.role [treg] gives unknown fields (prove them on a sample); takes domain; one call, up to 5 rows; 0.003800 USD/row
+Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
+Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.
+
+The customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage.
+
+Your last run ended with no plan, no question and no ending, while you hold real rows from the sources (listed above). Do not stop: the customer's choice is final, so build the plan now from what you sampled and call propose_plan. A scarce kind of item (only some posts are videos) is no reason to stop: keep only the items of the kind the customer chose in your mapping (the source's own fields say which items are videos), take the numbers from the sample, and give a lower expected_rows with target_reason_ar when the sources give fewer. A dear source is no reason either: code prices the plan from the measured cost and the card tells the customer. A source that was unavailable (a web search) is not needed: plan from the rows you hold. End with cannot_serve only when no source of the catalog can do this job.",
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > companies → people children 1`] = `
+{
+  "discovery": [
+    "capability_discovery msn_child_item status=supported companies:quickenrich.companies.search|company_people:leadmagic.x.employee-finder",
+  ],
+  "items": "{"version":2,"items":[]}",
+  "money": [],
+  "plan_public": null,
+  "price": null,
+  "question": null,
+  "status": "failed",
+  "userPrompt": [
+    "The customer's mission (Arabic):
+«عايز ٣ شركات برمجيات في السعودية ومن كل شركة اتنين من المديرين»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+No page is saved yet.
+
+Plan it now.
+
+VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the account's policy, the providers' keys and caps; ranked by ability to serve the request first, then price):
+- stage companies (companies.discover; must give: name)
+    (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
+    1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
+    4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
+    5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
+    6. parallel.companies.search [treg] gives name/website/url/text; takes query; one call, up to 5 rows; 0.001000 USD/row
+    7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
+    8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
+- stage company_people (people.discover, child of companies; must give: name)
+    (the first 8 of 16 validated; any of the 16 may be planned, describe_endpoint shows the others)
+    1. leadmagic.x.employee-finder [treg] gives name/text/website/url/email/phone; takes domain; one call, up to 20 rows; 0.001250 USD/row
+    2. anyapi.linkedin.company.people [treg] gives name/website/url; takes domain; one call, up to 10 rows; 0.010500 USD/row
+    3. findymail.search.employees [treg] gives name/url/website; takes domain; one call, up to 1 rows; 0.019800 USD/row
+    4. findymail.search.domain [treg] gives name/email/website; takes domain; one call, up to 5 rows; 0.003960 USD/row
+    5. aviato.companies.employees [treg] gives date/url/name/id; takes post_ref/domain; pages; 0.000250 USD/row
+    6. blitzapi.people.search [treg] gives name/url; takes domain; pages; 0.001000 USD/row
+    7. hunter.companies.emails [treg] gives url/phone/date; takes domain/place_ref; pages; 0.002450 USD/row
+    8. justoneapi.x.linkedin-search-user-v1 [treg] gives unknown fields (prove them on a sample); takes domain; pages; 0.005904 USD/row
+Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
+Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.",
+    "The customer's mission (Arabic):
+«عايز ٣ شركات برمجيات في السعودية ومن كل شركة اتنين من المديرين»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+Pages ALREADY saved for this mission (use them with run_code before paying for the same data again):
+- call_0001: endpoint tomba.companies.search.reveal, params {"query":"software","page":1,"_why":"the cheaper sources return no author or link fields in their catalog description","__params_sig":"4fca3d5bc83d04ecc6a4b4f3dadca4fe"}, 3 rows, planning
+
+Plan it now.
+
+VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the account's policy, the providers' keys and caps; ranked by ability to serve the request first, then price):
+- stage companies (companies.discover; must give: name)
+    (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
+    1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
+    4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
+    5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
+    6. parallel.companies.search [treg] gives name/website/url/text; takes query; one call, up to 5 rows; 0.001000 USD/row
+    7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
+    8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
+- stage company_people (people.discover, child of companies; must give: name)
+    (the first 8 of 16 validated; any of the 16 may be planned, describe_endpoint shows the others)
+    1. leadmagic.x.employee-finder [treg] gives name/text/website/url/email/phone; takes domain; one call, up to 20 rows; 0.001250 USD/row
+    2. anyapi.linkedin.company.people [treg] gives name/website/url; takes domain; one call, up to 10 rows; 0.010500 USD/row
+    3. findymail.search.employees [treg] gives name/url/website; takes domain; one call, up to 1 rows; 0.019800 USD/row
+    4. findymail.search.domain [treg] gives name/email/website; takes domain; one call, up to 5 rows; 0.003960 USD/row
+    5. aviato.companies.employees [treg] gives date/url/name/id; takes post_ref/domain; pages; 0.000250 USD/row
+    6. blitzapi.people.search [treg] gives name/url; takes domain; pages; 0.001000 USD/row
+    7. hunter.companies.emails [treg] gives url/phone/date; takes domain/place_ref; pages; 0.002450 USD/row
+    8. justoneapi.x.linkedin-search-user-v1 [treg] gives unknown fields (prove them on a sample); takes domain; pages; 0.005904 USD/row
+Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
+Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.
+
+Your last run ended with no plan, no question and no ending, while you hold real rows from the sources (listed above). Do not stop: the customer's choice is final, so build the plan now from what you sampled and call propose_plan. A scarce kind of item (only some posts are videos) is no reason to stop: keep only the items of the kind the customer chose in your mapping (the source's own fields say which items are videos), take the numbers from the sample, and give a lower expected_rows with target_reason_ar when the sources give fewer. A dear source is no reason either: code prices the plan from the measured cost and the card tells the customer. A source that was unavailable (a web search) is not needed: plan from the rows you hold. End with cannot_serve only when no source of the catalog can do this job.",
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > companies-only request answered with its count → today's companies-only guidance 1`] = `
+{
+  "discovery": [
+    "capability_discovery msn_child_item status=supported companies:quickenrich.companies.search",
+  ],
+  "items": "{"version":2,"items":[]}",
+  "money": [],
+  "plan_public": {
+    "assumptions_ar": [
+      "المقصود: شركات قايمه برمجيات.",
+      "في: السعودية.",
+    ],
+    "edit": {
+      "max_rows": 5000,
+      "stages": [
+        {
+          "columns": [
+            {
+              "key": "name",
+              "locked": true,
+              "on": true,
+              "title_ar": "اسم الشركة",
+            },
+            {
+              "key": "industry",
+              "locked": true,
+              "on": true,
+              "title_ar": "النشاط والتخصص",
+            },
+            {
+              "key": "city",
+              "locked": true,
+              "on": true,
+              "title_ar": "المدينة",
+            },
+            {
+              "key": "website",
+              "locked": false,
+              "on": true,
+              "title_ar": "الموقع الإلكتروني",
+            },
+            {
+              "key": "linkedin",
+              "locked": false,
+              "on": true,
+              "title_ar": "صفحة الشركة على الشبكة المهنية",
+            },
+          ],
+          "filters": [
+            {
+              "enabled": false,
+              "kind": "exclude_replies",
+              "label_ar": "استبعاد الردود",
+              "line_ar": "دون الردود.",
+            },
+            {
+              "enabled": false,
+              "kind": "exclude_reposts",
+              "label_ar": "استبعاد إعادة النشر",
+              "line_ar": "دون إعادة النشر.",
+            },
+            {
+              "enabled": false,
+              "kind": "language",
+              "label_ar": "اللغة",
+              "lang": "ar",
+              "line_ar": "باللغة العربية فقط.",
+            },
+            {
+              "enabled": true,
+              "kind": "place",
+              "label_ar": "المكان",
+              "line_ar": "في: السعودية.",
+            },
+          ],
+          "key": "companies",
+          "target": 3,
+          "title_ar": "شركات برمجيات في السعودية",
+        },
+      ],
+      "target_stage_key": "companies",
+    },
+    "expected_minutes": 2,
+    "notes_ar": [
+      "شروط الأرقام في طلبك: مش متأكدين منها ولا نقدر نضمنها.",
+    ],
+    "price": {
+      "delivered_rows": 3,
+      "max_charge_points": 75,
+      "min_charge_points": 0,
+      "minimum_line_ar": "بتدفع على اللي يتسلّم بس، من غير حد أدنى، ولو ما اتسلّمش حاجة ما بيتخصمش حاجة.",
+      "reserve_points": 86,
+      "unit_price_points": 24.75,
+    },
+    "quantity": {
+      "requested": 3,
+      "stage_key": "companies",
+      "target": 3,
+    },
+    "stages": [
+      {
+        "columns": [
+          {
+            "key": "name",
+            "title_ar": "اسم الشركة",
+          },
+          {
+            "key": "industry",
+            "title_ar": "النشاط والتخصص",
+          },
+          {
+            "key": "city",
+            "title_ar": "المدينة",
+          },
+          {
+            "key": "website",
+            "title_ar": "الموقع الإلكتروني",
+          },
+          {
+            "key": "linkedin",
+            "title_ar": "صفحة الشركة على الشبكة المهنية",
+          },
+        ],
+        "deliver": true,
+        "expected_rows": 3,
+        "item_noun_ar": {
+          "dual": "شركتان",
+          "dual_gen": "شركتين",
+          "feminine": true,
+          "plural": "شركات",
+          "singular": "شركة",
+          "tamyiz": "شركة",
+        },
+        "key": "companies",
+        "links_whole": true,
+        "parent_key": null,
+        "sample_rows": [
+          {
+            "city": "Riyadh",
+            "industry": "Software Development",
+            "linkedin": "https://linkedin.example/company/orascom-em",
+            "name": "Soft 0",
+            "website": "orascom-em.com.sa",
+          },
+          {
+            "city": "Riyadh",
+            "industry": "Software Development",
+            "linkedin": "https://linkedin.example/company/nile-em",
+            "name": "Soft 1",
+            "website": "nile-em.com.sa",
+          },
+          {
+            "city": "Riyadh",
+            "industry": "Software Development",
+            "linkedin": "https://linkedin.example/company/delta-em",
+            "name": "Soft 2",
+            "website": "delta-em.com.sa",
+          },
+        ],
+        "title_ar": "شركات برمجيات في السعودية",
+        "yield_share": 1,
+      },
+    ],
+    "summary_ar": "ستحصل على شركات برمجيات في السعودية.",
+  },
+  "price": {
+    "costPerFinalRowUsd": 0.0045000000000000005,
+    "deliveredRows": 3,
+    "freeSourceUnitPoints": 5.5,
+    "maxChargePoints": 75,
+    "minApplied": false,
+    "minChargePoints": 0,
+    "modelCostUsd": 0.013000000000000001,
+    "overCap": false,
+    "pricedUnder": 4,
+    "providerCostUsd": 0.0005,
+    "reservePoints": 86,
+    "reviewBudgetUsd": 0.02727272727272727,
+    "rule": 2,
+    "ruleUnitPoints": 24.75,
+    "settings": {
+      "markup": 10,
+      "minChargePoints": 0,
+    },
+    "totalCostUsd": 0.0005,
+    "unitPricePoints": 24.75,
+  },
+  "question": null,
+  "status": "plan_ready",
+  "userPrompt": [
+    "The customer's mission (Arabic):
+«عايز قايمة بـ٣ شركات برمجيات في السعودية»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+No page is saved yet.
+
+Plan it now.
+
+VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the account's policy, the providers' keys and caps; ranked by ability to serve the request first, then price):
+- stage companies (companies.discover; must give: name)
+    (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
+    1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
+    4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
+    5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
+    6. parallel.companies.search [treg] gives name/website/url/text; takes query; one call, up to 5 rows; 0.001000 USD/row
+    7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
+    8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
+Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
+Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.
+
+The customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage.",
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > live case 3 (one places item): same prompt, same kept items, same outcome 1`] = `
+{
+  "discovery": [],
+  "items": "{"version":2,"items":[]}",
+  "money": [],
+  "plan_public": null,
+  "price": null,
+  "question": null,
+  "status": "unserved",
+  "userPrompt": [],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > the live request with the news as a ROOT step → today's result 1`] = `
+{
+  "discovery": [
+    "capability_discovery msn_child_item status=supported companies:quickenrich.companies.search|web_results:crawl4ai.google.serp.news",
+  ],
+  "items": "{"version":2,"items":[{"key":"companies","title_ar":"companies","platform":"companies","capability":"companies.search","count":3},{"key":"news","title_ar":"آخر الأخبار المنشورة عن كل شركة","platform":"web","capability":"web.search.news","count":3}]}",
+  "money": [],
+  "plan_public": {
+    "question_options": [
+      "سلّمني الشركات اللي لقيتوها",
+      "عدّل الطلب",
+    ],
+  },
+  "price": null,
+  "question": "لقينا شركات ببعض الشروط المطلوبة، تحب نكمّل إزاي؟
+سلّمني الشركات اللي لقيتوها: باقي الشروط اللي طلبتها: مش متأكدين منه",
+  "status": "needs_input",
+  "userPrompt": [
+    "The customer's mission (Arabic):
+«عايز قايمة بـ٣ شركات برمجيات في السعودية، ومعاها آخر الأخبار المنشورة عن كل شركة منهم»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+No page is saved yet.
+
+Plan it now.
+
+VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the account's policy, the providers' keys and caps; ranked by ability to serve the request first, then price):
+- stage companies (companies.discover; must give: name)
+    (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
+    1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
+    4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
+    5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
+    6. parallel.companies.search [treg] gives name/website/url/text; takes query; one call, up to 5 rows; 0.001000 USD/row
+    7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
+    8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
+- stage web_results (web.search; must give: url)
+    (the first 8 of 58 validated; any of the 58 may be planned, describe_endpoint shows the others)
+    1. crawl4ai.google.serp.news [treg] gives date/text/name/website/url; takes query; one call, up to 100 rows; 0.000001 USD/row; Free-text query is declared. Quotes/operator semantics are not guaranteed; a catalog review reports only partial phrase matching. Country/language use explicit fields.; Not for: Full-archive collection, hard phrase matching, or guaranteed current/trending coverage.
+    2. crawl4ai.google.serp.organic [treg] gives url/website/text/name; takes query/place_ref; pages; 0.000007 USD/row
+    3. serper.google.serp.news [treg] gives text/name/url/date; takes query/place_ref; pages; 0.000010 USD/row; Operator grammar not specified by the inspected catalog; an empty list means unverified, not unsupported.; Not for: A complete publisher archive or hard guarantee that num articles will be returned.
+    4. litescrape.google.serp.organic [treg] gives text/name/url; takes query/place_ref; pages; 0.000015 USD/row
+    5. anyapi.google.serp.news [treg] gives date/text/name/website/url; takes query/place_ref; one call, up to 20 rows; 0.000049 USD/row
+    6. anyapi.google.serp.organic [treg] gives url/text/name; takes query/place_ref; pages; 0.000090 USD/row
+    7. perplexity.web.search.fast [treg] gives text/name/website/url/date; takes query; one call, up to 10 rows; 0.000100 USD/row
+    8. serper.web.search [treg] gives text/name/url; takes query/place_ref; pages; 0.000100 USD/row
+Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
+Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.",
+    "The customer's mission (Arabic):
+«عايز قايمة بـ٣ شركات برمجيات في السعودية، ومعاها آخر الأخبار المنشورة عن كل شركة منهم»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+Pages ALREADY saved for this mission (use them with run_code before paying for the same data again):
+- call_0001: endpoint tomba.companies.search.reveal, params {"query":"software","page":1,"_why":"the cheaper sources return no author or link fields in their catalog description","__params_sig":"4fca3d5bc83d04ecc6a4b4f3dadca4fe"}, 3 rows, planning
+- call_0002: endpoint crawl4ai.google.serp.news, params {"query":"software companies saudi news","limit":10,"_why":"the cheaper sources return no author or link fields in their catalog description","__params_sig":"50c2bf319cb9acb7ae035c23f85bf6db"}, 6 rows, planning
+
+Plan it now.
+
+VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the account's policy, the providers' keys and caps; ranked by ability to serve the request first, then price):
+- stage companies (companies.discover; must give: name)
+    (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
+    1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
+    4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
+    5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
+    6. parallel.companies.search [treg] gives name/website/url/text; takes query; one call, up to 5 rows; 0.001000 USD/row
+    7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
+    8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
+- stage web_results (web.search; must give: url)
+    (the first 8 of 58 validated; any of the 58 may be planned, describe_endpoint shows the others)
+    1. crawl4ai.google.serp.news [treg] gives date/text/name/website/url; takes query; one call, up to 100 rows; 0.000001 USD/row; Free-text query is declared. Quotes/operator semantics are not guaranteed; a catalog review reports only partial phrase matching. Country/language use explicit fields.; Not for: Full-archive collection, hard phrase matching, or guaranteed current/trending coverage.
+    2. crawl4ai.google.serp.organic [treg] gives url/website/text/name; takes query/place_ref; pages; 0.000007 USD/row
+    3. serper.google.serp.news [treg] gives text/name/url/date; takes query/place_ref; pages; 0.000010 USD/row; Operator grammar not specified by the inspected catalog; an empty list means unverified, not unsupported.; Not for: A complete publisher archive or hard guarantee that num articles will be returned.
+    4. litescrape.google.serp.organic [treg] gives text/name/url; takes query/place_ref; pages; 0.000015 USD/row
+    5. anyapi.google.serp.news [treg] gives date/text/name/website/url; takes query/place_ref; one call, up to 20 rows; 0.000049 USD/row
+    6. anyapi.google.serp.organic [treg] gives url/text/name; takes query/place_ref; pages; 0.000090 USD/row
+    7. perplexity.web.search.fast [treg] gives text/name/website/url/date; takes query; one call, up to 10 rows; 0.000100 USD/row
+    8. serper.web.search [treg] gives text/name/url; takes query/place_ref; pages; 0.000100 USD/row
+Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
+Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.
+
+Your last run ended with no plan, no question and no ending, while you hold real rows from the sources (listed above). Do not stop: the customer's choice is final, so build the plan now from what you sampled and call propose_plan. A scarce kind of item (only some posts are videos) is no reason to stop: keep only the items of the kind the customer chose in your mapping (the source's own fields say which items are videos), take the numbers from the sample, and give a lower expected_rows with target_reason_ar when the sources give fewer. A dear source is no reason either: code prices the plan from the measured cost and the card tells the customer. A source that was unavailable (a web search) is not needed: plan from the rows you hold. End with cannot_serve only when no source of the catalog can do this job.",
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > the same four with capability discovery OFF 1`] = `
+{
+  "discovery": [],
+  "items": "{"version":2,"items":[]}",
+  "money": [],
+  "plan_public": null,
+  "price": null,
+  "question": null,
+  "status": "failed",
+  "userPrompt": [
+    "The customer's mission (Arabic):
+«عايز ٣ شركات برمجيات في السعودية ومن كل شركة اتنين من المديرين»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+No page is saved yet.
+
+Plan it now.",
+    "The customer's mission (Arabic):
+«عايز ٣ شركات برمجيات في السعودية ومن كل شركة اتنين من المديرين»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+Pages ALREADY saved for this mission (use them with run_code before paying for the same data again):
+- call_0001: endpoint tomba.companies.search.reveal, params {"query":"software","page":1,"_why":"the cheaper sources return no author or link fields in their catalog description","__params_sig":"4fca3d5bc83d04ecc6a4b4f3dadca4fe"}, 3 rows, planning
+
+Plan it now.
+
+Your last run ended with no plan, no question and no ending, while you hold real rows from the sources (listed above). Do not stop: the customer's choice is final, so build the plan now from what you sampled and call propose_plan. A scarce kind of item (only some posts are videos) is no reason to stop: keep only the items of the kind the customer chose in your mapping (the source's own fields say which items are videos), take the numbers from the sample, and give a lower expected_rows with target_reason_ar when the sources give fewer. A dear source is no reason either: code prices the plan from the measured cost and the card tells the customer. A source that was unavailable (a web search) is not needed: plan from the rows you hold. End with cannot_serve only when no source of the catalog can do this job.",
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > the same four with capability discovery OFF 2`] = `
+{
+  "discovery": [],
+  "items": "{"version":2,"items":[]}",
+  "money": [],
+  "plan_public": {
+    "question_options": [
+      "سلّمني الشركات اللي لقيتوها",
+      "عدّل الطلب",
+    ],
+  },
+  "price": null,
+  "question": "لقينا شركات ببعض الشروط المطلوبة، تحب نكمّل إزاي؟
+سلّمني الشركات اللي لقيتوها: باقي الشروط اللي طلبتها: مش متأكدين منه",
+  "status": "needs_input",
+  "userPrompt": [
+    "The customer's mission (Arabic):
+«عايز ٣ شركات برمجيات في السعودية وإيميلات التواصل بتاعتهم»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+No page is saved yet.
+
+Plan it now.
+
+The customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage.",
+    "The customer's mission (Arabic):
+«عايز ٣ شركات برمجيات في السعودية وإيميلات التواصل بتاعتهم»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+Pages ALREADY saved for this mission (use them with run_code before paying for the same data again):
+- call_0001: endpoint tomba.companies.search.reveal, params {"query":"software","page":1,"_why":"the cheaper sources return no author or link fields in their catalog description","__params_sig":"4fca3d5bc83d04ecc6a4b4f3dadca4fe"}, 3 rows, planning
+
+Plan it now.
+
+The customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage.
+
+Your last run ended with no plan, no question and no ending, while you hold real rows from the sources (listed above). Do not stop: the customer's choice is final, so build the plan now from what you sampled and call propose_plan. A scarce kind of item (only some posts are videos) is no reason to stop: keep only the items of the kind the customer chose in your mapping (the source's own fields say which items are videos), take the numbers from the sample, and give a lower expected_rows with target_reason_ar when the sources give fewer. A dear source is no reason either: code prices the plan from the measured cost and the card tells the customer. A source that was unavailable (a web search) is not needed: plan from the rows you hold. End with cannot_serve only when no source of the catalog can do this job.",
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > the same four with capability discovery OFF 3`] = `
+{
+  "discovery": [],
+  "items": "{"version":2,"items":[]}",
+  "money": [],
+  "plan_public": {
+    "assumptions_ar": [
+      "المقصود: شركات قايمه برمجيات.",
+      "في: السعودية.",
+    ],
+    "edit": {
+      "max_rows": 5000,
+      "stages": [
+        {
+          "columns": [
+            {
+              "key": "name",
+              "locked": true,
+              "on": true,
+              "title_ar": "اسم الشركة",
+            },
+            {
+              "key": "industry",
+              "locked": true,
+              "on": true,
+              "title_ar": "النشاط والتخصص",
+            },
+            {
+              "key": "city",
+              "locked": true,
+              "on": true,
+              "title_ar": "المدينة",
+            },
+            {
+              "key": "website",
+              "locked": false,
+              "on": true,
+              "title_ar": "الموقع الإلكتروني",
+            },
+            {
+              "key": "linkedin",
+              "locked": false,
+              "on": true,
+              "title_ar": "صفحة الشركة على الشبكة المهنية",
+            },
+          ],
+          "filters": [
+            {
+              "enabled": false,
+              "kind": "exclude_replies",
+              "label_ar": "استبعاد الردود",
+              "line_ar": "دون الردود.",
+            },
+            {
+              "enabled": false,
+              "kind": "exclude_reposts",
+              "label_ar": "استبعاد إعادة النشر",
+              "line_ar": "دون إعادة النشر.",
+            },
+            {
+              "enabled": false,
+              "kind": "language",
+              "label_ar": "اللغة",
+              "lang": "ar",
+              "line_ar": "باللغة العربية فقط.",
+            },
+            {
+              "enabled": true,
+              "kind": "place",
+              "label_ar": "المكان",
+              "line_ar": "في: السعودية.",
+            },
+          ],
+          "key": "companies",
+          "target": 3,
+          "title_ar": "شركات برمجيات في السعودية",
+        },
+      ],
+      "target_stage_key": "companies",
+    },
+    "expected_minutes": 2,
+    "notes_ar": [
+      "شروط الأرقام في طلبك: مش متأكدين منها ولا نقدر نضمنها.",
+    ],
+    "price": {
+      "delivered_rows": 3,
+      "max_charge_points": 75,
+      "min_charge_points": 0,
+      "minimum_line_ar": "بتدفع على اللي يتسلّم بس، من غير حد أدنى، ولو ما اتسلّمش حاجة ما بيتخصمش حاجة.",
+      "reserve_points": 86,
+      "unit_price_points": 24.75,
+    },
+    "quantity": {
+      "requested": 3,
+      "stage_key": "companies",
+      "target": 3,
+    },
+    "stages": [
+      {
+        "columns": [
+          {
+            "key": "name",
+            "title_ar": "اسم الشركة",
+          },
+          {
+            "key": "industry",
+            "title_ar": "النشاط والتخصص",
+          },
+          {
+            "key": "city",
+            "title_ar": "المدينة",
+          },
+          {
+            "key": "website",
+            "title_ar": "الموقع الإلكتروني",
+          },
+          {
+            "key": "linkedin",
+            "title_ar": "صفحة الشركة على الشبكة المهنية",
+          },
+        ],
+        "deliver": true,
+        "expected_rows": 3,
+        "item_noun_ar": {
+          "dual": "شركتان",
+          "dual_gen": "شركتين",
+          "feminine": true,
+          "plural": "شركات",
+          "singular": "شركة",
+          "tamyiz": "شركة",
+        },
+        "key": "companies",
+        "links_whole": true,
+        "parent_key": null,
+        "sample_rows": [
+          {
+            "city": "Riyadh",
+            "industry": "Software Development",
+            "linkedin": "https://linkedin.example/company/orascom-em",
+            "name": "Soft 0",
+            "website": "orascom-em.com.sa",
+          },
+          {
+            "city": "Riyadh",
+            "industry": "Software Development",
+            "linkedin": "https://linkedin.example/company/nile-em",
+            "name": "Soft 1",
+            "website": "nile-em.com.sa",
+          },
+          {
+            "city": "Riyadh",
+            "industry": "Software Development",
+            "linkedin": "https://linkedin.example/company/delta-em",
+            "name": "Soft 2",
+            "website": "delta-em.com.sa",
+          },
+        ],
+        "title_ar": "شركات برمجيات في السعودية",
+        "yield_share": 1,
+      },
+    ],
+    "summary_ar": "ستحصل على شركات برمجيات في السعودية.",
+  },
+  "price": {
+    "costPerFinalRowUsd": 0.0045000000000000005,
+    "deliveredRows": 3,
+    "freeSourceUnitPoints": 5.5,
+    "maxChargePoints": 75,
+    "minApplied": false,
+    "minChargePoints": 0,
+    "modelCostUsd": 0.013000000000000001,
+    "overCap": false,
+    "pricedUnder": 4,
+    "providerCostUsd": 0.0005,
+    "reservePoints": 86,
+    "reviewBudgetUsd": 0.02727272727272727,
+    "rule": 2,
+    "ruleUnitPoints": 24.75,
+    "settings": {
+      "markup": 10,
+      "minChargePoints": 0,
+    },
+    "totalCostUsd": 0.0005,
+    "unitPricePoints": 24.75,
+  },
+  "question": null,
+  "status": "plan_ready",
+  "userPrompt": [
+    "The customer's mission (Arabic):
+«عايز قايمة بـ٣ شركات برمجيات في السعودية»
+
+You asked the customer one question and they answered: «٣ شركات». Do not ask again.
+
+No page is saved yet.
+
+Plan it now.
+
+The customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage.",
+  ],
+}
+`;
+
+exports[`D-0550 counter-cases: the whole planning run is byte-identical to the base > the same four with capability discovery OFF 4`] = `
+{
+  "discovery": [],
+  "items": "{"version":2,"items":[]}",
+  "money": [],
+  "plan_public": null,
+  "price": null,
+  "question": null,
+  "status": "unserved",
+  "userPrompt": [],
+}
+`;

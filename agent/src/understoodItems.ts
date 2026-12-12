@@ -1,6 +1,7 @@
 import { MAILBOX_LISTER_CAPABILITIES, isPeopleOfCompanyStep } from "../../src/lib/agentMission/childSources";
 import { OBJECTIVE_OPERATIONS, type BriefObjective, type ObjectiveOperation } from "../../src/lib/agentMission/researchBrief";
 import { operationOfCapability } from "../../src/lib/agentMission/capabilities/registry";
+import { isOwnDataOf } from "../../src/lib/agentMission/capabilities/need";
 
 /**
  * DT-20261205-mixed-items. THE ITEMS A REQUEST CARRIES, read from the planning model's STRUCTURED understanding only (its steps: platform, capability, parent, count): never from the customer's words, never from a list of words or
@@ -37,11 +38,34 @@ export function itemRootsOf(u: UnderstoodItemsInput | null | undefined): Underst
   return steps.filter((s) => parentOf(s) === null && !(company && ofCompanyChain(s)));
 }
 
+/**
+ * D-0550: THE STEPS THAT ARE ITEMS OF THEIR OWN, roots AND children. A child step is an item when its data is NOT its parent's own data, decided by data only: the step's `capability` (the catalog endpoints' `capability` field)
+ * → the registry's operation (`operationOfCapability`) → `isOwnDataOf(child operation, parent operation)` (need.ts: the chain table: the people and contacts of the companies, the comments of posts, the reviews of places …). A child no
+ * operation serves is an item too (no source serves it: disclosed, never dropped). A child of a parent no operation serves goes with its parent (as before). No step key, no word, no provider.
+ */
+export function itemStepsOf(u: UnderstoodItemsInput | null | undefined): UnderstoodStepLike[] {
+  const steps = u?.steps ?? [];
+  const company = companyRootOf(steps);
+  const byKey = new Map(steps.map((s) => [s.key, s] as const));
+  return steps.filter((s) => {
+    if (company && s.key !== company.key && ofCompanyChain(s)) return false;
+    const parentKey = parentOf(s);
+    if (parentKey === null) return true;
+    const parent = byKey.get(parentKey);
+    const parentOp = parent ? operationOfStep(parent) : null;
+    if (parentOp === null) return false;
+    const op = operationOfStep(s);
+    return op === null || !isOwnDataOf(op, parentOp);
+  });
+}
+/** D-0550: the keys of the child steps that are items of their own (`itemStepsOf` with a parent). */
+export const childItemKeysOf = (u: UnderstoodItemsInput | null | undefined): Set<string> => new Set(itemStepsOf(u).filter((s) => parentOf(s) !== null).map((s) => s.key));
+
 /** True when the understanding carries more than one item (companies + news, companies + reviews …). */
-export const carriesSeveralItems = (u: UnderstoodItemsInput | null | undefined): boolean => itemRootsOf(u).length > 1;
+export const carriesSeveralItems = (u: UnderstoodItemsInput | null | undefined): boolean => itemStepsOf(u).length > 1;
 
 /** True when some item is NOT a list of companies (the case in which «companies only» can never be what a count answer means). Unmapped steps count as other items. */
-export const carriesOtherItems = (u: UnderstoodItemsInput | null | undefined): boolean => itemRootsOf(u).some((s) => operationOfStep(s) !== "companies.discover");
+export const carriesOtherItems = (u: UnderstoodItemsInput | null | undefined): boolean => itemStepsOf(u).some((s) => operationOfStep(s) !== "companies.discover");
 
 /**
  * Whether a plan with no stage under another may say «the request settled for the companies only» (tools.ts, the default unserved line): after an explicit companies-only choice, or an answer to a question with no people asked, and only
@@ -52,7 +76,7 @@ export const settledForCompaniesOnly = (a: { force: boolean; hasAnswer: boolean;
 
 export interface UnderstoodObjectives {
   objectives: BriefObjective[];
-  /** objective id → the count the understanding gives that item's own step (a positive integer, not «all»), for the root items only. */
+  /** objective id → the count the understanding gives that item's own step (a positive integer, not «all»), for the items only (roots, and the child items of D-0550). */
   counts: Record<string, number>;
 }
 
@@ -65,6 +89,7 @@ export function objectivesOfUnderstanding(u: UnderstoodItemsInput, opts: { dropP
   const company = companyRootOf(steps);
   const out: BriefObjective[] = [];
   const counts: Record<string, number> = {};
+  const childItems = childItemKeysOf(u);
   for (const s of steps) {
     const operation = operationOfStep(s);
     if (opts.dropPeople && operation === "people.discover") continue;
@@ -80,6 +105,12 @@ export function objectivesOfUnderstanding(u: UnderstoodItemsInput, opts: { dropP
     });
     const total = s.count && !s.count.all && typeof s.count.total === "number" && Number.isSafeInteger(s.count.total) && s.count.total > 0 ? s.count.total : null;
     if (parent === null && total !== null) counts[s.key] = total;
+    // D-0550: a child item's own count: its total, else its per-parent number × its parent's count, else none (still an item, checked as «planned at all»)
+    else if (parent !== null && childItems.has(s.key)) {
+      const per = s.count && !s.count.all && typeof s.count.per_parent === "number" && Number.isSafeInteger(s.count.per_parent) && s.count.per_parent > 0 ? s.count.per_parent : null;
+      const n = total ?? (per !== null && typeof counts[parent] === "number" ? per * counts[parent] : null);
+      if (n !== null && Number.isSafeInteger(n)) counts[s.key] = n;
+    }
   }
   if (opts.addPeople && company && !opts.dropPeople && !out.some((o) => o.operation === "people.discover")) {
     const at = out.findIndex((o) => o.id === company.key);
