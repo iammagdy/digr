@@ -1415,11 +1415,20 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   const stage = plan.stages[0];
   if (!stage?.engine || stage.planned_rows !== rows) return fail("funded_schedule_changed");
   stage.measured_cost_per_row_usd = providerCostPerDeliveredRow();
-  stage.max_pages = maxPages;
   stage.engine.funded_recipe_version = 1;
   stage.engine.id_field = identity;
   plan.price = priceMissionByCode(stagePriceInputs(plan.stages), { settings, capPoints: cap });
   if (!funded(plan.price, await deps.availablePoints?.())) return fail("funded_wallet_or_cap");
+  // O-LA-PC: ONE slack page for a short page (live 9+10+10 = 29 of 30), paid by the reserve the card already holds: the price above rests on the base pages (unchanged), the hold is unchanged, the charge stays per delivered row
+  if (pageSize !== null && !acceptedShort && maxPages + 1 <= enginePageCapFor(rows)
+    && Number.isSafeInteger((maxPages + 1) * maxPerCallMicros)
+    && executionBudgetUsd(plan.price.reservePoints) >= ((maxPages + 1) * maxPerCallMicros) / 1_000_000) {
+    maxPages += 1;
+    maxTotalMicros = maxPages * maxPerCallMicros;
+    schedule.maxPages = maxPages;
+    schedule.maxTotalMicros = maxTotalMicros;
+  }
+  stage.max_pages = maxPages;
   if (estimate) plan.notes_ar = [...(plan.notes_ar ?? []), estimate];
   // D-0308 R1: the card names the one value sent and the held ones, before any charge
   const heldNote = offer ? heldNoteOf(sentLabels, heldLabels, customerSaidOf(input)) : null;
