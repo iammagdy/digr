@@ -109,18 +109,14 @@ describe("X-REPLIES fix 1: the price after an edit stays main's", () => {
     expect(edit(plan, 20).price).toEqual(MAIN_PLAIN_EDIT20);
   });
 
-  it("M5: a pre-ship stored plan (no pricing binding) edits exactly as on main: same filter, same price at 5 and 20", () => {
+  it("M5: a pre-ship stored plan re-measured on rows that show 0 on-topic matches is refused (zero_match), never priced", () => {
+    // HoCR's 340/391 case (DT-20261212 Bushehr, plan RCA-bushehr-LA-r2.md §2c, PR-1 F2-4): main re-measured these 12 synthetic rows to 12 examined / 0 matching / 0 review
+    // and still priced the edit at 139/160 (count 5) and 340/391 (count 20) on the 0.02 yield floor. The zero-match gate refuses it before any price.
     const stored = JSON.parse(readFileSync(resolve(__dirname, "fixtures/dt-20261207-place-filter-bind/live-plan.json"), "utf8")) as PricedPlan;
     const keys = ["id", "text", "author", "username", "posted_at", "link", "likes", "replies_count", "shares", "views", "language", "x_is_reply"];
     const rows = Array.from({ length: 12 }, (_, i) => Object.fromEntries(keys.map((k) => [k, k === "x_is_reply" ? i % 2 === 1 : k === "text" ? `نص ${i}` : `${k}${i}`])));
     expect(JSON.stringify(stored)).not.toContain("yield_filter");
-    const out = [5, 20].map((count) => { const e = applyPlanEdits(stored, { count }, { yieldRows: () => rows, now: NOW }); if (!e.ok) throw new Error(e.errorAr); return e.plan; });
-    for (const p of out) {
-      // the edit drops the stored ordinary place filter on main too (D-0512); the reply condition stays the stored text check
-      expect(p.stages[0].filters).toEqual(stored.stages[0].filters!.filter((f) => f.kind !== "place"));
-      expect(JSON.stringify(p)).not.toContain("yield_filter");
-    }
-    expect(out.map((p) => [p.price.maxChargePoints, p.price.reservePoints])).toEqual([[139, 160], [340, 391]]);
+    for (const count of [5, 20]) expect(applyPlanEdits(stored, { count }, { yieldRows: () => rows, now: NOW })).toEqual({ ok: false, errorAr: "هذا الخيار غير متاح لهذه الخطة." });
   });
 });
 

@@ -15,6 +15,7 @@ import { reenforceEditedPlan } from "./editEnforcement";
 import { loadTregCatalog, type TregCatalog } from "../treg/catalog";
 import { stageQuoteFloorCostUsd } from "../modelPlanner/pricing";
 import { ONE_SHOT_NOTE_MARK, oneShotNoteAr, oneShotSizeOf, sealJobCopies } from "../treg/asyncJobs";
+import { storedPlanReplanReason, ZERO_MATCH_REPLAN_AR } from "./zeroMatch";
 
 /**
  * THE CUSTOMER EDITS THE PLAN ITSELF (the card's «عدّل الخطة»), without cancelling and retyping: the number of items, the period, the language, each exclusion the card shows (replies, reposts, accounts, places) on or off, and the main
@@ -42,8 +43,14 @@ export interface PlanEdits {
   }>;
 }
 
-/** A refused edit; `code: "over_cap"` with the price that went over the cap (A3, HoCR note: the preview reads the over-cap reason from the type, not from a missing price). */
-export type PlanEditResult = { ok: true; plan: PricedPlan } | { ok: false; errorAr: string; code?: "over_cap"; price?: MissionPriceResult };
+/**
+ * A refused edit; `code: "over_cap"` with the price that went over the cap (A3, HoCR note: the preview reads the over-cap reason from the type, not from a missing price);
+ * `code: "zero_match_replan"` (DT-20261212 Bushehr PR-1, D-0574): the STORED plan carries a stage whose sample showed nothing on the subject, so no edit is priced; the customer plans again.
+ */
+export type PlanEditResult =
+  | { ok: true; plan: PricedPlan }
+  | { ok: false; errorAr: string; code: "zero_match_replan"; price?: undefined }
+  | { ok: false; errorAr: string; code?: "over_cap"; price?: MissionPriceResult };
 const fail = (errorAr: string): PlanEditResult => ({ ok: false, errorAr });
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -175,6 +182,8 @@ function restateCounts(plan: PricedPlan, from: number, to: number): void {
 }
 
 export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditContext = {}): PlanEditResult {
+  // DT-20261212 Bushehr PR-1 (D-0574): a stored stage whose sample showed nothing on the subject (0 matching, 0 to review) is never priced by an edit (with or without its measured page): re-plan
+  if (storedPlanReplanReason(planIn)) return { ok: false, errorAr: ZERO_MATCH_REPLAN_AR, code: "zero_match_replan" };
   if (!isRecord(editsIn)) return fail("تعذّر قراءة تعديلك. حاول مرة أخرى.");
   const plan = JSON.parse(JSON.stringify(planIn)) as PricedPlan;
   const rowsAtStart = new Map(plan.stages.map((s) => [s.key, s.planned_rows] as const));
@@ -403,6 +412,8 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
     s.yield_share = Math.min(1, Math.max(0.02, (counts.match + 0.5 * counts.review) / mapped.length));
     s.review_share = counts.review / mapped.length;
   }
+  // DT-20261212 Bushehr PR-1 (D-0574): an edit whose measured page now shows nothing on the subject (0 matching, 0 to review) is refused, never priced at the 0.02 floor
+  if (storedPlanReplanReason(plan)) return fail("هذا الخيار غير متاح لهذه الخطة.");
 
   // 3b. THE REPLIES FOLLOW THEIR COMMENTS: the replies planned are the expected replies per comment over the comments now planned (replies.ts), whatever changed the comments' number
   for (const r of plan.stages.filter((x) => x.replies_of !== undefined)) {
