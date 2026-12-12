@@ -331,8 +331,10 @@ function priceByItems(stages: ReadonlyArray<StagePriceInput>, groups: number[][]
 export function priceMissionByCode(stages: ReadonlyArray<StagePriceInput>, options: MissionPriceOptions = {}): MissionPriceResult {
   if (stages.length === 0) throw new Error("a mission has at least one stage");
   // AMEND-1 (P0-1): a card of several understood items is the sum of its items, each priced as its own card; a card whose EVERY stage is provider-free keeps the one free basket (as before); any other card is one basket, as before
-  if (options.byItems === true) {
-    const groups = itemGroupsOf(stages);
+  const groups = itemGroupsOf(stages);
+  // DT-20261212-iran-split-p0 A1: a card of two or more items where one item is a tree (a follow-up stage) is ALWAYS priced item by item (no caller can price it as one basket); a root-only card only when asked (as before)
+  const tree = groups !== null && groups.some((g) => g.length >= 2);
+  if (options.byItems === true || tree) {
     const sealed = options.freeSourceUnitPoints === undefined ? FREE_SOURCE_UNIT_POINTS : options.freeSourceUnitPoints;
     const free = validFreeUnit(sealed) ? sealed : null;
     if (groups && !(free !== null && isProviderFree(stages))) return priceByItems(stages, groups, options, free);
