@@ -16,7 +16,7 @@ import {
   LiveSheetSplitPanel,
 } from "../src/components/mission/LiveSheetHost";
 import { LiveSheetCards } from "../src/components/mission/LiveSheetCards";
-import { LiveSheetGrid } from "../src/components/mission/LiveSheetGrid";
+import { LiveSheetGrid, rowsFitBox } from "../src/components/mission/LiveSheetGrid";
 import { LIVE_FINAL_TITLE_AR, LIVE_GRID_TITLE_AR, LIVE_HIDE_AR } from "../src/lib/agentMission/stage2/liveSheetView";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 
@@ -194,5 +194,20 @@ describe("DT-20261212-livesheet-layout: chat page & card wiring", () => {
     const card = readFileSync("src/components/mission/AgentMissionCard.tsx", "utf8");
     expect(card).toContain("useLiveSheetHost");
     expect(card).toContain("LiveSheetHostBridge");
+  });
+});
+
+describe("DT-20261212-livesheet-layout-b: row 1 never opens under the sticky header", () => {
+  it("rowsFitBox: 3 rows in a 720px box fit (open at the top); 30 rows do not (follow the bottom)", () => {
+    expect(rowsFitBox(720, 3)).toBe(true);
+    expect(rowsFitBox(30 + 3 * 32, 3)).toBe(true);
+    expect(rowsFitBox(720, 29)).toBe(false);
+  });
+
+  it("every scroll-to-bottom path in LiveSheetGrid checks rowsFit and the header stays sticky", () => {
+    const src = readFileSync("src/components/mission/LiveSheetGrid.tsx", "utf8");
+    expect(src).toContain("if (rowsFit(el)) { el.scrollTop = 0; return; }");
+    expect(src).toContain("if (following && !rowsFit(el))");
+    expect(src).toContain("sticky top-0");
   });
 });
