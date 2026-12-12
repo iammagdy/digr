@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeDriver, type FakeStep } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
+import { RECOVERY_CHOICE_PATH } from "../agent/src/companyPeopleRecovery";
 import { ITEMS_SCOPE_OPTIONS_AR, itemsLeftOut, runPlanning, type UnderstoodItem } from "../agent/src/runMission";
 import { UNDERSTAND_TOOL } from "../agent/src/llmPlanner/prompts";
 import { CAPABILITY_DISCOVERY_FLAG_KEY } from "../src/lib/agentMission/capabilities";
@@ -160,7 +161,7 @@ const plannerRun = (o: { store?: ReturnType<typeof createMemoryStore>; id: strin
 });
 describe("EX-1 P0-3: itemsLeftOut, the guard's own rule (pure: the registry's operations, one stage per item)", () => {
   const ep = (capability: string) => catalog.endpoints.find((e) => e.capability === capability)!.id;
-  const item = (key: string, capability: string, platform = "web"): UnderstoodItem => ({ key, title_ar: key, platform, capability });
+  const item = (key: string, capability: string, platform = "web"): UnderstoodItem => ({ key, title_ar: key, platform, capability, count: null });
   const st = (key: string, endpoint_id: string, planned_rows = 10, deliver = true) => ({ key, endpoint_id, planned_rows, deliver }) as unknown as PricedStage;
   const left = (stages: PricedStage[], items: UnderstoodItem[]) => itemsLeftOut({ stages }, items, catalog).missing.map((i) => i.key);
   const CO = item("companies", "companies.search", "companies");
@@ -262,5 +263,55 @@ describe("EX-1 P0-3: a card that drops an understood item is never published, wi
     const r = await go([...sample, companiesOnly], { flag: false, withNews: false });
     expect(r.mission.status).toBe("plan_ready");
     expect((r.mission.plan as PricedPlan).stages.map((s) => s.key)).toEqual(["companies"]);
+  });
+  it("probe A (P0-a), recovery path: unreadable items file with legacy choice (no items) → no plan_ready, 0 hold, items_coverage_unreadable logged, re-plan runs", async () => {
+    const first = await go([...sample], { answer: null, flag: false, id: "msn_ex1_probe_a" });
+    expect(first.mission.status).toBe("needs_input");
+    const options = (first.mission.plan_public as { question_options?: string[] }).question_options ?? [];
+    // Simulate a legacy choice (no items field) stored before deploy
+    const rawChoice = await first.store.getFile("msn_ex1_probe_a", RECOVERY_CHOICE_PATH);
+    expect(rawChoice).toBeTruthy();
+    const { paramsSignature } = await import("../agent/src/gateway");
+    const parsed = JSON.parse(rawChoice!) as Record<string, unknown>;
+    delete parsed.items;
+    parsed.digest = paramsSignature({
+      question: parsed.question,
+      options: (parsed.options as Array<{ label: string; kind: string; callId?: string }>).map((o) => [o.label, o.kind, o.callId ?? ""]),
+    });
+    await first.store.putFile("msn_ex1_probe_a", RECOVERY_CHOICE_PATH, JSON.stringify(parsed), "application/json");
+    const origGet = first.store.getFile.bind(first.store);
+    let threw = false;
+    vi.spyOn(first.store, "getFile").mockImplementation(async (mid, path) => {
+      if (path === "state/understood-items.json" && !threw) { threw = true; throw new Error("storage read failed"); }
+      return origGet(mid, path);
+    });
+    const picked = await go([], { answer: options[0], store: first.store, flag: false, id: "msn_ex1_probe_a" });
+    expect(threw).toBe(true);
+    expect(picked.mission.status).not.toBe("plan_ready");
+    expect(picked.money.calls).toEqual([]);
+    expect(picked.logs.some((l) => l.startsWith("items_coverage_unreadable "))).toBe(true);
+    expect(picked.plannerModel).toHaveBeenCalled();
+  });
+  it("probe B (P0-b), discovery OFF: 25+50 asked, 25+20 planned → plan_ready with short-item line + hint in plan_public.notes_ar, price unchanged", async () => {
+    const shortNews: FakeStep = { tool: "propose_plan", args: (r: Results) => ({ summary_ar: "ستحصل على شركات برمجيات وأخبار الذكاء الاصطناعي.", stages: [
+      { key: "companies", title_ar: "شركات برمجيات في مصر", endpoint_id: COMPANIES, expected_rows: 25, parent_key: null, deliver: true, columns: ccolumns, measured_by: [callIds(r)[0]], yield_from: String(r.find((x) => x.tool === "run_code" && x.result.output_id)?.result.output_id) },
+      { key: "news", title_ar: "أخبار الذكاء الاصطناعي", endpoint_id: NEWS_EP, expected_rows: 20, parent_key: null, deliver: true, columns: [{ key: "title", title_ar: "العنوان" }, { key: "url", title_ar: "الرابط" }, { key: "source", title_ar: "المصدر" }, { key: "date", title_ar: "التاريخ" }], measured_by: [callIds(r)[1]], yield_from: lastOutputId(r), relevance: { subject_ar: "الذكاء الاصطناعي", terms: ["AI"], context_terms: ["news", "models"], exclude_terms: [], text_columns: ["title"], full_name_is_enough: true } },
+    ] }) };
+    const r = await go([...sample, ...newsSample, shortNews], { flag: false, id: "msn_ex1_probe_b" });
+    expect(r.mission.status).toBe("plan_ready");
+    const pub = r.mission.plan_public as { notes_ar?: string[] };
+    expect(pub.notes_ar?.slice(-2)).toEqual([
+      "أخبار الذكاء الاصطناعي: المتاح ٢٠ فقط من أصل ٥٠.",
+      "وافق على العدد المتاح، أو اضغط «عدّل الطلب».",
+    ]);
+    const plan = r.mission.plan as PricedPlan;
+    expect(plan.price).toEqual(priceMissionByCode(stagePriceInputs(plan.stages), { byItems: true }));
+  });
+  it("probe B2 (P0-b), discovery ON: 25+50 asked, 25+20 planned → stays needs_input with the items question", async () => {
+    const shortNews: FakeStep = { tool: "propose_plan", args: (r: Results) => ({ summary_ar: "ستحصل على شركات برمجيات وأخبار الذكاء الاصطناعي.", stages: [
+      { key: "companies", title_ar: "شركات برمجيات في مصر", endpoint_id: COMPANIES, expected_rows: 25, parent_key: null, deliver: true, columns: ccolumns, measured_by: [callIds(r)[0]], yield_from: String(r.find((x) => x.tool === "run_code" && x.result.output_id)?.result.output_id) },
+      { key: "news", title_ar: "أخبار الذكاء الاصطناعي", endpoint_id: NEWS_EP, expected_rows: 20, parent_key: null, deliver: true, columns: [{ key: "title", title_ar: "العنوان" }, { key: "url", title_ar: "الرابط" }, { key: "source", title_ar: "المصدر" }, { key: "date", title_ar: "التاريخ" }], measured_by: [callIds(r)[1]], yield_from: lastOutputId(r), relevance: { subject_ar: "الذكاء الاصطناعي", terms: ["AI"], context_terms: ["news", "models"], exclude_terms: [], text_columns: ["title"], full_name_is_enough: true } },
+    ] }) };
+    asksItems(await go([...sample, ...newsSample, shortNews], { flag: true, id: "msn_ex1_probe_b2" }));
   });
 });

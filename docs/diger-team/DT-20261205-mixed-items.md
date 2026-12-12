@@ -15,7 +15,12 @@ A request that asks for several things at once (for example companies and news) 
 
 ## Closed P0s
 - P0-1 (lifecycle value compare): `lifecycle.ts` `sameValue` compares items by their fields whatever the key order, arrays in order, scalars exactly. A changed price, changed stage keys, a dropped or swapped item, or an added listed tariff is refused as `plan_changed` with nothing held. The previous JSON-text compare refused a legitimate card.
-- P0-3 (items guard): `itemsGuardStops` runs right before each of the three card publications in a planning run (the recovery choice's card, the planner's own card, the agent path). A card that leaves an item out is not published; the customer gets the items question and nothing is held. The understood items are kept in the mission's private state so a later run that publishes without reading an understanding checks against the same items.
+- P0-3 (items guard): `itemsGuardStops` runs at each publish site in a planning run with the following per-site order before `plan_ready` is written (and the kept plan is stored unsealed at the planner and agent sites and re-sealed by `answerItemsScope`):
+  - recovery: `splitBasketEnds` → `sealCardParity` → `itemsGuardStops` → write
+  - planner's own card: `splitBasketEnds` → `itemsGuardStops` → `sealCardParity` → write
+  - agent path: `splitBasketEnds` → `itemsGuardStops` → AMEND-1 discovery block → `sealCardParity` → write
+  - `answerItemsScope`: `countIssueOfPlan` → `sealCardParity` → write
+  A card that leaves an item out is not published; the customer gets the items question and nothing is held. A short item (`planned < count`, not exempted by `requested_rows >= count`) is disclosed in `plan_public.notes_ar` with Arabic-Indic digits and the action hint. The understood items (v2, with `count`) are kept in the mission's private state and on `RecoveryChoice.items`, failing closed on unreadable/malformed coverage.
 
 ## Known open gap: P0-2
 The database settlement contract (SQL, not touched in this PR) charges the ceiling of a linear function of the delivered rows. With any weights, "a short item never above its own card" and "a full delivery exactly the card sum" cannot both hold on the reviewer's own numbers (581 needed, 579.83 possible). Until fixed, a short delivery may be charged up to about 1 point more per one-stage item (12 instead of 11 on that case); a full delivery is exact.

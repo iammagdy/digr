@@ -1347,7 +1347,20 @@ export interface RecoveryChoiceOption {
   waived?: string[];
   noteAr?: string;
 }
-export interface RecoveryChoice { version: 1; question: string; options: RecoveryChoiceOption[]; digest: string; understoodCompanies?: UnderstoodCompaniesSummary }
+export interface UnderstoodItemRecord {
+  key: string;
+  title_ar: string;
+  platform: string;
+  capability: string;
+  count: number | null;
+}
+export function isValidUnderstoodItemRecord(v: unknown): v is UnderstoodItemRecord {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  const countOk = r.count === null || (typeof r.count === "number" && Number.isSafeInteger(r.count) && r.count > 0);
+  return typeof r.key === "string" && typeof r.title_ar === "string" && typeof r.platform === "string" && typeof r.capability === "string" && countOk;
+}
+export interface RecoveryChoice { version: 1; question: string; options: RecoveryChoiceOption[]; digest: string; understoodCompanies?: UnderstoodCompaniesSummary; items?: UnderstoodItemRecord[] }
 
 /** The input names of a call's own wire params (nested objects walked; "_" keys and empty values are not on the wire). */
 export function wireInputNamesOf(params: Record<string, unknown> | null | undefined): Set<string> {
@@ -1467,6 +1480,7 @@ export function buildRecoveryChoice(input: {
   access: AccountAccess;
   peopleOffer: boolean;
   understoodCompanies?: UnderstoodCompaniesSummary;
+  items?: UnderstoodItemRecord[];
   /** counter (e): with NO usable saved company call, the honest sentence of the end (empty source, sources failed, not served) heads the question and only closed alternatives follow; absent: null */
   honestAr?: string;
 }): RecoveryChoice | null {
@@ -1494,8 +1508,13 @@ export function buildRecoveryChoice(input: {
   const shown = renderedOptionsOf(input.mission, question, options.map((o) => o.label));
   if (!shown) return null;
   const normalized = options.map((o, i) => ({ ...o, label: shown[i] }));
-  const digest = paramsSignature({ question, options: normalized.map((o) => [o.label, o.kind, o.callId ?? ""]) });
-  return { version: 1, question, options: normalized, digest, ...(input.understoodCompanies ? { understoodCompanies: input.understoodCompanies } : {}) };
+  const hasItems = Boolean(input.items && input.items.length > 0);
+  const digest = paramsSignature({
+    question,
+    options: normalized.map((o) => [o.label, o.kind, o.callId ?? ""]),
+    ...(hasItems ? { items: input.items } : {}),
+  });
+  return { version: 1, question, options: normalized, digest, ...(input.understoodCompanies ? { understoodCompanies: input.understoodCompanies } : {}), ...(hasItems ? { items: input.items } : {}) };
 }
 
 /** The persisted closed question of this mission, when it is intact (its digest still matches what it holds). */
@@ -1505,7 +1524,12 @@ export async function readRecoveryChoice(store: AgentStore, missionId: string): 
     if (!text) return null;
     const v = JSON.parse(text) as RecoveryChoice;
     if (v?.version !== 1 || !Array.isArray(v.options) || typeof v.question !== "string") return null;
-    return paramsSignature({ question: v.question, options: v.options.map((o) => [o.label, o.kind, o.callId ?? ""]) }) === v.digest ? v : null;
+    if (v.items !== undefined && (!Array.isArray(v.items) || !v.items.every(isValidUnderstoodItemRecord))) return null;
+    return paramsSignature({
+      question: v.question,
+      options: v.options.map((o) => [o.label, o.kind, o.callId ?? ""]),
+      ...(v.items !== undefined ? { items: v.items } : {}),
+    }) === v.digest ? v : null;
   } catch { return null; }
 }
 
