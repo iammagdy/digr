@@ -36,6 +36,7 @@ import { compileStageConstraints, type StageConstraint } from "../../../src/lib/
 import type { Gap } from "../../../src/lib/agentMission/toolInput";
 import { countAr, itemNounOf, itemNounFromCapability, coerceItemNoun, GENERIC_ITEM_NOUN, itemNounStored, unitNounBySingular } from "../../../src/lib/agentMission/itemNoun";
 import { countSupportedByMessage, countWrittenIn, isCountOfOtherNoun, isSingularPerParentCitation, tokensOf, wordNumbersIn, writtenElsewhere } from "../../../src/lib/agentMission/numberWords";
+import { childCountOf } from "../../../src/lib/agentMission/childCount";
 import { effectiveChargeUsd } from "../asyncTreg";
 import { sendableFilter, canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
 import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, capabilityOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, sitePagesHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
@@ -123,6 +124,9 @@ export interface PriorScoutStepSnapshot {
   placeKeys?: string[];
   found: number;
   requested: number;
+  /** D4 (v2): the judged sample counts of a non-timeline step (absent on older snapshots, timeline steps and failed judges: yield 1). */
+  sampleExamined?: number;
+  sampleMatching?: number;
   acceptedIds: string[];
   sampleRows: Array<Record<string, unknown>>;
   rowsPerPage: number;
@@ -208,6 +212,18 @@ export const ANY_RESULT_OPTION_AR = "أي نتيجة عن الموضوع تكف�
 export const DEFAULT_COUNT = 20;
 /** Children read for each parent when the customer asked for «all» and the parent gives no counter (the card says it is a maximum). */
 export const ALL_CHILDREN_CAP = 500;
+/** «All children» with a counter on the sampled parents: the largest counter times this headroom (other parents may be read at execution), never below ALL_CHILDREN_FLOOR nor above ALL_CHILDREN_CAP. */
+export const ALL_CHILDREN_HEADROOM = 1.5;
+export const ALL_CHILDREN_FLOOR = 10;
+/** One rule for the judged yield on a priced stage: the card (assemblePlan) and the take-found option (priceStageForOption) both use it. */
+export function judgedYieldFieldsOf(b: { sampleExamined?: unknown; sampleMatching?: unknown } | undefined): { yield_share: number; review_share: 0; sample_examined?: number; sample_matching?: number } {
+  const ev = judgedEvidenceOf(b);
+  return ev
+    ? { yield_share: Math.min(1, Math.max(0.02, ev.matching / ev.examined)), review_share: 0, sample_examined: ev.examined, sample_matching: ev.matching }
+    : { yield_share: 1, review_share: 0 };
+}
+/** Minimum on-subject share of a judged non-timeline sample before the planner notes off-subject noise and checks an already-probed second route. */
+export const SAMPLE_ON_SUBJECT_SHARE = 0.5;
 /** Children read for each parent when the customer asked for children with no number. */
 export const DEFAULT_PER_PARENT = 20;
 /** The most items one step may promise. */
@@ -699,6 +715,9 @@ interface BuiltStep {
   observedRelatedAccounts?: RelatedAccountCandidate[];
   /** D-0458: a documented-free option of this step was probed during planning and answered OK with 0 items. */
   freeEmpty?: true;
+  /** D4 (v2): judged sample counts on a non-timeline step. */
+  sampleExamined?: number;
+  sampleMatching?: number;
 }
 
 const asJson = (text: unknown): unknown => text;
@@ -1039,6 +1058,32 @@ export function requestPartsAr(steps: ReadonlyArray<UnderstoodStep>, said: Reado
   return parts.filter(Boolean);
 }
 
+const OFF_SUBJECT_LINE_AR = "جزء كبير من نتائج البحث ده خارج الموضوع؛ بنفحص كل نتيجة ونسلّم المطابق بس، وبتدفع على اللي يتسلّم فقط. راجع العينة أو عدّل الطلب قبل ما توافق.";
+const NON_TIMELINE_JUDGE_FAILED_AR = "ما قدرناش نراجع عينة النتائج دي قبل عرض الخطة؛ لو نفّذت الطلب هنفحص النتائج ونسلّم المطابق لموضوعك فقط، وتقدر تراجع العينة أو تعدّل الطلب قبل ما توافق.";
+
+function noteOffSubject(u: Understanding, ev: { examined: number; matching: number } | null): void {
+  if (!ev || ev.matching < 1 || ev.matching / ev.examined >= SAMPLE_ON_SUBJECT_SHARE) return;
+  if (!(u.assumptions_ar ?? []).includes(OFF_SUBJECT_LINE_AR)) u.assumptions_ar = [...(u.assumptions_ar ?? []), OFF_SUBJECT_LINE_AR];
+}
+
+/** The judge's answer checked against the batch it was SHOWN: integer indices in [0, batchLength), each once, first occurrence order kept.
+ *  null = no usable answer (not an object/array, or a NON-EMPTY list with no valid index: a failure, never "none qualify"); [] = a valid "none qualify". */
+export function normalizeJudgeIndices(raw: unknown, batchLength: number): number[] | null {
+  if (!isObj(raw) || !Array.isArray((raw as { matching_indices?: unknown }).matching_indices)) return null;
+  const list = (raw as { matching_indices: unknown[] }).matching_indices;
+  if (list.length === 0) return [];
+  const kept = new Set<number>();
+  for (const x of list) if (typeof x === "number" && Number.isInteger(x) && x >= 0 && x < batchLength) kept.add(x);
+  return kept.size > 0 ? [...kept] : null;
+}
+
+/** Judged sample evidence, validated (from a BuiltStep or a persisted snapshot): safe integers, 1 ≤ examined ≤ 10000, 0 ≤ matching ≤ examined. Anything else = no evidence (yield 1, today's default). */
+export function judgedEvidenceOf(x: { sampleExamined?: unknown; sampleMatching?: unknown } | undefined): { examined: number; matching: number } | null {
+  const e = x?.sampleExamined, m = x?.sampleMatching;
+  if (typeof e !== "number" || typeof m !== "number" || !Number.isSafeInteger(e) || !Number.isSafeInteger(m)) return null;
+  return e >= 1 && e <= 10000 && m >= 0 && m <= e ? { examined: e, matching: m } : null;
+}
+
 export async function judgeSampleRows(
   rows: ReadonlyArray<Record<string, unknown>>,
   step: UnderstoodStep,
@@ -1074,8 +1119,8 @@ export async function judgeSampleRows(
     { name: "judge_sample", description: "Count how many items match the criteria.", schema },
     200,
   );
-  let matches = isObj(judgeRes) && Array.isArray((judgeRes as any).matching_indices) ? ((judgeRes as any).matching_indices as number[]) : null;
-  if (matches === null && isTimelineScan) {
+  let matches = normalizeJudgeIndices(judgeRes, batch.length);
+  if (matches === null) {
     log?.(`llm_planner_judge_sample ${step.key} ${pageLabel} absent_or_failed retry=1`);
     judgeRes = await ask(
       REVIEW_SYSTEM,
@@ -1083,7 +1128,7 @@ export async function judgeSampleRows(
       { name: "judge_sample", description: "Count how many items match the criteria.", schema },
       200,
     );
-    matches = isObj(judgeRes) && Array.isArray((judgeRes as any).matching_indices) ? ((judgeRes as any).matching_indices as number[]) : null;
+    matches = normalizeJudgeIndices(judgeRes, batch.length);
   }
   return matches;
 }
@@ -1793,6 +1838,12 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           acceptedIds: [...snap.acceptedIds],
           observedRelatedAccounts: [...snap.relatedAccounts],
         };
+        const restoredEvidence = judgedEvidenceOf(snap);
+        if (restoredEvidence) {
+          restoredStep.sampleExamined = restoredEvidence.examined;
+          restoredStep.sampleMatching = restoredEvidence.matching;
+          noteOffSubject(u, restoredEvidence);
+        }
         built.set(step.key, restoredStep);
         findings.push({
           step,
@@ -1968,14 +2019,22 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const isTimelineScan = Boolean(!step.parent && (step.source?.kind === "account" || step.source?.value) && step.topic);
     let topicMatchedInSample = true;
     let judgeFailedInSample = false;
+    let nonTimelineFirstJudgeFailed = false;
     let judgeAffirmative = false;
+    let judgedRows = 0;
+    let judgedMatches = 0;
     const allExaminedRows: Array<Record<string, unknown>> = [...sampleRows];
     const examinedKeys = new Set<string>(sampleRows.map(rowKeyOf));
     const stepAcceptedIds = new Set<string>();
 
     if (step.topic && sampleRows.length > 0) {
+      const sampleBatchCount = Math.min(sampleRows.length, 10);
       const matches = await judgeSampleRows(sampleRows, step, u, said, ask, isTimelineScan, deps.log, "sample");
       if (matches !== null) {
+        if (!isTimelineScan) {
+          judgedRows += sampleBatchCount;
+          judgedMatches += matches.length;
+        }
         if (isTimelineScan) {
           judgeAffirmative = true;
           const matchedItems = matches.map((idx: number) => sampleRows[idx]).filter((r: unknown): r is Record<string, unknown> => Boolean(r));
@@ -2004,10 +2063,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       } else {
         if (isTimelineScan) {
           judgeFailedInSample = true;
+        } else {
+          nonTimelineFirstJudgeFailed = true;
         }
         deps.log?.(`llm_planner_judge_sample ${step.key} absent_or_failed`);
       }
     }
+    const offSubject = (): boolean => !isTimelineScan && judgedRows > 0 && judgedMatches / judgedRows < SAMPLE_ON_SUBJECT_SHARE;
 
     // Cursor following & chronological timeline scan (Point 3.3):
     // If more pages exist and either 0 matches were found so far (e.g. account timeline window)
@@ -2088,8 +2150,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
 
           let nextOnTopic: Array<Record<string, unknown>> = nextRows;
           if (step.topic) {
+            const nextBatchCount = Math.min(nextRows.length, 10);
             const nextMatches = await judgeSampleRows(nextRows, step, u, said, ask, isTimelineScan, deps.log, `page_${cursorPagesProbed + 1}`);
             if (nextMatches !== null) {
+              if (!isTimelineScan) {
+                judgedRows += nextBatchCount;
+                judgedMatches += nextMatches.length;
+              }
               nextOnTopic = nextMatches.map((idx: number) => nextRows[idx]).filter((r: unknown): r is Record<string, unknown> => Boolean(r));
               for (const r of nextOnTopic) {
                 const id = deriveItemId(r);
@@ -2170,14 +2237,19 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // 1. Judge secondRows (page 1 of second) when primary sampleRows is short of target.
     // 2. If sampleRows is still below pagingThreshold and second has unread cursor pages (second.hasMore && second.nextCursor),
     //    follow second's cursor up to maxCallsForStep (4 pages of second) with the same chronological cutoff, repeated/terminal cursor stops, and model judge.
-    if (step.topic && secondRows.length > 0 && sampleRows.length < target) {
+    if (step.topic && secondRows.length > 0 && (sampleRows.length < target || offSubject())) {
       const primaryWasEmpty = sampleRows.length === 0;
       const existingKeys = new Set(sampleRows.map(rowKeyOf));
       allExaminedRows.push(...secondRows);
       for (const r of secondRows) examinedKeys.add(rowKeyOf(r));
       totalExamined = examinedKeys.size;
+      const secondBatchCount = Math.min(secondRows.length, 10);
       const secondMatches = await judgeSampleRows(secondRows, step, u, said, ask, isTimelineScan, deps.log, "second");
       if (secondMatches !== null) {
+        if (!isTimelineScan) {
+          judgedRows += secondBatchCount;
+          judgedMatches += secondMatches.length;
+        }
         if (isTimelineScan) judgeAffirmative = true;
         const secondOnTopic = secondMatches.map((idx: number) => secondRows[idx]).filter((r: unknown): r is Record<string, unknown> => Boolean(r));
         secondRows.splice(0, secondRows.length, ...secondOnTopic);
@@ -2243,8 +2315,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               .filter(Boolean);
             const isPastWindow = rowDates.length > 0 && shouldStopChronologicalScan(rowDates, timeWindow);
 
+            const secBatchCount = Math.min(nextRows.length, 10);
             const secMatches = await judgeSampleRows(nextRows, step, u, said, ask, isTimelineScan, deps.log, `second_page_${secondPagesProbed + 1}`);
             if (secMatches !== null) {
+              if (!isTimelineScan) {
+                judgedRows += secBatchCount;
+                judgedMatches += secMatches.length;
+              }
               if (isTimelineScan) judgeAffirmative = true;
               const secOnTopic = secMatches.map((idx: number) => nextRows[idx]).filter((r: unknown): r is Record<string, unknown> => Boolean(r));
               for (const r of secOnTopic) {
@@ -2321,6 +2398,11 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (builtStepAfterScan && !judgeFailedInSample && stepAcceptedIds.size > 0) {
       builtStepAfterScan.acceptedIds = [...stepAcceptedIds];
     }
+    if (builtStepAfterScan && !isTimelineScan && judgedRows > 0) {
+      builtStepAfterScan.sampleExamined = judgedRows;
+      builtStepAfterScan.sampleMatching = judgedMatches;
+      noteOffSubject(u, judgedEvidenceOf(builtStepAfterScan));
+    }
 
     if (isTimelineScan && judgeAffirmative) {
       const builtStep = built.get(step.key);
@@ -2340,6 +2422,11 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       u.assumptions_ar = [
         ...(u.assumptions_ar ?? []),
         "تعذّر فحص عينة من نتائج الحساب آلياً أثناء التخطيط، وسيتم التدقيق والتصفية للموضوع أثناء التنفيذ الفعلي.",
+      ];
+    } else if (!isTimelineScan && nonTimelineFirstJudgeFailed) {
+      u.assumptions_ar = [
+        ...(u.assumptions_ar ?? []),
+        NON_TIMELINE_JUDGE_FAILED_AR,
       ];
     }
 
@@ -2496,6 +2583,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           callIds: [...b.callIds],
           chargedUsd: b.sample?.chargedUsd ?? 0,
           examinedCount: f.examinedCount ?? b.rowsPerPage,
+          ...(() => { const ev = judgedEvidenceOf(b); return ev ? { sampleExamined: ev.examined, sampleMatching: ev.matching } : {}; })(),
           stopReason: f.stopReason ?? null,
           relatedAccounts: [...(f.relatedAccounts ?? b.observedRelatedAccounts ?? [])],
         }];
@@ -3259,8 +3347,8 @@ export function priceStageForOption(arg: {
     measured_by: b.callIds,
     measured_from_calls: b.callIds,
     measured_cost_per_row_usd: costPerRow,
-    yield_share: 1,
-    review_share: 0,
+    // D-0570 (D24 amendment): the «سلّمني الموجود فقط» option is priced at the SAME judged yield the accepted card will carry (assemblePlan); a synthetic step (no judged sample) stays at yield 1
+    ...judgedYieldFieldsOf(b),
     ...(listed && listed.stageKey === b.step.key ? { listed_rate: listed.rate } : {}),
   } as unknown as PricedStage;
   const price = priceMissionByCode(stagePriceInputs([stage]), {
@@ -3598,6 +3686,13 @@ export async function scoutQuestion(
   return { question_ar: message, options_ar };
 }
 
+/** The per-parent cap for «all children»: sized from the counters of the parents the plan will read (the first `parentRows` sampled rows); null when none carries a counter (the caller keeps ALL_CHILDREN_CAP). */
+export function allChildrenPerParentOf(parentSample: ReadonlyArray<Record<string, unknown>>, parentRows: number): number | null {
+  const counters = parentSample.slice(0, Math.max(1, parentRows)).map((r) => childCountOf(r)).filter((c): c is number => c !== null);
+  if (counters.length === 0) return null;
+  return Math.min(ALL_CHILDREN_CAP, Math.max(ALL_CHILDREN_FLOOR, Math.ceil(Math.max(...counters) * ALL_CHILDREN_HEADROOM)));
+}
+
 /** Parents a child step is tried on: those that carry the binding's value, the most commented (or replied, or liked) first, at most PARENTS_TRIED. */
 export const PARENTS_TRIED = 3;
 export function parentValuesOf(rows: ReadonlyArray<Record<string, unknown>>, from: string): unknown[] {
@@ -3889,7 +3984,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       if (isTotalOnlyChild) {
         perParent = undefined;
       } else {
-        perParent = s.count.per_parent ?? (s.count.all ? ALL_CHILDREN_CAP : s.count.total ? Math.max(1, Math.ceil(s.count.total / Math.max(1, parentRows))) : DEFAULT_PER_PARENT);
+        perParent = s.count.per_parent ?? (s.count.all ? (allChildrenPerParentOf(used.find((x) => x.step.key === s.parent)?.sampleRows ?? [], parentRows) ?? ALL_CHILDREN_CAP) : s.count.total ? Math.max(1, Math.ceil(s.count.total / Math.max(1, parentRows))) : DEFAULT_PER_PARENT);
       }
       planned = s.count.total ?? (perParent ?? DEFAULT_PER_PARENT) * Math.max(1, parentRows);
       if (s.count.all) notes.push(`${stageUnitAr}: نقرأ كل ما يعرضه المصدر لكل عنصر، بحد أقصى ${toArabicDigits(perParent ?? ALL_CHILDREN_CAP)} لكل عنصر، ولا ندفع إلا مقابل ما يُسلَّم.`);
@@ -3978,7 +4073,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: b.sampleRows.slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
       ...(quoteFloor ? { quote_floor: quoteFloor } : {}),
-      yield_share: 1, review_share: 0,
+      ...judgedYieldFieldsOf(b),
       ...(relevance ? { relevance } : {}),
       ...(listed?.stageKey === s.key ? { listed_rate: listed.rate } : {}),
       ...(funding ? { execution_funding: funding } : {}),
