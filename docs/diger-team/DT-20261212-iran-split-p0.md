@@ -27,3 +27,9 @@
   - فحص المسار الثاني عند انخفاض المطابقة عن `0.5`، ونصوص العملاء الدقيقة (`OFF_SUBJECT_LINE_AR` و`NON_TIMELINE_JUDGE_FAILED_AR`).
   - توحيد حساب العائد المقاس في `judgedYieldFieldsOf` لكل من `assemblePlan` و`priceStageForOption` (تعديل D-0570: خيار «سلّمني الموجود فقط» يُسعَّر بنفس العائد المقاس للكارت بينما تبقى الخيارات التركيبية عند عائد 1).
 - **الاختبارات**: `tests/dt-20261212-iran-d2-all-children.test.ts` و`tests/dt-20261212-iran-d4-sample-judge.test.ts` و`tests/dt-20261212-iran-d24-money.test.ts` (باتش `d24-money-tests.patch` + `d24-option-reprice-amendment.patch`).
+
+## page cap — صفحة احتياطية واحدة لمسار الشركات المموّل (29 من 30)
+- **السبب الجذري**: `maxPages = ceil(rows / pageSize)` كان يضبط `3` صفحات لـ `30` صفًا، فإذا رجعت صفحة قصيرة (`9+10+10`) يتوقف المحرك عند `29` صفًا بسبب `page_limit`.
+- **التعديل (`agent/src/llmPlanner/planner.ts`)**: بعد حساب `measured_cost_per_row_usd` وتسعير الخطة وفحص الملاءمة (`funded`)، إضافة صفحة احتياطية واحدة (`maxPages += 1`, `maxTotalMicros = maxPages * maxPerCallMicros`) فقط عندما `pageSize !== null && !acceptedShort && maxPages + 1 <= enginePageCapFor(rows)` وبشرط أن تغطي ميزانية التنفيذ الحالية (`executionBudgetUsd(plan.price.reservePoints)`) التكلفة الإضافية، ثم ضبط `stage.max_pages = maxPages` بعدها.
+- **الحياد المالي**: السعر والحجز (`unitPricePoints`، `reservePoints`، `maxChargePoints`) والتكلفة المقاسة لكل صف والعروض المصغرة (`largestFundedRows`) تبقى كما هي تمامًا بدون تغيير.
+- **الاختبار**: `tests/dt-20261212-pagecap-slack.test.ts` (الحالات الثمانية من `PLAN-pagecap-LA.md` §4).
