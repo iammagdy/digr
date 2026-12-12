@@ -1120,7 +1120,8 @@ function dropZeroParts(built: Map<string, BuiltStep>, unserved: Array<{ key?: st
     const b = built.get(key);
     if (!b) continue;
     built.delete(key);
-    if (b.step.deliver) unserved.push({ key: b.step.key, what_ar: b.step.title_ar, reason_ar: ZERO_MATCH_STEP_AR });
+    const step = b.step;
+    if (step.deliver) unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: ZERO_MATCH_STEP_AR });
   }
   return removed;
 }
