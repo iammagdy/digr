@@ -2,6 +2,7 @@ import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { askedNotCarried, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
+import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
 import { knownColumnTitleAr } from "../../../src/lib/agentMission/taskContracts";
 import { unitCost } from "../../../src/lib/modelPlanner/pricing";
@@ -155,7 +156,7 @@ export interface LlmPlannerInput {
   /** The stored company-size conditions' own words; null when they could not be read (fail closed: a size request). */
   storedSizeSaid?: string[] | null;
   /** The counts the customer confirmed with our count question (validated). */
-  countConfirmed?: { companies: number; per_company: number | null } | null;
+  countConfirmed?: { companies: number; per_company: number | null; /** F-A2 (D-0539): the count our smaller funded offer replaced */ replaces?: number } | null;
   /** The request text the count question is bound to. */
   countRequestText?: string;
 }
@@ -235,7 +236,7 @@ const COLUMN_ORDER = ["text", "title", "author", "username", "posted_at", "link"
 
 import { impersonalAr } from "../../../src/lib/agentMission/roles";
 import { foldArabicIndicDigits, foldSeparatorMarks, isArabicComma, trimEdges } from "../../../src/lib/arabicNormalize";
-import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
+import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, requestDigestOf, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
 import { knownItemNoun } from "../../../src/lib/agentMission/itemNoun";
 import { withTrustedPlace } from "./placeBinding";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../../../src/lib/agentMission/quantity";
@@ -1141,6 +1142,10 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
   return { ...routed, requestedConditions: deniedOnHandOver(input, understanding.steps[0], routed.requestedConditions) };
 }
 
+/** F-A2 (D-0539): the funded route's honest refusals when not even one row fits (runMission adds «لم يُخصم منك شيء.»). */
+const FUNDED_NO_FIT_AR = "رصيدك المتاح لا يكفي لحجز أصغر عدد من هذا الطلب، فلم نرسل أي بحث. اشحن رصيدك ثم أرسل الطلب من جديد";
+const FUNDED_BALANCE_UNREAD_AR = "تعذّر قراءة رصيدك الآن، فلم نرسل أي بحث. أرسل الطلب بعد قليل";
+
 async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
   const step = understanding.steps[0];
   const probe = deps.fundedProbe;
@@ -1163,7 +1168,7 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   const asked = filterRequest ? await requestedConditionsOf(input, step, filterRequest, deps, cost) : null;
   if (filterRequest) {
     // D-0327 Rule 2 (a stop, not a proof): any number the customer wrote other than ONE occurrence of the count → the old path, 0 provider requests
-    if (numbersBeyondCount(customerSaidOf(input), step.count.total)) return { skip: "number_unexplained", requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) };
+    if (numbersBeyondCount(customerSaidOf(input), step.count.total, input.countConfirmed?.companies === step.count.total ? input.countConfirmed.replaces : undefined)) return { skip: "number_unexplained", requestedConditions: asked?.conditions ?? understoodConditionsOf(step, filterRequest) };
     // D-0330 point 1: an asked condition on a filter the catalog does not mark categorical (size, revenue, city, words included) → the old path, 0 provider requests
     if (asked?.conditions.some((c) => !sendableFilter(filterRequest, c.key))) return { skip: "filter_denied", requestedConditions: asked.conditions };
   }
@@ -1253,14 +1258,32 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   const providerCostPerDeliveredRow = () => maxTotalMicros / 1_000_000 / rows;
   const cap = effectiveJobPointsCap();
   const settings = normalizeMissionPricingSettings(deps.pricingSettings);
-  const priceOf = () => priceMissionByCode([{ rows, deliver: true, costPerRowUsd: providerCostPerDeliveredRow() }], { settings, capPoints: cap });
+  const priceOf = () => fundedPriceOf(rows, maxTotalMicros, settings, cap);
   const preflight = priceOf();
   const balance = await deps.availablePoints?.();
-  const funded = (price: PricedPlan["price"], points: number | null | undefined): boolean =>
-    typeof points === "number" && Number.isSafeInteger(points) && points > 0 && !price.overCap
-    && price.reservePoints <= Math.min(cap, points)
-    && executionBudgetUsd(price.reservePoints) >= maxTotalMicros / 1_000_000;
-  if (!funded(preflight, balance)) return fail("funded_wallet_or_cap");
+  // DT-20261212-r6-followup F-A1/F-A2 (D-0539): the route's 4 money conditions live in src/lib/fundedFit.ts (one copy, shared with the smaller offer below)
+  const funded = (price: PricedPlan["price"], points: number | null | undefined): boolean => fundedFits(price, points, cap, maxTotalMicros);
+  if (!funded(preflight, balance)) {
+    // F-A2 (D-0539): a count the wallet or the cap cannot hold is offered the LARGEST count that fits, as a code-built count question (0 sends, 0 hold); none fits → an honest refusal; never a hand-over
+    const scheduleMicrosFor = (n: number): number | null => {
+      const size = sizeKey ? Math.min(max, Math.max(min, Math.min(SAMPLE_ROWS_REQUESTED, n))) : null;
+      const pages = size === null ? 1 : Math.ceil(n / size);
+      const perCall = fundedCallMicros(selected.endpoint, deps.catalog, size);
+      if (perCall === null || pages > enginePageCapFor(n)) return null;
+      const total = pages * perCall;
+      return Number.isSafeInteger(total) && perCall / 1_000_000 <= AGENT_PLANNING_BUDGET_CAP_USD ? total : null;
+    };
+    const smaller = largestFundedRows({ maxRows: rows - 1, capPoints: cap, balance, settings, scheduleMicros: scheduleMicrosFor });
+    if (!smaller) return { kind: "cannot", detail: "funded_wallet_or_cap", reason_ar: typeof balance === "number" ? FUNDED_NO_FIT_AR : FUNDED_BALANCE_UNREAD_AR, understanding, costUsd: cost.usd };
+    const countAr = toArabicDigits(smaller.rows);
+    const ask: CountAsk = {
+      kind: "company", scope: "companies",
+      question_ar: `الحجز المطلوب لهذا العدد يتجاوز الحد المتاح. نقدر نجهّز حتى ${countAr} بحجز مؤقت ${pointsAr(smaller.price.reservePoints)}. تحب نجهّز العدد ده؟`,
+      options_ar: [`جهّز ${countAr}`], values: [{ companies: smaller.rows, per_company: null }], open: false, over_limit: false, person: null,
+      request_digest: requestDigestOf(input.countRequestText ?? input.request ?? ""), replaces: rows,
+    };
+    return countQuestionResult(ask, understanding, cost.usd);
+  }
 
   let estimate: string | null = null;
   if (filterKey && helpers?.schema && helpers.count && request.filterBindings) {
@@ -1593,10 +1616,13 @@ async function requestedConditionsOf(input: LlmPlannerInput, step: UnderstoodSte
 const deniedKeysOf = (request: FundedRequestDescriptor, keys: Iterable<string>): string[] => [...keys].filter((key) => !sendableFilter(request, key));
 
 /** D-0327 Rule 2: a number in the customer's words (shared digit normalizer) other than ONE occurrence of the structured count. Numbers only: no words are read, no bounds are kept. */
-function numbersBeyondCount(said: ReadonlyArray<string>, total: number | null): boolean {
+function numbersBeyondCount(said: ReadonlyArray<string>, total: number | null, replaced?: number): boolean {
   const numbers = said.flatMap((text) => (normalizeDigits(text).match(/\d+/g) ?? []).map(Number));
   const at = typeof total === "number" && Number.isSafeInteger(total) && total > 0 ? numbers.indexOf(total) : -1;
   if (at >= 0) numbers.splice(at, 1);
+  // F-A2 (D-0539): the count the customer wrote, replaced by the smaller funded offer they confirmed, is explained (one occurrence)
+  const was = replaced !== undefined && Number.isSafeInteger(replaced) && replaced > 0 ? numbers.indexOf(replaced) : -1;
+  if (was >= 0) numbers.splice(was, 1);
   return numbers.length > 0;
 }
 

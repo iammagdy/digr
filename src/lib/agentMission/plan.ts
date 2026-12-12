@@ -1185,11 +1185,11 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const stepAsks = perParentAsks.filter((q) => !topTitles.some((t) => ownTitleWords(t).some((w) => sameNounStem(w, q.noun!))));
   const missingAsks = unservedPerParentAsks(stepAsks, priced.filter((s) => s.parent_key !== null).map((s) => s.title_ar));
   const unserved: UnservedStep[] = [];
+  const confirmedParts = lookup.confirmedUnavailable ?? [];
+  const usedParts = new Set<number>();
   if (missingAsks.length > 0) {
     const given = Array.isArray(input.unserved_steps) ? input.unserved_steps : [];
     const parentNoun = itemNounOf(topTitles[0] ?? "").singular;
-    const confirmedParts = lookup.confirmedUnavailable ?? [];
-    const usedParts = new Set<number>();
     missingAsks.forEach((q, i) => {
       const what = `${q.noun} لكل ${parentNoun}`;
       const g = isRecord(given[i]) ? given[i] : null;
@@ -1243,6 +1243,13 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
       else unserved.push({ what_ar: what, reason_ar: reason.text });
     });
   }
+  // DT-20261212-r6-followup (Case B): an independent unavailable part that matches no missing per-parent ask is still shown on the card (tagged unavailable, no stage, no price); the generic fallback label waives nothing.
+  confirmedParts.forEach((p, k) => {
+    const what = p.what_ar.trim();
+    if (usedParts.has(k) || !what || what === "جزء من طلبك") return;
+    if (unserved.some((u) => u.what_ar === p.what_ar)) return;
+    unserved.push({ what_ar: p.what_ar, reason_ar: p.reason_ar, unavailable: true });
+  });
   // the customer asked for work e-mails or phones: the plan needs a contact stage (a contact source, or a column of verified contact values), or one honest sentence saying why it cannot
   const notes: string[] = [];
   // what was asked: the customer's words as read so far, AND the person contacts the planner's required answer names (DT-20261118-08: a wording code does not read is never a reason to drop them)
