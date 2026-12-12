@@ -273,11 +273,16 @@ export function discoverCapabilities(need: ResearchNeed, registry: CapabilityReg
     return { ...base, status, stages: out, unsupported, limitations, messageAr, alternativeAr: `نقدر نجمع لك ${kept.join(" و")} بدون هذا الجزء. هل يناسبك هذا النطاق، أم تحب توضّح الجزء الآخر بطريقة تانية؟` };
   }
   const missingLabels = [...new Set(missing.map((u) => operationLabelAr(u.operation, stages.find((s) => s.key === u.stageKey)?.platform ?? null)))];
-  const why = missing.every((u) => u.reason === "not_verified") ? "المصادر التي تقدّمها لم نتحقق بعد من جودتها وتكلفتها، ولن نَعِد بها قبل التحقق" : missing.every((u) => u.reason === "provider_unavailable") ? "المصدر الذي يقدّمها غير متاح الآن" : missing.every((u) => u.reason === "not_permitted") ? "المصادر التي تقدّمها غير مسموح بها لحسابك" : "لا يوجد مصدر متاح يقدّمها بالبيانات المطلوبة";
+  const why = whyUnsupportedAr(missing.map((u) => u.reason));
   const messageAr = `لا نقدر حاليًا على جمع: ${missingLabels.join("، ")}، لأن ${why}.`;
   const kept = out.filter((s) => s.selected).map((s) => operationLabelAr(s.stage.operation, s.stage.platform));
   const alternativeAr = status === "partial" && kept.length > 0 ? `نقدر نجمع لك ${[...new Set(kept)].join(" و")} بدون الجزء غير المتاح. هل يناسبك هذا النطاق؟` : need.kind === "social" ? "نقدر نجمع بيانات عامة مشابهة من صفحات الويب العامة أو من منصة أخرى من المنصات المتاحة. أي بديل يناسبك؟" : "نقدر نبحث في صفحات الويب العامة عن نفس الموضوع. هل يناسبك ذلك؟";
   return { ...base, status, stages: out, unsupported, limitations, messageAr, alternativeAr };
+}
+
+/** Why the missing stages are missing, for the customer (one clause, no number): the same sentence for the reduced-scope question and for a child item told on the card as not added (D-0550). */
+export function whyUnsupportedAr(reasons: ReadonlyArray<UnsupportedReason>): string {
+  return reasons.every((r) => r === "not_verified") ? "المصادر التي تقدّمها لم نتحقق بعد من جودتها وتكلفتها، ولن نَعِد بها قبل التحقق" : reasons.every((r) => r === "provider_unavailable") ? "المصدر الذي يقدّمها غير متاح الآن" : reasons.every((r) => r === "not_permitted") ? "المصادر التي تقدّمها غير مسموح بها لحسابك" : "لا يوجد مصدر متاح يقدّمها بالبيانات المطلوبة";
 }
 
 /** Said when the model understood a goal no data operation serves: honest, and followed by what can be collected now. */
