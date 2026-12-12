@@ -47,11 +47,13 @@ describe("DT-20261208-crawl4ai-fix: data-driven endpoint holds (F3 hold, release
     }
   });
 
-  it("6) the wallet estimates are byte-identical to origin/main; price_sync.json changed only its revision (2 -> 3 -> 4, DT-20261212-r6-oldpath)", () => {
+  it("6) the wallet estimates are byte-identical to origin/main; price_sync.json changed only its revision (2 -> 3 -> 4, DT-20261212-r6-oldpath -> 5, DT-20261212-catalog-cost-drift)", () => {
     const sha = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
     expect(sha("data/treg/wallet_estimate_costs.json")).toBe("54fe168a3258df5096310e827af53b2fa60a395f74d034d1f983ce70667fea6c");
     const sync = readFileSync("data/treg/price_sync.json", "utf8");
-    expect(createHash("sha256").update(sync.replace('"revision": 4', '"revision": 2')).digest("hex")).toBe("210192fae6574b411caa187ebd6e3efc993a4ba1cb33663403a8baeed7ea936b");
+    // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5; the same hash proves every entry is byte-identical, only the revision value moved
+    expect(sync.match(/"revision": (\d+)/)?.[1]).toBe("5");
+    expect(createHash("sha256").update(sync.replace('"revision": 5', '"revision": 2')).digest("hex")).toBe("210192fae6574b411caa187ebd6e3efc993a4ba1cb33663403a8baeed7ea936b");
   });
 
   it("7) the policy generator holds nothing, and does not stop, when the holds file is missing (#796 review P2)", async () => {

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { approveMission, settleMission } from "../src/lib/agentMission/lifecycle";
-import { planEndpointIds, planNeedsRequote, planUsesWithdrawnEndpoint } from "../src/lib/agentMission/catalogPriceGuard";
+import { planEndpointIds, planNeedsRequote, planUsesWithdrawnEndpoint, priceChangedSince } from "../src/lib/agentMission/catalogPriceGuard";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { buildCapabilityRegistry, discoverCapabilities, researchNeedOf } from "../src/lib/agentMission/capabilities";
-import { CATALOG_PRICE_REV, isSellable, loadTregCatalog } from "../src/lib/treg/catalog";
+import { CATALOG_PRICE_REV, isSellable, loadTregCatalog, PINNED_PRICE_IDS, SYNCED_PRICE_IDS } from "../src/lib/treg/catalog";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 
 /**
@@ -14,7 +14,10 @@ import { fakeMoneyClient } from "./helpers/agentMoney";
 vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempted"); });
 
 const catalog = loadTregCatalog();
-const LIVE = "tomba.companies.search.reveal"; // a live, sellable companies source (unchanged by the withdrawal)
+// DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): tomba.companies.search.reveal is CORRECTED in revision 5 (D-0555), so an older card on it is re-quoted and it can no longer stand in for an unchanged live source.
+// The counters use a live company search that no revision ever touched, with the SAME measured cost (its own catalog price, $0.00894 a record), so every pinned price below is unchanged.
+const LIVE = "openmart.companies.search"; // a live, sellable companies source, unchanged by the withdrawal and by every price revision
+const CORRECTED = "tomba.companies.search.reveal"; // live, but its price was corrected in revision 5
 const WITHDRAWN = "companyenrich.companies.similar"; // withdrawn by price_sync.json (TREG rejects its stored v1 inputs)
 const WITHDRAWN_FINDER = "companyenrich.people.email.bulk.start"; // withdrawn (retired at TREG)
 const PLAN_CHANGED_AR = "تغيّر سعر الخطة عن المخزّن؛ أعد التخطيط.";
@@ -37,8 +40,9 @@ const noMoneyMoved = (m: ReturnType<typeof fakeMoneyClient>) => {
 describe("stale cards that still depend on a withdrawn endpoint", () => {
   it("the fixture ids are what they claim: LIVE sellable, the two withdrawn ids withdrawn, revision unchanged", () => {
     expect(isSellable(LIVE, catalog)).toBe(true);
+    expect([PINNED_PRICE_IDS.has(LIVE), SYNCED_PRICE_IDS.has(LIVE), priceChangedSince(catalog).has(LIVE)]).toEqual([false, false, false]);
     for (const id of [WITHDRAWN, WITHDRAWN_FINDER]) { expect(isSellable(id, catalog), id).toBe(false); expect(catalog.withdrawnIds?.has(id), id).toBe(true); }
-    expect(CATALOG_PRICE_REV).toBe(4); // the withdrawals bumped nothing; revision 3 is the later web.crawl correction (DT-20261208-crawl4ai-fix), revision 4 the sixtyfour credit (DT-20261212-r6-oldpath)
+    expect(CATALOG_PRICE_REV).toBe(5); // the withdrawals bumped nothing; revision 3 is the later web.crawl correction (DT-20261208-crawl4ai-fix), revision 4 the sixtyfour credit (DT-20261212-r6-oldpath), revision 5 the declared corrections (DT-20261212-catalog-cost-drift)
   });
 
   it("F1 a mixed stale card (live + withdrawn stage) → plan_changed before any quote or reserve: 0 held, 0 charged, the existing re-plan message", async () => {
@@ -86,6 +90,17 @@ describe("stale cards that still depend on a withdrawn endpoint", () => {
     await m.client.rpc("claim_job_chunk", { p_job_id: job.id, p_expected_step: 0, p_lease_seconds: 30 });
     expect(await settleMission(m.client, { jobId: job.id, deliveredUnits: 10, unitPricePoints: job.unit_price, reservedPoints: job.reserved_credits, costUsd: 0, resultPath: "output.xlsx" }))
       .toMatchObject({ ok: true, kind: "settled", chargedPoints: 564, releasedPoints: 84 });
+  });
+
+  it.each([1, 2, 4])("a revision-%i live-only card on the CORRECTED tomba source is re-quoted: plan_changed before any quote, hold or reserve", async (revision) => {
+    expect(isSellable(CORRECTED, catalog)).toBe(true);
+    expect(priceChangedSince(catalog).get(CORRECTED)).toBe(5);
+    const m = fakeMoneyClient();
+    const stale = card([stage("companies", CORRECTED, 10, 0.00894)], revision);
+    expect(planUsesWithdrawnEndpoint(stale)).toBe(false);
+    expect(planNeedsRequote(stale)).toBe(true);
+    expect(await approveMission(m.client, mission(stale))).toEqual({ ok: false, code: "plan_changed", messageAr: PLAN_CHANGED_AR });
+    noMoneyMoved(m);
   });
 
   it("F4 COUNTER a fresh card planned after the withdrawal (current revision, live ids only) approves unaffected", async () => {

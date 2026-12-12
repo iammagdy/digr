@@ -4,7 +4,7 @@ import { LEGACY_GLOBAL_PRICE_REV, planNeedsRequote, priceChangedSince } from "..
 import { stagePriceInputs, type PricedPlan, type PricedStage } from "../src/lib/agentMission/plan";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { unitCost } from "../src/lib/modelPlanner/pricing";
-import { CATALOG_PRICE_REV, DECLARED_PRICE_CORRECTIONS, loadTregCatalog } from "../src/lib/treg/catalog";
+import { CATALOG_PRICE_REV, DECLARED_PRICE_CORRECTIONS, loadTregCatalog, PINNED_PRICE_IDS, SYNCED_PRICE_IDS } from "../src/lib/treg/catalog";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 
 /**
@@ -15,7 +15,10 @@ vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempte
 
 const catalog = loadTregCatalog();
 const CRAWL = "crawl4ai.web.crawl";
-const LIVE = "tomba.companies.search.reveal"; // unchanged by revision 4
+// DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): revision 5 corrects the tomba reveal source, so it is no longer an unchanged stage. LIVE is an endpoint that NO revision changed (not withdrawn, not pinned,
+// not synced, not in priceChangedSince) at the same measured cost ($0.00894 a row), so every stored price below is the same number; CORRECTED keeps the tomba case and proves it is re-quoted now.
+const LIVE = "openmart.companies.search"; // unchanged by every revision
+const CORRECTED = "tomba.companies.search.reveal"; // corrected in revision 5
 const VERIFY = "sixtyfour.people.email.verify"; // corrected in revision 4 (0.024 -> 0.03)
 const PLAN_CHANGED_AR = "تغيّر سعر الخطة عن المخزّن؛ أعد التخطيط.";
 const since = priceChangedSince(catalog);
@@ -65,7 +68,18 @@ describe("P0-2: a card whose dependency changed in revision 4 is re-quoted, what
     expect(await approveMission(fakeMoneyClient().client, mission(fresh))).toMatchObject({ ok: true, reservePoints: fresh.price.reservePoints });
   });
   it("COUNTER: the same revision-3 card with an unchanged verifier is not re-quoted", () => {
+    expect([catalog.byId.has(LIVE), PINNED_PRICE_IDS.has(LIVE), SYNCED_PRICE_IDS.has(LIVE), since.has(LIVE)]).toEqual([true, false, false, false]);
     expect(planNeedsRequote(card([stage("people", LIVE, 10, 0.00894)], 3, [verifierStep(UNCHANGED_VERIFY, 0.01)]))).toBe(false);
+  });
+  it("the same revision-3 and revision-4 card on the CORRECTED tomba source (revision 5) is re-quoted before any money call", async () => {
+    expect(since.get(CORRECTED)).toBe(5);
+    for (const rev of [3, 4]) {
+      const stale = card([stage("people", CORRECTED, 10, 0.00894)], rev, [verifierStep(UNCHANGED_VERIFY, 0.01)]);
+      expect(planNeedsRequote(stale), `rev ${rev}`).toBe(true);
+      const m = fakeMoneyClient();
+      expect(await approveMission(m.client, mission(stale))).toEqual({ ok: false, code: "plan_changed", messageAr: PLAN_CHANGED_AR });
+      expect(m.calls).toEqual([]);
+    }
   });
 });
 
@@ -85,7 +99,10 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
   });
   it("a revision-3 card whose verifier is the routed verifier is re-quoted; every direct row outside the 12 corrections is not in the set", () => {
     expect(planNeedsRequote(card([stage("people", LIVE, 10, 0.00894)], 3, [verifierStep("treg.people.email.verify", 0.024)]))).toBe(true);
-    const directInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind !== "routed");
-    expect(directInSet.sort()).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => c.id).sort());
+    // D-0563: the set is cumulative (revision 5 adds its own corrections); this historical check is scoped to the ids revision 4 changed, and the revision-5 ids are exactly revision 5's corrections
+    const directSince = (rev: number) => [...since.entries()].filter(([id, r]) => r === rev && catalog.byId.get(id)?.kind !== "routed").map(([id]) => id).sort();
+    expect(directSince(4)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => c.id).sort());
+    expect(directSince(5)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 5).map((c) => c.id).sort());
+    expect([...since.values()].every((r) => r === 4 || r === 5)).toBe(true);
   });
 });
