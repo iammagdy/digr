@@ -39,6 +39,7 @@ vi.mock("../src/lib/agentMission/overLimit", async (orig) => {
 });
 
 import { isSplitBasket, shapeOf, SPLIT_BASKET_END_AR } from "../src/lib/agentMission/basketShape";
+import { itemSettlementOf, refusesBasket } from "../src/lib/agentMission/itemSettlement";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { stagePriceInputs, type PricedPlan } from "../src/lib/agentMission/plan";
 import { planStageWeights, weightedSettlementCharge } from "../src/lib/agentMission/stageWeights";
@@ -67,7 +68,9 @@ const stage = (key: string, parent: string | null, rows: number, usd: number, ex
   key, parent_key: parent, title_ar: key === "places" ? "الأماكن" : key === "reviews" ? "التقييمات" : key === "comments" ? "التعليقات" : key === "replies" ? "الردود" : "الأخبار",
   endpoint_id: `synthetic.${key}`, planned_rows: rows, expected_rows: rows, measured_cost_per_row_usd: usd, deliver: true, yield_share: 1, review_share: 0, columns: [{ key: "text", title_ar: "النص" }], sample_rows: [], ...extra,
 }) as any;
-const priced = (stages: any[], extra: Record<string, unknown> = {}): PricedPlan => ({ summary_ar: "خطة تجريبية.", stages, price: priceMissionByCode(stagePriceInputs(stages)), ...extra }) as PricedPlan;
+// DT-20261212-iran-split-p0 A (HoCR P1-1): the historical BASKET price (the item keys stripped from the inputs), so the stored plans stay basket-priced as on main
+const basketInputs = (stages: any[]) => stagePriceInputs(stages).map(({ itemKey: _i, parentKey: _p, stageKey: _s, ...rest }: any) => rest);
+const priced = (stages: any[], extra: Record<string, unknown> = {}): PricedPlan => ({ summary_ar: "خطة تجريبية.", stages, price: priceMissionByCode(basketInputs(stages)), ...extra }) as PricedPlan;
 const hocrStages = () => [stage("places", null, 100, 0.0195), stage("reviews", "places", 500, 0.0000195), stage("news", null, 100, 0.0195)];
 const hocrPlan = () => priced(hocrStages());
 const placesReviews = () => priced(hocrStages().slice(0, 2));
@@ -185,12 +188,26 @@ describe("the web writers and the customer's approval", () => {
     expect(w.read).toContain("credit_ledger");
     expect(r.error).not.toBe("تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث.");
   });
-  it("HoCR's edit repro: comments (replies off) + news; turning the replies back on is refused (409); the row is unchanged, no plan event, 0 RPC", async () => {
+  it("HoCR's edit repro: comments (replies off) + news; turning the replies back on is saved as an ITEM-SETTLED card (DT-20261212-iran-split-p0 A, D-0570): two items, a proven contract, priced exactly as a fresh card of the same trees (D4), 0 RPC", async () => {
     const replies = stage("replies", "comments", 40, 0.0000195, { replies_of: "comments" });
     const plan = priced([stage("comments", null, 20, 0.0195), stage("news", null, 30, 0.0195)], { replies_off: replies, replies_status: "off" });
     const w = webWorld(plan);
-    const before = JSON.stringify(w.db.rows("missions")[0]);
     const r: any = await editPlanForCustomer(w.client, { id: "msn_web0001", userId: USER_ID, edits: { stages: [{ key: "comments", replies: true }] } });
+    expect(r).toMatchObject({ ok: true, status: "plan_ready" });
+    const saved = w.db.rows("missions")[0].plan as PricedPlan;
+    expect(saved.price.items).toHaveLength(2);
+    expect(itemSettlementOf(saved)).not.toBeNull();
+    expect(refusesBasket(saved)).toBe(false);
+    const fresh = priceMissionByCode(stagePriceInputs(saved.stages, saved.contact_steps));
+    expect({ items: saved.price.items, max: saved.price.maxChargePoints, hold: saved.price.reservePoints }).toEqual({ items: fresh.items, max: fresh.maxChargePoints, hold: fresh.reservePoints });
+    expect(w.money.calls).toEqual([]);
+  });
+  it("counter (DT-20261212-iran-split-p0 A): an estimated-people multi-item card (still fenced) edited is refused (409); the row is unchanged, no plan event, 0 RPC", async () => {
+    const plan = priced([stage("companies", null, 10, 0.0195), stage("people", "companies", 30, 0.0195, { estimated: true, contact_kind: "people", rows_estimated: true }), stage("news", null, 10, 0.0195)]);
+    expect(refusesBasket(plan)).toBe(true);
+    const w = webWorld(plan);
+    const before = JSON.stringify(w.db.rows("missions")[0]);
+    const r: any = await editPlanForCustomer(w.client, { id: "msn_web0001", userId: USER_ID, edits: { stages: [{ key: "news", columns: ["text"] }] } });
     expect(r).toMatchObject({ ok: false, status: 409, error: "تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث." });
     expect(JSON.stringify(w.db.rows("missions")[0])).toBe(before);
     expect(w.db.rows("mission_events")).toEqual([]);
