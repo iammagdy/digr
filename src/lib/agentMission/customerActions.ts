@@ -284,7 +284,11 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan): P
   const candidate = root
     ? { kind: "count" as const, count: root.planned_rows, plan, countAr: countAr(root.planned_rows, itemNounOf(root.title_ar)) }
     : affordableVersionOf(plan, limit);
-  if (!candidate) return { view: { ...info, limitedBy, mode: limitedBy === "wallet" ? "top_up" : "edit" }, limit };   // F5 (r2): topping up is the way out; cap-limited stays edit
+  if (!candidate) {
+    const fitsCap = (!price.overCap && price.reservePoints <= capPoints) || Boolean(affordableVersionOf(plan, capPoints));
+    const canTopUp = limitedBy === "wallet" && fitsCap;
+    return { view: { ...info, limitedBy: canTopUp ? "wallet" : "cap", mode: canTopUp ? "top_up" : "edit" }, limit };
+  }
   return {
     view: {
       ...info, limitedBy, mode: "offer",

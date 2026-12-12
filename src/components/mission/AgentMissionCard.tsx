@@ -206,7 +206,6 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
       || (action === "smaller" && (editingBlocked || !affordability?.offer))) return;
     const approvalVersion = action === "edit_plan" && versionOverride ? versionOverride : currentVersion;
     const offer = affordability?.offer;
-  const zeroMatch = affordability?.zeroMatch === true;   // PR-3: a stored zero-match plan: no price, no hold, no approve; only «start again» and cancel
     acting.current = true;
     // ROUND 27 (item 2): the field SHOWS Arabic-Indic digits; an answer that is only a number is SENT as a plain number (Latin, Arabic-Indic or Persian typed alike)
     const shownText = text;
@@ -527,7 +526,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
             <button className={BTN_PLAIN} type="button" disabled={busy} onClick={() => onAct("cancel")} data-testid="agent-cancel">ألغِ المهمة</button></>
           ) : affordability?.mode === "top_up" ? (
             <><p>رصيدك الحالي لا يكفي لحجز حتى أصغر نسخة من هذه الخطة؛ اشحن رصيدك لتنفيذها أو عدّل الطلب.</p>
-            <a className={BTN_PRIMARY} href="/dashboard/topup" data-testid="agent-topup">اشحن رصيدك</a>
+            <a className={`${BTN_PRIMARY} inline-flex items-center justify-center no-underline`} href="/dashboard/topup" data-testid="agent-topup">اشحن رصيدك</a>
             <button className={BTN_PLAIN} type="button" disabled={busy || affordabilityBlocked} onClick={() => onAct("retype")} data-testid="agent-edit">عدّل الطلب</button>
             <button className={BTN_PLAIN} type="button" disabled={busy} onClick={() => onAct("cancel")} data-testid="agent-cancel">ألغِ المهمة</button></>
           ) : affordability?.mode === "unavailable" ? (

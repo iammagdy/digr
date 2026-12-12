@@ -133,4 +133,27 @@ describe("DT-20261212 Bushehr PR-3: zero-match card + F5 top_up", () => {
     expect(html).toContain('data-testid="agent-edit"');
     expect(html).toContain('data-testid="agent-cancel"');
   });
+
+  it("HoCR-828-G2 P1: cap 11 + wallet 10 (no version fits cap) returns mode:edit, limitedBy:cap, no topup link, zero money calls", async () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", "11");
+    const plan = withMatch();
+    expect(affordableVersionOf(plan, 11)).toBeNull();
+    const w = world(plan, 10);
+    const r: any = await loadCustomerMission(w.client, { id: "msn_bsh_pr3", userId: USER_ID });
+    expect(r.view.affordability).toMatchObject({ mode: "edit", limitedBy: "cap" });
+    expect(w.money.calls).toEqual([]);
+    const html = renderCard(r.view);
+    expect(html).not.toContain('href="/dashboard/topup"');
+    expect(html).not.toContain("اشحن رصيدك");
+  });
+
+  it("HoCR-828-G2 P1 control: cap 11 + wallet 10,000 returns mode:edit, limitedBy:cap", async () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", "11");
+    const plan = withMatch();
+    expect(affordableVersionOf(plan, 11)).toBeNull();
+    const w = world(plan, 10_000);
+    const r: any = await loadCustomerMission(w.client, { id: "msn_bsh_pr3", userId: USER_ID });
+    expect(r.view.affordability).toMatchObject({ mode: "edit", limitedBy: "cap" });
+    expect(w.money.calls).toEqual([]);
+  });
 });
