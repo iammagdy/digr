@@ -364,6 +364,51 @@ describe("D-0528 pin: a non-job sync and a non-job async endpoint keep base's es
     expect({ ok: r.ok, calls: sent.length, header: sent.map((s) => Number(s.routeMaxCostUsd)), wire: sent.map((s) => s.params), reserved: rec.rows.map((x) => x.reservedUsd), committed: rec.rows.map((x) => x.committedUsd), refused: (r as { refused?: string }).refused ?? null })
       .toEqual({ ok: c.ok, calls: c.calls, header: c.header, wire: c.calls ? [c.params] : [], reserved: c.reserved, committed: c.committed, refused: c.refused });
   });
+  const T7_NON_JOB: Array<{ kind: string; id: string; params: Record<string, unknown>; data: unknown; booked: number; reserved: number; digest: Record<string, unknown> }> = [
+    {
+      kind: "sync",
+      id: "crawl4ai.web.search",
+      params: { q: "x" },
+      data: { results: [{ url: "https://x.example", title: "x" }] },
+      booked: 0.00015,
+      reserved: 0.05,
+      digest: { q: "x", __params_sig: "a69fbbcf7209c6f659a75067c9fa0303" },
+    },
+    {
+      kind: "async non-job-only",
+      id: "dataforseo.x.serp-google-jobs-task-post",
+      params: { keyword: "data engineer", location_code: 2818, language_code: "ar" },
+      data: { tasks: [{ id: "t1", status_code: 20100, result: null }] },
+      booked: 0.00015,
+      reserved: 0.05,
+      digest: { keyword: "data engineer", location_code: 2818, language_code: "ar", __params_sig: "b8dbc77bccd8e59c4c722172cdca6c87" },
+    },
+    {
+      kind: "ordinary listing",
+      id: "dataforseo.x.serp-google-maps-live-advanced",
+      params: { keyword: "coffee", location_code: 2840, language_code: "en" },
+      data: { tasks: [{ result: [{ items: [{ title: "Cafe", place_id: "p1" }] }] }] },
+      booked: 0.00015,
+      reserved: 0.05,
+      digest: { keyword: "coffee", location_code: 2840, language_code: "en", __params_sig: "7b5530f047c6820a0082a9110b7d66e6" },
+    },
+  ];
+  it.each(T7_NON_JOB)("T7 $kind ($id): call-row params deep-equal base (no cost_basis), same amounts, no treg_job_charge log", async (c) => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const w = world({ polls: [] });
+      w.treg.call.mockImplementation(async () => ({ ok: true, httpStatus: 200, tregCallId: "t", costMicro: 150, latencyMs: 1, data: c.data, isRouteMaxCost: false, isPlatformBalanceLow: false }));
+      const r = await w.gateway.tregCall({ endpoint_id: c.id, params: c.params });
+      expect(r.ok).toBe(true);
+      const l = await ledgers(w);
+      expect(l.calls).toHaveLength(1);
+      expect(Object.keys(l.calls[0].params_digest)).not.toContain("cost_basis");
+      expect(l.calls[0].params_digest).toStrictEqual(c.digest);
+      expect({ budget: l.budget, committed: l.committed, reserved: w.rec.rows.map((x) => x.reservedUsd), callRows: l.callRows })
+        .toStrictEqual({ budget: c.booked, committed: [c.booked], reserved: [c.reserved], callRows: [c.booked] });
+      expect(log.mock.calls.some((a) => String(a[0]).includes("treg_job_charge"))).toBe(false);
+    } finally { log.mockRestore(); }
+  });
 });
 
 
