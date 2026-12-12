@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
+import { customerMissionView } from "../src/lib/agentMission/customerView";
+import { publicPlanOf } from "../src/lib/agentMission/overLimit";
+import { COSMETICS_PLAN, OPEN_ID } from "../evals/customer-journey/runner";
 import { createFakeDriver, type FakeStep } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { RECOVERY_CHOICE_PATH } from "../agent/src/companyPeopleRecovery";
@@ -313,5 +319,51 @@ describe("EX-1 P0-3: a card that drops an understood item is never published, wi
       { key: "news", title_ar: "أخبار الذكاء الاصطناعي", endpoint_id: NEWS_EP, expected_rows: 20, parent_key: null, deliver: true, columns: [{ key: "title", title_ar: "العنوان" }, { key: "url", title_ar: "الرابط" }, { key: "source", title_ar: "المصدر" }, { key: "date", title_ar: "التاريخ" }], measured_by: [callIds(r)[1]], yield_from: lastOutputId(r), relevance: { subject_ar: "الذكاء الاصطناعي", terms: ["AI"], context_terms: ["news", "models"], exclude_terms: [], text_columns: ["title"], full_name_is_enough: true } },
     ] }) };
     asksItems(await go([...sample, ...newsSample, shortNews], { flag: true, id: "msn_ex1_probe_b2" }));
+  });
+});
+
+describe("§3c-7 customer card: caveats render on the card face, unfolded, with 0-caveat counter-case", () => {
+  const basePublic = publicPlanOf(JSON.parse(JSON.stringify(COSMETICS_PLAN)));
+  const renderCard = (notes: string[]) => {
+    const planPublic = { ...basePublic, notes_ar: notes };
+    const view = customerMissionView({
+      mission: {
+        id: OPEN_ID,
+        status: "plan_ready",
+        question_ar: null,
+        plan_public: planPublic,
+        reserved_points: 374,
+        unit_price_points: 10.144063,
+        delivered_units: null,
+        charged_points: null,
+        summary_ar: null,
+        files: null,
+        created_at: new Date().toISOString(),
+      } as any,
+      events: [],
+      queue: null,
+      now: Date.now(),
+    });
+    return renderToStaticMarkup(createElement(AgentMissionCardBody, { view, isGuest: false }));
+  };
+
+  it("renders short-item caveats on the card face (not in FoldRow/<details>) while agent-details stays folded", () => {
+    const notes = [
+      "أخبار الذكاء الاصطناعي: المتاح ٢٠ فقط من أصل ٥٠.",
+      "وافق على العدد المتاح، أو اضغط «عدّل الطلب».",
+    ];
+    const html = renderCard(notes);
+    expect(html).toContain('<div data-testid="agent-caveats"');
+    expect(html).not.toContain('<details data-testid="agent-caveats"');
+    expect(html).toContain('data-testid="agent-notes"');
+    expect(html).toContain("أخبار الذكاء الاصطناعي: المتاح ٢٠ فقط من أصل ٥٠. وافق على العدد المتاح، أو اضغط «عدّل الطلب».");
+    expect(html).toContain('<details data-testid="agent-details"');
+    expect(html).not.toMatch(/<details data-testid="agent-details"[^>]*\bopen\b/);
+  });
+
+  it("counter-case: a card with 0 caveats renders nothing extra", () => {
+    const html = renderCard([]);
+    expect(html).not.toContain('data-testid="agent-caveats"');
+    expect(html).not.toContain('data-testid="agent-notes"');
   });
 });

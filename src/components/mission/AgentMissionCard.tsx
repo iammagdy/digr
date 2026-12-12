@@ -582,11 +582,15 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       {planShown && v.edit && editing ? <PlanEditor edit={v.edit} busy={busy} pendingAction={pendingAction} onSave={(edits, version) => onAct("edit_plan", undefined, edits, version as ApprovalVersion | undefined)} onPreviewPaid={onPreviewPaid} onCancel={() => onEditing(false)} onRetype={() => onAct("retype")} /> : null}
       {planShown && isGuest ? <p className="m-0 text-[12px] font-light leading-[1.8] text-mut" data-testid="agent-guest-note">بعد التسجيل تُنقل محادثتك لحسابك؛ اكتب «موافق» فيها ثم اضغط «اعتمد».</p> : null}
 
-      {/* BELOW THE BUTTONS, FOLDED: the caveat (what the customer should know before approving) and the plan's details */}
+      {/* BELOW THE BUTTONS: the caveat on the card face (readable before approval with no tap) and the folded plan details */}
       {planShown && !approving && caveats.length > 0 ? (
-        <FoldRow testId="agent-caveats" label="ملاحظة قبل ما تعتمد" badge={<CountBadge n={toArabicDigits(caveats.length)} />}>
-          <p className="m-0 text-[13px] leading-[1.9] text-ink2" data-testid="agent-notes">{caveats.join(" ")}</p>
-        </FoldRow>
+        <div data-testid="agent-caveats" className="flex min-w-0 flex-col gap-1 border-t border-ln pt-2.5">
+          <div className="flex items-center gap-2 text-[13.5px] font-semibold text-ink">
+            <CountBadge n={toArabicDigits(caveats.length)} />
+            <span>ملاحظة قبل ما تعتمد</span>
+          </div>
+          <p className="m-0 min-w-0 break-words text-[13px] leading-[1.9] text-ink2" data-testid="agent-notes">{caveats.join(" ")}</p>
+        </div>
       ) : null}
       {planShown && !approving && hasDetails ? (
         <FoldRow testId="agent-details" label="تفاصيل الخطة: الأعمدة وعينة من النتيجة">

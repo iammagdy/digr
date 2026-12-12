@@ -15,7 +15,7 @@ import { buildTools, GIVE_UP_REFUSALS_MAX, newRunState, type ToolContext } from 
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { paramsSignature } from "../agent/src/gateway";
 import { createFakeDriver } from "../agent/src/fakeDriver";
-import { runPlanning } from "../agent/src/runMission";
+import { runPlanning, UNDERSTOOD_ITEMS_PATH } from "../agent/src/runMission";
 import { RECOVERY_CHOICE_PATH } from "../agent/src/companyPeopleRecovery";
 import { loadSystemPrompt } from "../agent/src/prompt";
 import { fakeRecorder, NOT_ADMIN, USER_ID } from "./helpers/agentHarness";
@@ -320,6 +320,7 @@ describe("Task 3 — runMission sets ctx.disclosedUnavailable on both recovery e
     });
     store.missions.set(m.id, m);
     await store.putFile(m.id, LLM_PLANNER_STATE_FILE, JSON.stringify({ asked: [], disclosedUnavailable: checked }), "application/json");
+    await store.putFile(m.id, UNDERSTOOD_ITEMS_PATH, JSON.stringify({ version: 2, items: [] }), "application/json");
     const options = [{ label: "توصيل الشركات الموجودة الآن", kind: "deliver" as const, callId: "call_0001", noteAr: "شركات مقاولات." }];
     await store.putFile(m.id, RECOVERY_CHOICE_PATH, JSON.stringify({
       version: 1,
@@ -348,6 +349,57 @@ describe("Task 3 — runMission sets ctx.disclosedUnavailable on both recovery e
     }, m);
 
     expect(seenDisclosed).toEqual(checked);
+  });
+
+  it("runMission.ts:1059 (pickedCtx counter-case): missing UNDERSTOOD_ITEMS_PATH fails closed with endItemsUnserved, 0 held, no plan_ready", async () => {
+    const store = createMemoryStore();
+    const money = fakeMoneyClient();
+    const rec = fakeRecorder();
+    const m = newMission({
+      id: "msn_rec_picked_no_items",
+      user_id: USER_ID,
+      status: "planning",
+      request_text: "عايز ٥ شركات مقاولات وأرقام المالكين",
+      answer_text: "توصيل الشركات الموجودة الآن",
+    });
+    store.missions.set(m.id, m);
+    await store.putFile(m.id, LLM_PLANNER_STATE_FILE, JSON.stringify({ asked: [], disclosedUnavailable: checked }), "application/json");
+    const options = [{ label: "توصيل الشركات الموجودة الآن", kind: "deliver" as const, callId: "call_0001", noteAr: "شركات مقاولات." }];
+    await store.putFile(m.id, RECOVERY_CHOICE_PATH, JSON.stringify({
+      version: 1,
+      question: "اختر",
+      digest: paramsSignature({ question: "اختر", options: options.map((o) => [o.label, o.kind, o.callId ?? ""]) }),
+      options,
+    }), "application/json");
+
+    let seenDisclosed: unknown;
+    const logs: string[] = [];
+    inject.recovery = async (_real, ctx: unknown) => {
+      seenDisclosed = (ctx as ToolContext).disclosedUnavailable;
+      return { kind: "none" };
+    };
+
+    await runPlanning({
+      store,
+      client: money.client,
+      catalog,
+      driver: createFakeDriver([]),
+      recorder: rec.recorder,
+      commit: rec.commit,
+      call: async () => { throw new Error("no call expected"); },
+      models: { planning: "claude-haiku-5-5", execution: "claude-haiku-5-5" },
+      resolveAccess: async () => NOT_ADMIN,
+      notify: async () => undefined,
+      log: (s) => logs.push(s),
+    }, m);
+
+    const saved = store.missions.get(m.id)!;
+    expect(seenDisclosed).toBeUndefined();
+    expect(saved.status).not.toBe("plan_ready");
+    expect(saved.plan).toBeNull();
+    expect(logs.some((l) => l.startsWith("items_coverage_unreadable msn_rec_picked_no_items missing"))).toBe(true);
+    expect(money.calls).toEqual([]);
+    expect(store.events.some((e) => e.mission_id === m.id && (e.kind === "plan" || (e.kind as string) === "plan_ready"))).toBe(false);
   });
 
   it("runMission.ts:1578 (shouldRecoverSdkStop): passes r.disclosed_unavailable into recoverCompanyPeoplePlan", async () => {
