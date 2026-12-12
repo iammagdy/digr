@@ -6,6 +6,7 @@ import { PAUSED_PROVIDERS, getValidatedAdditions, type ValidatedCatalogAdditions
 import priceSync from "../../../data/treg/price_sync.json";
 import catalogIndex from "../../../data/treg/treg_catalog_index.json";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
+import declaredPriceCorrections from "../../../data/treg/declared_price_corrections.json";
 import { applyPriceSync } from "./priceSyncFile";
 import { CATALOG_PRICE_REV } from "./priceRev";
 import { validateSizeInput, type SizeInput } from "../agentMission/sizeWire";
@@ -387,18 +388,9 @@ export const DECLARED_PRICE_CORRECTIONS: ReadonlyArray<PriceCorrection> = [
   ...["blitzapi.people.employee-finder", "blitzapi.people.search", "blitzapi.people.waterfall-icp"].map((id): PriceCorrection => ({ id, why: "TREG's live page and the 2026-11-14 provider sync: 0.001 USD per record (D-0135)", was: { unit: "record", usd: 0.000495 }, now: { unit: "record", usd: 0.001 } })),  // DT-20261208-crawl4ai-fix (D-0521, per page): TREG's live price is 0.25 credit a crawl + 0.25 a page, settled by the finished job's usage.cost; $0.0005 a delivered page covers the crawl fee for any page count, and one crawl reads 25 pages at most
   { id: "crawl4ai.web.crawl", why: "TREG live 2026-12-01: 0.25 credit a crawl + 0.25 a page (per_result), settled by the finished job's usage.cost; priced per delivered page, 25 pages a crawl at most (D-0521, DT-20261208-crawl4ai-fix)",
     was: { unit: "call", usd: 0.07515, input: { name: "max_pages", default: 100, minimum: null, maximum: 500 } }, now: { unit: "result", usd: 0.0005, input: { name: "max_pages", default: 25, minimum: 1, maximum: 25 } } },
-  // DT-20261212-r6-oldpath (D-0535): every call is costed at this price (no hit discount), so a billed miss is in the estimate and the hold; the customer still pays only for delivered rows
-  { id: "sixtyfour.people.email.reverse", why: "TREG live 2026-12-10: 0.5 credit = 0.15 USD a call, billed also on a miss (an answer with no name); the exact cost_credits settles the charge (provider report 20261210, DT-20261212-r6-oldpath)",
-    was: { unit: "call", usd: 0.12, failed_or_empty_billed: "not billed on failure (billed on success only)" }, now: { unit: "call", usd: 0.15, failed_or_empty_billed: "billed on failure/miss (an answer with no name)" }, sinceRev: 4 },
-  { id: "sixtyfour.linkedin.enrich", why: "TREG live 2026-12-12: 0.3 credit = 0.09 USD a call; its own note: a nonexistent profile link answered 200 and was charged 0.3 credit, so a miss is billed (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)",
-    was: { unit: "call", usd: 0.072, failed_or_empty_billed: "not billed on failure (billed on success only)" }, now: { unit: "call", usd: 0.09, failed_or_empty_billed: "billed on failure/miss (a nonexistent profile link is charged)" }, sinceRev: 4 },
-  // DT-20261212-r6-oldpath amendment 1 (D-0535): the provider's credit is 0.30 USD on TREG since 2026-12-01 at the latest (was 0.24); the credit amounts and the billing words are unchanged
-  ...([
-    ["sixtyfour.people.email.find.work", "call", 0.12, 0.15], ["sixtyfour.people.email.find.personal", "call", 0.48, 0.6], ["sixtyfour.people.email.verify", "call", 0.024, 0.03],
-    ["sixtyfour.people.phone.find", "call", 0.72, 0.9], ["sixtyfour.people.phone.reverse", "call", 0.72, 0.9], ["sixtyfour.people.qualify.start", "call", 0.12, 0.15],
-    ["sixtyfour.companies.intelligence.start", "call", 0.24, 0.3], ["sixtyfour.people.intelligence.start", "call", 0.24, 0.3],
-    ["sixtyfour.companies.search", "result", 0.024, 0.03], ["sixtyfour.people.search", "result", 0.024, 0.03],
-  ] as const).map(([id, unit, was, now]): PriceCorrection => ({ id, why: "TREG live 2026-12-12: the same credits at 0.30 USD a credit (was 0.24) (sixtyfour-credit-sync-20261212, DT-20261212-r6-oldpath amendment 1)", was: { unit, usd: was }, now: { unit, usd: now }, sinceRev: 4 })),
+  // DT-20261212-r6-oldpath (D-0535 and amendment 1): the revision-4 corrections (the Sixtyfour reverse-email miss billing and the 0.30 USD credit) are DATA in data/treg/declared_price_corrections.json (D-0086: no provider ids in code);
+  // every call is costed at that price (no hit discount), so a billed miss is in the estimate and the hold; the customer still pays only for delivered rows
+  ...(declaredPriceCorrections.corrections as ReadonlyArray<PriceCorrection>),
 ];
 
 const sameValue = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);
