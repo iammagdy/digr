@@ -29,10 +29,12 @@ describe("case 5: the reverse e-mail lookup counts the miss", () => {
     expect(tregCallBoundOf(ID, { lead: "x" }, catalog)).toBe(0.15);
   });
   it("an older card that uses it is priced again at approval (revision 4)", () => {
-    expect(CATALOG_PRICE_REV).toBe(4);
+    // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5 (it corrects three other sources); this row changed in revision 4, so a revision-4 or revision-5 card is not re-quoted for it
+    expect(CATALOG_PRICE_REV).toBe(5);
     const card = (rev: number) => ({ stages: [{ endpoint_id: ID }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(3))).toBe(true);
     expect(planNeedsRequote(card(4))).toBe(false);
+    expect(planNeedsRequote(card(5))).toBe(false);
   });
   it("the pinned snapshot bytes are untouched (the index's sha still matches)", () => {
     const index = JSON.parse(readFileSync("data/treg/treg_catalog_index.json", "utf8")) as { source?: { sha256?: string } };
@@ -86,7 +88,18 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     }
   });
   it("every non-Sixtyfour endpoint's cost and inputs hash to main's value", () => {
-    const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id)).map((e) => [e.id, e.cost ?? null, e.inputs]);
+    // D-0563: scoped to revision 4. Revision 5's own corrections (sinceRev 5) are hashed at the snapshot row they replace, which is main's value; each of them is checked against its declared was/now, so no other row may move
+    const raw = JSON.parse(readFileSync(SNAPSHOT, "utf8"));
+    const snap = new Map<string, { cost?: unknown; inputs: unknown }>((Array.isArray(raw) ? raw : raw.endpoints).map((x: { id: string }) => [x.id, x]));
+    const rev5 = DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 5);
+    expect(rev5.map((c) => c.id).sort()).toEqual(["aiark.people.search", "anyapi.web.crawl", "tomba.companies.search.reveal"]);
+    for (const c of rev5) {
+      expect(snap.get(c.id)!.cost, c.id).toMatchObject({ unit: c.was.unit, usd: c.was.usd });
+      expect(catalog.byId.get(c.id)!.cost, c.id).toMatchObject({ unit: c.now.unit, usd: c.now.usd });
+    }
+    const isRev5 = new Set(rev5.map((c) => c.id));
+    const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id))
+      .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, e.cost ?? null, e.inputs]));
     expect(rows).toHaveLength(3269);
     expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("eb322f058e92f6ff7d788fa173e2956abeaf6e83f5a4b324d9a13de5903aa81e");
   });

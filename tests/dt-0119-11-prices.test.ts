@@ -17,7 +17,8 @@ const DIR = `${process.cwd()}/data/treg/`;
 const fresh = (): TregCatalog => parseCatalog(JSON.parse(readFileSync(`${DIR}treg_catalog_sellable.json`, "utf8")), JSON.parse(readFileSync(`${DIR}treg_write_actions.json`, "utf8")));
 const FIND = "findymail.search.employees";
 const BLITZ = ["blitzapi.people.employee-finder", "blitzapi.people.search", "blitzapi.people.waterfall-icp"];
-const CONTROLS = ["aiark.people.search", "aviato.people.search", "aviato.people.search.simple", "tomba.companies.search.reveal", "icypeas.people.search"];
+// DT-20261212-catalog-cost-drift PR-2 (D-0555): aiark.people.search and tomba.companies.search.reveal are corrected at revision 5, so they left the controls
+const CONTROLS = ["aviato.people.search", "aviato.people.search.simple", "icypeas.people.search"];
 
 describe("T7 (D8): the declared correction layer checks the WHOLE old tuple and fails loudly on a surprise", () => {
   it("stale snapshot (the pinned one): every entry is applied; a second application to the corrected object is a no-op (already correct)", () => {
@@ -44,7 +45,7 @@ describe("T7 (D8): the declared correction layer checks the WHOLE old tuple and 
     expect(real.byId.get(FIND)!.cost).toMatchObject({ unit: "result", usd: 0.0198 });
     expect(real.byId.get(FIND)!.inputs.find((i) => i.name === "count")).toMatchObject({ default: 1, minimum: 1, maximum: 3 });
     for (const id of BLITZ) expect(real.byId.get(id)!.cost?.usd).toBe(0.001);
-    expect(CATALOG_PRICE_REV).toBe(4); // DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4
+    expect(CATALOG_PRICE_REV).toBe(5); // DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4; DT-20261212-catalog-cost-drift PR-2: aiark, tomba and anyapi are revision 5
   });
   it("T8 parity: the stage3 card copy of the blitz employee-finder price equals the catalog", () => {
     const card = B2B_CARDS.find((c) => c.endpointId === "blitzapi.people.employee-finder")!;
@@ -98,9 +99,9 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
     expect(est(before)!.endpointIds).toContain(FIND);
   });
   const SIXTYFOUR = ["companies.intelligence.start", "companies.search", "people.email.find.personal", "people.email.find.work", "people.email.reverse", "people.email.verify", "people.intelligence.start", "linkedin.enrich", "people.phone.find", "people.phone.reverse", "people.qualify.start", "people.search"].map((s) => `sixtyfour.${s}`);
-  it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135, crawl4ai.web.crawl (DT-20261208-crawl4ai-fix) and the 12 sixtyfour rows at $0.30/credit (DT-20261212-r6-oldpath)", () => {
+  it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135, crawl4ai.web.crawl (DT-20261208-crawl4ai-fix) the 12 sixtyfour rows at $0.30/credit (DT-20261212-r6-oldpath) and aiark, tomba and anyapi (DT-20261212-catalog-cost-drift PR-2)", () => {
     const ids = before.endpoints.filter((e) => JSON.stringify([e.cost, e.inputs]) !== JSON.stringify([after.byId.get(e.id)!.cost, after.byId.get(e.id)!.inputs])).map((e) => e.id).sort();
-    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl", ...SIXTYFOUR].sort());
+    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl", ...SIXTYFOUR, "aiark.people.search", "tomba.companies.search.reveal", "anyapi.web.crawl"].sort());
   });
 });
 
@@ -111,7 +112,8 @@ describe("D7: an unapproved card quoted before the correction is refused at appr
     expect(planNeedsRequote(oldPlan(FIND))).toBe(true);
     expect(planNeedsRequote(oldPlan("blitzapi.people.search", 0))).toBe(true);
     expect(planNeedsRequote(oldPlan(FIND, CATALOG_PRICE_REV))).toBe(false);
-    expect(planNeedsRequote(oldPlan("aiark.people.search"))).toBe(false);
+    expect(planNeedsRequote(oldPlan("aviato.people.search"))).toBe(false);
+    expect(planNeedsRequote(oldPlan("aiark.people.search"))).toBe(true); // corrected at revision 5 (D-0555): an old direct aiark card re-quotes by design
   });
   it("a plan priced now carries the current revision", () => {
     expect(priceMissionByCode([{ rows: 2, costPerRowUsd: 0.01, deliver: true }]).pricedUnder).toBe(CATALOG_PRICE_REV);

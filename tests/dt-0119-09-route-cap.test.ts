@@ -21,8 +21,10 @@ describe("F1: the route cap is rounded UP to the micro-dollar, never down", () =
   it("the live case: aiark.people.search (0.0026335) is sent as at least 0.002634", () => {
     expect(tregCallBoundUsd(0.0026335)).toBe(0.002634);
     const catalog = loadTregCatalog();
-    expect(estimateCallUsd(catalog.byId.get("aiark.people.search")!, {}, catalog)).toBe(0.0026335);
-    expect(tregCallBoundOf("aiark.people.search", {}, catalog)).toBe(0.002634);
+    // D-0555: aiark is priced per result; the legal outbound call names size 1 (an omitted size is the default 10 rows, 10x)
+    expect(estimateCallUsd(catalog.byId.get("aiark.people.search")!, { size: 1 }, catalog)).toBe(0.0026335);
+    expect(tregCallBoundOf("aiark.people.search", { size: 1 }, catalog)).toBe(0.002634);
+    expect(estimateCallUsd(catalog.byId.get("aiark.people.search")!, {}, catalog)).toBeCloseTo(0.026335, 12);
   });
 
   it.each([

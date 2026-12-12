@@ -395,7 +395,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage companies (companies.discover; must give: name, website)
     (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
     1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
-    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000185 USD/row
     3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
     4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
     5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
@@ -423,7 +423,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage companies (companies.discover; must give: name, website)
     (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
     1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
-    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000185 USD/row
     3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
     4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
     5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
@@ -468,7 +468,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage companies (companies.discover; must give: name)
     (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
     1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
-    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000185 USD/row
     3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
     4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
     5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
@@ -501,7 +501,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage companies (companies.discover; must give: name)
     (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
     1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
-    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000185 USD/row
     3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
     4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
     5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
@@ -614,11 +614,11 @@ exports[`D-0550 counter-cases: the whole planning run is byte-identical to the b
     ],
     "price": {
       "delivered_rows": 3,
-      "max_charge_points": 75,
+      "max_charge_points": 121,
       "min_charge_points": 0,
       "minimum_line_ar": "بتدفع على اللي يتسلّم بس، من غير حد أدنى، ولو ما اتسلّمش حاجة ما بيتخصمش حاجة.",
-      "reserve_points": 86,
-      "unit_price_points": 24.75,
+      "reserve_points": 139,
+      "unit_price_points": 40.15,
     },
     "quantity": {
       "requested": 3,
@@ -692,26 +692,26 @@ exports[`D-0550 counter-cases: the whole planning run is byte-identical to the b
     "summary_ar": "ستحصل على شركات برمجيات في السعودية.",
   },
   "price": {
-    "costPerFinalRowUsd": 0.0045000000000000005,
+    "costPerFinalRowUsd": 0.007300000000000001,
     "deliveredRows": 3,
     "freeSourceUnitPoints": 5.5,
-    "maxChargePoints": 75,
+    "maxChargePoints": 121,
     "minApplied": false,
     "minChargePoints": 0,
     "modelCostUsd": 0.013000000000000001,
     "overCap": false,
-    "pricedUnder": 4,
-    "providerCostUsd": 0.0005,
-    "reservePoints": 86,
-    "reviewBudgetUsd": 0.02727272727272727,
+    "pricedUnder": 5,
+    "providerCostUsd": 0.0089,
+    "reservePoints": 139,
+    "reviewBudgetUsd": 0.04400000000000001,
     "rule": 2,
-    "ruleUnitPoints": 24.75,
+    "ruleUnitPoints": 40.15,
     "settings": {
       "markup": 10,
       "minChargePoints": 0,
     },
-    "totalCostUsd": 0.0005,
-    "unitPricePoints": 24.75,
+    "totalCostUsd": 0.0089,
+    "unitPricePoints": 40.15,
   },
   "question": null,
   "status": "plan_ready",
@@ -729,7 +729,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage companies (companies.discover; must give: name)
     (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
     1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
-    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000185 USD/row
     3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
     4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
     5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
@@ -788,7 +788,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage companies (companies.discover; must give: name)
     (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
     1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
-    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000185 USD/row
     3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
     4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
     5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
@@ -822,7 +822,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage companies (companies.discover; must give: name)
     (the first 8 of 31 validated; any of the 31 may be planned, describe_endpoint shows the others)
     1. quickenrich.companies.search [treg] gives name/website/url/email/phone; takes query; pages; 0.004834 USD/row
-    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000178 USD/row
+    2. tomba.companies.search.reveal [treg] gives name/text/website/url/email/phone; takes query; pages; 0.000185 USD/row
     3. icypeas.companies.search [treg] gives name/id/website/url/text/phone; takes query; one call, up to 5 rows; 0.000380 USD/row
     4. dropleads.companies.search [treg] gives id/name/website/url/phone; takes query; one call, up to 5 rows; 0.001800 USD/row
     5. wiza.companies.search [treg] gives id/url/name/website; takes query; pages; 0.000625 USD/row
@@ -1009,11 +1009,11 @@ exports[`D-0550 counter-cases: the whole planning run is byte-identical to the b
     ],
     "price": {
       "delivered_rows": 3,
-      "max_charge_points": 75,
+      "max_charge_points": 121,
       "min_charge_points": 0,
       "minimum_line_ar": "بتدفع على اللي يتسلّم بس، من غير حد أدنى، ولو ما اتسلّمش حاجة ما بيتخصمش حاجة.",
-      "reserve_points": 86,
-      "unit_price_points": 24.75,
+      "reserve_points": 139,
+      "unit_price_points": 40.15,
     },
     "quantity": {
       "requested": 3,
@@ -1087,26 +1087,26 @@ exports[`D-0550 counter-cases: the whole planning run is byte-identical to the b
     "summary_ar": "ستحصل على شركات برمجيات في السعودية.",
   },
   "price": {
-    "costPerFinalRowUsd": 0.0045000000000000005,
+    "costPerFinalRowUsd": 0.007300000000000001,
     "deliveredRows": 3,
     "freeSourceUnitPoints": 5.5,
-    "maxChargePoints": 75,
+    "maxChargePoints": 121,
     "minApplied": false,
     "minChargePoints": 0,
     "modelCostUsd": 0.013000000000000001,
     "overCap": false,
-    "pricedUnder": 4,
-    "providerCostUsd": 0.0005,
-    "reservePoints": 86,
-    "reviewBudgetUsd": 0.02727272727272727,
+    "pricedUnder": 5,
+    "providerCostUsd": 0.0089,
+    "reservePoints": 139,
+    "reviewBudgetUsd": 0.04400000000000001,
     "rule": 2,
-    "ruleUnitPoints": 24.75,
+    "ruleUnitPoints": 40.15,
     "settings": {
       "markup": 10,
       "minChargePoints": 0,
     },
-    "totalCostUsd": 0.0005,
-    "unitPricePoints": 24.75,
+    "totalCostUsd": 0.0089,
+    "unitPricePoints": 40.15,
   },
   "question": null,
   "status": "plan_ready",

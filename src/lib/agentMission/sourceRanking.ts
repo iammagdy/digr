@@ -1,5 +1,5 @@
 import type { CatalogEndpoint, TregCatalog } from "../treg/catalog";
-import { unitCost } from "../modelPlanner/pricing";
+import { declaredRowUsd, unitCost } from "../modelPlanner/pricing";
 import { canExpress, toolProfile, type ConditionClass } from "./toolProfile";
 
 /**
@@ -159,7 +159,9 @@ export function expectedCost(endpoint: CatalogEndpoint, catalog: TregCatalog, st
   const rowsPerCall = measuredRowsPerCall ?? priorRowsPerCall(endpoint);
   let usdPerItem: number | null = null;
   if (unit) {
-    const prior = unit.unit === "record" ? unit.usd : unit.usd / Math.max(1, priorRowsPerCall(endpoint));
+    // DT-20261212-catalog-cost-drift PR-2: the declared basis (a page-priced call over the rows a page was measured to give; a per-call minimum); unchanged for every endpoint that declares neither
+    const pageRows = endpoint.cost?.page_priced === true && Number(endpoint.cost.rows_per_page_measured) > 0 ? Number(endpoint.cost.rows_per_page_measured) : priorRowsPerCall(endpoint);
+    const prior = declaredRowUsd(endpoint, unit, pageRows);
     // a measurement is blended with the catalog's price: PRIOR_ROWS rows of weight for the catalog, every measured row for the measurement
     usdPerItem = stats && stats.rows > 0 && stats.costUsd > 0 ? (stats.costUsd + prior * PRIOR_ROWS) / (stats.rows + PRIOR_ROWS) : prior;
     // a per-call price over the rows that calls really return (a source that gives fewer rows than its page size costs more per row)

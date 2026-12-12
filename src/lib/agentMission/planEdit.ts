@@ -13,6 +13,7 @@ import { childCountOf } from "./childCount";
 import { splitPromise } from "./completeCount";
 import { reenforceEditedPlan } from "./editEnforcement";
 import { loadTregCatalog, type TregCatalog } from "../treg/catalog";
+import { stageQuoteFloorCostUsd } from "../modelPlanner/pricing";
 import { ONE_SHOT_NOTE_MARK, oneShotNoteAr, oneShotSizeOf, sealJobCopies } from "../treg/asyncJobs";
 
 /**
@@ -104,6 +105,7 @@ function restateCounts(plan: PricedPlan, from: number, to: number): void {
 export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditContext = {}): PlanEditResult {
   if (!isRecord(editsIn)) return fail("تعذّر قراءة تعديلك. حاول مرة أخرى.");
   const plan = JSON.parse(JSON.stringify(planIn)) as PricedPlan;
+  const rowsAtStart = new Map(plan.stages.map((s) => [s.key, s.planned_rows] as const));
   // THE CUSTOMER'S EDIT SETS THE NUMBERS (S5): a promise fixed by the counters (`promise_total`) no longer caps a stage the customer changed
   for (const st of plan.stages) delete st.promise_total;
   const now = ctx.now ?? Date.now();
@@ -353,6 +355,15 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
 
   // a replies stage switched off keeps its title in step with its comments' (it comes back under that title)
   if (plan.replies_off) { const c = plan.stages.find((x) => x.key === plan.replies_off!.replies_of); if (c) plan.replies_off = { ...plan.replies_off, title_ar: `ردود ${c.title_ar}` }; }
+
+  // DT-20261212-catalog-cost-drift PR-2 fix 1 (Gate 2 r1 P0-2): a stage whose stored cost folds in a count-specific declared floor is costed again at its NEW count (the floor recomputed, only a higher OBSERVED cost kept), so an edit to N
+  // prices exactly like a fresh card at N; a stage whose count did not move, or that carries no such floor, keeps its stored cost
+  const floorCatalog = ctx.catalog ?? loadTregCatalog();
+  for (const s of plan.stages) {
+    if (rowsAtStart.get(s.key) === s.planned_rows) continue;
+    const own = stageQuoteFloorCostUsd(s, s.planned_rows, floorCatalog);
+    if (own !== null) s.measured_cost_per_row_usd = own;
+  }
 
   // 4. PRICED AGAIN BY CODE (the same function that priced the plan; the model has no hand in it)
   const delivered = plan.stages.filter((s) => s.deliver).reduce((n, s) => n + s.planned_rows, 0);

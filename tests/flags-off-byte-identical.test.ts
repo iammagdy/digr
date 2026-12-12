@@ -51,6 +51,9 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 // g2_petroleum: FX-01B: card names the requested role + fallback clause
 // Only mission, providerCalls and workbook are re-pinned for those worlds. The existing ledger, planView, finalView, notices and visible event hashes still apply.
 // DT-20261212-r6-oldpath CHANGED: only the `mission` digest of the five worlds (x_posts_300, g4_live_world, g4_full_world, g1_electromechanical, g2_petroleum) was re-pinned: the stored plan price carries `pricedUnder` 4 instead of 3 (CATALOG_PRICE_REV 4, the Sixtyfour $0.30/credit correction); with that one stamp set back to 3 every old pin matches. No world uses a Sixtyfour row: workbook, planView, finalView, notices, events, provider calls and ledger are byte-identical.
+// DT-20261212-catalog-cost-drift PR-2 CHANGED (D-0555, revision 5): x_posts_300, g4_live_world, g4_full_world: only `mission` (the stored price stamp pricedUnder 4 -> 5; with the stamp alone at 5 and no new correction the same digests come out).
+// g1_electromechanical, g2_petroleum: their companies stage is tomba.companies.search.reveal, now $0.0089 a page (D-0549): `mission`, `planView`, `finalView`, `notices`, `events` and `ledger` re-pinned (the quote, hold and charge);
+// `workbook` and `providerCalls` are byte-identical. The code of the PR alone (catalog data as on main) gives every old pin.
 const FIXTURE = path.join(__dirname, "fixtures", "flags-off-digests.json");
 const DROP = new Set(["created_at", "updated_at", "lease_until", "started_at", "finished_at", "generated_at", "at", "ts", "beat_at", "created", "startedAt", "p_quote_hash", "p_expires_at", "expires_at", "item_noun_ar"]);
 const norm = (value: unknown): string => JSON.stringify(value, (k, v) => {

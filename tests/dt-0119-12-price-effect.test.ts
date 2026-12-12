@@ -1,15 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { approveMission, settleMission } from "../src/lib/agentMission/lifecycle";
+import { approveMission, repriceStoredPlan, settleMission } from "../src/lib/agentMission/lifecycle";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { expectedCost } from "../src/lib/agentMission/sourceRanking";
-import { loadTregCatalog, loadTregPriceBaseline, PINNED_PRICE_IDS } from "../src/lib/treg/catalog";
+import { loadTregCatalog, loadTregPriceBaseline, PINNED_PRICE_IDS, SYNCED_PRICE_IDS } from "../src/lib/treg/catalog";
+import { CATALOG_PRICE_REV } from "../src/lib/treg/priceRev";
+import { priceChangedSince } from "../src/lib/agentMission/catalogPriceGuard";
 import { applyPriceSync, priceSyncTuple } from "../src/lib/treg/priceSyncFile";
 import { makeHarness, POSTS_ENDPOINT, postsPage, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 
 const changed = "blitzapi.companies.search";
-const unchanged = "tomba.companies.search.reveal";
+// DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): tomba.companies.search.reveal is CORRECTED in revision 5 (D-0555), so it can no longer stand in for an unchanged source;
+// the counter-case uses a company search that no revision ever touched (not withdrawn, not pinned or synced, absent from priceChangedSince; asserted below)
+const unchanged = "aviato.companies.search";
+const corrected = "tomba.companies.search.reveal";
 
 function plan(endpointId: string, usd: number, revision?: number): PricedPlan {
   const stages: PricedStage[] = [{
@@ -32,16 +37,37 @@ describe("approval across a catalog sync", () => {
     const catalog = loadTregCatalog();
     const usd = expectedCost(catalog.byId.get(changed)!, catalog, undefined).usdPerItem!;
     const current = plan(changed, usd);
-    expect(current.price.pricedUnder).toBe(4); // DT-20261208-crawl4ai-fix: revision 3; DT-20261212-r6-oldpath: revision 4 (a fresh price carries the current revision; the only serialized difference)
+    expect(current.price.pricedUnder).toBe(5); // DT-20261208-crawl4ai-fix: revision 3; DT-20261212-r6-oldpath: revision 4; DT-20261212-catalog-cost-drift: revision 5 (a fresh price carries the current revision; the only serialized difference)
     expect([old.price.maxChargePoints, old.price.reservePoints]).toEqual([208, 239]);
     expect([current.price.maxChargePoints, current.price.reservePoints]).toEqual([347, 399]);
     expect(await approveMission(client, mission(current))).toMatchObject({ ok: true, reservePoints: 399 });
   });
 
   it("still approves a revision-1 card that only uses an unchanged source", async () => {
+    const catalog = loadTregCatalog();
+    expect([catalog.byId.has(unchanged), catalog.withdrawnIds?.has(unchanged) ?? false, PINNED_PRICE_IDS.has(unchanged), SYNCED_PRICE_IDS.has(unchanged), priceChangedSince(catalog).has(unchanged)]).toEqual([true, false, false, false, false]);
     const { client } = fakeMoneyClient();
     const old = plan(unchanged, 0.000178, 1);
     expect(await approveMission(client, mission(old))).toMatchObject({ ok: true, reservePoints: old.price.reservePoints });
+  });
+
+  it("the corrected tomba source (revision 5) is no longer unchanged: a revision-1 or revision-4 card is refused with plan_changed before any reservation; a card priced under the current revision approves", async () => {
+    expect(priceChangedSince(loadTregCatalog()).get(corrected)).toBe(5);
+    for (const rev of [1, 4]) {
+      const { client, calls, ledger } = fakeMoneyClient();
+      expect(await approveMission(client, mission(plan(corrected, 0.000178, rev))), String(rev)).toMatchObject({ ok: false, code: "plan_changed" });
+      expect(calls, String(rev)).toEqual([]);
+      expect(ledger.map((row) => row.type), String(rev)).toEqual(["topup"]);
+    }
+    const { client } = fakeMoneyClient();
+    // a card the code priced under the current revision (the declared tomba floor applied: the stored sample alone is below it) approves at exactly its shown hold
+    const raw = plan(corrected, 0.000178);
+    const fresh: PricedPlan = { ...raw, price: repriceStoredPlan(raw) };
+    expect(fresh.price.pricedUnder).toBe(CATALOG_PRICE_REV);
+    expect(fresh.price.reservePoints).toBeGreaterThan(raw.price.reservePoints);
+    expect(await approveMission(client, mission(fresh))).toMatchObject({ ok: true, reservePoints: fresh.price.reservePoints });
+    // the same card with the raw (pre-floor) price shown is refused: the approval refresh still guards it
+    expect(await approveMission(fakeMoneyClient().client, mission(raw))).toMatchObject({ ok: false, code: "plan_changed" });
   });
 
   it.each([0, 30])("settles %i delivered items at the sealed rate after a real gateway refuses a withdrawn source", async (rows) => {

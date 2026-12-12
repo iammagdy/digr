@@ -1331,13 +1331,13 @@ describe("DT-20261212-r6-oldpath P0-1 rest: companies-only recovery keeps the lo
     expect(r.after.mission.status).toBe("plan_ready");
     const plan = r.after.mission.plan as PricedPlan;
     expect(plan.hold_cap_preview).toBeUndefined();
-    expect(plan.price.reservePoints).toBe(105);
+    expect(plan.price.reservePoints).toBe(317); // DT-20261212-catalog-cost-drift PR-2 (D-0555): a pre-correction tomba sample ($0.000178) is priced at the real page, $0.0089 (105 before)
     expect(plan.stages[0].recovery_conditions?.call_id).toBe(r.choice.options[0].callId);
     expect(plan.assumptions_ar).toContain(r.choice.options[0].noteAr);
     const withPart = await companiesOnly("msn_r6_co_under_part", "", true, cheap);
     const p2 = withPart.after.mission.plan as PricedPlan;
     expect(p2.hold_cap_preview).toBeUndefined();
-    expect(p2.price.reservePoints).toBe(105);
+    expect(p2.price.reservePoints).toBe(317);
     expect(p2.unserved_steps).toEqual([{ ...R6_PART, unavailable: true }]);
   });
 

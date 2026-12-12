@@ -130,7 +130,9 @@ describe("Phase 5: the SourceGateway keeps every stage inside its stored scope",
     const sg2 = createSourceGateway({ gateway: w2.gateway, web: w2.web, scope: stageScopeOf(treg), budget: w2.budget, maxCallUsd: verifiedCallMaxUsdOf(catalog) });
     const outcomes = [];
     for (let i = 0; i < 4; i += 1) outcomes.push(await sg2.call({ stageKey: "companies", endpoint_id: "tomba.companies.search.reveal", params: {} }));
-    expect(outcomes.filter((o) => o.ok).length).toBeLessThanOrEqual(2);
+    // DT-20261212-catalog-cost-drift PR-2 (D-0555): tomba's route maximum is now its page price $0.0089 (was below the fake's $0.004 charge), so each call books the $0.004 it was charged:
+    // 0 + 0.0089, 0.004 + 0.0089 and 0.008 + 0.0089 fit a cap of 2 x 0.0089; the fourth (0.012 + 0.0089) does not
+    expect(outcomes.filter((o) => o.ok).length).toBe(3);
     expect(outcomes.at(-1)).toMatchObject({ ok: false, refused: "stage_cap" });
     expect(sg2.stageCapUsedUsd("companies")).toBeLessThanOrEqual(routeMax * 2 + 1e-12);
   });

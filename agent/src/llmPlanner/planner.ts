@@ -5,8 +5,8 @@ import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
 import { knownColumnTitleAr } from "../../../src/lib/agentMission/taskContracts";
-import { unitCost } from "../../../src/lib/modelPlanner/pricing";
-import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
+import { declaredRowUsd, unitCost, type StageQuoteFloor } from "../../../src/lib/modelPlanner/pricing";
+import { QUOTE_FLOOR_IDS, endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
 import { buildShapeDigest, digestValue } from "../../../src/lib/modelPlanner/digest";
@@ -3237,7 +3237,7 @@ export function priceStageForOption(arg: {
   }
   let costPerRow: number;
   try {
-    costPerRow = stageCostPerRawRowUsd(b, arg.catalog);
+    costPerRow = stageCostPerRawRowUsd(b, arg.catalog, rows);
   } catch {
     return null;
   }
@@ -3679,7 +3679,7 @@ export function bindLookups(steps: ReadonlyArray<BuiltStep>): BuiltStep[] {
 }
 
 /** Provider cost per RAW row collected by this stage (USD), respecting per-record vs per-call units, routed worst sibling, documented free endpoints, and measured sample overruns. */
-export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): number {
+export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog, plannedRows?: number): number {
   const rawEp = b.option.endpoint;
   const endpoint = rawEp.cost === undefined && catalog ? (catalog.byId.get(rawEp.id) ?? rawEp) : rawEp;
   const rowsPerPage = Math.max(1, b.rowsPerPage);
@@ -3698,7 +3698,8 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): numb
 
   const uc = unitCost(endpoint, catalog);
   if (uc) {
-    const catalogPerRow = (uc.unit === "record" ? uc.usd : uc.usd / rowsPerPage) * VARIANT_OVERLAP_FACTOR;
+    // DT-20261212-catalog-cost-drift PR-2: the declared basis (a per-call minimum, a page-priced call over the rows a page really gives and the stage collects); unchanged for every endpoint that declares neither
+    const catalogPerRow = declaredRowUsd(endpoint, uc, rowsPerPage, plannedRows) * VARIANT_OVERLAP_FACTOR;
     return Math.max(catalogPerRow, measuredPerRow);
   }
 
@@ -3708,6 +3709,20 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog): numb
   }
 
   throw new Error(`unpriceable endpoint: ${endpoint.id}`);
+}
+
+/**
+ * DT-20261212-catalog-cost-drift PR-2 fix 1 (Gate 2 r1 P0-2): for a stage of an endpoint with a declared floor, what `stageCostPerRawRowUsd` folded together (its observed sample cost, the rows per call and the overlap factor of the catalog
+ * floor), stored next to the cost so a count edit can recompute the floor at the new count (pricing.ts `stageQuoteFloorCostUsd`). Undefined for every other endpoint (nothing is written; their stages are unchanged).
+ */
+export function stageQuoteFloorOf(b: BuiltStep, catalog?: TregCatalog): StageQuoteFloor | undefined {
+  const rawEp = b.option.endpoint;
+  const endpoint = rawEp.cost === undefined && catalog ? (catalog.byId.get(rawEp.id) ?? rawEp) : rawEp;
+  if (!QUOTE_FLOOR_IDS.has(rawEp.id) || endpoint.cost === undefined || isDocumentedFreeEndpoint(endpoint) || !unitCost(endpoint, catalog)) return undefined;
+  const rowsPerPage = Math.max(1, b.rowsPerPage);
+  const measuredRows = Math.max(1, b.sample?.rowsPerPage || rowsPerPage);
+  const observed = b.sample && Number.isFinite(b.sample.chargedUsd) && b.sample.chargedUsd > 0 ? (b.sample.chargedUsd / measuredRows) * VARIANT_OVERLAP_FACTOR : 0;
+  return { endpoint_id: rawEp.id, observed_usd: observed, rows_per_call: rowsPerPage, overlap: VARIANT_OVERLAP_FACTOR };
 }
 
 /**
@@ -3911,7 +3926,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const askedGap = askedNotCarried(b.option.notCarried, s);
     if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
     const rowsPerPage = Math.max(1, b.rowsPerPage);
-    const costPerRow = stageCostPerRawRowUsd(b, catalog);
+    const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
+    const quoteFloor = stageQuoteFloorOf(b, catalog);
     const textCols = b.columns.filter((c) => ["text", "title", "content", "body", "full_text"].includes(c.key)).map((c) => c.key);
     const askTopic = s.topic ? {
       topic: { text: s.topic, relation: "about" as const, alternatives: s.search_terms },
@@ -3960,6 +3976,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: b.sampleRows.slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
+      ...(quoteFloor ? { quote_floor: quoteFloor } : {}),
       yield_share: 1, review_share: 0,
       ...(relevance ? { relevance } : {}),
       ...(listed?.stageKey === s.key ? { listed_rate: listed.rate } : {}),
