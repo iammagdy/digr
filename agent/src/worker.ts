@@ -2,6 +2,7 @@ import {
   AGENT_HEARTBEAT_HISTORY_EVERY_MS, AGENT_HEARTBEAT_HISTORY_FOLDER, AGENT_HEARTBEAT_HISTORY_SPACE, AGENT_HEARTBEAT_INTERVAL_MS, AGENT_MEMORY_ADMIT_LIMIT_MB, AGENT_MEMORY_BLOCKED_RECYCLE_MS, AGENT_MEMORY_HARD_LIMIT_MB, AGENT_MEMORY_RECYCLE_AFTER_MS, AGENT_MEMORY_RECYCLE_MIN_UPTIME_MS, AGENT_MEMORY_WATCH_MS, AGENT_MISSION_LEASE_SECONDS, AGENT_WORKER_CONCURRENCY,
 } from "../../src/lib/agentMission/constants";
 import { toArabicDigits } from "../../src/lib/arabicDigits";
+import { ITEM_SETTLEMENT_CAP } from "../../src/lib/agentMission/itemSettlement";
 import { workerPollDelayMs } from "../../src/lib/agentMission/pollDelay";
 import { readMemory as readProcessMemory, type MemoryReading } from "./memory";
 import type { AgentStore, MissionRecord } from "./types";
@@ -108,7 +109,9 @@ export function createWorker(deps: WorkerDeps) {
   async function heartbeat(): Promise<void> {
     try {
       const memory = (deps.readMemory ?? readProcessMemory)();
-      await deps.store.writeHeartbeat({ worker_id: deps.workerId, beat_at: now().toISOString(), active_missions: active.size, model: deps.modelLabel(), version: deps.version, rss_mb: memory.rssMb, tree_rss_mb: memory.treeRssMb });
+      // DT-20261212-iran-split-p0 A: the same `at` for beat_at and caps_at (the SQL admission needs them equal)
+      const at = now().toISOString();
+      await deps.store.writeHeartbeat({ worker_id: deps.workerId, beat_at: at, active_missions: active.size, model: deps.modelLabel(), version: deps.version, rss_mb: memory.rssMb, tree_rss_mb: memory.treeRssMb, caps: [ITEM_SETTLEMENT_CAP], caps_at: at });
       await writeHistory(memory);
       const running = [...active.keys()];
       const renewed = await deps.store.renewLeases(deps.workerId, leaseSeconds, running);
@@ -234,7 +237,7 @@ export function createWorker(deps: WorkerDeps) {
       if (memoryBlocksAdmission()) { await recycleEarlyIfMissionWaits(); break; }
       let mission: MissionRecord | null = null;
       try {
-        mission = await deps.store.claimMission(deps.workerId, leaseSeconds);
+        mission = await deps.store.claimMission(deps.workerId, leaseSeconds, [ITEM_SETTLEMENT_CAP]);
       } catch (e) {
         deps.log?.(`claim_failed ${String((e as Error)?.message ?? e).slice(0, 120)}`);
         break;

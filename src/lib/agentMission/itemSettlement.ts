@@ -24,6 +24,16 @@ export const ITEM_SETTLEMENT_MODE_LOCK = { base: "item_settlement_v1", estimated
 /** v3: the capability the worker states on each beat and in each claim call. */
 export const ITEM_SETTLEMENT_CAP = "item_settlement_v1";
 
+/** The TS twin of SQL `agent_quote_item_itemized` (20261212020000): the item carries a contract OR the exact mode lock. Used by the test store's claim. */
+export function isItemizedQuoteItem(item: unknown): boolean {
+  if (!item || typeof item !== "object") return false;
+  const o = item as Record<string, unknown>;
+  if ("itemSettlement" in o) return true;
+  const lock = o.stageUnitsPoints as Record<string, unknown> | null | undefined;
+  return !!lock && typeof lock === "object" && !Array.isArray(lock) && Object.keys(lock).length === 2
+    && lock.base === ITEM_SETTLEMENT_MODE_LOCK.base && lock.estimated === ITEM_SETTLEMENT_MODE_LOCK.estimated;
+}
+
 type PlanLike = { stages?: ReadonlyArray<PricedStage> | null; price?: MissionPriceResult | null; contact_steps?: ReadonlyArray<ContactStep> } | null | undefined;
 
 const equal = (a: unknown, b: unknown): boolean => {

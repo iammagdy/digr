@@ -5,7 +5,7 @@ import { planNeedsRequote } from "./catalogPriceGuard";
 import { carriedRevision, executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, settlementCharge } from "./price";
 import { firstSentenceAr, stagePriceInputs, type PricedPlan, notCheaperDefaultStages, pendingPaidStages, storedFreeScopeHolds, PAID_SOURCES_REQUIRED_AR } from "./plan";
 import { planStageWeights } from "./stageWeights";
-import { isSplitBasket } from "./basketShape";
+import { ITEM_SETTLEMENT_MODE_LOCK, itemSettlementOf, itemSettlementReady, refusesBasket } from "./itemSettlement";
 import { estimatedGroupKeys, settlementChargeByStage, stageUnitsOf, type StageCounts, type StageUnits } from "./stageUnits";
 
 /**
@@ -95,8 +95,9 @@ export function sameValue(a: unknown, b: unknown): boolean {
 export async function approveMission(client: any, mission: { id: string; user_id: string; plan: PricedPlan }, options: { now?: Date; expiresInMinutes?: number; atomicMission?: { actorId: string; expectedUpdatedAt: string } } = {}): Promise<ApproveResult> {
   // a card quoted before a catalog price correction (DT-20261119-11 D7): refused before any price is recomputed, any quote made or any point reserved
   if (planNeedsRequote(mission.plan)) return fail("plan_changed");
-  // DT-20261206-split-two-stage-baskets (D-0484): a card of two or more items where one has a follow-up stage is never held as one basket (basketShape.ts), before any price or RPC
-  if (isSplitBasket(mission.plan.stages)) return fail("plan_changed");
+  // DT-20261206-split-two-stage-baskets (D-0484): a card of two or more items where one has a follow-up stage is never held as one basket (basketShape.ts), before any price or RPC;
+  // DT-20261212-iran-split-p0 A: unless it carries a proven item settlement contract (itemSettlement.ts), which settles each tree on its own
+  if (refusesBasket(mission.plan)) return fail("plan_changed");
   const price = repriceStoredPlan(mission.plan);
   const stored = mission.plan.price;
   if (price.unitPricePoints !== stored.unitPricePoints || price.reservePoints !== stored.reservePoints || price.deliveredRows !== stored.deliveredRows) return fail("plan_changed");
@@ -115,12 +116,17 @@ export async function approveMission(client: any, mission: { id: string; user_id
   const units = hasEstimate ? stageUnitsOf(mission.plan) : null;
   if (hasEstimate && units === null) return fail("settle_unavailable");
   if (units !== null && !(await perStageSettlementReady(client))) return fail("settle_unavailable");
+  // DT-20261212-iran-split-p0 A: A CARD SETTLED ITEM BY ITEM (each tree on its own unit, never a share of the other tree's price). Its hold is taken ONLY through the guarded atomic acceptance (the SQL
+  // admission check under the switch's lock); the split create/accept path below never takes one, so this refusal makes zero RPCs. The preflight is a cheap early refusal; the SQL check binds.
+  const itemContract = units === null ? itemSettlementOf(mission.plan) : null;
+  if (itemContract !== null && !options.atomicMission) return fail("settle_unavailable");
+  if (itemContract !== null && !(await itemSettlementReady(client))) return fail("settle_unavailable");
   // A CARD WITH TWO OR MORE DELIVERED STAGES (DT-20261203-blended-settle, stageWeights.ts): each stage's share of the price is sealed in the quote, so a stage that delivers less is charged less. For a card
   // priced on ONE blended unit a database without the weighted settlement settles on that unit as before (never more), so nothing is probed for it
-  const weights = units === null ? planStageWeights(mission.plan) : null;
+  const weights = units === null && itemContract === null ? planStageWeights(mission.plan) : null;
   // DT-20261205-mixed-items P0-1 (Gate 2 r1, D-0542): A CARD PRICED ITEM BY ITEM IS NEVER SETTLED ON ITS ONE UNIT. That unit spreads the dear item's price over the cheap item's rows (a short delivery of
   // the cheap item would pay the dear item's share), so the card is held ONLY when its exact item weights exist AND the weighted settlement answers the probe; else it is refused before anything is held
-  if (units === null && (stored.items?.length ?? 0) >= 2 && (weights === null || !(await weightedSettlementReady(client)))) return fail("settle_unavailable");
+  if (units === null && itemContract === null && (stored.items?.length ?? 0) >= 2 && (weights === null || !(await weightedSettlementReady(client)))) return fail("settle_unavailable");
 
   const now = options.now ?? new Date();
   const quoteId = `quote_${randomBytes(12).toString("hex")}`;
@@ -131,6 +137,8 @@ export async function approveMission(client: any, mission: { id: string; user_id
     summaryAr: firstSentenceAr(mission.plan.summary_ar),
     ...(units !== null ? { stageUnitsPoints: { base: units.base, estimated: units.estimated }, stageRowsPlanned: { base: units.rows.base, estimated: units.rows.estimated } } : {}),
     ...(weights !== null ? { stageWeights: weights } : {}),
+    // both inside quoteHash: the contract the SQL settles by, and the lock that makes every older finalizer refuse before any write
+    ...(itemContract !== null ? { itemSettlement: itemContract, stageUnitsPoints: ITEM_SETTLEMENT_MODE_LOCK } : {}),
   }];
   const formats = ["xlsx", "csv"];
   const quoteHash = createHash("sha256").update(JSON.stringify({ items, formats })).digest("hex");
@@ -163,6 +171,7 @@ export async function approveMission(client: any, mission: { id: string; user_id
 
     switch (body.error) {
       case "stale_plan": return fail("stale_plan");
+      case "settle_unavailable": return fail("settle_unavailable");
       case "already_approved": return { ok: false, code: body.error, messageAr: "هذه الخطة اعتُمدت بالفعل." };
       case "not_plan_ready": return { ok: false, code: body.error, messageAr: "لا توجد خطة جاهزة للاعتماد." };
       case "claim_failed": return { ok: false, code: body.error, messageAr: "تعذّر بدء المهمة الآن؛ لم يُحجز أي رصيد." };

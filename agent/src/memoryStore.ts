@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { AGENT_BUCKET_ALLOWED_MIME } from "../../src/lib/agentMission/constants";
 import { guardEvent } from "../../src/lib/agentMission/eventText";
+import { ITEM_SETTLEMENT_CAP, isItemizedQuoteItem } from "../../src/lib/agentMission/itemSettlement";
 import type { AgentStore, CallRow, HeartbeatRow, MissionEventInput, MissionRecord } from "./types";
 
 /** The store of the tests: everything in memory, nothing real. */
@@ -14,6 +15,8 @@ export interface MemoryStore extends AgentStore {
   /** user id -> e-mail, for the tests of the test-account gate. */
   userEmails: Map<string, string>;
   published: Array<{ missionId: string; userId: string; jobId: string }>;
+  /** quote id -> its (one) stored quote item: the claim skips an itemized one unless the caller states the cap (SQL 20261212020000 parity). */
+  quoteItems: Map<string, unknown>;
 }
 
 export function newMission(partial: Partial<MissionRecord> & { id: string; user_id: string }): MissionRecord {
@@ -33,9 +36,10 @@ export function createMemoryStore(initial: MissionRecord[] = []): MemoryStore {
   const settings: Record<string, unknown> = {};
   const userEmails = new Map<string, string>();
   const published: MemoryStore["published"] = [];
+  const quoteItems = new Map<string, unknown>();
   const key = (missionId: string, relPath: string) => `${missionId}/${relPath}`;
   return {
-    files, events, calls, missions, heartbeats, settings, userEmails, published,
+    files, events, calls, missions, heartbeats, settings, userEmails, published, quoteItems,
     // the real bucket refuses any type outside its list (constants.ts: AGENT_BUCKET_ALLOWED_MIME): so does this one
     async putFile(missionId, relPath, content, contentType) {
       if (!(AGENT_BUCKET_ALLOWED_MIME as readonly string[]).includes(contentType)) throw new Error(`upload: mime type ${contentType} is not supported`);
@@ -65,9 +69,11 @@ export function createMemoryStore(initial: MissionRecord[] = []): MemoryStore {
     async getMission(id) { return missions.get(id) ?? null; },
     async updateMission(id, patch) { const m = missions.get(id); if (m) Object.assign(m, patch); },
     async hasWaitingMission() { const now = Date.now(); return [...missions.values()].some((m) => (m.status === "queued" || m.status === "approved") && (!m.lease_until || new Date(m.lease_until).getTime() < now)); },
-    async claimMission(workerId, leaseSeconds) {
+    async claimMission(workerId, leaseSeconds, caps) {
       const now = Date.now();
+      const itemCapable = Array.isArray(caps) && caps.includes(ITEM_SETTLEMENT_CAP);
       for (const m of missions.values()) {
+        if (!itemCapable && m.quote_id && isItemizedQuoteItem(quoteItems.get(m.quote_id))) continue;
         const leaseFree = !m.lease_until || new Date(m.lease_until).getTime() < now;
         const waiting = m.status === "queued" || m.status === "approved" || ((m.status === "planning" || m.status === "executing") && leaseFree);
         if (!waiting || (!leaseFree && (m.status === "planning" || m.status === "executing"))) continue;

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { billedUnits, noBillableReasonAr, type ContactKindAsked } from "../../src/lib/agentMission/billableRows";
 import { missionFileTitleAr } from "../../src/lib/agentMission/fileNames";
+import { itemBillableOf, itemSettlementOf } from "../../src/lib/agentMission/itemSettlement";
 import { estimatedGroupKeys, stageCountsOf, stageUnitsOf } from "../../src/lib/agentMission/stageUnits";
 import { planStageWeights, stageBillableOf, weightedChargeIsLower } from "../../src/lib/agentMission/stageWeights";
 import { csvExportFromWorkbook } from "../../src/lib/server/csvFromExcel";
@@ -55,6 +56,8 @@ interface Manifest {
   stage_units: { base: number; estimated: number } | null;
   /** DT-20261203-blended-settle: the billable rows of each delivered stage of a weighted card (stageWeights.ts); absent on every other card, so their manifest is byte-identical to before. */
   stage_billable?: Record<string, number>;
+  /** DT-20261212-iran-split-p0 A: the billable rows of EVERY stage of an item-settled card (zeros stated), on every delivery of such a card; absent on every other card. */
+  item_billable?: Record<string, number>;
   files: Files;
   unbilled: { total: number; kinds: ContactKindAsked[] };
   cost_usd: string;
@@ -143,7 +146,11 @@ async function prepareMissionDelivery(deps: RunnerDeps, mission: MissionRecord, 
   const billed = billedUnits({ delivered: physical, unbilledTotal: unbilled.total, unbilledInGroup, stageCounts: deliveredByStage });
   // the billable rows of each stage of a weighted card: they must add up to the billed rows, or the delivery is refused (the split is never guessed). They are stated only when the weights LOWER the
   // charge: any other delivery (full, every stage the same share, the cheaper stage short) keeps the manifest it has always had, so it settles byte for byte as before
-  const weights = options.stageBillable && !units ? planStageWeights(plan) : null;
+  // DT-20261212-iran-split-p0 A: an item-settled card states its split per stage ALWAYS (the database refuses its delivery without it); the weights path is skipped
+  const contract = !units ? itemSettlementOf(plan) : null;
+  const itemSplit = contract ? itemBillableOf(contract, counts, unbilled.byStage, billed.deliveredUnits) : null;
+  if (contract && !itemSplit) throw new DeliveryFault("binding_mismatch");
+  const weights = options.stageBillable && !units && !contract ? planStageWeights(plan) : null;
   const split = weights ? stageBillableOf(weights, counts, unbilled.byStage, billed.deliveredUnits) : null;
   if (weights && !split) throw new DeliveryFault("binding_mismatch");
   const stageBillable = weights && split && weightedChargeIsLower(Number(mission.unit_price_points), weights, split) ? split : null;
@@ -159,6 +166,7 @@ async function prepareMissionDelivery(deps: RunnerDeps, mission: MissionRecord, 
     xlsx_path: bytes ? `${prefix}/result.xlsx` : null, csv_path: bytes ? `${prefix}/result.csv` : null,
     counts, physical_units: physical, billable_units: billed.deliveredUnits, stage_units: billed.counts,
     ...(stageBillable ? { stage_billable: stageBillable } : {}),
+    ...(itemSplit ? { item_billable: itemSplit } : {}),
     files: candidate.xlsx_sha && csvHash ? descriptors(candidate.xlsx_sha, csvHash, title) : [],
     unbilled: { total: billed.reduced, kinds: unbilled.kinds },
     cost_usd: Math.max(0, candidate.notes.costUsd).toFixed(6),
