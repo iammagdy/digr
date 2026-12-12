@@ -56,6 +56,7 @@ Group A: tomba / anyapi (10+ pages) prices only (rule 2):
 | `treg-company-old-path` | tomba | reservePoints 105 -> 317 |
 | `people-rows-replay` | tomba | charge = the one-unit settlement (the stage split is no longer cheaper, D-0429 lower-of) |
 | `phase5-multi-provider-execution` | tomba route | ok calls -> 3 (route max $0.0089, fake charges $0.004) |
+| `__snapshots__/mixed-items-child-item.counter.test.ts.snap` (from #813, merged after this branch started) | tomba | prompt line 0.000178 -> 0.000185 USD/row (7 lines); companies-only card unit 24.75 -> 40.15, max 75 -> 121, hold 86 -> 139; providerCost 0.0005 -> 0.0089; costPerFinalRow 0.0045 -> 0.0073; reviewBudget 0.0272727 -> 0.044; pricedUnder 4 -> 5 (2 cases each). Nothing else |
 | `dt09-money-before.json` | tomba | reserved 2569 -> 2622; unit 148.918671 -> 151.998671; unitCost 0.0270761 -> 0.0276361; maxCharge 2234 -> 2280; providerCost 0.3801418 -> 0.3885418; reviewBudget 0.8123636 -> 0.8290909; pricedUnder 4 -> 5 |
 
 These are tomba numbers derived from the D-0554 basis ($0.0089 a page), not the D-0554 card rows themselves; rule 2(b) cannot be checked against the table one to one.
