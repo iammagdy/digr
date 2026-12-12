@@ -105,7 +105,10 @@ describe("S5 (worker): the planner writes the count on the price line only, afte
     expect(marked[0]!.message_ar).toBe(PRICE_LINE);
     expect(progress[progress.length - 1]).toBe(marked[0]);
     expect(samplesAtPriceLine).toBeGreaterThan(0);
-    expect(progress.filter((e) => e !== marked[0]).every((e) => e.counts === undefined)).toBe(true);
+    // DT-20261212-iran-split-p0 (B): the only other counts are the part marks of the sample line (typed numbers, exactly these two keys); every other line carries none
+    const others = progress.filter((e) => e !== marked[0]);
+    expect(others.every((e) => e.counts === undefined || Object.keys(e.counts).sort().join() === "plan_part,plan_parts")).toBe(true);
+    expect(others.filter((e) => e.counts !== undefined).map((e) => [e.counts!.plan_part, e.counts!.plan_parts])).toEqual([[1, 1]]);
   });
 });
 
