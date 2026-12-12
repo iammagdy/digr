@@ -204,11 +204,9 @@ describe("D4 test 8 — money: a restored scout snapshot prices at the judged yi
     expect(r2.plan.price).toEqual(rf.plan.price);
     // Fixture literals (main b5eab5c0: turn 2 = fresh = unit 25.177534 / max 76 / reserve 87 at yield 1).
     expect.soft([r2.plan.price.unitPricePoints, r2.plan.price.maxChargePoints, r2.plan.price.reservePoints]).toEqual([37.275334, 112, 129]);
-    // D-0570 amendment: the turn-1 «سلّمني الموجود فقط» option quotes the SAME max as the card that choosing it produces (judged yield), never the yield-1 max.
-    const arabic = (n: number) => String(n).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+    // D-0574 fallback: take_found option is stem-only (no count, no price); the turn-2 card still prices at the judged yield (112 max / 129 hold).
     const take = r1.options_ar.find((o) => o.startsWith("سلّمني الموجود فقط"));
-    expect(take).toBe(`سلّمني الموجود فقط (٣ منشورات، بحد أقصى ${arabic(r2.plan.price.maxChargePoints)} نقطة)`);
-    expect.soft(take).toBe("سلّمني الموجود فقط (٣ منشورات، بحد أقصى ١١٢ نقطة)"); // before the amendment: ٧٦ (yield 1)
+    expect(take).toBe("سلّمني الموجود فقط");
   });
 
   it("pricing witness through the checked-in rule: 3 delivered, USD 0.002 per raw row, review 0", () => {
