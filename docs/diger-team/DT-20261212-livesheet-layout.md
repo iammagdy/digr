@@ -14,6 +14,6 @@
 | (b) Laptop split | `1280×720` | 15 visible data rows (`>= 8`), no horizontal overflow | [case-b-1280x720.png](./DT-20261212-livesheet-layout/screenshots/case-b-1280x720.png) |
 | (c) Mobile chat & sheet tabs | `390×844` | Switch `المحادثة \| الجدول (١٢ من ٣٠)` works, sticky bar `الجدول · ١٢ من ٣٠ — افتح` above composer, 12 rows (`>= 8`) in sheet tab | [case-c-mobile-chat.png](./DT-20261212-livesheet-layout/screenshots/case-c-mobile-chat.png) · [case-c-mobile-sheet.png](./DT-20261212-livesheet-layout/screenshots/case-c-mobile-sheet.png) |
 | (d) Hide & reopen | `1440×900` | `أخفِ الجدول` restores centered chat and shows `اعرض الجدول`; clicking reopens split panel | [case-d-hidden.png](./DT-20261212-livesheet-layout/screenshots/case-d-hidden.png) |
-| (e) Composer usable | `1440×900` | Typed into `#chat-composer-input` while split panel open | — |
+| (e) Composer usable | `1440×900` | Typed into `#chat-composer-input` while split panel open | [case-e-composer-1440x900.png](./DT-20261212-livesheet-layout/screenshots/case-e-composer-1440x900.png) |
 | (f) Counter-case (no sheet) | `1440×900` | Centered chat layout, no split panel, no mobile switch | [case-f-counter-no-sheet.png](./DT-20261212-livesheet-layout/screenshots/case-f-counter-no-sheet.png) |
-| (g) Finished mission | `1440×900` | Opens with `النتائج النهائية` and `تنزيل إكسل` in panel header | [case-g-finished.png](./DT-20261212-livesheet-layout/screenshots/case-g-finished.png) |
+| (g) Finished mission | `1440×900` | Opens with `النتائج النهائية` (`٢٩ من ٣٠`, 29 unique rows) and `تنزيل إكسل` in panel header | [case-g-finished.png](./DT-20261212-livesheet-layout/screenshots/case-g-finished.png) |

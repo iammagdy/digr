@@ -118,6 +118,34 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
     expect(html).toContain("min-h-0 flex-1");
     expect(html).not.toContain("height:350px");
   });
+
+  it("LiveSheetGrid shares extra panel width across short/latin/number columns when no long column exists", async () => {
+    const base = await liveAnswer({ sheet: "comments", offset: 0, limit: 2 });
+    const data = {
+      ...base,
+      sheets: [{ stageKey: "leads", nameAr: "النتائج", total: 1, shown: 1, headers: ["الاسم", "الوظيفة", "الشركة", "المدينة", "عدد الموظفين"] }],
+      window: {
+        stageKey: "leads",
+        offset: 0,
+        rows: [{
+          id: "r1",
+          parentId: null,
+          cells: [
+            { k: "text" as const, v: "أحمد علي" },
+            { k: "text" as const, v: "Software Development" },
+            { k: "text" as const, v: "شركة علم" },
+            { k: "text" as const, v: "الرياض" },
+            { k: "number" as const, v: "2500" },
+          ],
+        }],
+      },
+    };
+    const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
+    expect(html).toContain("min-width:708px;width:100%");
+    expect(html).toContain("flex:1 0 150px;min-width:150px");
+    expect(html).toContain("flex:1 0 130px;min-width:130px");
+    expect(html).toContain("flex:1 0 84px;min-width:84px");
+  });
 });
 
 describe("DT-20261212-livesheet-layout: chat page & card wiring", () => {
