@@ -77,6 +77,74 @@ export function restateNounCount(text: string, from: number, to: number, noun: I
   return text.replace(new RegExp(alternatives.join("|"), "gu"), countAr(to, noun));
 }
 
+const isDigitOrSep = (ch: string | undefined): boolean =>
+  ch !== undefined && ((ch >= "0" && ch <= "9") || (ch >= "٠" && ch <= "٩") || ch === "٬" || ch === ",");
+
+const isSpace = (ch: string | undefined): boolean =>
+  ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+
+export function capPhraseAr(n: number): string {
+  return `بحد أقصى ${formatAr(n)}`;
+}
+
+function capPhraseFormsAr(n: number): string[] {
+  const formatted = capPhraseAr(n);
+  const digits = `بحد أقصى ${toArabicDigits(n)}`;
+  return formatted === digits ? [formatted] : [formatted, digits];
+}
+
+function findCapPhrase(text: string, forms: string[], fromPos: number): { idx: number; end: number } | null {
+  let pos = fromPos;
+  while (pos < text.length) {
+    let bestIdx = -1;
+    let bestLen = 0;
+    for (const form of forms) {
+      const idx = text.indexOf(form, pos);
+      if (idx >= 0 && (bestIdx < 0 || idx < bestIdx || (idx === bestIdx && form.length > bestLen))) {
+        bestIdx = idx;
+        bestLen = form.length;
+      }
+    }
+    if (bestIdx < 0) return null;
+    const end = bestIdx + bestLen;
+    if (!isDigitOrSep(text[end])) return { idx: bestIdx, end };
+    pos = bestIdx + 1;
+  }
+  return null;
+}
+
+export function replaceCapPhraseAr(text: string, from: number, to: number): string {
+  if (!text || from === to) return text;
+  const forms = capPhraseFormsAr(from);
+  const replacement = capPhraseAr(to);
+  let out = "";
+  let last = 0;
+  while (true) {
+    const match = findCapPhrase(text, forms, last);
+    if (!match) break;
+    out += text.slice(last, match.idx) + replacement;
+    last = match.end;
+  }
+  return last === 0 ? text : out + text.slice(last);
+}
+
+export function hasStaleCapNoteAr(text: string, oldCap: number): boolean {
+  if (!text || oldCap <= 0) return false;
+  const forms = capPhraseFormsAr(oldCap);
+  let pos = 0;
+  while (true) {
+    const match = findCapPhrase(text, forms, pos);
+    if (!match) return false;
+    let j = match.end;
+    while (j < text.length && isSpace(text[j])) j++;
+    if (j > match.end && text.startsWith("لكل", j)) {
+      const after = text[j + 3];
+      if (after === undefined || isSpace(after)) return true;
+    }
+    pos = match.idx + 1;
+  }
+}
+
 /** The count per item of the parent moved in every sentence of the plan that states it with the stage's noun: the stage's title, the headline, each explanation, the assumptions. */
 function restatePerParent(plan: PricedPlan, stage: PricedStage, from: number, to: number): void {
   const noun = itemNounOf(stage.title_ar);
@@ -87,9 +155,7 @@ function restatePerParent(plan: PricedPlan, stage: PricedStage, from: number, to
   if (plan.assumptions_ar) plan.assumptions_ar = plan.assumptions_ar.map((a) => restateNounCount(a, from, to, noun));
   // the planner's cap note («... بحد أقصى ٥٠٠ لكل عنصر») is our own sentence: its number follows the customer's edit, never left saying the old cap (whole-number match only to avoid prefix collisions like 50 vs 500)
   if (plan.notes_ar) {
-    const fromForms = [formatAr(from), toArabicDigits(from)].filter((x, i, a) => a.indexOf(x) === i).map(escapeRe).join("|");
-    const capRe = new RegExp(`بحد أقصى (?:${fromForms})(?![٠-٩٬,])`, "g");
-    plan.notes_ar = plan.notes_ar.map((n) => n.replace(capRe, `بحد أقصى ${formatAr(to)}`));
+    plan.notes_ar = plan.notes_ar.map((n) => replaceCapPhraseAr(n, from, to));
   }
 }
 

@@ -7,8 +7,8 @@ import { carriedRevision, priceMissionByCode } from "./price";
 import { OPEN_REPLIES_FLOOR } from "./foundation/openReplies";
 import { holdLimitOf, type HoldLimit } from "./holdLimit";
 import { pointsAr } from "../pointsFormat";
-import { formatAr, toArabicDigits } from "../arabicDigits";
-import { applyPlanEdits } from "./planEdit";
+import { formatAr } from "../arabicDigits";
+import { applyPlanEdits, hasStaleCapNoteAr } from "./planEdit";
 import { repriceStoredPlan } from "./lifecycle";
 
 /**
@@ -116,10 +116,7 @@ function withCommentsPerPost(plan: PricedPlan, perPost: number): PricedPlan | nu
   const word = itemNounOf(r.parent.title_ar).singular;
   const per = formatAr(n);
   const oldCap = Number(plan.stages.find((x) => x.key === r.comments.key)?.per_parent_rows ?? 0);
-  const staleCapRe = oldCap > 0
-    ? new RegExp(`بحد أقصى (?:${[formatAr(oldCap), toArabicDigits(oldCap)].filter((x, i, a) => a.indexOf(x) === i).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![٠-٩٬,])\\s+لكل(?=\\s|$)`)
-    : null;
-  const lines = (copy.notes_ar ?? []).filter((x) => !x.startsWith("التعليقات:") && !x.startsWith("الردود:") && !x.startsWith("هذه نسخة أصغر") && !(staleCapRe && staleCapRe.test(x)));
+  const lines = (copy.notes_ar ?? []).filter((x) => !x.startsWith("التعليقات:") && !x.startsWith("الردود:") && !x.startsWith("هذه نسخة أصغر") && !hasStaleCapNoteAr(x, oldCap));
   const notes = [
     `هذه نسخة أصغر من الخطة الكاملة: حتى ${per} تعليق من كل ${word}، لتناسب الحد المسموح للحجز.`,
     ...lines,

@@ -134,6 +134,16 @@ describe("DT-20261212 EG PR-1 server + wording", () => {
     if (!r30.ok) return;
     expect((r30.plan.notes_ar ?? []).join("\n")).not.toContain("٣٠٠");
     expect((r30.plan.notes_ar ?? []).join("\n")).toContain("٥٠٠");
+
+    // Separator collision: «بحد أقصى ٥٠٬٠٠٠» with from=50 must stay untouched
+    const pSep = clonePlan();
+    pSep.stages[1].per_parent_rows = 50;
+    pSep.notes_ar = ["التعليقات: نقرأ حتى ٥٠٬٠٠٠ تعليق، بحد أقصى ٥٠٬٠٠٠ لكل عنصر."];
+    const rSep = applyPlanEdits(pSep, { stages: [{ key: "fb_comments", per_parent: 30 }] });
+    expect(rSep.ok).toBe(true);
+    if (!rSep.ok) return;
+    expect((rSep.plan.notes_ar ?? []).join("\n")).toContain("بحد أقصى ٥٠٬٠٠٠");
+    expect((rSep.plan.notes_ar ?? []).join("\n")).not.toContain("بحد أقصى ٣٠");
   });
 
   it("T1.4 smaller version (F2 + D3 + CR P2-2): offer countAr, sealed summary, video/post units, no-llm counter, unrelated notes preserved, wrong reserve 409", async () => {
