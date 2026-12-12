@@ -5,6 +5,7 @@ import type { PricedStage } from "./plan";
  * parent's rows) settles that item on the basket's blended unit, which can charge it far above its own card (HoCR main-exposure replay: 10,860 vs 6,371). Until each item settles at its own
  * price, such a card is never published, never saved by an edit and never approved: the customer is told to send each part on its own, nothing held.
  * Read from the stages' own structure only (roots and parent links): no platform, no provider, no words.
+ * DT-20261212-iran-split-p0 A: the fences call `refusesBasket` (itemSettlement.ts): such a card is refused only when it carries no proven item settlement contract.
  */
 export const SPLIT_BASKET_END_AR = "ما قدرناش نجهّز خطة للأجزاء مع بعض. لم يُخصم منك شيء. ابعت كل جزء في رسالة لوحده.";
 

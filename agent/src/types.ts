@@ -68,6 +68,9 @@ export interface HeartbeatRow {
   rss_mb: number;
   /** The worker process plus the processes it started (MB), or null when it cannot be measured. */
   tree_rss_mb: number | null;
+  /** DT-20261212-iran-split-p0 A: what this build can settle (["item_settlement_v1"]); valid only with caps_at = beat_at (the same beat wrote both). */
+  caps?: string[];
+  caps_at?: string;
 }
 
 /** Everything the worker and the tools need from storage and the database. Two implementations: Supabase (store.ts) and memory (the tests). */
@@ -99,7 +102,7 @@ export interface AgentStore {
   /** DT-20261204-mission-progress-2 item 4: true when at least one mission is waiting to be taken (queued or approved, no lease or an expired one). Read only, nothing is claimed; absent: not known (no early recycle). */
   hasWaitingMission?(): Promise<boolean>;
   /** Takes the next mission to plan (`queued`) or execute (`approved`), or a mission whose lease ran out; null when there is none. */
-  claimMission(workerId: string, leaseSeconds: number): Promise<MissionRecord | null>;
+  claimMission(workerId: string, leaseSeconds: number, caps?: readonly string[]): Promise<MissionRecord | null>;
   /**
    * Extends the lease of EXACTLY these missions (the ones the worker is really running in memory) and of no other: a mission this worker no longer runs must be free to be taken over.
    * Returns the ids it really renewed (the row still names this worker and is running): a running mission missing from it may have been taken over (ownership.ts). A store that cannot tell returns nothing.

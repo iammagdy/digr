@@ -62,7 +62,7 @@ describe("worker: concurrency, leases, heartbeat", () => {
     const before = store.missions.get("msn_w0")!.lease_until!;
     await new Promise((r) => setTimeout(r, 5));
     await worker.heartbeat();
-    expect(store.heartbeats).toEqual([{ worker_id: "w1", beat_at: "2026-10-28T10:00:00.000Z", active_missions: 1, model: "claude-haiku-5-5", version: "v9", rss_mb: 180, tree_rss_mb: 410 }]);
+    expect(store.heartbeats).toEqual([{ worker_id: "w1", beat_at: "2026-10-28T10:00:00.000Z", active_missions: 1, model: "claude-haiku-5-5", version: "v9", rss_mb: 180, tree_rss_mb: 410, caps: ["item_settlement_v1"], caps_at: "2026-10-28T10:00:00.000Z" }]);
     expect(store.missions.get("msn_w0")!.lease_until! >= before).toBe(true);
   });
 

@@ -125,8 +125,15 @@ export function createSupabaseStore(client: any): AgentStore {
       if (error) throw new Error(`waiting: ${String(error.message ?? "failed").slice(0, 160)}`);
       return Array.isArray(data) && data.length > 0;
     },
-    async claimMission(workerId, leaseSeconds) {
-      const { data, error } = await client.rpc("agent_claim_mission", { p_worker_id: workerId, p_lease_seconds: leaseSeconds });
+    async claimMission(workerId, leaseSeconds, caps) {
+      // DT-20261212-iran-split-p0 A: the cap travels IN the call (3-arg form). Fall back to the 2-arg form ONLY when that signature is missing (SQL not applied yet:
+      // then no itemized quote can exist either). Any other error behaves as before.
+      let { data, error } = caps
+        ? await client.rpc("agent_claim_mission", { p_worker_id: workerId, p_lease_seconds: leaseSeconds, p_caps: caps })
+        : await client.rpc("agent_claim_mission", { p_worker_id: workerId, p_lease_seconds: leaseSeconds });
+      if (caps && error && (error.code === "PGRST202" || error.code === "42883")) {
+        ({ data, error } = await client.rpc("agent_claim_mission", { p_worker_id: workerId, p_lease_seconds: leaseSeconds }));
+      }
       if (error) throw new Error(`claim: ${String(error.message ?? "failed").slice(0, 160)}`);
       const row = Array.isArray(data) ? data[0] : data;
       return row && row.id ? (row as MissionRecord) : null;

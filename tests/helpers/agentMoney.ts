@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { MemoryDb } from "./memoryDb";
+import { isItemizedQuoteItem, itemSettlementCharge, type ItemSettlement } from "../../src/lib/agentMission/itemSettlement";
 
 /**
  * A fake of the database's MONEY FUNCTIONS that the agent is allowed to call, with the same arithmetic and the same rules as the real ones (create_quote_atomic, accept_quote_atomic, claim_job_chunk,
@@ -45,7 +46,8 @@ function weightedMicroCharge(weights: Weights, units: Record<string, unknown>, u
   return (top + bottom - BigInt(1)) / bottom;
 }
 
-export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a database where the per-stage settlement was not applied yet: PostgREST answers PGRST202 */ withoutPerStageSettlement?: boolean; /** a database without 20261204010000: finalize ignores the weights (the one unit, as before) */ withoutWeightedSettlement?: boolean } = {}) {
+export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a database where the per-stage settlement was not applied yet: PostgREST answers PGRST202 */ withoutPerStageSettlement?: boolean; /** a database without 20261204010000: finalize ignores the weights (the one unit, as before) */ withoutWeightedSettlement?: boolean; /** DT-20261212-iran-split-p0 A: the answer of agent_item_settlement_ready (and of the admission check inside the guarded acceptance); undefined = a database without 20261212020000 (PGRST202) */ itemAdmission?: boolean | "error" } = {}) {
+  let itemAdmission = options.itemAdmission;
   const quotes = new Map<string, FakeQuote>();
   const jobs = new Map<string, FakeJob>();
   const ledger: LedgerRow[] = [{ id: "top_1", delta: options.balance ?? 100_000, type: "topup" }];
@@ -221,6 +223,31 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
       j.status = "completed"; j.charged_credits = charge; j.result_file_id = a.p_result_file_id ?? j.result_file_id; j.lease_until = null;
       return ok({ success: true, already_settled: false, job_id: j.id, user_id: j.user_id, reserved_credits: j.reserved_credits, charged_credits: charge, delivered_units: j.delivered_units, stage_units: U });
     },
+    // DT-20261212-iran-split-p0 A: the worker-proved admission (20261212010000 agent_item_settlement_ready); the local-PG tests run the real one
+    agent_item_settlement_ready: () => (itemAdmission === "error" ? raise("injected admission failure") : ok(itemAdmission === true)),
+    // DT-20261212-iran-split-p0 A: settle_job_by_items_atomic (20261212010000), charge = the TS mirror itemSettlementCharge (tests/sql/dt-20261212-iran-split-items.local-pg.test.ts proves the SQL equals it)
+    settle_job_by_items_atomic: (a) => {
+      const x = (message: string) => ({ error: { code: "P0001", message } });
+      const j = jobs.get(a.p_job_id);
+      if (!j) return x(`Job ${a.p_job_id} not found`);
+      if (j.status === "completed") return ok({ success: true, already_settled: true, job_id: j.id, charged_credits: j.charged_credits, delivered_units: j.delivered_units });
+      if (j.status !== "running") return x(`Cannot settle job ${j.id} with status ${j.status} (must be running)`);
+      if (j.lease_until && j.lease_until > Date.now()) {
+        if (j.current_cursor === "completed" || j.delivered_units >= j.target_volume_max) j.lease_until = null;
+        else return x(`Cannot settle job ${j.id} while active chunk lease is held`);
+      }
+      if (!ledger.some((r) => r.id === `res_${j.id}`)) return x(`Reserve record res_${j.id} does not exist`);
+      const q = [...quotes.values()].find((z) => quoteJobId(z.id) === j.id && z.user_id === j.user_id && z.status === "accepted");
+      const contract = q?.items[0]?.itemSettlement as ItemSettlement | undefined;
+      if (!contract) return x(`Quote for job ${j.id} has no item settlement`);
+      const U = a.p_units as Record<string, number>;
+      if (Object.values(U).reduce((n, v) => n + Number(v), 0) !== j.delivered_units) return x(`Delivered units per item do not match job ${j.id}`);
+      if (!ledger.some((r) => r.id === `rel_${j.id}`)) insert({ id: `rel_${j.id}`, delta: j.reserved_credits, type: "release", job_id: j.id, user_id: j.user_id });
+      const charge = itemSettlementCharge({ contract, billable: U, reservedPoints: j.reserved_credits, capPoints: a.p_points_cap ?? 25_000 });
+      if (!ledger.some((r) => r.id === `chg_${j.id}`) && charge > 0) insert({ id: `chg_${j.id}`, delta: -charge, type: "charge", job_id: j.id, user_id: j.user_id });
+      j.status = "completed"; j.charged_credits = charge; j.result_file_id = a.p_result_file_id ?? j.result_file_id; j.lease_until = null;
+      return ok({ success: true, already_settled: false, job_id: j.id, user_id: j.user_id, reserved_credits: j.reserved_credits, charged_credits: charge, delivered_units: j.delivered_units, item_units: U });
+    },
     release_job_atomic: (a) => {
       const j = jobs.get(a.p_job_id);
       if (!j) return raise(`Job ${a.p_job_id} not found`);
@@ -339,6 +366,25 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
       return result.data;
     };
     const billed = binding?.billable_units ?? 0;
+    // DT-20261212-iran-split-p0 A: the itemized branch of 20261212010000 (placed first; a refusal writes nothing). The bounds are the SQL's 3b (the local-PG file runs every refused case)
+    const itemQuote = [...quotes.values()].find((q) => quoteJobId(q.id) === job.id)?.items[0];
+    const itemized = !release && isItemizedQuoteItem(itemQuote);
+    if (!release && !itemized && binding && Object.hasOwn(binding, "item_billable")) return no("unexpected_item_billable");
+    if (itemized) {
+      const c = itemQuote.itemSettlement as ItemSettlement | undefined;
+      const split = binding?.item_billable as Record<string, unknown> | undefined;
+      const rowsOf = new Map<string, number>((c?.items ?? []).flatMap((i) => Object.entries(i.stages).map(([k, v]) => [k, v.rows] as [string, number])));
+      const counts = (binding?.counts ?? {}) as Record<string, unknown>;
+      const okSplit = !!c && c.v === 1 && c.items.length >= 2 && itemQuote.stageWeights === undefined && isItemizedQuoteItem({ stageUnitsPoints: itemQuote.stageUnitsPoints })
+        && !binding.stage_units && typeof split === "object" && split !== null && !Array.isArray(split)
+        && Object.keys(split).every((k) => rowsOf.has(k))
+        && [...rowsOf].every(([k, rows]) => typeof split[k] === "number" && /^[0-9]{1,5}$/.test(String(split[k])) && (split[k] as number) <= Math.min(Number(counts[k] ?? 0), rows))
+        && Object.entries(counts).every(([k, v]) => String(v) === "0" || rowsOf.has(k))
+        && Object.values(split).reduce((n: number, v) => n + Number(v), 0) === billed
+        && c.items.reduce((n, i) => n + i.reserve, 0) === job.reserved_credits
+        && [...rowsOf.values()].reduce((n, r) => n + r, 0) === job.target_volume_max;
+      if (!okSplit) return no("invalid_item_settlement");
+    }
     // the weighted branch of 20261204010000 (skipped on a database without it: `withoutWeightedSettlement`, the one-unit path as before)
     const quote = [...quotes.values()].find((q) => quoteJobId(q.id) === job.id);
     // fix 1: no stated split + every delivered row billed + counts of weighted stages only, summing to the billed rows → the split is the counts (never refused)
@@ -361,8 +407,8 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
     try {
       if (!release) run("complete_chunk", { p_job_id: job.id, p_expected_step: 0, p_new_cursor: "completed", p_new_delivered_units: billed, p_cost_usd: Number(binding.cost_usd) });
       const result = billed > 0
-        ? run(binding.stage_units ? "settle_job_by_stage_atomic" : weighted ? "settle_job_by_weights_atomic" : "settle_job_atomic", {
-          p_job_id: job.id, ...(binding.stage_units ? { p_units: binding.stage_units } : weighted ? { p_units: stageBillable } : {}), p_points_cap: 25000, p_result_file_id: binding.csv_path,
+        ? run(binding.stage_units ? "settle_job_by_stage_atomic" : itemized ? "settle_job_by_items_atomic" : weighted ? "settle_job_by_weights_atomic" : "settle_job_atomic", {
+          p_job_id: job.id, ...(binding.stage_units ? { p_units: binding.stage_units } : itemized ? { p_units: binding.item_billable } : weighted ? { p_units: stageBillable } : {}), p_points_cap: 25000, p_result_file_id: binding.csv_path,
         })
         : run("release_job_atomic", { p_job_id: job.id, p_error_message: binding?.release_reason ?? "تعذّر حفظ ملفات النتيجة، فعاد الحجز المؤقت كاملًا.", p_force: true });
       const charged = result.charged_credits ?? 0;
@@ -384,6 +430,7 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
       if (name !== JOURNAL_RPC && name !== FINALIZE_RPC) calls.push({ name, args });
       const h = handlers[name];
       if (options.withoutPerStageSettlement === true && name === "settle_job_by_stage_atomic") return { error: { code: "PGRST202", message: "Could not find the function public.settle_job_by_stage_atomic in the schema cache" } };
+      if (itemAdmission === undefined && (name === "agent_item_settlement_ready" || name === "settle_job_by_items_atomic")) return { error: { code: "PGRST202", message: `Could not find the function public.${name} in the schema cache` } };
       if (options.withoutWeightedSettlement === true && name === "settle_job_by_weights_atomic") return { error: { code: "PGRST202", message: "Could not find the function public.settle_job_by_weights_atomic in the schema cache" } };
       if (!h) return { error: { message: `unknown function ${name}` } };
       const fault = injected.get(name)?.shift();
@@ -404,7 +451,7 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
       const { p_force: _force, ...args } = call.args;
       return { name: call.name, args };
     }
-    if (call.name === "settle_job_atomic" || call.name === "settle_job_by_stage_atomic" || call.name === "settle_job_by_weights_atomic") {
+    if (call.name === "settle_job_atomic" || call.name === "settle_job_by_stage_atomic" || call.name === "settle_job_by_weights_atomic" || call.name === "settle_job_by_items_atomic") {
       const path = call.args.p_result_file_id;
       return { name: call.name, args: { ...call.args, p_result_file_id: typeof path === "string" ? path.replace(/\/sealed\/[a-f0-9]{64}\//, "/") : path } };
     }
@@ -412,6 +459,8 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
   }
   return {
     client, quotes, jobs, ledger, balance, inject, receipts, attempts, bindDeliveryMissions,
+    /** the admission the guarded acceptance reads under the switch lock (20261212020000); the same value agent_item_settlement_ready answers */
+    itemAdmission: () => itemAdmission, setItemAdmission: (v: boolean | "error" | undefined) => { itemAdmission = v; },
     // Keep the shared financial trace live for wrappers that copy this object.
     calls, rpcCalls, legacyMoneyTrace: () => calls,
   };
@@ -436,6 +485,8 @@ export function withAtomicMissionApproval(db: MemoryDb, money: ReturnType<typeof
       && q.items.some((i) => i.missionId === row.id && i.endpointId === "agent-mission" && i.capabilitySlug === "agent-mission"))) {
       return refuse("approval_pending");
     }
+    // DT-20261212-iran-split-p0 A (20261212020000): an itemized item is accepted only when the admission answers true under the switch's lock, before any write
+    if (isItemizedQuoteItem(args.p_items?.[0]) && money.itemAdmission() !== true) return refuse("settle_unavailable");
 
     const previous = structuredClone({ quotes: money.quotes, jobs: money.jobs, ledger: money.ledger, row });
     function rollback() {
