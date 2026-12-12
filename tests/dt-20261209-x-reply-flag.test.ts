@@ -91,7 +91,7 @@ describe("X-REPLIES: on the live plan the condition is FULL and the rows are cla
 });
 
 // pinned from main 2ab6da7c (HoCR's case: before the opt-in the patch gave yield 0.5, reserve 225, max 196)
-const MAIN_LEGACY_PIN = JSON.stringify(JSON.parse('{"field":null,"yield":1,"planned":300,"price":{"rule":2,"pricedUnder":3,"totalCostUsd":0.011250000000000001,"providerCostUsd":0.011250000000000001,"modelCostUsd":0.013000000000000001,"deliveredRows":300,"costPerFinalRowUsd":0.00008083333333333334,"ruleUnitPoints":0.444584,"unitPricePoints":0.444584,"reservePoints":154,"maxChargePoints":134,"minChargePoints":0,"minApplied":false,"settings":{"markup":10,"minChargePoints":0},"overCap":false,"freeSourceUnitPoints":5.5,"reviewBudgetUsd":0.04872727272727273}}'));
+const MAIN_LEGACY_PIN = JSON.stringify(JSON.parse('{"field":null,"yield":1,"planned":300,"price":{"rule":2,"pricedUnder":4,"totalCostUsd":0.011250000000000001,"providerCostUsd":0.011250000000000001,"modelCostUsd":0.013000000000000001,"deliveredRows":300,"costPerFinalRowUsd":0.00008083333333333334,"ruleUnitPoints":0.444584,"unitPricePoints":0.444584,"reservePoints":154,"maxChargePoints":134,"minChargePoints":0,"minApplied":false,"settings":{"markup":10,"minChargePoints":0},"overCap":false,"freeSourceUnitPoints":5.5,"reviewBudgetUsd":0.04872727272727273}}'));
 
 describe("X-REPLIES P0-1: the legacy proposal validator keeps its price (the opt-in is only the model-first recipe mapper's)", () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-29T12:00:00Z"), shouldAdvanceTime: false }); });

@@ -109,7 +109,7 @@ import { sealCardParity } from "../../src/lib/agentMission/cardParity";
 const shouldWriteCardAudit = (p: PricedPlan, outcome: "skipped" | "clean" | "fixed" | "unverified"): boolean =>
   Object.values(p.compiled?.constraints ?? {}).some((list) => list.length > 0) ||
   Boolean(p.compiled?.llm && (outcome === "clean" || outcome === "fixed" || p.compiled.llm.steps?.some((st) => Boolean(st.period || st.language || st.country || (st.exclude && st.exclude.length > 0)))));
-import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
+import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, readPlannerState, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
 import { workerCountAsk, type Understanding } from "./llmPlanner/planner";
@@ -1054,8 +1054,10 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       return;
     }
     if (choice && picked?.kind === "deliver" && picked.callId && picked.noteAr) {
+      const plannerState = await readPlannerState(store, mission.id);
+      const pickedDisclosed = plannerState.disclosedUnavailable;
       const pickedGateway = createGateway({ countProof: countProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(0), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
-      const pickedCtx: ToolContext = { countProof, phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
+      const pickedCtx: ToolContext = { countProof, phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), ...(pickedDisclosed && pickedDisclosed.length > 0 ? { disclosedUnavailable: pickedDisclosed } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
       const rec = await recoverCompanyPeoplePlan(pickedCtx, deps.log);
       if (rec.kind === "plan" && pickedCtx.state.proposedPlan) {
         // D-0468 1: the recovery's card is published only with a proven count
@@ -1086,6 +1088,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   let peopleRoleTitleAr: string | null = null;
   let understoodCompanies: UnderstoodCompaniesSummary | undefined;
   let plannerUnderstanding: Understanding | null = null;
+  let plannerDisclosed: Array<{ what_ar: string; reason_ar: string }> = [];
   // the planner ran and answered (a plan, a question, a hand-over, or a failure to read it): the agent path below is never allowed to ask the customer (DT-20261119-03 R2)
   let plannerRan = false;
   if (deps.plannerModel && llmPlannerOn(settings) && !(deps.spendGate && deps.spendGate.active(mission.id))) {
@@ -1120,6 +1123,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     if (capRun.refused) { await llmCapEnds(deps, mission, { planning_llm_usd: llmUsd }); return; }
     deps.log?.(`llm_planner ${mission.id} kind=${r.kind}${r.kind === "cannot" ? ` detail=${r.detail}` : ""} usd=${r.costUsd.toFixed(4)}`);
     plannerRan = true;
+    plannerDisclosed = r.kind !== "question" ? (r.disclosed_unavailable ?? []) : [];
     if (r.understanding) {
       plannerUnderstanding = r.understanding;
       understoodPeople = understoodPeopleOf(r.understanding.steps, r.understanding.people_of_companies, r.understanding.companies_count);
@@ -1352,7 +1356,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // DT-20261205-thinking-line-fix: a marked live line written through this store tells the run's quiet clock that the card's headline changed (an unmarked event does not; the same rule as customerView.ts discoveryLine)
   let activeWatch: ThinkingWatch | null = null;
   const observedStore = observeVisibleLines(store, () => activeWatch?.noteVisible());
-  const ctx: ToolContext = { countProof, ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store: observedStore, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
+  const ctx: ToolContext = { countProof, ...(sizeAsk ? { sizeAsk } : {}), redesign, phase: "planning", mission: planMission, plan: null, store: observedStore, gateway, web, webAvailable, catalog: deps.catalog, access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, ...(forceCompaniesOnly ? { forceCompaniesOnly: true } : {}), ...(isRecoveryRetry ? { isRecoveryRetry: true } : {}), ...(understoodPeople ? { peopleOfCompanies: true, understoodPeople } : {}), ...(peopleRoleTitleAr ? { peopleRoleTitleAr } : {}), ...(understoodCompanies ? { understoodCompanies } : {}), ...(plannerRan ? { plannerRan: true } : {}), ...(plannerUnderstanding ? { plannerUnderstanding } : {}), ...(plannerDisclosed.length > 0 ? { disclosedUnavailable: plannerDisclosed } : {}), ...(companyOnlyIntent ? { companyOnlyIntent: true } : {}), ...(recoveryChoiceUnpicked ? { recoveryChoiceUnpicked: true } : {}), ...(discovery && !compiledActive && discovery.stages.length > 0 ? { capabilities: discovery } : {}) };
   // AN AMBIGUOUS TOPIC IS ASKED BEFORE PLANNING (S8, owner decision; redesigned mode only): «فيديوهات الذكاء الاصطناعي» may mean videos that TALK ABOUT it or videos MADE WITH it; «عن X» means about and «معمول بـ X» means made with, so only the request that says neither is asked, by code, with two ready answers,
   // before any source is read or any model is paid for (the customer's answer is read with the request and decides the meaning)
   if (socialRedesignActive(ctx) && !mission.answer_text) {
@@ -1385,7 +1389,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     activeWatch = watch;
     watch.noteVisible(); // the run starts with the card's last line on screen: the clock runs from here, not only from the first source line
     try {
-      return await deps.driver.run({ phase: "planning", missionId: mission.id, systemPrompt: loadSystemPrompt("planning", deps.systemPromptFile, { web: Boolean(web) }), userPrompt, tools: withSourceProgress(toolsOf(), { addEvent: (e) => store.addEvent(mission.id, e), state: sourceProgress, watch, ...(discovery && discovery.stages.length > 0 ? { stagesTotal: discovery.stages.length } : {}) }), state, model, maxTurns: AGENT_PLANNING_MAX_TURNS, maxBudgetUsd: AGENT_PLANNING_LLM_BUDGET_USD, wallMs: AGENT_PLANNING_WALL_MS, onUsage: checkpoint, onTurn: (t) => recordTurn(deps, mission.id, t), ...modelGateOf(deps, mission.id) });
+      return await deps.driver.run({ phase: "planning", missionId: mission.id, systemPrompt: loadSystemPrompt("planning", deps.systemPromptFile, { web: Boolean(web), disclosed: plannerDisclosed.length > 0 }), userPrompt, tools: withSourceProgress(toolsOf(), { addEvent: (e) => store.addEvent(mission.id, e), state: sourceProgress, watch, ...(discovery && discovery.stages.length > 0 ? { stagesTotal: discovery.stages.length } : {}) }), state, model, maxTurns: AGENT_PLANNING_MAX_TURNS, maxBudgetUsd: AGENT_PLANNING_LLM_BUDGET_USD, wallMs: AGENT_PLANNING_WALL_MS, onUsage: checkpoint, onTurn: (t) => recordTurn(deps, mission.id, t), ...modelGateOf(deps, mission.id) });
     } catch (e) {
       return { llmCostUsd: 0, turns: 0, stop: "error", error: String((e as Error)?.message ?? e).slice(0, 300) } as Awaited<ReturnType<ModelDriver["run"]>>;
     } finally {

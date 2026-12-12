@@ -52,17 +52,24 @@ interface PlannerState {
   scoutSnapshot?: PriorScoutStepSnapshot[];
   /** D-0308 R1: the held values offered with the last funded card or short-result question (released only by the exact option answer). */
   fundedOffer?: FundedOffer;
+  /** DT-20261212-r6-oldpath: checked unavailable parts handed over so a later recovery turn (pickedCtx) still carries them. */
+  disclosedUnavailable?: Array<{ what_ar: string; reason_ar: string }>;
 }
 
 export async function readPlannerState(store: AgentStore, missionId: string): Promise<PlannerState> {
   try {
     const text = await store.getFile(missionId, LLM_PLANNER_STATE_FILE);
-    const v = text ? (JSON.parse(text) as { asked?: unknown; scoutSnapshot?: unknown; fundedOffer?: unknown }) : null;
+    const v = text ? (JSON.parse(text) as { asked?: unknown; scoutSnapshot?: unknown; fundedOffer?: unknown; disclosedUnavailable?: unknown }) : null;
     const asked = Array.isArray(v?.asked) ? (v!.asked as Array<{ question_ar?: unknown; answer?: unknown; scout?: unknown; count?: unknown }>).filter((a) => typeof a?.question_ar === "string").map((a) => { const count = storedCountAskOf(a.count); return { question_ar: String(a.question_ar), answer: typeof a.answer === "string" ? a.answer : null, ...(a.scout === true ? { scout: true as const } : {}), ...(count ? { count } : {}) }; }) : [];
     const scoutSnapshot = Array.isArray(v?.scoutSnapshot) ? (v!.scoutSnapshot as PriorScoutStepSnapshot[]) : undefined;
     const offer = v?.fundedOffer as FundedOffer | undefined;
     const fundedOffer = offer && typeof offer.label === "string" && offer.held && typeof offer.held === "object" && offer.digest === fundedOfferDigest(offer.held) ? offer : undefined;
-    return { asked, ...(scoutSnapshot ? { scoutSnapshot } : {}), ...(fundedOffer ? { fundedOffer } : {}) };
+    const disclosedUnavailable = Array.isArray(v?.disclosedUnavailable)
+      ? (v!.disclosedUnavailable as Array<{ what_ar?: unknown; reason_ar?: unknown }>)
+        .filter((d) => d && typeof d.what_ar === "string" && typeof d.reason_ar === "string")
+        .map((d) => ({ what_ar: String(d.what_ar), reason_ar: String(d.reason_ar) }))
+      : undefined;
+    return { asked, ...(scoutSnapshot ? { scoutSnapshot } : {}), ...(fundedOffer ? { fundedOffer } : {}), ...(disclosedUnavailable && disclosedUnavailable.length > 0 ? { disclosedUnavailable } : {}) };
   } catch { return { asked: [] }; }
 }
 export async function writePlannerState(store: AgentStore, missionId: string, state: PlannerState): Promise<void> {
@@ -294,6 +301,15 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       state.scoutSnapshot = result.scoutSnapshot;
     }
     await writePlannerState(store, mission.id, state);
+  }
+  // DT-20261212-r6-oldpath: persist checked unavailable parts across a recovery closed-question turn so pickedCtx carries them too
+  const nextDisclosed = (result.kind === "plan" || (result.kind === "cannot" && result.detail === "handed_over"))
+    ? result.disclosed_unavailable
+    : undefined;
+  if ((nextDisclosed && nextDisclosed.length > 0) || state.disclosedUnavailable) {
+    if (nextDisclosed && nextDisclosed.length > 0) state.disclosedUnavailable = nextDisclosed;
+    else delete state.disclosedUnavailable;
+    if (result.kind !== "question") await writePlannerState(store, mission.id, state);
   }
   return { ...result, asked: state.asked.length };
 }

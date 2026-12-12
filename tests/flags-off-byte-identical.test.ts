@@ -50,6 +50,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 // g1_electromechanical: FX-01B: card names the requested role + fallback clause
 // g2_petroleum: FX-01B: card names the requested role + fallback clause
 // Only mission, providerCalls and workbook are re-pinned for those worlds. The existing ledger, planView, finalView, notices and visible event hashes still apply.
+// DT-20261212-r6-oldpath CHANGED: only the `mission` digest of the five worlds (x_posts_300, g4_live_world, g4_full_world, g1_electromechanical, g2_petroleum) was re-pinned: the stored plan price carries `pricedUnder` 4 instead of 3 (CATALOG_PRICE_REV 4, the Sixtyfour $0.30/credit correction); with that one stamp set back to 3 every old pin matches. No world uses a Sixtyfour row: workbook, planView, finalView, notices, events, provider calls and ledger are byte-identical.
 const FIXTURE = path.join(__dirname, "fixtures", "flags-off-digests.json");
 const DROP = new Set(["created_at", "updated_at", "lease_until", "started_at", "finished_at", "generated_at", "at", "ts", "beat_at", "created", "startedAt", "p_quote_hash", "p_expires_at", "expires_at", "item_noun_ar"]);
 const norm = (value: unknown): string => JSON.stringify(value, (k, v) => {

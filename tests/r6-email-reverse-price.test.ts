@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+/**
+ * DT-20261212-r6-oldpath (D-0535): the reverse e-mail lookup is billed also on a miss (TREG live 2026-12-10: 0.5 credit = 0.15 USD a call). Our estimate
+ * costs every call of it at that price; no other endpoint's price moves (case 5). The pinned snapshot is not edited: the declared correction layer carries it.
+ */
+import { applyPriceCorrections, CATALOG_PRICE_REV, DECLARED_PRICE_CORRECTIONS, loadTregCatalog, parseCatalog, PINNED_PRICE_IDS, type PriceCorrection } from "../src/lib/treg/catalog";
+import { tregPricingOf } from "../src/lib/agentMission/capabilities/registry";
+import { expectedCost } from "../src/lib/agentMission/sourceRanking";
+import { planNeedsRequote } from "../src/lib/agentMission/catalogPriceGuard";
+import { tregCallBoundOf } from "../agent/src/gateway";
+
+const ID = "sixtyfour.people.email.reverse";
+const catalog = loadTregCatalog();
+const SNAPSHOT = "data/treg/treg_catalog_sellable.json";
+
+describe("case 5: the reverse e-mail lookup counts the miss", () => {
+  it("costs 0.15 USD a call, billed on a miss, still labelled per_success", () => {
+    const e = catalog.byId.get(ID)!;
+    expect(e.cost).toMatchObject({ unit: "call", usd: 0.15, type: "per_success" });
+    expect(tregPricingOf(e).billedOnFailure).toBe(true);
+    expect(PINNED_PRICE_IDS.has(ID)).toBe(true);
+  });
+  it("the estimate and the call bound price every call at the billed price, with no hit discount", () => {
+    const est = expectedCost(catalog.byId.get(ID)!, catalog, undefined);
+    expect(est.usdPerItem! * est.rowsPerCall).toBeCloseTo(0.15, 10);
+    expect(tregCallBoundOf(ID, { lead: "x" }, catalog)).toBe(0.15);
+  });
+  it("an older card that uses it is priced again at approval (revision 4)", () => {
+    expect(CATALOG_PRICE_REV).toBe(4);
+    const card = (rev: number) => ({ stages: [{ endpoint_id: ID }], price: { pricedUnder: rev } }) as never;
+    expect(planNeedsRequote(card(3))).toBe(true);
+    expect(planNeedsRequote(card(4))).toBe(false);
+  });
+  it("the pinned snapshot bytes are untouched (the index's sha still matches)", () => {
+    const index = JSON.parse(readFileSync("data/treg/treg_catalog_index.json", "utf8")) as { source?: { sha256?: string } };
+    expect(createHash("sha256").update(readFileSync(SNAPSHOT)).digest("hex")).toBe(index.source?.sha256);
+    const raw = JSON.parse(readFileSync(SNAPSHOT, "utf8"));
+    const row = (Array.isArray(raw) ? raw : raw.endpoints).find((x: { id: string }) => x.id === ID);
+    expect(row.cost).toMatchObject({ usd: 0.12, failed_or_empty_billed: "not billed on failure (billed on success only)" });
+  });
+  it("a correction whose billing words do not match the snapshot stops the load", () => {
+    const fresh = parseCatalog(JSON.parse(readFileSync(SNAPSHOT, "utf8")), []);
+    const c = DECLARED_PRICE_CORRECTIONS.find((x) => x.id === ID)!;
+    const wrong: PriceCorrection = { ...c, was: { ...c.was, failed_or_empty_billed: "billed" } };
+    expect(() => applyPriceCorrections(fresh, [wrong])).toThrow(/expected/);
+    expect(applyPriceCorrections(parseCatalog(JSON.parse(readFileSync(SNAPSHOT, "utf8")), []), [c])).toEqual([{ id: ID, state: "applied" }]);
+  });
+});
+
+describe("case 5 (amendment 1): only the provider's twelve rows move, each by the new credit rate", () => {
+  const pin = JSON.parse(readFileSync("tests/fixtures/r6-price-pin-main.json", "utf8")) as Record<string, { cost: Record<string, unknown> | null; inputs: unknown }>;
+  const PREFIX = "sixtyfour.";
+  // TREG live 2026-12-12 (sixtyfour-credit-sync-20261212): the same credits at 0.30 USD (was 0.24); two rows are billed on a miss
+  const NOW: Record<string, { unit: string; usd: number; billedOnMiss?: true }> = {
+    "sixtyfour.people.email.reverse": { unit: "call", usd: 0.15, billedOnMiss: true }, "sixtyfour.linkedin.enrich": { unit: "call", usd: 0.09, billedOnMiss: true },
+    "sixtyfour.people.email.find.work": { unit: "call", usd: 0.15 }, "sixtyfour.people.email.find.personal": { unit: "call", usd: 0.6 }, "sixtyfour.people.email.verify": { unit: "call", usd: 0.03 },
+    "sixtyfour.people.phone.find": { unit: "call", usd: 0.9 }, "sixtyfour.people.phone.reverse": { unit: "call", usd: 0.9 }, "sixtyfour.people.qualify.start": { unit: "call", usd: 0.15 },
+    "sixtyfour.companies.intelligence.start": { unit: "call", usd: 0.3 }, "sixtyfour.people.intelligence.start": { unit: "call", usd: 0.3 },
+    "sixtyfour.companies.search": { unit: "result", usd: 0.03 }, "sixtyfour.people.search": { unit: "result", usd: 0.03 },
+  };
+  it("the twelve rows are exactly the provider's priced rows, each at the new price and the same credits", () => {
+    expect([...catalog.byId.keys()].filter((id) => id.startsWith(PREFIX)).sort()).toEqual(Object.keys(NOW).sort());
+    for (const [id, want] of Object.entries(NOW)) {
+      const e = catalog.byId.get(id)!;
+      expect(e.cost, id).toMatchObject({ unit: want.unit, usd: want.usd });
+      expect(tregPricingOf(e).billedOnFailure, id).toBe(want.billedOnMiss ? true : e.cost?.type === "per_result" ? true : false);
+      const main = pin[id];
+      if (main) {
+        expect(want.usd / (main.cost!.usd as number), id).toBeCloseTo(1.25, 10); // the credit rate moved, not the credits
+        const { usd: _a, failed_or_empty_billed: _b, ...restMain } = main.cost!;
+        const { usd: _c, failed_or_empty_billed: _d, ...restNow } = e.cost as unknown as Record<string, unknown>;
+        expect(restNow, id).toStrictEqual(restMain);
+        expect(e.inputs, id).toStrictEqual(main.inputs);
+      }
+    }
+  });
+  it("a sample of other rows is identical to main (the routed helpers, one row per billing group, every earlier correction)", () => {
+    const others = Object.entries(pin).filter(([id]) => !id.startsWith(PREFIX));
+    expect(others.length).toBeGreaterThanOrEqual(20);
+    for (const [id, want] of others) {
+      const e = catalog.byId.get(id)!;
+      expect({ cost: e.cost ?? null, inputs: e.inputs }, id).toStrictEqual(want);
+    }
+  });
+  it("every non-Sixtyfour endpoint's cost and inputs hash to main's value", () => {
+    const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id)).map((e) => [e.id, e.cost ?? null, e.inputs]);
+    expect(rows).toHaveLength(3269);
+    expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("eb322f058e92f6ff7d788fa173e2956abeaf6e83f5a4b324d9a13de5903aa81e");
+  });
+});

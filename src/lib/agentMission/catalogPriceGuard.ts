@@ -1,5 +1,4 @@
-import { loadTregCatalog, PINNED_PRICE_IDS, SYNCED_PRICE_IDS } from "../treg/catalog";
-import { CATALOG_PRICE_REV } from "../treg/priceRev";
+import { DECLARED_PRICE_CORRECTIONS, loadTregCatalog, PINNED_PRICE_IDS, SYNCED_PRICE_IDS, type PriceCorrection, type TregCatalog } from "../treg/catalog";
 import type { PricedPlan } from "./plan";
 
 /**
@@ -35,8 +34,44 @@ export function planUsesWithdrawnEndpoint(plan: Pick<PricedPlan, "stages" | "con
   return planEndpointIds(plan).some((id) => withdrawn.has(id));
 }
 
-export function planNeedsRequote(plan: Pick<PricedPlan, "stages" | "price" | "contact_steps">): boolean {
-  if (planUsesWithdrawnEndpoint(plan)) return true;
-  if ((plan.price?.pricedUnder ?? 0) >= CATALOG_PRICE_REV) return false;
-  return plan.stages.some((st) => [st.endpoint_id, st.engine?.endpoint_id, ...(st.engine?.alternatives ?? []).map((a) => a.endpoint_id)].some((id) => typeof id === "string" && (PINNED_PRICE_IDS.has(id) || SYNCED_PRICE_IDS.has(id))));
+/**
+ * THE RULE OF REVISIONS 1 TO 3, FROZEN (DT-20261119-11 D7 … DT-20261208-crawl4ai-fix): a card priced under a revision below 3 (or before revisions existed) whose stage, recipe or alternative reads a pinned or synced endpoint is re-quoted.
+ * From revision 4 on, a correction says which revision it took effect in (`sinceRev`) and only the cards that depend on what it changed are re-quoted (DT-20261212-r6-oldpath, Gate 1 r1 P0-2): an unrelated revision-3 card approves as before.
+ */
+export const LEGACY_GLOBAL_PRICE_REV = 3;
+
+const sinceByCatalog = new WeakMap<TregCatalog, ReadonlyMap<string, number>>();
+/**
+ * WHAT CHANGED PRICE IN WHICH REVISION: every corrected endpoint with its `sinceRev`, and every routed endpoint whose price is read from a corrected sibling (a routed price is the dearest sibling's, modelPlanner/pricing.ts `unitCost`),
+ * at the newest revision among those siblings. Read from the correction data and the catalog's own sibling lists: no id is named here.
+ */
+export function priceChangedSince(catalog: TregCatalog = loadTregCatalog(), corrections: ReadonlyArray<PriceCorrection> = DECLARED_PRICE_CORRECTIONS): ReadonlyMap<string, number> {
+  const useCache = corrections === DECLARED_PRICE_CORRECTIONS;
+  const hit = useCache ? sinceByCatalog.get(catalog) : undefined;
+  if (hit) return hit;
+  const since = new Map<string, number>();
+  const wasUsd = new Map<string, number | null>();
+  for (const c of corrections) if (typeof c.sinceRev === "number") { since.set(c.id, Math.max(since.get(c.id) ?? 0, c.sinceRev)); wasUsd.set(c.id, c.was.usd); }
+  if (wasUsd.size > 0) {
+    const usdOf = (id: string, before: boolean): number => { const v = before && wasUsd.has(id) ? wasUsd.get(id) : catalog.byId.get(id)?.cost?.usd; return typeof v === "number" && v > 0 ? v : 0; };
+    for (const e of catalog.endpoints) {
+      if (e.kind !== "routed") continue;
+      const corrected = (e.siblings ?? []).filter((id) => wasUsd.has(id));
+      if (corrected.length === 0) continue;
+      // the routed price is the dearest of its own and its siblings' (pricing.ts unitCost): re-quote only when that number moved
+      const worst = (before: boolean) => Math.max(usdOf(e.id, before), ...(e.siblings ?? []).map((id) => usdOf(id, before)));
+      if (worst(true) === worst(false)) continue;
+      since.set(e.id, Math.max(since.get(e.id) ?? 0, ...corrected.map((id) => since.get(id) ?? 0)));
+    }
+  }
+  if (useCache) sinceByCatalog.set(catalog, since);
+  return since;
+}
+
+export function planNeedsRequote(plan: Pick<PricedPlan, "stages" | "price" | "contact_steps">, catalog: TregCatalog = loadTregCatalog()): boolean {
+  if (planUsesWithdrawnEndpoint(plan, catalog.withdrawnIds ?? new Set())) return true;
+  const under = plan.price?.pricedUnder ?? 0;
+  if (under < LEGACY_GLOBAL_PRICE_REV && plan.stages.some((st) => [st.endpoint_id, st.engine?.endpoint_id, ...(st.engine?.alternatives ?? []).map((a) => a.endpoint_id)].some((id) => typeof id === "string" && (PINNED_PRICE_IDS.has(id) || SYNCED_PRICE_IDS.has(id))))) return true;
+  const since = priceChangedSince(catalog);
+  return planEndpointIds(plan).some((id) => (since.get(id) ?? 0) > under);
 }

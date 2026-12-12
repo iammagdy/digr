@@ -1,0 +1,91 @@
+import { describe, expect, it, vi } from "vitest";
+import { approveMission } from "../src/lib/agentMission/lifecycle";
+import { LEGACY_GLOBAL_PRICE_REV, planNeedsRequote, priceChangedSince } from "../src/lib/agentMission/catalogPriceGuard";
+import { stagePriceInputs, type PricedPlan, type PricedStage } from "../src/lib/agentMission/plan";
+import { priceMissionByCode } from "../src/lib/agentMission/price";
+import { unitCost } from "../src/lib/modelPlanner/pricing";
+import { CATALOG_PRICE_REV, DECLARED_PRICE_CORRECTIONS, loadTregCatalog } from "../src/lib/treg/catalog";
+import { fakeMoneyClient } from "./helpers/agentMoney";
+
+/**
+ * DT-20261212-r6-oldpath, Gate 1 r1 P0-2: revision 4 re-quotes ONLY the unapproved cards that depend on what it changed (a stage, its recipe or alternative, a priced contact helper, or a routed endpoint whose price is read from a corrected
+ * sibling). An unrelated revision-3 card (a crawl card) approves exactly as on main; the frozen rule of revisions 1 to 3 and the withdrawal rule are unchanged. Fakes only: no network, no real money.
+ */
+vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempted"); });
+
+const catalog = loadTregCatalog();
+const CRAWL = "crawl4ai.web.crawl";
+const LIVE = "tomba.companies.search.reveal"; // unchanged by revision 4
+const VERIFY = "sixtyfour.people.email.verify"; // corrected in revision 4 (0.024 -> 0.03)
+const PLAN_CHANGED_AR = "تغيّر سعر الخطة عن المخزّن؛ أعد التخطيط.";
+const since = priceChangedSince(catalog);
+const UNCHANGED_VERIFY = catalog.endpoints.find((e) => e.capability === catalog.byId.get(VERIFY)!.capability && e.kind !== "routed" && !since.has(e.id) && (e.cost?.usd ?? 0) > 0)!.id;
+
+const stage = (key: string, endpointId: string, rows: number, usd: number): PricedStage => ({
+  key, title_ar: "صفحات", endpoint_id: endpointId, parent_key: null, expected_rows: rows, planned_rows: rows,
+  measured_cost_per_row_usd: usd, measured_from_calls: [], deliver: true, columns: [], sample_rows: [], measured_by: [],
+} as unknown as PricedStage);
+const card = (stages: PricedStage[], revision: number, contact_steps?: unknown[]): PricedPlan => {
+  const price = priceMissionByCode(stagePriceInputs(stages, contact_steps as never));
+  return { summary_ar: "خطة", stages, price: { ...price, pricedUnder: revision }, ...(contact_steps ? { contact_steps } : {}) } as PricedPlan;
+};
+const verifierStep = (verifier: string, usd: number) => ({ kind: "email", stage_key: "people", column_key: "email", status_key: "email_status", per_person_usd: usd, max_person_usd: usd, finders: [], verifiers: [{ id: verifier, usd }] });
+const mission = (plan: PricedPlan) => ({ plan, id: "msn_r6", user_id: "user_r6" });
+
+describe("P0-2: a revision-3 card that depends on nothing revision 4 changed approves as on main", () => {
+  it("an eight-page crawl card priced under revision 3: not re-quoted, approved at its stored price, money calls made", async () => {
+    const m = fakeMoneyClient();
+    const crawl = card([stage("pages", CRAWL, 8, 0.0005)], 3);
+    expect(planNeedsRequote(crawl)).toBe(false);
+    const approved = await approveMission(m.client, mission(crawl));
+    expect(approved).toMatchObject({ ok: true, reservePoints: crawl.price.reservePoints, unitPricePoints: crawl.price.unitPricePoints, deliveredRows: 8 });
+    expect(m.calls.length).toBeGreaterThan(0);
+  });
+  it("the frozen rule of revisions 1 to 3 stays: a crawl card priced under revision 2 is refused before any money call", async () => {
+    expect(LEGACY_GLOBAL_PRICE_REV).toBe(3);
+    const m = fakeMoneyClient();
+    expect(await approveMission(m.client, mission(card([stage("pages", CRAWL, 8, 0.0005)], 2)))).toEqual({ ok: false, code: "plan_changed", messageAr: PLAN_CHANGED_AR });
+    expect(m.calls).toEqual([]);
+  });
+});
+
+describe("P0-2: a card whose dependency changed in revision 4 is re-quoted, whatever role the endpoint plays", () => {
+  it("a stage on a corrected endpoint: re-quoted under revision 3, not under the current one", () => {
+    expect(planNeedsRequote(card([stage("people", "sixtyfour.people.search", 10, 0.024)], 3))).toBe(true);
+    expect(planNeedsRequote(card([stage("people", "sixtyfour.people.search", 10, 0.03)], CATALOG_PRICE_REV))).toBe(false);
+  });
+  it("a corrected endpoint that is only the contact step's VERIFIER (no stage reads it): refused under revision 3 before any money call; the same card under revision 4 approves", async () => {
+    const stale = card([stage("people", LIVE, 10, 0.00894)], 3, [verifierStep(VERIFY, 0.024)]);
+    expect(planNeedsRequote(stale)).toBe(true);
+    const m = fakeMoneyClient();
+    expect(await approveMission(m.client, mission(stale))).toEqual({ ok: false, code: "plan_changed", messageAr: PLAN_CHANGED_AR });
+    expect(m.calls).toEqual([]);
+    const fresh = card([stage("people", LIVE, 10, 0.00894)], CATALOG_PRICE_REV, [verifierStep(VERIFY, 0.03)]);
+    expect(planNeedsRequote(fresh)).toBe(false);
+    expect(await approveMission(fakeMoneyClient().client, mission(fresh))).toMatchObject({ ok: true, reservePoints: fresh.price.reservePoints });
+  });
+  it("COUNTER: the same revision-3 card with an unchanged verifier is not re-quoted", () => {
+    expect(planNeedsRequote(card([stage("people", LIVE, 10, 0.00894)], 3, [verifierStep(UNCHANGED_VERIFY, 0.01)]))).toBe(false);
+  });
+});
+
+describe("P0-2: the two routed rows whose price moved with no change to their own row are re-quoted too", () => {
+  const ROUTED = ["treg.people.email.find.personal", "treg.people.email.verify"];
+  it("exactly these routed ids are in revision 4's set, each because its dearest sibling is a corrected row (pricing.ts: a routed price is the worst sibling)", () => {
+    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed").sort();
+    expect(routedInSet).toEqual(ROUTED);
+    const corrected = new Map(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => [c.id, c]));
+    for (const id of ROUTED) {
+      const e = catalog.byId.get(id)!;
+      const sib = e.siblings.filter((s) => corrected.has(s));
+      expect(sib, id).toHaveLength(1);
+      expect(unitCost(e, catalog)?.usd, id).toBe(corrected.get(sib[0])!.now.usd); // 0.6 and 0.03 now (0.48 and 0.024 on main)
+      expect(since.get(id), id).toBe(4);
+    }
+  });
+  it("a revision-3 card whose verifier is the routed verifier is re-quoted; every direct row outside the 12 corrections is not in the set", () => {
+    expect(planNeedsRequote(card([stage("people", LIVE, 10, 0.00894)], 3, [verifierStep("treg.people.email.verify", 0.024)]))).toBe(true);
+    const directInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind !== "routed");
+    expect(directInSet.sort()).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => c.id).sort());
+  });
+});

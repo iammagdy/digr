@@ -32,7 +32,7 @@ describe("approval across a catalog sync", () => {
     const catalog = loadTregCatalog();
     const usd = expectedCost(catalog.byId.get(changed)!, catalog, undefined).usdPerItem!;
     const current = plan(changed, usd);
-    expect(current.price.pricedUnder).toBe(3); // DT-20261208-crawl4ai-fix: revision 3
+    expect(current.price.pricedUnder).toBe(4); // DT-20261208-crawl4ai-fix: revision 3; DT-20261212-r6-oldpath: revision 4 (a fresh price carries the current revision; the only serialized difference)
     expect([old.price.maxChargePoints, old.price.reservePoints]).toEqual([208, 239]);
     expect([current.price.maxChargePoints, current.price.reservePoints]).toEqual([347, 399]);
     expect(await approveMission(client, mission(current))).toMatchObject({ ok: true, reservePoints: 399 });

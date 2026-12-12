@@ -231,6 +231,12 @@ export interface PlanLookup {
    * people stage under the companies' stage that cites no measured call is then priced by `costPerPersonUsd` (its `estimated` flag set), on one of `endpointIds`. Absent: a stage must cite a measured call with rows, as always.
    */
   peopleEstimate?: PeopleEstimate;
+  /**
+   * DT-20261212-r6-oldpath (Gate 1 r1 P0-1): the parts of the request the planner itself confirmed unavailable (its checked `unavailable`, already shown-safe), handed over BEFORE validation. A per-parent step the customer asked for and
+   * the plan lacks is accepted as unavailable when one of these parts names that step's noun: it is carried tagged (`unavailable: true`) so the possible-only basket and its cap preview stay. The source guards below still apply first:
+   * a step the catalog can serve, a step priced by estimate, or one whose saved calls returned rows is never waived by it.
+   */
+  confirmedUnavailable?: ReadonlyArray<{ what_ar: string; reason_ar: string }>;
   /** The endpoints this mission has called so far and the most rows one call of each gave. */
   endpointsCalled?(): ReadonlyMap<string, { rows: number }>;
   /** Saved successful calls with positive rows per endpoint, ranked usable/linked first, so repair names exact call IDs and row paths. */
@@ -426,6 +432,8 @@ export interface UnservedStep {
   what_ar: string;
   /** Why the plan cannot serve it (one Arabic sentence, no number): the model's, checked by code. */
   reason_ar: string;
+  /** DT-20261212-r6-oldpath (D-0526/3): a part the index cannot serve at all, told by the planner (unavailableDisclosure). It has no stage and is never priced, so the count basket ignores it. */
+  unavailable?: true;
 }
 
 export interface PlanQuantity {
@@ -1151,10 +1159,16 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   if (missingAsks.length > 0) {
     const given = Array.isArray(input.unserved_steps) ? input.unserved_steps : [];
     const parentNoun = itemNounOf(topTitles[0] ?? "").singular;
+    const confirmedParts = lookup.confirmedUnavailable ?? [];
+    const usedParts = new Set<number>();
     missingAsks.forEach((q, i) => {
       const what = `${q.noun} لكل ${parentNoun}`;
       const g = isRecord(given[i]) ? given[i] : null;
-      const reason = g && g.reason_ar !== undefined ? checkCustomerText(g.reason_ar, { maxChars: 200 }) : null;
+      // the planner's confirmed part that names this step's noun (the customer's own noun, never a word list): it replaces the model's free reason, and the guards below still decide
+      const partAt = confirmedParts.findIndex((p, k) => !usedParts.has(k) && p.what_ar.split(/\s+/).some((w) => w.length >= 3 && sameNounStem(w, q.noun!)));
+      const confirmed = partAt >= 0 ? confirmedParts[partAt] : null;
+      if (confirmed) usedParts.add(partAt);
+      const reason = confirmed ? { text: confirmed.reason_ar, issues: [] as string[] } : g && g.reason_ar !== undefined ? checkCustomerText(g.reason_ar, { maxChars: 200 }) : null;
       if (reason && lookup.peopleEstimate !== undefined && isPeopleNoun(q.noun ?? "")) {
         issues.push(`the step «${what}» is priced by an ESTIMATE and cannot be declared unserved: the people sources you sampled answered empty and the catalog still has sources for it. Add the people stage (parent_key = the companies' stage, deliver true, per_parent_rows ${q.value}) with measured_by [] and no sample_rows, endpoint_id one of ${lookup.peopleEstimate.endpointIds.slice(0, 6).join(", ")}, and drop unserved_steps for it`);
         return;
@@ -1195,6 +1209,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
         }
       }
       if (!reason) issues.push(`the customer asked for a step the plan does not have: «${what}» (${q.value} per ${parentNoun}). Add a stage for it (parent_key = the stage of the ${parentNoun}, per_parent_rows ${q.value}) after sampling a source that gives it, or, when no source can, pass unserved_steps: [{reason_ar}] (one Arabic sentence, no number, saying honestly why this step is not in the plan; one entry per missing step, in the request's order). The customer is shown the missing step BEFORE approving; it is never dropped silently${serving.length ? `. The catalog HAS sources for this step: ${serving.slice(0, 4).map((x) => x.id).join(", ")}; sample one with a company of your first sample and add the stage` : ""}`);
+      else if (confirmed) unserved.push({ what_ar: confirmed.what_ar, reason_ar: confirmed.reason_ar, unavailable: true });
       else if (reason.issues.length || /[0-9٠-٩]/.test(reason.text)) issues.push(`unserved_steps[${i}].reason_ar: ${[...reason.issues, ...(/[0-9٠-٩]/.test(reason.text) ? ["no number in the reason"] : [])].join("; ")}`);
       else unserved.push({ what_ar: what, reason_ar: reason.text });
     });
@@ -1360,7 +1375,8 @@ export const requestedRowsOf = (plan: Pick<PricedPlan, "stages" | "quantity">): 
 /** The stage the quantity counts (the one whose target the customer may change): the quantity's own, else the first delivered stage. */
 /** A reduction keeps the same root and at most one fixed-ratio delivered child. */
 export function fixedCountBasket(plan: Pick<PricedPlan, "stages" | "quantity" | "unserved_steps" | "compiled" | "replies_off">): { root: PricedStage; child?: PricedStage } | null {
-  if (plan.stages.length < 1 || plan.stages.length > 2 || plan.unserved_steps?.length || plan.compiled || plan.replies_off) return null;
+  // a part the index cannot serve at all (tagged unavailable) has no stage: the basket is that of the parts the plan serves
+  if (plan.stages.length < 1 || plan.stages.length > 2 || plan.unserved_steps?.some((u) => !u.unavailable) || plan.compiled || plan.replies_off) return null;
   if (plan.stages.some((stage) => !stage.deliver || stage.replies_of || stage.replies_open || stage.all_children
     || stage.pinned_rows?.length || stage.promise_total !== undefined || stage.estimated || stage.unresolved_sources?.length
     || stage.engine?.parent_binding?.fallbacks?.length || !Number.isFinite(stage.measured_cost_per_row_usd)
@@ -1493,6 +1509,22 @@ const withArticle = (word: string): string => (word.startsWith("ال") ? word : 
 export const unservedStepLineAr = (u: UnservedStep): string => `لم تُضَف إلى الخطة خطوة «${u.what_ar}»: ${u.reason_ar.replace(/[.،\s]+$/, "")}. يمكنك اعتماد باقي الخطة كما هي، أو تعديل طلبك قبل الاعتماد.`;
 /** DT-20261209-partial-delivery-r2 (O4): the same step told AFTER the delivery, on the result card: what could not be brought and why, from the step's own two texts (the ones the plan card showed); no price, no choice. */
 export const unservedResultLineAr = (u: UnservedStep): string => `لم نتمكّن من جلب: «${u.what_ar}» — السبب: ${u.reason_ar.replace(/[.،\s]+$/, "")}.`;
+
+/**
+ * DT-20261212-r6-oldpath (D-0526 flag 3): the parts the planner told as unavailable (its own unavailableDisclosure lines), added to a plan made on the
+ * older path AFTER it was priced. Stages, price and quantity are untouched; a compiled plan already carries them (assemblePlan), and no parts = the same object.
+ */
+export function withUnavailableParts(plan: PricedPlan, parts: ReadonlyArray<{ what_ar: string; reason_ar: string }>): PricedPlan {
+  if (parts.length === 0 || plan.compiled) return plan;
+  const have = new Set((plan.unserved_steps ?? []).map((u) => u.what_ar));
+  const added: UnservedStep[] = [];
+  for (const p of parts) {
+    if (have.has(p.what_ar)) continue;
+    have.add(p.what_ar);
+    added.push({ what_ar: p.what_ar, reason_ar: p.reason_ar, unavailable: true });
+  }
+  return added.length === 0 ? plan : { ...plan, unserved_steps: [...(plan.unserved_steps ?? []), ...added] };
+}
 
 /**
  * THE ASSUMPTION LINES OF THE CARD. The language and the topic are rules for choosing the PARENTS and the top-level items; the items of a child stage (comments, replies, reviews, employees) are delivered as the source gives them. So in a plan with a child stage a line
