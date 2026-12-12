@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { refundedPointsFromSettle } from "../server/settleRefund";
 import { AGENT_CAPABILITY_SLUG, AGENT_JOB_LEASE_SECONDS, AGENT_JOB_POINTS_CAP, AGENT_MAX_DELIVERED_ROWS } from "./constants";
 import { planNeedsRequote } from "./catalogPriceGuard";
+import { storedPlanReplanReason, ZERO_MATCH_REPLAN_AR } from "./zeroMatch";
 import { carriedRevision, executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, settlementCharge } from "./price";
 import { firstSentenceAr, stagePriceInputs, type PricedPlan, notCheaperDefaultStages, pendingPaidStages, storedFreeScopeHolds, PAID_SOURCES_REQUIRED_AR } from "./plan";
 import { planStageWeights } from "./stageWeights";
@@ -95,6 +96,8 @@ export function sameValue(a: unknown, b: unknown): boolean {
 export async function approveMission(client: any, mission: { id: string; user_id: string; plan: PricedPlan }, options: { now?: Date; expiresInMinutes?: number; atomicMission?: { actorId: string; expectedUpdatedAt: string } } = {}): Promise<ApproveResult> {
   // a card quoted before a catalog price correction (DT-20261119-11 D7): refused before any price is recomputed, any quote made or any point reserved
   if (planNeedsRequote(mission.plan)) return fail("plan_changed");
+  // DT-20261212 Bushehr PR-1 (D-0574): a stage whose sample showed nothing on the subject (0 matching, 0 to review) is never held: refused before any price is recomputed or any RPC
+  if (storedPlanReplanReason(mission.plan)) return { ok: false, code: "plan_changed", messageAr: ZERO_MATCH_REPLAN_AR };
   // DT-20261206-split-two-stage-baskets (D-0484): a card of two or more items where one has a follow-up stage is never held as one basket (basketShape.ts), before any price or RPC
   if (isSplitBasket(mission.plan.stages)) return fail("plan_changed");
   const price = repriceStoredPlan(mission.plan);
