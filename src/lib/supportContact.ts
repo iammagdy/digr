@@ -62,3 +62,34 @@ export function jobReportMessageAr(job: { id: string; status: string; delivered?
   const counts = typeof job.delivered === "number" && typeof job.requested === "number" ? ` (سُلّم ${job.delivered} من ${job.requested})` : "";
   return `بلاغ عن مشكلة في الطلب رقم ${job.id}: ${kind}${counts}.`;
 }
+
+const SUPPORT_MESSAGE_MAX = 4000;
+const REQUEST_SNIPPET_MAX = 300;
+const FAILED_PLAN_SAW_FALLBACK_AR = "تعذّر تجهيز خطة للطلب.";
+
+/** Pre-filled contact form message for a customer mission (PR-C1, D-0558 / P2-4). No mission ID, provider, or money. */
+export function missionSupportMessageAr(input: {
+  requestText?: string | null;
+  sawAr?: string | null;
+  dateAr?: string | null;
+  phase?: string | null;
+}): string {
+  const rawReq = String(input.requestText ?? "").replace(/\s+/g, " ").trim();
+  const request = rawReq.length > REQUEST_SNIPPET_MAX ? `${rawReq.slice(0, REQUEST_SNIPPET_MAX).trimEnd()}…` : rawReq;
+  const rawSaw = String(input.sawAr ?? "").replace(/\s+/g, " ").trim();
+  const isFailedOrUnserved = input.phase === "unserved" || input.phase === "failed";
+  const saw = rawSaw || (isFailedOrUnserved ? FAILED_PLAN_SAW_FALLBACK_AR : "");
+  const date = String(input.dateAr ?? "").replace(/\s+/g, " ").trim();
+
+  const lines = ["مرحبًا فريق الدعم،", "واجهت مشكلة في طلبي:"];
+  if (request) lines.push(`- الطلب: «${request}»`);
+  if (saw) lines.push(`- ما ظهر لي: ${saw}`);
+  if (date) lines.push(`- مرجع الطلب: طلب بتاريخ ${date}`);
+  lines.push("", "تفاصيل إضافية:");
+
+  const text = lines.join("\n");
+  if (text.length <= SUPPORT_MESSAGE_MAX) return text;
+  const suffix = "\n\nتفاصيل إضافية:";
+  const headMax = SUPPORT_MESSAGE_MAX - suffix.length - 1;
+  return `${text.slice(0, Math.max(0, headMax)).trimEnd()}…${suffix}`;
+}

@@ -460,7 +460,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
 
       {/* ZONE 2, WHILE THE MISSION WAITS OR WORKS: the live line, a real event's title; after a quiet minute the one honest holding line */}
       {planning ? <StepTrack steps={v.steps} /> : null}
-      {liveLineShown ? (noticeOnly ? noticeLine : <LiveLine textAr={v.currentLineAr || "نقرأ طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} />) : null}
+      {liveLineShown ? (noticeOnly ? noticeLine : <LiveLine textAr={v.currentLineAr || "نقرأ طلبك"} detailAr={v.delayAr ?? v.liveDetailAr ?? null} pulsing={pulsing && !v.delayAr} />) : null}
       {v.live && typeof quietSinceMs === "number" && nowMs > 0 && nowMs - quietSinceMs >= HOLDING_LINE_AFTER_MS ? <p role="status" aria-live="off" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-holding">{running && !queueIsLive && !v.delayAr ? holdingActiveAr(nowMs - quietSinceMs) : holdingSinceAr(nowMs - quietSinceMs)}</p> : null}
       {connectionLostAr && v.live ? <p role="status" aria-live="polite" className="m-0 text-[12px] leading-[1.8] text-mut" data-testid="agent-connection">{connectionLostAr}</p> : null}
       {planning ? <p className="m-0 text-[13px] leading-[1.8] text-ink2" data-testid="agent-planning-usual"><span className="text-mut">بعدها: </span>نحسب السعر ونعرض عليك الخطة.</p> : null}
@@ -658,7 +658,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
               </div>
             </div>
           ) : cardBar}
-          {queueIsLive ? null : noticeOnly ? noticeLine : <LiveLine textAr={v.currentLineAr || "نعمل على طلبك"} detailAr={v.delayAr} pulsing={pulsing && !v.delayAr} size="md" />}
+          {queueIsLive ? null : noticeOnly ? noticeLine : <LiveLine textAr={v.currentLineAr || "نعمل على طلبك"} detailAr={v.delayAr ?? v.liveDetailAr ?? null} pulsing={pulsing && !v.delayAr} size="md" />}
           <Snippets items={snippets} />
           <MoneyLine sub={AGENT_CLOSE_NOTICE_AR}>{holdAr ? `محجوز ${holdAr}، ويُخصم مقابل ما يُسلَّم فقط.` : "يُخصم مقابل ما يُسلَّم فقط."}</MoneyLine>
         </div>

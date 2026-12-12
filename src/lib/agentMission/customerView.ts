@@ -8,6 +8,9 @@ import { sampleWaitLineAr } from "./sampleWait";
 export const LIVE_LINE_COUNT_KEY = "live_line";
 /** The mark in `counts` of a line the run's quiet watch wrote («we are still working» sentences; written by agent/src/discoveryProgress.ts `THINKING_KEY`, pinned equal by tests/launch-polish-view.test.ts). Such a line is shown, but it is not proof that anything moved: the slow/stalled notice measures from the last event WITHOUT it. */
 export const THINKING_COUNT_KEY = "thinking";
+/** The marks in `counts` of the planner's per-part sample line (written by agent/src/llmPlanner/planner.ts, the same two words, pinned by a test): which part of how many the planning sample is on. Typed numbers only: the view never reads the line's words. */
+export const PLAN_PART_COUNT_KEY = "plan_part";
+export const PLAN_PARTS_COUNT_KEY = "plan_parts";
 import { checkCustomerText, customerSafeText, NEUTRAL_CUSTOMER_TEXT_AR } from "./text";
 import { isExpiredMission } from "../requests/expiry";
 import { deliveredChargedLineAr } from "../jobs/requestStatus";
@@ -118,6 +121,8 @@ export interface CustomerMissionView {
   /** The live panel «خطة المهمة». */
   steps: PanelStep[];
   currentLineAr: string;
+  /** DT-20261212-iran-split-p0 (B): the quiet sentence under the headline while the sample step names its part (null otherwise: the headline keeps the sentence as before). */
+  liveDetailAr?: string | null;
   delayAr: string | null;
   remainingAr: string | null;
   /** Said once after approval, while the work runs. */
@@ -402,6 +407,27 @@ function sampleProgress(events: EventForCustomer[], callsMade: number): { done: 
   return { done, of: stages > 0 ? stages : null };
 }
 
+/**
+ * DT-20261212-iran-split-p0 (B): the part the planning sample is on, from the planner's typed marks, for THIS planning pass only (the events after the newest customer answer: a confirmation starts a new pass and
+ * never inherits the old count). `done` only grows within a pass and `of` never falls below it. Null when the planner wrote no mark (older runs and the discovery path keep their own rules).
+ */
+export function planPartsOf(events: EventForCustomer[]): { done: number; of: number } | null {
+  let lastAnswerId = -Infinity;
+  for (const e of events) if (e.kind === "answer" && e.id > lastAnswerId) lastAnswerId = e.id;
+  let done = 0;
+  let of = 0;
+  for (const e of events) {
+    if (e.kind !== "progress" || e.id <= lastAnswerId) continue;
+    const k = Number(e.counts?.[PLAN_PART_COUNT_KEY]);
+    const n = Number(e.counts?.[PLAN_PARTS_COUNT_KEY]);
+    if (Number.isFinite(k) && k >= 1) done = Math.max(done, Math.floor(k));
+    if (Number.isFinite(n) && n >= 1) of = Math.max(of, Math.floor(n));
+  }
+  if (done < 1) return null;
+  of = Math.max(of, done);
+  return { done, of };
+}
+
 const stageIndexOf = (e: EventForCustomer): number => Math.max(0, Math.floor(Number(e.counts?.stage) || 0));
 
 /**
@@ -456,12 +482,14 @@ function stepsOf(input: { phase: CustomerPhase; status: string; stages: Customer
       if (e.kind === "answer" && e.id > lastAnswerId) lastAnswerId = e.id;
     }
     const pricing = latestProgress?.counts?.planning_price === 1 && latestProgress.id > lastAnswerId;
-    steps[1].state = planned || pricing || callsMade > 0 ? "done" : phase === "planning" && steps[0].state === "done" ? "running" : "waiting";
-    steps[2].state = planned || pricing ? "done" : callsMade > 0 ? "running" : "waiting";
+    const parts = planPartsOf(events);
+    steps[1].state = planned || pricing || callsMade > 0 || parts !== null ? "done" : phase === "planning" && steps[0].state === "done" ? "running" : "waiting";
+    steps[2].state = planned || pricing ? "done" : callsMade > 0 || parts !== null ? "running" : "waiting";
     steps[3].state = planned ? "done" : "waiting";
     // clear progress inside the current step: «عينة ١ من ٢» when the number of stages is known, else how many samples were tried
     const progress = sampleProgress(events, callsMade);
-    if (!planned && progress.done > 0 && steps[2].state === "running") {
+    // a planner that marks its parts says «part k of N» in the headline: the track keeps its four plain labels
+    if (!planned && parts === null && progress.done > 0 && steps[2].state === "running") {
       // DT-20261204-mission-progress-3 (item 3): the count is shown only while it is TRUE: more reads than stages (a retry, a second try of the same source) is no longer «N of M» and shows no count (it was clamped to «٢ من ٢» while a read was still going on)
       if (progress.of !== null && progress.done <= progress.of) { const n = progress.done; steps[2].countAr = `عينة ${formatAr(n)} من ${formatAr(progress.of)}`; steps[2].ratio = Math.min(1, n / progress.of); }
       // ROUND 26 (item 6): no «جرّبنا N عينات» line in the steps panel (a count there was the second counter); the samples stay in the data
@@ -469,7 +497,9 @@ function stepsOf(input: { phase: CustomerPhase; status: string; stages: Customer
     if (phase === "question") { for (const s of steps) if (s.state === "waiting" || s.state === "running") s.state = "waiting"; }
     if (phase === "unserved" || phase === "failed" || phase === "cancelled") {
       // P0 (15 Nov 2026): a request that ENDED WITHOUT A PLAN never shows «لقينا المصادر» or the sample as done: a source that can serve the request was identified, but nothing usable was found (msn_84d0f3738c87d5ed3aee showed it done after two empty reads)
-      if (!planned) for (const s of steps.slice(1)) if (s.state === "done") s.state = "stopped";
+      // DT-20261212-iran-split-p0 (B): when the run got as far as the price step (the planner's price mark, newer than the last answer) the sources and the sample WERE done: they stay done and only the step it stopped at is marked
+      const reachedPrice = events.some((e) => e.kind === "progress" && e.counts?.planning_price === 1 && e.id > lastAnswerId);
+      if (!planned && !reachedPrice) for (const s of steps.slice(1)) if (s.state === "done") s.state = "stopped";
       for (const s of steps) if (s.state === "running" || s.state === "waiting") s.state = "stopped";
     }
     return { steps: inOrder(steps, phase === "planning"), samples, savedTotal: savedTotalNow, plannedTotal, track };
@@ -612,7 +642,11 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   // DT-20261205-sample-silence: while the SAMPLE step is the one running (a step runs only in a live planning: never queued, asked, planned, delivering or ended), the view says a new true sentence every SAMPLE_WAIT_GAP_MS since the last update of the card (any progress, system or answer event: a real update always wins and starts the ladder again); no timer, the view is recomputed at each ask (sampleWait.ts)
   const lastUpdateAt = [...events].reverse().find((e) => e.kind === "progress" || e.kind === "system" || e.kind === "answer")?.created_at;
   const sampleWaitAr = running?.id === "plan-3" && !(input.queue && !input.queue.workerAlive) ? sampleWaitLineAr(now - Date.parse(lastUpdateAt ?? "")) : null;
-  const currentLineAr = requeueWaitAr ?? q.lineAr ?? sampleWaitAr ?? discoveryLine ?? (running ? running.titleAr : progressLine ?? steps.find((s) => s.state === "waiting")?.titleAr ?? "");
+  // DT-20261212-iran-split-p0 (B): a planner that marks its parts names the part in the headline («الجزء ٢ من ٤», only when there is more than one part) and the quiet ladder moves under it: the headline never goes back to the bare step title
+  const planParts = running?.id === "plan-3" && mission.status === "planning" ? planPartsOf(events) : null;
+  const partLineAr = planParts && planParts.of > 1 ? `بنجرب عينة صغيرة · الجزء ${formatAr(planParts.done)} من ${formatAr(planParts.of)}` : null;
+  const liveDetailAr = partLineAr ? sampleWaitAr : null;
+  const currentLineAr = requeueWaitAr ?? q.lineAr ?? partLineAr ?? sampleWaitAr ?? discoveryLine ?? (running ? running.titleAr : progressLine ?? steps.find((s) => s.state === "waiting")?.titleAr ?? "");
 
   // THE RESULT, in the words of the wallet: what was delivered of what was requested (with the noun of the request), then the hold, the charge and the released hold, each with the same number the wallet shows
   const resultLinesAr: string[] = [];
@@ -737,7 +771,7 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
     id: mission.id, phase, summaryAr: plan?.summary_ar ? String(plan.summary_ar) : null, notesAr: Array.isArray(plan?.notes_ar) ? dedupeNearIdentical(plan.notes_ar.map(String)) : [], requestPartsAr: Array.isArray(plan?.request_parts_ar) ? plan.request_parts_ar.map(String).filter(Boolean).slice(0, 5) : [], assumptionsAr: Array.isArray(plan?.assumptions_ar) ? dedupeNearIdentical(plan.assumptions_ar.map(String)) : [], unservedAr: Array.isArray(plan?.unserved_ar) ? dedupeNearIdentical(plan.unserved_ar.map(String)) : [], ...(unservedResultLines.length ? { unservedResultAr: unservedResultLines } : {}),
     questionOptionsAr, stages, totalRows: total, totalRowsAr: countAr(total, itemNounOfPlan(plan)), headlineCountAr: headlineCountArOf(plan, total), countLinesAr: countLinesOf(plan),
     samples: plan ? samplesView(plan) : null, fileContentsAr: plan ? fileContentsAr(plan) : null, priceLineAr: plan ? priceLineAr(plan) : null, priceFacts: plan ? priceFactsOf(plan).facts : [], priceNoteAr: plan ? priceFactsOf(plan).noteAr : null, priceExplainAr: plan ? priceExplainOf(plan) : [], questionAr: phase === "question" ? mission.question_ar : null,
-    queueLineAr: q.lineAr, queuePosition: q.position, steps, currentLineAr, delayAr, remainingAr,
+    queueLineAr: q.lineAr, queuePosition: q.position, steps, currentLineAr, ...(liveDetailAr ? { liveDetailAr } : {}), delayAr, remainingAr,
     closePageAr: closePageLine(mission.status, input.queue, input.emailWillBeSent),
     resultLinesAr, fileRowsAr, resultSummaryAr: phase === "done" || phase === "partial" || phase === "unserved" || phase === "failed" ? storedSummary : null,
     // a mission whose delivery holds only a CSV (older) is offered ONE Excel: the download builds it from that CSV
@@ -803,7 +837,7 @@ export function guardViewText(v: CustomerMissionView, requestText = ""): Custome
     totalRowsAr: m(v.totalRowsAr), ...(v.fileRowsAr !== undefined ? { fileRowsAr: nm(v.fileRowsAr) } : {}), periodAr: nm(v.periodAr), expectedAr: nm(v.expectedAr), progressLineAr: nm(v.progressLineAr), collectLineAr: nm(v.collectLineAr),
     questionAr: v.phase === "question" ? (m(v.questionAr ?? "") || NEUTRAL_QUESTION_AR) : nm(v.questionAr), queueLineAr: nm(v.queueLineAr),
     steps: v.steps.map((s) => ({ ...s, titleAr: m(s.titleAr) || "خطوة", ...(typeof s.countAr === "string" ? { countAr: m(s.countAr) } : {}) })),
-    currentLineAr: m(v.currentLineAr), delayAr: nm(v.delayAr), remainingAr: nm(v.remainingAr), closePageAr: nm(v.closePageAr),
+    currentLineAr: m(v.currentLineAr), ...(v.liveDetailAr ? { liveDetailAr: nm(v.liveDetailAr) } : {}), delayAr: nm(v.delayAr), remainingAr: nm(v.remainingAr), closePageAr: nm(v.closePageAr),
     resultLinesAr: list(v.resultLinesAr), resultSummaryAr: nm(v.resultSummaryAr), endLineAr: nm(v.endLineAr),
     ...(v.expired ? { expired: true, expiredNoteAr: nm(v.expiredNoteAr) } : {}),
     ...(v.partialReasonAr ? { partialReasonAr: nm(v.partialReasonAr) } : {}),

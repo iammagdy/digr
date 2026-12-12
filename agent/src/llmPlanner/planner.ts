@@ -1808,7 +1808,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         continue;
       }
     }
-    await say(customerSafe(`نختار المصدر المناسب لجمع ${step.title_ar} من ${platformAr(step.platform, step.capability, said)} ونجرب عينة حقيقية منه.`, 200, said));
+    // DT-20261212-iran-split-p0 (B): typed marks of the part this line starts («part k of N» of THIS pass; the keys are src/lib/agentMission/customerView.ts PLAN_PART_COUNT_KEY / PLAN_PARTS_COUNT_KEY), so the card says the part and never falls back to the bare step title
+    await say(customerSafe(`نختار المصدر المناسب لجمع ${step.title_ar} من ${platformAr(step.platform, step.capability, said)} ونجرب عينة حقيقية منه.`, 200, said), { plan_part: loopSteps.indexOf(step) + 1, plan_parts: loopSteps.length });
     const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, deps, cost);
     if (candidates.length === 0) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     deps.log?.(`llm_planner_options ${step.key} ${options.map((o) => o.endpoint.id).join(",") || "none"}`);
