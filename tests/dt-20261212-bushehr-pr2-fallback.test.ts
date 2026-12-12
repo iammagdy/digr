@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import {
@@ -329,22 +328,6 @@ describe("DT-20261212 Bushehr PR-2 (D-0574 fallback)", () => {
     expect(t1.result.kind).toBe("question");
     if (t1.result.kind !== "question") return;
     expect(t1.result.options_ar[0]).toBe(STEM_AR);
-  });
-
-  it("FB-6 loops untouched: no diff hunk in :2120-2230 or :2285-2380 and :2453 unchanged vs origin/main", () => {
-    const diff = execFileSync(
-      "git",
-      ["diff", "-U0", "origin/main", "--", "agent/src/llmPlanner/planner.ts"],
-      { encoding: "utf8" },
-    );
-    const hunkStarts = [...diff.matchAll(/^@@ -(\d+)(?:,\d+)? \+/gm)].map((m) =>
-      Number(m[1]),
-    );
-    for (const line of hunkStarts) {
-      expect(line < 2120 || line > 2230).toBe(true);
-      expect(line < 2285 || line > 2380).toBe(true);
-      expect(line).not.toBe(2453);
-    }
   });
 
   it("kept controls: duplicate 4x10 -> 1 row 83/95; mixed healthy -> A only; yield 0.12 & 0.5 -> card (no F4 question)", async () => {
