@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
-import { customerMissionView, planPartsOf, type EventForCustomer, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
+import { customerMissionView, planPartsOf, stopStepOf, type EventForCustomer, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
 import { SAMPLE_WAIT_LINES_AR } from "../src/lib/agentMission/sampleWait";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { PLANNING_STEP_TITLES } from "../src/lib/missionView";
@@ -131,11 +132,11 @@ describe("failure card: the steps it really finished stay done; only where it st
   });
   it("COUNTER (the 15 Nov P0 stays): ended with no price line, sources and sample are NOT shown as done", () => {
     const v = view(75, LIVE.slice(0, 6), "unserved", 6);
-    expect(v.steps.map((s) => s.state)).toEqual(["done", "stopped", "stopped", "stopped"]);
+    expect(v.steps.map((s) => s.state)).toEqual(["done", "stopped", "waiting", "waiting"]);
   });
   it("COUNTER: a price line of an EARLIER pass (a customer answer after it) does not count", () => {
     const v = view(75, [...LIVE, ev(8, "answer", "عدّل", null, 72)], "unserved", 6);
-    expect(v.steps.map((s) => s.state)).toEqual(["done", "stopped", "stopped", "stopped"]);
+    expect(v.steps.map((s) => s.state)).toEqual(["done", "stopped", "waiting", "waiting"]);
   });
 });
 
@@ -191,5 +192,74 @@ describe("the planner marks each part's sample line", () => {
     const skipped = [ev(1, "progress", "فهمنا طلبك", null, 0), partLine(2, 1, 4, 8), partLine(3, 3, 4, 20), partLine(4, 2, 4, 22)];
     expect(planPartsOf(skipped)).toEqual({ done: 3, of: 4 });
     expect(view(24, skipped, "planning", 2).currentLineAr).toBe(PART_LINE("٣", "٤"));
+  });
+});
+
+describe("case 2 stopStepOf & ended-card steps (A-T1..A-T6)", () => {
+  const noPriceEvents = LIVE.slice(0, 6);
+  const withStop = (stop: unknown) => [
+    ...noPriceEvents,
+    ev(9, "result", "تعذّر تجهيز الخطة", { planning_stop: stop as number }, 75),
+  ];
+
+  it("A-T1: planning_stop 1..4 marks steps < stopAt done, == stopAt stopped, > stopAt waiting", () => {
+    expect(view(75, withStop(1), "unserved", 6).steps.map((s) => s.state)).toEqual(["stopped", "waiting", "waiting", "waiting"]);
+    expect(view(75, withStop(2), "unserved", 6).steps.map((s) => s.state)).toEqual(["done", "stopped", "waiting", "waiting"]);
+    expect(view(75, withStop(3), "unserved", 6).steps.map((s) => s.state)).toEqual(["done", "done", "stopped", "waiting"]);
+    expect(view(75, withStop(4), "unserved", 6).steps.map((s) => s.state)).toEqual(["done", "done", "done", "stopped"]);
+  });
+
+  it("A-T2 COUNTER: absent or invalid planning_stop (5, 0, '3', 2.5) falls back to [done, stopped, waiting, waiting]", () => {
+    expect(stopStepOf(noPriceEvents)).toBeNull();
+    expect(view(75, noPriceEvents, "unserved", 6).steps.map((s) => s.state)).toEqual(["done", "stopped", "waiting", "waiting"]);
+    for (const bad of [5, 0, "3", 2.5]) {
+      expect(stopStepOf(withStop(bad))).toBeNull();
+      expect(view(75, withStop(bad), "unserved", 6).steps.map((s) => s.state)).toEqual(["done", "stopped", "waiting", "waiting"]);
+    }
+  });
+
+  it("A-T3 COUNTER: a planning_stop result event OLDER than the last customer answer is ignored", () => {
+    const events = [
+      ...withStop(3),
+      ev(10, "answer", "تعديل", null, 80),
+      ev(11, "progress", "فهمنا طلبك", null, 82),
+    ];
+    expect(stopStepOf(events)).toBeNull();
+    expect(view(85, events, "unserved", 6).steps.map((s) => s.state)).toEqual(["done", "stopped", "waiting", "waiting"]);
+  });
+
+  it("A-T4 COUNTER: planned === true with an ended phase stays unchanged (all 4 done)", () => {
+    const plannedRow = {
+      ...row("failed"),
+      plan_public: {
+        summary_ar: "ملخص",
+        stages: [{ key: "s1", title_ar: "الأولى", expected_rows: 10, deliver: true, columns: [{ key: "text", title_ar: "النص" }] }],
+      },
+    } as unknown as MissionRowForCustomer;
+    const v = customerMissionView({ mission: plannedRow, requestText: "طلب", events: noPriceEvents, queue: null, callsMade: 2, now: T0 + 75_000 });
+    expect(v.steps.map((s) => s.state)).toEqual(["done", "done", "done", "done"]);
+  });
+
+  it("A-T5 COUNTER: price mark newer than last answer and no stop mark falls back to 4", () => {
+    expect(view(75, LIVE, "unserved", 6).steps.map((s) => s.state)).toEqual(["done", "done", "done", "stopped"]);
+  });
+
+  it("GUARD A-T6: a done step can never become stopped (property loop + static guard)", () => {
+    for (const stopAt of [null, 1, 2, 3, 4] as const) {
+      const evs = stopAt === null ? noPriceEvents : withStop(stopAt);
+      const expectedAt = stopAt ?? 2;
+      for (const status of ["unserved", "failed", "cancelled"] as const) {
+        const states = view(75, evs, status, 6).steps.map((s) => s.state);
+        expect(states).toHaveLength(4);
+        states.forEach((st, i) => {
+          if (i + 1 < expectedAt) expect(st).toBe("done");
+          else if (i + 1 === expectedAt) expect(st).toBe("stopped");
+          else expect(st).toBe("waiting");
+        });
+        expect(states.map((s) => s[0]).join("")).toMatch(/^d*s?w*$/);
+      }
+    }
+    const src = readFileSync("src/lib/agentMission/customerView.ts", "utf8");
+    expect(src).not.toContain('s.state === "done") s.state = "stopped"');
   });
 });

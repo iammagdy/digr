@@ -11,6 +11,8 @@ export const THINKING_COUNT_KEY = "thinking";
 /** The marks in `counts` of the planner's per-part sample line (written by agent/src/llmPlanner/planner.ts, the same two words, pinned by a test): which part of how many the planning sample is on. Typed numbers only: the view never reads the line's words. */
 export const PLAN_PART_COUNT_KEY = "plan_part";
 export const PLAN_PARTS_COUNT_KEY = "plan_parts";
+/** The mark in `counts` of the terminal `result` event telling which planning step (1–4) a `cannot` stopped at. */
+export const PLAN_STOP_COUNT_KEY = "planning_stop";
 import { checkCustomerText, customerSafeText, NEUTRAL_CUSTOMER_TEXT_AR } from "./text";
 import { isExpiredMission } from "../requests/expiry";
 import { deliveredChargedLineAr } from "../jobs/requestStatus";
@@ -428,6 +430,23 @@ export function planPartsOf(events: EventForCustomer[]): { done: number; of: num
   return { done, of };
 }
 
+/** The planning step (1–4) where a terminal `cannot` stopped, from the newest `result` event after the last customer answer. */
+export function stopStepOf(events: EventForCustomer[]): 1 | 2 | 3 | 4 | null {
+  let lastAnswerId = -Infinity;
+  for (const e of events) if (e.kind === "answer" && e.id > lastAnswerId) lastAnswerId = e.id;
+  let stopAt: 1 | 2 | 3 | 4 | null = null;
+  let bestId = -Infinity;
+  for (const e of events) {
+    if (e.kind !== "result" || e.id <= lastAnswerId || e.id < bestId) continue;
+    const raw = e.counts?.[PLAN_STOP_COUNT_KEY];
+    if (raw === 1 || raw === 2 || raw === 3 || raw === 4) {
+      bestId = e.id;
+      stopAt = raw;
+    }
+  }
+  return stopAt;
+}
+
 const stageIndexOf = (e: EventForCustomer): number => Math.max(0, Math.floor(Number(e.counts?.stage) || 0));
 
 /**
@@ -496,11 +515,14 @@ function stepsOf(input: { phase: CustomerPhase; status: string; stages: Customer
     }
     if (phase === "question") { for (const s of steps) if (s.state === "waiting" || s.state === "running") s.state = "waiting"; }
     if (phase === "unserved" || phase === "failed" || phase === "cancelled") {
-      // P0 (15 Nov 2026): a request that ENDED WITHOUT A PLAN never shows «لقينا المصادر» or the sample as done: a source that can serve the request was identified, but nothing usable was found (msn_84d0f3738c87d5ed3aee showed it done after two empty reads)
-      // DT-20261212-iran-split-p0 (B): when the run got as far as the price step (the planner's price mark, newer than the last answer) the sources and the sample WERE done: they stay done and only the step it stopped at is marked
+      // P0 (15 Nov 2026): a request that ENDED WITHOUT A PLAN never shows «لقينا المصادر» or the sample as done unless the planner marked where it stopped (or reached the price step).
       const reachedPrice = events.some((e) => e.kind === "progress" && e.counts?.planning_price === 1 && e.id > lastAnswerId);
-      if (!planned && !reachedPrice) for (const s of steps.slice(1)) if (s.state === "done") s.state = "stopped";
-      for (const s of steps) if (s.state === "running" || s.state === "waiting") s.state = "stopped";
+      if (!planned) {
+        const stopAt = stopStepOf(events) ?? (reachedPrice ? 4 : 2);
+        steps.forEach((s, i) => { s.state = i + 1 < stopAt ? "done" : i + 1 === stopAt ? "stopped" : "waiting"; });
+      } else {
+        for (const s of steps) if (s.state === "running" || s.state === "waiting") s.state = "stopped";
+      }
     }
     return { steps: inOrder(steps, phase === "planning"), samples, savedTotal: savedTotalNow, plannedTotal, track };
   }

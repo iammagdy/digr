@@ -29,6 +29,7 @@ import { CountBadge, FoldRow, LiveLine, MoneyLine, RequestLine, Snippets, StepTr
 import { SUPPORT_URL } from "@/lib/constants";
 import type { AskCardView, AskEdit } from "@/lib/agentMission/stage2/askCard";
 import type { LiveData } from "@/lib/agentMission/stage2/livePoller";
+import { liveSnippetsOf } from "@/lib/agentMission/stage2/liveSheetView";
 import { liveProgressOf, phoneCollectLine } from "@/lib/agentMission/stage2/singleCounter";
 import { counterAr } from "@/lib/agentMission/stage2/counterWording";
 import { foldDigits } from "@/lib/arabicNormalize";
@@ -422,13 +423,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
   ];
   const caveats = v.notesAr;
   // THE NEWEST TWO ROWS the live sheet has read (a real text, one line each); none before the sheet has answered
-  const headersOf = live?.sheets?.[0]?.headers ?? [];
-  const snippets: Snippet[] = (liveProgress ? live?.window?.rows ?? [] : []).slice(-2).reverse().map((r) => {
-    const texts = r.cells.map((c, i) => ({ c, h: headersOf[i] ?? "" })).filter((x) => x.c.k === "text" && x.c.v.trim() !== "");
-    const body = texts.reduce<{ c: { v: string }; h: string } | null>((best, x) => (best === null || x.c.v.length > best.c.v.length ? x : best), null);
-    const who = texts.find((x) => /المستخدم|الحساب/.test(x.h) && x !== body);
-    return { handle: who && /^[\w.]+$/.test(who.c.v) ? who.c.v : null, textAr: body ? body.c.v.replace(/\s+/g, " ").slice(0, 160) : "" };
-  }).filter((x) => x.textAr !== "");
+  const snippets: Snippet[] = liveProgress ? liveSnippetsOf(live) : [];
   const requestParts = v.requestPartsAr.length > 0 ? [...(v.headlineCountAr || v.totalRowsAr ? [v.headlineCountAr || v.totalRowsAr] : []), ...v.requestPartsAr] : [];
   // the dot pulses only while a real event arrived in the last 20 seconds (the card's own clock; before it has one the dot is as the server saw it: live)
   const pulsing = v.live && (typeof v.lastEventAt !== "number" || nowMs === 0 || nowMs - v.lastEventAt < 20_000);
