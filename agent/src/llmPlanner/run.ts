@@ -92,7 +92,7 @@ function storedCountAskOf(raw: unknown): StoredCountAsk | null {
   // Gate 2 r2 P0-2: the scope is read back only in its exact shape (a stored confirmation without one, such as every one stored before it existed, has an unknown scope)
   const kScope = k && (k.scope === "companies" ? (c.kind === "company" && k.per_company === null ? "companies" : null) : k.scope === undefined ? undefined : null);
   const confirmed = k && kScope !== null && isNum(k.companies) && (k.per_company === null || isNum(k.per_company)) && validCount(k.companies, k.per_company ?? null) ? { companies: k.companies, per_company: (k.per_company ?? null) as number | null, ...(kScope ? { scope: kScope as CountScope } : {}) } : undefined;
-  return { kind: c.kind, question_ar: c.question_ar, options_ar: c.options_ar as string[], values: values as Array<{ companies: number; per_company: number | null }>, open: c.open, over_limit: c.over_limit, person, request_digest: c.request_digest, ...(c.kind === "company" && c.scope === "companies" ? { scope: "companies" as const } : {}), ...(confirmed ? { confirmed } : {}) };
+  return { kind: c.kind, question_ar: c.question_ar, options_ar: c.options_ar as string[], values: values as Array<{ companies: number; per_company: number | null }>, open: c.open, over_limit: c.over_limit, person, request_digest: c.request_digest, ...(c.kind === "company" && c.scope === "companies" ? { scope: "companies" as const } : {}), ...(c.kind === "company" && isNum(c.replaces) && c.replaces > 0 ? { replaces: c.replaces } : {}), ...(confirmed ? { confirmed } : {}) };
 }
 
 /** The counts the customer confirmed for THIS request (the newest confirmation whose request digest matches), or null. */
@@ -100,7 +100,7 @@ function confirmedOf(state: PlannerState, requestText: string): CountProof | nul
   const digest = requestDigestOf(requestText);
   for (let i = state.asked.length - 1; i >= 0; i -= 1) {
     const c = state.asked[i].count;
-    if (c?.confirmed && c.request_digest === digest) return { companies: c.confirmed.companies, ...(c.confirmed.per_company !== null ? { per_company: c.confirmed.per_company } : {}), ...(c.confirmed.scope ? { scope: c.confirmed.scope } : {}) };
+    if (c?.confirmed && c.request_digest === digest) return { companies: c.confirmed.companies, ...(c.confirmed.per_company !== null ? { per_company: c.confirmed.per_company } : {}), ...(c.confirmed.scope ? { scope: c.confirmed.scope } : {}), ...(c.replaces ? { replaces: c.replaces } : {}) };
   }
   return null;
 }
@@ -247,7 +247,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       scoutAllowed: state.asked.filter((a) => a.scout).length < MAX_SCOUT_QUESTIONS,
       ownWords: Boolean(input.words && input.words.current.length > 0),
       storedSizeSaid: await storedSizeSaidOf(store, mission.id),
-      countConfirmed: input.countProof ? { companies: input.countProof.companies, per_company: input.countProof.per_company ?? null } : null,
+      countConfirmed: input.countProof ? { companies: input.countProof.companies, per_company: input.countProof.per_company ?? null, ...(input.countProof.replaces ? { replaces: input.countProof.replaces } : {}) } : null,
       countRequestText: mission.request_text,
       ...(priorScoutForTurn ? { priorScout: priorScoutForTurn } : {}),
       ...(state.fundedOffer ? { fundedOffer: state.fundedOffer } : {}),

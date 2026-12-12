@@ -191,6 +191,8 @@ export interface CountAsk {
   person: PersonLabel | null;
   /** The request this question was asked for; a confirmation never carries over to a changed request. */
   request_digest: string;
+  /** DT-20261212-r6-followup F-A2 (D-0539): set only on the funded route's smaller offer: the larger count it replaces (the number the customer wrote stays explained after the answer). */
+  replaces?: number;
 }
 
 const countWord = (n: number, singular: string, plural: string): string => `${formatAr(n)} ${n >= 3 && n <= 10 ? plural : singular}`;
@@ -282,7 +284,7 @@ export const scopeOfConfirmation = (ask: Pick<CountAsk, "kind" | "scope">): Coun
 /** Gate 2 r2 P0-2: what a proof WITHOUT a per-company number covers, stored with it from what created it (our count question or the planner's structured understanding): «companies» = the request wants companies only.
  * A proof with its per-company number is the pair. Missing = unknown (fails closed on the legacy path). */
 export type CountScope = "companies";
-export interface CountProof { companies: number; per_company?: number; scope?: CountScope }
+export interface CountProof { companies: number; per_company?: number; scope?: CountScope; /** F-A2 (D-0539): the count our smaller offer replaced */ replaces?: number }
 
 /**
  * THE PLAN MAY BE PUBLISHED (D-0468 1, 4): a plan whose root stage is a company list is published only with a proof, its priced companies equal to the proof, and, when it has a people stage

@@ -19,8 +19,10 @@ import { createReviewer } from "../agent/src/review";
 import { runExecution, runPlanning, type RunnerDeps } from "../agent/src/runMission";
 import { countProofFromWords, seedCountConfirmation } from "./helpers/countSeed";
 import { acceptedAvailableAr } from "../agent/src/llmPlanner/planner";
-import type { CountProof } from "../src/lib/agentMission/countEvidence";
+import { requestDigestOf, type CountProof } from "../src/lib/agentMission/countEvidence";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../src/lib/agentMission/quantity";
+import { normalizeDigits, toArabicDigits } from "../src/lib/arabicDigits";
+import { effectiveJobPointsCap } from "../src/lib/jobPointsCap";
 import { executeTregCall } from "../src/functions/shared/tregClient";
 import { CATALOG_SNAPSHOT, setValidatedAdditionsForTest, validateCatalogAdditions } from "../src/lib/treg/blockList";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
@@ -2476,11 +2478,17 @@ describe("DT-20261205-planning-resilience A: a funded row that does not fit the 
     expect(skipOf(world)).toBeNull();
   });
 
-  it("counter: money is unchanged — a balance below the reserve is still the refusal funded_wallet_or_cap, never a hand-over", async () => {
+  // DT-20261212-r6-followup CHANGED (D-0539, CTO-approved pin): balance 0 is still the refusal funded_wallet_or_cap and never a hand-over, now with an honest reason (not the generic end)
+  it("counter: money is unchanged — balance 0 is the refusal funded_wallet_or_cap with an honest reason, no offer, never a hand-over, 0 sends, 0 hold", async () => {
     const world = await plan({ balance: 0 });
     expect(world.logs.some((l) => l.includes("detail=funded_wallet_or_cap"))).toBe(true);
     expect(skipOf(world)).toBeNull();
-    expect(world.paid()).toEqual([]);
+    expect(world.logs.some((l) => l.includes("kind=cannot detail=handed_over"))).toBe(false);
+    expect(world.mission().status).toBe("unserved");
+    expect(world.mission().summary_ar).toBe("رصيدك المتاح لا يكفي لحجز أصغر عدد من هذا الطلب، فلم نرسل أي بحث. اشحن رصيدك ثم أرسل الطلب من جديد. لم يُخصم منك شيء.");
+    expect(unservedGeneric(world)).toBe(false);
+    expect(world.sends).toEqual([]);
+    noMoney(world);
   });
 
   it("counter: a row whose own contract has no identity key is a DEFECT and stays loud (the refusal funded_scope_invalid, 0 sends), never a hand-over", async () => {
@@ -2530,5 +2538,105 @@ describe("DT-20261205-planning-resilience A: a funded row that does not fit the 
     const world = await plan({ endpointId: ENRICH, rows: 3, params: { domain: "Apple" }, request: NAMES, balance: 500, extraCall: { [BYNAME]: answerOf("Apple") }, steps: [nameCall("Apple"), nameCall("Amazon")] });
     expect(skipOf(world)).toBe("scope_misfit");
     expect(world.sends.filter((send) => send.endpoint === BYNAME).length).toBeGreaterThan(0);
+  });
+
+  // DT-20261212-r6-followup F-A2 (D-0539): a count the wallet or the cap cannot hold gets the LARGEST funded count as a code-built offer (0 sends, 0 hold), never the generic end, never a hand-over
+  const offered = (world: World): number => {
+    const m = world.mission();
+    const options = ((m.plan_public as { question_options?: string[] } | null)?.question_options ?? []);
+    expect(m.status).toBe("needs_input");
+    expect(m.question_ar).toMatch(/^الحجز المطلوب لهذا العدد يتجاوز الحد المتاح\. نقدر نجهّز حتى [٠-٩]+ بحجز مؤقت .+\. تحب نجهّز العدد ده؟$/u);
+    expect(options).toHaveLength(1);
+    const n = Number(normalizeDigits(options[0].replace(/^جهّز /u, "")));
+    expect(Number.isSafeInteger(n) && n >= 1).toBe(true);
+    expect(options[0]).toBe(`جهّز ${toArabicDigits(n)}`);
+    return n;
+  };
+  const offerTurn = async (world: World, option: string, rows: number, balance: number) =>
+    plan({ rows, balance, request: world.mission().request_text, store: world.store, missionId: world.id, money: world.money, costs: world.costs, answer: option });
+
+  it.each([
+    [200, "أريد ٢٠٠ شركة برمجيات في مصر"],
+    [500, "أريد ٥٠٠ شركة برمجيات في مصر"],
+  ])("must-pass (Case A): %i companies @229 → needs_input with the offer N (N+1 does not fit), sends [], hold 0; accepting N → plan_ready, reserve ≤ 229, N rows", async (rows, request) => {
+    const world = await plan({ rows, balance: 229, request });
+    const n = offered(world);
+    expect(n).toBeLessThan(rows);
+    expect(world.sends).toEqual([]);
+    expect(skipOf(world)).toBeNull();
+    expect(world.logs.some((l) => l.includes("kind=cannot detail=handed_over"))).toBe(false);
+    expect(unservedGeneric(world)).toBe(false);
+    noMoney(world);
+    const accepted = await offerTurn(world, `جهّز ${toArabicDigits(n)}`, rows, 229);
+    const price = (accepted.mission().plan as { price: { reservePoints: number; deliveredRows: number } }).price;
+    expect(accepted.mission().status).toBe("plan_ready");
+    expect(price.deliveredRows).toBe(n);
+    expect(price.reservePoints).toBeLessThanOrEqual(229);
+    // maximality: the next count up is itself refused with an offer (it does not fit @229)
+    const above = await plan({ rows: n + 1, balance: 229, request: `أريد ${toArabicDigits(n + 1)} شركة برمجيات في مصر`, missionId: "msn_fa2_above" });
+    expect(offered(above)).toBe(n);
+    expect(above.sends).toEqual([]);
+  });
+
+  it("must-pass (Case A): 200 companies @100000 → the offer is within the cap (not over cap), sends [], hold 0; accepting it → plan_ready with reserve ≤ min(cap, balance)", async () => {
+    const world = await plan({ rows: 200, balance: 100_000, request: "أريد ٢٠٠ شركة برمجيات في مصر" });
+    if (world.mission().status === "plan_ready") throw new Error("precondition: 200 rows must exceed the cap in this world");
+    const n = offered(world);
+    expect(world.sends).toEqual([]);
+    noMoney(world);
+    const accepted = await offerTurn(world, `جهّز ${toArabicDigits(n)}`, 200, 100_000);
+    const price = (accepted.mission().plan as { price: { reservePoints: number; deliveredRows: number; overCap: boolean } }).price;
+    expect(accepted.mission().status).toBe("plan_ready");
+    expect(price.deliveredRows).toBe(n);
+    expect(price.overCap).toBe(false);
+    expect(price.reservePoints).toBeLessThanOrEqual(Math.min(effectiveJobPointsCap(), 100_000));
+  });
+
+  it.each([
+    [5, 229, "أريد ٥ شركات برمجيات في مصر", 111, 97],
+    [25, 100_000, "أريد ٢٥ شركة برمجيات في مصر", 253, 220],
+  ])("counter (Case A): %i companies @%i still plans as today (plan_ready, no offer, reserve %i / max %i)", async (rows, balance, request, reserve, max) => {
+    const world = await plan({ rows, balance, request });
+    expect(world.mission().status).toBe("plan_ready");
+    expect(world.mission().question_ar ?? null).toBeNull();
+    const price = (world.mission().plan as { price: { reservePoints: number; maxChargePoints: number } }).price;
+    expect([price.reservePoints, price.maxChargePoints]).toEqual([reserve, max]);
+  });
+
+  it("counter (Rule 2 narrow): confirming a smaller offer only explains replaces; any other unexplained number still hands over with 0 sends", async () => {
+    const request = "أريد ٢٠٠ شركة برمجيات في مصر تأسست بعد ٢٠١٨";
+    const world = await plan({ rows: 10, balance: 229, request, missionId: "msn_fa2_rule2" });
+    await world.store.putFile("msn_fa2_rule2", LLM_PLANNER_STATE_FILE, JSON.stringify({
+      asked: [{
+        question_ar: "تحب نجهّز العدد ده؟",
+        answer: "جهّز ١٠",
+        count: {
+          kind: "company",
+          scope: "companies",
+          question_ar: "تحب نجهّز العدد ده؟",
+          options_ar: ["جهّز ١٠"],
+          values: [{ companies: 10, per_company: null }],
+          open: false,
+          over_limit: false,
+          person: null,
+          request_digest: requestDigestOf(request),
+          replaces: 200,
+          confirmed: { companies: 10, per_company: null, scope: "companies" },
+        },
+      }],
+    }), "application/json");
+    const after = await plan({
+      rows: 10,
+      balance: 229,
+      request,
+      store: world.store,
+      missionId: "msn_fa2_rule2",
+      money: world.money,
+      costs: world.costs,
+      answer: "جهّز ١٠",
+    });
+    expect(skipOf(after)).toBe("number_unexplained");
+    expect(after.sends).toEqual([]);
+    noMoney(after);
   });
 });
