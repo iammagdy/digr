@@ -27,6 +27,8 @@ export interface LiveSheet {
   /** The file's headers, in order (the readable columns, then «المعرّف», then «معرّف الأصل» on a child sheet). */
   headers: string[];
   rows: LiveRow[];
+  /** DT-20261212 S2: index of the sheet column that holds the item's NAME (the plan's company-name column), absent when the sheet has none. */
+  leadCol?: number;
 }
 export type LiveStatus = "running" | "done";
 export interface LiveSnapshot {
@@ -76,7 +78,7 @@ export type LivePollResponse =
       promised: number | null;
       counterAr: string;
       workLog: WorkLogLine[];
-      sheets: Array<{ stageKey: string; nameAr: string; headers: string[]; total: number }>;
+      sheets: Array<{ stageKey: string; nameAr: string; headers: string[]; total: number; leadCol?: number }>;
       window: { stageKey: string; offset: number; rows: Array<LiveRow & { cut?: true }> };
       /** The window was shortened to stay under the size limit. */
       truncated: boolean;
@@ -125,7 +127,7 @@ export function pollResponse(snapshot: LiveSnapshot | null, req: LivePollRequest
   const base = {
     changed: true as const, cursor: snapshot.cursor, status: snapshot.status, delivered: snapshot.delivered, promised: snapshot.promised, counterAr: counterOfStored(snapshot),
     workLog: snapshot.workLog.slice(-LIVE_SHEET_POLL.maxWorkLogLines),
-    sheets: snapshot.sheets.map((s) => ({ stageKey: s.stageKey, nameAr: s.nameAr, headers: s.headers, total: s.rows.length })),
+    sheets: snapshot.sheets.map((s) => ({ stageKey: s.stageKey, nameAr: s.nameAr, headers: s.headers, total: s.rows.length, ...(s.leadCol !== undefined ? { leadCol: s.leadCol } : {}) })),
     retryAfterMs: snapshot.status === "done" ? null : delayMs,
   };
   const offset = req.tail && sheet ? Math.max(0, sheet.rows.length - req.limit) : req.offset;

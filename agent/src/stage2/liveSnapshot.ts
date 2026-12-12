@@ -7,6 +7,7 @@ import { SUMMARY_SHEET_AR } from "../../../src/lib/modelPlanner/missionWorkbook"
 import { isLanguageColumn, languageLabelAr, languageOfTextAr, textColumnKeyOf } from "../../../src/lib/agentMission/languageLabel";
 import { cairoCellDate, cairoText, dateOnlyCellDate, dateOnlyText, isDateValues, parseDateOnly, parseMoment } from "../../../src/lib/agentMission/dateCells";
 import { counterAr, type LiveCell, type LiveRow, type LiveSheet, type LiveSnapshot, type LiveStatus } from "../../../src/lib/agentMission/stage2/liveSheet";
+import { COMPANY_NAME_TITLE_AR, PERSON_NAME_TITLE_AR } from "../../../src/lib/agentMission/taskContracts";
 import { workLogFromEvents, workLogLine, type WorkLogLine } from "../../../src/lib/agentMission/stage2/workLog";
 import type { ItemSnapshot } from "../items/itemStore";
 import { COUNTER_UNAVAILABLE_AR, deliveredSheetsOf, displayMissingValue, ID_HEADER_AR, MISSING_LABELS, PARENT_HEADER_AR, type CompanyMailboxes, type SheetLayout } from "../workbook";
@@ -156,7 +157,9 @@ export function buildLiveSnapshot(input: LiveSnapshotInput): LiveSnapshotWithSco
     const nameAr = wordBoundarySheetName(lay.stage.title_ar, used, `مرحلة ${lay.stageIndex + 1}`);
     const parentById = new Map((laidRows[lay.stage.parent_key ?? ""] ?? []).map((r) => [text(r.id), r]));
     const headers = [...lay.columns.map((c) => c.title), ID_HEADER_AR, ...(lay.hasParent ? [PARENT_HEADER_AR] : [])];
-    return { stageKey: lay.stage.key, nameAr, headers, rows: sheetRows(lay, parentById, newPipeline, markMissing, incompleteKeys) };
+    const hasPersonName = lay.columns.some((c) => c.kind !== "context" && c.title === PERSON_NAME_TITLE_AR);
+    const lead = hasPersonName ? -1 : lay.columns.findIndex((c) => c.kind !== "context" && c.title === COMPANY_NAME_TITLE_AR);
+    return { stageKey: lay.stage.key, nameAr, headers, rows: sheetRows(lay, parentById, newPipeline, markMissing, incompleteKeys), ...(lead >= 0 ? { leadCol: lead } : {}) };
   });
   const deliveredByStage = Object.fromEntries(plan.stages.map((s) => [s.key, (rowsByStage[s.key] ?? []).length]));
   const { delivered, promised } = promisedTotalOf(plan, deliveredByStage, repliesJudged);
