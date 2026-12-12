@@ -1,6 +1,6 @@
 import { AGENT_JOB_POINTS_CAP } from "./constants";
 import { stagePriceInputs, type PricedPlan } from "./plan";
-import { stageWeightsOf, type ItemPrice, type StageWeight } from "./price";
+import { stageWeightsOf, unitMicro, type ItemPrice, type StageWeight } from "./price";
 import { estimatedGroupKeys } from "./stageUnits";
 
 /**
@@ -25,13 +25,13 @@ export function planStageWeights(plan: Pick<PricedPlan, "stages" | "contact_step
 }
 
 /**
- * DT-20261205-mixed-items AMEND-1 (P0-1): THE WEIGHTS OF A CARD PRICED ITEM BY ITEM. A delivered stage's weight is its OWN item's price per row (nano-points): the item's full charge spread over its delivered rows, split between the item's own
- * delivered stages by that item's own weights (`stageWeightsOf` on the item alone) when it delivers two or more. With the card's one unit (the sum of the charges over the rows sold, rounded down) the settlement then charges
+ * DT-20261205-mixed-items AMEND-1 (P0-1), fixed by Gate 2 r1 (D-0542): THE WEIGHTS OF A CARD PRICED ITEM BY ITEM. Each item is one delivered stage (basketShape.ts); its weight is the item's EXACT unit in nano-points
+ * (micro-points x 1000), never its rounded-up charge spread over its rows. With the card's one unit (price.ts: the exact units times their rows, over the rows sold, rounded down) the settlement charges
  *   min( ceil(unit x D x sum(n_k x w_k) / sum(rows_k x w_k)), ceil(billed x unit), the hold, the cap )
- * so a full delivery charges exactly the sum of the items' charges, and a short item is charged its own price for what it delivered (never more than the sum of the standalone charges of what was delivered). null: the one unit.
+ * which is at most ceil(sum(n_k x unit_k)): never above the sum of each item's own price for what it delivered, at every partial delivery. A full delivery charges ceil(unit x D), at most the sum of the items'
+ * charges (under one point less per extra item). null (an item with no or several delivered stages, rows that differ from the item's): approval refuses the card (lifecycle.ts), never the one unit.
  */
 export function itemStageWeightsOf(plan: Pick<PricedPlan, "stages" | "contact_steps">, items: ReadonlyArray<ItemPrice>): StageWeights | null {
-  const inputs = stagePriceInputs(plan.stages, plan.contact_steps).map(({ itemKey: _item, ...rest }) => rest);
   const index = new Map(plan.stages.map((s, i) => [s.key, i] as const));
   const out: StageWeights = {};
   for (const item of items) {
@@ -39,18 +39,13 @@ export function itemStageWeightsOf(plan: Pick<PricedPlan, "stages" | "contact_st
     if (idx.length === 0 || idx.some((i) => i === undefined)) return null;
     const own = idx as number[];
     const delivered = own.filter((i) => plan.stages[i].deliver && Math.floor(plan.stages[i].planned_rows) > 0);
-    if (delivered.length === 0 || !(item.maxChargePoints > 0)) return null;
-    const rel = delivered.length >= 2 ? stageWeightsOf(own.map((i) => inputs[i]), own.map((i) => plan.stages[i].key)) : null;
-    if (delivered.length >= 2 && rel === null) return null;
-    const relOf = (i: number) => (rel ? rel[plan.stages[i].key]?.w ?? 0 : 1);
-    const den = delivered.reduce((n, i) => n + Math.floor(plan.stages[i].planned_rows) * relOf(i), 0);
-    if (!(den > 0)) return null;
-    for (const i of delivered) {
-      const rows = Math.floor(plan.stages[i].planned_rows);
-      const w = Math.round((item.maxChargePoints / den) * relOf(i) * 1e9);
-      if (!Number.isSafeInteger(w) || w <= 0) return null;
-      out[plan.stages[i].key] = { w, rows };
-    }
+    // P0-1 (Gate 2 r1, D-0542): an item of a card of several items is ONE delivered stage (basketShape.ts refuses any other card before a price or a hold); anything else has no exact weight: null (approval refuses it)
+    if (delivered.length !== 1) return null;
+    const rows = Math.floor(plan.stages[delivered[0]].planned_rows);
+    // the weight is the item's EXACT unit (micro-points x 1000 = nano-points, an exact integer), never its rounded-up charge / rows
+    const w = unitMicro(item.unitPricePoints) * 1000;
+    if (rows !== item.deliveredRows || !Number.isSafeInteger(w) || w <= 0) return null;
+    out[plan.stages[delivered[0]].key] = { w, rows };
   }
   return Object.keys(out).length >= 2 ? out : null;
 }

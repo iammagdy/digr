@@ -384,6 +384,7 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
       if (name !== JOURNAL_RPC && name !== FINALIZE_RPC) calls.push({ name, args });
       const h = handlers[name];
       if (options.withoutPerStageSettlement === true && name === "settle_job_by_stage_atomic") return { error: { code: "PGRST202", message: "Could not find the function public.settle_job_by_stage_atomic in the schema cache" } };
+      if (options.withoutWeightedSettlement === true && name === "settle_job_by_weights_atomic") return { error: { code: "PGRST202", message: "Could not find the function public.settle_job_by_weights_atomic in the schema cache" } };
       if (!h) return { error: { message: `unknown function ${name}` } };
       const fault = injected.get(name)?.shift();
       if (fault === "before") throw new Error(`injected: ${name} failed before it ran`);

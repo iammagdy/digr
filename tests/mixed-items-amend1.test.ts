@@ -54,8 +54,8 @@ describe("P0-1: a card of several items is the sum of its items, each priced as 
     const card = byItems([PAID(), FREE()]);
     expect([card.maxChargePoints, card.reservePoints]).toEqual([133, 153]);
     expect(card.items?.map((i) => [i.stageKeys, i.maxChargePoints, i.reservePoints, i.providerFree ?? false])).toEqual([[["companies"], 127, 146, false], [["news"], 6, 7, true]]);
-    // the one unit charges exactly the sum on a full delivery
-    expect(chargeForDelivered(card.deliveredRows, card.unitPricePoints)).toBe(133);
+    // Gate 2 r1 (D-0542): the one unit is the items' EXACT units over the rows (never their rounded-up charges), so a full delivery charges at most the sum, and under one point less per extra item
+    expect(chargeForDelivered(card.deliveredRows, card.unitPricePoints)).toBe(132);
     // the basket (every card that is not several understood items, and every quote before this) is unchanged
     expect([basket([PAID(), FREE()]).maxChargePoints, basket([PAID(), FREE()]).reservePoints]).toEqual([199, 228]);
   });
@@ -66,7 +66,8 @@ describe("P0-1: a card of several items is the sum of its items, each priced as 
     expect(card.maxChargePoints).toBe(alone([x]).maxChargePoints + alone([y]).maxChargePoints);
     expect(card.reservePoints).toBe(alone([x]).reservePoints + alone([y]).reservePoints);
     expect(card.deliveredRows).toBe(20);
-    expect(chargeForDelivered(20, card.unitPricePoints)).toBe(card.maxChargePoints);
+    // Gate 2 r1 (D-0542): exact units, so the full charge is the sum less under one point per extra item (3330 of 3331)
+    expect(chargeForDelivered(20, card.unitPricePoints)).toBe(card.maxChargePoints - 1);
   });
   it("an item with a child (companies → people) is priced as its own two-stage card inside the sum", () => {
     const companies = stage("companies", 10, 0.002);
@@ -102,12 +103,13 @@ describe("P0-1: a card of several items is the sum of its items, each priced as 
     const y = stage("news", 10, 0.049);
     const plan = { stages: [x, y], price: byItems([x, y]) } as unknown as PricedPlan;
     const w = planStageWeights(plan)!;
-    const unitOf = (k: string) => plan.price.items!.find((i) => i.stageKeys.includes(k))!.maxChargePoints / 10;
-    // each stage weighs its OWN item's price per row (independent arithmetic: 564/10 and 2767/10 points, in nano-points), never the basket's cost weights
-    expect(w).toEqual({ companies: { w: Math.round(unitOf("companies") * 1e9), rows: 10 }, news: { w: Math.round(unitOf("news") * 1e9), rows: 10 } });
+    const unitOf = (k: string) => plan.price.items!.find((i) => i.stageKeys.includes(k))!.unitPricePoints;
+    // Gate 2 r1 (D-0542): each stage weighs its OWN item's EXACT unit (56.32 and 276.65 points, in nano-points), never its rounded-up charge / rows (564/10) nor the basket's cost weights
+    expect([unitOf("companies"), unitOf("news")]).toEqual([56.32, 276.65]);
+    expect(w).toEqual({ companies: { w: 56_320_000_000, rows: 10 }, news: { w: 276_650_000_000, rows: 10 } });
     expect(w).toEqual(itemStageWeightsOf(plan, plan.price.items!));
     const charge = (c: number, n: number) => weightedSettlementCharge({ unitPricePoints: plan.price.unitPricePoints, weights: w, billable: { companies: c, news: n }, reservedPoints: plan.price.reservePoints });
-    expect(charge(10, 10)).toBe(plan.price.maxChargePoints);
+    expect(charge(10, 10)).toBe(plan.price.maxChargePoints - 1);
     for (const [c, n] of [[10, 5], [5, 10], [0, 10], [10, 0], [3, 7]]) expect(charge(c, n), `${c}+${n}`).toBeLessThanOrEqual(Math.ceil(c * unitOf("companies") + n * unitOf("news")));
     // only the dearer item delivered: its own price, lowered further by the card's one-unit term (the existing D-0429 min), never above it
     expect(charge(0, 10)).toBe(Math.min(Math.ceil(10 * unitOf("news")), Math.ceil(10 * plan.price.unitPricePoints)));

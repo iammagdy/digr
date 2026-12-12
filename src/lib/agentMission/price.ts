@@ -307,8 +307,12 @@ function priceByItems(stages: ReadonlyArray<StagePriceInput>, groups: number[][]
   const reserve = sum((p) => p.reservePoints);
   const provider = sum((p) => p.providerCostUsd ?? p.totalCostUsd);
   const model = sum((p) => p.modelCostUsd ?? 0);
-  // the one unit: floor(sum of charges x 10^6 / rows) micro-points, so ceil(rows x unit) is exactly the sum of the charges
-  const unitMicroPoints = Math.max(1, Math.floor((maxCharge * UNIT_SCALE) / delivered));
+  // DT-20261205-mixed-items P0-1 (Gate 2 r1, D-0542): the one unit is floor(sum of each item's EXACT unit x its rows / rows) micro-points, never the rounded-up charges. The weighted settlement charges
+  // ceil(unit x D x sum(n x w) / sum(rows x w)) with each stage weighing its item's exact unit (stageWeights.ts), so unit x D <= sum(rows x w) keeps every partial charge at or under
+  // ceil(sum(n_i x unit_i)) <= the sum of each item's own price for what it delivered. A full delivery charges ceil(unit x D): at most the sum of the items' charges, and less by under one point per extra item
+  // (the existing weighted SQL cannot charge both the rounded-up sum at full and each item's own price at every partial; D-0542 report)
+  const exactMicro = parts.reduce((n, p) => n + unitMicro(p.price.unitPricePoints) * p.price.deliveredRows, 0);
+  const unitMicroPoints = Math.max(1, Math.floor(exactMicro / delivered));
   const unit = unitMicroPoints / UNIT_SCALE;
   const cap = options.capPoints ?? AGENT_JOB_POINTS_CAP;
   const listed = parts.some((p) => p.price.listedRate);

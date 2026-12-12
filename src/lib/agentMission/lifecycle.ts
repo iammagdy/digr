@@ -66,6 +66,19 @@ export async function perStageSettlementReady(client: any): Promise<boolean> {
 }
 
 /**
+ * IS THE WEIGHTED SETTLEMENT (settle_job_by_weights_atomic, 20261204010000) IN THE DATABASE? The same probe as above: only «Job probe not found» (P0001) counts; anything else is «not ready».
+ */
+export async function weightedSettlementReady(client: any): Promise<boolean> {
+  try {
+    const probe = await client.rpc("settle_job_by_weights_atomic", { p_job_id: "probe", p_units: {} });
+    const e = probe?.error;
+    return !!e && e.code === "P0001" && typeof e.message === "string" && e.message.includes("Job probe not found");
+  } catch {
+    return false;
+  }
+}
+
+/**
  * EX-1 (P0-1): two JSON values are the same value: objects by their fields whatever their order (a field holding `undefined` is a field JSON drops), arrays element by element in order, numbers, strings,
  * booleans and null exactly. Used where a stored (JSONB) value is compared with the one the code computes again.
  */
@@ -102,9 +115,12 @@ export async function approveMission(client: any, mission: { id: string; user_id
   const units = hasEstimate ? stageUnitsOf(mission.plan) : null;
   if (hasEstimate && units === null) return fail("settle_unavailable");
   if (units !== null && !(await perStageSettlementReady(client))) return fail("settle_unavailable");
-  // A CARD WITH TWO OR MORE DELIVERED STAGES (DT-20261203-blended-settle, stageWeights.ts): each stage's share of the price is sealed in the quote, so a stage that delivers less is charged less. A database
-  // without the weighted settlement ignores it and settles on the one unit as before (never more), so nothing is probed here
+  // A CARD WITH TWO OR MORE DELIVERED STAGES (DT-20261203-blended-settle, stageWeights.ts): each stage's share of the price is sealed in the quote, so a stage that delivers less is charged less. For a card
+  // priced on ONE blended unit a database without the weighted settlement settles on that unit as before (never more), so nothing is probed for it
   const weights = units === null ? planStageWeights(mission.plan) : null;
+  // DT-20261205-mixed-items P0-1 (Gate 2 r1, D-0542): A CARD PRICED ITEM BY ITEM IS NEVER SETTLED ON ITS ONE UNIT. That unit spreads the dear item's price over the cheap item's rows (a short delivery of
+  // the cheap item would pay the dear item's share), so the card is held ONLY when its exact item weights exist AND the weighted settlement answers the probe; else it is refused before anything is held
+  if (units === null && (stored.items?.length ?? 0) >= 2 && (weights === null || !(await weightedSettlementReady(client)))) return fail("settle_unavailable");
 
   const now = options.now ?? new Date();
   const quoteId = `quote_${randomBytes(12).toString("hex")}`;
