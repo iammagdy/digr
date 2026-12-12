@@ -1,4 +1,4 @@
-import { toArabicDigits } from "../arabicDigits";
+import { formatAr, toArabicDigits } from "../arabicDigits";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_PEOPLE_PAGES_MAX, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX } from "./constants";
 import { textKeyOf } from "./contract";
 import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, yieldReadOf, type FilterKind } from "./filters";
@@ -85,6 +85,12 @@ function restatePerParent(plan: PricedPlan, stage: PricedStage, from: number, to
   plan.summary_ar = restateNounCount(plan.summary_ar, from, to, noun);
   for (const s of plan.stages) if (s.how_ar) s.how_ar = restateNounCount(s.how_ar, from, to, noun);
   if (plan.assumptions_ar) plan.assumptions_ar = plan.assumptions_ar.map((a) => restateNounCount(a, from, to, noun));
+  // the planner's cap note («... بحد أقصى ٥٠٠ لكل عنصر») is our own sentence: its number follows the customer's edit, never left saying the old cap (whole-number match only to avoid prefix collisions like 50 vs 500)
+  if (plan.notes_ar) {
+    const fromForms = [formatAr(from), toArabicDigits(from)].filter((x, i, a) => a.indexOf(x) === i).map(escapeRe).join("|");
+    const capRe = new RegExp(`بحد أقصى (?:${fromForms})(?![٠-٩٬,])`, "g");
+    plan.notes_ar = plan.notes_ar.map((n) => n.replace(capRe, `بحد أقصى ${formatAr(to)}`));
+  }
 }
 
 /** The sentences of the plan that carry a count, kept consistent with the new target; a sentence whose count cannot be moved is replaced by a sentence built here (never left saying the old number). */
@@ -247,7 +253,7 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
         continue;
       }
       const per = Number(e.per_parent);
-      const cap = Math.max(100, largest);
+      const cap = Math.max(100, largest, Number(stage.per_parent_rows) || 0, Number(stage.children_cap_per_parent) || 0);
       if (!Number.isInteger(per) || per < 1 || per > cap) return fail(`العدد لكل ${itemNounOf(parent.title_ar).singular} لازم يكون رقمًا صحيحًا من ${toArabicDigits(1)} إلى ${toArabicDigits(cap)}${largest > 100 ? "، أو اكتب «كل»" : ""}.`);
       const perBefore = stage.per_parent_rows ?? per;
       stage.per_parent_rows = per;

@@ -1,0 +1,570 @@
+{
+ "price": {
+  "rule": 2,
+  "overCap": false,
+  "settings": {
+   "markup": 10,
+   "minChargePoints": 0
+  },
+  "minApplied": false,
+  "pricedUnder": 5,
+  "modelCostUsd": 0.026000000000000002,
+  "totalCostUsd": 0.9395256,
+  "deliveredRows": 1503,
+  "reservePoints": 6107,
+  "ruleUnitPoints": 3.533195,
+  "maxChargePoints": 5311,
+  "minChargePoints": 0,
+  "providerCostUsd": 0.9395256,
+  "reviewBudgetUsd": 1.9312727272727273,
+  "unitPricePoints": 3.533195,
+  "costPerFinalRowUsd": 0.0006423989354624085,
+  "freeSourceUnitPoints": 5.5
+ },
+ "stages": [
+  {
+   "key": "fb_videos",
+   "engine": {
+    "params": {
+     "keyword": "فيديو موضوع الاختبار"
+    },
+    "built_by": "code",
+    "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"data\",\"results\"];\nconst ITEM = [];\nconst F = {\"id\":[\"post_id\"],\"text\":[\"message\"],\"author\":[\"author\",\"name\"],\"posted_at\":[\"timestamp\"],\"link\":[\"url\"],\"likes\":[\"reactions_count\"],\"comments_count\":[\"comments_count\"],\"shares\":[\"reshare_count\"],\"c_post_id\":[\"post_id\"],\"c_url\":[\"url\"],\"c_author_id\":[\"author\",\"id\"],\"c_author_url\":[\"author\",\"url\"],\"c_author_delegate_page_id\":[\"author\",\"delegate_page_id\"],\"c_shares_id\":[\"shares_id\"],\"c_image_id\":[\"image\",\"id\"],\"c_comments_id\":[\"comments_id\"],\"c_associated_group_id\":[\"associated_group_id\"],\"c_associated_group_group_id\":[\"associated_group\",\"group_id\"],\"c_associated_group_url\":[\"associated_group\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst FBLINK = (u) => { const i = u.indexOf('?'); if (i < 0) return u; const base = u.slice(0, i); if (!/\\/(permalink|story|photo)\\.php$|\\/watch\\/?$/.test(base)) return base; const keep = ['story_fbid', 'id', 'fbid', 'set', 'v']; const q = u.slice(i + 1).split('#')[0].split('&').filter((p) => keep.includes(p.split('=')[0])); return q.length > 0 ? base + '?' + q.join('&') : base; };\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = FBLINK(v);\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+    "endpoint_id": "justoneapi.x.facebook-search-post-v1",
+    "map_file_id": "page",
+    "mapped_keys": [
+     "id",
+     "text",
+     "author",
+     "posted_at",
+     "link",
+     "likes",
+     "comments_count",
+     "shares",
+     "c_post_id",
+     "c_url",
+     "c_author_id",
+     "c_author_url",
+     "c_author_delegate_page_id",
+     "c_shares_id",
+     "c_image_id",
+     "c_comments_id",
+     "c_associated_group_id",
+     "c_associated_group_group_id",
+     "c_associated_group_url"
+    ],
+    "alternatives": [
+     {
+      "params": {
+       "keyword": "موضوع الاختبار"
+      },
+      "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"data\",\"results\"];\nconst ITEM = [];\nconst F = {\"id\":[\"post_id\"],\"text\":[\"message\"],\"author\":[\"author\",\"name\"],\"posted_at\":[\"timestamp\"],\"link\":[\"url\"],\"likes\":[\"reactions_count\"],\"comments_count\":[\"comments_count\"],\"shares\":[\"reshare_count\"],\"c_post_id\":[\"post_id\"],\"c_url\":[\"url\"],\"c_author_id\":[\"author\",\"id\"],\"c_author_url\":[\"author\",\"url\"],\"c_author_delegate_page_id\":[\"author\",\"delegate_page_id\"],\"c_shares_id\":[\"shares_id\"],\"c_image_id\":[\"image\",\"id\"],\"c_comments_id\":[\"comments_id\"],\"c_associated_group_id\":[\"associated_group_id\"],\"c_associated_group_group_id\":[\"associated_group\",\"group_id\"],\"c_associated_group_url\":[\"associated_group\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst FBLINK = (u) => { const i = u.indexOf('?'); if (i < 0) return u; const base = u.slice(0, i); if (!/\\/(permalink|story|photo)\\.php$|\\/watch\\/?$/.test(base)) return base; const keep = ['story_fbid', 'id', 'fbid', 'set', 'v']; const q = u.slice(i + 1).split('#')[0].split('&').filter((p) => keep.includes(p.split('=')[0])); return q.length > 0 ? base + '?' + q.join('&') : base; };\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = FBLINK(v);\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+      "endpoint_id": "justoneapi.x.facebook-search-post-v1",
+      "map_file_id": "page",
+      "mapped_keys": [
+       "id",
+       "text",
+       "author",
+       "posted_at",
+       "link",
+       "likes",
+       "comments_count",
+       "shares",
+       "c_post_id",
+       "c_url",
+       "c_author_id",
+       "c_author_url",
+       "c_author_delegate_page_id",
+       "c_shares_id",
+       "c_image_id",
+       "c_comments_id",
+       "c_associated_group_id",
+       "c_associated_group_group_id",
+       "c_associated_group_url"
+      ],
+      "cursor_param": "cursor"
+     },
+     {
+      "params": {
+       "keyword": "موضوع الاختبار"
+      },
+      "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"data\",\"results\"];\nconst ITEM = [];\nconst F = {\"id\":[\"post_id\"],\"text\":[\"message\"],\"author\":[\"author\",\"name\"],\"posted_at\":[\"timestamp\"],\"link\":[\"url\"],\"likes\":[\"reactions_count\"],\"comments_count\":[\"comments_count\"],\"shares\":[\"reshare_count\"],\"c_post_id\":[\"post_id\"],\"c_url\":[\"url\"],\"c_author_id\":[\"author\",\"id\"],\"c_author_url\":[\"author\",\"url\"],\"c_author_delegate_page_id\":[\"author\",\"delegate_page_id\"],\"c_shares_id\":[\"shares_id\"],\"c_image_id\":[\"image\",\"id\"],\"c_comments_id\":[\"comments_id\"],\"c_associated_group_id\":[\"associated_group_id\"],\"c_associated_group_group_id\":[\"associated_group\",\"group_id\"],\"c_associated_group_url\":[\"associated_group\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst FBLINK = (u) => { const i = u.indexOf('?'); if (i < 0) return u; const base = u.slice(0, i); if (!/\\/(permalink|story|photo)\\.php$|\\/watch\\/?$/.test(base)) return base; const keep = ['story_fbid', 'id', 'fbid', 'set', 'v']; const q = u.slice(i + 1).split('#')[0].split('&').filter((p) => keep.includes(p.split('=')[0])); return q.length > 0 ? base + '?' + q.join('&') : base; };\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = FBLINK(v);\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+      "endpoint_id": "justoneapi.x.facebook-search-post-v1",
+      "map_file_id": "page",
+      "mapped_keys": [
+       "id",
+       "text",
+       "author",
+       "posted_at",
+       "link",
+       "likes",
+       "comments_count",
+       "shares",
+       "c_post_id",
+       "c_url",
+       "c_author_id",
+       "c_author_url",
+       "c_author_delegate_page_id",
+       "c_shares_id",
+       "c_image_id",
+       "c_comments_id",
+       "c_associated_group_id",
+       "c_associated_group_group_id",
+       "c_associated_group_url"
+      ],
+      "cursor_param": "cursor"
+     },
+     {
+      "params": {
+       "keyword": "الحرب على الموضوع"
+      },
+      "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"data\",\"results\"];\nconst ITEM = [];\nconst F = {\"id\":[\"post_id\"],\"text\":[\"message\"],\"author\":[\"author\",\"name\"],\"posted_at\":[\"timestamp\"],\"link\":[\"url\"],\"likes\":[\"reactions_count\"],\"comments_count\":[\"comments_count\"],\"shares\":[\"reshare_count\"],\"c_post_id\":[\"post_id\"],\"c_url\":[\"url\"],\"c_author_id\":[\"author\",\"id\"],\"c_author_url\":[\"author\",\"url\"],\"c_author_delegate_page_id\":[\"author\",\"delegate_page_id\"],\"c_shares_id\":[\"shares_id\"],\"c_image_id\":[\"image\",\"id\"],\"c_comments_id\":[\"comments_id\"],\"c_associated_group_id\":[\"associated_group_id\"],\"c_associated_group_group_id\":[\"associated_group\",\"group_id\"],\"c_associated_group_url\":[\"associated_group\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst FBLINK = (u) => { const i = u.indexOf('?'); if (i < 0) return u; const base = u.slice(0, i); if (!/\\/(permalink|story|photo)\\.php$|\\/watch\\/?$/.test(base)) return base; const keep = ['story_fbid', 'id', 'fbid', 'set', 'v']; const q = u.slice(i + 1).split('#')[0].split('&').filter((p) => keep.includes(p.split('=')[0])); return q.length > 0 ? base + '?' + q.join('&') : base; };\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = FBLINK(v);\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+      "endpoint_id": "justoneapi.x.facebook-search-post-v1",
+      "map_file_id": "page",
+      "mapped_keys": [
+       "id",
+       "text",
+       "author",
+       "posted_at",
+       "link",
+       "likes",
+       "comments_count",
+       "shares",
+       "c_post_id",
+       "c_url",
+       "c_author_id",
+       "c_author_url",
+       "c_author_delegate_page_id",
+       "c_shares_id",
+       "c_image_id",
+       "c_comments_id",
+       "c_associated_group_id",
+       "c_associated_group_group_id",
+       "c_associated_group_url"
+      ],
+      "cursor_param": "cursor"
+     },
+     {
+      "params": {
+       "keyword": "الهجوم على الموضوع"
+      },
+      "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"data\",\"results\"];\nconst ITEM = [];\nconst F = {\"id\":[\"post_id\"],\"text\":[\"message\"],\"author\":[\"author\",\"name\"],\"posted_at\":[\"timestamp\"],\"link\":[\"url\"],\"likes\":[\"reactions_count\"],\"comments_count\":[\"comments_count\"],\"shares\":[\"reshare_count\"],\"c_post_id\":[\"post_id\"],\"c_url\":[\"url\"],\"c_author_id\":[\"author\",\"id\"],\"c_author_url\":[\"author\",\"url\"],\"c_author_delegate_page_id\":[\"author\",\"delegate_page_id\"],\"c_shares_id\":[\"shares_id\"],\"c_image_id\":[\"image\",\"id\"],\"c_comments_id\":[\"comments_id\"],\"c_associated_group_id\":[\"associated_group_id\"],\"c_associated_group_group_id\":[\"associated_group\",\"group_id\"],\"c_associated_group_url\":[\"associated_group\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst FBLINK = (u) => { const i = u.indexOf('?'); if (i < 0) return u; const base = u.slice(0, i); if (!/\\/(permalink|story|photo)\\.php$|\\/watch\\/?$/.test(base)) return base; const keep = ['story_fbid', 'id', 'fbid', 'set', 'v']; const q = u.slice(i + 1).split('#')[0].split('&').filter((p) => keep.includes(p.split('=')[0])); return q.length > 0 ? base + '?' + q.join('&') : base; };\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = FBLINK(v);\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+      "endpoint_id": "justoneapi.x.facebook-search-post-v1",
+      "map_file_id": "page",
+      "mapped_keys": [
+       "id",
+       "text",
+       "author",
+       "posted_at",
+       "link",
+       "likes",
+       "comments_count",
+       "shares",
+       "c_post_id",
+       "c_url",
+       "c_author_id",
+       "c_author_url",
+       "c_author_delegate_page_id",
+       "c_shares_id",
+       "c_image_id",
+       "c_comments_id",
+       "c_associated_group_id",
+       "c_associated_group_group_id",
+       "c_associated_group_url"
+      ],
+      "cursor_param": "cursor"
+     },
+     {
+      "params": {
+       "keyword": "الموضوع واسرائيل"
+      },
+      "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"data\",\"results\"];\nconst ITEM = [];\nconst F = {\"id\":[\"post_id\"],\"text\":[\"message\"],\"author\":[\"author\",\"name\"],\"posted_at\":[\"timestamp\"],\"link\":[\"url\"],\"likes\":[\"reactions_count\"],\"comments_count\":[\"comments_count\"],\"shares\":[\"reshare_count\"],\"c_post_id\":[\"post_id\"],\"c_url\":[\"url\"],\"c_author_id\":[\"author\",\"id\"],\"c_author_url\":[\"author\",\"url\"],\"c_author_delegate_page_id\":[\"author\",\"delegate_page_id\"],\"c_shares_id\":[\"shares_id\"],\"c_image_id\":[\"image\",\"id\"],\"c_comments_id\":[\"comments_id\"],\"c_associated_group_id\":[\"associated_group_id\"],\"c_associated_group_group_id\":[\"associated_group\",\"group_id\"],\"c_associated_group_url\":[\"associated_group\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst FBLINK = (u) => { const i = u.indexOf('?'); if (i < 0) return u; const base = u.slice(0, i); if (!/\\/(permalink|story|photo)\\.php$|\\/watch\\/?$/.test(base)) return base; const keep = ['story_fbid', 'id', 'fbid', 'set', 'v']; const q = u.slice(i + 1).split('#')[0].split('&').filter((p) => keep.includes(p.split('=')[0])); return q.length > 0 ? base + '?' + q.join('&') : base; };\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = FBLINK(v);\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+      "endpoint_id": "justoneapi.x.facebook-search-post-v1",
+      "map_file_id": "page",
+      "mapped_keys": [
+       "id",
+       "text",
+       "author",
+       "posted_at",
+       "link",
+       "likes",
+       "comments_count",
+       "shares",
+       "c_post_id",
+       "c_url",
+       "c_author_id",
+       "c_author_url",
+       "c_author_delegate_page_id",
+       "c_shares_id",
+       "c_image_id",
+       "c_comments_id",
+       "c_associated_group_id",
+       "c_associated_group_group_id",
+       "c_associated_group_url"
+      ],
+      "cursor_param": "cursor"
+     }
+    ],
+    "cursor_param": "cursor",
+    "parent_binding": null
+   },
+   "columns": [
+    {
+     "key": "text",
+     "title_ar": "النص"
+    },
+    {
+     "key": "author",
+     "title_ar": "الاسم"
+    },
+    {
+     "key": "posted_at",
+     "title_ar": "تاريخ النشر"
+    },
+    {
+     "key": "link",
+     "title_ar": "الرابط"
+    },
+    {
+     "key": "likes",
+     "title_ar": "الإعجابات"
+    },
+    {
+     "key": "comments_count",
+     "title_ar": "عدد التعليقات"
+    },
+    {
+     "key": "shares",
+     "title_ar": "المشاركات"
+    }
+   ],
+   "deliver": true,
+   "title_ar": "الفيديوهات",
+   "relevance": {
+    "judge": "model",
+    "terms": [
+     "موضوع الاختبار",
+     "موضوع الاختبار",
+     "الحرب على الموضوع",
+     "ضربة الموضوع",
+     "الهجوم على الموضوع",
+     "الموضوع واسرائيل",
+     "فيديو موضوع الاختبار"
+    ],
+    "review": true,
+    "criterion": {
+     "brief": "ثلاثة فيديوهات من فيسبوك عن موضوع الاختبار، مع التعليقات على كل فيديو منها.",
+     "topic": "موضوع الاختبار",
+     "entity": "",
+     "country": ""
+    },
+    "subject_ar": "محتوى يتحدث فعلًا عن: موضوع الاختبار أو موضوع الاختبار أو الحرب على الموضوع أو ضربة الموضوع أو الهجوم على الموضوع أو الموضوع واسرائيل أو فيديو موضوع الاختبار",
+    "text_columns": [
+     "text"
+    ],
+    "min_own_words": 0
+   },
+   "capability": "facebook.search.posts",
+   "carry_keys": [
+    "c_post_id",
+    "c_url",
+    "c_author_id",
+    "c_author_url",
+    "c_author_delegate_page_id",
+    "c_shares_id",
+    "c_image_id",
+    "c_comments_id",
+    "c_associated_group_id",
+    "c_associated_group_group_id",
+    "c_associated_group_url"
+   ],
+   "parent_key": null,
+   "endpoint_id": "justoneapi.x.facebook-search-post-v1",
+   "measured_by": [
+    "call_0001"
+   ],
+   "sample_rows": [
+    {
+     "id": "عينة",
+     "link": "عينة",
+     "text": "عينة",
+     "c_url": "عينة",
+     "likes": 316,
+     "author": "عينة",
+     "shares": 2,
+     "c_post_id": "عينة",
+     "posted_at": "عينة",
+     "c_image_id": null,
+     "c_author_id": "عينة",
+     "c_shares_id": "عينة",
+     "c_author_url": "عينة",
+     "c_comments_id": "عينة",
+     "comments_count": 5,
+     "c_associated_group_id": null,
+     "c_associated_group_url": null,
+     "c_author_delegate_page_id": "عينة",
+     "c_associated_group_group_id": null
+    },
+    {
+     "id": "عينة",
+     "link": "عينة",
+     "text": "عينة",
+     "c_url": "عينة",
+     "likes": 30,
+     "author": "عينة",
+     "shares": 1,
+     "c_post_id": "عينة",
+     "posted_at": "عينة",
+     "c_image_id": "عينة",
+     "c_author_id": "عينة",
+     "c_shares_id": "عينة",
+     "c_author_url": "عينة",
+     "c_comments_id": "عينة",
+     "comments_count": 7,
+     "c_associated_group_id": null,
+     "c_associated_group_url": null,
+     "c_author_delegate_page_id": "عينة",
+     "c_associated_group_group_id": null
+    },
+    {
+     "id": "عينة",
+     "link": "عينة",
+     "text": "عينة",
+     "c_url": "عينة",
+     "likes": 0,
+     "author": "عينة",
+     "shares": 0,
+     "c_post_id": "عينة",
+     "posted_at": "عينة",
+     "c_image_id": null,
+     "c_author_id": "عينة",
+     "c_shares_id": "عينة",
+     "c_author_url": "عينة",
+     "c_comments_id": "عينة",
+     "comments_count": 2,
+     "c_associated_group_id": "عينة",
+     "c_associated_group_url": "عينة",
+     "c_author_delegate_page_id": null,
+     "c_associated_group_group_id": "عينة"
+    }
+   ],
+   "yield_share": 1,
+   "planned_rows": 3,
+   "review_share": 0,
+   "unit_noun_ar": {
+    "dual": "فيديوهان",
+    "plural": "فيديوهات",
+    "tamyiz": "فيديو",
+    "dual_gen": "فيديوهين",
+    "feminine": false,
+    "singular": "فيديو"
+   },
+   "expected_rows": 3,
+   "paid_option_seen": true,
+   "measured_from_calls": [
+    "call_0001"
+   ],
+   "measured_cost_per_row_usd": 0.007675200000000001
+  },
+  {
+   "key": "fb_comments",
+   "engine": {
+    "params": {},
+    "built_by": "code",
+    "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"comments\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"author\",\"name\"],\"posted_at\":[\"created_at\"],\"likes\":[\"reaction_count\"],\"replies_count\":[\"reply_count\"],\"c_id\":[\"id\"],\"c_author_id\":[\"author\",\"id\"],\"c_feedback_id\":[\"feedback_id\"],\"x_author_id\":[\"author\",\"id\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"replies_count\"];\nconst FBLINK = (u) => { const i = u.indexOf('?'); if (i < 0) return u; const base = u.slice(0, i); if (!/\\/(permalink|story|photo)\\.php$|\\/watch\\/?$/.test(base)) return base; const keep = ['story_fbid', 'id', 'fbid', 'set', 'v']; const q = u.slice(i + 1).split('#')[0].split('&').filter((p) => keep.includes(p.split('=')[0])); return q.length > 0 ? base + '?' + q.join('&') : base; };\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = FBLINK(v);\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+    "endpoint_id": "scrapecreators.x.v1-facebook-post-comments",
+    "map_file_id": "page",
+    "mapped_keys": [
+     "id",
+     "text",
+     "author",
+     "posted_at",
+     "likes",
+     "replies_count",
+     "c_id",
+     "c_author_id",
+     "c_feedback_id",
+     "x_author_id"
+    ],
+    "cursor_param": "cursor",
+    "catalog_paging": true,
+    "parent_binding": {
+     "from": "c_url",
+     "param": "url"
+    }
+   },
+   "columns": [
+    {
+     "key": "text",
+     "title_ar": "النص"
+    },
+    {
+     "key": "author",
+     "title_ar": "الاسم"
+    },
+    {
+     "key": "posted_at",
+     "title_ar": "تاريخ النشر"
+    },
+    {
+     "key": "likes",
+     "title_ar": "الإعجابات"
+    },
+    {
+     "key": "replies_count",
+     "title_ar": "عدد الردود"
+    },
+    {
+     "key": "x_author_id",
+     "title_ar": "معرّف الكاتب"
+    }
+   ],
+   "deliver": true,
+   "title_ar": "التعليقات",
+   "capability": "facebook.post.comments",
+   "carry_keys": [
+    "c_id",
+    "c_author_id",
+    "c_feedback_id"
+   ],
+   "parent_key": "fb_videos",
+   "endpoint_id": "scrapecreators.x.v1-facebook-post-comments",
+   "measured_by": [
+    "call_0002"
+   ],
+   "sample_rows": [
+    {
+     "id": "عينة",
+     "c_id": "عينة",
+     "text": "عينة",
+     "likes": 0,
+     "author": "عينة",
+     "posted_at": "عينة",
+     "c_author_id": "عينة",
+     "x_author_id": "عينة",
+     "c_feedback_id": "عينة",
+     "replies_count": 0
+    },
+    {
+     "id": "عينة",
+     "c_id": "عينة",
+     "text": "عينة",
+     "likes": 0,
+     "author": "عينة",
+     "posted_at": "عينة",
+     "c_author_id": "عينة",
+     "x_author_id": "عينة",
+     "c_feedback_id": "عينة",
+     "replies_count": 0
+    },
+    {
+     "id": "عينة",
+     "c_id": "عينة",
+     "text": "عينة",
+     "likes": 0,
+     "author": "عينة",
+     "posted_at": "عينة",
+     "c_author_id": "عينة",
+     "x_author_id": "عينة",
+     "c_feedback_id": "عينة",
+     "replies_count": 0
+    }
+   ],
+   "yield_share": 1,
+   "planned_rows": 1500,
+   "review_share": 0,
+   "unit_noun_ar": {
+    "dual": "تعليقان",
+    "plural": "تعليقات",
+    "tamyiz": "تعليقًا",
+    "dual_gen": "تعليقين",
+    "feminine": false,
+    "singular": "تعليق"
+   },
+   "expected_rows": 1500,
+   "per_parent_rows": 500,
+   "paid_option_seen": true,
+   "measured_from_calls": [
+    "call_0002"
+   ],
+   "children_cap_per_parent": 500,
+   "measured_cost_per_row_usd": 0.000611
+  }
+ ],
+ "compiled": {
+  "by": "compiler",
+  "llm": {
+   "steps": [
+    {
+     "key": "fb_videos",
+     "terms": [
+      "موضوع الاختبار",
+      "موضوع الاختبار",
+      "الحرب على الموضوع",
+      "ضربة الموضوع",
+      "الهجوم على الموضوع",
+      "الموضوع واسرائيل",
+      "فيديو موضوع الاختبار"
+     ],
+     "topic": "موضوع الاختبار",
+     "period": null,
+     "source": null,
+     "country": null,
+     "exclude": [],
+     "language": null,
+     "platform": "facebook",
+     "capability": "facebook.search.posts"
+    },
+    {
+     "key": "fb_comments",
+     "terms": [],
+     "topic": null,
+     "period": null,
+     "source": null,
+     "country": null,
+     "exclude": [],
+     "language": null,
+     "platform": "facebook",
+     "capability": "facebook.post.comments"
+    }
+   ],
+   "request_parts_ar": [
+    "فيسبوك",
+    "موضوع الاختبار"
+   ],
+   "understanding_ar": "ثلاثة فيديوهات من فيسبوك عن موضوع الاختبار، مع التعليقات على كل فيديو منها."
+  },
+  "platform": "facebook",
+  "promises": {
+   "fb_videos": {
+    "n": 3,
+    "type": "exact"
+   },
+   "fb_comments": {
+    "n": 1500,
+    "type": "open"
+   }
+  },
+  "conditions": {
+   "named": false,
+   "topic": false,
+   "period": false,
+   "country": false,
+   "replies": false,
+   "reposts": false,
+   "language": false
+  },
+  "constraints": {
+   "fb_videos": [],
+   "fb_comments": []
+  },
+  "platform_ar": "فيسبوك"
+ },
+ "notes_ar": [
+  "تعليقات: نقرأ كل ما يعرضه المصدر لكل عنصر، بحد أقصى ٥٠٠ لكل عنصر، ولا ندفع إلا مقابل ما يُسلَّم.",
+  "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة، ونوسّع البحث بصيغ أخرى للموضوع نفسه حتى نصل إلى العدد أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
+ ],
+ "summary_ar": "جمع ٣ فيديوهات و١٬٥٠٠ تعليق",
+ "assumptions_ar": [],
+ "model_assumptions_ar": []
+}

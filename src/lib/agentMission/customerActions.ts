@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { stage3QueueOn } from "./stage3/queueView";
 import { createHash, hash, randomBytes } from "node:crypto";
 import { AGENT_BUCKET, AGENT_MAX_MISSIONS_PER_HOUR, AGENT_MAX_OPEN_MISSIONS_PER_USER, MISSION_CALLS_TABLE, MISSION_EVENTS_TABLE, MISSION_TABLE, AGENT_HEARTBEAT_TABLE } from "./constants";
@@ -24,6 +25,7 @@ import { csvExportFromWorkbook, METHODOLOGY_FILE_NAME, packageCsvExport } from "
 import { ADDON_MARKER_COLUMN, hasAddonMarker, withoutAddonRows } from "./addonMarker";
 import { isSplitBasket } from "./basketShape";
 import { sealCardParity } from "./cardParity";
+import { editSummaryAr } from "./editNote";
 
 /**
  * What a CUSTOMER does with a mission, on the server, with the service-role client and an explicit owner check on every call (a customer reaches only their own missions; the browser never
@@ -433,16 +435,9 @@ async function readYieldRows(client: any, missionId: string, plan: PricedPlan): 
  * THE CUSTOMER EDITS THE PLAN (the number of items, the period, the language, each exclusion, the main columns) while it waits for approval: applied to the stored plan by code, priced again by code (the model never decides a price),
  * stored with the card's own view, and shown again. Only a plan that is still «plan_ready» changes; once approved, the plan is what was priced and held. Nothing is held or charged here.
  */
-export async function editPlanForCustomer(client: any, input: { id: string; userId: string; edits: unknown; approvalVersion?: unknown; requireApprovalVersion?: boolean }): Promise<CustomerResult<{ status: string; requestText: string }>> {
-  const { data: mission } = await client.from(MISSION_TABLE).select("id,user_id,status,plan,request_text,updated_at").eq("id", input.id).eq("user_id", input.userId).maybeSingle();
-  if (!mission || mission.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
-  if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
-  if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
-  const version = approvalVersionOf(mission);
-  if (input.requireApprovalVersion && !matchesApprovalVersion(input.approvalVersion, version)) return staleApproval();
-  const plan = mission.plan as PricedPlan;
-  const rows = await readYieldRows(client, input.id, plan);
-  const r = applyPlanEdits(plan, input.edits, { yieldRows: (s: PricedStage) => rows.get(s.key) ?? null });
+async function preparePlanEdit(client: any, missionId: string, plan: PricedPlan, edits: unknown): Promise<CustomerResult<{ edited: PricedPlan }>> {
+  const rows = await readYieldRows(client, missionId, plan);
+  const r = applyPlanEdits(plan, edits, { yieldRows: (s: PricedStage) => rows.get(s.key) ?? null });
   if (!r.ok) return bad(400, r.errorAr);
   // capability_discovery_v1 plans only: the customer's edit is the one change of the stored parameters allowed before approval; the record of the approved scope follows it (no record: unchanged)
   const resealed = resealCapabilitySelection(r.plan);
@@ -454,11 +449,68 @@ export async function editPlanForCustomer(client: any, input: { id: string; user
   const edited = sealed ? sealed.plan : resealed;
   // DT-20261206-split-two-stage-baskets (D-0484): an edit never saves a card that may not be held as one basket (restoring a follow-up stage beside another item)
   if (isSplitBasket(edited.stages)) return bad(409, APPROVE_MESSAGES.plan_changed);
+  return { ok: true, edited };
+}
+
+export async function editPlanForCustomer(client: any, input: { id: string; userId: string; edits: unknown; approvalVersion?: unknown; requireApprovalVersion?: boolean }): Promise<CustomerResult<{ status: string; requestText: string; editedAr: string }>> {
+  const { data: mission } = await client.from(MISSION_TABLE).select("id,user_id,status,plan,request_text,updated_at").eq("id", input.id).eq("user_id", input.userId).maybeSingle();
+  if (!mission || mission.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
+  if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
+  if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
+  const version = approvalVersionOf(mission);
+  if (input.requireApprovalVersion && !matchesApprovalVersion(input.approvalVersion, version)) return staleApproval();
+  const plan = mission.plan as PricedPlan;
+  const prepared = await preparePlanEdit(client, input.id, plan, input.edits);
+  if (!prepared.ok) return prepared;
+  const { edited } = prepared;
   const upd = await saveReadyPlan(client, mission, edited);
   if (upd.error) return bad(500, "تعذّر حفظ تعديلك.");
   if (!Array.isArray(upd.data) || upd.data.length !== 1) return staleApproval();
   await client.from(MISSION_EVENTS_TABLE).insert({ mission_id: input.id, kind: "plan", message_ar: "حدّثنا الخطة بحسب تعديلك، والسعر محسوب من جديد.", counts: { stages: edited.stages.length, rows: edited.price.deliveredRows, unit_points_x1000: Math.round(edited.price.unitPricePoints * 1000), reserve_points: edited.price.reservePoints } });
-  return { ok: true, status: "plan_ready", requestText: String(mission.request_text ?? "") };
+  return { ok: true, status: "plan_ready", requestText: String(mission.request_text ?? ""), editedAr: editSummaryAr(plan, edited) };
+}
+
+export type PlanEditPreview = {
+  reservePoints: number;
+  maxChargePoints: number;
+  deliveredRows: number;
+  overCap: boolean;
+  mode: CustomerAffordability["mode"];
+  limitedBy: CustomerAffordability["limitedBy"];
+  availablePoints: number | null;
+  capPoints: number;
+  shortPoints: number;
+  approvalVersion: ApprovalVersion | null;
+};
+
+/**
+ * DRY RUN OF THE CUSTOMER'S PLAN EDIT (DT-20261212 E-server): shares the exact owner/status guards, yield read, `applyPlanEdits`, parity seal, split-basket refusal, and wallet check of `editPlanForCustomer`,
+ * but never saves the mission, never inserts an event, and never touches any money path.
+ */
+export async function previewPlanEditForCustomer(client: any, input: { id: string; userId: string; edits: unknown }): Promise<CustomerResult<{ preview: PlanEditPreview }>> {
+  const { data: mission } = await client.from(MISSION_TABLE).select("id,user_id,status,plan,request_text,updated_at").eq("id", input.id).eq("user_id", input.userId).maybeSingle();
+  if (!mission || mission.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
+  if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
+  if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
+  const prepared = await preparePlanEdit(client, input.id, mission.plan as PricedPlan, input.edits);
+  if (!prepared.ok) return prepared;
+  const { edited } = prepared;
+  const { view } = await affordabilityOf(client, input.userId, edited);
+  return {
+    ok: true,
+    preview: {
+      reservePoints: edited.price.reservePoints,
+      maxChargePoints: edited.price.maxChargePoints,
+      deliveredRows: edited.price.deliveredRows,
+      overCap: edited.price.overCap,
+      mode: view.mode,
+      limitedBy: view.limitedBy,
+      availablePoints: view.availablePoints,
+      capPoints: view.capPoints,
+      shortPoints: view.availablePoints == null ? 0 : Math.max(0, Math.ceil(edited.price.reservePoints - view.availablePoints)),
+      approvalVersion: approvalVersionOf(mission),
+    },
+  };
 }
 
 /**
@@ -517,10 +569,16 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   if (!price || price.overCap || price.reservePoints !== view.offer.reservePoints
     || price.reservePoints > limit
     || (view.offer.kind === "count" && fixedCountBasket(next)?.root.planned_rows !== view.offer.count)) return affordabilityChanged(409);
-  const upd = await saveReadyPlan(client, mission, next);
+  // F2 (DT-20261212): the smaller card is sealed like an edit (neutral headline from the new numbers, notes re-derived); the price object is never touched
+  const parity = Boolean(next.compiled?.llm && next.compiled?.constraints);
+  const sealed = parity ? sealCardParity(next) : null;
+  if (sealed && sealed.issues.length > 0) return bad(400, "تعذّر حفظ النسخة الأصغر.");
+  const saved = sealed ? sealed.plan : next;
+  if (!isDeepStrictEqual(saved.price, next.price)) return affordabilityChanged(409);
+  const upd = await saveReadyPlan(client, mission, saved);
   if (upd.error) return bad(500, "تعذّر حفظ النسخة الأصغر.");
   if (!Array.isArray(upd.data) || upd.data.length !== 1) return staleApproval();
-  await client.from(MISSION_EVENTS_TABLE).insert({ mission_id: input.id, kind: "plan", message_ar: "جهّزنا نسخة أصغر من الخطة تناسب الحد المسموح، والسعر محسوب من جديد.", counts: { stages: next.stages.length, rows: next.price.deliveredRows, unit_points_x1000: Math.round(next.price.unitPricePoints * 1000), reserve_points: next.price.reservePoints, ...(view.offer.kind === "per_post" ? { smaller_per_post: view.offer.count } : {}) } });
+  await client.from(MISSION_EVENTS_TABLE).insert({ mission_id: input.id, kind: "plan", message_ar: "جهّزنا نسخة أصغر من الخطة تناسب الحد المسموح، والسعر محسوب من جديد.", counts: { stages: saved.stages.length, rows: saved.price.deliveredRows, unit_points_x1000: Math.round(saved.price.unitPricePoints * 1000), reserve_points: saved.price.reservePoints, ...(view.offer.kind === "per_post" ? { smaller_per_post: view.offer.count } : {}) } });
   return { ok: true, status: "plan_ready" };
 }
 
