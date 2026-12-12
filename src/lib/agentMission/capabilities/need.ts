@@ -63,7 +63,13 @@ export interface ResearchNeed {
 }
 
 /** An executable objective (an operation of the registry, a served platform for social data). */
-export interface NeedObjective { id: string; operation: Exclude<BriefObjective["operation"], "unsupported">; platform: SocialPlatform | null; parent: string | null; contacts: Array<"email" | "phone"> }
+export interface NeedObjective {
+  id: string; operation: Exclude<BriefObjective["operation"], "unsupported">; platform: SocialPlatform | null; parent: string | null; contacts: Array<"email" | "phone">;
+  /** DT-20261205-mixed-items: the count the planning model's understanding gave THIS item (a root objective), set only by `needOfUnderstoodItems`; absent on every other reading (then the customer's one count binds the first chain, as before). */
+  itemCount?: number;
+  /** DT-20261205-mixed-items AMEND-1 (P0-2): THIS objective is an item the customer asked for (a root step of the understanding), set only by `needOfUnderstoodItems`. Its own stage carries the mark and its count wherever the chain puts it (under an implied parent too). */
+  item?: true;
+}
 
 const fold = (raw: string): string => normalizeDigits(String(raw ?? "")).replace(/[ً-ٰٟـ]/g, "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").toLowerCase();
 const COMPANY_WORDS = /شركا?ت|شركه|مكاتب|وكالات|وكاله|مصانع|مصنع|موردين|businesses|companies|company|agencies|firms|suppliers/;
@@ -155,6 +161,22 @@ function needOfObjectives(objectives: ReadonlyArray<BriefObjective>, text: strin
   };
 }
 
+/**
+ * DT-20261205-mixed-items: THE NEED OF A REQUEST WITH SEVERAL ITEMS, read from the planning model's structured understanding (agent/src/understoodItems.ts builds the objectives from its steps; nothing here reads words). Every executable objective
+ * becomes its own chain of stages and each root item keeps the count the understanding gave it (`counts`: objective id → rows), so «٢٥ شركة و٥٠ خبر» is two stages with 25 and 50, never the first chain with the one count. A step no operation serves
+ * stays UNRESOLVED (asked about before any plan). The conditions are the caller's (read from the understanding's steps); no count is read from words.
+ */
+export function needOfUnderstoodItems(objectives: ReadonlyArray<BriefObjective>, counts: Readonly<Record<string, number>>, conditions: ResearchNeed["conditions"]): ResearchNeed {
+  const read = needOfObjectives(objectives, "", { request: "" });
+  return {
+    ...read,
+    count: null,
+    conditions,
+    topic: null,
+    objectives: (read.objectives ?? []).map((o) => (o.parent === null ? { ...o, item: true as const, ...(typeof counts[o.id] === "number" ? { itemCount: counts[o.id] } : {}) } : o)),
+  };
+}
+
 export function researchNeedOf(input: NeedInput): ResearchNeed {
   const objectives = input.brief?.objectives ?? [];
   if (objectives.length > 0) return needOfObjectives(objectives, `${String(input.request ?? "")} ${String(input.answer ?? "")}`.replace(/\s+/g, " ").trim(), input);
@@ -242,6 +264,10 @@ export interface StageNeed {
   volume: number | null;
   /** Whether the customer will receive this stage's rows. */
   deliver: boolean;
+  /** DT-20261205-mixed-items AMEND-1 (P0-2): the stage that delivers an item the customer asked for (never a bridge the chain added): a plan must cover it one to one, with its count. Absent on every reading but the understanding's. */
+  item?: true;
+  /** AMEND-1 (N1): the understood step this item stage delivers (the objective id: the understanding's own step key), so the customer is told the item by the understanding's own title. */
+  itemId?: string;
 }
 
 /** The chain of stages that carries the need out (empty when the need is unknown or blocked). */
@@ -382,6 +408,18 @@ function stagesOfObjectives(need: ResearchNeed, objectivesIn: ReadonlyArray<Need
     const key = uniqueKey(BASE_KEY[o.operation](o, parentKey !== null));
     out.push({ key, operation: o.operation, platform: o.operation.startsWith("apps.") ? need.appStore ?? null : o.platform, parentKey, ...shape, volume: null, deliver: true });
     keyOf.set(o.id, [key]);
+  }
+  // DT-20261205-mixed-items: objectives read from the understanding carry each item's own count: it binds that item's OWN stage and no other (the one count of the words never binds the first chain here).
+  // AMEND-1 (P0-2): the item keeps its count and its mark when the chain put an implied parent above it (the reviews of «١٠ شركات + ٢٠٠ تقييم» sit under an added places stage): the bridge carries neither.
+  if (objectives.some((o) => o.item === true || o.itemCount !== undefined)) {
+    for (const o of objectives) {
+      if (o.item !== true && o.itemCount === undefined) continue;
+      const stage = out.find((s) => (keyOf.get(o.id) ?? [])[0] === s.key);
+      if (!stage) continue;
+      if (o.item === true) { stage.item = true; stage.itemId = o.id; }
+      if (o.itemCount !== undefined) stage.volume = o.itemCount;
+    }
+    return out;
   }
   // the customer's count: the items they counted, the deepest «counted» stage (comments, reviews) of the FIRST chain, else its first stage
   if (need.count !== null && out.length > 0) {

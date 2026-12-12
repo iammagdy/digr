@@ -161,7 +161,7 @@ describe("D-8: cardParity gate, 3 publish sites, static guard, C1, C3, M1d", () 
   it("T1g: static guard — every status: plan_ready write in runMission.ts is preceded by sealCardParity(plan)", () => {
     const src = readFileSync(path.join(process.cwd(), "agent/src/runMission.ts"), "utf8");
     const matches = [...src.matchAll(/status:\s*"plan_ready"/g)];
-    expect(matches).toHaveLength(3);
+    expect(matches).toHaveLength(4);
     for (const m of matches) {
       const idx = m.index!;
       const window = src.slice(Math.max(0, idx - 1000), idx);

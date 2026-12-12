@@ -11,6 +11,7 @@ import type { CallRecorder, FetchFn } from "../../src/lib/server/multiProvider/a
 import type { TregCallOptions, TregCallResult } from "../../src/functions/shared/tregClient";
 import type { commitTregSpend } from "../../src/lib/server/tregCallRecord";
 import { declaredSizeInputOf, type TregCatalog } from "../../src/lib/treg/catalog";
+import { checkCustomerText } from "../../src/lib/agentMission/text";
 import { sizeAskedIn, sizeAskOf, sizeCardOf, sizeSampleFilesOf } from "./sizeEnforce";
 import type { AccountAccess } from "../../src/lib/treg/dataPolicy";
 import {
@@ -55,7 +56,7 @@ import { readRunState, updateRunState, type RunState } from "./runState";
 import { MAILBOX_LISTER_CAPABILITIES, PEOPLE_OF_COMPANY_CAPABILITIES, isPeopleOfCompanyStep, understoodPeopleOf } from "../../src/lib/agentMission/childSources";
 import { isContactSource } from "../../src/lib/agentMission/contacts";
 import { buildTools, companyOnlyIntentOf, newRunState, recoverCompanyPeoplePlan, socialRedesignActive, type ToolContext, type ToolSpec } from "./tools";
-import { RECOVERY_CHOICE_PATH, buildRecoveryChoice, getLastRecoveryDiagnostic, inspectSavedCompanyAndPeople, isCompaniesOnlyChoice, isPeopleRetryChoice, readRecoveryChoice, readRequestedConditions, sanitizeCapIssuesForAdmin, selectedRecoveryOption, type RecoveryChoice, type RecoveryDiagnostic, type UnderstoodCompaniesSummary } from "./companyPeopleRecovery";
+import { RECOVERY_CHOICE_PATH, buildRecoveryChoice, getLastRecoveryDiagnostic, inspectSavedCompanyAndPeople, isCompaniesOnlyChoice, isPeopleRetryChoice, isValidUnderstoodItemRecord, readRecoveryChoice, readRequestedConditions, sanitizeCapIssuesForAdmin, selectedRecoveryOption, type RecoveryChoice, type RecoveryDiagnostic, type UnderstoodCompaniesSummary, type UnderstoodItemRecord } from "./companyPeopleRecovery";
 import { perParentQuantities } from "../../src/lib/agentMission/quantity";
 import { isPeopleNoun } from "../../src/lib/agentMission/childSources";
 import { createThinkingWatch, newSourceProgressState, observeVisibleLines, withSourceProgress, type ThinkingWatch } from "./discoveryProgress";
@@ -84,7 +85,7 @@ import { modelPlanningForTests } from "../../src/lib/agentMission/testSeam";
 import { SOCIAL_NOT_OFFERED_AR } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { policyVerdict } from "../../src/lib/treg/dataPolicy";
-import { isOtherOperationCapability, operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
+import { isOtherOperationCapability, operationOfCapability, buildCapabilityRegistry, capabilitySelectionOf, resealCapabilitySelection, chatCapabilityLines, discoverCapabilities, limitationLinesAr, mixedPartsAr, operationLabelAr, plannerCapabilitySection, readCapabilityDiscoveryFlag, readMultiStageEngineFlag, readRegistryRouterFlag, readWebViaTregFlag, researchNeedOf, needOfUnderstoodItems, unplannedItemStages, scopeAnchorBody, scopeAnchorOf, SCOPE_ANCHOR_FOLDER, verifyApprovedScope, type CapabilityDiscovery, type ResearchNeed, type ScopeAnchor } from "../../src/lib/agentMission/capabilities";
 import { namedShortfallChoiceOf } from "../../src/lib/agentMission/foundation/namedShortfall";
 import { promiseShortfallAr, repliesShortfallAr } from "./repliesShortfall";
 import { TOPIC_OPTIONS_AR, topicMeaningOf, topicQuestionAr } from "../../src/lib/agentMission/topicMeaning";
@@ -113,6 +114,7 @@ import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, re
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
 import { workerCountAsk, type Understanding } from "./llmPlanner/planner";
+import { carriesOtherItems, carriesSeveralItems, itemRootsOf, objectivesOfUnderstanding } from "./understoodItems";
 import { CONTACT_ROW_CONCURRENCY, runContactEnrichment } from "./engine/contacts";
 import { runNamesStep } from "./namesAr";
 
@@ -284,6 +286,308 @@ async function askReducedScope(deps: RunnerDeps, mission: MissionRecord, questio
   return true;
 }
 
+/** DT-20261205-mixed-items AMEND-1 (N1): the closed choice when a plan covers only some of the items (COPY.md, Designer, CTO-approved). */
+export const ITEMS_SCOPE_OPTIONS_AR = ["كمّل بالمتاح", "ألغِ الطلب"] as const;
+export const ITEMS_SCOPE_PATH = "state/items-scope.json";
+export const itemsScopeQuestionAr = (covered: string, missing: string): string => `نقدر نجهّز خطة تشمل ${covered}، لكن جمع ${missing} مش متاح حاليًا، تحب نكمّل؟`;
+type DiscoveryStageOf = CapabilityDiscovery["stages"][number];
+
+/** The customer's name of an item: the understanding's own title of its step (checked customer text, no digit, no question mark), else the validated operation's name. Never a word list. */
+/** Any decimal digit (every script) and the question marks a name or the question may hold: read by Unicode class and code point, no letter list. */
+const hasDigit = (t: string): boolean => /\p{Nd}/u.test(t);
+const questionMarks = (t: string): number => [...t].filter((c) => c === "?" || c === "\u061F").length;
+
+const fitsItemName = (t: string): boolean => t !== "" && checkCustomerText(t, { maxChars: 60 }).issues.length === 0 && !hasDigit(t) && questionMarks(t) === 0;
+function itemNameAr(stage: DiscoveryStageOf, understanding: Understanding | null): string {
+  const title = String(understanding?.steps.find((s) => s.key === stage.stage.itemId)?.title_ar ?? "").replace(/\s+/g, " ").trim();
+  return fitsItemName(title) ? title : operationLabelAr(stage.stage.operation, stage.stage.platform);
+}
+
+/**
+ * EX-1 (P0-3): THE ITEMS OF THIS REQUEST, kept with the mission. The understanding's own root items (understoodItems.ts) when it carries two or more, else none. Written by every planning run that read an understanding, so a
+ * later run that publishes a card without reading one (the answer to the recovery question) checks its card against the same items. Never a word list: the steps' own platform and capability.
+ */
+export const UNDERSTOOD_ITEMS_PATH = "state/understood-items.json";
+export type UnderstoodItem = UnderstoodItemRecord;
+export type ShortUnderstoodItem = { item: UnderstoodItem; planned: number; count: number };
+export type ReadUnderstoodItemsResult =
+  | { ok: true; items: UnderstoodItem[] }
+  | { ok: false; why: "missing" | "unreadable" | "malformed" };
+
+const itemsOfUnderstanding = (u: Understanding | null): UnderstoodItem[] => {
+  // the items the customer asked to RECEIVE: a root the understanding marks as not delivered (an intermediate step) is no item of the card
+  const roots = u && carriesSeveralItems(u) ? itemRootsOf(u).filter((s) => s.deliver !== false) : [];
+  if (roots.length < 2 || !u) return [];
+  const counts = objectivesOfUnderstanding(u).counts;
+  return roots.map((s) => ({
+    key: s.key,
+    title_ar: String((s as { title_ar?: unknown }).title_ar ?? ""),
+    platform: String(s.platform ?? ""),
+    capability: String(s.capability ?? ""),
+    count: counts[s.key] ?? null,
+  }));
+};
+async function keepUnderstoodItems(store: RunnerDeps["store"], missionId: string, u: Understanding | null, log?: (l: string) => void): Promise<void> {
+  try {
+    await store.putFile(missionId, UNDERSTOOD_ITEMS_PATH, JSON.stringify({ version: 2, items: itemsOfUnderstanding(u) }), "application/json");
+  } catch {
+    log?.(`items_coverage_unsaved ${missionId}`);
+  }
+}
+async function readUnderstoodItems(store: RunnerDeps["store"], missionId: string): Promise<ReadUnderstoodItemsResult> {
+  let text: string | null;
+  try {
+    text = await store.getFile(missionId, UNDERSTOOD_ITEMS_PATH);
+  } catch {
+    return { ok: false, why: "unreadable" };
+  }
+  if (text === null) return { ok: false, why: "missing" };
+  try {
+    const v = JSON.parse(text) as { version?: unknown; items?: unknown };
+    if ((v?.version !== 1 && v?.version !== 2) || !Array.isArray(v.items)) return { ok: false, why: "malformed" };
+    const items: UnderstoodItem[] = [];
+    for (const raw of v.items) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, why: "malformed" };
+      const r = raw as Record<string, unknown>;
+      if (typeof r.key !== "string" || typeof r.title_ar !== "string" || typeof r.platform !== "string" || typeof r.capability !== "string") {
+        return { ok: false, why: "malformed" };
+      }
+      if (v.version === 1) {
+        items.push({ key: r.key, title_ar: r.title_ar, platform: r.platform, capability: r.capability, count: null });
+      } else {
+        if (!isValidUnderstoodItemRecord(r)) return { ok: false, why: "malformed" };
+        items.push({ key: r.key, title_ar: r.title_ar, platform: r.platform, capability: r.capability, count: r.count });
+      }
+    }
+    return { ok: true, items };
+  } catch {
+    return { ok: false, why: "malformed" };
+  }
+}
+
+/**
+ * EX-1 (P0-3) + R3 (§3c-1, §3c-2): THE ITEMS A CARD LEAVES OUT OR PLANS SHORT, by the registry's own rules and independent of any feature switch.
+ * Two-pass maximum matching: Pass 1 matches stages that cover both identity (operation + platform for social.*) and count (planned_rows >= count, requested_rows >= count, companies.discover exempt, or count === null).
+ * Pass 2 matches remaining items to unused stages of the same identity with planned_rows > 0 as `short`. Everything else is `missing`. Pure.
+ */
+export function itemsLeftOut(
+  plan: Pick<PricedPlan, "stages">,
+  items: ReadonlyArray<UnderstoodItem>,
+  catalog: TregCatalog,
+): { covered: UnderstoodItem[]; missing: UnderstoodItem[]; short: ShortUnderstoodItem[] } {
+  if (items.length < 2) return { covered: [...items], missing: [], short: [] };
+  const registry = buildCapabilityRegistry(catalog, { isAllowed: () => true, webKeys: { firecrawl: true, contextdev: true } as never });
+  const servesOf = new Map<string, Array<{ operation: string; platform: string | null }>>();
+  for (const c of registry.all) {
+    const list = servesOf.get(c.id) ?? [];
+    list.push({ operation: c.operation, platform: c.platform ?? null });
+    servesOf.set(c.id, list);
+  }
+  const kindOf = (capability: string): string => operationOfCapability(capability) ?? `capability:${capability}`;
+  const stages = plan.stages
+    .filter((st) => st.deliver !== false && Math.floor(Number(st.planned_rows) || 0) > 0)
+    .map((st) => {
+      const pairs = [...(servesOf.get(st.endpoint_id) ?? [])];
+      const ep = catalog.byId.get(st.endpoint_id);
+      if (ep?.capability) {
+        pairs.push({ operation: kindOf(ep.capability), platform: ep.platform ?? null });
+        pairs.push({ operation: `capability:${ep.capability}`, platform: ep.platform ?? null });
+      }
+      const planned = Math.floor(Number(st.planned_rows) || 0);
+      const reqRaw = (st as { requested_rows?: unknown }).requested_rows;
+      const requested = typeof reqRaw === "number" && Number.isFinite(reqRaw) ? Math.floor(reqRaw) : undefined;
+      return { pairs, planned, requested };
+    });
+
+  const servesItem = (stageIdx: number, item: UnderstoodItem): boolean => {
+    const op = kindOf(item.capability);
+    const bound = op.startsWith("social.");
+    const itemPlat = item.platform || null;
+    return stages[stageIdx].pairs.some((p) => p.operation === op && (!bound || !itemPlat || p.platform === itemPlat));
+  };
+  const coversCount = (stageIdx: number, item: UnderstoodItem): boolean => {
+    if (item.count === null) return stages[stageIdx].planned > 0;
+    if (kindOf(item.capability) === "companies.discover") return stages[stageIdx].planned > 0;
+    const req = stages[stageIdx].requested;
+    if (req !== undefined && req >= item.count) return true;
+    return stages[stageIdx].planned >= item.count;
+  };
+
+  const matchPass = (indices: ReadonlyArray<number>, canMatch: (stageIdx: number, item: UnderstoodItem) => boolean, blockedStages: ReadonlySet<number>): Map<number, number> => {
+    const owner = new Map<number, number>();
+    const assign = (itemIdx: number, seen: Set<number>): boolean => {
+      for (let k = 0; k < stages.length; k += 1) {
+        if (blockedStages.has(k) || seen.has(k) || !canMatch(k, items[itemIdx])) continue;
+        seen.add(k);
+        const held = owner.get(k);
+        if (held === undefined || assign(held, seen)) { owner.set(k, itemIdx); return true; }
+      }
+      return false;
+    };
+    for (const idx of indices) assign(idx, new Set());
+    return owner;
+  };
+
+  const allIdx = items.map((_, i) => i);
+  const pass1 = matchPass(allIdx, (k, it) => servesItem(k, it) && coversCount(k, it), new Set());
+  const coveredIdx = new Set(pass1.values());
+  const usedStages = new Set(pass1.keys());
+
+  const leftoverIdx = allIdx.filter((i) => !coveredIdx.has(i));
+  const pass2 = matchPass(leftoverIdx, (k, it) => servesItem(k, it) && stages[k].planned > 0, usedStages);
+  const shortStageByItem = new Map<number, number>();
+  for (const [stageIdx, itemIdx] of pass2.entries()) shortStageByItem.set(itemIdx, stageIdx);
+
+  const covered: UnderstoodItem[] = [];
+  const short: ShortUnderstoodItem[] = [];
+  const missing: UnderstoodItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    if (coveredIdx.has(i)) covered.push(items[i]);
+    else if (shortStageByItem.has(i)) {
+      const k = shortStageByItem.get(i)!;
+      short.push({ item: items[i], planned: stages[k].planned, count: items[i].count ?? stages[k].planned });
+    } else missing.push(items[i]);
+  }
+  return { covered, missing, short };
+}
+
+/** The customer's name of an understood item: its step's own title (checked customer text), else the validated operation's name, else "" (the question then does not pass and the run ends honestly). */
+const understoodItemNameAr = (item: UnderstoodItem): string => {
+  const title = item.title_ar.replace(/\s+/g, " ").trim();
+  if (fitsItemName(title)) return title;
+  const op = operationOfCapability(item.capability);
+  return op ? operationLabelAr(op, item.platform || null) : "";
+};
+
+const SHORT_ITEM_HINT_AR = "وافق على العدد المتاح، أو اضغط «عدّل الطلب».";
+
+export function shortItemNotesAr(short: ReadonlyArray<ShortUnderstoodItem>): string[] | null {
+  if (short.length === 0) return [];
+  const lines: string[] = [];
+  for (const s of short) {
+    const name = understoodItemNameAr(s.item);
+    if (!name) return null;
+    const line = `${name}: المتاح ${toArabicDigits(s.planned)} فقط من أصل ${toArabicDigits(s.count)}.`;
+    if (checkCustomerText(line, { maxChars: 300 }).issues.length > 0) return null;
+    lines.push(line);
+  }
+  lines.push(SHORT_ITEM_HINT_AR);
+  return lines;
+}
+
+function applyShortNotes(plan: PricedPlan, lines: ReadonlyArray<string>): void {
+  if (lines.length === 0) return;
+  const existing = Array.isArray(plan.notes_ar) ? plan.notes_ar : (plan.notes_ar = []);
+  for (const line of lines) {
+    if (!existing.includes(line)) existing.push(line);
+  }
+}
+
+async function endItemsUnserved(deps: RunnerDeps, mission: MissionRecord, base: Record<string, unknown>): Promise<void> {
+  const sentence = "تعذّر تجهيز خطة تشمل كل ما طلبته، ولم يُخصم منك شيء. اكتب طلبك بالنطاق الذي يناسبك في رسالة جديدة.";
+  await deps.store.updateMission(mission.id, { ...base, status: "unserved", plan: null, summary_ar: sentence, ...clear });
+  await deps.store.addEvent(mission.id, { kind: "result", message_ar: sentence });
+  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+}
+
+/**
+ * EX-1 (P0-3) + R3: THE ONE ITEMS GUARD, run before EVERY card of a planning run is published (recovery, planner, agent), whatever the feature switches.
+ * Short items are disclosed in `plan.notes_ar` (§3c-7); missing items stop with the closed items question (`askItemsScope`), nothing held.
+ */
+async function itemsGuardStops(
+  deps: RunnerDeps,
+  mission: MissionRecord,
+  plan: PricedPlan,
+  src: { items: UnderstoodItem[] } | { understanding: Understanding | null },
+  base: Record<string, unknown>,
+): Promise<boolean> {
+  let items: UnderstoodItem[];
+  if ("items" in src) {
+    items = src.items;
+  } else if (src.understanding) {
+    items = itemsOfUnderstanding(src.understanding);
+  } else {
+    const read = await readUnderstoodItems(deps.store, mission.id);
+    if (!read.ok) {
+      if (read.why === "missing") return false;
+      deps.log?.(`items_coverage_unreadable ${mission.id} ${read.why}`);
+      await endItemsUnserved(deps, mission, base);
+      return true;
+    }
+    items = read.items;
+  }
+  if (items.length < 2) return false;
+  const { covered, missing, short } = itemsLeftOut(plan, items, deps.catalog);
+  if (short.length > 0) {
+    deps.log?.(`items_short ${mission.id} ${short.map((s) => `${s.item.key}:${s.planned}/${s.count}`).join(",")}`);
+    const lines = shortItemNotesAr(short);
+    if (lines === null) {
+      await endItemsUnserved(deps, mission, base);
+      return true;
+    }
+    applyShortNotes(plan, lines);
+  }
+  if (missing.length === 0) return false;
+  deps.log?.(`items_dropped ${mission.id} ${missing.map((i) => i.key).join(",")}`);
+  await askItemsScope(deps, mission, { plan, covered: covered.map(understoodItemNameAr).filter(Boolean), missing: missing.map(understoodItemNameAr), base });
+  return true;
+}
+
+/** The rendered question (COPY.md), or null when it does not pass the customer-text rules (Arabic only, no digit, one question mark). */
+export function itemsScopeQuestionOf(covered: string[], missing: string[]): string | null {
+  const q = itemsScopeQuestionAr([...new Set(covered)].join(" و"), [...new Set(missing)].join(" و"));
+  return covered.length > 0 && missing.length > 0 && checkCustomerText(q, { maxChars: 300 }).issues.length === 0 && !hasDigit(q) && questionMarks(q) === 1 ? q : null;
+}
+
+/**
+ * AMEND-1 (N1): A PLAN THAT COVERS ONLY SOME ITEMS is never shown: the final plan is kept in the mission's private state and the customer is asked ONE closed question naming what it covers and what it does not (the understanding's own
+ * titles). Nothing is held. «كمّل بالمتاح» shows exactly this priced plan; anything else cancels with nothing charged (`answerItemsScope`). A question that does not pass the customer-text rules (or a plan that covers no item) ends honestly.
+ */
+async function askItemsScope(deps: RunnerDeps, mission: MissionRecord, a: { plan: PricedPlan; covered: string[]; missing: string[]; base: Record<string, unknown> }): Promise<void> {
+  const { store } = deps;
+  const question = itemsScopeQuestionOf(a.covered, a.missing);
+  if (question === null) {
+    await endItemsUnserved(deps, mission, a.base);
+    return;
+  }
+  await store.putFile(mission.id, ITEMS_SCOPE_PATH, JSON.stringify({ plan: a.plan, options: [...ITEMS_SCOPE_OPTIONS_AR] }), "application/json");
+  await updateRunState(store, mission.id, (r) => ({ ...r, itemsScope: "asked" }), deps.log);
+  // EX-1 (P0-3): an accepted proposal is already written on the mission (tools.ts): the partial plan is cleared, it lives only in the private state until «كمّل بالمتاح»
+  await store.updateMission(mission.id, { ...a.base, status: "needs_input", plan: null, question_ar: question, plan_public: { question_options: [...ITEMS_SCOPE_OPTIONS_AR] } as any, ...clear });
+  await store.addEvent(mission.id, { kind: "question", message_ar: question });
+}
+
+/**
+ * AMEND-1 (N1): the answer to the items question, read FIRST (before any planning call). «كمّل بالمتاح» (the button, or a plain yes) shows the kept priced plan once its count is still proven; anything else cancels, nothing charged.
+ * Returns true when the run ends here. The kept plan is used once.
+ */
+async function answerItemsScope(deps: RunnerDeps, mission: MissionRecord, proof: { countProof: CountProof | null; catalog: TregCatalog }): Promise<boolean> {
+  const { store } = deps;
+  const note = await readRunState(store, mission.id);
+  if (note.itemsScope !== "asked" || !mission.answer_text) return false;
+  const kept = await store.getFile(mission.id, ITEMS_SCOPE_PATH).catch(() => null);
+  await store.putFile(mission.id, ITEMS_SCOPE_PATH, "{}", "application/json").catch(() => undefined);
+  await updateRunState(store, mission.id, (r) => ({ ...r, itemsScope: "answered" }), deps.log);
+  const answer = String(mission.answer_text).replace(/\s+/g, " ").trim();
+  const go = answer === ITEMS_SCOPE_OPTIONS_AR[0] || (answer !== ITEMS_SCOPE_OPTIONS_AR[1] && CAPABILITY_SCOPE_YES.test(answer));
+  let plan: PricedPlan | null = null;
+  try { plan = typeof kept === "string" ? (JSON.parse(kept).plan ?? null) : null; } catch { plan = null; }
+  if (!go || !plan) {
+    await store.updateMission(mission.id, { status: "cancelled", ...clear });
+    await store.addEvent(mission.id, { kind: "result", message_ar: "أُلغيت هذه المهمة ولم يُخصم شيء؛ اكتب طلبك المعدّل في رسالة جديدة إن أردت." });
+    return true;
+  }
+  // D-0468 1: a card is published only with a proven count (the same check as every card)
+  const issue = countIssueOfPlan(plan, proof.countProof, proof.catalog, { quantity: plan.quantity ?? null });
+  if (issue) { await askCountNow(deps, mission, { catalog: proof.catalog, understanding: null, peopleWanted: planHasCompanyPeople(plan, proof.catalog), proof: proof.countProof, reason: `items_scope_${issue}` }); return true; }
+  { const sealed = sealCardParity(plan); plan = sealed.plan;
+    if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return true; } }
+  await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+  await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
+  deps.log?.(`items_scope_continue ${mission.id}`);
+  return true;
+}
+
 /**
  * LLM-FIRST OBJECTIVES IN THE WORKER (docs/LLM-FIRST-OBJECTIVES.md): the brief the chat validated and stored with THIS mission's card, when it is the brief of exactly these words, its objectives still pass the structure and grounding check
  * against this mission's own words, and the customer has not since changed the request by answering a question (a reduced-scope «yes» changes nothing). Otherwise null: the words are read, as before. Never throws.
@@ -373,6 +677,13 @@ export function needFromPlannerUnderstanding(
     language: baseNeed.conditions.language || steps.some((s) => Boolean(s.language)),
   };
   const topic = baseNeed.topic ?? opts.understoodCompanies?.topic ?? null;
+
+  // DT-20261205-mixed-items: a request with SEVERAL items (companies + news, companies + reviews …) keeps every item as its own chain of stages, each with the count the understanding gave it (agent/src/understoodItems.ts: structured steps only).
+  // An explicit «without the people» choice drops only the people of the companies, never another item; a count answer is not such a choice (see plannerDecidedCompaniesOnly).
+  if (carriesSeveralItems(understanding)) {
+    const items = objectivesOfUnderstanding(understanding, { dropPeople: opts.forceCompaniesOnly, addPeople: Boolean(opts.understoodPeople || opts.isRecoveryRetry) && !opts.forceCompaniesOnly });
+    return needOfUnderstoodItems(items.objectives, items.counts, conditions);
+  }
 
   if (opts.forceCompaniesOnly) {
     const kind = baseNeed.kind === "unknown" && (hasCompanyStep || baseNeed.people) ? "companies" : baseNeed.kind;
@@ -1041,6 +1352,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   if (countTurn.kind !== "go") { await stopForCount(deps, mission, countTurn); return; }
   let countProof: CountProof | null = countTurn.proof;
   const countProofNow = (): CountProof | null => countProof;
+  // AMEND-1 (N1): the answer to the items question of an earlier run, before any model call or send (continue: the kept priced plan; anything else: cancelled, nothing charged)
+  if (await answerItemsScope(deps, mission, { countProof, catalog: countCatalog })) return;
   // DT-20261128-treg-company-tools PR-5 (D-0306 B6, D-0308 R2): THE ANSWER TO THE CLOSED QUESTION of an earlier run. Only an answer whose normalized text equals one stored option selects it; the question is used once.
   {
     const choice = mission.answer_text ? await readRecoveryChoice(store, mission.id) : null;
@@ -1054,30 +1367,47 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       return;
     }
     if (choice && picked?.kind === "deliver" && picked.callId && picked.noteAr) {
-      const plannerState = await readPlannerState(store, mission.id);
-      const pickedDisclosed = plannerState.disclosedUnavailable;
-      const pickedGateway = createGateway({ countProof: countProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(0), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
-      const pickedCtx: ToolContext = { countProof, phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), ...(pickedDisclosed && pickedDisclosed.length > 0 ? { disclosedUnavailable: pickedDisclosed } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
-      const rec = await recoverCompanyPeoplePlan(pickedCtx, deps.log);
-      if (rec.kind === "plan" && pickedCtx.state.proposedPlan) {
-        // D-0468 1: the recovery's card is published only with a proven count
-        const issue = countIssueOfPlan(pickedCtx.state.proposedPlan, countProof, countCatalog);
-        if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: null, peopleWanted: planHasCompanyPeople(pickedCtx.state.proposedPlan, countCatalog), proof: countProof, reason: `recovery_${issue}` }); return; }
-        let plan = await withCustomerExclusion({ plan: pickedCtx.state.proposedPlan, mission, store, settings, read: deps.readMissionExclusion });
-        const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
-        plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
-        if (await splitBasketEnds(deps, mission, plan, {})) return;
-        { const sealed = sealCardParity(plan); plan = sealed.plan;
-          if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
-          if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
-        await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
-        await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
+      let recoveryItems: UnderstoodItem[] | null = choice.items ?? null;
+      let recoveryCoverageOk = recoveryItems !== null;
+      if (!recoveryCoverageOk) {
+        const read = await readUnderstoodItems(store, mission.id);
+        if (read.ok) {
+          recoveryItems = read.items;
+          recoveryCoverageOk = true;
+        } else {
+          deps.log?.(`items_coverage_unreadable ${mission.id} ${read.why}`);
+          recoveryChoiceUnpicked = true;
+          mission = { ...mission, answer_text: null };
+        }
+      }
+      if (recoveryCoverageOk && recoveryItems !== null) {
+        const plannerState = await readPlannerState(store, mission.id);
+        const pickedDisclosed = plannerState.disclosedUnavailable;
+        const pickedGateway = createGateway({ countProof: countProofNow, store, client: deps.client, missionId: mission.id, userId: mission.user_id, jobId: null, phase: "planning", access, catalog: deps.catalog, budget: providerExposure.budget(0), providerAdmission: providerExposure.gateway, recorder: deps.recorder, commit: deps.commit, call: deps.call, token: deps.token, defaultPurpose: mission.request_text, counter, priorCalls: calls, stats: sourceStats, ...spendGateOf(deps, mission.id) });
+        const pickedCtx: ToolContext = { countProof, phase: "planning", mission, plan: null, store, gateway: pickedGateway, catalog: ordinaryCatalog(deps.catalog), access, state, sandbox: deps.sandbox, log: deps.log, pricingSettings, stats: sourceStats, now: planningNow, forceCompaniesOnly: true, plannerRan: true, companyOnlyIntent: true, ...(choice.understoodCompanies ? { understoodCompanies: choice.understoodCompanies } : {}), ...(pickedDisclosed && pickedDisclosed.length > 0 ? { disclosedUnavailable: pickedDisclosed } : {}), selectedCompanyCall: { callId: picked.callId, noteAr: picked.noteAr, applied: picked.applied ?? [], waived: picked.waived ?? [] } };
+        const rec = await recoverCompanyPeoplePlan(pickedCtx, deps.log);
+        if (rec.kind === "plan" && pickedCtx.state.proposedPlan) {
+          // D-0468 1: the recovery's card is published only with a proven count
+          const issue = countIssueOfPlan(pickedCtx.state.proposedPlan, countProof, countCatalog);
+          if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: null, peopleWanted: planHasCompanyPeople(pickedCtx.state.proposedPlan, countCatalog), proof: countProof, reason: `recovery_${issue}` }); return; }
+          let plan = await withCustomerExclusion({ plan: pickedCtx.state.proposedPlan, mission, store, settings, read: deps.readMissionExclusion });
+          const priorDelivery = await priorDeliveryForPlanning({ mission, store, ...(deps.readPriorDeliveryCard ? { readCard: deps.readPriorDeliveryCard } : {}), ...(deps.readDeliveredMissions ? { readMissions: deps.readDeliveredMissions } : {}) }).catch(() => null);
+          plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
+          if (await splitBasketEnds(deps, mission, plan, {})) return;
+          { const sealed = sealCardParity(plan); plan = sealed.plan;
+            if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
+            if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
+          // EX-1 (P0-3): the one items guard (the recovery's card, read against the items resolved before the paid recovery call)
+          if (await itemsGuardStops(deps, mission, plan, { items: recoveryItems }, {})) return;
+          await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+          await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
+          return;
+        }
+        if (pickedCtx.state.countUnproven) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: null, peopleWanted: false, proof: countProof, reason: "recovery_refused" }); return; }
+        // never a card without the chosen call's conditions: the same closed question again
+        await askRecoveryChoice(store, mission, choice);
         return;
       }
-      if (pickedCtx.state.countUnproven) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: null, peopleWanted: false, proof: countProof, reason: "recovery_refused" }); return; }
-      // never a card without the chosen call's conditions: the same closed question again
-      await askRecoveryChoice(store, mission, choice);
-      return;
     }
   }
   // LLM-FIRST PLANNER (owner direction, 15 Nov 2026; agent/src/llmPlanner): the planning model reads the customer's own words, chooses the catalog's tools and writes their inputs; code checks them against the catalog,
@@ -1123,6 +1453,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     if (capRun.refused) { await llmCapEnds(deps, mission, { planning_llm_usd: llmUsd }); return; }
     deps.log?.(`llm_planner ${mission.id} kind=${r.kind}${r.kind === "cannot" ? ` detail=${r.detail}` : ""} usd=${r.costUsd.toFixed(4)}`);
     plannerRan = true;
+    // EX-1 (P0-3): the items of this request, kept for a later run that publishes without reading the understanding again
+    if (r.understanding) await keepUnderstoodItems(store, mission.id, r.understanding, deps.log);
     plannerDisclosed = r.kind !== "question" ? (r.disclosed_unavailable ?? []) : [];
     if (r.understanding) {
       plannerUnderstanding = r.understanding;
@@ -1174,6 +1506,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
         if (issue) { await askCountNow(deps, mission, { catalog: countCatalog, understanding: r.understanding, peopleWanted: planHasCompanyPeople(plan, countCatalog), proof: countProof, reason: `planner_${issue}` }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) }); return; }
       }
       if (await splitBasketEnds(deps, mission, plan, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
+      // EX-1 (P0-3): the one items guard (the planner's own card)
+      if (await itemsGuardStops(deps, mission, plan, { understanding: plannerUnderstanding }, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)) })) return;
       { const sealed = sealCardParity(plan); plan = sealed.plan;
         if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
         if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
@@ -1251,7 +1585,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     Boolean(mission.answer_text) &&
     !isRecoveryRetry &&
     plannerRan &&
-    !understoodPeople;
+    !understoodPeople &&
+    // DT-20261205-mixed-items: an answer to a question (the count of the companies) is never «companies only» when the request carries another item
+    !carriesOtherItems(plannerUnderstanding);
   const forceCompaniesOnly =
     (initialRunState.peopleRecoveryAsked === true && isCompaniesOnlyChoice(mission.answer_text)) ||
     plannerDecidedCompaniesOnly;
@@ -1343,7 +1679,9 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const retryGuidance = isRecoveryRetry
     ? `\n\nThe customer chose to retry finding company decision-makers. ${untriedEligiblePeople.length > 0 ? `Untried eligible people sources to try now: ${untriedEligiblePeople.join(", ")}.` : "No remaining untried eligible people sources exist; propose a companies-only plan from saved company evidence or finish cleanly."}`
     : forceCompaniesOnly
-      ? "\n\nThe customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage."
+      ? (carriesSeveralItems(plannerUnderstanding)
+        ? "\n\nThe customer chose to continue without the people stage of the companies. Every other requested item stays in the plan as its own stage."
+        : "\n\nThe customer chose to continue with companies only. Propose a companies-only plan using the saved companies evidence without a people stage.")
       : "";
   // D-0308 R3: the planner PROVED a company-only request (no people ask, no people step, no explicit per-company people number in the customer's words)
   // D-0364 R2: the customer's own retry answer («نحاول تاني») asks for the people again: company-only intent never applies on it
@@ -1535,7 +1873,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   }
   // STAGE 3, PART A (docs/STAGE-3.md S3): a companies and decision-makers request is planned BY CODE (stage3/b2bPlanning.ts, verified cards only, priced by the existing function, no read, no model) only when
   // DIGER_STAGE3_COMPANIES is on for this account; the helper reads the flag first and gives null when it is off (unset: always), so the planning below is exactly today's. A request it does not plan keeps today's path.
-  const b2b = compiled ? null : planCompaniesByCodeIfOn({ counts: countProof, requestText: askedTextOf(mission), isTestAccount: redesign.isTest, catalog: deps.catalog, access, stats: sourceStats, now: planningNow, pricingSettings });
+  // DT-20261205-mixed-items: the code-built companies plan reads the request for companies alone: a request that carries another item (news, reviews …) is never planned by it (the item would be dropped without a word)
+  const b2b = compiled || carriesOtherItems(plannerUnderstanding) ? null : planCompaniesByCodeIfOn({ counts: countProof, requestText: askedTextOf(mission), isTestAccount: redesign.isTest, catalog: deps.catalog, access, stats: sourceStats, now: planningNow, pricingSettings });
   if (b2b && !(b2b.ok === false && b2b.reason === "not_b2b")) {
     await store.addEvent(mission.id, { kind: "call", message_ar: b2b.ok ? "قياس داخلي: خطة شركات مبنية بالكود." : "قياس داخلي: لم تُبنَ خطة الشركات بالكود، فبقيت الطريقة الحالية.", counts: { b2b_compiled: b2b.ok ? 1 : 0 } }).catch(() => undefined);
     if (b2b.ok) state.proposedPlan = b2b.plan;
@@ -1653,6 +1992,20 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     // P0: what earlier missions of the conversation delivered, excluded at the customer's request: pinned on the plan (private copy + digest) before it is shown
     plan = await withPriorDelivery(plan, mission.id, store, priorDelivery);
     if (await splitBasketEnds(deps, mission, plan, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) })) return;
+    // AMEND-1 (P0-2, N1): NO CARD THAT SILENTLY DROPS AN ITEM, whatever path built it (the model's proposal, the size fallback, the company-people recovery, a code-built plan): every item a validated source serves is covered by its own
+    // delivered stage with its count; otherwise the customer chooses (continue with the covered items, priced, or cancel), with nothing held
+    if (discovery && carriesSeveralItems(plannerUnderstanding)) {
+      const left = unplannedItemStages(plan.stages.map((st) => ({ key: st.key, endpoint_id: st.endpoint_id, parent_key: st.parent_key, expected_rows: st.planned_rows, deliver: st.deliver })), discovery);
+      if (left.length > 0) {
+        deps.log?.(`items_unplanned ${mission.id} ${left.map((u) => `${u.stage.stage.key}:${u.why}`).join(",")}`);
+        const missingKeys = new Set(left.map((u) => u.stage.stage.key));
+        const itemStages = discovery.stages.filter((s) => s.stage.item === true && s.eligible.length > 0);
+        await askItemsScope(deps, mission, { plan, covered: itemStages.filter((s) => !missingKeys.has(s.stage.key)).map((s) => itemNameAr(s, plannerUnderstanding)), missing: left.map((u) => itemNameAr(u.stage, plannerUnderstanding)), base: { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) } });
+        return;
+      }
+    }
+    // EX-1 (P0-3): the one items guard, whatever the switches
+    if (await itemsGuardStops(deps, mission, plan, { understanding: plannerUnderstanding }, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)) })) return;
     { const sealed = sealCardParity(plan); plan = sealed.plan;
       if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
       if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
@@ -1706,7 +2059,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     if (!honestRetryOrCompaniesEnd && companiesRequest) {
       const inspection = await inspectSavedCompanyAndPeople({ mission, store, catalog: deps.catalog, calls: planningCalls, callParams: state.callParams, stagesIn: state.lastRootStages ?? [] }).catch(() => null);
       const peopleOffer = companyOnlyIntent && perParentQuantities(askedTextOf(mission)).some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
-      const choice = inspection ? buildRecoveryChoice({ mission, inspection, calls: planningCalls, callParams: state.callParams, conditions: await readRequestedConditions(store, mission.id), catalog: deps.catalog, access, peopleOffer, ...(understoodCompanies ? { understoodCompanies } : {}), honestAr: noCardSentenceAr(verdict) }) : null;
+      const choice = inspection ? buildRecoveryChoice({ mission, inspection, calls: planningCalls, callParams: state.callParams, conditions: await readRequestedConditions(store, mission.id), catalog: deps.catalog, access, peopleOffer, ...(understoodCompanies ? { understoodCompanies } : {}), items: itemsOfUnderstanding(plannerUnderstanding), honestAr: noCardSentenceAr(verdict) }) : null;
       if (choice) {
         await store.updateMission(mission.id, { planning_llm_usd: base.planning_llm_usd });
         await askRecoveryChoice(store, mission, choice);

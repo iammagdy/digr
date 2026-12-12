@@ -47,7 +47,8 @@ export function repriceStoredPlan(plan: PricedPlan) {
   // a plan stored before the one pricing rule (no `rule` on its price) is approved at the price it showed: the old formula; a new one is priced again with the markup and the minimum it was priced with,
   // and with the provider-free unit it was sealed with (D-0404): a plan quoted before the marker carries none and re-prices exactly as it did
   if (plan.price.rule !== 2) return legacyPriceMissionByCode(plan.stages.map((s) => ({ rows: s.planned_rows, costPerRowUsd: s.measured_cost_per_row_usd, deliver: s.deliver })));
-  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints });
+  // AMEND-1 (P0-1): a card sealed item by item re-prices item by item; a basket quote re-prices as the basket it showed
+  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints, byItems: carriedRevision(plan.price).byItems });
 }
 
 /**
@@ -64,6 +65,33 @@ export async function perStageSettlementReady(client: any): Promise<boolean> {
   }
 }
 
+/**
+ * IS THE WEIGHTED SETTLEMENT (settle_job_by_weights_atomic, 20261204010000) IN THE DATABASE? The same probe as above: only «Job probe not found» (P0001) counts; anything else is «not ready».
+ */
+export async function weightedSettlementReady(client: any): Promise<boolean> {
+  try {
+    const probe = await client.rpc("settle_job_by_weights_atomic", { p_job_id: "probe", p_units: {} });
+    const e = probe?.error;
+    return !!e && e.code === "P0001" && typeof e.message === "string" && e.message.includes("Job probe not found");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * EX-1 (P0-1): two JSON values are the same value: objects by their fields whatever their order (a field holding `undefined` is a field JSON drops), arrays element by element in order, numbers, strings,
+ * booleans and null exactly. Used where a stored (JSONB) value is compared with the one the code computes again.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  const fields = (o: object) => Object.entries(o).filter(([, v]) => v !== undefined);
+  const left = fields(a);
+  const right = new Map(fields(b));
+  return left.length === right.size && left.every(([k, v]) => right.has(k) && sameValue(v, right.get(k)));
+}
+
 export async function approveMission(client: any, mission: { id: string; user_id: string; plan: PricedPlan }, options: { now?: Date; expiresInMinutes?: number; atomicMission?: { actorId: string; expectedUpdatedAt: string } } = {}): Promise<ApproveResult> {
   // a card quoted before a catalog price correction (DT-20261119-11 D7): refused before any price is recomputed, any quote made or any point reserved
   if (planNeedsRequote(mission.plan)) return fail("plan_changed");
@@ -72,6 +100,9 @@ export async function approveMission(client: any, mission: { id: string; user_id
   const price = repriceStoredPlan(mission.plan);
   const stored = mission.plan.price;
   if (price.unitPricePoints !== stored.unitPricePoints || price.reservePoints !== stored.reservePoints || price.deliveredRows !== stored.deliveredRows) return fail("plan_changed");
+  // AMEND-1 (P0-1): each item's own price (the settlement's weights) is the one the code computes again, never a stored number nobody recomputed
+  // EX-1 (P0-1): compared BY VALUE: the stored plan is JSONB, which keeps the fields but not their order; the items and each item's stage keys keep their order
+  if (!sameValue(price.items ?? null, stored.items ?? null)) return fail("plan_changed");
   if (price.overCap || price.deliveredRows > AGENT_MAX_DELIVERED_ROWS) return fail("quote_failed");
   // THE PAID SOURCES CONSENT AND THE FREE CLAIM (DT-20261204-free-route-price A4, D-0445), before anything is held: a stage running paid without ITS OWN confirmation refuses the whole approval (P0-2), and a
   // stage stored on its free side must still be provably free in its final stored form (P0-1)
@@ -84,9 +115,12 @@ export async function approveMission(client: any, mission: { id: string; user_id
   const units = hasEstimate ? stageUnitsOf(mission.plan) : null;
   if (hasEstimate && units === null) return fail("settle_unavailable");
   if (units !== null && !(await perStageSettlementReady(client))) return fail("settle_unavailable");
-  // A CARD WITH TWO OR MORE DELIVERED STAGES (DT-20261203-blended-settle, stageWeights.ts): each stage's share of the price is sealed in the quote, so a stage that delivers less is charged less. A database
-  // without the weighted settlement ignores it and settles on the one unit as before (never more), so nothing is probed here
+  // A CARD WITH TWO OR MORE DELIVERED STAGES (DT-20261203-blended-settle, stageWeights.ts): each stage's share of the price is sealed in the quote, so a stage that delivers less is charged less. For a card
+  // priced on ONE blended unit a database without the weighted settlement settles on that unit as before (never more), so nothing is probed for it
   const weights = units === null ? planStageWeights(mission.plan) : null;
+  // DT-20261205-mixed-items P0-1 (Gate 2 r1, D-0542): A CARD PRICED ITEM BY ITEM IS NEVER SETTLED ON ITS ONE UNIT. That unit spreads the dear item's price over the cheap item's rows (a short delivery of
+  // the cheap item would pay the dear item's share), so the card is held ONLY when its exact item weights exist AND the weighted settlement answers the probe; else it is refused before anything is held
+  if (units === null && (stored.items?.length ?? 0) >= 2 && (weights === null || !(await weightedSettlementReady(client)))) return fail("settle_unavailable");
 
   const now = options.now ?? new Date();
   const quoteId = `quote_${randomBytes(12).toString("hex")}`;

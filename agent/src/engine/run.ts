@@ -99,19 +99,37 @@ const RETRY_ON: ReadonlySet<StopReason> = new Set<StopReason>(["failed", "source
  * the customer bought are saved or a stop reason is RECORDED: the source has no more, the call budget or the provider's daily limit refused, the time is up, the review has no budget left for what is waiting, or a page failed.
  * It cannot lose an item (the log is append-only), double count one (the store de-duplicates by id) or stop early (the only exits are the recorded reasons).
  */
+/** AMEND-1 (P0-1): the stages of the items a card of several items sells at a listed tariff (empty: none, or one basket). */
+export function listedStageKeysOf(plan: Pick<PricedPlan, "price">): Set<string> {
+  return new Set((plan.price.items ?? []).filter((item) => item.listedRate).flatMap((item) => item.stageKeys));
+}
+/** Each listed item's own funded schedule (as its own card computes it), merged; null when one cannot be built (its stages then wait for a new plan, as a listed card's do). */
+function listedItemsSchedule(plan: PricedPlan, listed: Set<string>): Map<string, { calls: number; costUsdMicro: number }> | null {
+  const out = new Map<string, { calls: number; costUsdMicro: number }>();
+  for (const item of (plan.price.items ?? []).filter((it) => it.listedRate)) {
+    const stages = plan.stages.filter((s) => item.stageKeys.includes(s.key) && listed.has(s.key));
+    const one = executionFundingSchedule(stagePriceInputs(stages));
+    if (!one) return null;
+    for (const [k, v] of one) out.set(k, v);
+  }
+  return out;
+}
+
 export async function runEngine(deps: EngineDeps): Promise<EngineOutcome> {
   const { items, plan } = deps;
   const stops: Record<string, StopReason> = {};
+  // AMEND-1 (P0-1): on a card priced item by item, the stages of an item sold at its listed tariff run under that item's own funded schedule, exactly as its own one-item card would
+  const listedStages = listedStageKeysOf(plan);
   const schedule = deps.fundingSchedule !== undefined
     ? deps.fundingSchedule
-    : (plan.price.listedRate ? executionFundingSchedule(stagePriceInputs(plan.stages)) : null);
+    : (plan.price.listedRate ? executionFundingSchedule(stagePriceInputs(plan.stages)) : listedStages.size > 0 ? listedItemsSchedule(plan, listedStages) : null);
   for (const stage of plan.stages) {
     if (deps.onlyStages && !deps.onlyStages.has(stage.key)) continue;
     if (!stage.engine) throw new Error(`stage ${stage.key} has no engine recipe`);
     // DT-20261208-crawl4ai-fix Gate 2 P0-2: a job-only source's recipe and every alternative of it run at the stage's approved count, whatever copy of the recipe reached here
     const spec = sealJobCopies([stage], loadTregCatalog())[0].engine!;
     const stageFunding = schedule?.get(stage.key);
-    const outcome = plan.price.listedRate && !stageFunding
+    const outcome = (plan.price.listedRate || listedStages.has(stage.key)) && !stageFunding
       ? { reason: "need_new_plan" as const, aborted: null }
       : await runStage({ ...deps, ...(stageFunding ? { fundedCallLimit: stageFunding.calls } : {}), ...(schedule ? { fundingSchedule: schedule } : {}) }, stage, spec);
     if (outcome.aborted) return { stops, aborted: outcome.aborted };

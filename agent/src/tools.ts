@@ -1,4 +1,5 @@
 import { effectiveJobPointsCap } from "../../src/lib/jobPointsCap";
+import { carriesSeveralItems, settledForCompaniesOnly, type UnderstoodItemsInput } from "./understoodItems";
 import { AGENT_COLLECT_MAX_PAGES, AGENT_INLINE_ROWS_MAX, SANDBOX_INLINE_RESULT_CHARS } from "../../src/lib/agentMission/constants";
 import { normalizeText } from "../../src/lib/agentMission/relevance";
 import type { MissionPricingSettings } from "../../src/lib/missionPricing";
@@ -20,7 +21,7 @@ import type { SizeAsk } from "./sizeEnforce";
 import { validateInputShape } from "../../src/lib/treg/inputShape";
 export { validateInputShape };
 import { policyVerdict, type AccountAccess } from "../../src/lib/treg/dataPolicy";
-import { operationOfCapability, planStageIssues, type CapabilityDiscovery } from "../../src/lib/agentMission/capabilities";
+import { operationOfCapability, planStageIssues, unplannedItemStages, type CapabilityDiscovery } from "../../src/lib/agentMission/capabilities";
 import { toolHint } from "../../src/lib/agentMission/capabilities/prompt";
 import { digestValue } from "../../src/lib/modelPlanner/digest";
 import type { Gateway } from "./gateway";
@@ -101,6 +102,8 @@ export interface RunState {
   giveUpNoRowsRefusals: number;
   /** How many times a plan was sent back to try the people sources / the phone sources before it settles (a limit: the planner is never stuck). */
   peopleSendBacks: number;
+  /** DT-20261205-mixed-items: how many times a proposal that left out an item of the request (one a validated source can serve) was sent back. */
+  itemSendBacks?: number;
   /** Per source stream (a collect_pages source and its inputs): whether the last read says the source has more pages. */
   moreAvailable: Map<string, boolean>;
   /** What each source gave in the planning samples: the rows of every answered call and a key of its inputs (two samples of the same item are one). */
@@ -153,6 +156,8 @@ export const FINISH_REFUSALS_MAX = 3;
 export const GIVE_UP_REFUSALS_MAX = 2;
 /** The most times a plan whose people stage reads a mailbox lister, or that drops the phones asked for, is sent back to try the people and phone sources (peopleCheck.ts). */
 export const PEOPLE_SEND_BACKS_MAX = 3;
+/** DT-20261205-mixed-items: a proposal that leaves out an item of the request (a source can serve it) is sent back this many times, then the request ends honestly. */
+export const ITEM_SEND_BACKS_MAX = 2;
 
 /** DT-20261205-size-one-pr (D-0468): what the plan check needs of the count proof (every planning lookup carries it). */
 export const countLookupOf = (ctx: Pick<ToolContext, "countProof" | "catalog">): { companyCount?: number; confirmedPerCompany?: number; countGateActive?: boolean; isCompanyListEndpoint: (id: string) => boolean } => ({
@@ -365,6 +370,8 @@ function createPlanCoordinator(ctx: ToolContext) {
       ...(mission.answer_text ? { answerText: mission.answer_text } : {}),
       isContactSource,
       pricingSettings: ctx.pricingSettings,
+      // DT-20261205-mixed-items AMEND-1 (P0-1): a request with several understood items is priced item by item
+      ...(carriesSeveralItems(ctx.plannerUnderstanding as UnderstoodItemsInput | null | undefined) ? { byItems: true } : {}),
       holdCapPoints: effectiveJobPointsCap(),
       ...(ctx.understoodPeople ? { understoodPeople: ctx.understoodPeople } : {}),
       ...(ctx.disclosedUnavailable && ctx.disclosedUnavailable.length > 0 ? { confirmedUnavailable: ctx.disclosedUnavailable } : {}),
@@ -1254,6 +1261,23 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         if (ctx.capabilities) {
           const capIssues = planStageIssues(stagesIn.map((st) => ({ key: String(st?.key ?? ""), endpoint_id: String(st?.endpoint_id ?? ""), parent_key: st?.parent_key ?? null })), ctx.capabilities, ctx.catalog);
           if (capIssues.length > 0) return rejectOrRecover("the plan was not accepted; fix these and propose again", capIssues, build.inspection.peopleCandidates.length > 0);
+          // DT-20261205-mixed-items: a request with several items is never planned partially in silence: every item a validated source can serve has a stage, or the proposal is sent back (twice at most); then the request ends honestly, nothing held
+          if (carriesSeveralItems(ctx.plannerUnderstanding as UnderstoodItemsInput | null | undefined)) {
+            // AMEND-1 (P0-2): every item stage (under an added parent too), one plan stage each, delivered and planning the item's own count
+            const left = unplannedItemStages(stagesIn.map((st) => ({ key: String(st?.key ?? ""), endpoint_id: String(st?.endpoint_id ?? ""), parent_key: st?.parent_key ?? null, expected_rows: Number(st?.expected_rows), deliver: st?.deliver !== false })), ctx.capabilities);
+            if (left.length > 0) {
+              state.itemSendBacks = (state.itemSendBacks ?? 0) + 1;
+              if (state.itemSendBacks > ITEM_SEND_BACKS_MAX) {
+                state.finish = { outcome: "cannot_serve", summary_ar: "", kind: "unsupported" };
+                state.finishOrigin = "code_forced_cap";
+                state.terminal = true;
+                return { ok: true, note: "the plan left out a part of the request that the sources can serve, twice; the request was ended for the customer (nothing held, nothing charged); stop now" };
+              }
+              return err("the plan was not accepted yet; fix this and propose again", { issues: left.map((u) => u.why === "count"
+                ? `the request asks for ${u.stage.stage.volume} rows of ${u.stage.stage.operation} (stage ${u.stage.stage.key}), but your stage for it plans ${u.planned}: plan exactly ${u.stage.stage.volume} (expected_rows). A plan for part of the request is never proposed.`
+                : `the request also asks for ${u.stage.stage.operation} and VALIDATED CAPABILITIES has sources for it (stage ${u.stage.stage.key}${u.stage.stage.parentKey ? `, under stage ${u.stage.stage.parentKey}` : ""}), but no delivered stage of your plan reads one: sample one of them and add its own stage (deliver true${u.stage.stage.parentKey ? `, under its parent stage` : ", parent_key null"}). A plan for part of the request is never proposed.`) });
+            }
+          }
         }
         const evidence = await coord.loadEvidenceMap(stagesIn);
         // D-0468 r4b: only the model's own proposal may plan fewer companies than the proof (with a source-shortage reason)
@@ -1262,10 +1286,11 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         const proposalHasChild = stagesIn.some(
           (st) => isObject(st) && st.parent_key !== null && st.parent_key !== undefined && st.parent_key !== "",
         );
+        // DT-20261205-mixed-items: «the request settled for the companies only» is never said of a request that carries another item (understoodItems.ts): it would contradict the card's own stages, or hide an item the plan left out
         const companiesOnlyProposal =
           !proposalHasChild &&
           stagesIn.length > 0 &&
-          (Boolean(ctx.forceCompaniesOnly) || (hasAnswer && !ctx.isRecoveryRetry && !ctx.understoodPeople));
+          settledForCompaniesOnly({ force: Boolean(ctx.forceCompaniesOnly), hasAnswer, isRecoveryRetry: Boolean(ctx.isRecoveryRetry), understoodPeople: ctx.understoodPeople, understanding: ctx.plannerUnderstanding as UnderstoodItemsInput | null | undefined });
         const unservedSteps =
           a.unserved_steps !== undefined
             ? a.unserved_steps

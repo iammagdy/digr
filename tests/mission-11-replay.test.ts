@@ -246,7 +246,7 @@ describe("2. Facebook «هات ٥ فيديوهات ... عن منتخب مصر، 
       input: { decision: "plan", understanding_ar: "فيديوهات وتعليقات وبيانات شركات.", steps: [
         { key: "videos", platform: "facebook", capability: "facebook.search.posts", parent: null },
         { key: "comments", platform: "facebook", capability: "facebook.post.comments", parent: "videos" },
-        { key: "handover", platform: "companies", capability: "companies.search", parent: null },
+        { key: "handover", platform: "companies", capability: "companies.search", parent: null, deliver: false },
       ] },
       costUsd: 0,
     });

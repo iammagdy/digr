@@ -1,6 +1,6 @@
 import { AGENT_JOB_POINTS_CAP } from "./constants";
 import { stagePriceInputs, type PricedPlan } from "./plan";
-import { stageWeightsOf, type StageWeight } from "./price";
+import { stageWeightsOf, unitMicro, type ItemPrice, type StageWeight } from "./price";
 import { estimatedGroupKeys } from "./stageUnits";
 
 /**
@@ -16,10 +16,38 @@ import { estimatedGroupKeys } from "./stageUnits";
  */
 export type StageWeights = Record<string, StageWeight>;
 
-export function planStageWeights(plan: Pick<PricedPlan, "stages" | "contact_steps"> & { price?: Pick<PricedPlan["price"], "rule"> | null }): StageWeights | null {
+export function planStageWeights(plan: Pick<PricedPlan, "stages" | "contact_steps"> & { price?: Pick<PricedPlan["price"], "rule" | "items"> | null }): StageWeights | null {
   if (!plan?.stages?.length || plan.price?.rule !== 2) return null;
   if (estimatedGroupKeys(plan.stages).size > 0) return null;
+  // AMEND-1 (P0-1): a card priced item by item settles each item at its own price
+  if (Array.isArray(plan.price.items) && plan.price.items.length > 0) return itemStageWeightsOf(plan, plan.price.items);
   return stageWeightsOf(stagePriceInputs(plan.stages, plan.contact_steps), plan.stages.map((stage) => stage.key));
+}
+
+/**
+ * DT-20261205-mixed-items AMEND-1 (P0-1), fixed by Gate 2 r1 (D-0542): THE WEIGHTS OF A CARD PRICED ITEM BY ITEM. Each item is one delivered stage (basketShape.ts); its weight is the item's EXACT unit in nano-points
+ * (micro-points x 1000), never its rounded-up charge spread over its rows. With the card's one unit (price.ts: the exact units times their rows, over the rows sold, rounded down) the settlement charges
+ *   min( ceil(unit x D x sum(n_k x w_k) / sum(rows_k x w_k)), ceil(billed x unit), the hold, the cap )
+ * which is at most ceil(sum(n_k x unit_k)): never above the sum of each item's own price for what it delivered, at every partial delivery. A full delivery charges ceil(unit x D), at most the sum of the items'
+ * charges (under one point less per extra item). null (an item with no or several delivered stages, rows that differ from the item's): approval refuses the card (lifecycle.ts), never the one unit.
+ */
+export function itemStageWeightsOf(plan: Pick<PricedPlan, "stages" | "contact_steps">, items: ReadonlyArray<ItemPrice>): StageWeights | null {
+  const index = new Map(plan.stages.map((s, i) => [s.key, i] as const));
+  const out: StageWeights = {};
+  for (const item of items) {
+    const idx = item.stageKeys.map((k) => index.get(k));
+    if (idx.length === 0 || idx.some((i) => i === undefined)) return null;
+    const own = idx as number[];
+    const delivered = own.filter((i) => plan.stages[i].deliver && Math.floor(plan.stages[i].planned_rows) > 0);
+    // P0-1 (Gate 2 r1, D-0542): an item of a card of several items is ONE delivered stage (basketShape.ts refuses any other card before a price or a hold); anything else has no exact weight: null (approval refuses it)
+    if (delivered.length !== 1) return null;
+    const rows = Math.floor(plan.stages[delivered[0]].planned_rows);
+    // the weight is the item's EXACT unit (micro-points x 1000 = nano-points, an exact integer), never its rounded-up charge / rows
+    const w = unitMicro(item.unitPricePoints) * 1000;
+    if (rows !== item.deliveredRows || !Number.isSafeInteger(w) || w <= 0) return null;
+    out[plan.stages[delivered[0]].key] = { w, rows };
+  }
+  return Object.keys(out).length >= 2 ? out : null;
 }
 
 /**

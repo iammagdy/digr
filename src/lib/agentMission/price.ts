@@ -58,6 +58,23 @@ export interface StagePriceInput {
    * sealed by code from the catalog and the measured page). Set by `stagePriceInputs`; the stage is then never provider-free, whatever its own tool costs.
    */
   unprovenOptions?: true;
+  /**
+   * DT-20261205-mixed-items AMEND-1 (P0-1): the item this stage belongs to (the key of its chain's root stage), set by `stagePriceInputs` only on a card of two or more items. A card of several items is priced item by item: each
+   * item exactly as its own one-item card (its own tariff, its own free rule), the card the sum (`priceMissionByCode`).
+   */
+  itemKey?: string;
+}
+
+/** AMEND-1 (P0-1): one item's own price inside a card of several items, sealed on the price (the generation marker of the per-item pricing). */
+export interface ItemPrice {
+  /** The stage keys of the item, root first, in the plan's order. */
+  stageKeys: string[];
+  deliveredRows: number;
+  unitPricePoints: number;
+  maxChargePoints: number;
+  reservePoints: number;
+  listedRate?: ListedMissionRate;
+  providerFree?: true;
 }
 
 export interface ListedMissionRate {
@@ -85,6 +102,11 @@ export interface MissionPriceOptions {
    * A caller that re-prices a STORED plan passes what that plan carries (`carriedRevision(plan.price)`); null = the stored plan was quoted before the marker existed: it re-prices exactly as it did (no free-source rate).
    */
   freeSourceUnitPoints?: number | null;
+  /**
+   * AMEND-1 (P0-1): price a card of several items item by item (true): set by the planning of a request the planning model understood as several items (agent/src/understoodItems.ts), and carried by every re-pricing of a stored plan
+   * (`carriedRevision(plan.price).byItems`: true when its price was sealed item by item). ABSENT or false: one basket, exactly as before (every other card, and every card quoted before this).
+   */
+  byItems?: boolean | null;
 }
 
 export interface MissionPriceResult {
@@ -123,6 +145,8 @@ export interface MissionPriceResult {
   freeSourceUnitPoints?: number;
   /** True when this price used `freeSourceUnitPoints` (no stage costs the provider anything). */
   providerFree?: true;
+  /** AMEND-1 (P0-1): a card of several items priced item by item: each item's own price (the card's charge and hold are their sums). Absent: one basket (one item, or a card quoted before the per-item pricing). */
+  items?: ItemPrice[];
   overCap: boolean;
 }
 
@@ -167,9 +191,11 @@ export function estimateModelCostUsd(stages: ReadonlyArray<StagePriceInput>): nu
 }
 
 /** What a re-pricing that reuses the saved costs of `price` carries: its revision (F2) and its sealed provider-free unit (D-0404 generation marker; null = a plan quoted before the marker). */
-export const carriedRevision = (price: { pricedUnder?: number; freeSourceUnitPoints?: number } | null | undefined): { pricedUnder: number | null; freeSourceUnitPoints: number | null } => ({
+export const carriedRevision = (price: { pricedUnder?: number; freeSourceUnitPoints?: number; items?: ReadonlyArray<unknown> } | null | undefined): { pricedUnder: number | null; freeSourceUnitPoints: number | null; byItems: boolean } => ({
   pricedUnder: typeof price?.pricedUnder === "number" ? price.pricedUnder : null,
   freeSourceUnitPoints: typeof price?.freeSourceUnitPoints === "number" ? price.freeSourceUnitPoints : null,
+  // AMEND-1 (P0-1): a stored price sealed item by item re-prices item by item; one quoted as a basket (no `items`) re-prices exactly as it did
+  byItems: Array.isArray(price?.items) && price!.items!.length > 0,
 });
 
 /** A sealed provider-free unit that can price: a positive number of at most six decimals (micro-points, a safe integer). */
@@ -256,8 +282,61 @@ function fundingReservePoints(stages: ReadonlyArray<StagePriceInput>, capPoints:
   return low;
 }
 
+/** AMEND-1 (P0-1): the items of a card (stage indexes per item key, in the plan's order) when EVERY stage names its item and two or more items deliver rows; else null (one basket, as before). */
+function itemGroupsOf(stages: ReadonlyArray<StagePriceInput>): number[][] | null {
+  if (stages.some((s) => typeof s.itemKey !== "string" || s.itemKey === "")) return null;
+  const groups = new Map<string, number[]>();
+  stages.forEach((s, i) => { const g = groups.get(s.itemKey!) ?? []; g.push(i); groups.set(s.itemKey!, g); });
+  const delivering = [...groups.values()].filter((g) => g.some((i) => stages[i].deliver && Math.floor(stages[i].rows) > 0));
+  return groups.size >= 2 && delivering.length === groups.size ? [...groups.values()] : null;
+}
+
+/**
+ * AMEND-1 (P0-1, Gate 1 r1): A CARD OF SEVERAL ITEMS IS THE SUM OF ITS ITEMS. Each item (a chain: its root stage and what hangs under it) is priced by this same function as its own one-item card: its own model estimate, its own listed
+ * tariff, its own free rule, its own reserve. The card charges and holds their sums. The one unit the job stores is the sum of the charges over the rows sold, rounded DOWN to a micro-point, so the full delivery charges exactly the sum and
+ * never more; the stage weights (stageWeights.ts) carry each item's own price per row into the settlement, so a short item is charged its own price for what it delivered (never more than the sum of the standalone charges).
+ */
+function priceByItems(stages: ReadonlyArray<StagePriceInput>, groups: number[][], options: MissionPriceOptions, freeUnit: number | null): MissionPriceResult {
+  const settings = options.settings ?? DEFAULT_MISSION_PRICING_SETTINGS;
+  // each item alone, with the generation markers of the card (never split again: an item's stages carry no item key)
+  const one = { ...options, byItems: false, freeSourceUnitPoints: freeUnit, pricedUnder: null };
+  const parts = groups.map((g) => ({ keys: g.map((i) => stages[i].stageKey ?? stages[i].itemKey!), price: priceMissionByCode(g.map((i) => { const { itemKey: _item, ...rest } = stages[i]; return rest; }), one) }));
+  const sum = (f: (p: MissionPriceResult) => number) => parts.reduce((n, p) => n + f(p.price), 0);
+  const delivered = sum((p) => p.deliveredRows);
+  const maxCharge = sum((p) => p.maxChargePoints);
+  const reserve = sum((p) => p.reservePoints);
+  const provider = sum((p) => p.providerCostUsd ?? p.totalCostUsd);
+  const model = sum((p) => p.modelCostUsd ?? 0);
+  // DT-20261205-mixed-items P0-1 (Gate 2 r1, D-0542): the one unit is floor(sum of each item's EXACT unit x its rows / rows) micro-points, never the rounded-up charges. The weighted settlement charges
+  // ceil(unit x D x sum(n x w) / sum(rows x w)) with each stage weighing its item's exact unit (stageWeights.ts), so unit x D <= sum(rows x w) keeps every partial charge at or under
+  // ceil(sum(n_i x unit_i)) <= the sum of each item's own price for what it delivered. A full delivery charges ceil(unit x D): at most the sum of the items' charges, and less by under one point per extra item
+  // (the existing weighted SQL cannot charge both the rounded-up sum at full and each item's own price at every partial; D-0542 report)
+  const exactMicro = parts.reduce((n, p) => n + unitMicro(p.price.unitPricePoints) * p.price.deliveredRows, 0);
+  const unitMicroPoints = Math.max(1, Math.floor(exactMicro / delivered));
+  const unit = unitMicroPoints / UNIT_SCALE;
+  const cap = options.capPoints ?? AGENT_JOB_POINTS_CAP;
+  const listed = parts.some((p) => p.price.listedRate);
+  return {
+    rule: 2, ...(options.pricedUnder === undefined ? { pricedUnder: CATALOG_PRICE_REV } : options.pricedUnder === null ? {} : { pricedUnder: options.pricedUnder }), totalCostUsd: provider, providerCostUsd: provider, modelCostUsd: model, deliveredRows: delivered,
+    costPerFinalRowUsd: (provider + model) / delivered, ruleUnitPoints: unit, unitPricePoints: unit, reservePoints: reserve, maxChargePoints: maxCharge,
+    minChargePoints: settings.minChargePoints, minApplied: parts.some((p) => p.price.minApplied === true), settings,
+    overCap: parts.some((p) => p.price.overCap) || reserve > cap || (listed && reserve > effectiveJobPointsCap()),
+    ...(parts.some((p) => p.price.executionFundingApplied) ? { executionFundingApplied: true as const } : {}),
+    ...(freeUnit !== null ? { freeSourceUnitPoints: freeUnit } : {}),
+    items: parts.map((p) => ({ stageKeys: p.keys, deliveredRows: p.price.deliveredRows, unitPricePoints: p.price.unitPricePoints, maxChargePoints: p.price.maxChargePoints, reservePoints: p.price.reservePoints, ...(p.price.listedRate ? { listedRate: p.price.listedRate } : {}), ...(p.price.providerFree ? { providerFree: true as const } : {}) })),
+    reviewBudgetUsd: reviewBudgetUsdFor(maxCharge),
+  };
+}
+
 export function priceMissionByCode(stages: ReadonlyArray<StagePriceInput>, options: MissionPriceOptions = {}): MissionPriceResult {
   if (stages.length === 0) throw new Error("a mission has at least one stage");
+  // AMEND-1 (P0-1): a card of several understood items is the sum of its items, each priced as its own card; a card whose EVERY stage is provider-free keeps the one free basket (as before); any other card is one basket, as before
+  if (options.byItems === true) {
+    const groups = itemGroupsOf(stages);
+    const sealed = options.freeSourceUnitPoints === undefined ? FREE_SOURCE_UNIT_POINTS : options.freeSourceUnitPoints;
+    const free = validFreeUnit(sealed) ? sealed : null;
+    if (groups && !(free !== null && isProviderFree(stages))) return priceByItems(stages, groups, options, free);
+  }
   const settings = options.settings ?? DEFAULT_MISSION_PRICING_SETTINGS;
   let provider = 0;
   let delivered = 0;
