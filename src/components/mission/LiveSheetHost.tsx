@@ -151,7 +151,7 @@ export function LiveSheetReopenBar({ data, onReopen }: { data: LiveData | null; 
         className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-ln2 bg-sf px-3.5 text-[12.5px] font-semibold text-ink hover:bg-sf2"
       >
         <LiveSheetDot tone={tone} />
-        <span>{counter ? `${LIVE_REOPEN_AR} · ${counter}` : LIVE_REOPEN_AR}</span>
+        <span>{counter ? `${LIVE_REOPEN_AR}: ${counter}` : LIVE_REOPEN_AR}</span>
       </button>
     </div>
   );

@@ -346,9 +346,10 @@ export default function ChatWorkspacePage() {
     activeLiveEntry?.onData(liveSheetState.data);
   }, [activeLiveEntry, liveSheetState.data]);
   const liveRowsKnown = liveSheetState.data?.delivered ?? 0;
+  const refreshLiveSheet = liveSheetState.refresh;
   useEffect(() => {
-    if (activeLiveEntry && activeLiveEntry.rowsHint > liveRowsKnown) liveSheetState.refresh();
-  }, [activeLiveEntry, liveRowsKnown, liveSheetState]);
+    if (activeLiveEntry && activeLiveEntry.rowsHint > liveRowsKnown) refreshLiveSheet();
+  }, [activeLiveEntry, liveRowsKnown, refreshLiveSheet]);
   const activeLiveMissionId = activeLiveEntry?.missionId ?? null;
   useEffect(() => {
     setSheetHidden(false);

@@ -33,6 +33,7 @@ describe("DT-20261212-livesheet-layout: customer Arabic copy", () => {
       LIVE_MOBILE_TAB_CHAT_AR,
       `${LIVE_MOBILE_TAB_SHEET_AR} (٩ من ٣٠)`,
       `${LIVE_MOBILE_TAB_SHEET_AR}: ٩ من ٣٠ — افتح`,
+      `${LIVE_REOPEN_AR}: ٩ من ٣٠`,
     ];
     for (const s of strings) {
       expect(checkCustomerText(s).issues, s).toEqual([]);
@@ -101,7 +102,8 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
     expect(bar).toContain(`${LIVE_MOBILE_TAB_SHEET_AR}: ٩ من ٣٠ — افتح`);
 
     const reopen = renderToStaticMarkup(createElement(LiveSheetReopenBar, { data, onReopen: () => undefined }));
-    expect(reopen).toContain(`${LIVE_REOPEN_AR} · ٩ من ٣٠`);
+    expect(reopen).toContain(`${LIVE_REOPEN_AR}: ٩ من ٣٠`);
+    expect(reopen).not.toContain("·");
   });
 
   it("mobile full-height cards show >= 8 rows when maxCards=50 (instead of PEEK=3)", async () => {
@@ -141,10 +143,40 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
       },
     };
     const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
-    expect(html).toContain("min-width:708px;width:100%");
-    expect(html).toContain("flex:1 0 150px;min-width:150px");
-    expect(html).toContain("flex:1 0 130px;min-width:130px");
-    expect(html).toContain("flex:1 0 84px;min-width:84px");
+    expect(html).toContain("min-width:698px;width:100%");
+    expect(html).toContain("flex:2 0 150px;min-width:150px");
+    expect(html).toContain("flex:2 0 130px;min-width:130px");
+    expect(html).toContain("flex:1 0 110px;min-width:110px");
+    expect(html).toContain("width:114px;min-width:114px;flex:none");
+  });
+
+  it("LiveSheetGrid keeps long headers like الموقع الإلكتروني unclipped and prioritizes company/industry over country/employees", async () => {
+    const base = await liveAnswer({ sheet: "comments", offset: 0, limit: 2 });
+    const data = {
+      ...base,
+      sheets: [{ stageKey: "leads", nameAr: "النتائج", total: 1, shown: 1, headers: ["الشركة", "القطاع", "الدولة", "الموقع الإلكتروني", "عدد الموظفين"] }],
+      window: {
+        stageKey: "leads",
+        offset: 0,
+        rows: [{
+          id: "r1",
+          parentId: null,
+          cells: [
+            { k: "text" as const, v: "شركة الاتصالات السعودية" },
+            { k: "text" as const, v: "Software Development" },
+            { k: "text" as const, v: "السعودية" },
+            { k: "link" as const, v: "https://example.com" },
+            { k: "number" as const, v: "2500" },
+          ],
+        }],
+      },
+    };
+    const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
+    expect(html).toContain("flex:2 0 150px;min-width:150px");
+    expect(html).toContain("flex:2 0 130px;min-width:130px");
+    expect(html).toContain("flex:1 0 110px;min-width:110px");
+    expect(html).toContain("width:152px;min-width:152px;flex:none");
+    expect(html).toContain("width:114px;min-width:114px;flex:none");
   });
 });
 

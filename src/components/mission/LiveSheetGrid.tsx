@@ -30,10 +30,19 @@ export const liveTitleOf = (rows: Pick<LiveRows, "doneShown">): string => (rows.
 
 interface Col { h: string; kind: ColKind; w: number; grow: number }
 
-const colGrowWeight = (kind: ColKind): number => {
-  if (kind === "long") return 2;
-  if (kind === "link" || kind === "emptycol") return 0;
-  return 1;
+const COMPACT_GEO_RE = /^(الدولة|البلد|المدينة|المنطقة|Country|City|State|Region)$/i;
+const headerMinWidth = (h: string): number => (h ? Math.min(220, Math.ceil(h.length * 7.5) + 24) : 0);
+
+const colBaseWidth = (kind: ColKind, h: string): number => {
+  const base = COMPACT_GEO_RE.test(h.trim()) && kind === "short" ? 110 : COL_WIDTH[kind];
+  return Math.max(base, headerMinWidth(h));
+};
+
+const colGrowWeight = (kind: ColKind, h: string): number => {
+  if (kind === "long") return 3;
+  if (kind === "link" || kind === "emptycol" || kind === "number" || kind === "date" || kind === "id") return 0;
+  if (COMPACT_GEO_RE.test(h.trim())) return 1;
+  return 2;
 };
 
 const colStyle = (col: Col): CSSProperties => (
@@ -224,7 +233,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const kinds = rows.kinds;
   const cols: Col[] = headers.map((h, i) => {
     const kind = kinds[i] ?? "short";
-    return { h, kind, w: COL_WIDTH[kind], grow: colGrowWeight(kind) };
+    return { h, kind, w: colBaseWidth(kind, h), grow: colGrowWeight(kind, h) };
   });
   if (cols.length > 0 && cols.every((c) => c.grow === 0)) {
     for (const c of cols) c.grow = 1;
