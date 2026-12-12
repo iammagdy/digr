@@ -4,12 +4,19 @@ import { useEffect, useState } from "react";
 import { toArabicDigits } from "@/lib/arabicDigits";
 import { SUPPORT_PLACEHOLDER_AR, validateSupportMessage, whatsappHref, type SupportSettings } from "@/lib/supportContact";
 
+export interface ContactInitial {
+  name?: string;
+  email?: string;
+  message?: string;
+  fromMission?: boolean;
+}
+
 /** «تواصل معنا»: a form that stores the message, the support email and WhatsApp number from the admin settings. */
-export default function ContactForm({ initialSettings = { supportEmail: "", whatsappNumber: "" } }: { initialSettings?: SupportSettings }) {
+export default function ContactForm({ initialSettings = { supportEmail: "", whatsappNumber: "" }, initial }: { initialSettings?: SupportSettings; initial?: ContactInitial }) {
   const [settings, setSettings] = useState<SupportSettings>(initialSettings);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [email, setEmail] = useState(initial?.email ?? "");
+  const [message, setMessage] = useState(initial?.message ?? "");
   const [website, setWebsite] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -48,7 +55,11 @@ export default function ContactForm({ initialSettings = { supportEmail: "", what
       <div className="mx-auto flex max-w-[640px] flex-col gap-[18px]">
         <div>
           <h1 className="m-0 font-display text-[40px] font-medium leading-[1.15] text-ink">تواصل معنا</h1>
-          <p className="mb-0 mt-2 text-[15px] font-light leading-[2] text-ink2">اكتب لنا مشكلتك أو سؤالك، وسنرد عليك على بريدك الإلكتروني. إن كان عندك طلب بعينه فاضغط «بلّغ عن مشكلة» من صفحة طلباتك ليصلنا رقمه تلقائيًا.</p>
+          <p className="mb-0 mt-2 text-[15px] font-light leading-[2] text-ink2">
+            {initial?.fromMission
+              ? "اكتب لنا مشكلتك أو سؤالك، وسنرد عليك على بريدك الإلكتروني."
+              : "اكتب لنا مشكلتك أو سؤالك، وسنرد عليك على بريدك الإلكتروني. إن كان عندك طلب بعينه فاضغط «بلّغ عن مشكلة» من صفحة طلباتك ليصلنا رقمه تلقائيًا."}
+          </p>
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 min-[560px]:grid-cols-2">
@@ -65,6 +76,12 @@ export default function ContactForm({ initialSettings = { supportEmail: "", what
             </p>
           </div>}
         </div>
+
+        {initial?.fromMission ? (
+          <p className="m-0 text-[13px] leading-[1.8] text-mut" data-testid="contact-prefill-note">
+            تم تعبئة بياناتك وتفاصيل الطلب تلقائيًا. يمكنك تعديل الرسالة قبل الإرسال.
+          </p>
+        ) : null}
 
         <form onSubmit={submit} className="flex flex-col gap-3 rounded-[22px] border border-ln bg-sf p-[18px]" aria-label="نموذج التواصل" noValidate>
           <label className="flex flex-col gap-1.5"><span className="text-[13px] font-semibold text-ink">الاسم</span><input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="name" className={field} /></label>

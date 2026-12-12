@@ -717,7 +717,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       {onRetry && (v.phase === "failed" || v.phase === "unserved") ? (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center" data-testid="agent-retry">
           <button type="button" className={`${BTN_PRIMARY} inline-flex min-h-12 w-full items-center justify-center text-[15px] font-semibold sm:w-auto sm:min-w-[220px]`} onClick={onRetry}>عدّل الطلب وجرّب تاني</button>
-          <a href={SUPPORT_URL} className="inline-flex min-h-11 items-center justify-center text-[13.5px] font-semibold text-ac underline underline-offset-4">تواصل مع الدعم</a>
+          <a href={SUPPORT_URL.startsWith("/") ? `${SUPPORT_URL}${SUPPORT_URL.includes("?") ? "&" : "?"}mission=${encodeURIComponent(v.id)}` : SUPPORT_URL} className="inline-flex min-h-11 items-center justify-center text-[13.5px] font-semibold text-ac underline underline-offset-4">تواصل مع الدعم</a>
         </div>
       ) : null}
       { (onFreeShortRetry ?? onRetry) && v.phase === "partial" && v.freeOnlyShort && v.requestedRows > v.savedSoFar ? (
