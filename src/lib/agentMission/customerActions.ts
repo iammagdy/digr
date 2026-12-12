@@ -141,6 +141,8 @@ export type CustomerAffordability = {
   reservePoints: number | null;
   limitedBy: "wallet" | "cap" | null;
   offer?: OfferSelection & { maxChargePoints: number; countAr: string };
+  /** DT-20261212 PR-3: the stored plan has a definite-zero stage (storedPlanReplanReason); the card shows the re-plan line, no price, no hold, no approve. */
+  zeroMatch?: true;
 };
 
 const AFFORDABILITY_CHANGED_AR = "تغيّر الرصيد أو الخطة. راجع العدد والحجز المؤقت ثم حاول مرة أخرى.";
@@ -265,7 +267,7 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan): P
   const price = checkedPrice(plan);
   const capPoints = effectiveJobPointsCap();
   const base = { capPoints, availablePoints: null, reservePoints: price?.reservePoints ?? null, limitedBy: null };
-  if (!price) return { view: { ...base, mode: "edit" } };
+  if (!price) return { view: { ...base, mode: "edit", ...(storedPlanReplanReason(plan) ? { zeroMatch: true as const } : {}) } };
   const wallet = await readVerifiedWallet(client, userId);
   if (!wallet) return { view: { ...base, mode: "unavailable" } };
   const availablePoints = wallet.points;
@@ -282,7 +284,7 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan): P
   const candidate = root
     ? { kind: "count" as const, count: root.planned_rows, plan, countAr: countAr(root.planned_rows, itemNounOf(root.title_ar)) }
     : affordableVersionOf(plan, limit);
-  if (!candidate) return { view: { ...info, limitedBy, mode: "edit" }, limit };
+  if (!candidate) return { view: { ...info, limitedBy, mode: limitedBy === "wallet" ? "top_up" : "edit" }, limit };   // F5 (r2): topping up is the way out; cap-limited stays edit
   return {
     view: {
       ...info, limitedBy, mode: "offer",
