@@ -94,10 +94,6 @@
     },
     {
       "file": "src/components/mission/AgentMissionCard.tsx",
-      "pattern": "/المستخدم|الحساب/"
-    },
-    {
-      "file": "src/components/mission/AgentMissionCard.tsx",
       "pattern": "/رصيد/"
     },
     {

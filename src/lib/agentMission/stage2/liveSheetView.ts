@@ -1,6 +1,7 @@
 import { formatAr, toArabicDigits } from "../../arabicDigits";
 import { OVER_DELIVERED_NOTE_AR } from "./counterWording";
 import type { LiveCell, LiveRow } from "./liveSheet";
+import type { LiveData } from "./livePoller";
 import type { WorkLogLine } from "./workLog";
 
 /**
@@ -178,4 +179,30 @@ export function rowPartsOf(cells: ReadonlyArray<LiveCell>, headers: ReadonlyArra
   const used = new Set<number>([textI, linkI, ...stats.map((s) => s.i)].filter((i) => i >= 0));
   const rest = headers.map((_, i) => i).filter((i) => !used.has(i)).map((i) => ({ ...at(i), kind: kinds[i] }));
   return { text: textI >= 0 ? at(textI) : null, stats, link: linkI >= 0 ? at(linkI) : null, rest };
+}
+
+/**
+ * Pure picker for the newest two live-sheet snippets shown on the card.
+ * When the active window's sheet carries `leadCol`, only that column is used (no fallback to longest text).
+ */
+export function liveSnippetsOf(live: LiveData | null | undefined): Array<{ handle: string | null; textAr: string }> {
+  if (!live?.window?.rows?.length) return [];
+  const sheet = live.sheets.find((s) => s.stageKey === live.window?.stageKey) ?? live.sheets[0];
+  const headersOf = sheet?.headers ?? [];
+  const leadCol = sheet?.leadCol;
+  return live.window.rows
+    .slice(-2)
+    .reverse()
+    .map((r) => {
+      if (typeof leadCol === "number") {
+        const cell = r.cells[leadCol];
+        const textAr = cell && cell.k === "text" && cell.v.trim() !== "" ? cell.v.replace(/\s+/g, " ").slice(0, 160) : "";
+        return { handle: null, textAr };
+      }
+      const texts = r.cells.map((c, i) => ({ c, h: headersOf[i] ?? "" })).filter((x) => x.c.k === "text" && x.c.v.trim() !== "");
+      const body = texts.reduce<{ c: { v: string }; h: string } | null>((best, x) => (best === null || x.c.v.length > best.c.v.length ? x : best), null);
+      const who = texts.find((x) => (x.h.includes("المستخدم") || x.h.includes("الحساب")) && x !== body);
+      return { handle: who && /^[\w.]+$/.test(who.c.v) ? who.c.v : null, textAr: body ? body.c.v.replace(/\s+/g, " ").slice(0, 160) : "" };
+    })
+    .filter((x) => x.textAr !== "");
 }
