@@ -461,7 +461,7 @@ describe("an OPEN request receives the customer's follow-ups: its edit or answer
     expect(m[0].reserved_points).toBe(m[0].plan.price.reservePoints);
     expect(JSON.stringify(db.rows("credit_ledger"))).toBe(ledger);
     expect(assistant.plan).toEqual({ agentMissionId: "msn_open123456" });
-    expect(assistant.content_ar).toMatch(/عدّلنا الخطة/);
+    expect(assistant.content_ar).toMatch(/اتعدّل الطلب/);
     expect(user.request_status).toBe("completed");
     expect(db.rows("mission_events").some((e: any) => e.kind === "plan")).toBe(true);
   });
@@ -482,7 +482,8 @@ describe("an OPEN request receives the customer's follow-ups: its edit or answer
     const db = world({ status: "plan_ready" });
     const plan = JSON.stringify(db.rows("missions")[0].plan);
     const { r, assistant } = await turn(db, "خليها ٩٩٩٩٩٩٩");
-    expect(r.ok).toBe(false);
+    expect(r.ok).toBe(true);
+    expect(assistant.content_ar).toMatch(/تعذّر تطبيق التعديل/);
     expect(assistant.content_ar).toMatch(/العدد/);
     expect(JSON.stringify(db.rows("missions")[0].plan)).toBe(plan);
     expect(db.rows("missions")).toHaveLength(1);

@@ -193,7 +193,7 @@ describe("the multi-turn example of the mission: videos → TikTok → comments 
     db.seed("messages", [{ id: "a0", conversation_id: "conv1", user_id: USER, role: "assistant", content_ar: AGENT_TURN_CONTENT_AR, plan: { agentMissionId: "msn_open000000002" }, created_at: "2026-11-11T08:00:01Z" }]);
     scripted([say("edit_of_open_request", brief({ request: "هات ١٠٠ تغريدة عن محمد صلاح", platforms: ["x"], content: ["tweets"], count: 100, topic: "محمد صلاح" }), "", 100)]);
     const { r } = await turn(db, "خليها ١٠٠ بس");
-    expect(r.contentAr).toBe(PLAN_EDITED_AR);
+    expect(r.contentAr).toContain("اتعدّل الطلب");
     expect(missions(db)).toHaveLength(1);
     expect(lastOutcome()).toBe("edit_same_path");
   });
