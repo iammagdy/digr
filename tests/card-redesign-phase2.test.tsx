@@ -39,7 +39,7 @@ describe("the endings offer to start again from the same words", () => {
   const retry = () => undefined;
   it("failed: the primary button and the support link; partial: a text button; cancelled: «ابدأها من جديد»", () => {
     expect(text(card({ phase: "failed", live: false, endLineAr: "لم نجد", resultLinesAr: [] }, { onRetry: retry }))).toContain("عدّل الطلب وجرّب تاني");
-    expect(card({ phase: "failed", live: false, resultLinesAr: [] }, { onRetry: retry })).toContain('href="/contact"');
+    expect(card({ phase: "failed", live: false, resultLinesAr: [] }, { onRetry: retry })).toContain('href="/contact?mission=m1"');
     expect(card({ phase: "partial", live: false, resultLinesAr: ["تم تسليم ١٨ من ٣٠ تغريدة."] }, { onRetry: retry })).toContain('data-testid="agent-retry-partial"');
     expect(card({ phase: "cancelled", live: false }, { onRetry: retry })).toContain("ابدأها من جديد");
   });
