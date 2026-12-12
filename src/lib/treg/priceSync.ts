@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { catalogInputFields } from "../agentMission/capabilities/providerDrift";
 import { unitCost } from "../modelPlanner/pricing";
 import { isSellable, type CatalogEndpoint, type TregCatalog } from "./catalog";
+import { costDriftOf, type DriftVerdict } from "./costDrift";
 import { applyPriceSync, priceNanos, priceSyncTuple, SYNC_BOUNDS, type PriceSyncEntry, type PriceSyncFile } from "./priceSyncFile";
 
 export type PriceObservation =
@@ -92,6 +93,15 @@ function changesRoutedEstimate(catalog: TregCatalog, endpoint: CatalogEndpoint, 
   }
 }
 
+/** DT-20261212-catalog-cost-drift F2: one compared endpoint. Report only: it never changes a row, a state or the file. */
+export interface CostDriftRow {
+  id: string;
+  verdict: DriftVerdict;
+  reasons: string[];
+  unobserved: string[];
+  pinned: boolean;
+}
+
 /** Rebuilds the file from the effective prices while preserving its immutable anchors and prior state. */
 export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, observations: ReadonlyMap<string, PriceObservation>, pinned: ReadonlySet<string>, date: string) {
   const endpoints = baseline.endpoints.map((endpoint) => ({ ...endpoint }));
@@ -100,6 +110,7 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
   const dependents = routedDependents(catalog);
   const entries = new Map(previous.entries.map((entry) => [entry.id, entry]));
   const rows: PriceSyncRow[] = [];
+  const drift: CostDriftRow[] = [];
 
   for (const id of [...observations.keys()].sort()) {
     const observation = observations.get(id)!;
@@ -118,6 +129,11 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
       rows.push({ id, unit, before, observed, state, reason, field, billingBefore, billingObserved, routedEstimate });
     };
 
+    // F2 runs BEFORE the declared/pinned escape (D-0545 P0-2): a declared id can drift again. It reads the effective stored price and writes nothing else.
+    if (live && endpoint.kind === "direct" && isSellable(id, baseline)) {
+      const result = costDriftOf(endpoint, live);
+      drift.push({ id, verdict: result.verdict, reasons: result.reasons, unobserved: result.unobserved, pinned: pinned.has(id) });
+    }
     if (pinned.has(id)) { writeRow("report-only", "pinned_by_review"); continue; }
     if (endpoint.kind !== "direct") { writeRow("report-only", "routed_report_only"); continue; }
     if (!isSellable(id, baseline)) { writeRow("report-only", "ineligible"); continue; }
@@ -148,5 +164,5 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
   }
   const ordered = [...entries.keys()].sort().map((id) => entries.get(id)!);
   const changed = !isDeepStrictEqual(ordered, previous.entries);
-  return { rows, file: changed ? { revision: previous.revision + 1, entries: ordered } : previous };
+  return { rows, drift, file: changed ? { revision: previous.revision + 1, entries: ordered } : previous };
 }
