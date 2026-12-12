@@ -243,6 +243,9 @@ export const MAX_SCOUT_PAGES = 3;
 /** Below this share of the customer's number, a source that ran dry is told to the customer BEFORE the plan (take what exists, or widen). Live, 16 Nov 2026: 10 of 20 Amazon reviews and 15 of 20 news were
  * planned silently at 20 behind a folded note, because the share was one half; a customer asking for 20 who will get 10 decides before approving. */
 export const SCOUT_SHORT_SHARE = 0.9;
+/** Below this judged yield share, a non-timeline finding is marked exhausted so the customer sees the shortfall before pricing. */
+export const SCARCE_YIELD_SHARE = 0.1;
+export const ZERO_MATCH_STEP_AR = "جرّبنا عينة حقيقية لهذه الخطوة فلم نجد فيها نتائج عن موضوعك، فلن تُضاف ولن تُحسب في السعر.";
 
 const COLUMN_TITLES: Record<string, string> = {
   text: "النص", title: "العنوان", author: "الاسم", username: "الحساب", posted_at: "تاريخ النشر", link: "الرابط", likes: "الإعجابات", comments_count: "عدد التعليقات", replies_count: "عدد الردود",
@@ -1084,6 +1087,44 @@ export function judgedEvidenceOf(x: { sampleExamined?: unknown; sampleMatching?:
   return e >= 1 && e <= 10000 && m >= 0 && m <= e ? { examined: e, matching: m } : null;
 }
 
+/** The count a judged step can promise: its unique judged-accepted IDs (deriveItemId, the delivery key). null when the step has no judged evidence (unjudged/timeline): its count is kept. */
+export function judgedFoundOf(b: { sampleExamined?: unknown; sampleMatching?: unknown; acceptedIds?: ReadonlyArray<string> } | undefined): number | null {
+  if (!b || judgedEvidenceOf(b) === null) return null;
+  return new Set(b.acceptedIds ?? []).size;
+}
+
+function zeroOf(b: { sampleExamined?: unknown; sampleMatching?: unknown } | undefined): boolean {
+  const ev = judgedEvidenceOf(b);
+  return ev !== null && ev.matching === 0;
+}
+
+/** Removes definite-zero delivered steps (and their dependants) when another delivered step stays deliverable; discloses each as unserved. Returns the removed keys. */
+function dropZeroParts(built: Map<string, BuiltStep>, unserved: Array<{ key?: string; what_ar: string; reason_ar: string }>): Set<string> {
+  const zeroKeys = new Set<string>();
+  for (const b of built.values()) if (b.step.deliver && zeroOf(b)) zeroKeys.add(b.step.key);
+  if (zeroKeys.size === 0) return zeroKeys;
+  const removed = new Set<string>(zeroKeys);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const b of built.values()) {
+      if (!removed.has(b.step.key) && b.step.parent && removed.has(b.step.parent)) {
+        removed.add(b.step.key);
+        grew = true;
+      }
+    }
+  }
+  const hasIndependent = [...built.values()].some((b) => b.step.deliver && !removed.has(b.step.key));
+  if (!hasIndependent) return new Set<string>();
+  for (const key of removed) {
+    const b = built.get(key);
+    if (!b) continue;
+    built.delete(key);
+    if (b.step.deliver) unserved.push({ key: b.step.key, what_ar: b.step.title_ar, reason_ar: ZERO_MATCH_STEP_AR });
+  }
+  return removed;
+}
+
 export async function judgeSampleRows(
   rows: ReadonlyArray<Record<string, unknown>>,
   step: UnderstoodStep,
@@ -1806,9 +1847,11 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       // Do NOT compare topic text: the model may rephrase the topic between turns (live msn_c41586cf).
       const snap = input.priorScout.find((s) =>
         s.found > 0
+        && !zeroOf(s)
+        && (judgedEvidenceOf(s) === null || s.found === new Set(s.acceptedIds).size)
         && s.platform === step.platform
         && (s.sourceValue === undefined || sameScopeText(s.sourceValue, step.source?.value))
-        && (s.stepKey === step.key || s.capability === step.capability || u.steps.length === 1)
+        && s.stepKey === step.key   // D-0574 fallback: a snapshot restores only the part it measured; any other part is probed again
       );
       const snapEndpoint = snap ? deps.catalog.byId.get(snap.endpointId) : undefined;
       if (u.accepts_available && !snap && input.priorScout.length > 0) {
@@ -2060,6 +2103,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         } else {
           if (matches.length === 0) {
             topicMatchedInSample = false;
+            sampleRows.splice(0, sampleRows.length);
           } else {
             const matchedItems = matches.map((idx: number) => sampleRows[idx]).filter((r: unknown): r is Record<string, unknown> => Boolean(r));
             for (const r of matchedItems) {
@@ -2534,6 +2578,16 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       }
     }
   }
+  const droppedZero = dropZeroParts(built, unserved);
+  if (droppedZero.size > 0) for (let i = findings.length - 1; i >= 0; i--) if (droppedZero.has(findings[i].step.key)) findings.splice(i, 1);
+  for (const f of findings) {
+    const b = f.builtStep ?? built.get(f.step.key);
+    const n = judgedFoundOf(b);
+    if (n === null) continue;
+    f.found = n;
+    const ev = judgedEvidenceOf(b)!;
+    if (ev.matching >= 1 && ev.matching / ev.examined < SCARCE_YIELD_SHARE) f.exhausted = true;   // scarcity trigger only (CTO 0.1)
+  }
   // THE CONVERSATION: the real search found far less than the customer asked for → the customer is told what was found and chooses (take it, or widen); the model re-plans from the answer. Asked at most twice per mission,
   // and never after the customer accepted what exists. Nothing is dropped and nothing is hidden: the customer decides with the facts in front of them.
   const weak = findings.filter((f) => f.exhausted && f.found < Math.max(1, Math.ceil(f.requested * SCOUT_SHORT_SHARE)));
@@ -2554,7 +2608,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const canAsk = weak.every((f) => {
       const b = built.get(f.step.key);
       const pagesRead = b?.pagesRead ?? (b?.callIds.length ?? 1);
-      return canAskShortfallQuestion({
+      return (f.found === 0 && zeroOf(b)) || canAskShortfallQuestion({
         pagesRead,
         maxBudgetedPages: 4,
         hasMore: b?.hasMore ?? false,
@@ -2586,7 +2640,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           ...(b.placeKeys ? { placeKeys: [...b.placeKeys] } : {}),
           found: f.found,
           requested: f.requested,
-          acceptedIds: [...(b.acceptedIds ?? b.sampleRows.map((r) => deriveItemId(r)).filter((id): id is string => Boolean(id)))],
+          acceptedIds: judgedEvidenceOf(b) !== null ? [...new Set(b.acceptedIds ?? [])] : [...(b.acceptedIds ?? b.sampleRows.map((r) => deriveItemId(r)).filter((id): id is string => Boolean(id)))],
           sampleRows: b.sampleRows.map((r) => ({ ...r })),
           rowsPerPage: Math.max(1, b.rowsPerPage),
           callIds: [...b.callIds],
@@ -2625,6 +2679,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   }
   // 5. PRICE
   await say("بنجهز العدد والسعر من العينة الحقيقية.", { planning_price: 1 });
+  dropZeroParts(built, unserved);
+  if (![...built.values()].some((b) => b.step.deliver)) return { kind: "cannot", reason_ar: "لم نجد نتائج مطابقة للشروط المحددة لتسليمها دون توسيع البحث.", understanding: u, costUsd, detail: "no_step_served" };
   const original = [...built.values()];
   const bound = bindLookups(original);
   const delivered = bound.filter((b) => b.step.deliver);
@@ -3301,6 +3357,7 @@ export function priceStageForOption(arg: {
   access?: AccountAccess | null;
   pricingSettings?: unknown;
 }): { maxChargePoints: number; reservePoints: number; minApplied: boolean; minChargePoints: number } | null {
+  if (zeroOf(arg.builtStep)) return null;
   const rows = Math.max(1, Math.floor(arg.rows));
   let b = arg.builtStep;
   if (!b) {
@@ -3393,32 +3450,22 @@ export function buildCatalogWideningFacts(
   const noun = fromMeta ?? (byTitle.key !== GENERIC_ITEM_NOUN.key ? byTitle : GENERIC_ITEM_NOUN);
 
   const out: CatalogWideningOptionFact[] = [];
-  const foundCount = Math.max(0, first.found);
+  const foundCount = zeroOf(first.builtStep) ? 0 : Math.max(0, first.found);
 
   // Amendment A1: NEVER offer «سلّمني الموجود» when foundCount === 0 (offering "take nothing" is useless to the customer).
   if (foundCount > 0) {
-    const takeQuote = priceStageForOption({
-      builtStep: first.builtStep,
-      step: first.step,
-      rows: foundCount,
-      catalog,
-      access,
-      pricingSettings,
-    });
+    // D-0574 fallback: the take-found option promises no count and no price; the first price is on the next card (built from the sealed snapshot)
     const takeStem = "سلّمني الموجود فقط";
-    const takeSuffix = takeQuote
-      ? `(${countAr(foundCount, noun)}، بحد أقصى ${toArabicDigits(takeQuote.maxChargePoints)} نقطة)`
-      : `(${countAr(foundCount, noun)})`;
     out.push({
       kind: "take_found",
       stem_ar: takeStem,
-      suffix_ar: takeSuffix,
-      label_ar: `${takeStem} ${takeSuffix}`,
+      suffix_ar: "",
+      label_ar: takeStem,
       addable_rows: foundCount,
       estimate_kind: "exact",
-      max_price_points: takeQuote ? takeQuote.maxChargePoints : null,
-      min_applied: takeQuote ? takeQuote.minApplied : false,
-      min_charge_points: takeQuote ? takeQuote.minChargePoints : null,
+      max_price_points: null,
+      min_applied: false,
+      min_charge_points: null,
     });
   }
 
@@ -3566,8 +3613,8 @@ export function stampScoutOptionsWithCodeFacts(
     }
     seenKinds.add(rawKind);
     const fact = factsByKind.get(rawKind)!;
-    const cleanStem = customerSafe(rawStem, 140, said) ?? fact.stem_ar;
-    const stampedText = customerSafe(`${cleanStem} ${fact.suffix_ar}`, 140, said) ?? fact.label_ar;
+    const cleanStem = rawKind === "take_found" ? fact.stem_ar : (customerSafe(rawStem, 140, said) ?? fact.stem_ar);
+    const stampedText = rawKind === "take_found" ? fact.label_ar : (customerSafe(`${cleanStem} ${fact.suffix_ar}`, 140, said) ?? fact.label_ar);
     matchedOptions.push({ kind: rawKind, text: stampedText });
   }
 
@@ -4080,7 +4127,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
       expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
-      deliver: s.deliver, columns: b.columns, sample_rows: b.sampleRows.slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
+      deliver: s.deliver, columns: b.columns, sample_rows: (judgedEvidenceOf(b) !== null ? b.sampleRows.filter((r) => { const id = deriveItemId(r); return Boolean(id && new Set(b.acceptedIds ?? []).has(id)); }) : b.sampleRows).slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
       ...(quoteFloor ? { quote_floor: quoteFloor } : {}),
       ...judgedYieldFieldsOf(b),
       ...(relevance ? { relevance } : {}),
