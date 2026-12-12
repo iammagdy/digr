@@ -123,7 +123,7 @@ export function LiveSheetTabs({ rows, onPick, variant = "desk" }: { rows: LiveRo
   );
 }
 
-export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: "ok" | "failing"; onShown?: (delivered: number) => void }) {
+export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, panelMode = false, fullHeight = false }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: "ok" | "failing"; onShown?: (delivered: number) => void; panelMode?: boolean; fullHeight?: boolean }) {
   const rows = useLiveRows(data, onWindow);
   const running = !rows.doneShown && data.status === "running";
   useNow(rows.doneShown && rows.pending === 0 ? null : 1000);
@@ -131,6 +131,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
   const [following, setFollowing] = useState(data.status === "running");
   const [newCount, setNewCount] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
+  const [visibleRows, setVisibleRows] = useState(VISIBLE_ROWS);
   const [detail, setDetail] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const progUntil = useRef(0);
@@ -139,6 +140,21 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
   const R = active?.shown ?? 0;
   const headers = active?.headers ?? [];
   const shownAll = rows.sheets.reduce((a, s) => a + s.shown, 0);
+
+  useIsoLayoutEffect(() => {
+    if (!fullHeight) return undefined;
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const bodyH = Math.max(0, el.clientHeight - HEADER_HEIGHT);
+      if (bodyH > 0) setVisibleRows(Math.max(VISIBLE_ROWS, Math.ceil(bodyH / ROW_HEIGHT)));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fullHeight]);
 
   useEffect(() => { onShown?.(rows.shownDelivered); }, [rows.shownDelivered, onShown]);
 
@@ -164,7 +180,8 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
   // the window to ask: the newest rows while following, else the rows around what the customer looks at
   const first = Math.floor(scrollTop / ROW_HEIGHT);
   useEffect(() => { if (following && data.status === "running") rows.follow(); }, [following, data.status, rows.follow]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!following && !folded) rows.viewRange(first, first + VISIBLE_ROWS); }, [following, folded, first, rows.viewRange]); // eslint-disable-line react-hooks/exhaustive-deps
+  const effectiveVisibleRows = fullHeight ? visibleRows : VISIBLE_ROWS;
+  useEffect(() => { if (!following && !folded) rows.viewRange(first, first + effectiveVisibleRows); }, [following, folded, first, effectiveVisibleRows, rows.viewRange]); // eslint-disable-line react-hooks/exhaustive-deps
   // where the grid opens: at the newest row while following, else at the top (a sheet turned, the grid unfolded)
   useIsoLayoutEffect(() => {
     const el = scrollRef.current;
@@ -203,28 +220,32 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
   const totalW = ROW_NUMBER_WIDTH + drawCols.reduce((a, c) => a + c.w, 0);
 
   let start = Math.max(0, first - 20);
-  let end = Math.min(R, first + VISIBLE_ROWS + 20);
+  let end = Math.min(R, first + effectiveVisibleRows + 20);
   if (R <= 80) { start = 0; end = R; }
   const t = Date.now();
   const title = liveTitleOf(rows);
   const line = statusLineOf({ status: data.status, failing: reach === "failing", shown: shownAll, pending: rows.pending, workLog: data.workLog, lastRowAt: rows.lastRowAt, sinceMs: rows.sinceMs, nowMs: t });
   const waiting = R === 0 && running;
-  const fillers = Math.max(0, VISIBLE_ROWS - R);
+  const fillers = Math.max(0, effectiveVisibleRows - R);
   const showChip = running && !following && newCount > 0 && detail === null;
   const detailRow = detail !== null && detail < R ? rows.rowAt(detail) : undefined;
 
   return (
-    <section dir="rtl" lang="ar" data-testid="live-grid" aria-label={title} onKeyDown={onRootKey} className="relative w-full min-w-0 overflow-hidden rounded-[12px] border border-ln bg-sf text-ink">
-      <div className="flex min-h-12 items-center gap-2.5 px-3.5" data-testid="live-grid-head-line">
-        <LiveSheetDot tone={line.tone} />
-        <h3 className="m-0 whitespace-nowrap text-[15px] font-semibold text-ink">{title}</h3>
-        <div className="min-w-0 flex-1" />
-        <LiveSheetCounter delivered={rows.shownDelivered} promised={data.promised} />
-        <button type="button" aria-expanded={!folded} onClick={() => { setFolded((f) => !f); setDetail(null); }} className="hit min-h-[30px] shrink-0 whitespace-nowrap rounded-[8px] border border-ln bg-transparent px-2.5 text-[12.5px] text-ink2 hover:bg-sf2 hover:text-ink" data-testid="live-fold">{folded ? showSheetAr(R) : LIVE_HIDE_AR}</button>
-      </div>
-      <LiveSheetBar delivered={rows.shownDelivered} promised={data.promised} />
+    <section dir="rtl" lang="ar" data-testid="live-grid" aria-label={title} onKeyDown={onRootKey} className={`relative w-full min-w-0 overflow-hidden bg-sf text-ink ${panelMode ? "flex flex-1 min-h-0 flex-col rounded-none border-0" : "rounded-[12px] border border-ln"}`}>
+      {!panelMode ? (
+        <>
+          <div className="flex min-h-12 items-center gap-2.5 px-3.5" data-testid="live-grid-head-line">
+            <LiveSheetDot tone={line.tone} />
+            <h3 className="m-0 whitespace-nowrap text-[15px] font-semibold text-ink">{title}</h3>
+            <div className="min-w-0 flex-1" />
+            <LiveSheetCounter delivered={rows.shownDelivered} promised={data.promised} />
+            <button type="button" aria-expanded={!folded} onClick={() => { setFolded((f) => !f); setDetail(null); }} className="hit min-h-[30px] shrink-0 whitespace-nowrap rounded-[8px] border border-ln bg-transparent px-2.5 text-[12.5px] text-ink2 hover:bg-sf2 hover:text-ink" data-testid="live-fold">{folded ? showSheetAr(R) : LIVE_HIDE_AR}</button>
+          </div>
+          <LiveSheetBar delivered={rows.shownDelivered} promised={data.promised} />
+        </>
+      ) : null}
       {!folded ? (
-        <div className="relative">
+        <div className={`relative ${fullHeight ? "flex min-h-0 flex-1 flex-col" : ""}`}>
           <div
             ref={scrollRef}
             role="grid"
@@ -238,8 +259,8 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown }: 
             onTouchMove={markUser}
             onKeyDown={onGridKey}
             data-testid="live-grid-scroll"
-            className="ls-grid relative overflow-auto bg-sf outline-offset-[-2px]"
-            style={{ height: HEADER_HEIGHT + VISIBLE_ROWS * ROW_HEIGHT }}
+            className={`ls-grid relative overflow-auto bg-sf outline-offset-[-2px] ${fullHeight ? "min-h-0 flex-1" : ""}`}
+            style={fullHeight ? undefined : { height: HEADER_HEIGHT + VISIBLE_ROWS * ROW_HEIGHT }}
           >
             <div style={{ width: totalW, minWidth: "100%" }}>
               <div role="row" aria-rowindex={1} className="sticky top-0 z-[3] flex bg-sf2" style={{ height: HEADER_HEIGHT }} data-testid="live-grid-head">
