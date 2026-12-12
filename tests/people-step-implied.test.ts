@@ -387,10 +387,11 @@ describe("the price of «5 Egyptian electromechanical companies + decision maker
     // CHANGED (owner decision after #321): the holds now carry the deeper search (up to 3 pages of the people source for each company, priced at the measuring call's cost); before: 202 / 361 / 503 and 200 / 314 / 438. The default count of people is still lowered for the price of the READING alone.
     // CHANGED (PR 1 part c): each hold carries the names request's estimate (0.00003 USD per decision maker, plan.ts namesAreWritten); before: 328 / 285, 804 / 699, 2322 / 2019
     // CHANGED (PR 2 price): planning is priced by the plan's shape (two stages 0.016, was a flat 0.012), the names step 0.00007 a person: holds and charges move by about 8%
-    [0.00099, 2, 15, 357, 311],
-    [0.0035, 2, 15, 834, 725],
+    // CHANGED (DT-20261212-catalog-cost-drift PR-2 fix 1, CTO ruling A): tomba D-0554 floor (one page at 5 rows: 0.0089 USD over 5 companies); hold/max 357/311 -> 414/360, 834/725 -> 890/774, 2352/2045 -> 2408/2094 (+49 max on each; hold re-rounded by the code on the new max); per company and items unchanged
+    [0.00099, 2, 15, 414, 360],
+    [0.0035, 2, 15, 890, 774],
     // CHANGED (DT-20261118-03 O-1): the dearest case keeps 2 per company (before: [0.0115, 1, 10, 2349, 2043])
-    [0.0115, 2, 15, 2352, 2045],
+    [0.0115, 2, 15, 2408, 2094],
   ];
   it.each(OWNER_PRICES)("%f USD per person: %i per company, %i items, hold %i points, at most %i charged", (perPerson, per, rows, hold, max) => {
     const calls = new Map([

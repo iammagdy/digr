@@ -1101,12 +1101,12 @@ export function createGateway(deps: GatewayDeps) {
         if (gateOn) poolUsd = Math.min(poolUsd, MAX_SINGLE_OPERATION_USD);
         if (funded) poolUsd = Math.min(poolUsd, estimate);
         const minBound = tregCallBoundUsd(estimate);
-        // DT-20261212-catalog-cost-drift PR-2 (D-0551): a source that declares what one call is billed at most holds at most 1.2 times that per request (never below the call's own estimate bound), not all the money left
+        // DT-20261212-catalog-cost-drift PR-2 (D-0551): a source that declares what one call is billed at most holds at most 1.2 times that per request (never below the call's own estimate bound), not all the money left.
+        // Fix 1 (Gate 2 r1 P0-1): the ceiling is applied by callMoney to ONE request after the planning share of the ORIGINAL pool, so the header, the attempts and the aggregate reservation all come from that one result
         const requestCapUsd = funded ? null : declaredRequestCapUsd(endpoint);
-        if (requestCapUsd !== null) poolUsd = Math.min(poolUsd, Number((Math.max(requestCapUsd, minBound) * maxAttempts).toFixed(6)));
         // admission: the money left must cover at least the call's own estimate (the same test as before: an estimate that does not fit the approved money is the one refusal); when it does not stretch to every attempt the call makes ONE
         // PLANNING (D-0138 follow-up, live re-test R2): one call that cannot be reckoned must never be able to take all the planning money, so a planning call holds at most HALF of what is left (never below its own estimate)
-        const money = callMoney(poolUsd, estimate, maxAttempts, deps.phase === "planning" ? { maxShare: 0.5 } : {});
+        const money = callMoney(poolUsd, estimate, maxAttempts, { ...(deps.phase === "planning" ? { maxShare: 0.5 } : {}), ...(requestCapUsd !== null ? { perRequestCapUsd: Math.max(requestCapUsd, minBound) } : {}) });
         if (!money) { settleHeld(held, 0); return reject(id, endpointId, trace, "over_budget", `${deps.phase}`); }
         // the amounts to try, largest first: all the money left, then a quarter of it, … down to the smallest admissible amount (never below the call's own estimate bound: the amount main admitted it with); a ledger that has no room for one amount is asked
         // for the next. When every amount fails for ALL the attempts together, the last try is ONE request (no key-pool hop) at the smallest amount.

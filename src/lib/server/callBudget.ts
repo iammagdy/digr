@@ -52,14 +52,16 @@ export const callMoneyCapUsd = (estimateUsd: number): number => Math.max(0.05, 2
  * call that cannot be reckoned cannot take it all. When the money does not stretch to the call's own estimate for each request, the call makes ONE request with all of it (an explicit one-attempt path). Null when no positive amount that covers the estimate is
  * left: no request is made.
  */
-export function callMoney(leftUsd: number, estimateUsd: number, maxAttempts: number, options: { maxShare?: number } = {}): CallMoney | null {
+export function callMoney(leftUsd: number, estimateUsd: number, maxAttempts: number, options: { maxShare?: number; perRequestCapUsd?: number | null } = {}): CallMoney | null {
   const share = options.maxShare !== undefined && options.maxShare > 0 && options.maxShare < 1 ? options.maxShare : 1;
   const need = floorMicroUsd(estimateUsd);
   // the share never takes the call below its own estimate when the money covers it (a call that lands exactly on the money left is made)
   const left = floorMicroUsd(Math.min(Math.max(Number(leftUsd) * share, Math.min(Number(leftUsd), need)), callMoneyCapUsd(estimateUsd)));
+  // DT-20261212-catalog-cost-drift PR-2 fix 1 (Gate 2 r1 P0-1): a declared per-request ceiling applies to ONE request AFTER the share of the ORIGINAL money left was taken (never to the pool before it), never below the call's own estimate
+  const cap = typeof options.perRequestCapUsd === "number" && options.perRequestCapUsd > 0 ? Math.max(floorMicroUsd(options.perRequestCapUsd), need) : Number.POSITIVE_INFINITY;
   let attempts = Math.max(1, Math.floor(maxAttempts) || 1);
-  let per = floorMicroUsd(left / attempts);
-  if (per < need && attempts > 1) { attempts = 1; per = left; }
+  let per = Math.min(floorMicroUsd(left / attempts), cap);
+  if (per < need && attempts > 1) { attempts = 1; per = Math.min(left, cap); }
   if (!(per > 0) || per < need) return null;
   return { perRequestUsd: per, attempts, holdUsd: Number((per * attempts).toFixed(6)) };
 }

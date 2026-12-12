@@ -4,6 +4,7 @@ import { blockedEndpointReason, getValidatedAdditions } from "../../lib/treg/blo
 import { categoryOf } from "../../lib/treg/dataPolicy";
 import { JOB_BUDGET_ERROR_CODE, callMoney, type JobCallBudget } from "../../lib/server/callBudget";
 import { classifyTregCharge } from "../../lib/server/tregCharge";
+import { declaredBodyChargeMicro } from "../../lib/treg/reportedCharge";
 import type { RawCapture } from "../../lib/server/rawCapture";
 import { getCircuitBreaker, getControlProbeRequest, type EndpointCircuitBreaker } from "../../lib/treg/circuitBreaker";
 export interface TregCallOptions {
@@ -806,7 +807,10 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
   // When TREG reports nothing at all for an answered call, the call's own catalog price estimate is recorded and the result is marked as an estimate. A header and an answer that
   // disagree are both kept visible: `chargedMicroReported` carries the answer's figure and the mismatch is logged for the owner (the header stays the figure the books use).
   const reportedInBody = responseBody?._treg?.charged_micro;
-  const bodyMicro = typeof reportedInBody === "number" && Number.isFinite(reportedInBody) && reportedInBody >= 0 ? Math.round(reportedInBody) : null;
+  // DT-20261212-catalog-cost-drift PR-2 fix 1 (Gate 2 r1 P0-3): an endpoint that DECLARES where its answer reports its own USD charge (reportedCharge.ts) is read there when the answer carries no cost header at all (a malformed header stays the header path, unchanged), success or failure,
+  // before any status rule: a billed not-found answer is booked, never taken as a free refusal. The header wins when both are present (one charge, never counted twice). Every other endpoint: unchanged.
+  const declaredMicro = !role && headerMicro === null ? declaredBodyChargeMicro(options.endpointId, responseBody, Number(options.routeMaxCostUsd) > 0 ? Number(options.routeMaxCostUsd) : null) : null;
+  const bodyMicro = typeof reportedInBody === "number" && Number.isFinite(reportedInBody) && reportedInBody >= 0 ? Math.round(reportedInBody) : declaredMicro;
   const estimatedMicro = response.ok && options.callEstimateUsd !== undefined && Number(options.callEstimateUsd) > 0 ? Math.round(Number(options.callEstimateUsd) * 1_000_000) : 0;
   const costIsEstimate = bodyMicro === null && headerMicro === null && estimatedMicro > 0;
   const costMicro = headerMicro !== null ? headerMicro : bodyMicro !== null ? bodyMicro : costIsEstimate ? estimatedMicro : 0;

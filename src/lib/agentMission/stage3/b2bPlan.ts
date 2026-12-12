@@ -98,6 +98,8 @@ export function planB2BByCode(input: B2BPlanInput): B2BPlanResult {
     expected_rows: n, planned_rows: n, parent_key: null, deliver: true, columns: columnsOf(companiesCard, COMPANY_TITLE_OF), sample_rows: [], measured_by: [], measured_from_calls: [],
     // DT-20261212-catalog-cost-drift PR-2: a tool with a declared basis (a page-priced call: tomba, D-0549) costs that basis per row for the rows this stage collects; every other card keeps its own per-row price
     measured_cost_per_row_usd: declaredFloorRowUsd(companiesCard.endpointId, n, input.catalog) || companiesCard.costUsd, yield_share: 1, review_share: 0,
+    // fix 1 (Gate 2 r1 P0-2): that floor is count-specific and nothing was observed: a count edit recomputes it at the new count (pricing.ts `stageQuoteFloorCostUsd`); absent for every card without a declared floor
+    ...(declaredFloorRowUsd(companiesCard.endpointId, n, input.catalog) > 0 ? { quote_floor: { endpoint_id: companiesCard.endpointId, observed_usd: 0, rows_per_call: null, overlap: 1 } } : {}),
     engine: { endpoint_id: companiesCard.endpointId, params: companiesParams, cursor_param: companiesCursor, map_code: companiesCode, map_file_id: "page", parent_binding: null, built_by: "code" },
   };
   const people: PricedStage = {

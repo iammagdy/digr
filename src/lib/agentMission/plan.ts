@@ -11,7 +11,7 @@ import { isPeopleStage, stageKindByCapability } from "./people";
 import { buildCompanySteps, buildContactSteps, isEmailColumn, type ContactAids, type ContactStep, type FinderInfo, type FinderKind } from "./contactFinders";
 import { peopleConditionedOnContactIssues } from "./contactQuestion";
 import { PEOPLE_ESTIMATE_NOTE_AR, type PeopleEstimate } from "./peopleEstimate";
-import { declaredFloorRowUsd } from "../modelPlanner/pricing";
+import { declaredFloorRowUsd, type StageQuoteFloor } from "../modelPlanner/pricing";
 import { estimateMissionMinutes, measuredCostPerRowUsd, priceMissionByCode, type ExecutionFundingRoute, type ListedMissionRate, type MissionPriceResult, type StagePriceInput } from "./price";
 import { classifyRows, searchQueryOf, validateRelevanceSpec, type RelevanceSpec } from "./relevance";
 import { minimumLineAr, type MissionPricingSettings } from "../missionPricing";
@@ -259,6 +259,8 @@ export interface PricedStage extends ProposedStage {
   recovery_conditions?: { call_id: string; applied: string[]; waived: string[] };
   /** Rows the stage will collect at most (the agent's estimate, checked against its parent). */
   planned_rows: number;
+  /** DT-20261212-catalog-cost-drift PR-2 fix 1 (P0-2): what `measured_cost_per_row_usd` is made of on a stage of an endpoint with a declared floor (observed cost + how the floor was computed); a count edit recomputes from it (pricing.ts `stageQuoteFloorCostUsd`). */
+  quote_floor?: StageQuoteFloor;
   /** DT-20261208-crawl4ai-fix P0-4: the count the customer asked when it is above what the stage's source can read in one call (its one-shot size); `planned_rows` is that size and the card says so. */
   requested_rows?: number;
   /** Measured cost per row of this stage, USD (internal). */

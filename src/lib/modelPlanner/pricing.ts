@@ -83,6 +83,36 @@ export function declaredFloorRowUsd(endpointId: string | null | undefined, plann
 }
 
 /**
+ * WHAT A STAGE'S STORED COST IS MADE OF (DT-20261212-catalog-cost-drift PR-2 fix 1, Gate 2 r1 P0-2), written ONLY on a stage of an endpoint with a declared floor (`QUOTE_FLOOR_IDS`) by a writer that folds the count-specific catalog floor into
+ * `measured_cost_per_row_usd`: the OBSERVED cost per raw row (the sample's charge; 0 when none) and how that writer computed the floor (`rows_per_call`: the rows one call returned, null = as many as the stage needs up to the most one call
+ * gives; `overlap`: the factor it applied). A count edit recomputes the floor at the new count from these and keeps only a higher observed cost, so an edit to N prices exactly like a fresh card at N.
+ */
+export interface StageQuoteFloor { endpoint_id: string; observed_usd: number; rows_per_call: number | null; overlap: number }
+
+const validQuoteFloor = (q: unknown, endpointId: string): q is StageQuoteFloor => {
+  if (typeof q !== "object" || q === null) return false;
+  const f = q as Record<string, unknown>;
+  const num = (v: unknown, min: number) => typeof v === "number" && Number.isFinite(v) && v >= min;
+  return f.endpoint_id === endpointId && num(f.observed_usd, 0) && (f.rows_per_call === null || num(f.rows_per_call, 1)) && num(f.overlap, 1) && (f.overlap as number) <= 10;
+};
+
+/**
+ * THE STAGE'S OWN COST PER RAW ROW AT `plannedRows` (fix 1, P0-2): the larger of its observed cost and the declared floor recomputed at that count the way its writer computed it. Null when the stage carries no valid `quote_floor` for its own
+ * endpoint, or the endpoint has no declared floor: its stored cost is used as before.
+ */
+export function stageQuoteFloorCostUsd(stage: { endpoint_id?: string | null; quote_floor?: unknown }, plannedRows: number, catalog: TregCatalog = loadTregCatalog()): number | null {
+  const id = stage.endpoint_id;
+  if (typeof id !== "string" || !QUOTE_FLOOR_IDS.has(id) || !validQuoteFloor(stage.quote_floor, id)) return null;
+  const endpoint = catalog.byId.get(id);
+  const uc = endpoint ? unitCost(endpoint, catalog) : null;
+  if (!endpoint || !uc) return null;
+  const q = stage.quote_floor;
+  const planned = Math.max(1, Math.floor(Number(plannedRows) || 1));
+  const rowsPerCall = q.rows_per_call ?? Math.min(planned, maxRowsPerCallOf(endpoint) ?? planned);
+  return Math.max(q.observed_usd, declaredRowUsd(endpoint, uc, rowsPerCall, planned) * q.overlap);
+}
+
+/**
  * THE MOST ONE REQUEST MAY HOLD for an endpoint that declares what one call is billed at most (`max_call_usd`, D-0551): 1.2 times that, rounded up to the micro-dollar (the gateway never reserves the whole money left for one
  * call of a source whose dearest call is known). Null for every other endpoint.
  */

@@ -5,8 +5,8 @@ import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
 import { knownColumnTitleAr } from "../../../src/lib/agentMission/taskContracts";
-import { declaredRowUsd, unitCost } from "../../../src/lib/modelPlanner/pricing";
-import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
+import { declaredRowUsd, unitCost, type StageQuoteFloor } from "../../../src/lib/modelPlanner/pricing";
+import { QUOTE_FLOOR_IDS, endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
 import { buildShapeDigest, digestValue } from "../../../src/lib/modelPlanner/digest";
@@ -3712,6 +3712,20 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog, plann
 }
 
 /**
+ * DT-20261212-catalog-cost-drift PR-2 fix 1 (Gate 2 r1 P0-2): for a stage of an endpoint with a declared floor, what `stageCostPerRawRowUsd` folded together (its observed sample cost, the rows per call and the overlap factor of the catalog
+ * floor), stored next to the cost so a count edit can recompute the floor at the new count (pricing.ts `stageQuoteFloorCostUsd`). Undefined for every other endpoint (nothing is written; their stages are unchanged).
+ */
+export function stageQuoteFloorOf(b: BuiltStep, catalog?: TregCatalog): StageQuoteFloor | undefined {
+  const rawEp = b.option.endpoint;
+  const endpoint = rawEp.cost === undefined && catalog ? (catalog.byId.get(rawEp.id) ?? rawEp) : rawEp;
+  if (!QUOTE_FLOOR_IDS.has(rawEp.id) || endpoint.cost === undefined || isDocumentedFreeEndpoint(endpoint) || !unitCost(endpoint, catalog)) return undefined;
+  const rowsPerPage = Math.max(1, b.rowsPerPage);
+  const measuredRows = Math.max(1, b.sample?.rowsPerPage || rowsPerPage);
+  const observed = b.sample && Number.isFinite(b.sample.chargedUsd) && b.sample.chargedUsd > 0 ? (b.sample.chargedUsd / measuredRows) * VARIANT_OVERLAP_FACTOR : 0;
+  return { endpoint_id: rawEp.id, observed_usd: observed, rows_per_call: rowsPerPage, overlap: VARIANT_OVERLAP_FACTOR };
+}
+
+/**
  * THE FREE-OPTIONS PROOF of a built step (D-0430 / R-P0-4, DT-20261203-no-minimum FIX 1 + P0 commit), at the level of EVERY RETAINED OPTION, not of an endpoint id: the step's own query, each of its other
  * query variants on the same tool (`option.more`, with the charge measured for it in `variantSamples`), the second tool and each alternate with all their query variants. An option is free only when its
  * cost per raw row is exactly zero by `stageCostPerRawRowUsd` (the catalog's price and its own measured page) AND every page measured for it reported a known charge of exactly zero. Any measured page of the
@@ -3913,6 +3927,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
+    const quoteFloor = stageQuoteFloorOf(b, catalog);
     const textCols = b.columns.filter((c) => ["text", "title", "content", "body", "full_text"].includes(c.key)).map((c) => c.key);
     const askTopic = s.topic ? {
       topic: { text: s.topic, relation: "about" as const, alternatives: s.search_terms },
@@ -3961,6 +3976,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: b.sampleRows.slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
+      ...(quoteFloor ? { quote_floor: quoteFloor } : {}),
       yield_share: 1, review_share: 0,
       ...(relevance ? { relevance } : {}),
       ...(listed?.stageKey === s.key ? { listed_rate: listed.rate } : {}),

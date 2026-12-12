@@ -80,3 +80,17 @@ Group C: flags-off and stamp fixtures (rule 4 says never re-pin; flagged for CTO
 | `dt-0119-12-price-sync` | revision 4 -> 5 |
 
 Proof the flag guard is intact: the PR's code on main's data passes all 24 files unchanged (419/419, byte-identical). D-0555's price data is not behind a flag, so a flags-off run sees the new tomba price and the revision 5 stamp.
+
+## Fix 1 (D-0561, Gate 2 r1 P0s)
+
+- P0-1: a declared per-request ceiling is applied by `callMoney` to ONE request after the planning share of the original money (`perRequestCapUsd`); the gateway no longer pre-clamps the pool. Pins: `tests/dt-20261212-cost-drift-pr2-fix1.test.ts` (P0-1 a–e).
+- P0-2: a stage priced with a count-specific declared floor carries `quote_floor` (planner and B2B writers); a count edit recomputes the floor at the new count and keeps only a higher OBSERVED cost (`stageQuoteFloorCostUsd`). An edit to N = a fresh card at N. Pins: same file (P0-2 a–d, plus approval re-price).
+- P0-3: an endpoint whose correction declares `reported_charge.path` is read there when the answer carries no cost header at all, before the status rule (`src/lib/treg/reportedCharge.ts`); a malformed header keeps the header path, unchanged. Header wins over body; bad values are no report. Pins: same file (P0-3 a–d).
+
+### Fix 1 re-pins (CTO rulings)
+
+| File | Class | Old -> new |
+|---|---|---|
+| `dt-20261209-x-replies-edit-price` (4 pins) | stamp only | pricedUnder 4 -> 5; the other 16 fields of each pin byte-identical, all prices included |
+| `dt-20261209-x-replies-p1` (3 pins) | stamp only | pricedUnder 4 -> 5; the other 16 fields of each pin byte-identical, all prices included |
+| `people-step-implied` (3 rows) | tomba D-0554 floor (one page at 5 rows): +49 max, hold re-rounded | hold/max 357/311 -> 414/360, 834/725 -> 890/774, 2352/2045 -> 2408/2094; per company 2 and items 15 unchanged; holds are the code's own computation |
