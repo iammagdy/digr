@@ -13,7 +13,7 @@ import { PEOPLE_CAPABILITY_SLUG, peopleContactCounts, peopleDeliverySentenceAr }
 import { persistedFileShape } from "@/lib/fileShapeMessage";
 import { pickRestoredJobId } from "@/lib/jobs/restoredJob";
 import ReportProblemButton from "@/components/ReportProblemButton";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useUser } from "@/hooks/useUser";
@@ -56,6 +56,8 @@ import { type TerminalEvent as JobEvent } from "./components/ActivityTerminal";
 import RunningIndicator from "./components/RunningIndicator";
 import TypingIndicator from "./components/TypingIndicator";
 import AgentMissionCard from "@/components/mission/AgentMissionCard";
+import { LiveSheetHostContext, LiveSheetMobileBar, LiveSheetMobileSwitch, LiveSheetReopenBar, LiveSheetSplitPanel, type LiveSheetHostEntry, type LiveSheetHostValue } from "@/components/mission/LiveSheetHost";
+import { useLiveSheet } from "@/hooks/useLiveSheet";
 import { lastMissionMessageIds } from "@/lib/agentMission/stage2/livePlacement";
 import ResultsCanvas, { ExtractedRecord } from "./components/ResultsCanvas";
 import EmptyChat from "./components/EmptyChat";
@@ -217,6 +219,23 @@ export default function ChatWorkspacePage() {
   const [conversationsLoading, setConversationsLoading] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const [liveEntries, setLiveEntries] = useState<Record<string, LiveSheetHostEntry>>({});
+  const [sheetHidden, setSheetHidden] = useState(false);
+  const [sheetFullScreen, setSheetFullScreen] = useState(false);
+  const [mobileSheetTab, setMobileSheetTab] = useState<"chat" | "sheet">("chat");
+  const liveHostValue = useMemo<LiveSheetHostValue>(() => ({
+    register: (entry) => setLiveEntries((prev) => {
+      const cur = prev[entry.missionId];
+      if (cur && cur.missionLive === entry.missionLive && cur.rowsHint === entry.rowsHint && cur.excelName === entry.excelName) return prev;
+      return { ...prev, [entry.missionId]: entry };
+    }),
+    unregister: (missionId) => setLiveEntries((prev) => {
+      if (!(missionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[missionId];
+      return next;
+    }),
+  }), []);
   // A few accepted rows of the running request, for the activity panel; kept with the job they belong to so another job never shows them.
   const [livePreview, setLivePreview] = useState<{ jobId: string; sample: LivePreviewSample | null } | null>(null);
   const [methodologyConfirmOpen, setMethodologyConfirmOpen] = useState(false);
@@ -312,6 +331,33 @@ export default function ChatWorkspacePage() {
   }, [latestPlanId, conversationLoading, activeJob]);
 
   // Sync canvasOpen and activeJob to sessionStorage for reload persistence
+  const activeLiveEntry = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const mid = messages[i]?.agentMissionId;
+      if (mid && liveEntries[mid]) return liveEntries[mid];
+    }
+    return null;
+  }, [messages, liveEntries]);
+  const liveSheetState = useLiveSheet(activeLiveEntry?.missionId ?? "", {
+    enabled: Boolean(activeLiveEntry),
+    ...(activeLiveEntry ? { missionLive: activeLiveEntry.missionLive } : {}),
+  });
+  useEffect(() => {
+    activeLiveEntry?.onData(liveSheetState.data);
+  }, [activeLiveEntry, liveSheetState.data]);
+  const liveRowsKnown = liveSheetState.data?.delivered ?? 0;
+  useEffect(() => {
+    if (activeLiveEntry && activeLiveEntry.rowsHint > liveRowsKnown) liveSheetState.refresh();
+  }, [activeLiveEntry, liveRowsKnown, liveSheetState]);
+  const activeLiveMissionId = activeLiveEntry?.missionId ?? null;
+  useEffect(() => {
+    setSheetHidden(false);
+    setSheetFullScreen(false);
+    setMobileSheetTab("chat");
+  }, [activeLiveMissionId]);
+  const hasLiveSheet = Boolean(activeLiveEntry && (liveSheetState.data !== null || (liveSheetState.waiting && activeLiveEntry.missionLive)));
+  const showLiveSplitDesktop = hasLiveSheet && !sheetHidden;
+
   useEffect(() => {
     try {
       if (canvasOpen) {
@@ -320,8 +366,8 @@ export default function ChatWorkspacePage() {
         sessionStorage.removeItem("diger_canvas_open");
       }
     } catch {}
-    window.dispatchEvent(new CustomEvent("diger:canvas-open", { detail: { open: canvasOpen } }));
-  }, [canvasOpen]);
+    window.dispatchEvent(new CustomEvent("diger:canvas-open", { detail: { open: canvasOpen || showLiveSplitDesktop } }));
+  }, [canvasOpen, showLiveSplitDesktop]);
 
   // 1. Check Profile & Onboarding status
   useEffect(() => {
@@ -1624,7 +1670,7 @@ export default function ChatWorkspacePage() {
     planQuote: latestPlanQuote as any,
     planning: loading,
   });
-  const missionPanelExpanded = missionPanelState.expanded && (missionPanelState.pinned || !canvasOpen);
+  const missionPanelExpanded = missionPanelState.expanded && (missionPanelState.pinned || (!canvasOpen && !showLiveSplitDesktop));
   const planCard = (quote: PlanQuoteData, locked: boolean) => (
     <PlanQuoteCard
       quote={quote}
@@ -1739,7 +1785,10 @@ export default function ChatWorkspacePage() {
   const chatTimeline = buildChatTimeline<MessageItem>(messages, activeJob);
 
   return (
-    <div className="flex min-h-0 w-full flex-1 overflow-hidden bg-bg font-sans text-ink">
+    <LiveSheetHostContext.Provider value={liveHostValue}>
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-bg font-sans text-ink">
+      {hasLiveSheet && <LiveSheetMobileSwitch tab={mobileSheetTab} onTab={setMobileSheetTab} data={liveSheetState.data} />}
+      <div className="flex min-h-0 w-full flex-1 overflow-hidden">
       {historyOpen && (
         <>
           <button type="button" aria-label="إغلاق سجل المحادثات" onClick={closeHistoryPanel} className="fixed inset-0 z-[44] cursor-default border-0 bg-black/30" />
@@ -1783,7 +1832,12 @@ export default function ChatWorkspacePage() {
       />
 
       {/* 2. Chronological conversation + composer */}
-      <div data-screen-label="Chat" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden" style={{ containerType: "inline-size" }}>
+      <div
+        data-screen-label="Chat"
+        className={`${hasLiveSheet && mobileSheetTab === "sheet" ? "hidden lg:flex" : "flex"} h-full min-h-0 min-w-0 ${showLiveSplitDesktop ? "flex-1 lg:w-[360px] xl:w-[380px] min-[1440px]:w-[420px] lg:flex-none lg:shrink-0" : "flex-1"} flex-col overflow-hidden`}
+        style={{ containerType: "inline-size" }}
+      >
+        {hasLiveSheet && sheetHidden && <LiveSheetReopenBar data={liveSheetState.data} onReopen={() => setSheetHidden(false)} />}
         {/* row 2: the guest notice is its own block ABOVE the scrolling area, so nothing that scrolls (the area, or the shell around it) can carry it under the header */}
         {!user && (
           <div className="shrink-0 px-[18px] pt-3">
@@ -1866,8 +1920,26 @@ export default function ChatWorkspacePage() {
           <div ref={messagesEndRef} />
         </div>
         {missionContent && <MissionPlanMobileBar content={missionContent} onOpen={() => setMissionSheetOpen(true)} />}
+        {hasLiveSheet && mobileSheetTab === "chat" && <LiveSheetMobileBar data={liveSheetState.data} onOpen={() => setMobileSheetTab("sheet")} />}
         {!chatEmpty && <Composer value={inputText} onChange={setInputText} onSend={handleSendMessage} disabled={conversationLoading || loading} />}
       </div>
+
+      {/* 2a. Live sheet split-view (desktop) / full-screen tab (mobile) */}
+      {hasLiveSheet && (!sheetHidden || mobileSheetTab === "sheet") && (
+        <LiveSheetSplitPanel
+          data={liveSheetState.data}
+          waiting={liveSheetState.waiting}
+          missionLive={activeLiveEntry?.missionLive ?? false}
+          reach={liveSheetState.reach}
+          setWindow={liveSheetState.setWindow}
+          excelName={activeLiveEntry?.excelName ?? null}
+          onDownload={activeLiveEntry?.onDownload ?? null}
+          fullScreen={sheetFullScreen}
+          onToggleFullScreen={() => setSheetFullScreen((v) => !v)}
+          onHide={() => { setSheetFullScreen(false); setSheetHidden(true); }}
+          mobileVisible={mobileSheetTab === "sheet"}
+        />
+      )}
 
       {/* 2b. The mission plan panel: a side panel on desktop (expand, collapse, pin); the bar above the composer and a bottom sheet on mobile */}
       {missionContent && (
@@ -1960,6 +2032,8 @@ export default function ChatWorkspacePage() {
           </section>
         </div>
       )}
+      </div>
     </div>
+    </LiveSheetHostContext.Provider>
   );
 }

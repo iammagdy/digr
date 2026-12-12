@@ -25,6 +25,7 @@ import { CARD_FAST_AFTER_ACTION_MS, HOLDING_LINE_AFTER_MS, cardPollDelayMs, hold
 import type { PlanEdits } from "@/lib/agentMission/planEdit";
 import { AskCard } from "@/components/mission/AskCard";
 import { LiveSheetPanel } from "@/components/mission/LiveSheetPanel";
+import { LiveSheetHostBridge, useLiveSheetHost } from "@/components/mission/LiveSheetHost";
 import { CountBadge, FoldRow, LiveLine, MoneyLine, RequestLine, Snippets, StepTrack, Tick, type Snippet } from "@/components/mission/cardParts";
 import { SUPPORT_URL } from "@/lib/constants";
 import type { AskCardView, AskEdit } from "@/lib/agentMission/stage2/askCard";
@@ -80,6 +81,7 @@ async function authHeaders(): Promise<Record<string, string>> {
 }
 
 export default function AgentMissionCard({ missionId, onEdit, onApproved, onSettled, onViewChange, stage2 = false, liveSheet = stage2 }: { missionId: string; onEdit?: (requestText: string) => void; onApproved?: () => void; /** The mission is over: the release and the charge are written, so the page refreshes the balance it shows. */ onSettled?: () => void; /** Called whenever a valid live view of the mission is received from the server. */ onViewChange?: (view: ApprovalCardView) => void; /** STAGE 2: the page shows the Stage 2 surfaces (the requests page only, owner decision 1); they still appear only when the server sends them (flags on). */ stage2?: boolean; /** LAUNCH ROUND: the page shows the LIVE SHEET (the requests page through `stage2`, and the conversation, where the customer asked); still only when the server says DIGER_STAGE2_LIVE_SHEET is on for the viewer. Nothing else of Stage 2 comes with it. */ liveSheet?: boolean }) {
+  const liveHost = useLiveSheetHost();
   const [askError, setAskError] = useState<string | null>(null);
   // STAGE 2 F-2: the last live data the live sheet reported (null until its first answer). The card reads it to show ONE progress counter on a phone; it is passed on only while the live sheet is shown.
   const [liveData, setLiveData] = useState<LiveData | null>(null);
@@ -374,11 +376,15 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   // DT-20261205-planning-resilience D: a live card that has had no good read for READ_SILENCE_MS says so (it clears at the first good read); an ended card never does
   const connectionLostAr = live && !ended && nowMs > 0 && readWatch.current.silent(nowMs) ? READ_SILENCE_AR : null;
   return <>{<AgentMissionCardBody connectionLostAr={connectionLostAr} onPreviewPaid={previewPaid} view={v} isGuest={Boolean(answer?.isGuest)} busy={busy} approvalDisabled={approvalDisabled} pendingAction={pendingAction} pendingText={pendingText} quietSinceMs={quietSinceMs} nowMs={nowMs} approved={approvedHere} error={error} reply={reply} onReply={setReply} onAct={act} onDownload={download} authoritative affordabilityBlocked={refreshPending || editingBlocked} proofPending={proofPending} editing={editing} onEditing={setEditing} methodology={answer?.methodology ?? null} onSettled={onSettled} askCard={stage2 ? answer?.askCard ?? null : null} onAskEdit={askEdit} askError={askError} live={showLive ? cardLive : null} onFreeShortRetry={freeShortPrefill} onRetry={typeof answer?.requestText === "string" && answer.requestText.trim() ? () => onEdit?.(answer.requestText as string) : undefined} />}{showLive ? (
+    liveHost ? (
+      <LiveSheetHostBridge missionId={missionId} missionLive={!ended} onData={setLiveData} rowsHint={v.savedSoFar} excelName={v.files.find((f) => f.kind === "xlsx")?.name ?? null} onDownload={download} />
+    ) : (
     // THE LIVE SHEET IS SHOWN WHILE THE DATA IS COLLECTED (owner, 16 Nov 2026: the customer watches the rows arrive in a sheet like the Excel file). The sheet has its own fold button (handoff
     // «Diger live sheet»); it stays mounted while folded so its numbers keep the same source as the card's counter
     <div className="mt-2 w-full min-w-0" data-testid="agent-live">
       <LiveSheetPanel missionId={missionId} enabled missionLive={!ended} onData={setLiveData} rowsHint={v.savedSoFar} />
     </div>
+    )
   ) : null}</>;
 }
 
