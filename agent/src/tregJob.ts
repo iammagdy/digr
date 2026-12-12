@@ -30,9 +30,14 @@ export interface JobRun {
   result: TregCallResult;
   /** The job's charge (USD) when it is known; null when it is not. Undefined when no job started (a refused submit: its own charge stands). */
   chargeUsd?: number | null;
+  /** DT-20261212-crawl4ai-usage-cost F1: where `chargeUsd` came from (trace only, never changes an amount). Undefined exactly when `chargeUsd` is. */
+  chargeSource?: JobChargeSource;
   failure?: JobFailure;
   polls: number;
 }
+
+/** usage = the finished job's own usage.cost; headers = the sum of every known charge header; unknown = chargeUsd is null. */
+export type JobChargeSource = "usage" | "headers" | "unknown";
 
 const realClock: JobClock = { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now: () => Date.now() };
 
@@ -66,14 +71,14 @@ export async function runTregJob(input: {
   const headerSum = (): number | null => (charges.every((c) => c.known) ? Number(charges.reduce((n, c) => n + (c.known ? c.usd : 0), 0).toFixed(9)) : null);
   const jobId = jobIdOf(submit.data, cfg);
   // the submit was taken (ok) but no job id can be read: a job may be running that can never be read; its cost is unknown
-  if (jobId === null) return { result: failed(submit, "job_id_missing", 502, "the source accepted the job but its job id could not be read"), chargeUsd: null, failure: "job_id_missing", polls: 0 };
+  if (jobId === null) return { result: failed(submit, "job_id_missing", 502, "the source accepted the job but its job id could not be read"), chargeUsd: null, chargeSource: "unknown", failure: "job_id_missing", polls: 0 };
 
   const intervalMs = Math.min(Math.max(cfg.interval ?? 2, 1), 30) * 1000;
   const success = new Set(cfg.status.success ?? []);
   const failure = new Set([...(cfg.status.failure ?? []), ...(cfg.status.billed_failure ?? [])]);
   let polls = 0;
   let last: TregCallResult = submit;
-  const timeout = (): JobRun => ({ result: { ...failed(last, "job_timeout", 504, "the job did not finish in time"), timedOut: true }, chargeUsd: null, failure: "job_timeout", polls });
+  const timeout = (): JobRun => ({ result: { ...failed(last, "job_timeout", 504, "the job did not finish in time"), timedOut: true }, chargeUsd: null, chargeSource: "unknown", failure: "job_timeout", polls });
 
   while (polls < JOB_MAX_POLLS) {
     if (deadline - clock.now() < JOB_MIN_POLL_WINDOW_MS) return timeout();
@@ -108,28 +113,35 @@ export async function runTregJob(input: {
     if (!poll.ok) {
       if (poll.timedOut === true || poll.httpStatus === 0 || poll.httpStatus >= 500 || poll.httpStatus === 429) continue;
       // the source refused to read this job (4xx): the job may still run and bill; its cost is unknown
-      return { result: failed(poll, "poll_refused", poll.httpStatus || 502, "the source refused to read the job"), chargeUsd: null, failure: "poll_refused", polls };
+      return { result: failed(poll, "poll_refused", poll.httpStatus || 502, "the source refused to read the job"), chargeUsd: null, chargeSource: "unknown", failure: "poll_refused", polls };
     }
     const body = poll.data;
     if (body === null || typeof body !== "object") continue;
     charges.push(classifyTregCharge(poll));
     const state = getPath(body, cfg.status.path);
-    const terminalCharge = (): number | null => usageUsdOf(body, cfg) ?? headerSum();
+    // F1: the amount is exactly `usageUsdOf(body, cfg) ?? headerSum()` as before; only its source is added
+    const terminal = (): { chargeUsd: number | null; chargeSource: JobChargeSource } => {
+      const usage = usageUsdOf(body, cfg);
+      if (usage !== null) return { chargeUsd: usage, chargeSource: "usage" };
+      const headers = headerSum();
+      return headers === null ? { chargeUsd: null, chargeSource: "unknown" } : { chargeUsd: headers, chargeSource: "headers" };
+    };
     if (failure.has(state as never)) {
-      return { result: failed(poll, "job_failed", 502, "the job failed at the source"), chargeUsd: terminalCharge(), failure: "job_failed", polls };
+      return { result: failed(poll, "job_failed", 502, "the job failed at the source"), ...terminal(), failure: "job_failed", polls };
     }
     if (!success.has(state as never)) continue;
     if (cfg.result.truncated_path && getPath(body, cfg.result.truncated_path) === true) {
-      return { result: failed(poll, "job_truncated", 502, "the job's pages did not fit one answer"), chargeUsd: terminalCharge(), failure: "job_truncated", polls };
+      return { result: failed(poll, "job_truncated", 502, "the job's pages did not fit one answer"), ...terminal(), failure: "job_truncated", polls };
     }
     const results = getPath(body, cfg.result.path);
     if (!Array.isArray(results)) {
-      return { result: failed(poll, "job_unusable", 502, "the finished job gave no readable results"), chargeUsd: terminalCharge(), failure: "job_unusable", polls };
+      return { result: failed(poll, "job_unusable", 502, "the finished job gave no readable results"), ...terminal(), failure: "job_unusable", polls };
     }
-    const chargeUsd = terminalCharge();
+    const { chargeUsd, chargeSource } = terminal();
     return {
       result: { ...poll, ok: true, httpStatus: 200, data: results, costMicro: chargeUsd === null ? 0 : Math.round(chargeUsd * 1_000_000), timedOut: false },
       chargeUsd,
+      chargeSource,
       polls,
     };
   }
