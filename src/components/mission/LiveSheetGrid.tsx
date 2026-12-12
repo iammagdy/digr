@@ -33,18 +33,18 @@ export const rowsFitBox = (clientHeight: number, realRows: number): boolean => H
 
 interface Col { h: string; kind: ColKind; w: number; grow: number }
 
-const COMPACT_GEO_RE = /^(الدولة|البلد|المدينة|المنطقة|Country|City|State|Region)$/i;
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const headerMinWidth = (h: string): number => (h ? Math.min(220, Math.ceil(h.length * 7.5) + 24) : 0);
 
-const colBaseWidth = (kind: ColKind, h: string): number => {
-  const base = COMPACT_GEO_RE.test(h.trim()) && kind === "short" ? 110 : COL_WIDTH[kind];
+const colBaseWidth = (kind: ColKind, h: string, maxLen: number): number => {
+  const base = kind === "short" ? clamp(Math.ceil(maxLen * 7.5) + 24, 96, COL_WIDTH.short) : COL_WIDTH[kind];
   return Math.max(base, headerMinWidth(h));
 };
 
-const colGrowWeight = (kind: ColKind, h: string): number => {
+const colGrowWeight = (kind: ColKind, maxLen: number): number => {
   if (kind === "long") return 3;
   if (kind === "link" || kind === "emptycol" || kind === "number" || kind === "date" || kind === "id") return 0;
-  if (COMPACT_GEO_RE.test(h.trim())) return 1;
+  if (kind === "short") return maxLen <= 14 ? 1 : 2;
   return 2;
 };
 
@@ -243,10 +243,26 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   };
   const jumpNew = () => { setFollowing(true); setNewCount(0); toBottom(true); };
 
+  let start = Math.max(0, first - 20);
+  let end = Math.min(R, first + effectiveVisibleRows + 20);
+  if (R <= 80) { start = 0; end = R; }
+
+  const colMaxLen = headers.map((h) => h.length);
+  for (let i = start; i < end; i++) {
+    const r = rows.rowAt(i);
+    if (!r) continue;
+    const cells = displayCellsOf(r, headers);
+    for (let j = 0; j < headers.length; j++) {
+      const c = cells[j];
+      if (c) colMaxLen[j] = Math.max(colMaxLen[j], cellTextOf(c).length);
+    }
+  }
+
   const kinds = rows.kinds;
   const cols: Col[] = headers.map((h, i) => {
     const kind = kinds[i] ?? "short";
-    return { h, kind, w: colBaseWidth(kind, h), grow: colGrowWeight(kind, h) };
+    const maxLen = colMaxLen[i] ?? h.length;
+    return { h, kind, w: colBaseWidth(kind, h, maxLen), grow: colGrowWeight(kind, maxLen) };
   });
   if (cols.length > 0 && cols.every((c) => c.grow === 0)) {
     for (const c of cols) c.grow = 1;
@@ -254,10 +270,6 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const skeletonCols: Col[] = SKELETON_WIDTHS.map((w, i) => ({ h: "", kind: "short", w, grow: i === 0 ? 2 : 1 }));
   const drawCols = cols.length > 0 ? cols : skeletonCols;
   const totalW = ROW_NUMBER_WIDTH + drawCols.reduce((a, c) => a + c.w, 0);
-
-  let start = Math.max(0, first - 20);
-  let end = Math.min(R, first + effectiveVisibleRows + 20);
-  if (R <= 80) { start = 0; end = R; }
   const t = Date.now();
   const title = liveTitleOf(rows);
   const line = statusLineOf({ status: data.status, failing: reach === "failing", shown: shownAll, pending: rows.pending, workLog: data.workLog, lastRowAt: rows.lastRowAt, sinceMs: rows.sinceMs, nowMs: t });

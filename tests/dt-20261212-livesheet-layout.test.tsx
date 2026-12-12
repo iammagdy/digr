@@ -143,10 +143,9 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
       },
     };
     const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
-    expect(html).toContain("min-width:698px;width:100%");
-    expect(html).toContain("flex:2 0 150px;min-width:150px");
+    expect(html).toContain("min-width:576px;width:100%");
     expect(html).toContain("flex:2 0 130px;min-width:130px");
-    expect(html).toContain("flex:1 0 110px;min-width:110px");
+    expect(html).toContain("flex:1 0 96px;min-width:96px");
     expect(html).toContain("width:114px;min-width:114px;flex:none");
   });
 
@@ -174,7 +173,7 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
     const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
     expect(html).toContain("flex:2 0 150px;min-width:150px");
     expect(html).toContain("flex:2 0 130px;min-width:130px");
-    expect(html).toContain("flex:1 0 110px;min-width:110px");
+    expect(html).toContain("flex:1 0 96px;min-width:96px");
     expect(html).toContain("width:152px;min-width:152px;flex:none");
     expect(html).toContain("width:114px;min-width:114px;flex:none");
   });
@@ -209,5 +208,38 @@ describe("DT-20261212-livesheet-layout-b: row 1 never opens under the sticky hea
     expect(src).toContain("if (rowsFit(el)) { el.scrollTop = 0; return; }");
     expect(src).toContain("if (following && !rowsFit(el))");
     expect(src).toContain("sticky top-0");
+  });
+});
+
+describe("O-825B-GUARD: short columns size from values, not header names", () => {
+  const makeSheet = async (header: string, values: string[]) => {
+    const base = await liveAnswer({ sheet: "comments", offset: 0, limit: values.length });
+    return {
+      ...base,
+      sheets: [{ stageKey: "leads", nameAr: "النتائج", total: values.length, shown: values.length, headers: [header] }],
+      window: {
+        stageKey: "leads",
+        offset: 0,
+        rows: values.map((v, i) => ({ id: `r${i}`, parentId: null, cells: [{ k: "text" as const, v }] })),
+      },
+    };
+  };
+
+  it("A & B: header «الدولة» and header «xyz» with short values produce the exact same width <= 120 and grow 1", async () => {
+    const a = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("الدولة", ["السعودية", "مصر"]), panelMode: true, fullHeight: true }));
+    const b = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("xyz", ["السعودية", "مصر"]), panelMode: true, fullHeight: true }));
+    const matchA = a.match(/flex:(\d+) 0 (\d+)px;min-width:(\d+)px/);
+    const matchB = b.match(/flex:(\d+) 0 (\d+)px;min-width:(\d+)px/);
+    expect(matchA).not.toBeNull();
+    expect(matchB).not.toBeNull();
+    expect(Number(matchA![1])).toBe(1);
+    expect(Number(matchA![2])).toBeLessThanOrEqual(120);
+    expect(matchA![0]).toBe(matchB![0]);
+  });
+
+  it("C: header «المدينة» with long values (~34 chars) uses normal short width (150) and grow 2", async () => {
+    const longVal = "المدينة المنورة - المنطقة المركزية";
+    const c = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("المدينة", [longVal]), panelMode: true, fullHeight: true }));
+    expect(c).toContain("flex:2 0 150px;min-width:150px");
   });
 });
