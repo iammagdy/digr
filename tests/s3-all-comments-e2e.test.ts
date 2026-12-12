@@ -3,6 +3,10 @@ import type { MemoryStore } from "../agent/src/memoryStore";
 import { REPLAY_USER } from "./helpers/agentReplay";
 import { runG4, vid, type World } from "./helpers/g4RepliesWorld";
 import { isRepliesStage } from "../src/lib/agentMission/replies";
+import { readFileSync } from "node:fs";
+import { approveMission } from "../src/lib/agentMission/lifecycle";
+import { ZERO_MATCH_REPLAN_AR } from "../src/lib/agentMission/zeroMatch";
+import { fakeMoneyClient } from "./helpers/agentMoney";
 
 /**
  * S3, THE OWNER'S RULE FOR SOCIAL REQUESTS IN THE NEW PIPELINE: «all comments» means every comment and every reply that exists on the chosen videos; the AI never filters, judges or excludes; it understands the request, builds the tool call and formats the file. The live
@@ -53,5 +57,15 @@ describe("the owner's request, end to end, in the new pipeline", () => {
     expect(result.stage_3_rows).toBe(18);
     const planned = r.plannedPlan.stages.reduce((n, s) => n + s.planned_rows, 0);
     expect(result.delivered).toBe(planned);
+  });
+  it("the stored #364 card as captured (videos judged 8 examined / 0 matching / 0 review) is refused at approval: plan_changed, no money call (DT-20261212 Bushehr zero-match gate; the replays above carry 2 matching)", async () => {
+    const stored = JSON.parse(readFileSync(new URL("./fixtures/stored-plans/45d293cc0983f923.json", import.meta.url), "utf8")) as { mission: { id: string; user_id: string; plan: { stages: Array<{ key: string; sample_matching?: number }> } } };
+    const plan = stored.mission.plan;
+    const videos = plan.stages.find((s) => s.key === "videos")!;
+    expect(videos.sample_matching).toBe(2);
+    videos.sample_matching = 0;
+    const money = fakeMoneyClient({ balance: 100_000 });
+    expect(await approveMission(money.client, { id: stored.mission.id, user_id: stored.mission.user_id, plan: plan as never })).toEqual({ ok: false, code: "plan_changed", messageAr: ZERO_MATCH_REPLAN_AR });
+    expect(money.calls).toEqual([]);
   });
 });

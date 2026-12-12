@@ -43,6 +43,7 @@ import { excludesGovernment } from "./government";
 import { isMediaCapability, keySaysMedia, rawMediaProof, requestedMedia, type MediaKind } from "./mediaProof";
 import { assumptionLinesShown, CHILD_RAW_FILTER_KINDS, defaultLanguageOf, filterVerdict, filterLabelAr, filterLineAr, findFilterFields, isEnabled, kindsPromisedBy, parseFilters, promiseIssues, resolveFilters, type StageFilter } from "./filters";
 import { conditionsOfRequest } from "./requestConditions";
+import { matchVerdictOf } from "./zeroMatch";
 
 /**
  * A mission PLAN: stages (a stage runs once per row of its parent stage), the rows each is expected to give, sample rows the agent really saw, and the calls that MEASURED the cost.
@@ -1041,7 +1042,8 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
           const { counts } = classifyRows(relevance, sampleRows);
           sampleExamined = counts.examined;
           sampleMatching = counts.match;
-          if (counts.match + counts.review === 0 && !lookup.noRelevance) issues.push(`${label}: none of the ${counts.examined} rows of the sample matches your relevance rule (${Object.entries(counts.excluded).map(([k, v]) => `${k}: ${v}`).join(", ")}); fix the rule, sample another source or another query, or finish with cannot_serve`);
+          // DT-20261212 Bushehr PR-1 (D-0574): a definite zero (rows examined, none matching, none to review) is refused in every mode, the test mode without relevance included: it can never be priced at the 0.02 floor
+          if (matchVerdictOf({ examined: counts.examined, matching: counts.match, review: counts.review }).kind === "definite_zero" || (counts.match + counts.review === 0 && !lookup.noRelevance)) issues.push(`${label}: none of the ${counts.examined} rows of the sample matches your relevance rule (${Object.entries(counts.excluded).map(([k, v]) => `${k}: ${v}`).join(", ")}); fix the rule, sample another source or another query, or finish with cannot_serve`);
           // the price rests on the cost per MATCHING row: matching rows count fully, uncertain ones (reviewed by the model, about half pass) count half
           yieldShare = Math.min(1, Math.max(0.02, (counts.match + 0.5 * counts.review) / counts.examined));
           reviewShare = counts.review / counts.examined;
@@ -1162,6 +1164,8 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
       // a sample that proves no media leaves the price as the topic share made it (the filter still keeps only proven items, and only what is delivered is charged)
       if (passing.length > 0 || !pricedFilters.every((f) => f.kind === "media")) {
         const after = classifyRows(relevance, passing).counts;
+        // DT-20261212 Bushehr PR-1 (D-0574): items pass the filters but none of them is on the subject (none matching, none to review): the run would deliver nothing, never priced at the 0.02 floor
+        if (passing.length > 0 && matchVerdictOf({ examined: yieldRows.length, matching: after.match, review: after.review }).kind === "definite_zero") issues.push(`${label}: none of the ${passing.length} items of your measured page that pass the stage's filters matches your relevance rule, so the run would deliver nothing; sample again with a query or a sort that reaches them, sample another source, or finish with cannot_serve`);
         sampleMatching = after.match;
         yieldShare = Math.min(1, Math.max(0.02, (after.match + 0.5 * after.review) / yieldRows.length));
         reviewShare = after.review / yieldRows.length;

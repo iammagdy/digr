@@ -8,6 +8,7 @@ import { CREDIT_LEDGER_TABLE } from "../supabase/ledger";
 import { effectiveJobPointsCap } from "../jobPointsCap";
 import { DEFAULT_MISSION_PRICING_SETTINGS } from "../missionPricing";
 import { planNeedsRequote } from "./catalogPriceGuard";
+import { storedPlanReplanReason, ZERO_MATCH_REPLAN_AR } from "./zeroMatch";
 import { countAr, itemNounOf } from "./itemNoun";
 import { EXPIRED_SOCIAL_PLAN_AR, isStaleSocialPlan } from "./staleSocialPlan";
 import { modelPlanningForTests } from "./testSeam";
@@ -246,7 +247,8 @@ async function readVerifiedWallet(client: any, userId: string): Promise<Verified
 
 function checkedPrice(plan: PricedPlan) {
   try {
-    if (planNeedsRequote(plan)) return null;
+    // DT-20261212 Bushehr PR-1 (D-0574): a stored stage whose sample showed nothing on the subject (0 matching, 0 to review) is never quoted again: the affordability read, the smaller offer and the approval all see «no price» (re-plan)
+    if (planNeedsRequote(plan) || storedPlanReplanReason(plan)) return null;
     const price = repriceStoredPlan(plan);
     return price.reservePoints === plan.price.reservePoints && price.unitPricePoints === plan.price.unitPricePoints
       && price.deliveredRows === plan.price.deliveredRows ? price : null;
@@ -366,6 +368,8 @@ export async function approveForCustomer(client: any, input: { id: string; userI
   if (hasAddonMarker(mission)) return bad(409, NOT_A_MISSION_AR);
   // DT-20261206-split-two-stage-baskets (D-0484): the shape fence FIRST, before any price, cap, wallet or top-up answer (a card that may not be held is never offered a top-up)
   if (isSplitBasket((mission.plan as PricedPlan | null)?.stages)) return bad(409, APPROVE_MESSAGES.plan_changed);
+  // DT-20261212 Bushehr PR-1 (D-0574): a card priced on a sample with nothing on the subject is refused before any price, cap, wallet or money call (nothing is held); the customer plans again
+  if (storedPlanReplanReason(mission.plan as PricedPlan | null)) return bad(409, ZERO_MATCH_REPLAN_AR);
   // PR B: a social plan the compiler did not build is refused BEFORE the reserve (nothing is held, no money function is called)
   if (!modelPlanningForTests() && isStaleSocialPlan(mission.plan)) return bad(410, EXPIRED_SOCIAL_PLAN_AR);
   const snapshot: ApprovalSnapshot = {
@@ -438,7 +442,7 @@ async function readYieldRows(client: any, missionId: string, plan: PricedPlan): 
 async function preparePlanEdit(client: any, missionId: string, plan: PricedPlan, edits: unknown): Promise<CustomerResult<{ edited: PricedPlan }>> {
   const rows = await readYieldRows(client, missionId, plan);
   const r = applyPlanEdits(plan, edits, { yieldRows: (s: PricedStage) => rows.get(s.key) ?? null });
-  if (!r.ok) return bad(400, r.errorAr);
+  if (!r.ok) return bad(r.code === "zero_match_replan" ? 409 : 400, r.errorAr);
   // capability_discovery_v1 plans only: the customer's edit is the one change of the stored parameters allowed before approval; the record of the approved scope follows it (no record: unchanged)
   const resealed = resealCapabilitySelection(r.plan);
   // D-0502 fix 4: a model-first ready card is sealed again before it is saved (neutral card, gap lines, conditions from the re-derived constraints); a card that still does not match its enforcement is not saved
