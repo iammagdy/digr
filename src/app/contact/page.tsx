@@ -5,6 +5,7 @@ import { createAdminClient, createServerSideClient } from "@/lib/supabase/server
 import { getAuthAccount } from "@/lib/server/authAccount";
 import { loadCustomerMission } from "@/lib/agentMission/customerActions";
 import { MISSION_TABLE } from "@/lib/agentMission/constants";
+import { ADDON_MARKER_COLUMN, hasAddonMarker } from "@/lib/agentMission/addonMarker";
 import { missionSupportMessageAr } from "@/lib/supportContact";
 
 export const metadata: Metadata = { title: "تواصل معنا", description: "اكتب لنا مشكلتك أو سؤالك وسنرد عليك على بريدك الإلكتروني." };
@@ -58,11 +59,11 @@ export default async function ContactPage({ searchParams }: { searchParams?: Pro
     try {
       const { data: dateRow } = await admin
         .from(MISSION_TABLE)
-        .select("created_at")
+        .select(`created_at,${ADDON_MARKER_COLUMN}`)
         .eq("id", missionId)
         .eq("user_id", user.id)
         .maybeSingle();
-      if (dateRow?.created_at) {
+      if (dateRow && !hasAddonMarker(dateRow) && dateRow.created_at) {
         const parsed = new Date(String(dateRow.created_at));
         if (!Number.isNaN(parsed.getTime())) {
           dateAr = parsed.toLocaleDateString("ar-EG", {
