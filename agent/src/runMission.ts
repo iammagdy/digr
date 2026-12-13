@@ -35,6 +35,7 @@ import type { StoredCustomerWords } from "../../src/lib/agentMission/customerWor
 import { assertOwned, ensureOwned, isOwnershipError } from "./ownership";
 import type { TrialRpcClient } from "../../src/lib/server/spendGate/trialGate";
 import { trialRefusalTextAr } from "../../src/lib/trialText";
+import { wellFormedDeep } from "../../src/lib/agentMission/wellFormed";
 import { compensateFreeRerun } from "../../src/lib/agentMission/freeRerun";
 import { customerPlanView, namesAreWritten, requestedRowsOf, withUnavailableParts, type PricedPlan } from "../../src/lib/agentMission/plan";
 import { topLevelFactsOf } from "../../src/lib/agentMission/repliesCard";
@@ -353,7 +354,7 @@ async function publishPlanReady(deps: RunnerDeps, mission: MissionRecord, patch:
     return;
   }
   assertOwned(deps.leaseLost, mission.id);
-  const r = await trialRpc(deps.trial.client, "trial_publish_plan_atomic", { p_mission_id: mission.id, p_patch: JSON.parse(JSON.stringify(patch)) });
+  const r = await trialRpc(deps.trial.client, "trial_publish_plan_atomic", { p_mission_id: mission.id, p_patch: JSON.parse(JSON.stringify(wellFormedDeep(patch))) });
   if (!r.ok) throw new Error("trial_publish_unavailable");
   const d = (r.data ?? {}) as { ok?: unknown; reason?: unknown; would_refuse?: unknown };
   if (d.ok === true) {

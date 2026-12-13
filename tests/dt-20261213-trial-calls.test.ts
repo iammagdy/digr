@@ -141,3 +141,18 @@ describe("test 5: a trial planning run reserves before every send and settles af
     expect(withTrialClients(deps, "msn_pay")).toBe(deps);
   });
 });
+
+describe("CR-G2-B3 P0-1: the trial publish gets well-formed text, like the production store", () => {
+  // the fake trial_publish_plan_atomic raises on a lone surrogate or a NUL, as the real jsonb parameter does (CR probe T12)
+  for (const mode of ["enforce", "shadow"] as const) {
+    it(`${mode}: provider rows with a lone surrogate and a NUL still reach plan_ready, in one publish, with no requeue`, async () => {
+      const r = await runTrialPlanning({ mode, rowText: "\ud83d\u0000 tail" });
+      expect(r.log).not.toContain("publish_rejected");
+      expect(r.mission.status, String(r.mission.summary_ar ?? r.mission.error ?? "")).toBe("plan_ready");
+      expect(r.of("trial_publish_plan_atomic")).toHaveLength(1);
+      const sent = JSON.stringify(r.of("trial_publish_plan_atomic")[0].args.p_patch);
+      expect(sent, "the provider text reached the patch, repaired").toContain("\ufffd tail");
+      expect(r.of("trial_settle_atomic")).toHaveLength(1);
+    });
+  }
+});

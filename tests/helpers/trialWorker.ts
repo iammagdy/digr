@@ -37,6 +37,16 @@ export interface TrialDbOptions {
   refuseFrom?: { n: number; reason: string };
   /** trial_publish_plan_atomic's answer when it does not write (e.g. {ok:false, trial:true, reason:'plans'}). Default: writes the patch, ok. */
   publish?: Record<string, unknown> | "error";
+  /** CR-G2-B3 P0-1: every provider row's title and publisher carry this text (e.g. a lone surrogate and a NUL, as provider text can). */
+  rowText?: string;
+}
+
+/** The real trial_publish_plan_atomic takes p_patch as jsonb: a lone surrogate («invalid input syntax for type json») or a NUL («unsupported Unicode escape sequence») makes it raise. */
+function illFormedJson(v: unknown): boolean {
+  if (typeof v === "string") return !v.isWellFormed() || v.includes("\u0000");
+  if (Array.isArray(v)) return v.some(illFormedJson);
+  if (v && typeof v === "object") return Object.entries(v).some(([k, x]) => illFormedJson(k) || illFormedJson(x));
+  return false;
 }
 
 export function trialWorld(o: TrialDbOptions = {}) {
@@ -73,6 +83,7 @@ export function trialWorld(o: TrialDbOptions = {}) {
         if (o.publish === "error") return err();
         if (o.publish) return ok(o.publish);
         const patch = args.p_patch as Record<string, unknown>;
+        if (illFormedJson(patch)) { log.push("publish_rejected"); return Promise.resolve({ data: null, error: { message: "invalid input syntax for type json" } }); }
         const id = String(args.p_mission_id);
         const m = store.missions.get(id)!;
         store.missions.set(id, { ...m, ...patch } as never);
@@ -148,7 +159,8 @@ export async function runTrialPlanning(o: TrialRunOptions = {}) {
   store.missions.set(m.id, m);
   const driverRuns: RunInput[] = [];
   const driver: ModelDriver = { run: async (input) => { driverRuns.push(input); w.log.push("driver_run"); return { llmCostUsd: 0, turns: 1, stop: "end" }; } };
-  const call = vi.fn(async () => { w.log.push("send:provider"); return tregResult({ items: rows, nextCursor: null }, 0.0001); });
+  const items = o.rowText === undefined ? rows : rows.map((r) => ({ ...r, title: `${r.title} ${o.rowText}`, publisher: `${r.publisher}${o.rowText}` }));
+  const call = vi.fn(async () => { w.log.push("send:provider"); return tregResult({ items, nextCursor: null }, 0.0001); });
   const ungatedPlanner = vi.fn(api.planner(api.inner));
   const notices: string[] = [];
   let spendGate: WorkerSpendGate | undefined;
