@@ -13,7 +13,7 @@
 INSERT INTO public.settings_private (key, value) VALUES
   ('signup_bonus_enabled', 'false'::jsonb),
   ('signup_bonus_points', '300'::jsonb),
-  ('signup_bonus_daily_cap', '200'::jsonb),
+  ('signup_bonus_daily_cap', '10'::jsonb),
   ('signup_bonus_from', to_jsonb(now()))
 ON CONFLICT (key) DO NOTHING;
 
@@ -51,15 +51,17 @@ CREATE TABLE IF NOT EXISTS public.signup_bonus_events (
   id bigserial PRIMARY KEY,
   user_id uuid NOT NULL,
   reason text NOT NULL CHECK (reason IN (
-    'grant_error', 'daily_cap', 'disabled', 'guest_or_internal', 'disposable_domain', 'email_key_used', 'paid_account'
+    'grant_error', 'daily_cap', 'daily_cap_warn', 'disabled', 'guest_or_internal', 'disposable_domain', 'email_key_used',
+    'paid_account'
   )),
   source text NOT NULL,
-  detail text,                              -- SQLSTATE only for grant_error; never an address or a name
+  detail text,                              -- SQLSTATE for grant_error, '<grants>/<cap>' for daily_cap_warn; never an address or a name
   created_at timestamptz NOT NULL DEFAULT now(),
   alerted_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS idx_signup_bonus_events_user ON public.signup_bonus_events (user_id, reason, created_at);
 CREATE INDEX IF NOT EXISTS idx_signup_bonus_events_pending ON public.signup_bonus_events (id) WHERE alerted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_signup_bonus_events_warn ON public.signup_bonus_events (created_at) WHERE reason = 'daily_cap_warn';
 
 CREATE TABLE IF NOT EXISTS public.disposable_email_domains (
   domain text PRIMARY KEY CHECK (domain = lower(btrim(domain)) AND domain <> '')
@@ -210,7 +212,7 @@ BEGIN
     IF v_points IS NULL OR v_points <= 0 OR v_points <> trunc(v_points) THEN
       RAISE EXCEPTION 'signup_bonus_points must be a positive integer' USING ERRCODE = '22023';
     END IF;
-    v_cap := coalesce(v_cap, 200);
+    v_cap := coalesce(v_cap, 10);
 
     v_ledger_id := 'signup_' || p_user_id::text;
     v_email := lower(btrim(coalesce(v_email, '')));
@@ -274,6 +276,18 @@ BEGIN
     INSERT INTO public.credit_ledger_kinds (ledger_id, kind, actor_id) VALUES (v_ledger_id, 'signup_bonus', NULL);
     INSERT INTO public.signup_bonus_claims (email_key, email_domain, user_id, ledger_id, granted, source)
     VALUES (v_key, v_domain, p_user_id, v_ledger_id, true, p_source);
+
+    -- (4) Early warning (D-0609): today's counted grants reached half the cap → ONE daily_cap_warn per UTC day, whoever
+    -- triggers it. Still under the daily lock (3), so two grants crossing the threshold at once write one row.
+    IF p_source <> 'backfill' AND v_used + 1 >= ceil(v_cap / 2.0) THEN
+      INSERT INTO public.signup_bonus_events (user_id, reason, source, detail)
+      SELECT p_user_id, 'daily_cap_warn', p_source, (v_used + 1)::text || '/' || v_cap::text
+      WHERE NOT EXISTS (
+        SELECT 1 FROM public.signup_bonus_events e
+        WHERE e.reason = 'daily_cap_warn'
+          AND e.created_at >= (date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc')
+      );
+    END IF;
 
     RETURN jsonb_build_object('granted', true, 'points', v_points);
   EXCEPTION WHEN OTHERS THEN
