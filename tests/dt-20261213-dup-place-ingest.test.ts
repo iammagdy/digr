@@ -154,6 +154,10 @@ const C1B = () => planOf([placeStage("places", 2)], [{ key: "places", topic: "ف
 const C1B_PAGE = [P("a", "مطعم مقهى الساحة", PHONE_N), P("b", "مطعم مقهى الساحة العليا", PHONE_N)];
 const C1C = () => planOf([placeStage("places", 2)], [{ key: "places", topic: "فروع ماما نورة", terms: ["Mama Noura Riyadh"] }]);
 const C1C_PAGE = [P("a", "ماما نورة", PHONE_N), P("b", "مطعم ماما نورة", PHONE_N)];
+/** Gate 2 r1 P0 (HoCR repro): the chain named ONLY in the step's topic (source null, as planner.ts accepts and stores it), both names with a category word. */
+const TOPIC_ONLY = () => planOf([placeStage("places", 2)], [{ key: "places", topic: "فروع مقهى الساحة", terms: [], source: null }]);
+/** The business named ONLY by the step's source (topic and phrases generic): the source alone keeps the branches. */
+const SOURCE_ONLY = () => planOf([placeStage("places", 2)], [{ key: "places", topic: "الفروع في الرياض", terms: ["branches Riyadh"], source: { kind: "name", value: "مقهى الساحة" } }]);
 
 describe("C1 acceptance: the guard is THIS stage's own step", () => {
   it("C1(a): the generic root merges its pair (c1, c3), the named root keeps both branches (b1, b2)", async () => {
@@ -163,6 +167,23 @@ describe("C1 acceptance: the guard is THIS stage's own step", () => {
   });
   it("C1(b): «مطعم مقهى الساحة» / «مطعم مقهى الساحة العليا» under «فروع مقهى الساحة», same full phone → 2", async () => {
     expect((await accept(C1B(), "places", [C1B_PAGE])).accepted).toEqual(["a", "b"]);
+  });
+  it("P0 topic-only: «فروع مقهى الساحة» in the topic, source null, no phrases → both branches kept (2)", async () => {
+    expect((await accept(TOPIC_ONLY(), "places", [C1B_PAGE])).accepted).toEqual(["a", "b"]);
+  });
+  it("source-only: generic topic and phrases, the step's source names «مقهى الساحة» → 2", async () => {
+    expect((await accept(SOURCE_ONLY(), "places", [C1B_PAGE])).accepted).toEqual(["a", "b"]);
+  });
+  it("P0 empty evidence: a keyed step with null topic, null source and no phrases (or only unreadable values) merges nothing (2)", async () => {
+    for (const step of [{ key: "places", topic: null, terms: [], source: null }, { key: "places", topic: "  ", terms: [" ", 7 as never], source: { kind: "url", value: "https://maps.example/x" } }]) {
+      const plan = planOf([placeStage("places", 2)], [step]);
+      expect(placeGuardOf(plan, "places")).toBeNull();
+      expect((await accept(plan, "places", [C1C_PAGE])).accepted).toEqual(["a", "b"]);
+    }
+  });
+  it("the live «10 restaurants» pair still merges: «ماما نورة» / «مطعم ماما نورة» under a generic restaurants step → 1", async () => {
+    const plan = planOf([placeStage("places", 10)], [{ key: "places", topic: "مطاعم", terms: ["مطاعم", "مطعم في الرياض"], source: null }]);
+    expect((await accept(plan, "places", [C1C_PAGE])).accepted).toEqual(["a"]);
   });
 });
 
@@ -253,6 +274,15 @@ describe("C1 delivery: workbook + done sheet + units + charge", () => {
     expect(r.sheet).toEqual({ places: ["a", "b"] });
     expect(r.workbook).toEqual([["مطعم مقهى الساحة", "مطعم مقهى الساحة العليا"]]);
     expect([r.delivered, r.mission.delivered_units, r.mission.charged_points]).toEqual([2, 2, charge(plan, 2)]);
+  });
+  it("P0 topic-only delivered: «مطعم مقهى الساحة» / «مطعم مقهى الساحة العليا», source null: 2 rows in the workbook and the done sheet, 2 units, one charge for 2", async () => {
+    const plan = TOPIC_ONLY();
+    const r = await deliver(plan, { places: [{ rows: C1B_PAGE, next: null }] }, "topic");
+    expect(r.mission.status).toBe("completed");
+    expect(r.sheet).toEqual({ places: ["a", "b"] });
+    expect(r.workbook).toEqual([["مطعم مقهى الساحة", "مطعم مقهى الساحة العليا"]]);
+    expect([r.delivered, r.mission.delivered_units, r.mission.charged_points]).toEqual([2, 2, charge(plan, 2)]);
+    expect(r.charges).toHaveLength(1);
   });
   it("C1(c) delivered: the bare pair under «فروع ماما نورة»: 2 rows, 2 units", async () => {
     const plan = C1C();

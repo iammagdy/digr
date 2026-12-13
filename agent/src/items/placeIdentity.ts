@@ -11,8 +11,9 @@ import { isPlaceListStage } from "../llmPlanner/placeColumns";
  * The rule, and nothing else (no word, category, chain or provider list):
  *  - the stage is a list of places by the EXISTING place classifier (`isPlaceListStage`), read on the plan's own stored data (endpoint, catalog capability, columns, sample rows): every other stage is untouched;
  *  - two rows are one business when they carry the SAME FULL international phone number (`+` and every digit; a local or unreadable number is no identity: never merged) AND the words of one name are all in the other;
- *  - GUARD (C1): the compiled LLM step of THIS stage (and only it) says what the customer asked for. The pair is kept as two rows when the smaller name is inside the step's topic or one of its own search phrases, or when the
- *    business the step names (its source) is inside both names (the customer asked for the branches of that business). No compiled step for the stage: no evidence, nothing is merged (doubt = keep both).
+ *  - GUARD (C1, Gate 2 r1 P0): the compiled LLM step of THIS stage (and only it) says what the customer asked for: its topic, its own search phrases and the business it names (its source, when not a link). The pair is
+ *    merged ONLY when that evidence is present and clearly does not name the shared business: no word of the shared name (the smaller one, all of whose words are in the other) is a word of the evidence. A chain named
+ *    anywhere in the step (topic only, source null, both names with a category word) keeps its branches. No compiled step, or a step with no readable topic, phrase or source: no evidence, nothing is merged (doubt = keep).
  */
 
 type Stage = PricedPlan["stages"][number];
@@ -65,10 +66,10 @@ export function placeIdentityOf(row: Row, stage: Pick<Stage, "columns" | "sample
 }
 
 export interface PlaceGuard {
-  /** The step's topic and its own search phrases: a name inside one of them was asked for by name. */
-  phrases: ReadonlyArray<ReadonlySet<string>>;
-  /** The business the step names (its source, when it is not a link): its branches are what the customer asked for. */
-  entities: ReadonlyArray<ReadonlySet<string>>;
+  /** The words of the step's topic and of its own search phrases (what the customer asked for, as the model wrote it). */
+  asked: ReadonlySet<string>;
+  /** The words of the business the step names (its source, when it is not a link). */
+  named: ReadonlySet<string>;
 }
 
 /** The compiled LLM step of THIS stage (C1): never another root's step, never the global understanding. */
@@ -78,14 +79,22 @@ export function llmStepOf(plan: Pick<PricedPlan, "compiled">, stageKey: string):
   return steps.find((s) => s && s.key === stageKey) ?? null;
 }
 
-/** The guard of one stage, from its own compiled step. Null when the plan holds no such step: then nothing is merged. */
+const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** The guard of one stage, from its own compiled step. Null (nothing is merged) when the plan holds no such step or the step has no readable topic, search phrase or named business. */
 export function placeGuardOf(plan: Pick<PricedPlan, "compiled">, stageKey: string): PlaceGuard | null {
   const step = llmStepOf(plan, stageKey);
   if (!step) return null;
-  const phrases = [step.topic, ...(Array.isArray(step.terms) ? step.terms : [])].map(wordsOf).filter((w) => w.size > 0);
-  const named = step.source && step.source.kind !== "url" && !/^https?:\/\//i.test(String(step.source.value ?? "").trim()) ? wordsOf(step.source.value) : new Set<string>();
-  return { phrases, entities: named.size > 0 ? [named] : [] };
+  const asked = new Set([textOf(step.topic), ...(Array.isArray(step.terms) ? step.terms.map(textOf) : [])].flatMap((t) => [...wordsOf(t)]));
+  const source = step.source && typeof step.source === "object" && step.source.kind !== "url" ? textOf(step.source.value).trim() : "";
+  const named = source && !/^https?:\/\//i.test(source) ? wordsOf(source) : new Set<string>();
+  return asked.size > 0 || named.size > 0 ? { asked, named } : null;
 }
+
+const shares = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+  for (const w of a) if (b.has(w)) return true;
+  return false;
+};
 
 /** THE ACCEPTED PLACES OF ONE STAGE: only rows that were finally accepted are added, so a rejected listing never hides a later valid one. */
 export class AcceptedPlaces {
@@ -96,13 +105,13 @@ export class AcceptedPlaces {
     list.push(id);
     this.byPhone.set(id.phone, list);
   }
-  /** The same business as a place accepted before (same full phone, one name inside the other) and nothing of this stage's step asks for both. */
+  /** The same business as a place accepted before (same full phone, one name inside the other) and this stage's step clearly does not name it (no word of the shared name in the step's evidence). */
   isDuplicate(id: PlaceIdentity): boolean {
     for (const e of this.byPhone.get(id.phone) ?? []) {
       const [small, big] = e.core.size <= id.core.size ? [e.core, id.core] : [id.core, e.core];
       if (small.size === 0 || !within(small, big)) continue;
-      if (this.guard.phrases.some((p) => within(small, p))) continue;
-      if (this.guard.entities.some((n) => within(n, e.core) && within(n, id.core))) continue;
+      // the step names the shared business (or may): its branches are what was asked for, keep both
+      if (shares(small, this.guard.asked) || shares(small, this.guard.named)) continue;
       return true;
     }
     return false;
