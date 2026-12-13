@@ -2,6 +2,7 @@
 
 import { formatAr } from "@/lib/arabicDigits";
 import { LIVE_PROGRESS_LABEL_AR, counterPartsAr, type LiveTone, type StatusLine } from "@/lib/agentMission/stage2/liveSheetView";
+import type { HiddenEdges } from "@/lib/agentMission/stage2/liveSheetFit";
 
 /**
  * THE SMALL PARTS THE DESKTOP SHEET AND THE PHONE CARD SHARE (handoff «Diger live sheet»): the live dot, the counter, the progress bar and the status line. Pure drawing.
@@ -44,6 +45,30 @@ export function LiveStatusLine({ line, wrap = false }: { line: StatusLine; wrap?
       <span className={`min-w-0 flex-1 ${wrap ? "" : "truncate"}`} data-testid="live-status-text">{line.textAr}{wrap && line.agoAr ? <span className="text-fnt"> · {line.agoAr === "الآن" ? "آخر إضافة الآن" : line.agoAr}</span> : null}</span>
       {!wrap && line.agoAr ? <span className="shrink-0 text-fnt">{line.agoAr}</span> : null}
     </p>
+  );
+}
+
+/** The overflow cue's two buttons (a mouse has no sideways wheel): reach the columns the panel is too narrow for, and come back. */
+export const LIVE_COLS_MORE_AR = "أعمدة أكثر";
+export const LIVE_COLS_BACK_AR = "الأعمدة السابقة";
+export interface GridEdges extends HiddenEdges { sbw: number; sbh: number }
+export const NO_EDGES: GridEdges = { left: false, right: false, sbw: 0, sbh: 0 };
+
+/** THE OVERFLOW CUE, the fade: while columns wait at the grid's left edge, a soft fade there says «there is more» (it also softens a column cut by the edge). It never takes a click. Nothing when everything fits. */
+export function LiveSheetEdgeFade({ edges }: { edges: GridEdges }) {
+  if (!edges.left) return null;
+  return <div aria-hidden="true" data-testid="live-cols-fade" className="pointer-events-none absolute z-[5] w-9" style={{ left: edges.sbw, top: 0, bottom: edges.sbh, background: "linear-gradient(to right, color-mix(in oklab, var(--sf) 94%, transparent), transparent)" }} />;
+}
+
+/** THE OVERFLOW CUE, the buttons: in the grid's footer, only while the grid hides columns on some side; the one that has nowhere to go is disabled. Nothing when everything fits. */
+export function LiveSheetColsNav({ edges, onMore, onBack }: { edges: GridEdges; onMore: () => void; onBack: () => void }) {
+  if (!edges.left && !edges.right) return null;
+  const btn = "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-sf p-0 text-[18px] font-medium leading-none text-ink enabled:border-ink2/40 enabled:hover:bg-sf2 disabled:border-ln disabled:opacity-30";
+  return (
+    <div className="flex shrink-0 flex-row-reverse items-center gap-1.5 py-1 pe-2" data-testid="live-cols-nav">
+      <button type="button" onClick={onMore} disabled={!edges.left} aria-label={LIVE_COLS_MORE_AR} title={LIVE_COLS_MORE_AR} data-testid="live-cols-more" className={btn}>‹</button>
+      <button type="button" onClick={onBack} disabled={!edges.right} aria-label={LIVE_COLS_BACK_AR} title={LIVE_COLS_BACK_AR} data-testid="live-cols-back" className={btn}>›</button>
+    </div>
   );
 }
 
