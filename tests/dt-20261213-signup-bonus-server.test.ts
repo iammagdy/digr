@@ -132,6 +132,8 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
     db = createScratchDb();
     state.db = db;
     db.sql(`UPDATE public.settings_private SET value = 'true'::jsonb WHERE key = 'signup_bonus_enabled'`);
+    // A high cap so the D-0609 early warning (half the cap) only appears in the test that asks for it.
+    db.sql(`UPDATE public.settings_private SET value = '100000'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
     db.sql(`CREATE SEQUENCE public.${FAULT}_seq; CREATE TABLE public.${FAULT}_arm (at bigint NOT NULL)`);
     db.sql(`CREATE OR REPLACE FUNCTION public.${FAULT}() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
@@ -316,7 +318,45 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
       expect(state.sent).toHaveLength(1);
       expect(db.sql(`select count(*) from signup_bonus_events where reason = 'daily_cap' and alerted_at is null`)).toBe("0");
     } finally {
-      db.sql(`UPDATE public.settings_private SET value = '200'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
+      db.sql(`UPDATE public.settings_private SET value = '100000'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
+    }
+  }, 60000);
+
+  it("D-0609 early warning: today's grants reach half the cap → ONE admin e-mail with the count, never repeated the same day", async () => {
+    await cron(); // earlier cases' pending retries and alerts first, so only this case's e-mails are counted below
+    state.sent.length = 0;
+    const usedToday = Number(db.sql(`select count(*) from signup_bonus_claims where granted and source <> 'backfill'
+      and created_at >= (date_trunc('day', now() at time zone 'utc') at time zone 'utc')`));
+    const cap = 2 * (usedToday + 2);
+    db.sql(`UPDATE public.settings_private SET value = '${cap}'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
+    try {
+      const a = confirmedUser("route.warn.a@example.com");
+      sessionAs(a, "route.warn.a@example.com");
+      await post();
+      expect(grantRows(a)).toBe(1);
+      await cron();
+      expect(state.sent).toHaveLength(0);
+      const b = confirmedUser("route.warn.b@example.com");
+      sessionAs(b, "route.warn.b@example.com");
+      await post();
+      expect(grantRows(b)).toBe(1);
+      expect(events(b, "daily_cap_warn")).toBe(1);
+      await cron();
+      expect(state.sent).toHaveLength(1);
+      expect(state.sent[0]).toMatchObject({ template: "job-update", to: "ops-alerts@example.test" });
+      expect(state.sent[0].vars.Subject).toContain("نصف الحد اليومي");
+      expect(state.sent[0].vars.Lead).toContain("نصف الحد اليومي");
+      expect(JSON.stringify(state.sent[0].vars)).not.toContain("route.warn");
+      const c = confirmedUser("route.warn.c@example.com");
+      sessionAs(c, "route.warn.c@example.com");
+      await post();
+      expect(grantRows(c)).toBe(1);
+      expect(events(c, "daily_cap_warn")).toBe(0);
+      await cron();
+      expect(state.sent).toHaveLength(1);
+      expect(db.sql(`select count(*) from signup_bonus_events where reason = 'daily_cap_warn' and alerted_at is null`)).toBe("0");
+    } finally {
+      db.sql(`UPDATE public.settings_private SET value = '100000'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
     }
   }, 60000);
 
