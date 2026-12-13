@@ -19,27 +19,39 @@ import { LiveSheetGrid } from "./LiveSheetGrid";
  *   - an ask failed: the rows stay, the status line says it reconnects.
  */
 export const LIVE_SHEET_BREAKPOINT = 560;
+
+/** THE VIEW'S MODE: the narrower of the panel and the screen decides, so a layout that lets the panel grow past a phone screen can never draw the wide grid there. null: not measurable (hidden). */
+export function liveSheetModeOf(panelW: number, viewportW: number): "desktop" | "phone" | null {
+  if (!(panelW > 0)) return null;
+  const w = viewportW > 0 ? Math.min(panelW, viewportW) : panelW;
+  return w >= LIVE_SHEET_BREAKPOINT ? "desktop" : "phone";
+}
+
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** What the sheet shows before the worker's first snapshot (the route said «waiting»): no sheet, no row, no number. */
 export const LIVE_EMPTY_DATA: LiveData = { changed: true, cursor: "", status: "running", delivered: 0, promised: null, counterAr: "", workLog: [], sheets: [], window: { stageKey: "", offset: 0, rows: [] }, truncated: false, retryAfterMs: null };
 
-export function LiveSheetView({ data, onWindow, reach = "ok", onShown, panelMode = false, fullHeight = false, maxCards }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: LiveReach; onShown?: (delivered: number) => void; panelMode?: boolean; fullHeight?: boolean; maxCards?: number }) {
+export function LiveSheetView({ data, onWindow, reach = "ok", onShown, panelMode = false, fullHeight = false, maxCards, missionId }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: LiveReach; onShown?: (delivered: number) => void; panelMode?: boolean; fullHeight?: boolean; maxCards?: number; missionId?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"desktop" | "phone">("desktop");
   useIsoLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
-    const measure = () => { const w = el.clientWidth; if (w > 0) setMode(w >= LIVE_SHEET_BREAKPOINT ? "desktop" : "phone"); };
+    const measure = () => { const m = liveSheetModeOf(el.clientWidth, typeof document === "undefined" ? 0 : document.documentElement.clientWidth); if (m) setMode(m); };
     measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
+    window.addEventListener("resize", measure);
+    if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", measure);
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   }, []);
   return (
     <div ref={ref} className={`w-full min-w-0 ${fullHeight ? "flex min-h-0 flex-1 flex-col" : ""}`} data-testid="live-sheet" data-status={data.status} data-mode={mode}>
-      {mode === "desktop" ? <LiveSheetGrid data={data} onWindow={onWindow} reach={reach} onShown={onShown} panelMode={panelMode} fullHeight={fullHeight} /> : <LiveSheetCards data={data} onWindow={onWindow} reach={reach} onShown={onShown} panelMode={panelMode} fullHeight={fullHeight} maxCards={maxCards} />}
+      {mode === "desktop" ? <LiveSheetGrid data={data} onWindow={onWindow} reach={reach} onShown={onShown} panelMode={panelMode} fullHeight={fullHeight} missionId={missionId} /> : <LiveSheetCards data={data} onWindow={onWindow} reach={reach} onShown={onShown} panelMode={panelMode} fullHeight={fullHeight} maxCards={maxCards} />}
     </div>
   );
 }
@@ -67,7 +79,7 @@ export function LiveSheetPanel({ missionId, enabled, missionLive, onData, rowsHi
   if (!enabled) return null;
   const view = data ?? (waiting && missionLive !== false ? LIVE_EMPTY_DATA : null);
   if (!view) return null;
-  return <LiveSheetView data={view} onWindow={setWindow} reach={reach} />;
+  return <LiveSheetView data={view} onWindow={setWindow} reach={reach} missionId={missionId} />;
 }
 
 export default LiveSheetPanel;

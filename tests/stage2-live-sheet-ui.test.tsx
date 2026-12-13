@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { liveAnswer } from "./helpers/stage2Live";
 import { LiveSheetCards } from "../src/components/mission/LiveSheetCards";
-import { LIVE_EMPTY_DATA, LIVE_SHEET_BREAKPOINT, LiveSheetView } from "../src/components/mission/LiveSheetPanel";
+import { LIVE_EMPTY_DATA, LIVE_SHEET_BREAKPOINT, LiveSheetView, liveSheetModeOf } from "../src/components/mission/LiveSheetPanel";
 import { LIVE_PHONE_EMPTY_AR, LIVE_SHEETS_LABEL_AR, cellTextOf } from "../src/lib/agentMission/stage2/liveSheetView";
 
 /**
@@ -61,7 +62,7 @@ describe("one view, the right drawing for its width", () => {
     expect(html).toContain('data-mode="desktop"');
     expect(html).toContain('data-testid="live-grid"');
     const panel = readFileSync("src/components/mission/LiveSheetPanel.tsx", "utf8");
-    expect(panel).toContain('setMode(w >= LIVE_SHEET_BREAKPOINT ? "desktop" : "phone")');
+    expect(panel).toContain('return w >= LIVE_SHEET_BREAKPOINT ? "desktop" : "phone"');
     expect(panel).toContain("new ResizeObserver(measure)");
   });
   it("in the conversation and on the requests page, only when the mission answer says the flag is on", () => {
@@ -72,5 +73,41 @@ describe("one view, the right drawing for its width", () => {
     expect(route).toContain('const liveSheet = await stage2FlagForMission(client, "DIGER_STAGE2_LIVE_SHEET", id);');
     expect(readFileSync("src/app/dashboard/requests/[id]/page.tsx", "utf8")).toContain("<AgentMissionCard missionId={missionId} stage2 />");
     expect(readFileSync("src/app/dashboard/chat/page.tsx", "utf8")).toContain("liveSheet={lastMissionMessageIds(messages).has(m.id)}");
+  });
+});
+
+describe("DT-20261213-sheet-next PR-2: liveSheetModeOf", () => {
+  it("picks the narrower of panel and viewport, never forcing desktop grid on a phone screen", () => {
+    expect(liveSheetModeOf(390, 390)).toBe("phone");
+    expect(liveSheetModeOf(700, 390)).toBe("phone");
+    expect(liveSheetModeOf(720, 1440)).toBe("desktop");
+    expect(liveSheetModeOf(640, 1280)).toBe("desktop");
+    expect(liveSheetModeOf(559, 1440)).toBe("phone");
+    expect(liveSheetModeOf(560, 1440)).toBe("desktop");
+    expect(liveSheetModeOf(0, 390)).toBeNull();
+    expect(liveSheetModeOf(-1, 390)).toBeNull();
+    expect(liveSheetModeOf(800, 0)).toBe("desktop");
+    expect(liveSheetModeOf(500, 0)).toBe("phone");
+  });
+});
+
+describe("DT-20261213-sheet-next PR-2: SSR & source pins", () => {
+  it("renders data-mode=\"desktop\" on SSR without document and does not throw", async () => {
+    const data = await liveAnswer({ sheet: "places", offset: 0, limit: 10 });
+    const html = renderToStaticMarkup(createElement(LiveSheetView, { data, panelMode: true, fullHeight: true }));
+    expect(html).toContain('data-mode="desktop"');
+  });
+
+  it("wires liveSheetModeOf, resize listener, min-w-0 wrapper, and missionId pass-through", () => {
+    const panelSrc = readFileSync(resolve(process.cwd(), "src/components/mission/LiveSheetPanel.tsx"), "utf8");
+    const hostSrc = readFileSync(resolve(process.cwd(), "src/components/mission/LiveSheetHost.tsx"), "utf8");
+
+    expect(panelSrc).toContain("liveSheetModeOf(el.clientWidth");
+    expect(panelSrc).toContain('addEventListener("resize", measure)');
+    expect(panelSrc).toContain('removeEventListener("resize", measure)');
+    expect(panelSrc.match(/missionId=\{missionId\}/g)?.length ?? 0).toBe(2);
+
+    expect(hostSrc).toContain("min-h-0 min-w-0 flex-1 flex-col");
+    expect(hostSrc).toContain("missionId={missionId}");
   });
 });
