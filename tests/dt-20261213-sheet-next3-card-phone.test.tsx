@@ -160,3 +160,37 @@ describe("PR-7 listener-path pins on LiveSheetPanel.tsx (#837 Code Reviewer P2: 
     expect(src.split('window.addEventListener("resize", measure)').length - 1).toBe(1);
   });
 });
+
+describe("PR-7 card phone: G8 pin (the card opens the row, the number only dials) and the 44px target", () => {
+  // no DOM environment is installed (no jsdom / testing-library), so a literal click cannot run: the event wiring is pinned on the card's own JSX and its rendered markup
+  const src = readFileSync(resolve(process.cwd(), "src/components/mission/LiveSheetCards.tsx"), "utf8");
+  const start = src.indexOf("return lines.phone ? (");
+  const end = src.indexOf(") : (", start);
+  const block = src.slice(start, end);
+  it("G8: the phone card is a div with NO handler, ONE open-row button, and a sibling anchor with NO handler", () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const openTag = block.slice(0, block.indexOf(">") + 1);
+    expect(openTag).toContain('role="listitem"');
+    expect(openTag).not.toContain("onClick");
+    expect(block.match(/onClick=/g)?.length ?? 0).toBe(1);
+    const btn = block.slice(block.indexOf("<button"), block.indexOf("</button>") + 9);
+    expect(btn).toContain("onClick={() => setDetail(i)}");
+    const anchor = block.slice(block.indexOf("<a "), block.indexOf("</a>") + 4);
+    expect(anchor).not.toContain("onClick");
+    expect(anchor).toContain("href={lines.phone.href}");
+    expect(block.indexOf("</button>")).toBeLessThan(block.indexOf("<a "));
+  });
+  it("G8: rendered, each phone card holds exactly one button and its anchor is outside it", async () => {
+    const html = await render(HEADERS, ROWS);
+    expect((html.match(/<button/g) ?? []).length).toBe(3);
+    expect((html.match(/<a href="tel:/g) ?? []).length).toBe(3);
+    for (const block of html.match(/<button[\s\S]*?<\/button>/g) ?? []) expect(block).not.toContain("<a ");
+  });
+  it("the phone anchor is a 44px touch target (audit-phase4-mobile), not 32px", () => {
+    const anchor = block.slice(block.indexOf("<a "), block.indexOf("</a>") + 4);
+    expect(anchor).toContain("min-h-[44px]");
+    expect(anchor).not.toContain("min-h-[32px]");
+  });
+});
+

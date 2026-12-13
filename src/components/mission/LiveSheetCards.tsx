@@ -149,7 +149,7 @@ export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown, p
           return lines.phone ? (
             <div key={r.id} role="listitem" data-testid="live-card" data-fresh={fresh ? "true" : undefined} className={`flex w-full flex-col border-b border-ln bg-sf last:border-b-0 ${fresh ? "ls-phone-in" : ""}`} style={edge}>
               <button type="button" onClick={() => setDetail(i)} className="flex w-full flex-col gap-1 bg-transparent px-4 pb-1.5 pt-[11px] text-right">{body}</button>
-              <a href={lines.phone.href} dir="ltr" data-testid="live-card-phone" className="mx-4 mb-2.5 inline-flex min-h-[32px] w-fit items-center self-start whitespace-nowrap text-[13px] font-semibold text-ac no-underline [font-variant-numeric:tabular-nums]">{lines.phone.text}</a>
+              <a href={lines.phone.href} dir="ltr" data-testid="live-card-phone" className="mx-4 mb-2.5 inline-flex min-h-[44px] w-fit items-center self-start whitespace-nowrap text-[13px] font-semibold text-ac no-underline [font-variant-numeric:tabular-nums]">{lines.phone.text}</a>
             </div>
           ) : (
             <button key={r.id} type="button" role="listitem" onClick={() => setDetail(i)} data-testid="live-card" data-fresh={fresh ? "true" : undefined} className={`flex w-full flex-col gap-1 border-b border-ln bg-sf px-4 last:border-b-0 py-[11px] text-right ${fresh ? "ls-phone-in" : ""}`} style={edge}>{body}</button>
