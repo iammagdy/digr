@@ -9,7 +9,7 @@ import {
   LIVE_OPEN_LINK_AR, LIVE_PREV_ROW_AR, LIVE_ROW_NUMBER_LABEL_AR, LIVE_SHEETS_LABEL_AR, ROW_HEIGHT, ROW_NUMBER_WIDTH, VISIBLE_ROWS, cellTextOf, displayCellsOf, showSheetAr, statusLineOf, type ColKind,
 } from "@/lib/agentMission/stage2/liveSheetView";
 import { useLiveRows, useNow, type LiveRows } from "@/hooks/useLiveRows";
-import { colFloorWidth, nextMaxLens, type MaxLensMemo } from "@/lib/agentMission/stage2/liveSheetFit";
+import { colFloorWidth, isPhoneColumn, nextMaxLens, type MaxLensMemo } from "@/lib/agentMission/stage2/liveSheetFit";
 import { LiveSheetBar, LiveSheetCounter, LiveSheetDot, LiveStatusLine } from "./LiveSheetParts";
 
 /**
@@ -32,24 +32,25 @@ export const liveTitleOf = (rows: Pick<LiveRows, "doneShown">): string => (rows.
 /** true while every real row (plus the header) fits the box: then "the bottom" is the top, so row 1 never hides under the sticky header */
 export const rowsFitBox = (clientHeight: number, realRows: number): boolean => HEADER_HEIGHT + realRows * ROW_HEIGHT <= clientHeight;
 
-interface Col { h: string; kind: ColKind; w: number; grow: number }
+interface Col { h: string; kind: ColKind; w: number; grow: number; phone?: boolean }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const headerMinWidth = (h: string): number => (h ? Math.min(220, Math.ceil(h.length * 7.5) + 24) : 0);
 
-const colBaseWidth = (kind: ColKind, h: string, maxLen: number): number => {
+const colBaseWidth = (kind: ColKind, h: string, maxLen: number, phone = false): number => {
+  if (phone) return Math.max(COL_WIDTH[kind], Math.ceil(maxLen * 7.5) + 24, headerMinWidth(h));
   const base = kind === "short" ? clamp(Math.ceil(maxLen * 7.5) + 24, 96, COL_WIDTH.short) : COL_WIDTH[kind];
   return Math.max(base, headerMinWidth(h));
 };
 
-const colGrowWeight = (kind: ColKind, maxLen: number): number => {
+const colGrowWeight = (kind: ColKind, maxLen: number, phone = false): number => {
   if (kind === "long") return 3;
-  if (kind === "link" || kind === "emptycol" || kind === "number" || kind === "date" || kind === "id") return 0;
+  if (phone || kind === "link" || kind === "emptycol" || kind === "number" || kind === "date" || kind === "id") return 0;
   if (kind === "short") return maxLen <= 14 ? 1 : 2;
   return 2;
 };
 
-const colFloor = (col: Col): number => colFloorWidth(col.kind, col.h, col.w);
+const colFloor = (col: Col): number => colFloorWidth(col.kind, col.h, col.w, col.phone);
 const colStyle = (col: Col): CSSProperties => {
   const floor = colFloor(col);
   if (col.grow > 0) return { flex: `${col.grow} 1 ${col.w}px`, minWidth: floor };
@@ -253,13 +254,18 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   if (R <= 80) { start = 0; end = R; }
 
   const colMaxLen = headers.map((h) => h.length);
+  const colValues: string[][] = headers.map(() => []);
   for (let i = start; i < end; i++) {
     const r = rows.rowAt(i);
     if (!r) continue;
     const cells = displayCellsOf(r, headers);
     for (let j = 0; j < headers.length; j++) {
       const c = cells[j];
-      if (c) colMaxLen[j] = Math.max(colMaxLen[j], cellTextOf(c).length);
+      if (c) {
+        const txt = cellTextOf(c);
+        colMaxLen[j] = Math.max(colMaxLen[j], txt.length);
+        colValues[j].push(txt);
+      }
     }
   }
 
@@ -271,7 +277,8 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const cols: Col[] = headers.map((h, i) => {
     const kind = kinds[i] ?? "short";
     const maxLen = stableMaxLen[i] ?? h.length;
-    return { h, kind, w: colBaseWidth(kind, h, maxLen), grow: colGrowWeight(kind, maxLen) };
+    const phone = (kind === "latin" || kind === "short") && isPhoneColumn(colValues[i]);
+    return { h, kind, w: colBaseWidth(kind, h, maxLen, phone), grow: colGrowWeight(kind, maxLen, phone), phone };
   });
   if (cols.length > 0 && cols.every((c) => c.grow === 0)) {
     for (const c of cols) c.grow = 1;

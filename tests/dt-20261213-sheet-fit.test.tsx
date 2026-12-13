@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { LiveCell } from "../src/lib/agentMission/stage2/liveSheet";
-import { colFloorWidth, headerFloorWidth, KIND_FLOOR, nextMaxLens } from "../src/lib/agentMission/stage2/liveSheetFit";
+import { colFloorWidth, headerFloorWidth, isPhoneColumn, isPhoneValue, KIND_FLOOR, nextMaxLens } from "../src/lib/agentMission/stage2/liveSheetFit";
 import { LiveSheetGrid } from "../src/components/mission/LiveSheetGrid";
 import { liveAnswer } from "./helpers/stage2Live";
 
@@ -29,11 +29,12 @@ describe("DT-20261213-sheet-fit: grid fits 1280/1440 and never shrinks mid-run",
       { k: "text", v: "r1" },
     ];
     const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await mk(headers, cells), panelMode: true, fullHeight: true }));
-    expect(html).toContain("min-width:783px;width:100%");
+    expect(html).toContain("min-width:769px;width:100%");
     const minW = Number(html.match(/min-width:(\d+)px;width:100%/)![1]);
     expect(minW).toBeLessThanOrEqual(805);
     expect(minW).toBeLessThanOrEqual(945);
-    expect(html).toContain("flex:3 1 300px;min-width:140px");
+    expect(html).toContain("flex:3 1 300px;min-width:120px");
+    expect(html).toContain("width:130px;min-width:130px;flex:none");
     expect(html).toContain("width:84px;min-width:84px;flex:none");
 
     // COUNTER: 11 columns of kind short with 9-letter headers -> inner min-width > 945, each >= headerFloorWidth(header)
@@ -98,5 +99,44 @@ describe("DT-20261213-sheet-fit: grid fits 1280/1440 and never shrinks mid-run",
     expect(src).toContain("nextMaxLens(maxLensMemo.current");
     expect(src).toContain("missionId");
     expect(src).toContain("colFloor(c)");
+  });
+
+  it("6. PHONE-NEVER-SHRINKS (O-830-FIX): both +966501234501 and +966 11 202 7000 keep floor === base, fit <= 805, and address shrinks first", async () => {
+    expect(isPhoneValue("+966501234501")).toBe(true);
+    expect(isPhoneValue("+966 11 202 7000")).toBe(true);
+    expect(isPhoneValue("(011) 202-7000")).toBe(true);
+    expect(isPhoneValue("4.5")).toBe(false);
+    expect(isPhoneValue("Software Development")).toBe(false);
+
+    expect(isPhoneColumn(["+966 11 202 7000", "+966501234501"])).toBe(true);
+    expect(colFloorWidth("latin", "xyz", 144, true)).toBe(144);
+    expect(colFloorWidth("latin", "رقم التليفون", 130, true)).toBe(130);
+    // COUNTER: non-phone latin still uses latin floor 104
+    expect(colFloorWidth("latin", "رقم التليفون", 130, false)).toBe(104);
+
+    const headers = ["الاسم", "المدينة", "الموقع الإلكتروني", "العنوان", "رقم التليفون", "التقييم", "المعرّف"];
+    const cellsSpaced: LiveCell[] = [
+      { k: "text", v: "مطعم الشرق الأوسط" },
+      { k: "text", v: "الرياض" },
+      { k: "link", v: "https://example.com" },
+      { k: "text", v: "طريق الملك فهد، حي العليا، الرياض ١٢٣٤٣ المملكة العربية السعودية" },
+      { k: "text", v: "+966 11 202 7000" },
+      { k: "number", v: "4.5" },
+      { k: "text", v: "r1" },
+    ];
+    const htmlSpaced = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await mk(headers, cellsSpaced), panelMode: true, fullHeight: true }));
+    expect(htmlSpaced).toContain("width:144px;min-width:144px;flex:none");
+    expect(htmlSpaced).toContain("flex:3 1 300px;min-width:120px");
+    const minWSpaced = Number(htmlSpaced.match(/min-width:(\d+)px;width:100%/)![1]);
+    expect(minWSpaced).toBeLessThanOrEqual(805);
+    expect(minWSpaced).toBeLessThanOrEqual(945);
+
+    // COUNTER: header name has no effect — same phone values under header "xyz" get exact same width & floor
+    const xyzHtml = renderToStaticMarkup(createElement(LiveSheetGrid, {
+      data: await mk(["xyz", "الاسم"], [{ k: "text", v: "+966 11 202 7000" }, { k: "text", v: "مطعم الشرق" }]),
+      panelMode: true,
+      fullHeight: true,
+    }));
+    expect(xyzHtml).toContain("width:144px;min-width:144px;flex:none");
   });
 });

@@ -16,5 +16,9 @@ Plan: `/srv/diger-team/commander/tasks/DT-20261213-sheet-polish/PLAN-v2.md` (sha
 ## Verification
 - Fail-first on `origin/main` (only `liveSheetFit.ts` + new test): `1. FIT-1280/1440` and `5. WIRING` failed (`min-width:1088px` vs `783px`); `2`, `3`, `4` passed.
 - Mutants `M1`, `M2`, `M3`, `M4`, `M6`: all 5 turned RED (`exit=1`) and reverted (`M5` equivalent per plan).
-- Named suites (`dt-20261213-sheet-fit`, `dt-20261212-livesheet-layout`, `stage2-live-grid`, `stage2-live-sheet-ui`): `4/4` files passed, `39/39` tests passed.
+- Named suites (`dt-20261213-sheet-fit`, `dt-20261212-livesheet-layout`, `stage2-live-grid`, `stage2-live-sheet-ui`): `4/4` files passed, `40/40` tests passed.
+- **O-830-FIX (phone column never shrinks):**
+  - Added value-based `isPhoneValue` and `isPhoneColumn` in `liveSheetFit.ts` (digits, spaces, `+`, `-`, parentheses, `7–16` digits; never judged by header words).
+  - Updated `colFloorWidth(..., phone)` so phone columns never shrink below their natural width (sized to fit both `+966501234501` at `130px` and `+966 11 202 7000` at `144px` with `flex: none`), while lowering `KIND_FLOOR.long` (`140 -> 120`) and `KIND_FLOOR.id` (`96 -> 76`) so long text and `id` give way first and the 7-column Maps sheet still fits `<= 805px` (`769px` / `783px`) with no horizontal scroll at `1280` and `1440`.
+  - Added test `6. PHONE-NEVER-SHRINKS` in `tests/dt-20261213-sheet-fit.test.tsx`; mutant removing the phone rule from `colFloorWidth` turned RED (`exit=1`) and was reverted.
 - Push gate (D-0274): `npx tsc --noEmit` exit `0`, `npm run agent:typecheck` exit `0`, `npx vitest related --run` on the 4 code/test files passed (`0` failures).
