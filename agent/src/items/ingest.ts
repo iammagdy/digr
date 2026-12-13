@@ -25,6 +25,7 @@ import { PRIOR_DELIVERY_REASON, type PriorDeliveryMatcher } from "../../../src/l
 import { CUSTOMER_EXCLUSION_REASON, EXCLUSION_POSSIBLE_MARK, organisationOfRow, type ExclusionMatcher } from "../../../src/lib/agentMission/customerExclusion";
 import { loadTregCatalog } from "../../../src/lib/treg/catalog";
 import { hasWrittenBody } from "./writtenBody";
+import { placeIdentityOf, placeIndexOf } from "./placeIdentity";
 
 type Stage = PricedPlan["stages"][number];
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -133,6 +134,10 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       if (item.state === "accepted") companyIndex.add(storedCompanyEvidence(item.row, stage));
     }
   }
+  // DT-20261213-dup-place (D-0587/D-0589): ONE BUSINESS ON A LIST OF PLACES (same full international phone, one name inside the other, nothing of this stage's own step asking for both) is accepted once. Only ACCEPTED rows
+  // take part: the index starts from the accepted rows of the store and a row joins it only when it is finally accepted below (a rejected listing never hides a later valid one).
+  const placeIndex = !isChild ? placeIndexOf(plan, stage) : null;
+  if (placeIndex) for (const r of items.acceptedRows(key)) { const p = placeIdentityOf(r, stage); if (p) placeIndex.add(p); }
   const parentIds = stage.parent_key !== null ? new Set(items.acceptedIds(stage.parent_key)) : null;
   const tally = { saved_now: 0, duplicates_ignored: 0, duplicate_texts: 0, rejected_missing_id: 0, rejected_unknown_parent: 0, rejected_over_limit: 0, rejected_not_object: 0, rejected_no_verified_contact: 0, rejected_not_a_person: 0, rejected_not_at_company: 0, rejected_by_filter: 0, contact_values_left_empty: 0 };
   const enabledFilters = (stage.filters ?? []).filter(isEnabled).filter((f) => !(isChild && CHILD_RAW_FILTER_KINDS.includes(f.kind)));
@@ -204,7 +209,13 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   // items that were waiting (a review the budget or a failure delayed) or never looked at come back first, while matching items are still needed
   const carry: Array<{ id: string; row: Row }> = [];
   if (spec && reviewer && spec.review !== false && room > 0) {
-    for (const it of [...items.pendingItems(key), ...items.uncheckedItems(key)]) if (it.row) carry.push({ id: it.id, row: it.row });
+    for (const it of [...items.pendingItems(key), ...items.uncheckedItems(key)]) {
+      if (!it.row) continue;
+      // a waiting listing of a business already accepted is not asked again (it could never be accepted): it stays where it is
+      const p = placeIndex ? placeIdentityOf(it.row, stage) : null;
+      if (p && placeIndex!.isDuplicate(p)) continue;
+      carry.push({ id: it.id, row: it.row });
+    }
   }
 
   // pass 1: the structure of every incoming item (id, duplicate, parent, columns, contact values)
@@ -242,7 +253,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
         uncertainCompany = observations.some((previous) => companyRelationship(storedCompanyEvidence(previous, stage), companyEvidence) === "uncertain");
       }
     }
-    if (items.has(key, id) || seenNow.has(id)) { duplicates += 1; tally.duplicates_ignored += 1; continue; }
+    if (items.has(key, id) || items.isAlias?.(key, id) === true || seenNow.has(id)) { duplicates += 1; tally.duplicates_ignored += 1; continue; }
     let parentId: string | null = null;
     if (parentIds) {
       parentId = String(raw.parent_id ?? "").trim();
@@ -508,6 +519,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   const stageTarget = options.targetRows ?? stage.planned_rows;
   let acceptedNow = 0;
   let modelAccepted = 0;
+  const aliasIds: string[] = [];
   for (const c of candidates) {
     const o = outcome.get(c.id)!;
     let state: "accepted" | "excluded" | "pending" | "unchecked" = o.state;
@@ -517,6 +529,13 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     if (companyDecision === "duplicate_company" || companyDecision === "company_identity_conflict") {
       state = "excluded";
       reason = companyDecision;
+    }
+    // DT-20261213-dup-place: an accepted listing of a business this stage already accepted is never stored (no row, no unit, no charge); a fresh one is remembered by id (C2: the page advanced the source), a waiting one stays where it is
+    const placeId = placeIndex && state === "accepted" ? placeIdentityOf(c.row, stage) : null;
+    if (placeId && placeIndex!.isDuplicate(placeId)) {
+      tally.duplicates_ignored += 1;
+      if (!c.carried) aliasIds.push(c.id);
+      continue;
     }
     // a match beyond the volume the customer bought was checked and is not needed: it is kept (never delivered, never charged) with that reason
     if (state === "accepted" && (before.accepted + acceptedNow >= stageTarget || (options.acceptCap !== undefined && acceptedNow >= options.acceptCap))) { state = "excluded"; reason = "target_reached"; tally.rejected_over_limit += 1; }
@@ -534,6 +553,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     };
     if (state === "accepted") {
       if (evidence) companyIndex.add(evidence);
+      if (placeId) placeIndex!.add(placeId);
       acceptedNow += 1;
       if (o.by === "model") modelAccepted += 1;
     }
@@ -549,6 +569,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   }
   tally.saved_now = acceptedNow;
   if (duplicates > 0) ops.push({ t: "dup", stage: key, n: duplicates });
+  if (aliasIds.length > 0) ops.push({ t: "alias", stage: key, ids: aliasIds });
   if (options.page) ops.push({ t: "page", stage: key, ...options.page });
 
   await items.commit(ops);
