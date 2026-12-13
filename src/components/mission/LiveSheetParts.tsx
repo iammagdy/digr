@@ -60,14 +60,22 @@ export function LiveSheetEdgeFade({ edges }: { edges: GridEdges }) {
   return <div aria-hidden="true" data-testid="live-cols-fade" className="pointer-events-none absolute z-[5] w-9" style={{ left: edges.sbw, top: 0, bottom: edges.sbh, background: "linear-gradient(to right, color-mix(in oklab, var(--sf) 94%, transparent), transparent)" }} />;
 }
 
+function NavChevron({ dir }: { dir: "left" | "right" }) {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={dir === "left" ? "M10 3.5L5.5 8L10 12.5" : "M6 3.5L10.5 8L6 12.5"} />
+    </svg>
+  );
+}
+
 /** THE OVERFLOW CUE, the buttons: in the grid's footer, only while the grid hides columns on some side; the one that has nowhere to go is disabled. Nothing when everything fits. */
 export function LiveSheetColsNav({ edges, onMore, onBack }: { edges: GridEdges; onMore: () => void; onBack: () => void }) {
   if (!edges.left && !edges.right) return null;
-  const btn = "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-sf p-0 text-[18px] font-medium leading-none text-ink enabled:border-ink2/40 enabled:hover:bg-sf2 disabled:border-ln disabled:opacity-30";
+  const btn = "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-sf p-0 text-ink enabled:border-ink2/40 enabled:hover:bg-sf2 disabled:border-ln disabled:opacity-30";
   return (
     <div className="flex shrink-0 flex-row-reverse items-center gap-1.5 py-1 pe-2" data-testid="live-cols-nav">
-      <button type="button" onClick={onMore} disabled={!edges.left} aria-label={LIVE_COLS_MORE_AR} title={LIVE_COLS_MORE_AR} data-testid="live-cols-more" className={btn}>‹</button>
-      <button type="button" onClick={onBack} disabled={!edges.right} aria-label={LIVE_COLS_BACK_AR} title={LIVE_COLS_BACK_AR} data-testid="live-cols-back" className={btn}>›</button>
+      <button type="button" onClick={onMore} disabled={!edges.left} aria-label={LIVE_COLS_MORE_AR} title={LIVE_COLS_MORE_AR} data-testid="live-cols-more" className={btn}><NavChevron dir="left" /></button>
+      <button type="button" onClick={onBack} disabled={!edges.right} aria-label={LIVE_COLS_BACK_AR} title={LIVE_COLS_BACK_AR} data-testid="live-cols-back" className={btn}><NavChevron dir="right" /></button>
     </div>
   );
 }
