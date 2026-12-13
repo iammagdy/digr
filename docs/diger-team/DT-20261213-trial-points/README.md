@@ -11,13 +11,22 @@ puts its notes in its PR body; this file is written once, in A1.
   `credit_ledger_kinds` CHECK + `signup_bonus`, `grant_signup_bonus_atomic`, trigger `on_email_confirmed_signup_bonus`,
   `signup_bonus_sweep`, `signup_bonus_backfill`, `signup_bonus_mark_alerted`. service_role only.
 - `supabase/migrations/20261213100100_approve_topup_user_lock.sql`: `approve_topup_atomic` byte for byte from
-  `20261017181352` plus one line: the per-user grant lock after the topup row lock (v2.1 A2).
+  `20261017181352` plus one line: the per-user grant lock after the topup row lock and after the not-found check
+  (v2.1 A2; CR-G2-A P1-1: a missing id still answers `topup_not_found`).
 - Lock order (v2.1 L0): user `signup_<uid>` → address key → daily. The grant never locks a topup row.
+- Sweep and backfill run in ONE transaction and hold every lock to commit, so they never wait: `signup_bonus_try_locks`
+  try-locks the user and address-key locks; a busy user is counted in `skipped` and retried next run (CR-G2-A P1-2).
+  Backfill holds two locks per granted user: run it in batches of about 500 (`signup_bonus_backfill(500, false)`,
+  repeat until `candidates` is 0) and read `max_locks_per_transaction` first.
+- Everything after the source check runs inside the grant's handler (P1-3): a malformed setting leaves a
+  `grant_error` event (SQLSTATE in `detail`), alerted and retried by the sweep; the confirming auth update never fails.
+- A suspended account (`auth.users.banned_until` in the future) is never granted: the grant answers `suspended`
+  (no event, no claim) and sweep/backfill skip it; once reactivated the sweep grants it once (CTO addendum).
 - Migrations are NOT applied by the author. CTO applies after merge. The grant stays off until the caps run in
   enforce mode (PR-B adds that check) and the pre-enable checklist in PLAN v2.1 is done.
 
 ## Test and mutants (local scratch Postgres 17, `DIGR_TEST_PG`)
-`tests/sql/trial-grant.local-pg.test.ts`: 23 cases, GRANT-PROTECTION §7 + v2.1 A1/A2 races (two backends, B must be
+`tests/sql/trial-grant.local-pg.test.ts`: 30 cases, GRANT-PROTECTION §7 + v2.1 A1/A2 races (two backends, B must be
 blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the migration in a scratch copy:
 
 | Mutant | Turned red |
@@ -26,7 +35,7 @@ blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the mig
 | G1 grant id random | replay / two-session / dots cases |
 | G2 gmail dot rule dropped | gmail dots case |
 | G2b address pre-check removed | dots case (the claim key still blocks: 23505 → grant_error, one grant) |
-| G3 trigger without its wrapper | malformed-setting case (auth update fails) |
+| G3 trigger without its wrapper | none: now an equivalent mutant (after P1-3 the grant cannot raise past the source check) |
 | G4 points constant 3000 | confirm / setting 123 cases |
 | G7 guest check reads metadata | guest case |
 | A1 daily lock removed | cap 1 and cap 2 races (B not blocked, both granted) |
@@ -34,9 +43,21 @@ blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the mig
 | A2 paid check removed | old paying / reverse race / backfill cases |
 | A2 approve_topup lock line removed | both approve races |
 | claim FK added (cascade) | deleted-account case |
+| P1-1 user lock before the not-found check | `topup_not_found` case (not-null violation instead) |
+| P1-2 sweep waits (plain lock, no try-lock) | sweep-skip case (sweep blocks while the locks are held) |
+| P1-2 backfill waits | backfill-skip case |
+| P1-2 address key not try-locked | sweep-skip case |
+| P1-3 settings read outside the handler | malformed-setting case (22P02 escapes, no event) |
+| P2-2 paid check: top-ups half removed | paid-halves case |
+| P2-2 paid check: ledger half removed | paid-halves case |
+| P2-3 address key lock removed | key-lock race (B not blocked / grant_error) |
+| P2-3 `p_dry_run NULL` writes | dry-run NULL case |
+| suspended check removed | suspended case |
 
 The formal harness (template databases, exact invariant fields) is PR H.
 
 ## Rollout (CTO after merge; nothing here touches production)
+The retry sweep and the admin alerts run from their own cron route `/api/cron/signup-bonus` (PR-A2; the watchdog is
+unchanged). Owner step after merge: schedule it with pg_cron every 15 minutes, like `/api/cron/chat-reminder`.
 1. Apply both migrations. 2. Seed `disposable_email_domains`. 3. After PR-B in enforce mode and the checklist:
 `signup_bonus_enabled = true`. 4. `select signup_bonus_backfill(<n>, true)` (dry run), then `false`, logged.

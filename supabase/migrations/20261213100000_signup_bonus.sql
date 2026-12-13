@@ -169,6 +169,7 @@ AS $$
 DECLARE
   v_email text;
   v_confirmed timestamptz;
+  v_banned timestamptz;
   v_enabled boolean;
   v_points numeric;
   v_cap integer;
@@ -185,12 +186,17 @@ BEGIN
   -- leaves a grant_error event (SQLSTATE in detail), which is alerted and retried by the sweep.
   BEGIN
     -- Step 1-2: the auth row only (never metadata).
-    SELECT u.email, u.email_confirmed_at INTO v_email, v_confirmed FROM auth.users u WHERE u.id = p_user_id;
+    SELECT u.email, u.email_confirmed_at, u.banned_until INTO v_email, v_confirmed, v_banned FROM auth.users u WHERE u.id = p_user_id;
     IF NOT FOUND THEN
       RETURN jsonb_build_object('granted', false, 'reason', 'no_user');
     END IF;
     IF v_confirmed IS NULL THEN
       RETURN jsonb_build_object('granted', false, 'reason', 'unconfirmed');
+    END IF;
+    -- A suspended account never receives points (CTO addendum to O-TRIAL-FIX1). No event: nothing to alert; the sweep
+    -- skips it while banned and picks it up again once reactivated.
+    IF v_banned IS NOT NULL AND v_banned > now() THEN
+      RETURN jsonb_build_object('granted', false, 'reason', 'suspended');
     END IF;
 
     -- Step 3: settings.
@@ -361,6 +367,7 @@ BEGIN
   FOR v_uid IN
     SELECT u.id FROM auth.users u
     WHERE u.email_confirmed_at IS NOT NULL
+      AND (u.banned_until IS NULL OR u.banned_until <= now())
       AND split_part(lower(btrim(coalesce(u.email, ''))), '@', 2) NOT IN ('', 'diger.tech')
       AND NOT EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.id = 'signup_' || u.id::text)
       AND NOT EXISTS (SELECT 1 FROM public.signup_bonus_claims c WHERE c.user_id = u.id)
@@ -421,6 +428,7 @@ BEGIN
          OR EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.user_id = u.id AND l.type = 'topup')
   FROM auth.users u
   WHERE u.email_confirmed_at IS NOT NULL
+    AND (u.banned_until IS NULL OR u.banned_until <= now())
     AND u.created_at < v_from
     AND split_part(lower(btrim(coalesce(u.email, ''))), '@', 2) NOT IN ('', 'diger.tech')
     AND NOT EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.id = 'signup_' || u.id::text)
