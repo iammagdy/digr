@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { LiveData, LiveWindow } from "@/lib/agentMission/stage2/livePoller";
 import type { LiveRow } from "@/lib/agentMission/stage2/liveSheet";
-import { ARRIVAL_MS, MAX_WINDOW_ROWS, WINDOW_ROWS, colKindOf, revealGapMs, type ColKind } from "@/lib/agentMission/stage2/liveSheetView";
+import { ARRIVAL_MS, MAX_WINDOW_ROWS, WINDOW_ROWS, colKindOf, revealGapMs, shownAfterPoll, type ColKind } from "@/lib/agentMission/stage2/liveSheetView";
 import { dropStaleLayouts, takeInWindow } from "@/lib/agentMission/stage2/liveRowCache";
 
 /**
@@ -15,7 +15,7 @@ import { dropStaleLayouts, takeInWindow } from "@/lib/agentMission/stage2/liveRo
  * It also picks the window to ask: the sheet's NEWEST rows while the screen follows them (`follow`), or the rows around what the customer scrolled to (`viewRange`).
  */
 export type LiveRowX = LiveRow & { cut?: true };
-export interface LiveRowsSheet { stageKey: string; nameAr: string; headers: string[]; total: number; shown: number }
+export interface LiveRowsSheet { stageKey: string; nameAr: string; headers: string[]; total: number; shown: number; leadCol?: number }
 export interface LiveReveal { sheet: string; index: number; at: number; seq: number }
 export interface LiveRows {
   sheets: LiveRowsSheet[];
@@ -72,8 +72,7 @@ export function useLiveRows(data: LiveData, onWindow: (w: Partial<LiveWindow>) =
       const m = cache.current.get(s.stageKey);
       if (m) for (const i of [...m.keys()]) if (i >= s.total) m.delete(i);
       const before = shown.current.get(s.stageKey);
-      if (!primed.current || !animate) shown.current.set(s.stageKey, s.total);
-      else shown.current.set(s.stageKey, Math.min(before ?? 0, s.total));
+      shown.current.set(s.stageKey, shownAfterPoll(before, s.total, animate, primed.current));
     }
     primed.current = true;
   }, [data, animate]);
@@ -102,7 +101,7 @@ export function useLiveRows(data: LiveData, onWindow: (w: Partial<LiveWindow>) =
     return () => clearTimeout(t);
   }, [data, ver, activeKey, pendingOf]);
 
-  const sheets: LiveRowsSheet[] = data.sheets.map((s) => ({ stageKey: s.stageKey, nameAr: s.nameAr, headers: s.headers, total: s.total, shown: Math.min(s.total, shown.current.get(s.stageKey) ?? 0) }));
+  const sheets: LiveRowsSheet[] = data.sheets.map((s) => ({ stageKey: s.stageKey, nameAr: s.nameAr, headers: s.headers, total: s.total, shown: Math.min(s.total, shown.current.get(s.stageKey) ?? 0), ...(s.leadCol !== undefined ? { leadCol: s.leadCol } : {}) }));
   const active = sheets.find((s) => s.stageKey === activeKey) ?? sheets.find((s) => s.stageKey === data.window.stageKey) ?? sheets[0] ?? null;
   const activeMap = active ? cache.current.get(active.stageKey) : undefined;
 

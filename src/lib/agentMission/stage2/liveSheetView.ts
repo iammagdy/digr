@@ -181,6 +181,38 @@ export function rowPartsOf(cells: ReadonlyArray<LiveCell>, headers: ReadonlyArra
   return { text: textI >= 0 ? at(textI) : null, stats, link: linkI >= 0 ? at(linkI) : null, rest };
 }
 
+export interface CardLines { title: string; address: string | null; city: string | null; linkHost: string | null }
+/** The website's host for a phone card («example.com»): null for anything that is not a web address. The card is one button, so the link is TEXT, never a nested anchor. */
+export function linkHostOf(url: string): string | null {
+  try { const u = new URL(url); return u.protocol === "http:" || u.protocol === "https:" ? u.hostname.replace(/^www\./, "") : null; } catch { return null; }
+}
+/**
+ * THE PHONE CARD'S LINES: the row's NAME first when the sheet carries `leadCol` or starts with a short/latin name column (so long-first posts/comments sheets keep their post/comment text as title).
+ * The longest text (the address) moves to its own line, the next short text is the city (short-only), and the first web link is shown as its host.
+ */
+export function cardLinesOf(cells: ReadonlyArray<LiveCell>, headers: ReadonlyArray<string>, kinds: ReadonlyArray<ColKind>, leadCol?: number): CardLines {
+  const parts = rowPartsOf(cells, headers, kinds);
+  const textOf = (i: number) => (cells[i]?.k === "text" ? cells[i].v.replace(/\s+/g, " ").trim() : "");
+  let titleI = typeof leadCol === "number" && textOf(leadCol) !== "" ? leadCol : -1;
+  if (titleI < 0 && (kinds[0] === "short" || kinds[0] === "latin")) {
+    titleI = textOf(0) !== "" ? 0 : kinds.findIndex((k, i) => (k === "short" || k === "latin") && textOf(i) !== "");
+  }
+  const longest = parts.text ? parts.text.c.v : "";
+  if (titleI < 0) return { title: longest || cells.map(cellTextOf).find((x) => x) || "", address: null, city: null, linkHost: parts.link ? linkHostOf(parts.link.c.v) : null };
+  const cityI = kinds.findIndex((k, i) => i !== titleI && k === "short" && textOf(i) !== "");
+  return {
+    title: textOf(titleI),
+    address: longest !== "" && longest !== textOf(titleI) ? longest : null,
+    city: cityI >= 0 ? textOf(cityI) : null,
+    linkHost: parts.link ? linkHostOf(parts.link.c.v) : null,
+  };
+}
+/** The rows shown of one sheet after a poll: the screen's first poll and a sheet that shows NOTHING yet show everything at once (a one-batch source lands whole); later rows of a sheet already filling stay staggered. */
+export function shownAfterPoll(before: number | undefined, total: number, animate: boolean, primed: boolean): number {
+  if (!primed || !animate || !before) return total;
+  return Math.min(before, total);
+}
+
 /**
  * Pure picker for the newest two live-sheet snippets shown on the card.
  * When the active window's sheet carries `leadCol`, only that column is used (no fallback to longest text).

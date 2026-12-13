@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { formatAr } from "@/lib/arabicDigits";
 import type { LiveData, LiveWindow } from "@/lib/agentMission/stage2/livePoller";
 import {
-  ARRIVAL_MS, EDGE_MS, LIVE_CLOSE_AR, LIVE_CUT_NOTE_AR, LIVE_EMPTY_VALUE_AR, LIVE_NEXT_ROW_AR, LIVE_PHONE_EMPTY_AR, LIVE_PREV_ROW_AR, cellTextOf, displayCellsOf, openLinkLabelOf, rowPartsOf, statusLineOf,
+  ARRIVAL_MS, EDGE_MS, LIVE_CLOSE_AR, LIVE_CUT_NOTE_AR, LIVE_EMPTY_VALUE_AR, LIVE_NEXT_ROW_AR, LIVE_PHONE_EMPTY_AR, LIVE_PREV_ROW_AR, cardLinesOf, cellTextOf, displayCellsOf, openLinkLabelOf, rowPartsOf, statusLineOf,
 } from "@/lib/agentMission/stage2/liveSheetView";
 import { useLiveRows, useNow, type LiveRows } from "@/hooks/useLiveRows";
 import { LiveSheetTabs, liveTitleOf } from "./LiveSheetGrid";
@@ -124,9 +124,9 @@ export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown, p
           const r = rows.rowAt(i)!;
           const cells = displayCellsOf(r, active!.headers);
           const parts = rowPartsOf(cells, active!.headers, rows.kinds);
+          const lines = cardLinesOf(cells, active!.headers, rows.kinds, active!.leadCol);
           const at = rows.arrivedAt(r.id);
           const age = at === undefined ? Infinity : t - at;
-          const text = parts.text ? parts.text.c.v : cells.map(cellTextOf).find((x) => x) ?? "";
           return (
             <button
               key={r.id}
@@ -138,9 +138,12 @@ export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown, p
               className={`flex w-full flex-col gap-1 border-b border-ln bg-sf px-4 last:border-b-0 py-[11px] text-right ${age < ARRIVAL_MS ? "ls-phone-in" : ""}`}
               style={{ boxShadow: `inset -3px 0 0 ${age < EDGE_MS ? "var(--gold)" : "transparent"}` }}
             >
-              <span dir="auto" className="line-clamp-2 w-full text-right text-[13.5px] leading-[1.6] text-ink [overflow-wrap:anywhere]">{text}</span>
-              <span className="flex flex-wrap gap-3 text-[12px] text-mut">
+              <span dir="auto" className={`${lines.address ? "line-clamp-1" : "line-clamp-2"} w-full text-right text-[14px] font-semibold leading-[1.6] text-ink [overflow-wrap:anywhere]`} data-testid="live-card-title">{lines.title}</span>
+              {lines.address ? <span dir="auto" className="line-clamp-2 w-full text-right text-[12.5px] leading-[1.6] text-ink2 [overflow-wrap:anywhere]" data-testid="live-card-address">{lines.address}</span> : null}
+              <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-mut">
                 <span className="text-fnt [font-variant-numeric:tabular-nums]">رقم {formatAr(i + 1)}</span>
+                {lines.city ? <span data-testid="live-card-city">{lines.city}</span> : null}
+                {lines.linkHost ? <span dir="ltr" className="text-ac" data-testid="live-card-link">{lines.linkHost}</span> : null}
                 {parts.stats.slice(0, 2).map((s) => <span key={s.i}><span className="sr-only"> · </span><b className="font-semibold text-ink">{cellTextOf(s.c)}</b> {s.word}</span>)}
               </span>
             </button>
