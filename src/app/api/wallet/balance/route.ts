@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSideClient, createAdminClient } from "@/lib/supabase/server";
 import { calculateBalance } from "@/lib/supabase/ledger";
+import { isEmailConfirmedByAuth, resolveTrustedEmailVerified } from "@/lib/server/trustedEmailVerification";
+import { ensureSignupBonusOnDashboard } from "@/lib/server/signupBonus";
 
 export const dynamic = "force-dynamic";
 
@@ -9,9 +11,10 @@ export async function GET(req: NextRequest) {
     const supabase = await createServerSideClient();
     const authHeader = req.headers.get("authorization");
     let user = null;
+    let bearerJwt: string | undefined;
 
     if (authHeader?.startsWith("Bearer ")) {
-      const bearerJwt = authHeader.substring(7).trim();
+      bearerJwt = authHeader.substring(7).trim();
       const { data, error } = await supabase.auth.getUser(bearerJwt);
       if (!error && data?.user) {
         user = data.user;
@@ -28,6 +31,12 @@ export async function GET(req: NextRequest) {
     }
 
     const adminClient = createAdminClient();
+    // Trial grant retry (DT-20261213-trial-points): only when no grant row and no claim exist; bounded 2 s (the helper's default); skips a
+    // suspended account (fresh check, fails closed); never blocks the balance.
+    const signedIn = user;
+    await ensureSignupBonusOnDashboard(adminClient, { id: signedIn.id, email: signedIn.email ?? null, confirmed: isEmailConfirmedByAuth(signedIn) }, {
+      isConfirmed: () => resolveTrustedEmailVerified(supabase, signedIn, bearerJwt),
+    }).catch(() => null);
     const balance = await calculateBalance(adminClient, user.id);
 
     return NextResponse.json({
