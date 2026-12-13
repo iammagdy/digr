@@ -7,6 +7,7 @@ import { classifyTregCharge } from "../../lib/server/tregCharge";
 import { declaredBodyChargeMicro } from "../../lib/treg/reportedCharge";
 import type { RawCapture } from "../../lib/server/rawCapture";
 import { getCircuitBreaker, getControlProbeRequest, type EndpointCircuitBreaker } from "../../lib/treg/circuitBreaker";
+import { PaidCallRefusedError, paidProviderCall, paidRefusalTextAr } from "../../lib/server/spendGate/paidCaller";
 export interface TregCallOptions {
   baseUrl?: string;
   /** An explicit key (tests, one-off tools): used as given; the key pool is bypassed. */
@@ -516,6 +517,9 @@ export function maxTregAttempts(options: { token?: string; singleAttempt?: boole
   return options.token || options.singleAttempt ? 1 : getTregKeyPool() ? 1 + POOL_MAX_HOPS : 1;
 }
 
+/** PR-B5: the error of a TREG call the trial gate refused before it was sent (`detail` carries the gate's `trial:<reason>`). */
+export const TRIAL_REFUSED_ERROR = "trial_refused";
+
 function refusedCall(input: { error: string; httpStatus: number; blocked?: string; budgetStopped?: boolean }): TregCallResult {
   return {
     ok: false,
@@ -610,7 +614,6 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
   let targetUrl = `${baseUrl}/call/${options.endpointId}`;
   const headers: Record<string, string> = {
     "X-Treg-Token": token,
-    "X-Treg-Route-Max-Cost": costCapUsd,
     "Idempotency-Key": idemKey,
     "X-Treg-Idempotency-Key": idemKey,
   };
@@ -690,17 +693,30 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
 
     lastNetErr = null;
     try {
-      dispatched = true;
-      response = await fetch(targetUrl, {
-        method,
-        headers,
-        body: requestBody,
-        ...(role ? { redirect: "error" as const } : {}),
-        signal: (() => {
-          const ms = requestTimeoutOf(options.timeoutMs, options.deadlineAt);
-          return ms && ms > 0 && typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
-        })(),
-      });
+      // DT-20261213 PR-B5 (D-0614(1)): the send goes through paidProviderCall. A website caller's call reserves the cap header it sends (one attempt: a
+      // retry or a key-pool hop is its own call) and settles TREG's reported charge. NO website caller (the worker): the call runs as it is, byte-identical,
+      // no rpc. The header keeps its place: token, route cap, then the rest in the order they were set.
+      response = await paidProviderCall(
+        { provider: "treg", op: "call", boundUsd: Number(costCapUsd), attempts: 1 },
+        () => {
+          dispatched = true;
+          return fetch(targetUrl, {
+            method,
+            headers: { "X-Treg-Token": token, "X-Treg-Route-Max-Cost": costCapUsd, ...headers },
+            body: requestBody,
+            ...(role ? { redirect: "error" as const } : {}),
+            signal: (() => {
+              const ms = requestTimeoutOf(options.timeoutMs, options.deadlineAt);
+              return ms && ms > 0 && typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
+            })(),
+          });
+        },
+        (res) => {
+          const h = res.headers.get("x-treg-cost-micro");
+          return h !== null && /^\d+$/.test(h.trim()) ? Number(h.trim()) / 1_000_000 : null;
+        },
+        { noCaller: "plain" },
+      );
 
       // HTTP 429 with Retry-After (delay and retry once if <= 10 seconds)
       if (!role && response.status === 429 && !retried429) {
@@ -742,6 +758,10 @@ async function executeTregCallUnguarded(options: TregCallOptions): Promise<TregC
 
       break;
     } catch (netErr: any) {
+      // PR-B5: the trial gate refused BEFORE the send (nothing dispatched, a known zero charge). Not a network failure, never a 500.
+      if (netErr instanceof PaidCallRefusedError) {
+        if (!dispatched) return { ...refusedCall({ error: TRIAL_REFUSED_ERROR, httpStatus: 0 }), detail: netErr.detail, errorDetails: paidRefusalTextAr(netErr) ?? undefined, latencyMs: Date.now() - startTime };
+      }
       lastNetErr = netErr;
       break;
     }

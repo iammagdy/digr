@@ -233,7 +233,8 @@ describe("DT-20261206-unified-llm-cap: C1, C2, C10d, C15, C16, C20", () => {
 
     expect(mainSrc).toContain("createLlmDailyMeterFactory(client");
     expect(mainSrc).toContain("llmDailyMeter,");
-    expect(runSrc).toContain("deps.chatModel ?? getChatModel()");
+    // PR-B5 (CTO D-0620): the worker's chat turns use the worker's model (sent as it is with no website caller); the meter wraps it unchanged
+    expect(runSrc).toContain("deps.chatModel ?? getWorkerChatModel()");
     expect(runSrc).toContain("withLlmDailyMeter(deps, deps.llmDailyMeter(");
     expect(meterSrc).toContain('"mission_planning"');
     expect(meterSrc).toContain('"mission_execution"');

@@ -555,6 +555,17 @@ describe("R61 model gate: every model request of the SDK child is bounded and re
   });
 });
 
+/** C1 (D-0619): exactly these website entry routes set a caller: chat, missions/[id], worker/chunk and the admin invoices routes (agent + assist). */
+const R62_ENTRY_ROUTES = [
+  "src/app/api/chat/route.ts", "src/app/api/missions/[id]/route.ts", "src/app/api/worker/chunk/route.ts",
+  "src/app/api/admin/invoices/agent/route.ts", "src/app/api/admin/invoices/assist/route.ts",
+] as const;
+/** PR-B5: the website senders routed through paidCaller.ts (PLAN.md §B5 row «website sites 1» and the TREG send, D-0614(1)). */
+const R62_SENDERS = [
+  "src/lib/agentMission/chatModel.ts", "src/functions/shared/llmClient.ts", "src/lib/server/companyRelevanceReview.ts", "src/lib/server/rowReviewAdvisor.ts",
+  "src/functions/shared/tregClient.ts",
+] as const;
+
 describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate stays off unless DIGER_SPEND_GATE is set)", () => {
   it("only the listed worker files reference the spend gate or the model gate; no website source does", () => {
     const roots = ["src", "agent/src"].map((r) => path.resolve(__dirname, "..", r));
@@ -576,15 +587,27 @@ describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate st
       "agent/src/spendGateKeys.ts", "agent/src/spendGateWiring.ts", "agent/src/webGateway.ts",
       // DT-20261206-unified-llm-cap S3: the daily model-cap meter reads only the pure bound math (spendGate/modelBound).
       "agent/src/llmDailyMeter.ts",
-      // DT-20261213 PR-B4 (PLAN.md §B5, CTO D-0617): the two website routes set the trial caller (spendGate/paidCaller) at their entry; nothing else on the website
-      "src/app/api/chat/route.ts", "src/app/api/missions/[id]/route.ts",
+      // DT-20261213 PR-B4/B5 (PLAN.md §B5, CTO D-0617, D-0619 C1): the website's ENTRY routes set the trial caller (spendGate/paidCaller) at their entry
+      ...R62_ENTRY_ROUTES,
+      // PR-B5: the website's senders route their paid calls through paidCaller.ts (nothing else of the gate)
+      ...R62_SENDERS,
     ].sort());
-    expect(users.filter((u) => u.startsWith("src/")).sort()).toEqual(["src/app/api/chat/route.ts", "src/app/api/missions/[id]/route.ts"]);
-    for (const route of ["src/app/api/chat/route.ts", "src/app/api/missions/[id]/route.ts"]) {
+    expect(users.filter((u) => u.startsWith("src/app/")).sort()).toEqual([...R62_ENTRY_ROUTES].sort());
+    expect(users.filter((u) => u.startsWith("src/") && !u.startsWith("src/app/")).sort()).toEqual([...R62_SENDERS].sort());
+    for (const route of R62_ENTRY_ROUTES) {
       const src = readFileSync(path.resolve(__dirname, "..", route), "utf8");
       const named = src.split("\n").filter((l) => /spendGate\/|modelGate|spendGateWiring/.test(l));
       expect(named, route).toHaveLength(1);
       expect(named[0], route).toMatch(/^import \{ withPaidCaller \} from "(\.\.\/)+lib\/server\/spendGate\/paidCaller"|^import \{ withPaidCaller \} from "@\/lib\/server\/spendGate\/paidCaller"/);
+    }
+    for (const sender of R62_SENDERS) {
+      const src = readFileSync(path.resolve(__dirname, "..", sender), "utf8");
+      const named = src.split("\n").filter((l) => /spendGate\/|modelGate|spendGateWiring/.test(l));
+      expect(named, sender).toHaveLength(1);
+      const m = /^import \{ ([A-Za-z, ]+) \} from "(\.{1,2}\/)+(lib\/)?(server\/)?spendGate\/paidCaller";$/.exec(named[0]);
+      expect(m, sender).not.toBeNull();
+      // a sender sends and maps a refusal; it never sets a caller (that is an entry route's job)
+      for (const name of m![1].split(",").map((n) => n.trim())) expect(["paidModelFetch", "paidProviderCall", "PaidCallRefusedError", "paidRefusalTextAr"], `${sender}: ${name}`).toContain(name);
     }
   });
 });

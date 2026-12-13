@@ -133,6 +133,7 @@ export const CAMPAIGN_EXCLUDED_GROUPS = PAID_PATH_GROUPS.filter((g) => g.campaig
 /** The markers of a file that can make a paid call. A file with one of them must be in the inventory. */
 export const PAID_CALL_MARKERS: ReadonlyArray<RegExp> = [
   /api\.anthropic\.com/,
+  /api\.openai\.com/,
   /@anthropic-ai\/claude-agent-sdk/,
   /api\.firecrawl\.dev|api\.context\.dev/,
   /X-Treg-Route-Max-Cost|x-treg-route-max-cost|routeMaxCostUsd/,
@@ -150,16 +151,12 @@ export const TRIAL_WEBSITE_FILES: ReadonlyArray<string> = [
 ];
 
 /**
- * The website senders not yet routed through `paidCaller.ts`: the seven Anthropic fetch sites (PLAN.md §B5) and the TREG send (D-0614).
- * PR-B5 routes them and ends with `TRIAL_PENDING = []`; a file leaves this list only together with its change.
+ * The website senders not yet routed through `paidCaller.ts` (PLAN.md §B5). PR-B5 (D-0619) routed chatModel.ts, llmClient.ts (Anthropic AND OpenAI),
+ * companyRelevanceReview.ts, rowReviewAdvisor.ts and the TREG send (tregClient.ts, D-0614(1)); the three left are PR-B6's. A file leaves this list only
+ * together with its change.
  */
 export const TRIAL_PENDING: ReadonlyArray<string> = [
-  "src/lib/agentMission/chatModel.ts",
-  "src/functions/shared/llmClient.ts",
-  "src/lib/server/companyRelevanceReview.ts",
-  "src/lib/server/rowReviewAdvisor.ts",
   "src/lib/server/invoices/assist.ts",
   "src/lib/server/multiProvider/planRouting.ts",
   "src/lib/modelPlanner/transport.ts",
-  "src/functions/shared/tregClient.ts",
 ];

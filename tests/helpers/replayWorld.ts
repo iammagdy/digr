@@ -112,6 +112,8 @@ export function createReplayWorld() {
         return { data: { success: true, charged_credits: charged, refunded_credits: db.reserved - charged }, error: null };
       }
       if (name === "release_job_atomic") return { data: { success: true, released_credits: db.reserved }, error: null };
+      // PR-B5: the chunk route binds the job owner as the paid caller; the replayed owner is a paying account (not a trial)
+      if (name === "trial_account") return { data: false, error: null };
       return { data: { success: true }, error: null };
     }),
     storage: {

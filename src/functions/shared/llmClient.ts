@@ -1,5 +1,6 @@
 import { pointsAr } from "../../lib/pointsFormat";
 import { peekProviderKey, reportProviderHttpStatus, resolveProviderKey } from "../../lib/server/providerKeys";
+import { PaidCallRefusedError, paidModelFetch, paidRefusalTextAr } from "../../lib/server/spendGate/paidCaller";
 import { z } from "zod";
 import { buildSystemPrompt, buildSystemPromptParts, PROMPT_VERSION } from "./systemPrompt";
 import { isGreetingOrGeneralQuestion, extractTargetVolume } from "./briefManager";
@@ -2242,7 +2243,12 @@ export class LlmClient {
     const status = err?.status || err?.statusCode || msg.match(/\((\d{3})\)/)?.[1];
     const statusNum = Number(status);
 
-    if (msg.includes("not configured")) {
+    if (err instanceof PaidCallRefusedError) {
+      // PR-B5 (D-0619): the trial gate refused BEFORE the send (nothing was sent or billed). A cap: the approved Arabic trial text; anything else: the usual line.
+      reasonAr = paidRefusalTextAr(err) ?? reasonAr;
+      fallbackCode = "trial_refused";
+      detail = err.detail;
+    } else if (msg.includes("not configured")) {
       reasonAr = "المساعد غير متاح الآن، حاول لاحقًا (الخدمة غير مهيأة بشكل صحيح).";
       fallbackCode = "missing_key";
     } else if (
@@ -2404,7 +2410,8 @@ export class LlmClient {
     // Usage of a reply that arrived but could not be turned into a valid turn: it was billed, so it is reported.
     let billedUsage: { inputTokens: number; outputTokens: number; costUsd: number } | null = null;
     try {
-      const response = await fetch("https://api.anthropic.com/v1/messages", {
+      // PR-B5: through the trial gate (a trial caller reserves and settles; a paying caller is sent as it is; no caller is refused)
+      const response = await paidModelFetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2741,7 +2748,8 @@ export class LlmClient {
     const timeoutId = setTimeout(() => controller.abort(), 30000);
 
     try {
-      const response = await fetch("https://api.openai.com/v1/responses", {
+      // PR-B5 (HoCR C3): through the trial gate too. A trial caller in enforce is refused (the gate bounds Anthropic Messages only); shadow and paying: sent as it is.
+      const response = await paidModelFetch("https://api.openai.com/v1/responses", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
