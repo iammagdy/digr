@@ -25,6 +25,7 @@ import { withDeadline } from "../../../functions/shared/deadline";
 import { AGENT_SERVES_CHAT } from "../../../lib/agentMission/constants";
 import { resolveTrustedEmailVerified } from "../../../lib/server/trustedEmailVerification";
 import { isDisposableGuestAccount, ownGuestAccountId } from "../../../lib/server/guestIdentity";
+import { withPaidCaller } from "../../../lib/server/spendGate/paidCaller";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -528,7 +529,8 @@ export async function POST(req: NextRequest) {
     // every research request goes to the agent (one rollback constant; false = the old planner path answers, exactly as before)
     chatHandler.agentChat = { enabled: AGENT_SERVES_CHAT };
     timing.handlerStartedAt = Date.now();
-    const result = await withDeadline(chatHandler.handleUserMessage({
+    // DT-20261213 PR-B4: every paid call of this turn (and anything it starts) is spent for this user or guest; a trial account's calls go through its trial gate
+    const result = await withPaidCaller({ userId: verifiedUserId, client: tables }, () => withDeadline(chatHandler.handleUserMessage({
       userId: verifiedUserId,
       ...(calculatorPlanOnly ? { calculatorPlanOnly: true as const } : {}),
       conversationId: conversationId || undefined,
@@ -542,7 +544,7 @@ export async function POST(req: NextRequest) {
       resultColumns: Array.isArray(body.resultColumns) ? body.resultColumns.slice(0, 60) : undefined,
       authMs,
       rateLimitMs,
-    }), CHAT_DEADLINE_MS, "chat_handler");
+    }), CHAT_DEADLINE_MS, "chat_handler"));
 
     logChatTurnTotal({ requestId, ok: true, status: 200, step: "chat_handler", startedAt, timing });
     const response = NextResponse.json({

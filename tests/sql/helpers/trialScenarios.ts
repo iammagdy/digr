@@ -669,6 +669,23 @@ export const createdByScope: Scenario = async ({ a }) => {
   inv("created_by_scope", refused > 0, "a NULL-created mission cannot spend past the 0.40 account cap");
 };
 
+// ---------------------------------------------------------------- PR-B4 (CTO 0e70e3fe): the website reserves at ACCOUNT level
+/** paidCaller.ts reserves with p_mission_id NULL, phase 'run': on a plan_ready mission that opens 0 admissions; the same call WITH the mission id would open one. */
+export const websiteAccountLevel: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  const m = await newMission(a, u, { status: "plan_ready", plan: { price: { modelCostUsd: 0.05 } } });
+  const k = key();
+  const r = await reserve(a, k, u, null, "run", "model", 0.05);
+  inv("website_account_level", r.ok === true && r.trial === true, `website reserve: ${JSON.stringify(r)}`);
+  inv("website_account_level", (await num(a, `SELECT count(*) FROM public.trial_admissions WHERE user_id = $1`, [u])) === 0, "a website call opens 0 admissions");
+  inv("website_account_level", (await val(a, `SELECT mission_id FROM public.trial_calls WHERE id = $1`, [k])) === null, "the call row names no mission");
+  inv("website_account_level", (await used(a, u)).account_model > 0, "the call counts against the account");
+  const withMission = await reserve(a, key(), u, m, "run", "model", 0.05);
+  inv("website_account_level", withMission.ok === true && (await num(a, `SELECT count(*) FROM public.trial_admissions WHERE mission_id = $1 AND phase = 'run'`, [m])) === 1,
+    `counter-case: the same call WITH the mission id opens the run admission: ${JSON.stringify(withMission)}`);
+};
+
 export const ALL: Record<string, Scenario> = {
   t0Scope, needsInputTakesNoSlot, slotsThreePlans, overEstimate, crossMidnight, poolSplit, edge, settleRules, runEstimate,
   scopeV21, payingAccount, raceOneHeadroom, parallelTen, publishAllowList, publishFault, publishRace, releaseProof,

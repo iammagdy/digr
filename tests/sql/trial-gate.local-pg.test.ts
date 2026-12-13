@@ -102,6 +102,7 @@ describe.skipIf(!scratchPgTarget())("trial caps on scratch PostgreSQL (PR-B1)", 
     ["G4 shadow twins: trip, account_day, plan slot (admission + publish) and the approval admit with a shadow record; enforce refuses", S.shadowTwins],
     ["G6 grant: shadow (or no trial_limits row) → disabled with the switch on; enforce → granted", S.grantModeGate],
     ["G6 backfill: shadow real run → disabled, no event/claim/grant; dry run counts; enforce real run grants", S.backfillModeGate],
+    ["B4 website: an account-level reserve (no mission id) on a plan_ready mission opens 0 run admissions; with the id it opens one", S.websiteAccountLevel],
   ];
   for (const [name, scenario] of cases) {
     it(name, async () => {
