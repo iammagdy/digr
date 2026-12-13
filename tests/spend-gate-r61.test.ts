@@ -576,7 +576,15 @@ describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate st
       "agent/src/spendGateKeys.ts", "agent/src/spendGateWiring.ts", "agent/src/webGateway.ts",
       // DT-20261206-unified-llm-cap S3: the daily model-cap meter reads only the pure bound math (spendGate/modelBound).
       "agent/src/llmDailyMeter.ts",
+      // DT-20261213 PR-B4 (PLAN.md §B5, CTO D-0617): the two website routes set the trial caller (spendGate/paidCaller) at their entry; nothing else on the website
+      "src/app/api/chat/route.ts", "src/app/api/missions/[id]/route.ts",
     ].sort());
-    expect(users.filter((u) => u.startsWith("src/"))).toEqual([]);
+    expect(users.filter((u) => u.startsWith("src/")).sort()).toEqual(["src/app/api/chat/route.ts", "src/app/api/missions/[id]/route.ts"]);
+    for (const route of ["src/app/api/chat/route.ts", "src/app/api/missions/[id]/route.ts"]) {
+      const src = readFileSync(path.resolve(__dirname, "..", route), "utf8");
+      const named = src.split("\n").filter((l) => /spendGate\/|modelGate|spendGateWiring/.test(l));
+      expect(named, route).toHaveLength(1);
+      expect(named[0], route).toMatch(/^import \{ withPaidCaller \} from "(\.\.\/)+lib\/server\/spendGate\/paidCaller"|^import \{ withPaidCaller \} from "@\/lib\/server\/spendGate\/paidCaller"/);
+    }
   });
 });

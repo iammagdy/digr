@@ -391,6 +391,8 @@ describe("the fence in the source", () => {
       "src/app/dashboard/requests/[id]/page.tsx", "src/app/dashboard/requests/page.tsx",
       // the constant itself
       "src/lib/agentMission/constants.ts",
+      // DT-20261213 PR-B4 (CTO D-0617): the website trial caller reads ONE mission by id (user_id, created_by) for the admin-created exemption; read-only, never add-on rows
+      "src/lib/server/spendGate/paidCaller.ts",
     ]);
     const readers = SRC.filter((f) => /from\(["']missions["']\)|MISSION_TABLE/.test(readFileSync(f, "utf8"))).map((f) => f.replace(/\\/g, "/"));
     const unknown = readers.filter((f) => !REVIEWED.has(f) && !/addonMarker/.test(readFileSync(f, "utf8")));

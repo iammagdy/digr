@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { answerForCustomer, approveForCustomer, cancelForCustomer, requestTextForCustomer, editPlanForCustomer, loadCustomerMission, previewPaidSourcesForCustomer, smallerVersionForCustomer } from "@/lib/agentMission/customerActions";
 import { sendMissionNotice } from "@/lib/server/missionNotify";
-import { resolveMissionViewer, safeMissionId } from "@/lib/server/missionViewer";
+import { resolveMissionViewer, safeMissionId, type MissionViewer } from "@/lib/server/missionViewer";
 import { getLiveProviderGateStatusFromSettings } from "@/lib/server/providerGate";
 import { getBusyState } from "@/lib/server/busyState";
 import { llmCapAllowsApproval, SPEND_CAP_REASON_AR } from "@/lib/agentMission/llmCapGate";
@@ -10,6 +10,7 @@ import { countActiveJobs, evaluateConcurrentJobs } from "@/lib/server/concurrent
 import { askCardForCustomer, askEditForCustomer, stage2FlagForMission } from "@/lib/agentMission/stage2/askEditAction";
 import { methodologyMissionById } from "@/lib/agentMission/methodology/missions";
 import { isMethodologyPurchased } from "@/lib/server/methodologyPurchase";
+import { withPaidCaller } from "@/lib/server/spendGate/paidCaller";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -21,6 +22,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   const auth = await resolveMissionViewer(req);
   if (!auth.ok) return auth.response;
   const client = createAdminClient();
+  // DT-20261213 PR-B4: every paid call of this request is spent for the viewer (a trial account's calls go through its trial gate)
+  return withPaidCaller({ userId: auth.viewer.userId, missionId: id, client }, () => missionAnswer(client, id, auth));
+}
+
+async function missionAnswer(client: ReturnType<typeof createAdminClient>, id: string, auth: { viewer: MissionViewer }) {
   const r = await loadCustomerMission(client, { id, userId: auth.viewer.userId, isGuest: auth.viewer.isGuest });
   if (!r.ok) return NextResponse.json({ success: false, error: r.error }, { status: r.status });
   // ROUND 21: a delivered compiled mission carries the offer of its data-collection methodology (the job the purchase route takes, and whether it was already bought); every other mission's answer is what it was
@@ -51,6 +57,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   try { body = await req.json(); } catch { /* bad input below */ }
   const client = createAdminClient();
   const { viewer } = auth;
+  // DT-20261213 PR-B4: every paid call of this action is spent for the viewer (a trial account's calls go through its trial gate)
+  return withPaidCaller({ userId: viewer.userId, missionId: id, client }, () => missionAction(client, id, viewer, body));
+}
+
+async function missionAction(client: ReturnType<typeof createAdminClient>, id: string, viewer: MissionViewer, body: any) {
   const fail = (r: { status: number; error: string; code?: string }) => NextResponse.json({ success: false, ...(r.code ? { code: r.code } : {}), error: r.error }, { status: r.status });
 
   if (body?.action === "approve") {
