@@ -70,6 +70,11 @@ describe("DT-20261213-grid-1280: overflow cue", () => {
     expect((rest.match(/<button/g) ?? []).length).toBe(2);
     expect(LIVE_COLS_MORE_AR).toBe("أعمدة أكثر");
     expect(LIVE_COLS_BACK_AR).toBe("الأعمدة السابقة");
+    // O-G1280-ARROW: arrows must be isolated from RTL Bidi_Mirrored glyphs (inline SVG chevrons pointing outward)
+    expect(rest).not.toContain("‹");
+    expect(rest).not.toContain("›");
+    expect(rest).toMatch(/data-testid="live-cols-more"[^>]*><svg[^>]*aria-hidden="true"[^>]*><path d="M10 3\.5L5\.5 8L10 12\.5"/);
+    expect(rest).toMatch(/data-testid="live-cols-back"[^>]*><svg[^>]*aria-hidden="true"[^>]*><path d="M6 3\.5L10\.5 8L6 12\.5"/);
   });
 
   it("5. LAYOUT UNCHANGED: the 11-column places sheet keeps its widths (name 144, phone 130) and its inner width; the first draw has no cue", async () => {
