@@ -9,7 +9,7 @@ import {
   LIVE_OPEN_LINK_AR, LIVE_PREV_ROW_AR, LIVE_ROW_NUMBER_LABEL_AR, LIVE_SHEETS_LABEL_AR, ROW_HEIGHT, ROW_NUMBER_WIDTH, VISIBLE_ROWS, cellTextOf, displayCellsOf, showSheetAr, statusLineOf, type ColKind,
 } from "@/lib/agentMission/stage2/liveSheetView";
 import { useLiveRows, useNow, type LiveRows } from "@/hooks/useLiveRows";
-import { colFloorWidth, isPhoneColumn, nextMaxLens, type MaxLensMemo } from "@/lib/agentMission/stage2/liveSheetFit";
+import { colFloorWidth, isPhoneValue, memoKeyOf, nextMaxLens, nextPhoneFlags, PHONE_MAX_WIDTH, phoneNowOf, type MaxLensMemo, type PhoneMemo } from "@/lib/agentMission/stage2/liveSheetFit";
 import { LiveSheetBar, LiveSheetCounter, LiveSheetDot, LiveStatusLine } from "./LiveSheetParts";
 
 /**
@@ -38,7 +38,7 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 const headerMinWidth = (h: string): number => (h ? Math.min(220, Math.ceil(h.length * 7.5) + 24) : 0);
 
 const colBaseWidth = (kind: ColKind, h: string, maxLen: number, phone = false): number => {
-  if (phone) return Math.max(COL_WIDTH[kind], Math.ceil(maxLen * 7.5) + 24, headerMinWidth(h));
+  if (phone) return Math.min(PHONE_MAX_WIDTH, Math.max(COL_WIDTH[kind], Math.ceil(maxLen * 7.5) + 24, headerMinWidth(h)));
   const base = kind === "short" ? clamp(Math.ceil(maxLen * 7.5) + 24, 96, COL_WIDTH.short) : COL_WIDTH[kind];
   return Math.max(base, headerMinWidth(h));
 };
@@ -169,6 +169,8 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const realRowsRef = useRef(0);
   realRowsRef.current = R;
   const maxLensMemo = useRef<MaxLensMemo | null>(null);
+  const phoneLensMemo = useRef<MaxLensMemo | null>(null);
+  const phoneMemo = useRef<PhoneMemo | null>(null);
   const shownAll = rows.sheets.reduce((a, s) => a + s.shown, 0);
 
   useIsoLayoutEffect(() => {
@@ -254,6 +256,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   if (R <= 80) { start = 0; end = R; }
 
   const colMaxLen = headers.map((h) => h.length);
+  const colPhoneMaxLen = headers.map(() => 0);
   const colValues: string[][] = headers.map(() => []);
   for (let i = start; i < end; i++) {
     const r = rows.rowAt(i);
@@ -264,20 +267,26 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
       if (c) {
         const txt = cellTextOf(c);
         colMaxLen[j] = Math.max(colMaxLen[j], txt.length);
+        if (isPhoneValue(txt)) colPhoneMaxLen[j] = Math.max(colPhoneMaxLen[j], txt.length);
         colValues[j].push(txt);
       }
     }
   }
 
-  const memo = nextMaxLens(maxLensMemo.current, `${missionId ?? ""}\u0001${active?.stageKey ?? ""}\u0001${headers.join("\u0001")}`, colMaxLen);
+  const memoKey = memoKeyOf(missionId, active?.stageKey, headers);
+  const memo = nextMaxLens(maxLensMemo.current, memoKey, colMaxLen);
   maxLensMemo.current = memo;
   const stableMaxLen = memo.lens;
+  const phoneLensMemoVal = nextMaxLens(phoneLensMemo.current, memoKey, colPhoneMaxLen);
+  phoneLensMemo.current = phoneLensMemoVal;
 
   const kinds = rows.kinds;
+  const phones = nextPhoneFlags(phoneMemo.current, memoKey, headers.map((_, i) => phoneNowOf(kinds[i] ?? "short", colValues[i])));
+  phoneMemo.current = phones;
   const cols: Col[] = headers.map((h, i) => {
     const kind = kinds[i] ?? "short";
-    const maxLen = stableMaxLen[i] ?? h.length;
-    const phone = (kind === "latin" || kind === "short") && isPhoneColumn(colValues[i]);
+    const phone = phones.flags[i] === true;
+    const maxLen = (phone ? phoneLensMemoVal.lens[i] : stableMaxLen[i]) ?? h.length;
     return { h, kind, w: colBaseWidth(kind, h, maxLen, phone), grow: colGrowWeight(kind, maxLen, phone), phone };
   });
   if (cols.length > 0 && cols.every((c) => c.grow === 0)) {
