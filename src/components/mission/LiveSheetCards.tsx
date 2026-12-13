@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { formatAr } from "@/lib/arabicDigits";
 import type { LiveData, LiveWindow } from "@/lib/agentMission/stage2/livePoller";
 import {
-  ARRIVAL_MS, EDGE_MS, LIVE_CLOSE_AR, LIVE_CUT_NOTE_AR, LIVE_EMPTY_VALUE_AR, LIVE_NEXT_ROW_AR, LIVE_PHONE_EMPTY_AR, LIVE_PREV_ROW_AR, cardLinesOf, cellTextOf, displayCellsOf, openLinkLabelOf, rowPartsOf, statusLineOf,
+  ARRIVAL_MS, EDGE_MS, LIVE_CLOSE_AR, LIVE_CUT_NOTE_AR, LIVE_EMPTY_VALUE_AR, LIVE_NEXT_ROW_AR, LIVE_PHONE_EMPTY_AR, LIVE_PREV_ROW_AR, cardLinesOf, cellTextOf, displayCellsOf, openLinkLabelOf, phoneColsOf, rowPartsOf, statusLineOf,
 } from "@/lib/agentMission/stage2/liveSheetView";
 import { useLiveRows, useNow, type LiveRows } from "@/hooks/useLiveRows";
 import { LiveSheetTabs, liveTitleOf } from "./LiveSheetGrid";
@@ -100,6 +100,10 @@ export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown, p
   const peek: number[] = [];
   for (let i = Math.max(0, R - limit); i < R; i += 1) if (rows.rowAt(i)) peek.push(i);
 
+  const peekCells = active ? peek.map((i) => displayCellsOf(rows.rowAt(i)!, active.headers)) : [];
+  // the phone column is found BY ITS VALUES over the shown rows (the grid's own rule); a sheet without one keeps its cards as they were
+  const phoneCols = phoneColsOf(peekCells, rows.kinds);
+
   return (
     <section dir="rtl" lang="ar" data-testid="live-cards" aria-label={title} className={`w-full min-w-0 overflow-hidden bg-sf text-ink ${fullHeight ? "flex min-h-0 flex-1 flex-col rounded-none border-0" : "rounded-[20px] border border-ln"}`}>
       {!panelMode ? (
@@ -120,24 +124,17 @@ export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown, p
         </div>
       )}
       <div className={`border-t border-ln ${fullHeight ? "min-h-0 flex-1 overflow-y-auto border-t-0" : ""}`} role="list" aria-label={active?.nameAr ?? title}>
-        {peek.map((i) => {
+        {peek.map((i, n) => {
           const r = rows.rowAt(i)!;
-          const cells = displayCellsOf(r, active!.headers);
+          const cells = peekCells[n];
           const parts = rowPartsOf(cells, active!.headers, rows.kinds);
-          const lines = cardLinesOf(cells, active!.headers, rows.kinds, active!.leadCol);
+          const lines = cardLinesOf(cells, active!.headers, rows.kinds, active!.leadCol, phoneCols);
           const at = rows.arrivedAt(r.id);
           const age = at === undefined ? Infinity : t - at;
-          return (
-            <button
-              key={r.id}
-              type="button"
-              role="listitem"
-              onClick={() => setDetail(i)}
-              data-testid="live-card"
-              data-fresh={age < ARRIVAL_MS ? "true" : undefined}
-              className={`flex w-full flex-col gap-1 border-b border-ln bg-sf px-4 last:border-b-0 py-[11px] text-right ${age < ARRIVAL_MS ? "ls-phone-in" : ""}`}
-              style={{ boxShadow: `inset -3px 0 0 ${age < EDGE_MS ? "var(--gold)" : "transparent"}` }}
-            >
+          const fresh = age < ARRIVAL_MS;
+          const edge = { boxShadow: `inset -3px 0 0 ${age < EDGE_MS ? "var(--gold)" : "transparent"}` };
+          const body = (
+            <>
               <span dir="auto" className={`${lines.address ? "line-clamp-1" : "line-clamp-2"} w-full text-right text-[14px] font-semibold leading-[1.6] text-ink [overflow-wrap:anywhere]`} data-testid="live-card-title">{lines.title}</span>
               {lines.address ? <span dir="auto" className="line-clamp-2 w-full text-right text-[12.5px] leading-[1.6] text-ink2 [overflow-wrap:anywhere]" data-testid="live-card-address">{lines.address}</span> : null}
               <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-mut">
@@ -146,7 +143,16 @@ export function LiveSheetCards({ data, onWindow = noop, reach = "ok", onShown, p
                 {lines.linkHost ? <span dir="ltr" className="text-ac" data-testid="live-card-link">{lines.linkHost}</span> : null}
                 {parts.stats.slice(0, 2).map((s) => <span key={s.i}><span className="sr-only"> · </span><b className="font-semibold text-ink">{cellTextOf(s.c)}</b> {s.word}</span>)}
               </span>
-            </button>
+            </>
+          );
+          // a card with a phone is a row holding two buttons-like targets side by side (never a link inside a button): the card opens the row, the number dials
+          return lines.phone ? (
+            <div key={r.id} role="listitem" data-testid="live-card" data-fresh={fresh ? "true" : undefined} className={`flex w-full flex-col border-b border-ln bg-sf last:border-b-0 ${fresh ? "ls-phone-in" : ""}`} style={edge}>
+              <button type="button" onClick={() => setDetail(i)} className="flex w-full flex-col gap-1 bg-transparent px-4 pb-1.5 pt-[11px] text-right">{body}</button>
+              <a href={lines.phone.href} dir="ltr" data-testid="live-card-phone" className="mx-4 mb-2.5 inline-flex min-h-[32px] w-fit items-center self-start whitespace-nowrap text-[13px] font-semibold text-ac no-underline [font-variant-numeric:tabular-nums]">{lines.phone.text}</a>
+            </div>
+          ) : (
+            <button key={r.id} type="button" role="listitem" onClick={() => setDetail(i)} data-testid="live-card" data-fresh={fresh ? "true" : undefined} className={`flex w-full flex-col gap-1 border-b border-ln bg-sf px-4 last:border-b-0 py-[11px] text-right ${fresh ? "ls-phone-in" : ""}`} style={edge}>{body}</button>
           );
         })}
         {R === 0 ? <p className="m-0 px-6 py-[22px] text-center text-[13px] text-fnt" data-testid="live-cards-empty">{LIVE_PHONE_EMPTY_AR}</p> : null}
