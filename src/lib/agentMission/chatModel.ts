@@ -1,4 +1,5 @@
 import { resolveProviderKey } from "../server/providerKeys";
+import { paidModelFetch, paidRefusalTextAr, PaidCallRefusedError } from "../server/spendGate/paidCaller";
 
 /**
  * THE CHAT MODEL'S TRANSPORT (round 22). The chat names the type of every message and writes the reply to a message that is not a data request with the chat model, through the Anthropic key the product already uses
@@ -25,7 +26,7 @@ export interface ChatModelInput {
 }
 export type ChatModelResult =
   | { ok: true; text: string; usage?: { inputTokens: number; outputTokens: number }; /** The answer stopped at the output ceiling (`stop_reason: "max_tokens"`): its JSON may be cut. */ truncated?: boolean }
-  | { ok: false; failure: string };
+  | { ok: false; failure: string; /** PR-B5: the trial gate refused before the send (failure "trial_refused"): the approved Arabic text to show, when it is a cap. */ messageAr?: string };
 export type ChatModelCall = (input: ChatModelInput) => Promise<ChatModelResult>;
 
 /** ROUND 57: the statuses that mean «try again in a moment» (overloaded, unavailable, gateway); a refusal (4xx) is never retried. */
@@ -38,6 +39,8 @@ export interface ChatModelDeps {
   fetchImpl?: typeof fetch;
   resolveKey?: () => Promise<string>;
   model?: string;
+  /** PR-B5: the WORKER's entries only (`callClaudeChatWorker`, agent/src/main.ts): with no website caller the request is sent as it is. Never on the website. */
+  noCaller?: "plain";
 }
 
 /**
@@ -68,12 +71,13 @@ export async function callClaudeChatWith(input: ChatModelInput, deps: ChatModelD
     const key = await (deps.resolveKey ?? (async () => (await resolveProviderKey("anthropic")).key))();
     if (!key) return fail("no_key");
     const bodies = chatRequestBodies(input, deps.model ?? chatModelName());
-    const send = (payload: Record<string, unknown>) => (deps.fetchImpl ?? fetch)("https://api.anthropic.com/v1/messages", {
+    // PR-B5: every attempt goes through the trial gate (a trial caller reserves and settles each one; a paying caller is sent as it is)
+    const send = (payload: Record<string, unknown>) => paidModelFetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       signal: controller.signal,
       body: JSON.stringify(payload),
-    });
+    }, deps.fetchImpl ?? fetch, deps.noCaller === "plain" ? { noCaller: "plain" } : undefined);
     let response = await send(bodies[0]);
     // the API refused the request while it carried the thinking parameter: the SAME request once more without it (as the product's other short calls do)
     if (!response.ok && response.status === 400) response = await send(bodies[1]);
@@ -89,6 +93,10 @@ export async function callClaudeChatWith(input: ChatModelInput, deps: ChatModelD
     if (text.trim() === "") return fail("empty");
     return { ok: true, text, usage: { inputTokens: Number(data?.usage?.input_tokens) || 0, outputTokens: Number(data?.usage?.output_tokens) || 0 }, ...(data?.stop_reason === "max_tokens" ? { truncated: true } : {}) };
   } catch (err: any) {
+    if (err instanceof PaidCallRefusedError) {
+      const messageAr = paidRefusalTextAr(err);
+      return { ok: false, failure: "trial_refused", ...(messageAr ? { messageAr } : {}) };
+    }
     return fail(err?.name === "AbortError" || controller.signal.aborted ? "timeout" : "network");
   } finally {
     clearTimeout(timer);
@@ -107,3 +115,11 @@ export function setChatModelForTesting(model: ChatModelCall | null): void {
   injected = model;
 }
 export const getChatModel = (): ChatModelCall => injected ?? callClaudeChat;
+
+/** PR-B5 (D-0619): the WORKER's production call (a paying mission's chat turns in agent/src/runMission.ts). The worker sets no website caller: sent as it is. */
+export const callClaudeChatWorker: ChatModelCall = async (input) => {
+  if (process.env.VITEST) return { ok: false, failure: "disabled_in_tests" };
+  return callClaudeChatWith(input, { noCaller: "plain" });
+};
+/** The worker's model: the test fake when one is set, else `callClaudeChatWorker`. The website's entries use `getChatModel`. */
+export const getWorkerChatModel = (): ChatModelCall => injected ?? callClaudeChatWorker;

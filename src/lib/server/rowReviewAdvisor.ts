@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getLlmPricingSettings } from "../../functions/shared/llmClient";
 import { resolveProviderKey } from "./providerKeys";
+import { PaidCallRefusedError, paidModelFetch, paidRefusalTextAr } from "./spendGate/paidCaller";
 import type { RelevanceDecision } from "./relevanceValidationLayer";
 import { DEFAULT_PRICING_SETTINGS, type PricingSettings } from "../../functions/shared/quotes";
 import { chargeForUnits } from "../recordPricing";
@@ -42,6 +43,8 @@ export type AdvisoryFailureCode =
   | "no_key"
   | "disabled"
   | "bad_reply"
+  /** PR-B5: the trial gate refused before the send (nothing sent or billed); never retried */
+  | "trial_refused"
   | `http_${number}`;
 
 export interface AdvisoryResult {
@@ -58,6 +61,8 @@ export interface AdvisoryResult {
   replySample?: ReplySample;
   /** How thinking was set on this call: `off` (the REVIEW_THINKING flag), `default` (nothing sent), or `fallback` (the API rejected the parameter and the call was repeated once without it). */
   thinkingMode?: ReviewThinkingSent;
+  /** PR-B5: the approved Arabic trial text when the trial gate refused this call at a cap (failure "trial_refused"). */
+  messageAr?: string;
   /** Set when the API rejected the thinking parameter (HTTP 400) and the call was repeated once without it: the code and the provider's short error text, for the internal `review_failure` row. */
   thinkingFallback?: { code: string; detail: string | null };
 }
@@ -366,7 +371,8 @@ export const callClaudeRowAdvisor: RowAdvisorFn = async (input) => {
     if (!key) return empty("no_key");
     const model = (process.env.ANTHROPIC_MODEL || process.env.LLM_MODEL || "claude-haiku-5-5").trim();
     const prompt = buildPrompt(input);
-    const send = (withThinkingFields: boolean) => fetch("https://api.anthropic.com/v1/messages", {
+    // PR-B5: each attempt through the trial gate (a trial caller reserves and settles; a paying caller is sent as it is; no caller is refused)
+    const send = (withThinkingFields: boolean) => paidModelFetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       signal: controller.signal,
@@ -406,6 +412,10 @@ export const callClaudeRowAdvisor: RowAdvisorFn = async (input) => {
     const stopReason = typeof data?.stop_reason === "string" ? data.stop_reason : null;
     return { verdicts, usage: { inputTokens, outputTokens, costUsd, model, latencyMs: Date.now() - started, ...(Number.isFinite(reportedThinking) ? { thinkingTokens: reportedThinking } : {}) }, failure, stopReason, detail: failure === "bad_reply" ? `reply_chars=${text.length}` : null, replyChars: text.length, replySample: replySampleOf(text, input.rows, input.customerRequest), thinkingMode, ...(thinkingFallback ? { thinkingFallback } : {}) };
   } catch (err: any) {
+    if (err instanceof PaidCallRefusedError) {
+      const messageAr = paidRefusalTextAr(err);
+      return { ...empty("trial_refused"), detail: err.detail.slice(0, 160), ...(messageAr ? { messageAr } : {}) };
+    }
     const isTimeout = err?.name === "AbortError" || controller.signal.aborted;
     return empty(isTimeout ? "timeout" : "network");
   } finally {

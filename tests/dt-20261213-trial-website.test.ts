@@ -6,7 +6,10 @@ import { modelRequestBound, modelUsageCost } from "../src/lib/server/spendGate/m
 import { existsSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { PAID_CALL_MARKERS, PAID_PATH_GROUPS, TRIAL_PENDING, TRIAL_WEBSITE_FILES } from "../src/lib/server/spendGate/paidPaths";
-import { currentPaidCaller, paidModelFetch, paidProviderCall, PaidCallRefusedError, withPaidCaller, type PaidCallerClient } from "../src/lib/server/spendGate/paidCaller";
+import { currentPaidCaller, setNoCallerPlainForTests, paidModelFetch, paidProviderCall, PaidCallRefusedError, withPaidCaller, type PaidCallerClient } from "../src/lib/server/spendGate/paidCaller";
+
+// PR-B5: the trial suites test the real "no caller" rule: the legacy test seam (tests/setup/paidCallerLegacy.ts) is off here
+beforeEach(() => { setNoCallerPlainForTests(false); });
 
 /**
  * DT-20261213 PR-B4 (PLAN.md §B5 «Website», binding fix B1): the website caller. A fake trial database (the B1 SQL's answers) and a fake model API:
@@ -355,10 +358,11 @@ describe("the routes set the caller at their entry", () => {
  * THE TRIAL SCAN (PLAN.md §B5, CTO D-0614). In a file whose paid calls must go through paidCaller.ts:
  *  - a RAW marker (a model or provider host, the Agent SDK, the TREG cost header) must sit inside a `paidModelFetch(…)` / `paidProviderCall(…)` call;
  *  - an IMPORT marker (`…/llmClient`, `…/tregClient`) is covered only when the imported module is itself scanned (and so clean) or still pending;
- *  - a `routeMaxCostUsd` option is an argument of tregClient's call: covered only when the file imports tregClient and tregClient is covered.
+ *  - a `routeMaxCostUsd` option is an argument of tregClient's call: covered only when the file imports tregClient and tregClient is covered
+ *    (in tregClient.ts itself, the option is the file's own input: covered when tregClient is covered, its header still has to sit in the span, PR-B5).
  * Comments cannot pay: they are blanked first. Strings are kept (a host is a string).
  */
-const RAW_MARKERS: RegExp[] = [/api\.anthropic\.com/g, /@anthropic-ai\/claude-agent-sdk/g, /api\.firecrawl\.dev|api\.context\.dev/g, /X-Treg-Route-Max-Cost|x-treg-route-max-cost/g];
+const RAW_MARKERS: RegExp[] = [/api\.anthropic\.com/g, /api\.openai\.com/g, /@anthropic-ai\/claude-agent-sdk/g, /api\.firecrawl\.dev|api\.context\.dev/g, /X-Treg-Route-Max-Cost|x-treg-route-max-cost/g];
 const OPTION_MARKER = /routeMaxCostUsd/g;
 const IMPORT_MARKER = /from "([^"]*\/(tregClient|llmClient))"/g;
 const TREG_CLIENT = "src/functions/shared/tregClient.ts";
@@ -415,7 +419,7 @@ function trialScan(file: string, src: string, o: { scanned: ReadonlySet<string>;
   }
   const imports = [...code.matchAll(IMPORT_MARKER)].map((m) => ({ at: m.index!, mod: resolveImport(file, m[1]) }));
   for (const im of imports) if (!covered(im.mod)) bad.push(`${file}:${line(im.at)} import of ${im.mod}, which is neither gated nor pending`);
-  const tregOk = imports.some((im) => im.mod === TREG_CLIENT) && covered(TREG_CLIENT);
+  const tregOk = (file === TREG_CLIENT || imports.some((im) => im.mod === TREG_CLIENT)) && covered(TREG_CLIENT);
   for (const m of code.matchAll(OPTION_MARKER)) {
     if (!tregOk && !spans.some(([a, b]) => m.index! > a && m.index! < b)) bad.push(`${file}:${line(m.index!)} routeMaxCostUsd with no covered tregClient import`);
   }
@@ -429,11 +433,11 @@ describe("the trial scan over the website's paid files (PLAN.md §B5, D-0614)", 
   it.each([...SCANNED])("%s: every paid marker goes through paidCaller.ts", (file) => {
     expect(trialScan(file, readFileSync(file, "utf8"), { scanned: SCANNED, pending: PENDING })).toEqual([]);
   });
-  it("TRIAL_PENDING is the seven Anthropic sites and the TREG send, each a real website file", () => {
+  it("TRIAL_PENDING is the three PR-B6 sites, each a real website file; the four website sites and the TREG send are scanned (PR-B5, D-0619)", () => {
     expect([...TRIAL_PENDING].sort()).toEqual([
-      "src/functions/shared/llmClient.ts", "src/functions/shared/tregClient.ts", "src/lib/agentMission/chatModel.ts", "src/lib/modelPlanner/transport.ts",
-      "src/lib/server/companyRelevanceReview.ts", "src/lib/server/invoices/assist.ts", "src/lib/server/multiProvider/planRouting.ts", "src/lib/server/rowReviewAdvisor.ts",
+      "src/lib/modelPlanner/transport.ts", "src/lib/server/invoices/assist.ts", "src/lib/server/multiProvider/planRouting.ts",
     ]);
+    for (const f of ["src/lib/agentMission/chatModel.ts", "src/functions/shared/llmClient.ts", "src/lib/server/companyRelevanceReview.ts", "src/lib/server/rowReviewAdvisor.ts", TREG_CLIENT]) expect(SCANNED.has(f), f).toBe(true);
     for (const f of TRIAL_PENDING) { expect(TRIAL_WEBSITE_FILES).toContain(f); expect(existsSync(f), f).toBe(true); }
   });
   it("paidCaller.ts touches the missions table once: one row by id, user_id and created_by, read-only; never add-on rows (money7e REVIEWED, CTO D-0617)", () => {
@@ -451,7 +455,7 @@ describe("the trial scan over the website's paid files (PLAN.md §B5, D-0614)", 
   });
   it("the scan knows every campaign marker (a new marker must be classified here too)", () => {
     expect(PAID_CALL_MARKERS.map((r) => r.source)).toEqual([
-      "api\\.anthropic\\.com", "@anthropic-ai\\/claude-agent-sdk", "api\\.firecrawl\\.dev|api\\.context\\.dev", "X-Treg-Route-Max-Cost|x-treg-route-max-cost|routeMaxCostUsd", 'from "[^"]*\\/(tregClient|llmClient)"',
+      "api\\.anthropic\\.com", "api\\.openai\\.com", "@anthropic-ai\\/claude-agent-sdk", "api\\.firecrawl\\.dev|api\\.context\\.dev", "X-Treg-Route-Max-Cost|x-treg-route-max-cost|routeMaxCostUsd", 'from "[^"]*\\/(tregClient|llmClient)"',
     ]);
   });
   describe("the scan itself", () => {
@@ -480,6 +484,21 @@ describe("the trial scan over the website's paid files (PLAN.md §B5, D-0614)", 
       expect(trialScan(F, src, opts({ pending: ["src/functions/shared/llmClient.ts"] }))).toEqual([]);
       expect(trialScan(F, src, opts({ scanned: ["src/functions/shared/llmClient.ts"] }))).toEqual([]);
       expect(trialScan(F, 'import { x } from "@/functions/shared/tregClient";', opts({ pending: [TREG_CLIENT] }))).toEqual([]);
+    });
+    it("C3: the OpenAI host is a raw marker: RED outside paidModelFetch, green inside", () => {
+      expect(trialScan(F, 'const r = await fetch("https://api.openai.com/v1/responses", { method: "POST" });', opts())).toHaveLength(1);
+      expect(trialScan(F, 'const r = await paidModelFetch("https://api.openai.com/v1/responses", { method: "POST" });', opts())).toEqual([]);
+    });
+    it("scan finds llmClient's raw OpenAI fetch when it is not routed (C3)", () => {
+      const src = readFileSync("src/functions/shared/llmClient.ts", "utf8").replace('paidModelFetch("https://api.openai.com/v1/responses"', 'fetch("https://api.openai.com/v1/responses"');
+      expect(trialScan("src/functions/shared/llmClient.ts", src, { scanned: SCANNED, pending: PENDING }).join("\n")).toMatch(/raw «api\.openai\.com» outside/);
+    });
+    it("tregClient.ts: its own routeMaxCostUsd is covered once tregClient is covered; its cap header still has to sit inside paidProviderCall", () => {
+      const own = 'const cap = options.routeMaxCostUsd;\nawait paidProviderCall(op, () => fetch(u, { headers: { "X-Treg-Route-Max-Cost": cap } }));';
+      expect(trialScan(TREG_CLIENT, own, opts({ scanned: [TREG_CLIENT] }))).toEqual([]);
+      expect(trialScan(TREG_CLIENT, own, opts()), "tregClient neither scanned nor pending").toHaveLength(1);
+      expect(trialScan(TREG_CLIENT, 'const cap = options.routeMaxCostUsd;\nawait fetch(u, { headers: { "X-Treg-Route-Max-Cost": cap } });', opts({ scanned: [TREG_CLIENT] }))).toHaveLength(1);
+      expect(trialScan(F, 'const cap = options.routeMaxCostUsd;', opts({ scanned: [TREG_CLIENT] })), "another file still needs the import").toHaveLength(1);
     });
     it("routeMaxCostUsd: covered only through a covered tregClient import", () => {
       const call = 'executeTregCall({ endpointId: "x", routeMaxCostUsd: "0.05" });';

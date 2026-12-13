@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateAdmin } from "@/lib/server/adminAuth";
+import { withPaidCaller } from "@/lib/server/spendGate/paidCaller";
 import { auditDeps, callAnthropic, runAssist } from "@/lib/server/invoices/assist";
 import { invoiceDb, invoiceErrorResponse, readBody } from "@/lib/server/invoices/http";
 import { listItemTypes } from "@/lib/server/invoices/service";
@@ -14,6 +15,8 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   const auth = await authenticateAdmin(req);
   if (!auth.ok) return auth.response;
+  // PR-B5 (D-0619): the admin's own calls are never trial-gated: an admin caller, set at the entry
+  return withPaidCaller({ admin: true, userId: auth.ctx.adminId }, async () => {
   try {
     const body = (await readBody(req)) as { text?: unknown } | null;
     const db = invoiceDb();
@@ -25,4 +28,5 @@ export async function POST(req: NextRequest) {
     if (!outcome.ok) return NextResponse.json({ error: outcome.message, code: outcome.code }, { status: outcome.status });
     return NextResponse.json({ sectors: outcome.sectors, cost: outcome.usage ? { model: outcome.usage.model, inputTokens: outcome.usage.inputTokens, outputTokens: outcome.usage.outputTokens } : null });
   } catch (e) { return invoiceErrorResponse(e); }
+  });
 }

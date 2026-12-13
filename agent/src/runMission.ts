@@ -75,7 +75,7 @@ import { CLARIFY_OPTIONS_AR, CLARIFY_QUESTION_AR, PLATFORM_OPTIONS_AR, PLATFORM_
 import { askedTextOf, buildRequestContract, platformsNamedIn } from "../../src/lib/agentMission/requestContract";
 import { briefNumbersAr, objectivesIssue, validateBrief, type ResearchBrief } from "../../src/lib/agentMission/researchBrief";
 import { decideTurn } from "../../src/lib/agentMission/conversationModel";
-import { getChatModel, type ChatModelCall } from "../../src/lib/agentMission/chatModel";
+import { getWorkerChatModel, type ChatModelCall } from "../../src/lib/agentMission/chatModel";
 import { LLM_CAP_REFUSAL_FILE, withLlmDailyMeter, type LlmCapRun, type LlmDailyMeter, type LlmDailyMeterFactory } from "./llmDailyMeter";
 import { readSemanticNormalizationFlag } from "../../src/lib/agentMission/semantic/flag";
 import { sealFinalPrice } from "../../src/lib/agentMission/finalPrice";
@@ -833,7 +833,7 @@ async function missionObjectivesBrief(
           numbersAr: briefNumbersAr({ customerTurns: [mission.request_text, mission.answer_text], prior: brief }),
           ...(options.capabilityLines && options.capabilityLines.length > 0 ? { capabilityLines: options.capabilityLines } : {}),
         },
-      }, deps.chatModel ?? getChatModel()).catch(() => null);
+      }, deps.chatModel ?? getWorkerChatModel()).catch(() => null);
       if (refined?.brief?.ok) {
         const checked = validateBrief(refined.brief.brief, {
           customerTurns: [mission.request_text, mission.answer_text],
@@ -1264,7 +1264,7 @@ function planningMeterOf(deps: RunnerDeps, mission: MissionRecord): { deps: Runn
   const meter = deps.llmDailyMeter({ missionId: mission.id, userId: mission.user_id, phase: "planning", store: deps.store, run });
   const wrapped = withLlmDailyMeter({ ...deps, llmCapRun: run }, meter, {
     plannerModelName: LLM_PLANNER_MODEL,
-    defaultChatModel: getChatModel,
+    defaultChatModel: getWorkerChatModel,
     capEnd: {
       summaryAr: PLANNING_CAP_AR,
       afterFirst: async () => {
@@ -2353,7 +2353,7 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
   // ROUND 62: with the spend gate on, this mission's direct model requests (review.ts) are gated; off: deps unchanged
   deps = withMissionSpendGate(deps, mission.id);
   // DT-20261206-unified-llm-cap (D-0492, Q1 = A): execution is RECORDED only, never refused (a mission that holds a reserve runs as approved)
-  if (deps.llmDailyMeter) deps = withLlmDailyMeter(deps, deps.llmDailyMeter({ missionId: mission.id, userId: mission.user_id, phase: "execution", store: deps.store, run: deps.llmCapRun ?? { refused: false } }), { plannerModelName: LLM_PLANNER_MODEL, defaultChatModel: getChatModel });
+  if (deps.llmDailyMeter) deps = withLlmDailyMeter(deps, deps.llmDailyMeter({ missionId: mission.id, userId: mission.user_id, phase: "execution", store: deps.store, run: deps.llmCapRun ?? { refused: false } }), { plannerModelName: LLM_PLANNER_MODEL, defaultChatModel: getWorkerChatModel });
   const { store } = deps;
   const model = deps.models.execution;
   const plan = mission.plan;

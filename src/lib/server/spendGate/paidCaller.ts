@@ -4,6 +4,7 @@ import { providerCallBound, type ProviderOp } from "./bounds";
 import type { SpendGate } from "./gate";
 import { modelRequestBound, modelUsageCost, type ModelUsage } from "./modelBound";
 import { createTrialSpendGate, readTrialStanding, trialModelBody, type TrialMode, type TrialReserveRequest, type TrialRpcClient } from "./trialGate";
+import { trialRefusalTextAr } from "../../trialText";
 
 /**
  * DT-20261213 PR-B4 (PLAN.md §B5 «Website», binding fix B1): THE WEBSITE CALLER. A paid call made by the website (chat turn, planner, review, assist)
@@ -22,15 +23,26 @@ import { createTrialSpendGate, readTrialStanding, trialModelBody, type TrialMode
  * SHADOW (D-0612 G1/G4): the body is never rewritten and nothing is refused by this file; a call with no bound is sent with no record.
  *   A refusal can only come from a database already switched to enforce, and is passed on.
  * Every website call reserves at ACCOUNT level (`p_mission_id` null: no admission is opened or drawn); see the B4 deviations in GATES.
+ * PR-B5 (D-0619): the worker chunk route sets the JOB OWNER as the caller (bound right after the claim; a paid call before that is refused), and the admin
+ * invoices routes set an ADMIN caller (never trial, no rpc). The admin-created exemption holds only for the caller's OWN mission (C2).
  */
 
-export interface PaidCaller {
+/** A customer (or guest) the request spends for. */
+export interface PaidCustomerCaller {
+  /** The account the call is spent for. Empty = not known yet (the chunk route before its claim): every paid call is refused. */
   userId: string;
   /** The mission the request acts on (the missions route): read only for the admin-created exemption. */
   missionId?: string | null;
   /** The service-role client the route already holds: `rpc` for the trial functions, `from` for the mission read. */
   client: PaidCallerClient;
+  admin?: undefined;
 }
+/** An admin screen (authenticateAdmin already ran): never a trial account, no trial rpc. Only an admin route sets it. */
+export interface PaidAdminCaller {
+  admin: true;
+  userId: string;
+}
+export type PaidCaller = PaidCustomerCaller | PaidAdminCaller;
 
 export interface PaidCallerClient extends TrialRpcClient {
   from?: (table: string) => any;
@@ -67,19 +79,35 @@ export function withPaidCaller<T>(caller: PaidCaller, fn: () => T | Promise<T>):
 }
 
 /** The caller of the current request, or null (tests and diagnostics). */
-export function currentPaidCaller(): { userId: string; missionId: string | null } | null {
+export function currentPaidCaller(): { userId: string; missionId: string | null; admin?: true } | null {
   const s = store.getStore();
-  return s ? { userId: s.caller.userId, missionId: s.caller.missionId ?? null } : null;
+  if (!s) return null;
+  const c = s.caller;
+  return c.admin === true ? { userId: c.userId, missionId: null, admin: true } : { userId: c.userId, missionId: c.missionId ?? null };
 }
 
-async function missionIsAdminCreated(c: PaidCaller): Promise<boolean | null> {
+/**
+ * The customer text of a refused paid call: a trial cap (`trial:<reason>`) → the approved trial sentence (PLAN.md §B7, src/lib/trialText.ts);
+ * any other refusal (no caller, no safe bound, a standing that could not be read) → null: the site answers with its own «not available» text.
+ */
+export function paidRefusalTextAr(e: unknown): string | null {
+  if (!(e instanceof PaidCallRefusedError)) return null;
+  const m = /^trial:([a-z_]+)$/.exec(e.detail);
+  return m && TRIAL_CAP_REFUSALS.has(m[1]) ? trialRefusalTextAr(m[1]) : null;
+}
+
+/** The trial SQL's CAP refusals of a call (the same set as the worker's, agent/src/spendGateWiring.ts TRIAL_CAP_REFUSALS); an input refusal is not a cap. */
+export const TRIAL_CAP_REFUSALS: ReadonlySet<string> = new Set(["account_day", "pool_model", "pool_provider", "pool_tripped", "plans"]);
+
+async function missionIsAdminCreated(c: PaidCustomerCaller): Promise<boolean | null> {
   if (!c.missionId) return false;
   if (typeof c.client.from !== "function") return null;
   try {
     const { data, error } = await c.client.from("missions").select("user_id, created_by").eq("id", c.missionId).maybeSingle();
     if (error) return null;
     if (!data) return false;
-    return data.created_by !== null && data.created_by !== undefined && data.created_by !== data.user_id;
+    // C2 (D-0619): only the caller's OWN mission, created by an admin, is exempt; another account's mission never is
+    return data.user_id === c.userId && data.created_by !== null && data.created_by !== undefined && data.created_by !== data.user_id;
   } catch {
     return null;
   }
@@ -87,6 +115,8 @@ async function missionIsAdminCreated(c: PaidCaller): Promise<boolean | null> {
 
 async function readStanding(state: CallerState): Promise<Standing> {
   const c = state.caller;
+  if (c.admin === true) return { kind: "plain" };
+  if (typeof c.userId !== "string" || c.userId === "") return { kind: "blocked", why: "owner: not known yet" };
   const admin = await missionIsAdminCreated(c);
   if (admin === null) return { kind: "blocked", why: "mission: no answer" };
   if (admin) return { kind: "plain" };
@@ -113,13 +143,27 @@ const settleQuietly = async (gate: SpendGate, id: string, actual: number | null)
   try { await gate.settle(id, actual); } catch { /* the open call keeps its bound counted */ }
 };
 
+/**
+ * TEST-ONLY SEAM (PR-B5). The suites written before PR-B5 drive the senders BELOW the entry routes (ChatHandler, the reviewers, the engine) with a stubbed
+ * transport and no caller; before PR-B5 those sends had no gate. While this switch is on (only tests/setup/paidCallerLegacy.ts turns it on, for every
+ * test file) a send with NO caller runs as it is, exactly as before. It works ONLY under vitest (process.env.VITEST); in production it is dead even if set.
+ * The trial suites turn it off. Production never calls the setter (tests/dt-20261213-trial-b5-sites.test.ts reads every source file to prove it).
+ */
+let noCallerPlainForTests = false;
+export const setNoCallerPlainForTests = (on: boolean): void => { noCallerPlainForTests = on; };
+const plainWithoutCaller = (opts?: { noCaller?: "plain" }): boolean =>
+  !store.getStore() && (opts?.noCaller === "plain" || (noCallerPlainForTests && !!process.env.VITEST));
+
 /** The same statuses the worker settles at 0 (gatedModelFetch): the API bills none of them. */
 const NOT_BILLED_MODEL_STATUSES = new Set([400, 401, 403, 404, 413, 429]);
 
 /**
  * The website's ONLY way to send a model request. `inner` is the transport (the global fetch unless a test gives another).
+ * `opts.noCaller: "plain"` is for the WORKER's entries of a shared sender ONLY (PR-B5: chatModel.ts `callClaudeChatWorker`, agent/src/main.ts): the worker
+ * has no website caller and caps its own calls (its gated fetch, its gateways), so with no caller its request is sent as it is. A website entry never passes it.
  */
-export async function paidModelFetch(input: RequestInfo | URL | string, init?: RequestInit, inner: FetchLike = fetch): Promise<Response> {
+export async function paidModelFetch(input: RequestInfo | URL | string, init?: RequestInit, inner: FetchLike = fetch, opts?: { noCaller?: "plain" }): Promise<Response> {
+  if (plainWithoutCaller(opts)) return inner(input, init);
   const state = stateOrRefuse();
   const standing = await standingOf(state);
   if (standing.kind === "plain") return inner(input, init);
@@ -168,8 +212,11 @@ export async function paidModelFetch(input: RequestInfo | URL | string, init?: R
 /**
  * The website's ONLY way to make a provider call. `op` names the call for `bounds.ts` (`providerCallBound`); `actualOf` reads the charge the provider
  * reported (null: unknown, the bound counts). A thrown call settles unknown.
+ * `opts.noCaller: "plain"` is for tregClient.ts ONLY (D-0614(1)): the worker shares that file and has no website caller, so with no caller the call runs
+ * as it is, byte-identical, no rpc (the worker's provider calls are capped by its gateways). Every other site refuses a call with no caller.
  */
-export async function paidProviderCall<T>(op: ProviderOp, fn: () => Promise<T>, actualOf?: (result: T) => number | null): Promise<T> {
+export async function paidProviderCall<T>(op: ProviderOp, fn: () => Promise<T>, actualOf?: (result: T) => number | null, opts?: { noCaller?: "plain" }): Promise<T> {
+  if (plainWithoutCaller(opts)) return fn();
   const state = stateOrRefuse();
   const standing = await standingOf(state);
   if (standing.kind === "plain") return fn();

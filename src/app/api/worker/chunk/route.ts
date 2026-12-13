@@ -37,6 +37,7 @@ import { NEUTRAL_STOP_REASON_AR } from "../../../../lib/multiProvider/copy";
 import { createChainAdapter } from "../../../../lib/server/multiProvider/chainAdapter";
 import { MAX_STARTS_PER_STEP } from "../../../../lib/server/multiProvider/chainRunner";
 import { createAdminClient } from "../../../../lib/supabase/server";
+import { withPaidCaller } from "../../../../lib/server/spendGate/paidCaller";
 import {
   verifyCronSecret,
   resolveInternalBaseUrl,
@@ -294,7 +295,18 @@ function buildReleaseFailedResponse(
 /** How many of the newest page lines the per-page time estimate reads. */
 const PAGE_EVENTS_FOR_ETA = 30;
 
+/**
+ * DT-20261213 PR-B5 (HoCR C1, D-0619): the chunk's paid calls (row review, company review, the model, TREG) are spent for the JOB OWNER. The caller is set
+ * here, at the entry, with no owner yet; the owner is bound from the claimed job row (`claim_job_chunk` user_id) right after the claim, before any paid
+ * call. A paid call before that is refused (paidCaller.ts: owner not known). A chunk job has no mission (jobs has no mission_id): account level.
+ */
 export async function POST(req: NextRequest) {
+  const adminClient = createAdminClient();
+  const caller = { userId: "", missionId: null, client: adminClient };
+  return withPaidCaller(caller, () => chunkPost(req, adminClient, caller));
+}
+
+async function chunkPost(req: NextRequest, adminClient: ReturnType<typeof createAdminClient>, caller: { userId: string }) {
   const routeStart = Date.now();
   const deadlineMs = routeStart + 45_000;
 
@@ -338,7 +350,6 @@ export async function POST(req: NextRequest) {
   let jobId: string = typeof body?.jobId === "string" ? body.jobId : "";
   let expectedStep: number | undefined = body?.expectedStep;
   let claimTargetN: number | undefined;
-  const adminClient = createAdminClient();
 
   try {
     // 3. If jobId is not provided, pick up the oldest runnable job
@@ -401,6 +412,8 @@ export async function POST(req: NextRequest) {
       endpoint_id: rawEndpointId = "tiktok-profile",
       unit_price: unitPrice = 1,
     } = claimData;
+    // PR-B5 C1: the owner of the claimed job is the caller of every paid call from here on
+    caller.userId = typeof userId === "string" ? userId : "";
     claimTargetN = Number(claimData?.target_volume_max);
 
     // The job's review budget, computed here from the job's own size, never by the model: the per-job rule (every collectable row, up to the per-job

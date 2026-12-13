@@ -134,7 +134,7 @@ async function main() {
     // models are built on the mission's GATED fetch (runMission.ts withTrialClients). A mission that is not trial never uses this.
     ...(spendGate ? { trial: { client, models: (fetchFn: FetchFn) => ({
       plannerModel: anthropicPlannerModel(process.env.ANTHROPIC_API_KEY!, LLM_PLANNER_MODEL, { log, fetchFn: fetchFn as never }),
-      chatModel: (input) => callClaudeChatWith(input, { fetchImpl: fetchFn as unknown as typeof fetch }),
+      chatModel: (input) => callClaudeChatWith(input, { fetchImpl: fetchFn as unknown as typeof fetch, noCaller: "plain" }),
     }) } } : {}),
     // DT-20261206-unified-llm-cap (D-0492): every model call of every run is recorded in llm_usage (the one counter the chat's cap reads); new planning is admitted against the daily cap
     llmDailyMeter,

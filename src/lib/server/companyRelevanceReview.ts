@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getLlmPricingSettings } from "../../functions/shared/llmClient";
 import { resolveProviderKey } from "./providerKeys";
+import { PaidCallRefusedError, paidModelFetch, paidRefusalTextAr } from "./spendGate/paidCaller";
 import { EVIDENCE_FIELDS } from "./relevanceEvidence";
 import type { CompanyReviewVerdict } from "./relevanceDecision";
 
@@ -10,7 +11,7 @@ import type { CompanyReviewVerdict } from "./relevanceDecision";
  * x-api-key + anthropic-version headers, one tool and a forced tool choice, no sampling parameters.
  * Code applies the answer (relevanceDecision.ts); this module only asks and parses.
  */
-export type ReviewFailure = string; // "http_<status>" | "timeout" | "network" | "no_key" | "disabled" | "bad_reply" | "time_budget"
+export type ReviewFailure = string; // "http_<status>" | "timeout" | "network" | "no_key" | "disabled" | "bad_reply" | "time_budget" | "trial_refused" (PR-B5: the trial gate refused before the send; not retried)
 
 export interface ReviewUsage {
   inputTokens: number;
@@ -40,6 +41,8 @@ export interface CompanyReviewAttempt {
   maxTokens?: number;
   /** Characters of the tool input the model wrote (a count, never the text). */
   replyChars?: number | null;
+  /** PR-B5: the approved Arabic trial text when the trial gate refused this call at a cap (failure "trial_refused"). */
+  messageAr?: string;
 }
 
 /** What the runner knows about one attempt besides the reviewer's answer: the facts of the internal `review_failure` row. */
@@ -166,7 +169,8 @@ export const callClaudeCompanyReviewer: CompanyReviewerFn = async (request, opti
       requested_country: clean(request.country, 60),
       rows: request.rows.map(({ index, row }) => ({ index, ...summarizeCompanyRowForReview(row) })),
     });
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
+    // PR-B5: through the trial gate (a trial caller reserves and settles; a paying caller is sent as it is; no caller is refused)
+    const response = await paidModelFetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       signal: controller.signal,
@@ -194,6 +198,10 @@ export const callClaudeCompanyReviewer: CompanyReviewerFn = async (request, opti
     if (!verdicts) return none("bad_reply", usage, { stopReason, replyChars });
     return { verdicts, usage, failure: null, stopReason, maxTokens: REVIEW_MAX_TOKENS, replyChars };
   } catch (err: any) {
+    if (err instanceof PaidCallRefusedError) {
+      const messageAr = paidRefusalTextAr(err);
+      return none("trial_refused", null, messageAr ? { messageAr } : {});
+    }
     return none(err?.name === "AbortError" ? "timeout" : "network");
   } finally {
     clearTimeout(timer);
