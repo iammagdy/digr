@@ -7,7 +7,9 @@ import { createClient } from "@/lib/supabase/client";
 import { useUser } from "@/hooks/useUser";
 import { postTrialGrant } from "@/lib/trialGrantClient";
 import { AuthLayout, AuthToast, authPrimaryBtn } from "@/components/AuthLayout";
-import { LATE_EMAIL_AFTER_SECONDS, LATE_EMAIL_HINT_AR, RESEND_BUTTON_AR, RESEND_LIMIT_REACHED_AR, authFailureMessageAr, resendState, resendWaitAr } from "@/lib/authHelp";
+import { CaptchaWidget, useCaptcha } from "@/components/CaptchaWidget";
+import { runResend } from "@/lib/authCaptchaFlows";
+import { LATE_EMAIL_AFTER_SECONDS, LATE_EMAIL_HINT_AR, RESEND_BUTTON_AR, RESEND_LIMIT_REACHED_AR, resendState, resendWaitAr } from "@/lib/authHelp";
 
 const SENDS_KEY = "diger.verifySends";
 
@@ -25,7 +27,10 @@ export default function VerifyPage() {
   const [sendsLeft, setSendsLeft] = useState(4);
   const [late, setLate] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const inflight = useRef(false);
   const handled = useRef(false);
+  const captcha = useCaptcha();
 
   // Arriving from the email link: /verify?code=… or /verify?token_hash=… or /verify?userId=…&secret=…
   useEffect(() => {
@@ -85,33 +90,18 @@ export default function VerifyPage() {
 
   const resend = useCallback(async () => {
     if (wait > 0 || !user?.email) return;
-    const sends = readSends();
-    const state = resendState(sends.count, (Date.now() - sends.last) / 1000);
-    if (!state.allowed) {
-      setToast({ tone: "bad", text: state.sendsLeft === 0 ? RESEND_LIMIT_REACHED_AR : resendWaitAr(state.waitSeconds) });
-      setWait(state.waitSeconds);
-      return;
-    }
-    // counted before the call: a press that fails still uses the allowance, so tapping cannot flood the e-mail service
-    writeSends({ count: sends.count + 1, last: Date.now() });
-    const next = resendState(sends.count + 1, 0);
-    setSendsLeft(next.sendsLeft);
-    setWait(next.waitSeconds);
-    try {
-      const supabase = createClient();
-      const { error } = await supabase.auth.resend({
-        type: "signup",
-        email: user.email,
-        options: {
-          emailRedirectTo: `${appBaseUrl()}/verify`,
-        },
-      });
-      if (error) throw error;
-      setToast({ tone: "ok", text: "أرسلنا رسالة تأكيد جديدة." });
-    } catch (err) {
-      setToast({ tone: "bad", text: authFailureMessageAr(err, "تعذّر إرسال الرسالة الآن. حاول بعد قليل.") });
-    }
-  }, [wait, user?.email]);
+    const email = user.email;
+    await runResend({
+      controller: captcha.controller,
+      gate: inflight,
+      readSends,
+      writeSends,
+      now: Date.now,
+      send: (captchaToken) => createClient().auth.resend({ type: "signup", email, options: { emailRedirectTo: `${appBaseUrl()}/verify`, captchaToken } }),
+      messages: { ok: "أرسلنا رسالة تأكيد جديدة.", fallback: "تعذّر إرسال الرسالة الآن. حاول بعد قليل." },
+      ui: { setSendsLeft, setWait, setSending, toast: setToast },
+    });
+  }, [wait, user?.email, captcha.controller]);
 
   const done = async () => {
     setBusy(true);
@@ -142,8 +132,9 @@ export default function VerifyPage() {
         {late && <p role="status" data-testid="late-email-hint" className="m-0 rounded-[14px] bg-sf2 px-3.5 py-3 text-[13px] font-light leading-[1.9] text-ink2">{LATE_EMAIL_HINT_AR}</p>}
         {sendsLeft === 0 && <p role="alert" className="m-0 text-[13px] leading-[1.9] text-bad">{RESEND_LIMIT_REACHED_AR}</p>}
         <button type="button" onClick={done} disabled={busy} className={`${authPrimaryBtn} min-h-[58px] text-[15px]`}>أكّدت بريدي — متابعة</button>
+        <CaptchaWidget captcha={captcha} />
         <div className="flex flex-wrap justify-center gap-x-[18px] gap-y-1">
-          <button type="button" onClick={resend} disabled={wait > 0 || sendsLeft === 0} className="min-h-11 cursor-pointer border-0 bg-transparent text-[13px]" style={{ color: wait > 0 ? "var(--fnt)" : "var(--ink)" }}>
+          <button type="button" onClick={resend} disabled={wait > 0 || sendsLeft === 0 || sending} className="min-h-11 cursor-pointer border-0 bg-transparent text-[13px]" style={{ color: wait > 0 ? "var(--fnt)" : "var(--ink)" }}>
             {sendsLeft === 0 ? "بلغت حد الإرسال" : wait > 0 ? resendWaitAr(wait) : RESEND_BUTTON_AR}
           </button>
           <button type="button" onClick={changeEmail} className="min-h-11 cursor-pointer border-0 bg-transparent text-[13px] text-mut">تغيير البريد</button>
