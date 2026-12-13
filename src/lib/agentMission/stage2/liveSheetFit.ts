@@ -9,20 +9,55 @@ export const headerFloorWidth = (h: string): number => (h ? Math.min(220, Math.c
 export const KIND_FLOOR: Readonly<Record<ColKind, number>> = { long: 120, short: 88, latin: 104, date: 104, id: 76, link: 72, number: 84, emptycol: 72 };
 
 const PHONE_CHARS_RE = /^[\d\s+\-()]+$/;
+export const PHONE_MIN_DIGITS = 7;
+export const PHONE_MAX_DIGITS = 16;
+/** The share of filled values that must be phones for the column to count as a phone column (one odd cell must not flip it). */
+export const PHONE_SHARE = 0.8;
+/** Maximum width (px) a phone column may claim so long formatted numbers never stretch the grid. */
+export const PHONE_MAX_WIDTH = 220;
 
-/** True when a single non-empty cell looks like a phone number (digits, spaces, +, -, parentheses, 7-16 digits). */
+/** Arabic-Indic and Persian digits as ASCII digits; every other character is kept. Code-point arithmetic, no Arabic regex. */
+export function asciiDigitsOf(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c >= 0x660 && c <= 0x669) out += String(c - 0x660);
+    else if (c >= 0x6f0 && c <= 0x6f9) out += String(c - 0x6f0);
+    else out += ch;
+  }
+  return out;
+}
+
+/** True when a single non-empty cell looks like a phone number (digits of any script, spaces, +, -, parentheses, 7-16 digits). */
 export function isPhoneValue(v: string): boolean {
-  const t = v.trim();
+  const t = asciiDigitsOf(v.trim());
   if (!t || !PHONE_CHARS_RE.test(t)) return false;
   const digits = t.replace(/\D/g, "").length;
-  return digits >= 7 && digits <= 16;
+  return digits >= PHONE_MIN_DIGITS && digits <= PHONE_MAX_DIGITS;
 }
 
-/** True when every non-empty visible value in the column is a phone number (never judged by header words). */
+/** True when at least PHONE_SHARE of the non-empty visible values are phones (never judged by header words). */
 export function isPhoneColumn(values: readonly string[]): boolean {
   const filled = values.map((v) => v.trim()).filter(Boolean);
-  return filled.length > 0 && filled.every(isPhoneValue);
+  return filled.length > 0 && filled.filter(isPhoneValue).length / filled.length >= PHONE_SHARE;
 }
+
+/** This render's phone verdict for one column: only latin or short columns can be phones (a number, date, link, id or long column never is). */
+export function phoneNowOf(kind: ColKind, values: readonly string[]): boolean {
+  return (kind === "latin" || kind === "short") && isPhoneColumn(values);
+}
+
+/** Phone flags per column, and what they were judged for. */
+export interface PhoneMemo { key: string; flags: boolean[] }
+/** A column flagged phone stays phone while the sheet stays the same (same key and column count); another sheet starts fresh. */
+export function nextPhoneFlags(prev: PhoneMemo | null, key: string, current: readonly boolean[]): PhoneMemo {
+  if (!prev || prev.key !== key || prev.flags.length !== current.length) return { key, flags: [...current] };
+  return { key, flags: current.map((f, i) => f || prev.flags[i]) };
+}
+
+/** THE SHEET'S MEMO KEY: mission, stage and headers. A different mission, stage or header list starts the width and phone memos fresh. */
+export const memoKeyOf = (missionId: string | undefined, stageKey: string | undefined, headers: readonly string[]): string =>
+  `${missionId ?? ""}\u0001${stageKey ?? ""}\u0001${headers.join("\u0001")}`;
 
 /** A column's floor: its kind's floor or its header, whichever is wider, never above its natural width `base`. Numbers, empty columns, and phone columns never shrink. */
 export function colFloorWidth(kind: ColKind, h: string, base: number, phone = false): number {
