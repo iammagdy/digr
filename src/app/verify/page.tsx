@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useUser } from "@/hooks/useUser";
+import { postTrialGrant } from "@/lib/trialGrantClient";
 import { AuthLayout, AuthToast, authPrimaryBtn } from "@/components/AuthLayout";
 import { LATE_EMAIL_AFTER_SECONDS, LATE_EMAIL_HINT_AR, RESEND_BUTTON_AR, RESEND_LIMIT_REACHED_AR, authFailureMessageAr, resendState, resendWaitAr } from "@/lib/authHelp";
 
@@ -48,6 +49,7 @@ export default function VerifyPage() {
           const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
           if (error) throw error;
         }
+        await postTrialGrant();
         const u = await refresh();
         setToast({ tone: "ok", text: "تم تأكيد بريدك بنجاح." });
         if (u) setTimeout(() => router.replace("/dashboard/chat"), 900);
@@ -59,7 +61,10 @@ export default function VerifyPage() {
 
   useEffect(() => {
     if (!loading && !user && !handled.current) router.replace("/login");
-    if (!loading && user?.emailVerification && !handled.current) router.replace("/dashboard/chat");
+    if (!loading && user?.emailVerification && !handled.current) {
+      handled.current = true;
+      void postTrialGrant().finally(() => router.replace("/dashboard/chat"));
+    }
   }, [user, loading, router]);
 
   useEffect(() => {

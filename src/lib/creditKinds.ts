@@ -2,14 +2,15 @@
  * What a credit row is, for history, finance and support. Real Instapay income, promotional credit and manual
  * admin credit are different things and must never be merged in any report.
  */
-export type CreditKind = "topup_instapay" | "promo_code" | "admin_grant" | "reserve" | "charge" | "release";
+export type CreditKind = "topup_instapay" | "promo_code" | "admin_grant" | "signup_bonus" | "reserve" | "charge" | "release";
 
-export const CREDIT_KINDS: readonly CreditKind[] = ["topup_instapay", "promo_code", "admin_grant", "reserve", "charge", "release"];
+export const CREDIT_KINDS: readonly CreditKind[] = ["topup_instapay", "promo_code", "admin_grant", "signup_bonus", "reserve", "charge", "release"];
 
 export const CREDIT_KIND_LABEL_AR: Record<CreditKind, string> = {
   topup_instapay: "شحن عبر انستاباي",
   promo_code: "رصيد ترويجي",
   admin_grant: "هدية من الإدارة",
+  signup_bonus: "نقاط التجربة المجانية",
   reserve: "حجز مؤقت",
   charge: "خصم التسليم",
   release: "رجع لمحفظتك",
@@ -48,7 +49,7 @@ export function isPromotionalKind(kind: CreditKind): boolean {
   return kind === "promo_code";
 }
 
-/** Credit that adds points without payment. */
+/** Credit that adds points without payment (the one-time trial points included). */
 export function isFreeCreditKind(kind: CreditKind): boolean {
-  return kind === "promo_code" || kind === "admin_grant";
+  return kind === "promo_code" || kind === "admin_grant" || kind === "signup_bonus";
 }
