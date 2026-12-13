@@ -6,5 +6,5 @@
 export const WRITTEN_BODY_KEY = "text";
 export function hasWrittenBody(row: Readonly<Record<string, unknown>>): boolean {
   const v = row[WRITTEN_BODY_KEY];
-  return typeof v === "string" && v.replace(/[\s​-‏⁠﻿]/g, "") !== "";
+  return typeof v === "string" && v.replace(/[\s\u200B-\u200F\u2060\uFEFF]/g, "") !== "";
 }
