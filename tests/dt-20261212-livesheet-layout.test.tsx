@@ -143,9 +143,9 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
       },
     };
     const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
-    expect(html).toContain("min-width:576px;width:100%");
-    expect(html).toContain("flex:2 0 130px;min-width:130px");
-    expect(html).toContain("flex:1 0 96px;min-width:96px");
+    expect(html).toContain("min-width:526px;width:100%");
+    expect(html).toContain("flex:2 1 130px;min-width:104px");
+    expect(html).toContain("flex:1 1 96px;min-width:88px");
     expect(html).toContain("width:114px;min-width:114px;flex:none");
   });
 
@@ -171,10 +171,10 @@ describe("DT-20261212-livesheet-layout: split panel & mobile controls", () => {
       },
     };
     const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data, panelMode: true, fullHeight: true }));
-    expect(html).toContain("flex:2 0 150px;min-width:150px");
-    expect(html).toContain("flex:2 0 130px;min-width:130px");
-    expect(html).toContain("flex:1 0 96px;min-width:96px");
-    expect(html).toContain("width:152px;min-width:152px;flex:none");
+    expect(html).toContain("flex:2 1 150px;min-width:88px");
+    expect(html).toContain("flex:2 1 130px;min-width:104px");
+    expect(html).toContain("flex:1 1 96px;min-width:88px");
+    expect(html).toContain("flex:0 1 152px;min-width:139px");
     expect(html).toContain("width:114px;min-width:114px;flex:none");
   });
 });
@@ -228,8 +228,8 @@ describe("O-825B-GUARD: short columns size from values, not header names", () =>
   it("A & B: header «الدولة» and header «xyz» with short values produce the exact same width <= 120 and grow 1", async () => {
     const a = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("الدولة", ["السعودية", "مصر"]), panelMode: true, fullHeight: true }));
     const b = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("xyz", ["السعودية", "مصر"]), panelMode: true, fullHeight: true }));
-    const matchA = a.match(/flex:(\d+) 0 (\d+)px;min-width:(\d+)px/);
-    const matchB = b.match(/flex:(\d+) 0 (\d+)px;min-width:(\d+)px/);
+    const matchA = a.match(/flex:(\d+) 1 (\d+)px;min-width:(\d+)px/);
+    const matchB = b.match(/flex:(\d+) 1 (\d+)px;min-width:(\d+)px/);
     expect(matchA).not.toBeNull();
     expect(matchB).not.toBeNull();
     expect(Number(matchA![1])).toBe(1);
@@ -240,6 +240,6 @@ describe("O-825B-GUARD: short columns size from values, not header names", () =>
   it("C: header «المدينة» with long values (~34 chars) uses normal short width (150) and grow 2", async () => {
     const longVal = "المدينة المنورة - المنطقة المركزية";
     const c = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await makeSheet("المدينة", [longVal]), panelMode: true, fullHeight: true }));
-    expect(c).toContain("flex:2 0 150px;min-width:150px");
+    expect(c).toContain("flex:2 1 150px;min-width:88px");
   });
 });
