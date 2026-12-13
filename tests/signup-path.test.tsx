@@ -140,7 +140,11 @@ describe("when the sign-in service is rate limited or the e-mail is late", () =>
   it("the verify page counts a press before the call (a failing press still uses the allowance), keeps the count for the tab, and shows the late hint", () => {
     const source = readFileSync("src/app/verify/page.tsx", "utf8");
     expect(source).toContain("sessionStorage");
-    expect(source.indexOf("writeSends({ count: sends.count + 1")).toBeLessThan(source.indexOf("supabase.auth.resend("));
+    const flow = readFileSync("src/lib/authCaptchaFlows.ts", "utf8");
+    expect(source).toContain("runResend(");
+    expect(source).toContain("auth.resend(");
+    expect(flow.indexOf("d.writeSends({ count: sends.count + 1")).toBeGreaterThan(-1);
+    expect(flow.indexOf("d.writeSends({ count: sends.count + 1")).toBeLessThan(flow.indexOf("return d.send(captchaToken)"));
     expect(source).toContain('data-testid="late-email-hint"');
     expect(source).toContain("sendsLeft === 0");
   });
