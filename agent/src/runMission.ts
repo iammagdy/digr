@@ -110,6 +110,7 @@ import { sealCardParity } from "../../src/lib/agentMission/cardParity";
 const shouldWriteCardAudit = (p: PricedPlan, outcome: "skipped" | "clean" | "fixed" | "unverified"): boolean =>
   Object.values(p.compiled?.constraints ?? {}).some((list) => list.length > 0) ||
   Boolean(p.compiled?.llm && (outcome === "clean" || outcome === "fixed" || p.compiled.llm.steps?.some((st) => Boolean(st.period || st.language || st.country || (st.exclude && st.exclude.length > 0)))));
+import { planStopCounts } from "./llmPlanner/planningStop";
 import { LLM_PLANNER_MAX_SAMPLES_PER_SOURCE, LLM_PLANNER_MODEL, llmPlannerOn, readPlannerState, recordCountQuestion, runLlmPlanning, settleCountAnswer, storedSizeSaidOf, type CountTurn } from "./llmPlanner/run";
 import { countPublicationIssue, isCompanyListEntry, type CountProof } from "../../src/lib/agentMission/countEvidence";
 import { saidOfMission, withCardAudit } from "./cardAudit";
@@ -1580,7 +1581,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       if (r.detail === "count_unconfirmed") { await stopForCount(deps, mission, { kind: "terminal", text: r.reason_ar }, { planning_llm_usd: llmUsd }); return; }
       const sentence = r.reason_ar && r.reason_ar.trim() !== "" ? `${r.reason_ar.trim().replace(/[.،\s]*$/u, ".")} لم يُخصم منك شيء.` : customerText;
       await store.updateMission(mission.id, { planning_llm_usd: llmUsd, ...clear, status: "unserved", summary_ar: sentence });
-      await store.addEvent(mission.id, { kind: "result", message_ar: sentence });
+      await store.addEvent(mission.id, { kind: "result", message_ar: sentence, ...(r.stopStep ? { counts: planStopCounts(r.stopStep) } : {}) });
       await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
       return;
     }

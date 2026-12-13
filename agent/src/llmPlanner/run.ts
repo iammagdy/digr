@@ -12,6 +12,7 @@ import type { AgentStore, MissionRecord } from "../types";
 import type { StoredCustomerWords } from "../../../src/lib/agentMission/customerWords";
 import type { TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
+import { planningStopOf, type PlanStopStep } from "./planningStop";
 import { fundedOfferDigest, planWithLlm, type FundedOffer, type LlmPlanResult, type PlannerModel, type Understanding, type PriorScoutStepSnapshot } from "./planner";
 import { REQUESTED_CONDITIONS_PATH } from "../companyPeopleRecovery";
 import { CONDITION_KIND_OF_FILTER } from "../../../src/lib/agentMission/refusal";
@@ -187,7 +188,7 @@ export interface RunLlmPlanningInput {
 }
 
 /** Plans one mission with the model. The caller stores the result (plan card, question, or the honest end). */
-export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPlanResult & { asked: number }> {
+export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPlanResult & { asked: number; /** the planning step a terminal `cannot` stopped at, only when this run proved it (planningStop.ts) */ stopStep?: PlanStopStep }> {
   const { mission, store } = input;
   const state = await readPlannerState(store, mission.id);
   // the customer's answer to the planner's last question is kept with it (a later run reads every question and answer)
@@ -236,6 +237,9 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     schemas.set(key, loading);
     return loading;
   });
+  // what THIS run did, for the step a terminal `cannot` stopped at (planningStop.ts)
+  let probes = 0;
+  let priceMarked = false;
   const result = await planWithLlm(
     {
       words,
@@ -256,7 +260,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       model: input.model,
       catalog: input.catalog,
       access: input.access,
-      probe: (endpointId, params) => probeAny(input, web, endpointId, params),
+      probe: (endpointId, params) => { probes += 1; return probeAny(input, web, endpointId, params); },
       ...((input.web || input.createWebForUnderstanding) && input.webAvailable ? { webTools: directWebEndpoints(input.webAvailable), parserTools: directParserEndpoints(input.webAvailable) } : {}),
       ...(input.createWebForUnderstanding ? {
         onUnderstanding: (u: Understanding) => { web = input.createWebForUnderstanding!(u); },
@@ -266,7 +270,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       availablePoints: input.availablePoints,
       ...(fundedProbe ? { fundedProbe } : {}),
       today: cairoDayOf(input.now),
-      onProgress: async (lineAr, counts) => { await store.addEvent(mission.id, { kind: "progress", message_ar: lineAr, ...(counts ? { counts } : {}) }); },
+      onProgress: async (lineAr, counts) => { if (counts?.planning_price === 1) priceMarked = true; await store.addEvent(mission.id, { kind: "progress", message_ar: lineAr, ...(counts ? { counts } : {}) }); },
       accept: acceptOf(input.catalog, input.access),
       ...(input.onCountProof ? { onCountProof: input.onCountProof } : {}),
       ...(input.log ? { log: input.log } : {}),
@@ -311,7 +315,8 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     else delete state.disclosedUnavailable;
     if (result.kind !== "question") await writePlannerState(store, mission.id, state);
   }
-  return { ...result, asked: state.asked.length };
+  const stopStep = result.kind === "cannot" ? planningStopOf({ detail: result.detail, priceMarked, probes }) : null;
+  return { ...result, asked: state.asked.length, ...(stopStep ? { stopStep } : {}) };
 }
 
 /** True when the model read the request as company or people research, which the earlier live-proven path plans (no paid call was made for it here). */
