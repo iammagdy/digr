@@ -553,4 +553,25 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
     expect(json("public.signup_bonus_backfill(1000, NULL)")).toMatchObject({ dry_run: true });
     expect(db.sql("select count(*) from credit_ledger") + "|" + db.sql("select count(*) from signup_bonus_claims")).toBe(before);
   });
+
+  it("a suspended account gets no points from any path (grant, trigger, sweep, backfill); reactivated, the sweep grants it once", () => {
+    const now1 = quietUser("ban.now@example.com");
+    const old1 = quietUser("ban.old@example.com", "now() - interval '90 days'", "now() - interval '89 days'");
+    db.sql(`UPDATE auth.users SET banned_until = now() + interval '7 days' WHERE id in ('${now1}','${old1}')`);
+    expect(grant(now1, "verify")).toMatchObject({ granted: false, reason: "suspended" });
+    const conf = nextId();
+    db.sql(`INSERT INTO auth.users (id, email, banned_until) VALUES ('${conf}', 'ban.trigger@example.com', now() + interval '7 days')`);
+    db.sql(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = '${conf}'`);
+    json("public.signup_bonus_sweep(1000)");
+    json("public.signup_bonus_backfill(1000, false)");
+    for (const u of [now1, old1, conf]) {
+      expect(grantRows(u)).toBe(0);
+      expect(db.sql(`select count(*) from signup_bonus_claims where user_id = '${u}'`)).toBe("0");
+      expect(db.sql(`select count(*) from signup_bonus_events where user_id = '${u}'`)).toBe("0");
+    }
+    db.sql(`UPDATE auth.users SET banned_until = now() - interval '1 minute' WHERE id = '${now1}'`);
+    json("public.signup_bonus_sweep(1000)");
+    json("public.signup_bonus_sweep(1000)");
+    expect(grantRows(now1)).toBe(1);
+  });
 });
