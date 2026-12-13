@@ -170,6 +170,7 @@ export function LiveSheetSplitPanel({
   onToggleFullScreen,
   onHide,
   mobileVisible,
+  missionId,
 }: {
   data: LiveData | null;
   waiting: boolean;
@@ -182,6 +183,7 @@ export function LiveSheetSplitPanel({
   onToggleFullScreen: () => void;
   onHide: () => void;
   mobileVisible: boolean;
+  missionId?: string;
 }) {
   useEffect(() => {
     if (!fullScreen) return undefined;
@@ -259,8 +261,8 @@ export function LiveSheetSplitPanel({
         </div>
       </header>
       <LiveSheetBar delivered={view.delivered} promised={view.promised} />
-      <div className="flex min-h-0 flex-1 flex-col">
-        <LiveSheetView data={view} onWindow={setWindow} reach={reach} panelMode fullHeight maxCards={50} />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <LiveSheetView data={view} onWindow={setWindow} reach={reach} panelMode fullHeight maxCards={50} missionId={missionId} />
       </div>
     </section>
   );

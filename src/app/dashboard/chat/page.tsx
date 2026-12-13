@@ -1942,6 +1942,7 @@ export default function ChatWorkspacePage() {
           onToggleFullScreen={() => setSheetFullScreen((v) => !v)}
           onHide={() => { setSheetFullScreen(false); setSheetHidden(true); }}
           mobileVisible={mobileSheetTab === "sheet"}
+          missionId={activeLiveEntry?.missionId}
         />
       )}
 
