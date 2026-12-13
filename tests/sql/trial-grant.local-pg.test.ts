@@ -695,4 +695,52 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
       setSetting("signup_bonus_daily_cap", "100000");
     }
   }, 30000);
+  it("G3: the confirm trigger never blocks the auth.users write, even when the grant function itself cannot run", () => {
+    db.sql(`ALTER FUNCTION public.grant_signup_bonus_atomic(uuid, text) RENAME TO grant_signup_bonus_atomic_g3`);
+    let u = "";
+    let confirmError = "";
+    try {
+      u = quietUser("g3.wrapper@example.com", "now()", "null");
+      try { confirm(u); } catch (e) { confirmError = String(e); }
+    } finally {
+      db.sql(`ALTER FUNCTION public.grant_signup_bonus_atomic_g3(uuid, text) RENAME TO grant_signup_bonus_atomic`);
+    }
+    expect(confirmError).toBe("");
+    expect(db.sql(`select email_confirmed_at is not null from auth.users where id = '${u}'`)).toBe("t");
+    expect(grantRows(u)).toBe(0);
+    // Counter-case: with the function back, the same confirm path grants once.
+    const v = quietUser("g3.wrapper.ok@example.com", "now()", "null");
+    confirm(v);
+    expect(grantRows(v)).toBe(1);
+  });
+
+  it("D-1: a real backfill while the switch is OFF touches nothing (no event, no claim, no grant), also after enable + sweep; the dry run still counts", () => {
+    const olds = [0, 1].map((i) => quietUser(`d1.old.${i}@example.com`, "now() - interval '120 days'", "now() - interval '119 days'"));
+    const inList = olds.map((u) => `'${u}'`).join(",");
+    const mineEvents = () => Number(db.sql(`select count(*) from signup_bonus_events where user_id in (${inList})`));
+    const mineClaims = () => Number(db.sql(`select count(*) from signup_bonus_claims where user_id in (${inList})`));
+    const mineGrants = () => Number(db.sql(`select count(*) from credit_ledger where id in (${olds.map((u) => `'signup_${u}'`).join(",")})`));
+    const allEvents = () => db.sql("select count(*) from signup_bonus_events");
+    const allLedger = () => db.sql("select count(*) from credit_ledger");
+    setSetting("signup_bonus_enabled", "false");
+    try {
+      const eventsBefore = allEvents(); const ledgerBefore = allLedger();
+      expect(json("public.signup_bonus_backfill(1000, true)")).toMatchObject({ dry_run: true, candidates: 2, free: 2 });
+      const real = json("public.signup_bonus_backfill(1000, false)");
+      expect(real).toMatchObject({ dry_run: false, disabled: true, granted: 0 });
+      expect(allEvents()).toBe(eventsBefore);
+      expect(allLedger()).toBe(ledgerBefore);
+      expect(mineEvents()).toBe(0);
+      expect(mineClaims()).toBe(0);
+    } finally {
+      setSetting("signup_bonus_enabled", "true");
+    }
+    json("public.signup_bonus_sweep(200)");
+    expect(mineEvents()).toBe(0);
+    expect(mineGrants()).toBe(0);
+    expect(mineClaims()).toBe(0);
+    // Counter-case: once the switch is on, the real backfill grants them once.
+    expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ dry_run: false, granted: 2 });
+    expect(mineGrants()).toBe(2);
+  });
 });
