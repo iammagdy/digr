@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { startLivePolling, type LiveData, type LiveEnd, type LiveFetchResult, type LivePoller, type LiveWindow } from "@/lib/agentMission/stage2/livePoller";
+import { startCatchUp } from "@/lib/agentMission/stage2/catchUp";
 import type { LivePollResponse } from "@/lib/agentMission/stage2/liveSheet";
 
 /**
@@ -58,6 +59,7 @@ export function useLiveSheet(missionId: string, options: { enabled: boolean; /**
   const [waiting, setWaiting] = useState(false);
   const [reach, setReach] = useState<LiveReach>("ok");
   const poller = useRef<LivePoller | null>(null);
+  const catchUp = useRef<(() => void) | null>(null);
   const missionLiveRef = useRef<boolean | undefined>(options.missionLive);
   missionLiveRef.current = options.missionLive;
   useEffect(() => {
@@ -94,6 +96,8 @@ export function useLiveSheet(missionId: string, options: { enabled: boolean; /**
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
     if (typeof window !== "undefined") window.addEventListener("online", onOnline);
     return () => {
+      catchUp.current?.();
+      catchUp.current = null;
       poller.current?.stop();
       poller.current = null;
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
@@ -102,6 +106,16 @@ export function useLiveSheet(missionId: string, options: { enabled: boolean; /**
     // missionLive is read through its ref: a change of it never restarts the loop
   }, [missionId, options.enabled]);
   const setWindow = useCallback((w: Partial<LiveWindow>) => poller.current?.setWindow(w), []);
-  const refresh = useCallback(() => poller.current?.refresh(), []);
+  const refresh = useCallback(() => {
+    poller.current?.refresh();
+    catchUp.current?.();
+    catchUp.current = startCatchUp({
+      refresh: () => poller.current?.refresh(),
+      delivered: () => lastLiveData.get(missionId)?.delivered ?? 0,
+      live: () => missionLiveRef.current !== false,
+      schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
+      resetDelay: () => poller.current?.setWindow({}),
+    });
+  }, [missionId]);
   return { data: options.enabled ? data : null, ended, waiting: options.enabled && waiting && data === null, reach, setWindow, refresh };
 }
