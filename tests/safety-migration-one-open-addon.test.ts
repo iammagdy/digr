@@ -26,8 +26,10 @@ const namesTheMissionsTable = (sql: string): boolean => /(?<![a-z0-9])missions/i
 const ATOMIC_MISSION_APPROVAL = "20261121010000_accept_mission_quote_atomic.sql";
 const ATOMIC_AGENT_DELIVERY = "20261122010000_finalize_agent_delivery_atomic.sql";
 const RETENTION_DRY_RUN = "20261205010000_retention_90_dry_run.sql";
+const TRIAL_CAPS = "20261213110000_trial_caps.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
-  filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
+  filename === TRIAL_CAPS ? trialCapsShapeErrors(source).length > 0
+    : filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
 /** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
 const retentionDryRunShapeErrors = (source: string): string[] => {
   const s = source.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
@@ -39,6 +41,38 @@ const retentionDryRunShapeErrors = (source: string): string[] => {
     if (m[1].toLowerCase() !== "public.retention_runs") errors.push(`writes ${m[1]}`);
   }
   if (/\bDELETE\b|\bTRUNCATE\b/i.test(s)) errors.push("holds DELETE or TRUNCATE");
+  return errors;
+};
+
+/**
+ * D-0613: the trial caps migration (DT-20261213 PR-B1) may READ missions rows (locks) and write them in ONE place only: the G3 allow-listed
+ * dynamic UPDATE inside trial_publish_plan_atomic (D-0612). It must not name one_open_addon, change the table (DDL, trigger, policy, rule),
+ * nor INSERT/DELETE/TRUNCATE/MERGE missions. Any other mention fails. The carve-out is for this exact file name and this shape only.
+ */
+const TRIAL_CAPS_PUBLISH_UPDATE = "UPDATE public.missions AS m SET %s FROM jsonb_populate_record(NULL::public.missions, $1) AS r WHERE m.id = $2";
+const TRIAL_CAPS_PUBLISH_FN = "CREATE OR REPLACE FUNCTION public.trial_publish_plan_atomic(";
+const TRIAL_CAPS_CAST = "PERFORM jsonb_populate_record(NULL::public.missions, p_patch);";
+const TRIAL_CAPS_LOCK = /\bSELECT\s[^;]*?\sFROM public\.missions m WHERE m\.id = p_mission_id FOR UPDATE;/gi;
+const isMissions = (target: string): boolean => /^(?:"?public"?\s*\.\s*)?"?missions"?$/i.test(target);
+const trialCapsShapeErrors = (source: string): string[] => {
+  const s = source.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
+  const errors: string[] = [];
+  if (/one_open_addon/i.test(s)) errors.push("names one_open_addon");
+  if (/\b(?:ALTER|DROP|CREATE)\s+(?:(?:OR REPLACE|UNIQUE|TEMP(?:ORARY)?|UNLOGGED|CONSTRAINT)\s+)*(?:TABLE|INDEX|TRIGGER|POLICY|RULE)\b[^;]*\bmissions/i.test(s)) errors.push("changes missions DDL, a trigger, a policy or a rule on it");
+  const writes = [...s.matchAll(/\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|MERGE\s+INTO)\s+(?:ONLY\s+)?((?:"?[a-z_]+"?\s*\.\s*)?"?[a-z_]+"?)/gi)].filter((m) => isMissions(m[2]));
+  for (const m of writes) if (!/^UPDATE$/i.test(m[1])) errors.push(`${m[1].replace(/\s+/g, " ").toUpperCase()} on missions`);
+  const updates = writes.filter((m) => /^UPDATE$/i.test(m[1]));
+  if (updates.length !== 1) errors.push(`${updates.length} UPDATEs of missions (exactly 1 allowed)`);
+  const at = s.indexOf(TRIAL_CAPS_PUBLISH_UPDATE);
+  if (at < 0 || s.indexOf(TRIAL_CAPS_PUBLISH_UPDATE, at + 1) >= 0) errors.push("the publish UPDATE is not there exactly once");
+  const fn = s.indexOf(TRIAL_CAPS_PUBLISH_FN);
+  const fnEnd = fn < 0 ? -1 : s.indexOf("$$;", fn);
+  if (fn < 0 || at < fn || at > fnEnd) errors.push("the publish UPDATE is not inside trial_publish_plan_atomic");
+  // every other mention is a read: the row locks (SELECT … FOR UPDATE) and the type check of the patch
+  const locks = [...s.matchAll(TRIAL_CAPS_LOCK)];
+  for (const l of locks) if (/\b(?:INSERT|DELETE|TRUNCATE|MERGE)\b|\bUPDATE\b(?! ?;$)/i.test(l[0].replace(/ FOR UPDATE;$/i, ""))) errors.push(`a lock that is not a read: ${l[0]}`);
+  const remaining = s.split(TRIAL_CAPS_PUBLISH_UPDATE).join("").split(TRIAL_CAPS_CAST).join("").replace(TRIAL_CAPS_LOCK, "");
+  if (namesTheMissionsTable(remaining)) errors.push("names missions outside a read or the publish UPDATE");
   return errors;
 };
 
@@ -126,6 +160,42 @@ describe("the migration file", () => {
       "DELETE FROM public.mission_events;", "INSERT INTO public.jobs (id) VALUES ('x');", "CREATE TRIGGER t BEFORE INSERT ON public.jobs FOR EACH ROW EXECUTE FUNCTION f();",
       "DROP INDEX public.missions_one_open_addon_per_file;", "UPDATE storage.objects SET name = name;",
     ]) expect(retentionDryRunShapeErrors(`${source}\n${bad}`), bad).not.toEqual([]);
+  });
+  it("D-0613 permits the trial caps migration by its exact name only: it reads missions, and writes it only through the publish UPDATE", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_CAPS), "utf8");
+    expect(namesTheMissionsTable(source)).toBe(true);
+    expect(trialCapsShapeErrors(source)).toEqual([]);
+    expect(violatesLaterMigrationGuard(TRIAL_CAPS, source)).toBe(false);
+    expect(violatesLaterMigrationGuard("20261213110001_trial_caps.sql", source)).toBe(true);
+    // the reads are what D-0613 lists: five row locks and the type check of the patch
+    const flat = source.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
+    expect([...flat.matchAll(TRIAL_CAPS_LOCK)]).toHaveLength(5);
+    expect(flat.split(TRIAL_CAPS_CAST)).toHaveLength(2);
+  });
+  it("D-0613 the trial caps shape check bites: each mutated copy is refused, by the shape check and by the guard", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_CAPS), "utf8");
+    const publishFn = source.indexOf("CREATE OR REPLACE FUNCTION public.trial_publish_plan_atomic(");
+    const mutants: Array<[string, string]> = [
+      ["ALTER TABLE", `${source}\nALTER TABLE public.missions ADD COLUMN trial_x int;`],
+      ["second UPDATE", `${source}\nUPDATE public.missions SET status = status WHERE id = 'x';`],
+      ["DELETE", `${source}\nDELETE FROM public.missions WHERE id = 'x';`],
+      ["INSERT", `${source}\nINSERT INTO public.missions (id) VALUES ('x');`],
+      ["TRUNCATE", `${source}\nTRUNCATE public.missions;`],
+      ["MERGE", `${source}\nMERGE INTO public.missions m USING t ON false WHEN NOT MATCHED THEN DO NOTHING;`],
+      ["unqualified UPDATE", `${source}\nUPDATE missions SET plan = NULL;`],
+      ["CREATE INDEX", `${source}\nCREATE INDEX missions_trial_x ON public.missions (id);`],
+      ["CREATE TRIGGER", `${source}\nCREATE TRIGGER trial_t BEFORE UPDATE ON public.missions FOR EACH ROW EXECUTE FUNCTION f();`],
+      ["CREATE POLICY", `${source}\nCREATE POLICY trial_p ON public.missions USING (true);`],
+      ["CREATE RULE", `${source}\nCREATE RULE trial_r AS ON UPDATE TO public.missions DO INSTEAD NOTHING;`],
+      ["one_open_addon", `${source}\nDROP INDEX IF EXISTS public.idx_one_open_addon;`],
+      ["other mention", `${source}\nGRANT SELECT ON public.missions TO anon;`],
+      ["publish UPDATE moved out of its function", source.slice(0, publishFn) + source.slice(publishFn).replace("public.trial_publish_plan_atomic(", "public.trial_publish_plan_other(")],
+      ["lock turned into a write", source.replace("FROM public.missions m WHERE m.id = p_mission_id FOR UPDATE;", "FROM public.missions m WHERE m.id = p_mission_id FOR UPDATE; DELETE FROM public.missions WHERE id = p_mission_id;")],
+    ];
+    for (const [name, bad] of mutants) {
+      expect(trialCapsShapeErrors(bad), name).not.toEqual([]);
+      expect(violatesLaterMigrationGuard(TRIAL_CAPS, bad), name).toBe(true);
+    }
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {
     const wrapper = readFileSync(path.join(MIGRATIONS, ATOMIC_MISSION_APPROVAL), "utf8");
