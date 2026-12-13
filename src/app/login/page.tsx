@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useUser } from "@/hooks/useUser";
 import { Spinner } from "@/components/ui";
-import { AuthLayout, AuthToast, PasswordInput, authErrorMessage, authInput, authLabel, authPrimaryBtn, authTapLink } from "@/components/AuthLayout";
+import { AuthLayout, AuthToast, PasswordInput, authInput, authLabel, authPrimaryBtn, authTapLink } from "@/components/AuthLayout";
+import { CaptchaWidget, useCaptcha } from "@/components/CaptchaWidget";
+import { captchaAwareMessage, withCaptcha } from "@/lib/captcha";
 
 export default function LoginPage() {
   const { user, loading: authLoading, login } = useUser();
@@ -15,6 +17,7 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
+  const captcha = useCaptcha();
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("reset") === "1") {
@@ -36,10 +39,10 @@ export default function LoginPage() {
     setError("");
     setBusy(true);
     try {
-      const u = await login(email.trim(), password);
+      const u = await withCaptcha(captcha.controller, (captchaToken) => login(email.trim(), password, captchaToken));
       router.replace(u && !u.emailVerification ? "/verify" : afterLogin());
     } catch (err) {
-      setError(authErrorMessage(err, "حدث خطأ غير متوقع أثناء تسجيل الدخول"));
+      setError(captchaAwareMessage(err, "حدث خطأ غير متوقع أثناء تسجيل الدخول"));
     } finally {
       setBusy(false);
     }
@@ -65,6 +68,7 @@ export default function LoginPage() {
         </div>
         <PasswordInput id="login-password" label="كلمة المرور" value={password} onChange={setPassword} autoComplete="current-password" />
         <Link href="/forgot" className={`${authTapLink} self-start text-[13px] text-mut underline decoration-ln2 underline-offset-[5px]`}>نسيت كلمة المرور؟</Link>
+        <CaptchaWidget captcha={captcha} />
         <button type="submit" disabled={busy || authLoading} className={`${authPrimaryBtn} mt-2.5`}>{busy ? "جارٍ التحقق..." : "تسجيل الدخول"}</button>
       </form>
       {error && <AuthToast tone="bad">{error}</AuthToast>}

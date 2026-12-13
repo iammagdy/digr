@@ -8,3 +8,9 @@
 Adds `src/lib/captcha.ts`, `src/components/CaptchaWidget.tsx` and the core tests. No page uses it yet.
 
 Key unset = no change for customers.
+
+## E2 (login + register wiring)
+Patch: E2.patch sha256 f33312b005e41c141936d4c04de74c85497683b895ef05b653528d488b20dbdd
+Wires the widget into `src/app/login/page.tsx`, `src/app/register/page.tsx` and `src/hooks/useUser.tsx`. Stacked on E1; base is the E1 branch.
+
+Key unset = no change for customers.

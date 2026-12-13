@@ -29,8 +29,8 @@ export interface AppUser {
 interface AuthContextType {
   user: AppUser | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<AppUser | null>;
-  register: (email: string, password: string, name: string) => Promise<void>;
+  login: (email: string, password: string, captchaToken?: string) => Promise<AppUser | null>;
+  register: (email: string, password: string, name: string, captchaToken?: string) => Promise<void>;
   /** Re-read the account (e.g. after email verification) and update the context. */
   refresh: () => Promise<AppUser | null>;
   logout: () => Promise<void>;
@@ -119,11 +119,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [readStoredSession]);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string, captchaToken?: string) => {
     const supabase = createClient();
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
+      options: { captchaToken },
     });
     if (error) throw error;
     const mapped = mapSupabaseUser(data.user);
@@ -132,7 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return mapped;
   };
 
-  const register = async (email: string, password: string, name: string) => {
+  const register = async (email: string, password: string, name: string, captchaToken?: string) => {
     const supabase = createClient();
     const { data, error } = await supabase.auth.signUp({
       email,
@@ -140,6 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       options: {
         data: { name, full_name: name },
         emailRedirectTo: `${appBaseUrl()}/verify`,
+        captchaToken,
       },
     });
     if (error) throw error;
