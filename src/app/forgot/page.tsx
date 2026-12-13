@@ -5,40 +5,24 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { AuthLayout, AuthToast, authInput, authPrimaryBtn } from "@/components/AuthLayout";
+import { CaptchaWidget, useCaptcha } from "@/components/CaptchaWidget";
+import { runResetRequest } from "@/lib/authCaptchaFlows";
 
 export default function ForgotPage() {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const captcha = useCaptcha();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!navigator.onLine) { setError("أنت غير متصل بالإنترنت."); return; }
-    setError("");
-    setBusy(true);
-    try {
-      const supabase = createClient();
-      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: `${appBaseUrl()}/reset`,
-      });
-      if (resetErr) {
-        if ((resetErr as any)?.status === 429 || (resetErr as any)?.code === "over_request_rate_limit") {
-          setError("محاولات كثيرة. انتظر قليلًا ثم حاول مجددًا.");
-          setBusy(false);
-          return;
-        }
-      }
-    } catch (err) {
-      // Same message whether or not the email exists — never reveal which addresses are registered.
-      if ((err as { code?: number; status?: number })?.code === 429 || (err as { status?: number })?.status === 429) {
-        setError("محاولات كثيرة. انتظر قليلًا ثم حاول مجددًا.");
-        setBusy(false);
-        return;
-      }
-    }
-    setBusy(false);
-    setSent(true);
+    await runResetRequest({
+      controller: captcha.controller,
+      send: (captchaToken) => createClient().auth.resetPasswordForEmail(email.trim(), { redirectTo: `${appBaseUrl()}/reset`, captchaToken }),
+      ui: { setError, setBusy, setSent },
+    });
   }
 
   return (
@@ -50,6 +34,7 @@ export default function ForgotPage() {
       {!sent ? (
         <form onSubmit={submit} className="mt-7 flex flex-col gap-3" style={{ animation: "up .5s both" }}>
           <input type="email" dir="ltr" required autoComplete="email" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} className={`${authInput} text-left`} />
+          <CaptchaWidget captcha={captcha} />
           <button type="submit" disabled={busy} className={`${authPrimaryBtn} mt-1.5`}>إرسال رابط إعادة التعيين</button>
           {error && <AuthToast tone="bad">{error}</AuthToast>}
           <Link href="/login" className="flex min-h-11 items-center justify-center text-sm text-mut">→ العودة لتسجيل الدخول</Link>
