@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { DEFAULT_GATE_MAX_OUTPUT_TOKENS, modelRequestBound, modelUsageCost, type ModelBound, type ModelUsage } from "../../src/lib/server/spendGate/modelBound";
 import type { SpendGate, SpendGateMode, SpendKind } from "../../src/lib/server/spendGate/gate";
 import { RESERVE_TIMEOUT_MS } from "../../src/lib/server/spendGate/gate";
+import { trialModelBody, type TrialReserveRequest } from "../../src/lib/server/spendGate/trialGate";
 
 /**
  * ROUND 61: THE MODEL GATE (docs/proposals/spend-gate/SPEC-v2.md §6). ROUND 62: started per model run by the worker's driver (sdkRuntime.ts) through
@@ -100,6 +101,8 @@ export interface ModelGateOptions {
   missionId: string | null;
   kind?: SpendKind;
   maxOutputTokens?: number;
+  /** DT-20261213 binding fix B1 (a trial mission in ENFORCE only): a body without max_tokens gets the cap, so it is bounded instead of refused. Ignored in observe (G1). */
+  fillMaxTokens?: boolean;
   ttlSeconds?: number;
   maxBodyBytes?: number;
   fetchFn?: typeof fetch;
@@ -160,8 +163,10 @@ export async function startModelGate(opts: ModelGateOptions): Promise<ModelGateH
     try { parsed = JSON.parse(rawBody.toString("utf8")); } catch { /* refused below */ }
     const refuse = (why: string) => { s.refused += 1; note("model_gate.refused", why); res.writeHead(400, { "content-type": "application/json" }); res.end(errorJson(`spend_gate_refused: ${why}`)); };
     const betas = checkAnthropicBetas(req.headers["anthropic-beta"]);
-    // what ENFORCE sends: max_tokens lowered to the cap
-    const capped = modelRequestBound(parsed, rawBody.length, { maxOutputTokens: capTokens });
+    // what ENFORCE sends: max_tokens lowered to the cap. Trial enforce: max_tokens = min(body.max_tokens ?? cap, cap), bounded on the bytes then sent.
+    const filled = opts.mode === "enforce" && opts.fillMaxTokens ? trialModelBody(parsed, capTokens) : parsed;
+    const cappedBytes = filled !== parsed ? Buffer.byteLength(JSON.stringify(filled), "utf8") : rawBody.length;
+    const capped = modelRequestBound(filled, cappedBytes, { maxOutputTokens: capTokens });
     let bound: ModelBound;
     if (opts.mode === "enforce") {
       if (!betas.ok) return refuse(betas.detail);
@@ -179,8 +184,10 @@ export async function startModelGate(opts: ModelGateOptions): Promise<ModelGateH
     if (bound.ok) {
       seq += 1;
       const timeout = new Promise<{ ok: false; reason: "gate_unavailable" }>((r) => { setTimeout(() => r({ ok: false, reason: "gate_unavailable" }), RESERVE_TIMEOUT_MS).unref(); });
+      // the trial row records the request's model facts (recorded only; observe records the SDK's own max_tokens, never a rewritten one)
+      const reserveReq: TrialReserveRequest = { key: `model:${runId}:${seq}`, kind, op: `model:${bound.model}`, boundUsd: bound.usd, missionId: opts.missionId, ttlSeconds: ttl, model: bound.model, maxTokens: bound.maxTokens, inputBytes: bound === capped ? cappedBytes : rawBody.length };
       const r = opts.gate
-        ? await Promise.race([opts.gate.reserve({ key: `model:${runId}:${seq}`, kind, op: `model:${bound.model}`, boundUsd: bound.usd, missionId: opts.missionId, ttlSeconds: ttl }), timeout]).catch(() => ({ ok: false as const, reason: "gate_unavailable" as const }))
+        ? await Promise.race([opts.gate.reserve(reserveReq), timeout]).catch(() => ({ ok: false as const, reason: "gate_unavailable" as const }))
         : ({ ok: false, reason: "gate_unavailable" } as const);
       if (r.ok) reservationId = r.reservationId;
       else if (opts.mode === "enforce") return refuse(r.reason);

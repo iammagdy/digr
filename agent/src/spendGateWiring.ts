@@ -4,6 +4,7 @@ import { campaignModeFromEnv, TREG_CAMPAIGN_ATTEMPTS } from "../../src/lib/serve
 import { gateAfter, gateBefore, spendGateMode, type GateContext, type GateEvent, type ReserveRequest, type SpendGate, type SpendGateMode, type SpendKind } from "../../src/lib/server/spendGate/gate";
 import { DEFAULT_GATE_MAX_OUTPUT_TOKENS, modelRequestBound, modelUsageCost, type ModelUsage } from "../../src/lib/server/spendGate/modelBound";
 import { createSupabaseSpendGate } from "../../src/lib/server/spendGate/supabaseGate";
+import { chainGates, createTrialSpendGate, observeOnly, readTrialStanding, trialModelBody, trialPhaseOf, TRIAL_UNRECORDED_GRANT, type TrialMode, type TrialReserveRequest, type TrialRpcClient } from "../../src/lib/server/spendGate/trialGate";
 import { checkAnthropicBetas, startModelGate, type ModelGateHandle } from "./modelGate";
 import { anthropicReviewCall, type ReviewCall } from "./review";
 import { PROVIDER_RESERVATION_TTL_SECONDS } from "./spendGateKeys";
@@ -93,15 +94,16 @@ function reasonKey(e: GateEvent): string {
 export type MissionScope = "gated" | "ungated" | "blocked";
 
 export interface WorkerSpendGate {
-  readonly mode: "observe" | "enforce";
-  /** `campaign`: only the campaign account's enrolled missions are gated. `global`: every mission is (the round-62 modes). */
-  readonly scope: "global" | "campaign";
+  /** DIGER_SPEND_GATE's mode. "off": only the trial scope gates (DT-20261213 PR-B2), and only a trial account's missions. */
+  readonly mode: "off" | "observe" | "enforce";
+  /** `campaign`: only the campaign account's enrolled missions are gated. `global`: every mission is (the round-62 modes). `trial`: the env gate is off; only trial missions are gated. */
+  readonly scope: "global" | "campaign" | "trial";
   /**
    * CAMPAIGN SCOPE: decide, once per claim and before anything is paid, how this mission stands. The account comes from the mission row the worker read from
    * the database, never from the request. A campaign-account mission is enrolled through the spending store: refused, unreachable or slow means `blocked`.
    * In the global modes every mission is `gated`.
    */
-  admit(mission: { id: string; user_id: string }): Promise<MissionScope>;
+  admit(mission: { id: string; user_id: string; created_by?: string | null; status?: string | null }): Promise<MissionScope>;
   /** True when this mission's paid calls go through the gate. False only for an `ungated` mission (campaign scope), which the worker runs exactly as it always did. */
   active(missionId: string): boolean;
   /** The context the provider gateways of this mission hold. */
@@ -119,7 +121,7 @@ export interface WorkerSpendGate {
 }
 
 export interface WorkerSpendGateOptions {
-  mode: "observe" | "enforce";
+  mode: "off" | "observe" | "enforce";
   gate: SpendGate | null;
   /** The real Anthropic key: stays in the worker process (the model gate and the direct requests use it; the SDK's child never sees it). */
   apiKey: string;
@@ -131,29 +133,49 @@ export interface WorkerSpendGateOptions {
   /** CAMPAIGN SCOPE: gate only the missions of this account (see MissionScope). Requires mode "enforce". */
   campaign?: { accountId: string };
   enrollTimeoutMs?: number;
+  /**
+   * DT-20261213 PR-B2 (PLAN.md §B5): the TRIAL scope. With a client, `admit` reads each mission's trial standing (only `created_by = user_id` missions
+   * can be trial); a trial mission's paid calls reserve against the trial caps (trialGate.ts), chained after the env gate when that is on. A mission that
+   * is not trial is untouched: no rpc per call, no body change. An rpc error at admit blocks the mission (fail closed).
+   */
+  trial?: { client: TrialRpcClient; timeoutMs?: number };
 }
+
+/** A mission's trial standing, decided once at admit. */
+type TrialScope = { kind: "trial"; mode: TrialMode; maxOutputTokens: number; gate: SpendGate } | { kind: "blocked" };
 
 export function createWorkerSpendGate(opts: WorkerSpendGateOptions): WorkerSpendGate {
   const mode = opts.mode;
   const campaign = opts.campaign ?? null;
   if (campaign && mode !== "enforce") throw new Error("a campaign gate is enforce-only: observe is not budget enforcement");
   const scopes = new Map<string, MissionScope>();
-  // a mission nobody admitted is refused in campaign scope (fail closed); the global modes never use the map
-  const scopeOf = (missionId: string): MissionScope => (campaign ? scopes.get(missionId) ?? "blocked" : "gated");
+  // the env gate's scope: off → never; a mission nobody admitted is refused in campaign scope (fail closed); the global modes never use the map
+  const scopeOf = (missionId: string): MissionScope => (mode === "off" ? "ungated" : campaign ? scopes.get(missionId) ?? "blocked" : "gated");
+  const trials = new Map<string, TrialScope>();
+  /** The mission's effective mode: enforce when the env gate or the trial scope enforces (a blocked trial mission enforces), else observe when either observes. */
+  const missionMode = (missionId: string): "off" | "observe" | "enforce" => {
+    const env = scopeOf(missionId) === "ungated" ? "off" : mode;
+    const t = trials.get(missionId);
+    const tm = !t ? "off" : t.kind === "blocked" || t.mode === "enforce" ? "enforce" : "observe";
+    return env === "enforce" || tm === "enforce" ? "enforce" : env === "observe" || tm === "observe" ? "observe" : "off";
+  };
+  /** Binding fix B1: a trial mission in enforce caps every model body at the trial setting (and the env cap when lower); otherwise the env cap as before. */
+  const trialEnforced = (missionId: string) => { const t = trials.get(missionId); return t?.kind === "trial" && t.mode === "enforce" ? t : null; };
+  const capOf = (missionId: string): number | undefined => { const t = trialEnforced(missionId); return t ? Math.min(opts.maxOutputTokens ?? t.maxOutputTokens, t.maxOutputTokens) : opts.maxOutputTokens; };
   const upstream = (opts.upstreamBaseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "");
   const tallies = new Map<string, SpendGateSummary>();
-  const tally = (missionId: string) => { let l = tallies.get(missionId); if (!l) { l = emptySummary(missionId, mode); tallies.set(missionId, l); } return l; };
+  const tally = (missionId: string) => { let l = tallies.get(missionId); if (!l) { l = emptySummary(missionId, missionMode(missionId) === "enforce" ? "enforce" : "observe"); tallies.set(missionId, l); } return l; };
   const log = (line: string) => { try { opts.log?.(line); } catch { /* never decides */ } };
 
-  /** The gate a mission's calls hold: the real gate, with every reservation and settlement counted in the mission's tally. */
+  /** The gate a mission's calls hold: the env gate and/or the trial gate (chained), with every reservation and settlement counted in the mission's tally. */
   const recordingGate = (missionId: string): SpendGate | null => {
-    const g = opts.gate;
+    const g = missionGate(missionId);
     if (!g) return null;
     const l = () => tally(missionId);
     return {
       async reserve(req: ReserveRequest) {
         const r = await g.reserve(req);
-        if (r.ok && !r.replay) { l().reservations += 1; l().reserved_usd = r9(l().reserved_usd + req.boundUsd); }
+        if (r.ok && !r.replay && r.grantId !== TRIAL_UNRECORDED_GRANT) { l().reservations += 1; l().reserved_usd = r9(l().reserved_usd + req.boundUsd); }
         return r;
       },
       async settle(id: string, actualUsd: number | null) {
@@ -168,6 +190,25 @@ export function createWorkerSpendGate(opts: WorkerSpendGateOptions): WorkerSpend
       stop: (reason: string) => g.stop(reason),
     };
   };
+
+  /**
+   * The raw gate of a mission. Env scope blocked, a blocked trial mission, or an env scope with no gate client: null (enforce then refuses every call).
+   * Env and trial both: chainGates(env, trial); an env gate in OBSERVE inside an enforce chain only notes its refusals (observe never refuses).
+   */
+  function missionGate(missionId: string): SpendGate | null {
+    const env = scopeOf(missionId);
+    const t = trials.get(missionId);
+    if (env === "blocked" || t?.kind === "blocked") return null;
+    if (env === "gated" && !opts.gate) return null;
+    const trialGate = t?.kind === "trial" ? t.gate : null;
+    if (env !== "gated") return trialGate;
+    const envGate = opts.gate as SpendGate;
+    if (!trialGate) return envGate;
+    const a = mode === "observe" && missionMode(missionId) === "enforce"
+      ? observeOnly(envGate, (reason, detail) => onEvent(missionId)({ type: "spend_gate.observed_refusal", reason, op: "env", detail: `${reason}${detail ? `: ${detail}` : ""}` }))
+      : envGate;
+    return chainGates(a, trialGate);
+  }
 
   const onEvent = (missionId: string) => (e: GateEvent) => {
     const l = tally(missionId);
@@ -202,22 +243,41 @@ export function createWorkerSpendGate(opts: WorkerSpendGateOptions): WorkerSpend
   };
 
   const context = (missionId: string): GateContext => {
-    const scope = scopeOf(missionId);
-    // ungated: no gate at all. blocked: enforce with NO gate, so every paid call is refused (gate_unavailable)
-    if (scope === "ungated") return { gate: null, mode: "off" };
+    const m = missionMode(missionId);
+    // ungated (and not trial): no gate at all. blocked: enforce with NO gate, so every paid call is refused (gate_unavailable)
+    if (m === "off") return { gate: null, mode: "off" };
     return {
-      gate: scope === "blocked" ? null : recordingGate(missionId), mode,
-      ...(campaign ? { tregAttempts: TREG_CAMPAIGN_ATTEMPTS, noKeyPool: true } : {}),
+      gate: recordingGate(missionId), mode: m,
+      ...(campaign && scopeOf(missionId) !== "ungated" ? { tregAttempts: TREG_CAMPAIGN_ATTEMPTS, noKeyPool: true } : {}),
       ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}), onEvent: onEvent(missionId),
     };
   };
 
+  const active = (missionId: string) => missionMode(missionId) !== "off";
+  const standing = (missionId: string): MissionScope => (scopeOf(missionId) === "blocked" || trials.get(missionId)?.kind === "blocked" ? "blocked" : active(missionId) ? "gated" : "ungated");
+
+  /** PLAN.md §B5: the trial standing of a claimed mission, read once before anything is paid. */
+  const admitTrial = async (mission: { id: string; user_id: string; created_by?: string | null; status?: string | null }) => {
+    const t = opts.trial;
+    if (!t) return;
+    const s = await readTrialStanding(t.client, mission, t.timeoutMs);
+    if (s.trial === false) { trials.delete(mission.id); return; }
+    if (s.trial === "blocked") {
+      trials.set(mission.id, { kind: "blocked" });
+      log(`spend_gate trial ${mission.id} BLOCKED (${s.why}): every paid call of this mission is refused`);
+      return;
+    }
+    trials.set(mission.id, { kind: "trial", mode: s.mode, maxOutputTokens: s.maxOutputTokens, gate: createTrialSpendGate({ client: t.client, userId: mission.user_id, missionId: mission.id, phase: trialPhaseOf(mission.status), mode: s.mode, ...(t.timeoutMs ? { timeoutMs: t.timeoutMs } : {}) }) });
+    log(`spend_gate trial ${mission.id} ${s.mode === "enforce" ? "ENFORCE: its paid calls reserve against the trial caps" : "SHADOW: its paid calls are recorded against the trial caps, never refused"}`);
+  };
+
   return {
     mode,
-    scope: campaign ? "campaign" : "global",
-    active: (missionId) => scopeOf(missionId) !== "ungated",
+    scope: campaign ? "campaign" : mode === "off" ? "trial" : "global",
+    active,
     async admit(mission) {
-      if (!campaign) return "gated";
+      await admitTrial(mission);
+      if (!campaign) return standing(mission.id);
       let scope: MissionScope;
       if (String(mission.user_id ?? "").trim().toLowerCase() !== campaign.accountId) scope = "ungated";
       else {
@@ -232,19 +292,21 @@ export function createWorkerSpendGate(opts: WorkerSpendGateOptions): WorkerSpend
         log(`spend_gate campaign ${mission.id} ${scope === "gated" ? "ENROLLED: its paid calls reserve against the campaign" : `NOT ENROLLED (${r && !r.ok ? r.reason : "no answer"}): every paid call of this mission is refused`}`);
       }
       scopes.set(mission.id, scope);
-      return scope;
+      return standing(mission.id);
     },
     context,
     modelGateFor(missionId) {
+      const m = missionMode(missionId) === "enforce" ? "enforce" : "observe";
+      const cap = capOf(missionId);
       return {
-        mode,
+        mode: m,
         start: async () => {
           let handle: ModelGateHandle;
           try {
-            handle = await startModelGate({ upstreamBaseUrl: upstream, apiKey: opts.apiKey, gate: scopeOf(missionId) === "gated" ? recordingGate(missionId) : null, mode, missionId, ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}), ...(opts.fetchFn ? { fetchFn: opts.fetchFn as unknown as typeof fetch } : {}), onEvent: onEvent(missionId) });
+            handle = await startModelGate({ upstreamBaseUrl: upstream, apiKey: opts.apiKey, gate: recordingGate(missionId), mode: m, missionId, ...(cap ? { maxOutputTokens: cap } : {}), ...(trialEnforced(missionId) ? { fillMaxTokens: true } : {}), ...(opts.fetchFn ? { fetchFn: opts.fetchFn as unknown as typeof fetch } : {}), onEvent: onEvent(missionId) });
           } catch (e) {
             tally(missionId).model.start_failures += 1;
-            log(`spend_gate ${missionId} model gate did not start${mode === "enforce" ? ": the run is not started" : ": observe runs WITHOUT the gate (unmeasured)"}`);
+            log(`spend_gate ${missionId} model gate did not start${m === "enforce" ? ": the run is not started" : ": observe runs WITHOUT the gate (unmeasured)"}`);
             throw e;
           }
           tally(missionId).model.runs += 1;
@@ -262,19 +324,23 @@ export function createWorkerSpendGate(opts: WorkerSpendGateOptions): WorkerSpend
       };
     },
     modelFetch(missionId, inner) {
+      const cap = capOf(missionId);
       return gatedModelFetch(context(missionId), missionId, {
         inner: inner ?? opts.fetchFn ?? ((input, init) => fetch(input, init)),
-        ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
+        ...(cap ? { maxOutputTokens: cap } : {}), ...(trialEnforced(missionId) ? { fillMaxTokens: true } : {}),
       });
     },
     reviewCall(missionId) {
-      return anthropicReviewCall(opts.apiKey, gatedModelFetch(context(missionId), missionId, { inner: opts.fetchFn ?? ((input, init) => fetch(input, init)), ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}) }));
+      const cap = capOf(missionId);
+      return anthropicReviewCall(opts.apiKey, gatedModelFetch(context(missionId), missionId, { inner: opts.fetchFn ?? ((input, init) => fetch(input, init)), ...(cap ? { maxOutputTokens: cap } : {}), ...(trialEnforced(missionId) ? { fillMaxTokens: true } : {}) }));
     },
     summary: (missionId) => snapshot(tally(missionId)),
     finish(missionId) {
-      const wasUngated = scopes.get(missionId) === "ungated";
+      const wasUngated = !active(missionId);
+      const m = missionMode(missionId) === "enforce" ? "enforce" : "observe";
       scopes.delete(missionId);
-      if (wasUngated) { tallies.delete(missionId); return snapshot(emptySummary(missionId, mode)); }
+      trials.delete(missionId);
+      if (wasUngated) { tallies.delete(missionId); return snapshot(emptySummary(missionId, m)); }
       const s = snapshot(tally(missionId));
       tallies.delete(missionId);
       // one line per mission: counts and amounts only (no request content, no key)
@@ -297,7 +363,7 @@ function errorResponse(status: number, message: string): Response {
  * without its tool after a 400) is another call of this fetch, so another reservation. The answer's `usage` settles it; no answer, an unreadable answer
  * or a server error settles UNKNOWN (the whole bound stays spent).
  */
-export function gatedModelFetch(ctx: GateContext, missionId: string | null, o: { inner: FetchFn; maxOutputTokens?: number; ttlSeconds?: number; kind?: SpendKind }): FetchFn {
+export function gatedModelFetch(ctx: GateContext, missionId: string | null, o: { inner: FetchFn; maxOutputTokens?: number; ttlSeconds?: number; kind?: SpendKind; /** DT-20261213 binding fix B1 (trial ENFORCE only): a body without max_tokens gets the cap. */ fillMaxTokens?: boolean }): FetchFn {
   const cap = Math.max(1, Math.floor(o.maxOutputTokens ?? DEFAULT_GATE_MAX_OUTPUT_TOKENS));
   const runId = randomBytes(6).toString("hex");
   let seq = 0;
@@ -312,17 +378,22 @@ export function gatedModelFetch(ctx: GateContext, missionId: string | null, o: {
     const headers = new Headers((init?.headers ?? {}) as HeadersInit);
     const betas = checkAnthropicBetas(headers.get("anthropic-beta") ?? undefined);
     const enforce = ctx.mode === "enforce";
+    // trial enforce (binding fix B1): max_tokens = min(body.max_tokens ?? cap, cap); the bound is taken from the body that is then sent. Never in observe (G1).
+    const filled = enforce && o.fillMaxTokens && bodyText !== null ? trialModelBody(parsed, cap) : parsed;
+    const boundBytes = filled !== parsed ? Buffer.byteLength(JSON.stringify(filled), "utf8") : bodyText === null ? 0 : Buffer.byteLength(bodyText, "utf8");
     // enforce: the bound of what is SENT (max_tokens lowered to the cap); observe: the bound of the request exactly as it is sent today
     const bound = !isMessages || bodyText === null ? { ok: false as const, reason: "no_safe_bound" as const, detail: "not a model request the gate can bound" }
       : !betas.ok ? { ok: false as const, reason: "no_safe_bound" as const, detail: betas.detail }
-      : modelRequestBound(parsed, Buffer.byteLength(bodyText, "utf8"), { maxOutputTokens: enforce ? cap : Number.MAX_SAFE_INTEGER });
+      : modelRequestBound(filled, boundBytes, { maxOutputTokens: enforce ? cap : Number.MAX_SAFE_INTEGER });
     seq += 1;
     const op = bound.ok ? `model:${bound.model}` : "model:direct";
-    const before = await gateBefore(ctx, bound.ok
-      ? { key: `model-direct:${missionId ?? "none"}:${runId}:${seq}`, kind: o.kind ?? "model", op, boundUsd: bound.usd, missionId, ttlSeconds: o.ttlSeconds ?? PROVIDER_RESERVATION_TTL_SECONDS }
-      : { refuse: "no_safe_bound", detail: bound.detail, op });
+    // the trial row records the model facts of the request (recorded only, never used to decide)
+    const reserveReq: TrialReserveRequest | null = bound.ok
+      ? { key: `model-direct:${missionId ?? "none"}:${runId}:${seq}`, kind: o.kind ?? "model", op, boundUsd: bound.usd, missionId, ttlSeconds: o.ttlSeconds ?? PROVIDER_RESERVATION_TTL_SECONDS, model: bound.model, maxTokens: bound.maxTokens, inputBytes: boundBytes }
+      : null;
+    const before = await gateBefore(ctx, reserveReq ?? { refuse: "no_safe_bound", detail: bound.ok ? "" : bound.detail, op });
     if (!before.proceed) return errorResponse(403, `spend_gate_refused: ${before.reason}`);
-    const sendBody = enforce && bound.ok && bound.maxTokens !== Number((parsed as { max_tokens?: unknown }).max_tokens) ? JSON.stringify(bound.body) : init?.body;
+    const sendBody = enforce && bound.ok && bound.maxTokens !== Number((parsed as { max_tokens?: unknown } | null)?.max_tokens) ? JSON.stringify(bound.body) : init?.body;
     let res: Response;
     try {
       res = await o.inner(input, { ...init, body: sendBody } as RequestInit);
@@ -364,12 +435,14 @@ export function workerSpendGateFromEnv(env: Record<string, string | undefined>, 
   // CAMPAIGN SCOPE first: DIGER_SPEND_GATE=campaign (with the test account's id) gates ONLY that account's enrolled missions. A campaign mode without a valid account THROWS: the worker does not start.
   const campaign = campaignModeFromEnv(env);
   const mode: SpendGateMode = campaign ? "enforce" : spendGateMode(env);
-  if (mode === "off") return null;
+  // DT-20261213 PR-B2: with a database client the worker ALWAYS builds the gate, for the trial scope (PLAN.md §B5); a mission that is not trial and not
+  // in the env scope is untouched (active() is false: no gate context, no rpc per call, no body change). No client and the env off: null, as before.
+  if (mode === "off" && !client) return null;
   const apiKey = env.ANTHROPIC_API_KEY ?? "";
-  const gate = client ? createSupabaseSpendGate(client) : null;
+  const gate = client && mode !== "off" ? createSupabaseSpendGate(client) : null;
   const cap = Number(env.DIGER_SPEND_MAX_OUTPUT_TOKENS);
   const maxOutputTokens = Number.isInteger(cap) && cap >= 256 && cap <= 128_000 ? cap : undefined;
-  log?.(campaign ? `spend gate: CAMPAIGN scope (account ${campaign.accountId.slice(0, 8)}…): only this account's enrolled missions reserve; every other mission runs as before`
+  log?.(mode === "off" ? "spend gate: OFF for paying missions; TRIAL scope only (a trial account's missions reserve against the trial caps)" : campaign ? `spend gate: CAMPAIGN scope (account ${campaign.accountId.slice(0, 8)}…): only this account's enrolled missions reserve; every other mission runs as before`
     : mode === "enforce" ? "spend gate: ENFORCE (no paid request without a reservation)" : "spend gate: OBSERVE (measurement only, NOT budget enforcement: unreserved requests are still sent)");
-  return createWorkerSpendGate({ mode, gate, apiKey, ...(campaign ? { campaign: { accountId: campaign.accountId } } : {}), ...(maxOutputTokens ? { maxOutputTokens } : {}), ...(log ? { log } : {}) });
+  return createWorkerSpendGate({ mode, gate, apiKey, ...(campaign ? { campaign: { accountId: campaign.accountId } } : {}), ...(maxOutputTokens ? { maxOutputTokens } : {}), ...(log ? { log } : {}), ...(client ? { trial: { client } } : {}) });
 }

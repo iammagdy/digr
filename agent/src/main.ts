@@ -76,7 +76,8 @@ async function main() {
   const recorder = createCallRecorder(client);
   const workerId = `w_${process.env.DYNO ?? "local"}_${randomUUID().slice(0, 8)}`;
   const log = (line: string) => console.log(`[agent] ${line}`);
-  // ROUND 62: the hard spend gate. DIGER_SPEND_GATE unset (production today): null, and nothing below changes. Observe is measurement only, NOT enforcement.
+  // ROUND 62: the hard spend gate. Observe is measurement only, NOT enforcement. DT-20261213 PR-B2: built even with DIGER_SPEND_GATE unset, for the TRIAL
+  // scope only: a mission that is not a trial account's own mission is not active in it, so its run is exactly as before.
   const spendGate = workerSpendGateFromEnv(process.env, client, log);
   const llmDailyMeter = createLlmDailyMeterFactory(client, { log });
 
@@ -150,8 +151,9 @@ async function main() {
       owned.set(mission.id, view);
       const revokeOwnership = () => { view.revoke(); abortRunsOf(mission.id, "lease_lost"); };
       // ROUND 62: with the gate on, its tally of this claim is logged when the claim ends (counts and amounts only)
-      // CAMPAIGN SCOPE: decide before anything is paid how this mission stands with the gate (the account is the mission row's own user_id); a no-op when the gate is off
-      if (spendGate) await spendGate.admit({ id: mission.id, user_id: mission.user_id });
+      // CAMPAIGN SCOPE: decide before anything is paid how this mission stands with the gate (the account is the mission row's own user_id)
+      // TRIAL SCOPE (PLAN.md §B5): the row's own created_by and status decide whether it can be trial and its admission phase; an rpc error blocks it (fail closed)
+      if (spendGate) await spendGate.admit({ id: mission.id, user_id: mission.user_id, created_by: mission.created_by, status: mission.status });
       try { await runClaimedSafely({ ...deps(), store: view.store, leaseLost: view.revoked, ownerId: workerId, revokeOwnership }, mission); } finally { if (owned.get(mission.id) === view) owned.delete(mission.id); spendGate?.finish(mission.id); }
     },
     // another worker owns a mission this one runs: its writes are refused from now on and its model run is stopped (the new owner finishes it)
