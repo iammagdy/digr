@@ -119,7 +119,7 @@ vi.mock("@/lib/server/sendPlatformEmail", async (importOriginal) => ({
 import { POST as grantPOST } from "../src/app/api/trial/grant/route";
 import { GET as balanceGET } from "../src/app/api/wallet/balance/route";
 import { GET as cronGET } from "../src/app/api/cron/signup-bonus/route";
-import { resetSignupBonusAlertMemory, SIGNUP_BONUS_DASHBOARD_TIMEOUT_MS } from "../src/lib/server/signupBonus";
+import { buildGrantAlertVars, resetSignupBonusAlertMemory, SIGNUP_BONUS_DASHBOARD_TIMEOUT_MS } from "../src/lib/server/signupBonus";
 
 const FAULT = "bh_scratch_fault";
 let seq = 0;
@@ -348,7 +348,8 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
       expect(state.sent[0].vars.Lead).toContain("نصف الحد اليومي");
       const toAr = (n: number) => String(n).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
       expect(state.sent[0].vars.Lead).toContain(`منح اليوم ${toAr(usedToday + 2)} من ${toAr(cap)}`);
-      expect(state.sent[0].vars.Lead).toContain("يمكن رفع الحد اليومي من الإعدادات قبل أي حملة");
+      expect(state.sent[0].vars.Lead).toContain("يمكن رفع الحد اليومي قبل أي حملة (الإعداد signup_bonus_daily_cap).");
+      expect(state.sent[0].vars.Lead).not.toContain("من الإعدادات");
       expect(JSON.stringify(state.sent[0].vars)).not.toContain("route.warn");
       const c = confirmedUser("route.warn.c@example.com");
       sessionAs(c, "route.warn.c@example.com");
@@ -376,4 +377,23 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
     expect(took).toBeGreaterThanOrEqual(1900);
     expect(took).toBeLessThan(3000);
   }, 60000);
+});
+
+describe("grant alert hint wording (CR-G2-A-r3 N2/N3)", () => {
+  const HINT = "يمكن رفع الحد اليومي قبل أي حملة (الإعداد signup_bonus_daily_cap).";
+  const row = (reason: "grant_error" | "daily_cap" | "daily_cap_warn", detail: string | null = null) =>
+    ({ id: 1, reason, source: "sweep", created_at: "2026-12-13T10:00:00Z", detail });
+
+  it("a malformed warn detail takes the fallback line, still with the setting-name hint and no settings-screen pointer", () => {
+    const lead = buildGrantAlertVars([row("daily_cap_warn", "garbage")], "https://example.test").Lead;
+    expect(lead).toContain("منح اليوم وصل إلى نصف الحد اليومي.");
+    expect(lead).toContain(HINT);
+    expect(lead).not.toContain("من الإعدادات");
+  });
+
+  it("no hint without a warn row", () => {
+    const vars = buildGrantAlertVars([row("grant_error"), row("daily_cap")], "https://example.test");
+    expect(JSON.stringify(vars)).not.toContain("signup_bonus_daily_cap");
+    expect(JSON.stringify(vars)).not.toContain("قبل أي حملة");
+  });
 });

@@ -114,8 +114,8 @@ export function buildGrantAlertVars(rows: GrantEventRow[], siteUrl: string = SIT
   const warnMatch = /^(\d+)\/(\d+)$/.exec(String(warn?.detail ?? ""));
   const warnLine = warn
     ? warnMatch
-      ? ` منح اليوم ${toArabicDigits(Number(warnMatch[1]))} من ${toArabicDigits(Number(warnMatch[2]))} (نصف الحد اليومي). يمكن رفع الحد اليومي من الإعدادات قبل أي حملة.`
-      : " منح اليوم وصل إلى نصف الحد اليومي. يمكن رفع الحد اليومي من الإعدادات قبل أي حملة."
+      ? ` منح اليوم ${toArabicDigits(Number(warnMatch[1]))} من ${toArabicDigits(Number(warnMatch[2]))} (نصف الحد اليومي). يمكن رفع الحد اليومي قبل أي حملة (الإعداد signup_bonus_daily_cap).`
+      : " منح اليوم وصل إلى نصف الحد اليومي. يمكن رفع الحد اليومي قبل أي حملة (الإعداد signup_bonus_daily_cap)."
     : "";
   const last = rows.reduce((max, r) => (r.created_at > max ? r.created_at : max), rows[0]?.created_at ?? "");
   return {
