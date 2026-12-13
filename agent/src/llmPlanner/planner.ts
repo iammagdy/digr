@@ -258,6 +258,7 @@ import { foldArabicIndicDigits, foldSeparatorMarks, isArabicComma, trimEdges } f
 import { PERSON_DISPLAY_LABEL, companyNounOf, countQuestion, decideCompanyCount, decidePerCompany, isCompanyListEntry, isCompanyListStep, requestDigestOf, validCount, type CountAsk, type CountProof, type CountScope, type PersonLabel } from "../../../src/lib/agentMission/countEvidence";
 import { knownItemNoun } from "../../../src/lib/agentMission/itemNoun";
 import { withTrustedPlace } from "./placeBinding";
+import { placeClassOfKey, placeStageColumnsOf } from "./placeColumns";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../../../src/lib/agentMission/quantity";
 import { JOB_PLANNER_GRACE_MS, jobConfigOf, jobDeadlineMsOf, oneShotNoteAr, oneShotSizeOfEndpoint, sealJobCopies, sealJobSize } from "../../../src/lib/treg/asyncJobs";
 export { impersonalAr };
@@ -1947,7 +1948,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (sampleRows.length === 0) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const sample = pageSample(sampleRows, got.checkedParams, got.chargedUsd);
     const variantSamples = new Map<Record<string, unknown>, PageSample>();
-    const columns: PlanColumn[] = [...COLUMN_ORDER.filter((k) => map.fields[k] || (k === "link" && map.linkTemplate)).map((k) => ({ key: k, title_ar: COLUMN_TITLES[k] })), ...map.extra.map((e) => ({ key: e.key, title_ar: e.title_ar }))];
+    const builtColumns: PlanColumn[] = [...COLUMN_ORDER.filter((k) => map.fields[k] || (k === "link" && map.linkTemplate)).map((k) => ({ key: k, title_ar: COLUMN_TITLES[k] })), ...map.extra.map((e) => ({ key: e.key, title_ar: e.title_ar }))];
+    // a LIST OF PLACES reads «الاسم» and the customer's order; the reviews, posts or photos of a place keep today's columns (placeColumns.ts proves the rows are places)
+    const columns: PlanColumn[] = placeStageColumnsOf({ endpointId: got.option.endpoint.id, capability: capabilityOf(got.option.endpoint), columns: builtColumns, classOfKey: placeClassOfKey(map.extra, sampleRows as Array<Record<string, unknown>>), textSamples: sampleRows.map((r) => String((r as Record<string, unknown>).text ?? "")) });
     step.title_ar = customerSafe(step.title_ar, 60, said) ?? "العناصر";
     // ASKED FOR 400, GET 400: a topic search also proves the model's next tool (another provider's index gives other items); execution reads it after the first tool's input sets run out
     let second: BuiltStep["second"];
