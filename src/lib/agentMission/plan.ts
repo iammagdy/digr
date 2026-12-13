@@ -136,6 +136,8 @@ export interface ProposedStage {
   how_ar?: string;
   /** What «matching» means for this stage's rows (a person, an entity, a topic): applied by code to every row BEFORE it is saved, so a row that does not match is neither delivered nor charged. */
   relevance?: RelevanceSpec;
+  /** Set BY CODE (planner, DT-20261213-reviews-few) when the customer asked for written items only: ingest leaves out a row with no written body (hasWrittenBody) as `no_text` BEFORE any topic check. Independent of `relevance`. */
+  text_required?: boolean;
   /** The id of a run_code output holding ALL the rows of the measured page, mapped to this stage's columns: the code classifies them to know the share of matching rows (the yield) the price rests on. */
   yield_from?: string;
   /** Set by code when the stage can be executed without the model (see EngineSpec). Absent: the model carries the stage out, through the same item store. */
