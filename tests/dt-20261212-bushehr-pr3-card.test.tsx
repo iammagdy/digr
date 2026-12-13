@@ -48,8 +48,8 @@ function world(plan: PricedPlan, balance = 10_000) {
   return { money, client, read };
 }
 
-const renderCard = (view: any) =>
-  renderToStaticMarkup(createElement(AgentMissionCardBody, { view, isGuest: false, authoritative: true }));
+const renderCard = (view: any, onRetry?: () => void) =>
+  renderToStaticMarkup(createElement(AgentMissionCardBody, { view, isGuest: false, authoritative: true, onRetry }));
 
 const F5_COPY_AR = "رصيدك الحالي لا يكفي لحجز حتى أصغر نسخة من هذه الخطة؛ اشحن رصيدك لتنفيذها أو عدّل الطلب.";
 
@@ -78,10 +78,12 @@ describe("DT-20261212 Bushehr PR-3: zero-match card + F5 top_up", () => {
     const r: any = await loadCustomerMission(w.client, { id: "msn_bsh_pr3", userId: USER_ID });
     const html = renderCard(r.view);
     expect(html).toContain(ZERO_MATCH_REPLAN_AR);
+    expect(ZERO_MATCH_REPLAN_AR).toContain("لم نجد نتائج مطابقة");
     expect(html).toContain('data-testid="agent-zero-match"');
+    expect(html).toContain('data-testid="agent-summary"');
     expect(html).toContain('data-testid="agent-replan"');
     expect(html).toContain('data-testid="agent-cancel"');
-    for (const forbidden of ["٨٬١١٦", "٩٬٣٣٣", "تُحجز", "أقصى سعر", "لا توجد نسخة محسوبة", 'data-testid="agent-approve"']) {
+    for (const forbidden of ["٨٬١١٦", "٩٬٣٣٣", "تُحجز", "أقصى سعر", "لا توجد نسخة محسوبة", 'data-testid="agent-approve"', "خطتك جاهزة", "ملاحظة قبل ما تعتمد", "تفاصيل الخطة"]) {
       expect(html).not.toContain(forbidden);
     }
   });
@@ -93,6 +95,7 @@ describe("DT-20261212 Bushehr PR-3: zero-match card + F5 top_up", () => {
     const html = renderCard(r.view);
     expect(html).toContain('data-testid="agent-facts"');
     expect(html).toContain('data-testid="agent-approve"');
+    expect(html).toContain("خطتك جاهزة");
     expect(html).not.toContain('data-testid="agent-zero-match"');
   });
 
@@ -155,5 +158,46 @@ describe("DT-20261212 Bushehr PR-3: zero-match card + F5 top_up", () => {
     const r: any = await loadCustomerMission(w.client, { id: "msn_bsh_pr3", userId: USER_ID });
     expect(r.view.affordability).toMatchObject({ mode: "edit", limitedBy: "cap" });
     expect(w.money.calls).toEqual([]);
+  });
+
+  it("B1: running card hides «من ٠» and «المطلوب» when totalRows is 0, and shows them when totalRows > 0", async () => {
+    const w = world(withMatch(), 10_000);
+    const r: any = await loadCustomerMission(w.client, { id: "msn_bsh_pr3", userId: USER_ID });
+    const waitHtml = renderCard({ ...r.view, phase: "running", approvalState: "confirmed", totalRows: 0, totalRowsAr: "٠ شركة", savedSoFar: 0 });
+    expect(waitHtml).toContain('data-testid="agent-counter-wait"');
+    expect(waitHtml).toContain("بانتظار أول النتائج");
+    expect(waitHtml).not.toContain("المطلوب");
+    expect(waitHtml).not.toContain("من ٠");
+
+    const countHtml = renderCard({ ...r.view, phase: "running", approvalState: "confirmed", totalRows: 0, totalRowsAr: "٠ شركة", savedSoFar: 4 });
+    expect(countHtml).toContain('data-testid="agent-counter">٤<');
+    expect(countHtml).not.toContain("من ");
+
+    const tenCountHtml = renderCard({ ...r.view, phase: "running", approvalState: "confirmed", totalRows: 10, totalRowsAr: "١٠ شركات", savedSoFar: 4 });
+    expect(tenCountHtml).toContain("من ١٠ شركات");
+
+    const tenWaitHtml = renderCard({ ...r.view, phase: "running", approvalState: "confirmed", totalRows: 10, totalRowsAr: "١٠ شركات", savedSoFar: 0 });
+    expect(tenWaitHtml).toContain("بانتظار أول النتائج · المطلوب ١٠ شركات");
+  });
+
+  it("U: unserved card opens the steps panel and shows «عدّل الطلب وجرّب تاني» only when onRetry is passed", async () => {
+    const w = world(withMatch(), 10_000);
+    const r: any = await loadCustomerMission(w.client, { id: "msn_bsh_pr3", userId: USER_ID });
+    const unservedView = {
+      ...r.view,
+      phase: "unserved",
+      live: false,
+      steps: [
+        { id: "plan-1", titleAr: "فهمنا طلبك", state: "done" },
+        { id: "plan-2", titleAr: "ما لقيناش مصادر كفاية", state: "stopped" },
+      ],
+    };
+    const withRetryHtml = renderCard(unservedView, () => {});
+    expect(withRetryHtml).toMatch(/<details[^>]*\bopen\b[^>]*data-testid="agent-panel"/);
+    expect(withRetryHtml).toContain("عدّل الطلب وجرّب تاني");
+
+    const withoutRetryHtml = renderCard(unservedView);
+    expect(withoutRetryHtml).toMatch(/<details[^>]*\bopen\b[^>]*data-testid="agent-panel"/);
+    expect(withoutRetryHtml).not.toContain("عدّل الطلب وجرّب تاني");
   });
 });
