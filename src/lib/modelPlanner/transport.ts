@@ -1,4 +1,5 @@
 import { resolveProviderKey, reportProviderHttpStatus } from "../server/providerKeys";
+import { paidModelFetch } from "../server/spendGate/paidCaller";
 import { PLANNER_MAX_TOKENS, PLANNER_MODEL_DEFAULT, PLANNER_MODEL_PRICE, PLANNER_TIMEOUT_MS } from "./constants";
 
 /** Messages and content blocks in the shape of the provider's tool-use protocol: the model asks for a tool, the app answers with a tool_result. */
@@ -49,7 +50,8 @@ export function createAnthropicTransport(options: { model?: string; fetchFn?: ty
       const timer = setTimeout(() => controller.abort(), Math.max(1_000, Math.min(PLANNER_TIMEOUT_MS, request.timeoutMs ?? PLANNER_TIMEOUT_MS)));
       try {
         const tools = request.tools.map((t, i, all) => (i === all.length - 1 ? { ...t, cache_control: { type: "ephemeral" } } : t));
-        const response = await doFetch("https://api.anthropic.com/v1/messages", {
+        // PR-B6: through the trial gate around the injected fetch (a refusal throws before the send; the manager answers «continue», the admin retry reports the error)
+        const response = await paidModelFetch("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-api-key": key.key, "anthropic-version": "2023-06-01" },
           signal: controller.signal,
@@ -58,7 +60,7 @@ export function createAnthropicTransport(options: { model?: string; fetchFn?: ty
             system: [{ type: "text", text: request.system, cache_control: { type: "ephemeral" } }],
             tools, tool_choice: { type: "auto" }, messages: request.messages,
           }),
-        });
+        }, doFetch);
         reportProviderHttpStatus("anthropic", response.status, key.source);
         if (!response.ok) { const err: any = new Error(`planner_http_${response.status}`); err.status = response.status; throw err; }
         const data: any = await response.json();

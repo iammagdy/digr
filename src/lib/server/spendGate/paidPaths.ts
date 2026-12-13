@@ -152,11 +152,7 @@ export const TRIAL_WEBSITE_FILES: ReadonlyArray<string> = [
 
 /**
  * The website senders not yet routed through `paidCaller.ts` (PLAN.md §B5). PR-B5 (D-0619) routed chatModel.ts, llmClient.ts (Anthropic AND OpenAI),
- * companyRelevanceReview.ts, rowReviewAdvisor.ts and the TREG send (tregClient.ts, D-0614(1)); the three left are PR-B6's. A file leaves this list only
- * together with its change.
+ * companyRelevanceReview.ts, rowReviewAdvisor.ts and the TREG send (tregClient.ts, D-0614(1)); PR-B6 routed invoices/assist.ts, multiProvider/planRouting.ts
+ * and modelPlanner/transport.ts. The list is EMPTY: the scan closes (tests/spend-campaign.test.ts pins it), and no file may come back to it.
  */
-export const TRIAL_PENDING: ReadonlyArray<string> = [
-  "src/lib/server/invoices/assist.ts",
-  "src/lib/server/multiProvider/planRouting.ts",
-  "src/lib/modelPlanner/transport.ts",
-];
+export const TRIAL_PENDING: ReadonlyArray<string> = [];

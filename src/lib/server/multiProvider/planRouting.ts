@@ -8,6 +8,7 @@ import type { RoutingDecision } from "../../multiProvider/trace";
 import type { DataProviderId, RequiredField, RouteRequest } from "../../multiProvider/types";
 import { getLiveProviderGateStatusFromSettings } from "../providerGate";
 import { resolveProviderKey } from "../providerKeys";
+import { paidModelFetch } from "../spendGate/paidCaller";
 import { readProviderKeySettings } from "../providerKeyAdmin";
 import { getProviderStatus } from "../providerStatus";
 import { resolveAllProviderDailyCaps, readProviderSpendToday } from "./providerCaps";
@@ -82,7 +83,8 @@ export function createClaudeRouteChooser(client: any, userId: string | null): Ro
     if (!key) throw new Error("no_key");
     const model = (process.env.ANTHROPIC_MODEL || process.env.LLM_MODEL || "claude-haiku-5-5").trim();
     const started = Date.now();
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
+    // PR-B6: through the trial gate (a trial caller reserves and settles; a paying caller is sent as it is; no caller is refused). A refusal throws, and the router falls back to its rule choice
+    const response = await paidModelFetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       signal: AbortSignal.timeout(6_000),

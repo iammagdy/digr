@@ -433,12 +433,12 @@ describe("the trial scan over the website's paid files (PLAN.md §B5, D-0614)", 
   it.each([...SCANNED])("%s: every paid marker goes through paidCaller.ts", (file) => {
     expect(trialScan(file, readFileSync(file, "utf8"), { scanned: SCANNED, pending: PENDING })).toEqual([]);
   });
-  it("TRIAL_PENDING is the three PR-B6 sites, each a real website file; the four website sites and the TREG send are scanned (PR-B5, D-0619)", () => {
-    expect([...TRIAL_PENDING].sort()).toEqual([
-      "src/lib/modelPlanner/transport.ts", "src/lib/server/invoices/assist.ts", "src/lib/server/multiProvider/planRouting.ts",
-    ]);
-    for (const f of ["src/lib/agentMission/chatModel.ts", "src/functions/shared/llmClient.ts", "src/lib/server/companyRelevanceReview.ts", "src/lib/server/rowReviewAdvisor.ts", TREG_CLIENT]) expect(SCANNED.has(f), f).toBe(true);
-    for (const f of TRIAL_PENDING) { expect(TRIAL_WEBSITE_FILES).toContain(f); expect(existsSync(f), f).toBe(true); }
+  it("TRIAL_PENDING is empty (PR-B6): all seven website sites and the TREG send are scanned (PLAN.md §B5, D-0619)", () => {
+    expect(TRIAL_PENDING).toEqual([]);
+    for (const f of [
+      "src/lib/agentMission/chatModel.ts", "src/functions/shared/llmClient.ts", "src/lib/server/companyRelevanceReview.ts", "src/lib/server/rowReviewAdvisor.ts", TREG_CLIENT,
+      "src/lib/server/invoices/assist.ts", "src/lib/server/multiProvider/planRouting.ts", "src/lib/modelPlanner/transport.ts",
+    ]) { expect(SCANNED.has(f), f).toBe(true); expect(existsSync(f), f).toBe(true); }
   });
   it("paidCaller.ts touches the missions table once: one row by id, user_id and created_by, read-only; never add-on rows (money7e REVIEWED, CTO D-0617)", () => {
     const code = lexed(readFileSync("src/lib/server/spendGate/paidCaller.ts", "utf8")).code;

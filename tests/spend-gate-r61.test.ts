@@ -555,15 +555,19 @@ describe("R61 model gate: every model request of the SDK child is bounded and re
   });
 });
 
-/** C1 (D-0619): exactly these website entry routes set a caller: chat, missions/[id], worker/chunk and the admin invoices routes (agent + assist). */
+/** C1 (D-0619): exactly these website entry routes set a caller: chat, missions/[id], worker/chunk and the admin routes that reach a gated sender (invoices agent +
+ * assist; PR-B6: messages/draft via invoices/assist.ts, failures/retry via modelPlanner/transport.ts). */
 const R62_ENTRY_ROUTES = [
   "src/app/api/chat/route.ts", "src/app/api/missions/[id]/route.ts", "src/app/api/worker/chunk/route.ts",
   "src/app/api/admin/invoices/agent/route.ts", "src/app/api/admin/invoices/assist/route.ts",
+  "src/app/api/admin/messages/draft/route.ts", "src/app/api/admin/failures/retry/route.ts",
 ] as const;
 /** PR-B5: the website senders routed through paidCaller.ts (PLAN.md §B5 row «website sites 1» and the TREG send, D-0614(1)). */
 const R62_SENDERS = [
   "src/lib/agentMission/chatModel.ts", "src/functions/shared/llmClient.ts", "src/lib/server/companyRelevanceReview.ts", "src/lib/server/rowReviewAdvisor.ts",
   "src/functions/shared/tregClient.ts",
+  // PR-B6: website sites 2 (PLAN.md §2 row B6)
+  "src/lib/server/invoices/assist.ts", "src/lib/server/multiProvider/planRouting.ts", "src/lib/modelPlanner/transport.ts",
 ] as const;
 
 describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate stays off unless DIGER_SPEND_GATE is set)", () => {

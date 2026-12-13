@@ -141,9 +141,9 @@ describe("C1 (D-0619): /api/worker/chunk spends for the job owner", () => {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete (process.env as any)[k]; else (process.env as any)[k] = v; }
   });
 
-  async function runChunk(): Promise<number> {
+  async function runChunk(extraBody: Record<string, unknown> = {}): Promise<number> {
     const route = await import("../src/app/api/worker/chunk/route");
-    const res = await route.POST(new NextRequest("http://127.0.0.1:3000/api/worker/chunk", { method: "POST", headers: { authorization: "Bearer b5-secret" }, body: JSON.stringify({ jobId: JOB, expectedStep: 0, disableSelfChain: true }) }));
+    const res = await route.POST(new NextRequest("http://127.0.0.1:3000/api/worker/chunk", { method: "POST", headers: { authorization: "Bearer b5-secret" }, body: JSON.stringify({ jobId: JOB, expectedStep: 0, disableSelfChain: true, ...extraBody }) }));
     return res.status;
   }
   const trialRpcs = () => db.rpcCalls.filter((c) => c.name.startsWith("trial_call_"));
@@ -157,6 +157,16 @@ describe("C1 (D-0619): /api/worker/chunk spends for the job owner", () => {
     expect(sent.length).toBe(tregResults.length);
     expect(trialRpcs()).toEqual([]);
     expect(db.rpcCalls.filter((c) => c.name === "trial_account").every((c) => c.args.p_uid === "user_paying")).toBe(true);
+  });
+
+  it("the owner comes from the CLAIM ROW, never from the request body (HoCR P2-7 / OWN3): a body naming another (trial) user changes nothing", async () => {
+    resetDb("user_paying", false);
+    db.trialOwners.add("user_from_body");
+    expect(await runChunk({ userId: "user_from_body", user_id: "user_from_body", ownerId: "user_from_body" })).toBeLessThan(500);
+    expect(seen.filter((s: any) => s.where === "treg").length).toBeGreaterThanOrEqual(1);
+    for (const s of seen as any[]) expect(s.caller, s.where).toEqual({ userId: "user_paying", missionId: null });
+    expect(trialRpcs()).toEqual([]);
+    expect(db.rpcCalls.filter((c) => c.name === "trial_account").map((c) => c.args.p_uid)).not.toContain("user_from_body");
   });
 
   it("must-pass: a trial owner's chunk-job TREG call is gated: one reserve per send, as the owner, at account level", async () => {
