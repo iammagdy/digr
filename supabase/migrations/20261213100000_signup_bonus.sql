@@ -206,7 +206,9 @@ BEGIN
     SELECT (value #>> '{}')::numeric INTO v_points FROM public.settings_private WHERE key = 'signup_bonus_points';
     SELECT (value #>> '{}')::integer INTO v_cap FROM public.settings_private WHERE key = 'signup_bonus_daily_cap';
     IF v_enabled IS NOT TRUE THEN
-      PERFORM public.signup_bonus_log(p_user_id, 'disabled', p_source, NULL);
+      -- CR-G2-A-r3 D-2: a backfill call never leaves a 'disabled' event (the sweep would grant it later); the switch
+      -- flipped OFF during a real backfill run must not pre-select the rest of the batch.
+      IF p_source <> 'backfill' THEN PERFORM public.signup_bonus_log(p_user_id, 'disabled', p_source, NULL); END IF;
       RETURN jsonb_build_object('granted', false, 'reason', 'disabled');
     END IF;
     IF v_points IS NULL OR v_points <= 0 OR v_points <> trunc(v_points) THEN

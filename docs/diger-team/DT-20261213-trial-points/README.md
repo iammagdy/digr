@@ -30,7 +30,7 @@ puts its notes in its PR body; this file is written once, in A1.
   enforce mode (PR-B adds that check) and the pre-enable checklist in PLAN v2.1 is done.
 
 ## Test and mutants (local scratch Postgres 17, `DIGR_TEST_PG`)
-`tests/sql/trial-grant.local-pg.test.ts`: 38 cases, GRANT-PROTECTION §7 + v2.1 A1/A2 races (two backends, B must be
+`tests/sql/trial-grant.local-pg.test.ts`: 40 cases, GRANT-PROTECTION §7 + v2.1 A1/A2 races (two backends, B must be
 blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the migration in a scratch copy:
 
 | Mutant | Turned red |
@@ -61,6 +61,8 @@ blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the mig
 | D-0609 backfill also warns | none: equivalent (backfill skips step 3, so `v_used` is NULL and the threshold is never true) |
 | D-0609 cap fallback 200, shipped cap 200, switch shipped ON | fallback-10 / migration-defaults cases |
 | D-1 backfill real run without the switch check | backfill-while-off case (no event, no grant, `disabled:true`; still none after enable + sweep) |
+| D-2 backfill call logs `disabled` (switch flipped OFF mid-run) | backfill-while-off grant case (0 events; still none after enable + sweep) |
+| N1 NULL / missing switch read as ON (`IS FALSE`) | NULL-and-missing switch case |
 
 The formal harness (template databases, exact invariant fields) is PR H.
 

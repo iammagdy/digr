@@ -743,4 +743,59 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
     expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ dry_run: false, granted: 2 });
     expect(mineGrants()).toBe(2);
   });
+  it("D-2: a backfill grant call while the switch is OFF leaves no 'disabled' event, so enable + sweep grants nothing; other sources still log it; ON backfill grants once", () => {
+    const old = quietUser("d2.old@example.com", "now() - interval '130 days'", "now() - interval '129 days'");
+    const banned = quietUser("d2.banned@example.com", "now() - interval '130 days'", "now() - interval '129 days'");
+    db.sql(`UPDATE auth.users SET banned_until = now() + interval '30 days' WHERE id = '${banned}'`);
+    const viaDashboard = quietUser("d2.dash@example.com", "now() - interval '130 days'", "now() - interval '129 days'");
+    setSetting("signup_bonus_enabled", "false");
+    try {
+      // The call a running backfill makes after the switch went OFF mid-run (CR-G2-A-r3 probe P4).
+      expect(grant(old, "backfill")).toMatchObject({ granted: false, reason: "disabled" });
+      expect(events(old, "disabled")).toBe(0);
+      // Counter-case: the dashboard (and verify/trigger) still log it, so the sweep retry design is unchanged.
+      expect(grant(viaDashboard, "dashboard")).toMatchObject({ granted: false, reason: "disabled" });
+      expect(events(viaDashboard, "disabled")).toBe(1);
+    } finally {
+      setSetting("signup_bonus_enabled", "true");
+    }
+    const swept = json("public.signup_bonus_sweep(200)");
+    expect(swept.disabled).toBeUndefined();
+    expect(grantRows(old)).toBe(0);
+    expect(grantRows(viaDashboard)).toBe(1);
+    // Counter-case: once ON, the real backfill grants the old user once, uncapped, no paid, the suspended one never.
+    const counted = todayGranted();
+    expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ dry_run: false, granted: 1, paid_account: 0 });
+    expect(grantRows(old)).toBe(1);
+    expect(grantRows(banned)).toBe(0);
+    expect(todayGranted()).toBe(counted);
+    expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ granted: 0 });
+    expect(grantRows(old)).toBe(1);
+    db.sql(`UPDATE auth.users SET banned_until = null WHERE id = '${banned}'`);
+    json("public.signup_bonus_backfill(1000, false)");
+  });
+
+  it("N1: a JSON null or a missing signup_bonus_enabled row is OFF: real backfill disabled:true, a confirm grants 0", () => {
+    const shapes: Array<[string, () => void]> = [
+      ["json null", () => setSetting("signup_bonus_enabled", "null")],
+      ["row missing", () => db.sql(`DELETE FROM public.settings_private WHERE key = 'signup_bonus_enabled'`)],
+    ];
+    for (const [label, apply] of shapes) {
+      const old = quietUser(`n1.old.${label.replace(" ", "")}@example.com`, "now() - interval '140 days'", "now() - interval '139 days'");
+      apply();
+      try {
+        expect(json("public.signup_bonus_backfill(1000, false)"), label).toMatchObject({ dry_run: false, disabled: true, granted: 0 });
+        expect(grantRows(old), label).toBe(0);
+        const fresh = user(`n1.fresh.${label.replace(" ", "")}@example.com`);
+        confirm(fresh);
+        expect(grantRows(fresh), label).toBe(0);
+        expect(json("public.signup_bonus_sweep(200)"), label).toMatchObject({ disabled: true, granted: 0 });
+      } finally {
+        db.sql(`INSERT INTO public.settings_private (key, value) VALUES ('signup_bonus_enabled', 'true'::jsonb)
+                ON CONFLICT (key) DO UPDATE SET value = 'true'::jsonb`);
+      }
+      json("public.signup_bonus_backfill(1000, false)");
+      json("public.signup_bonus_sweep(200)");
+    }
+  });
 });
