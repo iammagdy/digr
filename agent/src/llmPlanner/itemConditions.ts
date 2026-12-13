@@ -1,3 +1,4 @@
+import { WRITTEN_BODY_KEY } from "../items/writtenBody";
 /** DT-20261213-reviews-few P0-1: what the customer asked of the ITEMS of ONE found thing. The model splits the customer's words into spans; code trusts the answer only when every word is covered, every subject value sits inside its own subject span, and nothing contradicts the step's typed fields. Anything else: null (today's path). */
 export const ITEM_SPAN_ROLES = ["thing", "item_kind", "platform", "place", "order", "count", "period", "language", "about", "text_only", "filler", "other"] as const;
 export const ITEM_CONDITIONS_SYSTEM = "The customer asked for items (reviews, comments, posts, answers…) of ONE thing that has already been found: «THING». Every item already belongs to it. Split ALL of the customer's messages, word for word, into spans: every word in exactly one span, each quote copied exactly as written. Roles: thing = names the found thing; item_kind = the kind of items; platform = where (an app, a site, a map); place = a city, country or area; order = latest/newest/top/oldest; count = how many; period = a time range; language = a language; about = words that ask the items THEMSELVES to talk about a subject (a dish, the service, prices, delivery…); text_only = words that ask for written items only, as opposed to ratings with no text (not merely the usual word for the items); filler = a greeting, a request verb or a polite or joining word that adds no condition; other = anything else, or when you are not sure. about: for each about span, the subject in the customer's own words (a part of that span) and that span's exact quote. text_only.asked is true only with a text_only span, and its quote is that span.";
@@ -86,6 +87,14 @@ export const BODY_CHECK_TOOL = { name: "body_check", description: "Whether the t
   properties: { author_written: { type: "boolean" }, quote: { type: "string" } },
   required: ["author_written", "quote"],
 } as Record<string, unknown> };
+/**
+ * P0 fix F3 (D-0590): the AUTHORSHIP of the text column comes from the TRUSTED SCHEMA, never from a model's say-so. The endpoint's own catalog item schema must document a string field at the path the review body is read from (the planner's body key); a path the model chose that the schema does not document as that field (an owner's reply mapped to «text», say) is not the body.
+ * Returns that documented path, or null when the schema documents none (then the written-only part is not served and nothing is billed). The model's body_check stays as a veto on top of it, never as the proof.
+ */
+export function trustedBodyPath(itemFields: Record<string, { type?: unknown }> | null | undefined): string[] | null {
+  const f = itemFields ? itemFields[WRITTEN_BODY_KEY] : undefined;
+  return f && typeof f === "object" && f.type === "string" ? [WRITTEN_BODY_KEY] : null;
+}
 export const BODY_CHECK_SAMPLE = 5;
 /** Pure: trusts the answer only when author_written is true AND the quote is a real non-blank value from the sample. */
 export function checkBodyAnswer(raw: unknown, values: ReadonlyArray<string>): boolean {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkBodyAnswer, checkItemConditions, type StepTypedFields } from "../agent/src/llmPlanner/itemConditions";
+import { checkBodyAnswer, checkItemConditions, trustedBodyPath, type StepTypedFields } from "../agent/src/llmPlanner/itemConditions";
 
 /** DT-20261213-reviews-few PR-2 §3.4-A: the pure trust decision. Anything that is not proven is null (today's path). */
 const W = "هاتلي التقييمات المكتوبة عن الخدمة فقط في مطعم ماما نورة";
@@ -53,5 +53,18 @@ describe("checkBodyAnswer (B2)", () => {
     expect(checkBodyAnswer(null, rows)).toBe(false);
     expect(checkBodyAnswer({ author_written: true, quote: "رد صاحب المكان" }, rows)).toBe(false);
     expect(checkBodyAnswer({ author_written: true, quote: "  " }, rows)).toBe(false);
+  });
+});
+
+describe("F3: authorship proof comes only from the trusted schema (a model flag is never proof)", () => {
+  it("a string field documented at the body key is trusted", () => {
+    expect(trustedBodyPath({ text: { type: "string" }, ownerResponse: { type: "string" } })).toEqual(["text"]);
+  });
+  it("no documented body key, a non-string one, or no schema at all: not trusted", () => {
+    expect(trustedBodyPath({ ownerResponse: { type: "string" } })).toBeNull();
+    expect(trustedBodyPath({ text: { type: "number" } })).toBeNull();
+    expect(trustedBodyPath({})).toBeNull();
+    expect(trustedBodyPath(null)).toBeNull();
+    expect(trustedBodyPath(undefined)).toBeNull();
   });
 });

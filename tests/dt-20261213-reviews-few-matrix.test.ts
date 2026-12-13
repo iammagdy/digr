@@ -286,27 +286,56 @@ describe("R8 / B1: the body is not proven", () => {
   });
 });
 
-describe("B1: the carried filter belongs to ITS found thing", () => {
-  const snapFor = (itemsOf: string, extra: Record<string, unknown> = {}) => ({ stepKey: "reviews", platform: "google", itemsMode: "typed", itemsOf, textOnly: true, found: 1, requested: 5, acceptedIds: [], ...extra });
-  const take = (prior: unknown[]) => runScript(script({ words: [W_WRITTEN, "سلّمني الموجود"], conds: null, total: 5, accepts: true, rows: [WRITTEN[0]!, ...STAR_ONLY.slice(0, 5)], extra: { priorScout: prior } }));
-  it("another found thing that shares the platform and similar words: its snapshot is NOT restored (no written-only filter appears from nowhere)", async () => {
-    const r = await take([snapFor("مطعم ماما نورة جدة"), snapFor("ماما نورة")]);
-    expect(r.logs.join("\n")).not.toMatch(/item_conditions reviews restored/);
-    expect(r.result.kind === "plan" ? stageOf(r)?.text_required : undefined).toBeUndefined();
+describe("B1/F2: the carried filter is bound to the exact SOURCE it was found on (not to wording)", () => {
+  const turn1 = async () => {
+    const t1 = await runScript(script({ words: [W_WRITTEN], conds: spansWrittenOnly(), total: 100 }));
+    expect(t1.result.kind).toBe("question");
+    if (t1.result.kind !== "question") throw new Error("turn 1 must ask");
+    return JSON.parse(JSON.stringify(t1.result.scoutSnapshot)) as Array<Record<string, unknown>>;
+  };
+  const take = (prior: unknown[], words = [W_WRITTEN, "سلّمني الموجود"]) => runScript(script({ words, conds: null, total: 100, accepts: true, extra: { priorScout: prior } }));
+  const withSnap = async (patch: Record<string, unknown>) => { const sn = await turn1(); return sn.map((x) => (x.stepKey === "reviews" ? { ...x, ...patch } : x)); };
+  it("the sealed snapshot carries the binding (boundParent, boundEndpoint) and the accepted ids", async () => {
+    const sn = (await turn1()).find((x) => x.stepKey === "reviews")!;
+    expect(typeof sn.boundParent).toBe("string");
+    expect(String(sn.boundParent).length).toBeGreaterThan(0);
+    expect(typeof sn.boundEndpoint).toBe("string");
+    expect((sn.acceptedIds as unknown[]).length).toBe(33);
   });
-  it("the same found thing on ANOTHER platform is NOT restored", async () => {
-    const r = await take([snapFor(LOOKUP_TOPIC, { platform: "other_platform" })]);
-    expect(r.logs.join("\n")).not.toMatch(/item_conditions reviews restored/);
-    expect(r.result.kind === "plan" ? stageOf(r)?.text_required : undefined).toBeUndefined();
-  });
-  it("the same found thing under ANOTHER step key is NOT restored", async () => {
-    const r = await take([snapFor(LOOKUP_TOPIC, { stepKey: "other_step" })]);
-    expect(r.logs.join("\n")).not.toMatch(/item_conditions reviews restored/);
-  });
-  it("the matching found thing among several snapshots is restored", async () => {
-    const r = await take([snapFor("مطعم ماما نورة جدة"), snapFor(LOOKUP_TOPIC)]);
+  it("same source, PARAPHRASED wording: restored by the binding, the written-only filter is kept (F2b/F2c: null conditions never drops it)", async () => {
+    const r = await take(await withSnap({ itemsOf: "كلام مختلف تماما عن نفس المكان" }));
     expect(r.logs.join("\n")).toMatch(/item_conditions reviews restored/);
     expect(r.result.kind).toBe("plan");
+    if (r.result.kind === "plan") { expect(stageOf(r).text_required).toBe(true); expect(stageOf(r).planned_rows).toBe(33); }
+  });
+  it("another listing (different bound parent, even with the very same wording): NOT restored, no paid card, never a card without the filter (F2a)", async () => {
+    const r = await take(await withSnap({ boundParent: "place_beta" }));
+    expect(r.logs.join("\n")).not.toMatch(/item_conditions reviews restored/);
+    expect(r.logs.join("\n")).toMatch(/offer_not_bound/);
+    if (r.result.kind === "plan") expect(stageOf(r)).toBeUndefined();
+  });
+  it("a snapshot with no binding at all is never restored and never falls to the legacy path", async () => {
+    const r = await take(await withSnap({ boundParent: undefined }));
+    expect(r.logs.join("\n")).not.toMatch(/item_conditions reviews restored/);
+    if (r.result.kind === "plan") expect(stageOf(r)).toBeUndefined();
+  });
+  it("a different recipe (bound endpoint changed) is not restored: the step is unserved", async () => {
+    const r = await take(await withSnap({ boundEndpoint: "some.other.endpoint" }));
+    expect(r.logs.join("\n")).toMatch(/offer_recipe_changed/);
+    if (r.result.kind === "plan") expect(stageOf(r)).toBeUndefined();
+  });
+  it("the same offer on ANOTHER platform or under ANOTHER step key is NOT restored", async () => {
+    for (const patch of [{ platform: "other_platform" }, { stepKey: "other_step" }]) {
+      const r = await take(await withSnap(patch));
+      expect(r.logs.join("\n")).not.toMatch(/item_conditions reviews restored/);
+      if (r.result.kind === "plan") expect(stageOf(r)?.text_required).toBeUndefined();
+    }
+  });
+  it("the matching snapshot among several is restored", async () => {
+    const sn = await turn1();
+    const other = sn.map((x) => ({ ...x, boundParent: "place_beta" }));
+    const r = await take([...other, ...sn]);
+    expect(r.logs.join("\n")).toMatch(/item_conditions reviews restored/);
     if (r.result.kind === "plan") expect(stageOf(r).text_required).toBe(true);
   });
 });

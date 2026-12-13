@@ -139,10 +139,13 @@ describe("B2: an owner's reply is never the review's body", () => {
 
 describe("B1: the count the customer is charged for is the observed written count", () => {
   it("«take what exists» with no scout available (limit reached): the card is clamped to the 1 written review that was read, never 5", async () => {
+    const t1 = await runScript(writtenOnlyScript());
+    expect(t1.result.kind).toBe("question");
+    if (t1.result.kind !== "question") return;
     const t = await runScript(writtenOnlyScript({
       words: [W_WRITTEN, "سلّمني الموجود"], scoutAllowed: false,
       answers: { request_plan: [lookupReviewsPlan({ total: 5, accepts: true })], item_conditions: [null], body_check: [bodyOk(FIRST_WRITTEN())], tool_choice: lookupToolChoices(), field_map: lookupFieldMaps(), pick_item: [{ index: 1 }] },
-      priorScout: [{ stepKey: "reviews", platform: "google", itemsMode: "typed", itemsOf: "مطعم ماما نورة الرياض", textOnly: true } as never],
+      priorScout: JSON.parse(JSON.stringify(t1.result.scoutSnapshot)),
     }));
     expect(t.result.kind).toBe("plan");
     if (t.result.kind !== "plan") return;
