@@ -1,0 +1,59 @@
+{
+ "output": {
+  "found": true,
+  "data": {
+   "items": [
+    {
+     "address": "نص 1",
+     "categories": [
+      "مطعم شاورما",
+      "مطعم مأكولات الشرق الأوسط",
+      "مطعم مأكولات تركية"
+     ],
+     "category": "مطعم شاورما",
+     "description": "نص 2",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "5:30ص–3ص"
+      }
+     ],
+     "image": "https://example.invalid/u1",
+     "latitude": 24.7241975,
+     "longitude": 46.6565631,
+     "name": "ماما نورة",
+     "phone": "+000 000 000",
+     "placeId": "ChIJDe8DD0QdLz4RB6Bw0Hqr3OM",
+     "rating": 4.3,
+     "reviewsCount": 32254,
+     "url": "https://example.invalid/u2",
+     "website": "https://example.invalid/u3"
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,441 @@
+{
+ "output": {
+  "found": true,
+  "data": {
+   "items": [
+    {
+     "placeId": "ChIJz6fBg3EDLz4RYzStY6neLrU",
+     "name": "مطعم ماما نورة",
+     "url": "https://example.invalid/u4",
+     "cid": "0",
+     "category": "مطعم مأكولات الشرق الأوسط",
+     "categories": [
+      "مطعم مأكولات الشرق الأوسط",
+      "مطعم شاورما"
+     ],
+     "address": "نص 3",
+     "street": "نص 4",
+     "city": "الرياض",
+     "postalCode": "0",
+     "countryCode": "SA",
+     "latitude": 24.6916263,
+     "longitude": 46.701884799999995,
+     "phone": "+000 000 000",
+     "website": "https://example.invalid/u5",
+     "rating": 4.3,
+     "reviewCount": 29738,
+     "image": "https://example.invalid/u6",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "5:30ص–3ص"
+      }
+     ],
+     "permanentlyClosed": false
+    },
+    {
+     "placeId": "ChIJDe8DD0QdLz4RB6Bw0Hqr3OM",
+     "name": "ماما نورة",
+     "url": "https://example.invalid/u2",
+     "cid": "0",
+     "category": "مطعم شاورما",
+     "categories": [
+      "مطعم شاورما",
+      "مطعم مأكولات الشرق الأوسط",
+      "مطعم مأكولات تركية"
+     ],
+     "address": "نص 5",
+     "street": "نص 6",
+     "city": "الرياض",
+     "postalCode": "0",
+     "countryCode": "SA",
+     "latitude": 24.7241975,
+     "longitude": 46.6565631,
+     "phone": "+000 000 000",
+     "website": "https://example.invalid/u5",
+     "rating": 4.3,
+     "reviewCount": 32254,
+     "image": "https://example.invalid/u7",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "5:30ص–3ص"
+      }
+     ],
+     "permanentlyClosed": false
+    },
+    {
+     "placeId": "ChIJrz2hhDMBLz4RfigfXBlyE1I",
+     "name": "ماما نورة",
+     "url": "https://example.invalid/u8",
+     "cid": "0",
+     "category": "مطعم شاورما",
+     "categories": [
+      "مطعم شاورما",
+      "مطعم مأكولات الشرق الأوسط"
+     ],
+     "address": "نص 7",
+     "street": "نص 8",
+     "city": "الرياض",
+     "postalCode": "0",
+     "countryCode": "SA",
+     "latitude": 24.768308599999997,
+     "longitude": 46.7617167,
+     "phone": "+000 000 000",
+     "website": "https://example.invalid/u5",
+     "rating": 4.3,
+     "reviewCount": 4789,
+     "image": "https://example.invalid/u9",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "5:30ص–3ص"
+      }
+     ],
+     "permanentlyClosed": false
+    },
+    {
+     "placeId": "ChIJWWlVlub_Lj4RfF3sbfpd3xk",
+     "name": "ماما نورة",
+     "url": "https://example.invalid/u10",
+     "cid": "0",
+     "category": "مطعم شاورما",
+     "categories": [
+      "مطعم شاورما",
+      "مطعم مأكولات الشرق الأوسط"
+     ],
+     "address": "نص 9",
+     "street": "نص 10",
+     "city": "الرياض",
+     "postalCode": "0",
+     "countryCode": "SA",
+     "latitude": 24.809290999999998,
+     "longitude": 46.7637013,
+     "phone": "+000 000 000",
+     "website": "https://example.invalid/u5",
+     "rating": 4.3,
+     "reviewCount": 12408,
+     "image": "https://example.invalid/u11",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "5:30ص–3ص"
+      }
+     ],
+     "permanentlyClosed": false
+    },
+    {
+     "placeId": "ChIJDXkIKhkQLz4RcR3mX5C4JHw",
+     "name": "ماما نورة",
+     "url": "https://example.invalid/u12",
+     "cid": "0",
+     "category": "مطعم مأكولات الشرق الأوسط",
+     "categories": [
+      "مطعم مأكولات الشرق الأوسط",
+      "مطعم شاورما"
+     ],
+     "address": "نص 11",
+     "street": "نص 12",
+     "city": "الرياض",
+     "countryCode": "SA",
+     "latitude": 24.5717473,
+     "longitude": 46.665360899999996,
+     "phone": "+000 000 000",
+     "website": "https://example.invalid/u5",
+     "rating": 4.2,
+     "reviewCount": 14637,
+     "image": "https://example.invalid/u13",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "5:30ص–3ص"
+      }
+     ],
+     "permanentlyClosed": false
+    },
+    {
+     "placeId": "ChIJK3IiStn9Lj4R7FbIMQMYgbY",
+     "name": "ماما نورة",
+     "url": "https://example.invalid/u14",
+     "cid": "0",
+     "category": "مطعم مأكولات الشرق الأوسط",
+     "categories": [
+      "مطعم مأكولات الشرق الأوسط",
+      "مطعم شاورما"
+     ],
+     "address": "نص 13",
+     "street": "نص 14",
+     "city": "الرياض",
+     "countryCode": "SA",
+     "latitude": 24.815386999999998,
+     "longitude": 46.6831093,
+     "phone": "+000 000 000",
+     "website": "https://example.invalid/u5",
+     "rating": 4.2,
+     "reviewCount": 14939,
+     "image": "https://example.invalid/u15",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "5:30ص–3ص"
+      }
+     ],
+     "permanentlyClosed": false
+    },
+    {
+     "placeId": "ChIJ22nsP6sBLz4RtiLJiZSgdd0",
+     "name": "ماما نورة",
+     "url": "https://example.invalid/u16",
+     "cid": "0",
+     "category": "مطعم وجبات سريعة",
+     "categories": [
+      "مطعم وجبات سريعة",
+      "مطعم مأكولات الشرق الأوسط",
+      "مطعم شاورما"
+     ],
+     "address": "نص 15",
+     "street": "نص 16",
+     "city": "الرياض",
+     "postalCode": "0",
+     "countryCode": "SA",
+     "latitude": 24.7407674,
+     "longitude": 46.8053603,
+     "phone": "+000 000 000",
+     "website": "https://example.invalid/u5",
+     "rating": 4.2,
+     "reviewCount": 10276,
+     "image": "https://example.invalid/u17",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "5:30ص–3ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "5:30ص–3ص"
+      }
+     ],
+     "permanentlyClosed": false
+    },
+    {
+     "placeId": "ChIJX6xaNQDlLj4RZjItuLp4ER8",
+     "name": "ماما نورة",
+     "url": "https://example.invalid/u18",
+     "cid": "0",
+     "category": "مطعم مأكولات الشرق الأوسط",
+     "categories": [
+      "مطعم مأكولات الشرق الأوسط",
+      "مطعم شاورما"
+     ],
+     "address": "نص 17",
+     "street": "نص 18",
+     "city": "الرياض",
+     "postalCode": "0",
+     "countryCode": "SA",
+     "latitude": 24.8500397,
+     "longitude": 46.6286226,
+     "phone": "+000 000 000",
+     "website": "https://example.invalid/u5",
+     "rating": 4.1,
+     "reviewCount": 2122,
+     "image": "https://example.invalid/u19",
+     "hours": [
+      {
+       "day": "الأحد",
+       "hours": "12م–1ص"
+      },
+      {
+       "day": "الاثنين",
+       "hours": "12م–1ص"
+      },
+      {
+       "day": "الثلاثاء",
+       "hours": "12م–1ص"
+      },
+      {
+       "day": "الأربعاء",
+       "hours": "12م–1ص"
+      },
+      {
+       "day": "الخميس",
+       "hours": "12م–1ص"
+      },
+      {
+       "day": "الجمعة",
+       "hours": "12م–1ص"
+      },
+      {
+       "day": "السبت",
+       "hours": "12م–1ص"
+      }
+     ],
+     "permanentlyClosed": false
+    }
+   ]
+  }
+ }
+}
