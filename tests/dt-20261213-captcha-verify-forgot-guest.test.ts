@@ -330,6 +330,8 @@ describe("4. forgot page: a refused or broken captcha is never «sent»; every o
   it("4i. the page: wrapped through runResetRequest with redirectTo kept and the token passed, the widget is drawn above the button", () => {
     const s = read("src/app/forgot/page.tsx");
     expect(s).toContain("send: (captchaToken) => createClient().auth.resetPasswordForEmail(email.trim(), { redirectTo: `${appBaseUrl()}/reset`, captchaToken }),");
+    expect(s).toContain("<CaptchaWidget captcha={captcha} />");
+    expect(s).toContain("controller: captcha.controller,");
     expect(s.indexOf("<CaptchaWidget captcha={captcha} />")).toBeLessThan(s.indexOf('type="submit"'));
     expect(s.indexOf("navigator.onLine")).toBeLessThan(s.indexOf("await runResetRequest("));
     expect(s.match(/setSent\(true\)/g)).toBeNull(); // «sent» is decided only inside the helper
