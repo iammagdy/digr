@@ -118,7 +118,14 @@ export interface WorkerSpendGate {
   summary(missionId: string): SpendGateSummary;
   /** Logs the mission's summary and forgets it. */
   finish(missionId: string): SpendGateSummary;
+  /** DT-20261213 PR-B3: the mission's trial standing read at admit ("trial", "blocked" = the rpc failed, fail closed), or null (not a trial mission). */
+  trialOf(missionId: string): "trial" | "blocked" | null;
+  /** DT-20261213 PR-B3: the first CAP refusal the trial gate gave a call of this mission (`account_day`, `pool_model`, `pool_provider`, `pool_tripped`, `plans`), or null. */
+  trialRefusal(missionId: string): string | null;
 }
+
+/** The trial refusals that mean the trial's caps are used up (the customer is told so); any other refusal (a bad bound, no answer) ends the usual way. */
+export const TRIAL_CAP_REFUSALS: ReadonlySet<string> = new Set(["account_day", "pool_model", "pool_provider", "pool_tripped", "plans"]);
 
 export interface WorkerSpendGateOptions {
   mode: "off" | "observe" | "enforce";
@@ -152,6 +159,7 @@ export function createWorkerSpendGate(opts: WorkerSpendGateOptions): WorkerSpend
   // the env gate's scope: off → never; a mission nobody admitted is refused in campaign scope (fail closed); the global modes never use the map
   const scopeOf = (missionId: string): MissionScope => (mode === "off" ? "ungated" : campaign ? scopes.get(missionId) ?? "blocked" : "gated");
   const trials = new Map<string, TrialScope>();
+  const trialRefusals = new Map<string, string>();
   /** The mission's effective mode: enforce when the env gate or the trial scope enforces (a blocked trial mission enforces), else observe when either observes. */
   const missionMode = (missionId: string): "off" | "observe" | "enforce" => {
     const env = scopeOf(missionId) === "ungated" ? "off" : mode;
@@ -267,7 +275,19 @@ export function createWorkerSpendGate(opts: WorkerSpendGateOptions): WorkerSpend
       log(`spend_gate trial ${mission.id} BLOCKED (${s.why}): every paid call of this mission is refused`);
       return;
     }
-    trials.set(mission.id, { kind: "trial", mode: s.mode, maxOutputTokens: s.maxOutputTokens, gate: createTrialSpendGate({ client: t.client, userId: mission.user_id, missionId: mission.id, phase: trialPhaseOf(mission.status), mode: s.mode, ...(t.timeoutMs ? { timeoutMs: t.timeoutMs } : {}) }) });
+    const inner = createTrialSpendGate({ client: t.client, userId: mission.user_id, missionId: mission.id, phase: trialPhaseOf(mission.status), mode: s.mode, ...(t.timeoutMs ? { timeoutMs: t.timeoutMs } : {}) });
+    trialRefusals.delete(mission.id);
+    // PR-B3: the first cap refusal of the mission is kept, so the run ends with the trial's own words (runMission.ts trial fence)
+    const gate: SpendGate = {
+      ...inner,
+      async reserve(req) {
+        const r = await inner.reserve(req);
+        const why = !r.ok && typeof r.detail === "string" && r.detail.startsWith("trial:") ? r.detail.slice(6) : null;
+        if (why && TRIAL_CAP_REFUSALS.has(why) && !trialRefusals.has(mission.id)) trialRefusals.set(mission.id, why);
+        return r;
+      },
+    };
+    trials.set(mission.id, { kind: "trial", mode: s.mode, maxOutputTokens: s.maxOutputTokens, gate });
     log(`spend_gate trial ${mission.id} ${s.mode === "enforce" ? "ENFORCE: its paid calls reserve against the trial caps" : "SHADOW: its paid calls are recorded against the trial caps, never refused"}`);
   };
 
@@ -335,11 +355,14 @@ export function createWorkerSpendGate(opts: WorkerSpendGateOptions): WorkerSpend
       return anthropicReviewCall(opts.apiKey, gatedModelFetch(context(missionId), missionId, { inner: opts.fetchFn ?? ((input, init) => fetch(input, init)), ...(cap ? { maxOutputTokens: cap } : {}), ...(trialEnforced(missionId) ? { fillMaxTokens: true } : {}) }));
     },
     summary: (missionId) => snapshot(tally(missionId)),
+    trialOf: (missionId) => { const t = trials.get(missionId); return t ? t.kind : null; },
+    trialRefusal: (missionId) => trialRefusals.get(missionId) ?? null,
     finish(missionId) {
       const wasUngated = !active(missionId);
       const m = missionMode(missionId) === "enforce" ? "enforce" : "observe";
       scopes.delete(missionId);
       trials.delete(missionId);
+      trialRefusals.delete(missionId);
       if (wasUngated) { tallies.delete(missionId); return snapshot(emptySummary(missionId, m)); }
       const s = snapshot(tally(missionId));
       tallies.delete(missionId);

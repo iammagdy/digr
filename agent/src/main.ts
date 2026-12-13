@@ -35,6 +35,8 @@ import { restartInPlace, shouldRestartInPlace, type RestartInPlaceDeps } from ".
 type RestartInPlaceExecve = NonNullable<RestartInPlaceDeps["execve"]>;
 import { workerVersion } from "./buildVersion";
 import { workerSpendGateFromEnv } from "./spendGateWiring";
+import { callClaudeChatWith } from "../../src/lib/agentMission/chatModel";
+import type { FetchFn } from "../../src/lib/server/multiProvider/adapterTypes";
 
 /**
  * The entry point of the Heroku worker dyno (`worker: npx tsx agent/src/main.ts`). Required environment variables (names only; the values are set in Heroku, never in the repository):
@@ -128,6 +130,12 @@ async function main() {
     log,
     // ROUND 62: present only when DIGER_SPEND_GATE is set (observe or enforce); each run then gates its gateways, its model runs and its review requests per mission
     ...(spendGate ? { spendGate } : {}),
+    // DT-20261213 PR-B3 (PLAN.md §B5): a trial mission's plan admission, plan publish and settle go through the same admin client; its planner, audit and chat
+    // models are built on the mission's GATED fetch (runMission.ts withTrialClients). A mission that is not trial never uses this.
+    ...(spendGate ? { trial: { client, models: (fetchFn: FetchFn) => ({
+      plannerModel: anthropicPlannerModel(process.env.ANTHROPIC_API_KEY!, LLM_PLANNER_MODEL, { log, fetchFn: fetchFn as never }),
+      chatModel: (input) => callClaudeChatWith(input, { fetchImpl: fetchFn as unknown as typeof fetch }),
+    }) } } : {}),
     // DT-20261206-unified-llm-cap (D-0492): every model call of every run is recorded in llm_usage (the one counter the chat's cap reads); new planning is admitted against the daily cap
     llmDailyMeter,
   });

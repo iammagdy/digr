@@ -32,7 +32,10 @@ import { unbilledLineAr } from "../../src/lib/agentMission/billableRows";
 import { planningJudge, topicVariants } from "./researchJudge";
 import { executionSpecFor, readJudged, researchSpecFor, type ResearchSpec } from "./researchSpec";
 import type { StoredCustomerWords } from "../../src/lib/agentMission/customerWords";
-import { ensureOwned, isOwnershipError } from "./ownership";
+import { assertOwned, ensureOwned, isOwnershipError } from "./ownership";
+import type { TrialRpcClient } from "../../src/lib/server/spendGate/trialGate";
+import { trialRefusalTextAr } from "../../src/lib/trialText";
+import { wellFormedDeep } from "../../src/lib/agentMission/wellFormed";
 import { compensateFreeRerun } from "../../src/lib/agentMission/freeRerun";
 import { customerPlanView, namesAreWritten, requestedRowsOf, withUnavailableParts, type PricedPlan } from "../../src/lib/agentMission/plan";
 import { topLevelFactsOf } from "../../src/lib/agentMission/repliesCard";
@@ -209,6 +212,167 @@ export interface RunnerDeps {
   chatModel?: ChatModelCall;
   /** The cap refusal of THIS claimed run, shared with the outer recovery (runMissionSafely). */
   llmCapRun?: LlmCapRun;
+  /**
+   * DT-20261213 PR-B3 (PLAN.md §B5, §B3): the free trial's worker side, built in main.ts from the worker's existing admin client. Absent (tests that do
+   * not ask for it): a trial mission's planner, audit and chat models are NOT built (fail closed: no ungated model call), and nothing else changes.
+   */
+  trial?: RunnerTrial;
+  /** PR-B3: the trial cap refusal of THIS claimed run (the plan admission or the publish), shared with the outer recovery (runMissionSafely). */
+  trialRun?: TrialRun;
+}
+
+/** PR-B3: the trial's worker side (main.ts). */
+export interface RunnerTrial {
+  /** `trial_admit_atomic`, `trial_publish_plan_atomic` and `trial_settle_atomic` (service role). */
+  client: TrialRpcClient;
+  /** The planner (and audit) model and the chat model of a trial mission, built on that mission's GATED fetch (spendGate.modelFetch). */
+  models(fetchFn: FetchFn): { plannerModel: import("./llmPlanner/planner").PlannerModel; chatModel: ChatModelCall };
+}
+export interface TrialRun { reason: string | null }
+
+/** How long the worker waits for a trial rpc of the planning run (admission, publish, settle) before it treats it as failed. */
+export const TRIAL_RUN_RPC_TIMEOUT_MS = 5000;
+
+/** PR-B3: "trial" / "blocked" (the admit rpc failed: every paid call is refused) for a trial mission; null for every other mission. */
+function trialOf(deps: Pick<RunnerDeps, "spendGate">, missionId: string): "trial" | "blocked" | null {
+  return deps.spendGate?.trialOf ? deps.spendGate.trialOf(missionId) : null;
+}
+
+/** PR-B3: the trial cap refusal of this run, from the plan admission / the publish (trialRun) or from a gated call (the gate's own record). */
+function trialRefusalOf(deps: Pick<RunnerDeps, "spendGate" | "trialRun">, missionId: string): string | null {
+  return deps.trialRun?.reason ?? (deps.spendGate?.trialRefusal ? deps.spendGate.trialRefusal(missionId) : null);
+}
+
+async function trialRpc(client: TrialRpcClient, fn: string, args: Record<string, unknown>): Promise<{ ok: true; data: unknown } | { ok: false }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<{ ok: false }>((resolve) => { timer = setTimeout(() => resolve({ ok: false }), TRIAL_RUN_RPC_TIMEOUT_MS); });
+  try {
+    const call = Promise.resolve(client.rpc(fn, args)).then((r) => (r.error ? { ok: false as const } : { ok: true as const, data: r.data }), () => ({ ok: false as const }));
+    return await Promise.race([call, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * PR-B3 (PLAN.md §B5): a trial mission's planner, audit and chat models go through the mission's GATED fetch (each request reserves against the trial
+ * caps before it is sent). Without the trial wiring they are not built at all (R12: never an ungated model call of a trial mission). Every other
+ * mission: the very same deps.
+ */
+export function withTrialClients(deps: RunnerDeps, missionId: string): RunnerDeps {
+  if (!deps.spendGate || trialOf(deps, missionId) === null) return deps;
+  if (!deps.trial) {
+    deps.log?.(`trial_clients_missing ${missionId}: the planner, audit and chat models are not used`);
+    const refused: ChatModelCall = async () => ({ ok: false, failure: "trial_ungated" });
+    return { ...deps, plannerModel: undefined, auditModel: undefined, chatModel: refused };
+  }
+  const gated = deps.trial.models(deps.spendGate.modelFetch(missionId));
+  return {
+    ...deps,
+    ...(deps.plannerModel ? { plannerModel: gated.plannerModel } : {}),
+    ...(deps.auditModel ? { auditModel: gated.plannerModel } : {}),
+    chatModel: gated.chatModel,
+  };
+}
+
+/**
+ * PR-B3: the planning fence of a trial run. Once the trial refused (a cap: the day, a pool, the plans), EVERY end the planning writes (a card, a question,
+ * a requeue, an unserved or failed end after the refused call) becomes the trial's honest end: unserved, the trial's words, no plan, nothing held. The
+ * first conversion writes the one result event and the one notice; the run's own result event and notice that follow it are dropped (one end, one text).
+ */
+function trialFenced(deps: RunnerDeps, mission: MissionRecord): RunnerDeps {
+  const store = deps.store;
+  const notify = deps.notify;
+  let converted = false;
+  const ENDS = new Set(["plan_ready", "needs_input", "queued", "unserved", "failed"]);
+  const refusal = () => trialRefusalOf(deps, mission.id);
+  const fencedStore = new Proxy(store, {
+    get(target, prop) {
+      if (prop === "updateMission") {
+        return async (id: string, patch: Record<string, unknown>) => {
+          const why = refusal();
+          if (why && typeof patch?.status === "string" && ENDS.has(patch.status)) {
+            const text = trialRefusalTextAr(why);
+            await target.updateMission(id, { ...(patch.planning_llm_usd !== undefined ? { planning_llm_usd: patch.planning_llm_usd } : {}), ...clear, status: "unserved", plan: null, question_ar: null, summary_ar: text } as never);
+            if (!converted) {
+              converted = true;
+              deps.log?.(`trial_refused ${mission.id} ${why}`);
+              await target.addEvent(id, { kind: "result", message_ar: text } as never);
+              await tell({ ...deps, store: target, notify }, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+            }
+            return;
+          }
+          return target.updateMission(id, patch as never);
+        };
+      }
+      if (prop === "addEvent") {
+        return async (id: string, event: { kind?: string }) => {
+          if (refusal() && (event?.kind === "plan" || event?.kind === "question")) return;
+          if (converted && event?.kind === "result") return;
+          return target.addEvent(id, event as never);
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as AgentStore;
+  return { ...deps, store: fencedStore, ...(notify ? { notify: async (n: Parameters<NonNullable<RunnerDeps["notify"]>>[0]) => { if (!converted) await notify(n); } } : {}) };
+}
+
+/**
+ * PR-B3 (PLAN.md §B4.1): the trial's PLAN admission, before any paid call of the planning. A cap refusal (`plans`, `account_day`, a pool) ends the run
+ * honestly with the trial's words: unserved, no model call, nothing held. True when it ended the run. An rpc that fails does not end it: every paid call
+ * still reserves against the caps (an admission missing for today is taken inline, under the lock, §B4.2).
+ */
+async function trialPlanAdmissionEnds(deps: RunnerDeps, mission: MissionRecord): Promise<boolean> {
+  if (!deps.trial || trialOf(deps, mission.id) !== "trial") return false;
+  const r = await trialRpc(deps.trial.client, "trial_admit_atomic", { p_mission_id: mission.id, p_phase: "plan", p_attempt_id: null });
+  if (!r.ok) { deps.log?.(`trial_admit_failed ${mission.id}: the calls still reserve`); return false; }
+  const d = (r.data ?? {}) as { ok?: unknown; reason?: unknown; would_refuse?: unknown };
+  if (d.ok === true) {
+    if (typeof d.would_refuse === "string") deps.log?.(`trial_shadow_would_refuse ${mission.id} plan_admit ${d.would_refuse.slice(0, 40)}`);
+    return false;
+  }
+  const why = typeof d.reason === "string" ? d.reason.slice(0, 40) : "refused";
+  if (deps.trialRun) deps.trialRun.reason = why;
+  const text = trialRefusalTextAr(why);
+  deps.log?.(`trial_refused ${mission.id} plan_admit ${why}`);
+  await deps.store.updateMission(mission.id, { ...clear, status: "unserved", plan: null, question_ar: null, summary_ar: text });
+  await deps.store.addEvent(mission.id, { kind: "result", message_ar: text });
+  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+  return true;
+}
+
+/**
+ * PR-B3 (PLAN.md §B3, CR-G2-B1): EVERY plan_ready publish (a priced card). A trial mission publishes through `trial_publish_plan_atomic`: the slot check,
+ * the slot and the update in ONE transaction. Its `plans` refusal (enforce) is the trial's honest end through the fence (no card, nothing held). Every
+ * other mission, and a run that was already refused (the fences turn the publish into the honest end): the store update, exactly as before.
+ */
+async function publishPlanReady(deps: RunnerDeps, mission: MissionRecord, patch: Record<string, unknown>): Promise<void> {
+  if (!deps.trial || trialOf(deps, mission.id) === null || deps.llmCapRun?.refused || trialRefusalOf(deps, mission.id)) {
+    await deps.store.updateMission(mission.id, patch as never);
+    return;
+  }
+  assertOwned(deps.leaseLost, mission.id);
+  const r = await trialRpc(deps.trial.client, "trial_publish_plan_atomic", { p_mission_id: mission.id, p_patch: JSON.parse(JSON.stringify(wellFormedDeep(patch))) });
+  if (!r.ok) throw new Error("trial_publish_unavailable");
+  const d = (r.data ?? {}) as { ok?: unknown; reason?: unknown; would_refuse?: unknown };
+  if (d.ok === true) {
+    if (typeof d.would_refuse === "string") deps.log?.(`trial_shadow_would_refuse ${mission.id} publish ${d.would_refuse.slice(0, 40)}`);
+    return;
+  }
+  if (d.reason !== "plans") throw new Error(`trial_publish_refused ${typeof d.reason === "string" ? d.reason.slice(0, 40) : "unknown"}`);
+  if (deps.trialRun) deps.trialRun.reason = "plans";
+  else throw new Error("trial_publish_refused plans");
+  // the fence turns this publish into the trial's honest end (unserved, the plans sentence, the notice once)
+  await deps.store.updateMission(mission.id, patch as never);
+}
+
+/** PR-B3: `trial_settle_atomic` once per claimed run (its admissions whose phase ended are closed). Only for a trial mission; never throws. */
+async function trialSettle(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
+  if (!deps.trial || trialOf(deps, mission.id) === null) return;
+  const r = await trialRpc(deps.trial.client, "trial_settle_atomic", { p_mission_id: mission.id }).catch(() => ({ ok: false as const }));
+  if (!r.ok) deps.log?.(`trial_settle_failed ${mission.id}`);
 }
 
 /** ROUND 62: the model gate of one model run of this mission (every planning turn, every execution round); nothing when the gate is off. */
@@ -634,7 +798,7 @@ async function answerItemsScope(deps: RunnerDeps, mission: MissionRecord, proof:
   if (issue) { await askCountNow(deps, mission, { catalog: proof.catalog, understanding: null, peopleWanted: planHasCompanyPeople(plan, proof.catalog), proof: proof.countProof, reason: `items_scope_${issue}` }); return true; }
   { const sealed = sealCardParity(plan); plan = sealed.plan;
     if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return true; } }
-  await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+  await publishPlanReady(deps, mission, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
   await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
   deps.log?.(`items_scope_continue ${mission.id}`);
   return true;
@@ -1336,6 +1500,9 @@ const planHasCompanyPeople = (plan: { stages: ReadonlyArray<{ key: string; paren
 export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
   // ROUND 62: with the spend gate on, this mission's direct model requests (review.ts) are gated; off: deps unchanged
   deps = withMissionSpendGate(deps, mission.id);
+  // DT-20261213 PR-B3: a trial mission's planner, audit and chat models go through its gated fetch; its store is fenced by the trial refusal (the meter wraps both)
+  deps = withTrialClients(deps, mission.id);
+  if (trialOf(deps, mission.id) !== null) { deps = { ...deps, trialRun: deps.trialRun ?? { reason: null } }; deps = trialFenced(deps, mission); }
   // DT-20261206-unified-llm-cap (D-0492): every model call of this planning is metered and admitted against the daily cap; the store is fenced (a refused run publishes nothing)
   const planningMeter = planningMeterOf(deps, mission);
   deps = planningMeter.deps;
@@ -1352,6 +1519,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     }
     if (!(await planningMeter.meter.allows())) { await llmCapEnds(deps, mission, {}); return; }
   }
+  // DT-20261213 PR-B3: the trial's plan admission, before any paid call (a cap refusal: the trial's honest end, no model call, nothing held)
+  if (await trialPlanAdmissionEnds(deps, mission)) return;
   const model = deps.models.planning;
   // a mission whose planning has started too many times (it keeps failing or keeps killing its worker) ends honestly instead of looping
   const started = await updateRunState(store, mission.id, (r) => ({ ...r, planningStarts: r.planningStarts + 1 }), deps.log);
@@ -1451,7 +1620,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
             if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
           // EX-1 (P0-3): the one items guard (the recovery's card, read against the items resolved before the paid recovery call)
           if (await itemsGuardStops(deps, mission, plan, { items: recoveryItems }, {})) return;
-          await store.updateMission(mission.id, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+          await publishPlanReady(deps, mission, { ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
           await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
           return;
         }
@@ -1475,7 +1644,8 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   let childItemsUnserved: Map<string, { what_ar: string; reason_ar: string }> | undefined;
   // the planner ran and answered (a plan, a question, a hand-over, or a failure to read it): the agent path below is never allowed to ask the customer (DT-20261119-03 R2)
   let plannerRan = false;
-  if (deps.plannerModel && llmPlannerOn(settings) && !(deps.spendGate && deps.spendGate.active(mission.id))) {
+  // PR-B3 (PLAN.md §B5): the planner is skipped while the spend gate is active, EXCEPT for a trial mission, whose planner model goes through its gated fetch (withTrialClients)
+  if (deps.plannerModel && llmPlannerOn(settings) && !(deps.spendGate && deps.spendGate.active(mission.id) && trialOf(deps, mission.id) === null)) {
     const words = deps.readMissionWords ? await deps.readMissionWords(mission.id, mission.user_id).catch(() => null) : null;
     const llmBefore = Number((await store.getMission(mission.id))?.planning_llm_usd ?? mission.planning_llm_usd ?? 0);
     let r: Awaited<ReturnType<typeof runLlmPlanning>> | null = null;
@@ -1565,7 +1735,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
       { const sealed = sealCardParity(plan); plan = sealed.plan;
         if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
         if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
-      await store.updateMission(mission.id, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+      await publishPlanReady(deps, mission, { planning_llm_usd: Number((llmUsd + audited.costUsd).toFixed(6)), ...clear, status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
       await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
       deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
       return;
@@ -2070,7 +2240,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     { const sealed = sealCardParity(plan); plan = sealed.plan;
       if (sealed.issues.length > 0 && plan.compiled?.llm) { deps.log?.(`card_parity_blocked ${mission.id} ${sealed.issues.join(",")}`); await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), ...clear, status: "unserved", summary_ar: PLANNING_CAP_AR }); await store.addEvent(mission.id, { kind: "call", message_ar: "قياس داخلي: كارت غير مطابق للفلاتر.", counts: { card_parity_blocked: sealed.issues.length } }).catch(() => undefined); await store.addEvent(mission.id, { kind: "result", message_ar: PLANNING_CAP_AR }); return; }
       if (sealed.issues.length > 0) deps.log?.(`card_parity_issue ${mission.id} ${sealed.issues.length}`); }
-    await store.updateMission(mission.id, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
+    await publishPlanReady(deps, mission, { ...base, planning_llm_usd: Number((base.planning_llm_usd + audited.costUsd).toFixed(6)), status: "plan_ready", plan: plan as any, plan_public: publicPlanOf(plan) as any, unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints });
     await store.addEvent(mission.id, { kind: "plan", message_ar: plan.summary_ar, counts: { stages: plan.stages.length, rows: plan.price.deliveredRows, unit_points_x1000: Math.round(plan.price.unitPricePoints * 1000), reserve_points: plan.price.reservePoints } });
     deps.log?.(`plan_ready ${mission.id} ${JSON.stringify(customerPlanView(plan).price)}`);
   } else if (state.question) {
@@ -2834,6 +3004,15 @@ export async function recoverFromError(deps: RunnerDeps, mission: MissionRecord,
         await tell(deps, fresh, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
         return;
       }
+      // DT-20261213 PR-B3: a planning the trial's caps refused is never put back in the queue either: the trial's honest end (nothing was held)
+      const trialWhy = trialRefusalOf(deps, fresh.id);
+      if (trialWhy) {
+        const text = trialRefusalTextAr(trialWhy);
+        await deps.store.updateMission(fresh.id, { ...clear, status: "unserved", plan: null, question_ar: null, summary_ar: text, error: message });
+        await deps.store.addEvent(fresh.id, { kind: "result", message_ar: text });
+        await tell(deps, fresh, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+        return;
+      }
       if (await requeue(deps, fresh, "queued", { error: message }, "error")) return;
       await endPlanningUnserved(deps, fresh, message);
       return;
@@ -2857,6 +3036,16 @@ export async function recoverFromError(deps: RunnerDeps, mission: MissionRecord,
 export async function runMissionSafely(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
   // DT-20261206-unified-llm-cap: the cap refusal of this run reaches the recovery below too (a refused planning is never requeued)
   deps = { ...deps, llmCapRun: deps.llmCapRun ?? { refused: false } };
+  // DT-20261213 PR-B3: the trial refusal of this run reaches the recovery too (a refused trial planning is never requeued); its admissions are settled once, whatever happens
+  if (trialOf(deps, mission.id) !== null) deps = { ...deps, trialRun: deps.trialRun ?? { reason: null } };
+  try {
+    await runMissionPhase(deps, mission);
+  } finally {
+    await trialSettle(deps, mission);
+  }
+}
+
+async function runMissionPhase(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
   try {
     if (mission.status === "planning") await runPlanning(deps, mission);
     else if (mission.status === "executing") await runExecution(deps, mission);
