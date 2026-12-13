@@ -26,11 +26,11 @@ BEGIN
   FROM public.topups
   WHERE id = p_topup_id
   FOR UPDATE;
-  perform pg_advisory_xact_lock(hashtextextended('signup_' || v_topup.user_id::text, 0));
 
   IF NOT FOUND THEN
     RETURN jsonb_build_object('success', false, 'error', 'topup_not_found', 'error_ar', 'طلب الشحن غير موجود.');
   END IF;
+  perform pg_advisory_xact_lock(hashtextextended('signup_' || v_topup.user_id::text, 0));
 
   -- 2. Idempotency check: if already approved, return early with current balance
   IF v_topup.status = 'approved' THEN

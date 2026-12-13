@@ -233,18 +233,21 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
     expect(() => db.sql(`delete from signup_bonus_events where id = ${id}`)).toThrow(/append-only/);
   });
 
-  it("a malformed setting raises outside the inner handler; only the trigger wrapper keeps the auth update alive", () => {
+  it("a malformed setting is caught INSIDE the handler: grant_error event (22P02), auth update alive, the sweep retries once fixed (P1-3)", () => {
     const u = user("bad.setting@example.com");
     setSetting("signup_bonus_points", '"abc"');
     try {
       confirm(u);
       expect(db.sql(`select count(*) from auth.users where id = '${u}' and email_confirmed_at is not null`)).toBe("1");
       expect(grantRows(u)).toBe(0);
-      expect(() => grant(u)).toThrow(/invalid input syntax/);
+      expect(db.sql(`select detail from signup_bonus_events where user_id = '${u}' and reason = 'grant_error' order by id limit 1`)).toBe("22P02");
+      expect(grant(u)).toMatchObject({ granted: false, reason: "grant_error" });
     } finally {
       setSetting("signup_bonus_points", "300");
     }
-    expect(grant(u)).toMatchObject({ granted: true });
+    json("public.signup_bonus_sweep(200)");
+    expect(grantRows(u)).toBe(1);
+    expect(grant(u)).toMatchObject({ already: true });
   });
 
   it("a deleted account keeps its claim (no foreign key); the same address re-registered gets nothing", () => {
@@ -448,5 +451,106 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
   it("an unknown source is refused before any read", () => {
     const u = user("src@example.com");
     expect(grant(u, "client")).toMatchObject({ granted: false, reason: "bad_source" });
+  });
+
+  /** An auth user inserted with the confirmation trigger off (no automatic grant). */
+  const quietUser = (email: string, createdSql = "now()", confirmedSql = "now()") => {
+    const id = nextId();
+    db.sql(`ALTER TABLE auth.users DISABLE TRIGGER on_email_confirmed_signup_bonus`);
+    db.sql(`INSERT INTO auth.users (id, email, created_at, email_confirmed_at) VALUES ('${id}', '${email}', ${createdSql}, ${confirmedSql})`);
+    db.sql(`ALTER TABLE auth.users ENABLE TRIGGER on_email_confirmed_signup_bonus`);
+    return id;
+  };
+  const userLock = (u: string) => `pg_advisory_xact_lock(hashtextextended('signup_${u}', 0))`;
+  const keyLock = (email: string) =>
+    `pg_advisory_xact_lock(hashtextextended('signup_key:' || encode(sha256(convert_to(public.signup_email_key('${email}'), 'UTF8')), 'hex'), 0))`;
+  const lastJson = (s: string) => { try { return JSON.parse(s.split("\n").filter((l) => l.startsWith("{")).pop() || "null"); } catch { return null; } };
+
+  it("approve_topup_atomic on a missing id still answers topup_not_found (P1-1)", () => {
+    expect(json(`public.approve_topup_atomic('top_nope_${seq}', NULL)`)).toMatchObject({ success: false, error: "topup_not_found" });
+  });
+
+  it("the sweep never waits on a user or e-mail key lock held by a live grant: it skips them, no 40P01, one grant each (P1-2)", async () => {
+    const first = quietUser("sweep.first@example.com");
+    const held = quietUser("sweep.held@example.com");
+    const keyHeld = quietUser("sweep.key.held@example.com");
+    const D = new Session(dbname); const W = new Session(dbname);
+    try {
+      await D.send(S); await W.send(S);
+      await D.send("BEGIN;");
+      await D.send(`SELECT ${userLock(held)}, ${keyLock("sweep.key.held@example.com")};`);
+      await W.send("BEGIN;");
+      let sweepRaw: string | null = null;
+      const sweepP = W.send("SELECT public.signup_bonus_sweep(200);").then((r) => { sweepRaw = r; return r; });
+      for (let i = 0; i < 50 && sweepRaw === null; i++) await sleep(100);
+      const returnedWhileHeld = sweepRaw !== null;
+      // D now finishes its own grant: it needs the daily lock the sweep's open transaction holds.
+      const dP = D.send(`SELECT public.grant_signup_bonus_atomic('${held}','dashboard');`);
+      await sleep(300);
+      await sweepP;
+      await W.send("COMMIT;");
+      const dRaw = await dP;
+      await D.send("COMMIT;");
+      expect(returnedWhileHeld).toBe(true);
+      expect(lastJson(sweepRaw ?? "")).toMatchObject({ skipped: 2 });
+      expect(lastJson(dRaw)).toMatchObject({ granted: true });
+    } finally { D.close(); W.close(); }
+    expect(db.sql(`select count(*) from signup_bonus_events where detail = '40P01'`)).toBe("0");
+    expect(grantRows(first)).toBe(1);
+    expect(grantRows(held)).toBe(1);
+    expect(grantRows(keyHeld)).toBe(0);
+    json("public.signup_bonus_sweep(200)");
+    expect(grantRows(keyHeld)).toBe(1);
+    expect(grantRows(held)).toBe(1);
+  }, 30000);
+
+  it("the backfill skips a user whose lock is held (counted as skipped) and grants it on the next run (P1-2)", async () => {
+    const old = quietUser("backfill.held@example.com", "now() - interval '80 days'", "now() - interval '79 days'");
+    const D = new Session(dbname);
+    try {
+      await D.send(S); await D.send("BEGIN;"); await D.send(`SELECT ${userLock(old)};`);
+      const W = new Session(dbname);
+      try {
+        await W.send(S);
+        let raw: string | null = null;
+        const p = W.send("SELECT public.signup_bonus_backfill(1000, false);").then((r) => { raw = r; return r; });
+        for (let i = 0; i < 50 && raw === null; i++) await sleep(100);
+        const returnedWhileHeld = raw !== null;
+        await D.send("COMMIT;");
+        await p;
+        expect(returnedWhileHeld).toBe(true);
+        expect(lastJson(raw ?? "")).toMatchObject({ skipped: 1 });
+      } finally { W.close(); }
+    } finally { D.close(); }
+    expect(grantRows(old)).toBe(0);
+    expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ granted: 1 });
+    expect(grantRows(old)).toBe(1);
+  }, 30000);
+
+  it("each half of the paid check alone blocks the grant: an approved top-up only, or a top-up ledger row only (P2-2)", () => {
+    const a = quietUser("paid.topup.only@example.com");
+    topup(a, `tp_only_${seq}`, "approved");
+    expect(grant(a)).toMatchObject({ granted: false, reason: "paid_account" });
+    const b = quietUser("paid.ledger.only@example.com");
+    db.sql(`INSERT INTO credit_ledger (id, user_id, delta, type, note) VALUES ('top_ledger_only_${seq}', '${b}', 100, 'topup', 't')`);
+    expect(grant(b)).toMatchObject({ granted: false, reason: "paid_account" });
+    expect(grantRows(a) + grantRows(b)).toBe(0);
+  });
+
+  it("the e-mail key lock: two users of one address at once, B waits and gets email_key_used (not a grant_error) (P2-3)", async () => {
+    const a = quietUser("same.key@gmail.com");
+    const b = quietUser("s.ame.key+x@googlemail.com");
+    const r = await race(`public.grant_signup_bonus_atomic('${a}','backfill')`, `public.grant_signup_bonus_atomic('${b}','backfill')`);
+    expect(r.bWasBlocked).toBe(true);
+    expect(r.a).toMatchObject({ granted: true });
+    expect(r.b).toMatchObject({ granted: false, reason: "email_key_used" });
+    expect(events(b, "grant_error")).toBe(0);
+  }, 30000);
+
+  it("backfill with p_dry_run NULL is a dry run: counts only, writes nothing (P2-3)", () => {
+    quietUser("dry.null@example.com", "now() - interval '90 days'", "now() - interval '89 days'");
+    const before = db.sql("select count(*) from credit_ledger") + "|" + db.sql("select count(*) from signup_bonus_claims");
+    expect(json("public.signup_bonus_backfill(1000, NULL)")).toMatchObject({ dry_run: true });
+    expect(db.sql("select count(*) from credit_ledger") + "|" + db.sql("select count(*) from signup_bonus_claims")).toBe(before);
   });
 });
