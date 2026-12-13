@@ -1,5 +1,6 @@
 import { formatAr, toArabicDigits } from "../../arabicDigits";
 import { OVER_DELIVERED_NOTE_AR } from "./counterWording";
+import { asciiDigitsOf, isPhoneValue, phoneNowOf } from "./liveSheetFit";
 import type { LiveCell, LiveRow } from "./liveSheet";
 import type { LiveData } from "./livePoller";
 import type { WorkLogLine } from "./workLog";
@@ -181,7 +182,18 @@ export function rowPartsOf(cells: ReadonlyArray<LiveCell>, headers: ReadonlyArra
   return { text: textI >= 0 ? at(textI) : null, stats, link: linkI >= 0 ? at(linkI) : null, rest };
 }
 
-export interface CardLines { title: string; address: string | null; city: string | null; linkHost: string | null }
+export interface CardLines { title: string; address: string | null; city: string | null; linkHost: string | null; /** The phone as the file has it, and its `tel:` link: only when this row holds one in a phone column. */ phone?: { text: string; href: string } }
+/** The `tel:` address of a phone value: its digits (Arabic-Indic and Persian folded to ASCII) with one leading «+» kept. */
+export function telHrefOf(v: string): string {
+  const t = asciiDigitsOf(v.trim());
+  return `tel:${t.startsWith("+") ? "+" : ""}${t.replace(/\D/g, "")}`;
+}
+/** The columns of the shown rows that are phone columns BY THEIR VALUES (the grid's own rule: short or latin, 80% of the filled values are phones); never by header words. */
+export function phoneColsOf(rows: ReadonlyArray<ReadonlyArray<LiveCell>>, kinds: ReadonlyArray<ColKind>): Set<number> {
+  const out = new Set<number>();
+  kinds.forEach((k, i) => { if (phoneNowOf(k, rows.map((r) => (r[i]?.k === "text" ? r[i].v : "")))) out.add(i); });
+  return out;
+}
 /** The website's host for a phone card («example.com»): null for anything that is not a web address. The card is one button, so the link is TEXT, never a nested anchor. */
 export function linkHostOf(url: string): string | null {
   try { const u = new URL(url); return u.protocol === "http:" || u.protocol === "https:" ? u.hostname.replace(/^www\./, "") : null; } catch { return null; }
@@ -190,21 +202,25 @@ export function linkHostOf(url: string): string | null {
  * THE PHONE CARD'S LINES: the row's NAME first when the sheet carries `leadCol` or starts with a short/latin name column (so long-first posts/comments sheets keep their post/comment text as title).
  * The longest text (the address) moves to its own line, the next short text is the city (short-only), and the first web link is shown as its host.
  */
-export function cardLinesOf(cells: ReadonlyArray<LiveCell>, headers: ReadonlyArray<string>, kinds: ReadonlyArray<ColKind>, leadCol?: number): CardLines {
+export function cardLinesOf(cells: ReadonlyArray<LiveCell>, headers: ReadonlyArray<string>, kinds: ReadonlyArray<ColKind>, leadCol?: number, phoneCols?: ReadonlySet<number>): CardLines {
   const parts = rowPartsOf(cells, headers, kinds);
   const textOf = (i: number) => (cells[i]?.k === "text" ? cells[i].v.replace(/\s+/g, " ").trim() : "");
+  const isPhoneCol = (i: number): boolean => phoneCols?.has(i) === true;
+  const phoneI = phoneCols ? [...phoneCols].sort((a, b) => a - b).find((i) => isPhoneValue(textOf(i))) ?? -1 : -1;
+  const phone = phoneI >= 0 ? { phone: { text: textOf(phoneI), href: telHrefOf(textOf(phoneI)) } } : {};
   let titleI = typeof leadCol === "number" && textOf(leadCol) !== "" ? leadCol : -1;
   if (titleI < 0 && (kinds[0] === "short" || kinds[0] === "latin")) {
-    titleI = textOf(0) !== "" ? 0 : kinds.findIndex((k, i) => (k === "short" || k === "latin") && textOf(i) !== "");
+    titleI = textOf(0) !== "" && !isPhoneCol(0) ? 0 : kinds.findIndex((k, i) => (k === "short" || k === "latin") && !isPhoneCol(i) && textOf(i) !== "");
   }
   const longest = parts.text ? parts.text.c.v : "";
-  if (titleI < 0) return { title: longest || cells.map(cellTextOf).find((x) => x) || "", address: null, city: null, linkHost: parts.link ? linkHostOf(parts.link.c.v) : null };
-  const cityI = kinds.findIndex((k, i) => i !== titleI && k === "short" && textOf(i) !== "");
+  if (titleI < 0) return { title: longest || cells.map(cellTextOf).find((x) => x) || "", address: null, city: null, linkHost: parts.link ? linkHostOf(parts.link.c.v) : null, ...phone };
+  const cityI = kinds.findIndex((k, i) => i !== titleI && k === "short" && !isPhoneCol(i) && textOf(i) !== "");
   return {
     title: textOf(titleI),
     address: longest !== "" && longest !== textOf(titleI) ? longest : null,
     city: cityI >= 0 ? textOf(cityI) : null,
     linkHost: parts.link ? linkHostOf(parts.link.c.v) : null,
+    ...phone,
   };
 }
 /** The rows shown of one sheet after a poll: the screen's first poll and a sheet that shows NOTHING yet show everything at once (a one-batch source lands whole); later rows of a sheet already filling stay staggered. */

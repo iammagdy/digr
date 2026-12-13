@@ -203,7 +203,8 @@ describe("DT-20261213-sheet-polish PR-2: phone cards name-first + first batch at
     expect(html).toContain('data-testid="live-card-city">الرياض<');
     expect(html).toContain('data-testid="live-card-link"');
     expect(html).toContain("example.com");
-    expect(html).not.toContain("<a ");
+    // the card's link stays TEXT: no anchor inside a button (the phone dial link, when a card has one, is a SIBLING of the card button, never nested)
+    for (const block of html.match(/<button[\s\S]*?<\/button>/g) ?? []) expect(block).not.toContain("<a ");
     const titleIdx = html.indexOf('data-testid="live-card-title"');
     const addrIdx = html.indexOf('data-testid="live-card-address"');
     expect(titleIdx).toBeGreaterThan(-1);
