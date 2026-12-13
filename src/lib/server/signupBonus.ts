@@ -32,7 +32,7 @@ export interface SignupBonusDeps {
   log?: (line: string) => void;
 }
 
-const GRANT_ALERT_REASONS = ["grant_error", "daily_cap"] as const;
+const GRANT_ALERT_REASONS = ["grant_error", "daily_cap", "daily_cap_warn"] as const;
 
 /** The dashboard grant never holds the balance longer than this (CR-G2-A P2-3: the bound is the default, not a caller's choice). */
 export const SIGNUP_BONUS_DASHBOARD_TIMEOUT_MS = 2000;
@@ -101,19 +101,37 @@ interface GrantEventRow {
   reason: (typeof GRANT_ALERT_REASONS)[number];
   source: string;
   created_at: string;
+  /** daily_cap_warn only: «<grants today>/<cap>» (counts, never an address). */
+  detail?: string | null;
 }
 
 /** The «job-update» variables of the one summary e-mail (admin only; no customer data: counts and times only). */
 export function buildGrantAlertVars(rows: GrantEventRow[], siteUrl: string = SITE_URL): Record<string, string> {
   const errors = rows.filter((r) => r.reason === "grant_error").length;
   const capped = rows.filter((r) => r.reason === "daily_cap").length;
+  // D-0609: early warning, written by SQL at most once per UTC day when today's grants reach half the cap.
+  const warn = rows.find((r) => r.reason === "daily_cap_warn");
+  const warnMatch = /^(\d+)\/(\d+)$/.exec(String(warn?.detail ?? ""));
+  const warnLine = warn
+    ? warnMatch
+      ? ` منح اليوم ${toArabicDigits(Number(warnMatch[1]))} من ${toArabicDigits(Number(warnMatch[2]))} (نصف الحد اليومي).`
+      : " منح اليوم وصل إلى نصف الحد اليومي."
+    : "";
   const last = rows.reduce((max, r) => (r.created_at > max ? r.created_at : max), rows[0]?.created_at ?? "");
   return {
     Name: "الإدارة",
-    Subject: errors > 0 ? "تنبيه: تعذّر منح نقاط التجربة لبعض الحسابات" : "تنبيه: وصلت نقاط التجربة إلى الحد اليومي",
+    Subject:
+      errors > 0
+        ? "تنبيه: تعذّر منح نقاط التجربة لبعض الحسابات"
+        : capped > 0
+          ? "تنبيه: وصلت نقاط التجربة إلى الحد اليومي"
+          : "تنبيه مبكر: نقاط التجربة وصلت إلى نصف الحد اليومي",
     Heading: "نقاط التجربة المجانية",
-    Preheader: `حسابات تنتظر نقاط التجربة: ${toArabicDigits(rows.length)}.`,
-    Lead: `تعذّر المنح: ${toArabicDigits(errors)} حساب. الحد اليومي: ${toArabicDigits(capped)} حساب. الفحص الدوري يعيد المحاولة تلقائيًا ولا يمنح أي حساب أكثر من مرة.`,
+    Preheader:
+      errors + capped > 0
+        ? `حسابات تنتظر نقاط التجربة: ${toArabicDigits(errors + capped)}.`
+        : "تنبيه مبكر قبل الوصول إلى الحد اليومي لنقاط التجربة.",
+    Lead: `تعذّر المنح: ${toArabicDigits(errors)} حساب. الحد اليومي: ${toArabicDigits(capped)} حساب.${warnLine} الفحص الدوري يعيد المحاولة تلقائيًا ولا يمنح أي حساب أكثر من مرة.`,
     DetailOne: "إذا تكرر التنبيه، راجع إعدادات نقاط التجربة وسجل الأخطاء.",
     DetailTwo: last ? `آخر حالة: ${alertTimeAr(last)}.` : "",
     ButtonLabel: "افتح لوحة الإدارة",
@@ -176,7 +194,7 @@ export async function flushGrantAlerts(deps: SignupBonusDeps & { client: any }):
   try {
     const { data, error } = await deps.client
       .from("signup_bonus_events")
-      .select("id, reason, source, created_at")
+      .select("id, reason, source, created_at, detail")
       .is("alerted_at", null)
       .in("reason", [...GRANT_ALERT_REASONS])
       .order("id", { ascending: true })
