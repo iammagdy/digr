@@ -11,7 +11,6 @@ import { staleReleaseReasonAr, operatorReleaseReasonAr } from "../../../../lib/m
 import { reconcileJobGroups } from "../../../../lib/server/multiProvider/jobGroups";
 import { withTimeout, TIMED_OUT } from "../../../../lib/server/multiProvider/jobGroupShared";
 import { readDriverLastTick } from "../../../../lib/server/driverHeartbeat";
-import { runSignupBonusCron } from "../../../../lib/server/signupBonus";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // Vercel Hobby maximum
@@ -68,9 +67,6 @@ export async function GET(req: NextRequest) {
     // Customers of jobs that stopped moving more than ten minutes ago are told once, before any refund below (notices only; nothing is
     // settled or released by this call).
     const stalledNotices = targetJobId ? { considered: 0, notified: 0 } : await notifyStalledJobs(adminClient);
-
-    // Trial grant retry net + admin alert (DT-20261213-trial-points): sweep, then one e-mail for new grant_error / daily_cap events.
-    const signupBonus = targetJobId ? null : await runSignupBonusCron(adminClient).catch(() => null);
 
     const releasedJobs: any[] = [];
 
@@ -228,7 +224,6 @@ export async function GET(req: NextRequest) {
       scannedAt: new Date().toISOString(),
       staleCount: staleJobs?.length || 0,
       stalledNotices,
-      signupBonus,
       releasedCount: releasedJobs.length,
       releasedJobs,
       purgedAccountsCount,
