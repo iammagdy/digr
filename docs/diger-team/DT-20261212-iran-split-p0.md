@@ -38,3 +38,14 @@
 - **السبب (HoCR-827-G2.md P0-1)**: بعد استنفاد أسئلة التوسيع (`scoutAllowed = false`) في حالة النتيجة الصفرية الكاملة (`all-zero`)، لم يحذف `dropZeroParts` الخطوة لعدم وجود خطوة مستقلة قابلة للتسليم، فتم تسعير خطوة صفرية في حدود التسعير (`planner.ts:2684`).
 - **التعديل (`661d2d32`)**: إضافة شرط `|| [...built.values()].some((b) => b.step.deliver && zeroOf(b))` عند حدود التسعير في `agent/src/llmPlanner/planner.ts` لإرجاع `cannot/no_step_served` بدون خطة أو سعر أو حجز، مع اختبار `FB-8` في `tests/dt-20261212-bushehr-pr2-fallback.test.ts`.
 - **إصلاح CI (`O-827-CIFIX`)**: حذف اختبار `FB-6` المعتمد على `git diff origin/main` واستيراد `execFileSync` من `tests/dt-20261212-bushehr-pr2-fallback.test.ts` لأنه يفشل في بيئة CI لعدم توفر `origin/main` (وقد تحقّق HoCR يدويًا من عدم مساس الحلقات).
+
+## Bushehr PR-3 — كارت المطابقة الصفرية + F5 الشحن + ملاحظة رفض التعديل في الدردشة
+- **طلب السحب**: [PR #828](https://github.com/iammagdy/digr/pull/828) (فرع `team/DT-20261212-bushehr-pr3`).
+- **ما تغيّر**:
+  - `src/lib/agentMission/customerActions.ts`: إضافة علم `zeroMatch: true` فقط على مسار `!price` عندما يكون `storedPlanReplanReason(plan)` موجبًا، وقصر `mode: "top_up"` (F5) في مسار عدم وجود مرشح أصغر على حالة وجود نسخة صالحة ضمن سقف المهمة (`capPoints`)، وإلا يعود `mode: "edit"` مع `limitedBy: "cap"` حتى لو كان الرصيد أقل من السقف (ملاحظة P1 من `HoCR-828-G2.md`).
+  - `src/components/mission/AgentMissionCard.tsx`: عرض كتلة `zeroMatch` (`ZERO_MATCH_REPLAN_AR` وزرّي إعادة إرسال الطلب وإلغاء المهمة) مع إخفاء السعر والحجز وزر الاعتماد، وإضافة كتلة `affordability?.mode === "top_up"` (F5) مع توسيط نص رابط «اشحن رصيدك» (`inline-flex items-center justify-center no-underline`).
+  - `src/app/dashboard/chat/page.tsx`: عرض سطر الحالة (`role="status"`) قبل الكارت عند وجود `cardNoteOf(m.content)` سواءً لرفض التعديل (`agent-edit-refused`) أو لتطبيق التعديل (`agent-edit-done`).
+- **حالات الاختبار الإلزامية (`P3-1..P3-9` + `HoCR-828-G2 P1`)**:
+  - `tests/dt-20261212-bushehr-pr3-card.test.tsx`: `P3-1` (علم `zeroMatch: true` بدون قراءة `credit_ledger` أو مكالمات مالية)، `P3-2` (ظهور `ZERO_MATCH_REPLAN_AR` وإخفاء `٨٬١١٦` و`٩٬٣٣٣` و«تُحجز» وزر الاعتماد)، `P3-3` (مسار التحكم عند `sample_matching=1`)، `P3-4` (F5 `top_up/wallet`)، `P3-5` (تحكم السقف `edit/cap`)، `P3-6` (رصيد `0` أقل من الحد الأدنى يعيد `top_up`)، وحالتا `HoCR-828-G2 P1` (`cap 11 + wallet 10` يعيد `edit/cap` بدون رابط الشحن وبلا مكالمات مالية، وتحكم `cap 11 + wallet 10,000`).
+  - `tests/dt-20261212-bushehr-pr3-chat-edit.test.tsx`: `P3-7` (رفض التعديل في المسار الفعلي يعيد HTTP `409` دون تعديل الصف أو استدعاءات مالية)، `P3-8` و`P3-9` (عرض سطر الرفض وسطر إتمام التعديل `role="status"` قبل الكارت مع التفاف النص وتجاهل الرسالة العادية).
+- **بوابة D-0274**: `tsc 0`، `agent:typecheck 0`، `vitest related`: `Test Files 514 passed (514)`، `Tests 8538 passed | 47 expected fail (8585)` (`0 failed`)، واختبارات الحرس `design-guards.test.ts` (`7/7`) و`audit-phase4-mobile.test.tsx` (`17/17`).

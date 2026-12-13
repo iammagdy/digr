@@ -16,6 +16,7 @@ import { PlanEditor, type PaidSourcesPreview } from "@/components/mission/PlanEd
 import { FREE_SHORT_BUTTON_AR, FREE_SHORT_LINE_AR } from "@/lib/agentMission/paidSourcesCopy";
 import { APPROVE_UNKNOWN_AR, approveWithRecovery } from "@/lib/missionApprove";
 import type { CustomerAffordability } from "@/lib/agentMission/customerActions";
+import { ZERO_MATCH_REPLAN_AR } from "@/lib/agentMission/zeroMatch";
 import { countInputValue, displayDigitsAr } from "@/lib/digitsInput";
 import { holdLimitOf } from "@/lib/agentMission/holdLimit";
 import { pointsAr } from "@/lib/pointsFormat";
@@ -406,6 +407,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
   const pendingProof = proofPending || v.approvalState === "pending";
   const affordability = !isGuest && !pendingProof ? v.affordability : undefined;
   const offer = affordability?.offer;
+  const zeroMatch = affordability?.zeroMatch === true;   // PR-3: a stored zero-match plan: no price, no hold, no approve; only «start again» and cancel
   const showAffordability = planShown && !approving && !isGuest && (pendingProof || (affordability !== undefined && affordability.mode !== "ready"));
   // A PLAN THAT CANNOT BE APPROVED HAS NO APPROVE BUTTON (live round 11): its hold is above the job cap (the plan says so) or above the customer's balance (the card compares it)
   const hold = v.limit ? holdLimitOf(v.limit.reservePoints, balancePoints) : null;
@@ -502,7 +504,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       ) : null}
 
       {/* THE DECISION AREA: three facts and ONE money sentence; nothing else sits between the price and the buttons */}
-      {planShown && !approving && planFacts.length > 0 ? (
+      {planShown && !approving && !zeroMatch && planFacts.length > 0 ? (
         <div className="flex flex-col gap-2.5" data-testid="agent-price">
           <dl className={`m-0 grid overflow-hidden rounded-[14px] border border-ln bg-sf2 ${planFacts.length >= 4 ? "grid-cols-2 sm:grid-cols-4" : planFacts.length === 3 ? "grid-cols-3" : planFacts.length === 2 ? "grid-cols-2" : "grid-cols-1"}`} data-testid="agent-facts">
             {planFacts.map((f, i) => (
@@ -512,14 +514,21 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
           <p className="m-0 flex items-start gap-2 text-[13px] leading-[1.8] text-ink2" data-testid="agent-price-sentence"><Tick /><span className="min-w-0">{holdAr ? `تُحجز ${holdAr} عند الاعتماد، ويُخصم منها مقابل ما يُسلَّم فقط، ويعود الباقي إلى رصيدك.` : v.priceNoteAr ?? "يُخصم مقابل ما يُسلَّم فقط."}</span></p>
           {v.minimumLineAr ? <p className="m-0 flex items-start gap-2 text-[13px] leading-[1.8] text-ink2" data-testid="agent-minimum-line"><Tick /><span className="min-w-0">{v.minimumLineAr}</span></p> : null}
         </div>
-      ) : planShown && !approving && v.priceLineAr ? <p className="m-0 rounded-[12px] bg-sf2 px-3 py-2 text-[13px] leading-[1.9] text-ink" data-testid="agent-price">{v.priceLineAr}{v.minimumLineAr ? ` · ${v.minimumLineAr}` : ""}</p> : null}
+      ) : planShown && !approving && !zeroMatch && v.priceLineAr ? <p className="m-0 rounded-[12px] bg-sf2 px-3 py-2 text-[13px] leading-[1.9] text-ink" data-testid="agent-price">{v.priceLineAr}{v.minimumLineAr ? ` · ${v.minimumLineAr}` : ""}</p> : null}
 
       {showAffordability ? (
         <div className="flex flex-col gap-2 rounded-[14px] border border-ln2 bg-sf2 px-3 py-2.5" role="status" data-testid="agent-over-limit">
           {pendingProof ? (
             <p>نتحقق الآن من اعتماد طلبك بعد انقطاع مؤقت، ولن تُحجز نقاطك مرتين. حدّث الصفحة للاطّلاع على أحدث حالة.</p>
+          ) : zeroMatch ? (
+            <><p data-testid="agent-zero-match">{ZERO_MATCH_REPLAN_AR}</p>
+            <button className={BTN_PRIMARY} type="button" disabled={busy || affordabilityBlocked} onClick={() => onAct("retype")} data-testid="agent-replan">أعد إرسال الطلب</button>
+            <button className={BTN_PLAIN} type="button" disabled={busy} onClick={() => onAct("cancel")} data-testid="agent-cancel">ألغِ المهمة</button></>
           ) : affordability?.mode === "top_up" ? (
-            <><p>رصيدك لا يكفي لحجز هذه المهمة.</p><a className={BTN_PRIMARY} href="/dashboard/topup">اشحن رصيدك</a></>
+            <><p>رصيدك الحالي لا يكفي لحجز حتى أصغر نسخة من هذه الخطة؛ اشحن رصيدك لتنفيذها أو عدّل الطلب.</p>
+            <a className={`${BTN_PRIMARY} inline-flex items-center justify-center no-underline`} href="/dashboard/topup" data-testid="agent-topup">اشحن رصيدك</a>
+            <button className={BTN_PLAIN} type="button" disabled={busy || affordabilityBlocked} onClick={() => onAct("retype")} data-testid="agent-edit">عدّل الطلب</button>
+            <button className={BTN_PLAIN} type="button" disabled={busy} onClick={() => onAct("cancel")} data-testid="agent-cancel">ألغِ المهمة</button></>
           ) : affordability?.mode === "unavailable" ? (
             <p>تعذّر التحقق من الرصيد الآن. حدّث الصفحة وحاول مرة أخرى.</p>
           ) : (
@@ -596,9 +605,9 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       {planShown && !approving && hasDetails ? (
         <FoldRow testId="agent-details" label="تفاصيل الخطة: الأعمدة وعينة من النتيجة">
           {(v.countLinesAr ?? []).map((line) => <p key={line} className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-count-explain">{line}</p>)}
-          {v.minimumLineAr ? <p className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-minimum-note">{v.minimumLineAr}</p> : null}
-          {v.priceNoteAr ? <p className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-price-note">{v.priceNoteAr}</p> : null}
-          {(v.priceExplainAr ?? []).map((line) => <p key={line} className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-price-explain">{line}</p>)}
+          {!zeroMatch && v.minimumLineAr ? <p className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-minimum-note">{v.minimumLineAr}</p> : null}
+          {!zeroMatch && v.priceNoteAr ? <p className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-price-note">{v.priceNoteAr}</p> : null}
+          {!zeroMatch ? (v.priceExplainAr ?? []).map((line) => <p key={line} className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-price-explain">{line}</p>) : null}
           {v.assumptionsAr.length > 0 ? (
             <div className="rounded-[12px] bg-sf2 px-3 py-2" data-testid="agent-assumptions">
               <p className="m-0 text-[12px] font-semibold text-ink">كيف فهمنا طلبك</p>

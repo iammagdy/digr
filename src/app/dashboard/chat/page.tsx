@@ -4,6 +4,7 @@ import { extractDraftFromQuery } from "@/lib/chat/extractDraftFromQuery";
 
 import { pointsAr } from "@/lib/pointsFormat";
 import { appendNewMessages, partCardMessagesOf, storedCardMissionOf } from "@/lib/agentMission/chatCards";
+import { cardNoteOf } from "@/lib/agentMission/editNote";
 import { METHODOLOGY_DOWNLOAD_FAILED_AR, METHODOLOGY_POINTS, methodologyPurchaseOpen } from "@/lib/methodologyOffer";
 import { METHODOLOGY_CHOOSER_SENTENCE_AR } from "@/lib/agentMission/messageType";
 import { MethodologyChooser } from "@/components/mission/MethodologyOffer";
@@ -1597,8 +1598,10 @@ export default function ChatWorkspacePage() {
       );
     }
     if (m.agentMissionId) {
+      const note = m.role === "assistant" ? cardNoteOf(m.content) : null;
       return (
         <div key={m.id}>
+          {note ? <p data-testid={note.kind === "failed" ? "agent-edit-refused" : "agent-edit-done"} role="status" className="mb-0 mt-3 whitespace-pre-wrap break-words text-[15px] font-light leading-[2] text-ink" style={{ animation: "up .3s both" }}>{note.textAr}</p> : null}
           <AgentMissionCard missionId={m.agentMissionId} liveSheet={lastMissionMessageIds(messages).has(m.id)} onEdit={(requestText) => setInputText(requestText)} onApproved={() => void loadBalance()} onSettled={() => void loadBalance()} />
         </div>
       );
