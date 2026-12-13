@@ -9,13 +9,14 @@ import { useTheme } from "@/lib/theme";
 import type { PersonaType } from "@/functions/shared/personaConfigs";
 import { AvatarPicker } from "./AvatarPicker";
 
-const NOTIF_PREFS: Array<[id: "topup" | "done" | "refund" | "news", label: string, sub: string]> = [
+const NOTIF_PREFS: Array<[id: "topup" | "done" | "refund" | "reminder" | "news", label: string, sub: string]> = [
   ["topup", "اعتماد أو رفض الشحن", "بريد إلكتروني + إشعار داخل التطبيق"],
   ["done", "اكتمال البحث", "بريد إلكتروني عند جاهزية الملفات"],
   ["refund", "رجع لمحفظتك", "عند رجوع أي رصيد لمحفظتك"],
+  ["reminder", "تذكير بطلب لم يكتمل", "رسالة واحدة فقط لو سبت طلبك قبل ما تظهر الخطة"],
   ["news", "أخبار ونصائح بحثية", "رسالة شهرية على الأكثر"],
 ];
-const DEFAULT_PREFS = { topup: true, done: true, refund: true, news: false };
+const DEFAULT_PREFS = { topup: true, done: true, refund: true, reminder: true, news: false };
 type Prefs = typeof DEFAULT_PREFS;
 const PERSONA_OPTIONS: Array<{ key: PersonaType; label: string }> = [
   { key: "student", label: "طالب جامعي / دراسات عليا" },
