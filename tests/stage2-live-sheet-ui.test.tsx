@@ -102,12 +102,15 @@ describe("DT-20261213-sheet-next PR-2: SSR & source pins", () => {
     const panelSrc = readFileSync(resolve(process.cwd(), "src/components/mission/LiveSheetPanel.tsx"), "utf8");
     const hostSrc = readFileSync(resolve(process.cwd(), "src/components/mission/LiveSheetHost.tsx"), "utf8");
 
-    expect(panelSrc).toContain("liveSheetModeOf(el.clientWidth");
+    expect(panelSrc).toContain('const measure = () => { const m = liveSheetModeOf(el.clientWidth, typeof document === "undefined" ? 0 : document.documentElement.clientWidth); if (m) setMode(m); };');
     expect(panelSrc).toContain('addEventListener("resize", measure)');
     expect(panelSrc).toContain('removeEventListener("resize", measure)');
     expect(panelSrc.match(/missionId=\{missionId\}/g)?.length ?? 0).toBe(2);
 
     expect(hostSrc).toContain("min-h-0 min-w-0 flex-1 flex-col");
     expect(hostSrc).toContain("missionId={missionId}");
+
+    const pageSrc = readFileSync(resolve(process.cwd(), "src/app/dashboard/chat/page.tsx"), "utf8");
+    expect(pageSrc).toContain("mobileVisible={mobileSheetTab === \"sheet\"}\n          missionId={activeLiveEntry?.missionId}");
   });
 });
