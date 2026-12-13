@@ -1,3 +1,5 @@
+import { bodyProvenBy, itemConditionsOf, RATINGS_INCLUDED_NOTE_AR, trustedBodyPath, WRITTEN_ONLY_NOTE_AR } from "./itemConditions";
+import { hasWrittenBody, WRITTEN_BODY_KEY } from "../items/writtenBody";
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { askedNotCarried, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
@@ -135,6 +137,10 @@ export interface PriorScoutStepSnapshot {
   examinedCount: number;
   stopReason?: StopReason | null;
   relatedAccounts: RelatedAccountCandidate[];
+  /** DT-20261213-reviews-few B1: the PROVED typed conditions of the items of one found thing, carried so «take what exists» keeps them (the button answer is not the customer's words). */
+  itemsMode?: "typed"; itemsOf?: string; itemsAbout?: string; textOnly?: boolean;
+  /** P0 fix F2 (D-0590): the SEALED binding of the offer: the id of the ONE picked source row the items belong to, and the endpoint that read them. «Take what exists» is consumed only for the same bound source; the customer's wording of the thing is never compared. */
+  boundParent?: string; boundEndpoint?: string;
 }
 
 export interface LlmPlannerInput {
@@ -177,6 +183,8 @@ export interface UnderstoodStep {
   count: { total: number | null; per_parent: number | null; all: boolean };
   source: { kind: string; value: string } | null; topic: string | null; search_terms: string[]; period: { from: string; to: string } | null;
   language?: "ar" | "en" | "other" | null; country?: string | null; exclude?: Array<"replies" | "reposts">; order?: "newest" | "top" | null; fields_wanted?: string[];
+  /** Set BY CODE (DT-20261213-reviews-few), never in the model's schema: «typed» = the items of the one found thing, with conditions checked by itemConditions.ts. The step's own topic and typed fields are never changed. */
+  items_mode?: "typed"; items_of?: string; items_about?: string; text_only?: boolean;
   entity?: string | null;
 }
 export interface Understanding {
@@ -230,6 +238,7 @@ export const DEFAULT_PER_PARENT = 20;
 export const MAX_STEP_ITEMS = 50_000;
 /** Real calls one step may make while planning (options and their further input sets). */
 export const MAX_PROBES_PER_STEP = 6;
+const MAX_ITEM_JUDGE_ROWS = 100;
 /** What one page is assumed to give beyond what the probe showed, for the price: further input sets repeat some items (removed as duplicates). Defined once in src/lib/agentMission/variantOverlap.ts (the /services page price reads the same number). */
 import { VARIANT_OVERLAP_FACTOR } from "../../../src/lib/agentMission/variantOverlap";
 export { VARIANT_OVERLAP_FACTOR };
@@ -1136,20 +1145,24 @@ export async function judgeSampleRows(
   isTimelineScan: boolean,
   log?: (line: string) => void,
   pageLabel = "sample",
+  typed?: { about: string; itemsOf: string; textColumns: string[] },
 ): Promise<number[] | null> {
   const batch = isTimelineScan ? rows.slice(0, 20) : rows.slice(0, 10);
   if (batch.length === 0) return [];
-  const constraintCriterion = [
+  const constraintCriterion = (typed ? [
+    `Items of: «${typed.itemsOf}» (every row is already an item of it; never reject a row for not naming it; judge only the topic)`,
+    `Topic: «${typed.about}»`,
+  ] : [
     step.source?.value ? `Source/Account: ${step.source.value}` : null,
     step.country ? `Country: ${step.country}` : null,
     `Topic: «${step.topic}»`,
     u.understanding_ar ? `Brief: ${u.understanding_ar}` : null,
-  ].filter(Boolean).join(", ");
+  ]).filter(Boolean).join(", ");
   const requestText = said.join(" — ") || u.understanding_ar || String(step.topic ?? "");
   const userPrompt = `${reviewPrompt({
     requestText,
     subject: constraintCriterion,
-    rows: batch.map((r) => ({ text: formatJudgeRowText(r) })),
+    rows: batch.map((r) => ({ text: typed ? formatJudgeRowText(r, typed.textColumns) : formatJudgeRowText(r) })),
   })}\n\nReturn the 0-based indices (0 to ${batch.length - 1}) of the rows that qualify (verdict 1). If none qualify, return an empty array.`;
   const schema = {
     type: "object",
@@ -1844,6 +1857,35 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   for (const step of loopSteps) {
     const parent = step.parent ? built.get(step.parent) ?? null : null;
     if (step.parent && !parent) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR }); continue; }
+    // DT-20261213-reviews-few P0-1: the items of ONE found thing. The customer's conditions are read as typed ones and trusted only when checkItemConditions proves them; else today's path. Nothing of the step is overwritten.
+    let restoredTyped: PriorScoutStepSnapshot | null = null;
+    if (parent?.lookup) {
+      const thing = String(parent.step.topic ?? parent.step.source?.value ?? "").trim();
+      // B1 + F2: «take what exists» (a button answer) keeps the conditions the first turn proved, for the SAME bound source only: the id of the picked source row, never the model's wording of the thing
+      const boundNow = parent.sampleRows[0] ? String(deriveItemId(parent.sampleRows[0]) ?? "").trim() : "";
+      const typedOffers = u.accepts_available ? (input.priorScout ?? []).filter((sn) => sn.stepKey === step.key && sn.platform === step.platform && sn.itemsMode === "typed") : [];
+      const prior = typedOffers.find((sn) => boundNow !== "" && sn.boundParent === boundNow);
+      // a typed offer exists for this step but not for this source (another listing with the same name, an old snapshot with no binding): the paid stage is withheld, never read from the words again, never the legacy path
+      if (typedOffers.length > 0 && !prior) {
+        deps.log?.(`llm_planner_item_conditions ${step.key} offer_not_bound`);
+        unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR });
+        continue;
+      }
+      if (prior) {
+        restoredTyped = prior;
+        step.items_mode = "typed"; step.items_of = thing;
+        if (prior.itemsAbout) step.items_about = prior.itemsAbout; else delete step.items_about;
+        if (prior.textOnly) step.text_only = true; else delete step.text_only;
+        deps.log?.(`llm_planner_item_conditions ${step.key} restored about=${prior.itemsAbout ? 1 : 0} text_only=${prior.textOnly === true}`);
+      } else {
+        const conds = await itemConditionsOf(thing, said, { order: step.order != null, count: step.count.total !== null || step.count.per_parent !== null, period: step.period != null, language: step.language != null }, (sys, usr, t, m) => ask(sys, usr, t as never, m), deps.log);
+        if (conds) {
+          step.items_mode = "typed"; step.items_of = thing;
+          if (conds.about.length > 0) step.items_about = conds.about.join(" و "); else delete step.items_about;
+          if (conds.textOnly) step.text_only = true; else delete step.text_only;
+        }
+      }
+    }
     if (u.accepts_available && !step.parent && input.priorScout && input.priorScout.length > 0) {
       // r11 fix: match on structure only — platform, normalised source, and stepKey/capability/single-step.
       // Do NOT compare topic text: the model may rephrase the topic between turns (live msn_c41586cf).
@@ -1896,7 +1938,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (restoredEvidence) {
           restoredStep.sampleExamined = restoredEvidence.examined;
           restoredStep.sampleMatching = restoredEvidence.matching;
-          noteOffSubject(u, restoredEvidence);
+          if (!(step.items_mode === "typed" && !step.items_about)) noteOffSubject(u, restoredEvidence);
         }
         built.set(step.key, restoredStep);
         findings.push({
@@ -1933,6 +1975,12 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // (a tool that answered empty on its searches is evidence even when another option of the step failed to answer at all: live 16 Nov, the second option was refused)
     if (!got && !step.parent && trace.empties > 0 && !trace.uncertain) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: trace.empties });
     if (!got) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    // F2: the offer's recipe is the tool that read it; another tool now means the sealed ids and the proved body do not belong to what was read: withheld
+    if (restoredTyped?.boundEndpoint && restoredTyped.boundEndpoint !== got.option.endpoint.id) {
+      deps.log?.(`llm_planner_item_conditions ${step.key} offer_recipe_changed`);
+      unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR });
+      continue;
+    }
     const mapAnswer = await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got.option.endpoint, got.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
     const modelMap = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
     // the source answered, but nothing usable came back for a top-level step (a named account that does not exist answers with a stray item): for the customer that is «nothing found», so they are asked, not told «unreadable»
@@ -1946,20 +1994,43 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const mapCode = cardMapCode(card);
     const sampleRows = runMap(mapCode, got.page);
     if (sampleRows.length === 0) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
+    // P0-2 / B2: a typed step that needs a written body trusts the `text` column only when the MODEL mapped it, no other column, extra or carried field reads the same path (checked on the RAW map, before the code's own clean-up), and the model confirms the column holds the AUTHOR's words (an owner's reply never counts)
+    if (step.items_mode === "typed" && (step.items_about || step.text_only)) {
+      const tp = map.fields[WRITTEN_BODY_KEY];
+      // the RAW answer of the model, before checkFieldMap/enrichedMap/withoutTwinPaths can remove a twin path
+      const rawAns = (mapAnswer && typeof mapAnswer === "object" ? mapAnswer : {}) as { fields?: Record<string, unknown>; extra?: Array<{ path?: unknown }> };
+      const asPath = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : null);
+      const rawText = asPath(rawAns.fields?.[WRITTEN_BODY_KEY]);
+      const unique = Boolean(tp && rawText && samePath(rawText, tp)
+        && !Object.entries(rawAns.fields ?? {}).some(([k, pth]) => k !== WRITTEN_BODY_KEY && (asPath(pth) ? samePath(asPath(pth)!, tp) : false))
+        && !(Array.isArray(rawAns.extra) ? rawAns.extra : []).some((e) => { const q = asPath(e?.path); return q ? samePath(q, tp) : false; })
+        && !Object.values(carry).some((pth) => samePath(pth, tp)));
+      // F3: the schema of the tool that read the rows must document the path read as the review body (trusted evidence); the model's check can only veto it
+      const schemaBody = trustedBodyPath(got.option.endpoint.item_fields);
+      const proven = unique && Boolean(rawText && schemaBody && samePath(rawText, schemaBody)) && await bodyProvenBy(sampleRows.filter(hasWrittenBody).map((r) => String((r as Record<string, unknown>)[WRITTEN_BODY_KEY])), (sys, usr, t, m) => ask(sys, usr, t as never, m), deps.log);
+      if (!proven) {
+        deps.log?.(`llm_planner_item_conditions ${step.key} body_not_proven`);
+        if (step.text_only || restoredTyped) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR }); continue; }
+        leaveTyped(step, "body_not_proven", deps.log);
+      }
+    }
     const sample = pageSample(sampleRows, got.checkedParams, got.chargedUsd);
     const variantSamples = new Map<Record<string, unknown>, PageSample>();
     const builtColumns: PlanColumn[] = [...COLUMN_ORDER.filter((k) => map.fields[k] || (k === "link" && map.linkTemplate)).map((k) => ({ key: k, title_ar: COLUMN_TITLES[k] })), ...map.extra.map((e) => ({ key: e.key, title_ar: e.title_ar }))];
     // a LIST OF PLACES reads «الاسم» and the customer's order; the reviews, posts or photos of a place keep today's columns (placeColumns.ts proves the rows are places)
     const columns: PlanColumn[] = placeStageColumnsOf({ endpointId: got.option.endpoint.id, capability: capabilityOf(got.option.endpoint), columns: builtColumns, classOfKey: placeClassOfKey(map.extra, sampleRows as Array<Record<string, unknown>>), textSamples: sampleRows.map((r) => String((r as Record<string, unknown>).text ?? "")) });
     step.title_ar = customerSafe(step.title_ar, 60, said) ?? "العناصر";
+    // DT-20261213-reviews-few (lookup repair, every path): the named thing is picked FIRST. A clear pick means no other provider, no web fallback and no next page is searched for this step. No pick (-1) keeps today's re-search and question.
+    const lookupPick = isLookupStep(step, u.steps) ? await pickNamedItem(step, sampleRows, ask, (input.exchanges ?? []).map((e) => e.answer)) : null;
+    const clearPick = lookupPick !== null && lookupPick >= 0;
     // ASKED FOR 400, GET 400: a topic search also proves the model's next tool (another provider's index gives other items); execution reads it after the first tool's input sets run out
     let second: BuiltStep["second"];
     const alternates: NonNullable<BuiltStep["alternates"]> = [];
     const secondRows: Array<Record<string, unknown>> = [];
     let secondMore = false;
     const configuredChild = Boolean(parent && missionPageOf(got.option.endpoint.id));
-    const canTryChildAlternate = configuredChild && (parent?.lookup || step.count.per_parent !== null);
-    const nextCandidates = (canTryChildAlternate || (!step.parent && step.topic))
+    const canTryChildAlternate = configuredChild && (parent?.lookup || step.count.per_parent !== null) && step.items_mode !== "typed";
+    const nextCandidates = (!clearPick && (canTryChildAlternate || (!step.parent && step.topic)))
       ? options.filter((o) => o.endpoint.id !== got.option.endpoint.id && Boolean(o.parent) === Boolean(parent)
         && (configuredChild
           ? (o.endpoint.capability === step.capability && parent?.sampleRows.some((row) => filled(row[o.parent!.from])))
@@ -2015,7 +2086,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const webRows: Array<Record<string, unknown>> = [];
     const phrases = [...new Set([step.topic, ...(Array.isArray(step.search_terms) ? step.search_terms : [])].map((t) => String(t ?? "").trim()).filter((t) => t.length >= 2))].slice(0, 5);
     let triedFirstWeb = false;
-    const webEligible = !step.parent && Boolean(step.topic) && /(^|\.)(search|serp|news|articles?)(\.|$)/.test(String(step.capability ?? "")) && !got.hasMore && sampleRows.length + secondRows.length < (step.count.total ?? DEFAULT_COUNT) && phrases.length > 0;
+    const webEligible = !clearPick && !step.parent && Boolean(step.topic) && /(^|\.)(search|serp|news|articles?)(\.|$)/.test(String(step.capability ?? "")) && !got.hasMore && sampleRows.length + secondRows.length < (step.count.total ?? DEFAULT_COUNT) && phrases.length > 0;
     const searchOrNews = /(^|\.)(search|news)(\.|$)/.test(String(step.capability ?? ""));
     const webTool = deps.webTools?.[0];
     const usedWeb = [got.option.endpoint.id, second?.option.endpoint.id].some((id) => (deps.webTools ?? []).some((w) => w.id === id));
@@ -2062,7 +2133,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // A LOOKUP STEP (the one named app, place or product the customer's items belong to): the search's FIRST result is not the thing (live, 16 Nov 2026: Google Play's search for «InstaPay» answered Fawry first, and 100 Fawry
     // reviews were delivered as InstaPay's). The model picks the result that IS the named thing; none of them: the customer is asked for its link, nothing is planned on a guess.
     if (isLookupStep(step, u.steps)) {
-      const at = await pickNamedItem(step, sampleRows, ask, (input.exchanges ?? []).map((e) => e.answer));
+      const at = lookupPick!;
       deps.log?.(`llm_planner_lookup ${step.key} picked=${at}`);
       if (at < 0) return { kind: "question", question_ar: `بحثنا في ${platformAr(step.platform, step.capability, said)} عن الذي ذكرته بالاسم ولم نجده بين النتائج بشكل مؤكد. ممكن ترسل رابطه أو اسمه كما يظهر هناك بالضبط؟`, options_ar: [ANY_RESULT_OPTION_AR], understanding: u, costUsd: cost.usd };
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
@@ -2079,11 +2150,69 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     let judgeAffirmative = false;
     let judgedRows = 0;
     let judgedMatches = 0;
+    let typedObserved = 0; let typedComplete = false; let typedFailed = false; let offerLost = false;
     const allExaminedRows: Array<Record<string, unknown>> = [...sampleRows];
     const examinedKeys = new Set<string>(sampleRows.map(rowKeyOf));
     const stepAcceptedIds = new Set<string>();
 
-    if (step.topic && sampleRows.length > 0) {
+    if (step.items_mode === "typed") {
+      // P0-2/P0-3: every count is of UNIQUE item ids (deriveItemId) among the rows READ on this page (allExaminedRows); eligible = written (hasWrittenBody) when a subject or written-only was asked
+      const readIds = new Set<string>();
+      const eligible: Array<Record<string, unknown>> = [];
+      const needsBody = Boolean(step.items_about || step.text_only);
+      for (const r of allExaminedRows) {
+        const id = deriveItemId(r);
+        if (!id || readIds.has(id)) continue;
+        readIds.add(id);
+        if (!needsBody || hasWrittenBody(r)) eligible.push(r);
+      }
+      if (restoredTyped) {
+        // B1 + F1: «take what exists» → ONLY the sealed accepted ids can be admitted, the subject judge of the first turn is never asked again, and a new page may only re-verify that subset
+        const was = new Set(restoredTyped.acceptedIds);
+        for (const r of eligible) { const id = deriveItemId(r); if (id && was.has(id)) stepAcceptedIds.add(id); }
+        typedComplete = true;
+        typedObserved = stepAcceptedIds.size;
+        if (stepAcceptedIds.size < restoredTyped.found || stepAcceptedIds.size === 0) offerLost = true;
+        if (step.items_about) {
+          judgedRows = readIds.size > 0 ? Math.min(restoredTyped.sampleExamined ?? readIds.size, 10000) : 0;
+          judgedMatches = Math.min(judgedRows, stepAcceptedIds.size);
+        } else if (step.text_only) {
+          if (eligible.length > 0 || !got.hasMore) { judgedRows = Math.min(10000, readIds.size); judgedMatches = Math.min(judgedRows, stepAcceptedIds.size); }
+        }
+      } else if (step.items_about) {
+        const want = step.count.total ?? DEFAULT_COUNT;
+        let at = 0;
+        while (at < eligible.length && at < MAX_ITEM_JUDGE_ROWS && stepAcceptedIds.size < want) {
+          const part = eligible.slice(at, at + 10);
+          const m = await judgeSampleRows(part, step, u, said, ask, false, deps.log, "items", { about: step.items_about, itemsOf: step.items_of ?? "", textColumns: [WRITTEN_BODY_KEY] });
+          if (m === null) { typedFailed = true; nonTimelineFirstJudgeFailed = true; deps.log?.(`llm_planner_judge_sample ${step.key} absent_or_failed`); break; }
+          at += part.length;
+          for (const i of m) { const id = part[i] ? deriveItemId(part[i]!) : ""; if (id) stepAcceptedIds.add(id); }
+        }
+        typedComplete = !typedFailed && at >= eligible.length;
+        if (!typedFailed && at > 0 && (stepAcceptedIds.size > 0 || !got.hasMore)) { judgedRows = at; judgedMatches = stepAcceptedIds.size; }
+        typedObserved = stepAcceptedIds.size;
+      } else {
+        if (step.text_only) {
+          for (const r of eligible) stepAcceptedIds.add(deriveItemId(r)!);
+          if (eligible.length > 0 || !got.hasMore) { judgedRows = Math.min(10000, readIds.size); judgedMatches = Math.min(judgedRows, eligible.length); }
+        }
+        typedComplete = true;
+        typedObserved = eligible.length;
+      }
+      if (needsBody && !typedFailed) sampleRows.splice(0, sampleRows.length, ...eligible.filter((r) => stepAcceptedIds.has(deriveItemId(r)!)));
+      // B1: the customer took what exists → the card never prices more than the observed written items
+      if (restoredTyped) {
+        // F1: an accepted offer never prices more than it showed, on a terminal page or an open one
+        step.count.total = Math.min(step.count.total ?? DEFAULT_COUNT, restoredTyped.found, typedObserved);
+        if (offerLost) {
+          deps.log?.(`llm_planner_item_conditions ${step.key} offer_subset_lost sealed=${restoredTyped.found} read=${typedObserved}`);
+          built.delete(step.key);
+          unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR });
+          continue;
+        }
+      } else if (u.accepts_available && typedComplete && !typedFailed && !got.hasMore && typedObserved > 0) step.count.total = Math.min(step.count.total ?? DEFAULT_COUNT, typedObserved);
+    } else if (step.topic && sampleRows.length > 0 && lookupPick === null) {
       const sampleBatchCount = Math.min(sampleRows.length, 10);
       const matches = await judgeSampleRows(sampleRows, step, u, said, ask, isTimelineScan, deps.log, "sample");
       if (matches !== null) {
@@ -2154,7 +2283,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       timeWindow.startUtc = new Date(step.period.from).toISOString();
     }
 
-    const shouldProbeCursor = isTimelineScan
+    const shouldProbeCursor = clearPick ? false : isTimelineScan
       ? (judgeAffirmative
           ? (got.hasMore && (got.nextCursor || cursorKey) && !step.parent)
           : (got.hasMore && (got.nextCursor || cursorKey) && !step.parent && (!topicMatchedInSample || sampleRows.length < thinThreshold)))
@@ -2458,7 +2587,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (builtStepAfterScan && !isTimelineScan && judgedRows > 0) {
       builtStepAfterScan.sampleExamined = judgedRows;
       builtStepAfterScan.sampleMatching = judgedMatches;
-      noteOffSubject(u, judgedEvidenceOf(builtStepAfterScan));
+      if (!(step.items_mode === "typed" && !step.items_about)) noteOffSubject(u, judgedEvidenceOf(builtStepAfterScan));
     }
 
     if (isTimelineScan && judgeAffirmative) {
@@ -2504,8 +2633,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         probedWebRows: probedWebCount,
       });
     } else {
-      if (step.parent && built.get(step.parent)?.lookup && step.count.total !== null && input.scoutAllowed !== false && !got.hasMore && webFallbacks.length === 0) {
-        const found = new Set(sampleRows.map(rowKeyOf)).size;
+      if (step.parent && built.get(step.parent)?.lookup && step.count.total !== null && input.scoutAllowed !== false && !got.hasMore && webFallbacks.length === 0 && (step.items_mode !== "typed" || (typedComplete && !typedFailed))) {
+        // P0-3: typed items → the OBSERVED unique eligible count, never a projection; null path → today's count, unchanged
+        const found = step.items_mode === "typed" ? typedObserved : new Set(sampleRows.map(rowKeyOf)).size;
         deps.log?.(`llm_planner_scout ${step.key} found=${found} requested=${step.count.total} exhausted=${found < step.count.total} sets=1 (one found item)`);
         findings.push({
           step,
@@ -2653,6 +2783,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           ...(() => { const ev = judgedEvidenceOf(b); return ev ? { sampleExamined: ev.examined, sampleMatching: ev.matching } : {}; })(),
           stopReason: f.stopReason ?? null,
           relatedAccounts: [...(f.relatedAccounts ?? b.observedRelatedAccounts ?? [])],
+          ...(f.step.items_mode === "typed" ? { itemsMode: "typed" as const, itemsOf: f.step.items_of ?? "", ...(f.step.items_about ? { itemsAbout: f.step.items_about } : {}), ...(f.step.text_only ? { textOnly: true } : {}), ...(() => { const pr = f.step.parent ? built.get(f.step.parent) : undefined; const id = pr?.lookup && pr.sampleRows[0] ? String(deriveItemId(pr.sampleRows[0]) ?? "").trim() : ""; return id ? { boundParent: id, boundEndpoint: b.option.endpoint.id } : {}; })() } : {}),
         }];
       });
       return { kind: "question", question_ar: q.question_ar, options_ar: q.options_ar, understanding: u, costUsd: cost.usd, scout: true, scoutSnapshot };
@@ -3768,6 +3899,11 @@ export function isLookupStep(step: UnderstoodStep, steps: ReadonlyArray<Understo
 
 const PICK_TOOL = { name: "pick_item", description: "Which result is the named thing.", schema: { type: "object", properties: { index: { type: "integer", description: "the position (0-based) of the result that IS the named thing, -1 when none is" }, why: { type: "string" } }, required: ["index"] } as Record<string, unknown> };
 /** The position of the result that IS the thing the customer named (not a similar or competing one), or -1. One small model call; with one result that the model cannot confirm, -1 too. */
+function leaveTyped(step: UnderstoodStep, why: string, log?: (line: string) => void): void {
+  if (step.items_mode !== "typed") return;
+  delete step.items_mode; delete step.items_of; delete step.items_about; delete step.text_only;
+  log?.(`llm_planner_item_conditions ${step.key} legacy why=${why}`);
+}
 export async function pickNamedItem(step: UnderstoodStep, rows: ReadonlyArray<Record<string, unknown>>, ask: (system: string, user: string, tool: typeof PICK_TOOL, maxTokens: number) => Promise<unknown | null>, answers: ReadonlyArray<string> = []): Promise<number> {
   if (rows.length === 0) return -1;
   // THE CUSTOMER PRESSED «any result is fine»: the first result of the search on the topic, with no model call
@@ -4085,7 +4221,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
     const quoteFloor = stageQuoteFloorOf(b, catalog);
     const textCols = b.columns.filter((c) => ["text", "title", "content", "body", "full_text"].includes(c.key)).map((c) => c.key);
-    const askTopic = s.topic ? {
+    const askTopic = s.items_mode !== "typed" && s.topic ? {
       topic: { text: s.topic, relation: "about" as const, alternatives: s.search_terms },
       source: s.source ? { kind: s.source.kind as any, text: s.source.value } : undefined,
       country: s.country ?? undefined,
@@ -4099,7 +4235,12 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       brief: u.understanding_ar ?? "",
     };
     const textColumnsForRelevance = isFundedCategoricalCheckedStage(b) ? textCols : (textCols.length > 0 ? textCols : ["text"]);
-    const baseRelevance = askTopic ? (researchRelevanceOf(askTopic, textColumnsForRelevance, criterionObj) ?? undefined) : undefined;
+    // P0-2: the typed subject's check is built HERE, explicitly (not via researchRelevanceOf, which refills brief/entity and takes the old search terms): body column only, items_of, no brief
+    const typedRelevance = s.items_mode === "typed" && s.items_about ? {
+      subject_ar: `محتوى يتحدث فعلًا عن: ${s.items_about}`, terms: [s.items_about], text_columns: [WRITTEN_BODY_KEY], min_own_words: 0, review: true, judge: "model" as const,
+      criterion: { entity: "", country: "", topic: s.items_about, items_of: s.items_of ?? "" },
+    } : undefined;
+    const baseRelevance = typedRelevance ?? (askTopic ? (researchRelevanceOf(askTopic, textColumnsForRelevance, criterionObj) ?? undefined) : undefined);
     const relevance = baseRelevance
       ? {
           ...baseRelevance,
@@ -4135,6 +4276,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(quoteFloor ? { quote_floor: quoteFloor } : {}),
       ...judgedYieldFieldsOf(b),
       ...(relevance ? { relevance } : {}),
+      ...(s.items_mode === "typed" && s.text_only ? { text_required: true as const } : {}),
       ...(listed?.stageKey === s.key ? { listed_rate: listed.rate } : {}),
       ...(funding ? { execution_funding: funding } : {}),
       ...(freeOptionIds.length > 0 ? { free_option_ids: freeOptionIds } : {}),
@@ -4205,6 +4347,10 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   const reasons = new Set(stages.map((st) => st.paid_reason).filter((r): r is NonNullable<PricedStage["paid_reason"]> => r !== undefined));
   if (reasons.has("cost_unproven") && !notes.includes(FREE_ROUTE_COST_UNPROVEN_AR)) notes.push(FREE_ROUTE_COST_UNPROVEN_AR);
   if (reasons.has("free_empty") && !notes.includes(FREE_ROUTE_EMPTY_AR)) notes.push(FREE_ROUTE_EMPTY_AR);
+  // DT-20261213-reviews-few: say what the file holds about star-only ratings (typed items only)
+  const typedUsed = used.filter((b) => b.step.deliver && b.step.items_mode === "typed");
+  if (typedUsed.some((b) => b.step.text_only) && !notes.includes(WRITTEN_ONLY_NOTE_AR)) notes.push(WRITTEN_ONLY_NOTE_AR);
+  if (typedUsed.some((b) => !b.step.text_only && !b.step.items_about && b.sampleRows.some((r) => !hasWrittenBody(r))) && !notes.includes(RATINGS_INCLUDED_NOTE_AR)) notes.push(RATINGS_INCLUDED_NOTE_AR);
   const gapBox = { notes_ar: notes };
   applyGapNotes(gapBox, allGaps);
   if (gapBox.notes_ar !== notes) {

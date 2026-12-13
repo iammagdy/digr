@@ -1,0 +1,318 @@
+{
+ "result": {
+  "kind": "plan",
+  "plan": {
+   "summary_ar": "تقييمات مطعم ماما نورة في الرياض على خرائط جوجل. العدد المخطط: التقييمات: ٢٠.",
+   "notes_ar": [
+    "نجمع بالعدد الذي طلبته من المصدر صفحةً بعد صفحة حتى نصل إليه أو ينتهي ما يعرضه المصدر، ونحذف المكرر فقط. لا تدفع إلا مقابل ما يُسلَّم."
+   ],
+   "assumptions_ar": [
+    "ما قدرناش نراجع عينة النتائج دي قبل عرض الخطة؛ لو نفّذت الطلب هنفحص النتائج ونسلّم المطابق لموضوعك فقط، وتقدر تراجع العينة أو تعدّل الطلب قبل ما توافق."
+   ],
+   "stages": [
+    {
+     "key": "reviews",
+     "title_ar": "التقييمات",
+     "endpoint_id": "anyapi.google.maps.reviews",
+     "capability": "google.maps.reviews",
+     "expected_rows": 20,
+     "planned_rows": 20,
+     "parent_key": null,
+     "deliver": true,
+     "columns": [
+      {
+       "key": "text",
+       "title_ar": "النص"
+      },
+      {
+       "key": "author",
+       "title_ar": "الاسم"
+      },
+      {
+       "key": "posted_at",
+       "title_ar": "تاريخ النشر"
+      },
+      {
+       "key": "link",
+       "title_ar": "الرابط"
+      }
+     ],
+     "sample_rows": [
+      {
+       "id": "rv1",
+       "text": "",
+       "author": "u20",
+       "posted_at": "2026-12-12T23:49:21.000Z",
+       "link": "https://example.invalid/rv1",
+       "c_reviewId": "rv1",
+       "c_url": "https://example.invalid/rv1",
+       "c_placeId": "ChIJDe8DD0QdLz4RB6Bw0Hqr3OM",
+       "c_authorUrl": "https://example.invalid/rv1",
+       "c_reviewerId": "r1"
+      },
+      {
+       "id": "rv2",
+       "text": "الخدمة كانت سريعة والموظفون لطيفون جدا",
+       "author": "u21",
+       "posted_at": "2026-12-12T23:36:39.000Z",
+       "link": "https://example.invalid/rv2",
+       "c_reviewId": "rv2",
+       "c_url": "https://example.invalid/rv2",
+       "c_placeId": "ChIJDe8DD0QdLz4RB6Bw0Hqr3OM",
+       "c_authorUrl": "https://example.invalid/rv2",
+       "c_reviewerId": "r2"
+      },
+      {
+       "id": "rv3",
+       "text": "",
+       "author": "u22",
+       "posted_at": "2026-12-12T22:36:01.000Z",
+       "link": "https://example.invalid/rv3",
+       "c_reviewId": "rv3",
+       "c_url": "https://example.invalid/rv3",
+       "c_placeId": "ChIJDe8DD0QdLz4RB6Bw0Hqr3OM",
+       "c_authorUrl": "https://example.invalid/rv3",
+       "c_reviewerId": "r3"
+      }
+     ],
+     "measured_by": [
+      "call_2"
+     ],
+     "measured_from_calls": [
+      "call_2"
+     ],
+     "measured_cost_per_row_usd": 0.00004550000000000001,
+     "yield_share": 1,
+     "review_share": 0,
+     "relevance": {
+      "subject_ar": "محتوى يتحدث فعلًا عن: تقييمات مطعم ماما نورة",
+      "terms": [
+       "تقييمات مطعم ماما نورة"
+      ],
+      "text_columns": [
+       "text"
+      ],
+      "min_own_words": 0,
+      "review": true,
+      "judge": "model",
+      "criterion": {
+       "entity": "",
+       "country": "",
+       "topic": "تقييمات مطعم ماما نورة",
+       "brief": "تقييمات مطعم ماما نورة في الرياض على خرائط جوجل."
+      }
+     },
+     "carry_keys": [
+      "c_reviewId",
+      "c_url",
+      "c_placeId",
+      "c_authorUrl",
+      "c_reviewerId"
+     ],
+     "engine": {
+      "endpoint_id": "anyapi.google.maps.reviews",
+      "params": {
+       "placeId": "ChIJDe8DD0QdLz4RB6Bw0Hqr3OM"
+      },
+      "cursor_param": "limit",
+      "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"reviewId\"],\"text\":[\"text\"],\"author\":[\"author\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"c_reviewId\":[\"reviewId\"],\"c_url\":[\"url\"],\"c_placeId\":[\"placeId\"],\"c_authorUrl\":[\"authorUrl\"],\"c_reviewerId\":[\"reviewerId\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+      "map_file_id": "page",
+      "mapped_keys": [
+       "id",
+       "text",
+       "author",
+       "posted_at",
+       "link",
+       "c_reviewId",
+       "c_url",
+       "c_placeId",
+       "c_authorUrl",
+       "c_reviewerId"
+      ],
+      "parent_binding": null,
+      "built_by": "code"
+     }
+    }
+   ],
+   "price": {
+    "rule": 2,
+    "pricedUnder": 5,
+    "totalCostUsd": 0.0009100000000000002,
+    "providerCostUsd": 0.0009100000000000002,
+    "modelCostUsd": 0.013000000000000001,
+    "deliveredRows": 20,
+    "costPerFinalRowUsd": 0.0006955000000000002,
+    "ruleUnitPoints": 3.82525,
+    "unitPricePoints": 3.82525,
+    "reservePoints": 88,
+    "maxChargePoints": 77,
+    "minChargePoints": 0,
+    "minApplied": false,
+    "settings": {
+     "markup": 10,
+     "minChargePoints": 0
+    },
+    "overCap": false,
+    "freeSourceUnitPoints": 5.5,
+    "reviewBudgetUsd": 0.028000000000000004
+   },
+   "compiled": {
+    "by": "compiler",
+    "platform": "google",
+    "platform_ar": "خرائط جوجل",
+    "promises": {
+     "reviews": {
+      "type": "exact",
+      "n": 20
+     }
+    },
+    "conditions": {
+     "named": false,
+     "topic": false,
+     "period": false,
+     "language": false,
+     "country": false,
+     "replies": false,
+     "reposts": false
+    },
+    "constraints": {
+     "reviews": []
+    },
+    "llm": {
+     "understanding_ar": "تقييمات مطعم ماما نورة في الرياض على خرائط جوجل.",
+     "request_parts_ar": [
+      "خرائط جوجل"
+     ],
+     "steps": [
+      {
+       "key": "find_place",
+       "platform": "google",
+       "capability": "google.serp.maps",
+       "source": {
+        "kind": "name",
+        "value": "ماما نورة"
+       },
+       "topic": null,
+       "period": null,
+       "terms": [
+        "ماما نورة"
+       ],
+       "language": null,
+       "country": null,
+       "exclude": []
+      },
+      {
+       "key": "reviews",
+       "platform": "google",
+       "capability": "google.maps.reviews",
+       "source": null,
+       "topic": "تقييمات مطعم ماما نورة",
+       "period": null,
+       "terms": [],
+       "language": null,
+       "country": null,
+       "exclude": []
+      }
+     ]
+    }
+   }
+  },
+  "understanding": {
+   "decision": "plan",
+   "understanding_ar": "تقييمات مطعم ماما نورة في الرياض على خرائط جوجل.",
+   "assumptions_ar": [
+    "ما قدرناش نراجع عينة النتائج دي قبل عرض الخطة؛ لو نفّذت الطلب هنفحص النتائج ونسلّم المطابق لموضوعك فقط، وتقدر تراجع العينة أو تعدّل الطلب قبل ما توافق."
+   ],
+   "no_repeat": false,
+   "company_ask": {
+    "value": 0,
+    "quote": "",
+    "size_text": ""
+   },
+   "modelAssumptionsN": 0,
+   "steps": [
+    {
+     "key": "find_place",
+     "title_ar": "المطعم",
+     "platform": "google",
+     "capability": "google.serp.maps",
+     "parent": null,
+     "deliver": false,
+     "count": {
+      "total": 1,
+      "per_parent": null,
+      "all": false
+     },
+     "source": {
+      "kind": "name",
+      "value": "ماما نورة"
+     },
+     "topic": null,
+     "search_terms": [
+      "ماما نورة"
+     ],
+     "period": null,
+     "language": null,
+     "country": null,
+     "order": null,
+     "fields_wanted": []
+    },
+    {
+     "key": "reviews",
+     "title_ar": "التقييمات",
+     "platform": "google",
+     "capability": "google.maps.reviews",
+     "parent": "find_place",
+     "deliver": true,
+     "count": {
+      "total": 20,
+      "per_parent": null,
+      "all": false
+     },
+     "source": null,
+     "topic": "تقييمات مطعم ماما نورة",
+     "search_terms": [],
+     "period": null,
+     "language": null,
+     "country": null,
+     "order": "newest",
+     "fields_wanted": []
+    }
+   ]
+  }
+ },
+ "calls": [
+  {
+   "tool": "request_plan",
+   "user": "Today (Cairo): 2026-12-13\n\nThe customer's own messages for this request, oldest first (authoritative):\n1. هاتلي تقييمات مطعم ماما نورة بالرياض"
+  },
+  {
+   "tool": "tool_choice",
+   "user": "Today (Cairo): 2026-12-13\n\nThe step:\n{\"key\":\"find_place\",\"title_ar\":\"المطعم\",\"platform\":\"google\",\"capability\":\"google.serp.maps\",\"parent\":null,\"deliver\":false,\"count\":{\"total\":1,\"per_parent\":null,\"all\":false},\"source\":{\"kind\":\"name\",\"value\":\"ماما نورة\"},\"topic\":null,\"search_terms\":[\"ماما نورة\"],\"period\":null,\"language\":null,\"country\":null,\"order\":null,\"fields_wanted\":[]}\n\nCandidate tools:\n[{\"id\":\"dataforseo.x.serp-google-maps-live-advanced\",\"capability\":\"google.serp.maps\",\"what\":\"Live Google Maps SERP provides real-time data on top 100 search engine results for the specified keyword, search engine, and location.\",\"inputs\":[{\"name\":\"keyword\",\"type\":\"string\",\"required\":false,\"example\":\"albert einstein\",\"note\":\"<p><em>keyword</em><p><strong>required field</strong><p>you can specify <strong>up to 700 characters</strong> in the <code>keyword</code> field<p>all %## will be decoded (plus character '+' will be decoded to a space character)<p>if you need to use the \\\"%\\\" character for your <code>keyword</code>, pl\"},{\"name\":\"location_code\",\"type\":\"integer\",\"required\":false,\"example\":2840,\"note\":\"search engine location code. Required field if you don't specify location_coordinate; 2840 = United States. Use location_code or location_coordinate; Live Maps rejects location_name with 40501 Invalid Field even though vendor docs list it.\"},{\"name\":\"language_code\",\"type\":\"string\",\"required\":false,\"example\":\"en\",\"note\":\"<p><em>search engine language code</em><p><strong>required field if you don't specify</strong> <code>language_name</code><p><strong>if you use this field, you don't need to specify <code>language_name</code></strong><p>you can receive the list of available languages of the search engine with their <\"},{\"name\":\"depth\",\"type\":\"integer\",\"required\":false,\"note\":\"<p><em>parsing depth</em><p>optional field<p>number of results in SERP<p>default value: <code>100</code><p>max value: <code>700</code></p><br><strong>Your account will be billed per each SERP containing up to 100 results;</strong><p>Setting depth above 100 may result in additional charges <a href=\\\"h\"},{\"name\":\"device\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>device type</em><p>optional field<p>return results for a specific device type<p>can take the values:<code>desktop</code>, <code>mobile</code><p>default value: <code>desktop</code><p><strong>note:</strong> for <code>mobile</code> device, only 20 results are returned for every SERP</p>\"},{\"name\":\"language_name\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>full name of search engine language</em><p><strong>required field if you don't specify</strong> <code>language_code</code><p><strong>if you use this field, you don't need to specify <code>language_code</code></strong><p>you can receive the list of available languages of the search engine with\"},{\"name\":\"os\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>device operating system</em><p>optional field<p>if you specify <code>desktop</code> in the <code>device</code> field, choose from the following values: <code>windows</code>, <code>macos</code><p>default value: <code>windows</code><p>if you specify <code>mobile</code> in the <code>device</code\"},{\"name\":\"tag\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>user-defined task identifier</em><p>optional field<p><em>the character limit is 255</em><p>you can use this parameter to identify the task and match it with the result<p>you will find the specified <code>tag</code> value in the <code>data</code> object of the response</p>\"},{\"name\":\"max_crawl_pages\",\"type\":\"integer\",\"required\":false,\"note\":\"<p><em>page crawl limit</em><p>optional field<p>number of search results pages to crawl<p>max value: <code>100</code><p><strong>Note:</strong> the <code>max_crawl_pages</code> and <code>depth</code> parameters complement each other;<p>learn more at <a href=\\\"https://dataforseo.com/help-center/what-is\"},{\"name\":\"url\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>direct URL of the search query</em><p>optional field<p>you can specify a direct URL and we will sort it out to the necessary fields. Note that this method is the most difficult for our API to process and also requires you to specify the exact language and location in the URL. In most cases, w\"},{\"name\":\"location_coordinate\",\"type\":\"string\",\"required\":false,\"note\":\"GPS coordinates of a location. Required field if you don't specify location_code. Use location_code or location_coordinate; Live Maps rejects location_name with 40501 Invalid Field even though vendor docs list it.\"},{\"name\":\"se_domain\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>search engine domain</em><p>optional field<p>we choose the relevant search engine domain automatically according to the location and language you specify<p>however, you can set a custom search engine domain in this field<p>example:<p><code><em>google.co.uk</em></code>, <code><em>google.com.au\"},{\"name\":\"search_this_area\",\"type\":\"boolean\",\"required\":false,\"note\":\"<p><em>show results from the displayed area</em><p>optional field<p>can take the values:<code>true</code>, <code>false</code><p>default value: <code>true</code></p><br><p>if set to <code>false</code>, the <code>search_this_area</code> mode will be turned off</p><br><p><strong>Note:</strong> if the <\"},{\"name\":\"search_places\",\"type\":\"boolean\",\"required\":false,\"note\":\"<p><em>search places mode</em><p>optional field<p>the search places mode allows to obtain Google Maps results on a certain place (e.g., Apple Store in New York)<p>however, due to the pecularities of our data mining algorithm, this mode might interfere with some local-intent queries - and display res\"}],\"paging_inputs\":[],\"item_fields\":[\"id\",\"status_code\",\"status_message\",\"time\",\"cost\",\"result_count\",\"path\",\"data\",\"result\"],\"usd_per_call\":0.002,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9999,\"returns_rows_rate\":1,\"p50_ms\":4947}},{\"id\":\"anyapi.google.serp.maps\",\"capability\":\"google.serp.maps\",\"what\":\"Search Google Maps for places matching a query and location: up to 20 normalized place records with ratings, addresses, and contact basics per request.\",\"inputs\":[{\"name\":\"categoryFilterWords\",\"type\":\"array\",\"required\":false,\"note\":\"Optional list of Google Maps place-category names to keep; results are limited to places whose category matches one of these. Use lowercase category names as shown on Google Maps (e.g. [\\\"coffee shop\\\", \\\"restaurant\\\"]). Omit to include all categories and stay on the cheapest price; a category...\"},{\"name\":\"language\",\"type\":\"string\",\"required\":false,\"default\":\"en\",\"note\":\"Two-letter language code for the results (e.g. en).\"},{\"name\":\"limit\",\"type\":\"integer\",\"required\":false,\"min\":1,\"max\":20,\"example\":1,\"note\":\"Maximum number of results to return (1-20, default 20). Pricing depends on the selected provider and may be flat per request.\"},{\"name\":\"location\",\"type\":\"string\",\"required\":true,\"example\":\"Austin, TX\",\"note\":\"Free-text location to search in, ideally city plus country (e.g. Austin, USA).\"},{\"name\":\"placeMinimumStars\",\"type\":\"string\",\"required\":false,\"enum\":[\"two\",\"twoAndHalf\",\"three\",\"threeAndHalf\",\"four\",\"fourAndHalf\"],\"note\":\"Only return places with at least this average rating: two (2+), twoAndHalf (2.5+), three (3+), threeAndHalf (3.5+), four (4+), or fourAndHalf (4.5+). Places with no reviews are excluded. Omit this field to stay on the cheapest price; a rating floor routes to a dearer source.\"},{\"name\":\"query\",\"type\":\"string\",\"required\":true,\"example\":\"coffee\",\"note\":\"What you would type in the Google Maps search bar (e.g. coffee shop).\"},{\"name\":\"website\",\"type\":\"string\",\"required\":false,\"enum\":[\"allPlaces\",\"withWebsite\",\"withoutWebsite\"],\"note\":\"Filter places by whether they list a website: allPlaces (default), withWebsite (only places that have a website), or withoutWebsite (only places without one). Omit this field, or send allPlaces, to stay on the cheapest price; withWebsite and withoutWebsite route to a dearer source.\"}],\"paging_inputs\":[\"limit\"],\"item_fields\":[\"address\",\"category\",\"image\",\"latitude\",\"longitude\",\"name\",\"permanentlyClosed\",\"phone\",\"placeId\",\"rating\",\"reviewCount\",\"url\",\"website\"],\"usd_per_call\":0.00175,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9997,\"returns_rows_rate\":1,\"p50_ms\":2975}},{\"id\":\"serpapi.x.google-maps\",\"capability\":\"google.serp.maps\",\"what\":\"Live Google Maps place results for a keyword and location, or a Google place_id lookup — position, place_id, rating, address, phone, website\",\"inputs\":[{\"name\":\"engine\",\"type\":\"string\",\"required\":true,\"example\":\"google_maps\"},{\"name\":\"type\",\"type\":\"string\",\"required\":true,\"example\":\"search\",\"note\":\"search (keyword list) or place (single-place lookup via place_id). Prefer type=place with place_id. Upstream does not require type when place_id is set (https://serpapi.com/google-maps-api); Treg still requires type — send type=place for a place_id lookup.\"},{\"name\":\"q\",\"type\":\"string\",\"required\":true,\"example\":\"pizza\",\"note\":\"required for type=search (keyword). For a place_id lookup, Treg still requires q — send the place name, or the same place_id as q, alongside place_id.\"},{\"name\":\"ll\",\"type\":\"string\",\"required\":false,\"example\":\"@40.7455096,-74.0083012,14z\",\"note\":\"@latitude,longitude,zoom — alternative to location+z or lat/lon+z\"},{\"name\":\"start\",\"type\":\"integer\",\"required\":false,\"example\":0,\"note\":\"pagination offset, increments of 20\"},{\"name\":\"place_id\",\"type\":\"string\",\"required\":false,\"example\":\"ChIJifIePKtZwokRVZ-UdRGkZzs\",\"note\":\"Google place_id for a single-place lookup / NAP (name, address, phone, website). Prefer with type=place. Upstream accepts place_id without other optional params (https://serpapi.com/google-maps-api); Treg still requires type and q, so send type=place and a q (place name, or place_id as q) alongside place_id.\"}],\"paging_inputs\":[\"start\"],\"item_fields\":[\"position\",\"title\",\"place_id\",\"data_id\",\"data_cid\",\"reviews_link\",\"photos_link\",\"gps_coordinates\",\"place_id_search\",\"provider_id\",\"…\"],\"usd_per_call\":0.015,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9999,\"returns_rows_rate\":0.9996,\"p50_ms\":955}},{\"id\":\"dataforseo.x.serp-google-local-finder-live-advanced\",\"capability\":\"google.serp.local\",\"what\":\"Live Google Local_finder SERP provides real-time search engine results for the specified keyword and location.\",\"inputs\":[{\"name\":\"keyword\",\"type\":\"string\",\"required\":false,\"example\":\"local nail services\",\"note\":\"<p><em>keyword</em><p><strong>required field</strong><p>you can specify <strong>up to 700 characters</strong> in the <code>keyword</code> field<p>all %## will be decoded (plus character ‘+’ will be decoded to a space character)<p>if you need to use the “%” character for your <code>keyword</code>, pl\"},{\"name\":\"location_code\",\"type\":\"integer\",\"required\":false,\"example\":2840,\"note\":\"search engine location code. Required field if you don't specify location_coordinate; 2840 = United States. Use location_code or location_coordinate; Live Local Finder rejects location_name with 40501 Invalid Field even though vendor docs list it.\"},{\"name\":\"language_code\",\"type\":\"string\",\"required\":false,\"example\":\"en\",\"note\":\"<p><em>search engine language code</em><p><strong>required field if you don't specify</strong> <code>language_name</code><p><strong>if you use this field, you don't need to specify <code>language_name</code></strong><p>you can receive the list of available languages of the search engine with their <\"},{\"name\":\"depth\",\"type\":\"integer\",\"required\":false,\"note\":\"<p><em>parsing depth</em><p>optional field<p>number of results in SERP<p>default value for <code>desktop</code>: <code>20</code><p>max value for <code>desktop</code>: <code>100</code></p><br><p>default value for <code>mobile</code>: <code>10</code><p>max value for <code>mobile</code>: <code>100</cod\"},{\"name\":\"device\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>device type</em><p>optional field<p>return results for a specific device type<p>can take the values:<code>desktop</code>, <code>mobile</code><p>default value: <code>desktop</code></p>\"},{\"name\":\"language_name\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>full name of search engine language</em><p><strong>required field if you don't specify</strong> <code>language_code</code><p><strong>if you use this field, you don't need to specify <code>language_code</code></strong><p>you can receive the list of available languages of the search engine with\"},{\"name\":\"os\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>device operating system</em><p>optional field<p>if you specify <code>desktop</code> in the <code>device</code> field, choose from the following values: <code>windows</code>, <code>macos</code><p>default value: <code>windows</code><p>if you specify <code>mobile</code> in the <code>device</code\"},{\"name\":\"tag\",\"type\":\"string\",\"required\":false,\"note\":\"<p><em>user-defined task identifier</em><p>optional field<p><em>the character limit is 255</em><p>you can use this parameter to identify the task and match it with the result<p>you will find the specified <code>tag</code> value in the <code>data</code> object of the response</p>\"},{\"name\":\"priority\",\"type\":\"integer\",\"required\":false,\"note\":\"<p><em>task priority</em><p>optional field<p>can take the following values:<p>1 – normal execution priority (set by default)<p>2 – high execution priority</p><br>You will be additionally charged for the tasks with high execution priority.<p>The cost can be calculated on the <a title=\\\"Pricing\\\" href=\\\"\"},{\"name\":\"location_coordinate\",\"type\":\"string\",\"required\":false,\"note\":\"GPS coordinates of a location. Required field if you don't specify location_code. Use location_code or location_coordinate; Live Local Finder rejects location_name with 40501 Invalid Field even though vendor docs list it.\"},{\"name\":\"min_rating\",\"type\":\"number\",\"required\":false,\"example\":4.5,\"note\":\"<p><em>filter results by minimum rating</em><p>optional field<p>possible values for <code>desktop</code>: <code>3.5</code>, <code>4</code>, <code>4.5</code>;<p>possible values for <code>mobile</code>: <code>2</code>, <code>2.5</code>, <code>3</code>, <code>3.5</code>, <code>4</code>, <code>4.5</code\"},{\"name\":\"time_filter\",\"type\":\"string\",\"required\":false,\"example\":\"monday\",\"note\":\"<p><em>filter results by open hours</em><p>optional field<p>using this field, you can filter places in the results by the time a place is open for visitors<p>note that Google may also provide results that do not match this filter<p>possible values: <code>\\\"open_now\\\"</code>, <code>\\\"24_hours\\\"</code>, <\"}],\"paging_inputs\":[],\"item_fields\":[\"id\",\"status_code\",\"status_message\",\"time\",\"cost\",\"result_count\",\"path\",\"data\",\"result\"],\"usd_per_call\":0.002,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9996,\"returns_rows_rate\":1,\"p50_ms\":8235}},{\"id\":\"serpapi.x.google-local\",\"capability\":\"google.serp.local\",\"what\":\"The Google 'local pack' — nearby businesses for a keyword and location\",\"inputs\":[{\"name\":\"engine\",\"type\":\"string\",\"required\":true,\"example\":\"google_local\"},{\"name\":\"q\",\"type\":\"string\",\"required\":true,\"example\":\"Coffee\"},{\"name\":\"location\",\"type\":\"string\",\"required\":false,\"example\":\"New York, New York, United States\"},{\"name\":\"gl\",\"type\":\"string\",\"required\":false,\"example\":\"us\"},{\"name\":\"hl\",\"type\":\"string\",\"required\":false,\"example\":\"en\"}],\"paging_inputs\":[],\"item_fields\":[\"position\",\"rating\",\"reviews\",\"reviews_original\",\"price\",\"description\",\"thumbnail\",\"thumbnail_large\",\"place_id\",\"place_id_search\",\"…\"],\"usd_per_call\":0.015,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9933,\"returns_rows_rate\":1,\"p50_ms\":4427}},{\"id\":\"crawl4ai.google.serp.maps\",\"capability\":\"google.serp.maps\",\"what\":\"The places Google Maps lists for a search, in Google's order, one row per place: name, place id and cid, category, address, map point, rating and review count, phone, website, today's opening hours and the place's Maps link. `query` is what you would type in Google Maps (\\\"coffee\\\"); `location` the city or area (\\\"Austin, TX\\\"), or leave it empty and put the place in the query; `limit` how many places…\",\"inputs\":[{\"name\":\"limit\",\"type\":\"integer\",\"required\":false,\"note\":\"default 20\"},{\"name\":\"location\",\"type\":\"string\",\"required\":false,\"example\":\"Austin, TX\",\"note\":\"default\"},{\"name\":\"query\",\"type\":\"string\",\"required\":true,\"example\":\"coffee\"}],\"paging_inputs\":[\"limit\"],\"item_fields\":[\"address\",\"categories\",\"category\",\"cid\",\"hours\",\"latitude\",\"longitude\",\"name\",\"phone\",\"place_id\",\"position\",\"rating\",\"review_count\",\"url\",\"website\"],\"usd_per_call\":0.00015,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9998,\"returns_rows_rate\":0.8741,\"p50_ms\":1825}},{\"id\":\"apify.google.serp.maps\",\"capability\":\"google.serp.maps\",\"what\":\"Scrape Google Maps for businesses matching a keyword in a place — name, address, phone, website, rating, review_count, categories, hours and coordinates, with email and social-profile enrichment from each business site included in the result price\",\"inputs\":[{\"name\":\"maxItems\",\"type\":\"integer\",\"required\":false,\"example\":100,\"note\":\"optional row cap; pay-per-event actors that take the row count from their own input ignore it, so maxTotalChargeUsd is the spend limit\"},{\"name\":\"maxTotalChargeUsd\",\"type\":\"number\",\"required\":false,\"example\":0.5,\"note\":\"the spend cap Apify enforces on every event this run bills, in dollars. treg's key requires it, above 0 and at most 1, and holds it for the call\"},{\"name\":\"memory\",\"type\":\"integer\",\"required\":false,\"enum\":[1024],\"example\":1024,\"note\":\"MB of run memory. treg's key requires 1024, which fixes the actor-start charge; your own key may set any size\"},{\"name\":\"timeout\",\"type\":\"integer\",\"required\":false,\"enum\":[90],\"example\":90,\"note\":\"run timeout in seconds. treg's key requires 90 so the run and its rows arrive before any wait gives up; a larger pull should use your own key and the async web.scrape.job.* pair above\"},{\"name\":\"searchStringsArray\",\"type\":\"array[string]\",\"required\":true,\"example\":[\"coffee shop\"],\"note\":\"keywords to search, one per entry (dentist, plumber, coffee shop); each is searched inside locationQuery and every business becomes one row\"},{\"name\":\"locationQuery\",\"type\":\"string\",\"required\":false,\"example\":\"Austin, TX\",\"note\":\"where to search, as typed into Google Maps: 'Austin, TX', 'London, UK', or a whole country. Omit to let each term carry its own location\"},{\"name\":\"maxCrawledPlacesPerSearch\",\"type\":\"integer\",\"required\":false,\"example\":20,\"note\":\"max businesses per search term, 1-500, counted AFTER filters; default 100\"},{\"name\":\"maxCrawledPlaces\",\"type\":\"integer\",\"required\":false,\"example\":100,\"note\":\"total businesses across all terms; 0 = no ceiling. You pay per business returned, so set this to cap the bill\"},{\"name\":\"language\",\"type\":\"string\",\"required\":false,\"example\":\"en\",\"note\":\"result language, e.g. en|es|fr|de|ja|zh-CN|vi; default en\"},{\"name\":\"scrapeContacts\",\"type\":\"boolean\",\"required\":false,\"example\":true,\"note\":\"look up each business site for emails and social links (emails, email_type, social_links). Default true — these fields are part of the result price, not an add-on\"},{\"name\":\"scrapePlaceDetailPage\",\"type\":\"boolean\",\"required\":false,\"example\":false,\"note\":\"also open each place's Maps page for hours, price_level, popular_times and any missing phone/site. Default false; makes a run noticeably longer\"},{\"name\":\"maxReviews\",\"type\":\"integer\",\"required\":false,\"example\":0,\"note\":\"reviews to attach per business, 0-500; default 0 (none). A place page holds roughly the first 8\"},{\"name\":\"placeMinimumStars\",\"type\":\"string\",\"required\":false,\"example\":\"\",\"note\":\"keep only businesses rated at or above '1'|'2'|'3'|'4'|'4.5'; empty keeps all. Filtered-out places are not returned, not charged\"},{\"name\":\"website\",\"type\":\"string\",\"required\":false,\"example\":\"allPlaces\",\"note\":\"allPlaces | withWebsite | withoutWebsite — filter on whether the business has its own site. Filtered-out places are not charged\"},{\"name\":\"skipClosedPlaces\",\"type\":\"boolean\",\"required\":false,\"example\":true,\"note\":\"leave out permanently-closed businesses so you do not pay for dead leads. Default true\"},{\"name\":\"geo_split\",\"type\":\"boolean\",\"required\":false,\"example\":false,\"note\":\"split a wide area into a grid and search each cell to get past Google's ~120-per-view ceiling. Default false; turn on for anything wider than a city\"},{\"name\":\"proxyUrls\",\"type\":\"array[string]\",\"required\":false,\"note\":\"leave empty to use the residential proxy included in the run price; or pass your own gateway URLs (http://user:pass@host:port)\"}],\"paging_inputs\":[],\"item_fields\":[\"place_id\",\"name\",\"address\",\"phone\",\"website\",\"emails\",\"email_type\",\"rating\",\"review_count\",\"categories\",\"hours\",\"latitude\",\"longitude\",\"google_maps_url\",\"social_links\",\"reviews\",\"images\",\"neighborhood\",\"timezone\",\"country_code\",\"business_photo\",\"open_status\",\"business_status\",\"price_level\",\"popular_times\",\"scraped_at\"],\"usd_per_call\":0.009,\"cost_unit\":\"result\",\"measured\":{\"ok_rate\":0.9975,\"returns_rows_rate\":0.8417,\"p50_ms\":18302}},{\"id\":\"anyapi.google.serp.maps.place\",\"capability\":\"google.serp.maps\",\"what\":\"Look up a place on Google Maps by name or search query (optionally scoped to a location) and get the best-matching place with available address, contact, rating, and coordinate details as normalized JSON.\",\"inputs\":[{\"name\":\"categoryFilterWords\",\"type\":\"array\",\"required\":false,\"note\":\"Optional list of Google Maps place-category names to keep; the match is limited to a place whose category is one of these. Use lowercase category names as shown on Google Maps (e.g. [\\\"coffee shop\\\"]). Omit to allow any category and stay on the cheapest price; a category filter routes to a dearer...\"},{\"name\":\"language\",\"type\":\"string\",\"required\":false,\"default\":\"en\",\"note\":\"Two-letter language code for the result details (e.g. en).\"},{\"name\":\"location\",\"type\":\"string\",\"required\":false,\"example\":\"San Francisco, CA\",\"note\":\"Optional free-text location to scope the search, ideally city plus state or country (e.g. San Francisco, CA). Narrows the query to the best match in that area.\"},{\"name\":\"placeMinimumStars\",\"type\":\"string\",\"required\":false,\"enum\":[\"two\",\"twoAndHalf\",\"three\",\"threeAndHalf\",\"four\",\"fourAndHalf\"],\"note\":\"Only match a place with at least this average rating: two (2+), twoAndHalf (2.5+), three (3+), threeAndHalf (3.5+), four (4+), or fourAndHalf (4.5+). Places with no reviews are excluded. Omit this field to stay on the cheapest price; a rating floor routes to a dearer source.\"},{\"name\":\"query\",\"type\":\"string\",\"required\":true,\"example\":\"Blue Bottle Coffee\",\"note\":\"The business name or search text to look up, as you would type it into the Google Maps search bar (e.g. Blue Bottle Coffee).\"},{\"name\":\"website\",\"type\":\"string\",\"required\":false,\"enum\":[\"allPlaces\",\"withWebsite\",\"withoutWebsite\"],\"note\":\"Filter by whether the place lists a website: allPlaces (default), withWebsite (only if it has a website), or withoutWebsite (only if it has none). Omit this field, or send allPlaces, to stay on the cheapest price; withWebsite and withoutWebsite route to a dearer source.\"}],\"paging_inputs\":[],\"item_fields\":[\"address\",\"category\",\"image\",\"latitude\",\"longitude\",\"name\",\"permanentlyClosed\",\"phone\",\"placeId\",\"rating\",\"reviewsCount\",\"url\",\"website\"],\"usd_per_call\":0.00175,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9999,\"returns_rows_rate\":0.7347,\"p50_ms\":3144}}]"
+  },
+  {
+   "tool": "field_map",
+   "user": "Tool: anyapi.google.serp.maps — Search Google Maps for places matching a query and location: up to 20 normalized place records with ratings, addresses, and contact basics per request.\nItems of this step: المطعم (google.serp.maps)\n\nSample items:\n{\"placeId\":\"ChIJz6fBg3EDLz4RYzStY6neLrU\",\"name\":\"مطعم ماما نورة\",\"url\":\"https://example.invalid/u4\",\"cid\":\"0\",\"category\":\"مطعم مأكولات الشرق الأوسط\",\"categories\":[\"مطعم مأكولات الشرق الأوسط\",\"مطعم شاورما\"],\"address\":\"نص 3\",\"street\":\"نص 4\",\"city\":\"الرياض\",\"postalCode\":\"0\",\"countryCode\":\"SA\",\"latitude\":24.6916263,\"longitude\":46.701884799999995,\"phone\":\"+000 000 000\",\"website\":\"https://example.invalid/u5\",\"rating\":4.3,\"reviewCount\":29738,\"image\":\"https://example.invalid/u6\",\"hours\":[{\"day\":\"الأحد\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الاثنين\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الثلاثاء\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الأربعاء\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الخميس\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الجمعة\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"السبت\",\"hours\":\"5:30ص–3ص\"}],\"permanentlyClosed\":false}\n{\"placeId\":\"ChIJDe8DD0QdLz4RB6Bw0Hqr3OM\",\"name\":\"ماما نورة\",\"url\":\"https://example.invalid/u2\",\"cid\":\"0\",\"category\":\"مطعم شاورما\",\"categories\":[\"مطعم شاورما\",\"مطعم مأكولات الشرق الأوسط\",\"مطعم مأكولات تركية\"],\"address\":\"نص 5\",\"street\":\"نص 6\",\"city\":\"الرياض\",\"postalCode\":\"0\",\"countryCode\":\"SA\",\"latitude\":24.7241975,\"longitude\":46.6565631,\"phone\":\"+000 000 000\",\"website\":\"https://example.invalid/u5\",\"rating\":4.3,\"reviewCount\":32254,\"image\":\"https://example.invalid/u7\",\"hours\":[{\"day\":\"الأحد\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الاثنين\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الثلاثاء\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الأربعاء\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الخميس\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"الجمعة\",\"hours\":\"5:30ص–3ص\"},{\"day\":\"السبت\",\"hours\":\"5:30ص–3ص\"}],\"permanentlyClosed\":false}"
+  },
+  {
+   "tool": "pick_item",
+   "user": "The customer named: «ماما نورة» (google, google.serp.maps).\nResults:\n[{\"index\":0,\"id\":\"ChIJz6fBg3EDLz4RYzStY6neLrU\",\"text\":\"مطعم ماما نورة\",\"link\":\"https://example.invalid/u4\",\"c_placeId\":\"ChIJz6fBg3EDLz4RYzStY6neLrU\",\"c_url\":\"https://example.invalid/u4\",\"c_postalCode\":\"0\",\"c_countryCode\":\"SA\"},{\"index\":1,\"id\":\"ChIJDe8DD0QdLz4RB6Bw0Hqr3OM\",\"text\":\"ماما نورة\",\"link\":\"https://example.invalid/u2\",\"c_placeId\":\"ChIJDe8DD0QdLz4RB6Bw0Hqr3OM\",\"c_url\":\"https://example.invalid/u2\",\"c_postalCode\":\"0\",\"c_countryCode\":\"SA\"},{\"index\":2,\"id\":\"ChIJrz2hhDMBLz4RfigfXBlyE1I\",\"text\":\"ماما نورة\",\"link\":\"https://example.invalid/u8\",\"c_placeId\":\"ChIJrz2hhDMBLz4RfigfXBlyE1I\",\"c_url\":\"https://example.invalid/u8\",\"c_postalCode\":\"0\",\"c_countryCode\":\"SA\"},{\"index\":3,\"id\":\"ChIJWWlVlub_Lj4RfF3sbfpd3xk\",\"text\":\"ماما نورة\",\"link\":\"https://example.invalid/u10\",\"c_placeId\":\"ChIJWWlVlub_Lj4RfF3sbfpd3xk\",\"c_url\":\"https://example.invalid/u10\",\"c_postalCode\":\"0\",\"c_countryCode\":\"SA\"},{\"index\":4,\"id\":\"ChIJDXkIKhkQLz4RcR3mX5C4JHw\",\"text\":\"ماما نورة\",\"link\":\"https://example.invalid/u12\",\"c_placeId\":\"ChIJDXkIKhkQLz4RcR3mX5C4JHw\",\"c_url\":\"https://example.invalid/u12\",\"c_countryCode\":\"SA\"},{\"index\":5,\"id\":\"ChIJK3IiStn9Lj4R7FbIMQMYgbY\",\"text\":\"ماما نورة\",\"link\":\"https://example.invalid/u14\",\"c_placeId\":\"ChIJK3IiStn9Lj4R7FbIMQMYgbY\",\"c_url\":\"https://example.invalid/u14\",\"c_countryCode\":\"SA\"},{\"index\":6,\"id\":\"ChIJ22nsP6sBLz4RtiLJiZSgdd0\",\"text\":\"ماما نورة\",\"link\":\"https://example.invalid/u16\",\"c_placeId\":\"ChIJ22nsP6sBLz4RtiLJiZSgdd0\",\"c_url\":\"https://example.invalid/u16\",\"c_postalCode\":\"0\",\"c_countryCode\":\"SA\"},{\"index\":7,\"id\":\"ChIJX6xaNQDlLj4RZjItuLp4ER8\",\"text\":\"ماما نورة\",\"link\":\"https://example.invalid/u18\",\"c_placeId\":\"ChIJX6xaNQDlLj4RZjItuLp4ER8\",\"c_url\":\"https://example.invalid/u18\",\"c_postalCode\":\"0\",\"c_countryCode\":\"SA\"}]"
+  },
+  {
+   "tool": "tool_choice",
+   "user": "Today (Cairo): 2026-12-13\n\nThe step:\n{\"key\":\"reviews\",\"title_ar\":\"التقييمات\",\"platform\":\"google\",\"capability\":\"google.maps.reviews\",\"parent\":\"find_place\",\"deliver\":true,\"count\":{\"total\":20,\"per_parent\":null,\"all\":false},\"source\":null,\"topic\":\"تقييمات مطعم ماما نورة\",\"search_terms\":[],\"period\":null,\"language\":null,\"country\":null,\"order\":\"newest\",\"fields_wanted\":[]}\n\nSample items of the parent step (the fields their mapped rows carry):\n[{\"id\":\"ChIJDe8DD0QdLz4RB6Bw0Hqr3OM\",\"text\":\"ماما نورة\",\"link\":\"https://example.invalid/u2\",\"c_placeId\":\"ChIJDe8DD0QdLz4RB6Bw0Hqr3OM\",\"c_url\":\"https://example.invalid/u2\",\"c_postalCode\":\"0\",\"c_countryCode\":\"SA\"}]\n\nCandidate tools:\n[{\"id\":\"anyapi.google.maps.reviews\",\"capability\":\"google.maps.reviews\",\"what\":\"Fetch up to 100 Google Maps reviews for a place by place ID, sorted the way you need, in one normalized response.\",\"inputs\":[{\"name\":\"language\",\"type\":\"string\",\"required\":false,\"default\":\"en\",\"note\":\"Two-letter language code for the review details (e.g. en).\"},{\"name\":\"limit\",\"type\":\"integer\",\"required\":false,\"min\":1,\"max\":100,\"example\":3,\"note\":\"Maximum number of results to return (1-100, default 100).\"},{\"name\":\"placeId\",\"type\":\"string\",\"required\":true,\"example\":\"ChIJN1t_tDeuEmsRUsoyG83frY4\",\"note\":\"The Google Maps place ID to fetch reviews for (e.g. ChIJj61dQgK6j4AR4GeTYWZsKWw).\"},{\"name\":\"postedLimit\",\"type\":\"string\",\"required\":false,\"enum\":[\"24h\",\"week\",\"month\",\"year\"],\"note\":\"Only return reviews posted within this window: 24h (past 24 hours), week (past 7 days), month (past month), or year (past year). Omit for no recency filter.\"},{\"name\":\"reviewsFilterString\",\"type\":\"string\",\"required\":false,\"note\":\"Only return reviews whose text contains this keyword or phrase (case-insensitive). Omit to return all reviews (e.g. parking).\"},{\"name\":\"sort\",\"type\":\"string\",\"required\":false,\"enum\":[\"newest\",\"mostRelevant\",\"highestRanking\",\"lowestRanking\"],\"default\":\"newest\",\"note\":\"Order in which reviews are returned (e.g. newest).\"}],\"paging_inputs\":[\"limit\"],\"item_fields\":[\"author\",\"createdUtc\",\"isLocalGuide\",\"likes\",\"origin\",\"ownerResponse\",\"ownerResponseAt\",\"placeId\",\"publishedAgo\",\"rating\",\"reviewId\",\"reviewerId\",\"reviewerReviewsCount\",\"text\",\"url\"],\"usd_per_call\":0.0035,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9997,\"returns_rows_rate\":0.9771,\"p50_ms\":7379}},{\"id\":\"crawl4ai.google.maps.reviews\",\"capability\":\"google.maps.reviews\",\"what\":\"The reviews Google Maps shows for one place, one row per review: stars, text, date, the reviewer, likes, the owner's reply and the review's own link. `place` is the place's Google Maps link, its place id (ChIJ...) or its cid (the number in a maps?cid= link); `sort` is relevant (Google's order) or newest; `limit` how many reviews (default 5, up to 100), one price a call at any limit. About 1 to 3 s…\",\"inputs\":[{\"name\":\"limit\",\"type\":\"integer\",\"required\":false,\"note\":\"default 5, up to 100\"},{\"name\":\"place\",\"type\":\"string\",\"required\":true,\"example\":\"ChIJG-gJw2vKRIYROWi2uwOp8QE\"},{\"name\":\"sort\",\"type\":\"string\",\"required\":false,\"example\":\"newest\",\"note\":\"default relevant\"}],\"paging_inputs\":[\"limit\"],\"item_fields\":[\"author\",\"date\",\"likes\",\"owner_reply\",\"place_id\",\"rating\",\"review_id\",\"text\",\"url\"],\"usd_per_call\":0.00015,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":1,\"returns_rows_rate\":0.8635,\"p50_ms\":3600}},{\"id\":\"litescrape.google.maps.reviews\",\"capability\":\"google.maps.reviews\",\"what\":\"Returns reviews for one place identified by place_id or data_id; Google Maps responses include both, plus a ready-made reviews_link\",\"inputs\":[{\"name\":\"place_id\",\"type\":\"string\",\"required\":false,\"example\":\"ChIJT2h1HKZZwokR0kgzEtsa03k\",\"note\":\"Google Place ID. Exactly one of place_id or data_id is required.\"},{\"name\":\"data_id\",\"type\":\"string\",\"required\":false,\"example\":\"0x89c258e28c304997:0xfcafe4e7ce35ee8c\",\"note\":\"Hexadecimal Google Maps feature ID, such as the data_id in a Google Maps response. Exactly one of place_id or data_id is required.\"},{\"name\":\"hl\",\"type\":\"string\",\"required\":false,\"default\":\"en\",\"example\":\"en\",\"note\":\"Review language code such as en, en-GB, or de.\"},{\"name\":\"gl\",\"type\":\"string\",\"required\":false,\"default\":\"us\",\"example\":\"us\",\"note\":\"Two-letter country code used to localize results, normalized to lowercase. Defaults to us.\"},{\"name\":\"sort_by\",\"type\":\"string\",\"required\":false,\"enum\":[\"qualityScore\",\"newestFirst\",\"ratingHigh\",\"ratingLow\"],\"default\":\"qualityScore\",\"note\":\"Review order: qualityScore (most relevant), newestFirst, ratingHigh or ratingLow.\"},{\"name\":\"topic_id\",\"type\":\"string\",\"required\":false,\"note\":\"Return only reviews about one topic. Use a topics[].id from a previous response. Mutually exclusive with query.\"},{\"name\":\"query\",\"type\":\"string\",\"required\":false,\"example\":\"parking\",\"note\":\"Free-text filter that returns reviews mentioning these words. Mutually exclusive with topic_id.\"},{\"name\":\"num\",\"type\":\"integer\",\"required\":false,\"min\":1,\"max\":100,\"note\":\"Number of reviews to return. An initial unfiltered request returns 8 by default and accepts 1 through 100; requests with topic_id, query or next_page_token return 10 by default and accept 1 through 20.\"},{\"name\":\"next_page_token\",\"type\":\"string\",\"required\":false,\"note\":\"Opaque token from a previous response. Send it with the same place, language, country, sort and filters, or follow pagination.next. Tokens expire after 30 minutes.\"},{\"name\":\"source_metadata\",\"type\":\"boolean\",\"required\":false,\"default\":false,\"note\":\"Set to true to include each review source's icon and rating scale.\"},{\"name\":\"timeout\",\"type\":\"number\",\"required\":false,\"max\":90,\"note\":\"Optional budget for the entire request in seconds, measured from gateway receipt until the response is ready to send. Includes admission, queueing and settlement. Must be greater than 0 and at most 90. On expiry, the call is not billed and returns 503 request_deadline_exceeded with retryable=true and a request ID. Omit to retain the standard server deadline.\"}],\"paging_inputs\":[\"num\",\"next_page_token\"],\"item_fields\":[\"position\",\"review_id\",\"rating\",\"user\",\"source\",\"likes\",\"date\",\"iso_date\",\"iso_date_of_last_edit\",\"snippet\",\"extracted_snippet\",\"details\",\"subratings\",\"images\"],\"usd_per_call\":0.00015,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.8736,\"returns_rows_rate\":0.971,\"p50_ms\":5333}},{\"id\":\"treg.google.maps.reviews\",\"capability\":\"google.maps.reviews\",\"what\":\"The reviews Google Maps shows for one place, by place id — provider-native review rows in `reviews`\",\"inputs\":[{\"name\":\"place_id\",\"type\":\"str\",\"required\":false,\"note\":\"identity key (part of place_id)\"},{\"name\":\"limit\",\"type\":\"int\",\"required\":false,\"note\":\"filter — default 5; reviews to return; a provider that returns fewer is skipped for a bigger request\"},{\"name\":\"sort\",\"type\":\"str\",\"required\":false,\"note\":\"filter — default None; newest, or the provider's relevant order when empty\"}],\"paging_inputs\":[\"limit\"],\"item_fields\":null,\"usd_per_call\":0.0035,\"cost_unit\":\"call\",\"measured\":{\"ok_rate\":0.9781,\"returns_rows_rate\":null,\"p50_ms\":null}}]"
+  },
+  {
+   "tool": "field_map",
+   "user": "Tool: anyapi.google.maps.reviews — Fetch up to 100 Google Maps reviews for a place by place ID, sorted the way you need, in one normalized response.\nItems of this step: التقييمات (google.maps.reviews)\n\nSample items:\n{\"reviewId\":\"rv1\",\"url\":\"https://example.invalid/rv1\",\"author\":\"u20\",\"rating\":5,\"text\":\"\",\"createdUtc\":1797119361,\"publishedAgo\":\"قبل 4 ساعات\",\"ownerResponse\":\"\",\"origin\":\"Google\",\"placeId\":\"ChIJDe8DD0QdLz4RB6Bw0Hqr3OM\",\"authorUrl\":\"https://example.invalid/rv1\",\"reviewerId\":\"r1\",\"reviewerReviewsCount\":2}\n{\"reviewId\":\"rv2\",\"url\":\"https://example.invalid/rv2\",\"author\":\"u21\",\"rating\":1,\"text\":\"الخدمة كانت سريعة والموظفون لطيفون جدا\",\"createdUtc\":1797118599,\"publishedAgo\":\"قبل 4 ساعات\",\"ownerResponse\":\"\",\"origin\":\"Google\",\"placeId\":\"ChIJDe8DD0QdLz4RB6Bw0Hqr3OM\",\"authorUrl\":\"https://example.invalid/rv2\",\"reviewerId\":\"r2\",\"reviewerReviewsCount\":90}"
+  },
+  {
+   "tool": "judge_sample",
+   "user": "The customer's request: «هاتلي تقييمات مطعم ماما نورة بالرياض»\nWhat they mean: Topic: «تقييمات مطعم ماما نورة», Brief: تقييمات مطعم ماما نورة في الرياض على خرائط جوجل.\n\nRows:\n1. \n2. الخدمة كانت سريعة والموظفون لطيفون جدا\n3. \n4. \n5. \n6. \n7. \n8. \n9. \n10. الخدمة بطيئة وانتظرنا طويلا قبل الطلب\n\nReturn the 0-based indices (0 to 9) of the rows that qualify (verdict 1). If none qualify, return an empty array."
+  },
+  {
+   "tool": "judge_sample",
+   "user": "The customer's request: «هاتلي تقييمات مطعم ماما نورة بالرياض»\nWhat they mean: Topic: «تقييمات مطعم ماما نورة», Brief: تقييمات مطعم ماما نورة في الرياض على خرائط جوجل.\n\nRows:\n1. \n2. الخدمة كانت سريعة والموظفون لطيفون جدا\n3. \n4. \n5. \n6. \n7. \n8. \n9. \n10. الخدمة بطيئة وانتظرنا طويلا قبل الطلب\n\nReturn the 0-based indices (0 to 9) of the rows that qualify (verdict 1). If none qualify, return an empty array."
+  }
+ ]
+}
