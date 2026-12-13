@@ -24,6 +24,7 @@ import { isCompanyStage } from "../../../src/lib/agentMission/entities";
 import { PRIOR_DELIVERY_REASON, type PriorDeliveryMatcher } from "../../../src/lib/agentMission/priorDelivery";
 import { CUSTOMER_EXCLUSION_REASON, EXCLUSION_POSSIBLE_MARK, organisationOfRow, type ExclusionMatcher } from "../../../src/lib/agentMission/customerExclusion";
 import { loadTregCatalog } from "../../../src/lib/treg/catalog";
+import { hasWrittenBody } from "./writtenBody";
 
 type Stage = PricedPlan["stages"][number];
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -428,6 +429,11 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   type Candidate = { id: string; row: Row; carried: boolean };
   const candidates: Candidate[] = [...carry.filter((c) => !fresh.some((f) => String(f.id) === c.id)).map((c) => ({ id: c.id, row: c.row, carried: true })), ...fresh.map((row) => ({ id: String(row.id), row, carried: false }))];
   const outcome = new Map<string, { state: "accepted" | "excluded" | "pending"; by?: "rule" | "model"; basis?: RuleBasis; reason?: RelevanceReason }>();
+  // DT-20261213-reviews-few P0-2: WRITTEN ITEMS ONLY is its own mode (stage.text_required, set by code), for a child or a top-level stage, with or without a topic check.
+  // It runs BEFORE the topic check and before a planning-accepted id can skip the check: a row with no written body is left out as no_text, never delivered, never charged.
+  const writtenOnly = stage.text_required === true;
+  const checkable = writtenOnly ? candidates.filter((c) => hasWrittenBody(c.row)) : candidates;
+  if (writtenOnly) for (const c of candidates) if (!hasWrittenBody(c.row)) outcome.set(c.id, { state: "excluded", reason: "no_text" });
   let reviewedNow = 0;
   let reviewStop: "budget" | "failed" | null = null;
   const left: Record<string, number> = {};
@@ -447,7 +453,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       (planningAcceptedIds.has(c.id) ||
         (c.row.id !== undefined && c.row.id !== null && planningAcceptedIds.has(String(c.row.id).trim())) ||
         planningAcceptedIds.has(deriveItemId(c.row, options.idField ?? null)));
-    const verdicts = candidates.map((c) => { const v0 = classifyRowDetailed(spec, c.row); const v = namedSource && v0.verdict === "exclude" && v0.reason === "no_term" ? ({ verdict: "review", reason: "uncertain" } as const) : v0; return { c, v: v.verdict === "match" && (govUnclear.has(c.id) || doubts.has(c.id) || (c.carried && (governmentUnclear(stage.filters, c.row) || typeof c.row._doubt === "string"))) ? ({ verdict: "review", reason: "uncertain" } as const) : v }; });
+    const verdicts = checkable.map((c) => { const v0 = classifyRowDetailed(spec, c.row); const v = namedSource && v0.verdict === "exclude" && v0.reason === "no_term" ? ({ verdict: "review", reason: "uncertain" } as const) : v0; return { c, v: v.verdict === "match" && (govUnclear.has(c.id) || doubts.has(c.id) || (c.carried && (governmentUnclear(stage.filters, c.row) || typeof c.row._doubt === "string"))) ? ({ verdict: "review", reason: "uncertain" } as const) : v }; });
     const matches = verdicts.filter((x) => x.v.verdict === "match").length;
     let verdictOf = new Map<string, boolean>();
     let modelAccepted = 0;
@@ -462,9 +468,10 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       const governmentAsked = (stage.filters ?? []).some((f) => f.kind === "exclude_government" && isEnabled(f));
       // a company stage with a promised place: the model check is told the company must really be of that kind and place (a head office abroad, a law firm, a news site, a trade show is not)
       const placeWords = spec.entity && placeFilter ? (placeFilter.values ?? []).join("، ") : "";
-      const rawCrit = (spec as { criterion?: { entity?: string; country?: string; topic?: string; brief?: string } | string }).criterion;
+      const rawCrit = (spec as { criterion?: { entity?: string; country?: string; topic?: string; brief?: string; items_of?: string } | string }).criterion;
       const critSummary = rawCrit && typeof rawCrit === "object"
         ? [
+            rawCrit.items_of ? `Items of: «${rawCrit.items_of}» (every row is already an item of it; never reject a row for not naming it; judge only the topic)` : null,
             rawCrit.entity ? `Source/Account: ${rawCrit.entity}` : null,
             rawCrit.country ? `Country: ${rawCrit.country}` : null,
             rawCrit.topic ? `Topic: «${rawCrit.topic}»` : null,
@@ -495,7 +502,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       const reason: RelevanceReason = !reviewer ? "not_reviewed" : reviewStop === "failed" ? "review_failed" : "not_reviewed";
       outcome.set(c.id, reviewer ? { state: "pending", reason } : { state: "excluded", reason });
     }
-  } else for (const c of candidates) outcome.set(c.id, { state: "accepted", by: "rule" });
+  } else for (const c of checkable) outcome.set(c.id, { state: "accepted", by: "rule" });
 
   // the verdicts, in order, as ops: the volume the customer bought is never exceeded (a match beyond it is kept UNCHECKED, never delivered)
   const stageTarget = options.targetRows ?? stage.planned_rows;
