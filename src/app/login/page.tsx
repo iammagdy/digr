@@ -25,8 +25,10 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    if (!authLoading && user) router.replace(user.emailVerification ? "/dashboard/chat" : "/verify");
+    if (!authLoading && user) router.replace(user.emailVerification ? afterLogin() : "/verify");
   }, [user, authLoading, router]);
+
+  const afterLogin = () => { const c = new URLSearchParams(window.location.search).get("c"); return c && /^[A-Za-z0-9_-]{1,64}$/.test(c) ? `/dashboard/chat?c=${c}` : "/dashboard/chat"; };
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -35,7 +37,7 @@ export default function LoginPage() {
     setBusy(true);
     try {
       const u = await login(email.trim(), password);
-      router.replace(u && !u.emailVerification ? "/verify" : "/dashboard/chat");
+      router.replace(u && !u.emailVerification ? "/verify" : afterLogin());
     } catch (err) {
       setError(authErrorMessage(err, "حدث خطأ غير متوقع أثناء تسجيل الدخول"));
     } finally {
