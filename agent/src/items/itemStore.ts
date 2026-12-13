@@ -55,6 +55,12 @@ export type Op =
   | { t: "item"; stage: string; id: string; state: ItemState; by?: "rule" | "model" | "legacy"; basis?: RuleBasis; reason?: ItemReason; row: Row | null }
   | { t: "resolve"; stage: string; id: string; state: "accepted" | "excluded"; by?: "rule" | "model"; basis?: RuleBasis; reason?: ItemReason; /** P0 (15 Nov 2026): cells the decision writes on an accepted row (the research verdict's topic mark). Absent in older logs. */ marks?: Record<string, string> }
   | { t: "dup"; stage: string; n: number }
+  /**
+   * DT-20261213-dup-place C2 (D-0589): listings with FRESH listing ids that are the same business as a place accepted before (placeIdentity.ts). They are never items (no row, no unit, no charge) and count as duplicates,
+   * but the page that brought them ADVANCED the source: the barren-page counter treats this op like a new item, so a run of such pages never ends the read as «no new items». The ids are remembered, so the same listing
+   * read again is a plain repeated id (a true barren page). An older worker ignores the op.
+   */
+  | { t: "alias"; stage: string; ids: string[] }
   /** A parent that gave no child is replaced by a spare parent the stage had checked and kept beyond its volume (`target_reached`): `in` becomes accepted, `out` becomes a kept, undelivered match. The parent stage's count does not change. */
   | { t: "swap"; stage: string; out: string; in: string }
   /** Cells of an ACCEPTED item's row filled after it was stored (the contact finder steps, engine/contacts.ts): only cells that are still empty are set, so a replay of the log gives the same row. It adds no item and changes no state or count. */
@@ -77,8 +83,10 @@ export interface StageLog {
   excludedRowsKept: number;
   streams: Map<string, StreamState>;
   stop: StopReason | null;
+  /** DT-20261213-dup-place C2: the listing ids an `alias` op recorded (same business as an accepted place): never items, read again they are repeated ids. */
+  aliases: Set<string>;
 }
-const newStageLog = (): StageLog => ({ items: new Map(), fundedCalls: 0, duplicates: 0, pages: 0, sourceRows: 0, excludedRowsKept: 0, streams: new Map(), stop: null });
+const newStageLog = (): StageLog => ({ items: new Map(), fundedCalls: 0, duplicates: 0, pages: 0, sourceRows: 0, excludedRowsKept: 0, streams: new Map(), stop: null, aliases: new Set() });
 
 export interface StageCounts {
   found: number;
@@ -143,6 +151,15 @@ function applyOp(logs: Map<string, StageLog>, op: Op): void {
       return;
     }
     case "dup": log.duplicates += Math.max(0, Math.floor(op.n) || 0); return;
+    case "alias": {
+      for (const id of Array.isArray(op.ids) ? op.ids : []) {
+        const k = String(id);
+        if (log.items.has(k) || log.aliases.has(k)) continue;
+        log.aliases.add(k);
+        log.duplicates += 1;
+      }
+      return;
+    }
     case "swap": {
       const out = log.items.get(op.out);
       const inn = log.items.get(op.in);
@@ -270,19 +287,20 @@ function fenceDescendants(logs: Map<string, StageLog>, fence: SavedRowFence | un
   }
 }
 
-/** Every barren-page counter is derived from the log (a page that added no new item), so a resumed run counts them as the first run did. The page op carries no «new items» field: the engine writes its items in the SAME segment. */
+/** Every barren-page counter is derived from the log (a page that added no new item), so a resumed run counts them as the first run did. The page op carries no «new items» field: the engine writes its items in the SAME segment.
+ * DT-20261213-dup-place C2: an `alias` op with ids (fresh listings of a business already accepted) in the segment is progress too, exactly as in `commit`. */
+export const segmentAdvancedStages = (ops: ReadonlyArray<Op>): Set<string> =>
+  new Set(ops.filter((o) => o.t === "item" || (o.t === "alias" && Array.isArray(o.ids) && o.ids.length > 0)).map((o) => o.stage));
+
 export function foldSegments(segments: ReadonlyArray<Segment>, fence?: SavedRowFence): Map<string, StageLog> {
   const logs = new Map<string, StageLog>();
   for (const seg of segments) {
-    const itemsInSegment = new Map<string, number>();
-    for (const op of seg.ops) {
-      if (op.t === "item") itemsInSegment.set(op.stage, (itemsInSegment.get(op.stage) ?? 0) + 1);
-    }
+    const advanced = segmentAdvancedStages(seg.ops);
     for (const op of seg.ops) {
       applyFenced(logs, op, fence);
       if (op.t === "page") {
         const s = logs.get(op.stage)!.streams.get(op.stream)!;
-        s.barren = (itemsInSegment.get(op.stage) ?? 0) === 0 ? s.barren + 1 : 0;
+        s.barren = advanced.has(op.stage) ? 0 : s.barren + 1;
       }
     }
   }
@@ -431,13 +449,15 @@ export class ItemStore {
     for (const op of ops) applyFenced(this.logs, op, this.fence);
     fenceDescendants(this.logs, this.fence);
     // barren pages: a page whose segment added no item of its stage
-    const added = new Set(ops.filter((o) => o.t === "item").map((o) => o.stage));
+    const added = segmentAdvancedStages(ops);
     for (const op of ops) if (op.t === "page") { const st = this.logs.get(op.stage)!.streams.get(op.stream)!; st.barren = added.has(op.stage) ? 0 : st.barren + 1; }
   }
 
   private view(): ItemSnapshot { return viewOf(this.logs, this.segments, this.seq); }
   stage(key: string): StageLog { return this.view().stage(key); }
   has(stageKey: string, id: string): boolean { return this.logs.get(stageKey)?.items.has(id) ?? false; }
+  /** DT-20261213-dup-place C2: a listing id recorded as the same business as an accepted place (`alias` op). */
+  isAlias(stageKey: string, id: string): boolean { return this.logs.get(stageKey)?.aliases.has(id) ?? false; }
   item(stageKey: string, id: string): StoredItem | undefined { return this.logs.get(stageKey)?.items.get(id); }
   counts(key: string): StageCounts { return this.view().counts(key); }
   acceptedRows(key: string, limit?: number): Row[] { return this.view().acceptedRows(key, limit); }
