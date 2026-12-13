@@ -82,7 +82,13 @@ export const MUTANTS: Mutant[] = [
   { id: "X13-resume-flag", file: CAPS, field: "resume_admission", scenario: S.crossMidnight,
     from: "        v_resume := v_m_status IN ('approved', 'executing')", to: "        v_resume := false AND v_m_status IN ('approved', 'executing')" },
   { id: "X14-paying-mission-gated", file: CAPS, field: "paying_lock", scenario: S.payingAccount,
-    from: "  IF v_created_by IS DISTINCT FROM v_user OR NOT public.trial_account(v_user) THEN", to: "  IF v_created_by IS DISTINCT FROM v_user THEN" },
+    from: "  IF (v_created_by IS NOT NULL AND v_created_by <> v_user) OR NOT public.trial_account(v_user) THEN", to: "  IF (v_created_by IS NOT NULL AND v_created_by <> v_user) THEN" },
+  { id: "Z1-null-created-by-exempt-admit", file: CAPS, field: "created_by_scope", scenario: S.createdByScope,
+    from: "  IF (v_created_by IS NOT NULL AND v_created_by <> v_user) OR NOT public.trial_account(v_user) THEN", to: "  IF v_created_by IS DISTINCT FROM v_user OR NOT public.trial_account(v_user) THEN" },
+  { id: "Z2-null-created-by-exempt-reserve", file: CAPS, field: "created_by_scope", scenario: S.createdByScope,
+    from: "    ELSIF v_m_created_by IS NOT NULL AND v_m_created_by <> v_m_user THEN", to: "    ELSIF v_m_created_by IS DISTINCT FROM v_m_user THEN" },
+  { id: "Z3-null-created-by-exempt-publish", file: CAPS, field: "created_by_scope", scenario: S.createdByScope,
+    from: "  v_trial := (v_created_by IS NULL OR v_created_by = v_user) AND public.trial_account(v_user);", to: "  v_trial := v_created_by IS NOT DISTINCT FROM v_user AND public.trial_account(v_user);" },
 ];
 
 const NULL_MUTANT = (scenario: S.Scenario, id: string): Mutant => ({

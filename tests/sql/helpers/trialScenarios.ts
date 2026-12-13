@@ -648,8 +648,29 @@ export const backfillModeGate: Scenario = async ({ a }) => {
   inv("backfill_mode_gate", real2.disabled !== true && (await signupRows(a, u)) === 1, `enforce real run grants: ${JSON.stringify(real2)}`);
 };
 
+// ---------------------------------------------------------------- CR-G2-B1 D-1: only an ADMIN-created mission is exempt; NULL created_by is gated
+export const createdByScope: Scenario = async ({ a }) => {
+  await reset(a, { planSlots: 10 });
+  const u = await newUser(a);
+  const admin = randomUUID();
+  const mNull = await newMission(a, u, { createdBy: null });
+  const mAdmin = await newMission(a, u, { createdBy: admin });
+  const mOwn = await newMission(a, u);
+  for (const [name, m, want] of [["null", mNull, true], ["admin", mAdmin, false], ["own", mOwn, true]] as const) {
+    const r1 = await admit(a, m, "plan");
+    const r2 = await reserve(a, key(), u, m, "plan", "model", 0.01);
+    const r3 = await publish(a, m, priced());
+    inv("created_by_scope", r1.trial === want && r2.trial === want && r3.trial === want, `created_by ${name}: admit/reserve/publish trial must be ${want}: ${JSON.stringify([r1.trial, r2.trial, r3.trial])}`);
+  }
+  inv("created_by_scope", (await slotsOf(a, u)) === 2, "a NULL-created mission takes a plan slot, an admin one does not");
+  const m2 = await newMission(a, u, { createdBy: null, status: "plan_ready", plan: { price: { modelCostUsd: 0.05 } } });
+  let refused = 0;
+  for (let i = 0; i < 5; i += 1) if ((await reserve(a, key(), u, m2, "run", "model", 0.2)).ok === false) refused += 1;
+  inv("created_by_scope", refused > 0, "a NULL-created mission cannot spend past the 0.40 account cap");
+};
+
 export const ALL: Record<string, Scenario> = {
   t0Scope, needsInputTakesNoSlot, slotsThreePlans, overEstimate, crossMidnight, poolSplit, edge, settleRules, runEstimate,
   scopeV21, payingAccount, raceOneHeadroom, parallelTen, publishAllowList, publishFault, publishRace, releaseProof,
-  settleAdmissions, shadowTwins, grantModeGate, backfillModeGate,
+  settleAdmissions, shadowTwins, grantModeGate, backfillModeGate, createdByScope,
 };

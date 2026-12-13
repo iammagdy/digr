@@ -255,7 +255,7 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'trial', true, 'reason', 'no_mission');
   END IF;
-  IF v_created_by IS DISTINCT FROM v_user OR NOT public.trial_account(v_user) THEN
+  IF (v_created_by IS NOT NULL AND v_created_by <> v_user) OR NOT public.trial_account(v_user) THEN
     RETURN jsonb_build_object('ok', true, 'trial', false);
   END IF;
 
@@ -352,7 +352,7 @@ BEGIN
     FROM public.missions m WHERE m.id = p_mission_id FOR UPDATE;
     IF NOT FOUND OR v_m_user IS DISTINCT FROM p_user_id THEN
       v_input := 'mismatch';
-    ELSIF v_m_created_by IS DISTINCT FROM v_m_user THEN
+    ELSIF v_m_created_by IS NOT NULL AND v_m_created_by <> v_m_user THEN
       RETURN jsonb_build_object('ok', true, 'trial', false);
     END IF;
   END IF;
@@ -567,7 +567,7 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'reason', 'no_mission');
   END IF;
-  v_trial := v_created_by IS NOT DISTINCT FROM v_user AND public.trial_account(v_user);
+  v_trial := (v_created_by IS NULL OR v_created_by = v_user) AND public.trial_account(v_user);
 
   IF v_trial THEN
     PERFORM public.trial_pool_lock();
