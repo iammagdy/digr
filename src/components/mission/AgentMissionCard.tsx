@@ -450,6 +450,8 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
   const [deliveredLineAr, ...moneyLinesAr] = v.resultLinesAr;
   const headlineAr = finished ? deliveredLineAr || v.resultSummaryAr || "" : "";
   const counter = liveProgress ? { n: liveProgress.delivered, total: liveProgress.promised } : { n: v.savedSoFar, total: v.totalRows };
+  // the number the customer was promised: the live one when the sheet reports it, else the plan's; NO number = no «من N» and no «المطلوب N» (never «من ٠», never a bare noun)
+  const promisedAr = counter.total > 0 ? (counter.total === v.totalRows ? v.totalRowsAr : formatAr(counter.total)) : null;
   const approveButton = (
     <button type="button" className={`${BTN_PRIMARY} inline-flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2 text-[15px] font-semibold sm:w-auto sm:min-w-[220px] sm:flex-none`} disabled={busy || approving || approvalDisabled || (planShown && (v.edit?.stages ?? []).some((st) => st.paid_sources?.pending === true))} aria-busy={approving || undefined} style={approving ? { opacity: 0.75 } : undefined} onClick={() => onAct("approve")} data-testid="agent-approve">
       {approving ? <><span className="h-4 w-4 rounded-full border-2 border-onac/30 border-t-onac motion-safe:animate-spin motion-reduce:animate-none" aria-hidden="true" />جارٍ الاعتماد…</> : v.unservedAr.length > 0 ? APPROVE_WITHOUT_UNSERVED_AR : "اعتمد وابدأ الجمع"}
@@ -489,7 +491,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       {/* ZONE 1, THE HEADLINE: what the customer will receive */}
       {(v.phase === "plan" || v.phase === "running") && v.summaryAr ? (
         <div className="flex flex-col gap-1" data-testid="agent-hero">
-          {planShown ? <p className="m-0 text-[12.5px] font-medium text-mut">خطتك جاهزة · هتستلم إيه</p> : null}
+          {planShown && !zeroMatch ? <p className="m-0 text-[12.5px] font-medium text-mut">خطتك جاهزة · هتستلم إيه</p> : null}
           <p className={`m-0 leading-[1.4] text-ink ${planShown ? "font-display text-[25px] font-semibold" : "text-[14px] font-semibold leading-[1.8]"}`} data-testid="agent-summary">{v.summaryAr}</p>
         </div>
       ) : null}
@@ -593,7 +595,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       {planShown && isGuest ? <p className="m-0 text-[12px] font-light leading-[1.8] text-mut" data-testid="agent-guest-note">بعد التسجيل تُنقل محادثتك لحسابك؛ اكتب «موافق» فيها ثم اضغط «اعتمد».</p> : null}
 
       {/* BELOW THE BUTTONS: the caveat on the card face (readable before approval with no tap) and the folded plan details */}
-      {planShown && !approving && caveats.length > 0 ? (
+      {planShown && !approving && !zeroMatch && caveats.length > 0 ? (
         <div data-testid="agent-caveats" className="flex min-w-0 flex-col gap-1 border-t border-ln pt-2.5">
           <div className="flex items-center gap-2 text-[13.5px] font-semibold text-ink">
             <CountBadge n={toArabicDigits(caveats.length)} />
@@ -602,7 +604,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
           <p className="m-0 min-w-0 break-words text-[13px] leading-[1.9] text-ink2" data-testid="agent-notes">{caveats.join(" ")}</p>
         </div>
       ) : null}
-      {planShown && !approving && hasDetails ? (
+      {planShown && !approving && !zeroMatch && hasDetails ? (
         <FoldRow testId="agent-details" label="تفاصيل الخطة: الأعمدة وعينة من النتيجة">
           {(v.countLinesAr ?? []).map((line) => <p key={line} className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-count-explain">{line}</p>)}
           {!zeroMatch && v.minimumLineAr ? <p className="m-0 text-[12.5px] leading-[1.8] text-ink2" data-testid="agent-minimum-note">{v.minimumLineAr}</p> : null}
@@ -656,9 +658,9 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
       {running ? (
         <div role="status" aria-live="polite" className="flex flex-col gap-3" data-testid="agent-started">
           {/* the sentence that carries the count stays for screen readers and the tests; the eye reads the big number */}
-          <p className="sr-only" data-testid="agent-started-line">{liveProgress && v.collectLineAr ? <span data-testid="agent-started-line-phone">{phoneCollectLine(v.collectLineAr, live)}</span> : (v.collectLineAr ?? `نجمع ${v.totalRowsAr}`)}</p>
+          <p className="sr-only" data-testid="agent-started-line">{liveProgress && v.collectLineAr ? <span data-testid="agent-started-line-phone">{phoneCollectLine(v.collectLineAr, live)}</span> : (v.collectLineAr ?? (v.totalRows > 0 ? `نجمع ${v.totalRowsAr}` : "نجمع نتائج طلبك"))}</p>
           <div className="flex items-end justify-between gap-3" data-testid="agent-progress">
-            {counter.n > 0 ? <p className="m-0 flex items-baseline gap-2 text-ink" aria-hidden="true"><span className="font-display text-[46px] font-semibold leading-[0.9]" data-testid="agent-counter">{formatAr(counter.n)}</span><span className="text-[15px] text-ink2">من {v.totalRowsAr}</span></p> : <p className="m-0 text-[15px] leading-[1.7] text-ink2" aria-hidden="true" data-testid="agent-counter-wait">{`بانتظار أول النتائج · المطلوب ${v.totalRowsAr}`}</p>}
+            {counter.n > 0 ? <p className="m-0 flex items-baseline gap-2 text-ink" aria-hidden="true"><span className="font-display text-[46px] font-semibold leading-[0.9]" data-testid="agent-counter">{formatAr(counter.n)}</span>{promisedAr ? <span className="text-[15px] text-ink2">من {promisedAr}</span> : null}</p> : <p className="m-0 text-[15px] leading-[1.7] text-ink2" aria-hidden="true" data-testid="agent-counter-wait">{promisedAr ? `بانتظار أول النتائج · المطلوب ${promisedAr}` : "بانتظار أول النتائج"}</p>}
             {v.remainingAr ? <span className="pb-1 text-[12.5px] text-mut" data-testid="agent-remaining">{v.remainingAr}</span> : null}
           </div>
           {liveProgress ? (
@@ -676,7 +678,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
 
       {/* THE PANEL stays only where it explains an ending of several steps */}
       {((v.phase === "failed" && v.steps.length > 1) || (v.phase === "unserved" && v.steps.length > 1)) ? (
-        <details open={v.live} className="rounded-[14px] border border-ln bg-bg px-3 py-1" data-testid="agent-panel">
+        <details open={v.live || v.phase === "unserved" || v.phase === "failed"} className="rounded-[14px] border border-ln bg-bg px-3 py-1" data-testid="agent-panel">
           <summary className="cursor-pointer py-2 text-[13px] font-semibold text-ink">خطة المهمة</summary>
           <MissionPlanBody content={panelContent} />
         </details>

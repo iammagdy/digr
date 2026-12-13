@@ -42,5 +42,5 @@ export function storedPlanReplanReason(plan: { stages?: ReadonlyArray<{ key: str
   return keys.length > 0 ? { kind: "zero_match", stageKeys: keys } : null;
 }
 
-/** The customer's line when a stored card is refused for zero-match evidence (COPY-bushehr-r2.md §3, recommended): nothing was held, plan again. */
-export const ZERO_MATCH_REPLAN_AR = "تغيّرت معطيات هذه الخطة ولم يعد بالإمكان اعتمادها كما هي، ولم يُخصم منك شيء. أعد إرسال الطلب لنجهّز لك خطة محدّثة.";
+/** The customer's line when a stored card is refused for zero-match evidence (COPY-bushehr-r2.md §3, reworded 2026-12-13: says plainly that nothing matched). */
+export const ZERO_MATCH_REPLAN_AR = "لم نجد نتائج مطابقة لطلبك، ولذلك لا يمكن اعتماد هذه الخطة، ولم يُخصم منك شيء. أعد إرسال الطلب بصياغة أو نطاق مختلف لنجهّز لك خطة جديدة.";

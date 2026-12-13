@@ -13,6 +13,8 @@ export const PLAN_PART_COUNT_KEY = "plan_part";
 export const PLAN_PARTS_COUNT_KEY = "plan_parts";
 /** The mark in `counts` of the terminal `result` event telling which planning step (1–4) a `cannot` stopped at. */
 export const PLAN_STOP_COUNT_KEY = "planning_stop";
+/** The title of a planning step that STOPPED (index = step - 1): it never reads as an achievement («لقينا المصادر» in red). */
+export const STOPPED_PLAN_STEP_TITLES_AR = ["لم نفهم طلبك بعد", "ما لقيناش مصادر كفاية", "ما قدرناش نجرّب عينة صغيرة", "ما قدرناش نجهّز السعر"] as const;
 import { checkCustomerText, customerSafeText, NEUTRAL_CUSTOMER_TEXT_AR } from "./text";
 import { isExpiredMission } from "../requests/expiry";
 import { deliveredChargedLineAr } from "../jobs/requestStatus";
@@ -518,8 +520,13 @@ function stepsOf(input: { phase: CustomerPhase; status: string; stages: Customer
       // P0 (15 Nov 2026): a request that ENDED WITHOUT A PLAN never shows «لقينا المصادر» or the sample as done unless the planner marked where it stopped (or reached the price step).
       const reachedPrice = events.some((e) => e.kind === "progress" && e.counts?.planning_price === 1 && e.id > lastAnswerId);
       if (!planned) {
-        const stopAt = stopStepOf(events) ?? (reachedPrice ? 4 : 2);
-        steps.forEach((s, i) => { s.state = i + 1 < stopAt ? "done" : i + 1 === stopAt ? "stopped" : "waiting"; });
+        const markedStop = stopStepOf(events);
+        const stopAt = markedStop ?? (reachedPrice ? 4 : 2);
+        steps.forEach((s, i) => {
+          s.state = i + 1 < stopAt ? "done" : i + 1 === stopAt ? "stopped" : "waiting";
+          if (markedStop !== null && i + 1 === stopAt) s.titleAr = STOPPED_PLAN_STEP_TITLES_AR[i];
+        });
+        steps.splice(stopAt);   // the steps after the stop never ran: no empty circles for them
       } else {
         for (const s of steps) if (s.state === "running" || s.state === "waiting") s.state = "stopped";
       }
