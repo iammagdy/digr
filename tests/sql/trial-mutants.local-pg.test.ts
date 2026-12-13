@@ -1,0 +1,132 @@
+import { appendFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { assertScratchPgTarget, scratchPgTarget } from "./localPg";
+import { buildTemplate, dropDatabase, expectKilled, runMutant, type Mutant } from "./helpers/mutantDb";
+import * as S from "./helpers/trialScenarios";
+
+/**
+ * DT-20261213-trial-points PR-B1 money mutants (PLAN v2.1 §5 R1-R7, R11, R13, R15; D-0612 G6 E1/E2; plus one per
+ * remaining cap/slot rule, D-0274). Each mutant is applied to a copy of the template and must turn its scenario red
+ * with exactly its invariant field. Set TRIAL_MUTANTS_LOG=<file> to append one line per mutant.
+ */
+if (process.env.DIGER_PROOF === "1") {
+  const target = process.env.DIGR_TEST_PG || process.env.DIGER_TEST_PG;
+  if (!target) throw new Error("DIGER_PROOF=1 requires DIGR_TEST_PG (scratch PostgreSQL host:port)");
+  assertScratchPgTarget(target);
+}
+
+const CAPS = "supabase/migrations/20261213110000_trial_caps.sql";
+
+export const MUTANTS: Mutant[] = [
+  { id: "R1", file: CAPS, field: "pool_day_used", scenario: S.raceOneHeadroom,
+    from: "  PERFORM pg_advisory_xact_lock(hashtextextended('trial_pool', 0));", to: "  NULL;" },
+  { id: "R2", file: CAPS, field: "pool_model_used", scenario: S.parallelTen,
+    from: "CASE WHEN tc.state = 'open' THEN tc.bound_usd ELSE", to: "CASE WHEN tc.state = 'open' THEN coalesce(tc.actual_usd, 0) ELSE" },
+  { id: "R3", file: CAPS, field: "edge_fit", scenario: S.edge,
+    from: "<= (p_lim ->> 'accountDayUsd')::numeric", to: "< (p_lim ->> 'accountDayUsd')::numeric" },
+  { id: "R3b", file: CAPS, field: "edge_fit", scenario: S.edge,
+    from: "  IF (u.account_model + u.account_provider + p_add_model + p_add_provider <= (p_lim ->> 'accountDayUsd')::numeric) IS NOT TRUE THEN\n    RETURN 'account_day';\n  END IF;\n", to: "" },
+  { id: "R4", file: CAPS, field: "pool_split", scenario: S.poolSplit,
+    from: "(u.pool_provider + p_add_provider <= (p_lim ->> 'poolProviderUsd')::numeric)",
+    to: "(u.pool_model + u.pool_provider + p_add_model + p_add_provider <= (p_lim ->> 'poolProviderUsd')::numeric)" },
+  { id: "R5", file: CAPS, field: "paying_lock", scenario: S.payingAccount,
+    from: "  IF NOT public.trial_account(p_user_id) THEN", to: "  PERFORM public.trial_pool_lock();\n  IF NOT public.trial_account(p_user_id) THEN" },
+  { id: "R6", file: CAPS, field: "slot_count", scenario: S.needsInputTakesNoSlot,
+    from: "  INSERT INTO public.trial_admissions (mission_id, user_id, phase, day, est_model, est_provider, attempt_id, would_refuse)",
+    to: "  INSERT INTO public.trial_plan_slots (mission_id, user_id) VALUES (p_mission_id, v_user) ON CONFLICT DO NOTHING;\n  INSERT INTO public.trial_admissions (mission_id, user_id, phase, day, est_model, est_provider, attempt_id, would_refuse)" },
+  { id: "R7", file: CAPS, field: "priced_slots", scenario: S.slotsThreePlans,
+    from: "      IF v_priced >= v_slots THEN", to: "      IF v_priced > v_slots THEN" },
+  { id: "R11", file: CAPS, field: "stale_admission_admitted", scenario: S.crossMidnight,
+    from: "WHERE a.mission_id = p_mission_id AND a.phase = p_phase AND a.state = 'open' AND a.day = v_today;",
+    to: "WHERE a.mission_id = p_mission_id AND a.phase = p_phase AND a.state = 'open' ORDER BY a.day DESC LIMIT 1;" },
+  { id: "R13", file: CAPS, field: "unknown_actual", scenario: S.settleRules,
+    from: "SET actual_usd = p_actual,", to: "SET actual_usd = coalesce(p_actual, 0)," },
+  { id: "R15", file: CAPS, field: "run_est", scenario: S.runEstimate,
+    from: "    v_est_model := greatest(coalesce((v_plan -> 'price' ->> 'modelCostUsd')::numeric, (v_lim ->> 'runEstModelUsd')::numeric), (v_lim ->> 'runEstModelUsd')::numeric);",
+    to: "    SELECT m.reserved_points / 5500 INTO v_est_model FROM public.missions m WHERE m.id = p_mission_id;" },
+  // D-0612 G6: each mode check goes red without it.
+  { id: "E1", file: CAPS, field: "grant_mode_gate", scenario: S.grantModeGate,
+    from: "    IF v_enabled IS NOT TRUE OR v_mode IS DISTINCT FROM 'enforce' THEN\n      -- CR-G2-A-r3 D-2",
+    to: "    IF v_enabled IS NOT TRUE THEN\n      -- CR-G2-A-r3 D-2" },
+  { id: "E2", file: CAPS, field: "backfill_mode_gate", scenario: S.backfillModeGate,
+    from: "    IF v_enabled IS NOT TRUE OR v_mode IS DISTINCT FROM 'enforce' THEN\n      RETURN jsonb_build_object('dry_run', false, 'disabled', true",
+    to: "    IF v_enabled IS NOT TRUE THEN\n      RETURN jsonb_build_object('dry_run', false, 'disabled', true" },
+  // The other cap and slot rules (D-0274: mutants on every cap/slot rule).
+  { id: "X1-maxcall", file: CAPS, field: "edge_fit", scenario: S.edge,
+    from: "  IF p_bound_usd > (v_lim ->> 'maxCallUsd')::numeric THEN", to: "  IF false THEN" },
+  { id: "X2-plan-admission-slots", file: CAPS, field: "plan_admission_refused", scenario: S.slotsThreePlans,
+    from: "    IF NOT v_has_slot AND v_priced_count >= (v_lim ->> 'planSlots')::integer THEN", to: "    IF false THEN" },
+  { id: "X3-pool-model", file: CAPS, field: "pool_split", scenario: S.poolSplit,
+    from: "  IF (u.pool_model + p_add_model <= (p_lim ->> 'poolModelUsd')::numeric) IS NOT TRUE THEN", to: "  IF false THEN" },
+  { id: "X4-overrun-trip", file: CAPS, field: "overrun_trip", scenario: S.settleRules,
+    from: "    INSERT INTO public.trial_pool_trips (day, reason, call_id) VALUES (v_today, 'overrun', p_key) ON CONFLICT (day) DO NOTHING;\n", to: "" },
+  { id: "X5-trip-check", file: CAPS, field: "overrun_trip", scenario: S.settleRules,
+    from: "  IF EXISTS (SELECT 1 FROM public.trial_pool_trips t WHERE t.day = v_today) THEN\n    IF v_enforce THEN RETURN jsonb_build_object('ok', false, 'trial', true, 'reason', 'pool_tripped'); END IF;\n    v_would := coalesce(v_would, 'pool_tripped');\n  END IF;\n\n  SELECT c.id",
+    to: "  SELECT c.id" },
+  { id: "X6-paying-ledger-half", file: CAPS, field: "trial_scope", scenario: S.t0Scope,
+    from: "     OR EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.user_id = p_uid AND l.type = 'topup')", to: "" },
+  { id: "X7-headroom", file: CAPS, field: "over_estimate", scenario: S.overEstimate,
+    from: "      + coalesce((SELECT sum(h.hm) FROM h WHERE h.user_id = p_user), 0),", to: "," },
+  { id: "X8-publish-allow-list", file: CAPS, field: "publish_unknown_key", scenario: S.publishAllowList,
+    from: "    IF NOT v_key = ANY (c_allowed) THEN", to: "    IF false THEN" },
+  { id: "X9-publish-slot-insert", file: CAPS, field: "priced_slots", scenario: S.slotsThreePlans,
+    from: "      INSERT INTO public.trial_plan_slots (mission_id, user_id) VALUES (p_mission_id, v_user);\n", to: "" },
+  { id: "X10-release-job-proof", file: CAPS, field: "release_proof", scenario: S.releaseProof,
+    from: "     OR v_job IS NOT NULL\n", to: "" },
+  { id: "X11-release-hold-proof", file: CAPS, field: "release_proof", scenario: S.releaseProof,
+    from: "     OR (v_quote IS NOT NULL AND EXISTS (\n           SELECT 1 FROM public.credit_ledger l WHERE l.id = 'res_job_quote_' || md5(v_quote))) THEN",
+    to: " THEN" },
+  { id: "X12-shadow-refuses", file: CAPS, field: "shadow_admits", scenario: S.shadowTwins,
+    from: "  v_enforce boolean := (public.trial_limits() ->> 'mode') = 'enforce';\n  v_today date := (now() AT TIME ZONE 'utc')::date;\n  v_m_user uuid;",
+    to: "  v_enforce boolean := true;\n  v_today date := (now() AT TIME ZONE 'utc')::date;\n  v_m_user uuid;" },
+  { id: "X13-resume-flag", file: CAPS, field: "resume_admission", scenario: S.crossMidnight,
+    from: "        v_resume := v_m_status IN ('approved', 'executing')", to: "        v_resume := false AND v_m_status IN ('approved', 'executing')" },
+  { id: "X14-paying-mission-gated", file: CAPS, field: "paying_lock", scenario: S.payingAccount,
+    from: "  IF (v_created_by IS NOT NULL AND v_created_by <> v_user) OR NOT public.trial_account(v_user) THEN", to: "  IF (v_created_by IS NOT NULL AND v_created_by <> v_user) THEN" },
+  { id: "Z1-null-created-by-exempt-admit", file: CAPS, field: "created_by_scope", scenario: S.createdByScope,
+    from: "  IF (v_created_by IS NOT NULL AND v_created_by <> v_user) OR NOT public.trial_account(v_user) THEN", to: "  IF v_created_by IS DISTINCT FROM v_user OR NOT public.trial_account(v_user) THEN" },
+  { id: "Z2-null-created-by-exempt-reserve", file: CAPS, field: "created_by_scope", scenario: S.createdByScope,
+    from: "    ELSIF v_m_created_by IS NOT NULL AND v_m_created_by <> v_m_user THEN", to: "    ELSIF v_m_created_by IS DISTINCT FROM v_m_user THEN" },
+  { id: "Z3-null-created-by-exempt-publish", file: CAPS, field: "created_by_scope", scenario: S.createdByScope,
+    from: "  v_trial := (v_created_by IS NULL OR v_created_by = v_user) AND public.trial_account(v_user);", to: "  v_trial := v_created_by IS NOT DISTINCT FROM v_user AND public.trial_account(v_user);" },
+];
+
+const NULL_MUTANT = (scenario: S.Scenario, id: string): Mutant => ({
+  id: `null_${id}`, file: CAPS, field: "-", scenario,
+  from: "-- 5. The one pool lock (L0 step 2).", to: "-- 5. The one pool lock (L0 step 2).",
+});
+
+const log = (line: string) => { if (process.env.TRIAL_MUTANTS_LOG) appendFileSync(process.env.TRIAL_MUTANTS_LOG, `${new Date().toISOString()} ${line}\n`); };
+
+describe.skipIf(!scratchPgTarget())("trial money mutants (PR-B1 SQL harness)", () => {
+  const template = `trial_base_${process.pid}`;
+  beforeAll(() => buildTemplate(template), 180_000);
+  afterAll(() => dropDatabase(template));
+
+  it("self-test (a): the null mutant is GREEN for every scenario", async () => {
+    for (const [name, scenario] of Object.entries(S.ALL)) {
+      const r = await runMutant(NULL_MUTANT(scenario, name), { template });
+      log(`null ${name} ${r.outcome}`);
+      expect(r, name).toEqual({ outcome: "green" });
+    }
+  }, 600_000);
+
+  it("self-test (b): a broken setup fails the harness (text absent; sessions on two databases; template missing)", async () => {
+    const absent: Mutant = { ...MUTANTS[0], id: "selftest_absent", from: "this text is not in the migration" };
+    await expect(expectKilled(absent, { template })).rejects.toThrow(/expected exactly 1 match, found 0/);
+    const twice: Mutant = { ...MUTANTS[0], id: "selftest_twice", from: "SECURITY DEFINER" };
+    await expect(expectKilled(twice, { template })).rejects.toThrow(/expected exactly 1 match/);
+    await expect(expectKilled({ ...MUTANTS[0], id: "selftest_split" }, { template, sessionBDatabase: "postgres" })).rejects.toThrow(/sessions not on/);
+    await expect(expectKilled({ ...MUTANTS[0], id: "selftest_notemplate" }, { template: `${template}_missing` })).rejects.toThrow();
+    // A scenario that fails with another field does not count as killed.
+    await expect(expectKilled({ ...MUTANTS[0], field: "some_other_field" }, { template })).rejects.toThrow(/wrong invariant/);
+    log("selftest ok");
+  }, 300_000);
+
+  for (const m of MUTANTS) {
+    it(`mutant ${m.id} turns red on ${m.field}`, async () => {
+      const r = await expectKilled(m, { template });
+      log(`${m.id} red ${r.field}`);
+    }, 120_000);
+  }
+});

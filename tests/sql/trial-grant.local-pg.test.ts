@@ -77,6 +77,8 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
       where key in ('signup_bonus_enabled', 'signup_bonus_daily_cap', 'signup_bonus_points')`);
     db.sql(`UPDATE public.settings_private SET value = 'true'::jsonb WHERE key = 'signup_bonus_enabled'`);
     db.sql(`UPDATE public.settings_private SET value = '100000'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
+    // PR-B1 (D-0612 G6): the grant also needs trial_limits.mode = 'enforce'; the migration writes 'shadow'.
+    db.sql(`UPDATE public.settings_private SET value = value || '{"mode":"enforce"}'::jsonb WHERE key = 'trial_limits'`);
     // Scratch-only fail-once fault: the next signup_ ledger insert after arming raises. A sequence (not a flag
     // row) counts the attempts, because the raise rolls back any table write made by the fault itself.
     db.sql(`CREATE SEQUENCE public.${FAULT}_seq; CREATE TABLE public.${FAULT}_arm (at bigint NOT NULL)`);

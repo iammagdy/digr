@@ -1,0 +1,676 @@
+import { randomUUID } from "node:crypto";
+import { Client } from "pg";
+import { scratchPgTarget } from "../localPg";
+
+/**
+ * DT-20261213-trial-points PR-B1: the trial-cap scenarios (PLAN v2.1 §4 tests 3-4, D-0612 G3/G4/G6), written once
+ * and run twice: by `trial-gate.local-pg.test.ts` on a scratch database and by the mutant harness
+ * (`trial-mutants.local-pg.test.ts`) on `mut_<n>` copies. Every failed check throws an `Invariant` with a fixed
+ * `field`, so a mutant only counts when it breaks exactly the invariant it targets.
+ */
+export class Invariant extends Error {
+  readonly kind = "invariant" as const;
+  constructor(readonly field: string, message: string) {
+    super(`invariant ${field}: ${message}`);
+  }
+}
+
+export function inv(field: string, ok: boolean, message: string): void {
+  if (!ok) throw new Invariant(field, message);
+}
+
+export async function connectTo(database: string): Promise<Client> {
+  const t = scratchPgTarget();
+  if (!t) throw new Error("no scratch PostgreSQL target (DIGR_TEST_PG)");
+  const c = new Client({ host: t.host, port: Number(t.port), user: "postgres", database });
+  c.on("error", () => undefined); // a copy dropped WITH (FORCE) ends its sessions; that is not a scenario failure
+  await c.connect();
+  // A blocked statement must fail the scenario, never hang the run.
+  await c.query("SET statement_timeout = '20s'");
+  return c;
+}
+
+export interface Ctx {
+  database: string;
+  a: Client;
+  b: Client;
+  open: () => Promise<Client>;
+}
+
+export type Scenario = (ctx: Ctx) => Promise<void>;
+
+export const DEFAULT_LIMITS = {
+  mode: "shadow", enabled: true, planSlots: 3, accountDayUsd: 0.4, poolModelUsd: 2, poolProviderUsd: 1,
+  planEstModelUsd: 0.15, planEstProviderUsd: 0.02, runEstModelUsd: 0.05, runEstProviderUsd: 0.05, maxCallUsd: 0.4,
+  maxOutputTokens: 8192, exemptUserIds: [] as string[],
+};
+
+type Json = Record<string, unknown>;
+
+async function q<T = Json>(c: Client, sql: string, params: unknown[] = []): Promise<T[]> {
+  return (await c.query(sql, params)).rows as T[];
+}
+
+async function val<T = unknown>(c: Client, sql: string, params: unknown[] = []): Promise<T> {
+  const rows = await c.query({ text: sql, values: params, rowMode: "array" });
+  return rows.rows[0]?.[0] as T;
+}
+
+const num = async (c: Client, sql: string, params: unknown[] = []) => Number(await val(c, sql, params));
+
+async function rpc(c: Client, fn: string, ...args: unknown[]): Promise<Json> {
+  const ph = args.map((_, i) => `$${i + 1}`).join(", ");
+  return (await val<Json>(c, `SELECT public.${fn}(${ph})`, args)) ?? {};
+}
+
+const admit = (c: Client, mission: string, phase: "plan" | "run", attempt: string | null = null) =>
+  rpc(c, "trial_admit_atomic", mission, phase, attempt);
+const reserve = (c: Client, key: string, user: string, mission: string | null, phase: string | null, kind: string, bound: number) =>
+  rpc(c, "trial_call_reserve_atomic", key, user, mission, phase, kind, bound);
+const settle = (c: Client, key: string, actual: number | null) => rpc(c, "trial_call_settle_atomic", key, actual);
+const publish = (c: Client, mission: string, patch: Json) => rpc(c, "trial_publish_plan_atomic", mission, JSON.stringify(patch));
+
+const hex = (n: number) => randomUUID().replace(/-/g, "").slice(0, n);
+const key = () => `call_${hex(16)}`;
+
+/** Clean trial state, limits = defaults + mode enforce + overrides, grant switch off. */
+export async function reset(c: Client, overrides: Partial<typeof DEFAULT_LIMITS> = {}): Promise<void> {
+  await c.query(`TRUNCATE public.trial_calls, public.trial_admissions, public.trial_pool_trips, public.trial_alerts, public.trial_plan_slots`);
+  await setLimits(c, { ...DEFAULT_LIMITS, mode: "enforce", ...overrides });
+  await c.query(`UPDATE public.settings_private SET value = 'false'::jsonb WHERE key = 'signup_bonus_enabled'`);
+}
+
+async function setLimits(c: Client, value: Json): Promise<void> {
+  await c.query(`INSERT INTO public.settings_private (key, value) VALUES ('trial_limits', $1::jsonb)
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value`, [JSON.stringify(value)]);
+}
+
+async function patchLimits(c: Client, patch: Json): Promise<void> {
+  await c.query(`UPDATE public.settings_private SET value = value || $1::jsonb WHERE key = 'trial_limits'`, [JSON.stringify(patch)]);
+}
+
+interface UserOpts { email?: string; confirmed?: boolean; createdAt?: string }
+async function newUser(c: Client, o: UserOpts = {}): Promise<string> {
+  const id = randomUUID();
+  await c.query(`INSERT INTO auth.users (id, email, email_confirmed_at, created_at) VALUES ($1, $2, $3, coalesce($4::timestamptz, now()))`,
+    [id, o.email ?? `u${hex(10)}@example.com`, o.confirmed === false ? null : new Date().toISOString(), o.createdAt ?? null]);
+  return id;
+}
+
+interface MissionOpts { status?: string; plan?: Json | null; createdBy?: string | null; jobId?: string | null; quoteId?: string | null; reserved?: number | null }
+async function newMission(c: Client, user: string, o: MissionOpts = {}): Promise<string> {
+  const id = `msn_${hex(20)}`;
+  await c.query(`INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan, job_id, quote_id, reserved_points)
+    VALUES ($1, $2, $3, 'synthetic request', $4, $5::jsonb, $6, $7, $8)`,
+    [id, user, o.createdBy === undefined ? user : o.createdBy, o.status ?? "planning", o.plan === undefined ? null : JSON.stringify(o.plan),
+      o.jobId ?? null, o.quoteId ?? null, o.reserved ?? null]);
+  return id;
+}
+
+async function approvedTopup(c: Client, user: string, withLedger = true, status = "approved"): Promise<void> {
+  const id = `top_${hex(12)}`;
+  await c.query(`INSERT INTO public.topups (id, user_id, amount_egp, reference, sender_name, sender_phone, receipt_file_id, status)
+    VALUES ($1, $2, 100, $3, 'synthetic', '0100', 'file', $4)`, [id, user, `ref_${hex(12)}`, status]);
+  if (withLedger) await c.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ($1, $2, 1000, 'topup', 'seed')`, [id, user]);
+}
+
+/** A settled call of `usd` today (pool and, for a real user, account usage). */
+async function spent(c: Client, user: string, kind: "model" | "provider", usd: number): Promise<void> {
+  await c.query(`INSERT INTO public.trial_calls (id, user_id, kind, day, bound_usd, actual_usd, state, settled_at)
+    VALUES ($1, $2, $3, (now() AT TIME ZONE 'utc')::date, $4, $4, 'settled', now())`, [key(), user, kind, usd]);
+}
+const filler = () => randomUUID();
+
+interface Used { account_model: number; account_provider: number; pool_model: number; pool_provider: number }
+async function used(c: Client, user: string): Promise<Used> {
+  const [r] = await q<Record<keyof Used, string>>(c, `SELECT * FROM public.trial_used($1, (now() AT TIME ZONE 'utc')::date)`, [user]);
+  return { account_model: Number(r.account_model), account_provider: Number(r.account_provider), pool_model: Number(r.pool_model), pool_provider: Number(r.pool_provider) };
+}
+const close = (x: number, y: number) => Math.abs(x - y) < 1e-9;
+/** Key-order-free JSON (jsonb stores keys sorted by length, then bytes). */
+const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x)
+  ? Object.fromEntries(Object.entries(x as Json).sort(([p], [q2]) => (p < q2 ? -1 : p > q2 ? 1 : 0))) : x));
+const counts = (c: Client) => q(c, `SELECT (SELECT count(*) FROM public.trial_calls) calls, (SELECT count(*) FROM public.trial_admissions) adms,
+  (SELECT count(*) FROM public.trial_plan_slots) slots, (SELECT count(*) FROM public.trial_pool_trips) trips, (SELECT count(*) FROM public.trial_alerts) alerts`);
+const slotsOf = (c: Client, user: string) => num(c, `SELECT count(*) FROM public.trial_plan_slots WHERE user_id = $1 AND state = 'priced'`, [user]);
+const statusOf = (c: Client, m: string) => val<string>(c, `SELECT status FROM public.missions WHERE id = $1`, [m]);
+
+const priced = (n = 1): Json => ({
+  worker_id: null, lease_until: null, status: "plan_ready", plan: { price: { unitPricePoints: 4.1, reservePoints: 41 * n } },
+  plan_public: { rows: n }, unit_price_points: 4.1, reserved_points: 41 * n,
+});
+
+/** Plan, then price: one planning admission, one publish, then the settle (the worker's happy path). */
+async function pricePlan(c: Client, user: string): Promise<{ mission: string; adm: Json; pub: Json }> {
+  const mission = await newMission(c, user);
+  const adm = await admit(c, mission, "plan");
+  const pub = adm.ok ? await publish(c, mission, priced()) : {};
+  await rpc(c, "trial_settle_atomic", mission); // the worker's finally (runMissionSafely) closes the plan admission
+  return { mission, adm, pub };
+}
+
+// ---------------------------------------------------------------- test 3: T0 scope
+export const t0Scope: Scenario = async ({ a }) => {
+  await reset(a);
+  const guest = await newUser(a, { email: `guest_${hex(32)}@diger.tech`, confirmed: false });
+  const unconfirmed = await newUser(a, { confirmed: false });
+  const pending = await newUser(a);
+  const granted = await newUser(a);
+  await a.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ($1, $2, 300, 'grant', 'signup')`, [`signup_${granted}`, granted]);
+  const promo = await newUser(a);
+  await a.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ($1, $2, 50, 'grant', 'promo')`, [`promo_${hex(8)}`, promo]);
+  const paying = await newUser(a);
+  await approvedTopup(a, paying);
+  const halfApproved = await newUser(a);
+  await approvedTopup(a, halfApproved, false);
+  const ledgerOnly = await newUser(a);
+  await a.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ($1, $2, 100, 'topup', 'seed')`, [`top_${hex(8)}`, ledgerOnly]);
+  const pendingTopup = await newUser(a);
+  await approvedTopup(a, pendingTopup, false, "pending");
+  const rejected = await newUser(a);
+  await approvedTopup(a, rejected, false, "rejected");
+  const exempt = await newUser(a);
+  await patchLimits(a, { exemptUserIds: [exempt] });
+  const isTrial = (u: string) => val<boolean>(a, `SELECT public.trial_account($1)`, [u]);
+  for (const [name, u] of Object.entries({ guest, unconfirmed, pending, granted, promo, pendingTopup, rejected })) {
+    inv("trial_scope", (await isTrial(u)) === true, `${name} must be trial`);
+  }
+  for (const [name, u] of Object.entries({ paying, halfApproved, ledgerOnly, exempt })) {
+    inv("trial_scope", (await isTrial(u)) === false, `${name} must not be trial`);
+  }
+  await patchLimits(a, { enabled: false });
+  inv("trial_scope", (await isTrial(guest)) === false, "trial_limits.enabled=false turns the trial off");
+};
+
+// ---------------------------------------------------------------- test 3: slots (CTO rule)
+export const needsInputTakesNoSlot: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  const m = await newMission(a, u);
+  inv("needs_input_admit", (await admit(a, m, "plan")).ok === true, "planning admission");
+  for (const k of [key(), key()]) {
+    inv("needs_input_call", (await reserve(a, k, u, m, "plan", "model", 0.1)).ok === true, "model call admitted");
+    await settle(a, k, 0.1);
+  }
+  await a.query(`UPDATE public.missions SET status = 'needs_input' WHERE id = $1`, [m]);
+  await rpc(a, "trial_settle_atomic", m);
+  inv("slot_count", (await num(a, `SELECT count(*) FROM public.trial_plan_slots`)) === 0, "a needs_input turn takes no slot");
+  const us = await used(a, u);
+  // 0.20 of calls is past the 0.15 model estimate, so the used model figure is the two calls themselves.
+  inv("needs_input_used", close(us.account_model, 0.2) && close(us.account_provider, 0.02), `two settled calls counted: ${JSON.stringify(us)}`);
+};
+
+export const slotsThreePlans: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  const first = await pricePlan(a, u);
+  for (let i = 0; i < 2; i += 1) await pricePlan(a, u);
+  inv("priced_slots", (await slotsOf(a, u)) === 3, "prices 1-3 claim slots");
+  const fourth = await newMission(a, u);
+  const adm4 = await admit(a, fourth, "plan");
+  inv("plan_admission_refused", adm4.ok === false && adm4.reason === "plans", `4th planning admission: ${JSON.stringify(adm4)}`);
+  const pub4 = await publish(a, fourth, priced());
+  inv("priced_slots", pub4.ok === false && pub4.reason === "plans", `4th publish: ${JSON.stringify(pub4)}`);
+  inv("priced_slots", (await slotsOf(a, u)) === 3 && (await statusOf(a, fourth)) === "planning", "4th price not published, no 4th slot");
+  const again = await publish(a, first.mission, priced(2));
+  inv("reprice_slot", again.ok === true && (await slotsOf(a, u)) === 3, "a re-price keeps its one slot");
+  inv("reprice_slot", Number(await val(a, `SELECT reserved_points FROM public.missions WHERE id = $1`, [first.mission])) === 82, "re-price stored");
+};
+
+// ---------------------------------------------------------------- test 3: over-estimate work
+export const overEstimate: Scenario = async ({ a }) => {
+  // PLAN §4: used 0.23, plan est 0.17, calls 0.10 + 0.07. Est is per kind (B2 est_model/est_provider), so the
+  // 0.17 is set on the model side for this case.
+  await reset(a, { planEstModelUsd: 0.17, planEstProviderUsd: 0 });
+  const u = await newUser(a);
+  await spent(a, u, "model", 0.23);
+  const m = await newMission(a, u);
+  inv("over_estimate", (await admit(a, m, "plan")).ok === true, "0.23 + 0.17 = 0.40 admits");
+  // The open admission's unspent estimate (0.17) counts as used: a second plan of the same user does not fit.
+  const second = await admit(a, await newMission(a, u), "plan");
+  inv("over_estimate", second.ok === false && second.reason === "account_day", `second plan while 0.17 is held: ${JSON.stringify(second)}`);
+  inv("over_estimate", (await reserve(a, key(), u, m, "plan", "model", 0.1)).ok === true, "call 0.10 inside the estimate");
+  inv("over_estimate", (await reserve(a, key(), u, m, "plan", "model", 0.07)).ok === true, "call 0.07 inside the estimate");
+  const next = await reserve(a, key(), u, m, "plan", "model", 0.05);
+  inv("over_estimate", next.ok === false && next.reason === "account_day", `0.05 past the estimate: ${JSON.stringify(next)}`);
+  const us = await used(a, u);
+  inv("over_estimate", us.account_model + us.account_provider <= 0.4 + 1e-9, `final used ${JSON.stringify(us)}`);
+};
+
+// ---------------------------------------------------------------- test 3: cross-midnight + B1 resume
+export const crossMidnight: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  const m = await newMission(a, u, { status: "executing", jobId: `job_quote_${hex(32)}` });
+  await a.query(`INSERT INTO public.trial_admissions (mission_id, user_id, phase, day, est_model, est_provider, attempt_id)
+    VALUES ($1, $2, 'run', (now() AT TIME ZONE 'utc')::date - 1, 0.30, 0.30, 'att_y')`, [m, u]);
+  await spent(a, filler(), "model", 2);
+  const k1 = key();
+  const refused = await reserve(a, k1, u, m, "run", "model", 0.1);
+  inv("stale_admission_admitted", refused.ok === false && refused.reason === "pool_model", `yesterday's admission must not admit: ${JSON.stringify(refused)}`);
+  inv("stale_admission_admitted", (await num(a, `SELECT count(*) FROM public.trial_calls WHERE id = $1`, [k1])) === 0, "refused: no call row");
+  await a.query(`DELETE FROM public.trial_calls WHERE user_id <> $1`, [u]);
+  const k2 = key();
+  const ok = await reserve(a, k2, u, m, "run", "model", 0.1);
+  inv("resume_admission", ok.ok === true, `with room today: ${JSON.stringify(ok)}`);
+  const [row] = await q<{ day_ok: boolean; resume: boolean; n: string }>(a, `SELECT a.day = (now() AT TIME ZONE 'utc')::date AS day_ok, a.resume,
+      (SELECT count(*) FROM public.trial_admissions x WHERE x.mission_id = $1 AND x.day = (now() AT TIME ZONE 'utc')::date) AS n
+    FROM public.trial_calls c JOIN public.trial_admissions a ON a.id = c.admission_id WHERE c.id = $2`, [m, k2]);
+  inv("resume_admission", !!row && row.day_ok && row.resume === true && Number(row.n) === 1, `a NEW resume admission dated today: ${JSON.stringify(row)}`);
+};
+
+// ---------------------------------------------------------------- test 3: model pool full / provider free
+export const poolSplit: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  await spent(a, filler(), "model", 2);
+  const m1 = await reserve(a, key(), u, null, null, "model", 0.01);
+  const p1 = await reserve(a, key(), u, null, null, "provider", 0.01);
+  inv("pool_split", m1.ok === false && m1.reason === "pool_model", `model pool full: ${JSON.stringify(m1)}`);
+  inv("pool_split", p1.ok === true, `provider pool free: ${JSON.stringify(p1)}`);
+  await reset(a);
+  const v = await newUser(a);
+  await spent(a, filler(), "provider", 1);
+  const p2 = await reserve(a, key(), v, null, null, "provider", 0.01);
+  const m2 = await reserve(a, key(), v, null, null, "model", 0.01);
+  inv("pool_split", p2.ok === false && p2.reason === "pool_provider", `provider pool full: ${JSON.stringify(p2)}`);
+  inv("pool_split", m2.ok === true, `model pool free: ${JSON.stringify(m2)}`);
+};
+
+// ---------------------------------------------------------------- test 3: edge
+export const edge: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  await spent(a, u, "model", 0.3);
+  const exact = await reserve(a, key(), u, null, null, "model", 0.1);
+  inv("edge_fit", exact.ok === true, `used + bound = cap exactly admits: ${JSON.stringify(exact)}`);
+  const v = await newUser(a);
+  await spent(a, v, "model", 0.300001);
+  const over = await reserve(a, key(), v, null, null, "model", 0.1);
+  inv("edge_fit", over.ok === false && over.reason === "account_day", `cap + 0.000001 refuses: ${JSON.stringify(over)}`);
+  const big = await reserve(a, key(), await newUser(a), null, null, "model", 0.400001);
+  inv("edge_fit", big.ok === false && big.reason === "bound_invalid", "a bound over maxCallUsd is refused");
+};
+
+// ---------------------------------------------------------------- test 3: settle
+export const settleRules: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  const k1 = key();
+  await reserve(a, k1, u, null, null, "model", 0.1);
+  await settle(a, k1, 0.04);
+  inv("settle_actual", close((await used(a, u)).account_model, 0.04), "actual < bound: used drops to actual");
+  const k2 = key();
+  await reserve(a, k2, u, null, null, "model", 0.1);
+  await settle(a, k2, null);
+  inv("unknown_actual", close((await used(a, u)).account_model, 0.14), "null actual: the bound counts");
+  inv("settle_replay", (await settle(a, k2, 0.01)).replay === true && close((await used(a, u)).account_model, 0.14), "second settle replays");
+  const payer = await newUser(a);
+  await approvedTopup(a, payer);
+  const k3 = key();
+  await reserve(a, k3, u, null, null, "model", 0.1);
+  await settle(a, k3, 0.2);
+  inv("overrun_trip", (await num(a, `SELECT count(*) FROM public.trial_pool_trips WHERE call_id = $1`, [k3])) === 1, "overrun writes a trip");
+  inv("overrun_trip", (await num(a, `SELECT count(*) FROM public.trial_alerts WHERE reason = 'overrun' AND call_id = $1`, [k3])) === 1, "and an alert");
+  const later = await reserve(a, key(), await newUser(a), null, null, "provider", 0.01);
+  inv("overrun_trip", later.ok === false && later.reason === "pool_tripped", `later trial call: ${JSON.stringify(later)}`);
+  const pay = await reserve(a, key(), payer, null, null, "model", 0.1);
+  inv("overrun_trip", pay.ok === true && pay.trial === false, "a paying call is unaffected");
+};
+
+// ---------------------------------------------------------------- test 3: run estimate from DB
+export const runEstimate: Scenario = async ({ a }) => {
+  // PLAN §4 expects est exactly 0.12 / 0.03; with the default floor runEstProviderUsd 0.05 the B4.1 rule
+  // greatest(stored, setting) gives 0.05, so the floors are lowered here and the floor itself is checked below.
+  await reset(a, { runEstModelUsd: 0.01, runEstProviderUsd: 0.01 });
+  await a.query(`INSERT INTO public.agent_settings (key, value) VALUES ('mission_pricing', '{"markup": 25}'::jsonb)
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value`);
+  const u = await newUser(a);
+  const m = await newMission(a, u, { status: "plan_ready", plan: { price: { modelCostUsd: 0.12, providerCostUsd: 0.03 } }, reserved: 5500 });
+  inv("run_est", (await admit(a, m, "run", "att1")).ok === true, "run admitted");
+  const [e] = await q<{ est_model: string; est_provider: string }>(a, `SELECT est_model, est_provider FROM public.trial_admissions WHERE mission_id = $1`, [m]);
+  inv("run_est", Number(e.est_model) === 0.12 && Number(e.est_provider) === 0.03, `est from the plan: ${JSON.stringify(e)}`);
+  await patchLimits(a, { runEstModelUsd: 0.05, runEstProviderUsd: 0.05 });
+  const low = await newMission(a, u, { status: "plan_ready", plan: { price: { modelCostUsd: 0.01 } } });
+  await admit(a, low, "run", "att2");
+  const [f] = await q<{ est_model: string; est_provider: string }>(a, `SELECT est_model, est_provider FROM public.trial_admissions WHERE mission_id = $1`, [low]);
+  inv("run_est", Number(f.est_model) === 0.05 && Number(f.est_provider) === 0.05, `floored at the settings: ${JSON.stringify(f)}`);
+};
+
+// ---------------------------------------------------------------- test 3: trial scope v2.1 (slots carry over)
+export const scopeV21: Scenario = async ({ a }) => {
+  await reset(a);
+  const guest = await newUser(a, { email: `guest_${hex(32)}@diger.tech`, confirmed: false });
+  for (let i = 0; i < 3; i += 1) inv("guest_slots", (await pricePlan(a, guest)).pub.ok === true, `guest plan ${i + 1}`);
+  const g4 = await pricePlan(a, guest);
+  inv("guest_slots", g4.adm.ok === false && g4.adm.reason === "plans", "guest 4th planning admission refused");
+  inv("guest_slots", (await publish(a, g4.mission, priced())).reason === "plans", "guest 4th publish refused");
+  // The guest converts: same user id, real address, confirmed. Its count carries over.
+  await a.query(`UPDATE auth.users SET email = $2, email_confirmed_at = now() WHERE id = $1`, [guest, `real${hex(8)}@example.com`]);
+  inv("guest_slots", (await pricePlan(a, guest)).adm.reason === "plans", "a converted guest keeps its count");
+  const real = await newUser(a, { confirmed: false });
+  for (let i = 0; i < 2; i += 1) await pricePlan(a, real);
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [real]);
+  await a.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ($1, $2, 300, 'grant', 'signup')`, [`signup_${real}`, real]);
+  inv("confirm_no_reset", (await pricePlan(a, real)).pub.ok === true, "one more after confirming");
+  inv("confirm_no_reset", (await pricePlan(a, real)).adm.reason === "plans", "then refused (no reset)");
+};
+
+// ---------------------------------------------------------------- test 3: paying account (Checked item)
+export const payingAccount: Scenario = async ({ a, b }) => {
+  await reset(a);
+  await spent(a, filler(), "model", 2);
+  await a.query(`INSERT INTO public.trial_pool_trips (day, reason) VALUES ((now() AT TIME ZONE 'utc')::date, 'overrun')`);
+  const payer = await newUser(a);
+  await approvedTopup(a, payer);
+  const plimits = await val<string>(a, `SELECT value::text FROM public.settings_private WHERE key = 'provider_limits'`);
+  const before = JSON.stringify(await counts(a));
+  const m = await newMission(a, payer);
+  await b.query("BEGIN");
+  try {
+    const r1 = await rpc(b, "trial_call_reserve_atomic", key(), payer, m, "plan", "model", 0.1);
+    const r2 = await rpc(b, "trial_admit_atomic", m, "plan", null);
+    const locks = await num(b, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()`);
+    inv("paying_lock", locks === 0, `a paying account takes no trial_pool lock (${locks} advisory locks held)`);
+    inv("paying_rows", r1.trial === false && r1.ok === true && r2.trial === false && r2.ok === true, `trial:false ${JSON.stringify([r1, r2])}`);
+    const r3 = await rpc(b, "trial_publish_plan_atomic", m, JSON.stringify(priced()));
+    inv("paying_rows", r3.ok === true && r3.trial === false, `publish: ${JSON.stringify(r3)}`);
+    await b.query("COMMIT");
+  } catch (e) {
+    await b.query("ROLLBACK");
+    throw e;
+  }
+  inv("paying_rows", JSON.stringify(await counts(a)) === before, "trial tables unchanged");
+  inv("paying_rows", (await val<string>(a, `SELECT value::text FROM public.settings_private WHERE key = 'provider_limits'`)) === plimits, "provider_limits byte-identical");
+  inv("paying_rows", (await statusOf(a, m)) === "plan_ready", "the paying publish still updates the mission");
+};
+
+// ---------------------------------------------------------------- test 4: race (two backends, one headroom)
+export const raceOneHeadroom: Scenario = async ({ a, b }) => {
+  await reset(a, { poolModelUsd: 0.15 });
+  const u1 = await newUser(a);
+  const u2 = await newUser(a);
+  const pa = await num(a, "SELECT pg_backend_pid()");
+  const pb = await num(b, "SELECT pg_backend_pid()");
+  inv("race_setup", pa !== pb, "two different backends");
+  await a.query("BEGIN");
+  let ra: Json = {};
+  let rbPromise: Promise<Json> | null = null;
+  try {
+    ra = await rpc(a, "trial_call_reserve_atomic", key(), u1, null, null, "model", 0.1);
+    rbPromise = rpc(b, "trial_call_reserve_atomic", key(), u2, null, null, "model", 0.1);
+    let blocked = false;
+    const until = Date.now() + 6000;
+    while (Date.now() < until && !blocked) {
+      blocked = (await val<boolean>(await sideConn(a), `SELECT $1::int = ANY (pg_blocking_pids($2::int))`, [pa, pb])) === true;
+      if (!blocked) await new Promise((r) => setTimeout(r, 50));
+    }
+    const settledEarly = await Promise.race([rbPromise.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))]);
+    inv("pool_day_used", blocked && settledEarly === false, `B must wait on A's pool lock (blocked=${blocked})`);
+    await a.query("COMMIT");
+  } catch (e) {
+    await a.query("ROLLBACK").catch(() => undefined);
+    if (rbPromise) await rbPromise.catch(() => undefined);
+    throw e;
+  }
+  const rb = await rbPromise!;
+  const okCount = [ra, rb].filter((r) => r.ok === true).length;
+  const pool = (await used(a, u1)).pool_model;
+  inv("pool_day_used", okCount === 1 && pool <= 0.15 + 1e-9, `exactly one admitted (${JSON.stringify([ra, rb])}), pool ${pool}`);
+};
+
+let side: { owner: Client; c: Client } | null = null;
+/** A third connection for pg_blocking_pids polling (it must not be A or B). */
+async function sideConn(a: Client): Promise<Client> {
+  if (side && side.owner === a) return side.c;
+  if (side) await side.c.end().catch(() => undefined);
+  const database = await val<string>(a, "SELECT current_database()");
+  side = { owner: a, c: await connectTo(database) };
+  return side.c;
+}
+export async function closeSide(): Promise<void> {
+  if (side) await side.c.end().catch(() => undefined);
+  side = null;
+}
+
+// ---------------------------------------------------------------- test 4: 10 parallel, headroom 3
+export const parallelTen: Scenario = async ({ a, open }) => {
+  await reset(a, { poolModelUsd: 0.3 });
+  const users = await Promise.all(Array.from({ length: 10 }, () => newUser(a)));
+  const conns = await Promise.all(users.map(() => open()));
+  try {
+    const results = await Promise.all(users.map((u, i) => rpc(conns[i], "trial_call_reserve_atomic", key(), u, null, null, "model", 0.1)));
+    const admitted = results.filter((r) => r.ok === true).length;
+    const open3 = await num(a, `SELECT count(*) FROM public.trial_calls WHERE state = 'open'`);
+    const sum = await num(a, `SELECT coalesce(sum(bound_usd), 0) FROM public.trial_calls`);
+    inv("pool_model_used", admitted === 3 && open3 === 3 && sum <= 0.3 + 1e-9, `admitted ${admitted}, open ${open3}, sum ${sum}`);
+  } finally {
+    await Promise.all(conns.map((c) => c.end().catch(() => undefined)));
+  }
+};
+
+// ---------------------------------------------------------------- D-0612 G3: publish allow-list per call site
+/** The exact field set of each publish site in agent/src/runMission.ts (as of 96436948), plus the store's updated_at. */
+export const PUBLISH_SITES: Record<string, Json> = {
+  "runMission.ts:637": { worker_id: null, lease_until: null, status: "plan_ready", plan: { price: { unitPricePoints: 3.3, reservePoints: 66 }, v: 637 }, plan_public: { v: 637 }, unit_price_points: 3.3, reserved_points: 66, updated_at: "2026-12-13T10:00:00.000Z" },
+  "runMission.ts:1454": { worker_id: null, lease_until: null, status: "plan_ready", plan: { price: { unitPricePoints: 2.5, reservePoints: 50 }, v: 1454 }, plan_public: { v: 1454 }, unit_price_points: 2.5, reserved_points: 50, updated_at: "2026-12-13T10:00:01.000Z" },
+  "runMission.ts:1568": { worker_id: null, lease_until: null, status: "plan_ready", plan: { price: { unitPricePoints: 1.75, reservePoints: 35 }, v: 1568 }, plan_public: { v: 1568 }, unit_price_points: 1.75, reserved_points: 35, planning_llm_usd: 0.012345, updated_at: "2026-12-13T10:00:02.000Z" },
+  "runMission.ts:2073": { planning_llm_usd: 0.054321, worker_id: null, lease_until: null, status: "plan_ready", plan: { price: { unitPricePoints: 4.1, reservePoints: 82 }, v: 2073 }, plan_public: { v: 2073 }, unit_price_points: 4.1, reserved_points: 82, updated_at: "2026-12-13T10:00:03.000Z" },
+};
+
+export const publishAllowList: Scenario = async ({ a }) => {
+  await reset(a, { planSlots: 10 });
+  const u = await newUser(a);
+  for (const [site, patch] of Object.entries(PUBLISH_SITES)) {
+    const m = await newMission(a, u);
+    await a.query(`UPDATE public.missions SET worker_id = 'w1', lease_until = now() + interval '1 minute', planning_llm_usd = 0.5 WHERE id = $1`, [m]);
+    const r = await publish(a, m, patch);
+    inv("publish_row", r.ok === true && r.trial === true, `${site}: ${JSON.stringify(r)}`);
+    const [row] = await q<Json>(a, `SELECT status, plan, plan_public, unit_price_points::float8 u, reserved_points::float8 r, planning_llm_usd::float8 l,
+      worker_id, lease_until, updated_at = $2::timestamptz AS at_ok FROM public.missions WHERE id = $1`, [m, patch.updated_at]);
+    const expectLlm = typeof patch.planning_llm_usd === "number" ? patch.planning_llm_usd : 0.5;
+    inv("publish_row", row.status === "plan_ready" && canon(row.plan) === canon(patch.plan)
+      && canon(row.plan_public) === canon(patch.plan_public) && row.u === patch.unit_price_points
+      && row.r === patch.reserved_points && close(Number(row.l), expectLlm) && row.worker_id === null && row.lease_until === null
+      && row.at_ok === true, `${site} stored row: ${JSON.stringify(row)}`);
+  }
+  const m = await newMission(a, u);
+  const before = JSON.stringify(await counts(a));
+  for (const bad of [
+    { ...PUBLISH_SITES["runMission.ts:637"], summary_ar: "x" },
+    { ...PUBLISH_SITES["runMission.ts:637"], user_id: u },
+    { ...PUBLISH_SITES["runMission.ts:637"], unit_price_points: "abc" },
+    { ...PUBLISH_SITES["runMission.ts:637"], status: "approved" },
+  ]) {
+    let raised = false;
+    try { await publish(a, m, bad); } catch { raised = true; }
+    inv("publish_unknown_key", raised, `must raise: ${Object.keys(bad).join(",")}`);
+  }
+  inv("publish_unknown_key", JSON.stringify(await counts(a)) === before && (await statusOf(a, m)) === "planning", "nothing written");
+};
+
+// ---------------------------------------------------------------- B3: fault after the slot insert rolls back
+export const publishFault: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  const m = await newMission(a, u);
+  await a.query(`CREATE OR REPLACE FUNCTION public.trial_scratch_fault() RETURNS trigger LANGUAGE plpgsql AS $f$
+    BEGIN IF NEW.status = 'plan_ready' AND NEW.request_text = 'synthetic request' AND current_setting('trial.fault', true) = 'on' THEN
+      RAISE EXCEPTION 'scratch fault'; END IF; RETURN NEW; END $f$`);
+  await a.query(`DROP TRIGGER IF EXISTS trial_scratch_fault ON public.missions; CREATE TRIGGER trial_scratch_fault BEFORE UPDATE ON public.missions
+    FOR EACH ROW EXECUTE FUNCTION public.trial_scratch_fault()`);
+  await a.query(`SET trial.fault = 'on'`);
+  let raised = false;
+  try { await publish(a, m, priced()); } catch { raised = true; } finally {
+    await a.query(`RESET trial.fault`);
+    await a.query(`DROP TRIGGER IF EXISTS trial_scratch_fault ON public.missions`);
+  }
+  inv("publish_rollback", raised && (await slotsOf(a, u)) === 0 && (await statusOf(a, m)) === "planning", "0 slots, not plan_ready");
+};
+
+// ---------------------------------------------------------------- B3: two backends, last slot
+export const publishRace: Scenario = async ({ a, b }) => {
+  await reset(a);
+  const u = await newUser(a);
+  await pricePlan(a, u);
+  await pricePlan(a, u);
+  const m1 = await newMission(a, u);
+  const m2 = await newMission(a, u);
+  const [r1, r2] = await Promise.all([publish(a, m1, priced()), publish(b, m2, priced())]);
+  const ready = [await statusOf(a, m1), await statusOf(a, m2)].filter((s) => s === "plan_ready").length;
+  const refused = [r1, r2].filter((r) => r.ok === false && r.reason === "plans").length;
+  inv("publish_race", ready === 1 && refused === 1 && (await slotsOf(a, u)) === 3, `one wins: ${JSON.stringify([r1, r2])}`);
+};
+
+// ---------------------------------------------------------------- B6: release only on proof
+export const releaseProof: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  const plan = { price: { modelCostUsd: 0.05 } };
+  const m = await newMission(a, u, { status: "plan_ready", plan });
+  await admit(a, m, "run", "att_A");
+  inv("release_proof", (await rpc(a, "trial_release_admission_atomic", m, "att_B")).released === false, "another attempt: not_proved");
+  inv("release_proof", (await rpc(a, "trial_release_admission_atomic", m, "att_A")).released === true, "the owner, clean: released");
+  const withJob = await newMission(a, u, { status: "plan_ready", plan });
+  await admit(a, withJob, "run", "att_C");
+  await a.query(`UPDATE public.missions SET job_id = 'job_x' WHERE id = $1`, [withJob]);
+  inv("release_proof", (await rpc(a, "trial_release_admission_atomic", withJob, "att_C")).released === false, "job set: not_proved");
+  const quote = `quote_${hex(24)}`;
+  const withHold = await newMission(a, u, { status: "plan_ready", plan, quoteId: quote });
+  await admit(a, withHold, "run", "att_D");
+  await a.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ('res_job_quote_' || md5($1), $2, -10, 'reserve', 'hold')`, [quote, u]);
+  inv("release_proof", (await rpc(a, "trial_release_admission_atomic", withHold, "att_D")).released === false, "a res_ hold exists: not_proved");
+  const approved = await newMission(a, u, { status: "plan_ready", plan });
+  await admit(a, approved, "run", "att_E");
+  await a.query(`UPDATE public.missions SET status = 'approved' WHERE id = $1`, [approved]);
+  inv("release_proof", (await rpc(a, "trial_release_admission_atomic", approved, "att_E")).released === false, "approved: not_proved");
+  inv("release_proof", (await num(a, `SELECT count(*) FROM public.trial_admissions WHERE state = 'open'`)) === 3, "the unproved ones stay counted");
+};
+
+// ---------------------------------------------------------------- B4.4 settle closes ended phases only
+export const settleAdmissions: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = await newUser(a);
+  const m = await newMission(a, u);
+  await admit(a, m, "plan");
+  inv("settle_close", Number((await rpc(a, "trial_settle_atomic", m)).closed) === 0, "planning: plan admission stays open");
+  await publish(a, m, priced());
+  inv("settle_close", Number((await rpc(a, "trial_settle_atomic", m)).closed) === 1, "plan_ready: plan admission closes");
+  await admit(a, m, "run", "att1");
+  await a.query(`UPDATE public.missions SET status = 'executing' WHERE id = $1`, [m]);
+  inv("settle_close", Number((await rpc(a, "trial_settle_atomic", m)).closed) === 0, "executing: run admission stays open");
+  await a.query(`UPDATE public.missions SET status = 'completed' WHERE id = $1`, [m]);
+  inv("settle_close", Number((await rpc(a, "trial_settle_atomic", m)).closed) === 1, "completed: run admission closes");
+};
+
+// ---------------------------------------------------------------- D-0612 G4: shadow twins (one per refusal)
+const shadowAlert = (c: Client, reason: string) => num(c, `SELECT count(*) FROM public.trial_alerts WHERE reason = $1`, [`shadow:${reason}`]);
+
+export const shadowTwins: Scenario = async ({ a }) => {
+  // trip → call admitted, recorded with would_refuse
+  await reset(a, { mode: "shadow" });
+  const u = await newUser(a);
+  await a.query(`INSERT INTO public.trial_pool_trips (day, reason) VALUES ((now() AT TIME ZONE 'utc')::date, 'overrun')`);
+  const k = key();
+  const t = await reserve(a, k, u, null, null, "model", 0.1);
+  inv("shadow_admits", t.ok === true && t.would_refuse === "pool_tripped", `trip: ${JSON.stringify(t)}`);
+  inv("shadow_admits", (await val<string>(a, `SELECT would_refuse FROM public.trial_calls WHERE id = $1`, [k])) === "pool_tripped", "trip recorded");
+  // account day on a call
+  await reset(a, { mode: "shadow" });
+  const v = await newUser(a);
+  await spent(a, v, "model", 0.35);
+  const ad = await reserve(a, key(), v, null, null, "model", 0.1);
+  inv("shadow_admits", ad.ok === true && ad.would_refuse === "account_day", `account_day: ${JSON.stringify(ad)}`);
+  // plan slot at publish and at planning admission
+  await reset(a, { mode: "shadow" });
+  const w = await newUser(a);
+  for (let i = 0; i < 3; i += 1) await pricePlan(a, w);
+  const fourth = await pricePlan(a, w);
+  inv("shadow_admits", fourth.adm.ok === true && fourth.adm.would_refuse === "plans", `4th planning admission: ${JSON.stringify(fourth.adm)}`);
+  inv("shadow_admits", fourth.pub.ok === true && fourth.pub.would_refuse === "plans", `4th publish: ${JSON.stringify(fourth.pub)}`);
+  inv("shadow_admits", (await statusOf(a, fourth.mission)) === "plan_ready" && (await slotsOf(a, w)) === 4 && (await shadowAlert(a, "plans")) === 2,
+    "published, 4 slots, two shadow:plans rows");
+  // the approval 429 (run admission over the account day)
+  await reset(a, { mode: "shadow" });
+  const x = await newUser(a);
+  await spent(a, x, "model", 0.38);
+  const ap = await newMission(a, x, { status: "plan_ready", plan: { price: { modelCostUsd: 0.05 } } });
+  const run = await admit(a, ap, "run", "att1");
+  inv("shadow_admits", run.ok === true && run.would_refuse === "account_day" && (await shadowAlert(a, "account_day")) === 1, `approval: ${JSON.stringify(run)}`);
+  // and the same cases in enforce refuse (the twins' counterpart)
+  await reset(a);
+  const y = await newUser(a);
+  await spent(a, y, "model", 0.38);
+  const ap2 = await newMission(a, y, { status: "plan_ready", plan: { price: { modelCostUsd: 0.05 } } });
+  const run2 = await admit(a, ap2, "run", "att1");
+  inv("shadow_admits", run2.ok === false && run2.reason === "account_day" && (await num(a, `SELECT count(*) FROM public.trial_alerts`)) === 0, `enforce refuses: ${JSON.stringify(run2)}`);
+};
+
+// ---------------------------------------------------------------- D-0612 G6: grant and backfill stay off until enforce
+async function grantUser(c: Client, createdAt?: string): Promise<string> {
+  return newUser(c, { email: `g${hex(10)}@example.com`, createdAt });
+}
+const signupRows = (c: Client, u: string) => num(c, `SELECT count(*) FROM public.credit_ledger WHERE id = $1`, [`signup_${u}`]);
+
+export const grantModeGate: Scenario = async ({ a }) => {
+  await reset(a, { mode: "shadow" });
+  await a.query(`UPDATE public.settings_private SET value = 'true'::jsonb WHERE key = 'signup_bonus_enabled'`);
+  await a.query(`UPDATE public.settings_private SET value = '100000'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
+  const u = await grantUser(a);
+  const r = await rpc(a, "grant_signup_bonus_atomic", u, "dashboard");
+  inv("grant_mode_gate", r.granted === false && r.reason === "disabled" && (await signupRows(a, u)) === 0, `shadow: ${JSON.stringify(r)}`);
+  await patchLimits(a, { mode: "enforce" });
+  const r2 = await rpc(a, "grant_signup_bonus_atomic", u, "dashboard");
+  inv("grant_mode_gate", r2.granted === true && (await signupRows(a, u)) === 1, `enforce: ${JSON.stringify(r2)}`);
+  await a.query(`DELETE FROM public.settings_private WHERE key = 'trial_limits'`);
+  const v = await grantUser(a);
+  const r3 = await rpc(a, "grant_signup_bonus_atomic", v, "dashboard");
+  await reset(a);
+  inv("grant_mode_gate", r3.granted === false && r3.reason === "disabled", `no trial_limits row: ${JSON.stringify(r3)}`);
+};
+
+export const backfillModeGate: Scenario = async ({ a }) => {
+  await reset(a, { mode: "shadow" });
+  await a.query(`UPDATE public.settings_private SET value = 'true'::jsonb WHERE key = 'signup_bonus_enabled'`);
+  await a.query(`UPDATE public.settings_private SET value = '100000'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
+  const u = await grantUser(a, "2020-01-01T00:00:00Z");
+  const events = () => num(a, `SELECT count(*) FROM public.signup_bonus_events WHERE user_id = $1`, [u]);
+  const claims = () => num(a, `SELECT count(*) FROM public.signup_bonus_claims WHERE user_id = $1`, [u]);
+  const [e0, c0] = [await events(), await claims()]; // the confirm trigger may log its own 'disabled' event
+  const real = await rpc(a, "signup_bonus_backfill", 1000, false);
+  inv("backfill_mode_gate", real.disabled === true && real.granted === 0 && (await events()) === e0 && (await claims()) === c0 && (await signupRows(a, u)) === 0,
+    `shadow real run: ${JSON.stringify(real)}`);
+  const dry = await rpc(a, "signup_bonus_backfill", 1000, true);
+  inv("backfill_mode_gate", dry.dry_run === true && Number(dry.candidates) >= 1, `dry run still counts: ${JSON.stringify(dry)}`);
+  await patchLimits(a, { mode: "enforce" });
+  const real2 = await rpc(a, "signup_bonus_backfill", 1000, false);
+  await reset(a);
+  inv("backfill_mode_gate", real2.disabled !== true && (await signupRows(a, u)) === 1, `enforce real run grants: ${JSON.stringify(real2)}`);
+};
+
+// ---------------------------------------------------------------- CR-G2-B1 D-1: only an ADMIN-created mission is exempt; NULL created_by is gated
+export const createdByScope: Scenario = async ({ a }) => {
+  await reset(a, { planSlots: 10 });
+  const u = await newUser(a);
+  const admin = randomUUID();
+  const mNull = await newMission(a, u, { createdBy: null });
+  const mAdmin = await newMission(a, u, { createdBy: admin });
+  const mOwn = await newMission(a, u);
+  for (const [name, m, want] of [["null", mNull, true], ["admin", mAdmin, false], ["own", mOwn, true]] as const) {
+    const r1 = await admit(a, m, "plan");
+    const r2 = await reserve(a, key(), u, m, "plan", "model", 0.01);
+    const r3 = await publish(a, m, priced());
+    inv("created_by_scope", r1.trial === want && r2.trial === want && r3.trial === want, `created_by ${name}: admit/reserve/publish trial must be ${want}: ${JSON.stringify([r1.trial, r2.trial, r3.trial])}`);
+  }
+  inv("created_by_scope", (await slotsOf(a, u)) === 2, "a NULL-created mission takes a plan slot, an admin one does not");
+  const m2 = await newMission(a, u, { createdBy: null, status: "plan_ready", plan: { price: { modelCostUsd: 0.05 } } });
+  let refused = 0;
+  for (let i = 0; i < 5; i += 1) if ((await reserve(a, key(), u, m2, "run", "model", 0.2)).ok === false) refused += 1;
+  inv("created_by_scope", refused > 0, "a NULL-created mission cannot spend past the 0.40 account cap");
+};
+
+export const ALL: Record<string, Scenario> = {
+  t0Scope, needsInputTakesNoSlot, slotsThreePlans, overEstimate, crossMidnight, poolSplit, edge, settleRules, runEstimate,
+  scopeV21, payingAccount, raceOneHeadroom, parallelTen, publishAllowList, publishFault, publishRace, releaseProof,
+  settleAdmissions, shadowTwins, grantModeGate, backfillModeGate, createdByScope,
+};
