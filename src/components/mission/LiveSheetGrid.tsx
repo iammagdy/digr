@@ -9,7 +9,7 @@ import {
   LIVE_OPEN_LINK_AR, LIVE_PREV_ROW_AR, LIVE_ROW_NUMBER_LABEL_AR, LIVE_SHEETS_LABEL_AR, ROW_HEIGHT, ROW_NUMBER_WIDTH, VISIBLE_ROWS, cellTextOf, displayCellsOf, showSheetAr, statusLineOf, type ColKind,
 } from "@/lib/agentMission/stage2/liveSheetView";
 import { useLiveRows, useNow, type LiveRows } from "@/hooks/useLiveRows";
-import { colFloorWidth, isPhoneValue, memoKeyOf, nextMaxLens, nextPhoneFlags, PHONE_MAX_WIDTH, phoneNowOf, type MaxLensMemo, type PhoneMemo } from "@/lib/agentMission/stage2/liveSheetFit";
+import { colFloorWidth, isPhoneValue, LEAD_CHAR_PX, LEAD_MAX_WIDTH, memoKeyOf, nextMaxLens, nextPhoneFlags, PHONE_MAX_WIDTH, phoneNowOf, type MaxLensMemo, type PhoneMemo } from "@/lib/agentMission/stage2/liveSheetFit";
 import { LiveSheetBar, LiveSheetCounter, LiveSheetDot, LiveStatusLine } from "./LiveSheetParts";
 
 /**
@@ -32,13 +32,14 @@ export const liveTitleOf = (rows: Pick<LiveRows, "doneShown">): string => (rows.
 /** true while every real row (plus the header) fits the box: then "the bottom" is the top, so row 1 never hides under the sticky header */
 export const rowsFitBox = (clientHeight: number, realRows: number): boolean => HEADER_HEIGHT + realRows * ROW_HEIGHT <= clientHeight;
 
-interface Col { h: string; kind: ColKind; w: number; grow: number; phone?: boolean }
+interface Col { h: string; kind: ColKind; w: number; grow: number; phone?: boolean; lead?: boolean }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const headerMinWidth = (h: string): number => (h ? Math.min(220, Math.ceil(h.length * 7.5) + 24) : 0);
 
-const colBaseWidth = (kind: ColKind, h: string, maxLen: number, phone = false): number => {
+const colBaseWidth = (kind: ColKind, h: string, maxLen: number, phone = false, lead = false): number => {
   if (phone) return Math.min(PHONE_MAX_WIDTH, Math.max(COL_WIDTH[kind], Math.ceil(maxLen * 7.5) + 24, headerMinWidth(h)));
+  if (lead) return Math.max(clamp(Math.ceil(maxLen * LEAD_CHAR_PX) + 24, 96, LEAD_MAX_WIDTH), headerMinWidth(h));
   const base = kind === "short" ? clamp(Math.ceil(maxLen * 7.5) + 24, 96, COL_WIDTH.short) : COL_WIDTH[kind];
   return Math.max(base, headerMinWidth(h));
 };
@@ -50,7 +51,7 @@ const colGrowWeight = (kind: ColKind, maxLen: number, phone = false): number => 
   return 2;
 };
 
-const colFloor = (col: Col): number => colFloorWidth(col.kind, col.h, col.w, col.phone);
+const colFloor = (col: Col): number => colFloorWidth(col.kind, col.h, col.w, col.phone, col.lead);
 const colStyle = (col: Col): CSSProperties => {
   const floor = colFloor(col);
   if (col.grow > 0) return { flex: `${col.grow} 1 ${col.w}px`, minWidth: floor };
@@ -283,11 +284,13 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const kinds = rows.kinds;
   const phones = nextPhoneFlags(phoneMemo.current, memoKey, headers.map((_, i) => phoneNowOf(kinds[i] ?? "short", colValues[i])));
   phoneMemo.current = phones;
+  const anyPhone = phones.flags.some(Boolean);
   const cols: Col[] = headers.map((h, i) => {
     const kind = kinds[i] ?? "short";
     const phone = phones.flags[i] === true;
     const maxLen = (phone ? phoneLensMemoVal.lens[i] : stableMaxLen[i]) ?? h.length;
-    return { h, kind, w: colBaseWidth(kind, h, maxLen, phone), grow: colGrowWeight(kind, maxLen, phone), phone };
+    const lead = anyPhone && i === 0 && kind === "short" && !phone;
+    return { h, kind, w: colBaseWidth(kind, h, maxLen, phone, lead), grow: colGrowWeight(kind, maxLen, phone), phone, lead };
   });
   if (cols.length > 0 && cols.every((c) => c.grow === 0)) {
     for (const c of cols) c.grow = 1;

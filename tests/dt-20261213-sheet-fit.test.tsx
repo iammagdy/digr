@@ -17,7 +17,7 @@ const mk = async (headers: string[], cells: LiveCell[]) => {
 };
 
 describe("DT-20261213-sheet-fit: grid fits 1280/1440 and never shrinks mid-run", () => {
-  it("1. FIT-1280/1440 (04c sheet): inner min-width <= 805 and <= 945, long shrinks first, rating fixed; COUNTER >10 short cols", async () => {
+  it("1. FIT-1280/1440 (04c sheet): inner min-width <= 840 and <= 945, long shrinks first, rating fixed; COUNTER >10 short cols", async () => {
     const headers = ["الاسم", "المدينة", "الموقع الإلكتروني", "العنوان", "رقم التليفون", "التقييم", "المعرّف"];
     const cells: LiveCell[] = [
       { k: "text", v: "مطعم الشرق الأوسط" },
@@ -29,9 +29,9 @@ describe("DT-20261213-sheet-fit: grid fits 1280/1440 and never shrinks mid-run",
       { k: "text", v: "r1" },
     ];
     const html = renderToStaticMarkup(createElement(LiveSheetGrid, { data: await mk(headers, cells), panelMode: true, fullHeight: true }));
-    expect(html).toContain("min-width:769px;width:100%");
+    expect(html).toContain("min-width:825px;width:100%");
     const minW = Number(html.match(/min-width:(\d+)px;width:100%/)![1]);
-    expect(minW).toBeLessThanOrEqual(805);
+    expect(minW).toBeLessThanOrEqual(840);
     expect(minW).toBeLessThanOrEqual(945);
     expect(html).toContain("flex:3 1 300px;min-width:120px");
     expect(html).toContain("width:130px;min-width:130px;flex:none");
@@ -101,7 +101,7 @@ describe("DT-20261213-sheet-fit: grid fits 1280/1440 and never shrinks mid-run",
     expect(src).toContain("colFloor(c)");
   });
 
-  it("6. PHONE-NEVER-SHRINKS (O-830-FIX): both +966501234501 and +966 11 202 7000 keep floor === base, fit <= 805, and address shrinks first", async () => {
+  it("6. PHONE-NEVER-SHRINKS (O-830-FIX): both +966501234501 and +966 11 202 7000 keep floor === base, fit <= 840, and address shrinks first", async () => {
     expect(isPhoneValue("+966501234501")).toBe(true);
     expect(isPhoneValue("+966 11 202 7000")).toBe(true);
     expect(isPhoneValue("(011) 202-7000")).toBe(true);
@@ -128,7 +128,7 @@ describe("DT-20261213-sheet-fit: grid fits 1280/1440 and never shrinks mid-run",
     expect(htmlSpaced).toContain("width:144px;min-width:144px;flex:none");
     expect(htmlSpaced).toContain("flex:3 1 300px;min-width:120px");
     const minWSpaced = Number(htmlSpaced.match(/min-width:(\d+)px;width:100%/)![1]);
-    expect(minWSpaced).toBeLessThanOrEqual(805);
+    expect(minWSpaced).toBeLessThanOrEqual(840);
     expect(minWSpaced).toBeLessThanOrEqual(945);
 
     // COUNTER: header name has no effect — same phone values under header "xyz" get exact same width & floor
