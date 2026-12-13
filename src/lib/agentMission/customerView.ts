@@ -784,7 +784,8 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
         : null;
   }
 
-  const endLineAr = endLineOf(phase, resultLinesAr, storedSummary, expired);
+  const stoppedAt = (phase === "unserved" || phase === "failed") && !hasPlanStages(plan) ? stopStepOf(events) : null;
+  const endLineAr = endLineOf(phase, resultLinesAr, storedSummary, expired, stoppedAt === null ? null : STOPPED_PLAN_STEP_TITLES_AR[stoppedAt - 1]);
   const minChargePoints = Number(plan?.price?.min_charge_points ?? plan?.price?.min_charge ?? plan?.price?.minChargePoints ?? 0);
   const minApplies = isMinimumSettingPrice(plan?.price, total);
   // a stored plan priced with a minimum keeps its own line; a no-minimum plan (D-0404) shows its stored T1 line
@@ -888,12 +889,12 @@ export const EXPIRED_PLAN_END_AR = "انتهت مهلة اعتماد الخطة 
 export const EXPIRED_PLAN_NOTE_AR = "يمكنك إعادة تجهيز الخطة وتحديث الأسعار بنقرة واحدة.";
 
 /** THE HONEST END SENTENCE of a mission that ended, said once on the card (and read aloud as a status): what happened, in the customer's words; null while the mission is open. */
-function endLineOf(phase: CustomerPhase, resultLinesAr: string[], summary: string | null, expired = false): string | null {
+function endLineOf(phase: CustomerPhase, resultLinesAr: string[], summary: string | null, expired = false, stopReasonAr: string | null = null): string | null {
   switch (phase) {
     case "done": return resultLinesAr[0] ?? "اكتملت مهمتك.";
     case "partial": return resultLinesAr[0] ?? "تم تسليم مهمتك بعدد أقل من المطلوب.";
-    case "unserved": return summary ?? "لم نتمكن من تجهيز طلبك، ولم يُخصم منك شيء.";
-    case "failed": return summary ?? "تعذّر استكمال مهمتك ولم يُخصم منك شيء.";
+    case "unserved": return summary ?? (stopReasonAr ? `لم نتمكن من تجهيز طلبك: ${stopReasonAr}، ولم يُخصم منك شيء.` : "لم نتمكن من تجهيز طلبك، ولم يُخصم منك شيء.");
+    case "failed": return summary ?? (stopReasonAr ? `تعذّر استكمال مهمتك: ${stopReasonAr}، ولم يُخصم منك شيء.` : "تعذّر استكمال مهمتك ولم يُخصم منك شيء.");
     case "cancelled": return expired ? EXPIRED_PLAN_END_AR : "أُلغيت هذه المهمة ولم يُخصم شيء.";
     default: return null;
   }
