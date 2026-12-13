@@ -132,6 +132,8 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
     db = createScratchDb();
     state.db = db;
     db.sql(`UPDATE public.settings_private SET value = 'true'::jsonb WHERE key = 'signup_bonus_enabled'`);
+    // PR-B1 (D-0612 G6): the grant also needs trial_limits.mode = 'enforce'; the migration writes 'shadow'.
+    db.sql(`UPDATE public.settings_private SET value = value || '{"mode":"enforce"}'::jsonb WHERE key = 'trial_limits'`);
     // A high cap so the D-0609 early warning (half the cap) only appears in the test that asks for it.
     db.sql(`UPDATE public.settings_private SET value = '100000'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
     db.sql(`CREATE SEQUENCE public.${FAULT}_seq; CREATE TABLE public.${FAULT}_arm (at bigint NOT NULL)`);
