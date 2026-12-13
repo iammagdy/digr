@@ -13,6 +13,10 @@ export const PHONE_MIN_DIGITS = 7;
 export const PHONE_MAX_DIGITS = 16;
 /** The share of filled values that must be phones for the column to count as a phone column (one odd cell must not flip it). */
 export const PHONE_SHARE = 0.8;
+/** THE LEAD COLUMN: in a sheet that has a phone column (a places-like sheet), the first column when it is short text (the place's name). Its own estimate per character (px), its widest natural width, and the floor it keeps (about 14 characters whole). */
+export const LEAD_CHAR_PX = 8.5;
+export const LEAD_MAX_WIDTH = 212;
+export const LEAD_FLOOR_PX = 144;
 /** Maximum width (px) a phone column may claim so long formatted numbers never stretch the grid. */
 export const PHONE_MAX_WIDTH = 220;
 
@@ -60,8 +64,9 @@ export const memoKeyOf = (missionId: string | undefined, stageKey: string | unde
   `${missionId ?? ""}\u0001${stageKey ?? ""}\u0001${headers.join("\u0001")}`;
 
 /** A column's floor: its kind's floor or its header, whichever is wider, never above its natural width `base`. Numbers, empty columns, and phone columns never shrink. */
-export function colFloorWidth(kind: ColKind, h: string, base: number, phone = false): number {
+export function colFloorWidth(kind: ColKind, h: string, base: number, phone = false, lead = false): number {
   if (kind === "number" || kind === "emptycol" || phone) return base;
+  if (lead) return Math.min(base, Math.max(LEAD_FLOOR_PX, headerFloorWidth(h)));
   return Math.min(base, Math.max(KIND_FLOOR[kind], headerFloorWidth(h)));
 }
 
