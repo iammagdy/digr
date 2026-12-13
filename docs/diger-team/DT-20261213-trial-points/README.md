@@ -6,7 +6,7 @@ puts its notes in its PR body; this file is written once, in A1.
 
 ## PR-A1: grant SQL (this PR)
 - `supabase/migrations/20261213100000_signup_bonus.sql`: settings (`signup_bonus_enabled` = **false**, points 300,
-  daily cap 200, start date = apply time), `signup_bonus_claims` (one row per real address, no foreign key, append-only),
+  daily cap 10 (D-0609; missing setting = 10), start date = apply time), `signup_bonus_claims` (one row per real address, no foreign key, append-only),
   `signup_bonus_events` (append-only except `alerted_at`), `disposable_email_domains` (empty; ops seed it),
   `credit_ledger_kinds` CHECK + `signup_bonus`, `grant_signup_bonus_atomic`, trigger `on_email_confirmed_signup_bonus`,
   `signup_bonus_sweep`, `signup_bonus_backfill`, `signup_bonus_mark_alerted`. service_role only.
@@ -22,11 +22,15 @@ puts its notes in its PR body; this file is written once, in A1.
   `grant_error` event (SQLSTATE in `detail`), alerted and retried by the sweep; the confirming auth update never fails.
 - A suspended account (`auth.users.banned_until` in the future) is never granted: the grant answers `suspended`
   (no event, no claim) and sweep/backfill skip it; once reactivated the sweep grants it once (CTO addendum).
+- D-0609 early warning: when today's counted grants (backfill excluded) reach half the cap, the grant writes ONE
+  `daily_cap_warn` event per UTC day (detail `<grants>/<cap>`, under the daily lock); PR-A2 e-mails it with the alerts.
+  The cap-hit e-mail is also sent at most once per UTC day (P2-5). Raise the cap by one setting before a campaign.
+- Kill switch (D-0609): `signup_bonus_enabled` ships **false** and only Megz turns it on; no function writes it.
 - Migrations are NOT applied by the author. CTO applies after merge. The grant stays off until the caps run in
   enforce mode (PR-B adds that check) and the pre-enable checklist in PLAN v2.1 is done.
 
 ## Test and mutants (local scratch Postgres 17, `DIGR_TEST_PG`)
-`tests/sql/trial-grant.local-pg.test.ts`: 30 cases, GRANT-PROTECTION §7 + v2.1 A1/A2 races (two backends, B must be
+`tests/sql/trial-grant.local-pg.test.ts`: 36 cases, GRANT-PROTECTION §7 + v2.1 A1/A2 races (two backends, B must be
 blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the migration in a scratch copy:
 
 | Mutant | Turned red |
@@ -53,11 +57,14 @@ blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the mig
 | P2-3 address key lock removed | key-lock race (B not blocked / grant_error) |
 | P2-3 `p_dry_run NULL` writes | dry-run NULL case |
 | suspended check removed | suspended case |
+| D-0609 warn dropped / on every grant / at the cap / once per user / once ever | warn cases (cap 10, cap 1, race, backfill) |
+| D-0609 backfill also warns | none: equivalent (backfill skips step 3, so `v_used` is NULL and the threshold is never true) |
+| D-0609 cap fallback 200, shipped cap 200, switch shipped ON | fallback-10 / migration-defaults cases |
 
 The formal harness (template databases, exact invariant fields) is PR H.
 
 ## Rollout (CTO after merge; nothing here touches production)
 The retry sweep and the admin alerts run from their own cron route `/api/cron/signup-bonus` (PR-A2; the watchdog is
 unchanged). Owner step after merge: schedule it with pg_cron every 15 minutes, like `/api/cron/chat-reminder`.
-1. Apply both migrations. 2. Seed `disposable_email_domains`. 3. After PR-B in enforce mode and the checklist:
-`signup_bonus_enabled = true`. 4. `select signup_bonus_backfill(<n>, true)` (dry run), then `false`, logged.
+1. Apply both migrations. 2. Seed `disposable_email_domains`. 3. After PR-B in enforce mode and the checklist,
+Megz alone sets `signup_bonus_enabled = true` (D-0609; the CTO and bots never do). 4. `select signup_bonus_backfill(<n>, true)` (dry run, allowed before), then `false` only after Megz turned the switch on, logged.

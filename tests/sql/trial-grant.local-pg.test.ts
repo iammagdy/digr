@@ -57,15 +57,24 @@ class Session {
       this.p.stdin.write(`${sql}\n\\echo ${mark}\n`);
     });
   }
-  close() { try { this.p.stdin.write("\\q\n"); this.p.kill("SIGKILL"); } catch { /* best effort */ } }
+  private closed = false;
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.p.stdin.on("error", () => { /* the psql process is gone */ });
+    try { this.p.stdin.write("\\q\n"); this.p.kill("SIGKILL"); } catch { /* best effort */ }
+  }
 }
 
 describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real address (real Postgres)", () => {
   let db: ScratchDb;
   let dbname = "";
+  let migrationDefaults = "";
   beforeAll(() => {
     db = createScratchDb();
     dbname = db.sql("select current_database()");
+    migrationDefaults = db.sql(`select string_agg(key || '=' || value::text, ',' order by key) from public.settings_private
+      where key in ('signup_bonus_enabled', 'signup_bonus_daily_cap', 'signup_bonus_points')`);
     db.sql(`UPDATE public.settings_private SET value = 'true'::jsonb WHERE key = 'signup_bonus_enabled'`);
     db.sql(`UPDATE public.settings_private SET value = '100000'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
     // Scratch-only fail-once fault: the next signup_ ledger insert after arming raises. A sequence (not a flag
@@ -484,6 +493,11 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
       const sweepP = W.send("SELECT public.signup_bonus_sweep(200);").then((r) => { sweepRaw = r; return r; });
       for (let i = 0; i < 50 && sweepRaw === null; i++) await sleep(100);
       const returnedWhileHeld = sweepRaw !== null;
+      if (!returnedWhileHeld) {
+        // The sweep waits on D's lock: end both sessions now so no lock outlives this test, and fail at once.
+        D.close(); W.close();
+        expect(returnedWhileHeld).toBe(true);
+      }
       // D now finishes its own grant: it needs the daily lock the sweep's open transaction holds.
       const dP = D.send(`SELECT public.grant_signup_bonus_atomic('${held}','dashboard');`);
       await sleep(300);
@@ -574,4 +588,111 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
     json("public.signup_bonus_sweep(1000)");
     expect(grantRows(now1)).toBe(1);
   });
+
+  // ---- D-0609: daily cap 10 by default, kill switch off, early warning at half the cap ----
+  /** Test clock: today's claims and events become yesterday's (append-only triggers off for this scratch step only). */
+  const newUtcDay = () =>
+    db.sql(`ALTER TABLE signup_bonus_claims DISABLE TRIGGER trg_block_signup_claim_mutation;
+            ALTER TABLE signup_bonus_events DISABLE TRIGGER trg_block_signup_event_mutation;
+            UPDATE signup_bonus_claims SET created_at = created_at - interval '1 day'
+              WHERE created_at >= (date_trunc('day', now() at time zone 'utc') at time zone 'utc');
+            UPDATE signup_bonus_events SET created_at = created_at - interval '1 day'
+              WHERE created_at >= (date_trunc('day', now() at time zone 'utc') at time zone 'utc');
+            ALTER TABLE signup_bonus_events ENABLE TRIGGER trg_block_signup_event_mutation;
+            ALTER TABLE signup_bonus_claims ENABLE TRIGGER trg_block_signup_claim_mutation`);
+  const warnsToday = () => db.sql(`select count(*) || ':' || coalesce(string_agg(detail, ','), '') from signup_bonus_events
+      where reason = 'daily_cap_warn' and created_at >= (date_trunc('day', now() at time zone 'utc') at time zone 'utc')`);
+
+  it("migration defaults (D-0609): kill switch OFF, daily cap 10, 300 points; no code path turns the switch on", () => {
+    expect(migrationDefaults).toBe("signup_bonus_daily_cap=10,signup_bonus_enabled=false,signup_bonus_points=300");
+    expect(db.sql(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prosrc ilike '%signup_bonus_enabled%' and p.prosrc ~* '(update|insert)[^;]*settings_private'`)).toBe("0");
+  });
+
+  it("no cap setting at all → the fallback is 10 (not 200): 10 grants, the 11th is daily_cap", () => {
+    newUtcDay();
+    db.sql(`DELETE FROM public.settings_private WHERE key = 'signup_bonus_daily_cap'`);
+    try {
+      const ids = Array.from({ length: 11 }, (_, i) => quietUser(`fallback.${i}@example.com`));
+      const out = ids.map((u) => grant(u, "verify"));
+      expect(out.filter((o) => o.granted).length).toBe(10);
+      expect(out[10]).toMatchObject({ granted: false, reason: "daily_cap" });
+    } finally {
+      db.sql(`INSERT INTO public.settings_private (key, value) VALUES ('signup_bonus_daily_cap', '100000'::jsonb)`);
+    }
+  });
+
+  it("at cap 10: grants 1-4 no warn, grant 5 exactly one warn (5/10), grants 6-10 no more, the 11th is daily_cap; a new UTC day warns again", () => {
+    newUtcDay();
+    setSetting("signup_bonus_daily_cap", "10");
+    try {
+      const ids = Array.from({ length: 11 }, (_, i) => quietUser(`warn.${i}@example.com`));
+      ids.slice(0, 10).forEach((u, i) => {
+        expect(grant(u, i % 2 ? "dashboard" : "verify")).toMatchObject({ granted: true });
+        expect(warnsToday()).toBe(i + 1 < 5 ? "0:" : "1:5/10");
+      });
+      expect(grant(ids[10], "verify")).toMatchObject({ granted: false, reason: "daily_cap" });
+      expect(warnsToday()).toBe("1:5/10");
+      newUtcDay();
+      const next = Array.from({ length: 5 }, (_, i) => quietUser(`warn.next.${i}@example.com`));
+      next.forEach((u) => expect(grant(u, "verify")).toMatchObject({ granted: true }));
+      expect(warnsToday()).toBe("1:5/10");
+    } finally {
+      setSetting("signup_bonus_daily_cap", "100000");
+    }
+  });
+
+  it("at cap 1: the first grant warns once (ceil(1/2) = 1), the second is refused with daily_cap and no second warn", () => {
+    newUtcDay();
+    setSetting("signup_bonus_daily_cap", "1");
+    try {
+      const a = quietUser("warn.cap1.a@example.com"); const b = quietUser("warn.cap1.b@example.com");
+      expect(grant(a, "verify")).toMatchObject({ granted: true });
+      expect(warnsToday()).toBe("1:1/1");
+      expect(grant(b, "verify")).toMatchObject({ granted: false, reason: "daily_cap" });
+      expect(warnsToday()).toBe("1:1/1");
+    } finally {
+      setSetting("signup_bonus_daily_cap", "100000");
+    }
+  });
+
+  it("backfill grants never count and never warn; the kill switch OFF means no grant, no warn, no count", () => {
+    newUtcDay();
+    setSetting("signup_bonus_daily_cap", "2");
+    try {
+      const olds = [0, 1, 2].map((i) => quietUser(`warn.bf.${i}@example.com`, "now() - interval '90 days'", "now() - interval '89 days'"));
+      expect(json("public.signup_bonus_backfill(1000, false)").granted).toBeGreaterThanOrEqual(3);
+      olds.forEach((u) => expect(grantRows(u)).toBe(1));
+      expect(todayGranted()).toBe(0);
+      expect(warnsToday()).toBe("0:");
+      setSetting("signup_bonus_enabled", "false");
+      const off = quietUser("warn.off@example.com");
+      expect(grant(off, "verify")).toMatchObject({ granted: false, reason: "disabled" });
+      expect(todayGranted()).toBe(0);
+      expect(warnsToday()).toBe("0:");
+      setSetting("signup_bonus_enabled", "true");
+      expect(grant(off, "verify")).toMatchObject({ granted: true });
+      expect(warnsToday()).toBe("1:1/2");
+    } finally {
+      setSetting("signup_bonus_enabled", "true");
+      setSetting("signup_bonus_daily_cap", "100000");
+    }
+  });
+
+  it("two parallel grants crossing the threshold write exactly one warn (B waits on the daily lock)", async () => {
+    newUtcDay();
+    setSetting("signup_bonus_daily_cap", "4");
+    try {
+      expect(grant(quietUser("warn.race.0@example.com"), "verify")).toMatchObject({ granted: true });
+      expect(warnsToday()).toBe("0:");
+      const p = quietUser("warn.race.p@example.com"); const q = quietUser("warn.race.q@example.com");
+      const r = await race(`public.grant_signup_bonus_atomic('${p}','verify')`, `public.grant_signup_bonus_atomic('${q}','dashboard')`);
+      expect(r.bWasBlocked).toBe(true);
+      expect(r.a).toMatchObject({ granted: true });
+      expect(r.b).toMatchObject({ granted: true });
+      expect(warnsToday()).toBe("1:2/4");
+    } finally {
+      setSetting("signup_bonus_daily_cap", "100000");
+    }
+  }, 30000);
 });
