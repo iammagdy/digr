@@ -12,7 +12,7 @@ export const ITEM_CONDITIONS_TOOL = { name: "item_conditions", description: "The
 } as Record<string, unknown> };
 export type ItemConditions = { about: string[]; textOnly: boolean };
 export type StepTypedFields = { order: boolean; count: boolean; period: boolean; language: boolean };
-const norm = (s: string): string => s.normalize("NFKC").replace(/[ً-ْـ]/g, "").replace(/\s+/g, " ").trim();
+const norm = (s: string): string => s.normalize("NFKC").replace(/[\u064B-\u0652\u0640]/g, "").replace(/\s+/g, " ").trim();
 const tokensOf = (s: string): string[] => norm(s).match(/[\p{L}\p{N}]+/gu) ?? [];
 const sameTokens = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean => a.length === b.length && a.every((t, i) => t === b[i]);
 const runAt = (hay: ReadonlyArray<string>, needle: ReadonlyArray<string>, from: number): boolean => needle.every((t, k) => hay[from + k] === t);
