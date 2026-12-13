@@ -9,6 +9,7 @@ import {
   LIVE_OPEN_LINK_AR, LIVE_PREV_ROW_AR, LIVE_ROW_NUMBER_LABEL_AR, LIVE_SHEETS_LABEL_AR, ROW_HEIGHT, ROW_NUMBER_WIDTH, VISIBLE_ROWS, cellTextOf, displayCellsOf, showSheetAr, statusLineOf, type ColKind,
 } from "@/lib/agentMission/stage2/liveSheetView";
 import { useLiveRows, useNow, type LiveRows } from "@/hooks/useLiveRows";
+import { colFloorWidth, nextMaxLens, type MaxLensMemo } from "@/lib/agentMission/stage2/liveSheetFit";
 import { LiveSheetBar, LiveSheetCounter, LiveSheetDot, LiveStatusLine } from "./LiveSheetParts";
 
 /**
@@ -48,9 +49,12 @@ const colGrowWeight = (kind: ColKind, maxLen: number): number => {
   return 2;
 };
 
-const colStyle = (col: Col): CSSProperties => (
-  col.grow > 0 ? { flex: `${col.grow} 0 ${col.w}px`, minWidth: col.w } : { width: col.w, minWidth: col.w, flex: "none" }
-);
+const colFloor = (col: Col): number => colFloorWidth(col.kind, col.h, col.w);
+const colStyle = (col: Col): CSSProperties => {
+  const floor = colFloor(col);
+  if (col.grow > 0) return { flex: `${col.grow} 1 ${col.w}px`, minWidth: floor };
+  return floor < col.w ? { flex: `0 1 ${col.w}px`, minWidth: floor } : { width: col.w, minWidth: col.w, flex: "none" };
+};
 
 /** One cell as the grid draws it (one line, ellipsis, the full value in its title). */
 function GridCell({ c, col }: { c: LiveCell; col: Col }) {
@@ -145,7 +149,7 @@ export function LiveSheetTabs({ rows, onPick, variant = "desk" }: { rows: LiveRo
   );
 }
 
-export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, panelMode = false, fullHeight = false }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: "ok" | "failing"; onShown?: (delivered: number) => void; panelMode?: boolean; fullHeight?: boolean }) {
+export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, panelMode = false, fullHeight = false, missionId }: { data: LiveData; onWindow?: (w: Partial<LiveWindow>) => void; reach?: "ok" | "failing"; onShown?: (delivered: number) => void; panelMode?: boolean; fullHeight?: boolean; missionId?: string }) {
   const rows = useLiveRows(data, onWindow);
   const running = !rows.doneShown && data.status === "running";
   useNow(rows.doneShown && rows.pending === 0 ? null : 1000);
@@ -163,6 +167,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const headers = active?.headers ?? [];
   const realRowsRef = useRef(0);
   realRowsRef.current = R;
+  const maxLensMemo = useRef<MaxLensMemo | null>(null);
   const shownAll = rows.sheets.reduce((a, s) => a + s.shown, 0);
 
   useIsoLayoutEffect(() => {
@@ -258,10 +263,14 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
     }
   }
 
+  const memo = nextMaxLens(maxLensMemo.current, `${missionId ?? ""}\u0001${active?.stageKey ?? ""}\u0001${headers.join("\u0001")}`, colMaxLen);
+  maxLensMemo.current = memo;
+  const stableMaxLen = memo.lens;
+
   const kinds = rows.kinds;
   const cols: Col[] = headers.map((h, i) => {
     const kind = kinds[i] ?? "short";
-    const maxLen = colMaxLen[i] ?? h.length;
+    const maxLen = stableMaxLen[i] ?? h.length;
     return { h, kind, w: colBaseWidth(kind, h, maxLen), grow: colGrowWeight(kind, maxLen) };
   });
   if (cols.length > 0 && cols.every((c) => c.grow === 0)) {
@@ -269,7 +278,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   }
   const skeletonCols: Col[] = SKELETON_WIDTHS.map((w, i) => ({ h: "", kind: "short", w, grow: i === 0 ? 2 : 1 }));
   const drawCols = cols.length > 0 ? cols : skeletonCols;
-  const totalW = ROW_NUMBER_WIDTH + drawCols.reduce((a, c) => a + c.w, 0);
+  const totalW = ROW_NUMBER_WIDTH + drawCols.reduce((a, c) => a + colFloor(c), 0);
   const t = Date.now();
   const title = liveTitleOf(rows);
   const line = statusLineOf({ status: data.status, failing: reach === "failing", shown: shownAll, pending: rows.pending, workLog: data.workLog, lastRowAt: rows.lastRowAt, sinceMs: rows.sinceMs, nowMs: t });
