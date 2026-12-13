@@ -420,6 +420,7 @@ SET search_path TO 'public', 'pg_temp'
 AS $$
 DECLARE
   v_from timestamptz;
+  v_enabled boolean;
   v_uid uuid;
   v_res jsonb;
   v_candidates integer;
@@ -429,6 +430,14 @@ DECLARE
   v_other integer := 0;
   v_skipped integer := 0;
 BEGIN
+  -- CR-G2-A-r2 D-1: a real run checks the kill switch FIRST, like the sweep: while it is not on, nothing is touched
+  -- (no event, no claim, no grant), so old users are never pre-selected for the sweep. The dry run stays allowed.
+  IF p_dry_run IS FALSE THEN
+    SELECT (value #>> '{}')::boolean INTO v_enabled FROM public.settings_private WHERE key = 'signup_bonus_enabled';
+    IF v_enabled IS NOT TRUE THEN
+      RETURN jsonb_build_object('dry_run', false, 'disabled', true, 'candidates', 0, 'granted', 0);
+    END IF;
+  END IF;
   SELECT (value #>> '{}')::timestamptz INTO v_from FROM public.settings_private WHERE key = 'signup_bonus_from';
   IF v_from IS NULL THEN
     RETURN jsonb_build_object('error', 'no_start_date');

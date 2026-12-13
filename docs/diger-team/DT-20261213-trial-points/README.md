@@ -30,7 +30,7 @@ puts its notes in its PR body; this file is written once, in A1.
   enforce mode (PR-B adds that check) and the pre-enable checklist in PLAN v2.1 is done.
 
 ## Test and mutants (local scratch Postgres 17, `DIGR_TEST_PG`)
-`tests/sql/trial-grant.local-pg.test.ts`: 36 cases, GRANT-PROTECTION §7 + v2.1 A1/A2 races (two backends, B must be
+`tests/sql/trial-grant.local-pg.test.ts`: 38 cases, GRANT-PROTECTION §7 + v2.1 A1/A2 races (two backends, B must be
 blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the migration in a scratch copy:
 
 | Mutant | Turned red |
@@ -39,7 +39,7 @@ blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the mig
 | G1 grant id random | replay / two-session / dots cases |
 | G2 gmail dot rule dropped | gmail dots case |
 | G2b address pre-check removed | dots case (the claim key still blocks: 23505 → grant_error, one grant) |
-| G3 trigger without its wrapper | none: now an equivalent mutant (after P1-3 the grant cannot raise past the source check) |
+| G3 trigger without its wrapper | wrapper case (grant function missing: the confirm must still succeed; CR-G2-A-r2 showed it is not equivalent) |
 | G4 points constant 3000 | confirm / setting 123 cases |
 | G7 guest check reads metadata | guest case |
 | A1 daily lock removed | cap 1 and cap 2 races (B not blocked, both granted) |
@@ -60,6 +60,7 @@ blocked by A via `pg_blocking_pids`). Mutants run by editing one line of the mig
 | D-0609 warn dropped / on every grant / at the cap / once per user / once ever | warn cases (cap 10, cap 1, race, backfill) |
 | D-0609 backfill also warns | none: equivalent (backfill skips step 3, so `v_used` is NULL and the threshold is never true) |
 | D-0609 cap fallback 200, shipped cap 200, switch shipped ON | fallback-10 / migration-defaults cases |
+| D-1 backfill real run without the switch check | backfill-while-off case (no event, no grant, `disabled:true`; still none after enable + sweep) |
 
 The formal harness (template databases, exact invariant fields) is PR H.
 
@@ -67,4 +68,4 @@ The formal harness (template databases, exact invariant fields) is PR H.
 The retry sweep and the admin alerts run from their own cron route `/api/cron/signup-bonus` (PR-A2; the watchdog is
 unchanged). Owner step after merge: schedule it with pg_cron every 15 minutes, like `/api/cron/chat-reminder`.
 1. Apply both migrations. 2. Seed `disposable_email_domains`. 3. After PR-B in enforce mode and the checklist,
-Megz alone sets `signup_bonus_enabled = true` (D-0609; the CTO and bots never do). 4. `select signup_bonus_backfill(<n>, true)` (dry run, allowed before), then `false` only after Megz turned the switch on, logged.
+Megz alone sets `signup_bonus_enabled = true` (D-0609; the CTO and bots never do). 4. `select signup_bonus_backfill(<n>, true)` (dry run, allowed before), then `false` only after Megz turned the switch on, logged. A real run while the switch is off answers `disabled:true` and writes nothing (CR-G2-A-r2 D-1).
