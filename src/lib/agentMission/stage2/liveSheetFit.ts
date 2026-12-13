@@ -77,3 +77,18 @@ export function nextMaxLens(prev: MaxLensMemo | null, key: string, current: read
   if (!prev || prev.key !== key || prev.lens.length !== current.length) return { key, lens: [...current] };
   return { key, lens: current.map((n, i) => Math.max(n, prev.lens[i])) };
 }
+
+/**
+ * THE OVERFLOW CUE (a grid wider than its panel, DT-20261213-grid-1280): which side of the horizontally scrolling box still hides columns. The grid is RTL: scrollLeft is 0 at rest (the
+ * first column at the right edge) and goes negative towards the left. `right`: columns are scrolled out at the right edge; `left`: columns still wait at the left edge. A gap of EDGE_EPS_PX
+ * or less (sub-pixel rounding) is no gap.
+ */
+export const EDGE_EPS_PX = 2;
+export interface HiddenEdges { left: boolean; right: boolean }
+export function hiddenEdgesOf(scrollLeft: number, scrollWidth: number, clientWidth: number): HiddenEdges {
+  const max = Math.max(0, scrollWidth - clientWidth);
+  const off = Math.min(max, Math.abs(scrollLeft));
+  return { right: off > EDGE_EPS_PX, left: max - off > EDGE_EPS_PX };
+}
+/** How far one press of the «more columns» button scrolls: 60 % of the box, at least 120 px. */
+export const scrollStepOf = (clientWidth: number): number => Math.max(120, Math.round(clientWidth * 0.6));

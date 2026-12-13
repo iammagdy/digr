@@ -9,8 +9,8 @@ import {
   LIVE_OPEN_LINK_AR, LIVE_PREV_ROW_AR, LIVE_ROW_NUMBER_LABEL_AR, LIVE_SHEETS_LABEL_AR, ROW_HEIGHT, ROW_NUMBER_WIDTH, VISIBLE_ROWS, cellTextOf, displayCellsOf, showSheetAr, statusLineOf, type ColKind,
 } from "@/lib/agentMission/stage2/liveSheetView";
 import { useLiveRows, useNow, type LiveRows } from "@/hooks/useLiveRows";
-import { colFloorWidth, isPhoneValue, LEAD_CHAR_PX, LEAD_MAX_WIDTH, memoKeyOf, nextMaxLens, nextPhoneFlags, PHONE_MAX_WIDTH, phoneNowOf, type MaxLensMemo, type PhoneMemo } from "@/lib/agentMission/stage2/liveSheetFit";
-import { LiveSheetBar, LiveSheetCounter, LiveSheetDot, LiveStatusLine } from "./LiveSheetParts";
+import { colFloorWidth, hiddenEdgesOf, isPhoneValue, LEAD_CHAR_PX, LEAD_MAX_WIDTH, memoKeyOf, nextMaxLens, nextPhoneFlags, PHONE_MAX_WIDTH, phoneNowOf, scrollStepOf, type MaxLensMemo, type PhoneMemo } from "@/lib/agentMission/stage2/liveSheetFit";
+import { LiveSheetBar, LiveSheetCounter, LiveSheetColsNav, LiveSheetDot, LiveSheetEdgeFade, LiveStatusLine, NO_EDGES, type GridEdges } from "./LiveSheetParts";
 
 /**
  * STAGE 2: THE LIVE SHEET ON A DESKTOP (the Claude Design handoff «Diger live sheet», 16 Nov 2026). A spreadsheet that fills row by row: a slim toolbar (the live dot, the title, the counter,
@@ -172,6 +172,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const maxLensMemo = useRef<MaxLensMemo | null>(null);
   const phoneLensMemo = useRef<MaxLensMemo | null>(null);
   const phoneMemo = useRef<PhoneMemo | null>(null);
+  const [edges, setEdges] = useState<GridEdges>(NO_EDGES);
   const shownAll = rows.sheets.reduce((a, s) => a + s.shown, 0);
 
   useIsoLayoutEffect(() => {
@@ -188,6 +189,33 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
     ro.observe(el);
     return () => ro.disconnect();
   }, [fullHeight]);
+
+  // the overflow cue: which edge of the scroll box still hides columns (read from the box itself, set only when it changed)
+  const syncEdges = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      setEdges((p) => (p === NO_EDGES ? p : NO_EDGES));
+      return;
+    }
+    const h = hiddenEdgesOf(el.scrollLeft, el.scrollWidth, el.clientWidth);
+    const sbw = Math.max(0, el.offsetWidth - el.clientWidth);
+    const sbh = Math.max(0, el.offsetHeight - el.clientHeight);
+    setEdges((p) => (p.left === h.left && p.right === h.right && p.sbw === sbw && p.sbh === sbh ? p : { ...h, sbw, sbh }));
+  }, []);
+  useIsoLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(syncEdges);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [folded, syncEdges]);
+  const scrollCols = (more: boolean) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const step = scrollStepOf(el.clientWidth);
+    const left = more ? -step : step;
+    if (typeof el.scrollBy === "function") el.scrollBy({ left, behavior: reducedMotion() ? "auto" : "smooth" }); else el.scrollLeft += left;
+  };
 
   useEffect(() => { onShown?.(rows.shownDelivered); }, [rows.shownDelivered, onShown]);
 
@@ -235,6 +263,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     const st = el.scrollTop;
+    syncEdges();
     if (Math.floor(st / ROW_HEIGHT) !== Math.floor(scrollTop / ROW_HEIGHT)) setScrollTop(st);
     if (!running) return;
     const dist = el.scrollHeight - el.clientHeight - st;
@@ -298,6 +327,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
   const skeletonCols: Col[] = SKELETON_WIDTHS.map((w, i) => ({ h: "", kind: "short", w, grow: i === 0 ? 2 : 1 }));
   const drawCols = cols.length > 0 ? cols : skeletonCols;
   const totalW = ROW_NUMBER_WIDTH + drawCols.reduce((a, c) => a + colFloor(c), 0);
+  useIsoLayoutEffect(() => { syncEdges(); }, [totalW, drawCols.length, folded, syncEdges]);
   const t = Date.now();
   const title = liveTitleOf(rows);
   const line = statusLineOf({ status: data.status, failing: reach === "failing", shown: shownAll, pending: rows.pending, workLog: data.workLog, lastRowAt: rows.lastRowAt, sinceMs: rows.sinceMs, nowMs: t });
@@ -389,6 +419,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
               <div style={{ height: Math.max(0, R - end) * ROW_HEIGHT }} />
             </div>
           </div>
+          <LiveSheetEdgeFade edges={edges} />
           {showChip ? (
             <button type="button" onClick={jumpNew} data-testid="live-new-chip" className="ls-chip after:absolute after:-inset-2 after:content-[''] absolute bottom-3.5 left-1/2 z-[6] inline-flex min-h-8 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-0 bg-ac px-4 text-[12.5px] font-semibold text-onac" style={{ boxShadow: "var(--shadow)" }}>{`نتائج جديدة ↓ (${formatAr(newCount)})`}</button>
           ) : null}
@@ -400,6 +431,7 @@ export function LiveSheetGrid({ data, onWindow = noop, reach = "ok", onShown, pa
       <div className="flex items-stretch border-t border-ln bg-sf2">
         <LiveSheetTabs rows={rows} onPick={pick} />
         <div className="flex min-h-[34px] min-w-0 flex-1 items-center px-3.5"><LiveStatusLine line={line} /></div>
+        {!folded ? <LiveSheetColsNav edges={edges} onMore={() => scrollCols(true)} onBack={() => scrollCols(false)} /> : null}
       </div>
     </section>
   );
