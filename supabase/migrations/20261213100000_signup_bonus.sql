@@ -181,34 +181,35 @@ BEGIN
     RETURN jsonb_build_object('granted', false, 'reason', 'bad_source');
   END IF;
 
-  -- Step 1-2: the auth row only (never metadata).
-  SELECT u.email, u.email_confirmed_at INTO v_email, v_confirmed FROM auth.users u WHERE u.id = p_user_id;
-  IF NOT FOUND THEN
-    RETURN jsonb_build_object('granted', false, 'reason', 'no_user');
-  END IF;
-  IF v_confirmed IS NULL THEN
-    RETURN jsonb_build_object('granted', false, 'reason', 'unconfirmed');
-  END IF;
-
-  -- Step 3: settings. Deliberately OUTSIDE the inner handler: a malformed value raises here and only the trigger
-  -- wrapper keeps the auth update alive (mutant G3).
-  SELECT (value #>> '{}')::boolean INTO v_enabled FROM public.settings_private WHERE key = 'signup_bonus_enabled';
-  SELECT (value #>> '{}')::numeric INTO v_points FROM public.settings_private WHERE key = 'signup_bonus_points';
-  SELECT (value #>> '{}')::integer INTO v_cap FROM public.settings_private WHERE key = 'signup_bonus_daily_cap';
-  IF v_enabled IS NOT TRUE THEN
-    PERFORM public.signup_bonus_log(p_user_id, 'disabled', p_source, NULL);
-    RETURN jsonb_build_object('granted', false, 'reason', 'disabled');
-  END IF;
-  IF v_points IS NULL OR v_points <= 0 OR v_points <> trunc(v_points) THEN
-    RAISE EXCEPTION 'signup_bonus_points must be a positive integer';
-  END IF;
-  v_cap := coalesce(v_cap, 200);
-
-  v_ledger_id := 'signup_' || p_user_id::text;
-  v_email := lower(btrim(coalesce(v_email, '')));
-  v_domain := split_part(v_email, '@', 2);
-
+  -- Everything after the source check runs inside the handler (P1-3): a malformed setting or any database error
+  -- leaves a grant_error event (SQLSTATE in detail), which is alerted and retried by the sweep.
   BEGIN
+    -- Step 1-2: the auth row only (never metadata).
+    SELECT u.email, u.email_confirmed_at INTO v_email, v_confirmed FROM auth.users u WHERE u.id = p_user_id;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('granted', false, 'reason', 'no_user');
+    END IF;
+    IF v_confirmed IS NULL THEN
+      RETURN jsonb_build_object('granted', false, 'reason', 'unconfirmed');
+    END IF;
+
+    -- Step 3: settings.
+    SELECT (value #>> '{}')::boolean INTO v_enabled FROM public.settings_private WHERE key = 'signup_bonus_enabled';
+    SELECT (value #>> '{}')::numeric INTO v_points FROM public.settings_private WHERE key = 'signup_bonus_points';
+    SELECT (value #>> '{}')::integer INTO v_cap FROM public.settings_private WHERE key = 'signup_bonus_daily_cap';
+    IF v_enabled IS NOT TRUE THEN
+      PERFORM public.signup_bonus_log(p_user_id, 'disabled', p_source, NULL);
+      RETURN jsonb_build_object('granted', false, 'reason', 'disabled');
+    END IF;
+    IF v_points IS NULL OR v_points <= 0 OR v_points <> trunc(v_points) THEN
+      RAISE EXCEPTION 'signup_bonus_points must be a positive integer' USING ERRCODE = '22023';
+    END IF;
+    v_cap := coalesce(v_cap, 200);
+
+    v_ledger_id := 'signup_' || p_user_id::text;
+    v_email := lower(btrim(coalesce(v_email, '')));
+    v_domain := split_part(v_email, '@', 2);
+
     -- (1) per-user lock, then replay and the paid check (v2.1 A2).
     PERFORM pg_advisory_xact_lock(hashtextextended('signup_' || p_user_id::text, 0));
 
@@ -314,6 +315,26 @@ FOR EACH ROW
 WHEN (NEW.email_confirmed_at IS NOT NULL)
 EXECUTE FUNCTION public.signup_bonus_on_confirm();
 
+-- 7a. Bulk callers (sweep, backfill) hold every advisory lock they took until their one transaction commits. So they
+--     never WAIT on a user or e-mail key lock: a contended user is skipped and retried next run (P1-2, no 40P01).
+CREATE OR REPLACE FUNCTION public.signup_bonus_try_locks(p_user_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_email text;
+BEGIN
+  IF NOT pg_try_advisory_xact_lock(hashtextextended('signup_' || p_user_id::text, 0)) THEN
+    RETURN false;
+  END IF;
+  SELECT lower(btrim(coalesce(u.email, ''))) INTO v_email FROM auth.users u WHERE u.id = p_user_id;
+  RETURN pg_try_advisory_xact_lock(hashtextextended(
+    'signup_key:' || encode(sha256(convert_to(public.signup_email_key(coalesce(v_email, '')), 'UTF8')), 'hex'), 0));
+END;
+$$;
+
 -- 7. Retry net (watchdog cron): confirmed real users with no grant and no claim that either failed before
 --    (grant_error / daily_cap / disabled) or confirmed after the start date. Old accounts with no event are A5's.
 CREATE OR REPLACE FUNCTION public.signup_bonus_sweep(p_limit integer DEFAULT 200)
@@ -329,10 +350,11 @@ DECLARE
   v_res jsonb;
   v_tried integer := 0;
   v_granted integer := 0;
+  v_skipped integer := 0;
 BEGIN
   SELECT (value #>> '{}')::boolean INTO v_enabled FROM public.settings_private WHERE key = 'signup_bonus_enabled';
   IF v_enabled IS NOT TRUE THEN
-    RETURN jsonb_build_object('tried', 0, 'granted', 0, 'disabled', true);
+    RETURN jsonb_build_object('tried', 0, 'granted', 0, 'skipped', 0, 'disabled', true);
   END IF;
   SELECT (value #>> '{}')::timestamptz INTO v_from FROM public.settings_private WHERE key = 'signup_bonus_from';
 
@@ -353,13 +375,17 @@ BEGIN
     ORDER BY u.email_confirmed_at, u.id
     LIMIT greatest(coalesce(p_limit, 200), 0)
   LOOP
+    IF NOT public.signup_bonus_try_locks(v_uid) THEN
+      v_skipped := v_skipped + 1;
+      CONTINUE;
+    END IF;
     v_tried := v_tried + 1;
     v_res := public.grant_signup_bonus_atomic(v_uid, 'sweep');
     IF (v_res ->> 'granted')::boolean THEN
       v_granted := v_granted + 1;
     END IF;
   END LOOP;
-  RETURN jsonb_build_object('tried', v_tried, 'granted', v_granted);
+  RETURN jsonb_build_object('tried', v_tried, 'granted', v_granted, 'skipped', v_skipped);
 END;
 $$;
 
@@ -380,6 +406,7 @@ DECLARE
   v_granted integer := 0;
   v_paid integer := 0;
   v_other integer := 0;
+  v_skipped integer := 0;
 BEGIN
   SELECT (value #>> '{}')::timestamptz INTO v_from FROM public.settings_private WHERE key = 'signup_bonus_from';
   IF v_from IS NULL THEN
@@ -408,6 +435,10 @@ BEGIN
   END IF;
 
   FOR v_uid IN SELECT id FROM pg_temp.signup_backfill_ids ORDER BY id LOOP
+    IF NOT public.signup_bonus_try_locks(v_uid) THEN
+      v_skipped := v_skipped + 1;
+      CONTINUE;
+    END IF;
     v_res := public.grant_signup_bonus_atomic(v_uid, 'backfill');
     IF (v_res ->> 'granted')::boolean THEN
       v_granted := v_granted + 1;
@@ -418,7 +449,7 @@ BEGIN
     END IF;
   END LOOP;
   RETURN jsonb_build_object('dry_run', false, 'candidates', v_candidates, 'granted', v_granted,
-                            'paid_account', v_paid, 'other', v_other);
+                            'paid_account', v_paid, 'other', v_other, 'skipped', v_skipped);
 END;
 $$;
 
@@ -445,6 +476,7 @@ REVOKE ALL ON FUNCTION public.signup_bonus_log(uuid, text, text, text) FROM PUBL
 REVOKE ALL ON FUNCTION public.grant_signup_bonus_atomic(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.grant_signup_bonus_atomic(uuid, text) TO service_role;
 REVOKE ALL ON FUNCTION public.signup_bonus_on_confirm() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.signup_bonus_try_locks(uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.signup_bonus_sweep(integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.signup_bonus_sweep(integer) TO service_role;
 REVOKE ALL ON FUNCTION public.signup_bonus_backfill(integer, boolean) FROM PUBLIC, anon, authenticated;
