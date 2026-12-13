@@ -136,3 +136,33 @@ describe("B2: an owner's reply is never the review's body", () => {
     expect(got.billed).toBe(1);
   });
 });
+
+describe("B1: the count the customer is charged for is the observed written count", () => {
+  it("«take what exists» with no scout available (limit reached): the card is clamped to the 1 written review that was read, never 5", async () => {
+    const t = await runScript(writtenOnlyScript({
+      words: [W_WRITTEN, "سلّمني الموجود"], scoutAllowed: false,
+      answers: { request_plan: [lookupReviewsPlan({ total: 5, accepts: true })], item_conditions: [null], body_check: [bodyOk(FIRST_WRITTEN())], tool_choice: lookupToolChoices(), field_map: lookupFieldMaps(), pick_item: [{ index: 1 }] },
+      priorScout: [{ stepKey: "reviews", platform: "google", itemsMode: "typed", itemsOf: "مطعم ماما نورة الرياض", textOnly: true } as never],
+    }));
+    expect(t.result.kind).toBe("plan");
+    if (t.result.kind !== "plan") return;
+    expect(stageOf(t).planned_rows).toBe(1);
+    expect(stageOf(t).text_required).toBe(true);
+  });
+  it("R3 written-only, count 5, terminal page with 5+ written rows: no judge call, text_required, no relevance, the written-only note, billed = the written rows only", async () => {
+    const page = [...WRITTEN.slice(0, 6), ...STAR_ONLY.slice(0, 6)];
+    const r = await runScript(writtenOnlyScript({ pages: { [SEARCH_ID]: { rows: rowsOf("lookup_search.json") }, [REVIEWS_ID]: { rows: page } } }));
+    expect(r.result.kind).toBe("plan");
+    if (r.result.kind !== "plan") return;
+    const st = stageOf(r);
+    expect(r.calls.filter((c) => c.tool === "judge_sample")).toHaveLength(0);
+    expect(st.text_required).toBe(true);
+    expect(st.relevance).toBeUndefined();
+    expect(st.parent_key ?? null).toBeNull();
+    expect(JSON.stringify(r.result.plan)).toContain("نسلّم المكتوب فقط");
+    const got = await deliver(r.result.plan, page);
+    expect(got.accepted.every(hasWrittenBody)).toBe(true);
+    expect(got.billed).toBe(got.accepted.length);
+    expect(got.billed).toBeLessThanOrEqual(5);
+  });
+});
