@@ -346,6 +346,9 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
       expect(state.sent[0]).toMatchObject({ template: "job-update", to: "ops-alerts@example.test" });
       expect(state.sent[0].vars.Subject).toContain("نصف الحد اليومي");
       expect(state.sent[0].vars.Lead).toContain("نصف الحد اليومي");
+      const toAr = (n: number) => String(n).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+      expect(state.sent[0].vars.Lead).toContain(`منح اليوم ${toAr(usedToday + 2)} من ${toAr(cap)}`);
+      expect(state.sent[0].vars.Lead).toContain("يمكن رفع الحد اليومي من الإعدادات قبل أي حملة");
       expect(JSON.stringify(state.sent[0].vars)).not.toContain("route.warn");
       const c = confirmedUser("route.warn.c@example.com");
       sessionAs(c, "route.warn.c@example.com");
