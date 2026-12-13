@@ -6,7 +6,9 @@ import Link from "next/link";
 import { useUser } from "@/hooks/useUser";
 import { Spinner } from "@/components/ui";
 import { normalizePromoCode, savePendingPromo } from "@/lib/signupPromo";
-import { AuthLayout, AuthToast, PasswordInput, authErrorMessage, authInput, authLabel, authPrimaryBtn, authTapLink } from "@/components/AuthLayout";
+import { AuthLayout, AuthToast, PasswordInput, authInput, authLabel, authPrimaryBtn, authTapLink } from "@/components/AuthLayout";
+import { CaptchaWidget, useCaptcha } from "@/components/CaptchaWidget";
+import { captchaAwareMessage, withCaptcha } from "@/lib/captcha";
 
 function RegisterForm() {
   const { user, loading: authLoading, register } = useUser();
@@ -18,6 +20,7 @@ function RegisterForm() {
   const [promo, setPromo] = useState(() => normalizePromoCode(searchParams?.get("promo")) ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const captcha = useCaptcha();
 
   useEffect(() => {
     if (!authLoading && user) router.replace(user.emailVerification ? "/dashboard/chat" : "/verify");
@@ -30,12 +33,12 @@ function RegisterForm() {
     if (password.length < 8) { setError("كلمة المرور يجب ألا تقل عن ٨ خانات"); return; }
     setBusy(true);
     try {
-      await register(email.trim(), password, name.trim());
+      await withCaptcha(captcha.controller, (captchaToken) => register(email.trim(), password, name.trim(), captchaToken));
       // The invitation code waits in this browser until the e-mail is confirmed (often in another app), then is redeemed once.
       if (promo.trim()) savePendingPromo(typeof window === "undefined" ? null : window.localStorage, promo);
       router.replace("/verify");
     } catch (err) {
-      setError(authErrorMessage(err, "حدث خطأ غير متوقع أثناء إنشاء الحساب"));
+      setError(captchaAwareMessage(err, "حدث خطأ غير متوقع أثناء إنشاء الحساب"));
     } finally {
       setBusy(false);
     }
@@ -71,6 +74,7 @@ function RegisterForm() {
           type="text" dir="ltr" autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={40} placeholder="كود الدعوة (اختياري)"
           aria-label="كود الدعوة" data-testid="signup-promo" value={promo} onChange={(e) => setPromo(e.target.value.toUpperCase())} className={`${authInput} text-left`}
         />
+        <CaptchaWidget captcha={captcha} />
         <button type="submit" disabled={busy || authLoading} className={`${authPrimaryBtn} mt-2.5`}>{busy ? "جارٍ إنشاء الحساب..." : "إنشاء الحساب"}</button>
       </form>
       {error && <AuthToast tone="bad">{error}</AuthToast>}
