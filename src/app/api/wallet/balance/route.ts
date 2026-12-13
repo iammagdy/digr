@@ -31,10 +31,10 @@ export async function GET(req: NextRequest) {
     }
 
     const adminClient = createAdminClient();
-    // Trial grant retry (DT-20261213-trial-points): only when no grant row and no claim exist; bounded 2 s; never blocks the balance.
+    // Trial grant retry (DT-20261213-trial-points): only when no grant row and no claim exist; bounded 2 s (the helper's default); skips a
+    // suspended account (fresh check, fails closed); never blocks the balance.
     const signedIn = user;
     await ensureSignupBonusOnDashboard(adminClient, { id: signedIn.id, email: signedIn.email ?? null, confirmed: isEmailConfirmedByAuth(signedIn) }, {
-      timeoutMs: 2000,
       isConfirmed: () => resolveTrustedEmailVerified(supabase, signedIn, bearerJwt),
     }).catch(() => null);
     const balance = await calculateBalance(adminClient, user.id);

@@ -3,11 +3,12 @@ import { alertTimeAr, ownerAlertRecipient } from "./topupOwnerAlert";
 import { GUEST_EMAIL_RE } from "./guestIdentity";
 import { toArabicDigits } from "../arabicDigits";
 import { SITE_URL } from "../site";
+import { suspensionVerdict } from "./accountSuspension";
 
 /**
  * The free trial grant, server side (DT-20261213-trial-points PR-A2; SQL in 20261213100000_signup_bonus.sql).
  * The database decides everything (points, cap, address rules, paying accounts); this file only asks it, from three
- * places: POST /api/trial/grant after /verify, every dashboard balance load, and the watchdog cron (sweep + alerts).
+ * places: POST /api/trial/grant after /verify, every dashboard balance load, and /api/cron/signup-bonus (sweep + alerts).
  * Nothing here throws, reads a request body, or sends an amount: the points come from settings_private.
  */
 export type SignupBonusSource = "verify" | "dashboard";
@@ -33,12 +34,23 @@ export interface SignupBonusDeps {
 
 const GRANT_ALERT_REASONS = ["grant_error", "daily_cap"] as const;
 
+/** The dashboard grant never holds the balance longer than this (CR-G2-A P2-3: the bound is the default, not a caller's choice). */
+export const SIGNUP_BONUS_DASHBOARD_TIMEOUT_MS = 2000;
+
 const isGuestAddress = (email: string | null | undefined): boolean => GUEST_EMAIL_RE.test(String(email || "").trim());
 
-/** Calls the grant once. Unconfirmed and guest sessions never reach the database. On grant_error the admin is alerted. */
+/**
+ * Calls the grant once. Unconfirmed and guest sessions never reach the database; neither does a suspended account: the ban
+ * is asked fresh of the sign-in service and the check FAILS CLOSED (unknown → no grant; the cron retries later). On
+ * grant_error the admin is alerted from the events; on rpc_error (the database itself could not be asked, so no event row
+ * exists) the admin is alerted directly (CR-G2-A P1-3).
+ */
 export async function ensureSignupBonus(admin: any, user: SignupBonusUser | null | undefined, source: SignupBonusSource, deps: SignupBonusDeps = {}): Promise<SignupBonusResult> {
   if (!user?.id || !user.confirmed) return { called: false, granted: false, reason: "unconfirmed" };
   if (isGuestAddress(user.email)) return { called: false, granted: false, reason: "guest_or_internal" };
+  const verdict = await suspensionVerdict(() => admin, user.id, null, { fresh: true }).catch(() => "unknown" as const);
+  if (verdict === "suspended") return { called: false, granted: false, reason: "suspended" };
+  if (verdict !== "active") return { called: false, granted: false, reason: "suspension_unknown" };
   let reason = "";
   let granted = false;
   try {
@@ -53,6 +65,7 @@ export async function ensureSignupBonus(admin: any, user: SignupBonusUser | null
   }
   if (reason === "grant_error" || reason === "rpc_error") {
     (deps.log ?? console.error)(`[signup_bonus:${reason}] source=${source}`);
+    if (reason === "rpc_error") await alertGrantRpcError(source, deps);
     await flushGrantAlerts({ client: admin, ...deps });
   }
   return { called: true, granted, ...(reason ? { reason } : {}) };
@@ -60,7 +73,7 @@ export async function ensureSignupBonus(admin: any, user: SignupBonusUser | null
 
 /**
  * Dashboard retry: only when neither the grant row nor a claim exists for this user (two primary-key / unique lookups),
- * then the grant. Bounded by timeoutMs; any error is swallowed so the balance always returns.
+ * then the grant. Bounded by SIGNUP_BONUS_DASHBOARD_TIMEOUT_MS; any error is swallowed so the balance always returns.
  */
 export async function ensureSignupBonusOnDashboard(admin: any, user: SignupBonusUser | null | undefined, opts: SignupBonusDeps & { timeoutMs?: number; isConfirmed?: () => Promise<boolean> } = {}): Promise<SignupBonusResult | null> {
   if (!user?.id || isGuestAddress(user.email)) return null;
@@ -75,7 +88,7 @@ export async function ensureSignupBonusOnDashboard(admin: any, user: SignupBonus
     return ensureSignupBonus(admin, { ...user, confirmed }, "dashboard", opts);
   })().catch(() => null);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), opts.timeoutMs ?? 2000); });
+  const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), opts.timeoutMs ?? SIGNUP_BONUS_DASHBOARD_TIMEOUT_MS); });
   try {
     return await Promise.race([work, timeout]);
   } finally {
@@ -108,9 +121,54 @@ export function buildGrantAlertVars(rows: GrantEventRow[], siteUrl: string = SIT
   };
 }
 
+const rpcErrorAlerted = new Map<string, string>();
+
+/** Test hook: forgets the in-memory once-per-hour guard of the direct rpc_error alert. */
+export function resetSignupBonusAlertMemory(): void {
+  rpcErrorAlerted.clear();
+}
+
+/**
+ * The database could not be asked at all (rpc_error: no event row can exist), so the admin is alerted directly, at most
+ * once per source per UTC hour (memory guard + the e-mail idempotency key across instances). Counts and times only; never throws.
+ */
+export async function alertGrantRpcError(source: SignupBonusSource | "sweep", deps: SignupBonusDeps = {}, now: Date = new Date()): Promise<{ sent: boolean; skipped?: "repeat" | "no_recipient" | "send_failed" }> {
+  const log = deps.log ?? ((line: string) => console.log(line));
+  const hour = now.toISOString().slice(0, 13);
+  if (rpcErrorAlerted.get(source) === hour) return { sent: false, skipped: "repeat" };
+  const to = ownerAlertRecipient(deps.env);
+  if (!to) {
+    log("[signup_bonus:alert_skipped] no ADMIN_ALERT_EMAIL");
+    return { sent: false, skipped: "no_recipient" };
+  }
+  let ok = false;
+  try {
+    const result = await (deps.send ?? sendPlatformEmail)("job-update", to, {
+      Name: "الإدارة",
+      Subject: "تنبيه: تعذّر الوصول إلى قاعدة البيانات لمنح نقاط التجربة",
+      Heading: "نقاط التجربة المجانية",
+      Preheader: "تعذّر طلب منح نقاط التجربة من قاعدة البيانات.",
+      Lead: source === "sweep" ? "تعذّر تشغيل الفحص الدوري لنقاط التجربة. سيعيد الفحص المحاولة تلقائيًا." : "تعذّر طلب منح نقاط التجربة لحساب واحد على الأقل. الفحص الدوري يعيد المحاولة تلقائيًا ولا يمنح أي حساب أكثر من مرة.",
+      DetailOne: "إذا تكرر التنبيه، راجع حالة قاعدة البيانات وسجل الأخطاء.",
+      DetailTwo: `آخر حالة: ${alertTimeAr(now.toISOString())}.`,
+      ButtonLabel: "افتح لوحة الإدارة",
+      JobURL: `${SITE_URL}/admin`,
+    }, `signup-bonus-rpc-error:${source}:${hour}`);
+    ok = !(result && (result as { ok?: boolean }).ok === false);
+  } catch {
+    ok = false;
+  }
+  if (!ok) return { sent: false, skipped: "send_failed" };
+  rpcErrorAlerted.set(source, hour);
+  log(`[signup_bonus:alert] rpc_error source=${source} sent`);
+  return { sent: true };
+}
+
 /**
  * Sends ONE e-mail to ADMIN_ALERT_EMAIL for every grant_error / daily_cap event not yet alerted, then marks them.
- * No recipient → nothing is marked (the events wait for the next run). Never throws.
+ * The daily cap is told at most once per UTC day (CR-G2-A P2-5): when a daily_cap event was already alerted today, new
+ * daily_cap events are marked without an e-mail (when that cannot be read, they wait). No recipient → nothing is marked
+ * (the events wait for the next run). Never throws.
  */
 export async function flushGrantAlerts(deps: SignupBonusDeps & { client: any }): Promise<{ pending: number; sent: boolean; skipped?: "no_recipient" | "read_error" | "send_failed" }> {
   const log = deps.log ?? ((line: string) => console.log(line));
@@ -129,6 +187,24 @@ export async function flushGrantAlerts(deps: SignupBonusDeps & { client: any }):
     return { pending: 0, sent: false, skipped: "read_error" };
   }
   if (rows.length === 0) return { pending: 0, sent: false };
+  if (rows.some((r) => r.reason === "daily_cap")) {
+    const dayStart = new Date().toISOString().slice(0, 10) + "T00:00:00.000Z";
+    let capToldToday: boolean | null = null;
+    try {
+      const { data, error } = await deps.client.from("signup_bonus_events").select("id").eq("reason", "daily_cap").gte("alerted_at", dayStart).limit(1);
+      capToldToday = error || !Array.isArray(data) ? null : data.length > 0;
+    } catch {
+      capToldToday = null;
+    }
+    if (capToldToday !== false) {
+      const capIds = rows.filter((r) => r.reason === "daily_cap").map((r) => Number(r.id));
+      if (capToldToday === true) {
+        try { await deps.client.rpc("signup_bonus_mark_alerted", { p_ids: capIds }); } catch { /* retried next run, still without an e-mail */ }
+      }
+      rows = rows.filter((r) => r.reason !== "daily_cap");
+      if (rows.length === 0) return { pending: 0, sent: false };
+    }
+  }
   const to = ownerAlertRecipient(deps.env);
   if (!to) {
     log("[signup_bonus:alert_skipped] no ADMIN_ALERT_EMAIL");
@@ -148,7 +224,7 @@ export async function flushGrantAlerts(deps: SignupBonusDeps & { client: any }):
   return { pending: rows.length, sent: true };
 }
 
-/** Watchdog step: the retry sweep, then the alerts. Never throws. */
+/** The /api/cron/signup-bonus run: the retry sweep, then the alerts (a sweep rpc_error alerts directly). Never throws. */
 export async function runSignupBonusCron(client: any, deps: SignupBonusDeps = {}): Promise<{ sweep: unknown; alerts: unknown }> {
   let sweep: unknown = null;
   try {
@@ -156,6 +232,10 @@ export async function runSignupBonusCron(client: any, deps: SignupBonusDeps = {}
     sweep = error ? { error: "rpc_error" } : data;
   } catch {
     sweep = { error: "rpc_error" };
+  }
+  if ((sweep as { error?: string } | null)?.error === "rpc_error") {
+    (deps.log ?? console.error)("[signup_bonus:rpc_error] source=sweep");
+    await alertGrantRpcError("sweep", deps).catch(() => null);
   }
   const alerts = await flushGrantAlerts({ client, ...deps });
   return { sweep, alerts };

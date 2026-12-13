@@ -4,7 +4,7 @@ import { createScratchDb, scratchPgTarget, type ScratchDb } from "./sql/localPg"
 
 /**
  * DT-20261213-trial-points PR-A2 (PLAN test 2b): the REAL route handlers (POST /api/trial/grant, GET /api/wallet/balance,
- * GET /api/cron/watchdog) against the REAL migrations in a scratch Postgres (DIGR_TEST_PG). The Supabase clients are a thin
+ * GET /api/cron/signup-bonus) against the REAL migrations in a scratch Postgres (DIGR_TEST_PG). The Supabase clients are a thin
  * adapter that turns rpc / from().select() into SQL on that database as service_role; e-mail is a fake sendPlatformEmail.
  * Skipped without a scratch database.
  */
@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   sessionUser: null as null | Record<string, unknown>,
   sent: [] as { template: string; to: string; vars: Record<string, string>; key?: string }[],
   rpcCalls: [] as string[],
+  /** test switches: the sign-in service fails, the grant rpc hangs, every rpc of this name answers {error} */
+  authDown: false,
+  hangGrant: false,
+  failRpc: "" as string,
 }));
 
 const lit = (v: unknown): string => {
@@ -45,6 +49,7 @@ function pgAdmin() {
       not: (c: string, op: string, v: unknown) => { if (op !== "is" || v !== null) unsupported = true; where.push(`${ident(c)} is not null`); return b; },
       lte: (c: string, v: unknown) => { where.push(`${ident(c)} <= ${lit(v)}`); return b; },
       lt: (c: string, v: unknown) => { where.push(`${ident(c)} < ${lit(v)}`); return b; },
+      gte: (c: string, v: unknown) => { where.push(`${ident(c)} >= ${lit(v)}`); return b; },
       or: () => { unsupported = true; return b; }, // the watchdog's stale-jobs filter: no stale jobs in this database
       order: (c: string, o?: { ascending?: boolean }) => { order = ` order by ${ident(c)} ${o?.ascending === false ? "desc" : "asc"}`; return b; },
       limit: (n: number) => { limit = ` limit ${Number(n)}`; return b; },
@@ -55,7 +60,7 @@ function pgAdmin() {
       then: (res: (v: any) => unknown, rej?: (e: unknown) => unknown) => {
         const p = (async () => {
           if (unsupported) return { data: single ? null : [], error: null };
-          const sql = `select coalesce(json_agg(t), '[]') from (select ${cols} from public.${ident(table)}${where.length ? ` where ${where.join(" and ")}` : ""}${order}${limit}) t`;
+          const sql = `select coalesce(jsonb_agg(t), '[]') from (select ${cols} from public.${ident(table)}${where.length ? ` where ${where.join(" and ")}` : ""}${order}${limit}) t`;
           try {
             const rows = JSON.parse((await run(sql)).split("\n").pop() || "[]");
             return { data: single ? rows[0] ?? null : rows, error: null };
@@ -71,6 +76,8 @@ function pgAdmin() {
   return {
     rpc: async (name: string, args: Record<string, unknown> = {}) => {
       state.rpcCalls.push(name);
+      if (name === state.failRpc) return { data: null, error: { message: "scratch rpc down" } };
+      if (name === "grant_signup_bonus_atomic" && state.hangGrant) return new Promise(() => {});
       const params = Object.entries(args).map(([k, v]) => `${ident(k)} => ${k === "p_ids" ? `${lit(v)}::bigint[]` : lit(v)}`).join(", ");
       try {
         const out = await run(`select to_jsonb(public.${ident(name)}(${params}))`);
@@ -83,7 +90,8 @@ function pgAdmin() {
     auth: {
       admin: {
         getUserById: async (id: string) => {
-          const out = await state.db!.sqlAsync(`select json_build_object('id', id, 'email', email, 'email_confirmed_at', email_confirmed_at) from auth.users where id = ${lit(id)}`);
+          if (state.authDown) return { data: { user: null }, error: { message: "auth down" } };
+          const out = await state.db!.sqlAsync(`select json_build_object('id', id, 'email', email, 'email_confirmed_at', email_confirmed_at, 'banned_until', banned_until) from auth.users where id = ${lit(id)}`);
           return { data: { user: out ? JSON.parse(out) : null }, error: null };
         },
         listUsers: async () => ({ data: { users: [] }, error: null }),
@@ -107,13 +115,11 @@ vi.mock("@/lib/server/sendPlatformEmail", async (importOriginal) => ({
     return { ok: true };
   }),
 }));
-vi.mock("@/lib/server/jobStallNotifier", () => ({ notifyStalledJobs: vi.fn(async () => ({ considered: 0, notified: 0 })) }));
-vi.mock("@/lib/server/multiProvider/jobGroups", () => ({ reconcileJobGroups: vi.fn(async () => null) }));
-vi.mock("@/lib/server/driverHeartbeat", () => ({ readDriverLastTick: vi.fn(async () => new Date().toISOString()) }));
 
 import { POST as grantPOST } from "../src/app/api/trial/grant/route";
 import { GET as balanceGET } from "../src/app/api/wallet/balance/route";
-import { GET as watchdogGET } from "../src/app/api/cron/watchdog/route";
+import { GET as cronGET } from "../src/app/api/cron/signup-bonus/route";
+import { resetSignupBonusAlertMemory, SIGNUP_BONUS_DASHBOARD_TIMEOUT_MS } from "../src/lib/server/signupBonus";
 
 const FAULT = "bh_scratch_fault";
 let seq = 0;
@@ -145,6 +151,10 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
   beforeEach(() => {
     state.sent.length = 0;
     state.rpcCalls.length = 0;
+    state.authDown = false;
+    state.hangGrant = false;
+    state.failRpc = "";
+    resetSignupBonusAlertMemory();
     process.env.ADMIN_ALERT_EMAIL = "ops-alerts@example.test";
   });
 
@@ -163,7 +173,8 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
   const post = (body?: unknown) =>
     grantPOST(new NextRequest("http://localhost/api/trial/grant", { method: "POST", ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) }));
   const balance = () => balanceGET(new NextRequest("http://localhost/api/wallet/balance"));
-  const cron = () => watchdogGET(new NextRequest("http://localhost/api/cron/watchdog", { headers: { authorization: "Bearer scratch-cron-secret" } }));
+  const cron = () => cronGET(new NextRequest("http://localhost/api/cron/signup-bonus", { headers: { authorization: "Bearer scratch-cron-secret" } }));
+  const events = (u: string, reason: string) => Number(db.sql(`select count(*) from signup_bonus_events where user_id = '${u}' and reason = '${reason}'`));
 
   it("fail-once on /api/trial/grant: 200 ok, one grant_error, ONE admin e-mail and alerted_at set; the dashboard grants once; two cron runs change nothing", async () => {
     const u = confirmedUser("route.fault@example.com");
@@ -186,7 +197,7 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
 
     const c1 = await cron();
     expect(c1.status).toBe(200);
-    expect((await c1.json()).signupBonus).toBeTruthy();
+    expect((await c1.json()).sweep).toBeTruthy();
     await cron();
     expect(grantRows(u)).toBe(1);
     expect(state.sent).toHaveLength(1);
@@ -241,4 +252,85 @@ describe.skipIf(!scratchPgTarget())("trial grant through the real routes (verify
     await balance();
     expect(state.rpcCalls).not.toContain("grant_signup_bonus_atomic");
   });
+
+  it("a suspended account gets no points: the route, the dashboard and the cron never grant it, and no alert goes out", async () => {
+    const u = confirmedUser("route.suspended@example.com");
+    db.sql(`UPDATE auth.users SET banned_until = now() + interval '7 days' WHERE id = '${u}'`);
+    sessionAs(u, "route.suspended@example.com");
+    expect(await (await post()).json()).toEqual({ ok: true });
+    await balance();
+    expect(state.rpcCalls).not.toContain("grant_signup_bonus_atomic");
+    await cron();
+    expect(grantRows(u)).toBe(0);
+    expect(state.sent).toHaveLength(0);
+    db.sql(`UPDATE auth.users SET banned_until = now() - interval '1 minute' WHERE id = '${u}'`);
+    await balance();
+    expect(grantRows(u)).toBe(1); // reactivated: the next dashboard load grants once
+  }, 60000);
+
+  it("the ban cannot be checked (sign-in service down): fails closed on the route and the dashboard, no rpc, no grant", async () => {
+    const u = confirmedUser("route.authdown@example.com");
+    sessionAs(u, "route.authdown@example.com");
+    state.authDown = true;
+    expect(await (await post()).json()).toEqual({ ok: true });
+    expect(await (await balance()).json()).toMatchObject({ success: true, userId: u });
+    expect(state.rpcCalls).not.toContain("grant_signup_bonus_atomic");
+    expect(grantRows(u)).toBe(0);
+  }, 60000);
+
+  it("rpc_error (no event row can exist): the verify call alerts the admin directly, once per hour; the sweep's rpc_error alerts too", async () => {
+    const u = confirmedUser("route.rpcdown@example.com");
+    sessionAs(u, "route.rpcdown@example.com");
+    state.failRpc = "grant_signup_bonus_atomic";
+    await post();
+    await post();
+    const direct = state.sent.filter((m) => m.key?.startsWith("signup-bonus-rpc-error:verify:"));
+    expect(direct).toHaveLength(1);
+    expect(direct[0]).toMatchObject({ template: "job-update", to: "ops-alerts@example.test" });
+    expect(JSON.stringify(direct[0].vars)).not.toContain("route.rpcdown");
+    expect(grantRows(u)).toBe(0);
+    state.failRpc = "signup_bonus_sweep";
+    const res = await cron();
+    expect(res.status).toBe(200);
+    expect((await res.json()).sweep).toEqual({ error: "rpc_error" });
+    expect(state.sent.filter((m) => m.key?.startsWith("signup-bonus-rpc-error:sweep:"))).toHaveLength(1);
+    await cron();
+    expect(state.sent.filter((m) => m.key?.startsWith("signup-bonus-rpc-error:sweep:"))).toHaveLength(1);
+  }, 60000);
+
+  it("the daily cap is told at most once per UTC day: a second capped account the same day is marked without an e-mail", async () => {
+    db.sql(`UPDATE public.settings_private SET value = '0'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
+    try {
+      const a = confirmedUser("route.cap.a@example.com");
+      sessionAs(a, "route.cap.a@example.com");
+      await post();
+      expect(events(a, "daily_cap")).toBe(1);
+      await cron();
+      expect(state.sent).toHaveLength(1);
+      expect(state.sent[0].vars.Subject).toContain("الحد اليومي");
+      const b = confirmedUser("route.cap.b@example.com");
+      sessionAs(b, "route.cap.b@example.com");
+      await post();
+      await cron();
+      expect(events(b, "daily_cap")).toBeGreaterThanOrEqual(1);
+      expect(state.sent).toHaveLength(1);
+      expect(db.sql(`select count(*) from signup_bonus_events where reason = 'daily_cap' and alerted_at is null`)).toBe("0");
+    } finally {
+      db.sql(`UPDATE public.settings_private SET value = '200'::jsonb WHERE key = 'signup_bonus_daily_cap'`);
+    }
+  }, 60000);
+
+  it("the dashboard grant is bounded by 2 s by default: a hanging grant never holds the balance", async () => {
+    expect(SIGNUP_BONUS_DASHBOARD_TIMEOUT_MS).toBe(2000);
+    const u = confirmedUser("route.hang@example.com");
+    sessionAs(u, "route.hang@example.com");
+    state.hangGrant = true;
+    const t0 = Date.now();
+    const b = await balance();
+    const took = Date.now() - t0;
+    expect(await b.json()).toMatchObject({ success: true, userId: u });
+    expect(state.rpcCalls).toContain("grant_signup_bonus_atomic");
+    expect(took).toBeGreaterThanOrEqual(1900);
+    expect(took).toBeLessThan(3000);
+  }, 60000);
 });
