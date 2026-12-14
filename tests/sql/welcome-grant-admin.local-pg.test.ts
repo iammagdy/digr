@@ -5,7 +5,7 @@ import { buildTemplate, dropDatabase, expectKilled, runMutant, type Mutant } fro
 import * as S from "./helpers/trialScenarios";
 
 /**
- * DT-20261214-welcome-grant-admin W2a (PLAN-W-v1 T2.1-T2.15, T2.20 + PLAN-W-v2 P1-2, P2-1, P2-8, P2-9).
+ * DT-20261214-welcome-grant-admin W2a (PLAN-W-v1 T2.1-T2.15, T2.20 + PLAN-W-v2 P1-2, P2-1, P2-8, P2-9 + HoCR G2 W2a P2-1..P2-4).
  * Every scenario runs on its own copy of the full template (the null mutant re-applies the W2a file over itself), then each
  * mutant must turn its scenario red on exactly its invariant field. Set TRIAL_MUTANTS_LOG=<file> to append one line per run.
  */
@@ -25,6 +25,9 @@ const OUTBOX_PERSONAL = "INSERT INTO public.grant_email_outbox (grant_ref, user_
 const MANUAL_CALL = "  v := public.admin_grant_credit_atomic(p_admin_id, p_user_id, p_points, p_note, p_request_id);\n";
 const PAID = "EXISTS (SELECT 1 FROM public.topups WHERE user_id = p_user_id AND status = 'approved')\n       OR EXISTS (SELECT 1 FROM public.credit_ledger WHERE user_id = p_user_id AND type = 'topup')";
 const MANUAL_REPLAY = "    IF v_audit.action = 'manual_add' AND v_audit.user_id = p_user_id AND v_audit.admin_id = p_admin_id\n       AND v_audit.points = p_points THEN";
+const ONE_GIFT_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS grant_email_outbox_one_welcome_gift ON public.grant_email_outbox (user_id) WHERE kind = 'welcome_gift';";
+const NOTE_CHECK = "  IF length(v_note) > 200 OR (p_reason_code = 'other' AND coalesce(length(v_note), 0) < 3) THEN";
+const AUTO_OUTBOX = "INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES (v_ledger_id, p_user_id, 'welcome_gift');";
 
 export const W2A_MUTANTS: Mutant[] = [
   { id: "M1", file: W, mutatedFn: WRAPPER, field: "privileges", scenario: S.wgPrivileges,
@@ -98,6 +101,21 @@ export const W2A_MUTANTS: Mutant[] = [
     from: MANUAL_REPLAY, to: "    IF v_audit.action = 'manual_add' AND v_audit.user_id = p_user_id AND v_audit.admin_id = p_admin_id THEN" },
   { id: "M44", file: W, mutatedFn: WRAPPER, field: "auto_parity", scenario: S.wgAutoParity,
     from: " - 'ledger_id' - 'over_cap';", to: ";" },
+  // HoCR G2 W2a P2-1..P2-4 (X1-X6). The template already holds the index, so the index mutant drops it (a bare removal would leave it).
+  { id: "M45", file: W, field: "one_welcome_gift", scenario: S.wgOneGift,
+    from: ONE_GIFT_INDEX, to: "DROP INDEX IF EXISTS public.grant_email_outbox_one_welcome_gift;" },
+  { id: "M46", file: W, mutatedFn: MANUAL, field: "old_route_conflict", scenario: S.wgOldRouteConflict,
+    from: "  IF (v ->> 'already_granted')::boolean THEN\n    RETURN jsonb_build_object('success', false, 'error', 'request_id_conflict');\n  END IF;\n", to: "" },
+  { id: "M47", file: W, mutatedFn: INTERNAL, field: "reason_note", scenario: S.wgReasonNote,
+    from: "  IF p_reason_code IS NULL OR p_reason_code NOT IN ('eligible_old_account', 'signup_glitch', 'admin_exception', 'other') THEN", to: "  IF false THEN" },
+  { id: "M48", file: W, mutatedFn: INTERNAL, field: "reason_note", scenario: S.wgReasonNote,
+    from: NOTE_CHECK, to: "  IF false THEN" },
+  { id: "M49", file: W, mutatedFn: INTERNAL, field: "reason_note", scenario: S.wgReasonNote,
+    from: NOTE_CHECK, to: "  IF length(v_note) > 200 THEN" },
+  { id: "M50", file: W, mutatedFn: MANUAL, field: "reason_note", scenario: S.wgReasonNote,
+    from: "  IF p_reason_code IS NULL OR p_reason_code NOT IN ('order_compensation', 'special_welcome_gift', 'balance_adjustment', 'other') THEN", to: "  IF false THEN" },
+  { id: "M51", file: W, mutatedFn: CORE, field: "auto_atomic", scenario: S.wgAutoAtomic,
+    from: `      ${AUTO_OUTBOX}\n`, to: `      BEGIN\n        ${AUTO_OUTBOX}\n      EXCEPTION WHEN OTHERS THEN NULL;\n      END;\n` },
 ];
 
 const NULL_W = (scenario: S.Scenario, id: string): Mutant => ({ id: `nullw_${id}`, file: W, field: "-", scenario, from: ANCHOR, to: ANCHOR });

@@ -1994,7 +1994,92 @@ export const wgNoLedgerInsert: Scenario = async ({ a }) => {
     "the manual add does not call admin_grant_credit_atomic");
 };
 
+/** HoCR G2 P2-1: never two gift e-mails for one user. The unique index refuses a second welcome_gift row (here grant_ref adm_…) for a user
+ * who already has one; a personal row for the same user is still accepted (the index is only on welcome_gift). */
+export const wgOneGift: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const n = await newUser(a); // confirmed new account: the trigger grants it and queues one welcome_gift row
+  inv("one_welcome_gift", (await signupRows(a, n)) === 1 && (await outboxOf(a, n, "welcome_gift")) === 1, "the auto grant queued no welcome_gift row");
+  let err = "";
+  try {
+    await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'welcome_gift')`, [`adm_${rid()}`, n]);
+  } catch (e) { err = e instanceof Error ? e.message : String(e); }
+  inv("one_welcome_gift", err.includes("grant_email_outbox_one_welcome_gift") && (await outboxOf(a, n, "welcome_gift")) === 1,
+    `second welcome_gift row: ${err || "accepted"}`);
+  await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'personal')`, [`adm_${rid()}`, n]);
+  inv("one_welcome_gift", (await outboxOf(a, n, "personal")) === 1, "a personal row was refused");
+};
+
+/** HoCR G2 P2-2: the old credit route (admin_grant_credit_atomic) already used request id X; the manual add with the same X gets
+ * already_granted from the reused writer and must answer request_id_conflict with no audit and no e-mail (it granted no points). */
+export const wgOldRouteConflict: Scenario = async ({ a }) => {
+  await reset(a);
+  const admin = await newAdmin(a);
+  const u = await oldUser(a);
+  const id = rid();
+  const old = await tryRpc(a, "admin_grant_credit_atomic", admin, u, 300, "تعويض من الصفحة القديمة", id);
+  inv("old_route_conflict", old.success === true && old.already_granted === false && (await ledgerOf(a, u)) === 1, `old route: ${JSON.stringify(old)}`);
+  const m = await manualAdd(a, admin, u, 300, id);
+  inv("old_route_conflict", m.success === false && m.error === "request_id_conflict" && (await ledgerOf(a, u)) === 1 && (await auditOf(a, u)) === 0
+    && (await outboxOf(a, u, "personal")) === 0 && (await num(a, `SELECT count(*) FROM public.admin_grant_audit WHERE request_id = $1`, [id])) === 0,
+    `manual add with the old route's id: ${JSON.stringify(m)}`);
+};
+
+/** HoCR G2 P2-3: a reason code outside the list, or reason 'other' with a note under 3 characters (after trim), is refused before any
+ * write; nothing lands in the append-only audit. Welcome grant (internal L346-352) and manual add (L451-453; its note rule is the reused
+ * admin_grant_credit_atomic's). Positive control: 'other' with a 3-character note grants and the audit keeps the code. */
+export const wgReasonNote: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const grantCases: Array<[string, string | null, string]> = [
+    ["not_a_reason", "ملاحظة كافية", "bad_reason"],
+    ["other", "ab", "bad_note"],
+    ["other", "  ab  ", "bad_note"],
+    ["other", null, "bad_note"],
+    ["signup_glitch", "x".repeat(201), "bad_note"],
+  ];
+  for (const [reason, note, want] of grantCases) {
+    const u = await oldUser(a);
+    const r = await adminGrant(a, admin, u, { reason, note });
+    inv("reason_note", r.granted === false && r.reason === want && (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0
+      && (await outboxOf(a, u, "personal")) === 0 && (await claimsOf(a, u)).length === 0, `welcome grant ${reason}/${JSON.stringify(note)}: ${JSON.stringify(r)}`);
+  }
+  const manualCases: Array<[string, string, string]> = [
+    ["not_a_reason", "تعويض طلب متأخر", "bad_reason"],
+    ["other", "ab", "invalid_note"],
+  ];
+  for (const [reason, note, want] of manualCases) {
+    const u = await oldUser(a);
+    const m = await tryRpc(a, "admin_manual_add_atomic", admin, u, 300, reason, note, rid(), null);
+    inv("reason_note", m.success === false && m.error === want && (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0
+      && (await outboxOf(a, u, "personal")) === 0, `manual add ${reason}/${note}: ${JSON.stringify(m)}`);
+  }
+  const ok = await oldUser(a);
+  const r = await adminGrant(a, admin, ok, { reason: "other", note: "abc" });
+  const code = await val<string>(a, `SELECT reason_code || ' ' || note FROM public.admin_grant_audit WHERE user_id = $1`, [ok]);
+  inv("reason_note", r.granted === true && code === "other abc", `control: ${JSON.stringify(r)} ${code}`);
+};
+
+/** HoCR G2 P2-4: the auto gift's welcome_gift row is in the grant's transaction. A row already holding grant_ref signup_<uid> makes the
+ * B5 insert fail; the core's handler then returns grant_error and rolls back the ledger, kinds and claim rows (behaviour, not bytes). */
+export const wgAutoAtomic: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const kindsOf = (u: string) => num(a, `SELECT count(*) FROM public.credit_ledger_kinds WHERE ledger_id = $1`, [`signup_${u}`]);
+  const n = await newUser(a, { confirmed: false });
+  await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'personal')`, [`signup_${n}`, n]);
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [n]);
+  const confirmed = await val<boolean>(a, `SELECT email_confirmed_at IS NOT NULL FROM auth.users WHERE id = $1`, [n]);
+  inv("auto_atomic", confirmed === true && (await signupRows(a, n)) === 0 && (await kindsOf(n)) === 0 && (await claimsOf(a, n)).length === 0
+    && (await outboxOf(a, n, "welcome_gift")) === 0 && (await eventsOf(a, n, "grant_error")) === 1, "confirm with a taken grant_ref");
+  const r = await grantRpc(a, n, "dashboard");
+  inv("auto_atomic", canon(r) === canon({ granted: false, reason: "grant_error" }) && (await signupRows(a, n)) === 0 && (await kindsOf(n)) === 0
+    && (await claimsOf(a, n)).length === 0 && (await outboxOf(a, n, "welcome_gift")) === 0, `dashboard: ${JSON.stringify(r)}`);
+};
+
 export const WELCOME_ADMIN: Record<string, Scenario> = {
   wgSwitchOff, wgPaying, wgReplay, wgAlready, wgCap, wgTyped, wgOldAccount, wgPrivileges, wgNotAdmin, wgExclusions, wgAppendOnly, wgConflict,
-  wgCapCounts, wgAutoParity, wgAtomic, wgNoLedgerInsert,
+  wgCapCounts, wgAutoParity, wgAtomic, wgNoLedgerInsert, wgOneGift, wgOldRouteConflict, wgReasonNote, wgAutoAtomic,
 };
