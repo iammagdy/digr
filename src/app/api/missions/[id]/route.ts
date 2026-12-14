@@ -11,6 +11,7 @@ import { askCardForCustomer, askEditForCustomer, stage2FlagForMission } from "@/
 import { methodologyMissionById } from "@/lib/agentMission/methodology/missions";
 import { isMethodologyPurchased } from "@/lib/server/methodologyPurchase";
 import { withPaidCaller } from "@/lib/server/spendGate/paidCaller";
+import { continueSampleForCustomer, sampleContinuationStatusFor } from "@/lib/agentMission/sampleContinuation";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -35,11 +36,13 @@ async function missionAnswer(client: ReturnType<typeof createAdminClient>, id: s
     const m = await methodologyMissionById(client, { missionId: id, userId: auth.viewer.userId });
     if (m) methodology = { jobId: m.jobId, titleAr: m.titleAr, purchased: await isMethodologyPurchased(client, { userId: auth.viewer.userId, jobId: m.jobId }) };
   }
+  // DT-20261213-trial-points C4b: a completed trial sample says whether its rest can be continued (any other mission: nothing is added)
+  const sampleContinuation = r.status === "completed" && !auth.viewer.isGuest ? await sampleContinuationStatusFor(client, { id, userId: auth.viewer.userId }) : null;
   // STAGE 2 S4 (docs/STAGE-2.md): the «فهمنا طلبك» card, only while the plan waits for approval and only when DIGER_STAGE2_ASK_CARD is on for the viewer (unset: nothing is read, the answer is today's)
   const askCard = r.status === "plan_ready" && (await stage2FlagForMission(client, "DIGER_STAGE2_ASK_CARD", id)) ? await askCardForCustomer(client, { id, userId: auth.viewer.userId }) : null;
   // STAGE 2 S10: the page may poll the live sheet (its own route) only when DIGER_STAGE2_LIVE_SHEET is on for the viewer (unset: nothing is read, the answer is today's)
   const liveSheet = await stage2FlagForMission(client, "DIGER_STAGE2_LIVE_SHEET", id);
-  return NextResponse.json({ success: true, isGuest: auth.viewer.isGuest, status: r.status, requestText: r.requestText, view: r.view, ...(methodology ? { methodology } : {}), ...(askCard ? { askCard } : {}), ...(liveSheet ? { liveSheet: true } : {}) }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ success: true, isGuest: auth.viewer.isGuest, status: r.status, requestText: r.requestText, view: r.view, ...(methodology ? { methodology } : {}), ...(sampleContinuation ? { sampleContinuation } : {}), ...(askCard ? { askCard } : {}), ...(liveSheet ? { liveSheet: true } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 /**
@@ -107,6 +110,12 @@ async function missionAction(client: ReturnType<typeof createAdminClient>, id: s
     if (viewer.isGuest) return NextResponse.json({ success: false, error: "سجّل الدخول لتجهيز نسخة جديدة من الخطة." }, { status: 401 });
     const r = await smallerVersionForCustomer(client, { id, userId: viewer.userId, approvalVersion: body.approvalVersion, offer: body.offer });
     return r.ok ? NextResponse.json({ success: true }) : fail(r);
+  }
+  // DT-20261213-trial-points C4b: the rest of a trial sample after a top-up (one SQL transaction makes it; nothing is held until the customer approves its card)
+  if (body?.action === "continue_sample") {
+    if (viewer.isGuest) return NextResponse.json({ success: false, error: "سجّل الدخول علشان تكمّل باقي الخطة." }, { status: 401 });
+    const r = await continueSampleForCustomer(client, { id, userId: viewer.userId });
+    return r.ok ? NextResponse.json({ success: true, missionId: r.missionId }) : fail(r);
   }
   // STAGE 2 S3 (docs/STAGE-2.md): an edit of the «فهمنا طلبك» card, only behind DIGER_STAGE2_ASK_CARD (unset: not found, as before this action existed). No money line is touched.
   if (body?.action === "ask_edit") {
