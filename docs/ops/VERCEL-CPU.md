@@ -10,7 +10,7 @@
 
 | Job | Schedule | What it calls |
 |---|---|---|
-| `diger-drive-jobs` | every minute | `drive_jobs_tick()` → `GET /api/cron/drive`, **unconditionally** |
+| `diger-drive-jobs` | every minute | `drive_jobs_tick()` → `GET /api/cron/drive`, **unconditionally** until `docs/ops/DT-20261214-drive-tick-v2.sql` is applied (DT-20261214-vercel-cpu A); after that, only when work is due, plus one proof call every 15 minutes while idle; the idle heartbeat (`last_tick_at`) is written in SQL |
 | `diger-treg-pool-tick` | every minute | `treg_pool_tick()` → `GET /api/cron/treg-pool`, only when an alert is pending or the 10-minute health run is due |
 | `diger-cron-cleanup` | daily | database only |
 
@@ -54,9 +54,13 @@ What each screen reads and shows, every route, every price, the ledger and the w
 
 ## Not changed, proposals for the owner
 
-1. **Driver tick (database change, needs approval).** Keep the every-minute heartbeat but make it in SQL:
-   - `drive_jobs_tick()` writes `driver_heartbeat` itself;
-   - it calls `/api/cron/drive` only when a job is due (the check already written in `08_pg_cron_driver.sql`), a planning session is stale, or a stall notice is due.
+1. **Driver tick (database change, applied by the CTO only; DT-20261214-vercel-cpu A, revision R2).** The file `docs/ops/DT-20261214-drive-tick-v2.sql` keeps the every-minute heartbeat but makes it in SQL:
+   - on a tick that does not call, `drive_jobs_tick()` updates only `driver_heartbeat.last_tick_at` (the one column the page reads). It never writes `updated_at`: that column stays the route's own «last time the route answered»;
+   - it calls `/api/cron/drive` when a job is due, a stall notice is due, a job group is open, or a chain line is missing (the planning-session resume no longer exists in the route, PR #720);
+   - **proof call:** while idle, if `updated_at` is older than 15 minutes (or the row is missing), the tick calls once. That is about 96 calls a day instead of 1 440. A broken route gets a call every tick and no SQL heartbeat refresh, so the page stops saying «تقدر تقفل الصفحة» within about 18 minutes (15 + the 3-minute window);
+   - the old function is kept as `drive_jobs_tick_legacy()`. Its comment records today's ACL and owner; the rollback restores the function and that exact ACL;
+   - the apply checks that the cron job's role can still run the function after `REVOKE FROM PUBLIC`, grants it if not, and stops if it still cannot.
+   - R3: the apply is one transaction (`BEGIN` … `COMMIT`), and it stops before any change if `driver_heartbeat` has an enabled UPDATE trigger or rule (it could set `updated_at` and hide a broken route). The snapshot lists them; production had none when checked.
 
    This is a migration and changes when planning sessions and stall notices are picked up, so it needs its own review. Saves up to ~1,400 invocations a day.
 2. **Customer polling, when traffic grows:**
