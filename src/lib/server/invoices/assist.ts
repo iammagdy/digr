@@ -5,6 +5,7 @@ import {
 import type { AssistSector } from "@/lib/invoices/sectors";
 import { cleanText } from "@/lib/invoices/validate";
 import { reportProviderHttpStatus, resolveProviderKey } from "@/lib/server/providerKeys";
+import { paidModelFetch } from "../spendGate/paidCaller";
 
 /**
  * The Claude helper, server side (admin only: the route runs authenticateAdmin first). It sends the owner's note and the item-type NAMES to the model and reads back
@@ -95,7 +96,8 @@ export async function callAnthropicBlocks(system: string, content: string | Arra
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {
-      return await fetch("https://api.anthropic.com/v1/messages", {
+      // PR-B6: through the trial gate. Its callers are admin entries (admin caller = plain, D-0619); no caller is refused before the send (the catch below answers «network»)
+      return await paidModelFetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
         body: JSON.stringify({ model: ASSIST_MODEL, max_tokens: maxTokens, ...(withEffort ? { output_config: { effort: "low" } } : {}), system, messages: [{ role: "user", content }] }),

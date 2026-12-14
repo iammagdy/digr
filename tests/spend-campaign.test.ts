@@ -1,7 +1,7 @@
 import http from "node:http";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGateway } from "../agent/src/gateway";
 import { createWebGateway } from "../agent/src/webGateway";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
@@ -11,7 +11,26 @@ import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { createMemorySpendGate, type SpendGate } from "../src/lib/server/spendGate/gate";
 import { providerCallBound } from "../src/lib/server/spendGate/bounds";
 import { CAMPAIGN_LIFETIME_CEILING_USD, SpendCampaignConfigError, TREG_CAMPAIGN_ATTEMPTS, campaignModeFromEnv, campaignReadiness, type CampaignEvidence } from "../src/lib/server/spendGate/campaign";
-import { CAMPAIGN_EXCLUDED_GROUPS, CAMPAIGN_GATED_GROUPS, PAID_CALL_MARKERS, PAID_PATH_FILES, PAID_PATH_GROUPS } from "../src/lib/server/spendGate/paidPaths";
+import { CAMPAIGN_EXCLUDED_GROUPS, CAMPAIGN_GATED_GROUPS, PAID_CALL_MARKERS, PAID_PATH_FILES, PAID_PATH_GROUPS, TRIAL_PENDING, TRIAL_WEBSITE_FILES } from "../src/lib/server/spendGate/paidPaths";
+import { PaidCallRefusedError, setNoCallerPlainForTests, withPaidCaller, type PaidCallerClient } from "../src/lib/server/spendGate/paidCaller";
+import { callAnthropicBlocks } from "../src/lib/server/invoices/assist";
+import { createClaudeRouteChooser } from "../src/lib/server/multiProvider/planRouting";
+import { createAnthropicTransport } from "../src/lib/modelPlanner/transport";
+import { POST as adminDraftPost } from "../src/app/api/admin/messages/draft/route";
+import { POST as adminRetryPost } from "../src/app/api/admin/failures/retry/route";
+
+// PR-B6: the two admin screens that reach a B6 site run for real down to the model send; only the admin check, the audit rows and the planner loop are fakes
+vi.mock("../src/lib/server/adminAuth", () => ({ authenticateAdmin: vi.fn(async () => ({ ok: true, ctx: { adminId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" } })) }));
+vi.mock("../src/lib/server/messageDraft", async (orig) => ({
+  ...(await orig<typeof import("../src/lib/server/messageDraft")>()),
+  draftAuditDeps: () => ({ countAttempts: async () => 0, recordAttempt: async () => true, recordUsage: async () => undefined }),
+}));
+vi.mock("../src/lib/modelPlanner/retryRequest", () => ({
+  retryRequest: vi.fn(async (input: { transport: { send: (r: unknown) => Promise<unknown> } }) => {
+    await input.transport.send({ system: "s", messages: [{ role: "user", content: "x" }], tools: [], timeoutMs: 5_000 });
+    return { replayed: true };
+  }),
+}));
 import { PRODUCTION_BUDGET_GUARANTEE } from "../src/lib/agentMission/acceptance/campaign";
 import { startCampaign } from "../src/lib/agentMission/acceptance/campaign";
 import { createScenarioMission } from "../src/lib/agentMission/acceptance/run";
@@ -635,5 +654,154 @@ describe("Q: THE PAID-CALL INVENTORY is complete: no file that can make a paid c
     const main = readFileSync(path.join(ROOT, "agent/src/main.ts"), "utf8");
     expect(main).toContain("spendGate.admit(");
     expect(main.indexOf("spendGate.admit(")).toBeLessThan(main.indexOf("runClaimedSafely({"));
+  });
+});
+
+/**
+ * DT-20261213 PR-B6 (PLAN.md §2 row B6, CTO O-TRIAL-B6-B7): the last three website sites go through paidCaller.ts and the trial scan closes.
+ * invoices/assist.ts (admin invoices + admin message draft), multiProvider/planRouting.ts (the chat's route chooser), modelPlanner/transport.ts (the mission
+ * manager and the admin re-run). A fake trial database and a fake provider: no network, no database, no money.
+ */
+describe("PR-B6: website sites 2 through the trial gate, TRIAL_PENDING closed", () => {
+  const ROOT6 = path.resolve(__dirname, "..");
+  const B6_SITES = ["src/lib/server/invoices/assist.ts", "src/lib/server/multiProvider/planRouting.ts", "src/lib/modelPlanner/transport.ts"] as const;
+  const PAYER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const ADMIN = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const REPLY = { content: [{ type: "text", text: JSON.stringify({ subject: "عرض خاص", heading: "عرض خاص على الباقات", body: "عرض خاص على الباقات لفترة محدودة." }) }, { type: "tool_use", id: "toolu_1", name: "choose_route", input: { routeId: "r1", reason: "fit" } }], model: "claude-haiku-5-5", usage: { input_tokens: 900, output_tokens: 100 }, stop_reason: "end_turn" };
+  type Rpc = { fn: string; args: Record<string, any> };
+  const world6 = (o: { trial: boolean; reserve?: (args: Record<string, any>) => unknown }) => {
+    const rpcs: Rpc[] = [];
+    const sent: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const client: PaidCallerClient = {
+      rpc: async (fn, args) => {
+        rpcs.push({ fn, args });
+        if (fn === "trial_account") return { data: o.trial, error: null };
+        if (fn === "trial_limits") return { data: { mode: "enforce", maxOutputTokens: 8192 }, error: null };
+        if (fn === "trial_call_reserve_atomic") return { data: o.reserve ? o.reserve(args) : { ok: true, trial: true, id: args.p_key }, error: null };
+        if (fn === "trial_call_settle_atomic") return { data: { ok: true }, error: null };
+        return { data: null, error: { message: `unexpected ${fn}` } };
+      },
+    };
+    const api = async (input: any, init?: RequestInit) => { sent.push({ url: String(input), init }); return new Response(JSON.stringify(REPLY), { status: 200, headers: { "content-type": "application/json" } }); };
+    return { client, rpcs, sent, api };
+  };
+  type W6 = ReturnType<typeof world6>;
+  /** Each site runs ONE call on the world's fake API and returns what its caller sees: "ok", "refused" (a PaidCallRefusedError), or the site's own failure. */
+  const SITES6: Array<[string, (w: W6) => Promise<string>]> = [
+    ["invoices/assist.ts callAnthropicBlocks (admin invoices, admin draft)", async () => { const r = await callAnthropicBlocks("s", "note", 300); return r.ok ? "ok" : `fail:${r.code}`; }],
+    ["multiProvider/planRouting.ts route chooser (the chat)", async () => {
+      const choose = createClaudeRouteChooser(null, null)!;
+      try { await choose({ options: [{ routeId: "r1" }, { routeId: "r2" }], request: { kind: "companies" } } as any); return "ok"; } catch (e) { return e instanceof PaidCallRefusedError ? "refused" : `fail:${(e as Error).message}`; }
+    }],
+    ["modelPlanner/transport.ts createAnthropicTransport (manager, admin re-run)", async (w) => {
+      // the transport sends through its INJECTED fetch (the gate wraps it); the global fetch is a trap during this call
+      vi.stubGlobal("fetch", () => { throw new Error("global_fetch_used"); });
+      try { await createAnthropicTransport({ fetchFn: ((i: any, init?: RequestInit) => w.api(i, init)) as typeof fetch }).send({ system: "s", messages: [{ role: "user", content: "x" }], tools: [], timeoutMs: 5_000 } as any); return "ok"; } catch (e) { return e instanceof PaidCallRefusedError ? "refused" : `fail:${(e as Error).message}`; }
+      finally { vi.stubGlobal("fetch", vi.fn((input: any, init?: RequestInit) => w6.api(input, init))); }
+    }],
+  ];
+  const ENV = { LLM_PROVIDER: "anthropic", LLM_LIVE: "true", LLM_ENABLED: "true", ANTHROPIC_API_KEY: "test-anthropic-key", ANTHROPIC_MODEL: "claude-haiku-5-5" };
+  const saved: Record<string, string | undefined> = {};
+  let w6: W6 = world6({ trial: false });
+  const use = (next: W6) => { w6 = next; vi.stubGlobal("fetch", vi.fn((input: any, init?: RequestInit) => w6.api(input, init))); return next; };
+  const reserves = (w: W6) => w.rpcs.filter((r) => r.fn === "trial_call_reserve_atomic");
+  beforeEach(() => { setNoCallerPlainForTests(false); for (const [k, v] of Object.entries(ENV)) { saved[k] = process.env[k]; process.env[k] = v; } });
+  afterEach(() => {
+    setNoCallerPlainForTests(true);
+    for (const k of Object.keys(ENV)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempted"); });
+  });
+  const bytes = (w: W6) => w.sent.map((s) => ({ url: s.url, method: s.init?.method, headers: JSON.stringify(s.init?.headers), body: s.init?.body }));
+
+  it("the scan is closed: TRIAL_PENDING is empty and no gated website file sends a paid marker through a raw fetch", () => {
+    expect(TRIAL_PENDING).toEqual([]);
+    const raw = /(?<![A-Za-z])(fetch|doFetch|fetchFn|fetchImpl)\(\s*["'`]([^"'`]*)["'`]/g;
+    const bad: string[] = [];
+    for (const f of TRIAL_WEBSITE_FILES) {
+      const code = readFileSync(path.join(ROOT6, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/[^\n]*/g, "$1");
+      for (const m of code.matchAll(raw)) if (PAID_CALL_MARKERS.some((re) => new RegExp(re.source).test(m[2]))) bad.push(`${f}: raw ${m[1]}(«${m[2]}»)`);
+    }
+    expect(bad).toEqual([]);
+    for (const f of B6_SITES) {
+      expect(TRIAL_WEBSITE_FILES, f).toContain(f);
+      expect(readFileSync(path.join(ROOT6, f), "utf8").match(/paidModelFetch\("https:\/\/api\.anthropic\.com\/v1\/messages"/g) ?? [], f).toHaveLength(1);
+    }
+  });
+
+  it.each(SITES6)("%s: a PAYING caller sends the same bytes as before, with 0 reserve rpc", async (_name, run) => {
+    setNoCallerPlainForTests(true);
+    const base = use(world6({ trial: false }));
+    expect(await run(base)).toBe("ok");
+    setNoCallerPlainForTests(false);
+    const paying = use(world6({ trial: false }));
+    expect(await withPaidCaller({ userId: PAYER, client: paying.client }, () => run(paying))).toBe("ok");
+    expect(bytes(paying)).toEqual(bytes(base));
+    expect(paying.sent).toHaveLength(1);
+    expect(reserves(paying)).toHaveLength(0);
+    expect(paying.rpcs.map((r) => r.fn)).toEqual(["trial_account"]);
+  });
+
+  it.each(SITES6)("%s: a TRIAL caller is gated (one reserve before the send, one settle after); at the cap nothing is sent", async (_name, run) => {
+    const order: string[] = [];
+    const t = use(world6({ trial: true, reserve: (args) => { order.push("reserve"); return { ok: true, trial: true, id: args.p_key }; } }));
+    const api = t.api;
+    t.api = async (input, init) => { order.push("send"); return api(input, init); };
+    expect(await withPaidCaller({ userId: PAYER, client: t.client }, () => run(t))).toBe("ok");
+    expect(order).toEqual(["reserve", "send"]);
+    expect(reserves(t)[0].args.p_kind).toBe("model");
+    expect(t.rpcs.filter((r) => r.fn === "trial_call_settle_atomic")).toHaveLength(1);
+    const capped = use(world6({ trial: true, reserve: () => ({ ok: false, trial: true, reason: "account_day" }) }));
+    const seen = await withPaidCaller({ userId: PAYER, client: capped.client }, () => run(capped));
+    expect(seen).not.toBe("ok");
+    expect(capped.sent).toHaveLength(0);
+    expect(reserves(capped)).toHaveLength(1);
+  });
+
+  it.each(SITES6)("%s: NO caller on a website entry is refused: nothing sent, no rpc", async (_name, run) => {
+    const none = use(world6({ trial: true }));
+    expect(await run(none)).not.toBe("ok");
+    expect(none.sent).toHaveLength(0);
+    expect(none.rpcs).toHaveLength(0);
+  });
+
+  it.each(SITES6)("%s: an ADMIN caller is never trial-gated (same bytes, 0 rpc)", async (_name, run) => {
+    setNoCallerPlainForTests(true);
+    const base = use(world6({ trial: true }));
+    expect(await run(base)).toBe("ok");
+    setNoCallerPlainForTests(false);
+    const admin = use(world6({ trial: true }));
+    expect(await withPaidCaller({ admin: true, userId: ADMIN }, () => run(admin))).toBe("ok");
+    expect(bytes(admin)).toEqual(bytes(base));
+    expect(admin.rpcs).toHaveLength(0);
+  });
+
+  it.each([
+    ["admin messages draft (invoices/assist.ts)", () => adminDraftPost(new Request("http://x/api/admin/messages/draft", { method: "POST", body: JSON.stringify({ note: "عرض خاص على الباقات", tone: "ودّية", audience: "single" }) }) as any)],
+    ["admin failures retry (modelPlanner/transport.ts)", () => adminRetryPost(new Request("http://x/api/admin/failures/retry", { method: "POST", body: JSON.stringify({ requestText: "شركات كهرباء في القاهرة", runId: "run_1" }) }) as any)],
+  ])("%s: the admin screen is never trial-gated and never refused: the model request is sent, 0 trial rpc, a 200 answer", async (_name, post) => {
+    const before = { url: process.env.NEXT_PUBLIC_SUPABASE_URL, key: process.env.SUPABASE_SERVICE_ROLE_KEY };
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:9"; process.env.SUPABASE_SERVICE_ROLE_KEY = "not-a-real-key";
+    try {
+      const t = use(world6({ trial: true }));
+      const res = await post();
+      expect(res.status).toBe(200);
+      expect(t.sent.length).toBeGreaterThanOrEqual(1);
+      expect(t.sent.every((s) => s.url === "https://api.anthropic.com/v1/messages")).toBe(true);
+      expect(t.rpcs).toHaveLength(0);
+    } finally {
+      if (before.url === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = before.url;
+      if (before.key === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY; else process.env.SUPABASE_SERVICE_ROLE_KEY = before.key;
+    }
+  });
+
+  it("the admin entries that reach a B6 site set an ADMIN caller around the call (D-0619): invoices agent + assist, messages draft, failures retry", () => {
+    const admin = /withPaidCaller\(\{ admin: true, userId: auth\.ctx\.adminId \}/;
+    for (const route of ["src/app/api/admin/invoices/agent/route.ts", "src/app/api/admin/invoices/assist/route.ts", "src/app/api/admin/messages/draft/route.ts"]) {
+      const src = readFileSync(path.join(ROOT6, route), "utf8");
+      expect(src, route).toMatch(admin);
+      expect(src.indexOf("withPaidCaller({ admin: true"), route).toBeLessThan(src.search(/runAgent\(|runAssist\(|runDraft\(/));
+    }
+    const retry = readFileSync(path.join(ROOT6, "src/app/api/admin/failures/retry/route.ts"), "utf8");
+    expect(retry).toMatch(/withPaidCaller\(\{ admin: true, userId: auth\.ctx\.adminId \}, \(\) => retryRequest\(\{[^\n]*transport: createAnthropicTransport\(\)/);
   });
 });

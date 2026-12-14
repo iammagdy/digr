@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateAdmin } from "@/lib/server/adminAuth";
+import { withPaidCaller } from "@/lib/server/spendGate/paidCaller";
 import { createAdminClient } from "@/lib/supabase/server";
 import { DRAFT_ERRORS_AR, pickDraftRequest } from "@/lib/messageDraft";
 import { callDraftModel, draftAuditDeps, runDraft } from "@/lib/server/messageDraft";
@@ -16,6 +17,8 @@ export const maxDuration = 60;
 export async function POST(req: NextRequest) {
   const auth = await authenticateAdmin(req);
   if (!auth.ok) return auth.response;
+  // PR-B6 (D-0619): the draft's model call (invoices/assist.ts callAnthropicBlocks) goes through the trial gate; the admin's own calls are never trial-gated
+  return withPaidCaller({ admin: true, userId: auth.ctx.adminId }, async () => {
   try {
     const input = pickDraftRequest(await req.json().catch(() => null));
     const outcome = await runDraft(
@@ -29,4 +32,5 @@ export async function POST(req: NextRequest) {
     console.error("[admin-draft:exception]");
     return NextResponse.json({ error: DRAFT_ERRORS_AR.failed, code: "failed" }, { status: 502 });
   }
+  });
 }
