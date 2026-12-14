@@ -1,3 +1,4 @@
+-- SUPERSEDED (DT-20261214-welcome-grant-admin W4a, migration 20261215120000_grant_email_outbox_send.sql): the welcome trigger is now zz_on_email_confirmed_send_welcome, W4a. Its welcome_email_on_confirm checks below look for the old name on_email_confirmed_send_welcome and report it missing after W4a. Do not run this file to judge the welcome trigger.
 -- DT-20261119-02 (D-0105) · READ-ONLY verification of the 22 migrations that differ between the repo and production's supabase_migrations.schema_migrations.
 -- ONE SELECT, no write, no function created, no DDL: it only reads pg_catalog, information_schema, supabase_migrations.schema_migrations and capability_registry. Run it in the Supabase SQL editor and send the 22 result rows back.
 -- It changes nothing (no schema, no row). Nobody on the team runs it: Megz does.
