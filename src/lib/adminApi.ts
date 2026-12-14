@@ -32,7 +32,7 @@ export async function adminFetch<T = any>(path: string, init: RequestInit = {}):
   try { json = text ? JSON.parse(text) : {}; } catch { json = {}; }
   if (!res.ok) {
     const own = typeof json?.error === "string" && json.error ? json.error : "";
-    throw Object.assign(new Error(own || `${failureWithoutMessageAr(res.status)} ${answerTraceOf(res, text)}`), { status: res.status });
+    throw Object.assign(new Error(own || `${failureWithoutMessageAr(res.status)} ${answerTraceOf(res, text)}`), { status: res.status, body: json });
   }
   return json as T;
 }

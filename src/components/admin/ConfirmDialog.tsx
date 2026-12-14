@@ -30,8 +30,8 @@ export function trapFocusIndex(current: number, count: number, back: boolean): n
  * A bottom sheet on a phone, a centred card on a wide screen; focus stays inside; Esc closes (not while the request runs); the confirm button is the last tab stop
  * and stays disabled while `working` or until the typed text equals `typeToConfirm`. No emoji, 44 px buttons.
  */
-export function ConfirmDialog(props: { open: boolean; title: string; body: ReactNode; confirmLabel: string; cancelLabel?: string; typeToConfirm?: string; danger?: boolean; working?: boolean; error?: string | null; onConfirm: () => void; onCancel: () => void }) {
-  const { open, title, body, confirmLabel, cancelLabel = "إلغاء", typeToConfirm, danger = false, working = false, error = null, onConfirm, onCancel } = props;
+export function ConfirmDialog(props: { open: boolean; title: string; body: ReactNode; confirmLabel: string; cancelLabel?: string; typeToConfirm?: string; danger?: boolean; working?: boolean; error?: string | null; confirmDisabled?: boolean; hideConfirm?: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const { open, title, body, confirmLabel, cancelLabel = "إلغاء", typeToConfirm, danger = false, working = false, error = null, confirmDisabled = false, hideConfirm = false, onConfirm, onCancel } = props;
   const [typed, setTyped] = useState("");
   const box = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
@@ -45,7 +45,7 @@ export function ConfirmDialog(props: { open: boolean; title: string; body: React
   }, [open]);
 
   if (!open) return null;
-  const ready = confirmEnabled({ working, typed, typeToConfirm });
+  const ready = confirmEnabled({ working, typed, typeToConfirm }) && !confirmDisabled;
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -78,8 +78,8 @@ export function ConfirmDialog(props: { open: boolean; title: string; body: React
         {error && <p role="alert" className="m-0 text-[13px] text-bad">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={onCancel} disabled={working} className="min-h-11 cursor-pointer rounded-full border border-ln2 bg-transparent px-5 text-[13px] font-semibold text-ink disabled:opacity-50">{cancelLabel}</button>
-          <button type="button" onClick={() => { if (ready) onConfirm(); }} disabled={!ready} className="min-h-11 cursor-pointer rounded-full border-0 px-5 text-[13px] font-semibold disabled:opacity-50"
-            style={{ background: danger ? "var(--bad)" : "var(--ac)", color: danger ? "#fff" : "var(--onac)" }}>{confirmLabel}</button>
+          {!hideConfirm && <button type="button" onClick={() => { if (ready) onConfirm(); }} disabled={!ready} className="min-h-11 cursor-pointer rounded-full border-0 px-5 text-[13px] font-semibold disabled:opacity-50"
+            style={{ background: danger ? "var(--bad)" : "var(--ac)", color: danger ? "#fff" : "var(--onac)" }}>{confirmLabel}</button>}
         </div>
       </div>
     </div>
