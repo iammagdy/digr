@@ -9,10 +9,11 @@ import { ADMIN_IC, AIcon } from "@/components/admin/icons";
 import { SegmentChips, StatusBadge, type BadgeTone } from "@/components/admin/ui";
 import { dateTimeAr } from "@/components/admin/format";
 import { GrantDialog, ManualAddDialog, type DialogDone } from "@/components/admin/WelcomeGrantDialogs";
+import { BulkGrantDialog } from "@/components/admin/WelcomeGrantBulk";
 
 /**
  * «منح الترحيب» (DT-20261214-welcome-grant-admin / W1 + W2c). This file never sends a write: the two W2c buttons only open the dialogs of WelcomeGrantDialogs.tsx, which own the requests.
- * The slots of W3 (bulk) and W4 (resend) stay EMPTY (`data-slot`). The e-mail shown is always the server's masked one.
+ * W3b fills the toolbar slot with ONE button that only opens the bulk dialog of WelcomeGrantBulk.tsx (it owns the requests). The slot of W4 (resend) stays EMPTY (`data-slot`). The e-mail shown is always the server's masked one.
  */
 type Group = "all" | "granted" | "eligible_pending" | "blocked" | "not_eligible";
 type Range = "all" | "today" | "7d" | "30d" | "custom";
@@ -160,6 +161,7 @@ export function WelcomeGrantsScreen() {
   const [open, setOpen] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ kind: "grant" | "manual"; row: Row; seq: number } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [bulk, setBulk] = useState<{ seq: number } | null>(null);
 
   useEffect(() => { const t = setTimeout(() => { setApplied(q.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [q]);
   const load = useCallback(async () => {
@@ -188,7 +190,9 @@ export function WelcomeGrantsScreen() {
       <GrantBanners data={data} />
       <div className="flex flex-wrap items-center gap-2">
         {mode && <StatusBadge tone={mode === "on" ? "ok" : mode === "off" ? "bad" : "warn"} testId="wg-mode">{mode === "on" ? "وضع الإيميلات: مفعّل للجميع" : mode === "off" ? "وضع الإيميلات: متوقف" : "وضع الإيميلات: تجريبي (يُرسل لقائمة الاختبار فقط)"}</StatusBadge>}
-        <span data-slot="wg-toolbar-actions" className="ms-auto flex flex-wrap gap-2" />
+        <span data-slot="wg-toolbar-actions" className="ms-auto flex flex-wrap gap-2">
+          {data && <button type="button" data-testid="wg-bulk-open" disabled={!data.settings.enabled} title={data.settings.enabled ? undefined : "منحة الترحيب متوقفة حاليًا من الإعدادات"} onClick={() => setBulk((cur) => ({ seq: (cur?.seq ?? 0) + 1 }))} className="min-h-[46px] cursor-pointer rounded-full border-0 bg-ac px-4 text-[13px] font-semibold text-onac disabled:opacity-50">منح جماعي للحسابات المؤهلة</button>}
+        </span>
       </div>
 
       <GrantCards data={data} onPick={applyCard} />
@@ -230,6 +234,7 @@ export function WelcomeGrantsScreen() {
       )}
       {open && <GrantDrawer id={open} reloadKey={reloadKey} onClose={() => setOpen(null)} points={data?.settings.points ?? 300} onGrant={(r) => openDialog("grant", r)} onManual={(r) => openDialog("manual", r)} />}
       {dialog?.kind === "grant" && data && <GrantDialog key={dialog.seq} row={dialog.row} settings={data.settings} grantsToday={data.cards.grantsToday.count} onClose={() => setDialog(null)} onDone={dialogDone} />}
+      {bulk && data && <BulkGrantDialog key={bulk.seq} range={{ range: f.range ?? "all", from, to }} enabled={data.settings.enabled} onClose={() => setBulk(null)} onChanged={() => { setReloadKey((k) => k + 1); void load(); }} />}
       {dialog?.kind === "manual" && data && <ManualAddDialog key={dialog.seq} row={dialog.row} dailyCap={data.settings.dailyCap} onClose={() => setDialog(null)} onDone={dialogDone} />}
     </div>
   );
