@@ -6,15 +6,20 @@ import { formatAr } from "../arabicDigits";
  * the worker polls every 2 seconds for two minutes after it took work, and the usual 5 seconds otherwise.
  */
 export const CARD_FAST_MS = 2500;
-export const CARD_SLOW_MS = 8000;
-export const CARD_HIDDEN_LIVE_MS = 12000;
-export const CARD_HIDDEN_MS = 20000;
+/** DT-20261214-vercel-cpu (B): a card that waits for the CUSTOMER (a plan to approve, a question to answer, a top-up) and is visible asks this slowly (was 8 000). The customer's own tap, and the tab coming back, still read at once. */
+export const CARD_WAITING_CUSTOMER_MS = 30_000;
+/** @deprecated name kept for old imports; the same number as CARD_WAITING_CUSTOMER_MS. */
+export const CARD_SLOW_MS = CARD_WAITING_CUSTOMER_MS;
 /** After a customer's own action the card asks fast for this long. */
 export const CARD_FAST_AFTER_ACTION_MS = 3 * 60_000;
 
-export function cardPollDelayMs(input: { live: boolean; fastUntil: number; now: number; hidden: boolean }): number {
-  if (input.hidden) return input.live ? CARD_HIDDEN_LIVE_MS : CARD_HIDDEN_MS;
-  return input.live || input.now < input.fastUntil ? CARD_FAST_MS : CARD_SLOW_MS;
+/**
+ * How long until the next card read, or null = DO NOT ASK (the tab is hidden: nobody can see the card; it reads once when the tab becomes visible again, see startMissionPolling's `paused` and `wake`).
+ * Visible and live (waiting for a worker, planning, running) or inside the fast window after the customer's own tap: 2.5 s, exactly as before. Visible and waiting for the customer: 30 s.
+ */
+export function cardPollDelayMs(input: { live: boolean; fastUntil: number; now: number; hidden: boolean }): number | null {
+  if (input.hidden) return null;
+  return input.live || input.now < input.fastUntil ? CARD_FAST_MS : CARD_WAITING_CUSTOMER_MS;
 }
 
 export const WORKER_BUSY_POLL_MS = 2000;

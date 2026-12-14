@@ -8,7 +8,7 @@ import { formatSampleCell } from "@/lib/customerDates";
 import { PLANNING_USUAL_TIME_AR } from "@/lib/missionView";
 import { AGENT_CLOSE_NOTICE_AR } from "@/lib/agentMission/constants";
 import { panelPollDelayMs } from "@/lib/missionPanelContent";
-import { MISSION_READ_LIMIT_MS, READ_SILENCE_AR, boundedAuthHeaders, createReadWatch, readFailureCode, startMissionPolling } from "@/lib/missionPoller";
+import { MISSION_READ_LIMIT_MS, READ_SILENCE_AR, boundedAuthHeaders, createReadWatch, readFailureCode, startMissionPolling, type MissionPollingHandle } from "@/lib/missionPoller";
 import type { CustomerMissionView } from "@/lib/agentMission/customerView";
 import { CSV_PACKAGING_NOTE_AR } from "@/lib/agentMission/csvLabels";
 import { MissionPlanBody } from "@/components/mission/MissionPlanPanel";
@@ -22,7 +22,7 @@ import { holdLimitOf } from "@/lib/agentMission/holdLimit";
 import { pointsAr } from "@/lib/pointsFormat";
 import { fileNameFromDisposition } from "@/lib/downloadName";
 import { MethodologyOffer } from "@/components/mission/MethodologyOffer";
-import { CARD_FAST_AFTER_ACTION_MS, HOLDING_LINE_AFTER_MS, cardPollDelayMs, holdingActiveAr, holdingSinceAr } from "@/lib/agentMission/pollDelay";
+import { CARD_FAST_AFTER_ACTION_MS, CARD_FAST_MS, HOLDING_LINE_AFTER_MS, cardPollDelayMs, holdingActiveAr, holdingSinceAr } from "@/lib/agentMission/pollDelay";
 import type { PlanEdits } from "@/lib/agentMission/planEdit";
 import { AskCard } from "@/components/mission/AskCard";
 import { LiveSheetPanel } from "@/components/mission/LiveSheetPanel";
@@ -140,6 +140,7 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   // ROUND 26 (item 2): the choice on its way (its own label «جارٍ الإرسال…»), and the time of the customer's last action (the card asks fast for a few minutes after it)
   const [pendingText, setPendingText] = useState<string | null>(null);
   const fastUntilRef = useRef(0);
+  const loopRef = useRef<MissionPollingHandle | null>(null);
   // ROUND 26 (item 2): when the card last SAW a change (its own clock, so no skew with the server): the holding line counts from it
   const [quietSinceMs, setQuietSinceMs] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(0);
@@ -200,14 +201,18 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
   useEffect(() => {
     alive.current = true;
     const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
-    const onVisible = () => { if (typeof document !== "undefined" && document.visibilityState === "visible") { readWatch.current.touch(); void read(); } };
-    // DT-20261205-planning-resilience D: the network came back / the window got the focus: one read at once (the loop goes on at its pace)
-    const onBack = () => { readWatch.current.touch(); void read(); };
-    // ROUND 26 (item 1): every 2 to 3 seconds while the mission is live or for a few minutes after the customer's own action; slower otherwise (cardPollDelayMs)
-    const stop = ended ? (void read(), () => undefined) : startMissionPolling({ read, nextDelayMs: () => cardPollDelayMs({ live, fastUntil: fastUntilRef.current, now: Date.now(), hidden: hidden() }) });
+    // DT-20261214-vercel-cpu (B): a hidden tab makes NO read; when the tab is visible again the loop reads ONCE (wake) and goes on at its pace
+    const onVisible = () => { if (typeof document !== "undefined" && document.visibilityState === "visible") { readWatch.current.touch(); if (!loopRef.current?.wake()) void read(); } };
+    // DT-20261205-planning-resilience D: the network came back / the window got the focus: one read at once (the loop goes on at its pace); never while the tab is hidden
+    const onBack = () => { if (hidden()) return; readWatch.current.touch(); if (!loopRef.current?.wake()) void read(); };
+    // ROUND 26 (item 1): every 2 to 3 seconds while the mission is live or for a few minutes after the customer's own action; every 30 s while it waits for the customer (cardPollDelayMs); nothing while hidden
+    const loop = ended ? null : startMissionPolling({ read, paused: hidden, nextDelayMs: () => cardPollDelayMs({ live, fastUntil: fastUntilRef.current, now: Date.now(), hidden: false }) ?? CARD_FAST_MS });
+    if (ended && !hidden()) void read();
+    loopRef.current = loop;
+    const stop = () => loop?.();
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
     if (typeof window !== "undefined") { window.addEventListener("online", onBack); window.addEventListener("focus", onBack); }
-    return () => { alive.current = false; stop(); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible); if (typeof window !== "undefined") { window.removeEventListener("online", onBack); window.removeEventListener("focus", onBack); } };
+    return () => { alive.current = false; loopRef.current = null; stop(); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible); if (typeof window !== "undefined") { window.removeEventListener("online", onBack); window.removeEventListener("focus", onBack); } };
   }, [read, live, ended]);
 
   /** C2: the dry run of one stage's paid sources choice (server side; the card does no price math). */
@@ -235,6 +240,7 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
     setPendingAction(action);
     setPendingText(action === "answer" && typeof shownText === "string" ? shownText : null);
     fastUntilRef.current = Date.now() + CARD_FAST_AFTER_ACTION_MS;
+    loopRef.current?.rearm();
     setError(null);
     try {
       // THE APPROVE CLICK RECOVERS (round 14, missionApprove.ts): a first request that never reaches the money step is retried once with a fresh session, and a lost answer is settled by reading the mission

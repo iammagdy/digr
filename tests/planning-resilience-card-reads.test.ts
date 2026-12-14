@@ -111,8 +111,8 @@ describe("D3 — a window that comes back, or a network that returns, reads at o
     expect(CARD).toContain('window.addEventListener("focus", onBack)');
     expect(CARD).toContain('window.removeEventListener("online", onBack)');
     expect(CARD).toContain('window.removeEventListener("focus", onBack)');
-    expect(CARD).toContain("const onBack = () => { readWatch.current.touch(); void read(); };");
-    expect(CARD).toContain('document.visibilityState === "visible") { readWatch.current.touch(); void read(); }');
+    expect(CARD).toContain("const onBack = () => { if (hidden()) return; readWatch.current.touch(); if (!loopRef.current?.wake()) void read(); };");
+    expect(CARD).toContain('document.visibilityState === "visible") { readWatch.current.touch(); if (!loopRef.current?.wake()) void read(); }');
   });
 });
 
