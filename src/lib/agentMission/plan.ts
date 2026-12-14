@@ -1455,12 +1455,35 @@ export function fixedCountBasket(plan: Pick<PricedPlan, "stages" | "quantity" | 
 }
 
 /**
+ * PR-G (ORDER-G, P0 live msn_9e20b18eb85567aab305): THE BASKET A TRIAL SAMPLE MAY BE CUT FROM. A plan of the old path: exactly `fixedCountBasket` (no child). A compiled plan: the SAME stage
+ * checks (`fixedCountBasket` of the plan read without its compiled mark), and only one delivered root stage with ONE exact promise for it (no counter, no open replies, no other promised stage),
+ * and, when the model's steps are stored, one step for that stage. A child, per-post, replies or an estimated stage stays outside. Used by the sample only: pricing and
+ * `affordableVersionOf` keep `fixedCountBasket` (a compiled plan has no smaller count offer, as before).
+ */
+export function sampleBasketOf(plan: PricedPlan): { root: PricedStage } | null {
+  if (!plan.compiled) {
+    const basket = fixedCountBasket(plan);
+    return basket && !basket.child ? { root: basket.root } : null;
+  }
+  const mark = plan.compiled;
+  if (mark.by !== "compiler" || plan.stages.length !== 1 || plan.replies_off) return null;
+  const { compiled: _mark, ...uncompiled } = plan;
+  const basket = fixedCountBasket(uncompiled);
+  if (!basket || basket.child) return null;
+  const promised = Object.keys(mark.promises ?? {});
+  if (promised.length !== 1 || promised[0] !== basket.root.key || mark.promises[basket.root.key]?.type !== "exact") return null;
+  const steps = mark.llm?.steps;
+  if (steps !== undefined && (steps.length !== 1 || steps[0]?.key !== basket.root.key)) return null;
+  return { root: basket.root };
+}
+
+/**
  * DT-20261213-trial-points C2 (PLAN §C1, D-0603(6)): the ONE shape a trial sample is offered on: a fixed-count basket whose root has NO child, one stage, priced as one basket under the one rule
- * (no items, so no stage weights), no estimated stage (no stage units), not per post (a compiled plan has no basket). Everything else: no sample.
+ * (no items, so no stage weights), no estimated stage (no stage units), not per post; a compiled plan only through `sampleBasketOf` (one stage, one exact promise). Everything else: no sample.
  */
 export function sampleShapeOf(plan: PricedPlan): { ok: true; root: PricedStage } | { ok: false; reason: "sample_shape_unsupported" } {
-  const basket = fixedCountBasket(plan);
-  if (!basket || basket.child || plan.stages.length !== 1 || plan.price.rule !== 2 || (plan.price.items?.length ?? 0) > 0
+  const basket = sampleBasketOf(plan);
+  if (!basket || plan.stages.length !== 1 || plan.price.rule !== 2 || (plan.price.items?.length ?? 0) > 0
     || plan.stages.some((s) => s.estimated || s.parent_key !== null)) return { ok: false, reason: "sample_shape_unsupported" };
   return { ok: true, root: basket.root };
 }

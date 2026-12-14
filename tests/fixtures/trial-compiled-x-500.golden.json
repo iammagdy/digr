@@ -1,0 +1,592 @@
+{
+  "paying": {
+    "affordability": {
+      "capPoints": 25000,
+      "availablePoints": 226,
+      "reservePoints": 275,
+      "limitedBy": "wallet",
+      "mode": "top_up"
+    },
+    "select": {
+      "ok": false,
+      "status": 400,
+      "error": "لا توجد نسخة أصغر تناسب الحد المسموح أو رصيدك. غيّر طلبك أو ألغِ المهمة؛ ولم يُخصم شيء."
+    },
+    "planUnchanged": true,
+    "money": []
+  },
+  "shadow": {
+    "affordability": {
+      "capPoints": 25000,
+      "availablePoints": 226,
+      "reservePoints": 275,
+      "limitedBy": "wallet",
+      "mode": "top_up"
+    },
+    "select": {
+      "ok": false,
+      "status": 400,
+      "error": "لا توجد نسخة أصغر تناسب الحد المسموح أو رصيدك. غيّر طلبك أو ألغِ المهمة؛ ولم يُخصم شيء."
+    },
+    "planUnchanged": true,
+    "money": []
+  },
+  "account_error": {
+    "affordability": {
+      "capPoints": 25000,
+      "availablePoints": 226,
+      "reservePoints": 275,
+      "limitedBy": "wallet",
+      "mode": "top_up"
+    },
+    "select": {
+      "ok": false,
+      "status": 400,
+      "error": "لا توجد نسخة أصغر تناسب الحد المسموح أو رصيدك. غيّر طلبك أو ألغِ المهمة؛ ولم يُخصم شيء."
+    },
+    "planUnchanged": true,
+    "money": []
+  },
+  "limits_error": {
+    "affordability": {
+      "capPoints": 25000,
+      "availablePoints": 226,
+      "reservePoints": 275,
+      "limitedBy": "wallet",
+      "mode": "top_up"
+    },
+    "select": {
+      "ok": false,
+      "status": 400,
+      "error": "لا توجد نسخة أصغر تناسب الحد المسموح أو رصيدك. غيّر طلبك أو ألغِ المهمة؛ ولم يُخصم شيء."
+    },
+    "planUnchanged": true,
+    "money": []
+  },
+  "throws": {
+    "affordability": {
+      "capPoints": 25000,
+      "availablePoints": 226,
+      "reservePoints": 275,
+      "limitedBy": "wallet",
+      "mode": "top_up"
+    },
+    "select": {
+      "ok": false,
+      "status": 400,
+      "error": "لا توجد نسخة أصغر تناسب الحد المسموح أو رصيدك. غيّر طلبك أو ألغِ المهمة؛ ولم يُخصم شيء."
+    },
+    "planUnchanged": true,
+    "money": []
+  },
+  "affordableVersionOf": null,
+  "compiledNull": {
+    "count": 410,
+    "sample": {
+      "fullRows": 500,
+      "fullPricePoints": 240,
+      "restUpToPoints": 43
+    },
+    "pin": {
+      "kind": "sample",
+      "full_rows": 500,
+      "full_price_points": 240,
+      "unit_points": 0.478157
+    },
+    "price": {
+      "rule": 2,
+      "pricedUnder": 5,
+      "totalCostUsd": 0.024984375000000003,
+      "providerCostUsd": 0.024984375000000003,
+      "modelCostUsd": 0.013000000000000001,
+      "deliveredRows": 410,
+      "costPerFinalRowUsd": 0.00009264481707317074,
+      "ruleUnitPoints": 0.509547,
+      "unitPricePoints": 0.478157,
+      "reservePoints": 226,
+      "maxChargePoints": 197,
+      "minChargePoints": 0,
+      "minApplied": false,
+      "settings": {
+        "markup": 10,
+        "minChargePoints": 0
+      },
+      "overCap": false,
+      "freeSourceUnitPoints": 5.5,
+      "reviewBudgetUsd": 0.07600000000000001
+    },
+    "stages": [
+      {
+        "key": "ai_tweets",
+        "engine": {
+          "params": {
+            "limit": 50,
+            "query": "الذكاء الاصطناعي",
+            "queryType": "Latest"
+          },
+          "built_by": "code",
+          "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"comments_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"language\":[\"lang\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_author_location\":[\"authorLocation\"],\"x_author_verified\":[\"authorVerified\"],\"x_is_reply\":[\"isReply\"],\"x_media_url\":[\"media\",\"0\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+          "endpoint_id": "anyapi.x.search.posts",
+          "map_file_id": "page",
+          "mapped_keys": [
+            "id",
+            "text",
+            "author",
+            "username",
+            "posted_at",
+            "link",
+            "likes",
+            "comments_count",
+            "shares",
+            "language",
+            "c_authorId",
+            "c_authorName",
+            "c_conversationId",
+            "c_id",
+            "c_url",
+            "x_author_followers",
+            "x_quote_count",
+            "x_bookmark_count",
+            "x_author_location",
+            "x_author_verified",
+            "x_is_reply",
+            "x_media_url"
+          ],
+          "alternatives": [
+            {
+              "params": {
+                "limit": 50,
+                "query": "ذكاء اصطناعي",
+                "queryType": "Latest"
+              },
+              "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"comments_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"language\":[\"lang\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_author_location\":[\"authorLocation\"],\"x_author_verified\":[\"authorVerified\"],\"x_is_reply\":[\"isReply\"],\"x_media_url\":[\"media\",\"0\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+              "endpoint_id": "anyapi.x.search.posts",
+              "map_file_id": "page",
+              "mapped_keys": [
+                "id",
+                "text",
+                "author",
+                "username",
+                "posted_at",
+                "link",
+                "likes",
+                "comments_count",
+                "shares",
+                "language",
+                "c_authorId",
+                "c_authorName",
+                "c_conversationId",
+                "c_id",
+                "c_url",
+                "x_author_followers",
+                "x_quote_count",
+                "x_bookmark_count",
+                "x_author_location",
+                "x_author_verified",
+                "x_is_reply",
+                "x_media_url"
+              ],
+              "cursor_param": "cursor"
+            },
+            {
+              "params": {
+                "limit": 50,
+                "query": "الذكاء الإصطناعي",
+                "queryType": "Latest"
+              },
+              "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"comments_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"language\":[\"lang\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_author_location\":[\"authorLocation\"],\"x_author_verified\":[\"authorVerified\"],\"x_is_reply\":[\"isReply\"],\"x_media_url\":[\"media\",\"0\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+              "endpoint_id": "anyapi.x.search.posts",
+              "map_file_id": "page",
+              "mapped_keys": [
+                "id",
+                "text",
+                "author",
+                "username",
+                "posted_at",
+                "link",
+                "likes",
+                "comments_count",
+                "shares",
+                "language",
+                "c_authorId",
+                "c_authorName",
+                "c_conversationId",
+                "c_id",
+                "c_url",
+                "x_author_followers",
+                "x_quote_count",
+                "x_bookmark_count",
+                "x_author_location",
+                "x_author_verified",
+                "x_is_reply",
+                "x_media_url"
+              ],
+              "cursor_param": "cursor"
+            },
+            {
+              "params": {
+                "limit": 50,
+                "query": "أدوات الذكاء الاصطناعي",
+                "queryType": "Latest"
+              },
+              "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"comments_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"language\":[\"lang\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_author_location\":[\"authorLocation\"],\"x_author_verified\":[\"authorVerified\"],\"x_is_reply\":[\"isReply\"],\"x_media_url\":[\"media\",\"0\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+              "endpoint_id": "anyapi.x.search.posts",
+              "map_file_id": "page",
+              "mapped_keys": [
+                "id",
+                "text",
+                "author",
+                "username",
+                "posted_at",
+                "link",
+                "likes",
+                "comments_count",
+                "shares",
+                "language",
+                "c_authorId",
+                "c_authorName",
+                "c_conversationId",
+                "c_id",
+                "c_url",
+                "x_author_followers",
+                "x_quote_count",
+                "x_bookmark_count",
+                "x_author_location",
+                "x_author_verified",
+                "x_is_reply",
+                "x_media_url"
+              ],
+              "cursor_param": "cursor"
+            },
+            {
+              "params": {
+                "limit": 50,
+                "query": "تقنيات الذكاء الاصطناعي",
+                "queryType": "Latest"
+              },
+              "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"comments_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"language\":[\"lang\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_author_location\":[\"authorLocation\"],\"x_author_verified\":[\"authorVerified\"],\"x_is_reply\":[\"isReply\"],\"x_media_url\":[\"media\",\"0\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+              "endpoint_id": "anyapi.x.search.posts",
+              "map_file_id": "page",
+              "mapped_keys": [
+                "id",
+                "text",
+                "author",
+                "username",
+                "posted_at",
+                "link",
+                "likes",
+                "comments_count",
+                "shares",
+                "language",
+                "c_authorId",
+                "c_authorName",
+                "c_conversationId",
+                "c_id",
+                "c_url",
+                "x_author_followers",
+                "x_quote_count",
+                "x_bookmark_count",
+                "x_author_location",
+                "x_author_verified",
+                "x_is_reply",
+                "x_media_url"
+              ],
+              "cursor_param": "cursor"
+            },
+            {
+              "params": {
+                "limit": 50,
+                "query": "شات جي بي تي",
+                "queryType": "Latest"
+              },
+              "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"comments_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"language\":[\"lang\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_author_location\":[\"authorLocation\"],\"x_author_verified\":[\"authorVerified\"],\"x_is_reply\":[\"isReply\"],\"x_media_url\":[\"media\",\"0\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+              "endpoint_id": "anyapi.x.search.posts",
+              "map_file_id": "page",
+              "mapped_keys": [
+                "id",
+                "text",
+                "author",
+                "username",
+                "posted_at",
+                "link",
+                "likes",
+                "comments_count",
+                "shares",
+                "language",
+                "c_authorId",
+                "c_authorName",
+                "c_conversationId",
+                "c_id",
+                "c_url",
+                "x_author_followers",
+                "x_quote_count",
+                "x_bookmark_count",
+                "x_author_location",
+                "x_author_verified",
+                "x_is_reply",
+                "x_media_url"
+              ],
+              "cursor_param": "cursor"
+            },
+            {
+              "params": {
+                "limit": 50,
+                "query": "تعلم الآلة",
+                "queryType": "Latest"
+              },
+              "map_code": "const P = Object.values(inputs)[0];\nconst LIST = [\"output\",\"data\",\"items\"];\nconst ITEM = [];\nconst F = {\"id\":[\"id\"],\"text\":[\"text\"],\"author\":[\"authorName\"],\"username\":[\"authorUsername\"],\"posted_at\":[\"createdUtc\"],\"link\":[\"url\"],\"likes\":[\"likeCount\"],\"comments_count\":[\"replyCount\"],\"shares\":[\"retweetCount\"],\"language\":[\"lang\"],\"c_authorId\":[\"authorId\"],\"c_authorName\":[\"authorName\"],\"c_conversationId\":[\"conversationId\"],\"c_id\":[\"id\"],\"c_url\":[\"url\"],\"x_author_followers\":[\"authorFollowers\"],\"x_quote_count\":[\"quoteCount\"],\"x_bookmark_count\":[\"bookmarkCount\"],\"x_author_location\":[\"authorLocation\"],\"x_author_verified\":[\"authorVerified\"],\"x_is_reply\":[\"isReply\"],\"x_media_url\":[\"media\",\"0\",\"url\"]};\nconst AR = {\"EG\":\"مصر\",\"SA\":\"السعودية\",\"AE\":\"الإمارات\",\"KW\":\"الكويت\",\"QA\":\"قطر\",\"BH\":\"البحرين\",\"OM\":\"عمان\",\"JO\":\"الأردن\",\"LB\":\"لبنان\",\"IQ\":\"العراق\",\"SY\":\"سوريا\",\"LY\":\"ليبيا\",\"TN\":\"تونس\",\"DZ\":\"الجزائر\",\"MA\":\"المغرب\",\"SD\":\"السودان\",\"PS\":\"فلسطين\",\"YE\":\"اليمن\"};\nconst NUM = [\"likes\",\"comments_count\",\"shares\"];\nconst at = (o, path) => { let v = o; for (const k of path) { if (v === null || v === undefined || typeof v !== 'object') return undefined; v = v[k]; } return v; };\nconst iso = (v) => { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number' || /^\\d{9,13}$/.test(String(v))) { const n = Number(v); const d = new Date(n < 1e12 ? n * 1000 : n); return Number.isNaN(d.getTime()) ? null : d.toISOString(); } const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nlet list = at(P, LIST);\nif (list && typeof list === 'object' && !Array.isArray(list)) list = [list];\nif (!Array.isArray(list)) return [];\nreturn list.map((w) => {\n  const it = ITEM.length > 0 ? at(w, ITEM) : w;\n  if (!it || typeof it !== 'object') return null;\n  const out = {};\n  for (const k of Object.keys(F)) {\n    let v = at(it, F[k]);\n    if (v === undefined) v = null;\n    if (k === 'posted_at') v = iso(v);\n    else if (k === 'link' && typeof v === 'string') v = v.split('?')[0];\n    else if (k === 'country' && typeof v === 'string' && v !== '') v = AR[v.toUpperCase()] || v;\n    if (NUM.includes(k)) { const n = typeof v === 'string' && /^\\d+$/.test(v) ? Number(v) : typeof v === 'number' ? v : null; v = n; }\n    out[k] = v;\n  }\n  if (out.id === null || out.id === undefined || out.id === '') return null;\n  out.id = String(out.id);\n  return out;\n}).filter((r) => r !== null);",
+              "endpoint_id": "anyapi.x.search.posts",
+              "map_file_id": "page",
+              "mapped_keys": [
+                "id",
+                "text",
+                "author",
+                "username",
+                "posted_at",
+                "link",
+                "likes",
+                "comments_count",
+                "shares",
+                "language",
+                "c_authorId",
+                "c_authorName",
+                "c_conversationId",
+                "c_id",
+                "c_url",
+                "x_author_followers",
+                "x_quote_count",
+                "x_bookmark_count",
+                "x_author_location",
+                "x_author_verified",
+                "x_is_reply",
+                "x_media_url"
+              ],
+              "cursor_param": "cursor"
+            }
+          ],
+          "cursor_param": "cursor",
+          "parent_binding": null
+        },
+        "columns": [
+          {
+            "key": "text",
+            "title_ar": "النص"
+          },
+          {
+            "key": "author",
+            "title_ar": "الاسم"
+          },
+          {
+            "key": "username",
+            "title_ar": "الحساب"
+          },
+          {
+            "key": "posted_at",
+            "title_ar": "تاريخ النشر"
+          },
+          {
+            "key": "link",
+            "title_ar": "الرابط"
+          },
+          {
+            "key": "likes",
+            "title_ar": "الإعجابات"
+          },
+          {
+            "key": "comments_count",
+            "title_ar": "عدد التعليقات"
+          },
+          {
+            "key": "shares",
+            "title_ar": "المشاركات"
+          },
+          {
+            "key": "language",
+            "title_ar": "اللغة"
+          },
+          {
+            "key": "x_author_followers",
+            "title_ar": "عدد متابعي الحساب"
+          },
+          {
+            "key": "x_quote_count",
+            "title_ar": "عدد الاقتباسات"
+          },
+          {
+            "key": "x_bookmark_count",
+            "title_ar": "عدد الحفظ"
+          },
+          {
+            "key": "x_author_location",
+            "title_ar": "موقع الحساب"
+          },
+          {
+            "key": "x_author_verified",
+            "title_ar": "حساب موثّق"
+          },
+          {
+            "key": "x_is_reply",
+            "title_ar": "هل هي رد"
+          },
+          {
+            "key": "x_media_url",
+            "title_ar": "رابط الوسائط"
+          }
+        ],
+        "deliver": true,
+        "title_ar": "التغريدات",
+        "relevance": {
+          "judge": "model",
+          "terms": [
+            "الذكاء الاصطناعي",
+            "الذكاء الإصطناعي",
+            "ذكاء اصطناعي",
+            "تقنيات الذكاء الاصطناعي",
+            "أدوات الذكاء الاصطناعي",
+            "تعلم الآلة",
+            "شات جي بي تي",
+            "AI"
+          ],
+          "review": true,
+          "criterion": {
+            "brief": "٥٠٠ تغريدة حديثة على إكس عن الذكاء الاصطناعي، مرتبة من الأحدث.",
+            "topic": "الذكاء الاصطناعي",
+            "entity": "",
+            "country": ""
+          },
+          "subject_ar": "محتوى يتحدث فعلًا عن: الذكاء الاصطناعي أو الذكاء الإصطناعي أو ذكاء اصطناعي أو تقنيات الذكاء الاصطناعي أو أدوات الذكاء الاصطناعي أو تعلم الآلة أو شات جي بي تي أو AI",
+          "accepted_ids": [
+            "ph_1",
+            "ph_2",
+            "ph_3",
+            "ph_4",
+            "ph_5",
+            "ph_6",
+            "ph_7",
+            "ph_8",
+            "ph_9",
+            "ph_10",
+            "ph_11",
+            "ph_12",
+            "ph_13",
+            "ph_14",
+            "ph_15",
+            "ph_16"
+          ],
+          "text_columns": [
+            "text"
+          ],
+          "min_own_words": 0
+        },
+        "capability": "x.search.posts",
+        "carry_keys": [
+          "c_authorId",
+          "c_authorName",
+          "c_conversationId",
+          "c_id",
+          "c_url"
+        ],
+        "parent_key": null,
+        "endpoint_id": "anyapi.x.search.posts",
+        "measured_by": [
+          "call_0001",
+          "call_0002"
+        ],
+        "sample_rows": [
+          {
+            "id": "مثال 1",
+            "c_id": "مثال 1",
+            "link": "مثال 1",
+            "text": "مثال 1",
+            "c_url": "مثال 1",
+            "likes": 0,
+            "author": "مثال 1",
+            "shares": 0,
+            "language": "مثال 1",
+            "username": "مثال 1",
+            "posted_at": "مثال 1",
+            "c_authorId": "مثال 1",
+            "x_is_reply": false,
+            "x_media_url": "مثال 1",
+            "c_authorName": "مثال 1",
+            "x_quote_count": 0,
+            "comments_count": 0,
+            "c_conversationId": "مثال 1",
+            "x_bookmark_count": 0,
+            "x_author_location": null,
+            "x_author_verified": false,
+            "x_author_followers": 0
+          },
+          {
+            "id": "مثال 2",
+            "c_id": "مثال 2",
+            "link": "مثال 2",
+            "text": "مثال 2",
+            "c_url": "مثال 2",
+            "likes": 0,
+            "author": "مثال 2",
+            "shares": 0,
+            "language": "مثال 2",
+            "username": "مثال 2",
+            "posted_at": "مثال 2",
+            "c_authorId": "مثال 2",
+            "x_is_reply": false,
+            "x_media_url": "مثال 2",
+            "c_authorName": "مثال 2",
+            "x_quote_count": 0,
+            "comments_count": 0,
+            "c_conversationId": "مثال 2",
+            "x_bookmark_count": 0,
+            "x_author_location": "مثال 2",
+            "x_author_verified": false,
+            "x_author_followers": 0
+          },
+          {
+            "id": "مثال 3",
+            "c_id": "مثال 3",
+            "link": "مثال 3",
+            "text": "مثال 3",
+            "c_url": "مثال 3",
+            "likes": 0,
+            "author": "مثال 3",
+            "shares": 0,
+            "language": "مثال 3",
+            "username": "مثال 3",
+            "posted_at": "مثال 3",
+            "c_authorId": "مثال 3",
+            "x_is_reply": false,
+            "x_media_url": "مثال 3",
+            "c_authorName": "مثال 3",
+            "x_quote_count": 0,
+            "comments_count": 0,
+            "c_conversationId": "مثال 3",
+            "x_bookmark_count": 0,
+            "x_author_location": "مثال 3",
+            "x_author_verified": false,
+            "x_author_followers": 0
+          }
+        ],
+        "yield_share": 0.8,
+        "planned_rows": 410,
+        "review_share": 0,
+        "unit_noun_ar": {
+          "dual": "تغريدتان",
+          "plural": "تغريدات",
+          "tamyiz": "تغريدة",
+          "dual_gen": "تغريدتين",
+          "feminine": true,
+          "singular": "تغريدة"
+        },
+        "expected_rows": 410,
+        "sample_examined": 20,
+        "sample_matching": 16,
+        "paid_option_seen": true,
+        "measured_from_calls": [
+          "call_0001",
+          "call_0002"
+        ],
+        "measured_cost_per_row_usd": 0.000048750000000000006
+      }
+    ]
+  }
+}
