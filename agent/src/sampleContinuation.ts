@@ -25,7 +25,8 @@ import type { AgentStore, MissionRecord } from "./types";
  * ANY failure: the honest end (unserved, the sentence below), 0 model calls, nothing held. The plan column is never written on a failure: the SQL trigger
  * keeps the marker, so the row keeps it too.
  */
-export const CONTINUATION_UNSERVED_AR = "مقدرناش نجهّز باقي الخطة دلوقتي، ومتخصمش منك حاجة.";
+/** DT-20261213-trial-points C5: the final copy, line 2 of PR-C/C5/COPY-C4.md (verbatim). */
+export const CONTINUATION_UNSERVED_AR = "تعذّر تجهيز باقي النتائج لهذه المهمة، ولم يُخصم شيء من رصيدك. يمكنك بدء طلب جديد إن أردت.";
 
 /** The deps it reads: the store, the service client (the SQL terms and the receipt), a log. */
 export interface ContinuationDeps { store: AgentStore; client: any; log?: (line: string) => void }
