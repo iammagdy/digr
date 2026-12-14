@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { Client } from "pg";
 import { scratchPgTarget } from "../localPg";
 
@@ -690,4 +692,261 @@ export const ALL: Record<string, Scenario> = {
   t0Scope, needsInputTakesNoSlot, slotsThreePlans, overEstimate, crossMidnight, poolSplit, edge, settleRules, runEstimate,
   scopeV21, payingAccount, raceOneHeadroom, parallelTen, publishAllowList, publishFault, publishRace, releaseProof,
   settleAdmissions, shadowTwins, grantModeGate, backfillModeGate, createdByScope,
+};
+
+// ---------------------------------------------------------------- PR-C1: the sample continuation (PLAN v2.1 test 9, §C3/§C5/§C6; CTO D-0622)
+// Run by `trial-continue.local-pg.test.ts` on a scratch database and by the mutant harness on copies of the sample template.
+// The schema they need on top of every migration and the docs missions tables (the delivery tables reference missions, so
+// in a scratch run they are applied again once missions exists, like the B7 suite does for 20261121010000).
+const ROOT = path.resolve(__dirname, "../../..");
+export const SAMPLE_MIGRATION = "supabase/migrations/20261213120000_trial_sample.sql";
+const SAMPLE_SCHEMA = [
+  "docs/proposals/agent-worker/02_agent_claim_function.sql", // the claim fixture (CTO D-0622 (7): identical to the live body)
+  "supabase/migrations/20261122010000_finalize_agent_delivery_atomic.sql",
+  "supabase/migrations/20261204010000_settle_job_by_weights_atomic.sql",
+  SAMPLE_MIGRATION,
+];
+export async function loadSampleSchema(c: Client): Promise<void> {
+  for (const file of SAMPLE_SCHEMA) await c.query(readFileSync(path.join(ROOT, file), "utf8"));
+  await c.query("GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role; GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role");
+}
+
+const SAMPLE_WORKER = "worker-c1";
+/** HoCR's numbers: u = 4.1, F = 5 rows, P = ceil(5 x 4.1) = 21; the sample is N = 2 rows (hold ceil(2 x 4.1) = 9). */
+const PIN = { kind: "sample", full_rows: 5, full_price_points: 21, unit_points: 4.1 };
+const sampleKeys = (n: number) => Array.from({ length: n }, (_, i) => [`key_${i}`, `alt_${i}`]);
+
+async function sampleUser(c: Client): Promise<string> {
+  const u = await newUser(c);
+  await c.query(`INSERT INTO public.profiles (id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [u, `p${hex(10)}@example.com`]);
+  await c.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ($1, $2, 1000, 'grant', 'seed')`, [`grant_${hex(12)}`, u]);
+  return u;
+}
+const topupLedger = (c: Client, user: string) =>
+  c.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ($1, $2, 1000, 'topup', 'seed')`, [`top_${hex(12)}`, user]);
+
+/** quote -> accept_quote_atomic (res_) -> claim_job_chunk, then the mission linked and leased as the worker holds it at delivery (no plan write). */
+async function fundMission(c: Client, user: string, mission: string, o: { unit: number; max: number; reserve: number }): Promise<string> {
+  const quote = `quote_${hex(24)}`;
+  const item = { missionId: mission, endpointId: "agent-mission", capabilitySlug: "agent-mission", unitPricePoints: o.unit, targetVolumeMin: 1, targetVolumeMax: o.max };
+  await c.query(`INSERT INTO public.plans_quotes (id, user_id, quote_hash, status, items, total_reserved_credits, expires_at)
+    VALUES ($1, $2, $3, 'quoted', $4::jsonb, $5, now() + interval '1 hour')`, [quote, user, "a".repeat(64), JSON.stringify([item]), o.reserve]);
+  const acc = await rpc(c, "accept_quote_atomic", quote, user, "a".repeat(64));
+  if (acc.success !== true) throw new Error(`fixture: accept_quote_atomic ${JSON.stringify(acc)}`);
+  const job = String(acc.job_id);
+  await c.query(`SELECT public.claim_job_chunk($1, 0, 21600)`, [job]);
+  await c.query(`UPDATE public.missions SET status = 'executing', job_id = $2, quote_id = $3, reserved_points = $4, unit_price_points = $5,
+    approved_at = now(), worker_id = $6, lease_until = now() + interval '120 seconds' WHERE id = $1`, [mission, job, quote, o.reserve, o.unit, SAMPLE_WORKER]);
+  return job;
+}
+
+/** The worker's delivery journal and finalize (fx-m1 flow) for `billable` rows; `extra` goes into the bound manifest. */
+async function deliverRows(c: Client, mission: string, job: string, user: string, billable: number, extra: Json = {}): Promise<Json> {
+  const x = "e".repeat(64);
+  const prefix = `${user}/${job}/sealed/${x}`;
+  const value: Json = { version: 1, job_id: job, snapshot_sha: "c".repeat(64), xlsx_sha: x, csv_sha: "f".repeat(64),
+    xlsx_path: `${prefix}/result.xlsx`, csv_path: `${prefix}/result.csv`, physical_units: billable, billable_units: billable,
+    counts: { rows: billable }, stage_units: null, cost_usd: 0.005, release_reason: null, ...extra };
+  for (const k of Object.keys(value)) if (value[k] === undefined) delete value[k];
+  const journal = (op: string, trial: string | null, v: unknown) =>
+    rpc(c, "claim_agent_delivery_attempt_atomic", mission, SAMPLE_WORKER, op, trial, v === null ? null : JSON.stringify(v));
+  await journal("begin", null, null);
+  const trial = randomUUID();
+  const steps = [await journal("claim", trial, null), await journal("bind_candidate", trial, { path: "settlement/candidate-c1.xlsx", xlsx_sha: x }),
+    await journal("bind_snapshot", trial, value)];
+  if (steps[0].kind !== "attempt" || steps[1].kind !== "bound" || steps[2].kind !== "bound") throw new Error(`fixture: journal ${JSON.stringify(steps)}`);
+  return rpc(c, "finalize_agent_delivery_atomic", mission, SAMPLE_WORKER, JSON.stringify(value), "deliver", trial);
+}
+
+interface SampleRun { user: string; source: string; job: string; charged: number }
+/** A trial sample of N = 2 rows at u = 4.1 delivered with `delivered` rows and its proof (`binding` overrides it), then completed. */
+async function sampleRun(c: Client, o: { user?: string; delivered?: number; binding?: Json } = {}): Promise<SampleRun> {
+  const user = o.user ?? await sampleUser(c);
+  const delivered = o.delivered ?? 2;
+  const source = await newMission(c, user, { plan: { price_pin: PIN } });
+  const job = await fundMission(c, user, source, { unit: 4.1, max: 2, reserve: 9 });
+  const done = await deliverRows(c, source, job, user, delivered, { sample_keys: sampleKeys(delivered), sample_keys_sha: "d".repeat(64), ...o.binding });
+  if (done.success !== true) throw new Error(`fixture: sample finalize ${JSON.stringify(done)}`);
+  await c.query(`UPDATE public.missions SET status = 'completed', worker_id = NULL, lease_until = NULL WHERE id = $1`, [source]);
+  return { user, source, job, charged: Number(done.charged_credits) };
+}
+
+const continueSample = (c: Client, source: string, user: string) => rpc(c, "continue_sample_atomic", source, user);
+const continuations = (c: Client, source: string) =>
+  num(c, `SELECT count(*) FROM public.missions WHERE plan -> 'sampleContinuation' ->> 'of' = $1`, [source]);
+const markerOf = async (c: Client, id: string) => (await val<Json>(c, `SELECT plan -> 'sampleContinuation' FROM public.missions WHERE id = $1`, [id])) ?? null;
+
+/** Fund the continuation at its own unit with its exact remainder as the hold, deliver d rows; returns the charge. */
+async function continuationCharge(c: Client, user: string, id: string, d: number): Promise<number> {
+  const m = (await markerOf(c, id)) as Json;
+  const job = await fundMission(c, user, id, { unit: Number(m.unit_points), max: Number(m.rows), reserve: Number(m.remainder_points) });
+  const done = await deliverRows(c, id, job, user, d);
+  if (done.success !== true) throw new Error(`fixture: continuation finalize ${JSON.stringify(done)}`);
+  return Number(done.charged_credits);
+}
+
+/** test 9 claim: while the creation is open nothing is claimable; after the commit the claimed row carries the full marker. */
+export const sampleClaim: Scenario = async ({ a, b }) => {
+  await a.query(`UPDATE public.missions SET status = 'cancelled' WHERE status IN ('queued', 'approved', 'planning', 'executing')`);
+  const s = await sampleRun(a);
+  await topupLedger(a, s.user);
+  await a.query("BEGIN");
+  let made: Json;
+  try { made = await continueSample(a, s.source, s.user); } catch (e) {
+    await a.query("ROLLBACK");
+    throw new Invariant("queued_without_marker", `the creation failed: ${(e as Error).message}`);
+  }
+  const during = await b.query(`SELECT id, plan FROM public.agent_claim_mission('worker-claim', 60)`);
+  const seen = await b.query(`SELECT id FROM public.missions WHERE id = $1`, [made.id]);
+  await a.query("COMMIT");
+  inv("queued_without_marker", made.ok === true && during.rowCount === 0 && seen.rowCount === 0, `claimable while the creation was open: ${JSON.stringify(during.rows)}`);
+  const after = await b.query(`SELECT id, plan FROM public.agent_claim_mission('worker-claim', 60)`);
+  const m = after.rows[0]?.plan?.sampleContinuation;
+  inv("queued_without_marker", after.rowCount === 1 && after.rows[0].id === made.id && m?.of === s.source && m?.rows === 3
+    && m?.remainder_points === 12 && m?.prior_rows === 2 && m?.prior_charged === 9 && m?.unit_points === 4.1 && m?.full_price_points === 21
+    && m?.proof_sha === "d".repeat(64), `the claimed row lacks the full marker: ${JSON.stringify(after.rows)}`);
+};
+
+/** test 9 retry: a failed insert leaves nothing; the retry makes exactly one; a replay returns the same id. */
+export const sampleRetry: Scenario = async ({ a }) => {
+  const s = await sampleRun(a);
+  await topupLedger(a, s.user);
+  await a.query(`DROP SEQUENCE IF EXISTS public.c1_fault_seq; CREATE SEQUENCE public.c1_fault_seq;
+    CREATE OR REPLACE FUNCTION public.c1_fault() RETURNS trigger LANGUAGE plpgsql AS $f$
+    BEGIN IF NEW.plan ? 'sampleContinuation' AND nextval('public.c1_fault_seq') = 1 THEN RAISE EXCEPTION 'c1 fault once'; END IF; RETURN NEW; END $f$;
+    DROP TRIGGER IF EXISTS c1_fault ON public.missions;
+    CREATE TRIGGER c1_fault BEFORE INSERT ON public.missions FOR EACH ROW EXECUTE FUNCTION public.c1_fault();`);
+  let failed = false;
+  try { await continueSample(a, s.source, s.user); } catch { failed = true; }
+  inv("continuation_missions", failed && (await continuations(a, s.source)) === 0, "the failed insert must leave no mission");
+  const first = await continueSample(a, s.source, s.user);
+  const again = await continueSample(a, s.source, s.user);
+  await a.query(`DROP TRIGGER IF EXISTS c1_fault ON public.missions`);
+  inv("continuation_missions", first.ok === true && first.replayed === false && again.ok === true && again.replayed === true && again.id === first.id
+    && (await continuations(a, s.source)) === 1, `one mission, the same id on a replay: ${JSON.stringify([first, again])}`);
+};
+
+/** test 9 top-up: none after the sample (or one only before it) refuses; one after it creates the continuation; the account is then not trial. */
+export const sampleTopup: Scenario = async ({ a }) => {
+  const s = await sampleRun(a);
+  const none = await continueSample(a, s.source, s.user);
+  inv("no_topup_refused", none.ok === false && none.reason === "no_topup" && (await continuations(a, s.source)) === 0, `no top-up: ${JSON.stringify(none)}`);
+  const early = await sampleUser(a);
+  await topupLedger(a, early);
+  const e = await sampleRun(a, { user: early });
+  const before = await continueSample(a, e.source, early);
+  inv("no_topup_refused", before.ok === false && before.reason === "no_topup" && (await continuations(a, e.source)) === 0, `top-up before the sample: ${JSON.stringify(before)}`);
+  inv("topup_continuation", (await val(a, `SELECT public.trial_account($1)`, [s.user])) === true, "the sample account is trial before its top-up");
+  await topupLedger(a, s.user);
+  const made = await continueSample(a, s.source, s.user);
+  inv("topup_continuation", made.ok === true && (await markerOf(a, String(made.id)))?.of === s.source, `top-up after the sample: ${JSON.stringify(made)}`);
+  inv("topup_continuation", (await val(a, `SELECT public.trial_account($1)`, [s.user])) === false, "trial_account is false at the continuation");
+};
+
+/** test 9 pricing (P0-6): u = 4.1, F = 5, P = 21. Full: 9 + 12 = 21. Short sample: 5 + 16 = 21. Short remainder: 9 + 4 = 13 (not 14). */
+export const samplePricing: Scenario = async ({ a }) => {
+  const cases = [
+    { name: "sample 2, remainder 3", delivered: 2, rows: 3, remainder: 12, d: 3, sample: 9, rest: 12 },
+    { name: "short sample 1, remainder 4", delivered: 1, rows: 4, remainder: 16, d: 4, sample: 5, rest: 16 },
+    { name: "short remainder 1 after 2", delivered: 2, rows: 3, remainder: 12, d: 1, sample: 9, rest: 4 },
+  ];
+  for (const k of cases) {
+    const s = await sampleRun(a, { delivered: k.delivered });
+    const st = await rpc(a, "sample_continuation_status", s.source);
+    inv("continuation_rows", st.complete === true && st.rows === k.rows && st.remainder_points === k.remainder && st.topped_up === false,
+      `${k.name}: status ${JSON.stringify(st)}`);
+    await topupLedger(a, s.user);
+    const made = await continueSample(a, s.source, s.user);
+    const m = await markerOf(a, String(made.id));
+    inv("continuation_rows", m?.rows === k.rows && m?.remainder_points === k.remainder, `${k.name}: marker ${JSON.stringify(m)}`);
+    const rest = await continuationCharge(a, s.user, String(made.id), k.d);
+    inv("sum_charged", s.charged === k.sample && rest === k.rest, `${k.name}: charged ${s.charged} + ${rest}, expected ${k.sample} + ${k.rest}`);
+  }
+};
+
+/** A job without the marker settles exactly as base (5 for 1 row at 4.1; 12 for 3 rows under a hold of 12). A marker that is not well formed refuses before any write. */
+export const sampleBase: Scenario = async ({ a }) => {
+  for (const [d, base] of [[1, 5], [3, 12]] as const) {
+    const user = await sampleUser(a);
+    const mission = await newMission(a, user, { plan: { price: { unitPricePoints: 4.1 } } });
+    const job = await fundMission(a, user, mission, { unit: 4.1, max: 3, reserve: 12 });
+    const done = await deliverRows(a, mission, job, user, d);
+    inv("base_unchanged", done.success === true && Number(done.charged_credits) === base, `normal job, ${d} rows: ${JSON.stringify(done)}`);
+  }
+  const user = await sampleUser(a);
+  const bad = `msn_${hex(20)}`;
+  await a.query(`INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES ($1, $2, $2, 'synthetic request', 'queued', $3::jsonb)`,
+    [bad, user, JSON.stringify({ sampleContinuation: { of: "msn_x", rows: 3, unit_points: "4.1", prior_rows: 2, prior_charged: 9, remainder_points: 12 } })]);
+  const job = await fundMission(a, user, bad, { unit: 4.1, max: 3, reserve: 12 });
+  const refused = await deliverRows(a, bad, job, user, 1);
+  const chg = await num(a, `SELECT count(*) FROM public.credit_ledger WHERE id = 'chg_' || $1`, [job]);
+  inv("marker_fail_closed", refused.success === false && refused.error === "invalid_sample_continuation" && chg === 0,
+    `a malformed marker: ${JSON.stringify(refused)}`);
+};
+
+/** A plan update may never drop, change or add the marker (service role included); other updates pass. */
+export const sampleMarkerKept: Scenario = async ({ a }) => {
+  const user = await sampleUser(a);
+  const id = `msn_${hex(20)}`;
+  const marker = { of: "msn_source", rows: 3, unit_points: 4.1, full_price_points: 21, prior_rows: 2, prior_charged: 9, remainder_points: 12, proof_sha: "d".repeat(64) };
+  await a.query(`INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES ($1, $2, $2, 'synthetic request', 'queued', $3::jsonb)`,
+    [id, user, JSON.stringify({ sampleContinuation: marker })]);
+  const other = await newMission(a, user, { plan: { price: { unitPricePoints: 4.1 } } });
+  const refused = async (sql: string, params: unknown[]) => {
+    await a.query("BEGIN; SET LOCAL ROLE service_role");
+    try { await a.query(sql, params); await a.query("ROLLBACK"); return false; } catch { await a.query("ROLLBACK"); return true; }
+  };
+  inv("marker_kept", await refused(`UPDATE public.missions SET plan = plan - 'sampleContinuation' WHERE id = $1`, [id]), "dropping the marker was allowed");
+  inv("marker_kept", await refused(`UPDATE public.missions SET plan = jsonb_set(plan, '{sampleContinuation,rows}', '5') WHERE id = $1`, [id]), "changing the marker was allowed");
+  inv("marker_kept", await refused(`UPDATE public.missions SET plan = NULL WHERE id = $1`, [id]), "clearing the plan was allowed");
+  inv("marker_kept", await refused(`UPDATE public.missions SET plan = plan || $2::jsonb WHERE id = $1`, [other, JSON.stringify({ sampleContinuation: marker })]), "adding a marker was allowed");
+  await a.query(`UPDATE public.missions SET plan = plan || '{"price": {"unitPricePoints": 4.1}}'::jsonb, status = 'planning' WHERE id = $1`, [id]);
+  inv("marker_kept", canon(await markerOf(a, id)) === canon(marker), "an update that keeps the marker passes and keeps it");
+};
+
+/** test 10's SQL half (P0-5): every incomplete proof refuses with sample_proof_missing, no mission, and the status says so. */
+export const sampleProof: Scenario = async ({ a }) => {
+  const refusedWith = async (field: string, name: string, s: SampleRun) => {
+    await topupLedger(a, s.user);
+    const st = await rpc(a, "sample_continuation_status", s.source);
+    const r = await continueSample(a, s.source, s.user);
+    inv(field, st.complete === false && st.reason === "sample_proof_missing" && r.ok === false && r.reason === "sample_proof_missing"
+      && (await continuations(a, s.source)) === 0, `${name}: status ${JSON.stringify(st)}, continue ${JSON.stringify(r)}`);
+  };
+  await refusedWith("missing_proof_refused", "no sample_keys", await sampleRun(a, { binding: { sample_keys: undefined } }));
+  await refusedWith("partial_proof_refused", "1 key row for 2 billable", await sampleRun(a, { binding: { sample_keys: [["key_0"]] } }));
+  await refusedWith("proof_shape_refused", "an empty row", await sampleRun(a, { binding: { sample_keys: [["key_0"], []] } }));
+  await refusedWith("proof_shape_refused", "an empty key", await sampleRun(a, { binding: { sample_keys: [["key_0"], [""]] } }));
+  await refusedWith("proof_shape_refused", "a key that is not text", await sampleRun(a, { binding: { sample_keys: [["key_0"], [7]] } }));
+  await refusedWith("proof_duplicate_refused", "one key in two rows", await sampleRun(a, { binding: { sample_keys: [["key_0", "x"], ["key_1", "x"]] } }));
+  await refusedWith("proof_sha_refused", "no sha", await sampleRun(a, { binding: { sample_keys_sha: undefined } }));
+  const big = await sampleRun(a);
+  await a.query(`UPDATE public.agent_delivery_receipts SET physical_units = 5001, billable_units = 5001,
+    binding = jsonb_set(binding, '{sample_keys}', (SELECT jsonb_agg(jsonb_build_array('k' || g)) FROM generate_series(1, 5001) g)) WHERE job_id = $1`, [big.job]);
+  await refusedWith("large_proof_refused", "more than 5,000 rows", big);
+  const off = await sampleRun(a);
+  await a.query(`UPDATE public.agent_delivery_receipts SET charged_credits = 8 WHERE job_id = $1`, [off.job]);
+  await refusedWith("proof_amount_refused", "a receipt charge the ledger does not hold", off);
+  const ok = await sampleRun(a);
+  await topupLedger(a, ok.user);
+  const st = await rpc(a, "sample_continuation_status", ok.source);
+  inv("partial_proof_refused", st.complete === true && st.topped_up === true, `the complete proof is accepted: ${JSON.stringify(st)}`);
+};
+
+/** Grants: service_role only; anon and authenticated get no EXECUTE on any C1 function. */
+export const sampleGrants: Scenario = async ({ a }) => {
+  for (const fn of ["public.continue_sample_atomic(text,uuid)", "public.sample_continuation_status(text)", "public.sample_terms(jsonb,text)",
+    "public.finalize_agent_delivery_atomic(text,text,jsonb,text,uuid)"]) {
+    const g = await q<{ anon: boolean; auth: boolean; svc: boolean }>(a, `SELECT has_function_privilege('anon', $1, 'EXECUTE') anon,
+      has_function_privilege('authenticated', $1, 'EXECUTE') auth, has_function_privilege('service_role', $1, 'EXECUTE') svc`, [fn]);
+    inv("grants", g[0].anon === false && g[0].auth === false && g[0].svc === true, `${fn}: ${JSON.stringify(g[0])}`);
+  }
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    const g = await val<boolean>(a, `SELECT has_function_privilege($1, 'public.missions_keep_sample_continuation()', 'EXECUTE')`, [role]);
+    inv("grants", g === false, `${role} may execute the trigger function`);
+  }
+};
+
+export const SAMPLE: Record<string, Scenario> = {
+  sampleClaim, sampleRetry, sampleTopup, samplePricing, sampleBase, sampleMarkerKept, sampleProof, sampleGrants,
 };
