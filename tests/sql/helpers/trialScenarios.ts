@@ -707,8 +707,11 @@ const SAMPLE_SCHEMA = [
   SAMPLE_MIGRATION,
   // PR-D (D-0623 + the C4b P2-1 re-arm): LAST, so it redefines sample_terms and continue_sample_atomic over C1 as the CTO applies it.
   "supabase/migrations/20261214100000_trial_sample_hardening.sql",
+  // PR-E (D-0624 sample_after_topup): LAST, so accept_mission_quote_atomic is the live body (the missions tables exist by now).
+  "supabase/migrations/20261214110000_trial_sample_after_topup.sql",
 ];
-export const SAMPLE_HARDENING_MIGRATION = SAMPLE_SCHEMA[SAMPLE_SCHEMA.length - 1];
+export const SAMPLE_HARDENING_MIGRATION = "supabase/migrations/20261214100000_trial_sample_hardening.sql";
+export const SAMPLE_TOPUP_MIGRATION = SAMPLE_SCHEMA[SAMPLE_SCHEMA.length - 1];
 export async function loadSampleSchema(c: Client): Promise<void> {
   for (const file of SAMPLE_SCHEMA) await c.query(readFileSync(path.join(ROOT, file), "utf8"));
   await c.query("GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role; GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role");
@@ -1194,4 +1197,178 @@ export const sampleRearmOtherUser: Scenario = async ({ a }) => {
 
 export const SAMPLE_HARDENING: Record<string, Scenario> = {
   sampleTooManyRows, sampleRearm, sampleRearmOpenKept, sampleRearmNoMoney, sampleRearmRechecks, sampleRearmMarker, sampleRearmLease, sampleRearmOtherUser,
+};
+
+// ---------------------------------------------------------------- PR-E (D-0624): sample_after_topup in accept_mission_quote_atomic
+// Each call is the REAL approval with the lifecycle.ts:175 argument shape (quote_ + 24 hex, lease 21600, one agent-mission item), the
+// expected plan and updated_at read in the same statement (exact to the microsecond).
+const SAMPLE_HOLD = 9;
+interface Approvable { user: string; mission: string; quote: string }
+async function planReady(c: Client, o: { user?: string; plan?: Json } = {}): Promise<Approvable> {
+  const user = o.user ?? await sampleUser(c);
+  const mission = await newMission(c, user, { status: "plan_ready", plan: o.plan ?? { price_pin: PIN, price: { unitPricePoints: 4.1, reservePoints: SAMPLE_HOLD } } });
+  return { user, mission, quote: `quote_${hex(24)}` };
+}
+const approveCall = (c: Client, x: Approvable) => val<Json>(c, `SELECT public.accept_mission_quote_atomic(m.id, m.user_id, m.user_id, m.plan, m.updated_at,
+  $2, $3, $4::jsonb, $5, ARRAY['xlsx'], now() + interval '1 hour', 21600) FROM public.missions m WHERE m.id = $1`,
+  [x.mission, x.quote, "a".repeat(64), JSON.stringify([{ missionId: x.mission, endpointId: "agent-mission", capabilitySlug: "agent-mission",
+    unitPricePoints: 4.1, targetVolumeMin: 1, targetVolumeMax: 2 }]), SAMPLE_HOLD]);
+/** Everything a hold or a refusal could touch, key-order free: the user's ledger, quotes and jobs, and the mission row itself. */
+const moneyState = async (c: Client, x: Approvable) => canon({
+  ledger: await q(c, `SELECT id, delta::text, type FROM public.credit_ledger WHERE user_id = $1 ORDER BY id`, [x.user]),
+  quotes: await q(c, `SELECT id, status FROM public.plans_quotes WHERE user_id = $1 ORDER BY id`, [x.user]),
+  jobs: await num(c, `SELECT count(*) FROM public.jobs WHERE user_id = $1`, [x.user]),
+  mission: await val(c, `SELECT to_jsonb(m) FROM public.missions m WHERE m.id = $1`, [x.mission]),
+});
+const REFUSED = canon({ success: false, error: "stale_plan", reason: "sample_after_topup" });
+const isHeld = async (c: Client, x: Approvable, r: Json) => r.success === true && r.quote_id === x.quote && Number(r.reserved_credits) === SAMPLE_HOLD
+  && (await val(c, `SELECT status FROM public.missions WHERE id = $1`, [x.mission])) === "approved"
+  && (await num(c, `SELECT count(*) FROM public.credit_ledger WHERE user_id = $1 AND type = 'reserve'`, [x.user])) === 1;
+/** Is the backend `pid` waiting on an advisory lock? Polled for up to 5 s, or until `done` says the call returned. */
+async function waitsOnAdvisory(watch: Client, pid: number, done: () => boolean): Promise<boolean> {
+  for (let i = 0; i < 50 && !done(); i += 1) {
+    if ((await num(watch, `SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock' AND wait_event = 'advisory'`, [pid])) === 1) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+const pidOf = (c: Client) => num(c, `SELECT pg_backend_pid()`);
+
+/** A trial user (a signup grant only) still gets the sample held: one res_ hold, the mission approved. */
+export const sampleTrialApproves: Scenario = async ({ a }) => {
+  const x = await planReady(a);
+  const r = await approveCall(a, x);
+  inv("sample_trial_approves", await isHeld(a, x, r), `a grant-only user's sample: ${JSON.stringify(r)}`);
+};
+
+/** A ledger top-up: the sample is refused with stale_plan / sample_after_topup, and nothing at all changed. */
+export const sampleAfterTopup: Scenario = async ({ a }) => {
+  const x = await planReady(a);
+  await topupLedger(a, x.user);
+  const before = await moneyState(a, x);
+  const r = await approveCall(a, x);
+  inv("sample_after_topup", canon(r) === REFUSED, `a topped-up user's sample: ${JSON.stringify(r)}`);
+  inv("no_money_moved", (await moneyState(a, x)) === before, "the refusal changed the ledger, a quote, a job or the mission");
+};
+
+/** CTO O-TRIAL-BUILD-E (2), HoCR G1 P2-1: an approved topups row without a ledger row is "paying" as in trial_account: refused, nothing moved. */
+export const sampleAfterApprovedTopup: Scenario = async ({ a }) => {
+  const x = await planReady(a);
+  await approvedTopup(a, x.user, false);
+  const before = await moneyState(a, x);
+  const r = await approveCall(a, x);
+  inv("topup_parity", canon(r) === REFUSED && (await moneyState(a, x)) === before, `an approved topups row, no ledger row: ${JSON.stringify(r)}`);
+};
+
+/** Another user's top-up (ledger row and approved topups row) does not touch this user's sample. */
+export const sampleAfterTopupOtherUser: Scenario = async ({ a }) => {
+  const other = await sampleUser(a);
+  await approvedTopup(a, other);
+  const x = await planReady(a);
+  const r = await approveCall(a, x);
+  inv("approve_same_user", await isHeld(a, x, r), `another user's top-up refused this sample: ${JSON.stringify(r)}`);
+};
+
+/** A paying user's plan without a price pin is approved as before (no new lock, no new read). */
+export const sampleUnpinnedPaying: Scenario = async ({ a }) => {
+  const x = await planReady(a, { plan: { price: { unitPricePoints: 4.1, reservePoints: SAMPLE_HOLD } } });
+  await topupLedger(a, x.user);
+  const r = await approveCall(a, x);
+  inv("unpinned_untouched", await isHeld(a, x, r), `an unpinned plan of a paying user: ${JSON.stringify(r)}`);
+};
+
+/** A paying user's continuation (price_pin.kind = 'continuation') needs the top-up by design: approved. */
+export const sampleContinuationPaying: Scenario = async ({ a }) => {
+  const x = await planReady(a, { plan: { price_pin: { kind: "continuation" }, price: { unitPricePoints: 4.1, reservePoints: SAMPLE_HOLD } } });
+  await topupLedger(a, x.user);
+  const r = await approveCall(a, x);
+  inv("continuation_untouched", await isHeld(a, x, r), `a continuation of a paying user: ${JSON.stringify(r)}`);
+};
+
+/** A sample approved while trial keeps its hold: after a top-up the same call replays already_approved, nothing changes. */
+export const sampleApprovedThenTopup: Scenario = async ({ a }) => {
+  const x = await planReady(a);
+  const first = await approveCall(a, x);
+  inv("approved_kept", await isHeld(a, x, first), `the trial approval: ${JSON.stringify(first)}`);
+  await topupLedger(a, x.user);
+  const before = await moneyState(a, x);
+  const again = await approveCall(a, x);
+  inv("approved_kept", again.success === false && again.error === "already_approved" && (await moneyState(a, x)) === before,
+    `the replay after the top-up: ${JSON.stringify(again)}`);
+};
+
+/** HoCR G1 P2-4: a top-up approval in flight (B holds signup_<uid>) makes the sample approval WAIT on that advisory lock (pg_stat_activity,
+ * not timing); after B commits the sample is refused and nothing moved. */
+export const sampleTopupRace: Scenario = async ({ a, b, open }) => {
+  const x = await planReady(a);
+  const topup = `top_${hex(12)}`;
+  await a.query(`INSERT INTO public.topups (id, user_id, amount_egp, reference, sender_name, sender_phone, receipt_file_id, status)
+    VALUES ($1, $2, 100, $3, 'synthetic', '0100', 'file', 'pending')`, [topup, x.user, `ref_${hex(12)}`]);
+  const before = await moneyState(a, x);
+  const watch = await open();
+  await b.query("BEGIN");
+  let committed = false;
+  try {
+    const t = await val<Json>(b, `SELECT public.approve_topup_atomic($1, NULL)`, [topup]);
+    if (t.success !== true) throw new Error(`fixture: approve_topup_atomic ${JSON.stringify(t)}`);
+    const pid = await pidOf(a);
+    let done = false;
+    const call = approveCall(a, x).finally(() => { done = true; });
+    call.catch(() => undefined);
+    const waited = await waitsOnAdvisory(watch, pid, () => done);
+    await b.query("COMMIT");
+    committed = true;
+    const r = await call;
+    inv("topup_race", waited, `the sample approval did not wait on the signup_ lock while a top-up was being approved: ${JSON.stringify(r)}`);
+    const after = JSON.parse(await moneyState(a, x)) as Json;
+    const ledgerBefore = (JSON.parse(before) as Json).ledger as Json[];
+    inv("topup_race", canon(r) === REFUSED && canon(after.mission) === canon((JSON.parse(before) as Json).mission) && after.jobs === 0
+      && (after.quotes as Json[]).length === 0 && (after.ledger as Json[]).length === ledgerBefore.length + 1
+      && (after.ledger as Json[]).every((l) => l.type !== "reserve"), `after the top-up committed: ${JSON.stringify(r)} ${JSON.stringify(after)}`);
+  } finally {
+    if (!committed) await b.query("ROLLBACK").catch(() => undefined);
+  }
+};
+
+/** The other order: the sample approval holds signup_<uid> first (open transaction), the top-up approval waits; then both succeed and the sample
+ * keeps its hold (it was approved while the user was still trial). */
+export const sampleTopupRaceReverse: Scenario = async ({ a, b, open }) => {
+  const x = await planReady(a);
+  const topup = `top_${hex(12)}`;
+  await a.query(`INSERT INTO public.topups (id, user_id, amount_egp, reference, sender_name, sender_phone, receipt_file_id, status)
+    VALUES ($1, $2, 100, $3, 'synthetic', '0100', 'file', 'pending')`, [topup, x.user, `ref_${hex(12)}`]);
+  const watch = await open();
+  await a.query("BEGIN");
+  let committed = false;
+  try {
+    const r = await approveCall(a, x);
+    const pid = await pidOf(b);
+    let done = false;
+    const t = val<Json>(b, `SELECT public.approve_topup_atomic($1, NULL)`, [topup]).finally(() => { done = true; });
+    t.catch(() => undefined);
+    const waited = await waitsOnAdvisory(watch, pid, () => done);
+    await a.query("COMMIT");
+    committed = true;
+    const tr = await t;
+    inv("race_reverse_order", waited && tr.success === true, `the top-up did not wait for the open sample approval: ${JSON.stringify(tr)}`);
+    inv("race_reverse_order", await isHeld(a, x, r), `the sample approved first must keep its hold: ${JSON.stringify(r)}`);
+  } finally {
+    if (!committed) await a.query("ROLLBACK").catch(() => undefined);
+  }
+};
+
+/** The merge re-applies the file after the CTO's manual apply: the body (md5 of prosrc) and the grants stay the same. */
+export const sampleTopupApplyTwice: Scenario = async ({ a }) => {
+  const state = () => val<string>(a, `SELECT md5(p.prosrc) || ' ' || has_function_privilege('anon', p.oid, 'EXECUTE') || ' '
+    || has_function_privilege('authenticated', p.oid, 'EXECUTE') || ' ' || has_function_privilege('service_role', p.oid, 'EXECUTE')
+    || ' ' || p.prosecdef FROM pg_proc p WHERE p.oid = 'public.accept_mission_quote_atomic(text,uuid,uuid,jsonb,timestamptz,text,text,jsonb,numeric,text[],timestamptz,integer)'::regprocedure`);
+  const before = await state();
+  await a.query(readFileSync(path.join(ROOT, SAMPLE_TOPUP_MIGRATION), "utf8"));
+  const after = await state();
+  inv("idempotent", before === after && / false false true false$/.test(after), `before ${before}, after ${after}`);
+};
+
+export const SAMPLE_AFTER_TOPUP: Record<string, Scenario> = {
+  sampleTrialApproves, sampleAfterTopup, sampleAfterApprovedTopup, sampleAfterTopupOtherUser, sampleUnpinnedPaying, sampleContinuationPaying,
+  sampleApprovedThenTopup, sampleTopupRace, sampleTopupRaceReverse, sampleTopupApplyTwice,
 };

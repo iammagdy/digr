@@ -30,11 +30,13 @@ const TRIAL_CAPS = "20261213110000_trial_caps.sql";
 const TRIAL_RELEASE_ADDON = "20261213110100_trial_release_addon.sql";
 const TRIAL_SAMPLE = "20261213120000_trial_sample.sql";
 const TRIAL_SAMPLE_HARDENING = "20261214100000_trial_sample_hardening.sql";
+const TRIAL_SAMPLE_AFTER_TOPUP = "20261214110000_trial_sample_after_topup.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
   filename === TRIAL_CAPS ? trialCapsShapeErrors(source).length > 0
     : filename === TRIAL_RELEASE_ADDON ? trialReleaseAddonShapeErrors(source).length > 0
     : filename === TRIAL_SAMPLE ? trialSampleShapeErrors(source).length > 0
     : filename === TRIAL_SAMPLE_HARDENING ? trialSampleHardeningShapeErrors(source).length > 0
+    : filename === TRIAL_SAMPLE_AFTER_TOPUP ? trialSampleAfterTopupShapeErrors(source).length > 0
     : filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
 /** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
 const retentionDryRunShapeErrors = (source: string): string[] => {
@@ -181,6 +183,52 @@ const trialSampleHardeningShapeErrors = (source: string): string[] => {
   let rest = s;
   for (const text of allowed) rest = rest.split(text).join("");
   if (namesTheMissionsTable(rest)) errors.push("names missions outside the allowed statements");
+  return errors;
+};
+
+/**
+ * D-0624 (PR-E): the sample_after_topup migration is the 20261121010000 approval file byte for byte (after its leading `--` header) plus
+ * ONE block right after the stale_plan check: a sample-pinned mission of a user who has topped up (a ledger 'topup' row or an approved
+ * topups row, as trial_account reads it) is refused under the per-user signup_ lock, before any money call. Nothing else may differ.
+ * Carve-out for this exact file name and this shape only.
+ */
+const TRIAL_TOPUP_BLOCK = [
+  "  -- D-0624 sample_after_topup: a trial sample is never held for a user who has topped up (\"paying\" exactly as trial_account",
+  "  -- reads it: a ledger 'topup' row or an approved topups row). The per-user lock (L0 step 1, the one approve_topup_atomic takes)",
+  "  -- orders this read against a top-up being approved now. A refusal writes nothing and moves no money.",
+  "  IF mission.plan -> 'price_pin' ->> 'kind' = 'sample' THEN",
+  "    PERFORM pg_advisory_xact_lock(hashtextextended('signup_' || p_user_id::text, 0));",
+  "    IF EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.user_id = p_user_id AND l.type = 'topup')",
+  "       OR EXISTS (SELECT 1 FROM public.topups t WHERE t.user_id = p_user_id AND t.status = 'approved') THEN",
+  "      RETURN jsonb_build_object('success', false, 'error', 'stale_plan', 'reason', 'sample_after_topup');",
+  "    END IF;",
+  "  END IF;",
+  "",
+].join("\n");
+const TRIAL_TOPUP_AFTER = "    RETURN jsonb_build_object('success', false, 'error', 'stale_plan');\n  END IF;\n";
+const trialSampleAfterTopupShapeErrors = (source: string): string[] => {
+  const original = readFileSync(path.join(MIGRATIONS, ATOMIC_MISSION_APPROVAL), "utf8");
+  const errors: string[] = [];
+  const lines = source.split("\n");
+  let head = 0;
+  while (head < lines.length && lines[head].startsWith("--")) head += 1;
+  const body = lines.slice(head).join("\n");
+  const blocks = body.split(TRIAL_TOPUP_BLOCK).length - 1;
+  if (blocks !== 1) errors.push(`the sample_after_topup block is there ${blocks} times, not once`);
+  if (body.split(TRIAL_TOPUP_AFTER + TRIAL_TOPUP_BLOCK).length - 1 !== 1) errors.push("the block is not right after the stale_plan check");
+  if (body.replace(TRIAL_TOPUP_BLOCK, () => "") !== original) errors.push("without the block it is not the 20261121010000 file byte for byte");
+  // (iii) named for a clear error; each already follows from the byte-equality above
+  const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
+  const named: Array<[string, RegExp]> = [
+    ["DDL", /\b(?:CREATE|ALTER|DROP)\s+(?:(?:OR REPLACE|UNIQUE|TEMP(?:ORARY)?|UNLOGGED|CONSTRAINT)\s+)*(?:TABLE|INDEX|TRIGGER|POLICY|RULE|VIEW|SEQUENCE)\b/gi],
+    ["a function definition", /\bCREATE\s+(?:OR REPLACE\s+)?FUNCTION\b/gi],
+    ["a write", /\b(?:UPDATE|INSERT\s+INTO|DELETE|TRUNCATE|MERGE)\b/gi],
+    ["SECURITY DEFINER", /\bSECURITY\s+DEFINER\b/gi],
+    ["a GRANT to PUBLIC, anon or authenticated", /\bGRANT\b[^;]*\bTO\b[^;]*\b(?:PUBLIC|anon|authenticated)\b/gi],
+  ];
+  for (const [name, re] of named) {
+    if ((strip(source).match(re) ?? []).length !== (strip(original).match(re) ?? []).length) errors.push(`${name} differs from 20261121010000`);
+  }
   return errors;
 };
 
@@ -435,6 +483,41 @@ describe("the migration file", () => {
       expect(trialSampleHardeningShapeErrors(bad), name).not.toEqual([]);
       expect(violatesLaterMigrationGuard(TRIAL_SAMPLE_HARDENING, bad), name).toBe(true);
     }
+  });
+  it("D-0624 permits the sample_after_topup migration by its exact name only: the approval file plus one guard block", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_SAMPLE_AFTER_TOPUP), "utf8");
+    expect(namesTheMissionsTable(source)).toBe(true);
+    expect(trialSampleAfterTopupShapeErrors(source)).toEqual([]);
+    expect(violatesLaterMigrationGuard(TRIAL_SAMPLE_AFTER_TOPUP, source)).toBe(false);
+    expect(violatesLaterMigrationGuard("20261214110001_trial_sample_after_topup.sql", source)).toBe(true);
+    expect(violatesLaterMigrationGuard(TRIAL_SAMPLE_HARDENING, source)).toBe(true);
+  });
+  it("D-0624 the sample_after_topup shape check bites: each mutated copy is refused, by the shape check and by the guard", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_SAMPLE_AFTER_TOPUP), "utf8");
+    const once = (from: string, to: string) => { expect(source.split(from).length - 1, from).toBe(1); return source.replace(from, () => to); };
+    const quote = "    created := public.create_quote_atomic(\n";
+    const mutants: Array<[string, string]> = [
+      ["block removed", once(TRIAL_TOPUP_BLOCK, "")],
+      ["block twice", once(TRIAL_TOPUP_BLOCK, TRIAL_TOPUP_BLOCK + TRIAL_TOPUP_BLOCK)],
+      ["block moved after create_quote_atomic", once(quote, TRIAL_TOPUP_BLOCK + quote).replace(TRIAL_TOPUP_BLOCK, () => "")],
+      ["lock line removed", once("    PERFORM pg_advisory_xact_lock(hashtextextended('signup_' || p_user_id::text, 0));\n", "")],
+      ["ledger type changed", once("l.type = 'topup')", "l.type = 'grant')")],
+      ["ledger user predicate removed", once("WHERE l.user_id = p_user_id AND l.type", "WHERE l.type")],
+      ["topups parity branch removed", once("\n       OR EXISTS (SELECT 1 FROM public.topups t WHERE t.user_id = p_user_id AND t.status = 'approved')", "")],
+      ["sample scope widened", once("->> 'kind' = 'sample' THEN", "->> 'kind' IS NOT NULL THEN")],
+      ["another error code", once("'error', 'stale_plan', 'reason', 'sample_after_topup'", "'error', 'sample_after_topup'")],
+      ["SECURITY DEFINER", once("SECURITY INVOKER\n", "SECURITY DEFINER\n")],
+      ["GRANT to authenticated", `${source}\nGRANT EXECUTE ON FUNCTION public.accept_mission_quote_atomic(text, uuid, uuid, jsonb, timestamptz, text, text, jsonb, numeric, text[], timestamptz, integer) TO authenticated;`],
+      ["an extra UPDATE of missions", once("    PERFORM pg_advisory_xact_lock(", "    UPDATE public.missions SET updated_at = now() WHERE id = p_mission_id;\n    PERFORM pg_advisory_xact_lock(")],
+      ["a header line that is code", `CREATE TABLE public.trial_x (id int);\n${source}`],
+    ];
+    for (const [name, bad] of mutants) {
+      expect(bad, name).not.toBe(source);
+      expect(trialSampleAfterTopupShapeErrors(bad), name).not.toEqual([]);
+      expect(violatesLaterMigrationGuard(TRIAL_SAMPLE_AFTER_TOPUP, bad), name).toBe(true);
+    }
+    // the same body under any other name is still refused by D-0098
+    expect(violatesLaterMigrationGuard("20261214110000_accept_mission_quote_atomic.sql", source)).toBe(true);
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {
     const wrapper = readFileSync(path.join(MIGRATIONS, ATOMIC_MISSION_APPROVAL), "utf8");
