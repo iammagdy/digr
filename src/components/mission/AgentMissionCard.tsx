@@ -35,6 +35,7 @@ import { liveSnippetsOf } from "@/lib/agentMission/stage2/liveSheetView";
 import { liveProgressOf, phoneCollectLine } from "@/lib/agentMission/stage2/singleCounter";
 import { counterAr } from "@/lib/agentMission/stage2/counterWording";
 import { foldDigits } from "@/lib/arabicNormalize";
+import { TRIAL_SAMPLE_PROOF_MISSING_AR } from "@/lib/trialText";
 
 /**
  * THE MISSION CARD of the chat: what the agent will deliver, in plain Arabic and in one place. It draws ONE answer of /api/missions/<id> (the customer's own mission): a summary sentence, the
@@ -53,7 +54,26 @@ export type ApprovalCardView = CustomerMissionView & {
 const sameApprovalVersion = (a: ApprovalVersion | undefined, b: ApprovalVersion | undefined) =>
   a?.updatedAt === b?.updatedAt && a?.planHash === b?.planHash;
 
-interface MissionAnswer { success: boolean; isGuest?: boolean; status?: string; requestText?: string; view?: ApprovalCardView; error?: string; methodology?: MethodologyOfferInfo; /** STAGE 2 S4: present only when DIGER_STAGE2_ASK_CARD is on for the viewer and the plan waits for approval. */ askCard?: AskCardView; /** STAGE 2 S10: present only when DIGER_STAGE2_LIVE_SHEET is on for the viewer. */ liveSheet?: true }
+/**
+ * DT-20261213-trial-points C5: the trial sample on the card. The offer of a sample names the full plan's price P and «بحد أقصى» the rest; a delivered sample whose proof is
+ * complete (the server's status, read by SQL) shows ONE button that asks for the rest (`continue_sample`; nothing is held until the customer approves the new card).
+ * An incomplete status never shows the button: a missing proof says TRIAL_SAMPLE_PROOF_MISSING_AR, nothing left says so. The same shape as the route's `sampleContinuation`
+ * (src/lib/agentMission/sampleContinuation.ts, a server module this client file does not import).
+ */
+export type CardSampleContinuation =
+  | { complete: true; rows: number; remainderPoints: number; priorRows: number; priorCharged: number; unitPoints: number; fullPricePoints: number; toppedUp: boolean }
+  | { complete: false; reason: "sample_proof_missing" | "nothing_left" };
+export const SAMPLE_OFFER_AR = (fullRows: number, fullPricePoints: number, restUpToPoints: number) =>
+  `سعر الخطة كاملة (${formatAr(fullRows)} نتيجة) ${pointsAr(fullPricePoints)}. بعد العيّنة يمكنك استكمال الباقي بحد أقصى ${pointsAr(restUpToPoints)}، ولن يُخصم شيء منه قبل موافقتك.`;
+export const SAMPLE_REST_AR = (rows: number, remainderPoints: number) =>
+  `بقي ${formatAr(rows)} نتيجة من الخطة الكاملة، واستكمالها بحد أقصى ${pointsAr(remainderPoints)}. لن يُخصم شيء قبل موافقتك على الخطة الجديدة.`;
+export const SAMPLE_CONTINUE_BUTTON_AR = "استكمل باقي النتائج";
+/** line 4 of PR-C/C5/COPY-C4.md (= CONTINUE_NO_TOPUP_AR, pinned equal in the card test): the rest needs a top-up after the sample */
+export const SAMPLE_NEEDS_TOPUP_AR = "اشحن رصيدك أولًا لاستكمال باقي النتائج، ولم يُخصم شيء منك حتى الآن.";
+/** line 5 of PR-C/C5/COPY-C4.md (= CONTINUE_NOTHING_LEFT_AR, pinned equal in the card test) */
+export const SAMPLE_NOTHING_LEFT_AR = "شملت العيّنة جميع النتائج المتاحة بالفعل، ولا يوجد باقٍ لاستكماله. لم يُخصم منك شيء إضافي.";
+
+interface MissionAnswer { /** C5: the delivered sample's continuation status (present only for the owner of a completed sample). */ sampleContinuation?: CardSampleContinuation; success: boolean; isGuest?: boolean; status?: string; requestText?: string; view?: ApprovalCardView; error?: string; methodology?: MethodologyOfferInfo; /** STAGE 2 S4: present only when DIGER_STAGE2_ASK_CARD is on for the viewer and the plan waits for approval. */ askCard?: AskCardView; /** STAGE 2 S10: present only when DIGER_STAGE2_LIVE_SHEET is on for the viewer. */ liveSheet?: true }
 
 /**
  * NOV 6 2026 CAMPAIGN (X, msn_d31f37958788a24ec46d): a step the customer asked for that the plan cannot carry is a SCOPE DECISION, not a footnote. The approve button names it («اعتمد بدون هذه الخطوة»), next to «عدّل الطلب»;
@@ -200,10 +220,11 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
     } catch { return null; }
   }, [missionId]);
 
-  async function act(action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits, versionOverride?: ApprovalVersion) {
+  async function act(action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller" | "continue_sample", text?: string, edits?: PlanEdits, versionOverride?: ApprovalVersion) {
     if (busy || acting.current || (action === "approve" && approvalDisabled)
       || (action === "edit_plan" && editingBlocked)
-      || (action === "smaller" && (editingBlocked || !affordability?.offer))) return;
+      || (action === "smaller" && (editingBlocked || !affordability?.offer))
+      || (action === "continue_sample" && !(answer?.sampleContinuation?.complete === true && answer.sampleContinuation.toppedUp))) return;
     const approvalVersion = action === "edit_plan" && versionOverride ? versionOverride : currentVersion;
     const offer = affordability?.offer;
     acting.current = true;
@@ -377,7 +398,7 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
     : undefined;
   // DT-20261205-planning-resilience D: a live card that has had no good read for READ_SILENCE_MS says so (it clears at the first good read); an ended card never does
   const connectionLostAr = live && !ended && nowMs > 0 && readWatch.current.silent(nowMs) ? READ_SILENCE_AR : null;
-  return <>{<AgentMissionCardBody connectionLostAr={connectionLostAr} onPreviewPaid={previewPaid} view={v} isGuest={Boolean(answer?.isGuest)} busy={busy} approvalDisabled={approvalDisabled} pendingAction={pendingAction} pendingText={pendingText} quietSinceMs={quietSinceMs} nowMs={nowMs} approved={approvedHere} error={error} reply={reply} onReply={setReply} onAct={act} onDownload={download} authoritative affordabilityBlocked={refreshPending || editingBlocked} proofPending={proofPending} editing={editing} onEditing={setEditing} methodology={answer?.methodology ?? null} onSettled={onSettled} askCard={stage2 ? answer?.askCard ?? null : null} onAskEdit={askEdit} askError={askError} live={showLive ? cardLive : null} onFreeShortRetry={freeShortPrefill} onRetry={typeof answer?.requestText === "string" && answer.requestText.trim() ? () => onEdit?.(answer.requestText as string) : undefined} />}{showLive ? (
+  return <>{<AgentMissionCardBody connectionLostAr={connectionLostAr} onPreviewPaid={previewPaid} view={v} isGuest={Boolean(answer?.isGuest)} busy={busy} approvalDisabled={approvalDisabled} pendingAction={pendingAction} pendingText={pendingText} quietSinceMs={quietSinceMs} nowMs={nowMs} approved={approvedHere} error={error} reply={reply} onReply={setReply} onAct={act} onDownload={download} authoritative affordabilityBlocked={refreshPending || editingBlocked} proofPending={proofPending} editing={editing} onEditing={setEditing} methodology={answer?.methodology ?? null} sampleContinuation={answer?.sampleContinuation ?? null} onSettled={onSettled} askCard={stage2 ? answer?.askCard ?? null : null} onAskEdit={askEdit} askError={askError} live={showLive ? cardLive : null} onFreeShortRetry={freeShortPrefill} onRetry={typeof answer?.requestText === "string" && answer.requestText.trim() ? () => onEdit?.(answer.requestText as string) : undefined} />}{showLive ? (
     liveHost ? (
       <LiveSheetHostBridge missionId={missionId} missionLive={!ended} onData={setLiveData} rowsHint={v.savedSoFar} excelName={v.files.find((f) => f.kind === "xlsx")?.name ?? null} onDownload={download} />
     ) : (
@@ -391,7 +412,7 @@ export default function AgentMissionCard({ missionId, onEdit, onApproved, onSett
 }
 
 /** The card itself, drawn from one view: pure (no network), so it renders the same on the server and in the tests. */
-export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalDisabled = false, pendingAction = null, pendingText = null, quietSinceMs = null, nowMs = 0, connectionLostAr = null, approved = false, error = null, reply = "", onReply = () => undefined, onAct = () => undefined, onDownload = () => undefined, balancePoints = null, editing = false, onEditing = () => undefined, methodology = null, onSettled, askCard = null, onAskEdit = () => undefined, askError = null, live = null, onRetry, onFreeShortRetry, authoritative = false, affordabilityBlocked = false, proofPending = false, onPreviewPaid }: { /** C2: the server's dry run of one stage's paid sources choice, for the plan editor. */ onPreviewPaid?: (stageKey: string) => Promise<PaidSourcesPreview | null>; /** The customer asks to start again from the same words (the failed, partial and cancelled cards). */ onRetry?: () => void; /** C3: prefill a new draft for the remaining items with paid sources requested. */ onFreeShortRetry?: () => void; /** STAGE 2 F-2: the live sheet's last data while it is shown (null: flag off, nothing yet, or finished); with a known promised total the phone shows the live counter as THE progress. */ live?: LiveData | null; /** STAGE 2 S4: the «فهمنا طلبك» card (only when the server sent it). */ askCard?: AskCardView | null; onAskEdit?: (edit: AskEdit) => void; askError?: string | null; view: ApprovalCardView; isGuest: boolean; authoritative?: boolean; affordabilityBlocked?: boolean; proofPending?: boolean; busy?: boolean; approvalDisabled?: boolean; pendingAction?: string | null; /** ROUND 26 (item 2): the choice on its way (its own label). */ pendingText?: string | null; /** ROUND 26 (item 2): when the card last saw a change, and the clock now (the holding line). */ quietSinceMs?: number | null; nowMs?: number; /** DT-20261205-planning-resilience D: the honest line when the card has had no good read for a while (null: none). */ connectionLostAr?: string | null; approved?: boolean; error?: string | null; reply?: string; onReply?: (text: string) => void; onAct?: (action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller", text?: string, edits?: PlanEdits, approvalVersion?: ApprovalVersion) => void; onDownload?: (name: string) => void; /** The customer's balance in points (null: not known, never zero). */ balancePoints?: number | null; editing?: boolean; onEditing?: (open: boolean) => void; /** ROUND 21: the methodology offer of a delivered compiled mission (the same offer the chat's chooser draws). */ methodology?: MethodologyOfferInfo | null; onSettled?: () => void }) {
+export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalDisabled = false, pendingAction = null, pendingText = null, quietSinceMs = null, nowMs = 0, connectionLostAr = null, approved = false, error = null, reply = "", onReply = () => undefined, onAct = () => undefined, onDownload = () => undefined, balancePoints = null, editing = false, onEditing = () => undefined, methodology = null, sampleContinuation = null, onSettled, askCard = null, onAskEdit = () => undefined, askError = null, live = null, onRetry, onFreeShortRetry, authoritative = false, affordabilityBlocked = false, proofPending = false, onPreviewPaid }: { /** C2: the server's dry run of one stage's paid sources choice, for the plan editor. */ onPreviewPaid?: (stageKey: string) => Promise<PaidSourcesPreview | null>; /** The customer asks to start again from the same words (the failed, partial and cancelled cards). */ onRetry?: () => void; /** C3: prefill a new draft for the remaining items with paid sources requested. */ onFreeShortRetry?: () => void; /** STAGE 2 F-2: the live sheet's last data while it is shown (null: flag off, nothing yet, or finished); with a known promised total the phone shows the live counter as THE progress. */ live?: LiveData | null; /** STAGE 2 S4: the «فهمنا طلبك» card (only when the server sent it). */ askCard?: AskCardView | null; onAskEdit?: (edit: AskEdit) => void; askError?: string | null; view: ApprovalCardView; isGuest: boolean; authoritative?: boolean; affordabilityBlocked?: boolean; proofPending?: boolean; busy?: boolean; approvalDisabled?: boolean; pendingAction?: string | null; /** ROUND 26 (item 2): the choice on its way (its own label). */ pendingText?: string | null; /** ROUND 26 (item 2): when the card last saw a change, and the clock now (the holding line). */ quietSinceMs?: number | null; nowMs?: number; /** DT-20261205-planning-resilience D: the honest line when the card has had no good read for a while (null: none). */ connectionLostAr?: string | null; approved?: boolean; error?: string | null; reply?: string; onReply?: (text: string) => void; onAct?: (action: "approve" | "cancel" | "edit" | "retype" | "edit_plan" | "answer" | "smaller" | "continue_sample", text?: string, edits?: PlanEdits, approvalVersion?: ApprovalVersion) => void; onDownload?: (name: string) => void; /** The customer's balance in points (null: not known, never zero). */ balancePoints?: number | null; editing?: boolean; onEditing?: (open: boolean) => void; /** ROUND 21: the methodology offer of a delivered compiled mission (the same offer the chat's chooser draws). */ methodology?: MethodologyOfferInfo | null; /** C5: the delivered sample's continuation status (null: not a sample, or not read). */ sampleContinuation?: CardSampleContinuation | null; onSettled?: () => void }) {
   // the close-page sentence belongs to the status block of the card (on the page, from the moment of approval): the details list below does not say it a second time
   const panelContent = { title: "خطة المهمة", steps: v.steps, currentLineAr: v.currentLineAr, delayAr: v.delayAr, remainingAr: v.remainingAr, closePageAr: null, startedAt: v.startedAt ?? undefined, live: v.live };
   // STAGE 2 F-2: the progress the live counter shows (null: nothing to follow, the card is today's), and the card's own bar (its basis: the delivering stages' rows)
@@ -541,6 +562,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
                 <p data-testid="agent-smaller-line">{affordability?.limitedBy === "wallet"
                   ? `أقصى عدد يناسب رصيدك حاليًا: ${offer.countAr}. الحجز المؤقت لهذه النسخة ${pointsAr(offer.reservePoints)}.`
                   : `أقصى عدد يناسب حد الحجز لهذه المهمة: ${offer.countAr}. الحجز المؤقت لهذه النسخة ${pointsAr(offer.reservePoints)}.`}</p>
+                {offer.sample ? <p data-testid="agent-sample-offer">{SAMPLE_OFFER_AR(offer.sample.fullRows, offer.sample.fullPricePoints, offer.sample.restUpToPoints)}</p> : null}
                 <button className={BTN_PRIMARY} type="button" disabled={busy || affordabilityBlocked} onClick={() => onAct("smaller")} data-testid="agent-smaller">جهّز هذه النسخة</button>
                 {affordability?.limitedBy === "wallet" ? <a href="/dashboard/topup">اشحن رصيدك</a> : null}
               </> : <p>لا توجد نسخة محسوبة تناسب الحد المتاح لهذه الخطة. عدّل الطلب لنحسب الحجز من جديد.</p>}
@@ -721,6 +743,17 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
             <a href="/dashboard/requests" className="inline-flex min-h-11 items-center text-[13.5px] font-semibold text-ac underline underline-offset-4">افتح طلباتي</a>
           </div>
           {v.files.some((f) => f.kind === "csv") ? <p className="m-0 basis-full text-[12px] leading-[1.7] text-mut" data-testid="agent-csv-note">{CSV_PACKAGING_NOTE_AR}</p> : null}
+        </div>
+      ) : null}
+      {finished && !isGuest && sampleContinuation ? (
+        <div className="flex flex-col gap-2 rounded-[14px] border border-ln2 bg-sf2 px-3 py-2.5 sm:items-start" role="status" data-testid="agent-sample-continue">
+          {sampleContinuation.complete ? <>
+            <p className="m-0 text-[13.5px] leading-[1.9] text-ink" data-testid="agent-sample-rest">{SAMPLE_REST_AR(sampleContinuation.rows, sampleContinuation.remainderPoints)}</p>
+            {sampleContinuation.toppedUp
+              ? <button className={`${BTN_PRIMARY} w-full sm:w-auto`} type="button" disabled={busy} onClick={() => onAct("continue_sample")} data-testid="agent-sample-continue-button">{pendingAction === "continue_sample" ? "جارٍ التجهيز…" : SAMPLE_CONTINUE_BUTTON_AR}</button>
+              : <><p className="m-0 text-[13px] leading-[1.9] text-ink2" data-testid="agent-sample-topup-line">{SAMPLE_NEEDS_TOPUP_AR}</p>
+                <a className={`${BTN_PRIMARY} inline-flex w-full items-center justify-center no-underline sm:w-auto`} href="/dashboard/topup" data-testid="agent-sample-topup">اشحن رصيدك</a></>}
+          </> : <p className="m-0 text-[13.5px] leading-[1.9] text-ink" data-testid="agent-sample-closed">{sampleContinuation.reason === "nothing_left" ? SAMPLE_NOTHING_LEFT_AR : TRIAL_SAMPLE_PROOF_MISSING_AR}</p>}
         </div>
       ) : null}
       {finished && methodology ? <MethodologyOffer jobId={methodology.jobId} titleAr={methodology.titleAr} purchased={methodology.purchased} onCharged={onSettled} /> : null}

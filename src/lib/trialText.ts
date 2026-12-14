@@ -15,4 +15,4 @@ export function trialRefusalTextAr(reason: string): string {
 }
 
 /** PR-B7 (PLAN §B7, used by C5): the delivered sample rows could not be proved, so the rest of this plan does not run; nothing charged. */
-export const TRIAL_SAMPLE_PROOF_MISSING_AR = "مقدرناش نأكد صفوف العيّنة اللي اتسلّمت، فمش هنكمّل الباقي على الخطة دي ومتخصمش منك حاجة. ابدأ طلب جديد وهنحسبه من الأول.";
+export const TRIAL_SAMPLE_PROOF_MISSING_AR = "تعذّر التحقق من محتوى العيّنة المُسلَّمة، لذا لن نستكمل الباقي على هذه الخطة. لم يُخصم شيء من رصيدك، ويمكنك بدء طلب جديد.";
