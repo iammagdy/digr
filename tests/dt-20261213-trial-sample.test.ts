@@ -15,6 +15,9 @@ import { repriceStoredPlan } from "../src/lib/agentMission/lifecycle";
 import { affordableVersionOf, publicPlanOf, sampleVersionOf } from "../src/lib/agentMission/overLimit";
 import { answerForCustomer, approveForCustomer, editPlanForCustomer, loadCustomerMission, previewPlanEditForCustomer, smallerVersionForCustomer } from "../src/lib/agentMission/customerActions";
 import { askEditForCustomer } from "../src/lib/agentMission/stage2/askEditAction";
+import { CONTINUATION_CARD_AR, CONTINUATION_FIXED_AR, CONTINUE_NOTHING_LEFT_AR, CONTINUE_NOT_ELIGIBLE_AR, CONTINUE_NO_TOPUP_AR, CONTINUE_SIGN_IN_AR, CONTINUE_UNAVAILABLE_AR, SAMPLE_REQUOTED_AR } from "../src/lib/agentMission/sampleContinuation";
+import { checkCustomerText } from "../src/lib/agentMission/text";
+import { readFileSync } from "node:fs";
 import { USER_ID } from "./helpers/agentHarness";
 import { fakeMoneyClient, withAtomicMissionApproval } from "./helpers/agentMoney";
 import { createMemoryDb } from "./helpers/memoryDb";
@@ -274,12 +277,14 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
     w.trialCalls.length = 0;
     return { w, pinned };
   };
-  const changed = "تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث.";
+  // C5: the final copy (PR-C/C5/COPY-C4.md): line 9 after a requote, line 8 on a continuation
+  const requoted = "حدّثنا الخطة بسعرها الكامل، ولم يُحجز أو يُخصم شيء من رصيدك. راجع الخطة المحدّثة قبل الموافقة.";
+  const fixed = "خطة الاستكمال مرتبطة بالعيّنة السابقة ولا يمكن تعديلها، ولم يُخصم شيء من رصيدك. يمكنك اعتمادها كما هي أو بدء طلب جديد.";
 
   it("topped up before approval: 409, the card is today's full card (no pin, F rows, today's unit), one plan event, 0 money calls [paying_not_sample]", async () => {
     const { w } = await pinnedSample("paying");
     const full = repriceStoredPlan(singleRoot());
-    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: changed });
+    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: requoted });
     const plan = w.row().plan as PricedPlan;
     expect("price_pin" in plan).toBe(false);
     expect(plan.stages[0].planned_rows).toBe(200);
@@ -295,7 +300,7 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
 
   it.each(["shadow", "account_error", "limits_error", "throws", "sync_throws"] as const)("standing %s at approval (not an enforce trial, or unknown): re-quoted, never sample terms [paying_not_sample]", async (standing) => {
     const { w } = await pinnedSample(standing);
-    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: changed });
+    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: requoted });
     expect("price_pin" in w.row().plan).toBe(false);
     expect(w.row().plan.stages[0].planned_rows).toBe(200);
     expect(w.money.calls).toEqual([]);
@@ -304,7 +309,7 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
   it("the full count cannot be restored (no valid pin, or the edit path refuses): the card keeps its N rows without the pin, today's unit for N [paying_not_sample]", async () => {
     const { w, pinned } = await pinnedSample("paying");
     w.row().plan = { ...pinned, price_pin: { ...pinned.price_pin, full_rows: 1_000_000 } };
-    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: changed });
+    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: requoted });
     const plan = w.row().plan as PricedPlan;
     const today = repriceStoredPlan(stripPin(pinned));
     expect("price_pin" in plan).toBe(false);
@@ -334,7 +339,7 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
     }
   });
 
-  it("ask_edit and answer on a continuation: 409 with the «changed» text before any write; no row change, no event, no re-queue [continuation_refused]", async () => {
+  it("ask_edit and answer on a continuation: 409 with the «fixed» text (C5 line 8) before any write; no row change, no event, no re-queue [continuation_refused]", async () => {
     const full = repriceStoredPlan(singleRoot());
     const marker = { of: "msn_src", rows: 50, unit_points: full.unitPricePoints, full_price_points: full.maxChargePoints, prior_rows: 150, prior_charged: 600, remainder_points: full.maxChargePoints - 600, proof_sha: "c".repeat(64) };
     const cont = { ...priced([stage("places", null, 50, 0.0195)]), sampleContinuation: marker, price_pin: { kind: "continuation" as const, ...marker } } as PricedPlan;
@@ -345,8 +350,8 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
       const storage = vi.fn(() => { throw new Error("storage must not be touched"); });
       w.client.storage = { from: storage };
       const before = JSON.stringify(w.db.rows("missions"));
-      expect(await askEditForCustomer(w.client, { id: MISSION, userId: USER_ID, edit: { field: "count", value: 10 } })).toMatchObject({ ok: false, status: 409, error: changed });
-      expect(await answerForCustomer(w.client, { id: MISSION, userId: USER_ID, text: "نعم" })).toMatchObject({ ok: false, status: 409, error: changed });
+      expect(await askEditForCustomer(w.client, { id: MISSION, userId: USER_ID, edit: { field: "count", value: 10 } })).toMatchObject({ ok: false, status: 409, error: fixed });
+      expect(await answerForCustomer(w.client, { id: MISSION, userId: USER_ID, text: "نعم" })).toMatchObject({ ok: false, status: 409, error: fixed });
       expect(JSON.stringify(w.db.rows("missions"))).toBe(before);
       expect(w.db.rows("mission_events") ?? []).toEqual([]);
       expect(storage).not.toHaveBeenCalled();
@@ -354,7 +359,7 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
     }
   });
 
-  it("edit, preview and smaller on a continuation: 409 with the «changed» text before any write [continuation_refused]", async () => {
+  it("edit, preview and smaller on a continuation: 409 with the «fixed» text (C5 line 8) before any write [continuation_refused]", async () => {
     const full = repriceStoredPlan(singleRoot());
     const marker = { of: "msn_src", rows: 50, unit_points: full.unitPricePoints, full_price_points: full.maxChargePoints, prior_rows: 150, prior_charged: 600, remainder_points: full.maxChargePoints - 600, proof_sha: "b".repeat(64) };
     const base = priced([stage("places", null, 50, 0.0195)]);
@@ -362,14 +367,46 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
     cont.price = repriceStoredPlan(cont);
     const w = world(cont, 10, "enforce");
     const before = JSON.stringify(w.db.rows("missions"));
-    const changed = "تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث.";
-    expect(await editPlanForCustomer(w.client, { id: MISSION, userId: USER_ID, edits: { count: 10 } })).toMatchObject({ ok: false, status: 409, error: changed });
-    expect(await previewPlanEditForCustomer(w.client, { id: MISSION, userId: USER_ID, edits: { count: 10 } })).toMatchObject({ ok: false, status: 409, error: changed });
+    expect(await editPlanForCustomer(w.client, { id: MISSION, userId: USER_ID, edits: { count: 10 } })).toMatchObject({ ok: false, status: 409, error: fixed });
+    expect(await previewPlanEditForCustomer(w.client, { id: MISSION, userId: USER_ID, edits: { count: 10 } })).toMatchObject({ ok: false, status: 409, error: fixed });
     const v = await view(w);
     expect(v.affordability.offer).toBeUndefined();
-    expect(await smallerVersionForCustomer(w.client, { id: MISSION, userId: USER_ID, approvalVersion: versionOf(v), offer: { kind: "count", count: 1, reservePoints: 1 } })).toMatchObject({ ok: false, status: 409, error: changed });
+    expect(await smallerVersionForCustomer(w.client, { id: MISSION, userId: USER_ID, approvalVersion: versionOf(v), offer: { kind: "count", count: 1, reservePoints: 1 } })).toMatchObject({ ok: false, status: 409, error: fixed });
     expect(JSON.stringify(w.db.rows("missions"))).toBe(before);
     expect(w.db.rows("mission_events") ?? []).toEqual([]);
     expect(w.money.calls).toEqual([]);
+  });
+});
+
+describe("C5 the final customer copy (PR-C/C5/COPY-C4.md: the Designer's lines 1, 3-8 and the CTO's line 9, verbatim; line 2 is the worker's, in C5b)", () => {
+  const LINES: Array<[string, string, string]> = [
+    ["1 CONTINUATION_CARD_AR", CONTINUATION_CARD_AR, "نُجهّز لك الآن باقي النتائج بعد العيّنة، وسيظهر لك السعر كاملًا قبل أي خصم من رصيدك."],
+    ["3 CONTINUE_UNAVAILABLE_AR", CONTINUE_UNAVAILABLE_AR, "تعذّر استكمال باقي النتائج حاليًا، ولم يُخصم شيء من رصيدك. يُرجى المحاولة مرة أخرى بعد قليل."],
+    ["4 CONTINUE_NO_TOPUP_AR", CONTINUE_NO_TOPUP_AR, "اشحن رصيدك أولًا لاستكمال باقي النتائج، ولم يُخصم شيء منك حتى الآن."],
+    ["5 CONTINUE_NOTHING_LEFT_AR", CONTINUE_NOTHING_LEFT_AR, "شملت العيّنة جميع النتائج المتاحة بالفعل، ولا يوجد باقٍ لاستكماله. لم يُخصم منك شيء إضافي."],
+    ["6 CONTINUE_NOT_ELIGIBLE_AR", CONTINUE_NOT_ELIGIBLE_AR, "هذه المهمة غير متاحة للاستكمال الآن، ولم يُخصم منك شيء إضافي. يمكنك بدء طلب جديد عند الحاجة."],
+    ["7 CONTINUE_SIGN_IN_AR", CONTINUE_SIGN_IN_AR, "سجّل الدخول أولًا لاستكمال باقي النتائج، ولم يُخصم شيء من رصيدك."],
+    ["8 CONTINUATION_FIXED_AR", CONTINUATION_FIXED_AR, "خطة الاستكمال مرتبطة بالعيّنة السابقة ولا يمكن تعديلها، ولم يُخصم شيء من رصيدك. يمكنك اعتمادها كما هي أو بدء طلب جديد."],
+    ["9 SAMPLE_REQUOTED_AR", SAMPLE_REQUOTED_AR, "حدّثنا الخطة بسعرها الكامل، ولم يُحجز أو يُخصم شيء من رصيدك. راجع الخطة المحدّثة قبل الموافقة."],
+  ];
+  it.each(LINES)("line %s is the approved text and passes checkCustomerText [final_copy]", (_name, actual, expected) => {
+    expect(actual).toBe(expected);
+    expect(checkCustomerText(actual).issues).toEqual([]);
+  });
+  it("the route answers a guest with line 7, and no draft text is left in the changed files [final_copy]", () => {
+    const route = readFileSync("src/app/api/missions/[id]/route.ts", "utf8");
+    expect(route).toContain("error: CONTINUE_SIGN_IN_AR }");
+    const DRAFTS = ["سجّل الدخول علشان تكمّل", "مقدرناش نكمّل دلوقتي", "اشحن رصيدك الأول علشان", "العيّنة جابت كل", "المهمة دي مينفعش", "بنجهّز لك باقي الخطة"];
+    for (const f of ["src/app/api/missions/[id]/route.ts", "src/lib/agentMission/sampleContinuation.ts", "src/lib/agentMission/customerActions.ts", "src/lib/agentMission/stage2/askEditAction.ts"]) {
+      const src = readFileSync(f, "utf8");
+      for (const d of DRAFTS) expect(src, `${f}: ${d}`).not.toContain(d);
+    }
+  });
+  it("ordinary missions keep today's «changed» sentence: only the 4 continuation refusals and the requote changed [ordinary_copy_kept]", () => {
+    const src = readFileSync("src/lib/agentMission/customerActions.ts", "utf8");
+    expect(src).toContain('plan_changed: "تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث.",');
+    expect(src.split("bad(409, CONTINUATION_FIXED_AR)").length - 1).toBe(4);
+    expect(src.split("bad(409, SAMPLE_REQUOTED_AR)").length - 1).toBe(1);
+    expect(src.split("bad(409, APPROVE_MESSAGES.plan_changed)").length - 1).toBe(3);
   });
 });

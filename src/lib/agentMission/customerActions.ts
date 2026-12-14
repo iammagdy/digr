@@ -25,6 +25,7 @@ import { listOpenMissions, openLimitMessageAr, type OpenMissionView } from "./op
 import { excelFromCsv } from "../server/excelFromCsv";
 import { csvExportFromWorkbook, METHODOLOGY_FILE_NAME, packageCsvExport } from "../server/csvFromExcel";
 import { ADDON_MARKER_COLUMN, hasAddonMarker, withoutAddonRows } from "./addonMarker";
+import { CONTINUATION_FIXED_AR, SAMPLE_REQUOTED_AR } from "./sampleContinuation";
 import { isSplitBasket } from "./basketShape";
 import { sealCardParity } from "./cardParity";
 import { editSummaryAr } from "./editNote";
@@ -504,7 +505,7 @@ export async function editPlanForCustomer(client: any, input: { id: string; user
   if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
   // C2 gap 4: a sample continuation's plan is fixed by the SQL marker (the trigger refuses any change): refused before anything is written
-  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, APPROVE_MESSAGES.plan_changed);
+  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, CONTINUATION_FIXED_AR);
   const version = approvalVersionOf(mission);
   if (input.requireApprovalVersion && !matchesApprovalVersion(input.approvalVersion, version)) return staleApproval();
   const plan = mission.plan as PricedPlan;
@@ -541,7 +542,7 @@ export async function previewPlanEditForCustomer(client: any, input: { id: strin
   if (!mission || mission.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
   if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
-  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, APPROVE_MESSAGES.plan_changed);
+  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, CONTINUATION_FIXED_AR);
   const prepared = await preparePlanEdit(client, input.id, stripPin(mission.plan as PricedPlan), input.edits);
   if (!prepared.ok) return prepared;
   const { edited } = prepared;
@@ -606,7 +607,7 @@ async function requoteSample(client: any, mission: ApprovalSnapshot): Promise<Cu
   if (upd.error) return bad(500, "تعذّر تحديث الخطة.");
   if (!Array.isArray(upd.data) || upd.data.length !== 1) return staleApproval();
   await client.from(MISSION_EVENTS_TABLE).insert({ mission_id: mission.id, kind: "plan", message_ar: "حدّثنا الخطة بسعرها الكامل، والسعر محسوب من جديد.", counts: { stages: next.stages.length, rows: next.price.deliveredRows, unit_points_x1000: Math.round(next.price.unitPricePoints * 1000), reserve_points: next.price.reservePoints } });
-  return bad(409, APPROVE_MESSAGES.plan_changed);
+  return bad(409, SAMPLE_REQUOTED_AR);
 }
 
 function saveReadyPlan(client: any, mission: ApprovalSnapshot, plan: PricedPlan) {
@@ -634,7 +635,7 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
   // C2 gap 4: refused before any read of the wallet and any write
-  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, APPROVE_MESSAGES.plan_changed);
+  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, CONTINUATION_FIXED_AR);
   if (!matchesApprovalVersion(input.approvalVersion, approvalVersionOf(mission))) return staleApproval();
   const { view, candidate, limit } = await affordabilityOf(client, input.userId, mission.plan);
   if (!candidate || !view.offer || limit == null) {
@@ -669,7 +670,7 @@ export async function answerForCustomer(client: any, input: { id: string; userId
   if (!data || data.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
   if (hasAddonMarker(data)) return bad(409, ADDON_ROW_REFUSAL_AR);
   // C4a (HoCR C2 P2-8): a sample continuation's plan is fixed by the SQL marker: it never goes back to planning
-  if ((data.plan as PricedPlan | null)?.sampleContinuation !== undefined) return bad(409, APPROVE_MESSAGES.plan_changed);
+  if ((data.plan as PricedPlan | null)?.sampleContinuation !== undefined) return bad(409, CONTINUATION_FIXED_AR);
   if (data.status !== "needs_input") return bad(409, "المهمة لا تنتظر إجابة.");
   const upd = await client.from(MISSION_TABLE).update({ answer_text: text, status: "queued", question_ar: null, worker_id: null, lease_until: null, updated_at: new Date().toISOString() }).eq("id", input.id).eq("status", "needs_input");
   if (upd.error) return bad(500, "تعذّر حفظ الإجابة.");

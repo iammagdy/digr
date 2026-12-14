@@ -11,7 +11,7 @@ import { askCardForCustomer, askEditForCustomer, stage2FlagForMission } from "@/
 import { methodologyMissionById } from "@/lib/agentMission/methodology/missions";
 import { isMethodologyPurchased } from "@/lib/server/methodologyPurchase";
 import { withPaidCaller } from "@/lib/server/spendGate/paidCaller";
-import { continueSampleForCustomer, sampleContinuationStatusFor } from "@/lib/agentMission/sampleContinuation";
+import { CONTINUE_SIGN_IN_AR, continueSampleForCustomer, sampleContinuationStatusFor } from "@/lib/agentMission/sampleContinuation";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -113,7 +113,7 @@ async function missionAction(client: ReturnType<typeof createAdminClient>, id: s
   }
   // DT-20261213-trial-points C4b: the rest of a trial sample after a top-up (one SQL transaction makes it; nothing is held until the customer approves its card)
   if (body?.action === "continue_sample") {
-    if (viewer.isGuest) return NextResponse.json({ success: false, error: "سجّل الدخول علشان تكمّل باقي الخطة." }, { status: 401 });
+    if (viewer.isGuest) return NextResponse.json({ success: false, error: CONTINUE_SIGN_IN_AR }, { status: 401 });
     const r = await continueSampleForCustomer(client, { id, userId: viewer.userId });
     return r.ok ? NextResponse.json({ success: true, missionId: r.missionId }) : fail(r);
   }

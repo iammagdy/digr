@@ -23,11 +23,18 @@ const hashOf = (sourceId: string): string => createHash("sha256").update(`sample
 /** The ids the SQL and this file give: the continuation mission and its card. */
 export const continuationIdsOf = (sourceId: string) => ({ missionId: `msn_${hashOf(sourceId)}`, cardId: `card_${hashOf(sourceId)}` });
 
-export const CONTINUE_UNAVAILABLE_AR = "مقدرناش نكمّل دلوقتي، ومتخصمش منك حاجة. جرّب تاني بعد شوية.";
-export const CONTINUE_NO_TOPUP_AR = "اشحن رصيدك الأول علشان نكمّل باقي الخطة. متخصمش منك حاجة.";
-export const CONTINUE_NOTHING_LEFT_AR = "العيّنة جابت كل الصفوف، ومفيش باقي نكمّله.";
-export const CONTINUE_NOT_ELIGIBLE_AR = "المهمة دي مينفعش نكمّلها.";
-export const CONTINUATION_CARD_AR = "بنجهّز لك باقي الخطة بعد العيّنة، وهتشوف السعر قبل ما نخصم أي حاجة.";
+// DT-20261213-trial-points C5: the final customer copy (PR-C/C5/COPY-C4.md, the Designer's lines 1-8 and the CTO's line 9, verbatim)
+export const CONTINUE_UNAVAILABLE_AR = "تعذّر استكمال باقي النتائج حاليًا، ولم يُخصم شيء من رصيدك. يُرجى المحاولة مرة أخرى بعد قليل.";
+export const CONTINUE_NO_TOPUP_AR = "اشحن رصيدك أولًا لاستكمال باقي النتائج، ولم يُخصم شيء منك حتى الآن.";
+export const CONTINUE_NOTHING_LEFT_AR = "شملت العيّنة جميع النتائج المتاحة بالفعل، ولا يوجد باقٍ لاستكماله. لم يُخصم منك شيء إضافي.";
+export const CONTINUE_NOT_ELIGIBLE_AR = "هذه المهمة غير متاحة للاستكمال الآن، ولم يُخصم منك شيء إضافي. يمكنك بدء طلب جديد عند الحاجة.";
+export const CONTINUATION_CARD_AR = "نُجهّز لك الآن باقي النتائج بعد العيّنة، وسيظهر لك السعر كاملًا قبل أي خصم من رصيدك.";
+/** a guest asks to continue: sign in first (the route, 401) */
+export const CONTINUE_SIGN_IN_AR = "سجّل الدخول أولًا لاستكمال باقي النتائج، ولم يُخصم شيء من رصيدك.";
+/** an edit, preview, smaller, ask_edit or answer on a continuation (409): its plan is fixed by the sample */
+export const CONTINUATION_FIXED_AR = "خطة الاستكمال مرتبطة بالعيّنة السابقة ولا يمكن تعديلها، ولم يُخصم شيء من رصيدك. يمكنك اعتمادها كما هي أو بدء طلب جديد.";
+/** a sample-pinned card approved when the account is no longer an enforce trial (409 after the requote, C4a): nothing held, the card is today's again */
+export const SAMPLE_REQUOTED_AR = "حدّثنا الخطة بسعرها الكامل، ولم يُحجز أو يُخصم شيء من رصيدك. راجع الخطة المحدّثة قبل الموافقة.";
 
 const REFUSALS: Record<string, { status: number; error: string }> = {
   no_topup: { status: 402, error: CONTINUE_NO_TOPUP_AR },
