@@ -15,7 +15,7 @@ import { modelPlanningForTests } from "./testSeam";
 import { customerMissionView, type EventForCustomer, type MissionRowForCustomer, type QueueInfo } from "./customerView";
 import { latestBeat, workerAlive } from "./heartbeat";
 import { userWillBeEmailed } from "./emailEligibility";
-import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, stripPin, type PricedPlan, type PricedStage } from "./plan";
+import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, samplePinOf, stripPin, type PricedPlan, type PricedStage } from "./plan";
 import { applyPlanEdits, paidSourcesPreview } from "./planEdit";
 import { resealCapabilitySelection } from "./capabilities/selection";
 import { affordableVersionOf, publicPlanOf, sampleVersionOf, type SampleOffer } from "./overLimit";
@@ -419,6 +419,9 @@ export async function approveForCustomer(client: any, input: { id: string; userI
     const gate = await input.precheck();
     if (!gate.ok) return bad(gate.status, gate.error);
   }
+  // DT-20261213-trial-points C4a (HoCR C2 P2-1, CTO D-0624): sample terms are only for an account that is STILL a trial in enforce. A customer who has since topped up (or whose standing is blocked or
+  // unknown) is never held N rows at sample terms: the card is quoted again as today's full card, saved, and the approval is refused with no money call. A card without a sample pin reads nothing here
+  if ((snapshot.plan as PricedPlan).price_pin?.kind === "sample" && !(await stillEnforceTrial(client, input.userId))) return requoteSample(client, snapshot);
   const price = checkedPrice(snapshot.plan);
   if (!price) return bad(409, APPROVE_MESSAGES.plan_changed);
   if (snapshot.plan.hold_cap_preview || price.overCap || price.reservePoints > effectiveJobPointsCap()) return affordabilityChanged(409);
@@ -578,6 +581,34 @@ export async function previewPaidSourcesForCustomer(client: any, input: { id: st
   return { ok: true, preview, approvalVersion: approvalVersionOf(mission) };
 }
 
+/** Trial + enforce, read now (the same reader as the card's view); a blocked standing, an error or a throw is NOT (fail closed: never sample terms when in doubt). */
+async function stillEnforceTrial(client: any, userId: string): Promise<boolean> {
+  try {
+    const standing = await readTrialStanding(client, { user_id: userId });
+    return standing.trial === true && standing.mode === "enforce";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * C4a: a sample-pinned card whose customer is no longer an enforce trial becomes today's card again: the pin is dropped and the count goes back to the full card's F through the customer's own edit path
+ * (`preparePlanEdit`: today's price, reseal, shape fence); if that edit is refused, the card keeps its N rows without the pin (today's unit for N). Saved as a ready card (a new approval version), one plan
+ * event, and 409 `plan_changed`: nothing is held or charged; the customer sees today's affordability on the next view.
+ */
+async function requoteSample(client: any, mission: ApprovalSnapshot): Promise<CustomerResult<{ jobId: string; reservePoints: number }>> {
+  const pinned = mission.plan as PricedPlan;
+  const base = stripPin(pinned);
+  const pin = samplePinOf(pinned.price_pin);
+  const full = pin ? await preparePlanEdit(client, mission.id, base, { count: pin.full_rows }) : null;
+  const next: PricedPlan = full?.ok ? full.edited : { ...base, price: repriceStoredPlan(base) };
+  const upd = await saveReadyPlan(client, mission, next);
+  if (upd.error) return bad(500, "تعذّر تحديث الخطة.");
+  if (!Array.isArray(upd.data) || upd.data.length !== 1) return staleApproval();
+  await client.from(MISSION_EVENTS_TABLE).insert({ mission_id: mission.id, kind: "plan", message_ar: "حدّثنا الخطة بسعرها الكامل، والسعر محسوب من جديد.", counts: { stages: next.stages.length, rows: next.price.deliveredRows, unit_points_x1000: Math.round(next.price.unitPricePoints * 1000), reserve_points: next.price.reservePoints } });
+  return bad(409, APPROVE_MESSAGES.plan_changed);
+}
+
 function saveReadyPlan(client: any, mission: ApprovalSnapshot, plan: PricedPlan) {
   // DT-20261206-split-two-stage-baskets (D-0484): the last line under every web save of a ready card (its callers refuse first)
   if (isSplitBasket(plan.stages)) throw new Error("split_shape");
@@ -634,9 +665,11 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
 export async function answerForCustomer(client: any, input: { id: string; userId: string; text: unknown }): Promise<CustomerResult> {
   const text = String(input.text ?? "").replace(/\s+/g, " ").trim();
   if (text.length < 1 || text.length > 1000) return bad(400, "اكتب إجابتك.");
-  const { data } = await client.from(MISSION_TABLE).select(`id,user_id,status,request_text,${ADDON_MARKER_COLUMN}`).eq("id", input.id).maybeSingle();
+  const { data } = await client.from(MISSION_TABLE).select(`id,user_id,status,request_text,plan,${ADDON_MARKER_COLUMN}`).eq("id", input.id).maybeSingle();
   if (!data || data.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
   if (hasAddonMarker(data)) return bad(409, ADDON_ROW_REFUSAL_AR);
+  // C4a (HoCR C2 P2-8): a sample continuation's plan is fixed by the SQL marker: it never goes back to planning
+  if ((data.plan as PricedPlan | null)?.sampleContinuation !== undefined) return bad(409, APPROVE_MESSAGES.plan_changed);
   if (data.status !== "needs_input") return bad(409, "المهمة لا تنتظر إجابة.");
   const upd = await client.from(MISSION_TABLE).update({ answer_text: text, status: "queued", question_ar: null, worker_id: null, lease_until: null, updated_at: new Date().toISOString() }).eq("id", input.id).eq("status", "needs_input");
   if (upd.error) return bad(500, "تعذّر حفظ الإجابة.");

@@ -20,6 +20,8 @@ export { ASK_EDIT_NEW_READ_AR, ASK_EDIT_RECEIVED_AR } from "./cardText";
 const NOT_FOUND_AR = "المهمة غير موجودة.";
 const NOT_NOW_AR = "لا يمكن تعديل الطلب الآن؛ التعديل متاح قبل اعتماد الخطة فقط.";
 const SAVE_FAILED_AR = "تعذّر حفظ تعديلك. حاول مرة أخرى؛ لم يُخصم شيء.";
+/** the same «changed» sentence as customerActions APPROVE_MESSAGES.plan_changed (edit, preview and smaller on a continuation) */
+const PLAN_CHANGED_AR = "تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث.";
 
 export type AskEditActionResult =
   | { ok: true; status: "queued"; scope: EditScope }
@@ -42,9 +44,11 @@ export async function stage2FlagForMission(client: any, flag: Stage2Flag, missio
 }
 
 export async function askEditForCustomer(client: any, input: { id: string; userId: string; edit: unknown; nowMs?: number }): Promise<AskEditActionResult> {
-  const { data: mission } = await client.from(MISSION_TABLE).select(`id,user_id,status,request_text,answer_text,created_at,${ADDON_MARKER_SELECT}`).eq("id", input.id).maybeSingle();
+  const { data: mission } = await client.from(MISSION_TABLE).select(`id,user_id,status,request_text,answer_text,created_at,plan,${ADDON_MARKER_SELECT}`).eq("id", input.id).maybeSingle();
   // an add-on row (a review or edit of a delivered file) is not a research mission: «not found», before anything is read, kept or written (Money PR 7e)
   if (!mission || mission.user_id !== input.userId || isAddonRow(mission)) return { ok: false, status: 404, error: NOT_FOUND_AR };
+  // DT-20261213-trial-points C4a (HoCR C2 P2-8): a sample continuation's plan is fixed by the SQL marker (the C1 trigger refuses any other plan): never sent back to planning, before anything is kept or written
+  if (mission.plan?.sampleContinuation !== undefined) return { ok: false, status: 409, error: PLAN_CHANGED_AR };
   if (mission.status !== "plan_ready") return { ok: false, status: 409, error: NOT_NOW_AR };
   const parsed = parseAskEdit(input.edit);
   if (!parsed.ok) return { ok: false, status: 400, error: ASK_EDIT_REJECTION_AR[parsed.reason], reason: parsed.reason };
