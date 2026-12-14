@@ -3,8 +3,8 @@ import { refundedPointsFromSettle } from "../server/settleRefund";
 import { AGENT_CAPABILITY_SLUG, AGENT_JOB_LEASE_SECONDS, AGENT_JOB_POINTS_CAP, AGENT_MAX_DELIVERED_ROWS } from "./constants";
 import { planNeedsRequote } from "./catalogPriceGuard";
 import { storedPlanReplanReason, ZERO_MATCH_REPLAN_AR } from "./zeroMatch";
-import { carriedRevision, executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, settlementCharge } from "./price";
-import { firstSentenceAr, stagePriceInputs, type PricedPlan, notCheaperDefaultStages, pendingPaidStages, storedFreeScopeHolds, PAID_SOURCES_REQUIRED_AR } from "./plan";
+import { carriedRevision, chargeForDelivered, executionBudgetUsd, legacyPriceMissionByCode, priceMissionByCode, reservePointsFor, settlementCharge, type MissionPriceResult } from "./price";
+import { continuationPinOf, firstSentenceAr, samplePinOf, sampleShapeOf, stagePriceInputs, type PricedPlan, notCheaperDefaultStages, pendingPaidStages, storedFreeScopeHolds, PAID_SOURCES_REQUIRED_AR } from "./plan";
 import { planStageWeights } from "./stageWeights";
 import { isSplitBasket } from "./basketShape";
 import { estimatedGroupKeys, settlementChargeByStage, stageUnitsOf, type StageCounts, type StageUnits } from "./stageUnits";
@@ -47,9 +47,34 @@ const fail = (code: string): ApproveResult => ({ ok: false, code, messageAr: APP
 export function repriceStoredPlan(plan: PricedPlan) {
   // a plan stored before the one pricing rule (no `rule` on its price) is approved at the price it showed: the old formula; a new one is priced again with the markup and the minimum it was priced with,
   // and with the provider-free unit it was sealed with (D-0404): a plan quoted before the marker carries none and re-prices exactly as it did
-  if (plan.price.rule !== 2) return legacyPriceMissionByCode(plan.stages.map((s) => ({ rows: s.planned_rows, costPerRowUsd: s.measured_cost_per_row_usd, deliver: s.deliver })));
+  if (plan.price.rule !== 2) {
+    const legacy = legacyPriceMissionByCode(plan.stages.map((s) => ({ rows: s.planned_rows, costPerRowUsd: s.measured_cost_per_row_usd, deliver: s.deliver })));
+    // C2: a pin exists only under the one rule; a pinned legacy plan is held by nobody
+    return plan.price_pin === undefined ? legacy : { ...legacy, overCap: true };
+  }
   // AMEND-1 (P0-1): a card sealed item by item re-prices item by item; a basket quote re-prices as the basket it showed
-  return priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints, byItems: carriedRevision(plan.price).byItems });
+  const base = priceMissionByCode(stagePriceInputs(plan.stages, plan.contact_steps), { settings: plan.price.settings, freeSourceUnitPoints: carriedRevision(plan.price).freeSourceUnitPoints, byItems: carriedRevision(plan.price).byItems });
+  return plan.price_pin === undefined ? base : pinnedPrice(plan, base);
+}
+
+/**
+ * DT-20261213-trial-points C2 (PLAN §C2, §C1 continuation binding): a plan the server pinned is priced at the pinned unit u, never at the unit of its own (smaller) count.
+ *   sample        N rows (N < F, the one shape sampleShapeOf admits): unit u, charge at most ceil(N x u), hold ceil(N x u x 1.15) (a listed rate: the charge itself)
+ *   continuation  R rows = the marker's: unit u, charge and hold = the marker's remainder (sample + continuation never above P)
+ * A pin that is not valid in full is a price nobody may hold: `overCap`, so the card offers no approval and the approval refuses (fail closed).
+ */
+function pinnedPrice(plan: PricedPlan, base: MissionPriceResult): MissionPriceResult {
+  const refused = { ...base, overCap: true };
+  if (plan.price_pin?.kind === "sample") {
+    const pin = samplePinOf(plan.price_pin);
+    const rows = base.deliveredRows;
+    if (!pin || !sampleShapeOf(plan).ok || rows < 1 || rows >= pin.full_rows || plan.sampleContinuation !== undefined) return refused;
+    const max = chargeForDelivered(rows, pin.unit_points);
+    return { ...base, unitPricePoints: pin.unit_points, maxChargePoints: max, reservePoints: base.listedRate ? max : reservePointsFor(rows, pin.unit_points) };
+  }
+  const pin = continuationPinOf(plan);
+  if (!pin || base.deliveredRows !== pin.rows || (base.items?.length ?? 0) > 0) return refused;
+  return { ...base, unitPricePoints: pin.unit_points, maxChargePoints: pin.remainder_points, reservePoints: pin.remainder_points };
 }
 
 /**

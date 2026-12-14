@@ -2,8 +2,8 @@ import { isDeepStrictEqual } from "node:util";
 import { AGENT_JOB_POINTS_CAP, AGENT_MAX_DELIVERED_ROWS, AGENT_REPLIES_PER_COMMENT_MAX } from "./constants";
 import { childCountOf } from "./childCount";
 import { countAr, itemNounOf, knownItemNoun } from "./itemNoun";
-import { customerPlanView, fixedCountBasket, stagePriceInputs, type PricedPlan, type PricedStage } from "./plan";
-import { carriedRevision, priceMissionByCode } from "./price";
+import { customerPlanView, fixedCountBasket, samplePinOf, sampleShapeOf, stagePriceInputs, stripPin, type PricedPlan, type PricedStage, type SamplePin, type SampleSkipReason } from "./plan";
+import { carriedRevision, chargeForDelivered, priceMissionByCode, reservePointsFor } from "./price";
 import { OPEN_REPLIES_FLOOR } from "./foundation/openReplies";
 import { holdLimitOf, type HoldLimit } from "./holdLimit";
 import { pointsAr } from "../pointsFormat";
@@ -214,6 +214,60 @@ export function affordableVersionOf(plan: PricedPlan, limitPoints: number): Affo
     if (reduced) return { kind: "count", count, plan: reduced, countAr: countAr(count, itemNounOf(root.title_ar)) };
   }
   return null;
+}
+
+/** DT-20261213-trial-points C2: what the card says of a sample: the full card's rows and price P, and «up to» what the rest costs (P − the sample's maximum; the exact remainder is settled by C6). */
+export type SampleOffer = { fullRows: number; fullPricePoints: number; restUpToPoints: number };
+export type SampleVersion = { ok: true; version: AffordableVersion & { sample: SampleOffer } } | { ok: false; reason: SampleSkipReason };
+
+/**
+ * THE TRIAL SAMPLE (DT-20261213-trial-points PLAN §C1-§C2): the largest count N whose hold fits `limitPoints` at the FULL card's unit u, pinned as `price_pin {kind:'sample', F, P, u}`.
+ * Only the one shape `sampleShapeOf` admits; F, P and u come from the plan without a pin, or from the plan's own valid sample pin (a sample offered again keeps the full card's terms).
+ * Pure: no model call, no mission, no slot; the caller decides who is offered a sample (a trial account in enforce only).
+ */
+export function sampleVersionOf(plan: PricedPlan, limitPoints: number): SampleVersion {
+  if (plan.sampleContinuation !== undefined) return { ok: false, reason: "sample_shape_unsupported" };
+  let pin: SamplePin | null;
+  if (plan.price_pin !== undefined) {
+    pin = samplePinOf(plan.price_pin);
+    if (!pin) return { ok: false, reason: "sample_pin_invalid" };
+  } else {
+    pin = null;
+  }
+  const base = stripPin(plan);
+  const shape = sampleShapeOf(base);
+  if (!shape.ok) return { ok: false, reason: shape.reason };
+  if (!pin) {
+    const full = repriceStoredPlan(base);
+    if (full.overCap || full.deliveredRows !== shape.root.planned_rows) return { ok: false, reason: "sample_shape_unsupported" };
+    pin = samplePinOf({ kind: "sample", full_rows: full.deliveredRows, full_price_points: full.maxChargePoints, unit_points: full.unitPricePoints });
+    if (!pin) return { ok: false, reason: "sample_pin_invalid" };
+  }
+  const listed = Boolean(repriceStoredPlan(base).listedRate);
+  const holdAt = (n: number) => (listed ? chargeForDelivered(n, pin.unit_points) : reservePointsFor(n, pin.unit_points));
+  // the hold grows with N at one unit: the largest N below F whose hold fits
+  let low = 1;
+  let high = Math.min(pin.full_rows - 1, AGENT_MAX_DELIVERED_ROWS);
+  let count = 0;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    if (holdAt(mid) <= limitPoints) { count = mid; low = mid + 1; } else high = mid - 1;
+  }
+  if (count < 1) return { ok: false, reason: "sample_too_small" };
+  const edited = applyPlanEdits(base, { count });
+  if (!edited.ok || !isDeepStrictEqual(base.contact_steps, edited.plan.contact_steps)) return { ok: false, reason: "sample_shape_unsupported" };
+  const next = sampleShapeOf(edited.plan);
+  if (!next.ok || next.root.planned_rows !== count || !sameStageScope(shape.root, next.root)) return { ok: false, reason: "sample_shape_unsupported" };
+  const pinned: PricedPlan = { ...edited.plan, price_pin: pin };
+  pinned.price = repriceStoredPlan(pinned);
+  if (!repriceAffordable(pinned, limitPoints) || pinned.price.unitPricePoints !== pin.unit_points) return { ok: false, reason: "sample_pin_invalid" };
+  return {
+    ok: true,
+    version: {
+      kind: "count", count, plan: pinned, countAr: countAr(count, itemNounOf(shape.root.title_ar)),
+      sample: { fullRows: pin.full_rows, fullPricePoints: pin.full_price_points, restUpToPoints: Math.max(0, pin.full_price_points - pinned.price.maxChargePoints) },
+    },
+  };
 }
 
 /** The public plan the card draws from: the customer's view of the plan, and, for a Facebook, Instagram or YouTube compiled plan, its `limit` (the hold against the cap, the hold's rows, and the smaller version by code). Other plans are exactly `customerPlanView`. */

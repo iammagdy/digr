@@ -569,6 +569,8 @@ const R62_SENDERS = [
   // PR-B6: website sites 2 (PLAN.md §2 row B6)
   "src/lib/server/invoices/assist.ts", "src/lib/server/multiProvider/planRouting.ts", "src/lib/modelPlanner/transport.ts",
 ] as const;
+/** DT-20261213 PR-C2 (D-0622 gap 2): the sample offer reads the trial standing (readTrialStanding: two read-only rpcs, no caller, no paid call); nothing else of the gate. */
+const R62_STANDING_READERS = ["src/lib/agentMission/customerActions.ts"] as const;
 
 describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate stays off unless DIGER_SPEND_GATE is set)", () => {
   it("only the listed worker files reference the spend gate or the model gate; no website source does", () => {
@@ -595,9 +597,11 @@ describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate st
       ...R62_ENTRY_ROUTES,
       // PR-B5: the website's senders route their paid calls through paidCaller.ts (nothing else of the gate)
       ...R62_SENDERS,
+      // PR-C2: the standing read of the trial sample offer
+      ...R62_STANDING_READERS,
     ].sort());
     expect(users.filter((u) => u.startsWith("src/app/")).sort()).toEqual([...R62_ENTRY_ROUTES].sort());
-    expect(users.filter((u) => u.startsWith("src/") && !u.startsWith("src/app/")).sort()).toEqual([...R62_SENDERS].sort());
+    expect(users.filter((u) => u.startsWith("src/") && !u.startsWith("src/app/")).sort()).toEqual([...R62_SENDERS, ...R62_STANDING_READERS].sort());
     for (const route of R62_ENTRY_ROUTES) {
       const src = readFileSync(path.resolve(__dirname, "..", route), "utf8");
       const named = src.split("\n").filter((l) => /spendGate\/|modelGate|spendGateWiring/.test(l));
@@ -612,6 +616,11 @@ describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate st
       expect(m, sender).not.toBeNull();
       // a sender sends and maps a refusal; it never sets a caller (that is an entry route's job)
       for (const name of m![1].split(",").map((n) => n.trim())) expect(["paidModelFetch", "paidProviderCall", "PaidCallRefusedError", "paidRefusalTextAr"], `${sender}: ${name}`).toContain(name);
+    }
+    for (const reader of R62_STANDING_READERS) {
+      const named = readFileSync(path.resolve(__dirname, "..", reader), "utf8").split("\n").filter((l) => /spendGate\/|modelGate|spendGateWiring/.test(l));
+      // exactly the standing reader and its type: never a caller, a paid call or the gate itself
+      expect(named, reader).toEqual(['import { readTrialStanding, type TrialStanding } from "../server/spendGate/trialGate";']);
     }
   });
 });
