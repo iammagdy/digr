@@ -27,8 +27,10 @@ const ATOMIC_MISSION_APPROVAL = "20261121010000_accept_mission_quote_atomic.sql"
 const ATOMIC_AGENT_DELIVERY = "20261122010000_finalize_agent_delivery_atomic.sql";
 const RETENTION_DRY_RUN = "20261205010000_retention_90_dry_run.sql";
 const TRIAL_CAPS = "20261213110000_trial_caps.sql";
+const TRIAL_RELEASE_ADDON = "20261213110100_trial_release_addon.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
   filename === TRIAL_CAPS ? trialCapsShapeErrors(source).length > 0
+    : filename === TRIAL_RELEASE_ADDON ? trialReleaseAddonShapeErrors(source).length > 0
     : filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
 /** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
 const retentionDryRunShapeErrors = (source: string): string[] => {
@@ -73,6 +75,25 @@ const trialCapsShapeErrors = (source: string): string[] => {
   for (const l of locks) if (/\b(?:INSERT|DELETE|TRUNCATE|MERGE)\b|\bUPDATE\b(?! ?;$)/i.test(l[0].replace(/ FOR UPDATE;$/i, ""))) errors.push(`a lock that is not a read: ${l[0]}`);
   const remaining = s.split(TRIAL_CAPS_PUBLISH_UPDATE).join("").split(TRIAL_CAPS_CAST).join("").replace(TRIAL_CAPS_LOCK, "");
   if (namesTheMissionsTable(remaining)) errors.push("names missions outside a read or the publish UPDATE");
+  return errors;
+};
+
+/**
+ * D-0621 (PR-B7, GAP 2 (a)): the trial release migration redefines trial_release_admission_atomic only. It may READ missions in exactly ONE
+ * place, the row lock (the D-0613 lock shape), and nowhere write, change or otherwise name it. Carve-out for this exact file name and shape only.
+ */
+const trialReleaseAddonShapeErrors = (source: string): string[] => {
+  const s = source.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
+  const errors: string[] = [];
+  if (/one_open_addon/i.test(s)) errors.push("names one_open_addon");
+  if (/\b(?:ALTER|DROP|CREATE)\s+(?:(?:OR REPLACE|UNIQUE|TEMP(?:ORARY)?|UNLOGGED|CONSTRAINT)\s+)*(?:TABLE|INDEX|TRIGGER|POLICY|RULE)\b[^;]*\bmissions/i.test(s)) errors.push("changes missions DDL, a trigger, a policy or a rule on it");
+  const writes = [...s.matchAll(/\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|MERGE\s+INTO)\s+(?:ONLY\s+)?((?:"?[a-z_]+"?\s*\.\s*)?"?[a-z_]+"?)/gi)].filter((m) => isMissions(m[2]));
+  for (const m of writes) errors.push(`${m[1].replace(/\s+/g, " ").toUpperCase()} on missions`);
+  const locks = [...s.matchAll(TRIAL_CAPS_LOCK)];
+  if (locks.length !== 1) errors.push(`${locks.length} row locks of missions (exactly 1 allowed)`);
+  for (const l of locks) if (/\b(?:INSERT|DELETE|TRUNCATE|MERGE)\b|\bUPDATE\b(?! ?;$)/i.test(l[0].replace(/ FOR UPDATE;$/i, ""))) errors.push(`a lock that is not a read: ${l[0]}`);
+  if (namesTheMissionsTable(s.replace(TRIAL_CAPS_LOCK, ""))) errors.push("names missions outside the row lock");
+  if (!/CREATE OR REPLACE FUNCTION public\.trial_release_admission_atomic\(p_mission_id text, p_attempt_id text\)/i.test(s)) errors.push("does not redefine trial_release_admission_atomic(text, text)");
   return errors;
 };
 
@@ -195,6 +216,40 @@ describe("the migration file", () => {
     for (const [name, bad] of mutants) {
       expect(trialCapsShapeErrors(bad), name).not.toEqual([]);
       expect(violatesLaterMigrationGuard(TRIAL_CAPS, bad), name).toBe(true);
+    }
+  });
+  it("D-0621 permits the trial release migration by its exact name only: one row lock of missions, no write", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_RELEASE_ADDON), "utf8");
+    expect(namesTheMissionsTable(source)).toBe(true);
+    expect(trialReleaseAddonShapeErrors(source)).toEqual([]);
+    expect(violatesLaterMigrationGuard(TRIAL_RELEASE_ADDON, source)).toBe(false);
+    expect(violatesLaterMigrationGuard("20261213110101_trial_release_addon.sql", source)).toBe(true);
+  });
+  it("D-0621 the trial release shape check bites: each mutated copy is refused, by the shape check and by the guard", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_RELEASE_ADDON), "utf8");
+    const lock = "FROM public.missions m WHERE m.id = p_mission_id FOR UPDATE;";
+    const mutants: Array<[string, string]> = [
+      ["ALTER TABLE", `${source}\nALTER TABLE public.missions ADD COLUMN trial_x int;`],
+      ["UPDATE", `${source}\nUPDATE public.missions SET status = status WHERE id = 'x';`],
+      ["unqualified UPDATE", `${source}\nUPDATE missions SET plan = NULL;`],
+      ["DELETE", `${source}\nDELETE FROM public.missions WHERE id = 'x';`],
+      ["INSERT", `${source}\nINSERT INTO public.missions (id) VALUES ('x');`],
+      ["TRUNCATE", `${source}\nTRUNCATE public.missions;`],
+      ["MERGE", `${source}\nMERGE INTO public.missions m USING t ON false WHEN NOT MATCHED THEN DO NOTHING;`],
+      ["CREATE INDEX", `${source}\nCREATE INDEX missions_trial_x ON public.missions (id);`],
+      ["CREATE TRIGGER", `${source}\nCREATE TRIGGER trial_t BEFORE UPDATE ON public.missions FOR EACH ROW EXECUTE FUNCTION f();`],
+      ["CREATE POLICY", `${source}\nCREATE POLICY trial_p ON public.missions USING (true);`],
+      ["CREATE RULE", `${source}\nCREATE RULE trial_r AS ON UPDATE TO public.missions DO INSTEAD NOTHING;`],
+      ["one_open_addon", `${source}\nDROP INDEX IF EXISTS public.idx_one_open_addon;`],
+      ["other mention", `${source}\nGRANT SELECT ON public.missions TO anon;`],
+      ["second lock", source.replace(lock, `${lock} PERFORM 1 FROM public.missions m WHERE m.id = p_mission_id FOR UPDATE;`)],
+      ["lock turned into a write", source.replace(lock, `${lock} DELETE FROM public.missions WHERE id = p_mission_id;`)],
+      ["another function", source.replace("public.trial_release_admission_atomic(p_mission_id text, p_attempt_id text)", "public.trial_release_other(p_mission_id text, p_attempt_id text)")],
+    ];
+    for (const [name, bad] of mutants) {
+      expect(bad, name).not.toBe(source);
+      expect(trialReleaseAddonShapeErrors(bad), name).not.toEqual([]);
+      expect(violatesLaterMigrationGuard(TRIAL_RELEASE_ADDON, bad), name).toBe(true);
     }
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {

@@ -26,6 +26,11 @@ type DeliveryTrial = {
 
 const JOURNAL_RPC = "claim_agent_delivery_attempt_atomic";
 const FINALIZE_RPC = "finalize_agent_delivery_atomic";
+/** PR-B7 (CTO D-0621 add. 2): the approval's trial admission. This fake's ledger starts with a top-up, so by default it answers
+ * like the SQL for a PAYING account (trial:false, no admission row) and stays out of both traces: pre-B7 tests see exactly the calls
+ * they saw before. account: "trial" answers an owned admission and traces it (the SQL writes a row then). The trial cases are proved on PostgreSQL (tests/sql/trial-approval.local-pg.test.ts), not here. */
+const TRIAL_ADMIT_RPC = "trial_admit_atomic";
+const TRIAL_ACCOUNT_DEFAULT: "paying" | "trial" = "paying";
 
 type Weights = { byKey: Map<string, { w: bigint; rows: bigint }>; sold: number };
 /** The quote item's stage weights when well formed (the SQL's checks), else null. */
@@ -45,7 +50,7 @@ function weightedMicroCharge(weights: Weights, units: Record<string, unknown>, u
   return (top + bottom - BigInt(1)) / bottom;
 }
 
-export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a database where the per-stage settlement was not applied yet: PostgREST answers PGRST202 */ withoutPerStageSettlement?: boolean; /** a database without 20261204010000: finalize ignores the weights (the one unit, as before) */ withoutWeightedSettlement?: boolean } = {}) {
+export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a database where the per-stage settlement was not applied yet: PostgREST answers PGRST202 */ withoutPerStageSettlement?: boolean; /** a database without 20261204010000: finalize ignores the weights (the one unit, as before) */ withoutWeightedSettlement?: boolean; /** PR-B7: how the trial admission answers (default: a paying account) */ account?: "paying" | "trial" } = {}) {
   const quotes = new Map<string, FakeQuote>();
   const jobs = new Map<string, FakeJob>();
   const ledger: LedgerRow[] = [{ id: "top_1", delta: options.balance ?? 100_000, type: "topup" }];
@@ -380,6 +385,13 @@ export function fakeMoneyClient(options: { balance?: number; cap?: number; /** a
 
   const client = {
     rpc: async (name: string, args: any) => {
+      if (name === TRIAL_ADMIT_RPC) {
+        // a paying account: the SQL writes nothing, so the call is not part of the money trace (pre-B7 traces stay identical)
+        if ((options.account ?? TRIAL_ACCOUNT_DEFAULT) === "paying") return { data: { ok: true, trial: false }, error: null };
+        // a trial account: the SQL writes an admission row, so it is traced like every other write
+        rpcCalls.push({ name, args }); calls.push({ name, args });
+        return { data: { ok: true, trial: true, owned: true, reused: false, shadow: false }, error: null };
+      }
       rpcCalls.push({ name, args });
       if (name !== JOURNAL_RPC && name !== FINALIZE_RPC) calls.push({ name, args });
       const h = handlers[name];

@@ -128,7 +128,8 @@ describe("the money file reaches no display, no Stage 4 module and nothing of th
   it("it moves money only through the existing functions and touches no money table by hand", () => {
     const src = code(settlement);
     const rpcs = [...src.matchAll(/\.rpc\(\s*"([a-z_]+)"/g)].map((m) => m[1]);
-    expect([...new Set(rpcs)].sort()).toEqual(["accept_quote_atomic", "claim_job_chunk", "create_quote_atomic", "release_job_atomic"]);
+    // PR-B7 (CTO D-0621): the trial run admission and its proved release are the only additions; any other new function stays RED
+    expect([...new Set(rpcs)].sort()).toEqual(["accept_quote_atomic", "claim_job_chunk", "create_quote_atomic", "release_job_atomic", "trial_admit_atomic", "trial_release_admission_atomic"]);
     const tables = [...src.matchAll(/\.from\(\s*([A-Za-z_"]+)/g)].map((m) => m[1]);
     expect([...new Set(tables)].sort()).toEqual(["MISSION_EVENTS_TABLE", "MISSION_TABLE"]);
     expect(src).not.toMatch(/credit_ledger|"jobs"|plans_quotes|delta\s*:|ledger\.(insert|push)/);

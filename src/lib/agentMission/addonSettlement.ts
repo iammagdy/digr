@@ -1,6 +1,8 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { AGENT_JOB_LEASE_SECONDS, MISSION_EVENTS_TABLE, MISSION_TABLE } from "./constants";
 import { readJobMoneyState } from "./addonMoneyState";
+import { SPEND_CAP_REASON_AR } from "./llmCapGate";
+import { TRIAL_DAY_DONE_AR } from "../trialText";
 import { settleMission, type SettleResult } from "./lifecycle";
 import { chargeForDelivered, priceMissionByCode } from "./price";
 import { DEFAULT_MISSION_PRICING_SETTINGS, pointsPerCostUsd, type MissionPricingSettings } from "../missionPricing";
@@ -257,6 +259,18 @@ export async function approveAddonOnce(client: any, input: AddonApprovalInput): 
   const before = checkAddon(row.id, first);
   if (!before.ok) return bad(409, before.code === "too_large" ? "too_large" : "plan_changed", before.code);
 
+  // DT-20261213 PR-B7 (PLAN §B6, P0-3): the trial's run admission, owned by THIS attempt, while the row is still plan_ready and before any money call.
+  // A paying account or an admin add-on answers {ok:true, trial:false} and writes nothing. An rpc error refuses (fail closed).
+  const attemptId = randomUUID();
+  let admitted: { ok?: unknown; trial?: unknown; owned?: unknown } | null = null;
+  try {
+    const admit = await client.rpc("trial_admit_atomic", { p_mission_id: row.id, p_phase: "run", p_attempt_id: attemptId });
+    if (!admit?.error && admit?.data && typeof admit.data === "object") admitted = admit.data;
+  } catch { admitted = null; }
+  if (!admitted) return { ok: false, status: 503, error: SPEND_CAP_REASON_AR, code: "trial_cap" };
+  if (admitted.ok !== true) return { ok: false, status: 429, error: TRIAL_DAY_DONE_AR, code: "trial_cap" };
+  const ownsTrialAdmission = admitted.trial === true && admitted.owned === true;
+
   const claim = await client.from(MISSION_TABLE).update({ status: "approved", approved_at: (input.now ?? new Date()).toISOString(), approved_by: input.actorId, worker_id: null, lease_until: new Date(Date.now() + 3600_000).toISOString() }).eq("id", input.id).eq("status", "plan_ready").select("id");
   if (claim.error) return { ok: false, status: 500, error: "تعذّر الاعتماد." };
   if (Array.isArray(claim.data) && claim.data.length === 0) return bad(409, "already_approved");
@@ -279,6 +293,8 @@ export async function approveAddonOnce(client: any, input: AddonApprovalInput): 
         if (!cleared?.error) {
           const again = await readJobMoneyState(client, jobId);
           if (again.kind !== "none") await quiet(() => client.from(MISSION_TABLE).update({ approved_at: (input.now ?? new Date()).toISOString(), approved_by: input.actorId }).eq("id", input.id).is("approved_at", null));
+          // PR-B7: the run admission goes back ONLY here (the refusal is proved clean and the revert succeeded); the SQL proves again that no add-on quote holds money
+          else if (ownsTrialAdmission) await quiet(() => client.rpc("trial_release_admission_atomic", { p_mission_id: input.id, p_attempt_id: attemptId }));
           return; // cleared (one row) or the row already moved on (no row): nothing more to write
         }
       }
