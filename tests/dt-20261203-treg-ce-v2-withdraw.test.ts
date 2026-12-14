@@ -57,7 +57,7 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
     expect(KEPT).toHaveLength(18);
     for (const id of [...WITHDRAWN, ...KEPT]) expect(c.byId.get(id), id).toBeDefined();
     expect(WITHDRAWN.filter((id) => KEPT.includes(id))).toEqual([]);
-    expect([...(c.withdrawnIds ?? [])].sort()).toEqual([...WITHDRAWN].sort());
+    expect([...(c.withdrawnIds ?? [])].filter((id) => id.startsWith("companyenrich.")).sort()).toEqual([...WITHDRAWN].sort()); // DT-20261214-douyin-collects-withdraw added one id of another provider (its own test pins it)
     const family = c.endpoints.filter((e) => e.id.startsWith("companyenrich.")).map((e) => e.id).sort();
     expect(family).toEqual([...WITHDRAWN, ...KEPT].sort());
   });

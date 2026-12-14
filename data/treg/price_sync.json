@@ -201,6 +201,15 @@
       },
       "withdrawn": true,
       "since": "2026-12-03"
+    },
+    {
+      "id": "tikhub.x.douyin-web-fetch-user-collects-videos",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-14"
     }
   ]
 }

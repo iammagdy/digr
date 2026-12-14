@@ -108,7 +108,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
         expect(routePageRows(e), `${key} ${e.id} page rows`).toBe(pageRows(e));
       }
     }
-    expect(routes).toBe(2399); // DT-20261208-crawl4ai-fix: the 3 crawl4ai job tools are released again (holds empty); their status poll is not a route
+    expect(routes).toBe(2398); // DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399
   });
   it("the page-size definition is the gateway's: one shared name list, the same default", () => {
     expect(PAGE_DEFAULT_ROWS).toBe(GATEWAY_DEFAULT_PAGE_ROWS);
