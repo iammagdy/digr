@@ -121,7 +121,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // DT-20261208-crawl4ai-fix: the 3 held crawl4ai job tools are released (the digest is main's before the hold, 94c42801…); the new status poll of those jobs is the one added id, pinned apart
     const ids = [...new Set([...Object.keys(policy.endpoints), ...catalog.endpoints.map((e) => e.id)])].filter((id) => id !== "crawl4ai.web.crawl.status").sort();
     const lines = ids.map((id) => `${id}|${categoryOf(id)}|${policyVerdict(id, null).allowed}|${isSellable(id, catalog)}`);
-    expect(sha(lines.join("\n"))).toBe("94c428012527fb8db71e924f1dc0e670079a2ff3b5743c8adba14152f26ee46f");
+    expect(sha(lines.join("\n"))).toBe("b603e8f81b6769db8444b922007389da2a7a31294a009d8dc096f8a2c5e2a803"); // DT-20261214-douyin-collects-withdraw: one withdrawn id (isSellable false)
     expect(`${categoryOf("crawl4ai.web.crawl.status")}|${isSellable("crawl4ai.web.crawl.status", catalog)}`).toBe("public|true");
     const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
     for (const e of privateLive) {
