@@ -26,7 +26,8 @@ const OLD_ROUTES = [
 ];
 /** Pages added on purpose after the reorganisation (each one is a decision, so each is written out here). */
 // CHANGED (DT-20261118-06 phase 2A, the page folder src/app/admin/messages lands: «الرسائل والحملات» moves from MENU_ONLY_ROUTES into NEW_ROUTES; DT-20261123-admin-provider-updates adds «تحديثات المزوّدين»)
-const NEW_ROUTES = ["/admin/invoices", "/admin/messages", "/admin/provider-updates"];
+// DT-20261214-welcome-grant-admin W1 adds «منح الترحيب» (/admin/welcome-grants): 23 -> 24 menu pages (the count in the next test).
+const NEW_ROUTES = ["/admin/invoices", "/admin/messages", "/admin/provider-updates", "/admin/welcome-grants"];
 // CHANGED (DT-20261118-06 PR 2): the read-only mission inspector /admin/missions/[id] is a page folder reached by a link, not a menu entry: it is in the folder list and NOT in the menu list
 const FOLDER_ONLY_ROUTES = ["/admin/missions"];
 const MENU_ONLY_ROUTES: string[] = [];
@@ -51,7 +52,7 @@ describe("every old admin address still opens its page", () => {
     // CHANGED (DT-20261118-06, the menu gains «الرسائل والحملات»: 21 -> 22 pages; DT-20261123-admin-provider-updates adds «تحديثات المزوّدين»: 22 -> 23 pages; DT-20261126-legacy-admin-retire retires «فحص المخطط»: 23 -> 22 pages; every old address is still required)
     expect(ADMIN_PAGES.map(([id]) => adminHref(id)).sort()).toEqual([...OLD_ROUTES, ...NEW_ROUTES, ...MENU_ONLY_ROUTES].sort());
     expect([...ADMIN_LEGACY_ROUTES].sort()).toEqual([...OLD_ROUTES].sort()); // the legacy list itself never changes
-    expect(ADMIN_PAGES).toHaveLength(22);
+    expect(ADMIN_PAGES).toHaveLength(23); // CHANGED (DT-20261214-welcome-grant-admin W1): 22 -> 23 with «منح الترحيب»
   });
 
   it("no redirect was added that could send an old address somewhere else", () => {

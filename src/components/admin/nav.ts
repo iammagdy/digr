@@ -9,7 +9,7 @@ export interface AdminGroup { id: string; label: string; pages: AdminPageId[] }
 
 export const ADMIN_GROUPS: AdminGroup[] = [
   { id: "overview", label: "نظرة عامة", pages: ["overview", "operations", "conference", "visitors"] },
-  { id: "customers", label: "العملاء والطلبات", pages: ["users", "messages", "jobs", "support", "requests"] },
+  { id: "customers", label: "العملاء والطلبات", pages: ["users", "welcome-grants", "messages", "jobs", "support", "requests"] },
   { id: "money", label: "الفلوس والشحن", pages: ["topups", "finance", "invoices", "promo-codes"] },
   { id: "providers", label: "المزودون والمفاتيح", pages: ["providers", "calls-log", "provider-updates"] },
   { id: "agent", label: "الوكيل والجودة", pages: ["agent", "failures", "reverse-lookup"] },
@@ -23,6 +23,7 @@ export const ADMIN_PAGE_INFO: Record<AdminPageId, string> = {
   conference: "لوحة حيّة تتجدد كل عشر ثوانٍ: التسجيلات والمحادثات النشطة والمزود وطلبات الشحن.",
   visitors: "زيارات الموقع: عددها وأجهزة الزوّار وبلدانهم.",
   users: "كل العملاء وأرصدتهم وحساباتهم.",
+  "welcome-grants": "متابعة منحة الترحيب (٣٠٠ نقطة): من سجّل اليوم، ومن حصل عليها، ومن مُنع ولماذا.",
   messages: "رسالة بريد إلى عميل واحد أو حملة إلى فئة من العملاء، بمعاينة ونسخة تجريبية قبل أي إرسال.",
   jobs: "عمليات البحث التي طلبها العملاء وحالة كل واحدة.",
   support: "الرسائل التي أرسلها العملاء إلى الدعم.",

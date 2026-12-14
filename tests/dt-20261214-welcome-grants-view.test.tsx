@@ -124,3 +124,11 @@ describe("the screen", () => {
     expect(src).not.toMatch(/\b(left|right)-(\d|\[|auto)|margin(Left|Right)|\b(ml|mr|pl|pr)-(\d|\[|auto)/); // logical properties only (RTL)
   });
 });
+
+describe("the page file (W1c)", () => {
+  it("is the thin client page that renders the screen, and renders without data on both widths", async () => {
+    const page = (await import("../src/app/admin/welcome-grants/page")).default;
+    expect(readFileSync("src/app/admin/welcome-grants/page.tsx", "utf8")).toMatch(/^"use client";/);
+    for (const mobile of [false, true]) { ctl.mobile = mobile; expect(html(createElement(page))).toContain("ابحث بالبريد الإلكتروني (تظهر النتائج مقنّعة)"); }
+  });
+});
