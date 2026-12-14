@@ -2083,3 +2083,544 @@ export const WELCOME_ADMIN: Record<string, Scenario> = {
   wgSwitchOff, wgPaying, wgReplay, wgAlready, wgCap, wgTyped, wgOldAccount, wgPrivileges, wgNotAdmin, wgExclusions, wgAppendOnly, wgConflict,
   wgCapCounts, wgAutoParity, wgAtomic, wgNoLedgerInsert, wgOneGift, wgOldRouteConflict, wgReasonNote, wgAutoAtomic,
 };
+
+// ---------------------------------------------------------------- DT-20261214-welcome-grant-admin W3a (PLAN-W-v1 T3.1-T3.5 + PLAN-W-v2 P2-6, P2-7)
+// Run by `welcome-grant-bulk.local-pg.test.ts` and by its mutants, each on its own copy of the template. The bulk tool serves OLD accounts
+// (created before signup_bonus_from), so every scenario sets the start date first. Counts are per user.
+export const W3A_MIGRATION = "supabase/migrations/20261215110000_welcome_grant_bulk.sql";
+export const W3A_FUNCTIONS = [
+  "public.signup_bonus_list_hash(uuid[])",
+  "public.admin_bulk_preview(uuid,uuid[])",
+  "public.admin_bulk_start(uuid,text,uuid[])",
+  "public.admin_bulk_grant_one(uuid,text,uuid[],uuid,text,text,boolean,text)",
+  "public.block_bulk_preview_mutation()",
+  "public.block_bulk_confirmation_mutation()",
+];
+const FROM_DATE = "2025-01-01T00:00:00Z";
+const setFrom = (c: Client) => restoreFrom(c, JSON.stringify(FROM_DATE));
+const sortIds = (ids: string[]) => [...new Set(ids)].sort();
+/** The plan's hash, computed outside the database: sha256 of the distinct ids, sorted as text, joined by ','. */
+export const jsListHash = (ids: string[]) => createHash("sha256").update(sortIds(ids).join(",")).digest("hex");
+const bkPreview = (c: Client, admin: string | null, ids: string[] | null) => tryRpc(c, "admin_bulk_preview", admin, ids);
+const bkStart = (c: Client, admin: string, hash: string, ids: string[]) => tryRpc(c, "admin_bulk_start", admin, hash, ids);
+interface BulkOpts { reason?: string; note?: string | null; override?: boolean; overrideReason?: string | null }
+const bkOne = (c: Client, admin: string, hash: string, ids: string[], u: string, o: BulkOpts = {}) => tryRpc(c, "admin_bulk_grant_one", admin, hash, ids, u,
+  o.reason ?? "eligible_old_account", o.note ?? null, o.override ?? false, o.overrideReason ?? null);
+const confirmList = (c: Client, hash: string, n: number) => c.query(`INSERT INTO public.signup_bonus_bulk_confirmations (list_hash, user_count, decision_ref, confirmed_by)
+  VALUES ($1, $2, 'D-0999', 'scratch-test')`, [hash, n]);
+const previewRows = (c: Client) => num(c, `SELECT count(*) FROM public.signup_bonus_bulk_previews`);
+const auditAll = (c: Client) => num(c, `SELECT count(*) FROM public.admin_grant_audit`);
+const outboxAll = (c: Client) => num(c, `SELECT count(*) FROM public.grant_email_outbox`);
+const ledgerSum = (c: Client) => num(c, `SELECT coalesce(sum(delta), 0) FROM public.credit_ledger`);
+/** Test-only clock moves on a preview row (the table refuses every other change, so the trigger is off for this one statement). */
+async function movePreviews(c: Client, set: string, hash: string): Promise<void> {
+  await c.query(`ALTER TABLE public.signup_bonus_bulk_previews DISABLE TRIGGER trg_block_bulk_preview_mutation`);
+  try { await c.query(`UPDATE public.signup_bonus_bulk_previews SET ${set} WHERE list_hash = $1`, [hash]); }
+  finally { await c.query(`ALTER TABLE public.signup_bonus_bulk_previews ENABLE TRIGGER trg_block_bulk_preview_mutation`); }
+}
+/** Preview → confirm → start of exactly these ids (all must be eligible); every failed step is a red on `field`. */
+async function startedList(c: Client, admin: string, ids: string[], field: string): Promise<{ hash: string; ids: string[] }> {
+  const p = await bkPreview(c, admin, ids);
+  inv(field, p.ok === true && p.count === sortIds(ids).length, `preview: ${JSON.stringify(p)}`);
+  await confirmList(c, String(p.list_hash), Number(p.count));
+  const s = await bkStart(c, admin, String(p.list_hash), p.user_ids as string[]);
+  inv(field, s.ok === true, `start: ${JSON.stringify(s)}`);
+  return { hash: String(p.list_hash), ids: p.user_ids as string[] };
+}
+const skippedOf = (p: Json) => Object.fromEntries(((p.skipped ?? []) as Array<{ user_id: string; reason: string }>).map((s) => [s.user_id, s.reason]));
+
+/** T3.1 the preview lists exactly the eligible OLD accounts (sorted, the plan's hash), never grants; the run grants exactly count × points. */
+export const bkPreviewExact: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  const admin = await newAdmin(a);
+  const fresh = await newUser(a); // a new account while the switch is off: no grant, and not an old account
+  await bonusOn(a);
+  const ok = [await oldUser(a), await oldUser(a), await oldUser(a)];
+  const paying = await oldUser(a);
+  await approvedTopup(a, paying);
+  const excluded = await oldUser(a);
+  await a.query(`INSERT INTO public.signup_bonus_exclusions (user_id, kind, reason, created_by) VALUES ($1, 'excluded', 'synthetic exclusion', 'test')`, [excluded]);
+  const single = await oldUser(a);
+  inv("preview_exact", (await adminGrant(a, admin, single)).granted === true, "seed: the single admin grant");
+  const ids = [...ok, paying, excluded, single, fresh].reverse();
+  const before = [await bonusTables(a), await auditAll(a), await outboxAll(a)].join("|");
+  const p = await bkPreview(a, admin, ids);
+  const after = [await bonusTables(a), await auditAll(a), await outboxAll(a)].join("|");
+  inv("preview_no_grant", p.ok === true && before === after && (await previewRows(a)) === 1, `the preview wrote money rows: ${before} → ${after}`);
+  for (const u of ok) inv("preview_no_grant", (await signupRows(a, u)) === 0 && (await auditOf(a, u)) === 0, "the preview granted");
+  const want = sortIds(ok);
+  inv("preview_exact", JSON.stringify(p.user_ids) === JSON.stringify(want) && p.count === 3 && Number(p.points_each) === 300
+    && Number(p.total_points) === 900 && p.confirmed === false && p.list_hash === jsListHash(want), `preview: ${JSON.stringify(p)}`);
+  const sk = skippedOf(p);
+  inv("preview_exact", sk[paying] === "paid_account" && sk[excluded] === "excluded" && sk[single] === "already_granted" && sk[fresh] === "new_account"
+    && Object.keys(sk).length === 4, `skipped: ${JSON.stringify(p.skipped)}`);
+  await confirmList(a, String(p.list_hash), 3);
+  const p2 = await bkPreview(a, admin, [...ok].reverse());
+  inv("preview_exact", p2.confirmed === true && p2.list_hash === p.list_hash, `confirmed preview: ${JSON.stringify(p2)}`);
+  const s = await bkStart(a, admin, String(p.list_hash), want);
+  const sum0 = await ledgerSum(a);
+  const rs = [];
+  for (const u of want) rs.push(await bkOne(a, admin, String(p.list_hash), want, u));
+  inv("preview_exact", s.ok === true && rs.every((r) => r.granted === true) && (await ledgerSum(a)) - sum0 === Number(p.total_points),
+    `run: ${JSON.stringify([s, rs])}`);
+  for (const u of want) {
+    const hash = await val<string>(a, `SELECT list_hash FROM public.admin_grant_audit WHERE user_id = $1`, [u]);
+    inv("preview_exact", (await signupRows(a, u)) === 1 && hash === p.list_hash && (await outboxOf(a, u, "personal")) === 1
+      && (await actorOf(a, `signup_${u}`)) === admin, `rows of ${u}`);
+  }
+};
+
+/** Paid, internal and guest accounts are refused WITH a reason: left out of the preview, and refused again at grant time if a list holds them. */
+export const bkSkipReasons: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const paid = await oldUser(a);
+  await approvedTopup(a, paid);
+  const paidLedger = await oldUser(a);
+  await a.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ($1, $2, 1000, 'topup', 'seed')`, [`top_${hex(12)}`, paidLedger]);
+  const guest = await newUser(a, { email: `guest_${hex(32)}@diger.tech`, createdAt: OLD });
+  const internal = await newUser(a, { email: `staff${hex(6)}@diger.tech`, createdAt: OLD });
+  const unconfirmed = await newUser(a, { confirmed: false, createdAt: OLD });
+  const suspended = await oldUser(a);
+  await a.query(`UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE id = $1`, [suspended]);
+  const good = await oldUser(a);
+  const later = await oldUser(a);
+  const p = await bkPreview(a, admin, [paid, paidLedger, guest, internal, unconfirmed, suspended, good, later]);
+  const sk = skippedOf(p);
+  inv("skip_reasons", p.ok === true && JSON.stringify(p.user_ids) === JSON.stringify(sortIds([good, later])) && sk[paid] === "paid_account"
+    && sk[paidLedger] === "paid_account" && sk[guest] === "guest_or_internal" && sk[internal] === "guest_or_internal" && sk[unconfirmed] === "unconfirmed"
+    && sk[suspended] === "suspended", `preview: ${JSON.stringify(p)}`);
+  // `later` tops up between the preview and the run: the grant itself refuses it with the reason.
+  await confirmList(a, String(p.list_hash), 2);
+  inv("skip_reasons", (await bkStart(a, admin, String(p.list_hash), p.user_ids as string[])).ok === true, "start");
+  await approvedTopup(a, later);
+  const r = await bkOne(a, admin, String(p.list_hash), p.user_ids as string[], later);
+  inv("skip_reasons", r.granted === false && r.reason === "paid_account" && (await signupRows(a, later)) === 0 && (await auditOf(a, later)) === 0,
+    `paid at run time: ${JSON.stringify(r)}`);
+  // A confirmed, started list that holds a guest and an internal account (the preview was bypassed): the grant refuses both.
+  const odd = [guest, internal];
+  const h = jsListHash(odd);
+  await a.query(`INSERT INTO public.signup_bonus_bulk_previews (list_hash, user_ids, admin_id, expires_at, started_at)
+    VALUES ($1, $2::uuid[], $3, now() + interval '10 minutes', now())`, [h, sortIds(odd), admin]);
+  await confirmList(a, h, 2);
+  for (const u of odd) {
+    const x = await bkOne(a, admin, h, sortIds(odd), u);
+    inv("skip_reasons", x.granted === false && x.reason === "guest_or_internal" && (await signupRows(a, u)) === 0, `bypassed preview: ${JSON.stringify(x)}`);
+  }
+};
+
+/** P2-6 made deterministic: `first` runs inside an open transaction on `a`, `second` starts on `b` and must be seen waiting on a lock
+ * (its statement snapshot still shows the row open) before `a` commits; the answer of `second` is then the EvalPlanQual re-check. */
+async function racedStarts(a: Client, b: Client, first: () => Promise<Json>, second: () => Promise<Json>): Promise<[Json, Json]> {
+  const bPid = await num(b, `SELECT pg_backend_pid()`);
+  await a.query("BEGIN");
+  let r1: Json;
+  let pending: Promise<Json> | null = null;
+  try {
+    r1 = await first();
+    pending = second();
+    let waiting = false;
+    for (let i = 0; i < 200 && !waiting; i += 1) {
+      waiting = (await num(a, `SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'`, [bPid])) === 1;
+      if (!waiting) await new Promise((r) => setTimeout(r, 25));
+    }
+    if (!waiting) throw new Error("the second start never waited on the first one's row lock");
+  } finally {
+    await a.query("COMMIT");
+  }
+  return [r1, await pending];
+}
+
+/** T3.2 + P2-6 a token is the hash of exactly these ids (in any order), lives 10 minutes, starts ONE run (two parallel starts: one ok), and a
+ * started run grants for 15 minutes only. */
+export const bkToken: Scenario = async ({ a, b }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const list = [await oldUser(a), await oldUser(a)];
+  const other = [await oldUser(a), await oldUser(a)];
+  const p = await bkPreview(a, admin, list);
+  const h = String(p.list_hash);
+  await confirmList(a, h, 2);
+  const m1 = await bkStart(a, admin, h, other);
+  const m2 = await bkStart(a, admin, h, [list[0]]);
+  inv("token", m1.reason === "token_mismatch" && m2.reason === "token_mismatch", `another set: ${JSON.stringify([m1, m2])}`);
+  await movePreviews(a, "expires_at = now() - interval '1 second'", h);
+  const ex = await bkStart(a, admin, h, list);
+  inv("token", ex.reason === "token_expired", `expired: ${JSON.stringify(ex)}`);
+  inv("token", (await bkPreview(a, admin, list)).list_hash === h, "second preview");
+  const rev = await bkStart(a, admin, h, [...list].reverse());
+  const again = await bkStart(a, admin, h, list);
+  inv("token", rev.ok === true && again.reason === "token_expired", `same set in another order, then the same token again: ${JSON.stringify([rev, again])}`);
+  inv("token", (await bkPreview(a, admin, list)).list_hash === h, "third preview");
+  const both = await racedStarts(a, b, () => bkStart(a, admin, h, list), () => bkStart(b, admin, h, list));
+  inv("token", both[0].ok === true && both[1].reason === "token_expired", `two parallel starts: ${JSON.stringify(both)}`);
+  inv("token", (await bkPreview(a, admin, list)).list_hash === h, "fourth preview");
+  const free = await Promise.all([bkStart(a, admin, h, list), bkStart(b, admin, h, list)]);
+  inv("token", free.filter((r) => r.ok === true).length === 1 && free.filter((r) => r.reason === "token_expired").length === 1,
+    `two free-running starts: ${JSON.stringify(free)}`);
+  // The grant re-checks the hash of the ids it is given.
+  const x = await bkOne(a, admin, h, other, other[0]);
+  inv("token", x.granted === false && x.reason === "token_mismatch" && (await signupRows(a, other[0])) === 0, `grant with another set: ${JSON.stringify(x)}`);
+  const ok = await bkOne(a, admin, h, list, list[0]);
+  inv("token", ok.granted === true, `grant in the window: ${JSON.stringify(ok)}`);
+  await movePreviews(a, "started_at = started_at - interval '16 minutes'", h);
+  const late = await bkOne(a, admin, h, list, list[1]);
+  inv("token", late.granted === false && late.reason === "token_expired" && (await signupRows(a, list[1])) === 0, `after 15 minutes: ${JSON.stringify(late)}`);
+};
+
+/** T3.3 no confirmation (or one for another count) refuses the start AND every grant; an account outside the list is refused; max 50. */
+export const bkConfirm: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const list = [await oldUser(a), await oldUser(a)];
+  const p = await bkPreview(a, admin, list);
+  const h = String(p.list_hash);
+  const s = await bkStart(a, admin, h, list);
+  inv("confirm", s.reason === "list_not_confirmed" && (await num(a, `SELECT count(*) FROM public.signup_bonus_bulk_previews WHERE started_at IS NOT NULL`)) === 0,
+    `start without a confirmation: ${JSON.stringify(s)}`);
+  // A started preview without a confirmation (as if the start were skipped): every grant still refuses.
+  await a.query(`UPDATE public.signup_bonus_bulk_previews SET started_at = now() WHERE list_hash = $1`, [h]);
+  for (const u of list) {
+    const r = await bkOne(a, admin, h, list, u);
+    inv("confirm", r.granted === false && r.reason === "list_not_confirmed" && (await signupRows(a, u)) === 0, `grant without a confirmation: ${JSON.stringify(r)}`);
+  }
+  const three = [await oldUser(a), await oldUser(a), await oldUser(a)];
+  const p3 = await bkPreview(a, admin, three);
+  await confirmList(a, String(p3.list_hash), 2);
+  const s3 = await bkStart(a, admin, String(p3.list_hash), three);
+  inv("confirm", s3.reason === "list_not_confirmed", `a confirmation for another count: ${JSON.stringify(s3)}`);
+};
+
+export const bkNotInList: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const run = await startedList(a, admin, [await oldUser(a), await oldUser(a)], "not_in_list");
+  const outside = await oldUser(a);
+  const r = await bkOne(a, admin, run.hash, run.ids, outside);
+  inv("not_in_list", r.granted === false && r.reason === "not_in_list" && (await signupRows(a, outside)) === 0 && (await auditOf(a, outside)) === 0,
+    `outside the list: ${JSON.stringify(r)}`);
+};
+
+export const bkMax50: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  const admin = await newAdmin(a);
+  const ids51 = Array.from({ length: 51 }, () => randomUUID());
+  const r51 = await bkPreview(a, admin, ids51);
+  const r50 = await bkPreview(a, admin, ids51.slice(0, 50));
+  const dup = await bkPreview(a, admin, [...ids51.slice(0, 50), ids51[0]]);
+  const empty = await bkPreview(a, admin, []);
+  inv("max50", r51.ok === false && r51.reason === "too_many" && r50.reason === "none_eligible" && (r50.skipped as unknown[]).length === 50
+    && dup.reason === "none_eligible" && empty.reason === "empty" && (await previewRows(a)) === 0, `sizes: ${JSON.stringify([r51, r50.reason, dup.reason, empty])}`);
+};
+
+/** T3.4 per P2-7, and the crash: a run stops half way; the SAME token and ids inside the 15-minute window replay the granted accounts
+ * (0 new ledger rows) and grant the rest; a new preview after the crash leaves the granted out, so its hash changes and is not confirmed. */
+export const bkRerun: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const run = await startedList(a, admin, [await oldUser(a), await oldUser(a), await oldUser(a), await oldUser(a)], "rerun");
+  const [u1, u2] = run.ids;
+  for (const u of [u1, u2]) inv("rerun", (await bkOne(a, admin, run.hash, run.ids, u)).granted === true, "first half"); // … the run crashes here
+  const fresh = await bkPreview(a, admin, run.ids);
+  const fs = await bkStart(a, admin, String(fresh.list_hash), fresh.user_ids as string[]);
+  inv("rerun", fresh.ok === true && fresh.count === 2 && fresh.list_hash !== run.hash && fs.reason === "list_not_confirmed",
+    `new preview after the crash: ${JSON.stringify([fresh, fs])}`);
+  const ledger0 = await num(a, `SELECT count(*) FROM public.credit_ledger`);
+  const re = [];
+  for (const u of run.ids) re.push(await bkOne(a, admin, run.hash, run.ids, u));
+  inv("rerun", re[0].replay === true && re[1].replay === true && re[2].granted === true && re[2].replay === undefined && re[3].granted === true
+    && (await num(a, `SELECT count(*) FROM public.credit_ledger`)) === ledger0 + 2, `re-run: ${JSON.stringify(re)}`);
+  const ledger1 = await num(a, `SELECT count(*) FROM public.credit_ledger`);
+  const third = [];
+  for (const u of run.ids) third.push(await bkOne(a, admin, run.hash, run.ids, u));
+  inv("rerun", third.every((r) => r.granted === true && r.replay === true) && (await num(a, `SELECT count(*) FROM public.credit_ledger`)) === ledger1,
+    `a third run: ${JSON.stringify(third)}`);
+  for (const u of run.ids) {
+    inv("rerun", (await signupRows(a, u)) === 1 && (await auditOf(a, u)) === 1 && (await outboxOf(a, u, "personal")) === 1, `rows of ${u}`);
+  }
+};
+
+/** A failure inside one account's grant leaves nothing of that account (no ledger, kinds, claim, audit); the next account still runs. */
+export const bkCrashAtomic: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const run = await startedList(a, admin, [await oldUser(a), await oldUser(a)], "atomic_one");
+  const [bad, good] = run.ids;
+  await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'personal')`, [`signup_${bad}`, bad]);
+  const r = await bkOne(a, admin, run.hash, run.ids, bad);
+  inv("atomic_one", typeof r.error === "string" && (await signupRows(a, bad)) === 0 && (await claimsOf(a, bad)).length === 0 && (await auditOf(a, bad)) === 0
+    && (await num(a, `SELECT count(*) FROM public.credit_ledger_kinds WHERE ledger_id = $1`, [`signup_${bad}`])) === 0, `failed grant: ${JSON.stringify(r)}`);
+  const g = await bkOne(a, admin, run.hash, run.ids, good);
+  inv("atomic_one", g.granted === true && (await signupRows(a, good)) === 1, `next account: ${JSON.stringify(g)}`);
+};
+
+/** One user never gets two welcome gifts, whatever the order of bulk, single and manual (and bulk + single at the same moment). */
+export const bkOneGift: Scenario = async ({ a, b }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const [s1, b1, m1, par] = [await oldUser(a), await oldUser(a), await oldUser(a), await oldUser(a)];
+  inv("one_gift", (await adminGrant(a, admin, s1)).granted === true, "single first");
+  inv("one_gift", (await manualAdd(a, admin, m1, 300)).success === true, "manual add first");
+  const p = await bkPreview(a, admin, [s1, b1, m1, par]);
+  inv("one_gift", skippedOf(p)[s1] === "already_granted" && JSON.stringify(p.user_ids) === JSON.stringify(sortIds([b1, m1, par])),
+    `preview after a single grant: ${JSON.stringify(p)}`);
+  const h = String(p.list_hash);
+  const ids = p.user_ids as string[];
+  await confirmList(a, h, 3);
+  inv("one_gift", (await bkStart(a, admin, h, ids)).ok === true, "start");
+  inv("one_gift", (await bkOne(a, admin, h, ids, b1)).granted === true && (await bkOne(a, admin, h, ids, m1)).granted === true, "bulk grants");
+  const single = await adminGrant(a, admin, b1);
+  inv("one_gift", single.granted === false && single.reason === "already_granted", `single after bulk: ${JSON.stringify(single)}`);
+  const both = await Promise.all([bkOne(a, admin, h, ids, par), adminGrant(b, admin, par)]);
+  inv("one_gift", both.filter((r) => r.granted === true).length === 1, `bulk and single at once: ${JSON.stringify(both)}`);
+  // A bulk-only list of an account the single grant already served (a confirmation made before that grant).
+  const late = [s1];
+  const lh = jsListHash(late);
+  await a.query(`INSERT INTO public.signup_bonus_bulk_previews (list_hash, user_ids, admin_id, expires_at, started_at)
+    VALUES ($1, $2::uuid[], $3, now() + interval '10 minutes', now())`, [lh, late, admin]);
+  await confirmList(a, lh, 1);
+  const r = await bkOne(a, admin, lh, late, s1);
+  inv("one_gift", r.granted === false && r.reason === "already_granted", `bulk after single: ${JSON.stringify(r)}`);
+  for (const u of [s1, b1, m1, par]) {
+    inv("one_gift", (await signupRows(a, u)) === 1 && (await num(a, `SELECT count(*) FROM public.signup_bonus_claims WHERE user_id = $1 AND granted`, [u])) === 1,
+      `welcome gifts of ${u}`);
+  }
+};
+
+/** The daily cap: the preview shows the room left; without the override the grant stops at the cap; the override needs its reason. */
+export const bkCap: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  inv("cap", (await adminGrant(a, admin, await oldUser(a))).granted === true, "seed grant (the day is never empty here)");
+  const used = await usedToday(a);
+  await setCap(a, used + 1);
+  const list = [await oldUser(a), await oldUser(a), await oldUser(a)];
+  const p = await bkPreview(a, admin, list);
+  inv("cap", p.remaining_today === 1, `remaining: ${JSON.stringify(p)}`);
+  await setCap(a, used - 1);
+  const full = await bkPreview(a, admin, list);
+  inv("cap", full.remaining_today === 0, `a day over its cap shows 0, never a negative number: ${JSON.stringify(full)}`);
+  await setCap(a, used + 1);
+  await confirmList(a, String(p.list_hash), 3);
+  inv("cap", (await bkStart(a, admin, String(p.list_hash), p.user_ids as string[])).ok === true, "start");
+  const ids = p.user_ids as string[];
+  const r = [];
+  for (const u of ids) r.push(await bkOne(a, admin, String(p.list_hash), ids, u));
+  inv("cap", r[0].granted === true && r[1].reason === "daily_cap" && r[2].reason === "daily_cap" && (await usedToday(a)) === used + 1,
+    `no override: ${JSON.stringify(r)}`);
+  const nr = await bkOne(a, admin, String(p.list_hash), ids, ids[1], { override: true, overrideReason: " " });
+  const ov = await bkOne(a, admin, String(p.list_hash), ids, ids[1], { override: true, overrideReason: "حملة خاصة" });
+  inv("cap", nr.reason === "override_reason_required" && ov.granted === true && ov.over_cap === true && (await usedToday(a)) === used + 2,
+    `override: ${JSON.stringify([nr, ov])}`);
+};
+
+/** Only an admin: preview, start and grant refuse anyone else first, and write nothing (no preview row). */
+export const bkNotAdmin: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const notAdmin = await newUser(a);
+  await a.query(`UPDATE auth.users SET raw_user_meta_data = '{"role":"admin"}'::jsonb WHERE id = $1`, [notAdmin]);
+  const list = [await oldUser(a), await oldUser(a)];
+  const pv = await bkPreview(a, notAdmin, list);
+  const pn = await bkPreview(a, null, list);
+  inv("not_admin", pv.reason === "not_admin" && pn.reason === "not_admin" && (await previewRows(a)) === 0, `preview: ${JSON.stringify([pv, pn])}`);
+  const run = await startedList(a, admin, list, "not_admin");
+  const st = await bkStart(a, notAdmin, run.hash, run.ids);
+  const g = await bkOne(a, notAdmin, run.hash, run.ids, run.ids[0]);
+  inv("not_admin", st.reason === "not_admin" && g.reason === "not_admin" && (await signupRows(a, run.ids[0])) === 0, `start/grant: ${JSON.stringify([st, g])}`);
+  const other = await newAdmin(a);
+  const g2 = await bkOne(a, other, run.hash, run.ids, run.ids[0]);
+  inv("not_admin", g2.reason === "token_expired" && (await signupRows(a, run.ids[0])) === 0, `another admin on this admin's run: ${JSON.stringify(g2)}`);
+  inv("not_admin", (await bkPreview(a, admin, list)).list_hash === run.hash, "a fresh preview of the same list");
+  const s2 = await bkStart(a, other, run.hash, run.ids);
+  inv("not_admin", s2.reason === "token_expired", `another admin starts this admin's preview: ${JSON.stringify(s2)}`);
+};
+
+/** T3.5 privileges: the app runs preview/start/grant only; the hash helper and the trigger functions nobody; the app can never write a
+ * confirmation (or even read one), and the previews are read-only to it. */
+export const bkPrivileges: Scenario = async ({ a }) => {
+  const priv = await q<{ f: string; anon: boolean; auth: boolean; svc: boolean; pub: boolean }>(a, `SELECT f, has_function_privilege('anon', f::regprocedure, 'EXECUTE') anon,
+    has_function_privilege('authenticated', f::regprocedure, 'EXECUTE') auth, has_function_privilege('service_role', f::regprocedure, 'EXECUTE') svc,
+    has_function_privilege('public', f::regprocedure, 'EXECUTE') pub FROM unnest($1::text[]) f`, [W3A_FUNCTIONS]);
+  const svc = new Set(W3A_FUNCTIONS.filter((f) => f.startsWith("public.admin_bulk_")));
+  inv("privileges", priv.length === W3A_FUNCTIONS.length, "a W3a function is missing");
+  for (const p of priv) inv("privileges", !p.anon && !p.auth && !p.pub && p.svc === svc.has(p.f), `privileges of ${p.f}: ${JSON.stringify(p)}`);
+  const tables = await q<{ t: string; p: string; has: boolean }>(a, `SELECT t, p, has_table_privilege(r, 'public.' || t, p) has
+    FROM unnest(array['signup_bonus_bulk_previews', 'signup_bonus_bulk_confirmations']) t, unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) p,
+    unnest(array['service_role', 'anon', 'authenticated']) r WHERE has_table_privilege(r, 'public.' || t, p)`);
+  inv("privileges", tables.length === 1 && tables[0].t === "signup_bonus_bulk_previews" && tables[0].p === "SELECT", `table rights: ${JSON.stringify(tables)}`);
+  let err = "";
+  try {
+    await a.query("BEGIN");
+    await a.query("SET LOCAL ROLE service_role");
+    await a.query(`INSERT INTO public.signup_bonus_bulk_confirmations (list_hash, user_count, decision_ref, confirmed_by) VALUES ($1, 1, 'D-0001', 'app')`, [jsListHash([randomUUID()])]);
+  } catch (e) { err = e instanceof Error ? e.message : String(e); } finally { await a.query("ROLLBACK"); }
+  inv("privileges", /permission denied/i.test(err), `service_role confirmation insert: ${err || "accepted"}`);
+};
+
+/** The previews keep every row and change only started_at, once; the confirmations are append-only. */
+export const bkAppendOnly: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const run = await startedList(a, admin, [await oldUser(a)], "append_only");
+  const raises = async (sql: string) => { try { await a.query(sql); return false; } catch { return true; } };
+  const checks: Array<[string, string]> = [
+    ["preview DELETE", `DELETE FROM public.signup_bonus_bulk_previews`],
+    ["preview TRUNCATE", `TRUNCATE public.signup_bonus_bulk_previews`],
+    ["preview re-start", `UPDATE public.signup_bonus_bulk_previews SET started_at = now()`],
+    ["preview un-start", `UPDATE public.signup_bonus_bulk_previews SET started_at = NULL`],
+    ["preview expiry moved", `UPDATE public.signup_bonus_bulk_previews SET expires_at = now() + interval '1 day'`],
+    ["preview ids changed", `UPDATE public.signup_bonus_bulk_previews SET user_ids = ARRAY['${randomUUID()}']::uuid[]`],
+    ["confirmation UPDATE", `UPDATE public.signup_bonus_bulk_confirmations SET user_count = 2`],
+    ["confirmation DELETE", `DELETE FROM public.signup_bonus_bulk_confirmations`],
+    ["confirmation TRUNCATE", `TRUNCATE public.signup_bonus_bulk_confirmations`],
+  ];
+  for (const [name, sql] of checks) inv("append_only", await raises(sql), `${name} did not raise`);
+  inv("append_only", (await previewRows(a)) === 1 && (await num(a, `SELECT count(*) FROM public.signup_bonus_bulk_confirmations WHERE list_hash = $1`, [run.hash])) === 1,
+    "a row was removed");
+};
+
+/** T2.20 for W3a: no W3a function writes credit_ledger, and every W2a function's live body is still the one written in the W2a file. */
+export const bkNoLedgerInsert: Scenario = async ({ a }) => {
+  const src = await q<{ f: string; s: string }>(a, `SELECT f, prosrc s FROM unnest($1::text[]) f JOIN pg_proc p ON p.oid = f::regprocedure`, [W3A_FUNCTIONS]);
+  inv("no_ledger_insert", src.length === W3A_FUNCTIONS.length, "a W3a function is missing");
+  for (const { f, s } of src) inv("no_ledger_insert", !/INSERT\s+INTO\s+public\.credit_ledger\b/i.test(s), `${f} writes credit_ledger`);
+  const w2a = readFileSync(path.join(ROOT, W2A_MIGRATION), "utf8");
+  for (const f of W2A_FUNCTIONS) {
+    const name = f.slice(0, f.indexOf("("));
+    const head = `CREATE OR REPLACE FUNCTION ${name}(`;
+    const at = w2a.indexOf(head);
+    if (at < 0 || w2a.indexOf(head, at + 1) >= 0) throw new Error(`${name} is not in the W2a file exactly once`);
+    const open = w2a.indexOf("AS $$", at) + "AS $$".length;
+    const body = w2a.slice(open, w2a.indexOf("\n$$;\n", open) + 1);
+    const live = await val<string>(a, `SELECT md5(prosrc) FROM pg_proc WHERE oid = $1::regprocedure`, [f]);
+    inv("w2a_untouched", live === createHash("md5").update(body).digest("hex"), `${f}: the live body is not the W2a file's`);
+  }
+};
+
+/** A confirmed, started list built straight in the tables (the preview is bypassed on purpose: the grant must refuse on its own). */
+async function forcedList(c: Client, admin: string, ids: string[]): Promise<{ hash: string; ids: string[] }> {
+  const s = sortIds(ids);
+  const hash = jsListHash(s);
+  await c.query(`INSERT INTO public.signup_bonus_bulk_previews (list_hash, user_ids, admin_id, expires_at, started_at)
+    VALUES ($1, $2::uuid[], $3, now() + interval '10 minutes', now())`, [hash, s, admin]);
+  await confirmList(c, hash, s.length);
+  return { hash, ids: s };
+}
+
+/** HoCR W3a P2-1 cases 1-2: an exclusion added AFTER the preview still needs its acknowledgement (bulk never acknowledges), and a
+ * disposable account forced into a confirmed, started list is refused by the grant itself. Nothing is written for either. */
+export const bkLateExclusion: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const [late, good] = [await oldUser(a), await oldUser(a)];
+  const l = await startedList(a, admin, [late, good], "late_exclusion");
+  await a.query(`INSERT INTO public.signup_bonus_exclusions (user_id, kind, reason, created_by) VALUES ($1, 'excluded', 'synthetic late exclusion', 'test')`, [late]);
+  const sum0 = await ledgerSum(a);
+  const r = await bkOne(a, admin, l.hash, l.ids, late);
+  inv("late_exclusion", r.granted === false && r.reason === "needs_ack" && r.warning === "excluded", `late exclusion: ${JSON.stringify(r)}`);
+  inv("late_exclusion", (await signupRows(a, late)) === 0 && (await auditOf(a, late)) === 0 && (await outboxOf(a, late, "personal")) === 0
+    && (await ledgerSum(a)) === sum0, "late exclusion wrote rows");
+  inv("late_exclusion", (await bkOne(a, admin, l.hash, l.ids, good)).granted === true, "the other account of the list still grants");
+  const domain = `throwaway${hex(4)}.example`;
+  await a.query(`INSERT INTO public.disposable_email_domains (domain) VALUES ($1)`, [domain]);
+  const disposable = await newUser(a, { email: `d${hex(8)}@${domain}`, createdAt: OLD });
+  const f = await forcedList(a, admin, [disposable]);
+  const sum1 = await ledgerSum(a);
+  const d = await bkOne(a, admin, f.hash, f.ids, disposable);
+  inv("late_exclusion", d.granted === false && d.reason === "disposable_domain" && (await signupRows(a, disposable)) === 0
+    && (await ledgerSum(a)) === sum1, `forced disposable account: ${JSON.stringify(d)}`);
+};
+
+/** HoCR W3a P2-1 cases 3-4: two lists of the SAME admin at once. A confirmed list that was never started cannot grant because another
+ * list of this admin is started; starting a list after a newer preview of another list starts that list's own row, and it grants. */
+export const bkCrossList: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const listA = [await oldUser(a), await oldUser(a)];
+  const listB = [await oldUser(a), await oldUser(a)];
+  // Case 3: A confirmed, not started; B started.
+  const pa = await bkPreview(a, admin, listA);
+  await confirmList(a, String(pa.list_hash), 2);
+  const b = await startedList(a, admin, listB, "cross_list");
+  const r = await bkOne(a, admin, String(pa.list_hash), pa.user_ids as string[], (pa.user_ids as string[])[0]);
+  inv("cross_list", r.granted === false && r.reason === "token_expired" && (await signupRows(a, (pa.user_ids as string[])[0])) === 0,
+    `unstarted list A granted through started list B: ${JSON.stringify(r)}`);
+  inv("cross_list", (await bkOne(a, admin, b.hash, b.ids, b.ids[0])).granted === true, "list B grants");
+  // Case 4: a newer preview of a third list C, then start A: A's own row starts (C's stays open) and A grants.
+  const listC = [await oldUser(a), await oldUser(a)];
+  const pc = await bkPreview(a, admin, listC);
+  inv("cross_list", pc.ok === true && pc.list_hash !== pa.list_hash, `preview C: ${JSON.stringify(pc)}`);
+  const s = await bkStart(a, admin, String(pa.list_hash), pa.user_ids as string[]);
+  const rows = (await a.query(`SELECT list_hash, started_at IS NOT NULL AS started FROM public.signup_bonus_bulk_previews WHERE list_hash IN ($1, $2)`,
+    [pa.list_hash, pc.list_hash])).rows as Array<{ list_hash: string; started: boolean }>;
+  const startedOf = (h: unknown) => rows.find((x) => x.list_hash === h)?.started;
+  inv("cross_list", s.ok === true && startedOf(pa.list_hash) === true && startedOf(pc.list_hash) === false,
+    `start A after a newer preview C: ${JSON.stringify([s, rows])}`);
+  for (const u of pa.user_ids as string[]) {
+    const g = await bkOne(a, admin, String(pa.list_hash), pa.user_ids as string[], u);
+    inv("cross_list", g.granted === true && (await signupRows(a, u)) === 1, `list A grant: ${JSON.stringify(g)}`);
+  }
+};
+
+/** HoCR W3a P2-2: the preview's remaining skip reasons (already_claimed, disposable_domain, email_key_used) and its 10-minute life. */
+export const bkPreviewReasons: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const keyOf = async (email: string) => val<string>(a, `SELECT encode(sha256(convert_to(public.signup_email_key($1), 'UTF8')), 'hex')`, [email]);
+  // A claim row of its own that is not a grant (a refused claim): already_claimed.
+  const claimedEmail = `c${hex(8)}@example.com`;
+  const claimed = await newUser(a, { email: claimedEmail, createdAt: OLD });
+  await a.query(`INSERT INTO public.signup_bonus_claims (email_key, email_domain, user_id, ledger_id, granted, source)
+    VALUES ($1, 'example.com', $2, NULL, false, 'trigger')`, [await keyOf(claimedEmail), claimed]);
+  // A disposable domain.
+  const domain = `throwaway${hex(4)}.example`;
+  await a.query(`INSERT INTO public.disposable_email_domains (domain) VALUES ($1)`, [domain]);
+  const disposable = await newUser(a, { email: `d${hex(8)}@${domain}`, createdAt: OLD });
+  // The same real address already claimed by another (deleted) account: email_key_used.
+  const reusedEmail = `r${hex(8)}@example.com`;
+  const reused = await newUser(a, { email: reusedEmail, createdAt: OLD });
+  await a.query(`INSERT INTO public.signup_bonus_claims (email_key, email_domain, user_id, ledger_id, granted, source)
+    VALUES ($1, 'example.com', $2, $3, true, 'trigger')`, [await keyOf(reusedEmail), randomUUID(), `signup_${randomUUID()}`]);
+  const good = await oldUser(a);
+  const p = await bkPreview(a, admin, [claimed, disposable, reused, good]);
+  const sk = skippedOf(p);
+  inv("preview_reasons", p.ok === true && JSON.stringify(p.user_ids) === JSON.stringify([good]) && sk[claimed] === "already_claimed"
+    && sk[disposable] === "disposable_domain" && sk[reused] === "email_key_used" && Object.keys(sk).length === 3, `preview: ${JSON.stringify(p)}`);
+  const life = await num(a, `SELECT extract(epoch FROM expires_at - created_at) FROM public.signup_bonus_bulk_previews WHERE list_hash = $1`, [p.list_hash]);
+  const left = (Date.parse(String(p.expires_at)) - Date.now()) / 1000;
+  inv("preview_reasons", life === 600 && left > 540 && left <= 600, `the preview lives 10 minutes: row ${life}s, answer ${left}s left`);
+};
+
+export const WELCOME_BULK: Record<string, Scenario> = {
+  bkPreviewExact, bkSkipReasons, bkToken, bkConfirm, bkNotInList, bkMax50, bkRerun, bkCrashAtomic, bkOneGift, bkCap, bkNotAdmin, bkPrivileges,
+  bkAppendOnly, bkNoLedgerInsert, bkLateExclusion, bkCrossList, bkPreviewReasons,
+};
