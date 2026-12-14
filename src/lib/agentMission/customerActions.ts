@@ -15,7 +15,7 @@ import { modelPlanningForTests } from "./testSeam";
 import { customerMissionView, type EventForCustomer, type MissionRowForCustomer, type QueueInfo } from "./customerView";
 import { latestBeat, workerAlive } from "./heartbeat";
 import { userWillBeEmailed } from "./emailEligibility";
-import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, samplePinOf, stripPin, type PricedPlan, type PricedStage } from "./plan";
+import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, sampleBasketOf, samplePinOf, stripPin, type PricedPlan, type PricedStage } from "./plan";
 import { applyPlanEdits, paidSourcesPreview } from "./planEdit";
 import { resealCapabilitySelection } from "./capabilities/selection";
 import { affordableVersionOf, publicPlanOf, sampleVersionOf, type SampleOffer } from "./overLimit";
@@ -262,10 +262,26 @@ function checkedPrice(plan: PricedPlan) {
 }
 
 /**
+ * PR-G (HoCR G1-G P2-1/P2-2): the trial sample logs (skip in enforce, would_offer in shadow) are written ONCE per mission plan per server instance, not on every 10 s card poll. The key reuses
+ * the approval version's plan digest the caller already computed (no second hash of the plan); a call without a key (the edit preview, a customer action, not a poll) logs as before.
+ */
+const TRIAL_LOGGED = new Set<string>();
+const TRIAL_LOGGED_MAX = 2000;
+function logTrialOnce(logKey: string | undefined, line: Record<string, unknown>): void {
+  if (logKey !== undefined) {
+    const key = `${String(line.tag)}:${logKey}`;
+    if (TRIAL_LOGGED.has(key)) return;
+    if (TRIAL_LOGGED.size >= TRIAL_LOGGED_MAX) TRIAL_LOGGED.delete(TRIAL_LOGGED.values().next().value as string);
+    TRIAL_LOGGED.add(key);
+  }
+  console.info(JSON.stringify(line));
+}
+
+/**
  * DT-20261213-trial-points C2 (gaps 1 and 2): the sample is offered ONLY to a trial account whose limits are in enforce. Not a trial, a standing that cannot be read (blocked, an error, no answer):
  * today's offer, unchanged (never a sample by mistake). Shadow: today's offer, and a sample that would have been offered is logged. Enforce on a shape with no sample: no smaller offer (top up), one log.
  */
-async function trialSampleOf(client: any, userId: string, plan: PricedPlan, limit: number): Promise<{ kind: "today" } | { kind: "skip" } | { kind: "sample"; version: Extract<ReturnType<typeof sampleVersionOf>, { ok: true }>["version"] }> {
+async function trialSampleOf(client: any, userId: string, plan: PricedPlan, limit: number, logKey: string | undefined): Promise<{ kind: "today" } | { kind: "skip" } | { kind: "sample"; version: Extract<ReturnType<typeof sampleVersionOf>, { ok: true }>["version"] }> {
   let standing: TrialStanding;
   try {
     standing = await readTrialStanding(client, { user_id: userId });
@@ -275,17 +291,17 @@ async function trialSampleOf(client: any, userId: string, plan: PricedPlan, limi
   if (standing.trial !== true) return { kind: "today" };
   const sample = sampleVersionOf(plan, limit);
   if (standing.mode !== "enforce") {
-    if (sample.ok) console.info(JSON.stringify({ tag: "trial.sample_would_offer", count: sample.version.count, full_rows: sample.version.sample.fullRows }));
+    if (sample.ok) logTrialOnce(logKey, { tag: "trial.sample_would_offer", count: sample.version.count, full_rows: sample.version.sample.fullRows });
     return { kind: "today" };
   }
   if (!sample.ok) {
-    console.info(JSON.stringify({ tag: "trial.sample_skip", reason: sample.reason }));
+    logTrialOnce(logKey, { tag: "trial.sample_skip", reason: sample.reason });
     return { kind: "skip" };
   }
   return { kind: "sample", version: sample.version };
 }
 
-async function affordabilityOf(client: any, userId: string, plan: PricedPlan): Promise<{
+async function affordabilityOf(client: any, userId: string, plan: PricedPlan, logKey?: string): Promise<{
   view: CustomerAffordability;
   candidate?: PricedPlan;
   limit?: number;
@@ -311,7 +327,7 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan): P
   // limits the plan (a sample is sized to a trial wallet, far below the job cap), the full card itself fits the job cap (what the sample leads to can be held after a top-up) and the card may be held
   // at all (a split card never is); every other view is today's, with no read
   const sampleCanHelp = limitedBy === "wallet" && !price.overCap && price.reservePoints <= capPoints && !isSplitBasket(plan.stages);
-  const trial = root || plan.sampleContinuation !== undefined || !sampleCanHelp ? null : await trialSampleOf(client, userId, plan, limit);
+  const trial = root || plan.sampleContinuation !== undefined || !sampleCanHelp ? null : await trialSampleOf(client, userId, plan, limit, logKey);
   if (trial?.kind === "skip") return { view: { ...info, limitedBy, mode: "top_up" }, limit };
   const candidate = root
     ? { kind: "count" as const, count: root.planned_rows, plan, countAr: countAr(root.planned_rows, itemNounOf(root.title_ar)) }
@@ -371,7 +387,7 @@ export async function loadCustomerMission(client: any, input: { id: string; user
   const approvalVersion = mission.status === "plan_ready" ? approvalVersionOf(mission) : null;
   const approvalState = approvalStateOf(mission);
   const affordability = !input.isGuest && approvalVersion && approvalState === "unapproved"
-    ? (await affordabilityOf(client, input.userId, mission.plan)).view : undefined;
+    ? (await affordabilityOf(client, input.userId, mission.plan, `${mission.id}:${approvalVersion.planHash}`)).view : undefined;
   return {
     ok: true as const, status: mission.status as string, requestText: String(mission.request_text ?? ""),
     view: { ...view, approvalState, ...(approvalVersion ? { approvalVersion } : {}), ...(affordability ? { affordability } : {}) },
@@ -636,8 +652,9 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
   // C2 gap 4: refused before any read of the wallet and any write
   if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, CONTINUATION_FIXED_AR);
-  if (!matchesApprovalVersion(input.approvalVersion, approvalVersionOf(mission))) return staleApproval();
-  const { view, candidate, limit } = await affordabilityOf(client, input.userId, mission.plan);
+  const version = approvalVersionOf(mission);
+  if (!matchesApprovalVersion(input.approvalVersion, version)) return staleApproval();
+  const { view, candidate, limit } = await affordabilityOf(client, input.userId, mission.plan, `${mission.id}:${version!.planHash}`);
   if (!candidate || !view.offer || limit == null) {
     if (input.offer != null || view.mode === "unavailable") return affordabilityChanged(409);
     return bad(400, "لا توجد نسخة أصغر تناسب الحد المسموح أو رصيدك. غيّر طلبك أو ألغِ المهمة؛ ولم يُخصم شيء.");
@@ -649,7 +666,8 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   const price = checkedPrice(next);
   if (!price || price.overCap || price.reservePoints !== view.offer.reservePoints
     || price.reservePoints > limit
-    || (view.offer.kind === "count" && fixedCountBasket(next)?.root.planned_rows !== view.offer.count)) return affordabilityChanged(409);
+    // PR-G: a sample is cut from `sampleBasketOf` (a compiled single-stage plan has no `fixedCountBasket`); every other offer keeps the old check
+    || (view.offer.kind === "count" && (next.price_pin?.kind === "sample" ? sampleBasketOf(next) : fixedCountBasket(next))?.root.planned_rows !== view.offer.count)) return affordabilityChanged(409);
   // F2 (DT-20261212): the smaller card is sealed like an edit (neutral headline from the new numbers, notes re-derived); the price object is never touched
   const parity = Boolean(next.compiled?.llm && next.compiled?.constraints);
   const sealed = parity ? sealCardParity(next) : null;

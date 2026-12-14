@@ -26,6 +26,16 @@ import { setChatModelForTesting } from "../src/lib/agentMission/chatModel";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
 import type { MissionRecord } from "../agent/src/types";
 import { createMemoryDb } from "./helpers/memoryDb";
+import { newMission } from "../agent/src/memoryStore";
+import { advanceMissionDelivery } from "../agent/src/missionSettlement";
+import { continuationByCode, continuationIdOf } from "../agent/src/sampleContinuation";
+import type { RunnerDeps } from "../agent/src/runMission";
+import { approveMission } from "../src/lib/agentMission/lifecycle";
+import { sampleVersionOf } from "../src/lib/agentMission/overLimit";
+import { chargeForDelivered } from "../src/lib/agentMission/price";
+import { sampleKeysSha } from "../src/lib/agentMission/priorDelivery";
+import { fakeMoneyClient } from "./helpers/agentMoney";
+import { buildMissionFilesWithSummary } from "./helpers/withSummary";
 
 /**
  * P0, 15 NOV 2026: «WITHOUT REPEATING WHAT WAS DELIVERED» IS ENFORCED (msn_8824508f840f703dee69, conversation b7abe45b18874b4b9d53; offline, zero paid calls).
@@ -320,5 +330,101 @@ describe("the period is a gate at execution exactly where the planning gated it 
     const items = await run({ by: "compiler", platform: "x", promises: {}, period_gate: true });
     expect(items.snapshotOfMemory().acceptedRows("videos").map((r) => r.id)).toEqual(["in"]);
     expect(items.counts("videos").excludedByReason.filter_period).toBe(1);
+  });
+});
+
+/**
+ * DT-20261213-trial-points PR-G (PLAN-G §4 G5, HoCR G1-G P1-1): A COMPILED TRIAL SAMPLE (the stored 500-tweet X card at wallet 226: 410 tweets at u) IS DELIVERED THROUGH THE REAL
+ * prepare/finalize path, its receipt binds the proof (`sample_keys`, one per billable tweet), and the continuation built from that receipt delivers only the other 90: no sample tweet is
+ * ingested again, and sample + continuation are charged at most the full card's 240 (D-0600). Synthetic tweets (placeholder ids); the money is the fake of the SQL functions.
+ */
+describe("PR-G a compiled sample binds its proof and its continuation delivers only the rest [continuation_rest_only]", () => {
+  const STORED = JSON.parse(readFileSync(new URL("./fixtures/trial-compiled-x-500.json", import.meta.url), "utf8")) as PricedPlan;
+  const U = 0.478157;
+  const SRC = "msn_compiledsample01";
+  const USER = "fixture-user";
+  const NOTES = { date: new Date(nowMs).toISOString(), llm: 0, executionTregUsd: 0, costUsd: 0, summary: null, outputError: null };
+  const tweet = (n: number) => ({ id: `91000000000${String(n).padStart(8, "0")}`, text: `تغريدة تجريبية ${n} عن الذكاء الاصطناعي`, link: `https://x.com/i/web/status/91000000000${String(n).padStart(8, "0")}` });
+
+  /** the mission's own plan approved on the money fake, its accepted rows in the item store, and the real advanceMissionDelivery (bind, verify, finalize) */
+  async function deliverOn(missionId: string, plan: PricedPlan, rows: Array<Record<string, unknown>>, store = createMemoryStore()) {
+    const money = fakeMoneyClient({ balance: 10_000 });
+    const approved = await approveMission(money.client, { id: missionId, user_id: USER, plan });
+    if (!approved.ok) throw new Error(`not approved: ${approved.code}`);
+    store.missions.set(missionId, newMission({
+      id: missionId, user_id: USER, plan, status: "executing", worker_id: "first", job_id: approved.jobId, quote_id: approved.quoteId,
+      lease_until: new Date(Date.now() + 120_000).toISOString(), reserved_points: approved.reservePoints, unit_price_points: approved.unitPricePoints,
+    }));
+    money.bindDeliveryMissions({ get: (id) => store.missions.get(id), park: (id, due) => Object.assign(store.missions.get(id)!, { status: "approved", worker_id: null, lease_until: due }) });
+    const items = await ItemStore.open(store, missionId);
+    const key = plan.stages[0].key;
+    await items.commit(rows.map((row) => ({ t: "item" as const, stage: key, id: String(row.id), state: "accepted" as const, by: "rule" as const, row })));
+    const deps = { store, client: money.client, ownerId: "first", call: vi.fn(), driver: { run: vi.fn() }, models: { execution: "fixture" } } as unknown as RunnerDeps;
+    const output = await buildMissionFilesWithSummary(plan, { [key]: rows.slice(0, plan.stages[0].planned_rows) });
+    const result = await advanceMissionDelivery(deps, { ...store.missions.get(missionId)! }, async () => ({ workbook: output, notes: NOTES }));
+    if (typeof result === "string") throw new Error(result);
+    return { money, store, approved, receipt: result.receipt as Record<string, any>, bound: money.attempts.get(approved.jobId)?.delivery as Record<string, any> | undefined };
+  }
+
+  it("the 410-tweet sample settles 197 with sample_keys bound (410 = billable_units, sha matches); continuationPlan accepts the receipt: 90 rows at u for 43, the sample's tweets never again; 197 + 43 = 240 [continuation_rest_only]", async () => {
+    const s = sampleVersionOf(structuredClone(STORED), 226);
+    if (!s.ok) throw new Error(s.reason);
+    const sample = s.version.plan;
+    const delivered = Array.from({ length: 410 }, (_, i) => tweet(i + 1));
+    const d = await deliverOn(SRC, sample, delivered);
+    expect(d.approved).toMatchObject({ reservePoints: 226, unitPricePoints: U });
+    // P1-1: the proof is bound for a compiled delivery: one identity per billable tweet, the sha of exactly those keys, in the receipt and in the binding
+    expect(d.receipt).toMatchObject({ kind: "settled", physical_units: 410, billable_units: 410, charged_credits: 197 });
+    expect(d.receipt.sample_keys).toHaveLength(d.receipt.billable_units);
+    expect(d.receipt.sample_keys_sha).toBe(sampleKeysSha(d.receipt.sample_keys));
+    expect(d.bound).toMatchObject({ sample_keys: d.receipt.sample_keys, sample_keys_sha: d.receipt.sample_keys_sha });
+    expect(new Set(d.receipt.sample_keys.flat())).toEqual(new Set(delivered.flatMap((r) => deliveryKeysOf(r))));
+    expect(chargeForDelivered(410, U)).toBe(197);
+
+    // the source is completed; the SQL marker and terms are the ones continue_sample_atomic / sample_terms give for this receipt (real-PG proof: tests/sql/trial-sample-compiled.local-pg.test.ts)
+    Object.assign(d.store.missions.get(SRC)!, { status: "completed" });
+    const marker = { of: SRC, rows: 90, unit_points: U, full_price_points: 240, prior_rows: 410, prior_charged: 197, remainder_points: 43, proof_sha: d.receipt.sample_keys_sha };
+    const id = continuationIdOf(SRC);
+    d.store.missions.set(id, newMission({ id, user_id: USER, status: "planning", request_text: "طلب تجريبي", plan: { sampleContinuation: marker } } as never));
+    const { of: _of, ...terms } = marker;
+    const client = {
+      rpc: async (fn: string) => (fn === "sample_terms" ? { data: { complete: true, user_id: USER, at: "2026-12-14T10:00:00.000Z", ...terms }, error: null } : { data: null, error: { message: fn } }),
+      from: () => { const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { job_id: d.approved.jobId, binding: d.bound, billable_units: d.receipt.billable_units }, error: null }) }; return q; },
+    };
+    const refused: string[] = [];
+    let published: Record<string, any> | null = null;
+    expect(await continuationByCode({ store: d.store, client, log: (l) => refused.push(l) }, d.store.missions.get(id)!, async (patch) => { published = patch; })).toBe(true);
+    expect(refused).toEqual([]);
+    const cont = published!.plan as PricedPlan;
+    expect(published!.status).toBe("plan_ready");
+    expect(cont.stages[0].planned_rows).toBe(90);
+    expect(cont.price_pin).toEqual({ kind: "continuation", ...marker });
+    expect([cont.price.unitPricePoints, cont.price.reservePoints, cont.price.maxChargePoints, cont.price.deliveredRows]).toEqual([U, 43, 43, 90]);
+    expect(cont.prior_delivery).toMatchObject({ missions: 1, items: 410 });
+    // HoCR P2-4 (R1): the continuation keeps the stored compiled mark byte for byte
+    expect(cont.compiled).toEqual(STORED.compiled);
+
+    // the engine's ingest with the approved prior-delivery file: no sample tweet (by id or by its link only) is taken again; the new ones are
+    const matcher = await loadApprovedPriorDelivery(d.store, id, cont.prior_delivery!);
+    expect(matcher).not.toBeNull();
+    const items = await ItemStore.open(d.store, id);
+    const capped = withPromiseCaps(cont);
+    const again = [...delivered.slice(0, 5), ...delivered.slice(5, 8).map((r) => ({ id: `other_${r.id}`, text: r.text, link: r.link }))];
+    const fresh = Array.from({ length: 4 }, (_, i) => tweet(1000 + i));
+    await ingestRows({ items, plan: capped, addEvent: async () => undefined, priorDelivered: matcher! } as never, capped.stages[0], [...again, ...fresh], { silent: true, idField: null, raw: true });
+    const seen = items.snapshotOfMemory();
+    const taken = [...seen.acceptedRows(capped.stages[0].key), ...items.pendingItems(capped.stages[0].key).map((x) => x.row), ...items.uncheckedItems(capped.stages[0].key).map((x) => x.row)].map((r: any) => String(r.id));
+    for (const r of again) expect(taken).not.toContain(r.id);
+    expect(items.counts(capped.stages[0].key).excludedByReason.already_delivered).toBe(again.length);
+
+    // D-0600: the continuation settles only new rows, at most its remainder; the sample's tweets are never billed again
+    const rest = Array.from({ length: 90 }, (_, i) => tweet(2000 + i));
+    const c = await deliverOn(id, cont, rest, d.store);
+    expect(c.approved).toMatchObject({ reservePoints: 43, unitPricePoints: U });
+    expect(c.receipt).toMatchObject({ kind: "settled", billable_units: 90 });
+    expect(c.receipt.sample_keys).toBeUndefined();
+    expect(c.receipt.charged_credits).toBeLessThanOrEqual(43);
+    expect(d.receipt.charged_credits + c.receipt.charged_credits).toBeLessThanOrEqual(240);
+    expect(d.receipt.charged_credits + marker.remainder_points).toBe(240);
   });
 });
