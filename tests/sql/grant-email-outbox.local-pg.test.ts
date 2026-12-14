@@ -7,7 +7,7 @@ import type { Scenario } from "./helpers/trialScenarios";
 
 /**
  * DT-20261214-welcome-grant-admin W4a (PLAN-W-v1 T4.1-T4.8 + PLAN-W-v2 T4.4a-e, T4.11, T4.12; mutants M23-M27, M29-M36, M38-M40
- * and M52-M57). Every scenario runs on its own copy of the template (the null mutant re-applies the W4a file over itself), then
+ * and M52-M61). Every scenario runs on its own copy of the template (the null mutant re-applies the W4a file over itself), then
  * each mutant must turn its scenario red on exactly its field. Set TRIAL_MUTANTS_LOG=<file> to append one line per run.
  */
 if (process.env.DIGER_PROOF === "1") {
@@ -75,6 +75,15 @@ export const W4A_MUTANTS: Mutant[] = [
     from: DELIVERABLE_TAIL, to: "  RETURN EXISTS (SELECT 1 FROM jsonb_array_elements(v_list) a(e) WHERE jsonb_typeof(a.e) = 'string' AND lower(btrim(a.e #>> '{}')) = v_email);\nEND;" },
   // P2-2 T4.12: guest and internal addresses are skipped first.
   { id: "M38", file: W, mutatedFn: CLAIM, field: "guest_skipped", scenario: G.geGuest, from: GUEST, to: "" },
+  // HoCR G2-W4a P2-1 / P2-3 survivors (H15, H20, H21) and the other side of the 10:00 edge.
+  { id: "M58", file: W, mutatedFn: REPLACES, field: "welcome_kind", scenario: G.geKindPinned,
+    from: "WHERE o.user_id = p_user_id AND o.kind = 'welcome_gift')", to: "WHERE o.user_id = p_user_id)" },
+  { id: "M59", file: W, mutatedFn: CLAIM, field: "window_edge", scenario: G.geWindowEdge,
+    from: "r.created_at - v_wsent >= interval '10 minutes'", to: "r.created_at - v_wsent > interval '10 minutes'" },
+  { id: "M60", file: W, mutatedFn: CLAIM, field: "window_edge", scenario: G.geWindowEdge,
+    from: "r.created_at - v_wsent >= interval '10 minutes'", to: "r.created_at - v_wsent >= interval '9 minutes 59 seconds'" },
+  { id: "M61", file: W, mutatedFn: DELIVERABLE, field: "mode_off_allow", scenario: G.geModeOffAllow,
+    from: "  IF v_mode IS DISTINCT FROM 'test_only' THEN\n    RETURN false;\n  END IF;\n", to: "" },
   // Privileges: the two internal helpers stay closed to every API role.
   { id: "M57", file: W, field: "privileges", scenario: G.gePrivileges,
     from: "REVOKE ALL ON FUNCTION public.grant_email_deliverable(uuid) FROM PUBLIC, anon, authenticated, service_role;",

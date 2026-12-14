@@ -447,7 +447,53 @@ export const geApplyTwice: Scenario = async ({ a }) => {
   inv("apply_twice", (await state()) === s1 && !s1.includes("on_email_confirmed_send_welcome,") && s1.includes("zz_on_email_confirmed_send_welcome"), "a 2nd apply is a no-op");
 };
 
+// ---------------------------------------------------------------- G2 P2-1: only a welcome_gift row replaces the welcome (a manual add before confirmation does not)
+export const geKindPinned: Scenario = async ({ a }) => {
+  await setup(a, "on", [], false);
+  const admin = await plainUser(a, undefined, true);
+  const u = await plainUser(a);
+  const m = await rpc(a, "admin_manual_add_atomic", admin, u, 50, "order_compensation", "تعويض", rid(), null);
+  if (m.success !== true) throw new Error(`setup: manual add failed ${JSON.stringify(m)}`);
+  const personal = await num(a, `SELECT count(*) FROM public.grant_email_outbox WHERE user_id = $1 AND kind = 'personal'`, [u]);
+  const gifts = await num(a, `SELECT count(*) FROM public.grant_email_outbox WHERE user_id = $1 AND kind = 'welcome_gift'`, [u]);
+  if (personal !== 1 || gifts !== 0) throw new Error(`setup: personal ${personal}, welcome_gift ${gifts}`);
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [u]);
+  const r = await val(a, `SELECT public.grant_email_replaces_welcome($1)`, [u]);
+  inv("welcome_kind", (await calls(a, u)) === 1 && r === false, `a personal row only: welcome calls ${await calls(a, u)}, replaces_welcome ${r}`);
+};
+
+// ---------------------------------------------------------------- G2 P2-3: the exact 10:00 edge of the 10-minute rule (just under = skip, at 10:00 = send)
+export const geWindowEdge: Scenario = async ({ a }) => {
+  await setup(a, "on");
+  const at = async (gap: string) => {
+    const u = await welcomedThenGift(a, 3600, 0);
+    await a.query(`UPDATE public.grant_email_outbox o SET created_at = (SELECT w.sent_at FROM public.welcome_email_log w WHERE w.user_id = o.user_id) + $2::interval
+      WHERE o.user_id = $1 AND o.kind = 'welcome_gift'`, [u, gap]);
+    return u;
+  };
+  const exact = await at("10 minutes");
+  const under = await at("9 minutes 59.999999 seconds");
+  const rows = await claim(a);
+  const re = await row(a, exact, "welcome_gift");
+  const ru = await row(a, under, "welcome_gift");
+  inv("window_edge", of(rows, exact).length === 1 && re.status === "sending", `gap 10:00: claimed ${of(rows, exact).length}, ${re.status}/${re.status_reason}`);
+  inv("window_edge", of(rows, under).length === 0 && ru.status === "skipped" && ru.status_reason === "welcome_race_10min",
+    `gap 9:59.999999: claimed ${of(rows, under).length}, ${ru.status}/${ru.status_reason}`);
+};
+
+// ---------------------------------------------------------------- G2 P2-3: mode off with the address on the allow-list: not deliverable, the welcome goes, nothing is claimed
+export const geModeOffAllow: Scenario = async ({ a }) => {
+  const tester = `tester.${hex(8)}@example.com`;
+  await setup(a, "off", [tester]);
+  const u = await signUp(a, tester);
+  const d = await val(a, `SELECT public.grant_email_deliverable($1)`, [u]);
+  const rows = await claim(a);
+  const r = await row(a, u, "welcome_gift");
+  inv("mode_off_allow", d === false && (await calls(a, u)) === 1 && of(rows, u).length === 0 && r.status === "pending" && r.attempts === 0,
+    `mode off + allow-listed: deliverable ${d}, welcome calls ${await calls(a, u)}, claimed ${of(rows, u).length}, ${r.status}`);
+};
+
 export const GRANT_EMAIL: Record<string, Scenario> = {
   geGiftOnly, geRefused, geTestOnly, geWindow, geRace, geStates, geTriggerOrder, geResend, geNeverRaises, geWelcomeOnError, geGuest,
-  gePrivileges, geLiveBody, geApplyTwice,
+  gePrivileges, geLiveBody, geApplyTwice, geKindPinned, geWindowEdge, geModeOffAllow,
 };
