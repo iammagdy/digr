@@ -138,7 +138,9 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
   }
 
   it("PR-F (D-0626): the applied grant and sweep are the new-accounts-only bodies (a silently failed apply cannot pass)", () => {
-    expect(db.sql(`select prosrc like '%''old_account''%' and prosrc like '%''no_start_date''%' from pg_proc where oid = 'public.grant_signup_bonus_atomic(uuid,text)'::regprocedure`)).toBe("t");
+    // W2a (PLAN-W-v2 P1-2): the body runs in signup_bonus_grant_core; the public grant is the wrapper that calls it.
+    expect(db.sql(`select prosrc like '%''old_account''%' and prosrc like '%''no_start_date''%' from pg_proc where oid = 'public.signup_bonus_grant_core(uuid,text,boolean,uuid)'::regprocedure`)).toBe("t");
+    expect(db.sql(`select prosrc like '%public.signup_bonus_grant_core(p_user_id, p_source, false, NULL)%' from pg_proc where oid = 'public.grant_signup_bonus_atomic(uuid,text)'::regprocedure`)).toBe("t");
     expect(db.sql(`select prosrc like '%AND u.created_at >= v_from%' from pg_proc where oid = 'public.signup_bonus_sweep(integer)'::regprocedure`)).toBe("t");
   });
 

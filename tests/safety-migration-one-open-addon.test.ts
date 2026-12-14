@@ -32,6 +32,7 @@ const TRIAL_SAMPLE = "20261213120000_trial_sample.sql";
 const TRIAL_SAMPLE_HARDENING = "20261214100000_trial_sample_hardening.sql";
 const TRIAL_SAMPLE_AFTER_TOPUP = "20261214110000_trial_sample_after_topup.sql";
 const SIGNUP_NEW_ONLY = "20261214120000_signup_bonus_new_accounts_only.sql";
+const WELCOME_GRANT_ADMIN = "20261215100000_welcome_grant_admin.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
   filename === TRIAL_CAPS ? trialCapsShapeErrors(source).length > 0
     : filename === TRIAL_RELEASE_ADDON ? trialReleaseAddonShapeErrors(source).length > 0
@@ -39,6 +40,7 @@ const violatesLaterMigrationGuard = (filename: string, source: string): boolean 
     : filename === TRIAL_SAMPLE_HARDENING ? trialSampleHardeningShapeErrors(source).length > 0
     : filename === TRIAL_SAMPLE_AFTER_TOPUP ? trialSampleAfterTopupShapeErrors(source).length > 0
     : filename === SIGNUP_NEW_ONLY ? signupNewOnlyShapeErrors(source).length > 0
+    : filename === WELCOME_GRANT_ADMIN ? welcomeGrantAdminShapeErrors(source).length > 0
     : filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
 /** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
 const retentionDryRunShapeErrors = (source: string): string[] => {
@@ -308,6 +310,77 @@ const signupNewOnlyShapeErrors = (source: string): string[] => {
   for (const [name, re] of named) {
     if ((strip(source).match(re) ?? []).length !== (strip(original).match(re) ?? []).length) errors.push(`${name} differs from the live bodies`);
   }
+  if (namesTheMissionsTable(source)) errors.push("names missions");
+  return errors;
+};
+
+/**
+ * DT-20261214-welcome-grant-admin W2a (PLAN-W-v2 P1-2, D-0257): the one grant engine is the merged PR-F grant body, byte for byte, renamed
+ * signup_bonus_grant_core with exactly these six marked blocks. Nothing else in the file may write the ledger, grant EXECUTE to a
+ * client role, or touch missions. The carve-out is for this exact file name and this shape only.
+ */
+const W2A_CORE_HEAD = "CREATE OR REPLACE FUNCTION public.signup_bonus_grant_core(p_user_id uuid, p_source text, p_override_cap boolean, p_actor_id uuid)\n";
+const W2A_BLOCKS: Array<[string, string]> = [
+  ["CREATE OR REPLACE FUNCTION public.grant_signup_bonus_atomic(p_user_id uuid, p_source text)\n", W2A_CORE_HEAD],
+  ["  IF p_source IS NULL OR p_source NOT IN ('trigger', 'verify', 'dashboard', 'sweep', 'backfill') THEN\n    RETURN jsonb_build_object('granted', false, 'reason', 'bad_source');\n  END IF;\n",
+    "  -- W2a B1: 'admin' is a source; an actor goes with 'admin' only; the cap override with 'admin' only.\n  IF p_source IS NULL OR p_source NOT IN ('trigger', 'verify', 'dashboard', 'sweep', 'backfill', 'admin')\n     OR (p_source = 'admin') <> (p_actor_id IS NOT NULL)\n     OR (coalesce(p_override_cap, false) AND p_source <> 'admin') THEN\n    RETURN jsonb_build_object('granted', false, 'reason', 'bad_source');\n  END IF;\n"],
+  ["    IF p_source <> 'backfill' THEN\n      IF NOT EXISTS",
+    "    -- W2a B2: the admin grant skips the age block (old accounts by design, PLAN-v1 W2).\n    IF p_source NOT IN ('backfill', 'admin') THEN\n      IF NOT EXISTS"],
+  ["      IF v_used >= v_cap THEN\n",
+    "      -- W2a B3: only an admin grant with the override passes a full day; it still counts (the count above is unchanged).\n      IF v_used >= v_cap AND NOT (p_source = 'admin' AND p_override_cap IS TRUE) THEN\n"],
+  ["VALUES (v_ledger_id, 'signup_bonus', NULL);", "VALUES (v_ledger_id, 'signup_bonus', p_actor_id); -- W2a B4"],
+  ["    VALUES (v_key, v_domain, p_user_id, v_ledger_id, true, p_source);\n",
+    "    VALUES (v_key, v_domain, p_user_id, v_ledger_id, true, p_source);\n    -- W2a B5: the auto gift queues «هدية ترحيب ليك» in the same transaction (the admin wrapper queues its own e-mail).\n    IF p_source IN ('trigger', 'verify', 'dashboard', 'sweep') THEN\n      INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES (v_ledger_id, p_user_id, 'welcome_gift');\n    END IF;\n"],
+  ["    RETURN jsonb_build_object('granted', true, 'points', v_points);\n",
+    "    -- W2a B6: the wrappers need the ledger id and whether the override was used.\n    RETURN jsonb_build_object('granted', true, 'points', v_points, 'ledger_id', v_ledger_id,\n                              'over_cap', p_source <> 'backfill' AND v_used >= v_cap);\n"],
+];
+const W2A_WRAPPER = [
+  "CREATE OR REPLACE FUNCTION public.grant_signup_bonus_atomic(p_user_id uuid, p_source text)",
+  "RETURNS jsonb",
+  "LANGUAGE plpgsql",
+  "SECURITY DEFINER",
+  "SET search_path TO 'public', 'pg_temp'",
+  "AS $$",
+  "BEGIN",
+  "  IF p_source IS NULL OR p_source NOT IN ('trigger', 'verify', 'dashboard', 'sweep', 'backfill') THEN",
+  "    RETURN jsonb_build_object('granted', false, 'reason', 'bad_source');",
+  "  END IF;",
+  "  RETURN public.signup_bonus_grant_core(p_user_id, p_source, false, NULL) - 'ledger_id' - 'over_cap';",
+  "END;",
+  "$$;",
+  "REVOKE ALL ON FUNCTION public.grant_signup_bonus_atomic(uuid, text) FROM PUBLIC, anon, authenticated;",
+  "GRANT EXECUTE ON FUNCTION public.grant_signup_bonus_atomic(uuid, text) TO service_role;",
+  "",
+].join("\n");
+/** The engine as it must be: the PR-F grant on main with the six blocks, each applied exactly once. */
+const w2aExpectedCore = (): string => W2A_BLOCKS.reduce((text, [from, to]) => {
+  if (text.split(from).length - 1 !== 1) throw new Error(`a W2a block anchor is not in the PR-F grant exactly once: ${from.slice(0, 60)}`);
+  return text.replace(from, () => to);
+}, functionText(SIGNUP_NEW_ONLY, "CREATE OR REPLACE FUNCTION public.grant_signup_bonus_atomic("));
+const welcomeGrantAdminShapeErrors = (source: string): string[] => {
+  const errors: string[] = [];
+  const count = (text: string, part: string) => text.split(part).length - 1;
+  const core = w2aExpectedCore();
+  if (count(source, core) !== 1) errors.push("the engine is not the PR-F grant plus the six blocks, byte for byte, exactly once");
+  if (count(source, W2A_CORE_HEAD) !== 1) errors.push("signup_bonus_grant_core is defined more than once");
+  if (count(source, "REVOKE ALL ON FUNCTION public.signup_bonus_grant_core(uuid, text, boolean, uuid) FROM PUBLIC, anon, authenticated, service_role;") !== 1) {
+    errors.push("the engine's EXECUTE is not revoked from every role");
+  }
+  if (count(source, W2A_WRAPPER) !== 1) errors.push("the public grant is not the exact wrapper (refuses 'admin', PR-F's result, same privileges)");
+  if (count(source, "  IF p_admin_id IS NULL OR v_role IS DISTINCT FROM 'admin' THEN\n") !== 2) errors.push("the two admin entry points do not both check the admin role");
+  const rest = source.replace(core, () => "");
+  const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/'(?:[^']|'')*'/g, "''").replace(/\s+/g, " ");
+  const named: Array<[string, RegExp]> = [
+    ["a credit_ledger write outside the engine", /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+public\.credit_ledger\b/gi],
+    ["a GRANT to PUBLIC, anon or authenticated", /\bGRANT\b[^;]*\bTO\b[^;]*\b(?:PUBLIC|anon|authenticated)\b/gi],
+    ["a GRANT on the engine or the internal grant", /\bGRANT\b[^;]*\b(?:signup_bonus_grant_core|admin_welcome_grant_internal)\b/gi],
+    ["a DROP other than its own triggers", /\bDROP\s+(?!TRIGGER IF EXISTS trg_block_)/gi],
+    ["an UPDATE, DELETE or TRUNCATE statement", /\b(?:UPDATE\s+public\.|DELETE\s+FROM|TRUNCATE\s+(?:TABLE\s+)?public\.)/gi],
+    ["an exception handler outside the engine", /\bEXCEPTION\s+WHEN\b/gi],
+  ];
+  for (const [name, re] of named) if ((strip(rest).match(re) ?? []).length > 0) errors.push(name);
+  const definers = count(source, "SECURITY DEFINER\n");
+  if (definers !== count(source, "SECURITY DEFINER\nSET search_path TO 'public', 'pg_temp'\n")) errors.push("a SECURITY DEFINER function without the fixed search_path");
   if (namesTheMissionsTable(source)) errors.push("names missions");
   return errors;
 };
@@ -630,6 +703,45 @@ describe("the migration file", () => {
       expect(signupNewOnlyShapeErrors(bad), name).not.toEqual([]);
       expect(violatesLaterMigrationGuard(SIGNUP_NEW_ONLY, bad), name).toBe(true);
     }
+  });
+  it("D-0257 permits the W2a welcome-grant migration by its exact name only: the PR-F grant plus six blocks, wrappers that write no ledger row", () => {
+    const source = readFileSync(path.join(MIGRATIONS, WELCOME_GRANT_ADMIN), "utf8");
+    expect(welcomeGrantAdminShapeErrors(source)).toEqual([]);
+    expect(violatesLaterMigrationGuard(WELCOME_GRANT_ADMIN, source)).toBe(false);
+  });
+  it("D-0257 the W2a shape check bites: each mutated copy is refused, by the shape check and by the guard", () => {
+    const source = readFileSync(path.join(MIGRATIONS, WELCOME_GRANT_ADMIN), "utf8");
+    const once = (from: string, to: string) => { expect(source.split(from).length - 1, from).toBe(1); return source.replace(from, () => to); };
+    const mutants: Array<[string, string]> = [
+      ["the age block skips every source", once("    IF p_source NOT IN ('backfill', 'admin') THEN\n      IF NOT EXISTS", "    IF p_source NOT IN ('backfill', 'admin', 'sweep') THEN\n      IF NOT EXISTS")],
+      ["the override without 'admin'", once("\n     OR (coalesce(p_override_cap, false) AND p_source <> 'admin')", "")],
+      ["the cap passes every admin grant", once("NOT (p_source = 'admin' AND p_override_cap IS TRUE)", "NOT (p_source = 'admin')")],
+      ["no actor recorded", once("'signup_bonus', p_actor_id); -- W2a B4", "'signup_bonus', NULL); -- W2a B4")],
+      ["the paid check skipped for admin", once("    IF EXISTS (SELECT 1 FROM public.topups", "    IF p_source <> 'admin' AND EXISTS (SELECT 1 FROM public.topups")],
+      ["the wrapper accepts 'admin'", once("'sweep', 'backfill') THEN\n    RETURN jsonb_build_object('granted', false, 'reason', 'bad_source');\n  END IF;\n  RETURN public.signup_bonus_grant_core",
+        "'sweep', 'backfill', 'admin') THEN\n    RETURN jsonb_build_object('granted', false, 'reason', 'bad_source');\n  END IF;\n  RETURN public.signup_bonus_grant_core")],
+      ["the wrapper leaks ledger_id", once(" - 'ledger_id' - 'over_cap';", " - 'over_cap';")],
+      ["the engine granted to service_role", `${source}GRANT EXECUTE ON FUNCTION public.signup_bonus_grant_core(uuid, text, boolean, uuid) TO service_role;\n`],
+      ["the internal grant granted to service_role", `${source}GRANT EXECUTE ON FUNCTION public.admin_welcome_grant_internal(uuid, uuid, text, text, text, boolean, text, text[], text) TO service_role;\n`],
+      ["the manual add granted to authenticated", `${source}GRANT EXECUTE ON FUNCTION public.admin_manual_add_atomic(uuid, uuid, numeric, text, text, text, numeric) TO authenticated;\n`],
+      ["a second ledger writer", once("  v := public.admin_grant_credit_atomic(p_admin_id, p_user_id, p_points, p_note, p_request_id);\n",
+        "  INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ('adm_' || p_request_id, p_user_id, p_points, 'grant', p_note);\n  v := public.admin_grant_credit_atomic(p_admin_id, p_user_id, p_points, p_note, p_request_id);\n")],
+      ["the manual add admin check removed", once("  IF p_admin_id IS NULL OR v_role IS DISTINCT FROM 'admin' THEN\n    RETURN jsonb_build_object('success', false, 'error', 'not_admin');",
+        "  IF false THEN\n    RETURN jsonb_build_object('success', false, 'error', 'not_admin');")],
+      ["the outbox insert swallowed", once("  INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES (v ->> 'ledger_id', p_user_id, 'personal');\n  RETURN v;\nEND;",
+        "  BEGIN\n    INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES (v ->> 'ledger_id', p_user_id, 'personal');\n  EXCEPTION WHEN OTHERS THEN NULL;\n  END;\n  RETURN v;\nEND;")],
+      ["a table dropped", `${source}DROP TABLE IF EXISTS public.signup_bonus_exclusions;\n`],
+      ["an audit row removed", `${source}DELETE FROM public.admin_grant_audit;\n`],
+      ["a definer without search_path", once("SECURITY DEFINER\nSET search_path TO 'public', 'pg_temp'\nAS $$\nBEGIN\n  RETURN public.admin_welcome_grant_internal(", "SECURITY DEFINER\nAS $$\nBEGIN\n  RETURN public.admin_welcome_grant_internal(")],
+      ["names missions", `${source}-- ok\nSELECT 1 FROM public.missions LIMIT 0;\n`],
+    ];
+    for (const [name, bad] of mutants) {
+      expect(bad, name).not.toBe(source);
+      expect(welcomeGrantAdminShapeErrors(bad), name).not.toEqual([]);
+      expect(violatesLaterMigrationGuard(WELCOME_GRANT_ADMIN, bad), name).toBe(true);
+    }
+    // the same file under any other name is still refused by D-0098 only if it names missions; it must at least not pass the W2a branch by name
+    expect(violatesLaterMigrationGuard("20261215100000_other.sql", `${source}SELECT 1 FROM public.missions LIMIT 0;\n`)).toBe(true);
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {
     const wrapper = readFileSync(path.join(MIGRATIONS, ATOMIC_MISSION_APPROVAL), "utf8");
