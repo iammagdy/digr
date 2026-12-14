@@ -874,8 +874,10 @@ const freeze = (store: ReturnType<typeof createMemoryStore>, id: string, phase: 
 describe("G — a frozen phase ends with a guarded Arabic message and the card stops polling", () => {
   it("binds to the real card's terminal phases and polling effect", () => {
     expect(CARD).toContain('const ended = TERMINAL_PHASES.has(answer?.view?.phase ?? "");');
-    expect(CARD).toContain("const stop = ended ? (void read(), () => undefined) : startMissionPolling(");
-    expect(CARD).toContain("return () => { alive.current = false; stop();");
+    expect(CARD).toContain("const loop = ended ? null : startMissionPolling(");
+    expect(CARD).toContain("if (ended && !hidden()) void read();");
+    expect(CARD).toContain("const stop = () => loop?.();");
+    expect(CARD).toContain("return () => { alive.current = false; loopRef.current = null; stop();");
   });
 
   it.each(["execution", "planning"] as const)("frozen %s: terminal, no send, guarded text, no hold kept, polling stops", async (phase) => {

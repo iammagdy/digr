@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
 import { customerMissionView, type EventForCustomer, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
-import { cardPollDelayMs, CARD_FAST_AFTER_ACTION_MS, workerPollDelayMs, WORKER_BUSY_POLL_MS, WORKER_IDLE_POLL_MS, WORKER_BUSY_WINDOW_MS, holdingLineAr, HOLDING_STILL_AR } from "../src/lib/agentMission/pollDelay";
+import { cardPollDelayMs, CARD_FAST_AFTER_ACTION_MS, CARD_FAST_MS, CARD_WAITING_CUSTOMER_MS, workerPollDelayMs, WORKER_BUSY_POLL_MS, WORKER_IDLE_POLL_MS, WORKER_BUSY_WINDOW_MS, holdingLineAr, HOLDING_STILL_AR } from "../src/lib/agentMission/pollDelay";
 
 /**
  * ROUND 26, items 1 and 2.
@@ -25,10 +26,11 @@ describe("ROUND 26 item 1: the page asks fast while the customer waits", () => {
     expect(cardPollDelayMs({ live: false, fastUntil: tapAt + CARD_FAST_AFTER_ACTION_MS, now: NOW, hidden: false })).toBeLessThanOrEqual(3000);
   });
   it("a question or a plan long after the last tap is asked slowly again", () => {
-    expect(cardPollDelayMs({ live: false, fastUntil: NOW - 1, now: NOW, hidden: false })).toBeGreaterThanOrEqual(7000);
+    expect(cardPollDelayMs({ live: false, fastUntil: NOW - 1, now: NOW, hidden: false })).toBe(CARD_WAITING_CUSTOMER_MS);
   });
-  it("a hidden tab is asked slowly even when live", () => {
-    expect(cardPollDelayMs({ live: true, fastUntil: 0, now: NOW, hidden: true })).toBeGreaterThanOrEqual(10_000);
+  it("a hidden tab is not asked at all (null = no read; DT-20261214-vercel-cpu B), live or not; the card reads once when the tab is visible again", () => {
+    expect(cardPollDelayMs({ live: true, fastUntil: 0, now: NOW, hidden: true })).toBeNull();
+    expect(cardPollDelayMs({ live: false, fastUntil: 0, now: NOW, hidden: true })).toBeNull();
   });
 });
 
@@ -81,5 +83,42 @@ describe("ROUND 26 item 2: a tap never looks ignored and cannot be sent twice", 
   it("the choices are plain buttons again when nothing is on its way", () => {
     const html = renderToStaticMarkup(createElement(AgentMissionCardBody, { view: { ...question, phase: "question", questionOptionsAr: ["١٠", "٥٠"] } as any, isGuest: false }));
     expect(html).not.toContain("جارٍ الإرسال");
+  });
+});
+
+/** DT-20261214-vercel-cpu, part B2: the mission card asks nothing while its tab is hidden (one read when it is visible again) and asks every 30 s, not 8, while it waits for the CUSTOMER. A live card keeps 2.5 s. */
+const CPU_NOW = 1_800_000_000_000;
+
+describe("DT-20261214-vercel-cpu B2: cardPollDelayMs (pure)", () => {
+  it("3. a LIVE visible card (waiting for a worker, planning, running) keeps today's 2 500 ms", () => {
+    expect(CARD_FAST_MS).toBe(2500);
+    expect(cardPollDelayMs({ live: true, fastUntil: 0, now: CPU_NOW, hidden: false })).toBe(2500);
+  });
+  it("5. a visible card waiting for the customer asks every 30 s (was 8 s); inside the 3-minute fast window after the customer's tap it asks every 2.5 s", () => {
+    expect(CARD_WAITING_CUSTOMER_MS).toBe(30_000);
+    expect(cardPollDelayMs({ live: false, fastUntil: 0, now: CPU_NOW, hidden: false })).toBe(30_000);
+    expect(cardPollDelayMs({ live: false, fastUntil: CPU_NOW + CARD_FAST_AFTER_ACTION_MS, now: CPU_NOW, hidden: false })).toBe(2500);
+    expect(cardPollDelayMs({ live: false, fastUntil: CPU_NOW, now: CPU_NOW, hidden: false })).toBe(30_000);
+    expect(CARD_FAST_AFTER_ACTION_MS).toBe(180_000);
+  });
+  it("4. hidden: null (no read), live or waiting", () => {
+    expect(cardPollDelayMs({ live: true, fastUntil: CPU_NOW + 1, now: CPU_NOW, hidden: true })).toBeNull();
+    expect(cardPollDelayMs({ live: false, fastUntil: 0, now: CPU_NOW, hidden: true })).toBeNull();
+  });
+});
+
+describe("the card's wiring (source pins: this repo renders cards to markup only, no DOM)", () => {
+  const src = readFileSync("src/components/mission/AgentMissionCard.tsx", "utf8");
+  it("the loop is paused while hidden, the visible/online/focus handlers wake it (one read), and the customer's tap re-arms it", () => {
+    expect(src).toContain("startMissionPolling({ read, paused: hidden,");
+    expect(src).toContain("if (!loopRef.current?.wake()) void read();");
+    expect(src).toContain("const onBack = () => { if (hidden()) return;");
+    expect(src).toContain("fastUntilRef.current = Date.now() + CARD_FAST_AFTER_ACTION_MS;\n    loopRef.current?.rearm();");
+    expect(src).toContain("if (ended && !hidden()) void read();");
+    expect(src).toContain("cardPollDelayMs({ live, fastUntil: fastUntilRef.current, now: Date.now(), hidden: false })");
+  });
+  it("the pace comes only from cardPollDelayMs; the card has no number of its own and the panel hook is untouched", () => {
+    expect(src).not.toMatch(/nextDelayMs: \(\) => \d/);
+    expect(readFileSync("src/hooks/useMissionPanel.ts", "utf8")).toContain("nextDelayMs: () => panelPollDelayMs(");
   });
 });
