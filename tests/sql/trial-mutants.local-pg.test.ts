@@ -206,3 +206,80 @@ describe.skipIf(!scratchPgTarget())("trial sample continuation mutants (PR-C1 SQ
     }, 180_000);
   }
 });
+
+/** PR-D (O-TRIAL-PRE-ENFORCE; PLAN-D §4 + HoCR Gate 1 P2 1-4): mutants on the hardening migration, re-applied over the same sample template
+ * (which already holds it last). The test-side guards of the re-arm are killed through a call with the source proof broken: a row that may not
+ * be re-armed must replay before any check. Equivalent by construction (stated in GATES, not counted): the same guards in the UPDATE WHERE and
+ * the ROW_COUNT check (the row is held FOR UPDATE since the test, in the same transaction), and continue's `rows <= 0` (sample_terms answers first). */
+const HARD_FILE = S.SAMPLE_HARDENING_MIGRATION;
+export const HARDENING_MUTANTS: Mutant[] = [
+  { id: "D1", file: HARD_FILE, field: "terms_too_many_rows", scenario: S.sampleTooManyRows,
+    from: "  IF r.billable_units >= v_full_rows THEN", to: "  IF r.billable_units > v_full_rows THEN" },
+  { id: "D2", file: HARD_FILE, field: "terms_too_many_rows", scenario: S.sampleTooManyRows,
+    from: "  IF r.billable_units >= v_full_rows THEN", to: "  IF false THEN" },
+  { id: "D3", file: HARD_FILE, field: "nothing_left", scenario: S.sampleNothingLeft,
+    from: "CASE WHEN v_terms ->> 'reason' IN ('not_eligible', 'nothing_left') THEN v_terms ->> 'reason' ELSE",
+    to: "CASE WHEN v_terms ->> 'reason' = 'not_eligible' THEN 'not_eligible' ELSE" },
+  { id: "R1", file: HARD_FILE, field: "rearm_terminal", scenario: S.sampleRearm,
+    from: "    v_rearm := true;", to: "    RETURN jsonb_build_object('ok', true, 'id', v_id, 'replayed', true);" },
+  { id: "R2a", file: HARD_FILE, field: "rearm_no_money", scenario: S.sampleRearmNoMoney,
+    from: "       OR v_ex_job IS NOT NULL OR v_ex_quote IS NOT NULL\n", to: "       OR false\n" },
+  { id: "R3a", file: HARD_FILE, field: "rearm_open_kept", scenario: S.sampleRearmOpenKept,
+    from: "       OR NOT COALESCE(v_ex_status IN ('unserved', 'cancelled', 'failed'), false)\n", to: "       OR false\n" },
+  { id: "R4", file: HARD_FILE, field: "rearm_rechecks", scenario: S.sampleRearmRechecks,
+    from: "  IF v_terms -> 'complete' IS DISTINCT FROM 'true'::jsonb THEN", to: "  IF NOT v_rearm AND v_terms -> 'complete' IS DISTINCT FROM 'true'::jsonb THEN" },
+  { id: "R5", file: HARD_FILE, field: "rearm_marker_equal", scenario: S.sampleRearmMarker,
+    from: "    IF v_ex_marker IS DISTINCT FROM v_marker THEN", to: "    IF false THEN" },
+  { id: "R6a", file: HARD_FILE, field: "rearm_lease", scenario: S.sampleRearmLease,
+    from: "       OR (v_ex_lease IS NOT NULL AND v_ex_lease >= now())\n", to: "       OR false\n" },
+  { id: "R7a", file: HARD_FILE, field: "rearm_same_user", scenario: S.sampleRearmOtherUser,
+    from: "    IF v_ex_user IS DISTINCT FROM p_user_id\n", to: "    IF false\n" },
+  { id: "R8a", file: HARD_FILE, field: "rearm_no_money", scenario: S.sampleRearmNoMoney,
+    from: "       OR EXISTS (SELECT 1 FROM public.plans_quotes q", to: "       OR false AND EXISTS (SELECT 1 FROM public.plans_quotes q" },
+  // the C1 / C3 mutants retargeted to the same lines in the new file (the live layer after PR-D)
+  { id: "S1n", file: HARD_FILE, field: "continuation_rows", scenario: S.samplePricing,
+    from: "'rows', v_full_rows - r.billable_units", to: "'rows', v_full_rows" },
+  { id: "S4n", file: HARD_FILE, field: "continuation_missions", scenario: S.sampleRetry,
+    from: "  v_id := 'msn_' || left(encode(sha256(convert_to('sample-continue:' || p_source_id, 'UTF8')), 'hex'), 20);",
+    to: "  v_id := 'msn_' || left(md5(random()::text || clock_timestamp()::text), 20);" },
+  { id: "S7n", file: HARD_FILE, field: "queued_without_marker", scenario: S.sampleClaim,
+    from: "'queued', jsonb_build_object('sampleContinuation', v_marker));", to: "'queued', jsonb_build_object('pendingContinuation', v_marker));" },
+  { id: "S8n", file: HARD_FILE, field: "no_topup_refused", scenario: S.sampleTopup,
+    from: "  IF NOT EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.user_id = p_user_id AND l.type = 'topup'\n                 AND l.created_at > (v_terms ->> 'at')::timestamptz) THEN\n    RETURN jsonb_build_object('ok', false, 'reason', 'no_topup');\n  END IF;\n",
+    to: "" },
+  { id: "S9n", file: HARD_FILE, field: "partial_proof_refused", scenario: S.sampleProof,
+    from: "jsonb_array_length(v_keys) = r.billable_units", to: "jsonb_array_length(v_keys) >= 1" },
+  { id: "H5n", file: HARD_FILE, field: "source_completed", scenario: S.sampleSourceCompleted,
+    from: "  FROM public.missions m WHERE m.id = p_source_id AND m.user_id = p_user_id FOR UPDATE;\n  IF NOT FOUND OR v_status IS DISTINCT FROM 'completed' OR",
+    to: "  FROM public.missions m WHERE m.id = p_source_id AND m.user_id = p_user_id FOR UPDATE;\n  IF NOT FOUND OR v_status IS NULL OR" },
+  { id: "H10n", file: HARD_FILE, field: "topup_same_user", scenario: S.sampleTopupOtherUser,
+    from: "  IF NOT EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.user_id = p_user_id AND l.type = 'topup'",
+    to: "  IF NOT EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.type = 'topup'" },
+];
+const HARD_ANCHOR = "GRANT EXECUTE ON FUNCTION public.continue_sample_atomic(text, uuid) TO service_role;";
+const NULL_HARD = (scenario: S.Scenario, id: string): Mutant => ({ id: `nullh_${id}`, file: HARD_FILE, field: "-", scenario, from: HARD_ANCHOR, to: HARD_ANCHOR });
+
+describe.skipIf(!scratchPgTarget())("trial sample hardening mutants (PR-D SQL harness)", () => {
+  const template = `trial_hard_${process.pid}`;
+  beforeAll(async () => {
+    buildTemplate(template);
+    const c = await S.connectTo(template);
+    try { await S.loadSampleSchema(c); } finally { await c.end(); }
+  }, 180_000);
+  afterAll(() => dropDatabase(template));
+
+  it("self-test: the null mutant on the new file is GREEN for every hardening, sample and pin scenario", async () => {
+    for (const [name, scenario] of Object.entries({ ...S.SAMPLE_HARDENING, ...S.SAMPLE, ...S.SAMPLE_PINS })) {
+      const r = await runMutant(NULL_HARD(scenario, name), { template });
+      log(`nullh ${name} ${r.outcome}`);
+      expect(r, name).toEqual({ outcome: "green" });
+    }
+  }, 900_000);
+
+  for (const m of HARDENING_MUTANTS) {
+    it(`mutant ${m.id} turns red on ${m.field}`, async () => {
+      const r = await expectKilled(m, { template });
+      log(`${m.id} red ${r.field}`);
+    }, 180_000);
+  }
+});
