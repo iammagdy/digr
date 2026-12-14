@@ -10,6 +10,8 @@ export interface MissionPollingOptions {
   read: () => Promise<void>;
   /** The pause before the next read, asked again every time one is armed (a mission that went live reads faster). */
   nextDelayMs: () => number;
+  /** DT-20261214-vercel-cpu (B): true while nobody can see the card (a hidden tab). The loop makes NO read while paused: it parks, and `wake()` reads once and goes on. Default: never paused (the panel keeps its pace). */
+  paused?: () => boolean;
   /** The longest a read is waited for before the next one is armed (default 20 seconds). */
   readTimeoutMs?: number;
   /** Asked after every read: false ends the loop after that read (a panel that reads once more when its mission ends). Default: go on. */
@@ -18,9 +20,17 @@ export interface MissionPollingOptions {
 
 export const MISSION_READ_LIMIT_MS = 20_000;
 
-/** Starts the loop (the first read is made at once); returns the function that stops it. */
-export function startMissionPolling(o: MissionPollingOptions): () => void {
+export type MissionPollingHandle = (() => void) & {
+  /** Parked (paused when its turn came): makes the one read now, goes on at its pace, returns true. Not parked: does nothing, returns false (the caller reads by itself, as before). */
+  wake: () => boolean;
+  /** Drops the timer that is armed and arms it again with the pace as it is NOW (the customer just acted: the fast window starts at once, not after the old slow wait). A read in flight or a parked loop is left alone. */
+  rearm: () => void;
+};
+
+/** Starts the loop (the first read is made at once; if paused it parks first); returns the function that stops it, with `wake` and `rearm`. */
+export function startMissionPolling(o: MissionPollingOptions): MissionPollingHandle {
   let stopped = false;
+  let parked = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const limit = o.readTimeoutMs ?? MISSION_READ_LIMIT_MS;
   const once = async (): Promise<void> => {
@@ -36,10 +46,18 @@ export function startMissionPolling(o: MissionPollingOptions): () => void {
     }
     if (stopped) return;
     if (o.keepGoing && !o.keepGoing()) return;
-    timer = setTimeout(() => { void once(); }, Math.max(0, o.nextDelayMs()));
+    arm();
   };
-  void once();
-  return () => { stopped = true; if (timer) clearTimeout(timer); timer = null; };
+  const arm = (): void => {
+    if (stopped) return;
+    if (o.paused?.()) { parked = true; return; }
+    timer = setTimeout(() => { timer = null; if (stopped) return; if (o.paused?.()) { parked = true; return; } void once(); }, Math.max(0, o.nextDelayMs()));
+  };
+  if (o.paused?.()) parked = true; else void once();
+  const stop = (() => { stopped = true; if (timer) clearTimeout(timer); timer = null; }) as MissionPollingHandle;
+  stop.wake = () => { if (stopped || !parked) return false; parked = false; void once(); return true; };
+  stop.rearm = () => { if (stopped || !timer) return; clearTimeout(timer); timer = null; arm(); };
+  return stop;
 }
 
 /**
