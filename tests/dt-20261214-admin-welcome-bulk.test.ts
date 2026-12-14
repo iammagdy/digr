@@ -206,6 +206,21 @@ describe("W3a bulk run", () => {
     expect(body).toMatchObject({ ok: true, granted: 1, replayed: 2, points: 300 });
   });
 
+  // HoCR W3a P2-3: only the JSON value true overrides the cap or resumes; a truthy look-alike is "no".
+  for (const truthy of ["true", 1, "yes", {}, [true]] as unknown[]) {
+    it(`overrideCap ${JSON.stringify(truthy)} is not an override: every grant call sends false`, async () => {
+      state.rpcImpl = (fn) => (fn === "admin_bulk_start" ? started : granted());
+      await run({ overrideCap: truthy, overrideReason: "حملة" });
+      expect(grantCalls()).toHaveLength(3);
+      for (const c of grantCalls()) expect(c.args.p_override_cap).toBe(false);
+    });
+    it(`resume ${JSON.stringify(truthy)} is not a resume: the run starts first`, async () => {
+      state.rpcImpl = (fn) => (fn === "admin_bulk_start" ? started : granted());
+      await run({ resume: truthy });
+      expect(state.rpcCalls.map((c) => c.fn)).toEqual(["admin_bulk_start", ...SORTED.map(() => "admin_bulk_grant_one")]);
+    });
+  }
+
   it("a database error mid-run stops with a 500, keeps the counts, and logs the code only", async () => {
     state.rpcImpl = (fn, args) => (fn === "admin_bulk_start" ? started
       : args.p_user_id === SORTED[1] ? { data: null, error: { code: "40001", message: "x@y.z" } } : granted());

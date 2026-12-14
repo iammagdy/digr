@@ -2520,7 +2520,107 @@ export const bkNoLedgerInsert: Scenario = async ({ a }) => {
   }
 };
 
+/** A confirmed, started list built straight in the tables (the preview is bypassed on purpose: the grant must refuse on its own). */
+async function forcedList(c: Client, admin: string, ids: string[]): Promise<{ hash: string; ids: string[] }> {
+  const s = sortIds(ids);
+  const hash = jsListHash(s);
+  await c.query(`INSERT INTO public.signup_bonus_bulk_previews (list_hash, user_ids, admin_id, expires_at, started_at)
+    VALUES ($1, $2::uuid[], $3, now() + interval '10 minutes', now())`, [hash, s, admin]);
+  await confirmList(c, hash, s.length);
+  return { hash, ids: s };
+}
+
+/** HoCR W3a P2-1 cases 1-2: an exclusion added AFTER the preview still needs its acknowledgement (bulk never acknowledges), and a
+ * disposable account forced into a confirmed, started list is refused by the grant itself. Nothing is written for either. */
+export const bkLateExclusion: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const [late, good] = [await oldUser(a), await oldUser(a)];
+  const l = await startedList(a, admin, [late, good], "late_exclusion");
+  await a.query(`INSERT INTO public.signup_bonus_exclusions (user_id, kind, reason, created_by) VALUES ($1, 'excluded', 'synthetic late exclusion', 'test')`, [late]);
+  const sum0 = await ledgerSum(a);
+  const r = await bkOne(a, admin, l.hash, l.ids, late);
+  inv("late_exclusion", r.granted === false && r.reason === "needs_ack" && r.warning === "excluded", `late exclusion: ${JSON.stringify(r)}`);
+  inv("late_exclusion", (await signupRows(a, late)) === 0 && (await auditOf(a, late)) === 0 && (await outboxOf(a, late, "personal")) === 0
+    && (await ledgerSum(a)) === sum0, "late exclusion wrote rows");
+  inv("late_exclusion", (await bkOne(a, admin, l.hash, l.ids, good)).granted === true, "the other account of the list still grants");
+  const domain = `throwaway${hex(4)}.example`;
+  await a.query(`INSERT INTO public.disposable_email_domains (domain) VALUES ($1)`, [domain]);
+  const disposable = await newUser(a, { email: `d${hex(8)}@${domain}`, createdAt: OLD });
+  const f = await forcedList(a, admin, [disposable]);
+  const sum1 = await ledgerSum(a);
+  const d = await bkOne(a, admin, f.hash, f.ids, disposable);
+  inv("late_exclusion", d.granted === false && d.reason === "disposable_domain" && (await signupRows(a, disposable)) === 0
+    && (await ledgerSum(a)) === sum1, `forced disposable account: ${JSON.stringify(d)}`);
+};
+
+/** HoCR W3a P2-1 cases 3-4: two lists of the SAME admin at once. A confirmed list that was never started cannot grant because another
+ * list of this admin is started; starting a list after a newer preview of another list starts that list's own row, and it grants. */
+export const bkCrossList: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const listA = [await oldUser(a), await oldUser(a)];
+  const listB = [await oldUser(a), await oldUser(a)];
+  // Case 3: A confirmed, not started; B started.
+  const pa = await bkPreview(a, admin, listA);
+  await confirmList(a, String(pa.list_hash), 2);
+  const b = await startedList(a, admin, listB, "cross_list");
+  const r = await bkOne(a, admin, String(pa.list_hash), pa.user_ids as string[], (pa.user_ids as string[])[0]);
+  inv("cross_list", r.granted === false && r.reason === "token_expired" && (await signupRows(a, (pa.user_ids as string[])[0])) === 0,
+    `unstarted list A granted through started list B: ${JSON.stringify(r)}`);
+  inv("cross_list", (await bkOne(a, admin, b.hash, b.ids, b.ids[0])).granted === true, "list B grants");
+  // Case 4: a newer preview of a third list C, then start A: A's own row starts (C's stays open) and A grants.
+  const listC = [await oldUser(a), await oldUser(a)];
+  const pc = await bkPreview(a, admin, listC);
+  inv("cross_list", pc.ok === true && pc.list_hash !== pa.list_hash, `preview C: ${JSON.stringify(pc)}`);
+  const s = await bkStart(a, admin, String(pa.list_hash), pa.user_ids as string[]);
+  const rows = (await a.query(`SELECT list_hash, started_at IS NOT NULL AS started FROM public.signup_bonus_bulk_previews WHERE list_hash IN ($1, $2)`,
+    [pa.list_hash, pc.list_hash])).rows as Array<{ list_hash: string; started: boolean }>;
+  const startedOf = (h: unknown) => rows.find((x) => x.list_hash === h)?.started;
+  inv("cross_list", s.ok === true && startedOf(pa.list_hash) === true && startedOf(pc.list_hash) === false,
+    `start A after a newer preview C: ${JSON.stringify([s, rows])}`);
+  for (const u of pa.user_ids as string[]) {
+    const g = await bkOne(a, admin, String(pa.list_hash), pa.user_ids as string[], u);
+    inv("cross_list", g.granted === true && (await signupRows(a, u)) === 1, `list A grant: ${JSON.stringify(g)}`);
+  }
+};
+
+/** HoCR W3a P2-2: the preview's remaining skip reasons (already_claimed, disposable_domain, email_key_used) and its 10-minute life. */
+export const bkPreviewReasons: Scenario = async ({ a }) => {
+  await reset(a);
+  await setFrom(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const keyOf = async (email: string) => val<string>(a, `SELECT encode(sha256(convert_to(public.signup_email_key($1), 'UTF8')), 'hex')`, [email]);
+  // A claim row of its own that is not a grant (a refused claim): already_claimed.
+  const claimedEmail = `c${hex(8)}@example.com`;
+  const claimed = await newUser(a, { email: claimedEmail, createdAt: OLD });
+  await a.query(`INSERT INTO public.signup_bonus_claims (email_key, email_domain, user_id, ledger_id, granted, source)
+    VALUES ($1, 'example.com', $2, NULL, false, 'trigger')`, [await keyOf(claimedEmail), claimed]);
+  // A disposable domain.
+  const domain = `throwaway${hex(4)}.example`;
+  await a.query(`INSERT INTO public.disposable_email_domains (domain) VALUES ($1)`, [domain]);
+  const disposable = await newUser(a, { email: `d${hex(8)}@${domain}`, createdAt: OLD });
+  // The same real address already claimed by another (deleted) account: email_key_used.
+  const reusedEmail = `r${hex(8)}@example.com`;
+  const reused = await newUser(a, { email: reusedEmail, createdAt: OLD });
+  await a.query(`INSERT INTO public.signup_bonus_claims (email_key, email_domain, user_id, ledger_id, granted, source)
+    VALUES ($1, 'example.com', $2, $3, true, 'trigger')`, [await keyOf(reusedEmail), randomUUID(), `signup_${randomUUID()}`]);
+  const good = await oldUser(a);
+  const p = await bkPreview(a, admin, [claimed, disposable, reused, good]);
+  const sk = skippedOf(p);
+  inv("preview_reasons", p.ok === true && JSON.stringify(p.user_ids) === JSON.stringify([good]) && sk[claimed] === "already_claimed"
+    && sk[disposable] === "disposable_domain" && sk[reused] === "email_key_used" && Object.keys(sk).length === 3, `preview: ${JSON.stringify(p)}`);
+  const life = await num(a, `SELECT extract(epoch FROM expires_at - created_at) FROM public.signup_bonus_bulk_previews WHERE list_hash = $1`, [p.list_hash]);
+  const left = (Date.parse(String(p.expires_at)) - Date.now()) / 1000;
+  inv("preview_reasons", life === 600 && left > 540 && left <= 600, `the preview lives 10 minutes: row ${life}s, answer ${left}s left`);
+};
+
 export const WELCOME_BULK: Record<string, Scenario> = {
   bkPreviewExact, bkSkipReasons, bkToken, bkConfirm, bkNotInList, bkMax50, bkRerun, bkCrashAtomic, bkOneGift, bkCap, bkNotAdmin, bkPrivileges,
-  bkAppendOnly, bkNoLedgerInsert,
+  bkAppendOnly, bkNoLedgerInsert, bkLateExclusion, bkCrossList, bkPreviewReasons,
 };
