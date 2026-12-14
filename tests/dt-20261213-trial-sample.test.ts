@@ -197,6 +197,65 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
     expect([again.unitPricePoints, again.reservePoints]).toEqual([edited.price.unitPricePoints, edited.price.reservePoints]);
   });
 
+  it("the sample hold is reservePointsFor(N, u) on an ordinary card (HoCR C2 P2-3, H8): the offer, the stored row and the reprice agree [sample_hold]", async () => {
+    const full = repriceStoredPlan(singleRoot());
+    const w = world(singleRoot(), 300, "enforce");
+    const offer = (await view(w)).affordability.offer;
+    expect(offer.reservePoints).toBe(reservePointsFor(offer.count, full.unitPricePoints));
+    expect(offer.reservePoints).toBeGreaterThan(offer.maxChargePoints);
+    expect(await selectOffer(w)).toMatchObject({ ok: true });
+    expect(w.row().reserved_points).toBe(reservePointsFor(offer.count, full.unitPricePoints));
+    expect(repriceStoredPlan(w.row().plan).reservePoints).toBe(reservePointsFor(offer.count, full.unitPricePoints));
+  });
+
+  it("a listed-rate sample (HoCR C2 P2-3, H9): offered at the listed unit, hold = charge = chargeForDelivered(N, u), no margin [sample_hold]", async () => {
+    const listed = () => priced([stage("places", null, 200, 0.0195, { listed_rate: { unitPoints: 2, nounAr: "مكان" } })]);
+    const full = repriceStoredPlan(listed());
+    expect(full.listedRate).toBeDefined();
+    expect(full.reservePoints).toBeGreaterThan(300);
+    const w = world(listed(), 300, "enforce");
+    const v = await view(w);
+    expect(v.affordability.mode).toBe("offer");
+    const offer = v.affordability.offer;
+    expect(offer.sample).toBeDefined();
+    expect(offer.count).toBe(150);
+    expect([offer.reservePoints, offer.maxChargePoints]).toEqual([chargeForDelivered(150, full.unitPricePoints), chargeForDelivered(150, full.unitPricePoints)]);
+    expect(await selectOffer(w)).toMatchObject({ ok: true });
+    expect(w.row().reserved_points).toBe(chargeForDelivered(150, full.unitPricePoints));
+  });
+
+  it("a preview on a pinned sample is the preview of the same card without its pin (HoCR C2 P2-4, H5) [preview_strip]", async () => {
+    const w = world(singleRoot(), 300, "enforce");
+    expect(await selectOffer(w)).toMatchObject({ ok: true });
+    const pinned = w.row().plan as PricedPlan;
+    const plain = world(stripPin(pinned), 300, "enforce");
+    for (const edits of [{ count: 5 }, { count: 200 }]) {
+      const got: any = await previewPlanEditForCustomer(w.client, { id: MISSION, userId: USER_ID, edits });
+      const want: any = await previewPlanEditForCustomer(plain.client, { id: MISSION, userId: USER_ID, edits });
+      expect(got.ok && want.ok).toBe(true);
+      const { approvalVersion: _a, ...gotView } = got.preview;
+      const { approvalVersion: _b, ...wantView } = want.preview;
+      expect(gotView).toEqual(wantView);
+    }
+  });
+
+  it("no sample when the full card does not fit the job cap (HoCR C2 P2-6, H12): today's offer, no trial read [full_fits_cap]", async () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", "20000");
+    try {
+      const plan = singleRoot();
+      const full = repriceStoredPlan(plan);
+      expect(full.overCap).toBe(false);
+      expect(full.reservePoints).toBeGreaterThan(20000);
+      const today = affordableVersionOf(plan, 300)!;
+      const w = world(plan, 300, "enforce");
+      const v = await view(w);
+      expect(v.affordability.offer).toEqual({ kind: today.kind, count: today.count, countAr: today.countAr, reservePoints: today.plan.price.reservePoints, maxChargePoints: today.plan.price.maxChargePoints });
+      expect(w.trialCalls).toEqual([]);
+    } finally {
+      vi.stubEnv("JOB_MAX_POINTS_CAP", "");
+    }
+  });
+
   it("edit, preview and smaller on a continuation: 409 with the «changed» text before any write [continuation_refused]", async () => {
     const full = repriceStoredPlan(singleRoot());
     const marker = { of: "msn_src", rows: 50, unit_points: full.unitPricePoints, full_price_points: full.maxChargePoints, prior_rows: 150, prior_charged: 600, remainder_points: full.maxChargePoints - 600, proof_sha: "b".repeat(64) };

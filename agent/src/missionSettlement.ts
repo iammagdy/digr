@@ -1,9 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import { billedUnits, noBillableReasonAr, type ContactKindAsked } from "../../src/lib/agentMission/billableRows";
+import { billedUnits, noBillableReasonAr, peopleWithoutRequestedContact, type ContactKindAsked } from "../../src/lib/agentMission/billableRows";
+import { AcceptedCompanies, storedCompanyEvidence } from "../../src/lib/agentMission/companyQuality";
+import { isCompanyStage } from "../../src/lib/agentMission/entities";
 import { missionFileTitleAr } from "../../src/lib/agentMission/fileNames";
+import { samplePinOf } from "../../src/lib/agentMission/plan";
+import { SAMPLE_PROOF_MAX_ROWS, sampleProofOf, type SampleProof } from "../../src/lib/agentMission/priorDelivery";
+import { withPromiseCaps } from "../../src/lib/agentMission/repliesCard";
 import { estimatedGroupKeys, stageCountsOf, stageUnitsOf } from "../../src/lib/agentMission/stageUnits";
 import { planStageWeights, stageBillableOf, weightedChargeIsLower } from "../../src/lib/agentMission/stageWeights";
 import { csvExportFromWorkbook } from "../../src/lib/server/csvFromExcel";
+import { markFenceOf } from "./items/fence";
+import { readSnapshot } from "./items/itemStore";
 import { ensureOwned, isOwnershipError } from "./ownership";
 import type { RunnerDeps } from "./runMission";
 import type { MissionRecord } from "./types";
@@ -61,7 +68,8 @@ interface Manifest {
   release_reason: string;
   notes: DeliveryNotes;
 }
-type Binding = Manifest & { snapshot_sha: string };
+/** DT-20261213-trial-points C3: the binding of a trial sample carries its proof (never the stored manifest, so every other delivery and every manifest are byte-identical to before). */
+type Binding = Manifest & { snapshot_sha: string } & Partial<SampleProof>;
 export type DeliveryReceipt = Partial<Binding> & {
   job_id: string;
   mission_id: string;
@@ -190,7 +198,45 @@ async function readMissionDelivery(deps: RunnerDeps, mission: MissionRecord, pro
   try { actual = JSON.parse(stored.toString("utf8")); } catch { throw new DeliveryFault("manifest_invalid"); }
   // JSONB canonicalizes the candidate's key order independently of the raw manifest bytes.
   if (!sameJson(actual, prepared.manifest) || (progress.delivery && progress.delivery.snapshot_sha !== sha(stored))) throw new DeliveryFault("binding_mismatch");
-  return { ...prepared, binding: { ...prepared.manifest, snapshot_sha: sha(stored) } };
+  const proof = await sampleProofFor(deps, mission, prepared.manifest, progress.delivery);
+  return { ...prepared, binding: { ...prepared.manifest, snapshot_sha: sha(stored), ...(proof ?? {}) } };
+}
+
+/**
+ * DT-20261213-trial-points C3 (PLAN §C5): the proof of a trial sample (a plan pinned `kind: 'sample'`), else null. The rows are the ones the file was built from (runMission prepareExecutionDelivery: the
+ * stage's accepted rows in log order through the plan's fence, a company stage without its duplicates, up to its rows), kept when billable; they must be exactly the file's rows and the billed count, or there
+ * is no proof (the delivery still settles; no continuation is offered). Every other plan never reads the item store. A replay of a delivery bound without a proof (a worker from before) stays without one;
+ * a bound proof that cannot be read again parks the delivery (a storage fault), never binds other bytes.
+ */
+async function sampleProofFor(deps: RunnerDeps, mission: MissionRecord, manifest: Manifest, bound: Binding | null): Promise<SampleProof | null> {
+  const plan = mission.plan;
+  if (!plan || !samplePinOf(plan.price_pin)) return null;
+  if (bound && bound.sample_keys === undefined && bound.sample_keys_sha === undefined) return null;
+  const proof = await sampleRowsProof(deps, mission, manifest);
+  if (!proof && bound) throw new DeliveryFault("storage_unavailable");
+  return proof;
+}
+
+async function sampleRowsProof(deps: RunnerDeps, mission: MissionRecord, manifest: Manifest): Promise<SampleProof | null> {
+  const plan = withPromiseCaps(mission.plan!);
+  const root = plan.stages.length === 1 && plan.stages[0].deliver && plan.stages[0].parent_key === null ? plan.stages[0] : null;
+  if (!root || manifest.billable_units > SAMPLE_PROOF_MAX_ROWS || manifest.physical_units !== (manifest.counts[root.key] ?? 0)) return null;
+  const snap = await bounded(() => readSnapshot(deps.store, mission.id, markFenceOf(plan)));
+  let rows = snap.acceptedRows(root.key, isCompanyStage(root) ? undefined : root.planned_rows);
+  if (isCompanyStage(root)) {
+    const companies = new AcceptedCompanies();
+    rows = rows.filter((row) => {
+      const evidence = storedCompanyEvidence(row, root);
+      const decision = companies.inspect(evidence);
+      if (decision === "duplicate_company" || decision === "company_identity_conflict") return false;
+      companies.add(evidence);
+      return true;
+    }).slice(0, root.planned_rows);
+  }
+  if (rows.length !== manifest.counts[root.key]) return null;
+  const billable = rows.filter((row) => peopleWithoutRequestedContact(plan, { [root.key]: [row] }).total === 0);
+  if (billable.length !== manifest.billable_units) return null;
+  return sampleProofOf(billable);
 }
 
 function storedHasStageBillable(stored: Buffer): boolean {

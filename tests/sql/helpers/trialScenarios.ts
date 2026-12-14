@@ -760,10 +760,10 @@ async function deliverRows(c: Client, mission: string, job: string, user: string
 
 interface SampleRun { user: string; source: string; job: string; charged: number }
 /** A trial sample of N = 2 rows at u = 4.1 delivered with `delivered` rows and its proof (`binding` overrides it), then completed. */
-async function sampleRun(c: Client, o: { user?: string; delivered?: number; binding?: Json } = {}): Promise<SampleRun> {
+async function sampleRun(c: Client, o: { user?: string; delivered?: number; binding?: Json; pin?: Json } = {}): Promise<SampleRun> {
   const user = o.user ?? await sampleUser(c);
   const delivered = o.delivered ?? 2;
-  const source = await newMission(c, user, { plan: { price_pin: PIN } });
+  const source = await newMission(c, user, { plan: { price_pin: o.pin ?? PIN } });
   const job = await fundMission(c, user, source, { unit: 4.1, max: 2, reserve: 9 });
   const done = await deliverRows(c, source, job, user, delivered, { sample_keys: sampleKeys(delivered), sample_keys_sha: "d".repeat(64), ...o.binding });
   if (done.success !== true) throw new Error(`fixture: sample finalize ${JSON.stringify(done)}`);
@@ -777,9 +777,9 @@ const continuations = (c: Client, source: string) =>
 const markerOf = async (c: Client, id: string) => (await val<Json>(c, `SELECT plan -> 'sampleContinuation' FROM public.missions WHERE id = $1`, [id])) ?? null;
 
 /** Fund the continuation at its own unit with its exact remainder as the hold, deliver d rows; returns the charge. */
-async function continuationCharge(c: Client, user: string, id: string, d: number): Promise<number> {
+async function continuationCharge(c: Client, user: string, id: string, d: number, reserve?: number): Promise<number> {
   const m = (await markerOf(c, id)) as Json;
-  const job = await fundMission(c, user, id, { unit: Number(m.unit_points), max: Number(m.rows), reserve: Number(m.remainder_points) });
+  const job = await fundMission(c, user, id, { unit: Number(m.unit_points), max: Number(m.rows), reserve: reserve ?? Number(m.remainder_points) });
   const done = await deliverRows(c, id, job, user, d);
   if (done.success !== true) throw new Error(`fixture: continuation finalize ${JSON.stringify(done)}`);
   return Number(done.charged_credits);
@@ -949,4 +949,72 @@ export const sampleGrants: Scenario = async ({ a }) => {
 
 export const SAMPLE: Record<string, Scenario> = {
   sampleClaim, sampleRetry, sampleTopup, samplePricing, sampleBase, sampleMarkerKept, sampleProof, sampleGrants,
+};
+
+/**
+ * DT-20261213-trial-points PR-C3 (CTO pins on the C1 SQL; each has a SQL mutant in tests/dt-20261213-sample-proof.test.ts).
+ * H2: the continuation charge is capped at the remainder (C6), even when the hold and the job's unit allow more.
+ */
+export const sampleRemainderCap: Scenario = async ({ a }) => {
+  // P = 19 below ceil(5 x 4.1) = 21: the sample charges 9, the remainder is 10; 3 more rows would be ceil(5 x 4.1) - 9 = 12
+  const s = await sampleRun(a, { pin: { ...PIN, full_price_points: 19 } });
+  await topupLedger(a, s.user);
+  const made = await continueSample(a, s.source, s.user);
+  const m = await markerOf(a, String(made.id));
+  inv("remainder_cap", made.ok === true && m?.remainder_points === 10 && m?.rows === 3, `the continuation: ${JSON.stringify([made, m])}`);
+  const rest = await continuationCharge(a, s.user, String(made.id), 3, 13); // the hold of 3 rows at the unit (13): not what caps it
+  inv("remainder_cap", s.charged === 9 && rest === 10, `charged ${s.charged} + ${rest}, expected 9 + 10 (the remainder, never 12)`);
+};
+
+/** H5: only a COMPLETED source continues; any other status refuses before any write, and the status says not_eligible. */
+export const sampleSourceCompleted: Scenario = async ({ a }) => {
+  for (const status of ["executing", "failed", "cancelled"]) {
+    const s = await sampleRun(a);
+    await topupLedger(a, s.user);
+    await a.query(`UPDATE public.missions SET status = $2 WHERE id = $1`, [s.source, status]);
+    const st = await rpc(a, "sample_continuation_status", s.source);
+    const r = await continueSample(a, s.source, s.user);
+    inv("source_completed", st.complete === false && st.reason === "not_eligible", `${status}: status ${JSON.stringify(st)}`);
+    inv("source_completed", r.ok === false && r.reason === "not_eligible" && (await continuations(a, s.source)) === 0, `${status}: continue ${JSON.stringify(r)}`);
+  }
+};
+
+/** H7: billable = F (nothing left) and billable = F + 1 (more than the full card): nothing_left from both, no mission. */
+export const sampleNothingLeft: Scenario = async ({ a }) => {
+  for (const [name, full] of [["billable = F", 2], ["billable = F + 1", 1]] as const) {
+    const s = await sampleRun(a, { pin: { ...PIN, full_rows: full } });
+    await topupLedger(a, s.user);
+    const st = await rpc(a, "sample_continuation_status", s.source);
+    inv("nothing_left_status", st.complete === false && st.reason === "nothing_left", `${name}: status ${JSON.stringify(st)}`);
+    const r = await continueSample(a, s.source, s.user);
+    inv("nothing_left", r.ok === false && r.reason === "nothing_left" && (await continuations(a, s.source)) === 0, `${name}: continue ${JSON.stringify(r)}`);
+  }
+};
+
+/** H10: a top-up after the sample by ANOTHER user is not this user's top-up: no_topup, no mission; the status says not topped up. */
+export const sampleTopupOtherUser: Scenario = async ({ a }) => {
+  const s = await sampleRun(a);
+  const other = await sampleUser(a);
+  await topupLedger(a, other);
+  const st = await rpc(a, "sample_continuation_status", s.source);
+  const r = await continueSample(a, s.source, s.user);
+  inv("topup_same_user", st.complete === true && st.topped_up === false, `status ${JSON.stringify(st)}`);
+  inv("topup_same_user", r.ok === false && r.reason === "no_topup" && (await continuations(a, s.source)) === 0, `continue ${JSON.stringify(r)}`);
+  const foreign = await continueSample(a, s.source, other);
+  inv("topup_same_user", foreign.ok === false && foreign.reason === "not_eligible" && (await continuations(a, s.source)) === 0, `another user's call: ${JSON.stringify(foreign)}`);
+};
+
+export const SAMPLE_PINS: Record<string, Scenario> = { sampleRemainderCap, sampleSourceCompleted, sampleNothingLeft, sampleTopupOtherUser };
+
+/** The worker's own proof (the TS binding) through the real finalize: the receipt holds it, the status is complete, the marker carries its sha. */
+export const sampleProofRoundTrip = (proof: { sample_keys: string[][]; sample_keys_sha: string }, check: (keys: unknown, source: string) => void): Scenario => async ({ a }) => {
+  const s = await sampleRun(a, { delivered: proof.sample_keys.length, binding: proof });
+  const stored = await val<Json>(a, `SELECT binding FROM public.agent_delivery_receipts WHERE job_id = $1`, [s.job]);
+  inv("sql_round_trip", canon(stored.sample_keys) === canon(proof.sample_keys) && stored.sample_keys_sha === proof.sample_keys_sha, `the receipt: ${JSON.stringify(stored)}`);
+  const st = await rpc(a, "sample_continuation_status", s.source);
+  inv("sql_round_trip", st.complete === true && st.prior_rows === proof.sample_keys.length, `status ${JSON.stringify(st)}`);
+  await topupLedger(a, s.user);
+  const made = await continueSample(a, s.source, s.user);
+  inv("sql_round_trip", made.ok === true && (await markerOf(a, String(made.id)))?.proof_sha === proof.sample_keys_sha, `continue ${JSON.stringify(made)}`);
+  check(stored.sample_keys, s.source);
 };
