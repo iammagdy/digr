@@ -29,10 +29,12 @@ const RETENTION_DRY_RUN = "20261205010000_retention_90_dry_run.sql";
 const TRIAL_CAPS = "20261213110000_trial_caps.sql";
 const TRIAL_RELEASE_ADDON = "20261213110100_trial_release_addon.sql";
 const TRIAL_SAMPLE = "20261213120000_trial_sample.sql";
+const TRIAL_SAMPLE_HARDENING = "20261214100000_trial_sample_hardening.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
   filename === TRIAL_CAPS ? trialCapsShapeErrors(source).length > 0
     : filename === TRIAL_RELEASE_ADDON ? trialReleaseAddonShapeErrors(source).length > 0
     : filename === TRIAL_SAMPLE ? trialSampleShapeErrors(source).length > 0
+    : filename === TRIAL_SAMPLE_HARDENING ? trialSampleHardeningShapeErrors(source).length > 0
     : filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
 /** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
 const retentionDryRunShapeErrors = (source: string): string[] => {
@@ -136,6 +138,48 @@ const trialSampleShapeErrors = (source: string): string[] => {
   if (fn < 0 || at < fn || at > fnEnd) errors.push("the INSERT is not inside continue_sample_atomic");
   let rest = s;
   for (const text of [TRIAL_SAMPLE_INSERT, ...TRIAL_SAMPLE_READS, ...TRIAL_SAMPLE_TRIGGER]) rest = rest.split(text).join("");
+  if (namesTheMissionsTable(rest)) errors.push("names missions outside the allowed statements");
+  return errors;
+};
+
+/**
+ * D-0623 + the C4b HoCR P2-1 re-arm (PR-D): the hardening migration redefines sample_terms and continue_sample_atomic only. It may name
+ * missions only in these exact statements, all inside continue_sample_atomic: the source read (the C1 text), the continuation read (FOR
+ * UPDATE), ONE INSERT (literal 'queued', the marker in the row, no ON CONFLICT) and ONE re-arm UPDATE (literal 'queued', the marker, only
+ * from unserved/cancelled/failed, only with no job, no quote and no live lease). No trigger, DDL, policy, rule, DELETE/TRUNCATE/MERGE;
+ * the status read, finalize and the trigger function are not redefined; the too_many_rows branch is inside sample_terms exactly once.
+ * Carve-out for this exact file name and this shape only.
+ */
+const TRIAL_HARD_READ = "SELECT m.user_id, m.status, m.job_id, m.quote_id, m.lease_until, m.plan -> 'sampleContinuation' INTO v_ex_user, v_ex_status, v_ex_job, v_ex_quote, v_ex_lease, v_ex_marker FROM public.missions m WHERE m.id = v_id FOR UPDATE;";
+const TRIAL_HARD_INSERT = "INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES (v_id, p_user_id, p_user_id, v_request, 'queued', jsonb_build_object('sampleContinuation', v_marker));";
+const TRIAL_HARD_UPDATE = "UPDATE public.missions m SET status = 'queued', plan = jsonb_build_object('sampleContinuation', v_marker), plan_public = NULL, question_ar = NULL, summary_ar = NULL, error = NULL, worker_id = NULL, lease_until = NULL, reserved_points = NULL, unit_price_points = NULL, updated_at = now() WHERE m.id = v_id AND m.user_id = p_user_id AND m.status IN ('unserved', 'cancelled', 'failed') AND m.job_id IS NULL AND m.quote_id IS NULL AND (m.lease_until IS NULL OR m.lease_until < now());";
+const TRIAL_HARD_BRANCH = "IF r.billable_units >= v_full_rows THEN RETURN jsonb_build_object('complete', false, 'reason', 'nothing_left', 'detail', 'too_many_rows'); END IF;";
+const TRIAL_HARD_TERMS_FN = "CREATE OR REPLACE FUNCTION public.sample_terms(p_pin jsonb, p_job_id text)";
+const TRIAL_HARD_CONTINUE_FN = "CREATE OR REPLACE FUNCTION public.continue_sample_atomic(p_source_id text, p_user_id uuid)";
+const trialSampleHardeningShapeErrors = (source: string): string[] => {
+  const s = source.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
+  const errors: string[] = [];
+  const count = (text: string) => s.split(text).length - 1;
+  const body = (head: string): [number, number] => { const at = s.indexOf(head); return [at, at < 0 ? -1 : s.indexOf("$$;", at)]; };
+  const inside = (text: string, [from, to]: [number, number]) => { const at = s.indexOf(text); return from >= 0 && at > from && at < to; };
+  if (/one_open_addon/i.test(s)) errors.push("names one_open_addon");
+  if (/\bON CONFLICT\b/i.test(s)) errors.push("holds ON CONFLICT");
+  if (/\b(?:ALTER|DROP|CREATE)\s+(?:(?:OR REPLACE|UNIQUE|TEMP(?:ORARY)?|UNLOGGED|CONSTRAINT)\s+)*(?:TABLE|INDEX|POLICY|RULE)\b/i.test(s)) errors.push("holds DDL, a policy or a rule");
+  if (/\b(?:CREATE|ALTER|DROP)\s+(?:OR REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\b/i.test(s)) errors.push("holds a trigger");
+  if (/\bDELETE\b|\bTRUNCATE\b|\bMERGE\b/i.test(s)) errors.push("holds DELETE, TRUNCATE or MERGE");
+  const writes = [...s.matchAll(/\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|MERGE\s+INTO)\s+(?:ONLY\s+)?((?:"?[a-z_]+"?\s*\.\s*)?"?[a-z_]+"?)/gi)].filter((m) => isMissions(m[2]));
+  if (writes.filter((m) => /^INSERT/i.test(m[1])).length !== 1) errors.push("not exactly one INSERT into missions");
+  if (writes.filter((m) => /^UPDATE$/i.test(m[1])).length !== 1) errors.push("not exactly one UPDATE of missions");
+  const allowed = [TRIAL_SAMPLE_READS[0], TRIAL_HARD_READ, TRIAL_HARD_INSERT, TRIAL_HARD_UPDATE];
+  for (const text of [...allowed, TRIAL_HARD_BRANCH, TRIAL_HARD_TERMS_FN, TRIAL_HARD_CONTINUE_FN]) if (count(text) !== 1) errors.push(`not there exactly once: ${text.slice(0, 60)}`);
+  const cont = body(TRIAL_HARD_CONTINUE_FN);
+  for (const text of allowed) if (!inside(text, cont)) errors.push(`not inside continue_sample_atomic: ${text.slice(0, 60)}`);
+  if (!inside(TRIAL_HARD_BRANCH, body(TRIAL_HARD_TERMS_FN))) errors.push("the too_many_rows branch is not inside sample_terms");
+  if (count("CREATE OR REPLACE FUNCTION") !== 2 || /\bFUNCTION\s+public\.(?:sample_continuation_status|finalize_agent_delivery_atomic|missions_keep_sample_continuation)\s*\(/i.test(s.replace(/\b(?:REVOKE|GRANT)\b[^;]*;/gi, ""))) {
+    errors.push("redefines a function other than sample_terms and continue_sample_atomic");
+  }
+  let rest = s;
+  for (const text of allowed) rest = rest.split(text).join("");
   if (namesTheMissionsTable(rest)) errors.push("names missions outside the allowed statements");
   return errors;
 };
@@ -341,6 +385,55 @@ describe("the migration file", () => {
       expect(bad, name).not.toBe(source);
       expect(trialSampleShapeErrors(bad), name).not.toEqual([]);
       expect(violatesLaterMigrationGuard(TRIAL_SAMPLE, bad), name).toBe(true);
+    }
+  });
+  it("D-0623 permits the trial sample hardening migration by its exact name only: 2 reads, one INSERT, one re-arm UPDATE", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_SAMPLE_HARDENING), "utf8");
+    expect(namesTheMissionsTable(source)).toBe(true);
+    expect(trialSampleHardeningShapeErrors(source)).toEqual([]);
+    expect(violatesLaterMigrationGuard(TRIAL_SAMPLE_HARDENING, source)).toBe(false);
+    expect(violatesLaterMigrationGuard("20261214100001_trial_sample_hardening.sql", source)).toBe(true);
+    expect(violatesLaterMigrationGuard(TRIAL_SAMPLE, source)).toBe(true);
+  });
+  it("D-0623 the hardening shape check bites: each mutated copy is refused, by the shape check and by the guard", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_SAMPLE_HARDENING), "utf8");
+    const once = (from: string, to: string) => { expect(source.split(from).length - 1, from).toBe(1); return source.replace(from, () => to); };
+    const where = "      AND m.status IN ('unserved', 'cancelled', 'failed')\n";
+    const money = "      AND m.job_id IS NULL AND m.quote_id IS NULL\n";
+    const update = "    UPDATE public.missions m SET status = 'queued',";
+    const mutants: Array<[string, string]> = [
+      ["UPDATE to another status", once(update, "    UPDATE public.missions m SET status = 'approved',")],
+      ["UPDATE from any status", once(where, "")],
+      ["UPDATE from an open status", once(where, "      AND m.status IN ('unserved', 'cancelled', 'failed', 'plan_ready')\n")],
+      ["UPDATE without the job / quote guard", once(money, "")],
+      ["UPDATE without the quote guard", once(money, "      AND m.job_id IS NULL\n")],
+      ["UPDATE without the lease guard", once("      AND (m.lease_until IS NULL OR m.lease_until < now());", ";")],
+      ["UPDATE that clears the job", once("unit_price_points = NULL, updated_at = now()", "unit_price_points = NULL, job_id = NULL, updated_at = now()")],
+      ["UPDATE outside continue_sample_atomic", once("CREATE OR REPLACE FUNCTION public.continue_sample_atomic(p_source_id text, p_user_id uuid)", "CREATE OR REPLACE FUNCTION public.continue_sample_other(p_source_id text, p_user_id uuid)")],
+      ["second UPDATE", `${source}\nUPDATE public.missions SET status = 'queued' WHERE id = 'x';`],
+      ["second INSERT", `${source}\nINSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES ('x', NULL, NULL, 'x', 'queued', NULL);`],
+      ["INSERT with another status", once("v_request, 'queued', jsonb_build_object(", "v_request, 'approved', jsonb_build_object(")],
+      ["ON CONFLICT", once("jsonb_build_object('sampleContinuation', v_marker));", "jsonb_build_object('sampleContinuation', v_marker)) ON CONFLICT (id) DO NOTHING;")],
+      ["DELETE", `${source}\nDELETE FROM public.missions WHERE id = 'x';`],
+      ["DELETE elsewhere", `${source}\nDELETE FROM public.trial_alerts WHERE id = 'x';`],
+      ["TRUNCATE", `${source}\nTRUNCATE public.missions;`],
+      ["trigger", `${source}\nCREATE TRIGGER trial_t BEFORE UPDATE ON public.missions FOR EACH ROW EXECUTE FUNCTION f();`],
+      ["trigger dropped", `${source}\nDROP TRIGGER IF EXISTS missions_keep_sample_continuation ON public.missions;`],
+      ["ALTER TABLE", `${source}\nALTER TABLE public.missions ADD COLUMN trial_x int;`],
+      ["ALTER another table", `${source}\nALTER TABLE public.profiles ADD COLUMN trial_x int;`],
+      ["GRANT on missions", `${source}\nGRANT SELECT ON public.missions TO anon;`],
+      ["one_open_addon", `${source}\nDROP INDEX IF EXISTS public.idx_one_open_addon;`],
+      ["status function redefined", `${source}\nCREATE OR REPLACE FUNCTION public.sample_continuation_status(p_source_id text) RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;`],
+      ["finalize redefined", `${source}\nCREATE OR REPLACE FUNCTION public.finalize_agent_delivery_atomic(a text) RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;`],
+      ["branch removed", once("  IF r.billable_units >= v_full_rows THEN\n", "  IF false THEN\n")],
+      ["branch moved out of sample_terms", once("CREATE OR REPLACE FUNCTION public.sample_terms(p_pin jsonb, p_job_id text)", "CREATE OR REPLACE FUNCTION public.sample_terms_other(p_pin jsonb, p_job_id text)")],
+      ["a third read", once("  v_rearm := true;", "  v_rearm := true; PERFORM 1 FROM public.missions m WHERE m.id = v_id;")],
+      ["re-arm read without FOR UPDATE", once("FROM public.missions m WHERE m.id = v_id FOR UPDATE;", "FROM public.missions m WHERE m.id = v_id;")],
+    ];
+    for (const [name, bad] of mutants) {
+      expect(bad, name).not.toBe(source);
+      expect(trialSampleHardeningShapeErrors(bad), name).not.toEqual([]);
+      expect(violatesLaterMigrationGuard(TRIAL_SAMPLE_HARDENING, bad), name).toBe(true);
     }
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {

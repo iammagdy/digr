@@ -17,7 +17,7 @@ if (process.env.DIGER_PROOF === "1") {
 
 const C1_FUNCTIONS = ["sample_terms(jsonb,text)", "continue_sample_atomic(text,uuid)", "sample_continuation_status(text)", "missions_keep_sample_continuation()"];
 
-describe.skipIf(!scratchPgTarget())("trial sample continuation on scratch PostgreSQL (PR-C1)", () => {
+describe.skipIf(!scratchPgTarget())("trial sample continuation on scratch PostgreSQL (PR-C1, PR-D hardening)", () => {
   let db: ScratchDb;
   let ctx: S.Ctx;
   const extra: Client[] = [];
@@ -43,7 +43,13 @@ describe.skipIf(!scratchPgTarget())("trial sample continuation on scratch Postgr
       AND tgname LIKE '%sample%'`)).toBe("missions_keep_sample_continuation");
   });
 
-  for (const [name, run] of Object.entries(S.SAMPLE)) {
-    it(name, async () => { await run(ctx); }, 120_000);
+  it("PR-D: the hardening migration is the live body of sample_terms and continue_sample_atomic", () => {
+    expect(S.SAMPLE_HARDENING_MIGRATION).toBe("supabase/migrations/20261214100000_trial_sample_hardening.sql");
+    expect(db.sql(`SELECT position('too_many_rows' IN prosrc) > 0 FROM pg_proc WHERE oid = 'public.sample_terms(jsonb,text)'::regprocedure`)).toBe("t");
+    expect(db.sql(`SELECT position('rearmed' IN prosrc) > 0 FROM pg_proc WHERE oid = 'public.continue_sample_atomic(text,uuid)'::regprocedure`)).toBe("t");
+  });
+
+  for (const [name, run] of Object.entries({ ...S.SAMPLE, ...S.SAMPLE_HARDENING })) {
+    it(name, async () => { await run(ctx); }, 180_000);
   }
 });

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
@@ -705,7 +705,10 @@ const SAMPLE_SCHEMA = [
   "supabase/migrations/20261122010000_finalize_agent_delivery_atomic.sql",
   "supabase/migrations/20261204010000_settle_job_by_weights_atomic.sql",
   SAMPLE_MIGRATION,
+  // PR-D (D-0623 + the C4b P2-1 re-arm): LAST, so it redefines sample_terms and continue_sample_atomic over C1 as the CTO applies it.
+  "supabase/migrations/20261214100000_trial_sample_hardening.sql",
 ];
+export const SAMPLE_HARDENING_MIGRATION = SAMPLE_SCHEMA[SAMPLE_SCHEMA.length - 1];
 export async function loadSampleSchema(c: Client): Promise<void> {
   for (const file of SAMPLE_SCHEMA) await c.query(readFileSync(path.join(ROOT, file), "utf8"));
   await c.query("GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role; GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role");
@@ -1017,4 +1020,178 @@ export const sampleProofRoundTrip = (proof: { sample_keys: string[][]; sample_ke
   const made = await continueSample(a, s.source, s.user);
   inv("sql_round_trip", made.ok === true && (await markerOf(a, String(made.id)))?.proof_sha === proof.sample_keys_sha, `continue ${JSON.stringify(made)}`);
   check(stored.sample_keys, s.source);
+};
+
+/**
+ * DT-20261213-trial-points PR-D (O-TRIAL-PRE-ENFORCE; PLAN-D, HoCR Gate 1 P2 1-6) on 20261214100000_trial_sample_hardening.sql.
+ * D-0623: sample_terms refuses billable >= F (nothing_left / too_many_rows). The re-arm: a continuation at the fixed id that never
+ * moved money, belongs to the caller, ended (unserved / cancelled / failed) and holds no live lease is queued again with the SAME
+ * marker after the SAME checks; anything else replays unchanged. Each "must replay" case is called twice: with the source proof
+ * intact, then broken (a row that may not be re-armed never reaches the checks, so it still replays, never refuses).
+ */
+const continuationId = (source: string) => `msn_${createHash("sha256").update(`sample-continue:${source}`, "utf8").digest("hex").slice(0, 20)}`;
+const rowOf = async (c: Client, id: string) => canon(await val<Json>(c, `SELECT to_jsonb(m) FROM public.missions m WHERE id = $1`, [id]));
+const isReplay = (r: Json, id: string) => r.ok === true && r.id === id && r.replayed === true && r.rearmed === undefined;
+const breakProof = (c: Client, job: string) =>
+  c.query(`UPDATE public.agent_delivery_receipts SET binding = jsonb_set(binding, '{sample_keys}', '[["key_0"]]') WHERE job_id = $1`, [job]);
+const releaseOthers = (c: Client, keep: string) =>
+  c.query(`UPDATE public.missions SET status = 'cancelled' WHERE status IN ('queued', 'approved', 'planning', 'executing') AND id <> $1`, [keep]);
+const callSafely = async (c: Client, field: string, source: string, user: string): Promise<Json> => {
+  try { return await continueSample(c, source, user); } catch (e) { throw new Invariant(field, `continue raised: ${(e as Error).message}`); }
+};
+/** A sample, its top-up and its continuation (queued with the marker). */
+async function sampleContinued(c: Client, o: { user?: string } = {}): Promise<SampleRun & { id: string; marker: Json }> {
+  const s = await sampleRun(c, o);
+  await topupLedger(c, s.user);
+  const made = await continueSample(c, s.source, s.user);
+  if (made.ok !== true || made.replayed !== false) throw new Error(`fixture: continue ${JSON.stringify(made)}`);
+  return { ...s, id: String(made.id), marker: (await markerOf(c, String(made.id))) as Json };
+}
+/** A row that may not be re-armed: the call replays, the row is byte-identical; again after the source proof is broken. */
+async function keptTwice(c: Client, field: string, name: string, s: SampleRun & { id: string }, caller = s.user): Promise<void> {
+  for (const phase of ["proof intact", "proof broken"]) {
+    if (phase === "proof broken") await breakProof(c, s.job);
+    const before = await rowOf(c, s.id);
+    const r = await callSafely(c, field, s.source, caller);
+    inv(field, isReplay(r, s.id) && (await rowOf(c, s.id)) === before && (await continuations(c, s.source)) === 1,
+      `${name}, ${phase}: ${JSON.stringify(r)}`);
+  }
+}
+
+/** D-0623: billable = F and F + 1 are not complete in sample_terms itself; F - 1 is complete with 1 row. Continue says nothing_left, with or without a top-up. */
+export const sampleTooManyRows: Scenario = async ({ a }) => {
+  for (const [name, full] of [["billable = F", 2], ["billable = F + 1", 1]] as const) {
+    const pin = { ...PIN, full_rows: full };
+    const s = await sampleRun(a, { pin });
+    const t = await rpc(a, "sample_terms", JSON.stringify(pin), s.job);
+    inv("terms_too_many_rows", canon(t) === canon({ complete: false, reason: "nothing_left", detail: "too_many_rows" }), `${name}: terms ${JSON.stringify(t)}`);
+    const st = await rpc(a, "sample_continuation_status", s.source);
+    inv("nothing_left_status", canon(st) === canon({ complete: false, reason: "nothing_left" }), `${name}: status ${JSON.stringify(st)}`);
+    const none = await continueSample(a, s.source, s.user);
+    inv("nothing_left", none.ok === false && none.reason === "nothing_left" && (await continuations(a, s.source)) === 0, `${name}, no top-up: ${JSON.stringify(none)}`);
+    await topupLedger(a, s.user);
+    const r = await continueSample(a, s.source, s.user);
+    inv("nothing_left", r.ok === false && r.reason === "nothing_left" && (await continuations(a, s.source)) === 0, `${name}, topped up: ${JSON.stringify(r)}`);
+  }
+  const pin = { ...PIN, full_rows: 3 };
+  const s = await sampleRun(a, { pin });
+  const t = await rpc(a, "sample_terms", JSON.stringify(pin), s.job);
+  inv("terms_too_many_rows", t.complete === true && t.rows === 1 && t.prior_rows === 2, `billable = F - 1: terms ${JSON.stringify(t)}`);
+};
+
+/** P2-1: a never-approved continuation that ended unserved / cancelled / failed is queued again by the next click: same id, marker-only plan,
+ * run columns cleared, claimable with the full marker, still one row; its old events and planning cost stay (HoCR P2-5). */
+export const sampleRearm: Scenario = async ({ a, b }) => {
+  for (const status of ["unserved", "cancelled", "failed"]) {
+    const s = await sampleContinued(a);
+    await a.query(`UPDATE public.missions SET status = 'planning', worker_id = 'worker-old', lease_until = now() + interval '60 seconds',
+      plan = plan || '{"price": {"unitPricePoints": 4.1}}'::jsonb, plan_public = '{"title": "x"}'::jsonb, question_ar = 'سؤال', error = 'e',
+      planning_llm_usd = 0.01 WHERE id = $1`, [s.id]);
+    await a.query(`UPDATE public.missions SET status = $2, worker_id = NULL, lease_until = NULL, summary_ar = 'انتهت' WHERE id = $1`, [s.id, status]);
+    await a.query(`INSERT INTO public.mission_events (mission_id, kind, message_ar) VALUES ($1, 'result', 'انتهت')`, [s.id]);
+    const r = await callSafely(a, "rearm_terminal", s.source, s.user);
+    const row = (await q(a, `SELECT status, plan, plan_public, question_ar, summary_ar, error, worker_id, lease_until, reserved_points, unit_price_points,
+      job_id, quote_id, planning_llm_usd::text AS usd, (SELECT count(*)::int FROM public.mission_events e WHERE e.mission_id = m.id) AS events
+      FROM public.missions m WHERE id = $1`, [s.id]))[0];
+    inv("rearm_terminal", r.ok === true && r.id === s.id && r.replayed === true && r.rearmed === true, `${status}: ${JSON.stringify(r)}`);
+    inv("rearm_terminal", row.status === "queued" && canon(row.plan) === canon({ sampleContinuation: s.marker })
+      && [row.plan_public, row.question_ar, row.summary_ar, row.error, row.worker_id, row.lease_until, row.reserved_points, row.unit_price_points,
+        row.job_id, row.quote_id].every((v) => v === null) && (await continuations(a, s.source)) === 1, `${status}: row ${JSON.stringify(row)}`);
+    inv("rearm_terminal", row.usd === "0.010000" && row.events === 1, `${status}: the old events and cost must stay: ${JSON.stringify(row)}`);
+    await releaseOthers(a, s.id);
+    const claimed = await b.query(`SELECT id, plan FROM public.agent_claim_mission('worker-rearm', 60)`);
+    const m = claimed.rows[0]?.plan?.sampleContinuation;
+    inv("rearm_terminal", claimed.rowCount === 1 && claimed.rows[0].id === s.id && canon(m) === canon(s.marker) && m?.rows === 3 && m?.remainder_points === 12,
+      `${status}: the claim ${JSON.stringify(claimed.rows)}`);
+    const again = await callSafely(a, "rearm_terminal", s.source, s.user);
+    inv("rearm_terminal", isReplay(again, s.id) && (await continuations(a, s.source)) === 1, `${status}: the click after the re-arm replays: ${JSON.stringify(again)}`);
+  }
+};
+
+/** A live continuation (queued / planning / needs_input / plan_ready) is never reset, even with an expired lease. */
+export const sampleRearmOpenKept: Scenario = async ({ a }) => {
+  for (const status of ["queued", "planning", "needs_input", "plan_ready"]) {
+    const s = await sampleContinued(a);
+    if (status !== "queued") {
+      await a.query(`UPDATE public.missions SET status = $2, worker_id = 'worker-old', lease_until = now() - interval '60 seconds',
+        plan = plan || '{"price": {"unitPricePoints": 4.1}}'::jsonb WHERE id = $1`, [s.id, status]);
+    }
+    await keptTwice(a, "rearm_open_kept", status, s);
+  }
+};
+
+/** A continuation that ever moved money (job / quote set, or an accepted quote names it) is never re-armed: same row, no new ledger line, no new mission. */
+export const sampleRearmNoMoney: Scenario = async ({ a }) => {
+  for (const status of ["unserved", "failed", "completed"]) {
+    const s = await sampleContinued(a);
+    const job = await fundMission(a, s.user, s.id, { unit: 4.1, max: 3, reserve: 12 });
+    await a.query(`UPDATE public.missions SET status = $2, worker_id = NULL, lease_until = NULL WHERE id = $1`, [s.id, status]);
+    const ledger = async () => canon(await q(a, `SELECT id, delta::text FROM public.credit_ledger WHERE job_id = $1 ORDER BY id`, [job]));
+    const before = await ledger();
+    await keptTwice(a, "rearm_no_money", `funded, ${status}`, s);
+    inv("rearm_no_money", (await ledger()) === before, `funded, ${status}: the job's ledger changed`);
+  }
+  // job / quote set without an accepted quote row (the link alone holds it)
+  const linked = await sampleContinued(a);
+  await a.query(`UPDATE public.missions SET status = 'unserved', job_id = 'job_linked', quote_id = 'quote_linked' WHERE id = $1`, [linked.id]);
+  await keptTwice(a, "rearm_no_money", "job and quote linked", linked);
+  // no job / quote on the row, but an accepted quote names it (the non-atomic approval branch; HoCR P2-3)
+  const named = await sampleContinued(a);
+  await a.query(`INSERT INTO public.plans_quotes (id, user_id, quote_hash, status, items, total_reserved_credits, expires_at)
+    VALUES ($1, $2, $3, 'accepted', $4::jsonb, 12, now() + interval '1 hour')`, [`quote_${hex(24)}`, named.user, "a".repeat(64),
+    JSON.stringify([{ missionId: named.id, endpointId: "agent-mission", capabilitySlug: "agent-mission", unitPricePoints: 4.1, targetVolumeMin: 1, targetVolumeMax: 3 }])]);
+  await a.query(`UPDATE public.missions SET status = 'unserved' WHERE id = $1`, [named.id]);
+  await keptTwice(a, "rearm_no_money", "an accepted quote names it", named);
+};
+
+/** A re-arm re-runs the creation checks: a broken source proof refuses with sample_proof_missing and the row stays as it is. */
+export const sampleRearmRechecks: Scenario = async ({ a }) => {
+  const s = await sampleContinued(a);
+  await a.query(`UPDATE public.missions SET status = 'unserved' WHERE id = $1`, [s.id]);
+  await breakProof(a, s.job);
+  const before = await rowOf(a, s.id);
+  const r = await callSafely(a, "rearm_rechecks", s.source, s.user);
+  inv("rearm_rechecks", r.ok === false && r.reason === "sample_proof_missing" && (await rowOf(a, s.id)) === before, `${JSON.stringify(r)}`);
+};
+
+/** A stored marker that differs from the terms (only by tampering: receipt and ledger are immutable) is not re-armed: replay, row unchanged. */
+export const sampleRearmMarker: Scenario = async ({ a }) => {
+  const s = await sampleRun(a);
+  await topupLedger(a, s.user);
+  const id = continuationId(s.source);
+  const marker = { of: s.source, rows: 2, unit_points: 4.1, full_price_points: 21, prior_rows: 2, prior_charged: 9, remainder_points: 12, proof_sha: "d".repeat(64) };
+  await a.query(`INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES ($1, $2, $2, 'synthetic request', 'unserved', $3::jsonb)`,
+    [id, s.user, JSON.stringify({ sampleContinuation: marker })]);
+  const before = await rowOf(a, id);
+  const r = await callSafely(a, "rearm_marker_equal", s.source, s.user);
+  inv("rearm_marker_equal", isReplay(r, id) && (await rowOf(a, id)) === before, `${JSON.stringify(r)}`);
+};
+
+/** HoCR P2-1: an ended row that still holds a live lease is not re-armed (a worker may still own it). */
+export const sampleRearmLease: Scenario = async ({ a }) => {
+  const s = await sampleContinued(a);
+  await a.query(`UPDATE public.missions SET status = 'unserved', worker_id = 'worker-old', lease_until = now() + interval '600 seconds' WHERE id = $1`, [s.id]);
+  await keptTwice(a, "rearm_lease", "unserved with a live lease", s);
+};
+
+/** HoCR P2-4: another user's call on the source is not_eligible; a row at the fixed id owned by another user is never re-armed by the owner. */
+export const sampleRearmOtherUser: Scenario = async ({ a }) => {
+  const s = await sampleContinued(a);
+  await a.query(`UPDATE public.missions SET status = 'unserved' WHERE id = $1`, [s.id]);
+  const other = await sampleUser(a);
+  await topupLedger(a, other);
+  const before = await rowOf(a, s.id);
+  const foreign = await callSafely(a, "rearm_same_user", s.source, other);
+  inv("rearm_same_user", foreign.ok === false && foreign.reason === "not_eligible" && (await rowOf(a, s.id)) === before, `another user's call: ${JSON.stringify(foreign)}`);
+  const t = await sampleRun(a);
+  await topupLedger(a, t.user);
+  const id = continuationId(t.source);
+  const marker = { of: t.source, rows: 3, unit_points: 4.1, full_price_points: 21, prior_rows: 2, prior_charged: 9, remainder_points: 12, proof_sha: "d".repeat(64) };
+  await a.query(`INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES ($1, $2, $2, 'synthetic request', 'unserved', $3::jsonb)`,
+    [id, other, JSON.stringify({ sampleContinuation: marker })]);
+  await keptTwice(a, "rearm_same_user", "a row at the fixed id owned by another user", { ...t, id });
+};
+
+export const SAMPLE_HARDENING: Record<string, Scenario> = {
+  sampleTooManyRows, sampleRearm, sampleRearmOpenKept, sampleRearmNoMoney, sampleRearmRechecks, sampleRearmMarker, sampleRearmLease, sampleRearmOtherUser,
 };
