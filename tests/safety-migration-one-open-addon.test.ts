@@ -28,9 +28,11 @@ const ATOMIC_AGENT_DELIVERY = "20261122010000_finalize_agent_delivery_atomic.sql
 const RETENTION_DRY_RUN = "20261205010000_retention_90_dry_run.sql";
 const TRIAL_CAPS = "20261213110000_trial_caps.sql";
 const TRIAL_RELEASE_ADDON = "20261213110100_trial_release_addon.sql";
+const TRIAL_SAMPLE = "20261213120000_trial_sample.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
   filename === TRIAL_CAPS ? trialCapsShapeErrors(source).length > 0
     : filename === TRIAL_RELEASE_ADDON ? trialReleaseAddonShapeErrors(source).length > 0
+    : filename === TRIAL_SAMPLE ? trialSampleShapeErrors(source).length > 0
     : filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
 /** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
 const retentionDryRunShapeErrors = (source: string): string[] => {
@@ -94,6 +96,47 @@ const trialReleaseAddonShapeErrors = (source: string): string[] => {
   for (const l of locks) if (/\b(?:INSERT|DELETE|TRUNCATE|MERGE)\b|\bUPDATE\b(?! ?;$)/i.test(l[0].replace(/ FOR UPDATE;$/i, ""))) errors.push(`a lock that is not a read: ${l[0]}`);
   if (namesTheMissionsTable(s.replace(TRIAL_CAPS_LOCK, ""))) errors.push("names missions outside the row lock");
   if (!/CREATE OR REPLACE FUNCTION public\.trial_release_admission_atomic\(p_mission_id text, p_attempt_id text\)/i.test(s)) errors.push("does not redefine trial_release_admission_atomic(text, text)");
+  return errors;
+};
+
+/**
+ * D-0622 (PR-C1): the trial sample migration may name missions only in these exact statements: ONE INSERT of the continuation (literal
+ * status 'queued', the marker in the same row, no ON CONFLICT) inside continue_sample_atomic, the 3 fixed reads, and ONE trigger
+ * BEFORE UPDATE OF plan (dropped first for a re-run) whose function may only RAISE or RETURN NEW (exact body) and its REVOKE.
+ * Nothing else may write, change or name the table. Carve-out for this exact file name and this shape only.
+ */
+const TRIAL_SAMPLE_INSERT = "INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES (v_id, p_user_id, p_user_id, v_request, 'queued', jsonb_build_object('sampleContinuation', jsonb_build_object( 'of', p_source_id, 'rows', (v_terms ->> 'rows')::integer, 'unit_points', v_terms -> 'unit_points', 'full_price_points', v_terms -> 'full_price_points', 'prior_rows', v_terms -> 'prior_rows', 'prior_charged', v_terms -> 'prior_charged', 'remainder_points', v_terms -> 'remainder_points', 'proof_sha', v_terms -> 'proof_sha')));";
+const TRIAL_SAMPLE_READS = [
+  "SELECT m.status, m.plan, m.job_id, m.request_text INTO v_status, v_plan, v_job, v_request FROM public.missions m WHERE m.id = p_source_id AND m.user_id = p_user_id FOR UPDATE;",
+  "SELECT m.id INTO v_existing FROM public.missions m WHERE m.id = v_id;",
+  "SELECT m.user_id, m.status, m.plan, m.job_id INTO v_user, v_status, v_plan, v_job FROM public.missions m WHERE m.id = p_source_id;",
+];
+const TRIAL_SAMPLE_TRIGGER = [
+  "CREATE OR REPLACE FUNCTION public.missions_keep_sample_continuation() RETURNS trigger LANGUAGE plpgsql SET search_path TO '' AS $$ BEGIN IF (OLD.plan -> 'sampleContinuation') IS DISTINCT FROM (NEW.plan -> 'sampleContinuation') THEN RAISE EXCEPTION 'sample_continuation_locked'; END IF; RETURN NEW; END; $$;",
+  "REVOKE ALL ON FUNCTION public.missions_keep_sample_continuation() FROM PUBLIC, anon, authenticated;",
+  "DROP TRIGGER IF EXISTS missions_keep_sample_continuation ON public.missions;",
+  "CREATE TRIGGER missions_keep_sample_continuation BEFORE UPDATE OF plan ON public.missions FOR EACH ROW EXECUTE FUNCTION public.missions_keep_sample_continuation();",
+];
+const TRIAL_SAMPLE_CONTINUE_FN = "CREATE OR REPLACE FUNCTION public.continue_sample_atomic(";
+const trialSampleShapeErrors = (source: string): string[] => {
+  const s = source.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
+  const errors: string[] = [];
+  const count = (text: string) => s.split(text).length - 1;
+  if (/one_open_addon/i.test(s)) errors.push("names one_open_addon");
+  if (/\bON CONFLICT\b/i.test(s)) errors.push("holds ON CONFLICT");
+  if (/\b(?:ALTER|DROP|CREATE)\s+(?:(?:OR REPLACE|UNIQUE|TEMP(?:ORARY)?|UNLOGGED|CONSTRAINT)\s+)*(?:TABLE|INDEX|POLICY|RULE)\b[^;]*\bmissions/i.test(s)) errors.push("changes missions DDL, a policy or a rule on it");
+  if ([...s.matchAll(/\b(?:CREATE|ALTER|DROP)\s+(?:OR REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\b/gi)].length !== 2) errors.push("not exactly one trigger (one DROP IF EXISTS, one CREATE)");
+  const writes = [...s.matchAll(/\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|MERGE\s+INTO)\s+(?:ONLY\s+)?((?:"?[a-z_]+"?\s*\.\s*)?"?[a-z_]+"?)/gi)].filter((m) => isMissions(m[2]));
+  for (const m of writes) if (!/^INSERT\s+INTO$/i.test(m[1])) errors.push(`${m[1].replace(/\s+/g, " ").toUpperCase()} on missions`);
+  if (writes.filter((m) => /^INSERT/i.test(m[1])).length !== 1) errors.push("not exactly one INSERT into missions");
+  for (const text of [TRIAL_SAMPLE_INSERT, ...TRIAL_SAMPLE_READS, ...TRIAL_SAMPLE_TRIGGER]) if (count(text) !== 1) errors.push(`not there exactly once: ${text.slice(0, 60)}`);
+  const at = s.indexOf(TRIAL_SAMPLE_INSERT);
+  const fn = s.indexOf(TRIAL_SAMPLE_CONTINUE_FN);
+  const fnEnd = fn < 0 ? -1 : s.indexOf("$$;", fn);
+  if (fn < 0 || at < fn || at > fnEnd) errors.push("the INSERT is not inside continue_sample_atomic");
+  let rest = s;
+  for (const text of [TRIAL_SAMPLE_INSERT, ...TRIAL_SAMPLE_READS, ...TRIAL_SAMPLE_TRIGGER]) rest = rest.split(text).join("");
+  if (namesTheMissionsTable(rest)) errors.push("names missions outside the allowed statements");
   return errors;
 };
 
@@ -250,6 +293,54 @@ describe("the migration file", () => {
       expect(bad, name).not.toBe(source);
       expect(trialReleaseAddonShapeErrors(bad), name).not.toEqual([]);
       expect(violatesLaterMigrationGuard(TRIAL_RELEASE_ADDON, bad), name).toBe(true);
+    }
+  });
+  it("D-0622 permits the trial sample migration by its exact name only: one INSERT, 3 fixed reads, one trigger", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_SAMPLE), "utf8");
+    expect(namesTheMissionsTable(source)).toBe(true);
+    expect(trialSampleShapeErrors(source)).toEqual([]);
+    expect(violatesLaterMigrationGuard(TRIAL_SAMPLE, source)).toBe(false);
+    expect(violatesLaterMigrationGuard("20261213120001_trial_sample.sql", source)).toBe(true);
+  });
+  it("D-0622 the trial sample shape check bites: each mutated copy is refused, by the shape check and by the guard", () => {
+    const source = readFileSync(path.join(MIGRATIONS, TRIAL_SAMPLE), "utf8");
+    const insert = "INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan)";
+    const read = "SELECT m.id INTO v_existing FROM public.missions m WHERE m.id = v_id;";
+    const trigger = "CREATE TRIGGER missions_keep_sample_continuation BEFORE UPDATE OF plan ON public.missions FOR EACH ROW EXECUTE FUNCTION public.missions_keep_sample_continuation();";
+    const once = (from: string, to: string) => { expect(source.split(from).length - 1, from).toBe(1); return source.replace(from, () => to); };
+    const mutants: Array<[string, string]> = [
+      ["second INSERT", `${source}\nINSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES ('x', NULL, NULL, 'x', 'queued', NULL);`],
+      ["another status", once("v_request, 'queued', jsonb_build_object(", "v_request, 'approved', jsonb_build_object(")],
+      ["ON CONFLICT", once("'proof_sha', v_terms -> 'proof_sha')));", "'proof_sha', v_terms -> 'proof_sha'))) ON CONFLICT (id) DO NOTHING;")],
+      ["another column", once(insert, "INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan, approved_at)")],
+      ["marker not in the row", once("jsonb_build_object('sampleContinuation', jsonb_build_object(", "jsonb_build_object('pending', jsonb_build_object(")],
+      ["INSERT moved out of continue_sample_atomic", once("CREATE OR REPLACE FUNCTION public.continue_sample_atomic(", "CREATE OR REPLACE FUNCTION public.continue_sample_other(")],
+      ["UPDATE", `${source}\nUPDATE public.missions SET status = status WHERE id = 'x';`],
+      ["unqualified UPDATE", `${source}\nUPDATE missions SET plan = NULL;`],
+      ["DELETE", `${source}\nDELETE FROM public.missions WHERE id = 'x';`],
+      ["TRUNCATE", `${source}\nTRUNCATE public.missions;`],
+      ["MERGE", `${source}\nMERGE INTO public.missions m USING t ON false WHEN NOT MATCHED THEN DO NOTHING;`],
+      ["ALTER TABLE", `${source}\nALTER TABLE public.missions ADD COLUMN trial_x int;`],
+      ["CREATE INDEX", `${source}\nCREATE INDEX missions_trial_x ON public.missions (id);`],
+      ["CREATE POLICY", `${source}\nCREATE POLICY trial_p ON public.missions USING (true);`],
+      ["CREATE RULE", `${source}\nCREATE RULE trial_r AS ON UPDATE TO public.missions DO INSTEAD NOTHING;`],
+      ["GRANT", `${source}\nGRANT SELECT ON public.missions TO anon;`],
+      ["one_open_addon", `${source}\nDROP INDEX IF EXISTS public.idx_one_open_addon;`],
+      ["second trigger", `${source}\nCREATE TRIGGER trial_t BEFORE UPDATE ON public.missions FOR EACH ROW EXECUTE FUNCTION f();`],
+      ["trigger on another table", `${source}\nCREATE TRIGGER trial_t BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION f();`],
+      ["AFTER trigger", once(trigger, trigger.replace("BEFORE UPDATE OF plan", "AFTER UPDATE OF plan"))],
+      ["trigger on every column", once(trigger, trigger.replace("BEFORE UPDATE OF plan", "BEFORE UPDATE"))],
+      ["trigger function writes NEW.plan", once("  RETURN NEW;\nEND;\n$$;", "  NEW.plan := NEW.plan - 'sampleContinuation';\n  RETURN NEW;\nEND;\n$$;")],
+      ["trigger function returns NULL", once("  RETURN NEW;\nEND;\n$$;", "  RETURN NULL;\nEND;\n$$;")],
+      ["read turned into a write", once(read, `${read} DELETE FROM public.missions WHERE id = v_id;`)],
+      ["read without its fixed filter", once(read, "SELECT m.id INTO v_existing FROM public.missions m WHERE m.user_id = p_user_id LIMIT 1;")],
+      ["a fourth read", once(read, `${read} PERFORM 1 FROM public.missions m WHERE m.id = v_id;`)],
+      ["ON CONFLICT elsewhere", `${source}\nINSERT INTO public.trial_alerts (id) VALUES ('x') ON CONFLICT DO NOTHING;`],
+    ];
+    for (const [name, bad] of mutants) {
+      expect(bad, name).not.toBe(source);
+      expect(trialSampleShapeErrors(bad), name).not.toEqual([]);
+      expect(violatesLaterMigrationGuard(TRIAL_SAMPLE, bad), name).toBe(true);
     }
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {

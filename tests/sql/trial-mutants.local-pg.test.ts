@@ -119,6 +119,34 @@ const NULL_MUTANT = (scenario: S.Scenario, id: string): Mutant => ({
 const RELEASE_ADDON_FN = "CREATE OR REPLACE FUNCTION public.trial_release_admission_atomic(p_mission_id text, p_attempt_id text)";
 const NULL_RELEASE_ADDON: Mutant = { id: "null_releaseProofAddon", file: RELEASE_ADDON, field: "-", scenario: releaseProofAddon, from: RELEASE_ADDON_FN, to: RELEASE_ADDON_FN };
 
+/** PR-C1 (CTO D-0622): the sample continuation mutants (PLAN v2.1 S1/S4/S7/S8/S9-SQL/S10, T1 trigger, F1 finalize fail-closed),
+ * applied to a copy of the sample template (every migration, the missions tables, then S.loadSampleSchema). */
+const SAMPLE_FILE = S.SAMPLE_MIGRATION;
+export const SAMPLE_MUTANTS: Mutant[] = [
+  { id: "S1", file: SAMPLE_FILE, field: "continuation_rows", scenario: S.samplePricing,
+    from: "'rows', v_full_rows - r.billable_units", to: "'rows', v_full_rows" },
+  { id: "S4", file: SAMPLE_FILE, field: "continuation_missions", scenario: S.sampleRetry,
+    from: "  v_id := 'msn_' || left(encode(sha256(convert_to('sample-continue:' || p_source_id, 'UTF8')), 'hex'), 20);",
+    to: "  v_id := 'msn_' || left(md5(random()::text || clock_timestamp()::text), 20);" },
+  { id: "S7", file: SAMPLE_FILE, field: "queued_without_marker", scenario: S.sampleClaim,
+    from: "'queued', jsonb_build_object('sampleContinuation', jsonb_build_object(", to: "'queued', jsonb_build_object('pendingContinuation', jsonb_build_object(" },
+  { id: "S8", file: SAMPLE_FILE, field: "no_topup_refused", scenario: S.sampleTopup,
+    from: "  IF NOT EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.user_id = p_user_id AND l.type = 'topup'\n                 AND l.created_at > (v_terms ->> 'at')::timestamptz) THEN\n    RETURN jsonb_build_object('ok', false, 'reason', 'no_topup');\n  END IF;\n",
+    to: "" },
+  { id: "S9-SQL", file: SAMPLE_FILE, field: "partial_proof_refused", scenario: S.sampleProof,
+    from: "jsonb_array_length(v_keys) = r.billable_units", to: "jsonb_array_length(v_keys) >= 1" },
+  { id: "S10", file: SAMPLE_FILE, field: "sum_charged", scenario: S.samplePricing,
+    from: "      v_expected := greatest(0, least(ceil(((v_cont ->> 'prior_rows')::numeric + v_billed) * (v_cont ->> 'unit_points')::numeric)\n        - (v_cont ->> 'prior_charged')::numeric, (v_cont ->> 'remainder_points')::numeric));\n",
+    to: "" },
+  { id: "T1", file: SAMPLE_FILE, field: "marker_kept", scenario: S.sampleMarkerKept,
+    from: "CREATE TRIGGER missions_keep_sample_continuation BEFORE UPDATE OF plan ON public.missions FOR EACH ROW EXECUTE FUNCTION public.missions_keep_sample_continuation();",
+    to: "SELECT 1;" },
+  { id: "F1", file: SAMPLE_FILE, field: "base_unchanged", scenario: S.sampleBase,
+    from: "    IF v_cont IS NOT NULL THEN\n      IF v_price", to: "    IF true THEN\n      IF v_price" },
+];
+const SAMPLE_ANCHOR = "DROP TRIGGER IF EXISTS missions_keep_sample_continuation ON public.missions;";
+const NULL_SAMPLE = (scenario: S.Scenario, id: string): Mutant => ({ id: `null_${id}`, file: SAMPLE_FILE, field: "-", scenario, from: SAMPLE_ANCHOR, to: SAMPLE_ANCHOR });
+
 const log = (line: string) => { if (process.env.TRIAL_MUTANTS_LOG) appendFileSync(process.env.TRIAL_MUTANTS_LOG, `${new Date().toISOString()} ${line}\n`); };
 
 describe.skipIf(!scratchPgTarget())("trial money mutants (PR-B1 SQL harness)", () => {
@@ -151,5 +179,30 @@ describe.skipIf(!scratchPgTarget())("trial money mutants (PR-B1 SQL harness)", (
       const r = await expectKilled(m, { template });
       log(`${m.id} red ${r.field}`);
     }, 120_000);
+  }
+});
+
+describe.skipIf(!scratchPgTarget())("trial sample continuation mutants (PR-C1 SQL harness)", () => {
+  const template = `trial_sample_${process.pid}`;
+  beforeAll(async () => {
+    buildTemplate(template);
+    const c = await S.connectTo(template);
+    try { await S.loadSampleSchema(c); } finally { await c.end(); }
+  }, 180_000);
+  afterAll(() => dropDatabase(template));
+
+  it("self-test: the null mutant is GREEN for every sample scenario", async () => {
+    for (const [name, scenario] of Object.entries(S.SAMPLE)) {
+      const r = await runMutant(NULL_SAMPLE(scenario, name), { template });
+      log(`null ${name} ${r.outcome}`);
+      expect(r, name).toEqual({ outcome: "green" });
+    }
+  }, 600_000);
+
+  for (const m of SAMPLE_MUTANTS) {
+    it(`mutant ${m.id} turns red on ${m.field}`, async () => {
+      const r = await expectKilled(m, { template });
+      log(`${m.id} red ${r.field}`);
+    }, 180_000);
   }
 });
