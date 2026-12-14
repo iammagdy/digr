@@ -106,3 +106,43 @@ export function priorDeliveryLineAr(p: Pick<PlanPriorDelivery, "missions" | "ite
 export const priorDeliverySampleAr = (n: number): string => `من العينة التي قرأناها ${toArabicDigits(n)} سبق أن سلّمناه لك، فلم نختره ولم نحسبه.`;
 /** The file's methodology / the closing sentence: why such an item is not in the file. */
 export const PRIOR_DELIVERY_REASON_TEXT_AR = "سُلّم لك في مهمة سابقة";
+
+/**
+ * DT-20261213-trial-points C3 (PLAN §C5): THE SAMPLE'S PROOF. A trial sample's receipt binds the identities of each BILLABLE row it delivered (`sample_keys`: one sorted `deliveryKeysOf` list per row,
+ * rows sorted by their first key) and their sha (`sample_keys_sha`: sha256 of that exact JSON). SQL `sample_terms` reads them; the continuation excludes exactly those items (`priorDeliveryFromProof`).
+ * Deterministic: the same rows in any order give the same bytes. Fail closed: a row without an identity, one identity in two rows, or more than 5,000 rows gives no proof (no continuation is offered).
+ */
+export const SAMPLE_PROOF_MAX_ROWS = 5_000;
+export interface SampleProof { sample_keys: string[][]; sample_keys_sha: string }
+
+const firstKeyOrder = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): number => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+export const sampleKeysSha = (keys: ReadonlyArray<ReadonlyArray<string>>): string => createHash("sha256").update(JSON.stringify(keys)).digest("hex");
+
+/** The proof of these billable rows, or null (fail closed). */
+export function sampleProofOf(rows: ReadonlyArray<Record<string, unknown>>): SampleProof | null {
+  if (rows.length > SAMPLE_PROOF_MAX_ROWS) return null;
+  const keys = rows.map((row) => [...new Set(deliveryKeysOf(row))].sort());
+  const seen = new Set<string>();
+  for (const k of keys) {
+    if (k.length === 0) return null;
+    for (const x of k) { if (seen.has(x)) return null; seen.add(x); }
+  }
+  keys.sort(firstKeyOrder);
+  return { sample_keys: keys, sample_keys_sha: sampleKeysSha(keys) };
+}
+
+/**
+ * The prior-delivery snapshot of a sample's proof: what its continuation excludes. The same format and digest as `priorDeliverySnapshotOf` (digestOf: the missions and the sorted keys), so the existing
+ * execution path loads and checks it unchanged. Null when the keys are not a proof's shape.
+ */
+export function priorDeliveryFromProof(keys: unknown, sourceId: string): PriorDeliverySnapshot | null {
+  if (typeof sourceId !== "string" || sourceId === "" || !Array.isArray(keys) || keys.length > SAMPLE_PROOF_MAX_ROWS) return null;
+  const flat = new Set<string>();
+  for (const row of keys) {
+    if (!Array.isArray(row) || row.length === 0 || !row.every((k) => typeof k === "string" && k !== "")) return null;
+    for (const k of row as string[]) flat.add(k);
+  }
+  const missions = [sourceId];
+  const sorted = [...flat].sort();
+  return { v: 1, missions, items: keys.length, keys: sorted, digest: digestOf(missions, sorted) };
+}
