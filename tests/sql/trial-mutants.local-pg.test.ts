@@ -283,3 +283,55 @@ describe.skipIf(!scratchPgTarget())("trial sample hardening mutants (PR-D SQL ha
     }, 180_000);
   }
 });
+
+/** PR-E (O-TRIAL-BUILD-E, D-0624; PLAN-E §4 + HoCR Gate 1 P2-1/P2-4): mutants on the sample_after_topup migration, re-applied over the same sample
+ * template (which holds it last). IDs TU1-TU8 (TU for top-up; T1 is the C1 trigger mutant and R1-R7 clash already, HoCR G2-D P2-3). TU6 goes red on the pg_stat_activity advisory wait, not on the timing of the result. */
+const TOPUP_FILE = S.SAMPLE_TOPUP_MIGRATION;
+export const TOPUP_MUTANTS: Mutant[] = [
+  { id: "TU1", file: TOPUP_FILE, field: "sample_after_topup", scenario: S.sampleAfterTopup,
+    from: "    IF EXISTS (SELECT 1 FROM public.credit_ledger l WHERE l.user_id = p_user_id AND l.type = 'topup')\n       OR EXISTS (SELECT 1 FROM public.topups t WHERE t.user_id = p_user_id AND t.status = 'approved') THEN",
+    to: "    IF false THEN" },
+  { id: "TU2", file: TOPUP_FILE, field: "continuation_untouched", scenario: S.sampleContinuationPaying,
+    from: "  IF mission.plan -> 'price_pin' ->> 'kind' = 'sample' THEN", to: "  IF mission.plan -> 'price_pin' ->> 'kind' IS NOT NULL THEN" },
+  { id: "TU3", file: TOPUP_FILE, field: "unpinned_untouched", scenario: S.sampleUnpinnedPaying,
+    from: "  IF mission.plan -> 'price_pin' ->> 'kind' = 'sample' THEN", to: "  IF true OR mission.plan -> 'price_pin' ->> 'kind' = 'sample' THEN" },
+  { id: "TU4", file: TOPUP_FILE, field: "approve_same_user", scenario: S.sampleAfterTopupOtherUser,
+    from: "WHERE l.user_id = p_user_id AND l.type = 'topup')", to: "WHERE l.type = 'topup')" },
+  { id: "TU4b", file: TOPUP_FILE, field: "approve_same_user", scenario: S.sampleAfterTopupOtherUser,
+    from: "WHERE t.user_id = p_user_id AND t.status = 'approved'", to: "WHERE t.status = 'approved'" },
+  { id: "TU5", file: TOPUP_FILE, field: "sample_trial_approves", scenario: S.sampleTrialApproves,
+    from: "l.user_id = p_user_id AND l.type = 'topup')", to: "l.user_id = p_user_id)" },
+  { id: "TU6", file: TOPUP_FILE, field: "topup_race", scenario: S.sampleTopupRace,
+    from: "    PERFORM pg_advisory_xact_lock(hashtextextended('signup_' || p_user_id::text, 0));\n", to: "" },
+  { id: "TU7", file: TOPUP_FILE, field: "sample_after_topup", scenario: S.sampleAfterTopup,
+    from: "'error', 'stale_plan', 'reason', 'sample_after_topup'", to: "'error', 'sample_after_topup'" },
+  { id: "TU8", file: TOPUP_FILE, field: "topup_parity", scenario: S.sampleAfterApprovedTopup,
+    from: "\n       OR EXISTS (SELECT 1 FROM public.topups t WHERE t.user_id = p_user_id AND t.status = 'approved')", to: "" },
+];
+const TOPUP_ANCHOR = "  -- Legacy accept could commit before attaching the mission. Leave that hold for reconciliation.";
+const NULL_TOPUP = (scenario: S.Scenario, id: string): Mutant => ({ id: `nullt_${id}`, file: TOPUP_FILE, field: "-", scenario, from: TOPUP_ANCHOR, to: TOPUP_ANCHOR });
+
+describe.skipIf(!scratchPgTarget())("trial sample_after_topup mutants (PR-E SQL harness)", () => {
+  const template = `trial_topup_${process.pid}`;
+  beforeAll(async () => {
+    buildTemplate(template);
+    const c = await S.connectTo(template);
+    try { await S.loadSampleSchema(c); } finally { await c.end(); }
+  }, 180_000);
+  afterAll(() => dropDatabase(template));
+
+  it("self-test: the null mutant on the new file is GREEN for every sample_after_topup, hardening and sample scenario", async () => {
+    for (const [name, scenario] of Object.entries({ ...S.SAMPLE_AFTER_TOPUP, ...S.SAMPLE_HARDENING, ...S.SAMPLE })) {
+      const r = await runMutant(NULL_TOPUP(scenario, name), { template });
+      log(`nullt ${name} ${r.outcome}`);
+      expect(r, name).toEqual({ outcome: "green" });
+    }
+  }, 900_000);
+
+  for (const m of TOPUP_MUTANTS) {
+    it(`mutant ${m.id} turns red on ${m.field}`, async () => {
+      const r = await expectKilled(m, { template });
+      log(`${m.id} red ${r.field} :: ${r.message.slice(0, 120)}`);
+    }, 180_000);
+  }
+});

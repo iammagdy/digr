@@ -17,7 +17,7 @@ if (process.env.DIGER_PROOF === "1") {
 
 const C1_FUNCTIONS = ["sample_terms(jsonb,text)", "continue_sample_atomic(text,uuid)", "sample_continuation_status(text)", "missions_keep_sample_continuation()"];
 
-describe.skipIf(!scratchPgTarget())("trial sample continuation on scratch PostgreSQL (PR-C1, PR-D hardening)", () => {
+describe.skipIf(!scratchPgTarget())("trial sample continuation on scratch PostgreSQL (PR-C1, PR-D hardening, PR-E sample_after_topup)", () => {
   let db: ScratchDb;
   let ctx: S.Ctx;
   const extra: Client[] = [];
@@ -49,7 +49,13 @@ describe.skipIf(!scratchPgTarget())("trial sample continuation on scratch Postgr
     expect(db.sql(`SELECT position('rearmed' IN prosrc) > 0 FROM pg_proc WHERE oid = 'public.continue_sample_atomic(text,uuid)'::regprocedure`)).toBe("t");
   });
 
-  for (const [name, run] of Object.entries({ ...S.SAMPLE, ...S.SAMPLE_HARDENING })) {
+  it("PR-E: the sample_after_topup migration is the live body of accept_mission_quote_atomic", () => {
+    expect(S.SAMPLE_TOPUP_MIGRATION).toBe("supabase/migrations/20261214110000_trial_sample_after_topup.sql");
+    expect(db.sql(`SELECT position('sample_after_topup' IN prosrc) > 0 AND position('signup_' IN prosrc) > 0 FROM pg_proc
+      WHERE oid = 'public.accept_mission_quote_atomic(text,uuid,uuid,jsonb,timestamptz,text,text,jsonb,numeric,text[],timestamptz,integer)'::regprocedure`)).toBe("t");
+  });
+
+  for (const [name, run] of Object.entries({ ...S.SAMPLE, ...S.SAMPLE_HARDENING, ...S.SAMPLE_AFTER_TOPUP })) {
     it(name, async () => { await run(ctx); }, 180_000);
   }
 });
