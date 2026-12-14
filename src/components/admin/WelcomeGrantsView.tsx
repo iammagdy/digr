@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { adminFetch } from "@/lib/adminApi";
 import { formatAr } from "@/lib/arabicDigits";
 import { useAdmin } from "@/components/admin/AdminShell";
@@ -8,10 +8,11 @@ import { Sheet, SheetHandle, KV } from "@/components/admin/Sheet";
 import { ADMIN_IC, AIcon } from "@/components/admin/icons";
 import { SegmentChips, StatusBadge, type BadgeTone } from "@/components/admin/ui";
 import { dateTimeAr } from "@/components/admin/format";
+import { GrantDialog, ManualAddDialog, type DialogDone } from "@/components/admin/WelcomeGrantDialogs";
 
 /**
- * «منح الترحيب» (DT-20261214-welcome-grant-admin / W1): READ ONLY. Cards, chips, search, range, a table (a card list on a phone) and a drawer. The action buttons of W2/W3/W4 have EMPTY SLOTS here
- * (`data-slot`), with no logic and no stub. The e-mail shown is always the server's masked one.
+ * «منح الترحيب» (DT-20261214-welcome-grant-admin / W1 + W2c). This file never sends a write: the two W2c buttons only open the dialogs of WelcomeGrantDialogs.tsx, which own the requests.
+ * The slots of W3 (bulk) and W4 (resend) stay EMPTY (`data-slot`). The e-mail shown is always the server's masked one.
  */
 type Group = "all" | "granted" | "eligible_pending" | "blocked" | "not_eligible";
 type Range = "all" | "today" | "7d" | "30d" | "custom";
@@ -74,8 +75,8 @@ export function GrantCards({ data, onPick }: { data: Resp | null; onPick: (f: Fi
 const Badge = ({ r }: { r: Row }) => { const b = statusBadge(r.group, r.reason); return <StatusBadge tone={b.tone}>{b.text}</StatusBadge>; };
 const when = (r: Row) => (r.grantedAt ? `${dateTimeAr(r.grantedAt)} · ${SOURCE_AR[r.sourceLabel]}` : "");
 
-/** The table (a card list on a phone). `rows === null` is the first load. The action cells are EMPTY slots for W2/W3/W4. */
-export function GrantList({ rows, isMobile, onOpen }: { rows: Row[] | null; isMobile: boolean; onOpen: (id: string) => void }) {
+/** The table (a card list on a phone). `rows === null` is the first load. The action cells are slots: empty unless `renderActions` is given (W2c fills them; W3/W4 later). */
+export function GrantList({ rows, isMobile, onOpen, renderActions }: { rows: Row[] | null; isMobile: boolean; onOpen: (id: string) => void; renderActions?: (row: Row) => ReactNode }) {
   return (
     <>
       {!isMobile && (
@@ -93,7 +94,7 @@ export function GrantList({ rows, isMobile, onOpen }: { rows: Row[] | null; isMo
               <span className="font-semibold text-ink">{r.balance == null ? "—" : formatAr(r.balance)}</span>
               <span className="text-mut">{r.firstRequestAt ? dateTimeAr(r.firstRequestAt) : "—"}</span>
               <span className="text-mut">{r.toppedUpAt ? dateTimeAr(r.toppedUpAt) : "—"}</span>
-              <span data-slot="wg-row-actions" data-user={r.id} className="flex flex-wrap gap-1.5" />
+              <span data-slot="wg-row-actions" data-user={r.id} className="flex flex-wrap gap-1.5">{renderActions?.(r)}</span>
             </div>
           ))}
           {rows && rows.length === 0 && <p className="m-0 p-10 text-center text-[13px] text-fnt">لا توجد حسابات مطابقة.</p>}
@@ -115,7 +116,7 @@ export function GrantList({ rows, isMobile, onOpen }: { rows: Row[] | null; isMo
               </span>
               <span className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => onOpen(r.id)} className="min-h-11 cursor-pointer rounded-xl border border-ln2 bg-transparent px-4 text-xs text-ink">التفاصيل</button>
-                <span data-slot="wg-row-actions" data-user={r.id} className="flex flex-wrap gap-2" />
+                <span data-slot="wg-row-actions" data-user={r.id} className="flex flex-wrap gap-2">{renderActions?.(r)}</span>
               </span>
             </div>
           ))}
@@ -147,7 +148,7 @@ export function GrantBanners({ data }: { data: Resp | null }) {
 }
 
 export function WelcomeGrantsScreen() {
-  const { isMobile } = useAdmin();
+  const { isMobile, toast } = useAdmin();
   const [q, setQ] = useState("");
   const [applied, setApplied] = useState("");
   const [f, setF] = useState<Filter>({ group: "all", range: "all", dateBy: "signup" });
@@ -157,6 +158,8 @@ export function WelcomeGrantsScreen() {
   const [data, setData] = useState<Resp | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "grant" | "manual"; row: Row; seq: number } | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => { const t = setTimeout(() => { setApplied(q.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [q]);
   const load = useCallback(async () => {
@@ -175,6 +178,9 @@ export function WelcomeGrantsScreen() {
   const lastPage = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const from1 = data ? (data.page - 1) * data.pageSize + 1 : 0;
   const mode = data?.settings.emailsMode;
+  /** A new `seq` per opening: the dialog is mounted with it as its key, so its requestId is made per OPEN. */
+  const openDialog = (kind: "grant" | "manual", row: Row) => setDialog((cur) => ({ kind, row, seq: (cur?.seq ?? 0) + 1 }));
+  const dialogDone = (d: DialogDone) => { toast(d.messageAr); setDialog(null); setReloadKey((k) => k + 1); void load(); };
   const extraFilter = f.firstRequest || f.toppedUp || f.counted || f.reason;
 
   return (
@@ -211,7 +217,7 @@ export function WelcomeGrantsScreen() {
       {data && data.failed.length > 0 && <p role="alert" className="m-0 text-xs text-bad">تعذّرت قراءة بعض البيانات، وقد تكون الأرقام ناقصة.</p>}
       {error && <p role="alert" className="m-0 text-[13px] text-bad">{error}</p>}
 
-      <GrantList rows={data ? rows : null} isMobile={isMobile} onOpen={setOpen} />
+      <GrantList rows={data ? rows : null} isMobile={isMobile} onOpen={setOpen} renderActions={(r) => <RowActions row={r} points={data?.settings.points ?? 300} onGrant={() => openDialog("grant", r)} onManual={() => openDialog("manual", r)} />} />
 
       {data && data.total > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs text-mut">
@@ -222,13 +228,26 @@ export function WelcomeGrantsScreen() {
           </span>
         </div>
       )}
-      {open && <GrantDrawer id={open} onClose={() => setOpen(null)} />}
+      {open && <GrantDrawer id={open} reloadKey={reloadKey} onClose={() => setOpen(null)} points={data?.settings.points ?? 300} onGrant={(r) => openDialog("grant", r)} onManual={(r) => openDialog("manual", r)} />}
+      {dialog?.kind === "grant" && data && <GrantDialog key={dialog.seq} row={dialog.row} settings={data.settings} grantsToday={data.cards.grantsToday.count} onClose={() => setDialog(null)} onDone={dialogDone} />}
+      {dialog?.kind === "manual" && data && <ManualAddDialog key={dialog.seq} row={dialog.row} dailyCap={data.settings.dailyCap} onClose={() => setDialog(null)} onDone={dialogDone} />}
     </div>
   );
 }
 
-/** The drawer's content: the summary, the grant events and the ledger rows (all read only). The action area is an EMPTY slot for W2/W4. */
-export function GrantDrawerBody({ d }: { d: Detail }) {
+const BTN = "min-h-11 cursor-pointer rounded-xl border border-ln2 bg-transparent px-4 text-xs text-ink";
+/** The two W2c buttons of one row. They only open the dialogs; the dialogs own the requests. */
+export function RowActions({ row, points, onGrant, onManual }: { row: Row; points: number; onGrant: () => void; onManual: () => void }) {
+  return (
+    <>
+      <button type="button" onClick={onGrant} aria-label={`منح ${formatAr(points)} نقطة لهذا الحساب`} className={BTN}>{`منح ${formatAr(points)}`}</button>
+      <button type="button" onClick={onManual} aria-label="إضافة نقط يدويًا لهذا الحساب" className={BTN}>نقط يدويًا</button>
+    </>
+  );
+}
+
+/** The drawer's content: the summary, the grant events and the ledger rows. The action area is a slot: empty unless `actions` is given (W2c fills it; W4 later). */
+export function GrantDrawerBody({ d, actions }: { d: Detail; actions?: ReactNode }) {
   const r = d.row;
   return (
     <>
@@ -242,7 +261,7 @@ export function GrantDrawerBody({ d }: { d: Detail }) {
               <KV k="أول شحن بعد المنحة" v={r.toppedUpAt ? dateTimeAr(r.toppedUpAt) : "—"} />
               <div data-slot="wg-drawer-email-status" />
             </div>
-            <div data-slot="wg-drawer-actions" className="flex flex-wrap gap-2" />
+            <div data-slot="wg-drawer-actions" className="flex flex-wrap gap-2">{actions}</div>
             <h3 className="m-0 text-sm font-semibold text-ink">أحداث المنحة</h3>
             {d.events.length === 0 && <p className="m-0 text-xs text-mut">لا توجد أحداث.</p>}
             {d.events.map((e, i) => <p key={i} className="m-0 flex justify-between gap-2 text-xs text-ink2"><span>{reasonAr(e.reason)}{e.detail ? ` · ${e.detail}` : ""}</span><span className="text-mut">{dateTimeAr(e.createdAt)}</span></p>)}
@@ -257,10 +276,10 @@ export function GrantDrawerBody({ d }: { d: Detail }) {
   );
 }
 
-function GrantDrawer({ id, onClose }: { id: string; onClose: () => void }) {
+function GrantDrawer({ id, reloadKey, points, onClose, onGrant, onManual }: { id: string; reloadKey: number; points: number; onClose: () => void; onGrant: (r: Row) => void; onManual: (r: Row) => void }) {
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState("");
-  useEffect(() => { let live = true; adminFetch<Detail>(`/api/admin/welcome-grants/${id}`).then((x) => live && setD(x)).catch((e) => live && setErr(e instanceof Error ? e.message : "تعذّر تحميل التفاصيل")); return () => { live = false; }; }, [id]);
+  useEffect(() => { let live = true; adminFetch<Detail>(`/api/admin/welcome-grants/${id}`).then((x) => live && setD(x)).catch((e) => live && setErr(e instanceof Error ? e.message : "تعذّر تحميل التفاصيل")); return () => { live = false; }; }, [id, reloadKey]);
   const r = d?.row;
   return (
     <Sheet label="تفاصيل منحة الترحيب" onClose={onClose}>
@@ -271,7 +290,12 @@ function GrantDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           <button type="button" onClick={onClose} aria-label="إغلاق" className="min-h-11 cursor-pointer rounded-full border border-ln2 bg-transparent px-4 text-xs text-ink">إغلاق</button>
         </div>
         {err && <p role="alert" className="m-0 text-[13px] text-bad">{err}</p>}
-        {d && <GrantDrawerBody d={d} />}
+        {d && <GrantDrawerBody d={d} actions={(
+          <>
+            <button type="button" onClick={() => onGrant(d.row)} className={BTN}>{`منح ${formatAr(points)} نقطة`}</button>
+            <button type="button" onClick={() => onManual(d.row)} className={BTN}>إضافة نقط يدويًا</button>
+          </>
+        )} />}
       </div>
     </Sheet>
   );
