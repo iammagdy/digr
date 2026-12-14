@@ -13,3 +13,6 @@ export const TRIAL_PLANS_DONE_AR = "استخدمت الـ ٣ خطط بتوع ا�
 export function trialRefusalTextAr(reason: string): string {
   return reason === "plans" ? TRIAL_PLANS_DONE_AR : TRIAL_DAY_DONE_AR;
 }
+
+/** PR-B7 (PLAN §B7, used by C5): the delivered sample rows could not be proved, so the rest of this plan does not run; nothing charged. */
+export const TRIAL_SAMPLE_PROOF_MISSING_AR = "مقدرناش نأكد صفوف العيّنة اللي اتسلّمت، فمش هنكمّل الباقي على الخطة دي ومتخصمش منك حاجة. ابدأ طلب جديد وهنحسبه من الأول.";

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertScratchPgTarget, scratchPgTarget } from "./localPg";
@@ -16,6 +17,23 @@ if (process.env.DIGER_PROOF === "1") {
 }
 
 const CAPS = "supabase/migrations/20261213110000_trial_caps.sql";
+const RELEASE_ADDON = "supabase/migrations/20261213110100_trial_release_addon.sql";
+
+/** PR-B7 (CTO D-0621 GAP 2 (a)): an add-on whose accept committed but whose row says nothing (job_id, quote_id null):
+ * only the res_ hold of 'quote_addon_'||mission proves money moved, so its run admission must stay counted. */
+const releaseProofAddon: S.Scenario = async ({ a }) => {
+  await S.reset(a);
+  const u = randomUUID();
+  await a.query(`INSERT INTO auth.users (id, email, email_confirmed_at) VALUES ($1, $2, now())`, [u, `u${u.slice(0, 8)}@example.com`]);
+  const m = `msn_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+  await a.query(`INSERT INTO public.missions (id, user_id, created_by, request_text, status, plan) VALUES ($1, $2, $2, 'synthetic add-on', 'plan_ready', $3::jsonb)`,
+    [m, u, JSON.stringify({ price: { modelCostUsd: 0.05 } })]);
+  const one = async (sql: string, params: unknown[]) => (await a.query(sql, params)).rows[0]?.r;
+  S.inv("release_proof_addon", (await one(`SELECT public.trial_admit_atomic($1, 'run', 'att_addon') r`, [m]))?.owned === true, "the attempt owns the admission");
+  await a.query(`INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ('res_job_quote_' || md5('quote_addon_' || $1), $2, -10, 'reserve', 'hold')`, [m, u]);
+  S.inv("release_proof_addon", (await one(`SELECT public.trial_release_admission_atomic($1, 'att_addon') r`, [m]))?.released === false, "an add-on res_ hold exists: not_proved");
+  S.inv("release_proof_addon", Number((await one(`SELECT count(*) r FROM public.trial_admissions WHERE mission_id = $1 AND state = 'open'`, [m]))) === 1, "it stays counted");
+};
 
 export const MUTANTS: Mutant[] = [
   { id: "R1", file: CAPS, field: "pool_day_used", scenario: S.raceOneHeadroom,
@@ -89,12 +107,17 @@ export const MUTANTS: Mutant[] = [
     from: "    ELSIF v_m_created_by IS NOT NULL AND v_m_created_by <> v_m_user THEN", to: "    ELSIF v_m_created_by IS DISTINCT FROM v_m_user THEN" },
   { id: "Z3-null-created-by-exempt-publish", file: CAPS, field: "created_by_scope", scenario: S.createdByScope,
     from: "  v_trial := (v_created_by IS NULL OR v_created_by = v_user) AND public.trial_account(v_user);", to: "  v_trial := v_created_by IS NOT DISTINCT FROM v_user AND public.trial_account(v_user);" },
+  { id: "X15-release-addon-hold-proof", file: RELEASE_ADDON, field: "release_proof_addon", scenario: releaseProofAddon,
+    from: "\n     OR EXISTS (\n           SELECT 1 FROM public.credit_ledger l WHERE l.id = 'res_job_quote_' || md5('quote_addon_' || p_mission_id))", to: "" },
 ];
 
 const NULL_MUTANT = (scenario: S.Scenario, id: string): Mutant => ({
   id: `null_${id}`, file: CAPS, field: "-", scenario,
   from: "-- 5. The one pool lock (L0 step 2).", to: "-- 5. The one pool lock (L0 step 2).",
 });
+/** PR-B7: re-applying CAPS would put the B1 release body back over the B7 one, so the B7 scenario's null mutant re-applies the B7 migration itself. */
+const RELEASE_ADDON_FN = "CREATE OR REPLACE FUNCTION public.trial_release_admission_atomic(p_mission_id text, p_attempt_id text)";
+const NULL_RELEASE_ADDON: Mutant = { id: "null_releaseProofAddon", file: RELEASE_ADDON, field: "-", scenario: releaseProofAddon, from: RELEASE_ADDON_FN, to: RELEASE_ADDON_FN };
 
 const log = (line: string) => { if (process.env.TRIAL_MUTANTS_LOG) appendFileSync(process.env.TRIAL_MUTANTS_LOG, `${new Date().toISOString()} ${line}\n`); };
 
@@ -104,8 +127,8 @@ describe.skipIf(!scratchPgTarget())("trial money mutants (PR-B1 SQL harness)", (
   afterAll(() => dropDatabase(template));
 
   it("self-test (a): the null mutant is GREEN for every scenario", async () => {
-    for (const [name, scenario] of Object.entries(S.ALL)) {
-      const r = await runMutant(NULL_MUTANT(scenario, name), { template });
+    for (const [name, scenario] of Object.entries({ ...S.ALL, releaseProofAddon })) {
+      const r = await runMutant(name === "releaseProofAddon" ? NULL_RELEASE_ADDON : NULL_MUTANT(scenario, name), { template });
       log(`null ${name} ${r.outcome}`);
       expect(r, name).toEqual({ outcome: "green" });
     }
