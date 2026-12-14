@@ -13,7 +13,8 @@ import { priceMissionByCode, chargeForDelivered, reservePointsFor } from "../src
 import { sampleShapeOf, stagePriceInputs, stripPin, type PricedPlan } from "../src/lib/agentMission/plan";
 import { repriceStoredPlan } from "../src/lib/agentMission/lifecycle";
 import { affordableVersionOf, publicPlanOf, sampleVersionOf } from "../src/lib/agentMission/overLimit";
-import { approveForCustomer, editPlanForCustomer, loadCustomerMission, previewPlanEditForCustomer, smallerVersionForCustomer } from "../src/lib/agentMission/customerActions";
+import { answerForCustomer, approveForCustomer, editPlanForCustomer, loadCustomerMission, previewPlanEditForCustomer, smallerVersionForCustomer } from "../src/lib/agentMission/customerActions";
+import { askEditForCustomer } from "../src/lib/agentMission/stage2/askEditAction";
 import { USER_ID } from "./helpers/agentHarness";
 import { fakeMoneyClient, withAtomicMissionApproval } from "./helpers/agentMoney";
 import { createMemoryDb } from "./helpers/memoryDb";
@@ -37,14 +38,20 @@ const SHAPES: Array<[string, () => PricedPlan]> = [
   ["no count", () => priced([stage("places", null, 200, 0.0195, { promise_total: 200 })])],
 ];
 
-type Standing = "paying" | "enforce" | "shadow" | "account_error" | "limits_error" | "throws";
-function world(plan: PricedPlan, balance: number, standing: Standing) {
+type Standing = "paying" | "enforce" | "shadow" | "account_error" | "limits_error" | "throws" | "sync_throws";
+function world(plan: PricedPlan, balance: number, initial: Standing) {
+  let standing = initial;
   const db = createMemoryDb();
   const money = fakeMoneyClient({ balance });
   const atomic = withAtomicMissionApproval(db, money);
   db.seed("missions", [{ id: MISSION, user_id: USER_ID, created_by: USER_ID, status: "plan_ready", request_text: "طلب تجريبي", plan, plan_public: publicPlanOf(plan), unit_price_points: plan.price.unitPricePoints, reserved_points: plan.price.reservePoints, updated_at: "2026-12-13T10:00:00.000Z", created_at: "2026-12-13T09:00:00.000Z" }]);
   const trialCalls: string[] = [];
-  const rpc = async (name: string, args: any) => {
+  // sync_throws: the client throws before it returns a promise (the reader then rejects; only the approval's own catch sees it)
+  const rpc = (name: string, args: any) => {
+    if (standing === "sync_throws" && name === "trial_account") { trialCalls.push(name); throw new Error("client broken"); }
+    return rpcAsync(name, args);
+  };
+  const rpcAsync = async (name: string, args: any) => {
     if (name === "trial_account" || name === "trial_limits") {
       trialCalls.push(name);
       if (standing === "throws") throw new Error("network down");
@@ -54,7 +61,7 @@ function world(plan: PricedPlan, balance: number, standing: Standing) {
     return atomic.rpc(name, args);
   };
   const client: any = { from: (t: string) => { if (t === "credit_ledger") db.tables.set(t, money.ledger.map((row) => ({ ...row, user_id: USER_ID }))); return db.from(t); }, rpc };
-  return { db, money, client, trialCalls, row: () => db.rows("missions").find((m: any) => m.id === MISSION) };
+  return { db, money, client, trialCalls, setStanding: (next: Standing) => { standing = next; }, row: () => db.rows("missions").find((m: any) => m.id === MISSION) };
 }
 const view = async (w: ReturnType<typeof world>) => (await loadCustomerMission(w.client, { id: MISSION, userId: USER_ID }) as any).view;
 const versionOf = (v: any): unknown => (v && typeof v === "object" ? ("approvalVersion" in v ? v.approvalVersion : Object.values(v).map(versionOf).find((x) => x !== undefined)) : undefined);
@@ -253,6 +260,97 @@ describe("PR-C2 the trial sample pin (test 8)", () => {
       expect(w.trialCalls).toEqual([]);
     } finally {
       vi.stubEnv("JOB_MAX_POINTS_CAP", "");
+    }
+  });
+
+  // C4a (HoCR C2 P2-1, CTO D-0624): sample terms only for an account that is STILL a trial in enforce at approval
+  const approveNow = async (w: ReturnType<typeof world>) => approveForCustomer(w.client, { id: MISSION, userId: USER_ID, isGuest: false, emailVerified: true, approvalVersion: versionOf(await view(w)) }) as any;
+  const pinnedSample = async (standingAtApproval: Standing) => {
+    const w = world(singleRoot(), 300, "enforce");
+    expect(await selectOffer(w)).toMatchObject({ ok: true });
+    const pinned = structuredClone(w.row().plan) as PricedPlan;
+    expect(pinned.price_pin?.kind).toBe("sample");
+    w.setStanding(standingAtApproval);
+    w.trialCalls.length = 0;
+    return { w, pinned };
+  };
+  const changed = "تغيّر سعر الخطة في النظام، ولم يُخصم شيء من رصيدك. أعد إرسال الطلب ليُحسب لك بالسعر المحدّث.";
+
+  it("topped up before approval: 409, the card is today's full card (no pin, F rows, today's unit), one plan event, 0 money calls [paying_not_sample]", async () => {
+    const { w } = await pinnedSample("paying");
+    const full = repriceStoredPlan(singleRoot());
+    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: changed });
+    const plan = w.row().plan as PricedPlan;
+    expect("price_pin" in plan).toBe(false);
+    expect(plan.stages[0].planned_rows).toBe(200);
+    expect([plan.price.unitPricePoints, plan.price.reservePoints, plan.price.maxChargePoints]).toEqual([full.unitPricePoints, full.reservePoints, full.maxChargePoints]);
+    expect([w.row().status, w.row().unit_price_points, w.row().reserved_points]).toEqual(["plan_ready", full.unitPricePoints, full.reservePoints]);
+    expect(w.money.calls).toEqual([]);
+    expect(w.trialCalls).toEqual(["trial_account"]);
+    expect((w.db.rows("mission_events") ?? []).filter((e: any) => e.kind === "plan")).toHaveLength(2);
+    // the next view is a paying customer's: today's smaller card, no sample
+    const today = affordableVersionOf(plan, 300)!;
+    expect((await view(w)).affordability.offer).toEqual({ kind: today.kind, count: today.count, countAr: today.countAr, reservePoints: today.plan.price.reservePoints, maxChargePoints: today.plan.price.maxChargePoints });
+  });
+
+  it.each(["shadow", "account_error", "limits_error", "throws", "sync_throws"] as const)("standing %s at approval (not an enforce trial, or unknown): re-quoted, never sample terms [paying_not_sample]", async (standing) => {
+    const { w } = await pinnedSample(standing);
+    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: changed });
+    expect("price_pin" in w.row().plan).toBe(false);
+    expect(w.row().plan.stages[0].planned_rows).toBe(200);
+    expect(w.money.calls).toEqual([]);
+  });
+
+  it("the full count cannot be restored (no valid pin, or the edit path refuses): the card keeps its N rows without the pin, today's unit for N [paying_not_sample]", async () => {
+    const { w, pinned } = await pinnedSample("paying");
+    w.row().plan = { ...pinned, price_pin: { ...pinned.price_pin, full_rows: 1_000_000 } };
+    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, error: changed });
+    const plan = w.row().plan as PricedPlan;
+    const today = repriceStoredPlan(stripPin(pinned));
+    expect("price_pin" in plan).toBe(false);
+    expect(plan.stages[0].planned_rows).toBe(pinned.stages[0].planned_rows);
+    expect([plan.price.unitPricePoints, plan.price.reservePoints]).toEqual([today.unitPricePoints, today.reservePoints]);
+    expect(plan.price.unitPricePoints).not.toBe(pinned.price.unitPricePoints);
+    expect(w.money.calls).toEqual([]);
+  });
+
+  it("still a trial in enforce: the sample is approved exactly as in C2 (the pinned plan untouched, hold = the sample's), one standing read [sample_still_trial]", async () => {
+    const { w, pinned } = await pinnedSample("enforce");
+    const r = await approveNow(w);
+    expect(r).toMatchObject({ ok: true, reservePoints: pinned.price.reservePoints });
+    expect(w.row().plan).toEqual(pinned);
+    const quote = w.money.calls.find((c) => c.name === "create_quote_atomic");
+    expect([quote?.args.p_items[0].unitPricePoints, quote?.args.p_total_points]).toEqual([pinned.price.unitPricePoints, pinned.price.reservePoints]);
+    expect(w.trialCalls).toEqual(["trial_account", "trial_limits"]);
+  });
+
+  it("a card with no pin: the approval reads no standing at all (byte-identical to base) [paying_no_pin]", async () => {
+    for (const standing of ["paying", "enforce"] as const) {
+      const w = world(singleRoot(), 100_000, standing);
+      expect((await view(w)).affordability.mode).toBe("ready");
+      w.trialCalls.length = 0;
+      expect(await approveNow(w)).toMatchObject({ ok: true, reservePoints: repriceStoredPlan(singleRoot()).reservePoints });
+      expect(w.trialCalls).toEqual([]);
+    }
+  });
+
+  it("ask_edit and answer on a continuation: 409 with the «changed» text before any write; no row change, no event, no re-queue [continuation_refused]", async () => {
+    const full = repriceStoredPlan(singleRoot());
+    const marker = { of: "msn_src", rows: 50, unit_points: full.unitPricePoints, full_price_points: full.maxChargePoints, prior_rows: 150, prior_charged: 600, remainder_points: full.maxChargePoints - 600, proof_sha: "c".repeat(64) };
+    const cont = { ...priced([stage("places", null, 50, 0.0195)]), sampleContinuation: marker, price_pin: { kind: "continuation" as const, ...marker } } as PricedPlan;
+    cont.price = repriceStoredPlan(cont);
+    for (const status of ["plan_ready", "needs_input"]) {
+      const w = world(cont, 10, "enforce");
+      w.row().status = status;
+      const storage = vi.fn(() => { throw new Error("storage must not be touched"); });
+      w.client.storage = { from: storage };
+      const before = JSON.stringify(w.db.rows("missions"));
+      expect(await askEditForCustomer(w.client, { id: MISSION, userId: USER_ID, edit: { field: "count", value: 10 } })).toMatchObject({ ok: false, status: 409, error: changed });
+      expect(await answerForCustomer(w.client, { id: MISSION, userId: USER_ID, text: "نعم" })).toMatchObject({ ok: false, status: 409, error: changed });
+      expect(JSON.stringify(w.db.rows("missions"))).toBe(before);
+      expect(w.db.rows("mission_events") ?? []).toEqual([]);
+      expect(storage).not.toHaveBeenCalled();
+      expect(w.money.calls).toEqual([]);
     }
   });
 
