@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scratchPgTarget } from "../localPg";
@@ -55,6 +55,11 @@ export interface Mutant {
   to: string;
   scenario: Scenario;
   field: string;              // the invariant the scenario must break
+  /** PLAN-W-v2 P1-2: repo-relative migrations applied UNMUTATED right after the mutated file, in the same committed
+   * transaction, to put back the live definitions the older file overwrote. */
+  reapply?: string[];
+  /** PLAN-W-v2 P1-2: a regprocedure whose md5(prosrc) must differ after the mutated file (+ reapply); equal = harness error. */
+  mutatedFn?: string;
 }
 
 export type Outcome = { outcome: "green" } | { outcome: "red"; field: string; message: string } | { outcome: "error"; message: string };
@@ -76,7 +81,15 @@ export async function runMutant(m: Mutant, opts: RunOptions): Promise<Outcome> {
     const mutated = mutateOnce(readFileSync(path.join(ROOT, m.file), "utf8"), m.from, m.to);
     const file = path.join(dir, "mutated.sql");
     writeFileSync(file, mutated);
-    psql(db, ["-v", "ON_ERROR_STOP=1", "-1", "-f", file]);
+    const reapply = (m.reapply ?? []).map((f) => {
+      const full = path.join(ROOT, f);
+      if (!existsSync(full)) throw new Error(`harness: reapply file missing: ${f}`);
+      return full;
+    });
+    const fnMd5 = () => psql(db, ["-c", `SELECT md5(prosrc) FROM pg_proc WHERE oid = '${m.mutatedFn}'::regprocedure`]);
+    const before = m.mutatedFn ? fnMd5() : "";
+    psql(db, ["-v", "ON_ERROR_STOP=1", "-1", "-f", file, ...reapply.flatMap((f) => ["-f", f])]);
+    if (m.mutatedFn && fnMd5() === before) throw new Error(`harness: mutant did not change ${m.mutatedFn}`);
     const a = await connectTo(db);
     const b = await connectTo(opts.sessionBDatabase ?? db);
     extra.push(a, b);

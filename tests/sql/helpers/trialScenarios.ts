@@ -1376,6 +1376,19 @@ export const SAMPLE_AFTER_TOPUP: Record<string, Scenario> = {
 // ---------------------------------------------------------------- PR-F (D-0626): the 300 gift for NEW accounts only (PLAN-F §3 + HoCR G1-F P2-2/3/6)
 // Every scenario runs on its own copy of the template (the mutant harness), because several assert whole-table counts (P2-6).
 export const NEW_ONLY_MIGRATION = "supabase/migrations/20261214120000_signup_bonus_new_accounts_only.sql";
+/** DT-20261214-welcome-grant-admin W2a: the PR-F grant body now lives in signup_bonus_grant_core (byte copy + 6 marked blocks). */
+export const W2A_MIGRATION = "supabase/migrations/20261215100000_welcome_grant_admin.sql";
+export const CORE_FN = "public.signup_bonus_grant_core(uuid,text,boolean,uuid)";
+/** md5 of the core body as written in the W2a file (what prosrc must hold when the live core is the file's). */
+export function w2aCoreBodyMd5(): string {
+  const text = readFileSync(path.join(ROOT, W2A_MIGRATION), "utf8");
+  const head = "CREATE OR REPLACE FUNCTION public.signup_bonus_grant_core(";
+  const at = text.indexOf(head);
+  if (at < 0 || text.indexOf(head, at + 1) >= 0) throw new Error("the core is not in the W2a file exactly once");
+  const open = text.indexOf("AS $$", at) + "AS $$".length;
+  const close = text.indexOf("\n$$;\n", open) + 1;
+  return createHash("md5").update(text.slice(open, close)).digest("hex");
+}
 const OLD = "2020-01-01T00:00:00Z";
 async function bonusOn(c: Client, cap = 100000): Promise<void> {
   await patchLimits(c, { mode: "enforce" });
@@ -1405,12 +1418,14 @@ async function drainSweep(c: Client): Promise<void> {
   throw new Error("the sweep did not drain");
 }
 
-/** The applied body is PR-F's (a migration that failed to apply is swallowed by the template build). */
+/** The applied bodies are the W2a core (PR-F's body + B1-B6) behind the wrapper, and PR-F's sweep (a migration that failed to apply is
+ * swallowed by the template build). PLAN-W-v2 P1-2: md5(live core) = md5(core as written in the W2a file). */
 export const newOnlyLiveBody: Scenario = async ({ a }) => {
+  const core = await val<string>(a, `SELECT md5(prosrc) FROM pg_proc WHERE oid = '${CORE_FN}'::regprocedure`);
   const grant = await val<string>(a, `SELECT prosrc FROM pg_proc WHERE oid = 'public.grant_signup_bonus_atomic(uuid,text)'::regprocedure`);
   const sweep = await val<string>(a, `SELECT prosrc FROM pg_proc WHERE oid = 'public.signup_bonus_sweep(integer)'::regprocedure`);
-  inv("live_body", grant.includes("'old_account'") && grant.includes("'no_start_date'") && sweep.includes("AND u.created_at >= v_from"),
-    "the PR-F bodies are not the live ones");
+  inv("live_body", core === w2aCoreBodyMd5() && grant.includes("public.signup_bonus_grant_core(p_user_id, p_source, false, NULL)")
+    && !grant.includes("'old_account'") && sweep.includes("AND u.created_at >= v_from"), "the W2a core, its wrapper and the PR-F sweep are not the live ones");
 };
 
 /** An old free confirmed account: trigger, dashboard, verify and sweep (as a source) all answer old_account and write nothing at all. */
@@ -1614,19 +1629,457 @@ export const newOnlyGuestConverted: Scenario = async ({ a }) => {
   await reset(a);
 };
 
-/** The merge re-applies the file after the CTO's manual apply: both bodies and their grants stay the same. */
+/** The merge re-applies the W2a file after the CTO's manual apply (PLAN-W-v2 P1-2): the wrapper, the core and the sweep and their grants stay the same. */
 export const newOnlyApplyTwice: Scenario = async ({ a }) => {
   const state = () => val<string>(a, `SELECT string_agg(md5(p.prosrc) || ' ' || has_function_privilege('anon', p.oid, 'EXECUTE') || ' '
     || has_function_privilege('authenticated', p.oid, 'EXECUTE') || ' ' || has_function_privilege('service_role', p.oid, 'EXECUTE')
     || ' ' || p.prosecdef, ' | ' ORDER BY p.proname) FROM pg_proc p
-    WHERE p.oid IN ('public.grant_signup_bonus_atomic(uuid,text)'::regprocedure, 'public.signup_bonus_sweep(integer)'::regprocedure)`);
+    WHERE p.oid IN ('public.grant_signup_bonus_atomic(uuid,text)'::regprocedure, '${CORE_FN}'::regprocedure, 'public.signup_bonus_sweep(integer)'::regprocedure)`);
   const before = await state();
-  await a.query(readFileSync(path.join(ROOT, NEW_ONLY_MIGRATION), "utf8"));
+  await a.query(readFileSync(path.join(ROOT, W2A_MIGRATION), "utf8"));
   const after = await state();
-  inv("idempotent", before === after && /^\S+ false false true true \| \S+ false false true true$/.test(after), `before ${before}, after ${after}`);
+  inv("idempotent", before === after && /^\S+ false false true true \| \S+ false false false true \| \S+ false false true true$/.test(after), `before ${before}, after ${after}`);
 };
 
 export const NEW_ONLY: Record<string, Scenario> = {
   newOnlyLiveBody, newOnlyOldAllSources, newOnlyOldNotSwept, newOnlyNewGrant, newOnlyAgeBoundary, newOnlyPaying, newOnlyBackfill,
   newOnlyCapWarn, newOnlyOldSwitchOff, newOnlyFromNull, newOnlyCreatedNull, newOnlyGuestConverted, newOnlyApplyTwice,
+};
+
+// ---------------------------------------------------------------- DT-20261214-welcome-grant-admin W2a (PLAN-W-v1 T2.1-T2.15, T2.20 + PLAN-W-v2 P2-1/P2-8/P2-9)
+// Run by `welcome-grant-admin.local-pg.test.ts` and by the mutant harness, each on its own copy of the template. Counts are per user,
+// except the daily cap, which is read from the claims table and set relative to it.
+async function newAdmin(c: Client): Promise<string> {
+  const id = randomUUID();
+  await c.query(`INSERT INTO auth.users (id, email, raw_app_meta_data) VALUES ($1, $2, '{"role":"admin"}'::jsonb)`, [id, `a${hex(10)}@example.com`]);
+  return id;
+}
+const rid = () => `wg_${hex(20)}`;
+/** A call that raises comes back as {error}: a mutant that makes a call fail is a red, never a harness error. */
+async function tryRpc(c: Client, fn: string, ...args: unknown[]): Promise<Json> {
+  try { return await rpc(c, fn, ...args); } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
+}
+interface GrantOpts { reason?: string; note?: string | null; override?: boolean | null; overrideReason?: string | null; ack?: string[] | null; requestId?: string }
+const adminGrant = (c: Client, admin: string, user: string, o: GrantOpts = {}) => tryRpc(c, "admin_grant_signup_bonus", admin, user,
+  o.reason ?? "eligible_old_account", o.note ?? null, o.requestId ?? rid(), o.override ?? false, o.overrideReason ?? null, o.ack ?? null);
+const manualAdd = (c: Client, admin: string, user: string, points: number, requestId = rid(), typed: number | null = null, reason = "order_compensation") =>
+  tryRpc(c, "admin_manual_add_atomic", admin, user, points, reason, "تعويض طلب متأخر", requestId, typed);
+const usedToday = (c: Client) => num(c, `SELECT count(*) FROM public.signup_bonus_claims WHERE granted AND source <> 'backfill'
+  AND created_at >= (date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc')`);
+const setCap = (c: Client, cap: number) => c.query(`UPDATE public.settings_private SET value = $1::jsonb WHERE key = 'signup_bonus_daily_cap'`, [String(cap)]);
+const ledgerOf = (c: Client, u: string) => num(c, `SELECT count(*) FROM public.credit_ledger WHERE user_id = $1 AND type = 'grant'`, [u]);
+const auditOf = (c: Client, u: string) => num(c, `SELECT count(*) FROM public.admin_grant_audit WHERE user_id = $1`, [u]);
+const outboxOf = (c: Client, u: string, kind: string) => num(c, `SELECT count(*) FROM public.grant_email_outbox WHERE user_id = $1 AND kind = $2`, [u, kind]);
+const actorOf = (c: Client, ledgerId: string) => val<string | null>(c, `SELECT actor_id::text FROM public.credit_ledger_kinds WHERE ledger_id = $1`, [ledgerId]);
+const oldUser = (c: Client) => newUser(c, { createdAt: OLD });
+
+/** T2.1 switch OFF: the admin grant is refused and writes nothing of its own; the manual add still works and queues one personal e-mail. */
+export const wgSwitchOff: Scenario = async ({ a }) => {
+  await reset(a);
+  const admin = await newAdmin(a);
+  const u = await oldUser(a);
+  const r = await adminGrant(a, admin, u);
+  inv("switch_off", r.granted === false && r.reason === "disabled" && (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0
+    && (await outboxOf(a, u, "personal")) === 0, `admin grant: ${JSON.stringify(r)}`);
+  const m = await manualAdd(a, admin, u, 300);
+  inv("switch_off", m.success === true && (await ledgerOf(a, u)) === 1 && (await auditOf(a, u)) === 1 && (await outboxOf(a, u, "personal")) === 1,
+    `manual add: ${JSON.stringify(m)}`);
+};
+
+/** T2.2 paying: refused with and without the override, no signup row; the manual add of 300 works, with one audit and one personal e-mail. */
+export const wgPaying: Scenario = async ({ a }) => {
+  await reset(a);
+  const admin = await newAdmin(a);
+  const [p1, p2] = [await oldUser(a), await oldUser(a)];
+  await approvedTopup(a, p1);
+  await approvedTopup(a, p2);
+  await bonusOn(a);
+  const r1 = await adminGrant(a, admin, p1);
+  const r2 = await adminGrant(a, admin, p2, { override: true, overrideReason: "طلب خاص من الإدارة" });
+  for (const [p, r] of [[p1, r1], [p2, r2]] as const) {
+    inv("paid_refused", r.granted === false && r.reason === "paid_account" && (await signupRows(a, p)) === 0 && (await auditOf(a, p)) === 0,
+      `paying: ${JSON.stringify(r)}`);
+  }
+  const id = rid();
+  const m = await manualAdd(a, admin, p1, 300, id);
+  inv("paid_refused", m.success === true && (await auditOf(a, p1)) === 1 && (await outboxOf(a, p1, "personal")) === 1
+    && (await actorOf(a, `adm_${id}`)) === admin, `manual add to a paying account: ${JSON.stringify(m)}`);
+};
+
+/** T2.3 the same request id twice (in a row, then from two connections at once): one ledger row, one audit row, one e-mail. */
+export const wgReplay: Scenario = async ({ a, b }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const u = await oldUser(a);
+  const id = rid();
+  const r1 = await adminGrant(a, admin, u, { requestId: id });
+  const r2 = await adminGrant(a, admin, u, { requestId: id });
+  inv("replay_once", r1.granted === true && r2.granted === true && r2.replay === true, `in a row: ${JSON.stringify([r1, r2])}`);
+  const v = await oldUser(a);
+  const id2 = rid();
+  const both = await Promise.all([adminGrant(a, admin, v, { requestId: id2 }), adminGrant(b, admin, v, { requestId: id2 })]);
+  inv("replay_once", both.every((r) => r.granted === true) && both.filter((r) => r.replay === true).length === 1, `parallel: ${JSON.stringify(both)}`);
+  const w = await oldUser(a);
+  const id3 = rid();
+  const m = await Promise.all([manualAdd(a, admin, w, 300, id3), manualAdd(b, admin, w, 300, id3)]);
+  inv("replay_once", m.every((r) => r.success === true) && m.filter((r) => r.replay === true).length === 1, `manual parallel: ${JSON.stringify(m)}`);
+  for (const [x, kind] of [[u, "personal"], [v, "personal"], [w, "personal"]] as const) {
+    inv("replay_once", (await ledgerOf(a, x)) === 1 && (await auditOf(a, x)) === 1 && (await outboxOf(a, x, kind)) === 1, `rows for ${x}`);
+  }
+};
+
+/** T2.4 the account already has signup_<uid>: 'already_granted', nothing written. */
+export const wgAlready: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const n = await newUser(a); // confirmed new account: the trigger grants it
+  inv("already_granted", (await signupRows(a, n)) === 1, "the trigger granted the new account");
+  const r = await adminGrant(a, admin, n);
+  inv("already_granted", r.granted === false && r.reason === "already_granted" && (await ledgerOf(a, n)) === 1 && (await auditOf(a, n)) === 0
+    && (await outboxOf(a, n, "personal")) === 0, JSON.stringify(r));
+};
+
+/** T2.5 a full day: refused without the override; the override needs a reason; with one it grants, and the audit says the override was used
+ * (P2-9: over_cap from the engine) and the actor is the admin (P2-8). Ticked but not needed: audit false. The manual add ignores the cap. */
+export const wgCap: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  await newUser(a); // one auto grant, so the day has at least one counted claim
+  const full = await usedToday(a);
+  await setCap(a, full);
+  const [u1, u2, u3, u4] = [await oldUser(a), await oldUser(a), await oldUser(a), await oldUser(a)];
+  const r1 = await adminGrant(a, admin, u1);
+  inv("cap_override", r1.granted === false && r1.reason === "daily_cap" && (await ledgerOf(a, u1)) === 0 && (await auditOf(a, u1)) === 0, `no override: ${JSON.stringify(r1)}`);
+  const r2 = await adminGrant(a, admin, u1, { override: true, overrideReason: " " });
+  inv("cap_override", r2.granted === false && r2.reason === "override_reason_required" && (await ledgerOf(a, u1)) === 0, `override, no reason: ${JSON.stringify(r2)}`);
+  const r3 = await adminGrant(a, admin, u1, { override: true, overrideReason: "حملة خاصة" });
+  const [audit] = await q<{ override_cap: boolean; override_reason: string | null }>(a, `SELECT override_cap, override_reason FROM public.admin_grant_audit WHERE user_id = $1`, [u1]);
+  inv("cap_override", r3.granted === true && r3.over_cap === true && audit?.override_cap === true && audit.override_reason === "حملة خاصة"
+    && (await actorOf(a, `signup_${u1}`)) === admin, `override + reason: ${JSON.stringify(r3)} ${JSON.stringify(audit)}`);
+  await setCap(a, 100000);
+  const r4 = await adminGrant(a, admin, u2, { override: true, overrideReason: "حملة خاصة" });
+  const [audit2] = await q<{ override_cap: boolean; override_reason: string | null }>(a, `SELECT override_cap, override_reason FROM public.admin_grant_audit WHERE user_id = $1`, [u2]);
+  inv("cap_override", r4.granted === true && r4.over_cap === false && audit2?.override_cap === false && audit2.override_reason === null,
+    `ticked, not needed: ${JSON.stringify(r4)} ${JSON.stringify(audit2)}`);
+  const usedNow = await usedToday(a);
+  await setCap(a, usedNow);
+  const claims = await num(a, `SELECT count(*) FROM public.signup_bonus_claims`);
+  const m = await manualAdd(a, admin, u3, 300);
+  inv("cap_override", m.success === true && (await num(a, `SELECT count(*) FROM public.signup_bonus_claims`)) === claims && (await usedToday(a)) === usedNow,
+    `manual add at a full day: ${JSON.stringify(m)}`);
+  const r5 = await adminGrant(a, admin, u4);
+  inv("cap_override", r5.reason === "daily_cap", `the manual add left the day full: ${JSON.stringify(r5)}`);
+};
+
+/** T2.6 above 1000 the typed number must match (server side); exactly 1000 needs none. */
+export const wgTyped: Scenario = async ({ a }) => {
+  await reset(a);
+  const admin = await newAdmin(a);
+  const u = await oldUser(a);
+  for (const typed of [null, 1000]) {
+    const r = await manualAdd(a, admin, u, 1001, rid(), typed);
+    inv("typed_check", r.success === false && r.error === "typed_mismatch", `1001 typed ${typed}: ${JSON.stringify(r)}`);
+  }
+  inv("typed_check", (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0, "a refused amount wrote a row");
+  const ok = await manualAdd(a, admin, u, 1001, rid(), 1001);
+  const ok2 = await manualAdd(a, admin, u, 1000, rid(), null);
+  inv("typed_check", ok.success === true && ok2.success === true && (await ledgerOf(a, u)) === 2, `typed match / 1000: ${JSON.stringify([ok, ok2])}`);
+};
+
+/** T2.7 the admin grant serves OLD accounts; the auto sources still answer old_account for the same kind of account (PR-F intact). */
+export const wgOldAccount: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const [o1, o2] = [await oldUser(a), await oldUser(a)];
+  const r = await adminGrant(a, admin, o1);
+  inv("admin_old", r.granted === true && (await signupRows(a, o1)) === 1, `admin grant to an old account: ${JSON.stringify(r)}`);
+  for (const source of ["dashboard", "verify", "sweep", "trigger"]) {
+    const x = await grantRpc(a, o2, source);
+    inv("admin_old", x.granted === false && x.reason === "old_account", `${source}: ${JSON.stringify(x)}`);
+  }
+  inv("admin_old", (await signupRows(a, o2)) === 0, "an auto source granted an old account");
+};
+
+const W2A_FUNCTIONS = [
+  "public.signup_bonus_grant_core(uuid,text,boolean,uuid)",
+  "public.admin_welcome_grant_internal(uuid,uuid,text,text,text,boolean,text,text[],text)",
+  "public.admin_grant_signup_bonus(uuid,uuid,text,text,text,boolean,text,text[])",
+  "public.admin_manual_add_atomic(uuid,uuid,numeric,text,text,text,numeric)",
+  "public.block_admin_grant_audit_mutation()",
+  "public.block_grant_email_outbox_delete()",
+];
+/** T2.8 the auto path refuses 'admin'; the engine refuses an actor or an override outside 'admin'; nobody but the owner runs core/internal. */
+export const wgPrivileges: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const o = await oldUser(a);
+  const r = await grantRpc(a, o, "admin");
+  inv("privileges", r.granted === false && r.reason === "bad_source" && (await signupRows(a, o)) === 0, `auto path with 'admin': ${JSON.stringify(r)}`);
+  for (const [source, override, actor] of [["sweep", true, null], ["admin", false, null], ["trigger", false, admin], ["backfill", true, null]] as const) {
+    const x = await tryRpc(a, "signup_bonus_grant_core", o, source, override, actor);
+    inv("privileges", x.granted === false && x.reason === "bad_source", `core(${source}, ${override}, ${actor ? "actor" : "null"}): ${JSON.stringify(x)}`);
+  }
+  inv("privileges", (await signupRows(a, o)) === 0, "a refused source granted");
+  const priv = await q<{ f: string; anon: boolean; auth: boolean; svc: boolean }>(a, `SELECT f, has_function_privilege('anon', f::regprocedure, 'EXECUTE') anon,
+    has_function_privilege('authenticated', f::regprocedure, 'EXECUTE') auth, has_function_privilege('service_role', f::regprocedure, 'EXECUTE') svc
+    FROM unnest($1::text[]) f`, [W2A_FUNCTIONS]);
+  const svcAllowed = new Set(["public.admin_grant_signup_bonus(uuid,uuid,text,text,text,boolean,text,text[])", "public.admin_manual_add_atomic(uuid,uuid,numeric,text,text,text,numeric)"]);
+  for (const p of priv) inv("privileges", !p.anon && !p.auth && p.svc === svcAllowed.has(p.f), `privileges of ${p.f}: ${JSON.stringify(p)}`);
+  const wrapper = await q<{ anon: boolean; auth: boolean; svc: boolean }>(a, `SELECT has_function_privilege('anon', 'public.grant_signup_bonus_atomic(uuid,text)', 'EXECUTE') anon,
+    has_function_privilege('authenticated', 'public.grant_signup_bonus_atomic(uuid,text)', 'EXECUTE') auth,
+    has_function_privilege('service_role', 'public.grant_signup_bonus_atomic(uuid,text)', 'EXECUTE') svc`);
+  inv("privileges", priv.length === W2A_FUNCTIONS.length && !wrapper[0].anon && !wrapper[0].auth && wrapper[0].svc, `wrapper: ${JSON.stringify(wrapper)}`);
+};
+
+/** T2.9 + P2-1 a non-admin caller is refused first, even with a request id that would replay; nothing is written. */
+export const wgNotAdmin: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const notAdmin = await newUser(a, { confirmed: false });
+  await a.query(`UPDATE auth.users SET raw_user_meta_data = '{"role":"admin"}'::jsonb WHERE id = $1`, [notAdmin]); // user metadata is not a role
+  const u = await oldUser(a);
+  const r = await adminGrant(a, notAdmin, u);
+  const m = await manualAdd(a, notAdmin, u, 300);
+  const internal = await tryRpc(a, "admin_welcome_grant_internal", notAdmin, u, "eligible_old_account", null, rid(), false, null, null, null);
+  const nul = await adminGrant(a, null as unknown as string, u);
+  inv("not_admin", r.reason === "not_admin" && m.error === "not_admin" && internal.reason === "not_admin" && nul.reason === "not_admin",
+    `non-admin: ${JSON.stringify([r, m, internal, nul])}`);
+  const id = rid();
+  const v = await oldUser(a);
+  const ok = await manualAdd(a, admin, v, 300, id);
+  const again = await manualAdd(a, notAdmin, v, 300, id);
+  inv("not_admin", ok.success === true && again.success === false && again.error === "not_admin", `replayable id: ${JSON.stringify(again)}`);
+  inv("not_admin", (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0 && (await outboxOf(a, u, "personal")) === 0 && (await auditOf(a, v)) === 1,
+    "a non-admin call wrote a row");
+};
+
+/** T2.10 an excluded account needs the acknowledgement; with it the grant goes through and the audit keeps it. */
+export const wgExclusions: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const u = await oldUser(a);
+  await a.query(`INSERT INTO public.signup_bonus_exclusions (user_id, kind, reason, created_by) VALUES ($1, 'excluded', 'synthetic exclusion', 'test')`, [u]);
+  const r = await adminGrant(a, admin, u);
+  const r2 = await adminGrant(a, admin, u, { ack: ["test"] });
+  inv("exclusions", r.granted === false && r.reason === "needs_ack" && r.warning === "excluded" && r2.reason === "needs_ack"
+    && (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0, `no ack: ${JSON.stringify([r, r2])}`);
+  const ok = await adminGrant(a, admin, u, { ack: ["excluded"] });
+  const ack = await val<string[]>(a, `SELECT ack_warnings FROM public.admin_grant_audit WHERE user_id = $1`, [u]);
+  inv("exclusions", ok.granted === true && JSON.stringify(ack) === JSON.stringify(["excluded"]), `ack: ${JSON.stringify(ok)} ${JSON.stringify(ack)}`);
+};
+
+/** T2.11 the audit is append-only (UPDATE, DELETE, TRUNCATE raise); an outbox row is never removed (DELETE, TRUNCATE raise). */
+export const wgAppendOnly: Scenario = async ({ a }) => {
+  await reset(a);
+  const admin = await newAdmin(a);
+  const u = await oldUser(a);
+  inv("append_only", (await manualAdd(a, admin, u, 300)).success === true, "seed");
+  const raises = async (sql: string) => { try { await a.query(sql); return false; } catch { return true; } };
+  const checks: Array<[string, string]> = [
+    ["audit UPDATE", `UPDATE public.admin_grant_audit SET note = 'x'`],
+    ["audit DELETE", `DELETE FROM public.admin_grant_audit`],
+    ["audit TRUNCATE", `TRUNCATE public.admin_grant_audit`],
+    ["outbox DELETE", `DELETE FROM public.grant_email_outbox`],
+    ["outbox TRUNCATE", `TRUNCATE public.grant_email_outbox`],
+  ];
+  for (const [name, sql] of checks) inv("append_only", await raises(sql), `${name} did not raise`);
+  inv("append_only", (await auditOf(a, u)) === 1 && (await outboxOf(a, u, "personal")) === 1, "a row was removed");
+};
+
+/** T2.12 + P2-1/P2-9 a request id belongs to one action, one user, one admin and one amount: anything else is a conflict and writes nothing. */
+export const wgConflict: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const [admin, admin2] = [await newAdmin(a), await newAdmin(a)];
+  const [u1, u2, u3, u4] = [await oldUser(a), await oldUser(a), await oldUser(a), await oldUser(a)];
+  const id = rid();
+  inv("request_id_conflict", (await adminGrant(a, admin, u1, { requestId: id })).granted === true, "first grant");
+  const c1 = await adminGrant(a, admin, u2, { requestId: id });
+  const c2 = await manualAdd(a, admin, u1, 300, id);
+  const c3 = await adminGrant(a, admin2, u1, { requestId: id });
+  inv("request_id_conflict", c1.reason === "request_id_conflict" && c2.error === "request_id_conflict" && c3.reason === "request_id_conflict",
+    `grant id reused: ${JSON.stringify([c1, c2, c3])}`);
+  const id2 = rid();
+  inv("request_id_conflict", (await manualAdd(a, admin, u3, 300, id2)).success === true, "first manual add");
+  const d1 = await manualAdd(a, admin, u4, 300, id2);
+  const d2 = await manualAdd(a, admin, u3, 400, id2);
+  const d3 = await manualAdd(a, admin2, u3, 300, id2);
+  const d4 = await adminGrant(a, admin, u3, { requestId: id2 });
+  inv("request_id_conflict", d1.error === "request_id_conflict" && d2.error === "request_id_conflict" && d3.error === "request_id_conflict"
+    && d4.reason === "request_id_conflict", `manual id reused: ${JSON.stringify([d1, d2, d3, d4])}`);
+  inv("request_id_conflict", (await ledgerOf(a, u2)) === 0 && (await ledgerOf(a, u4)) === 0 && (await ledgerOf(a, u1)) === 1 && (await ledgerOf(a, u3)) === 1
+    && (await num(a, `SELECT count(*) FROM public.admin_grant_audit`)) === 2, "a conflict wrote a row");
+};
+
+/** T2.13 an admin claim and an override claim both count in the next auto grant's cap; daily_cap_warn stays one per day. */
+export const wgCapCounts: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const before = await usedToday(a);
+  await setCap(a, before + 1);
+  const r1 = await adminGrant(a, admin, await oldUser(a));
+  const r2 = await adminGrant(a, admin, await oldUser(a), { override: true, overrideReason: "حملة خاصة" });
+  inv("admin_counts", r1.granted === true && r2.granted === true && r2.over_cap === true && (await usedToday(a)) === before + 2, `admin claims: ${JSON.stringify([r1, r2])}`);
+  await setCap(a, before + 2);
+  const n = await newUser(a, { confirmed: false });
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [n]);
+  inv("admin_counts", (await signupRows(a, n)) === 0 && (await eventsOf(a, n, "daily_cap")) === 1, "the auto grant did not see the admin claims");
+  const warns = await num(a, `SELECT count(*) FROM public.signup_bonus_events WHERE reason = 'daily_cap_warn'
+    AND created_at >= (date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc')`);
+  inv("admin_counts", warns === 1, `daily_cap_warn rows today: ${warns}`);
+};
+
+/** T2.14 the auto paths return exactly PR-F's jsonb, record no actor, and queue one welcome_gift row; refusals are unchanged. */
+export const wgAutoParity: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const n = await newUser(a, { confirmed: false });
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [n]);
+  const d = await newUser(a, { confirmed: false });
+  const off = await grantRpc(a, d, "verify");
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [d]);
+  inv("auto_parity", canon(off) === canon({ granted: false, reason: "unconfirmed" }), `unconfirmed: ${JSON.stringify(off)}`);
+  const x = await newUser(a, { confirmed: false });
+  await a.query(`UPDATE public.settings_private SET value = 'false'::jsonb WHERE key = 'signup_bonus_enabled'`);
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [x]);
+  await bonusOn(a);
+  const r = await grantRpc(a, x, "dashboard");
+  const again = await grantRpc(a, x, "verify");
+  inv("auto_parity", canon(r) === canon({ granted: true, points: 300 }) && canon(again) === canon({ granted: false, already: true }),
+    `dashboard: ${JSON.stringify(r)} again: ${JSON.stringify(again)}`);
+  for (const u of [n, d, x]) {
+    inv("auto_parity", (await signupRows(a, u)) === 1 && (await actorOf(a, `signup_${u}`)) === null && (await outboxOf(a, u, "welcome_gift")) === 1
+      && (await outboxOf(a, u, "personal")) === 0, `auto grant rows for ${u}`);
+  }
+  const g = await val<string>(a, `SELECT grant_ref || ' ' || status || ' ' || attempts FROM public.grant_email_outbox WHERE user_id = $1`, [x]);
+  inv("auto_parity", g === `signup_${x} pending 0`, `outbox row: ${g}`);
+};
+
+/** T2.15 the audit and outbox rows are in the grant's transaction: a failing outbox insert rolls back the ledger, kinds and claim rows. */
+export const wgAtomic: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const o = await oldUser(a);
+  await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'personal')`, [`signup_${o}`, o]);
+  const r = await adminGrant(a, admin, o);
+  inv("atomic", typeof r.error === "string" && (await signupRows(a, o)) === 0 && (await claimsOf(a, o)).length === 0 && (await auditOf(a, o)) === 0
+    && (await num(a, `SELECT count(*) FROM public.credit_ledger_kinds WHERE ledger_id = $1`, [`signup_${o}`])) === 0, `admin grant: ${JSON.stringify(r)}`);
+  const u = await oldUser(a);
+  const id = rid();
+  await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'personal')`, [`adm_${id}`, u]);
+  const m = await manualAdd(a, admin, u, 300, id);
+  inv("atomic", typeof m.error === "string" && m.success === undefined && (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0, `manual add: ${JSON.stringify(m)}`);
+};
+
+/** T2.20 no new ledger writer: only the core (the PR-F byte copy) inserts into credit_ledger; the manual add goes through admin_grant_credit_atomic. */
+export const wgNoLedgerInsert: Scenario = async ({ a }) => {
+  const src = await q<{ f: string; s: string }>(a, `SELECT f, prosrc s FROM unnest($1::text[]) f JOIN pg_proc p ON p.oid = f::regprocedure`,
+    [[...W2A_FUNCTIONS, "public.grant_signup_bonus_atomic(uuid,text)"]]);
+  const writer = /INSERT\s+INTO\s+public\.credit_ledger\s*\(/gi;
+  for (const { f, s } of src) {
+    const n = (s.match(writer) ?? []).length;
+    inv("no_ledger_insert", n === (f === CORE_FN ? 1 : 0), `${f} has ${n} credit_ledger inserts`);
+  }
+  inv("no_ledger_insert", src.length === W2A_FUNCTIONS.length + 1
+    && src.find((x) => x.f.startsWith("public.admin_manual_add_atomic"))!.s.includes("public.admin_grant_credit_atomic(p_admin_id, p_user_id, p_points, p_note, p_request_id)"),
+    "the manual add does not call admin_grant_credit_atomic");
+};
+
+/** HoCR G2 P2-1: never two gift e-mails for one user. The unique index refuses a second welcome_gift row (here grant_ref adm_…) for a user
+ * who already has one; a personal row for the same user is still accepted (the index is only on welcome_gift). */
+export const wgOneGift: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const n = await newUser(a); // confirmed new account: the trigger grants it and queues one welcome_gift row
+  inv("one_welcome_gift", (await signupRows(a, n)) === 1 && (await outboxOf(a, n, "welcome_gift")) === 1, "the auto grant queued no welcome_gift row");
+  let err = "";
+  try {
+    await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'welcome_gift')`, [`adm_${rid()}`, n]);
+  } catch (e) { err = e instanceof Error ? e.message : String(e); }
+  inv("one_welcome_gift", err.includes("grant_email_outbox_one_welcome_gift") && (await outboxOf(a, n, "welcome_gift")) === 1,
+    `second welcome_gift row: ${err || "accepted"}`);
+  await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'personal')`, [`adm_${rid()}`, n]);
+  inv("one_welcome_gift", (await outboxOf(a, n, "personal")) === 1, "a personal row was refused");
+};
+
+/** HoCR G2 P2-2: the old credit route (admin_grant_credit_atomic) already used request id X; the manual add with the same X gets
+ * already_granted from the reused writer and must answer request_id_conflict with no audit and no e-mail (it granted no points). */
+export const wgOldRouteConflict: Scenario = async ({ a }) => {
+  await reset(a);
+  const admin = await newAdmin(a);
+  const u = await oldUser(a);
+  const id = rid();
+  const old = await tryRpc(a, "admin_grant_credit_atomic", admin, u, 300, "تعويض من الصفحة القديمة", id);
+  inv("old_route_conflict", old.success === true && old.already_granted === false && (await ledgerOf(a, u)) === 1, `old route: ${JSON.stringify(old)}`);
+  const m = await manualAdd(a, admin, u, 300, id);
+  inv("old_route_conflict", m.success === false && m.error === "request_id_conflict" && (await ledgerOf(a, u)) === 1 && (await auditOf(a, u)) === 0
+    && (await outboxOf(a, u, "personal")) === 0 && (await num(a, `SELECT count(*) FROM public.admin_grant_audit WHERE request_id = $1`, [id])) === 0,
+    `manual add with the old route's id: ${JSON.stringify(m)}`);
+};
+
+/** HoCR G2 P2-3: a reason code outside the list, or reason 'other' with a note under 3 characters (after trim), is refused before any
+ * write; nothing lands in the append-only audit. Welcome grant (internal L346-352) and manual add (L451-453; its note rule is the reused
+ * admin_grant_credit_atomic's). Positive control: 'other' with a 3-character note grants and the audit keeps the code. */
+export const wgReasonNote: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const admin = await newAdmin(a);
+  const grantCases: Array<[string, string | null, string]> = [
+    ["not_a_reason", "ملاحظة كافية", "bad_reason"],
+    ["other", "ab", "bad_note"],
+    ["other", "  ab  ", "bad_note"],
+    ["other", null, "bad_note"],
+    ["signup_glitch", "x".repeat(201), "bad_note"],
+  ];
+  for (const [reason, note, want] of grantCases) {
+    const u = await oldUser(a);
+    const r = await adminGrant(a, admin, u, { reason, note });
+    inv("reason_note", r.granted === false && r.reason === want && (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0
+      && (await outboxOf(a, u, "personal")) === 0 && (await claimsOf(a, u)).length === 0, `welcome grant ${reason}/${JSON.stringify(note)}: ${JSON.stringify(r)}`);
+  }
+  const manualCases: Array<[string, string, string]> = [
+    ["not_a_reason", "تعويض طلب متأخر", "bad_reason"],
+    ["other", "ab", "invalid_note"],
+  ];
+  for (const [reason, note, want] of manualCases) {
+    const u = await oldUser(a);
+    const m = await tryRpc(a, "admin_manual_add_atomic", admin, u, 300, reason, note, rid(), null);
+    inv("reason_note", m.success === false && m.error === want && (await ledgerOf(a, u)) === 0 && (await auditOf(a, u)) === 0
+      && (await outboxOf(a, u, "personal")) === 0, `manual add ${reason}/${note}: ${JSON.stringify(m)}`);
+  }
+  const ok = await oldUser(a);
+  const r = await adminGrant(a, admin, ok, { reason: "other", note: "abc" });
+  const code = await val<string>(a, `SELECT reason_code || ' ' || note FROM public.admin_grant_audit WHERE user_id = $1`, [ok]);
+  inv("reason_note", r.granted === true && code === "other abc", `control: ${JSON.stringify(r)} ${code}`);
+};
+
+/** HoCR G2 P2-4: the auto gift's welcome_gift row is in the grant's transaction. A row already holding grant_ref signup_<uid> makes the
+ * B5 insert fail; the core's handler then returns grant_error and rolls back the ledger, kinds and claim rows (behaviour, not bytes). */
+export const wgAutoAtomic: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const kindsOf = (u: string) => num(a, `SELECT count(*) FROM public.credit_ledger_kinds WHERE ledger_id = $1`, [`signup_${u}`]);
+  const n = await newUser(a, { confirmed: false });
+  await a.query(`INSERT INTO public.grant_email_outbox (grant_ref, user_id, kind) VALUES ($1, $2, 'personal')`, [`signup_${n}`, n]);
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [n]);
+  const confirmed = await val<boolean>(a, `SELECT email_confirmed_at IS NOT NULL FROM auth.users WHERE id = $1`, [n]);
+  inv("auto_atomic", confirmed === true && (await signupRows(a, n)) === 0 && (await kindsOf(n)) === 0 && (await claimsOf(a, n)).length === 0
+    && (await outboxOf(a, n, "welcome_gift")) === 0 && (await eventsOf(a, n, "grant_error")) === 1, "confirm with a taken grant_ref");
+  const r = await grantRpc(a, n, "dashboard");
+  inv("auto_atomic", canon(r) === canon({ granted: false, reason: "grant_error" }) && (await signupRows(a, n)) === 0 && (await kindsOf(n)) === 0
+    && (await claimsOf(a, n)).length === 0 && (await outboxOf(a, n, "welcome_gift")) === 0, `dashboard: ${JSON.stringify(r)}`);
+};
+
+export const WELCOME_ADMIN: Record<string, Scenario> = {
+  wgSwitchOff, wgPaying, wgReplay, wgAlready, wgCap, wgTyped, wgOldAccount, wgPrivileges, wgNotAdmin, wgExclusions, wgAppendOnly, wgConflict,
+  wgCapCounts, wgAutoParity, wgAtomic, wgNoLedgerInsert, wgOneGift, wgOldRouteConflict, wgReasonNote, wgAutoAtomic,
 };

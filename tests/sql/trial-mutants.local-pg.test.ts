@@ -64,10 +64,12 @@ export const MUTANTS: Mutant[] = [
     from: "    v_est_model := greatest(coalesce((v_plan -> 'price' ->> 'modelCostUsd')::numeric, (v_lim ->> 'runEstModelUsd')::numeric), (v_lim ->> 'runEstModelUsd')::numeric);",
     to: "    SELECT m.reserved_points / 5500 INTO v_est_model FROM public.missions m WHERE m.id = p_mission_id;" },
   // D-0612 G6: each mode check goes red without it.
-  { id: "E1", file: CAPS, field: "grant_mode_gate", scenario: S.grantModeGate,
+  // W2a (PLAN-W-v2 P1-2): the grant body now lives in the core; E2's backfill is put back by re-applying the later files.
+  { id: "E1", file: S.W2A_MIGRATION, mutatedFn: S.CORE_FN, field: "grant_mode_gate", scenario: S.grantModeGate,
     from: "    IF v_enabled IS NOT TRUE OR v_mode IS DISTINCT FROM 'enforce' THEN\n      -- CR-G2-A-r3 D-2",
     to: "    IF v_enabled IS NOT TRUE THEN\n      -- CR-G2-A-r3 D-2" },
-  { id: "E2", file: CAPS, field: "backfill_mode_gate", scenario: S.backfillModeGate,
+  { id: "E2", file: CAPS, reapply: [S.NEW_ONLY_MIGRATION, S.W2A_MIGRATION], mutatedFn: "public.signup_bonus_backfill(integer,boolean)",
+    field: "backfill_mode_gate", scenario: S.backfillModeGate,
     from: "    IF v_enabled IS NOT TRUE OR v_mode IS DISTINCT FROM 'enforce' THEN\n      RETURN jsonb_build_object('dry_run', false, 'disabled', true",
     to: "    IF v_enabled IS NOT TRUE THEN\n      RETURN jsonb_build_object('dry_run', false, 'disabled', true" },
   // The other cap and slot rules (D-0274: mutants on every cap/slot rule).
@@ -112,8 +114,9 @@ export const MUTANTS: Mutant[] = [
     from: "\n     OR EXISTS (\n           SELECT 1 FROM public.credit_ledger l WHERE l.id = 'res_job_quote_' || md5('quote_addon_' || p_mission_id))", to: "" },
 ];
 
+/** W2a: re-applying CAPS puts its old grant body back, so the null mutant re-applies PR-F and W2a after it (the live chain). */
 const NULL_MUTANT = (scenario: S.Scenario, id: string): Mutant => ({
-  id: `null_${id}`, file: CAPS, field: "-", scenario,
+  id: `null_${id}`, file: CAPS, reapply: [S.NEW_ONLY_MIGRATION, S.W2A_MIGRATION], field: "-", scenario,
   from: "-- 5. The one pool lock (L0 step 2).", to: "-- 5. The one pool lock (L0 step 2).",
 });
 /** PR-B7: re-applying CAPS would put the B1 release body back over the B7 one, so the B7 scenario's null mutant re-applies the B7 migration itself. */
@@ -172,6 +175,12 @@ describe.skipIf(!scratchPgTarget())("trial money mutants (PR-B1 SQL harness)", (
     await expect(expectKilled({ ...MUTANTS[0], id: "selftest_notemplate" }, { template: `${template}_missing` })).rejects.toThrow();
     // A scenario that fails with another field does not count as killed.
     await expect(expectKilled({ ...MUTANTS[0], field: "some_other_field" }, { template })).rejects.toThrow(/wrong invariant/);
+    // W2a (PLAN-W-v2 P1-2): a mutant whose function body a later file puts back, and a missing re-apply file, fail the harness.
+    const shadowed: Mutant = { ...MUTANTS[0], id: "selftest_shadowed", file: S.W2A_MIGRATION, mutatedFn: S.CORE_FN,
+      from: "  -- W2a B1:", to: "  -- W2a B1:" };
+    await expect(expectKilled(shadowed, { template })).rejects.toThrow(/did not change/);
+    await expect(expectKilled({ ...MUTANTS[0], id: "selftest_noreapply", reapply: ["supabase/migrations/missing.sql"] }, { template }))
+      .rejects.toThrow(/reapply file missing/);
     log("selftest ok");
   }, 300_000);
 
@@ -339,39 +348,43 @@ describe.skipIf(!scratchPgTarget())("trial sample_after_topup mutants (PR-E SQL 
 
 /** PR-F (O-TRIAL-PR-F, D-0626; PLAN-F §4 + HoCR G1-F P2-2): mutants on the new-accounts-only migration, re-applied over a copy of the full
  * template (which holds it last). Each scenario runs on its own copy (whole-table counts, P2-6). IDs AG (age); no clash with R/E/X/Z/S/T/D/H/TU. */
-const AGE_FILE = S.NEW_ONLY_MIGRATION;
+// W2a (PLAN-W-v2 P1-2): the grant age block now runs in signup_bonus_grant_core (W2a file); the sweep stays in the PR-F file,
+// re-applied with W2a after it. mutatedFn makes the harness fail when the mutated body is not the live one.
+const AGE_FILE = S.W2A_MIGRATION;
+const SWEEP_FILE = S.NEW_ONLY_MIGRATION;
+const SWEEP_FN = "public.signup_bonus_sweep(integer)";
 const AGE_SOURCE = readFileSync(path.resolve(__dirname, "../..", AGE_FILE), "utf8");
 const AGE_BLOCK = AGE_SOURCE.slice(AGE_SOURCE.indexOf("    -- D-0626 (PR-F) new accounts only"), AGE_SOURCE.indexOf("    -- Step 3: settings.\n"));
 const SWITCH_END = "      RETURN jsonb_build_object('granted', false, 'reason', 'disabled');\n    END IF;\n";
 const AFTER_BLOCK = AGE_SOURCE.slice(AGE_SOURCE.indexOf("    -- Step 3: settings.\n"), AGE_SOURCE.indexOf(SWITCH_END) + SWITCH_END.length);
 const OLD_RETURN = "        RETURN jsonb_build_object('granted', false, 'reason', 'old_account');";
 export const AGE_MUTANTS: Mutant[] = [
-  { id: "AG1", file: AGE_FILE, field: "old_account", scenario: S.newOnlyOldAllSources, from: AGE_BLOCK, to: "" },
-  { id: "AG2", file: AGE_FILE, field: "age_boundary", scenario: S.newOnlyAgeBoundary,
+  { id: "AG1", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "old_account", scenario: S.newOnlyOldAllSources, from: AGE_BLOCK, to: "" },
+  { id: "AG2", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "age_boundary", scenario: S.newOnlyAgeBoundary,
     from: "SELECT u.created_at >= (SELECT", to: "SELECT u.created_at > (SELECT" },
-  { id: "AG3", file: AGE_FILE, field: "backfill_unchanged", scenario: S.newOnlyBackfill,
-    from: "    IF p_source <> 'backfill' THEN\n      IF NOT EXISTS", to: "    IF p_source IS NOT NULL THEN\n      IF NOT EXISTS" },
-  { id: "AG4", file: AGE_FILE, field: "sweep_skips_old", scenario: S.newOnlyOldNotSwept,
+  { id: "AG3", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "backfill_unchanged", scenario: S.newOnlyBackfill,
+    from: "    IF p_source NOT IN ('backfill', 'admin') THEN\n      IF NOT EXISTS", to: "    IF p_source IS NOT NULL THEN\n      IF NOT EXISTS" },
+  { id: "AG4", file: SWEEP_FILE, reapply: [S.W2A_MIGRATION], mutatedFn: SWEEP_FN, field: "sweep_skips_old", scenario: S.newOnlyOldNotSwept,
     from: "      AND u.created_at >= v_from\n", to: "" },
-  { id: "AG5", file: AGE_FILE, field: "from_null_closed", scenario: S.newOnlyFromNull,
+  { id: "AG5", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "from_null_closed", scenario: S.newOnlyFromNull,
     from: "      IF NOT EXISTS (SELECT 1 FROM public.settings_private s WHERE s.key = 'signup_bonus_from' AND s.value #>> '{}' IS NOT NULL) THEN\n        PERFORM public.signup_bonus_log(p_user_id, 'grant_error', p_source, 'no_start_date');\n        RETURN jsonb_build_object('granted', false, 'reason', 'grant_error');\n      END IF;\n",
     to: "" },
-  { id: "AG6", file: AGE_FILE, field: "created_null_closed", scenario: S.newOnlyCreatedNull,
+  { id: "AG6", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "created_null_closed", scenario: S.newOnlyCreatedNull,
     from: "WHERE u.id = p_user_id), false) THEN", to: "WHERE u.id = p_user_id), true) THEN" },
-  { id: "AG7", file: AGE_FILE, field: "old_account", scenario: S.newOnlyOldAllSources,
+  { id: "AG7", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "old_account", scenario: S.newOnlyOldAllSources,
     from: OLD_RETURN, to: `        PERFORM public.signup_bonus_log(p_user_id, 'disabled', p_source, NULL);\n${OLD_RETURN}` },
-  { id: "AG8", file: AGE_FILE, field: "old_account", scenario: S.newOnlyOldAllSources,
-    from: "    IF p_source <> 'backfill' THEN\n      IF NOT EXISTS", to: "    IF p_source NOT IN ('backfill', 'sweep') THEN\n      IF NOT EXISTS" },
-  { id: "AG9", file: AGE_FILE, field: "age_boundary", scenario: S.newOnlyAgeBoundary,
+  { id: "AG8", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "old_account", scenario: S.newOnlyOldAllSources,
+    from: "    IF p_source NOT IN ('backfill', 'admin') THEN\n      IF NOT EXISTS", to: "    IF p_source NOT IN ('backfill', 'admin', 'sweep') THEN\n      IF NOT EXISTS" },
+  { id: "AG9", file: SWEEP_FILE, reapply: [S.W2A_MIGRATION], mutatedFn: SWEEP_FN, field: "age_boundary", scenario: S.newOnlyAgeBoundary,
     from: "      AND u.created_at >= v_from\n", to: "      AND u.created_at > v_from\n" },
-  { id: "AG10", file: AGE_FILE, field: "old_no_event_off", scenario: S.newOnlyOldSwitchOff,
+  { id: "AG10", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "old_no_event_off", scenario: S.newOnlyOldSwitchOff,
     from: AGE_BLOCK + AFTER_BLOCK, to: AFTER_BLOCK + AGE_BLOCK },
-  { id: "AG11", file: AGE_FILE, field: "from_null_closed", scenario: S.newOnlyFromNull,
+  { id: "AG11", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "from_null_closed", scenario: S.newOnlyFromNull,
     from: " AND s.value #>> '{}' IS NOT NULL) THEN", to: ") THEN" },
-  { id: "AG12", file: AGE_FILE, field: "from_null_closed", scenario: S.newOnlyFromNull,
+  { id: "AG12", file: AGE_FILE, mutatedFn: S.CORE_FN, field: "from_null_closed", scenario: S.newOnlyFromNull,
     from: "        PERFORM public.signup_bonus_log(p_user_id, 'grant_error', p_source, 'no_start_date');\n", to: "" },
 ];
-const AGE_ANCHOR = "GRANT EXECUTE ON FUNCTION public.signup_bonus_sweep(integer) TO service_role;";
+const AGE_ANCHOR = "GRANT EXECUTE ON FUNCTION public.admin_manual_add_atomic(uuid, uuid, numeric, text, text, text, numeric) TO service_role;";
 const NULL_AGE = (scenario: S.Scenario, id: string): Mutant => ({ id: `nulla_${id}`, file: AGE_FILE, field: "-", scenario, from: AGE_ANCHOR, to: AGE_ANCHOR });
 
 describe.skipIf(!scratchPgTarget())("signup bonus new-accounts-only mutants (PR-F SQL harness)", () => {
