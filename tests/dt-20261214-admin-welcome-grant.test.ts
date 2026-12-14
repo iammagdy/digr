@@ -10,12 +10,13 @@ const state = vi.hoisted(() => ({
   user: null as any,
   rpcCalls: [] as Array<{ fn: string; args: any }>,
   rpcResult: { data: null as any, error: null as any },
+  rpcImpl: null as null | ((fn: string, args: any) => { data: any; error: any }),
   audits: [] as any[],
 }));
 
 vi.mock("../src/lib/supabase/server", () => {
   const client = {
-    rpc: async (fn: string, args: any) => { state.rpcCalls.push({ fn, args }); return state.rpcResult; },
+    rpc: async (fn: string, args: any) => { state.rpcCalls.push({ fn, args }); return state.rpcImpl ? state.rpcImpl(fn, args) : state.rpcResult; },
     from: (table: string) => ({ insert: async (row: any) => { if (table === "admin_audit_log") state.audits.push(row); return { error: null }; } }),
   };
   return {
@@ -26,7 +27,7 @@ vi.mock("../src/lib/supabase/server", () => {
 
 import { POST as grantRoute } from "../src/app/api/admin/welcome-grants/grant/route";
 import { POST as addRoute } from "../src/app/api/admin/welcome-grants/manual-add/route";
-import { parseTypedPoints } from "../src/lib/server/adminWelcomeGrant";
+import { parseManualAddPoints, parseTypedPoints } from "../src/lib/server/adminWelcomeGrant";
 
 const ADMIN = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", email: "boss@diger.test", app_metadata: { role: "admin" }, user_metadata: {} };
 const USER_ID = "11111111-1111-4111-8111-111111111111";
@@ -44,6 +45,7 @@ beforeEach(() => {
   state.rpcCalls = [];
   state.audits = [];
   state.rpcResult = { data: null, error: null };
+  state.rpcImpl = null;
   logs = [];
   for (const level of ["info", "warn", "error", "log"] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(" ")); });
@@ -171,7 +173,7 @@ describe("W2b grant → admin_grant_signup_bonus [T2.18 grant_call]", () => {
 });
 
 describe("W2b manual add → admin_manual_add_atomic [T2.18 manual_call]", () => {
-  it("points go through parseGrantPoints (Arabic digits accepted); the typed number goes on as typed and the route never compares it", async () => {
+  it("points go through parseManualAddPoints (Arabic digits accepted); the typed number goes on as typed and the route never compares it", async () => {
     state.rpcResult = { data: { success: false, error: "typed_mismatch" }, error: null };
     await add({ points: "١٠٠١", typedPoints: "١٠٠٢", note: " تعديل " });
     expect(state.rpcCalls).toEqual([{ fn: "admin_manual_add_atomic", args: {
@@ -245,6 +247,92 @@ describe("W2b manual add → admin_manual_add_atomic [T2.18 manual_call]", () =>
       expect(state.audits).toEqual([]);
     });
   }
+});
+
+describe("W2b fix1: the session admin id and ONE number rule for both manual-add fields [HoCR G2 P2-1..P2-3]", () => {
+  /** Stand-in for admin_manual_add_atomic's typed_mismatch branch (W2a SQL): above 1000 the typed number must equal the points exactly. */
+  const sqlTypedRule = (_fn: string, args: any) =>
+    args.p_points > 1000 && args.p_typed_points !== args.p_points
+      ? { data: { success: false, error: "typed_mismatch" }, error: null }
+      : { data: { success: true, already_granted: false, points: args.p_points, balance: args.p_points + 300, ledger_id: `adm_${REQ}` }, error: null };
+
+  it("P2-1: manual add ignores an adminId in the body; the SESSION admin id goes to SQL", async () => {
+    state.rpcResult = { data: { success: true, points: 300, balance: 600, ledger_id: `adm_${REQ}` }, error: null };
+    await add({ adminId: "33333333-3333-4333-8333-333333333333" });
+    expect(state.rpcCalls).toHaveLength(1);
+    expect(state.rpcCalls[0].args.p_admin_id).toBe(ADMIN.id);
+  });
+
+  // Written with \u escapes ON PURPOSE: U+200F/U+061C are invisible. Forms: ASCII, Arabic-Indic, Persian, full-width, RLM before, ALM after, spaces.
+  const SAME_1500 = ["1500", "\u0661\u0665\u0660\u0660", "\u06f1\u06f5\u06f0\u06f0", "\uff11\uff15\uff10\uff10", "\u200f1500", "1500\u061c", " 1500 "];
+  for (const form of SAME_1500) {
+    it(`must-pass ${JSON.stringify(form)}: 1500 in both fields; points + the same typed form reach SQL as 1500/1500 and are added`, async () => {
+      expect([parseManualAddPoints(form), parseTypedPoints(form)]).toEqual([1500, 1500]);
+      state.rpcImpl = sqlTypedRule;
+      const r = await read(await add({ points: form, typedPoints: form }));
+      expect(state.rpcCalls).toHaveLength(1);
+      expect(state.rpcCalls[0].args).toMatchObject({ p_points: 1500, p_typed_points: 1500 });
+      expect([r.status, r.body.ok, r.body.reason, r.body.points]).toEqual([200, true, "added", 1500]);
+      expect(state.audits).toHaveLength(1);
+    });
+  }
+
+  it("other invisible marks (LRM, ZWSP, ZWJ, BOM, LRE/PDF, FSI/PDI, soft hyphen) are stripped in both fields", () => {
+    for (const form of ["\u200e1500", "15\u200b00", "\u200d1500", "\ufeff1500", "\u202a1500\u202c", "\u20681500\u2069", "1\u00ad500"]) {
+      expect([form, parseManualAddPoints(form), parseTypedPoints(form)]).toEqual([form, 1500, 1500]);
+    }
+  });
+
+  it("leading zero: ONE rule, refused in BOTH fields (points 400 invalid_amount; typed null → SQL typed_mismatch)", async () => {
+    for (const form of ["01500", "\u0660\u0661\u0665\u0660\u0660", "\u200f01500"]) {
+      expect([parseManualAddPoints(form), parseTypedPoints(form)]).toEqual([null, null]);
+    }
+    state.rpcImpl = sqlTypedRule;
+    const p = await read(await add({ points: "01500", typedPoints: "01500" }));
+    expect([p.status, p.body.reason]).toEqual([400, "invalid_amount"]);
+    expect(state.rpcCalls).toEqual([]);
+    const t = await read(await add({ points: 1500, typedPoints: "01500" }));
+    expect(state.rpcCalls[0].args).toMatchObject({ p_points: 1500, p_typed_points: null });
+    expect([t.status, t.body.reason]).toEqual([400, "typed_mismatch"]);
+    expect(state.audits).toEqual([]);
+  });
+
+  const COUNTER = ["1,500", "1500.5", "+1500", "-1500", "1e3", "15 00", "", "abc", "ألف وخمسمية", "\u0661\u066c\u0665\u0660\u0660"];
+  for (const form of COUNTER) {
+    it(`counter ${JSON.stringify(form)}: refused in both fields; as points 400 before SQL, as typed (points 1500) SQL gets null → typed_mismatch; no grant, no audit`, async () => {
+      expect([parseManualAddPoints(form), parseTypedPoints(form)]).toEqual([null, null]);
+      state.rpcImpl = sqlTypedRule;
+      const p = await read(await add({ points: form, typedPoints: "1500" }));
+      expect([p.status, p.body.ok, p.body.reason]).toEqual([400, false, "invalid_amount"]);
+      expect(state.rpcCalls).toEqual([]);
+      const t = await read(await add({ points: "1500", typedPoints: form }));
+      expect(state.rpcCalls[0].args).toMatchObject({ p_points: 1500, p_typed_points: null });
+      expect([t.status, t.body.ok, t.body.reason, t.body.points]).toEqual([400, false, "typed_mismatch", null]);
+      expect(state.audits).toEqual([]);
+    });
+  }
+
+  it("a typed number 1 off (1501 / 1499, any digit form) reaches SQL as typed and is refused typed_mismatch; no audit", async () => {
+    state.rpcImpl = sqlTypedRule;
+    for (const typedPoints of ["1501", "\u0661\u0664\u0669\u0669", "\u200f1501"]) {
+      const r = await read(await add({ points: "1500", typedPoints }));
+      expect([r.status, r.body.reason]).toEqual([400, "typed_mismatch"]);
+    }
+    expect(state.rpcCalls.map((c) => c.args.p_typed_points)).toEqual([1501, 1499, 1501]);
+    expect(state.audits).toEqual([]);
+  });
+
+  it("over 1000 with typedPoints missing: SQL gets null and refuses; no audit", async () => {
+    state.rpcImpl = sqlTypedRule;
+    const r = await read(await add({ points: "\u06f1\u06f5\u06f0\u06f0" }));
+    expect(state.rpcCalls[0].args).toMatchObject({ p_points: 1500, p_typed_points: null });
+    expect([r.status, r.body.reason]).toEqual([400, "typed_mismatch"]);
+    expect(state.audits).toEqual([]);
+  });
+
+  it("points bounds keep the old max: 100000 accepted, 100001 refused, in every digit form", () => {
+    expect([parseManualAddPoints("100000"), parseManualAddPoints("\u06f1\u06f0\u06f0\u06f0\u06f0\u06f1"), parseManualAddPoints(100001)]).toEqual([100000, null, null]);
+  });
 });
 
 describe("W2b no e-mail address leaves the server [T2.18 no_email]", () => {

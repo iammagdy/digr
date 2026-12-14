@@ -1,5 +1,7 @@
 import { isMissingAtomicRpc } from "../../functions/shared/atomicRpc";
-import { normalizeDigits, toArabicDigits } from "../arabicDigits";
+import { toArabicDigits } from "../arabicDigits";
+import { foldDigits, stripInvisible } from "../arabicNormalize";
+import { ADMIN_GRANT_MAX_POINTS } from "./adminCredit";
 
 /**
  * DT-20261214-welcome-grant-admin W2b: the two admin money actions of the «منح الترحيب» tab, each ONE call to its W2a SQL function.
@@ -83,16 +85,41 @@ function logOutcome(action: "welcome_grant" | "manual_add", code: string): void 
 const errorCode = (error: any) => (/^[A-Z0-9]{5}$/.test(String(error?.code ?? "")) ? String(error.code) : "unknown");
 const numberOr = (raw: unknown, fallback: number | null) => (Number.isFinite(Number(raw)) && raw !== null && raw !== "" ? Number(raw) : fallback);
 
+/** Invisible marks that stripInvisible (U+200B-U+200F, U+202A-U+202E, U+2060-U+2069, U+FEFF, U+00AD) does not cover: the Arabic letter mark and the Mongolian vowel separator. */
+const EXTRA_INVISIBLE = /[\u061C\u180E]/g;
+const FULL_WIDTH_DIGIT = /[\uFF10-\uFF19]/g;
+
 /**
- * The number the admin typed again, or null. Accepted: a plain whole number of 1-9 digits, ASCII or Arabic-Indic/Persian digits, with
- * spaces only around it, no leading zero (or the JSON integer itself). Refused (null): "1,500", "1 500", "1500.5", "+1500", "-1500",
- * "1e3", "01500", "", text, fractions, any other type. NO comparison here: the >1000 check lives in SQL (null there = typed_mismatch).
+ * W2b fix1 (HoCR G2 P2-2/P2-3): the ONE text normalizer of BOTH manual-add number fields (points and the typed confirmation). It removes the
+ * invisible direction and zero-width marks that Arabic keyboards and copy-paste add, folds Arabic-Indic, Persian and full-width digits to
+ * ASCII, and trims spaces around the text. Nothing else changes, so a separator, sign, dot or inner space stays and is refused later.
  */
-export function parseTypedPoints(raw: unknown): number | null {
+export function normalizeAdminNumberText(raw: string): string {
+  const visible = stripInvisible(raw).replace(EXTRA_INVISIBLE, "");
+  return foldDigits(visible.replace(FULL_WIDTH_DIGIT, (d) => String(d.charCodeAt(0) - 0xff10))).trim();
+}
+
+/**
+ * The ONE whole-number rule of both fields: after normalizeAdminNumberText, 1-9 digits with NO leading zero (so "01500" is refused in both
+ * fields alike), or a JSON positive safe integer. Refused (null): "1,500", "1 500", "15 00", "1500.5", "+1500", "-1500", "1e3", "0x5dc",
+ * "01500", "0", "", text, any other type.
+ */
+export function parseAdminWholeNumber(raw: unknown): number | null {
   if (typeof raw === "number") return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
   if (typeof raw !== "string") return null;
-  const text = normalizeDigits(raw).trim();
+  const text = normalizeAdminNumberText(raw);
   return /^[1-9][0-9]{0,8}$/.test(text) ? Number(text) : null;
+}
+
+/** Manual-add points: the shared rule, then 1..ADMIN_GRANT_MAX_POINTS (the old /credit route keeps its own parseGrantPoints, unchanged). */
+export function parseManualAddPoints(raw: unknown): number | null {
+  const n = parseAdminWholeNumber(raw);
+  return n !== null && n <= ADMIN_GRANT_MAX_POINTS ? n : null;
+}
+
+/** The number the admin typed again, or null: the same rule as the points. NO comparison here: the >1000 check lives in SQL (null there = typed_mismatch). */
+export function parseTypedPoints(raw: unknown): number | null {
+  return parseAdminWholeNumber(raw);
 }
 
 export async function grantWelcomeAsAdmin(
