@@ -108,6 +108,7 @@ import { cardsWithDiscovery, chainCheckerFor, discoveryActive, modelSelector } f
 import { promisedTotalOf } from "../../src/lib/agentMission/promisedNumbers";
 import { reportedPlan, withPromiseCaps, withRepliesJudged } from "../../src/lib/agentMission/repliesCard";
 import { publicPlanOf } from "../../src/lib/agentMission/overLimit";
+import { continuationByCode } from "./sampleContinuation";
 import { sealCardParity } from "../../src/lib/agentMission/cardParity";
 
 const shouldWriteCardAudit = (p: PricedPlan, outcome: "skipped" | "clean" | "fixed" | "unverified"): boolean =>
@@ -1498,6 +1499,8 @@ const planHasCompanyPeople = (plan: { stages: ReadonlyArray<{ key: string; paren
 };
 
 export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Promise<void> {
+  // DT-20261213-trial-points PR-C4b: a sample's continuation (the SQL marker) is planned by code FIRST: no gate, no meter, no model; any doubt ends it honestly
+  if (await continuationByCode(deps, mission, (patch) => publishPlanReady(deps, mission, patch))) return;
   // ROUND 62: with the spend gate on, this mission's direct model requests (review.ts) are gated; off: deps unchanged
   deps = withMissionSpendGate(deps, mission.id);
   // DT-20261213 PR-B3: a trial mission's planner, audit and chat models go through its gated fetch; its store is fenced by the trial refusal (the meter wraps both)
