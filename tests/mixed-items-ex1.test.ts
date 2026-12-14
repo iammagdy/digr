@@ -356,7 +356,9 @@ describe("§3c-7 customer card: caveats render on the card face, unfolded, with 
     expect(html).toContain('<div data-testid="agent-caveats"');
     expect(html).not.toContain('<details data-testid="agent-caveats"');
     expect(html).toContain('data-testid="agent-notes"');
-    expect(html).toContain("أخبار الذكاء الاصطناعي: المتاح ٢٠ فقط من أصل ٥٠. وافق على العدد المتاح، أو اضغط «عدّل الطلب».");
+    for (const note of notes) expect(html).toContain(note);
+    expect((html.match(/data-testid="agent-note"/g) ?? []).length).toBe(2);
+    expect(html.indexOf('data-testid="agent-caveats"')).toBeLessThan(html.indexOf('data-testid="agent-actions"'));
     expect(html).toContain('<details data-testid="agent-details"');
     expect(html).not.toMatch(/<details data-testid="agent-details"[^>]*\bopen\b/);
   });
