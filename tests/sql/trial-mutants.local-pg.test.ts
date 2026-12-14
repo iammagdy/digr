@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertScratchPgTarget, scratchPgTarget } from "./localPg";
 import { buildTemplate, dropDatabase, expectKilled, runMutant, type Mutant } from "./helpers/mutantDb";
@@ -329,6 +330,69 @@ describe.skipIf(!scratchPgTarget())("trial sample_after_topup mutants (PR-E SQL 
   }, 900_000);
 
   for (const m of TOPUP_MUTANTS) {
+    it(`mutant ${m.id} turns red on ${m.field}`, async () => {
+      const r = await expectKilled(m, { template });
+      log(`${m.id} red ${r.field} :: ${r.message.slice(0, 120)}`);
+    }, 180_000);
+  }
+});
+
+/** PR-F (O-TRIAL-PR-F, D-0626; PLAN-F §4 + HoCR G1-F P2-2): mutants on the new-accounts-only migration, re-applied over a copy of the full
+ * template (which holds it last). Each scenario runs on its own copy (whole-table counts, P2-6). IDs AG (age); no clash with R/E/X/Z/S/T/D/H/TU. */
+const AGE_FILE = S.NEW_ONLY_MIGRATION;
+const AGE_SOURCE = readFileSync(path.resolve(__dirname, "../..", AGE_FILE), "utf8");
+const AGE_BLOCK = AGE_SOURCE.slice(AGE_SOURCE.indexOf("    -- D-0626 (PR-F) new accounts only"), AGE_SOURCE.indexOf("    -- Step 3: settings.\n"));
+const SWITCH_END = "      RETURN jsonb_build_object('granted', false, 'reason', 'disabled');\n    END IF;\n";
+const AFTER_BLOCK = AGE_SOURCE.slice(AGE_SOURCE.indexOf("    -- Step 3: settings.\n"), AGE_SOURCE.indexOf(SWITCH_END) + SWITCH_END.length);
+const OLD_RETURN = "        RETURN jsonb_build_object('granted', false, 'reason', 'old_account');";
+export const AGE_MUTANTS: Mutant[] = [
+  { id: "AG1", file: AGE_FILE, field: "old_account", scenario: S.newOnlyOldAllSources, from: AGE_BLOCK, to: "" },
+  { id: "AG2", file: AGE_FILE, field: "age_boundary", scenario: S.newOnlyAgeBoundary,
+    from: "SELECT u.created_at >= (SELECT", to: "SELECT u.created_at > (SELECT" },
+  { id: "AG3", file: AGE_FILE, field: "backfill_unchanged", scenario: S.newOnlyBackfill,
+    from: "    IF p_source <> 'backfill' THEN\n      IF NOT EXISTS", to: "    IF p_source IS NOT NULL THEN\n      IF NOT EXISTS" },
+  { id: "AG4", file: AGE_FILE, field: "sweep_skips_old", scenario: S.newOnlyOldNotSwept,
+    from: "      AND u.created_at >= v_from\n", to: "" },
+  { id: "AG5", file: AGE_FILE, field: "from_null_closed", scenario: S.newOnlyFromNull,
+    from: "      IF NOT EXISTS (SELECT 1 FROM public.settings_private s WHERE s.key = 'signup_bonus_from' AND s.value #>> '{}' IS NOT NULL) THEN\n        PERFORM public.signup_bonus_log(p_user_id, 'grant_error', p_source, 'no_start_date');\n        RETURN jsonb_build_object('granted', false, 'reason', 'grant_error');\n      END IF;\n",
+    to: "" },
+  { id: "AG6", file: AGE_FILE, field: "created_null_closed", scenario: S.newOnlyCreatedNull,
+    from: "WHERE u.id = p_user_id), false) THEN", to: "WHERE u.id = p_user_id), true) THEN" },
+  { id: "AG7", file: AGE_FILE, field: "old_account", scenario: S.newOnlyOldAllSources,
+    from: OLD_RETURN, to: `        PERFORM public.signup_bonus_log(p_user_id, 'disabled', p_source, NULL);\n${OLD_RETURN}` },
+  { id: "AG8", file: AGE_FILE, field: "old_account", scenario: S.newOnlyOldAllSources,
+    from: "    IF p_source <> 'backfill' THEN\n      IF NOT EXISTS", to: "    IF p_source NOT IN ('backfill', 'sweep') THEN\n      IF NOT EXISTS" },
+  { id: "AG9", file: AGE_FILE, field: "age_boundary", scenario: S.newOnlyAgeBoundary,
+    from: "      AND u.created_at >= v_from\n", to: "      AND u.created_at > v_from\n" },
+  { id: "AG10", file: AGE_FILE, field: "old_no_event_off", scenario: S.newOnlyOldSwitchOff,
+    from: AGE_BLOCK + AFTER_BLOCK, to: AFTER_BLOCK + AGE_BLOCK },
+  { id: "AG11", file: AGE_FILE, field: "from_null_closed", scenario: S.newOnlyFromNull,
+    from: " AND s.value #>> '{}' IS NOT NULL) THEN", to: ") THEN" },
+  { id: "AG12", file: AGE_FILE, field: "from_null_closed", scenario: S.newOnlyFromNull,
+    from: "        PERFORM public.signup_bonus_log(p_user_id, 'grant_error', p_source, 'no_start_date');\n", to: "" },
+];
+const AGE_ANCHOR = "GRANT EXECUTE ON FUNCTION public.signup_bonus_sweep(integer) TO service_role;";
+const NULL_AGE = (scenario: S.Scenario, id: string): Mutant => ({ id: `nulla_${id}`, file: AGE_FILE, field: "-", scenario, from: AGE_ANCHOR, to: AGE_ANCHOR });
+
+describe.skipIf(!scratchPgTarget())("signup bonus new-accounts-only mutants (PR-F SQL harness)", () => {
+  const template = `trial_age_${process.pid}`;
+  beforeAll(() => buildTemplate(template), 180_000);
+  afterAll(() => dropDatabase(template));
+
+  it("the extracted age block and switch check are the ones in the file", () => {
+    expect(AGE_BLOCK.startsWith("    -- D-0626 (PR-F)") && AGE_BLOCK.endsWith("    END IF;\n\n")).toBe(true);
+    expect(AFTER_BLOCK.endsWith(SWITCH_END)).toBe(true);
+  });
+
+  it("self-test: the null mutant on the new file is GREEN for every PR-F scenario and the grant/backfill mode gates", async () => {
+    for (const [name, scenario] of Object.entries({ ...S.NEW_ONLY, grantModeGate: S.grantModeGate, backfillModeGate: S.backfillModeGate })) {
+      const r = await runMutant(NULL_AGE(scenario, name), { template });
+      log(`nulla ${name} ${r.outcome}${r.outcome === "green" ? "" : ` ${JSON.stringify(r).slice(0, 300)}`}`);
+      expect(r, name).toEqual({ outcome: "green" });
+    }
+  }, 900_000);
+
+  for (const m of AGE_MUTANTS) {
     it(`mutant ${m.id} turns red on ${m.field}`, async () => {
       const r = await expectKilled(m, { template });
       log(`${m.id} red ${r.field} :: ${r.message.slice(0, 120)}`);

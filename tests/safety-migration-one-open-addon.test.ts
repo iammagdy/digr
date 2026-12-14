@@ -31,12 +31,14 @@ const TRIAL_RELEASE_ADDON = "20261213110100_trial_release_addon.sql";
 const TRIAL_SAMPLE = "20261213120000_trial_sample.sql";
 const TRIAL_SAMPLE_HARDENING = "20261214100000_trial_sample_hardening.sql";
 const TRIAL_SAMPLE_AFTER_TOPUP = "20261214110000_trial_sample_after_topup.sql";
+const SIGNUP_NEW_ONLY = "20261214120000_signup_bonus_new_accounts_only.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
   filename === TRIAL_CAPS ? trialCapsShapeErrors(source).length > 0
     : filename === TRIAL_RELEASE_ADDON ? trialReleaseAddonShapeErrors(source).length > 0
     : filename === TRIAL_SAMPLE ? trialSampleShapeErrors(source).length > 0
     : filename === TRIAL_SAMPLE_HARDENING ? trialSampleHardeningShapeErrors(source).length > 0
     : filename === TRIAL_SAMPLE_AFTER_TOPUP ? trialSampleAfterTopupShapeErrors(source).length > 0
+    : filename === SIGNUP_NEW_ONLY ? signupNewOnlyShapeErrors(source).length > 0
     : filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
 /** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
 const retentionDryRunShapeErrors = (source: string): string[] => {
@@ -229,6 +231,84 @@ const trialSampleAfterTopupShapeErrors = (source: string): string[] => {
   for (const [name, re] of named) {
     if ((strip(source).match(re) ?? []).length !== (strip(original).match(re) ?? []).length) errors.push(`${name} differs from 20261121010000`);
   }
+  return errors;
+};
+
+/**
+ * D-0626 (PR-F): the new-accounts-only migration never names missions, so D-0098 alone would let ANY body through under this name. This
+ * branch is stricter, for this exact file name: after the leading `--` lines it must be the live grant (20261213110000 section 15) plus the
+ * age block once, before its settings step, then the live sweep (20261213100000 section 7) plus the age predicate once, after the
+ * email_key_used line, then the four privilege lines. Nothing else.
+ */
+const SIGNUP_AGE_BLOCK = [
+  "    -- D-0626 (PR-F) new accounts only: an account created before signup_bonus_from never gets the gift from the trigger,",
+  "    -- verify, the dashboard or the sweep. No claim, no ledger row, no event: nothing to alert and nothing for the sweep to",
+  "    -- retry. Only the backfill (a separate Megz decision) may grant an old account. No start date: fail closed + alert.",
+  "    IF p_source <> 'backfill' THEN",
+  "      IF NOT EXISTS (SELECT 1 FROM public.settings_private s WHERE s.key = 'signup_bonus_from' AND s.value #>> '{}' IS NOT NULL) THEN",
+  "        PERFORM public.signup_bonus_log(p_user_id, 'grant_error', p_source, 'no_start_date');",
+  "        RETURN jsonb_build_object('granted', false, 'reason', 'grant_error');",
+  "      END IF;",
+  "      IF NOT coalesce((SELECT u.created_at >= (SELECT (s.value #>> '{}')::timestamptz FROM public.settings_private s",
+  "                                               WHERE s.key = 'signup_bonus_from')",
+  "                       FROM auth.users u WHERE u.id = p_user_id), false) THEN",
+  "        RETURN jsonb_build_object('granted', false, 'reason', 'old_account');",
+  "      END IF;",
+  "    END IF;",
+  "",
+  "",
+].join("\n");
+const SIGNUP_AGE_BEFORE = "    -- Step 3: settings.\n";
+const SIGNUP_SWEEP_LINE = [
+  "      -- D-0626 (PR-F): only accounts created on or after the start date; an old account is never a candidate (no start: none).",
+  "      AND u.created_at >= v_from",
+  "",
+].join("\n");
+const SIGNUP_SWEEP_AFTER = "      AND NOT EXISTS (SELECT 1 FROM public.signup_bonus_events e WHERE e.user_id = u.id AND e.reason = 'email_key_used')\n";
+const SIGNUP_PRIVILEGES = [
+  "REVOKE ALL ON FUNCTION public.grant_signup_bonus_atomic(uuid, text) FROM PUBLIC, anon, authenticated;",
+  "GRANT EXECUTE ON FUNCTION public.grant_signup_bonus_atomic(uuid, text) TO service_role;",
+  "REVOKE ALL ON FUNCTION public.signup_bonus_sweep(integer) FROM PUBLIC, anon, authenticated;",
+  "GRANT EXECUTE ON FUNCTION public.signup_bonus_sweep(integer) TO service_role;",
+  "",
+].join("\n");
+/** The text of one CREATE FUNCTION in a migration on main, up to its closing `$$;` (exactly one definition there). */
+const functionText = (file: string, head: string): string => {
+  const text = readFileSync(path.join(MIGRATIONS, file), "utf8");
+  const at = text.indexOf(head);
+  if (at < 0 || text.indexOf(head, at + 1) >= 0) throw new Error(`${head} is not in ${file} exactly once`);
+  return text.slice(at, text.indexOf("\n$$;\n", at) + 4);
+};
+const signupNewOnlyShapeErrors = (source: string): string[] => {
+  const grant = functionText(TRIAL_CAPS, "CREATE OR REPLACE FUNCTION public.grant_signup_bonus_atomic(");
+  const sweep = functionText("20261213100000_signup_bonus.sql", "CREATE OR REPLACE FUNCTION public.signup_bonus_sweep(");
+  const errors: string[] = [];
+  const lines = source.split("\n");
+  let head = 0;
+  while (head < lines.length && lines[head].startsWith("--")) head += 1;
+  const body = lines.slice(head).join("\n");
+  const count = (text: string, part: string) => text.split(part).length - 1;
+  if (count(body, SIGNUP_AGE_BLOCK) !== 1) errors.push(`the age block is there ${count(body, SIGNUP_AGE_BLOCK)} times, not once`);
+  if (count(body, SIGNUP_AGE_BLOCK + SIGNUP_AGE_BEFORE) !== 1) errors.push("the age block is not right before the settings step");
+  if (count(body, SIGNUP_SWEEP_LINE) !== 1) errors.push(`the sweep predicate is there ${count(body, SIGNUP_SWEEP_LINE)} times, not once`);
+  if (count(body, SIGNUP_SWEEP_AFTER + SIGNUP_SWEEP_LINE) !== 1) errors.push("the sweep predicate is not right after the email_key_used line");
+  const original = `${grant}\n\n${sweep}\n\n${SIGNUP_PRIVILEGES}`;
+  if (body.replace(SIGNUP_AGE_BLOCK, () => "").replace(SIGNUP_SWEEP_LINE, () => "") !== original) {
+    errors.push("without the two blocks it is not the live grant, the live sweep and their privileges byte for byte");
+  }
+  // named for a clear error; each already follows from the byte-equality above
+  const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/\s+/g, " ");
+  const named: Array<[string, RegExp]> = [
+    ["DDL", /\b(?:CREATE|ALTER|DROP)\s+(?:(?:OR REPLACE|UNIQUE|TEMP(?:ORARY)?|UNLOGGED|CONSTRAINT)\s+)*(?:TABLE|INDEX|TRIGGER|POLICY|RULE|VIEW|SEQUENCE|EXTENSION)\b/gi],
+    ["a function definition", /\bCREATE\s+(?:OR REPLACE\s+)?FUNCTION\b/gi],
+    ["a write", /\b(?:UPDATE|INSERT\s+INTO|DELETE|TRUNCATE|MERGE)\b/gi],
+    ["SECURITY DEFINER", /\bSECURITY\s+DEFINER\b/gi],
+    ["a GRANT to PUBLIC, anon or authenticated", /\bGRANT\b[^;]*\bTO\b[^;]*\b(?:PUBLIC|anon|authenticated)\b/gi],
+  ];
+  for (const [name, re] of named) {
+    if ((strip(source).match(re) ?? []).length !== (strip(original).match(re) ?? []).length) errors.push(`${name} differs from the live bodies`);
+  }
+  if (namesTheMissionsTable(source)) errors.push("names missions");
   return errors;
 };
 
@@ -518,6 +598,38 @@ describe("the migration file", () => {
     }
     // the same body under any other name is still refused by D-0098
     expect(violatesLaterMigrationGuard("20261214110000_accept_mission_quote_atomic.sql", source)).toBe(true);
+  });
+  it("D-0626 permits the new-accounts-only migration by its exact name only: the live grant and sweep plus one block each", () => {
+    const source = readFileSync(path.join(MIGRATIONS, SIGNUP_NEW_ONLY), "utf8");
+    expect(signupNewOnlyShapeErrors(source)).toEqual([]);
+    expect(violatesLaterMigrationGuard(SIGNUP_NEW_ONLY, source)).toBe(false);
+  });
+  it("D-0626 the new-accounts-only shape check bites: each mutated copy is refused, by the shape check and by the guard", () => {
+    const source = readFileSync(path.join(MIGRATIONS, SIGNUP_NEW_ONLY), "utf8");
+    const once = (from: string, to: string) => { expect(source.split(from).length - 1, from).toBe(1); return source.replace(from, () => to); };
+    const switchEnd = "      RETURN jsonb_build_object('granted', false, 'reason', 'disabled');\n    END IF;\n";
+    const mutants: Array<[string, string]> = [
+      ["age block removed", once(SIGNUP_AGE_BLOCK, "")],
+      ["age block twice", once(SIGNUP_AGE_BLOCK, SIGNUP_AGE_BLOCK + SIGNUP_AGE_BLOCK)],
+      ["age block moved after the switch check", once(switchEnd, switchEnd + SIGNUP_AGE_BLOCK).replace(SIGNUP_AGE_BLOCK, () => "")],
+      ["boundary widened", once("SELECT u.created_at >= (SELECT", "SELECT u.created_at > (SELECT")],
+      ["NULL comparison passes", once("WHERE u.id = p_user_id), false) THEN", "WHERE u.id = p_user_id), true) THEN")],
+      ["backfill no longer the only exemption", once("    IF p_source <> 'backfill' THEN\n      IF NOT EXISTS", "    IF p_source NOT IN ('backfill', 'sweep') THEN\n      IF NOT EXISTS")],
+      ["no start date passes", once("        RETURN jsonb_build_object('granted', false, 'reason', 'grant_error');\n      END IF;\n      IF NOT coalesce", "      END IF;\n      IF NOT coalesce")],
+      ["JSON null start date passes", once(" AND s.value #>> '{}' IS NOT NULL) THEN", ") THEN")],
+      ["sweep predicate removed", once(SIGNUP_SWEEP_LINE, "")],
+      ["sweep predicate boundary", once("      AND u.created_at >= v_from\n", "      AND u.created_at > v_from\n")],
+      ["an event for an old account", once("        RETURN jsonb_build_object('granted', false, 'reason', 'old_account');", "        PERFORM public.signup_bonus_log(p_user_id, 'disabled', p_source, NULL);\n        RETURN jsonb_build_object('granted', false, 'reason', 'old_account');")],
+      ["an extra claim insert", once("        RETURN jsonb_build_object('granted', false, 'reason', 'old_account');", "        INSERT INTO public.signup_bonus_claims (email_key, email_domain, user_id, ledger_id, granted, source) VALUES ('x', 'x', p_user_id, NULL, false, p_source);\n        RETURN jsonb_build_object('granted', false, 'reason', 'old_account');")],
+      ["GRANT to authenticated", `${source}GRANT EXECUTE ON FUNCTION public.grant_signup_bonus_atomic(uuid, text) TO authenticated;\n`],
+      ["privileges dropped", once(SIGNUP_PRIVILEGES, "")],
+      ["a header line that is code", `CREATE TABLE public.signup_x (id int);\n${source}`],
+    ];
+    for (const [name, bad] of mutants) {
+      expect(bad, name).not.toBe(source);
+      expect(signupNewOnlyShapeErrors(bad), name).not.toEqual([]);
+      expect(violatesLaterMigrationGuard(SIGNUP_NEW_ONLY, bad), name).toBe(true);
+    }
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {
     const wrapper = readFileSync(path.join(MIGRATIONS, ATOMIC_MISSION_APPROVAL), "utf8");

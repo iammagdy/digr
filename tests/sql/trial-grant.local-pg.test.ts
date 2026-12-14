@@ -137,6 +137,11 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
     } finally { A.close(); B.close(); }
   }
 
+  it("PR-F (D-0626): the applied grant and sweep are the new-accounts-only bodies (a silently failed apply cannot pass)", () => {
+    expect(db.sql(`select prosrc like '%''old_account''%' and prosrc like '%''no_start_date''%' from pg_proc where oid = 'public.grant_signup_bonus_atomic(uuid,text)'::regprocedure`)).toBe("t");
+    expect(db.sql(`select prosrc like '%AND u.created_at >= v_from%' from pg_proc where oid = 'public.signup_bonus_sweep(integer)'::regprocedure`)).toBe("t");
+  });
+
   it("sign-up then confirm grants the setting's points once: one ledger row, one kind row, one claim", () => {
     const u = user("first.user@example.com");
     expect(balance(u)).toBe(0);
@@ -340,17 +345,18 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
     db.sql(`INSERT INTO public.topups (id, user_id, amount_egp, reference, sender_name, sender_phone, receipt_file_id, status)
             VALUES ('${id}', '${u}', 100, 'ref_${id}', 'n', '0100', 'f', '${status}')`);
 
-  it("A2: an old paying account with no claim gets no grant from the dashboard; backfill later still none", () => {
+  it("A2 (PR-F D-0626): an old paying account gets old_account from the trigger and the dashboard (no claim, no event); the backfill seals it, no grant", () => {
     const u = user("old.payer@example.com", { createdDaysAgo: 40 });
     topup(u, `tp_${seq}`);
     json(`public.approve_topup_atomic('tp_${seq}', NULL)`);
-    db.sql(`UPDATE auth.users SET email_confirmed_at = now() - interval '39 days' WHERE id = '${u}'`); // trigger: paid_account
+    db.sql(`UPDATE auth.users SET email_confirmed_at = now() - interval '39 days' WHERE id = '${u}'`); // trigger: old_account
     expect(grantRows(u)).toBe(0);
-    expect(grant(u)).toMatchObject({ granted: false, reason: "already_claimed" });
-    expect(db.sql(`select granted || '|' || coalesce(ledger_id,'null') from signup_bonus_claims where user_id = '${u}'`)).toBe("false|null");
-    expect(events(u, "paid_account")).toBe(1);
+    expect(grant(u)).toMatchObject({ granted: false, reason: "old_account" });
+    expect(db.sql(`select count(*) from signup_bonus_claims where user_id = '${u}'`)).toBe("0");
+    expect(Number(db.sql(`select count(*) from signup_bonus_events where user_id = '${u}'`))).toBe(0);
     json("public.signup_bonus_backfill(1000, false)");
     expect(grantRows(u)).toBe(0);
+    expect(db.sql(`select granted || '|' || coalesce(ledger_id,'null') || '|' || source from signup_bonus_claims where user_id = '${u}'`)).toBe("false|null|backfill");
   });
 
   it("A2 race: grant holds the user lock, approve_topup waits → grant first, then the top-up (one each)", async () => {
@@ -381,12 +387,20 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
     expect(db.sql(`select granted from signup_bonus_claims where user_id = '${u}'`)).toBe("f");
   }, 30000);
 
-  it("A2 counter-case: an old free account (promo grant only) is granted 300 once by the dashboard; backfill skips it", () => {
+  it("A2 counter-case (PR-F D-0626): an old free account (promo grant only) gets nothing from the trigger, dashboard, verify or sweep; only the backfill grants it, once", () => {
     const u = user("old.free@example.com", { createdDaysAgo: 50 });
     db.sql(`INSERT INTO credit_ledger (id, user_id, delta, type, note) VALUES ('promo_OLD_${seq}', '${u}', 50, 'grant', 'promo')`);
-    db.sql(`UPDATE auth.users SET email_confirmed_at = now() - interval '49 days' WHERE id = '${u}'`); // trigger grants
+    db.sql(`UPDATE auth.users SET email_confirmed_at = now() - interval '49 days' WHERE id = '${u}'`); // trigger: old_account
+    expect(grantRows(u)).toBe(0);
+    for (const src of ["dashboard", "verify", "sweep"]) expect(grant(u, src), src).toMatchObject({ granted: false, reason: "old_account" });
+    expect(db.sql(`select count(*) from signup_bonus_claims where user_id = '${u}'`)).toBe("0");
+    expect(Number(db.sql(`select count(*) from signup_bonus_events where user_id = '${u}'`))).toBe(0);
+    json("public.signup_bonus_sweep(200)");
+    expect(grantRows(u)).toBe(0);
+    json("public.signup_bonus_backfill(1000, false)");
     expect(grantRows(u)).toBe(1);
-    expect(grant(u)).toMatchObject({ already: true });
+    // the age check runs before the replay check: a backfilled old account answers old_account (not already), and nothing is written
+    expect(grant(u)).toMatchObject({ granted: false, reason: "old_account" });
     json("public.signup_bonus_backfill(1000, false)");
     expect(grantRows(u)).toBe(1);
     expect(balance(u)).toBe(350);
@@ -745,30 +759,36 @@ describe.skipIf(!scratchPgTarget())("trial grant: one grant per confirmed real a
     expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ dry_run: false, granted: 2 });
     expect(mineGrants()).toBe(2);
   });
-  it("D-2: a backfill grant call while the switch is OFF leaves no 'disabled' event, so enable + sweep grants nothing; other sources still log it; ON backfill grants once", () => {
+  it("D-2: a backfill grant call while the switch is OFF leaves no 'disabled' event, so enable + sweep grants nothing; a NEW account's other sources still log it; ON backfill grants once", () => {
     const old = quietUser("d2.old@example.com", "now() - interval '130 days'", "now() - interval '129 days'");
     const banned = quietUser("d2.banned@example.com", "now() - interval '130 days'", "now() - interval '129 days'");
     db.sql(`UPDATE auth.users SET banned_until = now() + interval '30 days' WHERE id = '${banned}'`);
     const viaDashboard = quietUser("d2.dash@example.com", "now() - interval '130 days'", "now() - interval '129 days'");
+    const freshDashboard = quietUser("d2.fresh@example.com", "now()", "now()");
     setSetting("signup_bonus_enabled", "false");
     try {
       // The call a running backfill makes after the switch went OFF mid-run (CR-G2-A-r3 probe P4).
       expect(grant(old, "backfill")).toMatchObject({ granted: false, reason: "disabled" });
       expect(events(old, "disabled")).toBe(0);
-      // Counter-case: the dashboard (and verify/trigger) still log it, so the sweep retry design is unchanged.
-      expect(grant(viaDashboard, "dashboard")).toMatchObject({ granted: false, reason: "disabled" });
-      expect(events(viaDashboard, "disabled")).toBe(1);
+      // PR-F (D-0626, HoCR G1-F P2-4): an OLD account's dashboard call is old_account and logs nothing ...
+      expect(grant(viaDashboard, "dashboard")).toMatchObject({ granted: false, reason: "old_account" });
+      expect(events(viaDashboard, "disabled")).toBe(0);
+      // ... while a NEW account's dashboard (and verify/trigger) still log 'disabled', so the sweep retry design is unchanged.
+      expect(grant(freshDashboard, "dashboard")).toMatchObject({ granted: false, reason: "disabled" });
+      expect(events(freshDashboard, "disabled")).toBe(1);
     } finally {
       setSetting("signup_bonus_enabled", "true");
     }
     const swept = json("public.signup_bonus_sweep(200)");
     expect(swept.disabled).toBeUndefined();
     expect(grantRows(old)).toBe(0);
-    expect(grantRows(viaDashboard)).toBe(1);
-    // Counter-case: once ON, the real backfill grants the old user once, uncapped, no paid, the suspended one never.
+    expect(grantRows(viaDashboard)).toBe(0);
+    expect(grantRows(freshDashboard)).toBe(1);
+    // Counter-case: once ON, the real backfill grants both old users once, uncapped, no paid, the suspended one never.
     const counted = todayGranted();
-    expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ dry_run: false, granted: 1, paid_account: 0 });
+    expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ dry_run: false, granted: 2, paid_account: 0 });
     expect(grantRows(old)).toBe(1);
+    expect(grantRows(viaDashboard)).toBe(1);
     expect(grantRows(banned)).toBe(0);
     expect(todayGranted()).toBe(counted);
     expect(json("public.signup_bonus_backfill(1000, false)")).toMatchObject({ granted: 0 });
