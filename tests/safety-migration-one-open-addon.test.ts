@@ -33,6 +33,7 @@ const TRIAL_SAMPLE_HARDENING = "20261214100000_trial_sample_hardening.sql";
 const TRIAL_SAMPLE_AFTER_TOPUP = "20261214110000_trial_sample_after_topup.sql";
 const SIGNUP_NEW_ONLY = "20261214120000_signup_bonus_new_accounts_only.sql";
 const WELCOME_GRANT_ADMIN = "20261215100000_welcome_grant_admin.sql";
+const WELCOME_GRANT_BULK = "20261215110000_welcome_grant_bulk.sql";
 const violatesLaterMigrationGuard = (filename: string, source: string): boolean =>
   filename === TRIAL_CAPS ? trialCapsShapeErrors(source).length > 0
     : filename === TRIAL_RELEASE_ADDON ? trialReleaseAddonShapeErrors(source).length > 0
@@ -41,6 +42,7 @@ const violatesLaterMigrationGuard = (filename: string, source: string): boolean 
     : filename === TRIAL_SAMPLE_AFTER_TOPUP ? trialSampleAfterTopupShapeErrors(source).length > 0
     : filename === SIGNUP_NEW_ONLY ? signupNewOnlyShapeErrors(source).length > 0
     : filename === WELCOME_GRANT_ADMIN ? welcomeGrantAdminShapeErrors(source).length > 0
+    : filename === WELCOME_GRANT_BULK ? welcomeGrantBulkShapeErrors(source).length > 0
     : filename !== ATOMIC_MISSION_APPROVAL && filename !== ATOMIC_AGENT_DELIVERY && filename !== RETENTION_DRY_RUN && namesTheMissionsTable(source);
 /** D-0461: the retention dry run may READ missions; it must not change the table, its indexes, triggers or policies, nor write any row except its own audit. */
 const retentionDryRunShapeErrors = (source: string): string[] => {
@@ -381,6 +383,47 @@ const welcomeGrantAdminShapeErrors = (source: string): string[] => {
   for (const [name, re] of named) if ((strip(rest).match(re) ?? []).length > 0) errors.push(name);
   const definers = count(source, "SECURITY DEFINER\n");
   if (definers !== count(source, "SECURITY DEFINER\nSET search_path TO 'public', 'pg_temp'\n")) errors.push("a SECURITY DEFINER function without the fixed search_path");
+  if (namesTheMissionsTable(source)) errors.push("names missions");
+  return errors;
+};
+
+/**
+ * W3a (D-0257): the bulk migration may write ONE table row kind only: the start mark of a preview, in the one P2-6 statement. It writes no
+ * ledger row, redefines no core or W2a function, grants nothing to the app beyond its three entry points and SELECT on the previews, and
+ * can never let the app confirm a list.
+ */
+const W3A_START_UPDATE = "  UPDATE public.signup_bonus_bulk_previews SET started_at = now()\n  WHERE id = (SELECT p.id FROM public.signup_bonus_bulk_previews p\n"
+  + "              WHERE p.admin_id = p_admin_id AND p.list_hash = p_list_hash AND p.started_at IS NULL AND p.expires_at > now()\n"
+  + "              ORDER BY p.id DESC LIMIT 1)\n    AND started_at IS NULL\n  RETURNING id INTO v_id;\n";
+const welcomeGrantBulkShapeErrors = (source: string): string[] => {
+  const errors: string[] = [];
+  const count = (text: string, part: string) => text.split(part).length - 1;
+  if (count(source, W3A_START_UPDATE) !== 1) errors.push("the start is not the ONE P2-6 statement, exactly once");
+  if (count(source, "  RETURN public.admin_welcome_grant_internal(p_admin_id, p_user_id, p_reason_code, p_note,\n") !== 1) {
+    errors.push("the bulk grant does not go through the W2a internal grant exactly once");
+  }
+  if (count(source, "  IF p_admin_id IS NULL OR v_role IS DISTINCT FROM 'admin' THEN\n") !== 3) errors.push("the three entry points do not all check the admin role");
+  if (count(source, "REVOKE ALL ON TABLE public.signup_bonus_bulk_confirmations FROM PUBLIC, anon, authenticated, service_role;") !== 1) {
+    errors.push("the confirmations are not revoked from every role");
+  }
+  const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, "").replace(/'(?:[^']|'')*'/g, "''").replace(/\s+/g, " ");
+  const rest = strip(source.replace(W3A_START_UPDATE, () => ""));
+  const named: Array<[string, RegExp]> = [
+    ["a credit_ledger write", /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+public\.credit_ledger\b/gi],
+    ["a GRANT to PUBLIC, anon or authenticated", /\bGRANT\b[^;]*\bTO\b[^;]*\b(?:PUBLIC|anon|authenticated)\b/gi],
+    ["a GRANT on the engine, the internal grant, the hash helper, a trigger function or the confirmations",
+      /\bGRANT\b[^;]*\b(?:signup_bonus_grant_core|admin_welcome_grant_internal|signup_bonus_list_hash|block_bulk_\w+|signup_bonus_bulk_confirmations)\b/gi],
+    ["a write right on the previews", /\bGRANT\s+(?!SELECT ON TABLE public\.signup_bonus_bulk_previews TO service_role;)[^;]*\bsignup_bonus_bulk_previews\b/gi],
+    ["a core or W2a function redefined", /\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.(?:signup_bonus_grant_core|admin_welcome_grant_internal|admin_grant_signup_bonus|admin_manual_add_atomic|grant_signup_bonus_atomic|admin_grant_credit_atomic|block_admin_grant_audit_mutation|block_grant_email_outbox_delete)\b/gi],
+    ["a DROP other than its own triggers", /\bDROP\s+(?!TRIGGER IF EXISTS trg_block_)/gi],
+    ["an UPDATE, DELETE or TRUNCATE statement", /\b(?:UPDATE\s+public\.|DELETE\s+FROM|TRUNCATE\s+(?:TABLE\s+)?public\.)/gi],
+    ["a trigger disabled", /\bDISABLE\s+(?:ROW\s+LEVEL\s+SECURITY|TRIGGER)\b/gi],
+    ["an exception handler", /\bEXCEPTION\s+WHEN\b/gi],
+  ];
+  for (const [name, re] of named) if ((rest.match(re) ?? []).length > 0) errors.push(name);
+  if (count(source, "SECURITY DEFINER\n") !== count(source, "SECURITY DEFINER\nSET search_path TO 'public', 'pg_temp'\n")) {
+    errors.push("a SECURITY DEFINER function without the fixed search_path");
+  }
   if (namesTheMissionsTable(source)) errors.push("names missions");
   return errors;
 };
@@ -742,6 +785,49 @@ describe("the migration file", () => {
     }
     // the same file under any other name is still refused by D-0098 only if it names missions; it must at least not pass the W2a branch by name
     expect(violatesLaterMigrationGuard("20261215100000_other.sql", `${source}SELECT 1 FROM public.missions LIMIT 0;\n`)).toBe(true);
+  });
+  it("D-0257 permits the W3a bulk migration by its exact name only: one start statement, no ledger write, no W2a function redefined", () => {
+    const source = readFileSync(path.join(MIGRATIONS, WELCOME_GRANT_BULK), "utf8");
+    expect(welcomeGrantBulkShapeErrors(source)).toEqual([]);
+    expect(violatesLaterMigrationGuard(WELCOME_GRANT_BULK, source)).toBe(false);
+  });
+  it("D-0257 the W3a shape check bites: each mutated copy is refused, by the shape check and by the guard", () => {
+    const source = readFileSync(path.join(MIGRATIONS, WELCOME_GRANT_BULK), "utf8");
+    const once = (from: string, to: string) => { expect(source.split(from).length - 1, from).toBe(1); return source.replace(from, () => to); };
+    const mutants: Array<[string, string]> = [
+      ["the start without the outer re-check (P2-6)", once("              ORDER BY p.id DESC LIMIT 1)\n    AND started_at IS NULL\n", "              ORDER BY p.id DESC LIMIT 1)\n")],
+      ["the start in two statements", once(W3A_START_UPDATE, "  SELECT p.id INTO v_id FROM public.signup_bonus_bulk_previews p WHERE p.admin_id = p_admin_id AND p.list_hash = p_list_hash"
+        + " AND p.started_at IS NULL AND p.expires_at > now() ORDER BY p.id DESC LIMIT 1;\n  UPDATE public.signup_bonus_bulk_previews SET started_at = now() WHERE id = v_id;\n")],
+      ["a second preview update", `${source}UPDATE public.signup_bonus_bulk_previews SET started_at = NULL;\n`],
+      ["the grant bypasses the W2a internal grant", once("  RETURN public.admin_welcome_grant_internal(p_admin_id, p_user_id, p_reason_code, p_note,\n",
+        "  RETURN public.admin_grant_signup_bonus(p_admin_id, p_user_id, p_reason_code, p_note,\n")],
+      ["a ledger write", once("  -- A fixed request id per (list, account)",
+        "  INSERT INTO public.credit_ledger (id, user_id, delta, type, note) VALUES ('x', p_user_id, 0, 'grant', 'x');\n  -- A fixed request id per (list, account)")],
+      ["the preview admin check removed", once("  IF p_admin_id IS NULL OR v_role IS DISTINCT FROM 'admin' THEN\n    RETURN jsonb_build_object('ok', false, 'reason', 'not_admin');\n  END IF;\n  SELECT coalesce",
+        "  SELECT coalesce")],
+      ["the app may confirm a list", `${source}GRANT INSERT ON TABLE public.signup_bonus_bulk_confirmations TO service_role;\n`],
+      ["the confirmations not revoked from the app", once("REVOKE ALL ON TABLE public.signup_bonus_bulk_confirmations FROM PUBLIC, anon, authenticated, service_role;",
+        "REVOKE ALL ON TABLE public.signup_bonus_bulk_confirmations FROM PUBLIC, anon, authenticated;")],
+      ["the app may write the previews", `${source}GRANT UPDATE ON TABLE public.signup_bonus_bulk_previews TO service_role;\n`],
+      ["the hash helper granted", `${source}GRANT EXECUTE ON FUNCTION public.signup_bonus_list_hash(uuid[]) TO service_role;\n`],
+      ["the preview granted to authenticated", once("GRANT EXECUTE ON FUNCTION public.admin_bulk_preview(uuid, uuid[]) TO service_role;",
+        "GRANT EXECUTE ON FUNCTION public.admin_bulk_preview(uuid, uuid[]) TO service_role, authenticated;")],
+      ["the internal grant granted", `${source}GRANT EXECUTE ON FUNCTION public.admin_welcome_grant_internal(uuid, uuid, text, text, text, boolean, text, text[], text) TO service_role;\n`],
+      ["a W2a function redefined", `${source}CREATE OR REPLACE FUNCTION public.block_grant_email_outbox_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END; $$;\n`],
+      ["the core redefined", `${source}CREATE OR REPLACE FUNCTION public.signup_bonus_grant_core(p uuid) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\n`],
+      ["a table dropped", `${source}DROP TABLE IF EXISTS public.signup_bonus_bulk_confirmations;\n`],
+      ["a confirmation removed", `${source}DELETE FROM public.signup_bonus_bulk_confirmations;\n`],
+      ["a trigger disabled", `${source}ALTER TABLE public.signup_bonus_bulk_previews DISABLE TRIGGER trg_block_bulk_preview_mutation;\n`],
+      ["an exception handler", once("  -- A fixed request id per (list, account)", "  BEGIN\n    PERFORM 1;\n  EXCEPTION WHEN OTHERS THEN NULL;\n  END;\n  -- A fixed request id per (list, account)")],
+      ["a definer without search_path", once("SECURITY DEFINER\nSET search_path TO 'public', 'pg_temp'\nAS $$\nDECLARE\n  v_role text;\n  v_n integer;\n  v_id bigint;",
+        "SECURITY DEFINER\nAS $$\nDECLARE\n  v_role text;\n  v_n integer;\n  v_id bigint;")],
+      ["names missions", `${source}-- ok\nSELECT 1 FROM public.missions LIMIT 0;\n`],
+    ];
+    for (const [name, bad] of mutants) {
+      expect(bad, name).not.toBe(source);
+      expect(welcomeGrantBulkShapeErrors(bad), name).not.toEqual([]);
+      expect(violatesLaterMigrationGuard(WELCOME_GRANT_BULK, bad), name).toBe(true);
+    }
   });
   it("D-0098 still rejects another later migration even when it contains the same SQL", () => {
     const wrapper = readFileSync(path.join(MIGRATIONS, ATOMIC_MISSION_APPROVAL), "utf8");

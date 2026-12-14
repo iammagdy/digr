@@ -198,6 +198,16 @@ export async function addPointsAsAdmin(
   return { ok: false, reason, points: null, messageAr: Object.prototype.hasOwnProperty.call(ADD_AR, reason) ? ADD_AR[reason] : ADD_FAILED_AR };
 }
 
+/**
+ * W3a: the fixed code and message of one welcome-grant refusal, for the bulk report (the same rule and wording as the single grant).
+ * `known` adds the bulk-only codes; anything else becomes "other" with the generic failure text.
+ */
+export function welcomeGrantRefusal(raw: unknown, known: Record<string, string> = {}): { reason: string; messageAr: string } {
+  const all = { ...GRANT_AR, ...known };
+  const reason = fixedReason(raw, all, GRANT_GENERIC);
+  return { reason, messageAr: Object.prototype.hasOwnProperty.call(all, reason) ? all[reason] : GRANT_FAILED_AR };
+}
+
 /** HTTP status of an outcome: 403 not admin, 409 a used request id, 503 not applied, 500 a database failure, 400 any other refusal. */
 export function statusOf(outcome: AdminMoneyOutcome): number {
   if (outcome.ok) return 200;
