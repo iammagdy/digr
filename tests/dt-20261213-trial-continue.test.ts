@@ -334,6 +334,17 @@ describe("PR-C4b the customer continues a sample", () => {
     expect(await sampleContinuationStatusFor(webClient({ mission: sampleRow, rpcError: true }).client, { id: SRC, userId: USER_ID })).toBeNull();
   });
 
+  it("an add-on row is not eligible: null, no SQL call, no write, whatever else it carries [addon_row_refused]", async () => {
+    const addonRow = { id: SRC, user_id: USER_ID, status: "completed", plan: { price_pin: { kind: "sample" }, addon: { kind: "review" } } };
+    const status = { complete: true, rows: 28, remainder_points: 60, prior_rows: 12, prior_charged: 26, unit_points: 2.1, full_price_points: 86, topped_up: false };
+    for (const row of [addonRow, { ...addonRow, plan: { price_pin: { kind: "sample" } }, addon: { kind: "review" } }]) {
+      const w = webClient({ mission: row, status });
+      expect(await sampleContinuationStatusFor(w.client, { id: SRC, userId: USER_ID })).toBeNull();
+      expect(w.rpcs).toEqual([]);
+      expect(w.upserts).toEqual([]);
+    }
+  });
+
   const ctx = { params: Promise.resolve({ id: SRC }) };
   const post = (body: unknown) => missionPost(new NextRequest(`http://localhost/api/missions/${SRC}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }), ctx);
 

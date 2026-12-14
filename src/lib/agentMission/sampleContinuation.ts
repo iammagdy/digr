@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRIAL_SAMPLE_PROOF_MISSING_AR } from "../trialText";
+import { ADDON_MARKER_COLUMN, hasAddonMarker } from "./addonMarker";
 
 /**
  * DT-20261213-trial-points PR-C4b (PLAN §C3 TS, SPLIT row C4): THE CUSTOMER CONTINUES A TRIAL SAMPLE.
@@ -11,7 +12,7 @@ import { TRIAL_SAMPLE_PROOF_MISSING_AR } from "../trialText";
  * worker plans the continuation by code and the customer approves it like any card.
  *
  * `sampleContinuationStatusFor`: what the sample's card shows (C5): the SQL's `sample_continuation_status` of a completed sample of this customer. Any
- * other mission, or a read that fails: null (the answer is today's).
+ * other mission, an add-on row (the shared marker rule, money 7e: never a sample), or a read that fails: null (the answer is today's).
  */
 const MISSION_TABLE = "missions";
 const MESSAGES_TABLE = "messages";
@@ -73,8 +74,8 @@ export type SampleContinuationStatus =
 
 export async function sampleContinuationStatusFor(client: any, input: { id: string; userId: string }): Promise<SampleContinuationStatus | null> {
   try {
-    const { data: m, error } = await client.from(MISSION_TABLE).select("id,user_id,status,plan").eq("id", input.id).eq("user_id", input.userId).maybeSingle();
-    if (error || !m || m.user_id !== input.userId || m.status !== "completed" || m.plan?.price_pin?.kind !== "sample") return null;
+    const { data: m, error } = await client.from(MISSION_TABLE).select(`id,user_id,status,plan,${ADDON_MARKER_COLUMN}`).eq("id", input.id).eq("user_id", input.userId).maybeSingle();
+    if (error || !m || hasAddonMarker(m) || m.user_id !== input.userId || m.status !== "completed" || m.plan?.price_pin?.kind !== "sample") return null;
     const r = await client.rpc("sample_continuation_status", { p_source_id: input.id });
     const s = r?.error ? null : r?.data;
     if (!s || typeof s !== "object") return null;
