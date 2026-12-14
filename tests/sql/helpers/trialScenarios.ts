@@ -1372,3 +1372,261 @@ export const SAMPLE_AFTER_TOPUP: Record<string, Scenario> = {
   sampleTrialApproves, sampleAfterTopup, sampleAfterApprovedTopup, sampleAfterTopupOtherUser, sampleUnpinnedPaying, sampleContinuationPaying,
   sampleApprovedThenTopup, sampleTopupRace, sampleTopupRaceReverse, sampleTopupApplyTwice,
 };
+
+// ---------------------------------------------------------------- PR-F (D-0626): the 300 gift for NEW accounts only (PLAN-F §3 + HoCR G1-F P2-2/3/6)
+// Every scenario runs on its own copy of the template (the mutant harness), because several assert whole-table counts (P2-6).
+export const NEW_ONLY_MIGRATION = "supabase/migrations/20261214120000_signup_bonus_new_accounts_only.sql";
+const OLD = "2020-01-01T00:00:00Z";
+async function bonusOn(c: Client, cap = 100000): Promise<void> {
+  await patchLimits(c, { mode: "enforce" });
+  await c.query(`UPDATE public.settings_private SET value = 'true'::jsonb WHERE key = 'signup_bonus_enabled'`);
+  await c.query(`UPDATE public.settings_private SET value = $1::jsonb WHERE key = 'signup_bonus_daily_cap'`, [String(cap)]);
+}
+const grantRpc = (c: Client, u: string, source: string) => rpc(c, "grant_signup_bonus_atomic", u, source);
+const sweepRpc = (c: Client) => rpc(c, "signup_bonus_sweep", 200);
+/** Whole-table money and bonus state (P2-6: only on an isolated copy). */
+const bonusTables = (c: Client) => val<string>(c, `SELECT concat_ws(' ',
+  (SELECT count(*) FROM public.credit_ledger), (SELECT coalesce(sum(delta), 0) FROM public.credit_ledger),
+  (SELECT count(*) FROM public.credit_ledger_kinds), (SELECT count(*) FROM public.signup_bonus_claims),
+  (SELECT count(*) FROM public.signup_bonus_events),
+  (SELECT count(*) FROM public.signup_bonus_events WHERE alerted_at IS NULL AND reason IN ('grant_error', 'daily_cap', 'daily_cap_warn')))`);
+const eventsOf = (c: Client, u: string, reason?: string) => num(c, `SELECT count(*) FROM public.signup_bonus_events WHERE user_id = $1
+  AND ($2::text IS NULL OR reason = $2)`, [u, reason ?? null]);
+const claimsOf = (c: Client, u: string) => q<{ granted: boolean; source: string }>(c, `SELECT granted, source FROM public.signup_bonus_claims WHERE user_id = $1`, [u]);
+const fromValue = (c: Client) => val<string | null>(c, `SELECT value::text FROM public.settings_private WHERE key = 'signup_bonus_from'`);
+async function restoreFrom(c: Client, saved: string | null): Promise<void> {
+  if (saved === null) await c.query(`DELETE FROM public.settings_private WHERE key = 'signup_bonus_from'`);
+  else await c.query(`INSERT INTO public.settings_private (key, value) VALUES ('signup_bonus_from', $1::jsonb)
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value`, [saved]);
+}
+/** Drain the sweep (anything a scenario left over) so `tried` counts only what this scenario adds. */
+async function drainSweep(c: Client): Promise<void> {
+  for (let i = 0; i < 3; i += 1) if (Number((await sweepRpc(c)).tried) === 0) return;
+  throw new Error("the sweep did not drain");
+}
+
+/** The applied body is PR-F's (a migration that failed to apply is swallowed by the template build). */
+export const newOnlyLiveBody: Scenario = async ({ a }) => {
+  const grant = await val<string>(a, `SELECT prosrc FROM pg_proc WHERE oid = 'public.grant_signup_bonus_atomic(uuid,text)'::regprocedure`);
+  const sweep = await val<string>(a, `SELECT prosrc FROM pg_proc WHERE oid = 'public.signup_bonus_sweep(integer)'::regprocedure`);
+  inv("live_body", grant.includes("'old_account'") && grant.includes("'no_start_date'") && sweep.includes("AND u.created_at >= v_from"),
+    "the PR-F bodies are not the live ones");
+};
+
+/** An old free confirmed account: trigger, dashboard, verify and sweep (as a source) all answer old_account and write nothing at all. */
+export const newOnlyOldAllSources: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const o = await newUser(a, { createdAt: OLD, confirmed: false });
+  const before = await bonusTables(a);
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [o]); // the confirm trigger (source trigger)
+  for (const source of ["dashboard", "verify", "sweep"]) {
+    const r = await grantRpc(a, o, source);
+    inv("old_account", r.granted === false && r.reason === "old_account", `${source}: ${JSON.stringify(r)}`);
+  }
+  inv("old_account", (await bonusTables(a)) === before, `tables changed: ${before} -> ${await bonusTables(a)}`);
+  const s = await sweepRpc(a);
+  inv("old_account", Number(s.tried) === 0 && (await bonusTables(a)) === before, `the next sweep picked it: ${JSON.stringify(s)}`);
+  await reset(a);
+};
+
+/** Old accounts the sweep would select today (an old retry event of each kind, or confirmed after the start date) are never candidates. */
+export const newOnlyOldNotSwept: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  await drainSweep(a);
+  const confirmedNow = await newUser(a, { createdAt: OLD });
+  const seeded: string[] = [];
+  for (const reason of ["disabled", "daily_cap", "grant_error"]) {
+    const u = await newUser(a, { createdAt: OLD });
+    await a.query(`INSERT INTO public.signup_bonus_events (user_id, reason, source, detail, alerted_at) VALUES ($1, $2, 'dashboard', NULL, now())`, [u, reason]);
+    seeded.push(u);
+  }
+  const before = await bonusTables(a);
+  for (const run of [1, 2]) {
+    const s = await sweepRpc(a);
+    inv("sweep_skips_old", Number(s.tried) === 0 && Number(s.granted) === 0, `run ${run}: ${JSON.stringify(s)}`);
+  }
+  for (const u of [confirmedNow, ...seeded]) inv("sweep_skips_old", (await signupRows(a, u)) === 0 && (await claimsOf(a, u)).length === 0, `granted or claimed ${u}`);
+  inv("sweep_skips_old", (await bonusTables(a)) === before, "the sweep wrote something for an old account");
+  await reset(a);
+};
+
+/** A new confirmed account gets 300 once (as today); a second call answers already. */
+export const newOnlyNewGrant: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const n = await newUser(a, { confirmed: false });
+  await a.query(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1`, [n]);
+  const delta = await num(a, `SELECT coalesce(sum(delta), 0) FROM public.credit_ledger WHERE id = $1`, [`signup_${n}`]);
+  const kind = await val<string>(a, `SELECT kind FROM public.credit_ledger_kinds WHERE ledger_id = $1`, [`signup_${n}`]);
+  const claims = await claimsOf(a, n);
+  inv("new_grant", delta === 300 && kind === "signup_bonus" && claims.length === 1 && claims[0].granted === true && claims[0].source === "trigger",
+    `trigger grant: ${delta} ${kind} ${JSON.stringify(claims)}`);
+  const again = await grantRpc(a, n, "dashboard");
+  inv("new_grant", again.granted === false && again.already === true && (await signupRows(a, n)) === 1, `second call: ${JSON.stringify(again)}`);
+  await reset(a);
+};
+
+/** created_at = the start date is new (grant and sweep); one microsecond before is old. */
+export const newOnlyAgeBoundary: Scenario = async ({ a }) => {
+  const saved = await fromValue(a);
+  try {
+    await reset(a); // switch off while the users are created: the trigger logs 'disabled' for new ones only
+    const T = "2026-06-01T00:00:00Z";
+    await a.query(`UPDATE public.settings_private SET value = to_jsonb($1::timestamptz) WHERE key = 'signup_bonus_from'`, [T]);
+    const atT = await newUser(a, { createdAt: T });
+    const justBefore = await newUser(a, { createdAt: "2026-05-31T23:59:59.999999Z" });
+    const sweptAtT = await newUser(a, { createdAt: T });
+    await a.query(`INSERT INTO public.signup_bonus_events (user_id, reason, source, detail, alerted_at) VALUES ($1, 'daily_cap', 'dashboard', NULL, now())`, [sweptAtT]);
+    await bonusOn(a);
+    const r = await grantRpc(a, atT, "dashboard");
+    inv("age_boundary", r.granted === true && (await signupRows(a, atT)) === 1, `created at the start date: ${JSON.stringify(r)}`);
+    const before = await bonusTables(a);
+    const r2 = await grantRpc(a, justBefore, "dashboard");
+    inv("age_boundary", r2.granted === false && r2.reason === "old_account" && (await bonusTables(a)) === before, `1 µs before: ${JSON.stringify(r2)}`);
+    const s = await sweepRpc(a);
+    inv("age_boundary", (await signupRows(a, sweptAtT)) === 1 && (await signupRows(a, justBefore)) === 0, `sweep at the start date: ${JSON.stringify(s)}`);
+  } finally {
+    await restoreFrom(a, saved);
+    await reset(a);
+  }
+};
+
+/** A new paying account: paid_account, one granted=false claim, no signup row (as today). */
+export const newOnlyPaying: Scenario = async ({ a }) => {
+  await reset(a);
+  const p = await newUser(a);
+  await approvedTopup(a, p);
+  await bonusOn(a);
+  const r = await grantRpc(a, p, "dashboard");
+  const claims = await claimsOf(a, p);
+  inv("paid_account", r.granted === false && r.reason === "paid_account" && claims.length === 1 && claims[0].granted === false
+    && (await signupRows(a, p)) === 0 && (await eventsOf(a, p, "paid_account")) === 1, `${JSON.stringify(r)} ${JSON.stringify(claims)}`);
+  await reset(a);
+};
+
+/** The backfill is unchanged: the dry run counts old free + old paying and writes nothing; the real run grants the free one, seals the paying one, and is not capped or counted. */
+export const newOnlyBackfill: Scenario = async ({ a }) => {
+  await reset(a);
+  const f = await newUser(a, { createdAt: OLD });
+  const p = await newUser(a, { createdAt: OLD });
+  await approvedTopup(a, p);
+  await newUser(a); // a new account is not a backfill candidate
+  await bonusOn(a, 1);
+  const before = await bonusTables(a);
+  const dry = await rpc(a, "signup_bonus_backfill", 1000, true);
+  inv("backfill_unchanged", canon(dry) === canon({ dry_run: true, candidates: 2, paying: 1, free: 1 }) && (await bonusTables(a)) === before,
+    `dry run: ${JSON.stringify(dry)}`);
+  const real = await rpc(a, "signup_bonus_backfill", 1000, false);
+  inv("backfill_unchanged", real.granted === 1 && real.paid_account === 1 && real.other === 0 && real.skipped === 0, `real run: ${JSON.stringify(real)}`);
+  const [cf, cp] = [await claimsOf(a, f), await claimsOf(a, p)];
+  inv("backfill_unchanged", (await signupRows(a, f)) === 1 && cf.length === 1 && cf[0].granted === true && cf[0].source === "backfill"
+    && (await signupRows(a, p)) === 0 && cp.length === 1 && cp[0].granted === false && cp[0].source === "backfill", `${JSON.stringify(cf)} ${JSON.stringify(cp)}`);
+  inv("backfill_unchanged", (await num(a, `SELECT count(*) FROM public.signup_bonus_events WHERE reason IN ('daily_cap', 'daily_cap_warn')`)) === 0,
+    "the backfill was capped or counted");
+  await reset(a);
+};
+
+/** Cap 1: an old account does not use the slot; the first new grant writes ONE daily_cap_warn; the second new account gets daily_cap. */
+export const newOnlyCapWarn: Scenario = async ({ a }) => {
+  await reset(a);
+  const o = await newUser(a, { createdAt: OLD });
+  const n1 = await newUser(a);
+  const n2 = await newUser(a);
+  await bonusOn(a, 1);
+  const warns = () => q<{ detail: string }>(a, `SELECT detail FROM public.signup_bonus_events WHERE reason = 'daily_cap_warn'`);
+  inv("cap_warn", (await grantRpc(a, o, "dashboard")).reason === "old_account", "old account");
+  const r1 = await grantRpc(a, n1, "dashboard");
+  const w1 = await warns();
+  inv("cap_warn", r1.granted === true && w1.length === 1 && w1[0].detail === "1/1", `first new: ${JSON.stringify(r1)} ${JSON.stringify(w1)}`);
+  const r2 = await grantRpc(a, n2, "dashboard");
+  inv("cap_warn", r2.granted === false && r2.reason === "daily_cap" && (await eventsOf(a, n2, "daily_cap")) === 1 && (await warns()).length === 1
+    && (await signupRows(a, n2)) === 0, `second new: ${JSON.stringify(r2)}`);
+  await reset(a);
+};
+
+/** Switch OFF: an old account leaves no event (so the sweep can never pre-select it); a new one still logs 'disabled' (the retry design). */
+export const newOnlyOldSwitchOff: Scenario = async ({ a }) => {
+  await reset(a);
+  const o = await newUser(a, { createdAt: OLD });
+  const n = await newUser(a);
+  const r = await grantRpc(a, o, "dashboard");
+  inv("old_no_event_off", r.reason === "old_account" && (await eventsOf(a, o)) === 0, `old: ${JSON.stringify(r)}, events ${await eventsOf(a, o)}`);
+  const r2 = await grantRpc(a, n, "dashboard");
+  inv("old_no_event_off", r2.reason === "disabled" && (await eventsOf(a, n, "disabled")) === 1, `new: ${JSON.stringify(r2)}`);
+  await reset(a);
+};
+
+/** No start date: fail closed for every non-backfill source, ONE alerted grant_error per user per day. JSON null and a deleted row apart (P2-2). */
+export const newOnlyFromNull: Scenario = async ({ a }) => {
+  const saved = await fromValue(a);
+  try {
+    for (const state of ["json_null", "row_deleted"] as const) {
+      await reset(a);
+      const n = await newUser(a);
+      if (state === "json_null") await a.query(`UPDATE public.settings_private SET value = 'null'::jsonb WHERE key = 'signup_bonus_from'`);
+      else await a.query(`DELETE FROM public.settings_private WHERE key = 'signup_bonus_from'`);
+      await bonusOn(a);
+      for (const i of [1, 2]) {
+        const r = await grantRpc(a, n, "dashboard");
+        inv("from_null_closed", r.granted === false && r.reason === "grant_error", `${state} call ${i}: ${JSON.stringify(r)}`);
+      }
+      const ev = await q<{ detail: string }>(a, `SELECT detail FROM public.signup_bonus_events WHERE user_id = $1 AND reason = 'grant_error'`, [n]);
+      inv("from_null_closed", ev.length === 1 && ev[0].detail === "no_start_date" && (await signupRows(a, n)) === 0 && (await claimsOf(a, n)).length === 0,
+        `${state}: ${JSON.stringify(ev)}`);
+      const s = await sweepRpc(a);
+      inv("from_null_closed", Number(s.tried) === 0, `${state} sweep: ${JSON.stringify(s)}`);
+      const b = await rpc(a, "signup_bonus_backfill", 1000, false);
+      inv("from_null_closed", b.error === "no_start_date", `${state} backfill: ${JSON.stringify(b)}`);
+      await restoreFrom(a, saved);
+    }
+  } finally {
+    await restoreFrom(a, saved);
+    await reset(a);
+  }
+};
+
+/** created_at NULL (not possible in Supabase auth; the column has a default) fails closed as old. */
+export const newOnlyCreatedNull: Scenario = async ({ a }) => {
+  await reset(a);
+  const u = randomUUID();
+  await a.query(`INSERT INTO auth.users (id, email, email_confirmed_at, created_at) VALUES ($1, $2, now(), NULL)`, [u, `n${hex(10)}@example.com`]);
+  await bonusOn(a);
+  const r = await grantRpc(a, u, "dashboard");
+  inv("created_null_closed", r.granted === false && r.reason === "old_account" && (await signupRows(a, u)) === 0, JSON.stringify(r));
+  await reset(a);
+};
+
+/** P2-3: a guest created before the start date that converts later keeps its creation time: old_account. A guest created after it converts and gets 300. */
+export const newOnlyGuestConverted: Scenario = async ({ a }) => {
+  await reset(a);
+  await bonusOn(a);
+  const oldGuest = await newUser(a, { createdAt: OLD, confirmed: false, email: `guest_${hex(32)}@diger.tech` });
+  const newGuest = await newUser(a, { confirmed: false, email: `guest_${hex(32)}@diger.tech` });
+  for (const g of [oldGuest, newGuest]) {
+    await a.query(`UPDATE auth.users SET email = $2, email_confirmed_at = now() WHERE id = $1`, [g, `c${hex(10)}@example.com`]);
+  }
+  const r = await grantRpc(a, oldGuest, "dashboard");
+  inv("guest_creation_time", r.reason === "old_account" && (await signupRows(a, oldGuest)) === 0 && (await eventsOf(a, oldGuest)) === 0
+    && (await claimsOf(a, oldGuest)).length === 0, `old guest: ${JSON.stringify(r)}`);
+  inv("guest_creation_time", (await signupRows(a, newGuest)) === 1, "a guest created after the start date gets the gift on conversion");
+  await reset(a);
+};
+
+/** The merge re-applies the file after the CTO's manual apply: both bodies and their grants stay the same. */
+export const newOnlyApplyTwice: Scenario = async ({ a }) => {
+  const state = () => val<string>(a, `SELECT string_agg(md5(p.prosrc) || ' ' || has_function_privilege('anon', p.oid, 'EXECUTE') || ' '
+    || has_function_privilege('authenticated', p.oid, 'EXECUTE') || ' ' || has_function_privilege('service_role', p.oid, 'EXECUTE')
+    || ' ' || p.prosecdef, ' | ' ORDER BY p.proname) FROM pg_proc p
+    WHERE p.oid IN ('public.grant_signup_bonus_atomic(uuid,text)'::regprocedure, 'public.signup_bonus_sweep(integer)'::regprocedure)`);
+  const before = await state();
+  await a.query(readFileSync(path.join(ROOT, NEW_ONLY_MIGRATION), "utf8"));
+  const after = await state();
+  inv("idempotent", before === after && /^\S+ false false true true \| \S+ false false true true$/.test(after), `before ${before}, after ${after}`);
+};
+
+export const NEW_ONLY: Record<string, Scenario> = {
+  newOnlyLiveBody, newOnlyOldAllSources, newOnlyOldNotSwept, newOnlyNewGrant, newOnlyAgeBoundary, newOnlyPaying, newOnlyBackfill,
+  newOnlyCapWarn, newOnlyOldSwitchOff, newOnlyFromNull, newOnlyCreatedNull, newOnlyGuestConverted, newOnlyApplyTwice,
+};
