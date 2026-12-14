@@ -408,7 +408,20 @@ export interface PricedPlan {
    * priorDelivery.ts PRIOR_DELIVERY_PATH), how many missions and items. Execution refuses to run a plan whose snapshot cannot be loaded with this digest. Internal; the card shows only its sentence. Absent: nothing excluded.
    */
   prior_delivery?: import("./priorDelivery").PlanPriorDelivery;
+  /** DT-20261213-trial-points C2: the price the server pinned (a trial sample, or the continuation of one). Written by code only; `repriceStoredPlan` prices a pinned plan by it. Absent: priced as before. */
+  price_pin?: PricePin;
+  /** DT-20261213-trial-points C1: the continuation marker `continue_sample_atomic` wrote (SQL); a plan update may never change it (trigger). Absent: not a continuation. */
+  sampleContinuation?: SampleContinuationMarker;
 }
+
+/** DT-20261213-trial-points C2 (PLAN §C2): the full card's rows F, its price P and its unit u, fixed when the trial sample was offered. */
+export interface SamplePin { kind: "sample"; full_rows: number; full_price_points: number; unit_points: number }
+/** The fields of the SQL continuation marker (20261213120000_trial_sample.sql, `continue_sample_atomic`). */
+export interface SampleContinuationMarker { of: string; rows: number; unit_points: number; full_price_points: number; prior_rows: number; prior_charged: number; remainder_points: number; proof_sha: string }
+/** The continuation's pin: the marker's own fields (C4 copies them byte for byte). */
+export type ContinuationPin = { kind: "continuation" } & SampleContinuationMarker;
+export type PricePin = SamplePin | ContinuationPin;
+export type SampleSkipReason = "sample_shape_unsupported" | "sample_too_small" | "sample_pin_invalid";
 
 export interface CompiledMark {
   by: "compiler";
@@ -1439,6 +1452,49 @@ export function fixedCountBasket(plan: Pick<PricedPlan, "stages" | "quantity" | 
   if (child && (child.parent_key !== root.key || !Number.isSafeInteger(child.per_parent_rows) || !child.per_parent_rows
     || child.per_parent_rows < 1 || child.planned_rows !== root.planned_rows * child.per_parent_rows)) return null;
   return child ? { root, child } : { root };
+}
+
+/**
+ * DT-20261213-trial-points C2 (PLAN §C1, D-0603(6)): the ONE shape a trial sample is offered on: a fixed-count basket whose root has NO child, one stage, priced as one basket under the one rule
+ * (no items, so no stage weights), no estimated stage (no stage units), not per post (a compiled plan has no basket). Everything else: no sample.
+ */
+export function sampleShapeOf(plan: PricedPlan): { ok: true; root: PricedStage } | { ok: false; reason: "sample_shape_unsupported" } {
+  const basket = fixedCountBasket(plan);
+  if (!basket || basket.child || plan.stages.length !== 1 || plan.price.rule !== 2 || (plan.price.items?.length ?? 0) > 0
+    || plan.stages.some((s) => s.estimated || s.parent_key !== null)) return { ok: false, reason: "sample_shape_unsupported" };
+  return { ok: true, root: basket.root };
+}
+
+/** The plan without its price pin (the plan the pin was cut from, or the one a customer edit starts from). */
+export function stripPin(plan: PricedPlan): PricedPlan {
+  if (!("price_pin" in plan)) return plan;
+  const { price_pin: _pin, ...rest } = plan;
+  return rest;
+}
+
+const pinInt = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= min && v <= max;
+/** a unit of at most six decimals, > 0 (the SQL's `^[0-9]{1,9}(\.[0-9]{1,6})?$`) */
+const pinUnit = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1e9 && Math.abs(Math.round(v * 1e6) - v * 1e6) < 1e-6;
+
+/** A sample pin with the SQL's own shape (sample_terms), else null. */
+export function samplePinOf(pin: unknown): SamplePin | null {
+  if (!pin || typeof pin !== "object") return null;
+  const p = pin as Record<string, unknown>;
+  if (p.kind !== "sample" || !pinInt(p.full_rows, 1, 99_999) || !pinInt(p.full_price_points, 0, 999_999_999) || !pinUnit(p.unit_points)) return null;
+  return { kind: "sample", full_rows: p.full_rows, full_price_points: p.full_price_points, unit_points: p.unit_points };
+}
+
+const MARKER_FIELDS = ["of", "rows", "unit_points", "full_price_points", "prior_rows", "prior_charged", "remainder_points", "proof_sha"] as const;
+
+/** A continuation pin whose every marker field equals the plan's own `sampleContinuation` marker, else null. */
+export function continuationPinOf(plan: Pick<PricedPlan, "price_pin" | "sampleContinuation">): ContinuationPin | null {
+  const pin = plan.price_pin as Record<string, unknown> | undefined;
+  const marker = plan.sampleContinuation as Record<string, unknown> | undefined;
+  if (!pin || pin.kind !== "continuation" || !marker || typeof marker !== "object") return null;
+  if (MARKER_FIELDS.some((k) => pin[k] !== marker[k])) return null;
+  if (typeof pin.of !== "string" || pin.of === "" || typeof pin.proof_sha !== "string" || !/^[0-9a-f]{64}$/.test(pin.proof_sha) || !pinInt(pin.rows, 1, AGENT_MAX_DELIVERED_ROWS)
+    || !pinUnit(pin.unit_points) || !pinInt(pin.remainder_points, 0, 999_999_999)) return null;
+  return pin as unknown as ContinuationPin;
 }
 
 export function targetStageKey(plan: Pick<PricedPlan, "stages" | "quantity">): string | null {

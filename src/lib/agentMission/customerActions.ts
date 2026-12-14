@@ -15,10 +15,11 @@ import { modelPlanningForTests } from "./testSeam";
 import { customerMissionView, type EventForCustomer, type MissionRowForCustomer, type QueueInfo } from "./customerView";
 import { latestBeat, workerAlive } from "./heartbeat";
 import { userWillBeEmailed } from "./emailEligibility";
-import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, type PricedPlan, type PricedStage } from "./plan";
+import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, stripPin, type PricedPlan, type PricedStage } from "./plan";
 import { applyPlanEdits, paidSourcesPreview } from "./planEdit";
 import { resealCapabilitySelection } from "./capabilities/selection";
-import { affordableVersionOf, publicPlanOf } from "./overLimit";
+import { affordableVersionOf, publicPlanOf, sampleVersionOf, type SampleOffer } from "./overLimit";
+import { readTrialStanding, type TrialStanding } from "../server/spendGate/trialGate";
 import { missionDownloadName } from "./fileNames";
 import { listOpenMissions, openLimitMessageAr, type OpenMissionView } from "./openMissions";
 import { excelFromCsv } from "../server/excelFromCsv";
@@ -140,7 +141,7 @@ export type CustomerAffordability = {
   availablePoints: number | null;
   reservePoints: number | null;
   limitedBy: "wallet" | "cap" | null;
-  offer?: OfferSelection & { maxChargePoints: number; countAr: string };
+  offer?: OfferSelection & { maxChargePoints: number; countAr: string; /** DT-20261213-trial-points C2: a trial sample (the full card's rows and price P, and «up to» the rest); absent on every other offer. */ sample?: SampleOffer };
   /** DT-20261212 PR-3: the stored plan has a definite-zero stage (storedPlanReplanReason); the card shows the re-plan line, no price, no hold, no approve. */
   zeroMatch?: true;
 };
@@ -259,6 +260,30 @@ function checkedPrice(plan: PricedPlan) {
   }
 }
 
+/**
+ * DT-20261213-trial-points C2 (gaps 1 and 2): the sample is offered ONLY to a trial account whose limits are in enforce. Not a trial, a standing that cannot be read (blocked, an error, no answer):
+ * today's offer, unchanged (never a sample by mistake). Shadow: today's offer, and a sample that would have been offered is logged. Enforce on a shape with no sample: no smaller offer (top up), one log.
+ */
+async function trialSampleOf(client: any, userId: string, plan: PricedPlan, limit: number): Promise<{ kind: "today" } | { kind: "skip" } | { kind: "sample"; version: Extract<ReturnType<typeof sampleVersionOf>, { ok: true }>["version"] }> {
+  let standing: TrialStanding;
+  try {
+    standing = await readTrialStanding(client, { user_id: userId });
+  } catch {
+    return { kind: "today" };
+  }
+  if (standing.trial !== true) return { kind: "today" };
+  const sample = sampleVersionOf(plan, limit);
+  if (standing.mode !== "enforce") {
+    if (sample.ok) console.info(JSON.stringify({ tag: "trial.sample_would_offer", count: sample.version.count, full_rows: sample.version.sample.fullRows }));
+    return { kind: "today" };
+  }
+  if (!sample.ok) {
+    console.info(JSON.stringify({ tag: "trial.sample_skip", reason: sample.reason }));
+    return { kind: "skip" };
+  }
+  return { kind: "sample", version: sample.version };
+}
+
 async function affordabilityOf(client: any, userId: string, plan: PricedPlan): Promise<{
   view: CustomerAffordability;
   candidate?: PricedPlan;
@@ -281,9 +306,16 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan): P
 
   const limitedBy = wallet.wholePoints < capPoints && price.reservePoints > wallet.wholePoints ? "wallet" : "cap";
   const root = fits && plan.hold_cap_preview ? fixedCountBasket(plan)?.root : undefined;
+  // C2 gap 4: a sample continuation is never offered a smaller card (its count and its hold are the remainder the SQL fixed). The trial standing is read only where a sample can help: the WALLET
+  // limits the plan (a sample is sized to a trial wallet, far below the job cap), the full card itself fits the job cap (what the sample leads to can be held after a top-up) and the card may be held
+  // at all (a split card never is); every other view is today's, with no read
+  const sampleCanHelp = limitedBy === "wallet" && !price.overCap && price.reservePoints <= capPoints && !isSplitBasket(plan.stages);
+  const trial = root || plan.sampleContinuation !== undefined || !sampleCanHelp ? null : await trialSampleOf(client, userId, plan, limit);
+  if (trial?.kind === "skip") return { view: { ...info, limitedBy, mode: "top_up" }, limit };
   const candidate = root
     ? { kind: "count" as const, count: root.planned_rows, plan, countAr: countAr(root.planned_rows, itemNounOf(root.title_ar)) }
-    : affordableVersionOf(plan, limit);
+    : trial?.kind === "sample" ? trial.version
+    : plan.sampleContinuation !== undefined ? null : affordableVersionOf(plan, limit);
   if (!candidate) {
     const fitsCap = (!price.overCap && price.reservePoints <= capPoints) || Boolean(affordableVersionOf(plan, capPoints));
     const canTopUp = limitedBy === "wallet" && fitsCap;
@@ -293,7 +325,8 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan): P
     view: {
       ...info, limitedBy, mode: "offer",
       offer: { kind: candidate.kind, count: candidate.count, countAr: candidate.countAr,
-        reservePoints: candidate.plan.price.reservePoints, maxChargePoints: candidate.plan.price.maxChargePoints },
+        reservePoints: candidate.plan.price.reservePoints, maxChargePoints: candidate.plan.price.maxChargePoints,
+        ...(trial?.kind === "sample" ? { sample: trial.version.sample } : {}) },
     },
     candidate: candidate.plan,
     limit,
@@ -467,10 +500,13 @@ export async function editPlanForCustomer(client: any, input: { id: string; user
   if (!mission || mission.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
   if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
+  // C2 gap 4: a sample continuation's plan is fixed by the SQL marker (the trigger refuses any change): refused before anything is written
+  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, APPROVE_MESSAGES.plan_changed);
   const version = approvalVersionOf(mission);
   if (input.requireApprovalVersion && !matchesApprovalVersion(input.approvalVersion, version)) return staleApproval();
   const plan = mission.plan as PricedPlan;
-  const prepared = await preparePlanEdit(client, input.id, plan, input.edits);
+  // C2: any customer edit drops the sample pin (only the server's `smaller` writes one): the edited card is priced as today
+  const prepared = await preparePlanEdit(client, input.id, stripPin(plan), input.edits);
   if (!prepared.ok) return prepared;
   const { edited } = prepared;
   const upd = await saveReadyPlan(client, mission, edited);
@@ -502,7 +538,8 @@ export async function previewPlanEditForCustomer(client: any, input: { id: strin
   if (!mission || mission.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
   if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
-  const prepared = await preparePlanEdit(client, input.id, mission.plan as PricedPlan, input.edits);
+  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, APPROVE_MESSAGES.plan_changed);
+  const prepared = await preparePlanEdit(client, input.id, stripPin(mission.plan as PricedPlan), input.edits);
   if (!prepared.ok) return prepared;
   const { edited } = prepared;
   const { view } = await affordabilityOf(client, input.userId, edited);
@@ -565,6 +602,8 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   if (!mission || mission.user_id !== input.userId) return bad(404, "المهمة غير موجودة.");
   if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
+  // C2 gap 4: refused before any read of the wallet and any write
+  if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, APPROVE_MESSAGES.plan_changed);
   if (!matchesApprovalVersion(input.approvalVersion, approvalVersionOf(mission))) return staleApproval();
   const { view, candidate, limit } = await affordabilityOf(client, input.userId, mission.plan);
   if (!candidate || !view.offer || limit == null) {

@@ -184,6 +184,10 @@ describe("DT-20261206-unified-llm-cap: C14 and C20 (approval)", () => {
     const w = approvalWorld({ balance: 1, usageUsd: 20, capUsd: 20 });
     const v = await versionOf(w.client);
     w.reads.length = 0;
+    // DT-20261213 PR-C2: the VIEW of a wallet-limited card reads the trial standing (read-only; this world has no such rpc, so it is
+    // "blocked" and the card is today's). That read is the view's, not the approval's: the approval below must still call nothing
+    expect(w.money.calls.map((c: { name: string }) => c.name)).toEqual(["trial_account"]);
+    w.money.calls.length = 0;
 
     const r: any = await approveForCustomer(w.client, {
       id: "msn_app01",
