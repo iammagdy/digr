@@ -123,12 +123,20 @@ export async function middleware(request: NextRequest) {
   return supabaseResponse;
 }
 
+// DT-20261214-vercel-cpu (C): the matcher itself skips every path that the function above already answers with a bare NextResponse.next (no invocation at all, not an early return):
+//   1. the public pages and status endpoints of src/lib/publicPaths.ts (PUBLIC_EXACT / PUBLIC_PREFIX; the lists are repeated here because Next needs a STATIC matcher: tests/dt-20261214-vercel-cpu-middleware.test.ts pins them against isPublicPath);
+//   2. /office and /models (static files of public/office, also listed in publicPaths.ts);
+//   3. an /api call that carries `Authorization: Bearer ...` (the second entry only matches when that header is MISSING).
+// Everything else runs it exactly as before: /dashboard/*, /admin/*, every other page, every /api call without a bearer token (cookie sessions, cron and worker calls keep the session refresh and their own secret checks in their routes).
+// The static-assets part of the third source (_next, favicon, the file extensions) is the old rule, unchanged; samples/ is the whole public sample-spreadsheet folder (isPublicPath already answered it); the dots of robots\.txt and sitemap\.xml are escaped so the matcher equals the exact list.
 export const config = {
   matcher: [
     "/dashboard/:path*",
     "/admin/:path*",
-    // VERCEL ACTIVE CPU: static files in public/ (icons, fonts, the web manifest) never run the middleware; they need no session. Spreadsheets skip it ONLY
-    // under the public /samples/ folder: any other path ending in .xlsx (a download route, now or later) still runs it.
-    "/((?!_next/static|_next/image|favicon.ico|samples/[^/]+\\.xlsx$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|woff|woff2|webmanifest)$).*)",
+    "/((?!api/|_next/static|_next/image|favicon.ico|samples/|office(?:/|$)|models/|legal/|for/|brand/|services(?:/|$)|join(?:/|$)|pricing$|calculator$|contact$|help$|robots\\.txt$|sitemap\\.xml$|$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|woff|woff2|webmanifest)$).*)",
+    {
+      source: "/api/((?!busy-status$|driver-status$|csp-report$|llm-enabled$|analytics/collect$|calculator/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|woff|woff2|webmanifest)$).*)",
+      missing: [{ type: "header", key: "authorization", value: "Bearer .+" }],
+    },
   ],
 };
