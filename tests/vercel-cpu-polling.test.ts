@@ -159,22 +159,24 @@ describe("the middleware matcher (compiled by Next itself: getMiddlewareMatchers
   });
 
   it("2. every other path ending in .xlsx still runs it: API download routes (today's and any future one), nested or look-alike sample paths", () => {
-    for (const p of ["/api/jobs/abc/download.xlsx", "/api/missions/m1/file.xlsx", "/api/admin/export.xlsx", "/api/samples/x.xlsx", "/report.xlsx", "/samples/nested/x.xlsx", "/xsamples/x.xlsx", "/files/samples/x.xlsx"]) expect(runs(p), p).toBe(true);
+    for (const p of ["/api/jobs/abc/download.xlsx", "/api/missions/m1/file.xlsx", "/api/admin/export.xlsx", "/api/samples/x.xlsx", "/report.xlsx", "/xsamples/x.xlsx", "/files/samples/x.xlsx"]) expect(runs(p), p).toBe(true);
   });
 
   it("3. admin and dashboard protection is unchanged: every /admin and /dashboard path runs it, whatever its ending", () => {
     for (const p of ["/admin", "/admin/agent", "/admin/export", "/admin/x.xlsx", "/admin/logo.png", "/dashboard", "/dashboard/chat", "/dashboard/requests", "/dashboard/x.xlsx", "/dashboard/a.svg"]) expect(runs(p), p).toBe(true);
-    // and every page and API path still runs it (session refresh)
-    for (const p of ["/", "/login", "/api/requests", "/api/missions/x", "/api/chat", "/robots.txt", "/sitemap.xml", "/legal/terms"]) expect(runs(p), p).toBe(true);
+    // and every non-public page and API path still runs it (session refresh); the public ones skip it since DT-20261214-vercel-cpu (C): tests/dt-20261214-vercel-cpu-middleware.test.ts
+    for (const p of ["/login", "/register", "/verify", "/api/requests", "/api/missions/x", "/api/chat"]) expect(runs(p), p).toBe(true);
+    for (const p of ["/", "/robots.txt", "/sitemap.xml", "/legal/terms"]) expect(runs(p), p).toBe(false);
   });
 
   it("4. static assets still skip it where intended", () => {
     for (const p of ["/favicon.ico", "/favicon-32x32.png", "/site.webmanifest", "/fonts/x.woff2", "/fonts/x.woff", "/x.ttf", "/brand/diger-mark.svg", "/og-image.png", "/instapay-qr.jpeg", "/_next/static/chunks/a.js", "/_next/image"]) expect(runs(p), p).toBe(false);
   });
 
-  it("the source keeps the spreadsheet exception to /samples/ only (no global .xlsx in the extension list)", () => {
+  it("the source keeps the spreadsheet exception to /samples/ only (no global .xlsx in the extension list); since DT-20261214-vercel-cpu the whole public /samples/ folder skips (isPublicPath already returned next for it)", () => {
     const src = readFileSync("src/middleware.ts", "utf8");
-    expect(src).toContain("samples/[^/]+\\\\.xlsx$");
+    expect(src).toContain("favicon.ico|samples/|office");
+    expect(runs("/samples/nested/x.xlsx")).toBe(false);
     expect(src).not.toMatch(/\|xlsx\)\$/);
   });
 });
