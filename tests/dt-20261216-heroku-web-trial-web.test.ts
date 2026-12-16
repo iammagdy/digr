@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { layoutStandalone, missingBuildEnv, REQUIRED_BUILD_ENV } from "../heroku/build-web.mjs";
+import { buildNodeOptions, layoutStandalone, main, missingBuildEnv, REQUIRED_BUILD_ENV } from "../heroku/build-web.mjs";
 
 /**
  * DT-20261216-heroku-web-trial, C4 / case 3 (wrapper part) and the build helpers. The wrapper is started as a real process with PORT only, in front of a FAKE standalone server
@@ -91,6 +91,39 @@ describe("heroku/web.mjs in front of a fake standalone server (real process, rea
 });
 
 describe("heroku/build-web.mjs helpers", () => {
+  it("buildNodeOptions drops every old-space flag and asks for 6144 MB", () => {
+    // no value at all
+    expect(buildNodeOptions(undefined)).toBe("--max-old-space-size=6144");
+    expect(buildNodeOptions("")).toBe("--max-old-space-size=6144");
+    // the buildpack default (lib/environment.sh:41 sets 2560 during the build)
+    expect(buildNodeOptions("--max_old_space_size=2560")).toBe("--max-old-space-size=6144");
+    // the hyphen spelling, with = and with a space before the number
+    expect(buildNodeOptions("--max-old-space-size=2560")).toBe("--max-old-space-size=6144");
+    expect(buildNodeOptions("--max-old-space-size 2560")).toBe("--max-old-space-size=6144");
+    expect(buildNodeOptions("--max_old_space_size 2560")).toBe("--max-old-space-size=6144");
+    // every other flag is kept, in order, and the new one is appended
+    expect(buildNodeOptions("--no-warnings --max-old-space-size=2560 --max_old_space_size=1024 --trace-warnings")).toBe("--no-warnings --trace-warnings --max-old-space-size=6144");
+  });
+  it("the build spawn gets the new NODE_OPTIONS, and the caller's env object is not changed", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "dt-npm-")); dirs.push(dir);
+    const record = path.join(dir, "node-options.txt");
+    writeFileSync(path.join(dir, "npm"), `#!/bin/sh\nprintf '%s' "$NODE_OPTIONS" > "${record}"\nexit 0\n`, { mode: 0o755 });
+    const root = path.join(dir, "root");
+    require("node:fs").mkdirSync(root, { recursive: true });
+    const env = {
+      PATH: `${dir}:${process.env.PATH ?? ""}`,
+      NODE_OPTIONS: "--max_old_space_size=2560",
+      NEXT_PUBLIC_SUPABASE_URL: "x",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "x",
+      NEXT_PUBLIC_SITE_URL: "x",
+    } as unknown as NodeJS.ProcessEnv;
+    main(root, env);
+    expect(readFileSync(record, "utf8")).toBe("--max-old-space-size=6144");
+    // the caller's object is untouched
+    expect(env.NODE_OPTIONS).toBe("--max_old_space_size=2560");
+    // and the process environment is untouched
+    expect(process.env.NODE_OPTIONS).not.toBe("--max-old-space-size=6144");
+  });
   it("names the config the browser bundle bakes in, never a value", () => {
     expect(missingBuildEnv({})).toEqual(expect.arrayContaining(["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SITE_URL"]));
     const ok = { NEXT_PUBLIC_SUPABASE_URL: "x", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "x", NEXT_PUBLIC_SITE_URL: "x" };

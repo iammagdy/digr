@@ -38,13 +38,31 @@ export function layoutStandalone(root) {
   return { standaloneBytes: dirBytes(standalone) };
 }
 
+/** The Heroku Node buildpack sets NODE_OPTIONS=--max_old_space_size=2560 during the build (lib/environment.sh:41) and the type check needs more (measured 3.85 GB for the largest process), so every old-space flag is dropped and 6144 MB is used. */
+export function buildNodeOptions(current) {
+  const raw = typeof current === "string" ? current.trim() : "";
+  const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
+  const kept = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (/^--max[-_]old[-_]space[-_]size(=\d+)?$/i.test(token)) {
+      // the space form (--max-old-space-size 2560) carries its number in the next token
+      if (!token.includes("=") && /^\d+$/.test(tokens[i + 1] ?? "")) i++;
+      continue;
+    }
+    kept.push(token);
+  }
+  kept.push("--max-old-space-size=6144");
+  return kept.join(" ");
+}
+
 export function main(root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), env = process.env) {
   const missing = missingBuildEnv(env);
   if (missing.length) {
     console.error(`heroku web build: set these config vars BEFORE the first build (they are baked into the browser bundle): ${missing.join(", ")}`);
     return 1;
   }
-  const build = spawnSync("npm", ["run", "build"], { cwd: root, stdio: "inherit", env });
+  const build = spawnSync("npm", ["run", "build"], { cwd: root, stdio: "inherit", env: { ...env, NODE_OPTIONS: buildNodeOptions(env.NODE_OPTIONS) } });
   if (build.status !== 0) {
     console.error(`heroku web build: "npm run build" failed (exit ${build.status ?? "signal " + build.signal})`);
     return 1;
