@@ -23,7 +23,46 @@ export type PlatformEmailTemplateId =
   | "job-done"
   | "refund"
   | "job-update"
-  | "admin-topup-alert";
+  | "admin-topup-alert"
+  // The grant e-mails (DT-20261214-welcome-grant-admin W4b). Transactional: not behind the news preferences.
+  | "grant-welcome-gift"
+  | "grant-personal";
+
+/**
+ * The WORDS of the two grant e-mails, apart from the layout: a final text from the owner replaces a string here and touches no HTML.
+ *  - `grant-personal` is the APPROVED copy (draft B, Megz D-0645): use it byte for byte.
+ *  - `grant-welcome-gift` is draft (A): NOT approved. grant_emails_mode stays `test_only` until it is.
+ * `bodyOne` has two forms: with a name, and without one (a greeting that is only «أهلًا،», never an empty name). NO expiry wording anywhere (a test greps both).
+ */
+export const COPY = {
+  "grant-personal": {
+    subject: `حبيت تجرّبها بنفسك — {{ .Points }} نقطة في حسابك`,
+    preheader: `رسالة من مجدي مؤسس ديجر: أضفنا {{ .Points }} نقطة إلى رصيدك لتجربة المنصة.`,
+    chip: `هدية من مؤسس ديجر`,
+    heading: `حبيت تجرّبها بنفسك`,
+    bodyOneNamed: `أهلًا {{ .Name }}، لاحظت أنك سجّلت في ديجر من قبل، وحبيت أتيح لك تجربة المنصة بنفسك بدون أي التزام.`,
+    bodyOneNoName: `أهلًا، لاحظت أنك سجّلت في ديجر من قبل، وحبيت أتيح لك تجربة المنصة بنفسك بدون أي التزام.`,
+    bodyTwo: `أضفت لك {{ .Points }} نقطة في رصيدك لتجرب بها أول طلب وتشوف جودة النتائج على أرض الواقع، ويسعدني سماع رأيك في أي وقت.`,
+    factPoints: `النقاط المضافة:`,
+    factBalance: `رصيدك الحالي:`,
+    cta: `ابدأ أول طلبك الآن`,
+    signature: `مع خالص الشكر، مجدي — مؤسس ديجر`,
+  },
+  "grant-welcome-gift": {
+    subject: `هدية ترحيب ليك: {{ .Points }} نقطة في حسابك على ديجر`,
+    preheaderNamed: `أهلًا {{ .Name }}، أضفنا {{ .Points }} نقطة إلى رصيدك لتجربة أول طلب.`,
+    preheaderNoName: `أهلًا، أضفنا {{ .Points }} نقطة إلى رصيدك لتجربة أول طلب.`,
+    chip: `هدية ترحيب`,
+    heading: `هدية ترحيب ليك في ديجر`,
+    bodyOneNamed: `أهلًا {{ .Name }}، يسعدنا انضمامك إلى ديجر. أضفنا {{ .Points }} نقطة إلى رصيدك لتبدأ تجربتك فورًا وتستكشف المنصة عمليًا.`,
+    bodyOneNoName: `أهلًا، يسعدنا انضمامك إلى ديجر. أضفنا {{ .Points }} نقطة إلى رصيدك لتبدأ تجربتك فورًا وتستكشف المنصة عمليًا.`,
+    bodyTwo: `يمكنك استخدام هذه النقاط في تجهيز أول طلب لك والحصول على نتائج جاهزة للتنزيل مباشرة.`,
+    factPoints: `النقاط المضافة:`,
+    factBalance: `رصيدك الحالي:`,
+    cta: `ابدأ أول طلبك الآن`,
+    signature: `مجدي — مؤسس ديجر`,
+  },
+} as const;
 
 export const PLATFORM_EMAIL_SUBJECTS: Record<PlatformEmailTemplateId, string> = {
   "welcome": `أهلًا {{ .Name }}، حسابك على ديجر جاهز`,
@@ -36,6 +75,8 @@ export const PLATFORM_EMAIL_SUBJECTS: Record<PlatformEmailTemplateId, string> = 
   "job-update": `{{ .Subject }}`,
   // The owner's alert for a new top-up request (sent by the app to the address in ADMIN_ALERT_EMAIL).
   "admin-topup-alert": `طلب شحن جديد: {{ .Points }} نقطة`,
+  "grant-welcome-gift": COPY["grant-welcome-gift"].subject,
+  "grant-personal": COPY["grant-personal"].subject,
 };
 
 /* ───────────── the base layout ───────────── */
@@ -61,8 +102,8 @@ const TONES: Record<Tone, [string, string]> = {
 
 interface Fact { label: string; value: string; ltr?: boolean }
 interface LayoutOptions {
-  /** `customer`: the preferences footer. `admin`: the admin footer only. */
-  audience: "customer" | "admin";
+  /** `customer`: the preferences footer. `admin`: the admin footer only. `personal`: a letter from a person (the grant e-mails): the platform line ONLY, no preferences line. */
+  audience: "customer" | "admin" | "personal";
   /** The hidden line a mail list shows next to the subject. */
   preheader: string;
   chip?: { text: string; tone: Tone };
@@ -75,6 +116,8 @@ interface LayoutOptions {
   facts?: Fact[];
   /** The ONE primary button. */
   button?: { href: string; label: string };
+  /** A signed closing line under the button (a personal letter). */
+  signature?: string;
   /** A small note under the button (may hold a link). */
   note?: string;
 }
@@ -101,12 +144,17 @@ function layout(id: PlatformEmailTemplateId, o: LayoutOptions): string {
   const button = o.button
     ? `<table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" align="right" style="margin:8px 0 22px"><tr><td dir="rtl" bgcolor="${BRAND}" style="background:${BRAND};border-radius:999px;mso-padding-alt:14px 30px"><a href="${o.button.href}" target="_blank" style="display:block;padding:14px 30px;font-family:${FONT};font-size:15px;line-height:20px;font-weight:700;color:#FAF8F4;text-decoration:none;border-radius:999px">${o.button.label}</a></td></tr></table><div style="clear:both;line-height:0;font-size:0">&nbsp;</div>`
     : "";
+  const signature = o.signature
+    ? `<p dir="rtl" style="margin:0 0 18px;font-family:${FONT};font-size:15px;line-height:26px;mso-line-height-rule:exactly;color:${BODY};text-align:right">${o.signature}</p>`
+    : "";
   const note = o.note
     ? `<p dir="rtl" style="margin:0;font-family:${FONT};font-size:12px;line-height:20px;color:${SUBTLE};text-align:right">${o.note}</p>`
     : "";
   const platformLine = `ديجر (Diger) — مصادر متاحة جاهزة للتحليل · القاهرة، مصر · <a href="mailto:support@diger.tech" style="color:${SUBTLE};text-decoration:underline">support@diger.tech</a>`;
   const footer = o.audience === "admin"
     ? `تنبيه داخلي للإدارة: يصل هذا البريد عند وصول كل طلب شحن جديد.<br>\n${platformLine}`
+    : o.audience === "personal"
+    ? platformLine
     : `تصلك هذه الرسالة لأنك فعّلت إشعارات البريد. <a href="{{ .SiteURL }}/dashboard/settings" style="color:${SUBTLE};text-decoration:underline">غيّر تفضيلاتك</a>.<br>\n${platformLine}`;
 
   return `<!DOCTYPE html>
@@ -131,7 +179,7 @@ function layout(id: PlatformEmailTemplateId, o: LayoutOptions): string {
 <table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;direction:rtl">
 <tr><td dir="rtl" align="right" style="padding:0 6px 18px;text-align:right"><table role="presentation" dir="rtl" align="right" cellpadding="0" cellspacing="0" border="0"><tr><td dir="rtl" bgcolor="#FFFFFF" style="background:#FFFFFF;border:1px solid ${LINE};border-radius:14px;padding:0"><a href="{{ .SiteURL }}" style="text-decoration:none"><img src="{{ .SiteURL }}/email/digr-wordmark.png" width="104" alt="Diger ديجر" style="display:block;width:104px;height:auto;padding:8px 14px;background:#FFFFFF;border-radius:13px;border:0;outline:none;text-decoration:none;font-family:${FONT};font-size:20px;font-weight:700;color:${BRAND}"></a></td></tr></table></td></tr>
 <tr><td class="card" dir="rtl" align="right" bgcolor="${CARD_BG}" style="background:${CARD_BG};border:1px solid ${LINE};border-radius:20px;padding:36px 32px;text-align:right">
-${chip}<h1 class="h1" dir="rtl" style="margin:0 0 14px;font-family:${FONT};font-size:26px;line-height:36px;mso-line-height-rule:exactly;font-weight:700;color:${INK};text-align:right">${o.heading}</h1>${paragraphs}${reason}${facts}${button}${note}
+${chip}<h1 class="h1" dir="rtl" style="margin:0 0 14px;font-family:${FONT};font-size:26px;line-height:36px;mso-line-height-rule:exactly;font-weight:700;color:${INK};text-align:right">${o.heading}</h1>${paragraphs}${reason}${facts}${button}${signature}${note}
 </td></tr>
 <tr><td dir="rtl" align="right" style="padding:20px 8px 0;text-align:right;font-family:${FONT};font-size:12px;line-height:20px;color:${SUBTLE}">
 ${footer}
@@ -145,6 +193,26 @@ ${footer}
 }
 
 /* ───────────── the templates ───────────── */
+
+/** The grant e-mails, one layout for both. `named` picks the greeting: with the name, or the plain «أهلًا،». */
+function grantEmail(id: "grant-personal" | "grant-welcome-gift", named: boolean): string {
+  const c = COPY[id];
+  const preheader = "preheader" in c ? c.preheader : named ? c.preheaderNamed : c.preheaderNoName;
+  return layout(id, {
+    // the personal letter has the platform line ONLY (Megz's edit 1); the welcome gift keeps the customer footer of draft (A) (UI-SPEC 4.1)
+    audience: id === "grant-personal" ? "personal" : "customer",
+    preheader,
+    chip: { text: c.chip, tone: "ok" },
+    heading: c.heading,
+    paragraphs: [named ? c.bodyOneNamed : c.bodyOneNoName, c.bodyTwo],
+    facts: [
+      { label: c.factPoints, value: "{{ .Points }} نقطة" },
+      { label: c.factBalance, value: "{{ .Balance }} نقطة" },
+    ],
+    button: { href: "{{ .SiteURL }}/dashboard", label: c.cta },
+    signature: c.signature,
+  });
+}
 
 const PLATFORM_EMAIL_TEMPLATES: Record<PlatformEmailTemplateId, string> = {
   "welcome": layout("welcome", {
@@ -252,6 +320,22 @@ const PLATFORM_EMAIL_TEMPLATES: Record<PlatformEmailTemplateId, string> = {
     ],
     button: { href: "{{ .AdminURL }}", label: "افتح صفحة الاعتماد" },
   }),
+  "grant-welcome-gift": grantEmail("grant-welcome-gift", true),
+  "grant-personal": grantEmail("grant-personal", true),
+};
+
+/** The same two e-mails for a user with no known name: the greeting is «أهلًا،» (never an empty name). Chosen by renderEmailTemplate when {{ .Name }} is blank. */
+const NO_NAME_TEMPLATES: Partial<Record<PlatformEmailTemplateId, string>> = {
+  "grant-welcome-gift": grantEmail("grant-welcome-gift", false),
+  "grant-personal": grantEmail("grant-personal", false),
+};
+
+/**
+ * A template that is NOT sent from the platform's default sender (`Diger <noreply@diger.tech>`): the personal letter comes from, and is answered at, the founder's address.
+ * Plain address on purpose (no Arabic display name: the header encoding of a non-ASCII name is not proven on the provider).
+ */
+export const PLATFORM_EMAIL_SENDERS: Partial<Record<PlatformEmailTemplateId, { from: string; replyTo: string }>> = {
+  "grant-personal": { from: "magdy@diger.tech", replyTo: "magdy@diger.tech" },
 };
 
 const TOKEN_RE = /\{\{\s*\.([A-Za-z]+)\s*\}\}/g;
@@ -307,7 +391,8 @@ export function renderEmailTemplate(
   if (id === "job-update" && !(all.Preheader ?? "").trim()) all.Preheader = all.Heading ?? "";
   const subject = PLATFORM_EMAIL_SUBJECTS[id].replace(TOKEN_RE, (_, name) => all[name] ?? "");
   // a paragraph whose token is empty (the app sends no DetailTwo when there is nothing to add) is not drawn as an empty gap
-  const html = PLATFORM_EMAIL_TEMPLATES[id].replace(TOKEN_RE, (_, name) => escapeHtml(all[name] ?? "")).replace(/<p\b[^>]*>\s*<\/p>/g, "");
+  const source = (all.Name ?? "").trim() === "" ? NO_NAME_TEMPLATES[id] ?? PLATFORM_EMAIL_TEMPLATES[id] : PLATFORM_EMAIL_TEMPLATES[id];
+  const html = source.replace(TOKEN_RE, (_, name) => escapeHtml(all[name] ?? "")).replace(/<p\b[^>]*>\s*<\/p>/g, "");
   return { subject, html };
 }
 

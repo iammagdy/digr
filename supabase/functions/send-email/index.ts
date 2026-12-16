@@ -25,12 +25,14 @@
  *                               welcome-only path (welcomeTrigger.ts) that looks the user up itself and sends the welcome to that confirmed
  *                               user once. It can do nothing else and never reaches the service-role path. Missing/empty = that path says 401.
  *
- * Sender is fixed: Diger <noreply@diger.tech> (domain verified on Resend).
+ * Sender is fixed: Diger <noreply@diger.tech> (domain verified on Resend), except a template that has its own entry in PLATFORM_EMAIL_SENDERS
+ * (templates.ts): the personal grant letter, sent from and answered at the founder's address.
  * Templates are verbatim (see templates.ts). Values are HTML-escaped by the
  * renderer; the subject is plain text.
  */
 
 import {
+  PLATFORM_EMAIL_SENDERS,
   type PlatformEmailTemplateId,
   renderEmailTemplate,
 } from "./templates.ts";
@@ -50,6 +52,8 @@ const TEMPLATE_IDS: readonly PlatformEmailTemplateId[] = [
   "refund",
   "job-update",
   "admin-topup-alert",
+  "grant-welcome-gift",
+  "grant-personal",
 ];
 
 export type SendEmailRequest = {
@@ -62,11 +66,14 @@ export type SendEmailRequest = {
 /** Build the Resend API payload for a template. Pure — no network, no secrets. */
 export function buildResendPayload(req: SendEmailRequest) {
   const { subject, html } = renderEmailTemplate(req.template, req.vars ?? {});
+  // a template with its own sender (the personal grant letter) is sent from, and answered at, that address; every other template keeps the fixed sender
+  const sender = PLATFORM_EMAIL_SENDERS[req.template];
   return {
-    from: FROM,
+    from: sender?.from ?? FROM,
     to: [req.to],
     subject,
     html,
+    ...(sender ? { reply_to: sender.replyTo } : {}),
   };
 }
 
