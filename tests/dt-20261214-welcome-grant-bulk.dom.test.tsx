@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * DT-20261214-welcome-grant-admin / W3b: the bulk grant dialog in a REAL DOM (clicks, effects, timers, unmount and remount). The sibling `dt-20261214-welcome-grant-bulk.test.tsx` runs in node and covers the pure logic.
@@ -25,6 +25,12 @@ const U2 = "22222222-2222-4222-8222-222222222222";
 const U3 = "33333333-3333-4333-8333-333333333333";
 const EXPIRES = "2026-12-15T10:10:00.000Z";
 const T0 = Date.parse("2026-12-15T10:00:00.000Z");
+/**
+ * The clock is PINNED for this file (G1-W4b P1-B). The preview expiry above is a fixed moment, and the screen under test reads the real clock: after 2026-12-15 10:10Z the grant counted as expired, the run never happened and this file failed on every later day.
+ * Only Date is faked (the timers stay real, so the real DOM and the timers under test behave as they do in production); the clock is restored after every test.
+ */
+const FIXTURE_NOW = new Date(T0);
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(FIXTURE_NOW); });
 let root: Root | undefined; let host: HTMLElement | undefined;
 
 const memStore = (): PendingStore & { map: Map<string, PendingAttempt> } => {
@@ -48,7 +54,7 @@ const setVal = async (el: Element, v: string) => {
 const click = async (el: Element | undefined) => { await act(async () => { (el as HTMLElement).click(); await Promise.resolve(); }); };
 const mount = async (node: any) => { host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); await act(async () => { root!.render(node); await Promise.resolve(); }); await flush(); };
 const unmount = async () => { await act(async () => { root?.unmount(); }); host?.remove(); root = undefined; host = undefined; document.body.innerHTML = ""; };
-afterEach(async () => { await unmount(); vi.restoreAllMocks(); api.adminFetch.mockReset(); shell.toast.mockReset(); try { sessionStorage.clear(); } catch { /* none */ } });
+afterEach(async () => { await unmount(); vi.useRealTimers(); vi.restoreAllMocks(); api.adminFetch.mockReset(); shell.toast.mockReset(); try { sessionStorage.clear(); } catch { /* none */ } });
 
 const ROWS = [{ id: U1, email: "a***@gmail.com" }, { id: U2, email: "b***@yahoo.com" }, { id: U3, email: "c***@mail.com" }];
 const load = (rows: any[] = ROWS, total = rows.length) => vi.fn(async (_url: string) => ({ rows, total }));
