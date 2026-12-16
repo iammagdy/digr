@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { createServerSideClient } from "@/lib/supabase/server";
+import { publicOrigin, safeNextPath } from "@/lib/server/authCallbackTarget";
 
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url);
+  const { searchParams } = new URL(request.url);
+  const origin = publicOrigin(request.url);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/dashboard/chat";
+  const next = safeNextPath(searchParams.get("next"), origin);
 
   if (code) {
     const supabase = await createServerSideClient();

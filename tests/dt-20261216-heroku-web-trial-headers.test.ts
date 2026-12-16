@@ -113,9 +113,9 @@ describe("case 6: forwarded address and platform headers", () => {
     const h = routerHeaders("198.51.100.7", { "x-forwarded-proto": "javascript, https", "x-forwarded-port": "80; evil" });
     sanitizeIncomingHeaders(h);
     expect(h["x-forwarded-proto"]).toBe("https");
-    expect(h["x-forwarded-port"]).toBeUndefined();
+    expect(h["x-forwarded-port"]).toBe("443"); // W1 (D-0644): the app always sees https on 443
     const g = routerHeaders("198.51.100.7", { "x-forwarded-proto": "gopher" }); sanitizeIncomingHeaders(g);
-    expect(g["x-forwarded-proto"]).toBeUndefined();
+    expect(g["x-forwarded-proto"]).toBe("https");
   });
   it("a missing or malformed Host is answered 400 and never reaches Next; a herokuapp host gets x-robots-tag noindex", () => {
     for (const host of [undefined, "", "evil.example/path", "a b", "ev\til.example", "https://x"]) {
@@ -132,8 +132,11 @@ describe("case 6: forwarded address and platform headers", () => {
     expect(reached).toBe(true);
     expect(res2.h["x-robots-tag"]).toBe("noindex, nofollow");
     const res3: any = { setHeader(k: string, v: string) { (this.h ??= {})[k] = v; } };
-    guardListener(() => undefined)({ headers: routerHeaders("198.51.100.7", { host: "www.example.com" }) }, res3);
-    expect(res3.h).toBeUndefined();
+    const res4: any = { setHeader(k: string, v: string) { (this.h ??= {})[k] = v; }, end() { /* 400 */ } };
+    guardListener(() => undefined)({ headers: routerHeaders("198.51.100.7", { host: "diger.tech" }) }, res3);
+    expect(res3.h).toBeUndefined(); // an allowed, non-herokuapp host: no noindex
+    guardListener(() => undefined)({ headers: routerHeaders("198.51.100.7", { host: "www.example.com" }) }, res4);
+    expect(res4.statusCode).toBe(400); // not in the allow-list (W1 P1-2)
   });
   it("the drop list is exactly what the code review found (a rename in Next or in the app must be reviewed here)", () => {
     expect([...DROP_EXACT].sort()).toEqual(["forwarded", "next-resume", "x-action-forwarded", "x-forwarded-server", "x-invocation-id", "x-matched-path", "x-next-resume-state-length", "x-nextjs-data", "x-nextjs-rewritten-path", "x-original-url", "x-real-ip", "x-rewrite-url"]);

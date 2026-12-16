@@ -231,7 +231,7 @@ describe("chat reply start limit (RESPONSE_START_LIMIT_MS)", () => {
   describe("the helper on its own", () => {
     it("a work promise that never settles ends at the hold cap with the ordinary Arabic failure JSON, never a hung connection", async () => {
       const res = await (async () => {
-        const p = withResponseStartKeepAlive(() => new Promise<Response>(() => undefined), { limitMs: 1000, intervalMs: 500, holdCapMs: 5000 });
+        const p = withResponseStartKeepAlive((ka) => { ka.cookie(null); return new Promise<Response>(() => undefined); }, { limitMs: 1000, intervalMs: 500, holdCapMs: 5000 });
         await vi.advanceTimersByTimeAsync(1000);
         return p;
       })();
@@ -242,11 +242,11 @@ describe("chat reply start limit (RESPONSE_START_LIMIT_MS)", () => {
     });
     it("run is called exactly once on both paths", async () => {
       let n = 0;
-      const early = withResponseStartKeepAlive(async () => { n += 1; return new Response("{}"); }, { limitMs: 1000 });
+      const early = withResponseStartKeepAlive(async (ka) => { ka.cookie(null); n += 1; return new Response("{}"); }, { limitMs: 1000 });
       await early;
       expect(n).toBe(1);
       let m = 0;
-      const lateP = withResponseStartKeepAlive(async () => { m += 1; await new Promise((r) => setTimeout(r, 3000)); return new Response("{}"); }, { limitMs: 1000 });
+      const lateP = withResponseStartKeepAlive(async (ka) => { ka.cookie(null); m += 1; await new Promise((r) => setTimeout(r, 3000)); return new Response("{}"); }, { limitMs: 1000 });
       await vi.advanceTimersByTimeAsync(4000);
       await lateP;
       expect(m).toBe(1);
@@ -267,7 +267,7 @@ describe("chat reply start limit (RESPONSE_START_LIMIT_MS)", () => {
     const FILE = "src/lib/server/chatKeepAlive.ts";
     const exercise = async (mod: any, ms: number, interval = 10_000) => {
       let n = 0;
-      const p = mod.withResponseStartKeepAlive(async () => { n += 1; await new Promise((r) => setTimeout(r, ms)); return new Response(JSON.stringify({ success: true }), { status: 200 }); }, { limitMs: 2000, intervalMs: interval, holdCapMs: 90_000 });
+      const p = mod.withResponseStartKeepAlive(async (ka: any) => { ka.cookie(null); n += 1; await new Promise((r) => setTimeout(r, ms)); return new Response(JSON.stringify({ success: true }), { status: 200 }); }, { limitMs: 2000, intervalMs: interval, holdCapMs: 90_000 });
       let res: Response | undefined; p.then((r: Response) => { res = r; });
       await vi.advanceTimersByTimeAsync(2500);
       const arrivedBeforeWork = !!res;
@@ -283,11 +283,11 @@ describe("chat reply start limit (RESPONSE_START_LIMIT_MS)", () => {
       expect(r.arrivedBeforeWork).toBe(true); expect(r.n).toBe(1); expect(r.text.trim()).toBe('{"success":true}');
     });
     it("mutant: the work is started twice (a second model run) -> caught", async () => {
-      const { module } = await loadMutant(FILE, [{ from: "const work = run({ cookie: (change) => { cookie = change; } });", to: "run({ cookie: () => undefined }); const work = run({ cookie: (change) => { cookie = change; } });" }]);
+      const { module } = await loadMutant(FILE, [{ from: "work = run({", to: "run({ cookie: () => true }); work = run({" }]);
       expect((await exercise(module, 40_000)).n).toBe(2);
     });
     it("mutant: no early answer (the timer never wins) -> caught", async () => {
-      const { module } = await loadMutant(FILE, [{ from: "const timer = setTimeout(() => { late = true; resolve(streamLate()); }, limitMs);", to: "const timer = setTimeout(() => { late = true; resolve(streamLate()); }, limitMs + 10_000_000);" }]);
+      const { module } = await loadMutant(FILE, [{ from: "timer = setTimeout(() => { late = true; answered = true; resolve(streamLate()); }, waitMs);", to: "timer = setTimeout(() => { late = true; answered = true; resolve(streamLate()); }, waitMs + 10_000_000);" }]);
       expect((await exercise(module, 40_000)).arrivedBeforeWork).toBe(false);
     });
     it("mutant: the body is not forwarded (empty body) -> caught", async () => {
@@ -302,7 +302,7 @@ describe("chat reply start limit (RESPONSE_START_LIMIT_MS)", () => {
       expect(r.text.length - r.text.trim().length).toBeLessThan(4);
     });
     it("mutant (route): the guest cookie is not handed to the helper -> the held answer has no cookie, caught by the cookie test", async () => {
-      const { module } = await loadMutant<{ POST: typeof POST }>("src/app/api/chat/route.ts", [{ from: "keepAlive.cookie(newGuestCookieToSet ? { set: newGuestCookieToSet } : !isGuest && guestSessionCookie ? { clear: true } : null);", to: "" }]);
+      const { module } = await loadMutant<{ POST: typeof POST }>("src/app/api/chat/route.ts", [{ from: "keepAlive.cookie(newGuestCookieToSet ? { set: newGuestCookieToSet } : !isGuest && guestSessionCookie ? { clear: true } : null)", to: "keepAlive.cookie(null)" }]);
       const r = await run({ ms: 30_000, guest: true, post: module.POST });
       expect(r.res.headers.get("set-cookie")).toBeNull(); // the real route sends it (test "the guest cookie sent with the early headers ...")
       expect(r.res.status).toBe(200);

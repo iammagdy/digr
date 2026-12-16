@@ -265,7 +265,10 @@ async function handleChatPost(req: NextRequest, keepAlive: ChatKeepAlive) {
     const authMs = Date.now() - tAuthStart;
     timing.authMs = authMs;
     // DT-20261216-heroku-web-trial: what the final answer will do to the guest cookie, known now, so a held answer can send it with its early headers
-    keepAlive.cookie(newGuestCookieToSet ? { set: newGuestCookieToSet } : !isGuest && guestSessionCookie ? { clear: true } : null);
+    // false = sign-in took so long that the caller was already answered with a 503: stop here, before any work or charge for this request
+    if (!keepAlive.cookie(newGuestCookieToSet ? { set: newGuestCookieToSet } : !isGuest && guestSessionCookie ? { clear: true } : null)) {
+      return new NextResponse(null, { status: 503 });
+    }
 
     // Research is blocked until the email is verified (for logged in accounts)
     if (!isGuest && !emailVerified) {
