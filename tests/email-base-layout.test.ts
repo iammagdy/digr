@@ -6,7 +6,9 @@ import { TOPUP_REVIEW_DEFAULT_AR } from "../src/lib/topupConfig";
 const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const IDS = Object.keys(PLATFORM_EMAIL_SUBJECTS) as PlatformEmailTemplateId[];
 const ADMIN: PlatformEmailTemplateId[] = ["admin-topup-alert"];
-const CUSTOMER = IDS.filter((id) => !ADMIN.includes(id));
+/** A letter from a person: the platform line ONLY in the footer, no preferences line (DT-20261214 W4b, Megz's edit 1). */
+const PERSONAL: PlatformEmailTemplateId[] = ["grant-personal"];
+const CUSTOMER = IDS.filter((id) => !ADMIN.includes(id) && !PERSONAL.includes(id));
 
 /** The variables each template reads, pinned: the deployed app sends exactly these names (new ones may only be added as optional; none renamed). */
 const CONTRACT: Record<PlatformEmailTemplateId, string[]> = {
@@ -20,6 +22,9 @@ const CONTRACT: Record<PlatformEmailTemplateId, string[]> = {
   // (Preheader added: the line a mail list shows next to the subject; optional, a caller that sends none gets its heading) 
   "job-update": ["Name", "Subject", "Preheader", "Heading", "Lead", "DetailOne", "DetailTwo", "ButtonLabel", "JobURL", "SiteURL"].sort(),
   "admin-topup-alert": ["AdminURL", "AmountEgp", "CustomerEmail", "CustomerName", "Points", "RequestTime", "SiteURL"],
+  // the grant e-mails (the named variant is the one read; the no-name variant only drops the name)
+  "grant-welcome-gift": ["Balance", "Name", "Points", "SiteURL"],
+  "grant-personal": ["Balance", "Name", "Points", "SiteURL"],
 };
 
 /** Realistic values, all in Arabic-Indic digits: what the app sends. */
@@ -36,8 +41,8 @@ const lum = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h
 const contrast = (a: string, b: string) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
 
 describe("one base layout for every template", () => {
-  it("there are eight templates and every one has a subject", () => {
-    expect(IDS.sort()).toEqual(["admin-topup-alert", "job-done", "job-update", "refund", "topup-approved", "topup-received", "topup-rejected", "welcome"]);
+  it("there are ten templates and every one has a subject", () => {
+    expect(IDS.sort()).toEqual(["admin-topup-alert", "grant-personal", "grant-welcome-gift", "job-done", "job-update", "refund", "topup-approved", "topup-received", "topup-rejected", "welcome"]);
     for (const id of IDS) expect(PLATFORM_EMAIL_SUBJECTS[id], id).toMatch(/\S/);
   });
 
@@ -107,6 +112,17 @@ describe("footers by audience", () => {
     expect(text).toContain("ديجر (Diger) — مصادر متاحة جاهزة للتحليل · القاهرة، مصر");
     expect(text).toContain("support@diger.tech");
     expect(text).not.toContain("تنبيه داخلي للإدارة");
+  });
+  it.each(PERSONAL)("%s (personal letter): the platform line and the support address ONLY: no preferences line, no settings link, no admin line", (id) => {
+    const { html } = render(id);
+    const text = visibleText(html);
+    expect(text).not.toContain("تصلك هذه الرسالة لأنك فعّلت إشعارات البريد");
+    expect(text).not.toContain("غيّر تفضيلاتك");
+    expect(text).not.toContain("تفضيلات");
+    expect(html).not.toContain("/dashboard/settings");
+    expect(text).not.toContain("تنبيه داخلي للإدارة");
+    expect(text).toContain("ديجر (Diger) — مصادر متاحة جاهزة للتحليل · القاهرة، مصر");
+    expect(text).toContain("support@diger.tech");
   });
   it.each(ADMIN)("%s (admin): the admin footer ONLY, with the support address and the platform line", (id) => {
     const { html } = render(id);
@@ -202,7 +218,7 @@ describe("the inventory: every sender in the app uses a template that exists, fo
   const walk = (dir: string) => { for (const name of readdirSync(new URL(`../${dir}`, import.meta.url))) { const rel = `${dir}/${name}`; (statSync(new URL(`../${rel}`, import.meta.url)).isDirectory() ? walk : (r: string) => /\.tsx?$/.test(r) && files.push(r))(rel); } };
   walk("src/app"); walk("src/lib");
 
-  it("each literal template key sent by the app is one of the eight, and the admin alert is the only admin one", () => {
+  it("each literal template key sent by the app is one of the ten, and the admin alert is the only admin one", () => {
     const used = new Set<string>();
     for (const file of files) for (const match of src(file).matchAll(/sendPlatformEmail\(\s*"([a-z-]+)"/g)) used.add(match[1]);
     expect([...used].sort()).toEqual(["job-done", "job-update", "refund", "topup-approved", "topup-received", "topup-rejected"]);
