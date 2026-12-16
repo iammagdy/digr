@@ -111,12 +111,19 @@ describe("no expiry wording in either e-mail (Megz's edit 4)", () => {
 
 describe("the sender of each template", () => {
   it("only grant-personal has its own sender: From and Reply-To are the founder's address", () => {
-    expect(PLATFORM_EMAIL_SENDERS).toEqual({ "grant-personal": { from: "magdy@diger.tech", replyTo: "magdy@diger.tech" } });
+    expect(PLATFORM_EMAIL_SENDERS).toEqual({ "grant-personal": { from: "مجدي من ديجر <magdy@diger.tech>", replyTo: "magdy@diger.tech" } });
+  });
+  it("the Arabic display name carries the plain address inside <> and nothing else", () => {
+    const from = PLATFORM_EMAIL_SENDERS["grant-personal"]!.from;
+    const match = from.match(/^(.*) <(.+)>$/);
+    expect(match, from).not.toBeNull();
+    expect(match![2], from).toBe("magdy@diger.tech");
+    expect(match![1], from).toBe("مجدي من ديجر");
   });
   it("buildResendPayload: personal → from + reply_to the founder; the gift and every older template → Diger <noreply@diger.tech>, NO reply_to", async () => {
     const { buildResendPayload } = await loadEdge();
     const personal = buildResendPayload({ template: "grant-personal", to: ADDRESS, vars: sample });
-    expect(personal.from).toBe("magdy@diger.tech");
+    expect(personal.from).toBe("مجدي من ديجر <magdy@diger.tech>");
     expect(personal.reply_to).toBe("magdy@diger.tech");
     for (const template of ["grant-welcome-gift", "welcome", "topup-approved", "refund", "job-update"] as const) {
       const payload = buildResendPayload({ template, to: ADDRESS, vars: sample });
@@ -144,7 +151,7 @@ describe("the Edge Function accepts both templates (the whole request, a fake pr
     expect(body).toEqual({ ok: true, id: "re_fake_1" });
     expect(sent).toHaveLength(1);
     expect(JSON.stringify(sent[0].headers)).toContain("grant-ref1-0");
-    expect(sent[0].body.from).toBe(id === "grant-personal" ? "magdy@diger.tech" : "Diger <noreply@diger.tech>");
+    expect(sent[0].body.from).toBe(id === "grant-personal" ? "مجدي من ديجر <magdy@diger.tech>" : "Diger <noreply@diger.tech>");
     expect(sent[0].body.reply_to).toBe(id === "grant-personal" ? "magdy@diger.tech" : undefined);
   });
   it("an unknown template is still refused", async () => {

@@ -335,7 +335,7 @@ const NO_NAME_TEMPLATES: Partial<Record<PlatformEmailTemplateId, string>> = {
  * Plain address on purpose (no Arabic display name: the header encoding of a non-ASCII name is not proven on the provider).
  */
 export const PLATFORM_EMAIL_SENDERS: Partial<Record<PlatformEmailTemplateId, { from: string; replyTo: string }>> = {
-  "grant-personal": { from: "magdy@diger.tech", replyTo: "magdy@diger.tech" },
+  "grant-personal": { from: "مجدي من ديجر <magdy@diger.tech>", replyTo: "magdy@diger.tech" },
 };
 
 const TOKEN_RE = /\{\{\s*\.([A-Za-z]+)\s*\}\}/g;
