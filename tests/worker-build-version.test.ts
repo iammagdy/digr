@@ -33,9 +33,14 @@ describe("workerVersion", () => {
 
 describe("agent/write-build-info.mjs (run by heroku-postbuild)", () => {
   const run = (env: Record<string, string>) => spawnSync(process.execPath, [path.join(ROOT, "agent", "write-build-info.mjs")], { env: { PATH: process.env.PATH ?? "", ...env } as unknown as NodeJS.ProcessEnv, encoding: "utf8" });
-  it("heroku-postbuild runs it after the worker typecheck", () => {
+  /**
+   * DT-20261216-heroku-web-trial: the worker build command itself never changes, only its order and its words.
+   * The command is kept here as a constant, so the test still fails if the worker command or its order changes.
+   */
+  const WORKER_BUILD_COMMAND = "npm ci --prefix agent --no-audit --no-fund && tsc -p agent/tsconfig.json && node agent/write-build-info.mjs";
+  it("heroku-postbuild runs it after the worker typecheck (or builds the web app when the app kind is web)", () => {
     const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
-    expect(pkg.scripts["heroku-postbuild"]).toBe("npm ci --prefix agent --no-audit --no-fund && tsc -p agent/tsconfig.json && node agent/write-build-info.mjs");
+    expect(pkg.scripts["heroku-postbuild"]).toBe(`if [ "$HEROKU_APP_KIND" = "web" ]; then node heroku/build-web.mjs; else ${WORKER_BUILD_COMMAND}; fi`);
   });
   it("writes the build commit, which the worker then reports; never fails the build", () => {
     const had = existsSync(BUILD_INFO_FILE);

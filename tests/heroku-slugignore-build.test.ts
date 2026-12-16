@@ -85,7 +85,10 @@ describe(".slugignore never removes what the Heroku build or worker needs", () =
   const entry = (workerLine.match(/(\S+\.ts)\s*$/) ?? [])[1];
 
   it("the simulated pruning reproduces the 12 Nov failure (the old path is removed, the new one kept)", () => {
-    expect(removedBySlugignore("scripts/write-build-info.mjs")).toBe("/scripts/");
+    // the 12 Nov rule set, injected (the real .slugignore no longer lists /scripts/: the website build needs it, see DT-20261216-heroku-web-trial)
+    const nov12: Rule[] = [{ name: "scripts", anchored: true, source: "/scripts/" }, { name: "tests", anchored: true, source: "/tests/" }];
+    expect(removedBySlugignore("scripts/write-build-info.mjs", nov12)).toBe("/scripts/");
+    expect(removedBySlugignore("agent/write-build-info.mjs", nov12)).toBeNull();
     expect(removedBySlugignore("agent/write-build-info.mjs")).toBeNull();
     // the matcher's stricter reading: an UNANCHORED rule reaches nested directories of the same name
     const unanchored: Rule[] = [{ name: "scripts", anchored: false, source: "scripts/" }, { name: "supabase", anchored: false, source: "supabase/" }];
@@ -103,7 +106,8 @@ describe(".slugignore never removes what the Heroku build or worker needs", () =
 
   it("every path heroku-postbuild runs exists in the repository and survives .slugignore", () => {
     const paths = postbuildPaths(pkg.scripts["heroku-postbuild"]);
-    expect(paths).toEqual(["agent/write-build-info.mjs", "agent/tsconfig.json", "agent/package.json"]);
+    // the worker branch (agent/...) and, since DT-20261216-heroku-web-trial, the website branch (HEROKU_APP_KIND=web: heroku/build-web.mjs)
+    expect(paths).toEqual(["heroku/build-web.mjs", "agent/write-build-info.mjs", "agent/tsconfig.json", "agent/package.json"]);
     for (const p of paths) {
       expect(existsSync(path.join(ROOT, p)), `${p} exists`).toBe(true);
       expect(removedBySlugignore(p), `${p} is removed by .slugignore before the build`).toBeNull();
@@ -119,6 +123,22 @@ describe(".slugignore never removes what the Heroku build or worker needs", () =
     expect(removed).toEqual([]);
     expect(removedBySlugignore("agent/prompts/system.md")).toBeNull();
     expect(existsSync(path.join(ROOT, "agent/prompts/system.md"))).toBe(true);
+  });
+
+  it("DT-20261216-heroku-web-trial: everything the WEBSITE build reads survives .slugignore (public/, scripts/ for the secrets check, supabase/ for the email templates, tests/ for the type check, heroku/, src/)", () => {
+    const web = readFileSync(path.join(ROOT, "heroku/build-web.mjs"), "utf8");
+    // what the build reads, named one by one (each was found by a failing pruned build or by reading the code)
+    for (const p of [
+      "public/", "scripts/check-client-bundle-secrets.ts", "supabase/functions/send-email/templates.ts", "tests/helpers/memoryDb.ts", "evals/customer-journey/runner.ts",
+      "heroku/build-web.mjs", "heroku/web.mjs", "heroku/requestHeaders.mjs", "next.config.mjs", "tsconfig.json", "src/app/api/admin/email-check/route.ts", "package-lock.json",
+    ]) {
+      expect(existsSync(path.join(ROOT, p)) || existsSync(path.join(ROOT, p.replace(/\.ts$/, ".tsx"))), `${p} exists`).toBe(true);
+      expect(removedBySlugignore(p), `${p} is removed by .slugignore before the build`).toBeNull();
+    }
+    expect(web).toContain('["run", "build"]'); // the website build is `npm run build` ...
+    expect(pkg.scripts.build).toContain("scripts/check-client-bundle-secrets.ts"); // ... which runs the secrets check from scripts/
+    // the pruned paths are exactly these (anything added here must be proved unneeded by a pruned build)
+    expect(slugignoreRules().map((r) => r.source)).toEqual(["/docs/"]);
   });
 
   it("the build-info script is on no path a .slugignore rule names", () => {
