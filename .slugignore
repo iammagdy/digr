@@ -1,9 +1,10 @@
-# Heroku builds the agent worker (agent/) from this repository. The website's static assets, tests, docs, SQL and scripts are not needed by the worker dyno.
+# Heroku builds the agent worker (agent/) from this repository. The docs are not needed by the worker dyno.
+# DT-20261216-heroku-web-trial: /public/, /scripts/, /supabase/ and /tests/ are NOT listed any more. Heroku removes the paths below BEFORE the build, and the website build needs them:
+# heroku/build-web.mjs copies public/ into the standalone server and runs scripts/check-client-bundle-secrets.ts; "next build" compiles
+# src/app/api/admin/email-check/route.ts, which imports supabase/functions/send-email/templates; and its type check covers every **/*.ts in tsconfig.json
+# (evals/customer-journey/runner.ts imports tests/helpers/memoryDb). Measured by a pruned build (tests/, docs/, supabase/ removed): it fails on the first, then on the third.
+# Cost for the worker: about 59 MB more slug (tests 40, public 16, scripts 2, supabase 1).
 # (No *.md rule: agent/prompts/system.md is the agent's system prompt and must stay in the slug.)
 # Every rule starts with "/" (root only): unanchored, gitignore-like rules can match a directory of the same name at any depth (src/lib/supabase/,
 # agent/scripts/). tests/heroku-slugignore-build.test.ts refuses an unanchored rule.
-/public/
-/tests/
 /docs/
-/supabase/
-/scripts/

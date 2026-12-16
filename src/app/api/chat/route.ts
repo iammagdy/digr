@@ -26,6 +26,7 @@ import { AGENT_SERVES_CHAT } from "../../../lib/agentMission/constants";
 import { resolveTrustedEmailVerified } from "../../../lib/server/trustedEmailVerification";
 import { isDisposableGuestAccount, ownGuestAccountId } from "../../../lib/server/guestIdentity";
 import { withPaidCaller } from "../../../lib/server/spendGate/paidCaller";
+import { withResponseStartKeepAlive, type ChatKeepAlive } from "../../../lib/server/chatKeepAlive";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -63,7 +64,7 @@ function logChatTurnTotal(line: { requestId: string; ok: boolean; status: number
   } catch { /* a log line never changes the answer */ }
 }
 
-export async function POST(req: NextRequest) {
+async function handleChatPost(req: NextRequest, keepAlive: ChatKeepAlive) {
   const requestId = `req_${crypto.randomUUID()}`;
   const startedAt = Date.now();
   const timing: { authMs?: number; rateLimitMs?: number; handlerStartedAt?: number } = {};
@@ -263,6 +264,8 @@ export async function POST(req: NextRequest) {
 
     const authMs = Date.now() - tAuthStart;
     timing.authMs = authMs;
+    // DT-20261216-heroku-web-trial: what the final answer will do to the guest cookie, known now, so a held answer can send it with its early headers
+    keepAlive.cookie(newGuestCookieToSet ? { set: newGuestCookieToSet } : !isGuest && guestSessionCookie ? { clear: true } : null);
 
     // Research is blocked until the email is verified (for logged in accounts)
     if (!isGuest && !emailVerified) {
@@ -602,3 +605,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
+/** With RESPONSE_START_LIMIT_MS unset (every environment but the Heroku trial) this is exactly handleChatPost: see lib/server/chatKeepAlive.ts. */
+export function POST(req: NextRequest) {
+  return withResponseStartKeepAlive((keepAlive) => handleChatPost(req, keepAlive));
+}
