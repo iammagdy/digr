@@ -64,7 +64,7 @@ describe("12. platform emails: verified sender, RESEND_API_KEY, idempotent, neve
   it("success reports ok and sends the idempotency key to the function", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ ok: true, id: "m1" }), { status: 200 }));
     const result = await sendPlatformEmail("topup-approved", "customer@example.com", { Name: "x" }, "topup-approved:t1");
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, id: "m1" });
     const body = JSON.parse((fetchSpy.mock.calls[0][1] as any).body);
     expect(body.idempotencyKey).toBe("topup-approved:t1");
   });

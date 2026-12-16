@@ -1,4 +1,6 @@
-import { sendPlatformEmail } from "./sendPlatformEmail";
+import { sendPlatformEmail, type EmailFailureReason, type EmailSendResult, type PlatformEmailTemplateId } from "./sendPlatformEmail";
+import { isEmailConfirmedByAuth } from "./trustedEmailVerification";
+import { calculateBalance } from "../supabase/ledger";
 import { alertTimeAr, ownerAlertRecipient } from "./topupOwnerAlert";
 import { GUEST_EMAIL_RE } from "./guestIdentity";
 import { toArabicDigits } from "../arabicDigits";
@@ -242,8 +244,183 @@ export async function flushGrantAlerts(deps: SignupBonusDeps & { client: any }):
   return { pending: rows.length, sent: true };
 }
 
-/** The /api/cron/signup-bonus run: the retry sweep, then the alerts (a sweep rpc_error alerts directly). Never throws. */
-export async function runSignupBonusCron(client: any, deps: SignupBonusDeps = {}): Promise<{ sweep: unknown; alerts: unknown }> {
+/* ───────────── the grant e-mails (DT-20261214-welcome-grant-admin W4b) ───────────── */
+
+/** One row of grant_email_outbox_claim: no address, no name (the address is read here, from the sign-in service, only to send). */
+export interface GrantEmailClaimRow {
+  outbox_id: number | string;
+  grant_ref?: string;
+  user_id: string;
+  kind: string;
+  points: number | string | null;
+  idempotency_key: string;
+}
+
+/** What the sign-in service says about the recipient. `error` = could not be asked now (the row waits and is claimed again). */
+export type GrantRecipient =
+  | { state: "found"; email: string; name: string; confirmed: boolean }
+  | { state: "missing" }
+  | { state: "error" };
+
+export interface GrantEmailDeps extends SignupBonusDeps {
+  client: any;
+  /** Test seams: the recipient lookup, the balance read, the clock. */
+  recipient?: (userId: string) => Promise<GrantRecipient>;
+  balance?: (userId: string) => Promise<number>;
+  now?: () => number;
+}
+
+export interface GrantEmailCounts { claimed: number; sent: number; failed: number; error?: "rpc_error" }
+
+const GRANT_TEMPLATE: Record<string, PlatformEmailTemplateId> = { welcome_gift: "grant-welcome-gift", personal: "grant-personal" };
+/** The Edge Function's own rule for an idempotency key (supabase/functions/send-email/index.ts). */
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{1,256}$/;
+/** How many rows are sent at once, and how long (ms) the run starts new ones: the route's maxDuration is 60 s and one send waits up to 7 s. */
+export const GRANT_EMAIL_CONCURRENCY = 5;
+export const GRANT_EMAIL_BUDGET_MS = 35_000;
+const GRANT_EMAIL_BATCH = 20;
+
+/**
+ * The greeting name: the profile's own name only. NEVER the address or its local part (the generic getRecipient fallback would print it):
+ * control and direction characters are dropped, spaces collapsed, at most 60 characters; a value that looks like an address or a link, or that
+ * only repeats the address's local part, is no name at all ("" → the greeting is «أهلًا،»).
+ */
+export function grantGreetingName(meta: Record<string, unknown> | null | undefined, email: string): string {
+  const raw = typeof meta?.full_name === "string" && meta.full_name.trim() ? meta.full_name : typeof meta?.name === "string" ? meta.name : "";
+  const clean = Array.from(raw.replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim()).slice(0, 60).join("").trim();
+  if (!clean || /[@<>]/.test(clean) || /https?:|www\./i.test(clean)) return "";
+  const local = email.split("@")[0]?.toLowerCase() ?? "";
+  return local && clean.toLowerCase() === local ? "" : clean;
+}
+
+/** The default recipient lookup: the sign-in service's admin API. A user that is not there is `missing`; any other failure is `error`. */
+export async function lookupGrantRecipient(client: any, userId: string): Promise<GrantRecipient> {
+  try {
+    if (!client?.auth?.admin?.getUserById) return { state: "error" };
+    const { data, error } = await client.auth.admin.getUserById(userId);
+    if (error) return error.status === 404 || error.code === "user_not_found" ? { state: "missing" } : { state: "error" };
+    const user = data?.user;
+    const email = typeof user?.email === "string" ? user.email.trim() : "";
+    if (!user || !email) return { state: "missing" };
+    return { state: "found", email, name: grantGreetingName(user.user_metadata, email), confirmed: isEmailConfirmedByAuth(user) };
+  } catch {
+    return { state: "error" };
+  }
+}
+
+/** A whole-number points value as Arabic-Indic digits; a fraction keeps at most two places. */
+export const grantPointsText = (n: number): string => toArabicDigits(Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100).replace(".", "٫"));
+
+type Outcome = "sent" | "rejected" | "unknown";
+/**
+ * The send's answer → the queue's outcome. Only a DEFINITE refusal is `rejected` (the queue retries it up to 3 times, then `failed`).
+ * When the mail may have gone out (timeout, no answer, function or provider unreachable) the outcome is `unknown`: the row is claimed again after
+ * 15 minutes with the SAME idempotency key, so the provider sends at most one.
+ */
+export function grantOutcomeOf(result: Pick<EmailSendResult, "ok" | "reason"> | null | undefined): Outcome {
+  if (result?.ok === true) return "sent";
+  const reason: EmailFailureReason | undefined = result?.reason;
+  switch (reason) {
+    case "invalid_recipient":
+    case "invalid_request":
+    case "resend_rejected":
+    case "resend_not_configured":
+    case "missing_config":
+    case "unauthorized":
+      return "rejected";
+    default:
+      return "unknown";
+  }
+}
+
+/**
+ * Sends the grant e-mails the database queued (W4a: claim → send → finish). Counts only; never throws; no address, name or key in the result or the log.
+ *  - rpc grant_email_outbox_claim(20) returns rows with NO address (and nothing unless grant_emails_mode is test_only/on and the address is allowed).
+ *  - per row: the recipient from the sign-in service, then ONE sendPlatformEmail with the row's idempotency key, then rpc grant_email_outbox_finish.
+ *  - no recipient (user gone, no address), no valid points, or a bad key → `rejected`. A `personal` letter to an account whose address is NOT confirmed
+ *    → `rejected` too (CTO P2-4b): the queue retries it up to 3 ticks, then `failed`, and an admin can resend it once the account is confirmed.
+ *  - a lookup or balance read that fails now → `unknown` (the row is claimed again later).
+ *  - the run stops STARTING rows after GRANT_EMAIL_BUDGET_MS: the rest stay `sending` and are claimed again after 15 minutes.
+ */
+export async function flushGrantEmails(deps: GrantEmailDeps): Promise<GrantEmailCounts> {
+  const log = deps.log ?? ((line: string) => console.log(line));
+  const send = deps.send ?? sendPlatformEmail;
+  const now = deps.now ?? Date.now;
+  const started = now();
+  let rows: GrantEmailClaimRow[] = [];
+  try {
+    const { data, error } = await deps.client.rpc("grant_email_outbox_claim", { p_limit: GRANT_EMAIL_BATCH });
+    if (error || (data != null && !Array.isArray(data))) {
+      log("[grant_email:claim_error]");
+      return { claimed: 0, sent: 0, failed: 0, error: "rpc_error" };
+    }
+    rows = (data ?? []) as GrantEmailClaimRow[];
+  } catch {
+    log("[grant_email:claim_error]");
+    return { claimed: 0, sent: 0, failed: 0, error: "rpc_error" };
+  }
+  const counts: GrantEmailCounts = { claimed: rows.length, sent: 0, failed: 0 };
+  const finish = async (row: GrantEmailClaimRow, outcome: Outcome, providerId?: string): Promise<void> => {
+    try {
+      await deps.client.rpc("grant_email_outbox_finish", { p_outbox_id: row.outbox_id, p_outcome: outcome, p_provider_id: providerId ?? null });
+    } catch {
+      // the row stays `sending` and is claimed again after 15 minutes with the same key: at most one mail
+    }
+  };
+  const handle = async (row: GrantEmailClaimRow): Promise<void> => {
+    let outcome: Outcome = "unknown";
+    let providerId: string | undefined;
+    try {
+      const template = GRANT_TEMPLATE[String(row.kind)];
+      const points = row.points === null || row.points === undefined ? NaN : Number(row.points);
+      if (!template || !IDEMPOTENCY_KEY.test(String(row.idempotency_key ?? "")) || !Number.isFinite(points) || points <= 0) {
+        outcome = "rejected";
+      } else {
+        const who = await (deps.recipient ?? ((id: string) => lookupGrantRecipient(deps.client, id)))(row.user_id);
+        if (who.state === "missing") outcome = "rejected";
+        else if (who.state === "error") outcome = "unknown";
+        else if (row.kind === "personal" && !who.confirmed) outcome = "rejected";
+        else {
+          let balance: number | null = null;
+          try { balance = await (deps.balance ?? ((id: string) => calculateBalance(deps.client, id)))(row.user_id); } catch { balance = null; }
+          if (balance === null || !Number.isFinite(balance)) outcome = "unknown";
+          else {
+            const result = await send(template, who.email, {
+              Name: who.name,
+              Points: grantPointsText(points),
+              Balance: grantPointsText(balance),
+              SiteURL: SITE_URL,
+            }, String(row.idempotency_key));
+            outcome = grantOutcomeOf(result);
+            if (outcome === "sent") providerId = (result as EmailSendResult | undefined)?.id;
+          }
+        }
+      }
+    } catch {
+      outcome = "unknown";
+    }
+    if (outcome === "sent") counts.sent += 1;
+    else counts.failed += 1;
+    await finish(row, outcome, providerId);
+  };
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < rows.length) {
+      if (now() - started >= GRANT_EMAIL_BUDGET_MS) return;
+      const row = rows[next++];
+      if (row?.outbox_id === undefined || row.outbox_id === null) { counts.failed += 1; continue; }
+      await handle(row);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(GRANT_EMAIL_CONCURRENCY, rows.length) }, worker));
+  // rows the budget did not reach are claimed but neither sent nor finished: they wait in `sending`
+  counts.failed = counts.claimed - counts.sent;
+  log(`[grant_email:run] claimed=${counts.claimed} sent=${counts.sent} failed=${counts.failed}`);
+  return counts;
+}
+
+/** The /api/cron/signup-bonus run: the retry sweep, then the alerts (a sweep rpc_error alerts directly), then the grant e-mails (counts only). Never throws. */
+export async function runSignupBonusCron(client: any, deps: SignupBonusDeps = {}): Promise<{ sweep: unknown; alerts: unknown; emails: GrantEmailCounts }> {
   let sweep: unknown = null;
   try {
     const { data, error } = await client.rpc("signup_bonus_sweep", { p_limit: 200 });
@@ -256,5 +433,6 @@ export async function runSignupBonusCron(client: any, deps: SignupBonusDeps = {}
     await alertGrantRpcError("sweep", deps).catch(() => null);
   }
   const alerts = await flushGrantAlerts({ client, ...deps });
-  return { sweep, alerts };
+  const emails = await flushGrantEmails({ client, ...deps }).catch((): GrantEmailCounts => ({ claimed: 0, sent: 0, failed: 0, error: "rpc_error" }));
+  return { sweep, alerts, emails };
 }

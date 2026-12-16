@@ -22,7 +22,10 @@ export type PlatformEmailTemplateId =
   /** A long job's status update (started, stalled temporarily, completed partially): needs the Edge Function with this template deployed. */
   | "job-update"
   /** The owner's alert for a new top-up request (right-to-left, label/value table): needs the Edge Function with this template deployed. */
-  | "admin-topup-alert";
+  | "admin-topup-alert"
+  /** The grant e-mails (welcome gift / personal letter). Transactional: no news preference. The Edge Function with these templates must be deployed BEFORE the cron sends. */
+  | "grant-welcome-gift"
+  | "grant-personal";
 
 const AR_MONTHS = [
   "يناير",
@@ -72,6 +75,8 @@ export const TEMPLATE_CATEGORY_MAP: Record<PlatformEmailTemplateId, Notification
   refund: "refund",
   "job-update": "done",
   "admin-topup-alert": null,
+  "grant-welcome-gift": null,
+  "grant-personal": null,
 };
 
 /**
@@ -143,6 +148,8 @@ export type EmailFailureReason =
 export interface EmailSendResult {
   ok: boolean;
   reason?: EmailFailureReason;
+  /** The provider's id of an accepted mail (when the function returns one): for the audit trail only. */
+  id?: string;
 }
 
 const SAFE_FUNCTION_ERRORS: Record<string, EmailFailureReason> = {
@@ -199,7 +206,12 @@ export async function sendPlatformEmail(
       try { errorField = (await res.json())?.error; } catch { /* no body */ }
       return fail(emailFailureReason(res.status, errorField), ` status=${res.status}`);
     }
-    return { ok: true };
+    let id: string | undefined;
+    try {
+      const sent = (await res.json())?.id;
+      if (typeof sent === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(sent)) id = sent;
+    } catch { /* an accepted send with no readable body is still accepted */ }
+    return id ? { ok: true, id } : { ok: true };
   } catch (err: any) {
     // Transport failures must not expose request headers, addresses, or response bodies.
     return fail(err?.name === "TimeoutError" || err?.name === "AbortError" ? "timeout" : "network_error");
