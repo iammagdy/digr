@@ -110,6 +110,19 @@ export function driftSection(drift: readonly CostDriftRow[]): string[] {
   ];
 }
 
+/** DT-20261218-treg-drift-nightly: the run's drift as data: how many compared endpoints drifted or are incomplete, the endpoints that could not be read live, and every drift and incomplete row. */
+export function driftJson(date: string, rows: readonly PriceSyncRow[], healthy: boolean, drift: readonly CostDriftRow[]) {
+  const states: Record<string, number> = {};
+  for (const row of rows) states[row.state] = (states[row.state] ?? 0) + 1;
+  const of = (verdict: CostDriftRow["verdict"]) => drift.filter((row) => row.verdict === verdict);
+  return {
+    date, healthy, checked: rows.length, states,
+    counts: { drift: of("drift").length, proven_unchanged: of("proven_unchanged").length, incomplete: of("incomplete").length },
+    unverified: rows.filter((row) => row.state === "unverified").map((row) => row.id),
+    drift: of("drift"), incomplete: of("incomplete"),
+  };
+}
+
 export function report(date: string, rows: PriceSyncRow[], healthy: boolean, catalog: TregCatalog, drift: readonly CostDriftRow[] = []): string {
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(row.state, (counts.get(row.state) ?? 0) + 1);
@@ -154,7 +167,7 @@ export async function main(argv: string[], fetchOverride?: Fetcher): Promise<num
   const { values } = parseArgs({ args: argv, options: {
     date: { type: "string" }, dir: { type: "string", default: path.join(root, "data/treg") },
     scope: { type: "string", default: "all" }, offline: { type: "string" }, out: { type: "string" },
-    apply: { type: "boolean" },
+    json: { type: "string" }, apply: { type: "boolean" },
   } });
   const { date, apply, offline, out } = values;
   if (offline !== undefined && apply) throw new Error("--offline is for dry reports only and cannot be combined with --apply");
@@ -182,6 +195,8 @@ export async function main(argv: string[], fetchOverride?: Fetcher): Promise<num
   const rendered = report(date, proposal.rows, healthy, baseline, proposal.drift);
   if (out) writeFileSync(path.resolve(out), rendered);
   else process.stdout.write(rendered);
+  // DT-20261218-treg-drift-nightly: the same run as data, for the nightly drift report (written only when asked; never read back)
+  if (values.json) writeFileSync(path.resolve(values.json), `${JSON.stringify(driftJson(date, proposal.rows, healthy, proposal.drift), null, 2)}\n`);
   return 0;
 }
 
