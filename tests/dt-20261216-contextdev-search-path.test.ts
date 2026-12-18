@@ -3,6 +3,10 @@ import { contextDevAdapter, queryWithCountry } from "../src/lib/server/multiProv
 import { capabilityById } from "../src/lib/multiProvider/catalog";
 import type { AdapterContext } from "../src/lib/server/multiProvider/adapterTypes";
 import { createMemoryRecorder } from "./helpers/multiProviderFakes";
+import { firecrawlAdapter } from "../src/lib/server/multiProvider/adapters/firecrawl";
+import { mapHttpError, runRecordedCall } from "../src/lib/server/multiProvider/httpCall";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 
 /** DT-20261216-contextdev-search-path: web search moves from POST /v1/web/search to POST /v1/search (index "web"); what the customer gets and what a call costs stay the same. */
 const cap = capabilityById("contextdev.search")!;
@@ -70,7 +74,7 @@ describe("contextdev web search on POST /v1/search", () => {
     expect(await contextDevAdapter.run("discover.web_search", { query: "q", limit: 10 }, h.ctx)).toMatchObject({ ok: false, status: "failed", errorCode: "unexpected_shape", costUsd: 0 });
   });
 
-  it.each([[500, "server_error", true], [429, "rate_limited", true], [402, "insufficient_credits", true], [401, "auth_rejected", true], [400, "bad_request", false], [404, "not_found", false], [410, "not_found", false]])("a provider error %i is a failed call mapped to %s (retryable on another provider: %s), cost 0", async (status, code, retryable) => {
+  it.each([[500, "server_error", true], [429, "rate_limited", true], [402, "insufficient_credits", true], [401, "auth_rejected", true], [400, "bad_request", false], [404, "server_error", true], [410, "server_error", true]])("a provider error %i is a failed call mapped to %s (retryable on another provider: %s), cost 0", async (status, code, retryable) => {
     const h = harness(() => ({ status, json: { message: "x", error_code: "X", request_id: "r" } }));
     const r: any = await contextDevAdapter.run("discover.web_search", { query: "q", limit: 10 }, h.ctx);
     expect(r).toMatchObject({ ok: false, status: "failed", errorCode: code, retryable, costUsd: 0 });
@@ -140,5 +144,117 @@ describe("contextdev web search on POST /v1/search", () => {
     expect(h.calls[1].body).toMatchObject({ url: "https://a.example/", formats: { markdown: true } });
     expect(h.calls[1].body).not.toHaveProperty("index");
     expect(h.calls[1].body).not.toHaveProperty("limit");
+  });
+});
+
+/**
+ * DT-20261218-contextdev-r1 (PR-1): a 404 or 410 from a SEARCH endpoint means the endpoint is gone (a search has no page to miss). Without WEBSITE_NOT_FOUND it is a provider failure
+ * (server_error, retryable, endpointGone) instead of not_found; with it, as for every non-search call, nothing changes. Money (reservation, charge, record) is identical either way.
+ */
+describe("a search endpoint that answers 404 or 410 is gone, not 'not found'", () => {
+  const GONE = [404, 410] as const;
+  it.each(GONE)("Context.dev search %i without WEBSITE_NOT_FOUND: server_error, retryable, endpointGone, free, one call", async (status) => {
+    const h = harness(() => ({ status, json: { message: "Not Found", request_id: "r" } }));
+    const r: any = await contextDevAdapter.run("discover.web_search", { query: "q", limit: 20 }, h.ctx);
+    expect(r).toMatchObject({ ok: false, status: "failed", errorCode: "server_error", retryable: true, endpointGone: true, httpStatus: status, costUsd: 0, credits: 0 });
+    expect(h.calls).toHaveLength(1);
+    expect(h.rows).toHaveLength(1);
+  });
+  it.each(GONE)("Firecrawl search %i without WEBSITE_NOT_FOUND: the same", async (status) => {
+    const h = harness(() => ({ status, json: { success: false, error: "Not Found" } }));
+    const r: any = await firecrawlAdapter.run("discover.web_search", { query: "q", limit: 10 }, h.ctx);
+    expect(r).toMatchObject({ ok: false, errorCode: "server_error", retryable: true, endpointGone: true, httpStatus: status, costUsd: 0 });
+    expect(h.calls).toHaveLength(1);
+  });
+  it.each([[404, { error_code: "WEBSITE_NOT_FOUND" }], [410, { error_code: "WEBSITE_NOT_FOUND" }], [404, { code: "website_not_found" }], [500, { error_code: "WEBSITE_NOT_FOUND" }]])("COUNTER-CASE: search %i WITH WEBSITE_NOT_FOUND stays not_found, not retryable, no endpointGone", async (status, body) => {
+    const h = harness(() => ({ status, json: body }));
+    const r: any = await contextDevAdapter.run("discover.web_search", { query: "q", limit: 10 }, h.ctx);
+    expect(r).toMatchObject({ ok: false, errorCode: "not_found", retryable: false });
+    expect("endpointGone" in r).toBe(false);
+  });
+  it("COUNTER-CASE: a 404 with another provider code keeps that code (REQUEST_TIMEOUT is a timeout), and carries no endpointGone", async () => {
+    const h = harness(() => ({ status: 404, json: { error_code: "REQUEST_TIMEOUT" } }));
+    const r: any = await contextDevAdapter.run("discover.web_search", { query: "q", limit: 10 }, h.ctx);
+    expect(r).toMatchObject({ errorCode: "timeout", retryable: true });
+    expect("endpointGone" in r).toBe(false);
+  });
+  it("a gone search that reports credits is still charged exactly what it reports (the billing read is not touched)", async () => {
+    const h = harness(() => ({ status: 404, json: { key_metadata: { credits_consumed: 2, credits_remaining: 9 } } }));
+    const r: any = await contextDevAdapter.run("discover.web_search", { query: "q", limit: 10 }, h.ctx);
+    expect(r).toMatchObject({ errorCode: "server_error", endpointGone: true, credits: 2 });
+    expect(r.costUsd).toBeCloseTo(2 * 0.00254, 6);
+  });
+  it("COUNTER-CASE: map and scrape on Context.dev, 404 and 410, are still not_found and not retryable", async () => {
+    for (const status of GONE) {
+      for (const operation of ["site.map", "page.read", "page.read_structured"] as const) {
+        const h = harness(() => ({ status, json: { message: "x" } }));
+        const input = operation === "site.map" ? { url: "https://acme.example" } : operation === "page.read" ? { url: "https://acme.example/c" } : { url: "https://acme.example/c", prompt: "p", schema: {} };
+        const r: any = await contextDevAdapter.run(operation, input as any, h.ctx);
+        expect(r, `${operation} ${status}`).toMatchObject({ ok: false, errorCode: "not_found", retryable: false });
+        expect("endpointGone" in r).toBe(false);
+      }
+    }
+  });
+  it("COUNTER-CASE: Firecrawl map and scrape, 404 and 410, are still not_found and not retryable", async () => {
+    for (const status of GONE) {
+      for (const operation of ["site.map", "page.read"] as const) {
+        const h = harness(() => ({ status, json: { success: false, error: "x" } }));
+        const r: any = await firecrawlAdapter.run(operation, { url: "https://acme.example" } as any, h.ctx);
+        expect(r, `${operation} ${status}`).toMatchObject({ ok: false, errorCode: "not_found", retryable: false });
+        expect("endpointGone" in r).toBe(false);
+      }
+    }
+  });
+  it("mapHttpError: the flag changes only a 404/410 without a provider code; everything else is identical with and without it", () => {
+    const bodies = [null, {}, { error_code: "WEBSITE_NOT_FOUND" }, { code: "website_blocked" }, { error_code: "REQUEST_TIMEOUT" }, { error_code: "USAGE_EXCEEDED" }, { error_code: "X" }];
+    for (const status of [0, 200, 400, 401, 402, 403, 404, 408, 409, 410, 422, 429, 500, 502, 503]) {
+      for (const body of bodies) {
+        const plain = mapHttpError(status, body);
+        const flagged = mapHttpError(status, body, { endpointGone: true });
+        const changes = (status === 404 || status === 410) && plain === "not_found" && !/WEBSITE_NOT_FOUND/i.test(JSON.stringify(body ?? {}));
+        expect(flagged, `${status} ${JSON.stringify(body)}`).toBe(changes ? "server_error" : plain);
+        expect(mapHttpError(status, body, { endpointGone: false })).toBe(plain);
+      }
+    }
+    expect(mapHttpError(404, null)).toBe("not_found");
+    expect(mapHttpError(410, null)).toBe("not_found");
+  });
+  it("MONEY: with and without the flag, every status gives the same reservation, the same recorded row and the same cost, credits and status; only errorCode, retryable and endpointGone may differ, and only on 404/410", async () => {
+    const capability = capabilityById("contextdev.search")!;
+    for (const chainStrict of [false, true]) {
+      for (const credits of [undefined, 0, 1, 3]) {
+        for (const status of [200, 400, 401, 402, 403, 404, 408, 410, 422, 429, 500, 503]) {
+          const run = async (endpointGone: boolean) => {
+            const h = harness(() => ({ status, json: { results: status === 200 ? [row(1)] : undefined, ...(credits === undefined ? {} : { key_metadata: { credits_consumed: credits } }) } }), chainStrict);
+            const r: any = await runRecordedCall({ ctx: { ...h.ctx, now: () => 7 }, capability, reserveUsd: 0.01, request: { url: "https://api.context.dev/v1/search", method: "POST", headers: {}, body: { query: "q" } }, interpret: (a) => ({ status: "success", data: a.json, units: 1, credits: null }), endpointGone });
+            return { r, reserved: h.reserved, rows: h.rows, calls: h.calls.length };
+          };
+          const [off, on] = [await run(false), await run(true)];
+          const { errorCode: e1, retryable: t1, endpointGone: g1, ...rest1 } = off.r;
+          const { errorCode: e2, retryable: t2, endpointGone: g2, ...rest2 } = on.r;
+          const label = `${chainStrict} ${credits} ${status}`;
+          expect(rest2, label).toEqual(rest1);
+          expect(on.reserved, label).toEqual(off.reserved);
+          expect(on.rows, label).toEqual(off.rows);
+          expect(on.calls, label).toBe(1);
+          expect(off.calls, label).toBe(1);
+          if (status === 404 || status === 410) expect({ e2, t2, g2 }, label).toEqual({ e2: "server_error", t2: true, g2: true });
+          else expect({ e2, t2, g2 }, label).toEqual({ e2: e1, t2: t1, g2: undefined });
+          expect(g1, label).toBeUndefined();
+        }
+      }
+    }
+  });
+  it("GUARD: only the two web-search calls set the flag; the shared call code names no provider", () => {
+    const dir = join(process.cwd(), "src/lib/server/multiProvider");
+    const setters = readdirSync(join(dir, "adapters")).filter((f) => f.endsWith(".ts")).filter((f) => /endpointGone: true/.test(readFileSync(join(dir, "adapters", f), "utf8")));
+    expect(setters.sort()).toEqual(["contextdev.ts", "firecrawl.ts"]);
+    for (const f of ["contextdev.ts", "firecrawl.ts"]) {
+      const text = readFileSync(join(dir, "adapters", f), "utf8");
+      expect(text.match(/endpointGone: true/g)).toHaveLength(1);
+      expect(text.split("\n").find((l) => /endpointGone: true/.test(l))).toMatch(/\.search"\) as CapabilityDef/);
+    }
+    expect(readFileSync(join(dir, "httpCall.ts"), "utf8")).not.toMatch(/contextdev|firecrawl|treg/i);
+    expect(readFileSync(join(dir, "adapterTypes.ts"), "utf8")).toMatch(/endpointGone\?: true/);
   });
 });

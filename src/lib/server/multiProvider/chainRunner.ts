@@ -558,7 +558,8 @@ export async function askWebVariant(rc: ChainRunCtx, provider: "firecrawl" | "co
 
   if (!res.ok) {
     rc.state.ff[provider] = (rc.state.ff[provider] ?? 0) + 1;
-    if (rc.state.ff[provider] >= CHAIN_RUN.downAfterFailures && !rc.state.dn.includes(provider)) {
+    // A search endpoint that is gone (404/410) will not come back within the job: down at once, not after three wasted calls.
+    if ((res.endpointGone === true || rc.state.ff[provider] >= CHAIN_RUN.downAfterFailures) && !rc.state.dn.includes(provider)) {
       rc.state.dn.push(provider);
     }
   } else {

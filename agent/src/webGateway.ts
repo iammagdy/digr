@@ -145,6 +145,8 @@ export const PAGE_REUSE_ENDPOINT = "page.reuse";
 /** A page that failed with a passing error («timeout», «server_error», a call that did not complete) is tried at most this many times in a mission; one that does not exist or blocks us, once. */
 export const PAGE_MAX_ATTEMPTS = 2;
 const DEFINITIVE_PAGE_ERRORS = new Set(["not_found", "blocked_site", "bad_request", "unexpected_shape"]);
+/** What the model is told when a SEARCH call found its endpoint gone (HTTP 404 or 410, not a missing page): the same query will fail the same way, so it moves to the other web search source. Names no provider. */
+const GONE_SEARCH_MESSAGE = "the search address of this source is gone (not a missing page): repeating the call will fail again. Use the other web search source for this query";
 const pageKeyOf = (canonical: string): string => createHash("sha256").update(canonical).digest("hex").slice(0, 32);
 const PAGE_FIELD_METHODS = ["emails", "phone-numbers", "links", "scrape"];
 /** Kill switch: DIGER_WEB_PAGE_REUSE=0 gives back the old behaviour (every field bought on its own). */
@@ -497,7 +499,7 @@ export function createWebGateway(deps: WebGatewayDeps) {
         run: (ctx) => adapter.run("discover.web_search", { query, limit, ...(input.country ? { country: String(input.country) } : {}) }, ctx),
         shape: (r) => {
           const hits = Array.isArray(r.data) ? (r.data as unknown[]) : [];
-          return { saved: r.ok ? { rows: hits } : null, rows: hits, costBasis: "reported" };
+          return { saved: r.ok ? { rows: hits } : null, rows: hits, costBasis: "reported", ...(!r.ok && r.endpointGone ? { failedMessage: GONE_SEARCH_MESSAGE } : {}) };
         },
       });
     },
