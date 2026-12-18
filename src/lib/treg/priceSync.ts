@@ -3,7 +3,7 @@ import { catalogInputFields } from "../agentMission/capabilities/providerDrift";
 import { unitCost } from "../modelPlanner/pricing";
 import { isSellable, type CatalogEndpoint, type TregCatalog } from "./catalog";
 import { costDriftOf, type DriftVerdict } from "./costDrift";
-import { applyPriceSync, priceNanos, priceSyncTuple, SYNC_BOUNDS, type PriceSyncEntry, type PriceSyncFile } from "./priceSyncFile";
+import { applyPriceSync, holdFits, priceNanos, priceSyncTuple, SYNC_BOUNDS, type PriceSyncEntry, type PriceSyncFile } from "./priceSyncFile";
 
 export type PriceObservation =
   | { kind: "live"; endpoint: Record<string, unknown> }
@@ -153,7 +153,10 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
     if (next === old && !prior?.withdrawn) { writeRow("same", "same"); continue; }
     if (next * 100 > old * (100 + SYNC_BOUNDS.maxRisePct)) { writeRow("held", "rise_over_bound"); continue; }
     if (next * 100 < old * (100 - SYNC_BOUNDS.maxFallPct)) { writeRow("held", "fall_over_bound"); continue; }
-    const now = { unit: unit!, usd: next / 1e9 };
+    // DT-20261216-treg-hold-header (Gate 1 P2-2): a hold set on the entry is carried with a new price, never dropped; a price that reaches the hold is HELD (a person sets the new hold), never written as a file the validator rejects
+    const priorHold = prior?.now?.hold_usd;
+    if (priorHold !== undefined && !holdFits({ usd: next / 1e9, hold_usd: priorHold })) { writeRow("held", "hold_not_above_price"); continue; }
+    const now = { unit: unit!, usd: next / 1e9, ...(priorHold !== undefined ? { hold_usd: priorHold } : {}) };
     if (changesRoutedEstimate(catalog, endpoint, now.usd, dependents.get(id) ?? [])) {
       writeRow("report-only", "routed_sibling_changes_estimate");
       continue;

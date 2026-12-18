@@ -124,6 +124,8 @@ export interface RunState {
   lastRootStages?: Array<Record<string, unknown>>;
   /** Planning: the calls (endpoint + exact inputs) a provider already answered with a client-side failure (4xx other than 408/429): the same call is never sent again. */
   failedShapes?: Set<string>;
+  /** DT-20261216-treg-hold-header (Gate 1 P2-3): sources refused in this planning because their TREG hold does not fit; they are not asked again in the same pass. */
+  holdRefused?: Set<string>;
   /** DT-20261205-size-one-pr (D-0468): a company search was refused because the count is not proven, or a plan needed the proof: the run ends with the count question. */
   countUnproven?: boolean;
   /** Gate 2 r2 P0-3: a below-proof proposal with no reason stopped the planning for the count: nothing kept from earlier proposals is restored or published. */
@@ -958,6 +960,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         const shapeIssue = validateInputShape(endpoint, sent);
         if (shapeIssue) return { ok: false, refused: "invalid_params", message: shapeIssue };
         const shapeKey = `${id}|${JSON.stringify(Object.entries((sent ?? {}) as Record<string, unknown>).sort(([x], [y]) => x.localeCompare(y)))}`;
+        if (ctx.phase === "planning" && state.holdRefused?.has(id)) return { ok: false, refused: "hold_above_money", message: "this source was already refused in this planning because its per-call hold is more than the planning money left (nothing was sent again, nothing was charged): sample the next source", next_sources: untriedSources(state, id) };
         if (ctx.phase === "planning" && state.failedShapes?.has(shapeKey)) return { ok: false, refused: "repeat_failed_shape", message: "the source already answered this exact request with an error (nothing was sent again, nothing was charged): change the inputs the error names, or sample the next source" };
         const result = await callTregWithAsync(
           { catalog: ctx.catalog, store, missionId: mission.id },
@@ -973,11 +976,13 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           const st = Number((result as { http_status?: unknown }).http_status);
           if (st >= 400 && st < 500 && st !== 408 && st !== 429) (state.failedShapes ??= new Set()).add(shapeKey);
         }
-        if (!("refused" in result) || result.refused === "needs_login") state.tried.add(id);
+        // Gate 1 P2-3 (DT-20261216-treg-hold-header): a source refused because its TREG hold does not fit counts as tried (planning money only shrinks, so it would never fit again in this pass)
+        if (!("refused" in result) || result.refused === "needs_login" || result.refused === "hold_above_money") state.tried.add(id);
+        if (ctx.phase === "planning" && "refused" in result && result.refused === "hold_above_money") (state.holdRefused ??= new Set()).add(id);
         if (ctx.phase === "planning" && result.ok === true && isObject(a.params)) { const list = state.samples.get(id) ?? []; list.push({ rows: Number(result.rows_in_page ?? 0) || 0, key: JSON.stringify(Object.entries(a.params).filter(([k]) => !/^(?:limit|count|page|cursor|page_size|per_page)$/i.test(k)).sort(([x], [y]) => x.localeCompare(y)))}); state.samples.set(id, list); }
         // ONE OVER-BUDGET REFUSAL IS NOT THE END OF THE SEARCH (live, 2026-10-31: the only people call was a source dearer than the planning budget; it was refused once and the planner stopped, dropping the decision makers): the answer
         // names the cheapest sources that can do the step (the people sources of a company when the request asks for people), and says the search goes on
-        if (ctx.phase === "planning" && "refused" in result && (result.refused === "over_budget" || result.refused === "stage_reserved")) {
+        if (ctx.phase === "planning" && "refused" in result && (result.refused === "over_budget" || result.refused === "stage_reserved" || result.refused === "hold_above_money")) {
           const wantsPeople = ctx.companyOnlyIntent !== true && askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
           const allowedSource = (x: string): boolean => policyVerdict(x, ctx.access).allowed && !blockedEndpointReason(x) && isSellable(x, ctx.catalog);
           const next = (wantsPeople ? peopleSourcesForCompanies(ctx.catalog, allowedSource).map((p) => p.id) : untriedSources(state, id, 6)).filter((x) => x !== id && !state.tried.has(x)).slice(0, 3);

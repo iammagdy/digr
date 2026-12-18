@@ -102,8 +102,12 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     const rev6 = [...sync.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd).map((e) => e.id), ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)];
     expect(rev6).toHaveLength(44);
     const isRev5 = new Set([...rev5.map((c) => c.id), ...rev6]);
+    // DT-20261216-treg-hold-header: the loader now puts TREG's published per-call hold on the cost of exactly 3 ids; it is hashed without that one field (checked in tests/dt-20261216-treg-hold-header.test.ts)
+    const held = [...catalog.byId.values()].filter((e) => e.cost?.hold_usd !== undefined).map((e) => e.id).sort();
+    expect(held).toEqual(["crawl4ai.web.extract.batch", "crawl4ai.web.extract.structured", "openrouter.ai-judge.decide"]);
+    const noHold = <T extends { hold_usd?: number }>(cost: T | null | undefined) => { if (!cost) return null; const { hold_usd: _hold, ...rest } = cost; return rest; };
     const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id))
-      .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, e.cost ?? null, e.inputs]));
+      .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, noHold(e.cost), e.inputs]));
     expect(rows).toHaveLength(3269);
     expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("eb322f058e92f6ff7d788fa173e2956abeaf6e83f5a4b324d9a13de5903aa81e");
   });
