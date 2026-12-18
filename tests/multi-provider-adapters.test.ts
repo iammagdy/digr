@@ -59,7 +59,7 @@ describe("adapters: interface, error mapping, cost recording", () => {
     await contextDevAdapter.run("site.map", { url: "https://www.fakeco1.net/" }, ctx(spy, recorder));
     expect(calls.map((c) => `${c.init.method} ${c.url.split("?")[0]}`)).toEqual([
       "POST https://api.firecrawl.dev/v2/search", "POST https://api.firecrawl.dev/v2/scrape",
-      "POST https://api.context.dev/v1/web/search", "POST https://api.context.dev/v1/web/scrape", "GET https://api.context.dev/v1/web/urls",
+      "POST https://api.context.dev/v1/search", "POST https://api.context.dev/v1/web/scrape", "GET https://api.context.dev/v1/web/urls",
     ]);
     for (const c of calls) {
       expect(c.init.headers.Authorization).toBe("Bearer SECRET-KEY-VALUE-123456");

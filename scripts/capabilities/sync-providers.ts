@@ -40,7 +40,7 @@ export const USED_WEB_CALLS: ReadonlyArray<WebDependency> = [
   { provider: "firecrawl", method: "POST", path: "/v2/search" },
   { provider: "firecrawl", method: "POST", path: "/v2/map" },
   { provider: "contextdev", method: "POST", path: "/v1/web/scrape" },
-  { provider: "contextdev", method: "POST", path: "/v1/web/search" },
+  { provider: "contextdev", method: "POST", path: "/v1/search" },
   { provider: "contextdev", method: "GET", path: "/v1/web/urls" },
   { provider: "contextdev", method: "POST", path: "/v1/people/search" },
   ...Object.values(PARSERS).map((p): WebDependency => ({ provider: "contextdev", method: "POST", path: "/v1/web/scrape", parser: p.name })),
@@ -52,7 +52,7 @@ const WEB_PATH_CAPABILITIES: Record<string, (ids: ReadonlyArray<string>) => stri
   "POST /v2/scrape": () => ["firecrawl.scrape"],
   "POST /v2/search": () => ["firecrawl.search"],
   "POST /v1/web/scrape": (ids) => ["contextdev.scrape", ...ids.filter((i) => i.startsWith("contextdev.parse."))],
-  "POST /v1/web/search": () => ["contextdev.search"],
+  "POST /v1/search": () => ["contextdev.search"],
   "POST /v1/people/search": () => ["contextdev.people.search"],
 };
 

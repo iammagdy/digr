@@ -395,7 +395,7 @@ describe("the committed baseline and the pinned data", () => {
     expect(read("src/lib/multiProvider/catalog.ts")).toContain("https://api.firecrawl.dev/v2");
     expect(read("src/lib/multiProvider/catalog.ts")).toContain("https://api.context.dev/v1");
     expect(USED_WEB_CALLS.filter((u) => !u.parser).map((u) => `${u.provider} ${u.method} ${u.path}`).sort()).toEqual([
-      "contextdev GET /v1/web/urls", "contextdev POST /v1/people/search", "contextdev POST /v1/web/scrape", "contextdev POST /v1/web/search", "firecrawl POST /v2/map", "firecrawl POST /v2/scrape", "firecrawl POST /v2/search",
+      "contextdev GET /v1/web/urls", "contextdev POST /v1/people/search", "contextdev POST /v1/search", "contextdev POST /v1/web/scrape", "firecrawl POST /v2/map", "firecrawl POST /v2/scrape", "firecrawl POST /v2/search",
     ]);
   });
 });

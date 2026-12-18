@@ -364,7 +364,7 @@ type ResearchIntent = {
 
 | Question | Answer | Evidence |
 | --- | --- | --- |
-| Integrated directly? | Yes. `adapters/contextdev.ts` (`/v1/web/search`, `/v1/web/urls`, `/v1/web/scrape`); `contextdevParse.ts` (20 prebuilt parsers, People Search `/v1/people/search`); agent tools `parse_page`, `web_search`, `web_scrape`, `people_search` (`agent/src/tools.ts:827-890`, `webGateway.ts`) | V-CODE |
+| Integrated directly? | Yes. `adapters/contextdev.ts` (`/v1/search`, `/v1/web/urls`, `/v1/web/scrape`); `contextdevParse.ts` (20 prebuilt parsers, People Search `/v1/people/search`); agent tools `parse_page`, `web_search`, `web_scrape`, `people_search` (`agent/src/tools.ts:827-890`, `webGateway.ts`) | V-CODE |
 | Reachable? | Same conditions as Firecrawl | V-CODE |
 | Production result | **47 calls, 0 succeeded** (45 `source_unavailable:contextdev`, 2 `not_sellable`), last 2026-10-30 | V-DB |
 | Daily cap | `contextdevDailyUsd = 1` | V-DB |

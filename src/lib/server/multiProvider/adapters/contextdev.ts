@@ -6,7 +6,7 @@ import { runRecordedCall, type InterpretedAnswer } from "../httpCall";
 
 /**
  * Context.dev API v1 (https://docs.context.dev). Bearer key from the encrypted provider key store.
- *  search  POST /v1/web/search  { query, numResults 1..100, country, timeoutOpts }       -> results[{url,title,description}], key_metadata.credits_consumed
+ *  search  POST /v1/search      { query, limit 1..100, index:{id:"web",excludeDomains}, timeoutOpts } -> results[{url,title,description}], key_metadata.credits_consumed
  *  map     GET  /v1/web/urls    ?domain&maxLinks&urlRegex                               -> urls[{url,title}], key_metadata
  *  scrape  POST /v1/web/scrape  { url, formats:{markdown:true}, timeoutOpts }           -> markdown:{requested,success,data,error_code}, key_metadata
  * Credits are read from key_metadata.credits_consumed on every answer (errors carry it too). A scrape answers 200 with a per-output
@@ -15,6 +15,28 @@ import { runRecordedCall, type InterpretedAnswer } from "../httpCall";
 const FACTS = PROVIDER_FACTS.contextdev;
 const base = () => FACTS.baseUrl as string;
 const TIMEOUT = { milliseconds: 20000, behavior: "fail" } as const;
+
+/** True when `text` names the region as a whole word. Letters, marks and digits of any script join a word (JavaScript's \b only knows Latin letters), so "romania" does not name Oman and "مصرف" does not name مصر. */
+const WORD_CHAR = "[\\p{L}\\p{M}\\p{N}]";
+function namesRegion(text: string, name: string): boolean {
+  const escaped = name.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<!${WORD_CHAR})${escaped}(?!${WORD_CHAR})`, "iu").test(text.normalize("NFC"));
+}
+
+/**
+ * The web index of POST /v1/search has no country filter (docs.context.dev/openapi.json: its fields are id, includeDomains, excludeDomains, date, languages, highlights; `country` exists only for the news index).
+ * The old /v1/web/search did bias results by country, so a country the caller set goes into the query as the region's name, from the platform's ICU data (Intl.DisplayNames, English then Arabic: no word list of ours),
+ * unless the query already names it. A code the platform does not know (or the ISO "unknown" code ZZ) adds nothing. The room for the name is kept inside the 500-character limit.
+ */
+export function queryWithCountry(query: string, country: string | undefined): string {
+  const sent = query.slice(0, 500);
+  const code = (country ?? "").trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code) || code === "ZZ") return sent;
+  let names: string[] = [];
+  try { names = ["en", "ar"].map((l) => new Intl.DisplayNames([l], { type: "region", fallback: "none" }).of(code)).filter((n): n is string => typeof n === "string" && n.length > 0); } catch { return sent; }
+  if (names.length === 0 || names.some((n) => namesRegion(sent, n))) return sent;
+  return `${query.slice(0, Math.max(0, 500 - names[0].length - 1))} ${names[0]}`;
+}
 
 function creditsOf(json: any): number | null {
   const n = Number(json?.key_metadata?.credits_consumed);
@@ -44,11 +66,11 @@ export const contextDevAdapter: ProviderAdapter = {
       case "discover.web_search": {
         const i = input as OperationInputs["discover.web_search"];
         // Whole tens: the price is 1 credit per 10 results returned.
-        const numResults = Math.max(10, Math.min(100, Math.ceil(i.limit / 10) * 10));
+        const limit = Math.max(10, Math.min(100, Math.ceil(i.limit / 10) * 10));
         return runRecordedCall<SearchHit[]>({
           ctx, capability: capabilityById("contextdev.search") as CapabilityDef,
-          reserveUsd: Math.round(((capabilityById("contextdev.search") as CapabilityDef).costPerCallUsd ?? 0) * Math.ceil(numResults / ((capabilityById("contextdev.search") as CapabilityDef).unitsPerCall ?? 10)) * 1e6) / 1e6,
-          request: { url: `${base()}/web/search`, method: "POST", headers: {}, body: { query: i.query.slice(0, 500), numResults, ...(i.country ? { country: i.country.toLowerCase().slice(0, 2) } : {}), ...(i.excludeDomains?.length ? { excludeDomains: i.excludeDomains.slice(0, 100) } : {}), timeoutOpts: TIMEOUT } },
+          reserveUsd: Math.round(((capabilityById("contextdev.search") as CapabilityDef).costPerCallUsd ?? 0) * Math.ceil(limit / ((capabilityById("contextdev.search") as CapabilityDef).unitsPerCall ?? 10)) * 1e6) / 1e6,
+          request: { url: `${base()}/search`, method: "POST", headers: {}, body: { query: queryWithCountry(i.query, i.country), limit, index: { id: "web", ...(i.excludeDomains?.length ? { excludeDomains: i.excludeDomains.slice(0, 100) } : {}) }, timeoutOpts: TIMEOUT } },
           interpret: (a): InterpretedAnswer<SearchHit[]> => {
             if (!Array.isArray(a.json?.results)) return { status: "failed", data: null, units: 0, credits: creditsOf(a.json), errorCode: "unexpected_shape" };
             const hits: SearchHit[] = [];
