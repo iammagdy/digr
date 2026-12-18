@@ -52,17 +52,20 @@ export const callMoneyCapUsd = (estimateUsd: number): number => Math.max(0.05, 2
  * call that cannot be reckoned cannot take it all. When the money does not stretch to the call's own estimate for each request, the call makes ONE request with all of it (an explicit one-attempt path). Null when no positive amount that covers the estimate is
  * left: no request is made.
  */
-export function callMoney(leftUsd: number, estimateUsd: number, maxAttempts: number, options: { maxShare?: number; perRequestCapUsd?: number | null } = {}): CallMoney | null {
+export function callMoney(leftUsd: number, estimateUsd: number, maxAttempts: number, options: { maxShare?: number; perRequestCapUsd?: number | null; holdUsd?: number } = {}): CallMoney | null {
   const share = options.maxShare !== undefined && options.maxShare > 0 && options.maxShare < 1 ? options.maxShare : 1;
   const need = floorMicroUsd(estimateUsd);
-  // the share never takes the call below its own estimate when the money covers it (a call that lands exactly on the money left is made)
-  const left = floorMicroUsd(Math.min(Math.max(Number(leftUsd) * share, Math.min(Number(leftUsd), need)), callMoneyCapUsd(estimateUsd)));
-  // DT-20261212-catalog-cost-drift PR-2 fix 1 (Gate 2 r1 P0-1): a declared per-request ceiling applies to ONE request AFTER the share of the ORIGINAL money left was taken (never to the pool before it), never below the call's own estimate
-  const cap = typeof options.perRequestCapUsd === "number" && options.perRequestCapUsd > 0 ? Math.max(floorMicroUsd(options.perRequestCapUsd), need) : Number.POSITIVE_INFINITY;
+  // DT-20261216-treg-hold-header: TREG holds `holdUsd` (its published worst case for ONE call, catalog data) and refuses a header below it, so ONE request must carry at least the hold. Absent or 0: exactly as before.
+  const hold = typeof options.holdUsd === "number" && options.holdUsd > 0 ? Math.ceil(options.holdUsd * 1e6 - 1e-6) / 1e6 : 0;
+  const min = Math.max(need, hold);
+  // the share never takes the call below its own estimate when the money covers it (a call that lands exactly on the money left is made); the hold is NOT such a floor: it must fit inside the share (planning half)
+  const left = floorMicroUsd(Math.min(Math.max(Number(leftUsd) * share, Math.min(Number(leftUsd), need)), Math.max(callMoneyCapUsd(estimateUsd), hold)));
+  // DT-20261212-catalog-cost-drift PR-2 fix 1 (Gate 2 r1 P0-1): a declared per-request ceiling applies to ONE request AFTER the share of the ORIGINAL money left was taken (never to the pool before it), never below the call's own estimate (or its hold)
+  const cap = typeof options.perRequestCapUsd === "number" && options.perRequestCapUsd > 0 ? Math.max(floorMicroUsd(options.perRequestCapUsd), min) : Number.POSITIVE_INFINITY;
   let attempts = Math.max(1, Math.floor(maxAttempts) || 1);
   let per = Math.min(floorMicroUsd(left / attempts), cap);
-  if (per < need && attempts > 1) { attempts = 1; per = Math.min(left, cap); }
-  if (!(per > 0) || per < need) return null;
+  if (per < min && attempts > 1) { attempts = 1; per = Math.min(left, cap); }
+  if (!(per > 0) || per < min) return null;
   return { perRequestUsd: per, attempts, holdUsd: Number((per * attempts).toFixed(6)) };
 }
 

@@ -29,8 +29,8 @@ const DIR = `${process.cwd()}/data/treg/`;
 const SYNC_BYTES = readFileSync(`${DIR}price_sync.json`);
 const SYNC = JSON.parse(SYNC_BYTES.toString("utf8")) as PriceSyncFile;
 const REV6_SYNC = SYNC.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd);
-/** Addendum 5 (hold-header Gate 1 GREEN): TREG's published one-call hold, carried as inert data until the hold-header code reads it. */
-const HOLDS = SYNC.entries.filter((e) => (e.now as { hold_usd?: number } | undefined)?.hold_usd !== undefined);
+/** Addendum 5 (hold-header Gate 1 GREEN): TREG's published one-call hold; DT-20261216-treg-hold-header applies it to the endpoint cost (`cost.hold_usd`). */
+const HOLDS = SYNC.entries.filter((e) => e.now?.hold_usd !== undefined);
 const REV6_DECLARED = DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6);
 const REV6 = new Map<string, { was: { unit: string | null; usd: number | null }; now: { unit: string | null; usd: number | null } }>([
   ...REV6_SYNC.map((e) => [e.id, { was: e.was, now: e.now! }] as const),
@@ -95,14 +95,14 @@ describe("revision 6: the data", () => {
     expect(catalog.byId.get(ZILLOW)!.cost).toMatchObject({ unit: "call", usd: 0.00229 });
     expect(catalog.byId.get(INDEED)!.cost).toMatchObject({ unit: "call", usd: 0.00165 });
   });
-  it("addendum 5: three hold entries, each hold above its own price and at most 1 USD; the two hold-only entries move no price; the hold is inert (no endpoint cost carries it yet)", () => {
-    const holdOf = (e: (typeof HOLDS)[number]) => (e.now as unknown as { hold_usd: number }).hold_usd;
+  it("addendum 5: three hold entries, each hold above its own price and at most 1 USD; the two hold-only entries move no price; the endpoint cost carries the hold (DT-20261216-treg-hold-header)", () => {
+    const holdOf = (e: (typeof HOLDS)[number]) => e.now!.hold_usd!;
     expect(Object.fromEntries(HOLDS.map((e) => [e.id, holdOf(e)]))).toEqual({ [BATCH]: 0.0925, [STRUCTURED]: 0.05, "openrouter.ai-judge.decide": 0.0111 });
     for (const e of HOLDS) {
       expect(holdOf(e), e.id).toBeGreaterThan(e.now!.usd);
       expect(holdOf(e), e.id).toBeLessThanOrEqual(1);
       expect(catalog.byId.get(e.id)!.kind, e.id).toBe("direct");
-      expect((catalog.byId.get(e.id)!.cost as { hold_usd?: number }).hold_usd, e.id).toBeUndefined();
+      expect(catalog.byId.get(e.id)!.cost?.hold_usd, e.id).toBe(holdOf(e));
       if (e.id !== BATCH) { expect(e.now!.usd, e.id).toBe(e.was.usd); expect(catalog.byId.get(e.id)!.cost?.usd, e.id).toBe(e.was.usd); }
     }
   });

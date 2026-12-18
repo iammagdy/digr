@@ -221,12 +221,16 @@ it("only the proven fixture rates change and all other catalog fields are retain
   expect(file).toEqual({ revision: 2, entries: onDisk.entries.filter((entry) => !entry.withdrawn && entry.since < "2026-12-16") });
 
   // DT-20261216-treg-repricing: the hand-reviewed revision-6 rates are on disk too, so they are the other prices the loader may change
-  const reviewed = (onDisk.entries as unknown as Array<{ id: string; since: string; now?: { usd: number } }>).filter((entry) => entry.since >= "2026-12-16");
+  const reviewed = (onDisk.entries as unknown as Array<{ id: string; since: string; now?: { usd: number; hold_usd?: number } }>).filter((entry) => entry.since >= "2026-12-16");
   const rates = new Map([...file.entries, ...reviewed].map((entry) => [entry.id, entry.now?.usd]));
+  // DT-20261216-treg-hold-header: the loader now also applies TREG's published per-call hold (3 revision-6 entries); nothing else moves
+  const holds = new Map(reviewed.filter((entry) => entry.now?.hold_usd !== undefined).map((entry) => [entry.id, entry.now!.hold_usd!]));
+  expect([...holds.keys()].sort()).toEqual(["crawl4ai.web.extract.batch", "crawl4ai.web.extract.structured", "openrouter.ai-judge.decide"]);
   const assertOnlyProvenPricesChanged = (catalog: TregCatalog) => {
     for (const stored of before.endpoints) {
       const usd = rates.get(stored.id);
-      const expected = usd === undefined ? stored : { ...stored, cost: { ...stored.cost, usd } };
+      const hold = holds.get(stored.id);
+      const expected = usd === undefined ? stored : { ...stored, cost: { ...stored.cost, usd, ...(hold !== undefined ? { hold_usd: hold } : {}) } };
       assert.deepEqual(catalog.byId.get(stored.id), expected, stored.id);
     }
   };

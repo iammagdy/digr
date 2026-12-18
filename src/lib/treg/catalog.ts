@@ -116,6 +116,8 @@ export interface CatalogCost {
   min_call_usd?: number;
   max_call_usd?: number;
   reported_charge?: { path: string };
+  /** DT-20261216-treg-hold-header: TREG's published worst-case hold for ONE call (its catalog `worst_case`, in USD). Set ONLY by a price-sync entry (`now.hold_usd`); always above `usd`. */
+  hold_usd?: number;
 }
 
 export interface CatalogItemField { type: string; example: string }
@@ -620,3 +622,9 @@ export function endpointCostUsd(e: CatalogEndpoint): number | null {
   const usd = e.cost?.usd;
   return typeof usd === "number" && Number.isFinite(usd) ? usd : null;
 }
+
+/** DT-20261216-treg-hold-header: the USD that TREG holds for ONE call of this endpoint (catalog data, `cost.hold_usd`), rounded UP to the micro-dollar; 0 when none is published. */
+export const holdUsdOf = (endpoint: { cost?: { hold_usd?: number } | null } | null | undefined): number => {
+  const h = Number(endpoint?.cost?.hold_usd);
+  return Number.isFinite(h) && h > 0 ? Math.ceil(h * 1e6 - 1e-6) / 1e6 : 0;
+};

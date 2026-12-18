@@ -88,7 +88,8 @@ export interface EngineOutcome {
   aborted: string | null;
 }
 
-const refusalStop = (code: string): StopReason => (code === "over_budget" ? "budget" : code === "daily_cap" || code === "daily_limit" ? "daily_cap" : "refused");
+// DT-20261216-treg-hold-header: a source whose TREG hold does not fit the money left was not called (free); the stage goes on with the next tool, as after any failed source
+const refusalStop = (code: string): StopReason => (code === "hold_above_money" ? "failed" : code === "over_budget" ? "budget" : code === "daily_cap" || code === "daily_limit" ? "daily_cap" : "refused");
 const FATAL_STOPS: ReadonlySet<StopReason> = new Set<StopReason>(["budget", "daily_cap", "refused", "time_limit", "review_limit", "page_limit", "topic_dry"]);
 /** Why a parent that gave nothing is read again (the same input once, then the next tool). */
 const RETRY_ON: ReadonlySet<StopReason> = new Set<StopReason>(["failed", "source_exhausted", "no_new_items"]);

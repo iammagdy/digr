@@ -12,7 +12,7 @@ import { digestValue, buildShapeDigest } from "../../src/lib/modelPlanner/digest
 import { callEstimateUsd, declaredRequestCapUsd, unitCost } from "../../src/lib/modelPlanner/pricing";
 import { toolCatalogSearch, toolDescribeEndpoint } from "../../src/lib/modelPlanner/tools";
 import { blockedEndpointReason, getValidatedAdditions } from "../../src/lib/treg/blockList";
-import { endpointCostUsd, isSellable, type CatalogEndpoint, type TregCatalog } from "../../src/lib/treg/catalog";
+import { endpointCostUsd, holdUsdOf, isSellable, type CatalogEndpoint, type TregCatalog } from "../../src/lib/treg/catalog";
 import { getPollEndpoints, hasUsablePrice, isDocumentedFreeEndpoint } from "./llmPlanner/catalogView";
 import { categoryOf, policyVerdict, type AccountAccess } from "../../src/lib/treg/dataPolicy";
 import { AGENT_FIRST_ROWS, AGENT_PLANNING_STAGE_RESERVE_SHARE } from "../../src/lib/agentMission/constants";
@@ -76,7 +76,7 @@ export const GATEWAY_MAX_NAMED_SOURCE_SAMPLES = 8;
 
 export type RefusalCode =
   | "not_sellable" | "blocked" | "sensitive_not_allowed" | "purpose_required" | "daily_limit" | "audit_unavailable"
-  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan" | "free_plan_charged" | "count_unproven";
+  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan" | "free_plan_charged" | "count_unproven" | "hold_above_money";
 
 export type GatewayCallResult =
   | { ok: true; call_id: string; charge_usd?: number | null; reserved_usd?: number; http_status: number; rows_in_page: number; has_more: boolean | null; next_cursor: string | null; shape: unknown; first_rows: unknown[]; warnings: string[]; saved: string; funded_auxiliary?: unknown; /** the JavaScript expression that reads this page's rows in run_code */ rows_in_code?: string; stop_reason?: string }
@@ -716,6 +716,7 @@ const REFUSAL_TEXT: Record<RefusalCode, string> = {
   outside_free_plan: "this mission was sold at the provider-free rate, and this source is not one of the free sources its approved plan proves, so it was NOT called and cost nothing; continue with the plan's own sources",
   count_unproven: "the number of companies is not confirmed yet: no company search is sent before the customer confirms it; finish without a plan and the customer is asked",
   free_plan_charged: "this mission was sold at the provider-free rate and a source call has already been charged, so no further source call is made; deliver what was collected",
+  hold_above_money: "this source holds more per call than the approved money left can cover, so it was NOT called and cost nothing; use the next source",
   repeat_validation_failed: "these exact inputs already failed the source's input validation in this planning, so the same call was NOT made again and cost nothing: change the inputs the error named, or sample another source",
 };
 
@@ -1006,6 +1007,8 @@ export function createGateway(deps: GatewayDeps) {
       // D-0434 (DT-20261204-no-minimum-2): a plan sold as provider-free (zeroSpendOnly) authorizes ZERO spend on the wire: every admitted call is documented free and goes out like a free poll (hold 0, reserve 0, ceiling 0)
       const zeroCeiling = isFreePoll || (deps.zeroSpendOnly === true && !funded && isZeroFreeEndpoint(endpoint));
       const estimate = zeroCeiling ? 0 : funded ? funded.schedule.maxPerCallMicros / 1_000_000 : estimateCallUsd(endpoint, params, deps.catalog);
+      // DT-20261216-treg-hold-header: what TREG holds for ONE call of this source (catalog data, price_sync `hold_usd`); TREG refuses a header below it, so a request never carries less (0: no published hold, as before)
+      const holdUsd = zeroCeiling ? 0 : holdUsdOf(endpoint);
       // 4c: CONTACT-FINDER SAMPLES DO NOT STARVE PLANNING (contactSampling.ts): at most a quarter of the planning budget, one sample per kind, the cheapest ranked finder first, never a finder whose one call costs more than that quarter
       const finderKind = deps.phase === "planning" && !isFreePoll ? contactFinderKind(endpoint.capability) : null;
       if (finderKind) {
@@ -1100,14 +1103,21 @@ export function createGateway(deps: GatewayDeps) {
         // the owner gate's existing aggregate limit (bounds.ts MAX_SINGLE_OPERATION_USD) applies to what it reserves: all the attempts together
         if (gateOn) poolUsd = Math.min(poolUsd, MAX_SINGLE_OPERATION_USD);
         if (funded) poolUsd = Math.min(poolUsd, estimate);
-        const minBound = tregCallBoundUsd(estimate);
+        // the smallest header a request may carry: the call's own estimate bound, or TREG's hold for this source when it is larger
+        const minBound = Math.max(tregCallBoundUsd(estimate), holdUsd);
         // DT-20261212-catalog-cost-drift PR-2 (D-0551): a source that declares what one call is billed at most holds at most 1.2 times that per request (never below the call's own estimate bound), not all the money left.
         // Fix 1 (Gate 2 r1 P0-1): the ceiling is applied by callMoney to ONE request after the planning share of the ORIGINAL pool, so the header, the attempts and the aggregate reservation all come from that one result
         const requestCapUsd = funded ? null : declaredRequestCapUsd(endpoint);
         // admission: the money left must cover at least the call's own estimate (the same test as before: an estimate that does not fit the approved money is the one refusal); when it does not stretch to every attempt the call makes ONE
         // PLANNING (D-0138 follow-up, live re-test R2): one call that cannot be reckoned must never be able to take all the planning money, so a planning call holds at most HALF of what is left (never below its own estimate)
-        const money = callMoney(poolUsd, estimate, maxAttempts, { ...(deps.phase === "planning" ? { maxShare: 0.5 } : {}), ...(requestCapUsd !== null ? { perRequestCapUsd: Math.max(requestCapUsd, minBound) } : {}) });
-        if (!money) { settleHeld(held, 0); return reject(id, endpointId, trace, "over_budget", `${deps.phase}`); }
+        const shareOption = deps.phase === "planning" ? { maxShare: 0.5 } : {};
+        const money = callMoney(poolUsd, estimate, maxAttempts, { ...shareOption, ...(requestCapUsd !== null ? { perRequestCapUsd: Math.max(requestCapUsd, minBound) } : {}), ...(holdUsd > 0 ? { holdUsd } : {}) });
+        if (!money) {
+          settleHeld(held, 0);
+          // the money covers the call's estimate but not TREG's hold: the hold is the cause, so the next source is used; money that does not cover the estimate either stays "over_budget"
+          const holdIsCause = holdUsd > 0 && callMoney(poolUsd, estimate, maxAttempts, shareOption) !== null;
+          return reject(id, endpointId, trace, holdIsCause ? "hold_above_money" : "over_budget", `${deps.phase}`);
+        }
         // the amounts to try, largest first: all the money left, then a quarter of it, … down to the smallest admissible amount (never below the call's own estimate bound: the amount main admitted it with); a ledger that has no room for one amount is asked
         // for the next. When every amount fails for ALL the attempts together, the last try is ONE request (no key-pool hop) at the smallest amount.
         const candidates: Array<{ perRequest: number; attempts: number }> = [];
@@ -1116,6 +1126,19 @@ export function createGateway(deps: GatewayDeps) {
         if (!funded && money.attempts > 1) candidates.push({ perRequest: Math.min(minBound, floorMicroUsd(poolUsd)), attempts: 1 });
         // ONE key for the call: the amounts tried for it share the key (a refused amount leaves no reservation behind); the next call gets its own
         let lastRefusal: { code: RefusalCode; detail: string } = { code: "over_budget", detail: `${deps.phase}` };
+        /** Gate 1 P1-1: would the job's money (and, when the gate refused, the owner's grant) take ONE request at the hold-free bound? Nothing stays reserved: the job's hold is put back in the same step, and a grant reservation is released at 0 (nothing is sent). */
+        const holdFreeBoundFits = async (boundUsd: number): Promise<boolean> => {
+          if (!reholdAll(held, boundUsd, planCapUsd)) return false;
+          reholdAll(boundUsd, held);
+          if (lastRefusal.code !== "spend_gate" || !gateOn) return true;
+          const op = `treg:${endpointId}`.slice(0, 200);
+          const bound = providerCallBound({ provider: "treg", op: "call", boundUsd });
+          if (!bound.ok) return false;
+          const probe = await gateBefore(deps.spendGate, { key: `${reservationKey}:hold_probe`, kind: "provider", op, boundUsd: bound.usd, missionId: deps.missionId, ttlSeconds: PROVIDER_RESERVATION_TTL_SECONDS });
+          if (!probe.proceed) return false;
+          if (probe.reservationId !== null) await gateAfter(deps.spendGate, probe, 0);
+          return probe.observedRefusal === undefined;
+        };
         for (const { perRequest, attempts } of candidates) {
           const aggregate = Number((perRequest * attempts).toFixed(6));
           // the job's money (and the planning stages' kept share): replace this call's hold in ONE step
@@ -1158,7 +1181,15 @@ export function createGateway(deps: GatewayDeps) {
           chosen = { perRequest, attempts, aggregate, reservation, gated };
           break;
         }
-        if (!chosen) { settleHeld(held, 0); return reject(id, endpointId, trace, lastRefusal.code, lastRefusal.detail); }
+        if (!chosen) {
+          // Gate 1 P1-1: every amount (all at or above TREG's hold) found no room. It is "hold_above_money" (next source) ONLY when the hold is the cause: the same ledgers have room for the call's hold-free bound. Money that is
+          // really gone (the job's or the grant's room below that bound) keeps its own refusal, so the run stops as it always did. The daily cap is full for every source and is never relabelled.
+          if (holdUsd > 0 && (lastRefusal.code === "over_budget" || lastRefusal.code === "spend_gate") && (await holdFreeBoundFits(tregCallBoundUsd(estimate)))) {
+            lastRefusal = { code: "hold_above_money", detail: `${lastRefusal.code}:${lastRefusal.detail}` };
+          }
+          settleHeld(held, 0);
+          return reject(id, endpointId, trace, lastRefusal.code, lastRefusal.detail);
+        }
       }
       const { reservation, gated } = chosen;
       const headerUsd = chosen.perRequest;

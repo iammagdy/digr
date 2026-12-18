@@ -1,12 +1,14 @@
 import type { TregCatalog } from "./catalog";
 
 export const SYNC_BOUNDS = { maxRisePct: 200, maxFallPct: 50 } as const;
+/** DT-20261216-treg-hold-header: the largest per-call hold a price-sync entry may carry (USD), the owner gate's single-operation limit. */
+export const MAX_HOLD_USD = 1;
 
 export interface PriceSyncTuple { unit: string | null; usd: number | null }
 export interface PriceSyncEntry {
   id: string;
   was: PriceSyncTuple;
-  now?: { unit: string; usd: number };
+  now?: { unit: string; usd: number; hold_usd?: number };
   withdrawn?: true;
   since: string;
 }
@@ -22,6 +24,10 @@ export function priceNanos(usd: unknown): number | null {
 export function priceSyncTuple(cost: { unit: string | null; usd: number | null } | null): PriceSyncTuple {
   return { unit: cost?.unit ?? null, usd: cost?.usd ?? null };
 }
+
+/** A hold is optional; when present it is an exact positive USD amount, above the price of one call and at most `MAX_HOLD_USD`. */
+export const holdFits = (now: { usd: number; hold_usd?: unknown }): boolean =>
+  now.hold_usd === undefined || (priceNanos(now.hold_usd) !== null && (now.hold_usd as number) > now.usd && (now.hold_usd as number) <= MAX_HOLD_USD);
 
 const invalid = (detail: string): never => { throw new Error(`invalid price sync: ${detail}`); };
 
@@ -40,6 +46,7 @@ export function validatePriceSyncFile(data: unknown, baseline: TregCatalog, pinn
     if (entry.withdrawn !== undefined && entry.withdrawn !== true) return invalid(`invalid withdrawal for ${entry.id}`);
     if (entry.now === undefined && entry.withdrawn === true) continue;
     if (!entry.now || !was.unit || !priceNanos(was.usd) || entry.now.unit !== was.unit || !priceNanos(entry.now.usd)) return invalid(`invalid rate for ${entry.id}`);
+    if (!holdFits(entry.now)) return invalid(`invalid hold for ${entry.id}`);
   }
   return file;
 }
@@ -50,7 +57,7 @@ export function applyPriceSync(catalog: TregCatalog, data: unknown, pinned: Read
   const withdrawnIds = new Set<string>();
   for (const entry of file.entries) {
     const endpoint = catalog.byId.get(entry.id)!;
-    if (entry.now && endpoint.cost) endpoint.cost = { ...endpoint.cost, usd: entry.now.usd };
+    if (entry.now && endpoint.cost) endpoint.cost = { ...endpoint.cost, usd: entry.now.usd, ...(entry.now.hold_usd !== undefined ? { hold_usd: entry.now.hold_usd } : {}) };
     if (entry.withdrawn) withdrawnIds.add(entry.id);
   }
   catalog.withdrawnIds = withdrawnIds;
