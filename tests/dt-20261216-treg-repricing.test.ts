@@ -70,8 +70,8 @@ const card = (endpointId: string, rows: number, usd: number, pricedUnder: number
 
 describe("revision 6: the data", () => {
   it("the revision pins move together: CATALOG_PRICE_REV 6, price_sync.json revision 6 and its sha256, the corrections file revision 6", () => {
-    expect(CATALOG_PRICE_REV).toBe(7); // DT-20261218-treg-price-holds: revision 7 (D-0649)
-    expect(SYNC.revision).toBe(7);
+    expect(CATALOG_PRICE_REV).toBe(8); // DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
+    expect(SYNC.revision).toBe(8); // DT-20261218-treg-rev8-holds: revision 8
     expect(createHash("sha256").update(SYNC_BYTES).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).revision).toBe(6);
   });
@@ -79,7 +79,7 @@ describe("revision 6: the data", () => {
     expect(REV6.size).toBe(44);
     expect(REV6_SYNC).toHaveLength(42);
     expect(REV6_DECLARED.map((c) => c.id).sort()).toEqual([INDEED, ZILLOW].sort());
-    expect(SYNC.entries).toHaveLength(113); // 22 of revision 5 + 42 + 2 hold-only entries; + 47 of revision 7 (DT-20261218-treg-price-holds)
+    expect(SYNC.entries).toHaveLength(116); // 22 of revision 5 + 42 + 2 hold-only entries; + 47 of revision 7 (DT-20261218-treg-price-holds); + 3 of revision 8 (DT-20261218-treg-rev8-holds)
     expect(SYNC.entries.filter((e) => e.sinceRev === undefined)).toHaveLength(66);
     expect(new Set([...REV6.keys()].map((id) => id.split(".")[0])).size).toBe(1);
     for (const [id, { was, now }] of REV6) { expect(now.unit, id).toBe(was.unit); expect(now.usd!, id).toBeGreaterThan(was.usd!); }
