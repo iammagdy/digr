@@ -29,6 +29,7 @@ import { callMoney, floorMicroUsd } from "../../src/lib/server/callBudget";
 import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
 import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
+import { billItemsOverMax, billRowsOf, sealBillRows } from "../../src/lib/treg/billRows";
 import { jobConfigOf, jobPollIdsOf, jobSizeInvalid, jobSizeOf } from "../../src/lib/treg/asyncJobs";
 import { runTregJob, type JobChargeSource, type JobClock } from "./tregJob";
 import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
@@ -302,6 +303,9 @@ export function rowsExpressionOf(callId: string, listPath: string | null | undef
 }
 
 function pageRowsOf(endpoint: CatalogEndpoint, params: Record<string, unknown>): number {
+  // DT-20261218-treg-price-holds (D-0649): a declared bill names the field TREG reserves rows on (nested paths included), its default and its maximum
+  const billed = billRowsOf(endpoint, params);
+  if (billed !== null) return billed;
   const input = endpoint.inputs.find((i) => LIMIT_PARAM_NAMES.includes(i.name));
   const asked = input ? Number(params[input.name]) : NaN;
   const dflt = input ? Number(input.default) : NaN;
@@ -456,7 +460,8 @@ export function tregCallBoundOf(endpointId: string, params: Record<string, unkno
   const clamped = clampOutgoingPageSize(endpoint, params ?? {});
   const known = new Set([...endpoint.inputs.map((i) => i.name), ...(endpoint.pagination ?? [])]);
   const kept = Object.fromEntries(Object.entries(clamped).filter(([k]) => known.has(k)));
-  return tregCallBoundUsd(estimateCallUsd(endpoint, kept, catalog));
+  // D-0649: bounded on the request the gateway really sends (the billed rows sealed, tregCall step 4)
+  return tregCallBoundUsd(estimateCallUsd(endpoint, sealBillRows(endpoint, kept), catalog));
 }
 
 const callIdOf = (n: number) => `call_${String(n).padStart(4, "0")}`;
@@ -979,9 +984,14 @@ export function createGateway(deps: GatewayDeps) {
       // 4: parameters
       const known = new Set([...endpoint.inputs.map((i) => i.name), ...(endpoint.pagination ?? [])]);
       for (const k of Object.keys(params)) if (!known.has(k)) delete params[k];
-      // what the call log keeps of the parameters: the values given, plus WHY a dearer source was chosen when the agent said so (for the admin's trace; never shown to a customer)
-      const trace: Record<string, unknown> = funded ? { _funded: 1 } : { ...params, ...(input.why ? { _why: clip(input.why, 300) } : {}) };
       const missing = endpoint.inputs.filter((i) => i.required && (params[i.name] === undefined || params[i.name] === null || params[i.name] === "")).map((i) => i.name);
+      // DT-20261218-treg-price-holds (D-0649): the request asks exactly the rows the estimate and the hold priced (billRows.ts `sealBillRows`); a counted list longer than its maximum is refused (TREG bills the whole list)
+      if (!funded) {
+        if (billItemsOverMax(endpoint, params)) return reject(id, endpointId, params, "missing_params", endpoint.cost?.bill?.rows?.path ?? "rows");
+        params = sealBillRows(endpoint, params);
+      }
+      // what the call log keeps of the parameters: the values sent (after the seal), plus WHY a dearer source was chosen when the agent said so (for the admin's trace; never shown to a customer)
+      const trace: Record<string, unknown> = funded ? { _funded: 1 } : { ...params, ...(input.why ? { _why: clip(input.why, 300) } : {}) };
       if (missing.length) return reject(id, endpointId, trace, "missing_params", missing.join(","));
 
       if (funded && paramsSignature(params) !== paramsSignature(serializeProviderParams(params, [...known]))) {

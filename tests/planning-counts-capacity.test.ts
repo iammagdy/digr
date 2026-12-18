@@ -193,19 +193,26 @@ describe("price stability: a reviewed recipe's measurement is the price basis, w
 });
 
 describe("sample calls on a per-record price never ask for all that is left of the budget", () => {
-  it("asks for at most SAMPLE_BUDGET_SHARE_PER_RECORD of what is left (a 0.05 USD budget at 0.00894 USD per record asks for 2 rows, not 5)", async () => {
+  // DT-20261218-treg-price-holds (revision 7, D-0649): openmart.businesses.search is billed in whole blocks of 10 records (0.0894 USD at least a call), so the old 0.05 USD budget now makes NO call
+  // (TREG would hold 0.0894 and refuse it); the clamp is proven on a 0.2 USD budget: 8 rows, not the 22 the whole budget would buy
+  it("asks for at most SAMPLE_BUDGET_SHARE_PER_RECORD of what is left (a 0.2 USD budget at 0.00894 USD per record asks for 8 rows, not 22; a 0.05 USD budget cannot pay one 10-record block)", async () => {
     const { runSampleCall, resetExplorationMemoryForTesting } = await import("../src/lib/modelPlanner/exploration");
     const { createMemoryDb } = await import("./helpers/memoryDb");
     const { stubGateway } = await import("./helpers/plannerKit");
     const { SAMPLE_BUDGET_SHARE_PER_RECORD } = await import("../src/lib/modelPlanner/constants");
-    resetExplorationMemoryForTesting();
-    const gateway = stubGateway({ "openmart.businesses.search": { rows: [{ name: "a" }, { name: "b" }] } }, { "openmart.businesses.search": 1000 });
-    try {
-      const params = [{ name: "query", value: "مقاولات", source: "customer_text" as const, quote: "مقاولات" }];
-      await runSampleCall({ id: "openmart.businesses.search", params }, { customerText: "شركات مقاولات", access: { isAdmin: false, verifiedBusiness: false }, catalog: loadTregCatalog(), samples: new Map() }, { client: createMemoryDb(), requestId: "req_clamp", userId: "u1", requestCapUsd: 0.05 });
-      expect(gateway.calls).toHaveLength(1);
-      expect(gateway.calls[0].body.limit).toBe(Math.floor((0.05 * SAMPLE_BUDGET_SHARE_PER_RECORD + 1e-12) / 0.00894));
-      expect(gateway.calls[0].body.limit).toBeLessThan(Math.floor(0.05 / 0.00894));
-    } finally { gateway.restore(); }
+    const params = [{ name: "query", value: "مقاولات", source: "customer_text" as const, quote: "مقاولات" }];
+    for (const [capUsd, calls] of [[0.05, 0], [0.2, 1]] as const) {
+      resetExplorationMemoryForTesting();
+      const gateway = stubGateway({ "openmart.businesses.search": { rows: [{ name: "a" }, { name: "b" }] } }, { "openmart.businesses.search": 1000 });
+      try {
+        await runSampleCall({ id: "openmart.businesses.search", params }, { customerText: "شركات مقاولات", access: { isAdmin: false, verifiedBusiness: false }, catalog: loadTregCatalog(), samples: new Map() }, { client: createMemoryDb(), requestId: `req_clamp_${capUsd}`, userId: "u1", requestCapUsd: capUsd });
+        expect(gateway.calls, `cap ${capUsd}`).toHaveLength(calls);
+        if (calls) {
+          expect(gateway.calls[0].body.limit).toBe(Math.floor((capUsd * SAMPLE_BUDGET_SHARE_PER_RECORD + 1e-12) / 0.00894));
+          expect(gateway.calls[0].body.limit).toBe(8);
+          expect(gateway.calls[0].body.limit).toBeLessThan(Math.floor(capUsd / 0.00894));
+        }
+      } finally { gateway.restore(); }
+    }
   });
 });

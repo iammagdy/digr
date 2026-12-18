@@ -1,4 +1,4 @@
-import { DECLARED_PRICE_CORRECTIONS, loadTregCatalog, PINNED_PRICE_IDS, SYNCED_PRICE_IDS, type PriceCorrection, type TregCatalog } from "../treg/catalog";
+import { DECLARED_PRICE_CORRECTIONS, loadTregCatalog, PINNED_PRICE_IDS, SYNCED_PRICE_IDS, SYNCED_PRICE_SINCE, type PriceCorrection, type SyncedPriceSince, type TregCatalog } from "../treg/catalog";
 import type { PricedPlan } from "./plan";
 
 /**
@@ -44,14 +44,16 @@ const sinceByCatalog = new WeakMap<TregCatalog, ReadonlyMap<string, number>>();
 /**
  * WHAT CHANGED PRICE IN WHICH REVISION: every corrected endpoint with its `sinceRev`, and every routed endpoint whose price is read from a corrected sibling (a routed price is the dearest sibling's, modelPlanner/pricing.ts `unitCost`),
  * at the newest revision among those siblings. Read from the correction data and the catalog's own sibling lists: no id is named here.
+ * DT-20261218-treg-price-holds (Gate 1 P1-1): a price-sync entry that carries `sinceRev` counts the same way (its endpoint, and every routed endpoint whose dearest sibling price moved with it).
  */
-export function priceChangedSince(catalog: TregCatalog = loadTregCatalog(), corrections: ReadonlyArray<PriceCorrection> = DECLARED_PRICE_CORRECTIONS): ReadonlyMap<string, number> {
-  const useCache = corrections === DECLARED_PRICE_CORRECTIONS;
+export function priceChangedSince(catalog: TregCatalog = loadTregCatalog(), corrections: ReadonlyArray<PriceCorrection> = DECLARED_PRICE_CORRECTIONS, synced: ReadonlyArray<SyncedPriceSince> = SYNCED_PRICE_SINCE): ReadonlyMap<string, number> {
+  const useCache = corrections === DECLARED_PRICE_CORRECTIONS && synced === SYNCED_PRICE_SINCE;
   const hit = useCache ? sinceByCatalog.get(catalog) : undefined;
   if (hit) return hit;
   const since = new Map<string, number>();
   const wasUsd = new Map<string, number | null>();
   for (const c of corrections) if (typeof c.sinceRev === "number") { since.set(c.id, Math.max(since.get(c.id) ?? 0, c.sinceRev)); wasUsd.set(c.id, c.was.usd); }
+  for (const e of synced) { since.set(e.id, Math.max(since.get(e.id) ?? 0, e.sinceRev)); wasUsd.set(e.id, e.wasUsd); }
   if (wasUsd.size > 0) {
     const usdOf = (id: string, before: boolean): number => { const v = before && wasUsd.has(id) ? wasUsd.get(id) : catalog.byId.get(id)?.cost?.usd; return typeof v === "number" && v > 0 ? v : 0; };
     for (const e of catalog.endpoints) {

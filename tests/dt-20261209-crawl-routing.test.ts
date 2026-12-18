@@ -94,7 +94,8 @@ describe("F3 + price: the page noun, and the D-0530 card price unchanged", () =>
   it("the noun of crawl4ai.web.crawl is «صفحة» (data only)", () => {
     expect((endpointMetadataOverlay as Record<string, { item_noun_ar?: { singular?: string; plural?: string } }>)[CRAWL]?.item_noun_ar).toMatchObject({ singular: "صفحة", plural: "صفحات" });
   });
-  it("D-0530: a built web.crawl card of 3 pages is unit 27.408334 / hold 95 / max 83 (3.575 pts a page + the model cost)", () => {
+  // DT-20261218-treg-price-holds (revision 7, D-0649): the crawl's 0.0019 USD minimum per call is a quote floor, so the 3-page card rose 27.408334/95/83 -> 28.361667/98/86
+  it("D-0530: a built web.crawl card of 3 pages is unit 28.361667 / hold 98 / max 86 (the crawl minimum + the model cost)", () => {
     const crawl = catalog.byId.get(CRAWL)!;
     const b = {
       step: { key: "pages", title_ar: "صفحات الموقع", platform: crawl.platform, capability: crawl.capability, parent: null, deliver: true, count: { total: 3, per_parent: null, all: false } },
@@ -103,7 +104,7 @@ describe("F3 + price: the page noun, and the D-0530 card price unchanged", () =>
       rowsPerPage: 3, callIds: ["call_pages"], hasMore: false, sample: { rowsPerPage: 3, chargedUsd: 0.001, checkedParams: { url: "https://a.example" } },
     } as never;
     const p = assemblePlan({ understanding_ar: "صفحات موقع", assumptions_ar: [], steps: [(b as { step: unknown }).step] } as never, [b], [], undefined, [], undefined, catalog);
-    expect([p.price.unitPricePoints, p.price.reservePoints, p.price.maxChargePoints]).toEqual([27.408334, 95, 83]);
+    expect([p.price.unitPricePoints, p.price.reservePoints, p.price.maxChargePoints]).toEqual([28.361667, 98, 86]);
   });
 });
 

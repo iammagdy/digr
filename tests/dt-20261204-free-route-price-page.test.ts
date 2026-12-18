@@ -160,17 +160,18 @@ function classify() {
 const classes = classify();
 
 describe("P3: estimate rows", () => {
-  it("763 rows; page N == the default route's replay; every eligible route's replay <= 1.15 x N", () => {
+  // DT-20261218-treg-price-holds (revision 7, D-0649): 2 rows move to outside-band (763 -> 761, 191 -> 193): their revision-7 route's smallest request now pays TREG's whole sealed first call (10 rows), so it is no longer within 15% of the default route
+  it("761 rows; page N == the default route's replay; every eligible route's replay <= 1.15 x N", () => {
     const rowsOf = classes.filter((c) => c.cls === "estimate");
-    expect(rowsOf.length).toBe(763);
+    expect(rowsOf.length).toBe(761);
     for (const c of rowsOf) expect(pageOfRow.get(c.key).pagePrice, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });
   });
 });
 
 describe("P4: outside-band rows", () => {
-  it("191 rows; page N == the highest eligible route's replay; no route above it", () => {
+  it("193 rows; page N == the highest eligible route's replay; no route above it", () => {
     const rowsOf = classes.filter((c) => c.cls === "outside_band");
-    expect(rowsOf.length).toBe(191);
+    expect(rowsOf.length).toBe(193);
     for (const c of rowsOf) {
       const page = pageOfRow.get(c.key).pagePrice as Extract<RowPagePrice, { kind: "estimate" }>;
       expect(page, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });

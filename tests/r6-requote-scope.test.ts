@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { approveMission } from "../src/lib/agentMission/lifecycle";
 import { LEGACY_GLOBAL_PRICE_REV, planNeedsRequote, priceChangedSince } from "../src/lib/agentMission/catalogPriceGuard";
 import { stagePriceInputs, type PricedPlan, type PricedStage } from "../src/lib/agentMission/plan";
@@ -36,9 +37,12 @@ const verifierStep = (verifier: string, usd: number) => ({ kind: "email", stage_
 const mission = (plan: PricedPlan) => ({ plan, id: "msn_r6", user_id: "user_r6" });
 
 describe("P0-2: a revision-3 card that depends on nothing revision 4 changed approves as on main", () => {
-  it("an eight-page crawl card priced under revision 3: not re-quoted, approved at its stored price, money calls made", async () => {
+  it("an eight-page crawl card priced under revision 3: not re-quoted for revision 4 (re-quoted since revision 7); one priced under revision 7 approves at its stored price, money calls made", async () => {
     const m = fakeMoneyClient();
-    const crawl = card([stage("pages", CRAWL, 8, 0.0005)], 3);
+    // DT-20261218-treg-price-holds (D-0649): revision 7 adds the crawl's minimum per call (sinceRev 7), so the revision-3 crawl card is re-quoted now, by revision 7 and not by revision 4
+    expect(planNeedsRequote(card([stage("pages", CRAWL, 8, 0.0005)], 3))).toBe(true);
+    expect(priceChangedSince().get(CRAWL)).toBe(7);
+    const crawl = card([stage("pages", CRAWL, 8, 0.0005)], 7);
     expect(planNeedsRequote(crawl)).toBe(false);
     const approved = await approveMission(m.client, mission(crawl));
     expect(approved).toMatchObject({ ok: true, reservePoints: crawl.price.reservePoints, unitPricePoints: crawl.price.unitPricePoints, deliveredRows: 8 });
@@ -104,6 +108,11 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect(directSince(4)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => c.id).sort());
     expect(directSince(5)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 5).map((c) => c.id).sort());
     expect(directSince(6)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id).sort()); // DT-20261216-treg-repricing
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6)).toBe(true);
+    // DT-20261218-treg-price-holds (D-0649, Gate 1 P1-1): revision 7 is the crawl correction plus every price_sync entry that carries sinceRev 7 (47); no routed row moved with them (its dearest sibling is unchanged)
+    const sync7 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 7).map((e) => e.id);
+    expect(sync7).toHaveLength(47);
+    expect(directSince(7)).toEqual([...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 7).map((c) => c.id), ...sync7].sort());
+    expect([...since.entries()].filter(([id, r]) => r === 7 && catalog.byId.get(id)?.kind === "routed")).toEqual([]);
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7)).toBe(true);
   });
 });

@@ -254,9 +254,11 @@ describe("P0-2: one sealed size, and the header funds the provider's hold", () =
     expect(w.treg.call).not.toHaveBeenCalled();
     expect(w.rec.rows).toHaveLength(0);
   });
-  it("M11 the estimate is the sealed size x $0.0005 (never the 10-row default)", () => {
+  // DT-20261218-treg-price-holds (revision 7, D-0649): a crawl is billed 0.0019 USD at least (TREG's crawl fee), so 1 page is estimated at the minimum
+  it("M11 the estimate is the sealed size x $0.0005, at least the 0.0019 USD crawl minimum (never the 10-row default)", () => {
     const e = catalog.byId.get(CRAWL)!;
-    expect(estimateCallUsd(e, crawlParams(1), catalog)).toBeCloseTo(0.0005, 12);
+    expect(estimateCallUsd(e, crawlParams(1), catalog)).toBeCloseTo(0.0019, 12);
+    expect(estimateCallUsd(e, crawlParams(4), catalog)).toBeCloseTo(0.002, 12);
     expect(estimateCallUsd(e, crawlParams(25), catalog)).toBeCloseTo(0.0125, 12);
   });
   it("M11 for every approved count 1..25 at 3.575 points, the execution money (the header) covers the provider's plain hold, and the real gateway's submit is accepted", async () => {

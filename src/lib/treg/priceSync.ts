@@ -138,7 +138,7 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
     if (endpoint.kind !== "direct") { writeRow("report-only", "routed_report_only"); continue; }
     if (!isSellable(id, baseline)) { writeRow("report-only", "ineligible"); continue; }
     if (observation.kind === "gone") {
-      if (!prior?.withdrawn) entries.set(id, { id, was: priceSyncTuple(original.cost), now: prior?.now, withdrawn: true, since: date });
+      if (!prior?.withdrawn) entries.set(id, { id, was: priceSyncTuple(original.cost), now: prior?.now, withdrawn: true, since: date, ...(prior?.sinceRev !== undefined ? { sinceRev: prior.sinceRev } : {}) });
       writeRow("gone", prior?.withdrawn ? "already_withdrawn" : "withdrawn");
       continue;
     }
@@ -156,12 +156,13 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
     // DT-20261216-treg-hold-header (Gate 1 P2-2): a hold set on the entry is carried with a new price, never dropped; a price that reaches the hold is HELD (a person sets the new hold), never written as a file the validator rejects
     const priorHold = prior?.now?.hold_usd;
     if (priorHold !== undefined && !holdFits({ usd: next / 1e9, hold_usd: priorHold })) { writeRow("held", "hold_not_above_price"); continue; }
-    const now = { unit: unit!, usd: next / 1e9, ...(priorHold !== undefined ? { hold_usd: priorHold } : {}) };
+    // DT-20261218-treg-price-holds: the declared bill and the entry's revision are carried with a new price too (the unit is the entry's own, applied above)
+    const now = { unit: unit!, usd: next / 1e9, ...(priorHold !== undefined ? { hold_usd: priorHold } : {}), ...(prior?.now?.bill !== undefined ? { bill: prior.now.bill } : {}) };
     if (changesRoutedEstimate(catalog, endpoint, now.usd, dependents.get(id) ?? [])) {
       writeRow("report-only", "routed_sibling_changes_estimate");
       continue;
     }
-    entries.set(id, { id, was: priceSyncTuple(original.cost), now, since: date });
+    entries.set(id, { id, was: priceSyncTuple(original.cost), now, since: date, ...(prior?.sinceRev !== undefined ? { sinceRev: prior.sinceRev } : {}) });
     endpoint.cost = { ...endpoint.cost!, usd: now.usd };
     writeRow(prior?.withdrawn ? "restored" : "applied", prior?.withdrawn ? "restored" : "apply");
   }

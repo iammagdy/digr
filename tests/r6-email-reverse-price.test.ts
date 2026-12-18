@@ -16,6 +16,21 @@ const ID = "sixtyfour.people.email.reverse";
 const catalog = loadTregCatalog();
 const SNAPSHOT = "data/treg/treg_catalog_sellable.json";
 
+/**
+ * DT-20261218-treg-price-holds (revision 7, D-0649): a row with a revision-7 change is compared as it was before it (tested in tests/dt-20261218-treg-price-holds.test.ts): a synced entry with `sinceRev: 7` at its `was`
+ * unit and price without its `bill`, the crawl correction without its new `min_call_usd`. Key order is kept, so every other row hashes exactly as before.
+ */
+const REV7_SYNC = new Map((JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number; was: { unit: string | null; usd: number | null } }> }).entries
+  .filter((e) => e.sinceRev === 7).map((e) => [e.id, e.was]));
+function withoutRev7<T>(id: string, cost: T): T {
+  if (!cost) return cost;
+  const was = REV7_SYNC.get(id);
+  if (id !== "crawl4ai.web.crawl" && !was) return cost;
+  const out = { ...(cost as Record<string, unknown>) };
+  if (was) { delete out.bill; out.unit = was.unit; out.usd = was.usd; } else delete out.min_call_usd;
+  return out as T;
+}
+
 describe("case 5: the reverse e-mail lookup counts the miss", () => {
   it("costs 0.15 USD a call, billed on a miss, still labelled per_success", () => {
     const e = catalog.byId.get(ID)!;
@@ -30,7 +45,7 @@ describe("case 5: the reverse e-mail lookup counts the miss", () => {
   });
   it("an older card that uses it is priced again at approval (revision 4)", () => {
     // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5 (it corrects three other sources); this row changed in revision 4, so a revision-4 or revision-5 card is not re-quoted for it
-    expect(CATALOG_PRICE_REV).toBe(6); // DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
+    expect(CATALOG_PRICE_REV).toBe(7); // DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
     const card = (rev: number) => ({ stages: [{ endpoint_id: ID }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(3))).toBe(true);
     expect(planNeedsRequote(card(4))).toBe(false);
@@ -84,7 +99,7 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     expect(others.length).toBeGreaterThanOrEqual(20);
     for (const [id, want] of others) {
       const e = catalog.byId.get(id)!;
-      expect({ cost: e.cost ?? null, inputs: e.inputs }, id).toStrictEqual(want);
+      expect({ cost: withoutRev7(id, e.cost) ?? null, inputs: e.inputs }, id).toStrictEqual(want);
     }
   });
   it("every non-Sixtyfour endpoint's cost and inputs hash to main's value", () => {
@@ -98,8 +113,8 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
       expect(catalog.byId.get(c.id)!.cost, c.id).toMatchObject({ unit: c.now.unit, usd: c.now.usd });
     }
     // DT-20261216-treg-repricing: revision 6's 44 rows (42 sync entries dated from 2026-12-16 and the sinceRev-6 corrections) are hashed at the snapshot row too; each is checked against its was/now in tests/dt-20261216-treg-repricing.test.ts
-    const sync = JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; since: string; was: { usd: number }; now?: { usd: number } }> };
-    const rev6 = [...sync.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd).map((e) => e.id), ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)];
+    const sync = JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; since: string; was: { usd: number }; now?: { usd: number }; sinceRev?: number }> };
+    const rev6 = [...sync.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd && e.sinceRev === undefined).map((e) => e.id), ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)];
     expect(rev6).toHaveLength(44);
     const isRev5 = new Set([...rev5.map((c) => c.id), ...rev6]);
     // DT-20261216-treg-hold-header: the loader now puts TREG's published per-call hold on the cost of exactly 3 ids; it is hashed without that one field (checked in tests/dt-20261216-treg-hold-header.test.ts)
@@ -107,7 +122,7 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     expect(held).toEqual(["crawl4ai.web.extract.batch", "crawl4ai.web.extract.structured", "openrouter.ai-judge.decide"]);
     const noHold = <T extends { hold_usd?: number }>(cost: T | null | undefined) => { if (!cost) return null; const { hold_usd: _hold, ...rest } = cost; return rest; };
     const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id))
-      .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, noHold(e.cost), e.inputs]));
+      .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, noHold(withoutRev7(e.id, e.cost)), e.inputs]));
     expect(rows).toHaveLength(3269);
     expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("eb322f058e92f6ff7d788fa173e2956abeaf6e83f5a4b324d9a13de5903aa81e");
   });
