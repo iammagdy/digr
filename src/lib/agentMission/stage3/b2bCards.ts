@@ -108,7 +108,7 @@ export const B2B_CARDS: ReadonlyArray<B2BCard> = [
   U({ endpointId: "tomba.people.phone.find", role: "person.phone", carries: [], needs: ["person_linkedin"], page: { list: null, cursor: null }, costUsd: 0.0445, costUnit: "call", reader: { kind: "found_phone" }, note: NO_PAGE }),
   // ---------------------------------------------------------------------------------------------- the company's general e-mail and HQ phone (lookups)
   U({ endpointId: "tomba.companies.emails.list", role: "company.emails", carries: [], needs: ["domain"], page: { list: null, cursor: null }, costUsd: 0.0089, costUnit: "call", reader: { kind: "company_mailbox" }, note: NO_PAGE }),
-  V({ endpointId: "crawl4ai.google.serp.maps", role: "company.phone", carries: ["country"], needs: ["company_name"], page: { list: ["rows"], cursor: null }, costUsd: 0.00015, costUnit: "call",
+  V({ endpointId: "crawl4ai.google.serp.maps", role: "company.phone", carries: ["country"], needs: ["company_name"], page: { list: ["rows"], cursor: null }, costUsd: 0.00028, costUnit: "call",
     reader: { kind: "list", fields: { id: ["place_id"], name: ["name"], hq_phone: ["phone"], website: ["website"], hq: ["address"] } },
     verifiedOn: [{ mission: M_B, calls: calls(17, 24, 30, 36) }],
     note: "Attributed to this tool by the page's item fields (they equal this endpoint's 15 catalog fields; the wrapper keys are shared with 84 endpoints). Verified on 4 real pages of one place each; the phone is text." }),

@@ -102,7 +102,8 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   // DT-20261204-free-route-price C1 (D-0445): a non-listed row shows its page price (`pagePrice`, replayed from the plan card's function) instead of `startingUnitPoints`, so the digest WITH prices moved (cause: C1, named in D-0440).
   // The CONTROL digest leaves the price fields out and is the same on 17053e03 (Part A) and on this change: the 1008 rows' sector, platform, name, explanation, group and core flag are byte-identical.
   const CONTROL_DIGEST = "588fa35669e60eeb5a08cc92d48b064a2ff8bab24dd7bfb5e11f80181aede4ef";
-  const DIGEST_WITH_PAGE_PRICE = "cb1260b233bf7483f547e3727bcd0917ebcadef9c02b51f60e58a526abd6b3ff";
+  // DT-20261216-treg-repricing (revision 6): 26 rows on crawl4ai-only platforms (zillow, indeed, airbnb, wikipedia, …) show their page price at the revision-6 cost (0.11 -> 0.46 to 1.6 USD); the CONTROL digest is unchanged and no other row moved.
+  const DIGEST_WITH_PAGE_PRICE = "a41b1b785e19f4b139fa92219e42c71afe96e6aca4d9a9241328ced369ac6081";
   it("digest of the non-listed rows", () => {
     const control: string[] = [];
     const priced: string[] = [];

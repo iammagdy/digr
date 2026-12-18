@@ -348,7 +348,7 @@ describe("M14: synchronous and other async endpoints keep today's path (no job r
 
 describe("D-0528 pin: a non-job sync and a non-job async endpoint keep base's estimate, admission and reservation (values measured on base 35e9f7fc with this same harness)", () => {
   const BASE: Array<{ id: string; params: Record<string, unknown>; data: unknown; estimate: number; ok: boolean; calls: number; header: number[]; reserved: number[]; committed: number[]; refused: string | null }> = [
-    { id: "crawl4ai.web.search", params: { q: "x" }, data: { results: [{ url: "https://x.example", title: "x" }] }, estimate: 0.00015, ok: true, calls: 1, header: [0.05], reserved: [0.05], committed: [0.00015], refused: null },
+    { id: "crawl4ai.web.search", params: { q: "x" }, data: { results: [{ url: "https://x.example", title: "x" }] }, estimate: 0.00089 /* DT-20261216-treg-repricing (revision 6): 0.00015 on base; the 0.05 USD header holds (20 x 0.00089 < 0.05) */, ok: true, calls: 1, header: [0.05], reserved: [0.05], committed: [0.00015], refused: null },
     { id: "dataforseo.x.serp-google-jobs-task-post", params: { keyword: "data engineer", location_code: 2818, language_code: "ar" }, data: { tasks: [{ id: "t1", status_code: 20100, result: null }] }, estimate: 0.0006, ok: true, calls: 1, header: [0.05], reserved: [0.05], committed: [0.00015], refused: null },
     { id: "crawl4ai.web.scrape.job.start", params: { urls: ["https://a.example"] }, data: { job_id: "j1", status: "done", usage: { cost: 0.15 } }, estimate: 0.075, ok: false, calls: 0, header: [], reserved: [], committed: [], refused: "blocked" },
   ];

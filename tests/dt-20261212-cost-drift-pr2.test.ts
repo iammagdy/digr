@@ -39,12 +39,12 @@ const card = (id: string, rowsPerPage: number, rows: number, chargedUsd?: number
 };
 
 describe("revision 5: the three declared corrections, applied at load", () => {
-  it("the revision pins move together: CATALOG_PRICE_REV 5, price_sync.json revision 5 and its sha256, the corrections file revision 5", () => {
-    expect(CATALOG_PRICE_REV).toBe(5);
+  it("the revision pins move together: CATALOG_PRICE_REV, price_sync.json revision and its sha256, the corrections file revision (5 here; 6 since DT-20261216-treg-repricing)", () => {
+    expect(CATALOG_PRICE_REV).toBe(6);
     const bytes = readFileSync(`${DIR}price_sync.json`);
-    expect(JSON.parse(bytes.toString("utf8")).revision).toBe(5);
+    expect(JSON.parse(bytes.toString("utf8")).revision).toBe(6);
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(PRICE_SYNC_SHA256);
-    expect(JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).revision).toBe(5);
+    expect(JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).revision).toBe(6);
   });
   it("the loaded catalog holds the corrected tuples; the floor set is exactly the three", () => {
     expect(catalog.byId.get(AIARK)!.cost).toMatchObject({ unit: "result", usd: 0.0026335, type: "per_result" });
@@ -158,7 +158,7 @@ describe("P0-2: every quoting path prices a corrected id at the larger of its sa
     const dearer = oldLoop(ANYAPI, 10, { costUsd: 0.03, rows: 10 }).price;
     for (const p of [stale, cheaper]) expect([p.unitPricePoints, p.maxChargePoints, p.reservePoints]).toEqual([atBasis.unitPricePoints, atBasis.maxChargePoints, atBasis.reservePoints]);
     expect(dearer.unitPricePoints).toBeGreaterThan(atBasis.unitPricePoints);
-    expect(stale.pricedUnder).toBe(5);
+    expect(stale.pricedUnder).toBe(6); // DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
   });
   it("old loop, tomba: a pre-correction page ($0.000178 x 48 rows) prices as one page at $0.0089", () => {
     const atBasis = oldLoop(TOMBA, 50, { costUsd: 0.0089, rows: 48 }).price;

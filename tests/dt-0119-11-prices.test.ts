@@ -45,7 +45,7 @@ describe("T7 (D8): the declared correction layer checks the WHOLE old tuple and 
     expect(real.byId.get(FIND)!.cost).toMatchObject({ unit: "result", usd: 0.0198 });
     expect(real.byId.get(FIND)!.inputs.find((i) => i.name === "count")).toMatchObject({ default: 1, minimum: 1, maximum: 3 });
     for (const id of BLITZ) expect(real.byId.get(id)!.cost?.usd).toBe(0.001);
-    expect(CATALOG_PRICE_REV).toBe(5); // DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4; DT-20261212-catalog-cost-drift PR-2: aiark, tomba and anyapi are revision 5
+    expect(CATALOG_PRICE_REV).toBe(6); // DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4; DT-20261212-catalog-cost-drift PR-2: aiark, tomba and anyapi are revision 5
   });
   it("T8 parity: the stage3 card copy of the blitz employee-finder price equals the catalog", () => {
     const card = B2B_CARDS.find((c) => c.endpointId === "blitzapi.people.employee-finder")!;
@@ -99,9 +99,9 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
     expect(est(before)!.endpointIds).toContain(FIND);
   });
   const SIXTYFOUR = ["companies.intelligence.start", "companies.search", "people.email.find.personal", "people.email.find.work", "people.email.reverse", "people.email.verify", "people.intelligence.start", "linkedin.enrich", "people.phone.find", "people.phone.reverse", "people.qualify.start", "people.search"].map((s) => `sixtyfour.${s}`);
-  it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135, crawl4ai.web.crawl (DT-20261208-crawl4ai-fix) the 12 sixtyfour rows at $0.30/credit (DT-20261212-r6-oldpath) and aiark, tomba and anyapi (DT-20261212-catalog-cost-drift PR-2)", () => {
+  it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135, crawl4ai.web.crawl (DT-20261208-crawl4ai-fix) the 12 sixtyfour rows at $0.30/credit (DT-20261212-r6-oldpath) aiark, tomba and anyapi (DT-20261212-catalog-cost-drift PR-2) and the two sinceRev-6 rows (DT-20261216-treg-repricing)", () => {
     const ids = before.endpoints.filter((e) => JSON.stringify([e.cost, e.inputs]) !== JSON.stringify([after.byId.get(e.id)!.cost, after.byId.get(e.id)!.inputs])).map((e) => e.id).sort();
-    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl", ...SIXTYFOUR, "aiark.people.search", "tomba.companies.search.reveal", "anyapi.web.crawl"].sort());
+    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl", ...SIXTYFOUR, "aiark.people.search", "tomba.companies.search.reveal", "anyapi.web.crawl", ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)].sort());
   });
 });
 

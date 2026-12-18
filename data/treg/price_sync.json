@@ -1,5 +1,5 @@
 {
-  "revision": 5,
+  "revision": 6,
   "entries": [
     {
       "id": "blitzapi.companies.enrich",
@@ -201,6 +201,537 @@
       },
       "withdrawn": true,
       "since": "2026-12-03"
+    },
+    {
+      "id": "crawl4ai.airbnb.listing.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00124
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.amazon.product.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00135
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00146
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.booking.hotel.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.crunchbase.company.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00064
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.etsy.search.products",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.github.repo.files",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.github.repo.issues",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.glassdoor.search.jobs",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.google.serp.maps",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00028
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.google.serp.organic",
+      "was": {
+        "unit": "page",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.00048
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.hackernews.search.stories",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.hackernews.stories.front",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.instagram.user.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00094
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.linkedin.company.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.linkedin.user.posts",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.linkedin.user.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.medium.posts.list",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.packages.package.info",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.producthunt.launches.today",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.producthunt.launches.today_detailed",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.producthunt.product.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.remoteok.search.jobs",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.shopify.store.products",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00079
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.stackoverflow.search.questions",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.steam.app.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.substack.publication.posts",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.tiktok.user.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.00035
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00095
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.tiktok.user.videos",
+      "was": {
+        "unit": "call",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00087
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.tiktok.video.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00081
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.walmart.seller.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.weather.forecast.daily",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.web.extract.batch",
+      "was": {
+        "unit": "call",
+        "usd": 0.00375
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0095,
+        "hold_usd": 0.0925
+      },
+      "since": "2026-12-18"
+    },
+    {
+      "id": "crawl4ai.web.extract.structured",
+      "was": {
+        "unit": "call",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.01,
+        "hold_usd": 0.05
+      },
+      "since": "2026-12-18"
+    },
+    {
+      "id": "crawl4ai.web.map",
+      "was": {
+        "unit": "page",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.00095
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.web.scrape",
+      "was": {
+        "unit": "page",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.00038
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.web.search",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00089
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.web.search.rich",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00089
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.weworkremotely.search.jobs",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00074
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.wikipedia.article.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.wikipedia.search.articles",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.youtube.channel.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00094
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.youtube.search.videos",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00095
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.youtube.video.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "openrouter.ai-judge.decide",
+      "was": {
+        "unit": "call",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0005,
+        "hold_usd": 0.0111
+      },
+      "since": "2026-12-18"
     },
     {
       "id": "tikhub.x.douyin-web-fetch-user-collects-videos",

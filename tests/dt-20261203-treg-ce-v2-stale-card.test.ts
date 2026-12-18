@@ -42,7 +42,7 @@ describe("stale cards that still depend on a withdrawn endpoint", () => {
     expect(isSellable(LIVE, catalog)).toBe(true);
     expect([PINNED_PRICE_IDS.has(LIVE), SYNCED_PRICE_IDS.has(LIVE), priceChangedSince(catalog).has(LIVE)]).toEqual([false, false, false]);
     for (const id of [WITHDRAWN, WITHDRAWN_FINDER]) { expect(isSellable(id, catalog), id).toBe(false); expect(catalog.withdrawnIds?.has(id), id).toBe(true); }
-    expect(CATALOG_PRICE_REV).toBe(5); // the withdrawals bumped nothing; revision 3 is the later web.crawl correction (DT-20261208-crawl4ai-fix), revision 4 the sixtyfour credit (DT-20261212-r6-oldpath), revision 5 the declared corrections (DT-20261212-catalog-cost-drift)
+    expect(CATALOG_PRICE_REV).toBe(6); // DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); the withdrawals bumped nothing; revision 3 is the later web.crawl correction (DT-20261208-crawl4ai-fix), revision 4 the sixtyfour credit (DT-20261212-r6-oldpath), revision 5 the declared corrections (DT-20261212-catalog-cost-drift)
   });
 
   it("F1 a mixed stale card (live + withdrawn stage) → plan_changed before any quote or reserve: 0 held, 0 charged, the existing re-plan message", async () => {
