@@ -112,7 +112,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // DT-20261204-no-minimum-2 (D-0437): the 6 listed rows now show their reviewed tariff (YouTube search/channel 5.5→5, YouTube+TikTok comments →0.275, FB comments 8.25→1.034, FB posts 7.425→3.4485); every other row is byte-identical
     // DT-20261204-free-route-price C1 (D-0445): every non-listed row now carries its page price (`pagePrice`: bound / estimate / over the limit, replayed from the plan card's function) instead of `startingUnitPoints`; the digest below is the
     // one with that price field. The control digest beside it leaves the price fields out and is the SAME on 17053e03 (Part A) and on this change: names, explanations, groups, slugs, core flags and order of all 1014 rows are byte-identical.
-    expect(sha(JSON.stringify(rows))).toBe("8209eb7e51f7e0f5c45b2738f50f4d03f51592f289690b7a3ec7defd1d8cf678");
+    // DT-20261216-treg-repricing (rev 6): 26 rows change `pagePrice` only, each from one of the 44 repriced crawl4ai ids (was 8209eb7e…); the control digest below stays f57aaf3d…
+    expect(sha(JSON.stringify(rows))).toBe("86428dc4d8f9d7c7a90120f0f56bc38bca209b8730ae0ca5c008f6408668b397");
     const noPrice = servicesOf(live()).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
     expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("f57aaf3d98eae7e5c8d53a1efea2fe0792f183225241f458e840f7214f9edd8c");
   });

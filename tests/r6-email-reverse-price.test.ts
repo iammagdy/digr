@@ -30,7 +30,7 @@ describe("case 5: the reverse e-mail lookup counts the miss", () => {
   });
   it("an older card that uses it is priced again at approval (revision 4)", () => {
     // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5 (it corrects three other sources); this row changed in revision 4, so a revision-4 or revision-5 card is not re-quoted for it
-    expect(CATALOG_PRICE_REV).toBe(5);
+    expect(CATALOG_PRICE_REV).toBe(6); // DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
     const card = (rev: number) => ({ stages: [{ endpoint_id: ID }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(3))).toBe(true);
     expect(planNeedsRequote(card(4))).toBe(false);
@@ -97,7 +97,11 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
       expect(snap.get(c.id)!.cost, c.id).toMatchObject({ unit: c.was.unit, usd: c.was.usd });
       expect(catalog.byId.get(c.id)!.cost, c.id).toMatchObject({ unit: c.now.unit, usd: c.now.usd });
     }
-    const isRev5 = new Set(rev5.map((c) => c.id));
+    // DT-20261216-treg-repricing: revision 6's 44 rows (42 sync entries dated from 2026-12-16 and the sinceRev-6 corrections) are hashed at the snapshot row too; each is checked against its was/now in tests/dt-20261216-treg-repricing.test.ts
+    const sync = JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; since: string; was: { usd: number }; now?: { usd: number } }> };
+    const rev6 = [...sync.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd).map((e) => e.id), ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)];
+    expect(rev6).toHaveLength(44);
+    const isRev5 = new Set([...rev5.map((c) => c.id), ...rev6]);
     const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id))
       .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, e.cost ?? null, e.inputs]));
     expect(rows).toHaveLength(3269);

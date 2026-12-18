@@ -700,7 +700,7 @@ exports[`D-0550 counter-cases: the whole planning run is byte-identical to the b
     "minChargePoints": 0,
     "modelCostUsd": 0.013000000000000001,
     "overCap": false,
-    "pricedUnder": 5,
+    "pricedUnder": 6,
     "providerCostUsd": 0.0089,
     "reservePoints": 139,
     "reviewBudgetUsd": 0.04400000000000001,
@@ -798,9 +798,9 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage web_results (web.search; must give: url)
     (the first 8 of 58 validated; any of the 58 may be planned, describe_endpoint shows the others)
     1. crawl4ai.google.serp.news [treg] gives date/text/name/website/url; takes query; one call, up to 100 rows; 0.000001 USD/row; Free-text query is declared. Quotes/operator semantics are not guaranteed; a catalog review reports only partial phrase matching. Country/language use explicit fields.; Not for: Full-archive collection, hard phrase matching, or guaranteed current/trending coverage.
-    2. crawl4ai.google.serp.organic [treg] gives url/website/text/name; takes query/place_ref; pages; 0.000007 USD/row
-    3. serper.google.serp.news [treg] gives text/name/url/date; takes query/place_ref; pages; 0.000010 USD/row; Operator grammar not specified by the inspected catalog; an empty list means unverified, not unsupported.; Not for: A complete publisher archive or hard guarantee that num articles will be returned.
-    4. litescrape.google.serp.organic [treg] gives text/name/url; takes query/place_ref; pages; 0.000015 USD/row
+    2. serper.google.serp.news [treg] gives text/name/url/date; takes query/place_ref; pages; 0.000010 USD/row; Operator grammar not specified by the inspected catalog; an empty list means unverified, not unsupported.; Not for: A complete publisher archive or hard guarantee that num articles will be returned.
+    3. litescrape.google.serp.organic [treg] gives text/name/url; takes query/place_ref; pages; 0.000015 USD/row
+    4. crawl4ai.google.serp.organic [treg] gives url/website/text/name; takes query/place_ref; pages; 0.000024 USD/row
     5. anyapi.google.serp.news [treg] gives date/text/name/website/url; takes query/place_ref; one call, up to 20 rows; 0.000049 USD/row
     6. anyapi.google.serp.organic [treg] gives url/text/name; takes query/place_ref; pages; 0.000090 USD/row
     7. perplexity.web.search.fast [treg] gives text/name/website/url/date; takes query; one call, up to 10 rows; 0.000100 USD/row
@@ -832,9 +832,9 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
 - stage web_results (web.search; must give: url)
     (the first 8 of 58 validated; any of the 58 may be planned, describe_endpoint shows the others)
     1. crawl4ai.google.serp.news [treg] gives date/text/name/website/url; takes query; one call, up to 100 rows; 0.000001 USD/row; Free-text query is declared. Quotes/operator semantics are not guaranteed; a catalog review reports only partial phrase matching. Country/language use explicit fields.; Not for: Full-archive collection, hard phrase matching, or guaranteed current/trending coverage.
-    2. crawl4ai.google.serp.organic [treg] gives url/website/text/name; takes query/place_ref; pages; 0.000007 USD/row
-    3. serper.google.serp.news [treg] gives text/name/url/date; takes query/place_ref; pages; 0.000010 USD/row; Operator grammar not specified by the inspected catalog; an empty list means unverified, not unsupported.; Not for: A complete publisher archive or hard guarantee that num articles will be returned.
-    4. litescrape.google.serp.organic [treg] gives text/name/url; takes query/place_ref; pages; 0.000015 USD/row
+    2. serper.google.serp.news [treg] gives text/name/url/date; takes query/place_ref; pages; 0.000010 USD/row; Operator grammar not specified by the inspected catalog; an empty list means unverified, not unsupported.; Not for: A complete publisher archive or hard guarantee that num articles will be returned.
+    3. litescrape.google.serp.organic [treg] gives text/name/url; takes query/place_ref; pages; 0.000015 USD/row
+    4. crawl4ai.google.serp.organic [treg] gives url/website/text/name; takes query/place_ref; pages; 0.000024 USD/row
     5. anyapi.google.serp.news [treg] gives date/text/name/website/url; takes query/place_ref; one call, up to 20 rows; 0.000049 USD/row
     6. anyapi.google.serp.organic [treg] gives url/text/name; takes query/place_ref; pages; 0.000090 USD/row
     7. perplexity.web.search.fast [treg] gives text/name/website/url/date; takes query; one call, up to 10 rows; 0.000100 USD/row
@@ -1095,7 +1095,7 @@ exports[`D-0550 counter-cases: the whole planning run is byte-identical to the b
     "minChargePoints": 0,
     "modelCostUsd": 0.013000000000000001,
     "overCap": false,
-    "pricedUnder": 5,
+    "pricedUnder": 6,
     "providerCostUsd": 0.0089,
     "reservePoints": 139,
     "reviewBudgetUsd": 0.04400000000000001,

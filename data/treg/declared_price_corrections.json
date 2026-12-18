@@ -1,6 +1,6 @@
 {
-  "revision": 5,
-  "note": "Declared price corrections of catalog price revisions 4 (DT-20261212-r6-oldpath, D-0535) and 5 (DT-20261212-catalog-cost-drift PR-2, D-0549/D-0551/D-0555). Applied by src/lib/treg/catalog.ts exactly like its inline entries: each `was` tuple must match the snapshot or the load throws. `quoteFloor`: the declared basis is a floor on every quote (a saved sample never prices below it).",
+  "revision": 6,
+  "note": "Declared price corrections of catalog price revisions 4 (DT-20261212-r6-oldpath, D-0535), 5 (DT-20261212-catalog-cost-drift PR-2, D-0549/D-0551/D-0555) and 6 (DT-20261216-treg-repricing, D-0639/D-0648). Applied by src/lib/treg/catalog.ts exactly like its inline entries: each `was` tuple must match the snapshot or the load throws. `quoteFloor`: the declared basis is a floor on every quote (a saved sample never prices below it).",
   "corrections": [
     {
       "id": "sixtyfour.people.email.reverse",
@@ -226,6 +226,32 @@
       },
       "sinceRev": 5,
       "quoteFloor": true
+    },
+    {
+      "id": "crawl4ai.zillow.property.detail",
+      "why": "TREG live 2026-12-16, rechecked 2026-12-18: 2.29 credits = 0.00229 USD a call (was 0.15 credits). Declared here instead of price_sync.json so that a card priced under revision 5 or older that uses it is re-quoted at approval (sinceRev 6): without a fresh sample its old price is below our cost at large sizes (Head of Code Review Gate 1 r1 P1-1, DT-20261216-treg-repricing)",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00229
+      },
+      "sinceRev": 6
+    },
+    {
+      "id": "crawl4ai.indeed.search.jobs",
+      "why": "TREG live 2026-12-16, rechecked 2026-12-18: 1.65 credits = 0.00165 USD a call (was 0.15 credits). Declared here instead of price_sync.json so that a card priced under revision 5 or older that uses it is re-quoted at approval (sinceRev 6): without a fresh sample its old price is below our cost at large sizes (Head of Code Review Gate 1 r1 P1-1, DT-20261216-treg-repricing)",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00165
+      },
+      "sinceRev": 6
     }
   ]
 }

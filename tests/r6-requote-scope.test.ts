@@ -103,6 +103,7 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     const directSince = (rev: number) => [...since.entries()].filter(([id, r]) => r === rev && catalog.byId.get(id)?.kind !== "routed").map(([id]) => id).sort();
     expect(directSince(4)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => c.id).sort());
     expect(directSince(5)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 5).map((c) => c.id).sort());
-    expect([...since.values()].every((r) => r === 4 || r === 5)).toBe(true);
+    expect(directSince(6)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id).sort()); // DT-20261216-treg-repricing
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6)).toBe(true);
   });
 });

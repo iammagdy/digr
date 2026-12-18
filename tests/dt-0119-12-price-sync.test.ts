@@ -214,12 +214,15 @@ it("only the proven fixture rates change and all other catalog fields are retain
     "pinned_by_review", "pinned_by_review", "pinned_by_review",
   ]);
   // DT-20261203-treg-ce-v2 (D-0427): the withdrawals change no rate, so the revision stays (no re-quote); the fixture-proven rate entries stay exactly the ones on disk
-  const onDisk = JSON.parse(readFileSync(path.join(catalogDir, "price_sync.json"), "utf8")) as { revision: number; entries: Array<{ withdrawn?: true }> };
+  const onDisk = JSON.parse(readFileSync(path.join(catalogDir, "price_sync.json"), "utf8")) as { revision: number; entries: Array<{ withdrawn?: true; since: string }> };
   // DT-20261208-crawl4ai-fix: revision 3 comes from the declared web.crawl correction (catalog.ts), not from a sync: the fixture sync still rebuilds revision 2's entries, and only the revision moved
-  expect(onDisk.revision).toBe(5); // DT-20261212-r6-oldpath: the declared sixtyfour credit correction ($0.30/credit, 12 rows) was 4; DT-20261212-catalog-cost-drift PR-2: the declared aiark/tomba/anyapi corrections are 5
-  expect(file).toEqual({ revision: 2, entries: onDisk.entries.filter((entry) => !entry.withdrawn) });
+  expect(onDisk.revision).toBe(6); // DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); DT-20261212-r6-oldpath: the declared sixtyfour credit correction ($0.30/credit, 12 rows) was 4; DT-20261212-catalog-cost-drift PR-2: the declared aiark/tomba/anyapi corrections are 5
+  // DT-20261216-treg-repricing: the revision-6 entries (dated from 2026-12-16) were reviewed by hand from TREG's live pages, not built from these fixtures
+  expect(file).toEqual({ revision: 2, entries: onDisk.entries.filter((entry) => !entry.withdrawn && entry.since < "2026-12-16") });
 
-  const rates = new Map(file.entries.map((entry) => [entry.id, entry.now?.usd]));
+  // DT-20261216-treg-repricing: the hand-reviewed revision-6 rates are on disk too, so they are the other prices the loader may change
+  const reviewed = (onDisk.entries as unknown as Array<{ id: string; since: string; now?: { usd: number } }>).filter((entry) => entry.since >= "2026-12-16");
+  const rates = new Map([...file.entries, ...reviewed].map((entry) => [entry.id, entry.now?.usd]));
   const assertOnlyProvenPricesChanged = (catalog: TregCatalog) => {
     for (const stored of before.endpoints) {
       const usd = rates.get(stored.id);

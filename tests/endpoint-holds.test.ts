@@ -47,13 +47,16 @@ describe("DT-20261208-crawl4ai-fix: data-driven endpoint holds (F3 hold, release
     }
   });
 
-  it("6) the wallet estimates are byte-identical to origin/main; price_sync.json changed only its revision (2 -> 3 -> 4, DT-20261212-r6-oldpath -> 5, DT-20261212-catalog-cost-drift)", () => {
+  it("6) the wallet estimates are byte-identical to origin/main; price_sync.json changed only its revision (2 -> 3 -> 4, DT-20261212-r6-oldpath -> 5, DT-20261212-catalog-cost-drift) and, at 6, only added the DT-20261216-treg-repricing entries", () => {
     const sha = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
     expect(sha("data/treg/wallet_estimate_costs.json")).toBe("54fe168a3258df5096310e827af53b2fa60a395f74d034d1f983ce70667fea6c");
     const sync = readFileSync("data/treg/price_sync.json", "utf8");
     // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5; the same hash proves every entry is byte-identical, only the revision value moved
-    expect(sync.match(/"revision": (\d+)/)?.[1]).toBe("5");
-    expect(createHash("sha256").update(sync.replace('"revision": 5', '"revision": 2')).digest("hex")).toBe("642d5060f102262d342781ff302ecc2eb5e39c97bf402ff96380ac48e12b83b6");
+    expect(sync.match(/"revision": (\d+)/)?.[1]).toBe("6");
+    // DT-20261216-treg-repricing (revision 6) adds entries dated from 2026-12-16; without them the file is byte-for-byte the revision-2 file (same hash)
+    const parsed = JSON.parse(sync) as { entries: Array<{ since: string }> };
+    const older = { revision: 2, entries: parsed.entries.filter((e) => e.since < "2026-12-16") };
+    expect(createHash("sha256").update(`${JSON.stringify(older, null, 2)}\n`).digest("hex")).toBe("642d5060f102262d342781ff302ecc2eb5e39c97bf402ff96380ac48e12b83b6");
   });
 
   it("7) the policy generator holds nothing, and does not stop, when the holds file is missing (#796 review P2)", async () => {

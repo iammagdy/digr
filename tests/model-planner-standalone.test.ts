@@ -140,8 +140,8 @@ describe("ONE READER: a single-object answer (the natgeo profile) is ONE row, re
     expect(out.plan.steps[0].price).toMatchObject({ rowsPerCall: 1, passRate: 1, measuredFrom: "sample" });
     expect(out.plan.sampleRows).toHaveLength(1);
     expect(out.plan.sampleRows[0]).toMatchObject({ username: "natgeo", followers_count: 268273892 });
-    // 0.0009 USD per object x 5500 = 4.95 points per record (the price the customer saw in production)
-    expect(out.plan.price.unitPricePoints).toBe(4.95);
+    // 0.0009 USD per object x 5500 = 4.95 points per record (the price the customer saw in production); DT-20261216-treg-repricing (revision 6): TREG's live price is 0.00094 USD, so 5.17
+    expect(out.plan.price.unitPricePoints).toBe(5.17);
   });
 
   it("the worker reads the SAME answer with the SAME hints and delivers the row (production delivered zero), and a topic review that would hold every row is not attached to a lookup of one named thing", async () => {

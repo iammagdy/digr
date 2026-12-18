@@ -54,8 +54,8 @@ describe("DT-20261214-douyin-collects-withdraw (data only)", () => {
     expect(entry.was).toEqual({ unit: loadTregPriceBaseline().byId.get(TARGET)!.cost?.unit, usd: loadTregPriceBaseline().byId.get(TARGET)!.cost?.usd });
     expect(entries.entries.map((x) => x.id)).toEqual([...entries.entries.map((x) => x.id)].sort()); // sorted, as the loader demands
     expect(entries.entries[entries.entries.length - 1].id).toBe(TARGET);
-    expect(entries.revision).toBe(5); // a withdrawal bumps no revision
-    expect(CATALOG_PRICE_REV).toBe(5);
+    expect(entries.revision).toBe(CATALOG_PRICE_REV); // a withdrawal bumps no revision (5 then; 6 since DT-20261216-treg-repricing)
+    expect(CATALOG_PRICE_REV).toBe(6);
   });
 
   it("D1 the id is not sellable, not usable (funded or not), not in the sellable set, and not a planner candidate for its own capability", () => {
