@@ -21,7 +21,7 @@ const SNAPSHOT = "data/treg/treg_catalog_sellable.json";
  * unit and price without its `bill`, the crawl correction without its new `min_call_usd`. Key order is kept, so every other row hashes exactly as before.
  */
 const REV7_SYNC = new Map((JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number; was: { unit: string | null; usd: number | null } }> }).entries
-  .filter((e) => e.sinceRev === 7).map((e) => [e.id, e.was]));
+  .filter((e) => e.sinceRev === 7 || e.sinceRev === 8).map((e) => [e.id, e.was])); // DT-20261218-treg-rev8-holds (revision 8): the 3 sinceRev-8 entries add only a `bill` (unit and price as before), compared the same way, so the row hash below is unchanged
 function withoutRev7<T>(id: string, cost: T): T {
   if (!cost) return cost;
   const was = REV7_SYNC.get(id);
@@ -45,7 +45,7 @@ describe("case 5: the reverse e-mail lookup counts the miss", () => {
   });
   it("an older card that uses it is priced again at approval (revision 4)", () => {
     // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5 (it corrects three other sources); this row changed in revision 4, so a revision-4 or revision-5 card is not re-quoted for it
-    expect(CATALOG_PRICE_REV).toBe(7); // DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
+    expect(CATALOG_PRICE_REV).toBe(8); // DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
     const card = (rev: number) => ({ stages: [{ endpoint_id: ID }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(3))).toBe(true);
     expect(planNeedsRequote(card(4))).toBe(false);

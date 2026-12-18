@@ -1,0 +1,163 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/functions/shared/tregClient", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/functions/shared/tregClient")>()), maxTregAttempts: (o: { token?: string; singleAttempt?: boolean }) => (o.token || o.singleAttempt ? 1 : 4) }));
+
+import { createGateway, estimateCallUsd, type Gateway } from "../agent/src/gateway";
+import { createMemoryStore, newMission } from "../agent/src/memoryStore";
+import { createJobCallBudget } from "../src/lib/server/callBudget";
+import { isSellable, loadTregCatalog, loadTregPriceBaseline, SYNCED_PRICE_SINCE } from "../src/lib/treg/catalog";
+import { CATALOG_PRICE_REV } from "../src/lib/treg/priceRev";
+import { declaredRowUsd, unitCost } from "../src/lib/modelPlanner/pricing";
+import { planNeedsRequote, priceChangedSince } from "../src/lib/agentMission/catalogPriceGuard";
+import { approveMission, repriceStoredPlan } from "../src/lib/agentMission/lifecycle";
+import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
+import { priceMissionByCode } from "../src/lib/agentMission/price";
+import type { TregCallOptions } from "../src/functions/shared/tregClient";
+import { fakeRecorder, NOT_ADMIN, tregResult, USER_ID } from "./helpers/agentHarness";
+import { fakeMoneyClient } from "./helpers/agentMoney";
+
+/**
+ * DT-20261218-treg-rev8-holds (Tier A, revision 8): the Phase 2 drift run found ids where TREG reserves more rows than we estimated (hold_above_estimate).
+ * Revision 8 adds TREG's published row bill to 3 ids through the same `now.bill` data as revision 7 (no new code path, no name in code); unit and price stay as they were.
+ * The ids are named ONLY as test pins of the revision-8 data. The TREG hold below is TREG's published bill (public metadata, read 2026-12-18): unit price x the rows the request reserves.
+ */
+const catalog = loadTregCatalog();
+const ICY_CO = "icypeas.companies.search";
+const ICY_PEOPLE = "icypeas.people.search";
+const PHONE = "leadsforge.people.phone.find.bulk";
+const REV8_IDS = [ICY_CO, ICY_PEOPLE, PHONE].sort();
+const SYNC = JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { revision: number; entries: Array<Record<string, any>> };
+const REV8 = SYNC.entries.filter((e) => e.sinceRev === 8);
+const ep = (id: string) => catalog.byId.get(id)!;
+
+/** TREG's published bill: `pagination.size` (default 100, max 200) x 0.00038 USD for icypeas; the people list x 0.245 USD (max 500) for the phone bulk. */
+const tregHoldUsd = (id: string, params: Record<string, any>): number => {
+  if (id === PHONE) return (Array.isArray(params.people) && params.people.length > 0 ? params.people.length : 500) * 0.245;
+  const size = params.pagination?.size;
+  return Math.min(typeof size === "number" && size >= 1 ? Math.floor(size) : 100, 200) * 0.00038;
+};
+const people = (n: number) => Array.from({ length: n }, (_, i) => ({ first_name: `p${i}`, domain: "a.example" }));
+
+describe("R1 the data: 3 entries at sinceRev 8, a bill only, unit and price unchanged", () => {
+  it("revision 8, 116 entries; the 3 new ones carry TREG's published rows and nothing else moved", () => {
+    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([8, 8, 116]);
+    expect(REV8.map((e) => e.id).sort()).toEqual(REV8_IDS);
+    const baseline = loadTregPriceBaseline();
+    for (const e of REV8) {
+      const was = baseline.byId.get(e.id)!.cost!;
+      expect(e.was, e.id).toEqual({ unit: was.unit, usd: was.usd });
+      expect([e.now.unit, e.now.usd], e.id).toEqual([was.unit, was.usd]);
+      expect(Object.keys(e.now.bill), e.id).toEqual(["rows"]);
+      expect(e.since, e.id).toBe("2026-12-18");
+    }
+    expect(REV8.find((e) => e.id === ICY_CO)!.now.bill).toEqual({ rows: { path: "pagination.size", default: 100, max: 200 } });
+    expect(REV8.find((e) => e.id === ICY_PEOPLE)!.now.bill).toEqual({ rows: { path: "pagination.size", default: 100, max: 200 } });
+    expect(REV8.find((e) => e.id === PHONE)!.now.bill).toEqual({ rows: { path: "people", default: null, max: 500, count: "items" } });
+  });
+  it("no `send`: the customer row price is unchanged (no sealed rows, block or fee)", () => {
+    for (const id of REV8_IDS) {
+      const uc = unitCost(ep(id), catalog)!;
+      expect([uc.blockRows, uc.callFeeUsd, uc.sealedRows], id).toEqual([undefined, undefined, undefined]);
+      expect(declaredRowUsd(ep(id), uc, 10, 50), id).toBeCloseTo(uc.usd, 12);
+    }
+  });
+  it("COUNTER: the retired companyenrich scroll ids stay withdrawn and are never sold (no entry in revision 8)", () => {
+    const scroll = [...(catalog.withdrawnIds ?? [])].filter((id) => id.startsWith("companyenrich.") && id.endsWith(".scroll"));
+    expect(scroll).toHaveLength(3);
+    for (const id of scroll) { expect(isSellable(id, catalog), id).toBe(false); expect(REV8.some((e) => e.id === id), id).toBe(false); }
+  });
+});
+
+describe("R2 MUST-PASS: our estimate >= TREG's hold at rows 1, default (absent), max and over max", () => {
+  it.each([
+    [ICY_CO, {}], [ICY_CO, { pagination: {} }], [ICY_CO, { pagination: { size: 1 } }], [ICY_CO, { pagination: { size: 100 } }], [ICY_CO, { pagination: { size: 200 } }], [ICY_CO, { pagination: { size: 5000 } }],
+    [ICY_PEOPLE, {}], [ICY_PEOPLE, { pagination: { size: 1 } }], [ICY_PEOPLE, { pagination: { size: 100 } }], [ICY_PEOPLE, { pagination: { size: 200 } }],
+    [PHONE, { people: people(1) }], [PHONE, { people: people(10) }], [PHONE, { people: people(500) }], [PHONE, {}],
+  ] as const)("%s %j", (id, params) => {
+    const est = estimateCallUsd(ep(id), { query: "x", ...params } as Record<string, unknown>, catalog);
+    expect(est).toBeGreaterThanOrEqual(tregHoldUsd(id, params as Record<string, any>) - 1e-12);
+  });
+  it("the exact numbers: icypeas absent 0.038 (was 0.0038, a free 402), phone 11 people 2.695 (was 2.45, a free 402)", () => {
+    expect(estimateCallUsd(ep(ICY_CO), { query: "x" }, catalog)).toBeCloseTo(0.038, 12);
+    expect(estimateCallUsd(ep(ICY_CO), { query: "x", pagination: { size: 5 } }, catalog)).toBeCloseTo(0.0019, 12);
+    expect(estimateCallUsd(ep(PHONE), { people: people(11) }, catalog)).toBeCloseTo(2.695, 12);
+  });
+});
+
+/** A gateway on the real catalog and a fake TREG that records the request (as in tests/dt-20261218-treg-price-holds.test.ts). */
+const CLIENT = { from: () => ({ insert: async () => ({ error: null }), update: () => ({ eq: async () => ({}) }), select: () => ({ eq: () => ({ gte: () => ({ lt: async () => ({ data: [], error: null }) }) }) }) }) };
+function rig(budgetUsd = 200) {
+  const store = createMemoryStore();
+  store.missions.set("m1", newMission({ id: "m1", user_id: USER_ID, request_text: "x", status: "executing", job_id: "j1" }));
+  const rec = fakeRecorder({ dailyCapUsd: 1000 });
+  const seen: TregCallOptions[] = [];
+  const call = vi.fn(async (opts: TregCallOptions) => { seen.push(opts); return tregResult([{ name: "A" }], 0.001); });
+  const gateway = createGateway({ store, client: CLIENT, missionId: "m1", userId: USER_ID, jobId: "j1", phase: "execution", access: NOT_ADMIN, catalog, budget: createJobCallBudget({ ceilingUsd: budgetUsd, spentUsd: 0 }), recorder: rec.recorder, commit: rec.commit, call, defaultPurpose: "t", counter: { seq: 0 } });
+  return { gateway, seen, call, store };
+}
+const refusedOf = (res: Awaited<ReturnType<Gateway["tregCall"]>>) => ("refused" in res ? res.refused : null);
+
+describe("R3 the gateway: nothing is written into the request; a phone list over 500 is refused before any call", () => {
+  it("icypeas without pagination is sent as asked (no `send`), its call is estimated at TREG's default 100 rows", async () => {
+    const r = rig();
+    await r.gateway.tregCall({ endpoint_id: ICY_CO, params: { query: "x" } });
+    expect(r.seen).toHaveLength(1);
+    expect(r.seen[0].params?.pagination).toBeUndefined();
+    expect(r.store.calls.find((c) => c.endpoint_id === ICY_CO)!.estimate_usd).toBeCloseTo(0.038, 12);
+    await r.gateway.tregCall({ endpoint_id: ICY_PEOPLE, params: { query: "x", pagination: { size: 250 } } });
+    expect(r.seen[1].params?.pagination).toEqual({ size: 200 }); // above TREG's max: clamped (the rev-7 seal), not refused with a 400
+  });
+  it("phone bulk: 501 people → missing_params, 0 calls; 2 people are sent as is", async () => {
+    const r = rig();
+    expect(refusedOf(await r.gateway.tregCall({ endpoint_id: PHONE, params: { people: people(501) } }))).toBe("missing_params");
+    expect(r.call).not.toHaveBeenCalled();
+    await r.gateway.tregCall({ endpoint_id: PHONE, params: { people: people(2) } });
+    expect((r.seen[0].params?.people as unknown[]).length).toBe(2);
+  });
+});
+
+function plan(endpointId: string, usd: number, revision: number): PricedPlan {
+  const rows = endpointId === PHONE ? 5 : 50; // 50 phones (0.245 USD each) would pass the 25,000-point job cap of the fake money client
+  const stages: PricedStage[] = [{
+    key: "people", title_ar: "أشخاص", endpoint_id: endpointId, parent_key: null,
+    expected_rows: rows, planned_rows: rows, measured_cost_per_row_usd: usd, measured_from_calls: [],
+    deliver: true, columns: [], sample_rows: [], measured_by: [],
+  }];
+  return { summary_ar: "أشخاص", stages, price: { ...priceMissionByCode([{ rows, costPerRowUsd: usd, deliver: true }]), pricedUnder: revision } };
+}
+const mission = (stored: PricedPlan) => ({ plan: stored, id: "msn_rev8", user_id: "user_test" });
+
+describe("R4 cards: an unapproved card priced before revision 8 on a changed id is re-quoted with 0 money calls; approved work keeps its price", () => {
+  it("exactly the 3 ids take effect at 8; the revision-7 ids stay at 7", () => {
+    const since = priceChangedSince(catalog);
+    expect([...since].filter(([, r]) => r === 8).map(([id]) => id).sort()).toEqual(REV8_IDS);
+    expect(SYNCED_PRICE_SINCE.filter((s) => s.sinceRev === 8).map((s) => s.id).sort()).toEqual(REV8_IDS);
+    expect(since.get("leadsforge.people.email.find.bulk")).toBe(7);
+  });
+  it.each(REV8_IDS)("%s: a revision-7 card → plan_changed before any reserve (0 money calls); a revision-8 card approves at its shown hold", async (id) => {
+    const usd = unitCost(ep(id), catalog)!.usd;
+    for (const rev of [1, 6, 7]) {
+      expect(planNeedsRequote(plan(id, usd, rev), catalog), String(rev)).toBe(true);
+      const { client, calls, ledger } = fakeMoneyClient();
+      expect(await approveMission(client, mission(plan(id, usd, rev))), String(rev)).toMatchObject({ ok: false, code: "plan_changed" });
+      expect(calls, String(rev)).toEqual([]);
+      expect(ledger.map((row) => row.type), String(rev)).toEqual(["topup"]);
+    }
+    const current = plan(id, usd, 8);
+    expect(planNeedsRequote(current, catalog)).toBe(false);
+    const { client } = fakeMoneyClient();
+    expect(await approveMission(client, mission(current))).toMatchObject({ ok: true, reservePoints: current.price.reservePoints });
+  });
+  it.each(REV8_IDS)("%s: the re-quote of a revision-7 card is the same price (rate unchanged), only the stamp moves", (id) => {
+    const usd = unitCost(ep(id), catalog)!.usd;
+    const old = plan(id, usd, 7);
+    const again = repriceStoredPlan(old);
+    expect(again.pricedUnder).toBe(8);
+    expect([again.unitPricePoints, again.maxChargePoints, again.reservePoints]).toEqual([old.price.unitPricePoints, old.price.maxChargePoints, old.price.reservePoints]);
+  });
+  it("COUNTER: a revision-7 card on an id revision 8 did not touch is not re-quoted", () => {
+    expect(planNeedsRequote(plan("leadsforge.people.email.find.bulk", 0.0245, 7), catalog)).toBe(false);
+    expect(planNeedsRequote(plan("aviato.companies.search", 0.000178, 1), catalog)).toBe(false);
+  });
+});

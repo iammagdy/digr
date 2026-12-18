@@ -113,6 +113,6 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect(sync7).toHaveLength(47);
     expect(directSince(7)).toEqual([...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 7).map((c) => c.id), ...sync7].sort());
     expect([...since.entries()].filter(([id, r]) => r === 7 && catalog.byId.get(id)?.kind === "routed")).toEqual([]);
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7)).toBe(true);
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8)).toBe(true); // DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

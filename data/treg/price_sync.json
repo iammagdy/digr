@@ -1,5 +1,5 @@
 {
-  "revision": 7,
+  "revision": 8,
   "entries": [
     {
       "id": "apify.linkedin.search.jobs",
@@ -1031,6 +1031,46 @@
       "sinceRev": 7
     },
     {
+      "id": "icypeas.companies.search",
+      "was": {
+        "unit": "result",
+        "usd": 0.00038
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.00038,
+        "bill": {
+          "rows": {
+            "path": "pagination.size",
+            "default": 100,
+            "max": 200
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 8
+    },
+    {
+      "id": "icypeas.people.search",
+      "was": {
+        "unit": "result",
+        "usd": 0.00038
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.00038,
+        "bill": {
+          "rows": {
+            "path": "pagination.size",
+            "default": 100,
+            "max": 200
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 8
+    },
+    {
       "id": "leadsforge.people.email.find.bulk",
       "was": {
         "unit": "row",
@@ -1071,6 +1111,27 @@
       },
       "since": "2026-12-18",
       "sinceRev": 7
+    },
+    {
+      "id": "leadsforge.people.phone.find.bulk",
+      "was": {
+        "unit": "row",
+        "usd": 0.245
+      },
+      "now": {
+        "unit": "row",
+        "usd": 0.245,
+        "bill": {
+          "rows": {
+            "path": "people",
+            "default": null,
+            "max": 500,
+            "count": "items"
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 8
     },
     {
       "id": "lusha.companies.search",

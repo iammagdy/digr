@@ -127,7 +127,7 @@ describe("T4 (P1-1) an unapproved card priced before revision 7 is re-quoted on 
     const since = priceChangedSince(catalog);
     const at7 = [...since].filter(([, rev]) => rev === 7).map(([id]) => id).sort();
     expect(at7).toEqual([...REV7.map((e) => e.id), "crawl4ai.web.crawl"].sort());
-    expect(SYNCED_PRICE_SINCE.map((s) => s.id).sort()).toEqual(REV7.map((e) => e.id).sort());
+    expect(SYNCED_PRICE_SINCE.filter((s) => s.sinceRev === 7).map((s) => s.id).sort()).toEqual(REV7.map((e) => e.id).sort()); // DT-20261218-treg-rev8-holds: revision 8 adds 3 synced entries at sinceRev 8 (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
     expect(at7.every((id) => catalog.byId.has(id) && !id.startsWith("treg."))).toBe(true);
   });
   it.each([[SERP_TOP, 6, true], [SERP_TOP, 3, true], [SERP_TOP, 7, false], [HUNTER, 6, true], [LUSHA, 6, true], [OPENMART_UNCHANGED, 6, false], [OPENMART_UNCHANGED, 1, false]] as const)("%s priced under %i needs a re-quote: %s", (id, under, want) => {
@@ -149,7 +149,7 @@ describe("T5 the validator: only TREG's bill shape, only per-call -> per-record 
   };
   const refused = (data: unknown) => expect(() => validatePriceSyncFile(data, baseline, PINNED_PRICE_IDS)).toThrow(/invalid price sync/);
   it("the file on disk (lusha with no `send`) is valid", () => {
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(113);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(116); // DT-20261218-treg-rev8-holds: + 3 entries of revision 8
     expect(REV7.find((e) => e.id === LUSHA)!.now.bill.rows.send).toBeUndefined();
   });
   it("refuses a proto path, send:false, call -> record without rows, record -> call, a bad sinceRev and an unknown bill key", () => {
@@ -159,7 +159,7 @@ describe("T5 the validator: only TREG's bill shape, only per-call -> per-record 
     refused(withEntry(SERP_TOP, (e) => { e.now.bill = { call_fee_usd: 0.0001 }; }));
     refused(withEntry(SERP_TOP, (e) => { delete e.now.bill; }));
     refused(withEntry("predictleads.news.discover", (e) => { e.now.unit = "call"; delete e.now.bill; }));
-    refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 8; }));
+    refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 9; })); // DT-20261218-treg-rev8-holds: the file revision is 8 now, so the first future revision is 9
     refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 0; }));
     refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 6.5; }));
     refused(withEntry(SERP_TOP, (e) => { e.now.bill.extra = 1; }));
