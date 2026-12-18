@@ -1,5 +1,6 @@
 import { executeTregCall, maxTregAttempts, type TregCallOptions, type TregCallResult } from "../../functions/shared/tregClient";
 import { blockedEndpointReason, getValidatedAdditions } from "../treg/blockList";
+import { billRequestCapUsd } from "../treg/billRows";
 import { loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../treg/catalog";
 import { categoryOf, policyVerdict, type AccountAccess } from "../treg/dataPolicy";
 import { callMoney, createJobCallBudget, floorMicroUsd, type CallMoney } from "../server/callBudget";
@@ -334,7 +335,9 @@ async function tryOne(endpoint: CatalogEndpoint, params: PlanParam[], limitIn: n
   }
 
   // THE MONEY OF THIS CALL (D1/D2): all the exploration money left, split over the requests the call can make, reserved on the SHARED ledger before the request and sent as the header
-  const money = callMoney(allowed, estimate, maxTregAttempts({}), { maxShare: 0.5 });
+  // DT-20261219-diffbot-facet-cap: a bill that declares `request_cap_x` caps ONE request at that many times the call's own estimate (one rule on every header path)
+  const billCapUsd = billRequestCapUsd(endpoint, estimate);
+  const money = callMoney(allowed, estimate, maxTregAttempts({}), { maxShare: 0.5, ...(billCapUsd !== null ? { perRequestCapUsd: billCapUsd } : {}) });
   const held = money ? await holdExploration(deps, money.holdUsd, { endpointId: id, params, limit }, capUsd) : null;
   if (!money || !held) {
     const a = attempt({ outcome: "over_budget", detail: "this call does not fit the exploration budget left for this request" });
@@ -401,7 +404,7 @@ async function tryOne(endpoint: CatalogEndpoint, params: PlanParam[], limitIn: n
     const after = await readExplorationSpend(deps);
     const left = Math.min(capUsd - after.request, EXPLORATION_DAY_CAP_USD - after.day);
     const time = deps.deadlineAtMs !== undefined ? Math.min(SAMPLE_CALL_TIMEOUT_MS, deps.deadlineAtMs - Date.now() - PLANNER_MIN_TURN_MS) : SAMPLE_CALL_TIMEOUT_MS;
-    const money2 = estimate <= left + 1e-12 && time >= 3_000 ? callMoney(left, estimate, maxTregAttempts({}), { maxShare: 0.5 }) : null;
+    const money2 = estimate <= left + 1e-12 && time >= 3_000 ? callMoney(left, estimate, maxTregAttempts({}), { maxShare: 0.5, ...(billCapUsd !== null ? { perRequestCapUsd: billCapUsd } : {}) }) : null;
     const held2 = money2 ? await holdExploration(deps, money2.holdUsd, { endpointId: id, params, limit }, capUsd) : null;
     if (money2 && held2) {
       const second = await call({

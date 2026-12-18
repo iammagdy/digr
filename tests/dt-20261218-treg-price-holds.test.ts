@@ -159,7 +159,7 @@ describe("T5 the validator: only TREG's bill shape, only per-call -> per-record 
     refused(withEntry(SERP_TOP, (e) => { e.now.bill = { call_fee_usd: 0.0001 }; }));
     refused(withEntry(SERP_TOP, (e) => { delete e.now.bill; }));
     refused(withEntry("predictleads.news.discover", (e) => { e.now.unit = "call"; delete e.now.bill; }));
-    refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 9; })); // DT-20261218-treg-rev8-holds: the file revision is 8 now, so the first future revision is 9
+    refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 10; })); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the file revision is 9 now, so the first future revision is 10; DT-20261218-treg-rev8-holds: the file revision is 8 now, so the first future revision is 9
     refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 0; }));
     refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 6.5; }));
     refused(withEntry(SERP_TOP, (e) => { e.now.bill.extra = 1; }));

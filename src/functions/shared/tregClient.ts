@@ -46,6 +46,11 @@ export interface TregCallOptions {
   /** What this one call may cost, for the budget above (the catalog price of the call); defaults to the route's cost cap. */
   callEstimateUsd?: number;
   /**
+   * DT-20261219-diffbot-facet-cap: the most ONE request may be held at, from the bill's `request_cap_x` (src/lib/treg/requestCap.ts). The money header is floored at
+   * the estimate and never passes this cap, so a dearer rate TREG would hold is refused with a free 402 (`route_max_cost`).
+   */
+  requestCapUsd?: number | null;
+  /**
    * Set ONLY by `runSensitiveCall` (src/lib/server/sensitiveAccess.ts) after the account, the purpose, the daily limit and the audit row were checked. An endpoint of the
    * SENSITIVE data category (data/treg/data_policy.json) is never sent a request without it, whoever calls.
    */
@@ -392,7 +397,7 @@ export async function executeTregCall(options: TregCallOptions): Promise<TregCal
   let wire: TregCallOptions = options;
   const left = budget && options.headerFromBudget === true ? budget.leftUsd(0) : null;
   if (budget && left !== null) {
-    const money = callMoney(left, estimate, maxTregAttempts(options));
+    const money = callMoney(left, estimate, maxTregAttempts(options), typeof options.requestCapUsd === "number" && options.requestCapUsd > 0 ? { perRequestCapUsd: options.requestCapUsd } : {});
     if (money && budget.reserve(money.holdUsd)) {
       estimate = money.holdUsd;
       wire = { ...options, routeMaxCostUsd: money.perRequestUsd, ...(money.attempts === 1 ? { singleAttempt: true } : {}) };
@@ -476,7 +481,8 @@ export async function executeTregCall(options: TregCallOptions): Promise<TregCal
         cb.recordFailure(options.endpointId, 400, false);
       }
     } else {
-      cb.recordFailure(options.endpointId, result.httpStatus, options.isControlProbe);
+      // DT-20261219-diffbot-facet-cap (Gate 1 P1-2): a price-cap 402 (`route_max_cost`: our header was below TREG's hold, nothing billed) is not a source failure and not credit exhaustion: it never trips the provider-wide 402 circuit or writes a top-up alert
+      if (!(result.httpStatus === 402 && result.isRouteMaxCost)) cb.recordFailure(options.endpointId, result.httpStatus, options.isControlProbe);
     }
   }
 
