@@ -13,8 +13,12 @@ export interface InterpretedAnswer<T> {
 
 export interface HttpAnswer { httpStatus: number; json: any; headers: Headers }
 
-/** Maps an HTTP status (and the provider's own error code) to the router's error codes. */
-export function mapHttpError(httpStatus: number, json: any): ErrorCode {
+/**
+ * Maps an HTTP status (and the provider's own error code) to the router's error codes.
+ * `endpointGone` is set by the caller of a SEARCH endpoint: there a 404 or 410 means the endpoint itself is gone (a search has no page to miss), so it is a provider failure (server_error), not not_found.
+ * A provider code that says the website was not found (WEBSITE_NOT_FOUND) is checked first and stays not_found.
+ */
+export function mapHttpError(httpStatus: number, json: any, opts?: { endpointGone?: boolean }): ErrorCode {
   const code = String(json?.error_code ?? json?.code ?? "").toUpperCase();
   if (code === "WEBSITE_BLOCKED") return "blocked_site";
   if (code === "WEBSITE_NOT_FOUND") return "not_found";
@@ -24,7 +28,7 @@ export function mapHttpError(httpStatus: number, json: any): ErrorCode {
   if (httpStatus === 402) return "insufficient_credits";
   if (httpStatus === 408) return "timeout";
   if (httpStatus === 429) return "rate_limited";
-  if (httpStatus === 404 || httpStatus === 410) return "not_found";
+  if (httpStatus === 404 || httpStatus === 410) return opts?.endpointGone ? "server_error" : "not_found";
   if (httpStatus === 400 || httpStatus === 409 || httpStatus === 422) return "bad_request";
   if (httpStatus >= 500) return "server_error";
   return "bad_request";
@@ -44,6 +48,8 @@ export async function runRecordedCall<T>(args: {
   interpret: (answer: HttpAnswer) => InterpretedAnswer<T>;
   /** Strict (chain) mode only: what to reserve before the call (the largest the call can cost). Ignored unless ctx.chainStrict is true. */
   reserveUsd?: number;
+  /** True for a SEARCH endpoint only: a 404 or 410 without WEBSITE_NOT_FOUND means the endpoint is gone (server_error, retryable, endpointGone on the result). Never changes what is reserved, charged or recorded. */
+  endpointGone?: boolean;
 }): Promise<OperationResult<T>> {
   const { ctx, capability, request } = args;
   const now = ctx.now ?? Date.now;
@@ -82,11 +88,12 @@ export async function runRecordedCall<T>(args: {
   if (!answer) {
     result = { ok: false, status: "failed", data: null, units: 0, credits: 0, costUsd: ctx.chainStrict ? estimatedUsd : 0, durationMs, httpStatus: null, errorCode, retryable: true };
   } else if (answer.httpStatus < 200 || answer.httpStatus >= 300) {
-    const code = mapHttpError(answer.httpStatus, answer.json);
+    const code = mapHttpError(answer.httpStatus, answer.json, { endpointGone: args.endpointGone === true });
+    const gone = args.endpointGone === true && (answer.httpStatus === 404 || answer.httpStatus === 410) && code === "server_error";
     // A failed call is charged only what the provider says it used (Context.dev reports credits_consumed on errors too); otherwise nothing.
     const credits = Number(answer.json?.key_metadata?.credits_consumed);
     const usedCredits = Number.isFinite(credits) && credits > 0 ? credits : 0;
-    result = { ok: false, status: "failed", data: null, units: 0, credits: usedCredits, costUsd: ctx.chainStrict && !(typeof answer.json?.key_metadata?.credits_consumed === "number" && Number.isFinite(answer.json.key_metadata.credits_consumed)) ? estimatedUsd : round6(usedCredits * usdPerCredit), durationMs, httpStatus: answer.httpStatus, errorCode: code, retryable: RETRYABLE_ON_ANOTHER_PROVIDER.has(code) };
+    result = { ok: false, status: "failed", data: null, units: 0, credits: usedCredits, costUsd: ctx.chainStrict && !(typeof answer.json?.key_metadata?.credits_consumed === "number" && Number.isFinite(answer.json.key_metadata.credits_consumed)) ? estimatedUsd : round6(usedCredits * usdPerCredit), durationMs, httpStatus: answer.httpStatus, errorCode: code, retryable: RETRYABLE_ON_ANOTHER_PROVIDER.has(code), ...(gone ? { endpointGone: true as const } : {}) };
   } else {
     const read = args.interpret(answer);
     const credits = read.credits !== null ? read.credits : read.status === "failed" ? 0 : (capability.creditsPerCall ?? 0);

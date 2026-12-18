@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { chainParamsOf, decodeChainCursor, encodeChainCursor, runChainChunk, chainCtxFor, discoveryQueryVariants, workLimitsFor, encodeCursorV2, decodeCursorAny, emptyCursorV2, type ChainDeps, type ChainChunkInput, type ChainCursorV2 } from "../src/lib/server/multiProvider/chainRunner";
+import { CHAIN_RUN, chainParamsOf, decodeChainCursor, encodeChainCursor, runChainChunk, chainCtxFor, discoveryQueryVariants, workLimitsFor, encodeCursorV2, decodeCursorAny, emptyCursorV2, type ChainDeps, type ChainChunkInput, type ChainCursorV2 } from "../src/lib/server/multiProvider/chainRunner";
 import { createFakeFetch, createFakeRobotsFetch, defaultFakeWorld, type FakeCompany, type FakeScenario } from "../src/lib/server/multiProvider/fakeTransport";
 import type { ProviderAdapterCallInput, ProviderAdapterCallOutput } from "../src/lib/server/tregAdapter";
 import type { TregCallResult } from "../src/functions/shared/tregClient";
@@ -167,6 +167,45 @@ describe("chain: discover -> read public contact pages -> verify", () => {
     expect(caps).toContain("contextdev.search:failed");
     expect(caps.some((c) => /^(firecrawl\.search|treg\.companies\.search):success$/.test(c))).toBe(true);
     expect(h.events.some((e) => e.includes("جرّبنا مصدرًا آخر"))).toBe(true);
+  });
+
+  // DT-20261218-contextdev-r1 (PR-2): a SEARCH endpoint that answers 404/410 is gone for the whole job: the provider is down after that ONE call, not after three wasted ones.
+  const searchCalls = (h: Harness, capabilityId: string) => h.rec.rows.filter((r) => r.capabilityId === capabilityId);
+  it("a discovery search endpoint that is gone (404) is down after the FIRST failed call, and the next provider serves the stage", async () => {
+    const h = harness(defaultFakeWorld(10), { failProvider: { contextdev: 404 } }, { keys: { firecrawl: "fc-test-key-123456", contextdev: "cx-test-key-123456" } });
+    const { rows, last } = await runAll(h, params({ routeCode: routeCodeOf("chain:contextdev>firecrawl"), count: 3 }));
+    expect(last.ok).toBe(true);
+    expect(rows.length).toBe(3);
+    expect(searchCalls(h, "contextdev.search").map((r) => r.status)).toEqual(["failed"]);
+    expect(h.fetch.log.filter((l) => l.provider === "contextdev" && l.operation === "search")).toHaveLength(1);
+    expect(searchCalls(h, "firecrawl.search").some((r) => r.status === "success")).toBe(true);
+    // money: the failed call is charged by the same chain rule as any failed search (the reserved estimate when the answer reports no credits): the SAME amount as a 500 for that one call, and now only one such call
+    const h500 = harness(defaultFakeWorld(10), { failProvider: { contextdev: 500 } }, { keys: { firecrawl: "fc-test-key-123456", contextdev: "cx-test-key-123456" } });
+    await runAll(h500, params({ routeCode: routeCodeOf("chain:contextdev>firecrawl"), count: 3 }));
+    expect(searchCalls(h, "contextdev.search")[0].costUsd).toBe(searchCalls(h500, "contextdev.search")[0].costUsd);
+    expect(searchCalls(h, "contextdev.search").reduce((a, r) => a + r.costUsd, 0)).toBeLessThan(searchCalls(h500, "contextdev.search").reduce((a, r) => a + r.costUsd, 0));
+    expect(h.events.some((e) => e.includes("جرّبنا مصدرًا آخر"))).toBe(true);
+  });
+  it("COUNTER-CASE: a plain 500 from the search still takes three failed calls before the provider is down (unchanged)", async () => {
+    const h = harness(defaultFakeWorld(10), { failProvider: { contextdev: 500 } });
+    await runAll(h, params({ routeCode: routeCodeOf("chain:contextdev>firecrawl"), count: 3 }));
+    expect(searchCalls(h, "contextdev.search").filter((r) => r.status === "failed")).toHaveLength(CHAIN_RUN.downAfterFailures);
+  });
+  it("COUNTER-CASE: a 404 that carries WEBSITE_NOT_FOUND is not a gone endpoint: the provider is down only after three failed calls (unchanged)", async () => {
+    const h = harness(defaultFakeWorld(10));
+    const real = h.deps.fetchFn;
+    h.deps.fetchFn = (async (input: string, init?: RequestInit) => (/context\.dev/.test(String(input)) && /\/search$/.test(new URL(String(input)).pathname) ? new Response(JSON.stringify({ error_code: "WEBSITE_NOT_FOUND", message: "x" }), { status: 404, headers: { "content-type": "application/json" } }) : real(input, init))) as typeof real;
+    await runAll(h, params({ routeCode: routeCodeOf("chain:contextdev>firecrawl"), count: 3 }));
+    expect(searchCalls(h, "contextdev.search").filter((r) => r.status === "failed")).toHaveLength(CHAIN_RUN.downAfterFailures);
+  });
+  it("when BOTH search endpoints are gone, one failed call each ends discovery: no scrape, no third call, two recorded rows", async () => {
+    const h = harness([], { failProvider: { contextdev: 404, firecrawl: 410 } }, { keys: { firecrawl: "fc-test-key-123456", contextdev: "cx-test-key-123456" } });
+    const { rows, last } = await runAll(h, params({ routeCode: routeCodeOf("chain:contextdev>firecrawl"), count: 3 }));
+    expect(rows).toHaveLength(0);
+    expect(last.nextCursor).toBeNull();
+    expect(h.fetch.log.filter((l) => l.operation === "search").map((l) => l.provider).sort()).toEqual(["contextdev", "firecrawl"]);
+    expect(h.fetch.log.filter((l) => /scrape/.test(l.operation))).toHaveLength(0);
+    expect(h.rec.rows.map((r) => r.capabilityId).sort()).toEqual(["contextdev.search", "firecrawl.search"]);
   });
 
   it("a discovery stage that returns nothing falls back too", async () => {

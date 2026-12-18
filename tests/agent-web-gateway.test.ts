@@ -134,6 +134,41 @@ describe("web search, page scrape and people search through the same gateway", (
     expect(await t.web.webSearch({ provider: "contextdev", query: "x" })).toMatchObject({ refused: "bad_input" });
   });
 
+  // DT-20261218-contextdev-r1 (PR-2): a SEARCH endpoint that answers 404/410 is gone: the model is told to use the other search source (no code retry, no provider named); every other failure keeps its text.
+  const answerOnce = (t: ReturnType<typeof setup>, status: number, body: unknown) => t.world.fetchFn.mockImplementationOnce(async () => ({ status, ok: false, headers: new Headers(), json: async () => body }) as unknown as Response);
+  it.each([404, 410])("a search that answers %i (endpoint gone) tells the model to use the other source, and is not repeated by the gateway: one request", async (status) => {
+    const t = setup();
+    answerOnce(t, status, { message: "Not Found" });
+    const r: any = await t.web.webSearch({ provider: "contextdev", query: "شركات تقنية في الرياض", limit: 10 });
+    expect(r).toMatchObject({ ok: false, failed: true });
+    expect(r.message).toMatch(/search address of this source is gone/);
+    expect(r.message).toMatch(/other web search source/);
+    expect(r.message).not.toMatch(/contextdev|firecrawl|context\.dev/i);
+    expect(t.world.fetchFn).toHaveBeenCalledTimes(1);
+    expect(t.rec.rows).toHaveLength(1);
+    expect(t.rec.rows[0]).toMatchObject({ provider: "contextdev", capabilityId: "contextdev.search", status: "failed" });
+  });
+  it("the same for the other search provider (the flag comes from its adapter)", async () => {
+    const t = setup();
+    answerOnce(t, 404, { success: false, error: "Not Found" });
+    const r: any = await t.web.webSearch({ provider: "firecrawl", query: "شركات تقنية في الرياض", limit: 10 });
+    expect(r.message).toMatch(/search address of this source is gone/);
+    expect(t.world.fetchFn).toHaveBeenCalledTimes(1);
+  });
+  it("COUNTER-CASE: a search 404 WITH WEBSITE_NOT_FOUND, a 500, a 429 and a scrape 404 keep the old text", async () => {
+    for (const [status, body] of [[404, { error_code: "WEBSITE_NOT_FOUND" }], [500, { message: "x" }], [429, { error_code: "RATE_LIMITED" }]] as Array<[number, unknown]>) {
+      const t = setup();
+      answerOnce(t, status, body);
+      const r: any = await t.web.webSearch({ provider: "contextdev", query: "شركات تقنية في الرياض", limit: 10 });
+      expect(r.message, `${status}`).toBe(`the source answered with an error (${status === 404 ? "not_found" : status === 500 ? "server_error" : "rate_limited"})`);
+    }
+    const t = setup();
+    answerOnce(t, 404, { message: "x" });
+    const page: any = await t.web.webScrape({ provider: "contextdev", url: "https://acme.example/contact" });
+    expect(page.message).toMatch(/\(not_found\)/);
+    expect(page.message).not.toMatch(/search address/);
+  });
+
   it("page scrape: the text and links are saved for run_code, the model gets the start of the page", async () => {
     const t = setup({ fake: { scrape: () => ({ markdown: "# اتصل بنا\n[فريقنا](https://acme.example/team)\nهاتف: +20227945000" }) } });
     const r: any = await t.web.webScrape({ provider: "contextdev", url: "https://acme.example/contact" });

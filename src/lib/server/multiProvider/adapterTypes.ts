@@ -82,6 +82,8 @@ export interface OperationResult<T> {
   httpStatus: number | null;
   errorCode?: ErrorCode;
   retryable: boolean;
+  /** Set (always `true`, never `false`) only on a SEARCH call that got HTTP 404 or 410 with no WEBSITE_NOT_FOUND code: the search endpoint itself is gone, not a page. Its errorCode is then server_error. */
+  endpointGone?: true;
 }
 
 export interface SearchHit { url: string; title: string; description: string }

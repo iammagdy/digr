@@ -68,7 +68,7 @@ export const contextDevAdapter: ProviderAdapter = {
         // Whole tens: the price is 1 credit per 10 results returned.
         const limit = Math.max(10, Math.min(100, Math.ceil(i.limit / 10) * 10));
         return runRecordedCall<SearchHit[]>({
-          ctx, capability: capabilityById("contextdev.search") as CapabilityDef,
+          ctx, capability: capabilityById("contextdev.search") as CapabilityDef, endpointGone: true,
           reserveUsd: Math.round(((capabilityById("contextdev.search") as CapabilityDef).costPerCallUsd ?? 0) * Math.ceil(limit / ((capabilityById("contextdev.search") as CapabilityDef).unitsPerCall ?? 10)) * 1e6) / 1e6,
           request: { url: `${base()}/search`, method: "POST", headers: {}, body: { query: queryWithCountry(i.query, i.country), limit, index: { id: "web", ...(i.excludeDomains?.length ? { excludeDomains: i.excludeDomains.slice(0, 100) } : {}) }, timeoutOpts: TIMEOUT } },
           interpret: (a): InterpretedAnswer<SearchHit[]> => {
