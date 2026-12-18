@@ -60,6 +60,10 @@ Every moved pin is one of: the revision stamps (6, new sha), a `pricedUnder` 5 �
 | stage3-flags-off, stage3-planning-wiring | plan digest: stamp + the same HQ-phone second source | stamp + 44 ids |
 | mixed-items-child-item.counter snapshot | stamp; the prompt's google.serp.organic source list puts serper and litescrape above crawl4ai | ranking group 1 |
 | dt-20261204-no-minimum-2-catalog | 26 /services page prices on crawl4ai-only platforms; control digest unchanged | 44 ids |
+| dt-20261204-personal-data-listing:115 (CI r1, fix commit) | P5 digest 8209eb7e… → 86428dc4…: of the 1002 rows, the same 26 rows change `pagePrice` only (each maps to one repriced id: crunchbase.company.profile, etsy.search.products, shopify.store.products, steam.app.detail, walmart.seller.profile, zillow.property.detail, airbnb.listing.detail, booking.hotel.detail, glassdoor.search.jobs, hackernews.stories.front, hackernews.search.stories, indeed.search.jobs, producthunt.launches.today, producthunt.launches.today_detailed, producthunt.product.detail, remoteok.search.jobs, weworkremotely.search.jobs, github.repo.files, github.repo.issues, packages.package.info, stackoverflow.search.questions, medium.posts.list, substack.publication.posts, weather.forecast.daily, wikipedia.article.detail, wikipedia.search.articles, all `crawl4ai.`). The no-price control digest f57aaf3d… is EQUAL on aa08fe5e and on this branch. The catalog diff base → head is exactly the 44 ids, 0 added | 44 ids |
+| dt-20261213-trial-sample-compiled:193/:216 (CI r1, fix commit) | golden trial-compiled-x-500.golden.json: one line, `pricedUnder` 5 → 6 (the X tools in that plan were not repriced; every price field is byte-identical). Diff in the r2 handoff | stamp |
+
+CI r1 on 72ff8034 found the last two rows; they import the catalog but were outside the named suites (D-0193). The fix commit then ran every `tests/` file matching `pricedUnder|price_sync|8209eb7e|catalog digest` (counts in the r2 GATES).
 
 ## Must-pass and counter-cases (new test file)
 
