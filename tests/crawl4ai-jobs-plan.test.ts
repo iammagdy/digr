@@ -75,7 +75,11 @@ describe("M15: only web.crawl's price moved; revision 3 re-quotes old web.crawl 
     const card = (endpoint: string, rev: number) => ({ stages: [{ endpoint_id: endpoint }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(CRAWL, 2))).toBe(true);
     expect(planNeedsRequote(card(CRAWL, CATALOG_PRICE_REV))).toBe(false);
-    expect(planNeedsRequote(card(CRAWL, 3))).toBe(false); // DT-20261212-r6-oldpath (Gate 1 r1 P0-2): revision 4 changed no crawl price, so a revision-3 crawl card is not re-quoted
+    // DT-20261212-r6-oldpath (Gate 1 r1 P0-2): revision 4 changed no crawl price, so a revision-3 crawl card was not re-quoted; DT-20261218-treg-price-holds (D-0649): revision 7 adds the crawl's
+    // minimum per call (sinceRev 7), so every crawl card priced under revision 6 or older is re-quoted now, and a revision-7 card is not
+    expect(planNeedsRequote(card(CRAWL, 3))).toBe(true);
+    expect(planNeedsRequote(card(CRAWL, 6))).toBe(true);
+    expect(planNeedsRequote(card(CRAWL, 7))).toBe(false);
     expect(planNeedsRequote(card("crawl4ai.ai-search.chatgpt.scrape", 2))).toBe(false);
     expect(planNeedsRequote(card("crawl4ai.web.search", 2))).toBe(true); // DT-20261216-treg-repricing: web.search is a synced price since revision 6, and a card from before revision 3 is re-quoted on any synced id
   });
@@ -157,12 +161,14 @@ describe("P0-1 (D-0530 option A): the real card, edit, hold and settlement numbe
     return assemblePlan({ understanding_ar: "صفحات موقع", assumptions_ar: [], steps: [(b as { step: unknown }).step] } as never, [b], [], undefined, [], undefined, catalog);
   };
   const numbers = (p: PricedPlan) => [p.price.unitPricePoints, p.price.reservePoints, p.price.maxChargePoints];
-  it.each([[1, 75.075, 87, 76], [3, 27.408334, 95, 83], [10, 10.725, 124, 108], [25, 6.435, 186, 161]])("a built card of %i page(s): unit %d, hold %d, full charge %d (provider 3.575/page + the model cost $0.013)", (n, unit, hold, full) => {
+  // DT-20261218-treg-price-holds (revision 7, D-0649): a crawl is billed 0.0019 USD at least (TREG's 0.38-credit crawl fee), so the 1- and 3-page cards rose (1: 75.075/87/76 -> 85.085/98/86; 3: 27.408334/95/83 -> 28.361667/98/86); 10 and 25 pages are above the minimum and unchanged
+  // the 1- and 3-page provider cost is the crawl minimum's quote floor (0.00247 USD), not 0.00065 a page
+  it.each([[1, 85.085, 98, 86, 0.00247], [3, 28.361667, 98, 86, 0.00247], [10, 10.725, 124, 108, 0.0065], [25, 6.435, 186, 161, 0.01625]])("a built card of %i page(s): unit %d, hold %d, full charge %d (provider 3.575/page or the crawl minimum + the model cost $0.013)", (n, unit, hold, full, providerUsd) => {
     const p = card(n);
     expect(numbers(p)).toEqual([unit, hold, full]);
-    expect(p.price.providerCostUsd).toBeCloseTo(0.00065 * n, 12);
+    expect(p.price.providerCostUsd).toBeCloseTo(providerUsd, 12);
     expect(p.price.modelCostUsd).toBeCloseTo(0.013, 12);
-    expect(unitOf((p.price.providerCostUsd ?? 0) / n)).toBe(3.575);
+    if (n >= 10) expect(unitOf((p.price.providerCostUsd ?? 0) / n)).toBe(3.575);
     expect(p.stages[0].engine?.params).toEqual({ url: "https://a.example", max_pages: n });
   });
   it("the edited card: 10 -> 25 and 10 -> 3 are priced by the same rule, and the run's size follows", () => {
@@ -170,7 +176,7 @@ describe("P0-1 (D-0530 option A): the real card, edit, hold and settlement numbe
     const down = applyPlanEdits(card(10), { count: 3 }, { catalog });
     if (!up.ok || !down.ok) throw new Error("edit refused");
     expect([...numbers(up.plan), up.plan.stages[0].engine?.params.max_pages]).toEqual([6.435, 186, 161, 25]);
-    expect([...numbers(down.plan), down.plan.stages[0].engine?.params.max_pages]).toEqual([27.408334, 95, 83, 3]);
+    expect([...numbers(down.plan), down.plan.stages[0].engine?.params.max_pages]).toEqual([28.361667, 98, 86, 3]); // revision 7: the 3-page card at the crawl minimum (was 27.408334/95/83)
   });
 });
 

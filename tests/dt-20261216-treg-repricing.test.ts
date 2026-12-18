@@ -28,7 +28,8 @@ vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempte
 const DIR = `${process.cwd()}/data/treg/`;
 const SYNC_BYTES = readFileSync(`${DIR}price_sync.json`);
 const SYNC = JSON.parse(SYNC_BYTES.toString("utf8")) as PriceSyncFile;
-const REV6_SYNC = SYNC.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd);
+// DT-20261218-treg-price-holds (D-0649): the revision-7 entries carry `sinceRev: 7` and are tested in tests/dt-20261218-treg-price-holds.test.ts; this file keeps proving revision 6 alone
+const REV6_SYNC = SYNC.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd && e.sinceRev === undefined);
 /** Addendum 5 (hold-header Gate 1 GREEN): TREG's published one-call hold; DT-20261216-treg-hold-header applies it to the endpoint cost (`cost.hold_usd`). */
 const HOLDS = SYNC.entries.filter((e) => e.now?.hold_usd !== undefined);
 const REV6_DECLARED = DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6);
@@ -69,8 +70,8 @@ const card = (endpointId: string, rows: number, usd: number, pricedUnder: number
 
 describe("revision 6: the data", () => {
   it("the revision pins move together: CATALOG_PRICE_REV 6, price_sync.json revision 6 and its sha256, the corrections file revision 6", () => {
-    expect(CATALOG_PRICE_REV).toBe(6);
-    expect(SYNC.revision).toBe(6);
+    expect(CATALOG_PRICE_REV).toBe(7); // DT-20261218-treg-price-holds: revision 7 (D-0649)
+    expect(SYNC.revision).toBe(7);
     expect(createHash("sha256").update(SYNC_BYTES).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).revision).toBe(6);
   });
@@ -78,7 +79,8 @@ describe("revision 6: the data", () => {
     expect(REV6.size).toBe(44);
     expect(REV6_SYNC).toHaveLength(42);
     expect(REV6_DECLARED.map((c) => c.id).sort()).toEqual([INDEED, ZILLOW].sort());
-    expect(SYNC.entries).toHaveLength(66); // 22 of revision 5 + 42 + 2 hold-only entries
+    expect(SYNC.entries).toHaveLength(113); // 22 of revision 5 + 42 + 2 hold-only entries; + 47 of revision 7 (DT-20261218-treg-price-holds)
+    expect(SYNC.entries.filter((e) => e.sinceRev === undefined)).toHaveLength(66);
     expect(new Set([...REV6.keys()].map((id) => id.split(".")[0])).size).toBe(1);
     for (const [id, { was, now }] of REV6) { expect(now.unit, id).toBe(was.unit); expect(now.usd!, id).toBeGreaterThan(was.usd!); }
     for (const c of REV6_DECLARED) { expect(SYNCED_PRICE_IDS.has(c.id)).toBe(false); expect(PINNED_PRICE_IDS.has(c.id)).toBe(true); }
@@ -172,7 +174,8 @@ const EXPECTED_RANKING_MOVES: Record<string, string[]> = {
   "linkedin|linkedin.user.profile": ["tikhub.x.linkedin-web-v2-get-user-profile", "fetchinio.linkedin.user.profile", "crawl4ai.linkedin.user.profile"],
   "tiktok|tiktok.user.profile": ["tikhub.x.tiktok-analytics-fetch-creator-info-and-milestones", "tikhub.x.tiktok-app-v3-handler-user-profile", "crawl4ai.tiktok.user.profile"],
   "web|web.extract": ["litescrape.web.fetch", "crawl4ai.web.scrape", "exa.web.contents.get"],
-  "web|web.map": ["anyapi.web.map", "tavily.web.map", "crawl4ai.web.map"],
+  // DT-20261218-treg-price-holds (revision 7, D-0649): tavily.web.map is billed per result (10 default rows a call, 0.016 USD), so it drops out of the first three
+  "web|web.map": ["anyapi.web.map", "crawl4ai.web.map", "search1api.web.sitemap"],
   "web|web.search": ["search1api.web.search.crawl", "perplexity.web.search.fast", "serper.web.search"],
 };
 

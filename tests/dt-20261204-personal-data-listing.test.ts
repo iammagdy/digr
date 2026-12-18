@@ -113,7 +113,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // DT-20261204-free-route-price C1 (D-0445): every non-listed row now carries its page price (`pagePrice`: bound / estimate / over the limit, replayed from the plan card's function) instead of `startingUnitPoints`; the digest below is the
     // one with that price field. The control digest beside it leaves the price fields out and is the SAME on 17053e03 (Part A) and on this change: names, explanations, groups, slugs, core flags and order of all 1014 rows are byte-identical.
     // DT-20261216-treg-repricing (rev 6): 26 rows change `pagePrice` only, each from one of the 44 repriced crawl4ai ids (was 8209eb7e…); the control digest below stays f57aaf3d…
-    expect(sha(JSON.stringify(rows))).toBe("86428dc4d8f9d7c7a90120f0f56bc38bca209b8730ae0ca5c008f6408668b397");
+    // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold one of the 48 revision-7 ids change `pagePrice` (was 86428dc4…); the control digest below stays f57aaf3d…
+    expect(sha(JSON.stringify(rows))).toBe("e6f925f8bc57ac4b93be4afd238eaa71038528a975675c9de6ace2372003b75c");
     const noPrice = servicesOf(live()).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
     expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("f57aaf3d98eae7e5c8d53a1efea2fe0792f183225241f458e840f7214f9edd8c");
   });

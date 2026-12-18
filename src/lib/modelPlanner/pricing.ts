@@ -2,6 +2,7 @@ import { QUOTE_FLOOR_IDS, endpointCostUsd, type CatalogEndpoint, type TregCatalo
 import { LIMIT_PARAM_NAMES } from "../treg/limitParamNames";
 import { unitPricePointsFromCost } from "../recordPricing";
 import { SAMPLE_ROWS_REQUESTED } from "./constants";
+import { PER_CALL_UNITS, PER_RECORD_UNITS } from "../treg/billRows";
 
 /**
  * The price of a model plan, by CODE ONLY: the provider's cost per DELIVERED record (USD) from the catalog and what was measured, converted by the ONE shared function
@@ -16,8 +17,7 @@ import { SAMPLE_ROWS_REQUESTED } from "./constants";
  *  - A routed endpoint's catalog price is a range (the call may be served by any sibling): the price is the HIGHEST sibling price unless a measured average exists.
  *  - Any other unit (a character, a verifier credit, an index unit…) cannot be turned into a price per record: the endpoint is not priceable and is not offered.
  */
-export const PER_RECORD_UNITS: ReadonlySet<string> = new Set(["record", "result", "row", "item", "post", "user", "ad", "review", "employee", "quota_row", "target"]);
-export const PER_CALL_UNITS: ReadonlySet<string> = new Set(["call", "page", "step"]);
+export { PER_RECORD_UNITS, PER_CALL_UNITS } from "../treg/billRows";
 
 export type CostBasis = "catalog" | "routed_worst_sibling" | "measured_average";
 
@@ -27,6 +27,12 @@ export interface CallCost {
   basis: CostBasis;
   /** DT-20261212-catalog-cost-drift PR-2 (D-0551): what one call is billed at least (the declared `min_call_usd`); present only on an endpoint that declares it, so every other cost is unchanged. */
   minCallUsd?: number;
+  /** DT-20261218-treg-price-holds (D-0649): set ONLY from a declared bill (`cost.bill`, price_sync `now.bill`), so every other cost is unchanged. Rows billed in whole blocks of this many rows. */
+  blockRows?: number;
+  /** A fixed fee billed once per charged call, on top of the unit price. */
+  callFeeUsd?: number;
+  /** The rows the gateway writes into a request that asks none (`bill.rows.send`): one call is billed for them at least. */
+  sealedRows?: number;
 }
 
 /** The cost of one catalog unit of an endpoint, and whether it is per record or per call. Null when the snapshot has no usable price or unit. */
@@ -43,8 +49,17 @@ export function unitCost(endpoint: CatalogEndpoint, catalog: TregCatalog = loadT
   }
   if (own === null || !(own > 0)) return null;
   const minCall = endpoint.cost?.min_call_usd;
-  return typeof minCall === "number" && minCall > 0 ? { usd: own, unit: kind, basis: "catalog", minCallUsd: minCall } : { usd: own, unit: kind, basis: "catalog" };
+  const bill = endpoint.cost?.bill;
+  const billed = bill ? {
+    ...(typeof bill.block === "number" && bill.block > 1 ? { blockRows: bill.block } : {}),
+    ...(typeof bill.call_fee_usd === "number" && bill.call_fee_usd > 0 ? { callFeeUsd: bill.call_fee_usd } : {}),
+    ...(bill.rows?.send === true && typeof bill.rows.default === "number" && bill.rows.default > 0 ? { sealedRows: bill.rows.default } : {}),
+  } : {};
+  return typeof minCall === "number" && minCall > 0 ? { usd: own, unit: kind, basis: "catalog", minCallUsd: minCall, ...billed } : { usd: own, unit: kind, basis: "catalog", ...billed };
 }
+
+/** Whether a cost carries a declared bill (block, fee or sealed rows). */
+const hasBill = (uc: CallCost): boolean => uc.blockRows !== undefined || uc.callFeeUsd !== undefined || uc.sealedRows !== undefined;
 
 /**
  * THE DECLARED BASIS OF ONE RAW ROW (DT-20261212-catalog-cost-drift PR-2, D-0549/D-0551), USD, from the catalog price `uc` of `endpoint` on a call that returns `rowsPerCall` rows for a stage that collects `plannedRows` at most:
@@ -54,10 +69,13 @@ export function unitCost(endpoint: CatalogEndpoint, catalog: TregCatalog = loadT
  */
 export function declaredRowUsd(endpoint: CatalogEndpoint, uc: CallCost, rowsPerCall: number, plannedRows?: number): number {
   const planned = typeof plannedRows === "number" && plannedRows > 0 ? plannedRows : Infinity;
+  // DT-20261218-treg-price-holds (D-0649, Gate 1 P1-2): a declared bill prices ONE call as TREG bills it (whole blocks, the call fee, the sealed default rows at least), spread over the rows the stage gets from it
+  if (uc.unit === "record" && hasBill(uc)) return Math.max(uc.usd, callEstimateUsd(uc, Math.max(rowsPerCall, uc.sealedRows ?? 0)) / Math.max(1, Math.min(rowsPerCall, planned)));
   if (uc.unit === "record") return typeof uc.minCallUsd === "number" && uc.minCallUsd > 0 ? Math.max(uc.usd, uc.minCallUsd / Math.max(1, Math.min(rowsPerCall, planned))) : uc.usd;
   const measured = endpoint.cost?.page_priced === true && Number(endpoint.cost.rows_per_page_measured) > 0 ? Number(endpoint.cost.rows_per_page_measured) : null;
-  if (measured === null) return uc.usd / Math.max(1, rowsPerCall);
-  return uc.usd / Math.max(1, Math.floor(Math.min(rowsPerCall, measured, planned)));
+  const callUsd = uc.usd + (uc.callFeeUsd ?? 0);
+  if (measured === null) return callUsd / Math.max(1, rowsPerCall);
+  return callUsd / Math.max(1, Math.floor(Math.min(rowsPerCall, measured, planned)));
 }
 
 /** The most rows one call of `endpoint` can return: its declared measured page, else its size input's maximum; null when neither says. */
@@ -152,7 +170,10 @@ export function priceStep(cost: CallCost, measure: StepMeasure): StepPrice {
 
 /** What a call may cost for the job's budget check: the call price, or the price of the page a per-record endpoint is asked for. */
 export function callEstimateUsd(cost: CallCost, pageRows: number = SAMPLE_ROWS_REQUESTED): number {
-  const usd = cost.unit === "call" ? cost.usd : cost.usd * Math.max(1, pageRows);
+  // D-0649: rows billed in whole blocks, and a fixed fee per call (both only on a declared bill)
+  const rows = Math.max(1, pageRows);
+  const billedRows = cost.blockRows ? Math.ceil(rows / cost.blockRows) * cost.blockRows : rows;
+  const usd = (cost.unit === "call" ? cost.usd : cost.usd * billedRows) + (cost.callFeeUsd ?? 0);
   // D-0551: a call is billed its declared minimum at least, whatever rows it returns (an empty answer included)
   return typeof cost.minCallUsd === "number" && cost.minCallUsd > usd ? cost.minCallUsd : usd;
 }

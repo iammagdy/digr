@@ -8,6 +8,7 @@ import catalogIndex from "../../../data/treg/treg_catalog_index.json";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import declaredPriceCorrections from "../../../data/treg/declared_price_corrections.json";
 import { applyPriceSync } from "./priceSyncFile";
+import type { CatalogBill } from "./billRows";
 import { CATALOG_PRICE_REV } from "./priceRev";
 import { validateSizeInput, type SizeInput } from "../agentMission/sizeWire";
 
@@ -118,6 +119,8 @@ export interface CatalogCost {
   reported_charge?: { path: string };
   /** DT-20261216-treg-hold-header: TREG's published worst-case hold for ONE call (its catalog `worst_case`, in USD). Set ONLY by a price-sync entry (`now.hold_usd`); always above `usd`. */
   hold_usd?: number;
+  /** DT-20261218-treg-price-holds (D-0649): how TREG bills and holds ONE call (rows field, blocks, a call fee), set ONLY by a price-sync entry (`now.bill`); see billRows.ts. */
+  bill?: CatalogBill;
 }
 
 export interface CatalogItemField { type: string; example: string }
@@ -402,8 +405,9 @@ export const DECLARED_PRICE_CORRECTIONS: ReadonlyArray<PriceCorrection> = [
   { id: "findymail.search.employees", why: "TREG's live page: billed PER PERSON (1 credit per contact), `count` default 1, maximum 3; the snapshot says a per-call unit and no limits (D-0135)",
     was: { unit: "call", usd: 0.0198, input: { name: "count", default: null, minimum: null, maximum: null } }, now: { unit: "result", usd: 0.0198, input: { name: "count", default: 1, minimum: 1, maximum: 3 } } },
   ...["blitzapi.people.employee-finder", "blitzapi.people.search", "blitzapi.people.waterfall-icp"].map((id): PriceCorrection => ({ id, why: "TREG's live page and the 2026-11-14 provider sync: 0.001 USD per record (D-0135)", was: { unit: "record", usd: 0.000495 }, now: { unit: "record", usd: 0.001 } })),  // DT-20261208-crawl4ai-fix (D-0521, per page): TREG's live price is 0.25 credit a crawl + 0.25 a page, settled by the finished job's usage.cost; $0.0005 a delivered page covers the crawl fee for any page count, and one crawl reads 25 pages at most
-  { id: "crawl4ai.web.crawl", why: "TREG live 2026-12-01: 0.25 credit a crawl + 0.25 a page (per_result), settled by the finished job's usage.cost; priced per delivered page, 25 pages a crawl at most (D-0521, DT-20261208-crawl4ai-fix)",
-    was: { unit: "call", usd: 0.07515, input: { name: "max_pages", default: 100, minimum: null, maximum: 500 } }, now: { unit: "result", usd: 0.0005, input: { name: "max_pages", default: 25, minimum: 1, maximum: 25 } } },
+  // DT-20261218-treg-price-holds (D-0649): TREG's public metadata 2026-12-18 bills 0.38 credit a crawl + 0.38 a page; the crawl fee is a minimum per call (0.0019 USD) and a floor on every quote, re-quoted from revision 7
+  { id: "crawl4ai.web.crawl", why: "TREG live 2026-12-18: 0.38 credit a crawl + 0.38 a page (per_result), settled by the finished job's usage.cost; priced per delivered page with a 0.0019 USD minimum per crawl, 25 pages a crawl at most (D-0521, D-0649)",
+    was: { unit: "call", usd: 0.07515, input: { name: "max_pages", default: 100, minimum: null, maximum: 500 } }, now: { unit: "result", usd: 0.0005, input: { name: "max_pages", default: 25, minimum: 1, maximum: 25 }, basis: { min_call_usd: 0.0019 } }, sinceRev: 7, quoteFloor: true },
   // DT-20261212-r6-oldpath (D-0535 and amendment 1): the revision-4 corrections (the Sixtyfour reverse-email miss billing and the 0.30 USD credit) are DATA in data/treg/declared_price_corrections.json (D-0086: no provider ids in code);
   // every call is costed at that price (no hit discount), so a billed miss is in the estimate and the hold; the customer still pays only for delivered rows
   ...(declaredPriceCorrections.corrections as ReadonlyArray<PriceCorrection>),
@@ -452,6 +456,10 @@ export const PINNED_PRICE_IDS: ReadonlySet<string> = new Set(DECLARED_PRICE_CORR
  */
 export const QUOTE_FLOOR_IDS: ReadonlySet<string> = new Set(DECLARED_PRICE_CORRECTIONS.filter((entry) => entry.quoteFloor === true).map((entry) => entry.id));
 export const SYNCED_PRICE_IDS: ReadonlySet<string> = new Set(priceSync.entries.map((entry: { id: string }) => entry.id));
+/** A price-sync entry that says which revision its change took effect in (`sinceRev`, DT-20261218-treg-price-holds P1-1) and the price it replaced: read by catalogPriceGuard.ts `priceChangedSince`. */
+export interface SyncedPriceSince { id: string; sinceRev: number; wasUsd: number | null }
+export const SYNCED_PRICE_SINCE: ReadonlyArray<SyncedPriceSince> = (priceSync.entries as unknown as ReadonlyArray<{ id: string; sinceRev?: number; was: { usd: number | null } }>)
+  .filter((entry) => typeof entry.sinceRev === "number").map((entry) => ({ id: entry.id, sinceRev: entry.sinceRev!, wasUsd: entry.was.usd }));
 
 const cache = new Map<string, TregCatalog>();
 const defaultDir = () => path.join(process.cwd(), "data", "treg");
