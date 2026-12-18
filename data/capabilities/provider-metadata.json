@@ -21544,6 +21544,7 @@
      "POST /parse",
      "POST /people/enrich",
      "POST /people/search",
+     "POST /search",
      "POST /utility/prefetch",
      "POST /web/answers",
      "POST /web/crawl",

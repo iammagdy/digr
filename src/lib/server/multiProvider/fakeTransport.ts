@@ -87,7 +87,7 @@ export function createFakeFetch(world: FakeCompany[], scenario: FakeScenario = {
     const provider: "firecrawl" | "contextdev" = u.hostname.includes("firecrawl") ? "firecrawl" : "contextdev";
     const auth = String((init?.headers as Record<string, string> | undefined)?.Authorization ?? "");
     const body = init?.body ? JSON.parse(String(init.body)) : {};
-    const record = (operation: FakeCallLog["operation"], status: number) => { log.push({ provider, operation, url, status, auth, ...(typeof body.query === "string" ? { query: body.query } : {}), ...(Array.isArray(body.excludeDomains) ? { excluded: body.excludeDomains } : {}) }); };
+    const record = (operation: FakeCallLog["operation"], status: number) => { log.push({ provider, operation, url, status, auth, ...(typeof body.query === "string" ? { query: body.query } : {}), ...(Array.isArray(body.excludeDomains ?? body.index?.excludeDomains) ? { excluded: body.excludeDomains ?? body.index?.excludeDomains } : {}) }); };
     const operation: FakeCallLog["operation"] = /credit-usage|org\/usage/.test(u.pathname) ? "usage" : /\/search$/.test(u.pathname) ? "search" : /\/map$|\/urls$/.test(u.pathname) ? "map" : body?.formats?.json || (Array.isArray(body?.formats) && body.formats.some((f: any) => f?.type === "json")) ? "scrape_json" : "scrape";
 
     if (scenario.validKey && auth !== `Bearer ${scenario.validKey}`) { record(operation, 401); return json(401, provider === "contextdev" ? { message: "unauthorized", error_code: "UNAUTHORIZED", request_id: "r" } : { success: false, error: "Unauthorized" }); }
@@ -106,7 +106,7 @@ export function createFakeFetch(world: FakeCompany[], scenario: FakeScenario = {
       record(operation, 200);
       const empty = scenario.emptyProvider?.[provider];
       const limit = Math.max(1, Math.min(100, Number(body.limit ?? body.numResults ?? 10)));
-      const hits = empty ? [] : searchPool(String(body.query ?? ""), body.excludeDomains, limit).map((c) => ({ url: `https://www.${c.domain}/`, title: `${c.name} | الصفحة الرئيسية`, description: `موقع ${c.name}` }));
+      const hits = empty ? [] : searchPool(String(body.query ?? ""), body.excludeDomains ?? body.index?.excludeDomains, limit).map((c) => ({ url: `https://www.${c.domain}/`, title: `${c.name} | الصفحة الرئيسية`, description: `موقع ${c.name}` }));
       const credits = hits.length === 0 ? 0 : Math.ceil(hits.length / 10) * (provider === "firecrawl" ? 2 : 1) * (scenario.overbill?.[provider] ?? 1);
       return provider === "firecrawl"
         ? json(200, { success: true, data: { web: hits }, id: "s", creditsUsed: credits })

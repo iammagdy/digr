@@ -87,7 +87,7 @@ function webWorld(o: { credits?: number | null; status?: number; firecrawlCredit
       if (input.endsWith("/scrape")) return json({ success: true, data: { markdown: o.markdown ?? "Contact us: info@example.com, phone +20 2 1234 5678. ".repeat(10), links: [], metadata: { statusCode: 200, url: body.url } }, ...fc });
       return json({ success: true, data: { web: [{ url: "https://a.example", title: "a", description: "d" }] }, ...fc });
     }
-    if (input.endsWith("/web/search")) return json({ results: [{ url: "https://a.example", title: "a", description: "d" }], ...meta });
+    if (input.endsWith("/v1/search")) return json({ results: [{ url: "https://a.example", title: "a", description: "d" }], ...meta });
     if (input.endsWith("/web/scrape") && body?.formats?.parse) return json({ url: body.url, parsed: { type: body.parseParams.parser, requested: true, success: true, data: { posts: [{ id: "1", caption: "x" }] } }, ...meta });
     if (input.endsWith("/web/scrape")) return json({ url: body.url, markdown: { requested: true, success: true, data: o.markdown ?? "Contact us: info@example.com, phone +20 2 1234 5678. ".repeat(10) }, ...meta });
     if (input.endsWith("/people/search")) return json({ results: [{ name: "A", title: "CEO" }], next_cursor: null, ...meta });
@@ -391,10 +391,10 @@ describe("R62 ENFORCE, Context.dev and Firecrawl: the bound before the call, the
     expect(reportedCreditsOf("firecrawl", { data: {} })).toBeNull();
     const o = observeProviderFetch(async () => new Response(JSON.stringify({ key_metadata: { credits_consumed: 2 }, x: 1 }), { status: 200 }), "contextdev");
     expect(o.chargeUsd()).toBe(0);
-    const res = await o.fetchFn("https://api.context.dev/v1/web/search", {});
+    const res = await o.fetchFn("https://api.context.dev/v1/search", {});
     expect(await res.json()).toEqual({ key_metadata: { credits_consumed: 2 }, x: 1 });
     expect(o.chargeUsd()).toBeCloseTo(2 * 0.00254, 9);
-    await o.fetchFn("https://api.context.dev/v1/web/search", {});
+    await o.fetchFn("https://api.context.dev/v1/search", {});
     expect(o.chargeUsd()).toBeNull();
   });
 });

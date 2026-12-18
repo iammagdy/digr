@@ -184,7 +184,7 @@ export const CAPABILITIES: CapabilityDef[] = [
   creditCapability({
     id: "contextdev.search", provider: "contextdev", operation: "discover.web_search", unit: "result", unitsPerCall: 10, credits: 1,
     fields: ["business_name", "website", "description", "page_url"], labelAr: "بحث الويب (Context.dev)",
-    reliabilityNote: "Ranked web results; 1 credit per 10 results returned (markdown and highlights add more and are not requested). numResults is 10 to 100.",
+    reliabilityNote: "Ranked web results; 1 credit per 10 results returned (markdown and highlights add more and are not requested). The request limit is 10 to 100 (whole tens); the web index has no country filter, so a country is added to the query as the region name.",
     sources: [CONTEXTDEV_CREDITS_URL, "https://docs.context.dev/search/overview"],
     capabilityTags: ["discover.web_search", "web.search", "search"],
   }),
