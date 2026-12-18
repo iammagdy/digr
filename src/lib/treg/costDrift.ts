@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { catalogInputFields } from "../agentMission/capabilities/providerDrift";
-import { PER_RECORD_UNITS } from "../modelPlanner/pricing";
-import type { CatalogEndpoint } from "./catalog";
+import { PER_RECORD_UNITS, callEstimateUsd, unitCost } from "../modelPlanner/pricing";
+import { billRowsOf } from "./billRows";
+import { holdUsdOf, type CatalogEndpoint, type TregCatalog } from "./catalog";
 import { LIMIT_PARAM_NAMES } from "./limitParamNames";
 
 /**
@@ -42,6 +43,32 @@ export interface CostBasis {
   settleCount: string | null | undefined;
   reportedCharge: string | null | undefined;
   emptyBilled: EmptyBilled | undefined;
+  /**
+   * DT-20261218-treg-drift-nightly (D-0649 Phase 2): HOW ONE CALL IS HELD AND BILLED. Stored: read only from the declared bill (`cost.bill`), `undefined` when the endpoint declares none. Live: TREG's `per`, `call_fee`,
+   * `reserve.rows` (or a priced list `table[].times`) and `worst_case`, converted to USD. `undefined` = this side does not state it. These fields never make a row `incomplete`: they add report-only reasons.
+   */
+  hold: HoldBasis;
+}
+
+export interface HoldBasis {
+  /** Rows are billed in whole blocks of this many rows (1 = no block). Live: TREG's `per`, read as a block only where it reserves rows. */
+  block: number | undefined;
+  /** The fixed fee billed once per charged call, USD. */
+  callFeeUsd: number | undefined;
+  /** The rows reserved when the request does not send the rows field. */
+  reserveDefault: number | null | undefined;
+  /** The most rows one call may reserve. */
+  reserveMax: number | null | undefined;
+  /** The request field the rows are read from (dotted, no location prefix); null = no rows field. */
+  reserveParam: string | null | undefined;
+  /** Stored only: the gateway writes the priced rows into a request that sends none (`bill.rows.send`), or the rows are a list's length (`count: "items"`). */
+  reserveSent: boolean | undefined;
+  /** Live only: the worst-case hold of one call, USD. */
+  worstCaseUsd: number | null | undefined;
+  /** Live only: the USD of one billed unit of the default request (`usd_default`, else `usd`; one list item, `usd_min`, on a priced list). */
+  unitUsd: number | null | undefined;
+  /** Stored only: what our estimate (or the declared hold, when higher) covers for one call of the request the gateway sends by default, USD. */
+  estimateUsd: number | null | undefined;
 }
 
 export type DriftVerdict = "drift" | "proven_unchanged" | "incomplete";
@@ -96,6 +123,52 @@ function reserveOf(cost: Record<string, unknown> | null): { param: string | null
   return rows ? { param: text(rows.param), max: num(rows.max) } : null;
 }
 
+/** A request field without its location prefix (`body.`, `query.`, `queryParams.`). */
+const fieldPath = (value: unknown): string | null => text(value)?.replace(/^(body|query|queryParams)\./, "") ?? null;
+/** A lookup that never loads a catalog: a direct endpoint's unit cost reads only its own price. */
+const NO_CATALOG = { byId: new Map() } as unknown as TregCatalog;
+const NOT_STATED: HoldBasis = { block: undefined, callFeeUsd: undefined, reserveDefault: undefined, reserveMax: undefined, reserveParam: undefined, reserveSent: undefined, worstCaseUsd: undefined, unitUsd: undefined, estimateUsd: undefined };
+
+/** Our side: the declared bill, and the estimate of the request the gateway sends when the plan asks no rows (the sealed default). */
+function storedHoldOf(endpoint: CatalogEndpoint, omittedRows: number): HoldBasis {
+  const uc = endpoint.kind === "direct" ? unitCost(endpoint, NO_CATALOG) : null;
+  const rows = billRowsOf(endpoint, {}) ?? (uc?.unit === "record" ? omittedRows : 1);
+  const estimate = uc ? Math.max(callEstimateUsd(uc, rows), holdUsdOf(endpoint)) : null;
+  const bill = endpoint.cost?.bill;
+  if (!bill) return { ...NOT_STATED, estimateUsd: estimate };
+  return {
+    block: bill.block ?? 1, callFeeUsd: bill.call_fee_usd ?? 0,
+    reserveDefault: bill.rows ? bill.rows.default : undefined, reserveMax: bill.rows ? bill.rows.max : undefined, reserveParam: bill.rows ? bill.rows.path : undefined,
+    reserveSent: bill.rows ? bill.rows.send === true || bill.rows.count === "items" : undefined, worstCaseUsd: undefined, unitUsd: undefined, estimateUsd: estimate,
+  };
+}
+
+/** TREG's side: its block, fee, rows reserve (or priced list) and worst case, in USD. */
+function liveHoldOf(cost: Record<string, unknown> | null): HoldBasis {
+  if (!cost) return NOT_STATED;
+  const value = num(cost.value);
+  const usd = num(cost.usd);
+  const per = num(cost.per);
+  // the catalog prices `value` currency units for `per` units, and `usd` is ONE unit: one currency unit is usd × per / value USD
+  const toUsd = (amount: number | null): number | null =>
+    amount === null ? null : text(cost.currency)?.toUpperCase() === "USD" ? amount : value && usd && value > 0 ? amount * usd * (per && per > 0 ? per : 1) / value : null;
+  const rows = record(record(cost.reserve)?.rows);
+  const table = Array.isArray(cost.table) ? cost.table.map(record).find((t) => text(t?.times)) : undefined;
+  const dflt = rows ? record(rows.default) ? num(record(rows.default)!.value) : num(rows.default) : null;
+  const maxes = rows ? [num(rows.max), num(rows.platform_max)].filter((m): m is number => m !== null && m > 0) : [];
+  return {
+    block: per !== null && per >= 1 ? Math.floor(per) : undefined,
+    callFeeUsd: "call_fee" in cost ? toUsd(num(cost.call_fee)) ?? undefined : 0,
+    reserveDefault: rows ? dflt : table ? null : undefined,
+    reserveMax: rows ? (maxes.length ? Math.min(...maxes) : null) : table ? null : undefined,
+    reserveParam: rows ? fieldPath(rows.param) : table ? fieldPath(table!.times) : null,
+    reserveSent: undefined,
+    worstCaseUsd: "worst_case" in cost ? toUsd(num(cost.worst_case)) : null,
+    unitUsd: (table && !rows ? num(cost.usd_min) : null) ?? num(cost.usd_default) ?? usd,
+    estimateUsd: undefined,
+  };
+}
+
 /** The size input the gateway reads (`pageRowsOf`: the first input named like a page size). */
 function sizeFrom(inputs: ReadonlyArray<{ name: string; default: unknown; minimum: unknown; maximum: unknown; enum: unknown }>): SizeBounds | null {
   const found = inputs.find((i) => LIMIT_PARAM_NAMES.includes(i.name));
@@ -115,6 +188,7 @@ export function storedCostBasis(endpoint: CatalogEndpoint): CostBasis {
     settleCount: raw && "settle" in raw ? text(record(record(raw.settle)?.count)?.path) : undefined,
     reportedCharge: raw && "reported_charge" in raw ? text(record(raw.reported_charge)?.path) : undefined,
     emptyBilled: emptyBilledOf(cost?.failed_or_empty_billed),
+    hold: storedHoldOf(endpoint, omittedRowsOf(size)),
   };
 }
 
@@ -136,7 +210,55 @@ export function liveCostBasis(live: Record<string, unknown>): CostBasis {
     settleCount: text(record(record(cost?.settle)?.count)?.path),
     reportedCharge: text(record(cost?.reported_charge)?.path),
     emptyBilled: emptyBilledOf(cost?.failed_or_empty_billed),
+    hold: liveHoldOf(cost),
   };
+}
+
+/** A small tolerance for USD compared after a currency conversion (a tenth of a micro-dollar). */
+const USD_EPSILON = 1e-7;
+const samePrice = (ours: number | null, theirs: number | null | undefined): boolean =>
+  typeof ours === "number" && typeof theirs === "number" && ours > 0 && Math.abs(ours - theirs) <= ours * 1e-9;
+
+/**
+ * TREG'S HOLD FOR THE REQUEST THE GATEWAY SENDS BY DEFAULT (USD), from the live basis: the units it reserves (the rows we send on the field it reads; else its own default; 1 unit with no rows field), in whole blocks, times
+ * the unit price, plus the call fee; at least the published worst case. Null when the live side does not state a price, or reserves rows it states no default for and we send none.
+ */
+export function liveHoldUsd(stored: HoldBasis, live: HoldBasis): number | null {
+  if (live.unitUsd === null || live.unitUsd === undefined) return null;
+  let units = 1;
+  if (live.reserveParam) {
+    const ours = stored.reserveParam === live.reserveParam;
+    const sent = ours && stored.reserveSent === true ? stored.reserveDefault ?? stored.reserveMax ?? null : null;
+    const asked = sent ?? live.reserveDefault ?? (ours ? stored.reserveDefault ?? null : null);
+    if (asked === null || asked === undefined) return null;
+    units = asked;
+  }
+  // `per` is a block only on a reserved rows field (elsewhere it is the price's denominator: «5 USD per 1000 calls»)
+  const block = live.reserveParam && live.block && live.block > 1 ? live.block : 1;
+  const hold = live.unitUsd * Math.ceil(units / block) * block + (live.callFeeUsd ?? 0);
+  return Math.max(hold, live.worstCaseUsd ?? 0);
+}
+
+/**
+ * THE HOLD REASONS (DT-20261218-treg-drift-nightly, report only). On an endpoint with a declared bill: the block of a reserved rows field changed; the call fee changed; TREG reserves more rows by default than we price on a field we do not send
+ * (the default rose); TREG's row maximum fell below ours; TREG reads the rows from another field. On any endpoint, when none of these (nor an earlier reason) explains it: TREG's hold for our default request is above
+ * what our estimate covers, compared only at the same unit price (a new price is the price sync's own row, and `cost_rise` above its factor). A side that does not state a field compares nothing for it.
+ */
+export function holdDriftReasons(storedBasis: CostBasis, liveBasis: CostBasis, earlier: readonly string[] = []): string[] {
+  const stored = storedBasis.hold;
+  const live = liveBasis.hold;
+  const reasons: string[] = [];
+  const rowsCompared = stored.reserveParam !== undefined && live.reserveParam !== undefined && live.reserveParam !== null;
+  if (rowsCompared && stored.block !== undefined && (live.block ?? 1) !== stored.block) reasons.push("block_changed");
+  if (stored.callFeeUsd !== undefined && live.callFeeUsd !== undefined && Math.abs(stored.callFeeUsd - live.callFeeUsd) > USD_EPSILON) reasons.push("fee_changed");
+  if (rowsCompared && stored.reserveParam === live.reserveParam && stored.reserveSent === false && typeof stored.reserveDefault === "number" && typeof live.reserveDefault === "number" && live.reserveDefault > stored.reserveDefault) reasons.push("reserve_default_above_sent");
+  if (rowsCompared && typeof stored.reserveMax === "number" && typeof live.reserveMax === "number" && live.reserveMax < stored.reserveMax) reasons.push("reserve_max_below_ours");
+  if (rowsCompared && stored.reserveParam !== live.reserveParam) reasons.push("reserve_param_changed");
+  if (reasons.length === 0 && earlier.length === 0 && samePrice(storedBasis.usd, live.unitUsd)) {
+    const hold = liveHoldUsd(stored, live);
+    if (hold !== null && typeof stored.estimateUsd === "number" && hold > stored.estimateUsd + USD_EPSILON) reasons.push("hold_above_estimate");
+  }
+  return reasons;
 }
 
 const perCall = (b: CostBasis): number | null =>
@@ -181,6 +303,8 @@ export function compareCostBasis(stored: CostBasis, live: CostBasis): Omit<CostD
   if (stored.emptyBilled === "free" && live.emptyBilled === "billed") reasons.push("empty_billed");
   if (stated("reported_charge", stored.reportedCharge, live.reportedCharge)) reasons.push("reported_charge_changed");
   if (stated("settle_count", stored.settleCount, live.settleCount)) reasons.push("settle_count_changed");
+  // DT-20261218-treg-drift-nightly: the hold reasons, after the others (a reason above explains a higher hold); they never add an unobserved field
+  if (stored.hold && live.hold) reasons.push(...holdDriftReasons(stored, live, reasons));
 
   return { verdict: reasons.length ? "drift" : unobserved.length ? "incomplete" : "proven_unchanged", reasons, unobserved };
 }
