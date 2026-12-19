@@ -39,7 +39,7 @@ All runs under `flock /srv/diger-team/shared/heavy.lock`, offline, 0 USD, no pro
 - `git diff --check` → clean
 - Named suites (PLAN §PR-2): `tests/llm-first-planner.test.ts`, `tests/treg-company-admission.test.ts`, `tests/r6-oldpath-handover.test.ts`, `tests/r6-oldpath-unavailable.test.ts`, `tests/dt-20261212-r6-followup.test.ts`, `tests/r6-confirmed-unavailable.test.ts`, `tests/r6-funded-fit.test.ts` + `tests/design-guards.test.ts` → 8 files, 347 passed, 0 failed
 - Fail-first (the four suites that carry a new behaviour test, without the source changes): **10 failed | 306 passed (316)**
-- `vitest related` on the 5 changed source files plus the new `tests/r6-partial-rest-b6-stage.test.ts` → **924 files passed | 5 skipped (929)**, **15198 tests passed | 47 expected fail | 67 skipped (15312)**, exit 0 (log `/tmp/opencode/g2-vitest-related.log`)
+- `vitest related` on the 5 changed source files plus the new `tests/r6-partial-rest-b6-stage.test.ts` (930 related test files) → **925 files passed | 5 skipped (930)**, **15202 tests passed | 47 expected fail | 67 skipped (15316)**, exit 0 (log `/tmp/opencode/g3-vitest-related.log`)
 - B6a mutant check: reverting `plan.ts:1269` to `confirmed.reason_ar` (no `trim() || FALLBACK`) → `tests/r6-partial-rest-b6-stage.test.ts` 3 failed / 1 passed (the three empty/blank cases), so the new test kills the mutant
 - The full `vitest run` is not run locally (D-0274): GitHub CI runs it on this head.
 
