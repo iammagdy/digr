@@ -1,0 +1,3039 @@
+{
+ "checks": {
+  "clean:3:none": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 3,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 3,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 6,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 6,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.018495,
+     "providerCostUsd": 0.018495,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 9,
+     "costPerFinalRowUsd": 0.00494388888888889,
+     "ruleUnitPoints": 27.191389,
+     "unitPricePoints": 27.191389,
+     "reservePoints": 282,
+     "maxChargePoints": 245,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.0890909090909091
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 3,
+     "stage_key": "companies",
+     "target": 3,
+     "source": "request"
+    }
+   }
+  },
+  "estimated:3:none": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 3,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 3,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 6,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 6,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.012495000000000001,
+     "providerCostUsd": 0.012495000000000001,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 9,
+     "costPerFinalRowUsd": 0.004277222222222222,
+     "ruleUnitPoints": 23.524723,
+     "unitPricePoints": 23.524723,
+     "reservePoints": 244,
+     "maxChargePoints": 212,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.0770909090909091
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 3,
+     "stage_key": "companies",
+     "target": 3,
+     "source": "request"
+    }
+   }
+  },
+  "clean:3:25000": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 3,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 3,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 6,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 6,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.018495,
+     "providerCostUsd": 0.018495,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 9,
+     "costPerFinalRowUsd": 0.00494388888888889,
+     "ruleUnitPoints": 27.191389,
+     "unitPricePoints": 27.191389,
+     "reservePoints": 282,
+     "maxChargePoints": 245,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.0890909090909091
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 3,
+     "stage_key": "companies",
+     "target": 3,
+     "source": "request"
+    }
+   }
+  },
+  "estimated:3:25000": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 3,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 3,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 6,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 6,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.012495000000000001,
+     "providerCostUsd": 0.012495000000000001,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 9,
+     "costPerFinalRowUsd": 0.004277222222222222,
+     "ruleUnitPoints": 23.524723,
+     "unitPricePoints": 23.524723,
+     "reservePoints": 244,
+     "maxChargePoints": 212,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.0770909090909091
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 3,
+     "stage_key": "companies",
+     "target": 3,
+     "source": "request"
+    }
+   }
+  },
+  "clean:3:600": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 3,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 3,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 6,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 6,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.018495,
+     "providerCostUsd": 0.018495,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 9,
+     "costPerFinalRowUsd": 0.00494388888888889,
+     "ruleUnitPoints": 27.191389,
+     "unitPricePoints": 27.191389,
+     "reservePoints": 282,
+     "maxChargePoints": 245,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.0890909090909091
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 3,
+     "stage_key": "companies",
+     "target": 3,
+     "source": "request"
+    }
+   }
+  },
+  "estimated:3:600": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 3,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 3,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 6,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 6,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.012495000000000001,
+     "providerCostUsd": 0.012495000000000001,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 9,
+     "costPerFinalRowUsd": 0.004277222222222222,
+     "ruleUnitPoints": 23.524723,
+     "unitPricePoints": 23.524723,
+     "reservePoints": 244,
+     "maxChargePoints": 212,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.0770909090909091
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 3,
+     "stage_key": "companies",
+     "target": 3,
+     "source": "request"
+    }
+   }
+  },
+  "clean:30:none": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 30,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 30,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 60,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 60,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.18495,
+     "providerCostUsd": 0.18495,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 90,
+     "costPerFinalRowUsd": 0.002343888888888889,
+     "ruleUnitPoints": 12.891389,
+     "unitPricePoints": 12.891389,
+     "reservePoints": 1335,
+     "maxChargePoints": 1161,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.4221818181818182
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 30,
+     "stage_key": "companies",
+     "target": 30,
+     "source": "request"
+    }
+   }
+  },
+  "estimated:30:none": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 30,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 30,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 60,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 60,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.12495000000000002,
+     "providerCostUsd": 0.12495000000000002,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 90,
+     "costPerFinalRowUsd": 0.0016772222222222225,
+     "ruleUnitPoints": 9.224723,
+     "unitPricePoints": 9.224723,
+     "reservePoints": 955,
+     "maxChargePoints": 831,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.3021818181818182
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 30,
+     "stage_key": "companies",
+     "target": 30,
+     "source": "request"
+    }
+   }
+  },
+  "clean:30:25000": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 30,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 30,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 60,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 60,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.18495,
+     "providerCostUsd": 0.18495,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 90,
+     "costPerFinalRowUsd": 0.002343888888888889,
+     "ruleUnitPoints": 12.891389,
+     "unitPricePoints": 12.891389,
+     "reservePoints": 1335,
+     "maxChargePoints": 1161,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.4221818181818182
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 30,
+     "stage_key": "companies",
+     "target": 30,
+     "source": "request"
+    }
+   }
+  },
+  "estimated:30:25000": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 30,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 30,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 60,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 60,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.12495000000000002,
+     "providerCostUsd": 0.12495000000000002,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 90,
+     "costPerFinalRowUsd": 0.0016772222222222225,
+     "ruleUnitPoints": 9.224723,
+     "unitPricePoints": 9.224723,
+     "reservePoints": 955,
+     "maxChargePoints": 831,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.3021818181818182
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 30,
+     "stage_key": "companies",
+     "target": 30,
+     "source": "request"
+    }
+   }
+  },
+  "clean:30:600": {
+   "ok": false,
+   "issues": [
+    "the mission would hold 1321 points, more than the job limit; lower the expected rows"
+   ],
+   "overCapPlan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 30,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 30,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 30,
+      "parent_key": "companies",
+      "per_parent_rows": 1,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 30,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.18284999999999998,
+     "providerCostUsd": 0.18284999999999998,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 60,
+     "costPerFinalRowUsd": 0.003480833333333333,
+     "ruleUnitPoints": 19.144584,
+     "unitPricePoints": 19.144584,
+     "reservePoints": 1321,
+     "maxChargePoints": 1149,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": true,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.41781818181818187
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ١؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 30,
+     "stage_key": "companies",
+     "target": 30,
+     "source": "request"
+    },
+    "hold_cap_preview": true
+   }
+  },
+  "estimated:30:600": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 30,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 30,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 60,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 60,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.12495000000000002,
+     "providerCostUsd": 0.12495000000000002,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 90,
+     "costPerFinalRowUsd": 0.0016772222222222225,
+     "ruleUnitPoints": 9.224723,
+     "unitPricePoints": 9.224723,
+     "reservePoints": 955,
+     "maxChargePoints": 831,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.3021818181818182
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 30,
+     "stage_key": "companies",
+     "target": 30,
+     "source": "request"
+    }
+   }
+  },
+  "clean:200:none": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 200,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 200,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 400,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 400,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 1.233,
+     "providerCostUsd": 1.233,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 600,
+     "costPerFinalRowUsd": 0.0020983333333333336,
+     "ruleUnitPoints": 11.540834,
+     "unitPricePoints": 11.540834,
+     "reservePoints": 7964,
+     "maxChargePoints": 6925,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 2.5181818181818185
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 200,
+     "stage_key": "companies",
+     "target": 200,
+     "source": "request"
+    }
+   }
+  },
+  "estimated:200:none": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 200,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 200,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 400,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 400,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.8330000000000001,
+     "providerCostUsd": 0.8330000000000001,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 600,
+     "costPerFinalRowUsd": 0.0014316666666666668,
+     "ruleUnitPoints": 7.874167,
+     "unitPricePoints": 7.874167,
+     "reservePoints": 5434,
+     "maxChargePoints": 4725,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 1.7181818181818185
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 200,
+     "stage_key": "companies",
+     "target": 200,
+     "source": "request"
+    }
+   }
+  },
+  "clean:200:25000": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 200,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 200,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 400,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 400,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 1.233,
+     "providerCostUsd": 1.233,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 600,
+     "costPerFinalRowUsd": 0.0020983333333333336,
+     "ruleUnitPoints": 11.540834,
+     "unitPricePoints": 11.540834,
+     "reservePoints": 7964,
+     "maxChargePoints": 6925,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 2.5181818181818185
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 200,
+     "stage_key": "companies",
+     "target": 200,
+     "source": "request"
+    }
+   }
+  },
+  "estimated:200:25000": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 200,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 200,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 400,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 400,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.8330000000000001,
+     "providerCostUsd": 0.8330000000000001,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 600,
+     "costPerFinalRowUsd": 0.0014316666666666668,
+     "ruleUnitPoints": 7.874167,
+     "unitPricePoints": 7.874167,
+     "reservePoints": 5434,
+     "maxChargePoints": 4725,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 1.7181818181818185
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 200,
+     "stage_key": "companies",
+     "target": 200,
+     "source": "request"
+    }
+   }
+  },
+  "clean:200:600": {
+   "ok": false,
+   "issues": [
+    "the mission would hold 7875 points, more than the job limit; lower the expected rows"
+   ],
+   "overCapPlan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 200,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 200,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 200,
+      "parent_key": "companies",
+      "per_parent_rows": 1,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.002,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 200,
+      "measured_cost_per_row_usd": 0.0002,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 1.2189999999999999,
+     "providerCostUsd": 1.2189999999999999,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 400,
+     "costPerFinalRowUsd": 0.0031125,
+     "ruleUnitPoints": 17.11875,
+     "unitPricePoints": 17.11875,
+     "reservePoints": 7875,
+     "maxChargePoints": 6848,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": true,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 2.490181818181819
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ١؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 200,
+     "stage_key": "companies",
+     "target": 200,
+     "source": "request"
+    },
+    "hold_cap_preview": true
+   }
+  },
+  "estimated:200:600": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 200,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 200,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 400,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [],
+      "measured_by": [],
+      "planned_rows": 400,
+      "measured_cost_per_row_usd": 0.002,
+      "measured_from_calls": [],
+      "estimated": true
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.8330000000000001,
+     "providerCostUsd": 0.8330000000000001,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 600,
+     "costPerFinalRowUsd": 0.0014316666666666668,
+     "ruleUnitPoints": 7.874167,
+     "unitPricePoints": 7.874167,
+     "reservePoints": 5434,
+     "maxChargePoints": 4725,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 1.7181818181818185
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب».",
+     "لم تظهر أي أسماء لهؤلاء الأشخاص في العينة الصغيرة، فسعر هذه المرحلة تقديري وهو أقصى ما قد يُحسب. لن تدفع إلا مقابل ما يُسلَّم فعلًا، وإن لم يُسلَّم أي شخص فلن تدفع إلا ثمن الشركات، وما لا يُسلَّم يُحرَّر من الحجز."
+    ],
+    "quantity": {
+     "requested": 200,
+     "stage_key": "companies",
+     "target": 200,
+     "source": "request"
+    }
+   }
+  },
+  "caseB:3:none": {
+   "ok": true,
+   "plan": {
+    "summary_ar": "شركات مقاولات سعودية مع مديريها.",
+    "stages": [
+     {
+      "key": "companies",
+      "title_ar": "شركات المقاولات في السعودية",
+      "endpoint_id": "src.parents",
+      "expected_rows": 3,
+      "parent_key": null,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "name",
+        "title_ar": "اسم الشركة"
+       },
+       {
+        "key": "website",
+        "title_ar": "الموقع"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "orascom.com",
+        "name": "Orascom Construction",
+        "website": "https://orascom.com"
+       }
+      ],
+      "measured_by": [
+       "call_0001"
+      ],
+      "planned_rows": 3,
+      "measured_cost_per_row_usd": 0.000025,
+      "measured_from_calls": [
+       "call_0001"
+      ],
+      "relevance": {
+       "subject_ar": "شركات مقاولات",
+       "terms": [
+        "مقاولات",
+        "مقاولة",
+        "construction",
+        "contracting",
+        "contractors",
+        "contractor",
+        "builders",
+        "engineering"
+       ],
+       "text_columns": [
+        "name"
+       ],
+       "min_own_words": 0,
+       "review": true,
+       "entity": true
+      },
+      "yield_share": 1,
+      "review_share": 0,
+      "sample_examined": 0,
+      "sample_matching": 0,
+      "filters": [
+       {
+        "kind": "exclude_replies",
+        "enabled": false
+       },
+       {
+        "kind": "exclude_reposts",
+        "enabled": false
+       },
+       {
+        "kind": "language",
+        "enabled": false,
+        "lang": "ar"
+       },
+       {
+        "kind": "place",
+        "field": "website",
+        "fields": [
+         "website"
+        ],
+        "places": [
+         "SA"
+        ],
+        "values": [
+         "السعودية"
+        ]
+       }
+      ]
+     },
+     {
+      "key": "people",
+      "title_ar": "مديرين في كل شركة",
+      "endpoint_id": "src.people",
+      "expected_rows": 6,
+      "parent_key": "companies",
+      "per_parent_rows": 2,
+      "role_preference": {
+       "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "page_cost_usd": 0.01,
+      "deliver": true,
+      "columns": [
+       {
+        "key": "full_name",
+        "title_ar": "الاسم"
+       },
+       {
+        "key": "job_title",
+        "title_ar": "المسمى الوظيفي"
+       }
+      ],
+      "sample_rows": [
+       {
+        "id": "p1",
+        "full_name": "Ahmed Ali",
+        "job_title": "Director"
+       }
+      ],
+      "measured_by": [
+       "call_0002"
+      ],
+      "planned_rows": 6,
+      "measured_cost_per_row_usd": 0.001,
+      "measured_from_calls": [
+       "call_0002"
+      ]
+     }
+    ],
+    "price": {
+     "rule": 2,
+     "pricedUnder": 10,
+     "totalCostUsd": 0.090495,
+     "providerCostUsd": 0.090495,
+     "modelCostUsd": 0.026000000000000002,
+     "deliveredRows": 9,
+     "costPerFinalRowUsd": 0.01294388888888889,
+     "ruleUnitPoints": 71.191389,
+     "unitPricePoints": 71.191389,
+     "reservePoints": 737,
+     "maxChargePoints": 641,
+     "minChargePoints": 0,
+     "minApplied": false,
+     "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+     },
+     "overCap": false,
+     "freeSourceUnitPoints": 5.5,
+     "reviewBudgetUsd": 0.23309090909090913
+    },
+    "assumptions_ar": [
+     "المقصود: شركات مقاولات.",
+     "لم تحدد عدد مديرين لكل شركة، فاعتمدنا ٢؛ تقدر تغيّره من «عدّل الطلب»."
+    ],
+    "quantity": {
+     "requested": 3,
+     "stage_key": "companies",
+     "target": 3,
+     "source": "request"
+    }
+   }
+  }
+ },
+ "baskets": {
+  "clean:3": true,
+  "child-fallbacks:3": false,
+  "child-estimated:3": false,
+  "root-fallbacks:3": false,
+  "root-estimated:3": false,
+  "planned-estimated:3": false,
+  "clean:30": true,
+  "child-fallbacks:30": false,
+  "child-estimated:30": false,
+  "root-fallbacks:30": false,
+  "root-estimated:30": false,
+  "planned-estimated:30": false,
+  "clean:200": true,
+  "child-fallbacks:200": false,
+  "child-estimated:200": false,
+  "root-fallbacks:200": false,
+  "root-estimated:200": false,
+  "planned-estimated:200": false
+ }
+}

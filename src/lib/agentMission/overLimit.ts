@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { AGENT_JOB_POINTS_CAP, AGENT_MAX_DELIVERED_ROWS, AGENT_REPLIES_PER_COMMENT_MAX } from "./constants";
 import { childCountOf } from "./childCount";
 import { countAr, itemNounOf, knownItemNoun } from "./itemNoun";
-import { customerPlanView, fixedCountBasket, samplePinOf, sampleShapeOf, stagePriceInputs, stripPin, type PricedPlan, type PricedStage, type SamplePin, type SampleSkipReason } from "./plan";
+import { customerPlanView, reducibleCountBasket, samplePinOf, sampleShapeOf, stagePriceInputs, stripPin, type PricedPlan, type PricedStage, type SamplePin, type SampleSkipReason } from "./plan";
 import { carriedRevision, chargeForDelivered, priceMissionByCode, reservePointsFor } from "./price";
 import { OPEN_REPLIES_FLOOR } from "./foundation/openReplies";
 import { holdLimitOf, type HoldLimit } from "./holdLimit";
@@ -169,7 +169,8 @@ function sameStageScope(first: PricedStage, second: PricedStage): boolean {
 }
 
 export function affordableVersionOf(plan: PricedPlan, limitPoints: number): AffordableVersion | null {
-  const basket = fixedCountBasket(plan);
+  // DT-20261219-r6-partial-rest PR-1: a smaller COUNT is cut from the offer-only basket (a people child may be estimated or carry other parent fields)
+  const basket = reducibleCountBasket(plan);
   if (!basket) {
     const smaller = smallerVersionOf(plan, limitPoints);
     if (!smaller || !repriceAffordable(smaller.plan, limitPoints)) return null;
@@ -188,7 +189,7 @@ export function affordableVersionOf(plan: PricedPlan, limitPoints: number): Affo
   function candidate(count: number): PricedPlan | null {
     const edited = applyPlanEdits(plan, { count });
     if (!edited.ok || !isDeepStrictEqual(plan.contact_steps, edited.plan.contact_steps)) return null;
-    const next = fixedCountBasket(edited.plan);
+    const next = reducibleCountBasket(edited.plan);
     if (!next || next.root.planned_rows !== count || !sameStageScope(root, next.root)) return null;
     if (child && (!next.child || !sameStageScope(child, next.child) || next.child.planned_rows > child.planned_rows)) return null;
     return repriceAffordable(edited.plan, limitPoints);
