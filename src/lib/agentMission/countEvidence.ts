@@ -289,6 +289,50 @@ export function confirmFromAnswer(entry: Pick<CountAsk, "kind" | "options_ar" | 
   return validCount(companies, per) ? { kind: "confirmed", companies, per_company: per } : { kind: "invalid" };
 }
 
+// ---- NP-13 (D-0661): a plain typed «yes» to OUR one-option count question is the tap of that option (this module holds no word) --------------------------------------------------------------
+export type CountConfirmation = { kind: "none" } | { kind: "invalid" } | { kind: "confirmed"; companies: number; per_company: number | null };
+/** The most plain-yes words one agreement may be made of («نعم تمام»); a longer reply is not a plain yes. */
+const PLAIN_YES_MAX_WORDS = 3;
+/** The marks a plain yes may carry around it: blanks, a full stop, a comma, an exclamation mark. A question mark is not one (a «yes?» asks, it does not answer). */
+const isReplyMark = (ch: string): boolean => /[\s.,!]/.test(ch) || isArabicComma(ch);
+/**
+ * True when the WHOLE reply is nothing but plain-yes words and sentence marks. `yes` is the ONE plain-yes reader the worker already has (`CAPABILITY_SCOPE_YES`, runMission.ts), passed in: no word is written here.
+ * That reader matches a yes word at the START of a reply and ignores the rest («<yes> بس ٣ شركات» matches), so it is used one word at a time: the match must be ONE word (its other alternative is a two-word
+ * phrase of another question), and everything after it must be more yes words, blanks and sentence marks. A number, a «but», a question or a negation after the yes: not a plain yes.
+ */
+export function isWholeReplyPlainYes(answer: string, yes: RegExp): boolean {
+  const reader = new RegExp(yes.source, yes.flags.replace(/[gy]/g, ""));
+  let rest = String(answer ?? "");
+  let words = 0;
+  for (;;) {
+    rest = trimEdges(rest, isReplyMark, "start");
+    if (rest === "") return words > 0;
+    if (words >= PLAIN_YES_MAX_WORDS) return false;
+    const m = reader.exec(rest);
+    if (!m || m.index !== 0 || /\s/.test(m[0].trim())) return false;
+    rest = rest.slice(m[0].length);
+    words += 1;
+  }
+}
+/**
+ * NP-13 (HoCR G1 P2-1): was the stored question really SHOWN to the customer? `answerForCustomer` clears the mission's `question_ar` on every answer, but `plan_public.question_options` (written with the question when it
+ * is sent) stays: it is the chip(s) the customer saw. The stored question counts as shown only when those chips are exactly its own options, so a yes given to an EARLIER question (the new one was stored but its send failed)
+ * is never read as the agreement to a question nobody saw. Equal chips print equal numbers: the agreement can only confirm numbers the customer saw.
+ */
+export function questionWasShown(entry: Pick<CountAsk, "options_ar"> | null, shownOptions: unknown): boolean {
+  return entry !== null && Array.isArray(shownOptions) && shownOptions.length === entry.options_ar.length && entry.options_ar.every((o, i) => shownOptions[i] === o);
+}
+/**
+ * A typed plain yes confirms the numbers OUR question printed, only when it printed exactly ONE option (a tap of that option is the same answer): the numbers are the stored option's, never read from the reply.
+ * Several options (which one?), no option (the open or over-limit question) or no plain yes confirm nothing here (`none`: the existing path asks again). The range check is the tap's.
+ */
+export function confirmFromAgreement(entry: Pick<CountAsk, "options_ar" | "values"> | null, answer: string | null | undefined, yes: RegExp): CountConfirmation {
+  if (!entry || typeof answer !== "string" || entry.options_ar.length !== 1 || entry.values.length !== 1) return { kind: "none" };
+  if (!isWholeReplyPlainYes(answer, yes)) return { kind: "none" };
+  const v = entry.values[0];
+  return validCount(v.companies, v.per_company) ? { kind: "confirmed", companies: v.companies, per_company: v.per_company } : { kind: "invalid" };
+}
+
 // ---- NP-12: the same printed shape, a number in words or our generic people label (no new word list: the one number-word reader, the catalog/printed nouns, our own labels) ----------------------
 const DIGITS_TOKEN = /^(?:\d{1,3}(?:,\d{3})+|\d+)$/;
 /** The folded reply as tokens; a comma is its own token («٥ شركات، شخص» → [5, شركات, ",", شخص]). */

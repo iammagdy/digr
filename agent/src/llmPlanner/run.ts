@@ -15,7 +15,7 @@ import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { fundedOfferDigest, planWithLlm, type FundedOffer, type LlmPlanResult, type PlannerModel, type Understanding, type PriorScoutStepSnapshot } from "./planner";
 import { REQUESTED_CONDITIONS_PATH } from "../companyPeopleRecovery";
 import { CONDITION_KIND_OF_FILTER } from "../../../src/lib/agentMission/refusal";
-import { COUNT_QUESTIONS_MAX, COUNT_TERMINAL_BOTH_AR, COUNT_TERMINAL_COMPANY_AR, confirmFromAnswer, overLimitQuestion, requestDigestOf, scopeOfConfirmation, validCount, type CountAsk, type CountProof, type CountScope } from "../../../src/lib/agentMission/countEvidence";
+import { COUNT_QUESTIONS_MAX, COUNT_TERMINAL_BOTH_AR, COUNT_TERMINAL_COMPANY_AR, confirmFromAgreement, confirmFromAnswer, overLimitQuestion, questionWasShown, requestDigestOf, scopeOfConfirmation, validCount, type CountAsk, type CountProof, type CountScope } from "../../../src/lib/agentMission/countEvidence";
 
 /**
  * THE LLM PLANNER INSIDE THE WORKER: the model, the customer's words and the question it asked, and which requests it plans. The switch is `llm_planner_v1` (src/lib/agentMission/llmPlannerFlag.ts).
@@ -112,13 +112,17 @@ export type CountTurn = { kind: "go"; proof: CountProof | null } | { kind: "ask"
  * confirmation; a reply outside the range is asked again with the limit line; any other reply is asked again as it was. Every retry counts toward COUNT_QUESTIONS_MAX; past it the request ends honestly (0 held).
  * A failed state read confirms nothing (it returns the empty state).
  */
-export async function settleCountAnswer(store: AgentStore, mission: Pick<MissionRecord, "id" | "request_text" | "answer_text">): Promise<CountTurn> {
+export async function settleCountAnswer(store: AgentStore, mission: Pick<MissionRecord, "id" | "request_text" | "answer_text"> & { plan_public?: unknown }, plainYes?: RegExp): Promise<CountTurn> {
   const state = await readPlannerState(store, mission.id);
   const last = state.asked[state.asked.length - 1];
   const answer = typeof mission.answer_text === "string" && mission.answer_text.trim() !== "" ? mission.answer_text.trim() : null;
   if (last?.count && last.answer === null && answer) {
     last.answer = answer;
-    const read = last.count.request_digest === requestDigestOf(mission.request_text) ? confirmFromAnswer(last.count, answer) : { kind: "none" as const };
+    const sameRequest = last.count.request_digest === requestDigestOf(mission.request_text);
+    let read: ReturnType<typeof confirmFromAnswer> = sameRequest ? confirmFromAnswer(last.count, answer) : { kind: "none" };
+    // NP-13 (D-0661): a plain typed yes to OUR one-option question is the tap of that option, only if that question was really shown (HoCR G1 P2-1); every other reply keeps the path above (asked again)
+    const shown = questionWasShown(last.count, (mission.plan_public as { question_options?: unknown } | null | undefined)?.question_options);
+    if (read.kind === "none" && sameRequest && shown && plainYes) read = confirmFromAgreement(last.count, answer, plainYes);
     if (read.kind === "confirmed") {
       const scope = scopeOfConfirmation(last.count);
       last.count = { ...last.count, confirmed: { companies: read.companies, per_company: read.per_company, ...(scope ? { scope } : {}) } };

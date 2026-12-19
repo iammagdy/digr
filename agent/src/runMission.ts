@@ -383,7 +383,7 @@ function modelGateOf(deps: RunnerDeps, missionId: string): { modelGate?: ReturnT
 
 /** The two answers of the reduced-scope card (UNIFIED CAPABILITY DISCOVERY): the customer chooses, nothing is planned or held before. */
 export const CAPABILITY_SCOPE_OPTIONS_AR = ["نعم، اجمع المتاح فقط", "لا، ألغِ الطلب"] as const;
-const CAPABILITY_SCOPE_YES = /^\s*(?:نعم|ايوه|أيوه|ايوة|أيوة|تمام|موافق|ماشي|اوك|أوك|ok|yes)(?![ء-ي\w])|اجمع المتاح/i;
+export const CAPABILITY_SCOPE_YES = /^\s*(?:نعم|ايوه|أيوه|ايوة|أيوة|تمام|موافق|ماشي|اوك|أوك|ok|yes)(?![ء-ي\w])|اجمع المتاح/i;
 /** The mission ends honestly before any planning call: what no available capability can do, and the feasible alternative (nothing was held). */
 export const capabilityEndAr = (d: CapabilityDiscovery): string => [d.messageAr, d.alternativeAr ? `${d.alternativeAr} اكتب طلبك بالنطاق الذي يناسبك في رسالة جديدة.` : null, "لم يُخصم منك شيء."].filter((x): x is string => typeof x === "string" && x.trim() !== "").join(" ");
 
@@ -1573,7 +1573,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   let recoveryChoiceUnpicked = false;
   // DT-20261205-size-one-pr (D-0468 3): the answer to our count question is read FIRST (before any send or model call); the proof lives for this run and keys every planning gateway
   const countCatalog = deps.catalog;
-  const countTurn = await settleCountAnswer(store, mission);
+  const countTurn = await settleCountAnswer(store, mission, CAPABILITY_SCOPE_YES);
   if (countTurn.kind !== "go") { await stopForCount(deps, mission, countTurn); return; }
   let countProof: CountProof | null = countTurn.proof;
   const countProofNow = (): CountProof | null => countProof;
