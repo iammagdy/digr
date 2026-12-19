@@ -1,4 +1,5 @@
 import { PR5_COPY } from "./refusal";
+import { UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR } from "./shownWords";
 import { neutralStageTitleAr } from "./cardParity";
 import { OWN_SOURCE_LABELS, PLATFORM_AR } from "./platformLabels";
 import { getValidatedAdditions } from "../treg/blockList";
@@ -1265,7 +1266,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
         }
       }
       if (!reason) issues.push(`the customer asked for a step the plan does not have: «${what}» (${q.value} per ${parentNoun}). Add a stage for it (parent_key = the stage of the ${parentNoun}, per_parent_rows ${q.value}) after sampling a source that gives it, or, when no source can, pass unserved_steps: [{reason_ar}] (one Arabic sentence, no number, saying honestly why this step is not in the plan; one entry per missing step, in the request's order). The customer is shown the missing step BEFORE approving; it is never dropped silently${serving.length ? `. The catalog HAS sources for this step: ${serving.slice(0, 4).map((x) => x.id).join(", ")}; sample one with a company of your first sample and add the stage` : ""}`);
-      else if (confirmed) unserved.push({ what_ar: confirmed.what_ar, reason_ar: confirmed.reason_ar, unavailable: true });
+      else if (confirmed) unserved.push({ what_ar: confirmed.what_ar, reason_ar: confirmed.reason_ar.trim() || UNAVAILABLE_WHY_FALLBACK_AR, unavailable: true });
       else if (reason.issues.length || /[0-9٠-٩]/.test(reason.text)) issues.push(`unserved_steps[${i}].reason_ar: ${[...reason.issues, ...(/[0-9٠-٩]/.test(reason.text) ? ["no number in the reason"] : [])].join("; ")}`);
       else unserved.push({ what_ar: what, reason_ar: reason.text });
     });
@@ -1273,9 +1274,9 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // DT-20261212-r6-followup (Case B): an independent unavailable part that matches no missing per-parent ask is still shown on the card (tagged unavailable, no stage, no price); the generic fallback label waives nothing.
   confirmedParts.forEach((p, k) => {
     const what = p.what_ar.trim();
-    if (usedParts.has(k) || !what || what === "جزء من طلبك") return;
+    if (usedParts.has(k) || !what || what === UNAVAILABLE_WHAT_FALLBACK_AR) return;
     if (unserved.some((u) => u.what_ar === p.what_ar)) return;
-    unserved.push({ what_ar: p.what_ar, reason_ar: p.reason_ar, unavailable: true });
+    unserved.push({ what_ar: p.what_ar, reason_ar: p.reason_ar.trim() || UNAVAILABLE_WHY_FALLBACK_AR, unavailable: true });
   });
   // the customer asked for work e-mails or phones: the plan needs a contact stage (a contact source, or a column of verified contact values), or one honest sentence saying why it cannot
   const notes: string[] = [];

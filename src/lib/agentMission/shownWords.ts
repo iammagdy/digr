@@ -3,6 +3,9 @@ import { normalizeText } from "./relevance";
 
 /** What a customer reads in place of the name of a source they did not write. */
 export const SOURCE_LABEL_FALLBACK_AR = "المصدر";
+/** The words shown when the model's own cannot be shown as written (a Latin word, a handle, a link): the part is still told, never silently dropped. */
+export const UNAVAILABLE_WHAT_FALLBACK_AR = "جزء من طلبك";
+export const UNAVAILABLE_WHY_FALLBACK_AR = "لا يتوفر لدينا مصدر يعطيه الآن";
 
 /**
  * WHAT THE CUSTOMER WROTE DECIDES WHAT A SOURCE OR A FOREIGN WORD MAY BE SHOWN (DT-20261118-09, BUG HUNTER RCA3 S1 and S2). A line of the card that holds a Latin word (live: «ceo») or the name of a source the customer never

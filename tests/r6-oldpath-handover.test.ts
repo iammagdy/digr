@@ -243,7 +243,7 @@ describe("Task 3 — tools.ts finish handler bounded refusal", () => {
       plannerUnderstanding: {
         steps: [{ platform: "companies", capability: COMPANIES_CAP }],
         unavailable: [UNAVAIL_RAW_LATIN],
-      },
+      } as ToolContext["plannerUnderstanding"],
       disclosedUnavailable: checked,
     });
 
@@ -462,5 +462,18 @@ describe("Task 3 — runMission sets ctx.disclosedUnavailable on both recovery e
 
     expect(seenDisclosed).toEqual(checked);
     expect(seenSystemPrompt).toContain("already marked unavailable on the card");
+  });
+});
+
+describe("DT-20261219-r6-partial-rest PR-2 (B1): the raw words of the understanding never reach the customer", () => {
+  it("a raw plannerUnderstanding.unavailable with NO disclosedUnavailable: no unavailable-parts refusal, raw words nowhere", async () => {
+    const { ctx, finish } = makeToolCtx({
+      plannerUnderstanding: { steps: [{ platform: "companies", capability: COMPANIES_CAP }], unavailable: [UNAVAIL_RAW_LATIN] } as ToolContext["plannerUnderstanding"],
+    });
+    const res = await finish({ outcome: "cannot_serve", kind: "unsupported", summary_ar: "لا يمكن تنفيذ الطلب." }) as { error?: string; ok?: boolean };
+    expect(res.error).toBeUndefined();
+    expect(JSON.stringify(res)).not.toContain(UNAVAIL_RAW_LATIN.what_ar);
+    expect(res.ok).toBe(true);
+    expect(ctx.state.giveUpRefusals).toBe(0);
   });
 });
