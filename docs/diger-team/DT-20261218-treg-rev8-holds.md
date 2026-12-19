@@ -21,13 +21,13 @@ Why icypeas does not use `send` (a smaller sealed default): we do not page icype
 
 | id | drift reason | finding | in rev 8 |
 |---|---|---|---|
-| `diffbot.companies.search`, `diffbot.people.search` | cost_rise (0.0299 → 0.1196) | 0.1196 is the 100-credit **facet fallback**: "Use the facet rate when the query is missing", or a query that holds the word `facet`. Our `query` input is required, so a normal call is 25 credits = 0.0299 = ours. Rows are already sealed in rev 7 (`size`, default 10, max 100, send) | no: not under-priced |
+| `diffbot.companies.search`, `diffbot.people.search` | cost_rise (0.0299 → 0.1196) | 0.1196 is the 100-credit **facet fallback**: "Use the facet rate when the query is missing", or a query that holds the word `facet`. Our `query` input is required, so a normal call is 25 credits = 0.0299 = ours. Rows are already sealed in rev 7 (`size`, default 10, max 100, send) | **yes, see DT-20261219-diffbot-facet-cap**: a normal query is 25 credits = ours, but a facet query (100 credits) was accepted and under-charged when the job had money left |
 | `diffbot.companies.enrich`, `diffbot.people.enrich` | billing_class_changed | Stored unit page/call, live unit record, 25 credits × `size`. Rev 7 seals `size` = 1 (max 1), so one call = one record = 25 credits = 0.0299 = ours. Only the label differs | no: no 402, no under-pricing |
 | `leadsforge.people.email.find.bulk`, `leadsforge.people.identity.resolve.bulk` | cost_rise (0.0245 → 12.25) | 12.25 is the whole 500-person fallback. Rev 7 already prices the people list (`count: items`, max 500) | no: already right |
 | `leadsforge.linkedin.company.followers.search` | cost_rise (→ 1225) | Fallback headline (50,000 followers). `limit` is a required input, and our estimate reads it | no: not under-priced |
 | `leadsforge.people.phone.find.bulk` | (same table, found while checking its siblings) | 10 credits × `body.people` = 0.245 per person, max 500. This id was **not** in rev 7. We priced a fixed 10 rows = 2.45, so a list of 11+ people got a **free 402** | **yes**: `rows: { path: "people", default: null, max: 500, count: "items" }`, the same bill as its two siblings |
 
-Residual, not in rev 8: a diffbot search query that contains the word `facet` is held at 100 credits. That is a free 402 edge (no money lost). The bill data cannot express it without a new code path, so it is out of scope.
+Residual, not in rev 8 (corrected 2026-12-19, Gate 2 P1-1): a diffbot search query that TREG prices as a facet query (the word `facet`) is held at 100 credits = 4× our estimate. It is a free 402 only when the money left is too small. With about 5 USD left at size 10 (about 50 USD at size 50/100), our header (up to 20× the estimate) covers the hold, and TREG accepts and bills up to 4× what we charge. **Money was at risk**, bounded per call by the header and per job by the job ceiling. Fixed in DT-20261219-diffbot-facet-cap (revision 9: a declared per-request cap of 1.2× the estimate, so TREG refuses that call for free).
 
 ## 3. What changes
 
@@ -112,5 +112,5 @@ Mutants, each with a valid sha, all killed:
 ## 8. Not confirmed
 
 - The icypeas default 100 is TREG's `source: docs` and `confidence: documented` (checked 2026-08-20). It was not observed live (that would be a paid call).
-- The diffbot `facet` word edge (section 2) stays a free 402. That costs no money.
+- The diffbot `facet` edge (section 2) was **not** free: it under-charged up to 4× when the job had money left. Fixed by revision 9 (DT-20261219-diffbot-facet-cap).
 - Follow-up for the drift check: it should skip withdrawn ids. The 3 companyenrich rows are noise.

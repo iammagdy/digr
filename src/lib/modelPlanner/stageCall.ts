@@ -3,6 +3,7 @@ import type { ProviderAdapterCallInput, ProviderAdapterCallOutput } from "../ser
 import { JOB_BUDGET_STOP_AR } from "../server/callBudget";
 import { runSensitiveCall, sensitiveRefusalAr } from "../server/sensitiveAccess";
 import { categoryOf, type AccountAccess } from "../treg/dataPolicy";
+import { cappedCallOf } from "../treg/requestCap";
 import type { ShapeReading } from "../treg/shapeReader";
 import { readStepRows } from "./reader";
 import { applyPlanToRows, type ApplyResult } from "./fieldMap";
@@ -55,12 +56,15 @@ export function stepParams(step: PlanStep & { facts: StepFacts }, parent: Record
 export interface OneCall { ok: boolean; result: TregCallResult; costMicro: number; refusedAr?: string }
 
 export async function oneCall(plan: StoredModelPlan, step: PlanStep & { facts: StepFacts }, params: Record<string, unknown>, input: ProviderAdapterCallInput, deps: InterpreterDeps, tag: string): Promise<OneCall> {
+  // DT-20261219-diffbot-facet-cap (Gate 1 P1-1): a bill that declares a request cap seals the rows sent, and the estimate AND the cap of this request come from THOSE rows (never the step's 10-row estimate)
+  const capped = cappedCallOf(step.endpointId, params);
+  if (capped) params = capped.params;
   const call = deps.call ?? executeTregCall;
   const options: TregCallOptions = {
     endpointId: step.endpointId, method: step.facts.method, params, userId: input.userId, jobId: input.jobId, stepId: `step_${input.step}${tag}`, page: input.step + 1,
     timeoutMs: 12_000, endpointScope: step.facts.scope,
     // DT-20261119-11 D1: the header is the money the job's budget has left, held before the request (never the catalog estimate); without a budget the client's own default stays
-    ...(input.callBudget ? { callBudget: input.callBudget, callEstimateUsd: step.facts.callEstimateUsd, headerFromBudget: true } : {}),
+    ...(input.callBudget ? { callBudget: input.callBudget, callEstimateUsd: capped ? capped.estimateUsd : step.facts.callEstimateUsd, headerFromBudget: true, ...(capped ? { requestCapUsd: capped.capUsd } : {}) } : {}),
     ...(input.rawCapture ? { rawCapture: input.rawCapture } : {}),
   };
   if (categoryOf(step.endpointId) === "sensitive") {

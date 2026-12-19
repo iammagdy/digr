@@ -3,7 +3,8 @@
  *  - `rows`: the request field TREG reserves rows on (`path`, dot-separated, no location prefix), the rows it reserves when the field is absent (`default`), the most one call may ask (`max`),
  *    whether the gateway WRITES the rows it priced into the request when the field is absent (`send: true`), and whether the rows are the number of items of a list (`count: "items"`);
  *  - `block`: rows are billed in whole blocks of this many rows (a call of 3 rows pays 10 when the block is 10);
- *  - `call_fee_usd`: a fixed fee billed once per charged call, on top of the unit price.
+ *  - `call_fee_usd`: a fixed fee billed once per charged call, on top of the unit price;
+ *  - `request_cap_x`: one request may carry at most this many times the call's own estimate (1 to 3); TREG refuses with a free 402 any call it would hold above that (a dearer rate the bill does not price).
  * The estimate, the hold header and the quote read these numbers (modelPlanner/pricing.ts `callEstimateUsd`, `declaredRowUsd`); the gateway seals the rows it priced into the request (`sealBillRows`).
  * No provider or endpoint id is named here.
  */
@@ -14,10 +15,12 @@ export const PER_RECORD_UNITS: ReadonlySet<string> = new Set(["record", "result"
 export const PER_CALL_UNITS: ReadonlySet<string> = new Set(["call", "page", "step"]);
 
 export interface CatalogBillRows { path: string; default: number | null; max: number; send?: true; count?: "items" }
-export interface CatalogBill { rows?: CatalogBillRows; block?: number; call_fee_usd?: number }
+export interface CatalogBill { rows?: CatalogBillRows; block?: number; call_fee_usd?: number; request_cap_x?: number }
 
 /** The largest `rows.max` and `block` an entry may declare. */
 export const MAX_BILL_ROWS = 10_000;
+/** The largest `request_cap_x` a bill may declare (DT-20261219-diffbot-facet-cap). */
+export const MAX_REQUEST_CAP_X = 3;
 const FORBIDDEN_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 /** The segments of a bill path, or null when the path is not a plain dotted name (a prototype segment is refused). */
@@ -44,7 +47,7 @@ function readPath(params: unknown, segments: string[]): { value: unknown; blocke
   return { value: node, blocked: false };
 }
 
-type BillHolder = { cost?: { bill?: CatalogBill } | null } | null | undefined;
+export type BillHolder = { cost?: { bill?: CatalogBill } | null } | null | undefined;
 
 /**
  * THE ROWS TREG RESERVES FOR THIS REQUEST: the rows asked at `bill.rows.path` (a whole number, at most `max`), else `default`; for `count: "items"` the length of the list there, at most `max`.
@@ -106,9 +109,9 @@ const onlyKeys = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).
  * (a list count has no default and is never sent); a path that is written (`send`) or counted must start at an input of the endpoint; `block` 2..10000 and only with rows; `call_fee_usd` an exact amount, at most ten unit prices.
  */
 export function billProblem(bill: unknown, usd: number, inputNames: ReadonlySet<string>, exactUsd: (v: unknown) => number | null): string | null {
-  if (!isPlainObject(bill) || !onlyKeys(bill, ["rows", "block", "call_fee_usd"])) return "bill";
-  const { rows, block, call_fee_usd: fee } = bill;
-  if (rows === undefined && block === undefined && fee === undefined) return "empty bill";
+  if (!isPlainObject(bill) || !onlyKeys(bill, ["rows", "block", "call_fee_usd", "request_cap_x"])) return "bill";
+  const { rows, block, call_fee_usd: fee, request_cap_x: capX } = bill;
+  if (rows === undefined && block === undefined && fee === undefined && capX === undefined) return "empty bill";
   if (rows !== undefined) {
     if (!isPlainObject(rows) || !onlyKeys(rows, ["path", "default", "max", "send", "count"])) return "bill rows";
     const segments = billPathSegments(rows.path);
@@ -123,5 +126,22 @@ export function billProblem(bill: unknown, usd: number, inputNames: ReadonlySet<
   }
   if (block !== undefined && (rows === undefined || !isWhole(block, 2, MAX_BILL_ROWS))) return "bill block";
   if (fee !== undefined && (exactUsd(fee) === null || (fee as number) > usd * 10)) return "bill fee";
+  if (capX !== undefined) {
+    // DT-20261219-diffbot-facet-cap (Gate 1 P2-1): two decimals compared with a tolerance (1.1 and 1.15 are not exact in binary)
+    if (!(typeof capX === "number" && Number.isFinite(capX) && capX >= 1 && capX <= MAX_REQUEST_CAP_X && Math.abs(capX * 100 - Math.round(capX * 100)) < 1e-9)) return "bill request cap";
+    // the cap is a ratio of the estimate of the rows SENT: the bill must seal them
+    if (!isPlainObject(rows) || rows.send !== true || rows.count === "items") return "bill request cap";
+  }
   return null;
+}
+
+/**
+ * THE MOST ONE REQUEST MAY CARRY when the bill declares `request_cap_x` (DT-20261219-diffbot-facet-cap): that many times the call's own estimate, rounded UP to the micro-dollar. A dearer rate TREG holds above it gets a free 402.
+ * Null when the bill declares none, or the estimate is not positive. No provider or endpoint id is named here.
+ */
+export function billRequestCapUsd(endpoint: BillHolder, estimateUsd: number): number | null {
+  const x = endpoint?.cost?.bill?.request_cap_x;
+  const est = Number(estimateUsd);
+  if (typeof x !== "number" || !(x >= 1) || !(est > 0) || !Number.isFinite(est)) return null;
+  return Math.ceil(Number((est * x * 1e6).toFixed(3))) / 1e6;
 }

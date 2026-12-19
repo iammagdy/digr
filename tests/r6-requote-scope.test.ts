@@ -110,9 +110,9 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect(directSince(6)).toEqual(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id).sort()); // DT-20261216-treg-repricing
     // DT-20261218-treg-price-holds (D-0649, Gate 1 P1-1): revision 7 is the crawl correction plus every price_sync entry that carries sinceRev 7 (47); no routed row moved with them (its dearest sibling is unchanged)
     const sync7 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 7).map((e) => e.id);
-    expect(sync7).toHaveLength(47);
+    expect(sync7).toHaveLength(45); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the 2 diffbot search entries moved from sinceRev 7 to 9
     expect(directSince(7)).toEqual([...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 7).map((c) => c.id), ...sync7].sort());
     expect([...since.entries()].filter(([id, r]) => r === 7 && catalog.byId.get(id)?.kind === "routed")).toEqual([]);
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8)).toBe(true); // DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9)).toBe(true); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

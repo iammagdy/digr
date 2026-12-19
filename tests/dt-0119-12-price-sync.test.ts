@@ -216,7 +216,7 @@ it("only the proven fixture rates change and all other catalog fields are retain
   // DT-20261203-treg-ce-v2 (D-0427): the withdrawals change no rate, so the revision stays (no re-quote); the fixture-proven rate entries stay exactly the ones on disk
   const onDisk = JSON.parse(readFileSync(path.join(catalogDir, "price_sync.json"), "utf8")) as { revision: number; entries: Array<{ withdrawn?: true; since: string }> };
   // DT-20261208-crawl4ai-fix: revision 3 comes from the declared web.crawl correction (catalog.ts), not from a sync: the fixture sync still rebuilds revision 2's entries, and only the revision moved
-  expect(onDisk.revision).toBe(8); // DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); DT-20261212-r6-oldpath: the declared sixtyfour credit correction ($0.30/credit, 12 rows) was 4; DT-20261212-catalog-cost-drift PR-2: the declared aiark/tomba/anyapi corrections are 5
+  expect(onDisk.revision).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); DT-20261212-r6-oldpath: the declared sixtyfour credit correction ($0.30/credit, 12 rows) was 4; DT-20261212-catalog-cost-drift PR-2: the declared aiark/tomba/anyapi corrections are 5
   // DT-20261216-treg-repricing: the revision-6 entries (dated from 2026-12-16) were reviewed by hand from TREG's live pages, not built from these fixtures
   expect(file).toEqual({ revision: 2, entries: onDisk.entries.filter((entry) => !entry.withdrawn && entry.since < "2026-12-16") });
 
@@ -227,8 +227,8 @@ it("only the proven fixture rates change and all other catalog fields are retain
   const holds = new Map(reviewed.filter((entry) => entry.now?.hold_usd !== undefined).map((entry) => [entry.id, entry.now!.hold_usd!]));
   expect([...holds.keys()].sort()).toEqual(["crawl4ai.web.extract.batch", "crawl4ai.web.extract.structured", "openrouter.ai-judge.decide"]);
   // DT-20261218-treg-price-holds (revision 7, D-0649): the 47 sinceRev-7 entries also carry TREG's bill (rows, block, call fee) and may move a per-call price to per-record
-  const billed = new Map((onDisk.entries as unknown as Array<{ id: string; sinceRev?: number; now?: { unit: string; bill?: unknown } }>).filter((entry) => entry.sinceRev === 7 || entry.sinceRev === 8).map((entry) => [entry.id, entry.now!]));
-  expect(billed.size).toBe(50); // DT-20261218-treg-rev8-holds (revision 8): + 3 sinceRev-8 entries that add only a bill (unit and price as before)
+  const billed = new Map((onDisk.entries as unknown as Array<{ id: string; sinceRev?: number; now?: { unit: string; bill?: unknown } }>).filter((entry) => entry.sinceRev === 7 || entry.sinceRev === 8 || entry.sinceRev === 9).map((entry) => [entry.id, entry.now!]));
+  expect(billed.size).toBe(50); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the 2 diffbot search entries move from sinceRev 7 to 9 (still billed, so the count stays 50); DT-20261218-treg-rev8-holds (revision 8): + 3 sinceRev-8 entries that add only a bill (unit and price as before)
   const assertOnlyProvenPricesChanged = (catalog: TregCatalog) => {
     for (const stored of before.endpoints) {
       const usd = rates.get(stored.id);

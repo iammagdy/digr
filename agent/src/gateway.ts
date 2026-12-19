@@ -29,7 +29,7 @@ import { callMoney, floorMicroUsd } from "../../src/lib/server/callBudget";
 import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
 import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
-import { billItemsOverMax, billRowsOf, sealBillRows } from "../../src/lib/treg/billRows";
+import { billItemsOverMax, billRequestCapUsd, billRowsOf, sealBillRows } from "../../src/lib/treg/billRows";
 import { jobConfigOf, jobPollIdsOf, jobSizeInvalid, jobSizeOf } from "../../src/lib/treg/asyncJobs";
 import { runTregJob, type JobChargeSource, type JobClock } from "./tregJob";
 import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
@@ -1117,7 +1117,9 @@ export function createGateway(deps: GatewayDeps) {
         const minBound = Math.max(tregCallBoundUsd(estimate), holdUsd);
         // DT-20261212-catalog-cost-drift PR-2 (D-0551): a source that declares what one call is billed at most holds at most 1.2 times that per request (never below the call's own estimate bound), not all the money left.
         // Fix 1 (Gate 2 r1 P0-1): the ceiling is applied by callMoney to ONE request after the planning share of the ORIGINAL pool, so the header, the attempts and the aggregate reservation all come from that one result
-        const requestCapUsd = funded ? null : declaredRequestCapUsd(endpoint);
+        // DT-20261219-diffbot-facet-cap: a bill that declares `request_cap_x` caps ONE request at that many times the call's own estimate, so a dearer rate TREG would hold is refused for free (the smaller of the two declared caps)
+        const declaredCaps = funded ? [] : [declaredRequestCapUsd(endpoint), billRequestCapUsd(endpoint, estimate)].filter((v): v is number => v !== null);
+        const requestCapUsd = declaredCaps.length ? Math.min(...declaredCaps) : null;
         // admission: the money left must cover at least the call's own estimate (the same test as before: an estimate that does not fit the approved money is the one refusal); when it does not stretch to every attempt the call makes ONE
         // PLANNING (D-0138 follow-up, live re-test R2): one call that cannot be reckoned must never be able to take all the planning money, so a planning call holds at most HALF of what is left (never below its own estimate)
         const shareOption = deps.phase === "planning" ? { maxShare: 0.5 } : {};

@@ -1,5 +1,5 @@
 {
-  "revision": 8,
+  "revision": 9,
   "entries": [
     {
       "id": "apify.linkedin.search.jobs",
@@ -960,11 +960,12 @@
             "default": 10,
             "max": 100,
             "send": true
-          }
+          },
+          "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-19",
+      "sinceRev": 9
     },
     {
       "id": "diffbot.people.enrich",
@@ -1002,11 +1003,12 @@
             "default": 10,
             "max": 100,
             "send": true
-          }
+          },
+          "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-19",
+      "sinceRev": 9
     },
     {
       "id": "hunter.companies.emails",

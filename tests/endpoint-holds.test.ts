@@ -52,7 +52,7 @@ describe("DT-20261208-crawl4ai-fix: data-driven endpoint holds (F3 hold, release
     expect(sha("data/treg/wallet_estimate_costs.json")).toBe("54fe168a3258df5096310e827af53b2fa60a395f74d034d1f983ce70667fea6c");
     const sync = readFileSync("data/treg/price_sync.json", "utf8");
     // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5; the same hash proves every entry is byte-identical, only the revision value moved
-    expect(sync.match(/"revision": (\d+)/)?.[1]).toBe("8"); // DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649) adds entries dated 2026-12-18 only; the filter below still drops them
+    expect(sync.match(/"revision": (\d+)/)?.[1]).toBe("9"); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649) adds entries dated 2026-12-18 only; the filter below still drops them
     // DT-20261216-treg-repricing (revision 6) adds entries dated from 2026-12-16; without them the file is byte-for-byte the revision-2 file (same hash)
     const parsed = JSON.parse(sync) as { entries: Array<{ since: string }> };
     const older = { revision: 2, entries: parsed.entries.filter((e) => e.since < "2026-12-16") };
