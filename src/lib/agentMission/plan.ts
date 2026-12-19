@@ -1441,15 +1441,37 @@ export const requestedRowsOf = (plan: Pick<PricedPlan, "stages" | "quantity">): 
 export function fixedCountBasket(plan: Pick<PricedPlan, "stages" | "quantity" | "unserved_steps" | "compiled" | "replies_off">): { root: PricedStage; child?: PricedStage } | null {
   // a part the index cannot serve at all (tagged unavailable) has no stage: the basket is that of the parts the plan serves
   if (plan.stages.length < 1 || plan.stages.length > 2 || plan.unserved_steps?.some((u) => !u.unavailable) || plan.compiled || plan.replies_off) return null;
-  if (plan.stages.some((stage) => !stage.deliver || stage.replies_of || stage.replies_open || stage.all_children
-    || stage.pinned_rows?.length || stage.promise_total !== undefined || stage.estimated || stage.unresolved_sources?.length
-    || stage.engine?.parent_binding?.fallbacks?.length || !Number.isFinite(stage.measured_cost_per_row_usd)
-    || stage.measured_cost_per_row_usd <= 0 || !Number.isSafeInteger(stage.planned_rows) || stage.planned_rows < 1)) return null;
+  if (plan.stages.some((stage) => basketStageBlocked(stage, false))) return null;
 
   const root = plan.stages.find((stage) => stage.key === targetStageKey(plan) && stage.parent_key === null);
   if (!root) return null;
   const child = plan.stages.find((stage) => stage.key !== root.key);
   if (child && (child.parent_key !== root.key || !Number.isSafeInteger(child.per_parent_rows) || !child.per_parent_rows
+    || child.per_parent_rows < 1 || child.planned_rows !== root.planned_rows * child.per_parent_rows)) return null;
+  return child ? { root, child } : { root };
+}
+
+/** The per-stage reasons a stage cannot be cut by count. `childFlagsAllowed` lifts ONLY two of them (an estimated price, other parent fields tried after the first): see `reducibleCountBasket`. */
+function basketStageBlocked(stage: PricedStage, childFlagsAllowed: boolean): boolean {
+  return Boolean(!stage.deliver || stage.replies_of || stage.replies_open || stage.all_children
+    || stage.pinned_rows?.length || stage.promise_total !== undefined || (!childFlagsAllowed && stage.estimated) || stage.unresolved_sources?.length
+    || (!childFlagsAllowed && stage.engine?.parent_binding?.fallbacks?.length) || !Number.isFinite(stage.measured_cost_per_row_usd)
+    || stage.measured_cost_per_row_usd <= 0 || !Number.isSafeInteger(stage.planned_rows) || stage.planned_rows < 1);
+}
+
+/**
+ * DT-20261219-r6-partial-rest PR-1 (D-0658, item 1): THE BASKET A SMALLER COUNT MAY BE CUT FROM (offer-only; never used to price a full card).
+ * The same as `fixedCountBasket`: the same plan-level line (1-2 stages, no served-but-missing step, not compiled, no replies switch; it keeps compiled and per-post plans off the
+ * count path), the same root checks and the same fixed-ratio child. The ONE difference: the delivered child of the root may carry an estimated price or other parent fields to try
+ * (the normal people-of-companies stage), because cutting the company count scales that child by its confirmed per-parent count and the price is re-run by the same code
+ * (`applyPlanEdits` + `repriceStoredPlan`). The full card, its cap, the trial sample and the `hold_cap_preview` root keep `fixedCountBasket`.
+ */
+export function reducibleCountBasket(plan: Pick<PricedPlan, "stages" | "quantity" | "unserved_steps" | "compiled" | "replies_off">): { root: PricedStage; child?: PricedStage } | null {
+  if (plan.stages.length < 1 || plan.stages.length > 2 || plan.unserved_steps?.some((u) => !u.unavailable) || plan.compiled || plan.replies_off) return null;
+  const root = plan.stages.find((stage) => stage.key === targetStageKey(plan) && stage.parent_key === null);
+  if (!root || basketStageBlocked(root, false)) return null;
+  const child = plan.stages.find((stage) => stage.key !== root.key);
+  if (child && (child.parent_key !== root.key || basketStageBlocked(child, true) || !Number.isSafeInteger(child.per_parent_rows) || !child.per_parent_rows
     || child.per_parent_rows < 1 || child.planned_rows !== root.planned_rows * child.per_parent_rows)) return null;
   return child ? { root, child } : { root };
 }

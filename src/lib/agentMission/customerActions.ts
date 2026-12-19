@@ -15,7 +15,7 @@ import { modelPlanningForTests } from "./testSeam";
 import { customerMissionView, type EventForCustomer, type MissionRowForCustomer, type QueueInfo } from "./customerView";
 import { latestBeat, workerAlive } from "./heartbeat";
 import { userWillBeEmailed } from "./emailEligibility";
-import { fixedCountBasket, PAID_SOURCES_REQUIRED_AR, sampleBasketOf, samplePinOf, stripPin, type PricedPlan, type PricedStage } from "./plan";
+import { fixedCountBasket, reducibleCountBasket, PAID_SOURCES_REQUIRED_AR, sampleBasketOf, samplePinOf, stripPin, type PricedPlan, type PricedStage } from "./plan";
 import { applyPlanEdits, paidSourcesPreview } from "./planEdit";
 import { resealCapabilitySelection } from "./capabilities/selection";
 import { affordableVersionOf, publicPlanOf, sampleVersionOf, type SampleOffer } from "./overLimit";
@@ -322,6 +322,7 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan, lo
   if (fits && !plan.hold_cap_preview) return { view: { ...info, mode: "ready" }, limit };
 
   const limitedBy = wallet.wholePoints < capPoints && price.reservePoints > wallet.wholePoints ? "wallet" : "cap";
+  // DT-20261219-r6-partial-rest PR-1 (HoCR G1 P2-2): kept on `fixedCountBasket` on purpose (no change to the hold_cap_preview path; pinned in tests/dt-20261219-r6-people-offer.test.ts)
   const root = fits && plan.hold_cap_preview ? fixedCountBasket(plan)?.root : undefined;
   // C2 gap 4: a sample continuation is never offered a smaller card (its count and its hold are the remainder the SQL fixed). The trial standing is read only where a sample can help: the WALLET
   // limits the plan (a sample is sized to a trial wallet, far below the job cap), the full card itself fits the job cap (what the sample leads to can be held after a top-up) and the card may be held
@@ -666,8 +667,8 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   const price = checkedPrice(next);
   if (!price || price.overCap || price.reservePoints !== view.offer.reservePoints
     || price.reservePoints > limit
-    // PR-G: a sample is cut from `sampleBasketOf` (a compiled single-stage plan has no `fixedCountBasket`); every other offer keeps the old check
-    || (view.offer.kind === "count" && (next.price_pin?.kind === "sample" ? sampleBasketOf(next) : fixedCountBasket(next))?.root.planned_rows !== view.offer.count)) return affordabilityChanged(409);
+    // PR-G: a sample is cut from `sampleBasketOf` (a compiled single-stage plan has no `fixedCountBasket`); every other offer is checked on the basket it was cut from (`affordableVersionOf`: `reducibleCountBasket`, DT-20261219-r6-partial-rest PR-1)
+    || (view.offer.kind === "count" && (next.price_pin?.kind === "sample" ? sampleBasketOf(next) : reducibleCountBasket(next))?.root.planned_rows !== view.offer.count)) return affordabilityChanged(409);
   // F2 (DT-20261212): the smaller card is sealed like an edit (neutral headline from the new numbers, notes re-derived); the price object is never touched
   const parity = Boolean(next.compiled?.llm && next.compiled?.constraints);
   const sealed = parity ? sealCardParity(next) : null;
