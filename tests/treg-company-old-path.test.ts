@@ -177,6 +177,8 @@ interface OldPathWorld {
   unscopedProof?: boolean;
   /** DT-20261205-size-one-pr: the catalog's company-search endpoints carry no noun (no evidence path) */
   noNoun?: boolean;
+  /** NP-12 (HoCR G1 P2-3, MU-E): the customer notices the runner sends (default: dropped) */
+  notify?: (n: unknown) => Promise<void>;
 }
 const withoutCompanyNoun = (c: ReturnType<typeof loadTregCatalog>) => { for (const e of c.endpoints) if (e.capability === "companies.search") delete (e as { item_noun_ar?: unknown }).item_noun_ar; return c; };
 async function oldPath(w: OldPathWorld) {
@@ -208,7 +210,7 @@ async function oldPath(w: OldPathWorld) {
   const deps = {
     store, client: money.client, catalog: w.noNoun ? withoutCompanyNoun(loadTregCatalog()) : loadTregCatalog(), driver: createFakeDriver(w.steps, w.nudge ? { nudgeScript: w.nudge } : {}), recorder: rec.recorder, commit: rec.commit, call: call as never,
     web: web as never, webAvailable: { firecrawl: false, contextdev: true }, plannerModel: model as never,
-    models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: async () => undefined,
+    models: { planning: "fake", execution: "fake" }, resolveAccess: async () => NOT_ADMIN, notify: w.notify ?? (async () => undefined),
     log: (line: string) => { logs.push(line); },
     ...(w.words ? { readMissionWords: async () => ({ current: [w.request ?? EXACT], earlier: [] }) } : {}),
     ...(w.auditModel ? { auditModel: w.auditModel } : {}),
@@ -1143,11 +1145,14 @@ describe("DT-20261205-size-one-pr (D-0468 1): every company send and every card 
     const id = "msn_size_one_cap";
     const unconfirmed = { kind: "company", question_ar: "عايز كام شركة؟ اكتب العدد بالأرقام.", options_ar: [], values: [], open: true, over_limit: false, person: null, request_digest: requestDigestOf(EXACT) };
     await store.putFile(id, "state/llm_planner.json", JSON.stringify({ asked: [{ question_ar: unconfirmed.question_ar, answer: "مش عارف", count: unconfirmed }, { question_ar: unconfirmed.question_ar, answer: "برضه مش عارف", count: unconfirmed }] }), "application/json");
-    const w = await oldPath({ store, id, countProof: null, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
+    const notices: unknown[] = [];
+    const w = await oldPath({ store, id, countProof: null, notify: async (n) => { notices.push(n); }, steps: [tombaCall(FULL_FILTERS)], answers: { [TOMBA]: () => tregResult(companiesPage("Towebia"), 0.000178) } });
     expect(w.mission.status).toBe("unserved");
     expect(w.mission.summary_ar).toBe(COUNT_TERMINAL_COMPANY_AR);
     expect(w.runs).not.toHaveBeenCalled();
     expect(w.sent).toEqual([]);
+    // NP-12 (HoCR G1 P2-3, MU-E): the one notice of this end names its cause, so the e-mail says the count was not confirmed (never «خارج مصادرنا»), 0 charged
+    expect(notices).toEqual([expect.objectContaining({ missionId: id, jobId: null, kind: "unserved", facts: { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false, cause: "count_unconfirmed" } })]);
   });
   /** The recovery world's real card (a company list root priced at the proven 25), for the pins that hand a changed card straight to publication. */
   async function recoveryCard() {

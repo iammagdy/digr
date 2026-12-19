@@ -39,8 +39,8 @@ export interface MissionNoticeFacts {
   noun?: string;
   /** The job the approval reserved under (none for a mission that never reserved anything). */
   hasJob: boolean;
-  /** «internal»: nothing was delivered because of OUR failure (the source gave items and our own mapping stored none): the notice says so, never «no source found». */
-  cause?: "internal" | "empty";
+  /** «internal»: nothing was delivered because of OUR failure (the source gave items and our own mapping stored none): the notice says so, never «no source found». «count_unconfirmed»: the request stopped because our count question got no clear answer. */
+  cause?: "internal" | "empty" | "count_unconfirmed";
   /** Why fewer items than requested were delivered, as the run recorded it: a partial notice states it instead of the general sentence. */
   shortfallClauseAr?: string;
   /** Per-stage counts with each stage's real noun so multi-stage deliveries never fall back to «عناصر». */
@@ -231,6 +231,15 @@ export function buildMissionNotice(kind: MissionNoticeKind, f: MissionNoticeFact
           lead: `بحثنا في المصادر المتاحة${named ? ` عن «${t}»` : ""} ولم نجد نتائج تطابق طلبك بدقة، ويمكنك تعديل كلمات البحث أو توسيع النطاق.`,
           title: `«${t}»: لا نتائج مطابقة`,
         }
+      : unserved && f.cause === "count_unconfirmed"
+        ? {
+            // NP-12 (D-0659): the request stopped because our count question got no clear answer: never «خارج مصادرنا» (copy: UI/UX Designer, approved)
+            suffix: " — الأعداد لم تتأكد",
+            preheader: "لم يُخصم شيء، توقف الطلب لأن الأعداد المطلوبة لم تتأكد.",
+            heading: named ? `توقف طلب «${t}» قبل تأكيد الأعداد` : "توقف طلبك قبل تأكيد الأعداد",
+            lead: `توقف طلبك${named ? ` «${t}»` : ""} لأننا لم نتأكد من الأعداد المطلوبة، ولم نبدأ أي بحث. يمكنك إرسال الطلب من جديد وكتابة الأعداد بوضوح.`,
+            title: `«${t}»: الأعداد لم تتأكد`,
+          }
       : unserved
         ? {
             suffix: " — خارج مصادرنا حاليًا",
