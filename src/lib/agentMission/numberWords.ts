@@ -77,6 +77,51 @@ export function wordNumbersIn(text: string, min = 11): number[] {
   return out;
 }
 
+/** NP-12 (HoCR G1 P0-1 FIX-2): the place of a number part; a «و»-joined part must sit BELOW every part before it («مية وخمسة», never «خمسة وستة» or «مية ومية»). */
+const PLACE = { unit: 0, teen10: 0, ten: 1, hundred: 2, thousand: 3 } as const;
+
+/**
+ * NP-12: the WHOLE text is ONE cardinal number written in words and nothing else («واحد», «خمسة», «خمسة وعشرين», «اتناشر» aside), read by the same table as `wordNumbersIn`; else null.
+ * Strict composition (HoCR G1 P0-1 FIX-2), so two numbers are never added into one («خمسة ستة», «خمسة وستة», «خمسة واحد», «مية ومية» → null):
+ * 1. a word that is itself a number word («واحد») is never read as «و» + a word;
+ * 2. a «و»-joined part must be of a lower place than the lowest part so far; the one exception is one ten right after a unit («خمسة وعشرين»);
+ * 3. a bare word may follow only as «عشر» after a unit while no ten is used yet (11–19), «مية» after a unit that opened the number or follows the thousands
+ *    («خمسة مية», «تلات الاف وخمسة مية»; never «مية وخمسة مية» or «خمسة ميتين»), or the first thousand («الف وتلات الاف» → null);
+ * 4. the plural «آلاف» never opens a number (HoCR G1 r2 P1-1 FIX-3 adds the limits in 3 and this rule).
+ */
+export function wholeWordNumber(text: string): number | null {
+  const tokens = String(text ?? "").trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  let prev = partOf(tokens[0]);
+  if (!prev) return null;
+  if (prev.kind === "thousand" && THOUSANDS.has(norm(tokens[0]))) return null; // FIX-3d: «آلاف» alone is no count
+  let low: number = PLACE[prev.kind];
+  let lowBefore = 4; // FIX-3: the lowest place before the previous part
+  let tenUsed = prev.kind === "ten";
+  let thousandSeen = prev.kind === "thousand";
+  for (let k = 1; k < tokens.length; k += 1) {
+    const bare = partOf(tokens[k]);
+    const joined = bare === null && tokens[k].startsWith("و") && tokens[k].length > 2 ? partOf(tokens[k].slice(1)) : null;
+    let ok = false;
+    const lowNow = low;
+    if (joined !== null) {
+      // a joined «عشرة» stands alone for ten: the tens place («مية وعشرة», never «عشرين وعشرة»)
+      const place = joined.kind === "teen10" ? PLACE.ten : PLACE[joined.kind];
+      if (place < low) { ok = true; low = place; if (place === PLACE.ten) tenUsed = true; }
+      else if (joined.kind === "ten" && prev.kind === "unit" && !tenUsed) { ok = true; tenUsed = true; }
+    } else if (bare !== null) {
+      if (bare.kind === "thousand" && !thousandSeen) { ok = true; low = PLACE.thousand; tenUsed = false; thousandSeen = true; }
+      else if (prev.kind === "unit" && bare.kind === "teen10" && !tenUsed) { ok = true; tenUsed = true; }
+      else if (prev.kind === "unit" && bare.kind === "hundred" && bare.value === 100 && lowBefore > PLACE.hundred) { ok = true; low = PLACE.hundred; tenUsed = false; }
+    }
+    if (!ok) return null;
+    lowBefore = lowNow;
+    prev = (joined ?? bare)!;
+  }
+  const values = wordNumbersIn(tokens.join(" "), 1);
+  return values.length === 1 ? values[0] : null;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // A COUNT THE CUSTOMER WROTE (DT-20261118-05, shared since DT-20261118-08 FIX1)
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
