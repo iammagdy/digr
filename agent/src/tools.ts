@@ -171,7 +171,7 @@ export const countLookupOf = (ctx: Pick<ToolContext, "countProof" | "catalog">):
 export interface ToolContext {
   /** DT-20261205-size-one-pr (D-0468): the proven / confirmed count (null: not proven; company list roots are then never planned or sent). */
   countProof?: CountProof | null;
-  plannerUnderstanding?: (GiveUpUnderstandingInput & { unavailable?: ReadonlyArray<{ what_ar: string; why_ar?: string }> }) | null;
+  plannerUnderstanding?: GiveUpUnderstandingInput | null;
   /** D-0371 A2: the customer's size range, read from the located quote of the one size condition the planner stored (absent: nothing is enforced). */
   sizeAsk?: SizeAsk;
   /**
@@ -1398,9 +1398,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
             state.giveUpRefusals += 1;
             return err("do not end without a plan: you hold real rows from the sources. A dear source, a low share of matching items, few comments per post or an item that is out of the topic is never a reason to refuse: code prices the plan from the measured cost per MATCHING item (a low yield only raises the price) and the card tells the customer the price and the rule; the customer decides. Build the plan from what you sampled: relevance to keep only matching parents, per_parent_rows and expected_rows as the samples show, and target_reason_ar (one sentence, no number) when the sources give fewer than the customer asked. End with cannot_serve only when NO source of the catalog does this job, or every sampled item fails what the stage needs");
           }
-          const unavailableParts = (ctx.disclosedUnavailable && ctx.disclosedUnavailable.length > 0
-            ? ctx.disclosedUnavailable
-            : ctx.plannerUnderstanding?.unavailable) ?? [];
+          const unavailableParts = ctx.disclosedUnavailable ?? [];
           if (!state.unavailableRefused && (ctx.plannerUnderstanding?.steps?.length ?? 0) >= 1 && unavailableParts.length > 0) {
             state.giveUpRefusals += 1;
             state.unavailableRefused = true;

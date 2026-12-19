@@ -100,7 +100,7 @@ function confirmedOf(state: PlannerState, requestText: string): CountProof | nul
   const digest = requestDigestOf(requestText);
   for (let i = state.asked.length - 1; i >= 0; i -= 1) {
     const c = state.asked[i].count;
-    if (c?.confirmed && c.request_digest === digest) return { companies: c.confirmed.companies, ...(c.confirmed.per_company !== null ? { per_company: c.confirmed.per_company } : {}), ...(c.confirmed.scope ? { scope: c.confirmed.scope } : {}), ...(c.replaces ? { replaces: c.replaces } : {}) };
+    if (c?.confirmed && c.request_digest === digest) return { companies: c.confirmed.companies, ...(c.confirmed.per_company !== null ? { per_company: c.confirmed.per_company } : {}), ...(c.confirmed.scope ? { scope: c.confirmed.scope } : {}), ...(c.replaces && c.confirmed.per_company === null && c.values.some((v) => v.companies === c.confirmed!.companies && v.per_company === null) ? { replaces: c.replaces } : {}) };
   }
   return null;
 }

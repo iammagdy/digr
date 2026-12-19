@@ -24,7 +24,7 @@ import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/
 import type { ToolCard } from "../../../src/lib/agentMission/foundation/toolCards/types";
 import { normalizeDigits, toArabicDigits } from "../../../src/lib/arabicDigits";
 import { checkCustomerText } from "../../../src/lib/agentMission/text";
-import { SOURCE_LABEL_FALLBACK_AR, foreignLatinIn, labelWrittenBy, writtenLatinWords } from "../../../src/lib/agentMission/shownWords";
+import { SOURCE_LABEL_FALLBACK_AR, UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR, foreignLatinIn, labelWrittenBy, writtenLatinWords } from "../../../src/lib/agentMission/shownWords";
 import { PLATFORM_AR } from "../../../src/lib/agentMission/platformLabels";
 export { PLATFORM_AR };
 import { COMPANIES_LABEL_AR, isPeopleNoun, isPeopleOfCompanyStep, peopleOfCompaniesAskOf, type PeopleOfCompaniesAsk } from "../../../src/lib/agentMission/childSources";
@@ -406,8 +406,7 @@ export function unavailablePartsOf(v: unknown): Array<{ what_ar: string; why_ar:
   return v.flatMap((p) => (isObj(p) && (str(p.what_ar) !== "" || str(p.why_ar) !== "") ? [{ what_ar: str(p.what_ar), why_ar: str(p.why_ar) }] : [])).slice(0, 4);
 }
 /** The words shown when the model's own cannot be shown as written (a Latin word, a handle, a link): the part is still told, never silently dropped. */
-export const UNAVAILABLE_WHAT_FALLBACK_AR = "جزء من طلبك";
-export const UNAVAILABLE_WHY_FALLBACK_AR = "لا يتوفر لدينا مصدر يعطيه الآن";
+export { UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR };
 /** The unavailable parts as the card's own «not added» lines (plan.unserved_steps): shown BEFORE the customer approves, never priced (they carry no stage). */
 export function unavailableDisclosure(u: Pick<Understanding, "unavailable">, said: ReadonlyArray<string>): Array<{ what_ar: string; reason_ar: string }> {
   const out: Array<{ what_ar: string; reason_ar: string }> = [];
@@ -419,11 +418,16 @@ export function unavailableDisclosure(u: Pick<Understanding, "unavailable">, sai
   return out;
 }
 
+/** Marks a reason may end with that code trims before it adds its own full stop (full stop, commas, semicolons, colon, spaces); a % sign, a closing bracket or quote is part of the reason and stays. */
+const TRAILING_STOP_MARKS = /[.,\u060C\u061B;:\s]+$/u;
+/** A sentence that already ends with one of these gets no extra full stop (Arabic question mark, question mark, exclamation mark). */
+const TERMINAL_MARKS: ReadonlyArray<string> = ["\u061F", "?", "!"];
 /** PR #797 fix 1/1 (D-0257): when NO step delivered anything and the model itself said part of the request is unavailable, the customer is told THAT (the part and the model's own reason, shown only if safe, else the fixed words), not the generic «no results now» of a step the customer never asked to receive. Reads only the schema field `unavailable`; with none, the generic reason is returned unchanged. */
 export function noServedReasonAr(u: Pick<Understanding, "unavailable">, said: ReadonlyArray<string>, generic: string): string {
   const told = unavailableDisclosure(u, said);
   if (told.length === 0) return generic;
-  return told.map((x) => `«${x.what_ar}»: ${x.reason_ar.replace(/[\p{Po}\s]+$/u, "")}`).join("؛ ") + ".";
+  const body = told.map((x) => `«${x.what_ar}»: ${x.reason_ar.replace(TRAILING_STOP_MARKS, "")}`).join("؛ ");
+  return TERMINAL_MARKS.some((m) => body.endsWith(m)) ? body : `${body}.`;
 }
 
 /** What code checks in the model's understanding: catalog names, keys, parents, numbers. The error text goes back to the model once. */

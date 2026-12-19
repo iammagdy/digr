@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
  * and the money of the card stays that of the parts it serves. Synthetic stages and synthetic Arabic only; no provider, no word list.
  */
 import { priceMissionByCode } from "../src/lib/agentMission/price";
-import { customerPlanView, fixedCountBasket, stagePriceInputs, unservedStepLineAr, withUnavailableParts, type PricedPlan } from "../src/lib/agentMission/plan";
+import { customerPlanView, fixedCountBasket, stagePriceInputs, unservedStepLineAr, validateAndPricePlan, withUnavailableParts, type PlanLookup, type PricedPlan } from "../src/lib/agentMission/plan";
 import { affordableVersionOf } from "../src/lib/agentMission/overLimit";
 import { planNeedsRequote } from "../src/lib/agentMission/catalogPriceGuard";
 import { planStageWeights, weightedSettlementCharge } from "../src/lib/agentMission/stageWeights";
@@ -94,5 +94,66 @@ describe("Task 2: the money of a card with told parts is the money of the parts 
     const settle = (p: PricedPlan) => weightedSettlementCharge({ unitPricePoints: p.price.unitPricePoints, weights: planStageWeights(p)!, billable: { places: 100, reviews: 250 }, reservedPoints: p.price.reservePoints });
     expect(settle(twoTold)).toBe(settle(two));
     expect(settle(twoTold)).toBeLessThanOrEqual(twoTold.price.reservePoints);
+  });
+});
+
+/**
+ * DT-20261219-r6-partial-rest PR-2 (B6): a confirmed part whose reason is empty or blank is told with the fixed Arabic reason («لا يتوفر لدينا مصدر يعطيه الآن»), never with an empty line; the money of the card does not move.
+ */
+const callsB6 = new Map([
+  ["call_0001", { id: "call_0001", endpointId: "src.parents", ok: true, costUsd: 0.0005, rows: 20, params: { q: "x" } }],
+]);
+const lookupB6 = (requestText: string, extra: Partial<PlanLookup> = {}): PlanLookup => ({
+  call: (id) => callsB6.get(id) ?? null,
+  evidenceText: () => "co0.com https://co0.com p1 Ahmed Ali",
+  endpointAllowed: () => true,
+  requestText,
+  ...extra,
+});
+const companiesB6 = () => ({
+  key: "companies",
+  title_ar: "شركات المقاولات في السعودية",
+  endpoint_id: "src.parents",
+  expected_rows: 3,
+  parent_key: null,
+  deliver: true,
+  columns: [{ key: "name", title_ar: "اسم الشركة" }, { key: "website", title_ar: "الموقع" }],
+  sample_rows: [{ id: "co0.com", name: "Company 0", website: "https://co0.com" }],
+  measured_by: ["call_0001"],
+});
+const REQ_B6 = "أريد ٣ شركات مقاولات في السعودية ومعها أرباحها السنوية";
+const FALLBACK_AR = "لا يتوفر لدينا مصدر يعطيه الآن";
+const LINE_AR = (what: string) => `لم تُضَف إلى الخطة خطوة «${what}»: ${FALLBACK_AR}. يمكنك اعتماد باقي الخطة كما هي، أو تعديل طلبك قبل الاعتماد.`;
+
+describe("DT-20261219-r6-partial-rest PR-2 (B6): an empty reason is told with the fixed words, never with nothing", () => {
+  it("an empty reason → the fixed reason, and the card line is exactly the customer's line", () => {
+    const proposal = { summary_ar: "شركات مقاولات سعودية.", stages: [companiesB6()] };
+    const part = { what_ar: "أرباح الشركات السنوية", reason_ar: "" };
+    const withPart = validateAndPricePlan(proposal, lookupB6(REQ_B6, { confirmedUnavailable: [part] }));
+    const withoutPart = validateAndPricePlan(proposal, lookupB6(REQ_B6));
+    if (!withPart.ok || !withoutPart.ok) throw new Error(JSON.stringify([withPart, withoutPart]));
+    expect(withPart.plan.unserved_steps).toEqual([{ what_ar: part.what_ar, reason_ar: FALLBACK_AR, unavailable: true }]);
+    expect(unservedStepLineAr(withPart.plan.unserved_steps![0])).toBe(LINE_AR(part.what_ar));
+    expect(withPart.plan.price).toStrictEqual(withoutPart.plan.price);
+    expect(withPart.plan.stages).toStrictEqual(withoutPart.plan.stages);
+  });
+
+  it("a blank reason (spaces only) → the same fixed reason", () => {
+    const proposal = { summary_ar: "شركات مقاولات سعودية.", stages: [companiesB6()] };
+    const part = { what_ar: "أرباح الشركات السنوية", reason_ar: "  " };
+    const withPart = validateAndPricePlan(proposal, lookupB6(REQ_B6, { confirmedUnavailable: [part] }));
+    const withoutPart = validateAndPricePlan(proposal, lookupB6(REQ_B6));
+    if (!withPart.ok || !withoutPart.ok) throw new Error(JSON.stringify([withPart, withoutPart]));
+    expect(withPart.plan.unserved_steps).toEqual([{ what_ar: part.what_ar, reason_ar: FALLBACK_AR, unavailable: true }]);
+    expect(unservedStepLineAr(withPart.plan.unserved_steps![0])).toBe(LINE_AR(part.what_ar));
+    expect(withPart.plan.price).toStrictEqual(withoutPart.plan.price);
+  });
+
+  it("a reason the model wrote is kept word for word (the fallback is only for an empty one)", () => {
+    const proposal = { summary_ar: "شركات مقاولات سعودية.", stages: [companiesB6()] };
+    const part = { what_ar: "أرباح الشركات السنوية", reason_ar: "الأرباح الداخلية غير منشورة علنًا" };
+    const withPart = validateAndPricePlan(proposal, lookupB6(REQ_B6, { confirmedUnavailable: [part] }));
+    if (!withPart.ok) throw new Error(JSON.stringify(withPart));
+    expect(withPart.plan.unserved_steps).toEqual([{ ...part, unavailable: true }]);
   });
 });

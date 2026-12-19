@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { readSnapshot } from "../agent/src/items/itemStore";
-import { REFUSED_REQUEST_AR, UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR, checkFieldMap, checkOptions, checkUnderstanding, planWithLlm, type LlmPlannerDeps, type PlannerModel } from "../agent/src/llmPlanner/planner";
+import { REFUSED_REQUEST_AR, UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR, bindLookups, checkFieldMap, checkOptions, checkUnderstanding, isLookupStep, noServedReasonAr, planWithLlm, type LlmPlannerDeps, type PlannerModel } from "../agent/src/llmPlanner/planner";
+import * as SHOWN from "../src/lib/agentMission/shownWords";
 import { platformIndex, candidatesFor } from "../agent/src/llmPlanner/catalogView";
 import { UNDERSTAND_SCHEMA, UNDERSTAND_SYSTEM } from "../agent/src/llmPlanner/prompts";
 import { customerPlanView, unservedStepLineAr } from "../src/lib/agentMission/plan";
@@ -665,6 +666,14 @@ describe("DT-20261209-partial-delivery (D-0523): one part of the request is impo
     expect(r.kind).toBe("cannot");
     if (r.kind === "cannot") { expect(r.reason_ar).toContain(GENERIC); expect(r.detail).toBe("no_step_served"); }
   });
+  it("PR-2 B7: the refusal that names the part the source cannot serve is exactly noServedReasonAr(...): no plan, nothing held", async () => {
+    const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: WHOLE }, FAILING);
+    expect(r.kind).toBe("cannot");
+    if (r.kind !== "cannot") return;
+    expect(r.reason_ar).toBe(noServedReasonAr({ unavailable: WHOLE } as never, WORDS, ""));
+    expect(r.detail).toBe("no_step_served");
+    expect("plan" in r).toBe(false);
+  });
   it("FIX1 (ii, counter): the served step DID answer and a part is unavailable → still the plan with the missing line (no cannot)", async () => {
     const { r } = await run({ ...UNDERSTOOD_X, unavailable_parts: WHOLE });
     expect(r.kind).toBe("plan");
@@ -698,5 +707,40 @@ describe("DT-20261209-partial-delivery (D-0523): one part of the request is impo
     expect(src).toContain("const disclosed = [...unserved, ...unavailableDisclosure(u, said)];");
     expect(src.match(/assemblePlan\(u, quoted, disclosed,/g)?.length).toBe(1);
     expect(src.match(/b === step \? alternate : b\), disclosed,/g)?.length).toBe(1);
+  });
+});
+
+describe("DT-20261219-r6-partial-rest PR-2 (B7): the reason the source cannot serve the part, written the way the customer reads it", () => {
+  const said = ["أريد كذا"];
+  const t = (why: string) => noServedReasonAr({ unavailable: [{ what_ar: "قائمة", why_ar: why }] } as never, said, "G");
+  it.each([
+    ["المنصة لا تنشرها", "«قائمة»: المنصة لا تنشرها."],
+    ["المنصة لا تنشرها.", "«قائمة»: المنصة لا تنشرها."],
+    ["المنصة لا تنشرها، ", "«قائمة»: المنصة لا تنشرها."],
+    ["لماذا؟", "«قائمة»: لماذا؟"],
+    ["جديد!", "«قائمة»: جديد!"],
+    ["نسبة ٥٠٪", "«قائمة»: نسبة ٥٠٪."],
+    ["ليست (متاحة)", "«قائمة»: ليست (متاحة)."],
+    ["ليست «متاحة»", "«قائمة»: ليست «متاحة»."],
+    ["غير متاح…", "«قائمة»: غير متاح…."],
+    ["المنصة لا تنشرها،", "«قائمة»: المنصة لا تنشرها."],
+  ])("a reason ending «%s» is written «%s»", (why, expected) => { expect(t(why)).toBe(expected); });
+
+  it("B5: the two fallback words live in shownWords, and the planner re-exports them for the code that already imports them", () => {
+    expect(UNAVAILABLE_WHAT_FALLBACK_AR).toBe(SHOWN.UNAVAILABLE_WHAT_FALLBACK_AR);
+    expect(UNAVAILABLE_WHY_FALLBACK_AR).toBe(SHOWN.UNAVAILABLE_WHY_FALLBACK_AR);
+    expect(UNAVAILABLE_WHAT_FALLBACK_AR).toBe("جزء من طلبك");
+    expect(UNAVAILABLE_WHY_FALLBACK_AR).toBe("لا يتوفر لدينا مصدر يعطيه الآن");
+    // the words are written once: the card's builder reads the constant, never the words
+    expect(readFileSync(new URL("../src/lib/agentMission/plan.ts", import.meta.url), "utf8")).not.toContain("جزء من طلبك");
+  });
+
+  it("the second «no step delivered» refusal is defence in depth: a delivering step is never a lookup, so bindLookups never drops it", () => {
+    const lookupStep = { ...UNDERSTOOD_X.steps[0], deliver: false, count: { total: 1, per_parent: null, all: false } };
+    const child = { ...UNDERSTOOD_X.steps[0], key: "replies", parent: "tweets", deliver: true };
+    expect(isLookupStep(lookupStep as never, [lookupStep as never, child as never])).toBe(true);
+    expect(isLookupStep({ ...lookupStep, deliver: true } as never, [lookupStep as never, child as never])).toBe(false);
+    const delivering = { step: { key: "tweets", deliver: true, parent: null }, option: { endpoint: { id: "x" }, params: {}, cursor: null, parent: null, more: [], notCarried: [] }, sampleRows: [] } as never;
+    expect(bindLookups([delivering]).length).toBe(1);
   });
 });

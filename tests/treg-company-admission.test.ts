@@ -160,6 +160,8 @@ interface WorldOptions {
   readMissionWords?: RunnerDeps["readMissionWords"];
   /** DT-20261205-size-one-pr: the count the customer confirmed before this planning (default: the request's own count; null: none) */
   countProof?: CountProof | null;
+  /** DT-20261219-r6-partial-rest PR-2 (D): the balance read fails (the wallet row cannot be read) */
+  balanceUnreadable?: boolean;
 }
 
 /** Every provider id the fake transport was asked for that no scenario expects (R: the fakes never answer an unknown id). */
@@ -212,7 +214,7 @@ async function plan(options: WorldOptions = {}) {
     ...(options.providerKey ? { providerKey: options.providerKey as never, fetchFn: options.webFetch as never } : {}),
     client: {
       ...money.client,
-      from: (table: string) => ({ select: () => ({ eq: (key: string, userId: string) => Promise.resolve(table === "credit_ledger" && key === "user_id" && userId === USER_ID
+      from: (table: string) => ({ select: () => ({ eq: (key: string, userId: string) => Promise.resolve(table === "credit_ledger" && key === "user_id" && userId === USER_ID && !options.balanceUnreadable
         ? { data: money.ledger } : { error: { message: "unavailable" } }) }) }),
     }, recorder: costs.recorder, commit: costs.commit, models: { planning: "fake-model", execution: "fake-model" }, log: (line) => logs.push(line),
     plannerModel: async ({ tool, system, user }) => {
@@ -2640,5 +2642,46 @@ describe("DT-20261205-planning-resilience A: a funded row that does not fit the 
     expect(skipOf(after)).toBe("number_unexplained");
     expect(after.sends).toEqual([]);
     noMoney(after);
+  });
+});
+
+describe("DT-20261219-r6-partial-rest PR-2: the count the customer confirmed, the parts that cannot be served, the balance that cannot be read", () => {
+  const noMoneyP = (world: World) => {
+    expect(world.paid()).toEqual([]);
+    expect(world.money.ledger.filter((row) => row.user_id === USER_ID && (row.type === "hold" || row.type === "charge"))).toEqual([]);
+    expect(world.mission().reserved_points ?? 0).toBe(0);
+  };
+  const stored = (request: string, count: Record<string, unknown>) => JSON.stringify({ asked: [{ question_ar: "تحب نجهّز العدد ده؟", answer: "x", count: {
+    kind: "company", scope: "companies", question_ar: "تحب نجهّز العدد ده؟", options_ar: ["جهّز ١٠"], values: [{ companies: 10, per_company: null }], open: false, over_limit: false, person: null,
+    request_digest: requestDigestOf(request), replaces: 200, confirmed: { companies: 10, per_company: null, scope: "companies" }, ...count } }] });
+  const second = async (request: string, rows: number, state: string, id: string) => {
+    const world = await plan({ rows: 10, balance: 229, request, missionId: id });
+    await world.store.putFile(id, LLM_PLANNER_STATE_FILE, state, "application/json");
+    return plan({ rows, balance: 229, request, store: world.store, missionId: id, money: world.money, costs: world.costs, answer: "جهّز ١٠" });
+  };
+  const REQ = "أريد ٢٠٠ شركة برمجيات في مصر";
+  it("B2 must-pass: offered 10, confirmed 10 -> the 200 stays explained", async () => {
+    const after = await second(REQ, 10, stored(REQ, {}), "msn_r6p2_b2a");
+    expect(skipOf(after)).not.toBe("number_unexplained");
+    expect(after.mission().status).toBe("plan_ready");
+  });
+  it("B2 counter: offered 10, customer typed 12 (confirmed 12) -> number_unexplained", async () => {
+    const after = await second(REQ, 12, stored(REQ, { confirmed: { companies: 12, per_company: null, scope: "companies" } }), "msn_r6p2_b2b");
+    expect(skipOf(after)).toBe("number_unexplained");
+    expect(after.sends).toEqual([]);
+    noMoneyP(after);
+  });
+  it("B3 pin: combined ask carrying replaces:200 -> number_unexplained", async () => {
+    const after = await second(REQ, 10, stored(REQ, { kind: "combined", person: { singular: "مدير", plural: "مديرين", forms: ["مدير"] }, confirmed: { companies: 10, per_company: null } }), "msn_r6p2_b3");
+    expect(skipOf(after)).toBe("number_unexplained");
+    expect(after.sends).toEqual([]);
+    noMoneyP(after);
+  });
+  it("D: unreadable balance -> FUNDED_BALANCE_UNREAD_AR, 0 sends, 0 hold", async () => {
+    const world = await plan({ rows: 200, balance: 229, request: REQ, balanceUnreadable: true, missionId: "msn_r6p2_d" });
+    expect(world.logs.some((l) => l.includes("detail=funded_wallet_or_cap"))).toBe(true);
+    expect(world.mission().summary_ar).toBe("تعذّر قراءة رصيدك الآن، فلم نرسل أي بحث. أرسل الطلب بعد قليل. لم يُخصم منك شيء.");
+    expect(world.sends).toEqual([]);
+    noMoneyP(world);
   });
 });
