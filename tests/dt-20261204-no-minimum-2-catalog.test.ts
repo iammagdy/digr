@@ -21,6 +21,7 @@ import { fakeSupabase } from "./helpers/fakeSupabase";
 import WalletPage from "../src/app/dashboard/topup/page";
 import type { CatalogEndpoint, TregCatalog } from "../src/lib/treg/catalog";
 import type { PricedPlan } from "../src/lib/agentMission/plan";
+import { REV10_NEW_ROWS } from "./helpers/rev10NewRows";
 
 /**
  * DT-20261204-no-minimum-2 Part 3 (items 1, 3, 5; D-0437): the /services page shows each listed capability's card unit (the reviewed tariff), the wallet
@@ -104,7 +105,8 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   const CONTROL_DIGEST = "588fa35669e60eeb5a08cc92d48b064a2ff8bab24dd7bfb5e11f80181aede4ef";
   // DT-20261216-treg-repricing (revision 6): 26 rows on crawl4ai-only platforms (zillow, indeed, airbnb, wikipedia, …) show their page price at the revision-6 cost (0.11 -> 0.46 to 1.6 USD); the CONTROL digest is unchanged and no other row moved.
   // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold a revision-7 endpoint move their page price (the smallest request pays TREG's whole sealed first call; was a41b1b78…); every changed row holds one of the 48 revision-7 ids (checked by cutting those ids out), and the CONTROL digest is unchanged
-  const DIGEST_WITH_PAGE_PRICE = "8efe4076c0c7bc612f38c404e82bc0d8aa3bd173fbb26fbec28870be2716d10b";
+  // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 19 rows move their page price, each holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub, tinyfish; checked row by row against main bb6f1e7a); was 8efe4076…; the CONTROL digest is unchanged
+  const DIGEST_WITH_PAGE_PRICE = "1ceb3271b09bd2e2c35b3b933f1188ddf47a50bea55c6e15a5b60d3f6436bed6";
   it("digest of the non-listed rows", () => {
     const control: string[] = [];
     const priced: string[] = [];
@@ -112,6 +114,7 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
       for (const platform of sector.platforms) {
         for (const s of platform.services) {
           if (LISTED_ROWS.has(`${platform.slug}|${s.nameAr}`)) continue;
+          if (REV10_NEW_ROWS.includes(`${platform.slug}|${s.nameAr}`)) continue; // DT-20261219-treg-undercharge-sweep: the 2 rows rev 10 adds (getleadsio priced) are not "other rows"; the 1008 stay as pinned
           control.push(JSON.stringify([sector.id, platform.slug, s.nameAr, s.explainAr, s.group, s.core ?? 0]));
           priced.push(JSON.stringify([sector.id, platform.slug, s.nameAr, s.explainAr, s.group, s.core ?? 0, s.pagePrice ?? 0, s.startingUnitPoints ?? 0, s.startingRequestPoints ?? 0]));
         }

@@ -17,6 +17,7 @@ import { rankEndpoints } from "../src/lib/agentMission/sourceRanking";
 import { companyPhoneSourcesOf } from "../src/lib/agentMission/contactFinders";
 import { AGENT_PRICING_BASIS } from "../src/lib/agentMission/constants";
 import { fakeMoneyClient } from "./helpers/agentMoney";
+import { REV9_SYNC_FILE, REV9_SYNC_SHA256 } from "./helpers/rev9Catalog";
 
 /**
  * DT-20261216-treg-repricing (D-0639, Gate 1 r1 GREEN, CTO order O-CODE-LA + addendum): catalog price revision 6 raises the stored price of the crawl4ai endpoints whose live TREG price rose (re-read 2026-12-18, 0 USD).
@@ -31,7 +32,10 @@ const SYNC = JSON.parse(SYNC_BYTES.toString("utf8")) as PriceSyncFile;
 // DT-20261218-treg-price-holds (D-0649): the revision-7 entries carry `sinceRev: 7` and are tested in tests/dt-20261218-treg-price-holds.test.ts; this file keeps proving revision 6 alone
 const REV6_SYNC = SYNC.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd && e.sinceRev === undefined);
 /** Addendum 5 (hold-header Gate 1 GREEN): TREG's published one-call hold; DT-20261216-treg-hold-header applies it to the endpoint cost (`cost.hold_usd`). */
-const HOLDS = SYNC.entries.filter((e) => e.now?.hold_usd !== undefined);
+// DT-20261219-treg-undercharge-sweep: revision-10 holds are tested in tests/dt-20261219-treg-undercharge-sweep.test.ts
+const HOLDS = SYNC.entries.filter((e) => e.now?.hold_usd !== undefined && e.sinceRev !== 10);
+// The file as origin/main bb6f1e7a shipped it (revision 9); the counts of revisions 2-9 are checked on it
+const REV9 = JSON.parse(readFileSync(REV9_SYNC_FILE, "utf8")) as PriceSyncFile;
 const REV6_DECLARED = DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6);
 const REV6 = new Map<string, { was: { unit: string | null; usd: number | null }; now: { unit: string | null; usd: number | null } }>([
   ...REV6_SYNC.map((e) => [e.id, { was: e.was, now: e.now! }] as const),
@@ -70,8 +74,8 @@ const card = (endpointId: string, rows: number, usd: number, pricedUnder: number
 
 describe("revision 6: the data", () => {
   it("the revision pins move together: CATALOG_PRICE_REV 6, price_sync.json revision 6 and its sha256, the corrections file revision 6", () => {
-    expect(CATALOG_PRICE_REV).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
-    expect(SYNC.revision).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8
+    expect(CATALOG_PRICE_REV).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
+    expect(SYNC.revision).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8
     expect(createHash("sha256").update(SYNC_BYTES).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).revision).toBe(6);
   });
@@ -79,14 +83,26 @@ describe("revision 6: the data", () => {
     expect(REV6.size).toBe(44);
     expect(REV6_SYNC).toHaveLength(42);
     expect(REV6_DECLARED.map((c) => c.id).sort()).toEqual([INDEED, ZILLOW].sort());
-    expect(SYNC.entries).toHaveLength(116); // 22 of revision 5 + 42 + 2 hold-only entries; + 47 of revision 7 (DT-20261218-treg-price-holds); + 3 of revision 8 (DT-20261218-treg-rev8-holds)
-    expect(SYNC.entries.filter((e) => e.sinceRev === undefined)).toHaveLength(66);
+    // DT-20261219-treg-undercharge-sweep: counted on origin/main's revision-9 file; revision 10 adds 113 sinceRev-10 rows and 622 cap-only rows (tests/dt-20261219-treg-undercharge-sweep.test.ts)
+    expect(createHash("sha256").update(readFileSync(REV9_SYNC_FILE)).digest("hex")).toBe(REV9_SYNC_SHA256);
+    expect(REV9.entries).toHaveLength(116); // 22 of revision 5 + 42 + 2 hold-only entries; + 47 of revision 7 (DT-20261218-treg-price-holds); + 3 of revision 8 (DT-20261218-treg-rev8-holds)
+    expect(REV9.entries.filter((e) => e.sinceRev === undefined)).toHaveLength(66);
     expect(new Set([...REV6.keys()].map((id) => id.split(".")[0])).size).toBe(1);
     for (const [id, { was, now }] of REV6) { expect(now.unit, id).toBe(was.unit); expect(now.usd!, id).toBeGreaterThan(was.usd!); }
     for (const c of REV6_DECLARED) { expect(SYNCED_PRICE_IDS.has(c.id)).toBe(false); expect(PINNED_PRICE_IDS.has(c.id)).toBe(true); }
   });
   it("COUNTER 3: the entries and corrections of revisions 2-5 are byte-identical to main (same hashes as before this change)", () => {
-    const older = { revision: 2, entries: SYNC.entries.filter((e) => e.since < "2026-12-16") };
+    // DT-20261219-treg-undercharge-sweep: hashed on origin/main's revision-9 file; on this branch every older entry is unchanged except the 3 blitzapi rows that revision 10 re-priced
+    const older = { revision: 2, entries: REV9.entries.filter((e) => e.since < "2026-12-16") };
+    const nowById = new Map(SYNC.entries.map((e) => [e.id, e]));
+    const moved = older.entries.filter((e) => JSON.stringify(nowById.get(e.id)) !== JSON.stringify(e)).map((e) => e.id);
+    expect(moved.sort()).toEqual(["blitzapi.companies.enrich", "blitzapi.companies.search", "blitzapi.companies.tam-by-jobs", "blitzapi.companies.tam-by-people"]);
+    for (const id of moved.filter((x) => x !== "blitzapi.companies.enrich")) expect(nowById.get(id)!.sinceRev, id).toBe(10);
+    // blitzapi.companies.enrich only gains the cap-only bill (B2): same price, same unit, no revision
+    const enrich = nowById.get("blitzapi.companies.enrich")! as PriceSyncFile["entries"][number] & { now: { bill?: Record<string, unknown> } };
+    const old = older.entries.find((e) => e.id === "blitzapi.companies.enrich")!;
+    expect({ ...enrich, now: { ...enrich.now, bill: undefined } }).toEqual({ ...old, since: enrich.since, now: { ...old.now, bill: undefined } });
+    expect(enrich.sinceRev).toBeUndefined();
     expect(createHash("sha256").update(`${JSON.stringify(older, null, 2)}\n`).digest("hex")).toBe("642d5060f102262d342781ff302ecc2eb5e39c97bf402ff96380ac48e12b83b6");
     const corrections = JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).corrections as PriceCorrectionRow[];
     expect(createHash("sha256").update(JSON.stringify(corrections.filter((c) => c.sinceRev !== 6))).digest("hex")).toBe("744dc0eebcee8752d0f5c6a6b2a2fef0561e33e120762af25cff0d63b4442832");

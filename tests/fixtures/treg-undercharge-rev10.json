@@ -1,0 +1,1589 @@
+{
+ "costs": {
+  "blitzapi.companies.domain-to-linkedin": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.companies.employees.by-country": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.companies.employees.by-department": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.companies.linkedin-to-domain": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.companies.search": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 10
+     },
+     "max": 100,
+     "param": "body.max_results"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.companies.tam-by-jobs": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 10
+     },
+     "max": 100,
+     "param": "body.max_results"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.companies.tam-by-people": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 10
+     },
+     "max": 100,
+     "param": "body.max_results"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.people.email.find": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.people.email.reverse": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.people.employee-finder": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 10
+     },
+     "max": 100,
+     "param": "body.max_results"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.people.enrich": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.people.phone.find": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.people.phone.reverse": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "type": "per_success",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "blitzapi.people.search": {
+   "currency": "credit",
+   "per": 1,
+   "reported_charge": {
+    "path": "fair_usage.records_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 10
+     },
+     "max": 100,
+     "param": "body.max_results"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.001,
+   "value": 1
+  },
+  "brightdata.instagram.user.profile": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.linkedin.user.profile": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.amazon-products": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.amazon-sellers-info": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.app-store-apps": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.companies-crunchbase": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.companies-glassdoor-info": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.ebay-products": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.facebook-marketplace": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.facebook-posts-by-post-url": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.facebook-profiles": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.google-play-apps": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.imdb-media": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.instagram-posts": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.instagram-reels": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.linkedin-company-info": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.linkedin-jobs": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.linkedin-posts": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.reddit-posts": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.threads-profiles": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.tiktok-posts": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.tiktok-profiles": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.tiktok-shop-products": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.walmart-products": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.x-posts": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.x-profiles": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.yelp-businesses": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.youtube-channels": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "brightdata.x.youtube-videos": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0015,
+   "value": 0.0015
+  },
+  "companyenrich.companies.enrich": {
+   "currency": "credit",
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.0588,
+   "usd_default": 0.0098,
+   "usd_min": 0.0098
+  },
+  "companyenrich.companies.enrich.batch": {
+   "currency": "credit",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0588,
+   "usd_default": 0.0098,
+   "usd_min": 0.0098
+  },
+  "companyenrich.companies.enrich.by_properties": {
+   "currency": "credit",
+   "type": "per_call",
+   "unit": "call",
+   "usd": 0.0588,
+   "usd_default": 0.0098,
+   "usd_min": 0.0098
+  },
+  "companyenrich.companies.get": {
+   "currency": "credit",
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.0588,
+   "usd_default": 0.0098,
+   "usd_min": 0.0098
+  },
+  "companyenrich.people.get": {
+   "currency": "credit",
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.2744,
+   "usd_default": 0.0196,
+   "usd_min": 0.0196
+  },
+  "companyenrich.people.lookup": {
+   "currency": "credit",
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.3038,
+   "usd_default": 0.049,
+   "usd_min": 0.049
+  },
+  "crawl4ai.web.scrape.job.start": {
+   "currency": "credit",
+   "type": "per_success",
+   "unit": "call",
+   "usage": {
+    "path": "usage.cost",
+    "unit": "credit"
+   },
+   "usd": 0.19,
+   "value": 190
+  },
+  "dataforseo.x.ai-optimization-chat-gpt-llm-responses-live": {
+   "currency": "USD",
+   "per": 1,
+   "reported_charge": {
+    "path": "cost",
+    "unit": "usd"
+   },
+   "type": "per_call",
+   "unit": "call",
+   "usd": 0.0292488,
+   "value": 0.0292488
+  },
+  "diffbot.x.extract-analyze": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "diffbot.x.extract-article": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "diffbot.x.extract-discussion": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "diffbot.x.extract-event": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "diffbot.x.extract-image": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "diffbot.x.extract-job": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "diffbot.x.extract-list": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "diffbot.x.extract-product": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "diffbot.x.extract-video": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "page",
+   "usd": 0.002392,
+   "value": 2
+  },
+  "exa.companies.search": {
+   "currency": "USD",
+   "table": [
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 1
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 2
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 3
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 4
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 5
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 6
+     }
+    },
+    {
+     "times": "body.numResults",
+     "value": 0.001,
+     "when": {
+      "body.category": "company"
+     }
+    }
+   ],
+   "type": "per_call",
+   "unit": "call",
+   "usage": {
+    "path": "costDollars.total",
+    "unit": "usd"
+   },
+   "usd": 0.1,
+   "usd_default": 0.01,
+   "usd_min": 0.001
+  },
+  "exa.creators.search": {
+   "currency": "USD",
+   "table": [
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 1
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 2
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 3
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 4
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 5
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 6
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 7
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 8
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 9
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 10
+     }
+    }
+   ],
+   "type": "per_call",
+   "unit": "call",
+   "usage": {
+    "path": "costDollars.total",
+    "unit": "usd"
+   },
+   "usd": 0.1,
+   "usd_default": 0.007,
+   "usd_min": 0.007
+  },
+  "exa.people.search": {
+   "currency": "USD",
+   "table": [
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 1
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 2
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 3
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 4
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 5
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 6
+     }
+    },
+    {
+     "times": "body.numResults",
+     "value": 0.001,
+     "when": {}
+    }
+   ],
+   "type": "per_call",
+   "unit": "call",
+   "usage": {
+    "path": "costDollars.total",
+    "unit": "usd"
+   },
+   "usd": 0.1,
+   "usd_default": 0.01,
+   "usd_min": 0.001
+  },
+  "exa.web.search": {
+   "currency": "USD",
+   "table": [
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 1
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 2
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 3
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 4
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 5
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 6
+     }
+    },
+    {
+     "times": "body.numResults",
+     "value": 0.001,
+     "when": {
+      "body.type": "auto"
+     }
+    },
+    {
+     "times": "body.numResults",
+     "value": 0.001,
+     "when": {
+      "body.type": "fast"
+     }
+    },
+    {
+     "times": "body.numResults",
+     "value": 0.001,
+     "when": {
+      "body.type": "instant"
+     }
+    }
+   ],
+   "type": "per_call",
+   "unit": "call",
+   "usage": {
+    "path": "costDollars.total",
+    "unit": "usd"
+   },
+   "usd": 0.1,
+   "usd_default": 0.01,
+   "usd_min": 0.001
+  },
+  "exa.web.search.news": {
+   "currency": "USD",
+   "table": [
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 1
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 2
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 3
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 4
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 5
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 6
+     }
+    },
+    {
+     "times": "body.numResults",
+     "value": 0.001,
+     "when": {
+      "body.category": "news"
+     }
+    }
+   ],
+   "type": "per_call",
+   "unit": "call",
+   "usage": {
+    "path": "costDollars.total",
+    "unit": "usd"
+   },
+   "usd": 0.1,
+   "usd_default": 0.01,
+   "usd_min": 0.001
+  },
+  "exa.web.search.publications": {
+   "currency": "USD",
+   "table": [
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 1
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 2
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 3
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 4
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 5
+     }
+    },
+    {
+     "value": 0.007,
+     "when": {
+      "body.numResults": 6
+     }
+    },
+    {
+     "times": "body.numResults",
+     "value": 0.001,
+     "when": {
+      "body.category": "publication"
+     }
+    }
+   ],
+   "type": "per_call",
+   "unit": "call",
+   "usage": {
+    "path": "costDollars.total",
+    "unit": "usd"
+   },
+   "usd": 0.1,
+   "usd_default": 0.01,
+   "usd_min": 0.001
+  },
+  "findymail.search.domain": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "result",
+   "usd": 0.0198,
+   "value": 1
+  },
+  "findymail.search.reverse-email": {
+   "currency": "credit",
+   "per": 1,
+   "table": [
+    {
+     "value": 1,
+     "when": {
+      "body.with_profile": false
+     }
+    }
+   ],
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.0396,
+   "usd_default": 0.0198,
+   "usd_min": 0.0198
+  },
+  "getleadsio.companies.acquisitions.feed": {
+   "currency": "USD",
+   "per": 1,
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 50
+     },
+     "max": 200,
+     "param": "queryParams.limit"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.000855,
+   "value": 0.000855
+  },
+  "getleadsio.companies.funding.feed": {
+   "currency": "USD",
+   "per": 1,
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 50
+     },
+     "max": 200,
+     "param": "queryParams.limit"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.000855,
+   "value": 0.000855
+  },
+  "getleadsio.people.colleagues": {
+   "currency": "USD",
+   "per": 1,
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 100
+     },
+     "max": 5000,
+     "param": "body.limit_per_item"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.000855,
+   "value": 0.000855
+  },
+  "getleadsio.people.decision_makers": {
+   "currency": "USD",
+   "per": 1,
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 5000
+     },
+     "max": 5000,
+     "param": "body.limit"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.000855,
+   "value": 0.000855
+  },
+  "getleadsio.people.enrich.from_email": {
+   "currency": "USD",
+   "per": 1,
+   "type": "per_success",
+   "unit": "item",
+   "usd": 0.000855,
+   "value": 0.000855
+  },
+  "getleadsio.people.enrich.from_linkedin": {
+   "currency": "USD",
+   "per": 1,
+   "type": "per_success",
+   "unit": "item",
+   "usd": 0.000855,
+   "value": 0.000855
+  },
+  "getleadsio.people.enrich.from_person": {
+   "currency": "USD",
+   "per": 1,
+   "type": "per_success",
+   "unit": "item",
+   "usd": 0.009,
+   "value": 0.009
+  },
+  "getleadsio.people.phone.lookup": {
+   "currency": "USD",
+   "per": 1,
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.002,
+   "value": 0.002
+  },
+  "getleadsio.people.search": {
+   "currency": "USD",
+   "per": 1,
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 1000
+     },
+     "max": 5000,
+     "param": "body.limit"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.000855,
+   "value": 0.000855
+  },
+  "influencersclub.creators.search": {
+   "currency": "USD",
+   "per": 1,
+   "type": "per_result",
+   "unit": "result",
+   "usd": 0.03,
+   "value": 0.03
+  },
+  "influencersclub.creators.similar": {
+   "currency": "USD",
+   "per": 1,
+   "type": "per_result",
+   "unit": "result",
+   "usd": 0.03,
+   "value": 0.03
+  },
+  "leadmagic.x.jobs-search-v3": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 50
+     },
+     "max": 50,
+     "param": "body.limit"
+    }
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.025,
+   "value": 1
+  },
+  "majestic.web.backlinks.summary": {
+   "currency": "unit",
+   "per": 1,
+   "type": "per_result",
+   "unit": "index_item_unit",
+   "usd": 0.0008,
+   "value": 1
+  },
+  "majestic.web.url.metrics": {
+   "currency": "unit",
+   "per": 1,
+   "type": "per_result",
+   "unit": "index_item_unit",
+   "usd": 0.0008,
+   "value": 1
+  },
+  "marketstack.dividends": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "target",
+   "usd": 0.003996,
+   "value": 1
+  },
+  "marketstack.eod": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "target",
+   "usd": 0.003996,
+   "value": 1
+  },
+  "marketstack.eod.latest": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "target",
+   "usd": 0.003996,
+   "value": 1
+  },
+  "marketstack.exchanges": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "call",
+   "usd": 0.003996,
+   "value": 1
+  },
+  "marketstack.intraday": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "target",
+   "usd": 0.003996,
+   "value": 1
+  },
+  "marketstack.splits": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "target",
+   "usd": 0.003996,
+   "value": 1
+  },
+  "marketstack.tickers": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_call",
+   "unit": "call",
+   "usd": 0.003996,
+   "value": 1
+  },
+  "moz.web.backlinks.status": {
+   "currency": "unit",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "quota_row",
+   "usd": 0.013334,
+   "value": 2
+  },
+  "moz.web.backlinks.summary": {
+   "currency": "unit",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "quota_row",
+   "usd": 0.013334,
+   "value": 2
+  },
+  "moz.web.url.metrics": {
+   "currency": "unit",
+   "reserve": {
+    "entities": {}
+   },
+   "table": [
+    {
+     "value": 1,
+     "when": {
+      "body.distributions": false
+     }
+    }
+   ],
+   "type": "per_result",
+   "unit": "quota_row",
+   "usd": 0.013334,
+   "usd_default": 0.006667,
+   "usd_min": 0.006667
+  },
+  "seranking.google.keywords.ideas": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 100
+     },
+     "max": 1000,
+     "param": "queryParams.limit"
+    }
+   },
+   "type": "per_result",
+   "unit": "keyword",
+   "usd": 0.00179,
+   "value": 10
+  },
+  "seranking.google.keywords.volume": {
+   "currency": "credit",
+   "per": 1,
+   "type": "per_result",
+   "unit": "keyword",
+   "usd": 0.00179,
+   "value": 10
+  },
+  "seranking.web.linking_domains.list": {
+   "currency": "credit",
+   "per": 1,
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 100
+     },
+     "max": 10000,
+     "param": "queryParams.limit"
+    }
+   },
+   "type": "per_result",
+   "unit": "domain",
+   "usd": 0.000179,
+   "value": 1
+  },
+  "serpstat.google.domain.overview": {
+   "currency": "credit",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "domain",
+   "usd": 0.0025,
+   "value": 5
+  },
+  "serpstat.google.domain.ranked_keywords": {
+   "currency": "credit",
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 100
+     },
+     "max": 1000,
+     "param": "body.params.size"
+    }
+   },
+   "type": "per_result",
+   "unit": "keyword",
+   "usd": 0.0005,
+   "value": 1
+  },
+  "serpstat.google.keywords.ideas": {
+   "currency": "credit",
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 100
+     },
+     "max": 1000,
+     "param": "body.params.size"
+    }
+   },
+   "type": "per_result",
+   "unit": "keyword",
+   "usd": 0.0005,
+   "value": 1
+  },
+  "serpstat.google.keywords.volume": {
+   "currency": "credit",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "keyword",
+   "usd": 0.0005,
+   "value": 1
+  },
+  "serpstat.web.linking_domains.list": {
+   "currency": "credit",
+   "reserve": {
+    "rows": {
+     "default": {
+      "source": "docs",
+      "value": 100
+     },
+     "max": 1000,
+     "param": "body.params.size"
+    }
+   },
+   "type": "per_result",
+   "unit": "domain",
+   "usd": 0.0005,
+   "value": 1
+  },
+  "spyfu.google.domain.competitors": {
+   "currency": "USD",
+   "per": 1000,
+   "type": "per_result",
+   "unit": "row",
+   "usd": 0.0002,
+   "value": 0.2
+  },
+  "spyfu.google.domain.overview": {
+   "currency": "USD",
+   "per": 1000,
+   "type": "per_result",
+   "unit": "row",
+   "usd": 0.001,
+   "value": 1.0
+  },
+  "spyfu.google.domain.paid_keywords": {
+   "currency": "USD",
+   "per": 1000,
+   "type": "per_result",
+   "unit": "row",
+   "usd": 0.002,
+   "value": 2.0
+  },
+  "spyfu.google.domain.ppc_competitors": {
+   "currency": "USD",
+   "per": 1000,
+   "type": "per_result",
+   "unit": "row",
+   "usd": 0.0002,
+   "value": 0.2
+  },
+  "sumble.job_functions.lookup": {
+   "currency": "credit",
+   "per": 100,
+   "reported_charge": {
+    "path": "credits_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0001,
+   "value": 1
+  },
+  "sumble.projects.lookup": {
+   "currency": "credit",
+   "per": 100,
+   "reported_charge": {
+    "path": "credits_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0001,
+   "value": 1
+  },
+  "sumble.technologies.categories.lookup": {
+   "currency": "credit",
+   "per": 100,
+   "reported_charge": {
+    "path": "credits_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0001,
+   "value": 1
+  },
+  "sumble.technologies.lookup": {
+   "currency": "credit",
+   "per": 100,
+   "reported_charge": {
+    "path": "credits_used",
+    "unit": "credit"
+   },
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "record",
+   "usd": 0.0001,
+   "value": 1
+  },
+  "tavily.web.extract": {
+   "currency": "credit",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "result",
+   "usd": 0.0032,
+   "usd_default": 0.0016,
+   "usd_min": 0.0016
+  },
+  "tinyfish.web.fetch": {
+   "currency": "USD",
+   "reserve": {
+    "entities": {}
+   },
+   "type": "per_result",
+   "unit": "page",
+   "usd": 0.00099,
+   "value": 0.00099
+  },
+  "tinyfish.web.search": {
+   "currency": "USD",
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.00099,
+   "value": 0.00099
+  },
+  "tinyfish.web.search.news": {
+   "currency": "USD",
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.00099,
+   "value": 0.00099
+  },
+  "tinyfish.web.search.publications": {
+   "currency": "USD",
+   "type": "per_success",
+   "unit": "call",
+   "usd": 0.00099,
+   "value": 0.00099
+  }
+ },
+ "source": "TREG public catalog cost blocks (cost only), fetched 2026-12-19T06:52:23Z, for the 113 revision-10 ids of DT-20261219-treg-undercharge-sweep"
+}

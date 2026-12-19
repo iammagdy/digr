@@ -5892,14 +5892,6 @@
     },
     {
       "file": "src/lib/treg/catalog.ts",
-      "token": "blitzapi.people.employee-finder"
-    },
-    {
-      "file": "src/lib/treg/catalog.ts",
-      "token": "blitzapi.people.search"
-    },
-    {
-      "file": "src/lib/treg/catalog.ts",
       "token": "blitzapi.people.waterfall-icp"
     },
     {

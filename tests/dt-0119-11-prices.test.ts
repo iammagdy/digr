@@ -32,7 +32,8 @@ describe("T7 (D8): the declared correction layer checks the WHOLE old tuple and 
     expect(drift((c) => { (c.byId.get(FIND) as any).cost = { ...(c.byId.get(FIND) as any).cost, usd: 0.03 }; })).toThrow(/findymail/);
     expect(drift((c) => { (c.byId.get(FIND) as any).inputs = (c.byId.get(FIND) as any).inputs.map((i: any) => (i.name === "count" ? { ...i, maximum: 5 } : i)); })).toThrow(/findymail/);
     expect(drift((c) => { (c.byId.get(FIND) as any).inputs = (c.byId.get(FIND) as any).inputs.map((i: any) => (i.name === "count" ? { ...i, default: 2 } : i)); })).toThrow(/findymail/);
-    expect(drift((c) => { (c.byId.get(BLITZ[1]) as any).cost = { ...(c.byId.get(BLITZ[1]) as any).cost, usd: 0.0007 }; })).toThrow(/blitzapi\.people\.search/);
+    // DT-20261219-treg-undercharge-sweep (D-0651, G2): employee-finder and people.search left this layer for the price sync (validated by the sync's own `was` check); waterfall-icp is still a declared correction
+    expect(drift((c) => { (c.byId.get(BLITZ[2]) as any).cost = { ...(c.byId.get(BLITZ[2]) as any).cost, usd: 0.0007 }; })).toThrow(/blitzapi\.people\.waterfall-icp/);
     expect(() => applyPriceCorrections(fresh(), [{ ...DECLARED_PRICE_CORRECTIONS[0], id: "no.such.endpoint" } as PriceCorrection])).toThrow(/not in the snapshot/);
   });
   it("a refreshed snapshot that already holds the corrected tuple is left alone (no throw)", () => {
@@ -45,7 +46,7 @@ describe("T7 (D8): the declared correction layer checks the WHOLE old tuple and 
     expect(real.byId.get(FIND)!.cost).toMatchObject({ unit: "result", usd: 0.0198 });
     expect(real.byId.get(FIND)!.inputs.find((i) => i.name === "count")).toMatchObject({ default: 1, minimum: 1, maximum: 3 });
     for (const id of BLITZ) expect(real.byId.get(id)!.cost?.usd).toBe(0.001);
-    expect(CATALOG_PRICE_REV).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4; DT-20261212-catalog-cost-drift PR-2: aiark, tomba and anyapi are revision 5
+    expect(CATALOG_PRICE_REV).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4; DT-20261212-catalog-cost-drift PR-2: aiark, tomba and anyapi are revision 5
   });
   it("T8 parity: the stage3 card copy of the blitz employee-finder price equals the catalog", () => {
     const card = B2B_CARDS.find((c) => c.endpointId === "blitzapi.people.employee-finder")!;
@@ -59,11 +60,13 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
   const before = fresh();
   const after = fresh();
   applyPriceCorrections(after);
+  // DT-20261219-treg-undercharge-sweep (D-0651, G2): two of the three blitz rows now get their 0.001 from the price sync (revision 10), so the blitz checks read the loaded catalog (corrections + sync); the list test below stays on the correction layer alone
+  const loaded = loadTregCatalog();
   it("findymail estimate: 0.0198 x min(count, 3) (unset = 1); blitz 0.001 x max_results; controls identical", () => {
     const bound = (c: TregCatalog, id: string, p: Record<string, unknown>) => tregCallBoundOf(id, p, c)!;
     for (const [count, want] of [[undefined, 0.0198], [1, 0.0198], [2, 0.0396], [3, 0.0594], [5, 0.0594], [10, 0.0594]] as Array<[number | undefined, number]>) expect(bound(after, FIND, count === undefined ? {} : { count })).toBeCloseTo(want, 9);
     expect(bound(before, FIND, { count: 3 })).toBeCloseTo(0.0198, 9);
-    for (const [n, want] of [[1, 0.001], [2, 0.002], [10, 0.01]] as Array<[number, number]>) for (const id of BLITZ) expect(bound(after, id, { max_results: n })).toBeCloseTo(want, 9);
+    for (const [n, want] of [[1, 0.001], [2, 0.002], [10, 0.01]] as Array<[number, number]>) for (const id of BLITZ) expect(bound(loaded, id, { max_results: n })).toBeCloseTo(want, 9);
     for (const id of CONTROLS) expect(bound(after, id, {})).toBe(bound(before, id, {}));
   });
   it("findymail is priced PER PERSON: 0.0198 whatever the sample size (the call-unit division by sample rows no longer applies); a call-unit endpoint WITHOUT per-result still divides", () => {
@@ -86,22 +89,24 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
     expect(card(before, FIND, 5, 10)).toEqual([212, 243]);
     expect(card(after, FIND, 5, 10)).toEqual([1246, 1433]);
     expect(card(before, BLITZ[1], 2, 2)).toEqual([200, 200]);
-    expect(card(after, BLITZ[1], 2, 2)).toEqual([200, 200]);
+    expect(card(loaded, BLITZ[1], 2, 2)).toEqual([200, 200]);
     expect(card(before, BLITZ[1], 5, 10)).toEqual([200, 212]);
-    expect(card(after, BLITZ[1], 5, 10)).toEqual([212, 244]);
+    expect(card(loaded, BLITZ[1], 5, 10)).toEqual([212, 244]);
     for (const id of CONTROLS.slice(0, 3)) expect(card(after, id, 5, 10)).toEqual(card(before, id, 5, 10));
   });
   it("the estimated people stage: the dearest of the top 3 sources is blitz at 0.001 (was 0.000495); findymail leaves the table (its price per person is now real)", () => {
     const est = (c: TregCatalog) => peopleEstimateOf(peopleSourcesForCompanies(c, () => true, Date.parse("2026-11-19T12:00:00Z")), new Set());
     expect(est(before)!.costPerPersonUsd).toBeCloseTo(0.000495198, 8);
-    expect(est(after)!.costPerPersonUsd).toBeCloseTo(0.0010001, 7);
-    expect(est(after)!.endpointIds).not.toContain(FIND);
+    // DT-20261219-treg-undercharge-sweep (D-0651, revision 10): getleadsio.people.decision_makers had no price (0) and stayed out of the table; at its revision-10 price (0.000855 a record, 0.000965 a person at its yield) it is the third of the top 3, so the dearest of the three is it, not blitz. The corrections-only catalog keeps blitz's 0.001 out of the top 3 (two of its rows are sync rows now).
+    expect(est(loaded)!.costPerPersonUsd).toBeCloseTo(0.000965447, 8);
+    expect(est(loaded)!.endpointIds.slice(0, 3)).toEqual(["aviato.companies.employees", "aviato.companies.founders", "getleadsio.people.decision_makers"]);
+    expect(est(loaded)!.endpointIds).not.toContain(FIND);
     expect(est(before)!.endpointIds).toContain(FIND);
   });
   const SIXTYFOUR = ["companies.intelligence.start", "companies.search", "people.email.find.personal", "people.email.find.work", "people.email.reverse", "people.email.verify", "people.intelligence.start", "linkedin.enrich", "people.phone.find", "people.phone.reverse", "people.qualify.start", "people.search"].map((s) => `sixtyfour.${s}`);
   it("only the corrected endpoints differ between the two catalogs (price, unit and limits): the four of D-0135, crawl4ai.web.crawl (DT-20261208-crawl4ai-fix) the 12 sixtyfour rows at $0.30/credit (DT-20261212-r6-oldpath) aiark, tomba and anyapi (DT-20261212-catalog-cost-drift PR-2) and the two sinceRev-6 rows (DT-20261216-treg-repricing)", () => {
     const ids = before.endpoints.filter((e) => JSON.stringify([e.cost, e.inputs]) !== JSON.stringify([after.byId.get(e.id)!.cost, after.byId.get(e.id)!.inputs])).map((e) => e.id).sort();
-    expect(ids).toEqual([FIND, ...BLITZ, "crawl4ai.web.crawl", ...SIXTYFOUR, "aiark.people.search", "tomba.companies.search.reveal", "anyapi.web.crawl", ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)].sort());
+    expect(ids).toEqual([FIND, BLITZ[2], "crawl4ai.web.crawl", ...SIXTYFOUR, "aiark.people.search", "tomba.companies.search.reveal", "anyapi.web.crawl", ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)].sort());
   });
 });
 

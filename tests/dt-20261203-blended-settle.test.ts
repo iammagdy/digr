@@ -105,7 +105,7 @@ describe("W the weights are sealed in the quote at approval", () => {
     const approved = await approveMission(m.client, { id: "m9", user_id: "u9", plan: estimated });
     expect(approved.ok).toBe(true);
     const item = [...m.quotes.values()][0].items[0];
-    expect(item.stageUnitsPoints).toEqual({ base: 83.655, estimated: 186.1 }); // DT-20261212-catalog-cost-drift PR-2: the g1 companies stage (tomba) at its real page price, D-0555 (was 74.415)
+    expect(item.stageUnitsPoints).toEqual({ base: 83.655, estimated: 187.1 }); // DT-20261212-catalog-cost-drift PR-2: the g1 companies stage (tomba) at its real page price, D-0555 (was 74.415); DT-20261219-treg-undercharge-sweep (rev 10): the people finders blitzapi.people.{email,phone}.find 0.000495 -> 0.001 (people was 186.1)
     expect(item).not.toHaveProperty("stageWeights");
   }, 60_000);
 

@@ -40,9 +40,9 @@ const card = (id: string, rowsPerPage: number, rows: number, chargedUsd?: number
 
 describe("revision 5: the three declared corrections, applied at load", () => {
   it("the revision pins move together: CATALOG_PRICE_REV, price_sync.json revision and its sha256, the corrections file revision (5 here; 6 since DT-20261216-treg-repricing; 7 since DT-20261218-treg-price-holds)", () => {
-    expect(CATALOG_PRICE_REV).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
+    expect(CATALOG_PRICE_REV).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
     const bytes = readFileSync(`${DIR}price_sync.json`);
-    expect(JSON.parse(bytes.toString("utf8")).revision).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8
+    expect(JSON.parse(bytes.toString("utf8")).revision).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).revision).toBe(6);
   });
@@ -51,7 +51,10 @@ describe("revision 5: the three declared corrections, applied at load", () => {
     expect(catalog.byId.get(TOMBA)!.cost).toMatchObject({ unit: "call", usd: 0.0089, type: "per_success", per: 1, page_priced: true, rows_per_page_measured: 48, failed_or_empty_billed: "empty page not billed" });
     expect(catalog.byId.get(ANYAPI)!.cost).toMatchObject({ unit: "result", usd: 0.00125, type: "per_result", min_call_usd: 0.0045, max_call_usd: 0.0347, reported_charge: { path: "costUsd" } });
     // DT-20261218-treg-price-holds (D-0649, Gate 1 P2-7): the crawl correction declares a floor since revision 7 (its 0.0019 USD minimum per crawl), so the floor set is the three plus crawl
-    expect([...QUOTE_FLOOR_IDS].sort()).toEqual([...NEW, "crawl4ai.web.crawl"].sort());
+    // DT-20261219-treg-undercharge-sweep C7 (revision 10): the floor set also holds every price_sync entry that declares `now.quote_floor` (45 ids, tested in tests/dt-20261219-treg-undercharge-sweep.test.ts)
+    const syncFloors = (JSON.parse(readFileSync(`${DIR}price_sync.json`, "utf8")) as { entries: Array<{ id: string; now?: { quote_floor?: true } }> }).entries.filter((e) => e.now?.quote_floor === true).map((e) => e.id);
+    expect(syncFloors).toHaveLength(45);
+    expect([...QUOTE_FLOOR_IDS].sort()).toEqual([...NEW, "crawl4ai.web.crawl", ...syncFloors].sort());
   });
   it("a fresh snapshot takes every correction once; a second pass is already correct; a drifted type throws", () => {
     const c = fresh();
@@ -159,7 +162,7 @@ describe("P0-2: every quoting path prices a corrected id at the larger of its sa
     const dearer = oldLoop(ANYAPI, 10, { costUsd: 0.03, rows: 10 }).price;
     for (const p of [stale, cheaper]) expect([p.unitPricePoints, p.maxChargePoints, p.reservePoints]).toEqual([atBasis.unitPricePoints, atBasis.maxChargePoints, atBasis.reservePoints]);
     expect(dearer.unitPricePoints).toBeGreaterThan(atBasis.unitPricePoints);
-    expect(stale.pricedUnder).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
+    expect(stale.pricedUnder).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
   });
   it("old loop, tomba: a pre-correction page ($0.000178 x 48 rows) prices as one page at $0.0089", () => {
     const atBasis = oldLoop(TOMBA, 50, { costUsd: 0.0089, rows: 48 }).price;
@@ -215,8 +218,11 @@ describe("counter-case: every other endpoint is byte-identical", () => {
   it("for every other endpoint: no declared minimum, no floor, no cap, and the declared basis is the old formula", () => {
     // DT-20261218-treg-price-holds (D-0649): the revision-7 endpoints (a declared bill, the crawl minimum) have their own tests (tests/dt-20261218-treg-price-holds.test.ts)
     const rev7 = new Set([...priceChangedSince(catalog)].filter(([, rev]) => rev === 7 || rev === 9).map(([id]) => id)); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the 2 diffbot search ids (sinceRev 7 -> 9, a declared request cap) are tested in tests/dt-20261219-diffbot-facet-cap.test.ts
+    // DT-20261219-treg-undercharge-sweep (revision 10, D-0651): the 113 revision-10 ids and every id whose entry declares a request cap (622 cap-only B2 entries) have their own tests (tests/dt-20261219-treg-undercharge-sweep.test.ts)
+    const capped = (JSON.parse(readFileSync(`${DIR}price_sync.json`, "utf8")) as { entries: Array<{ id: string; now?: { bill?: { request_cap_x?: number } } }> }).entries.filter((e) => e.now?.bill?.request_cap_x !== undefined).map((e) => e.id);
+    const swept = new Set([...[...priceChangedSince(catalog)].filter(([, rev]) => rev === 10).map(([id]) => id), ...capped]);
     for (const e of catalog.endpoints) {
-      if (NEW.includes(e.id) || rev7.has(e.id)) continue;
+      if (NEW.includes(e.id) || rev7.has(e.id) || swept.has(e.id)) continue;
       const uc = unitCost(e, catalog);
       expect(declaredFloorRowUsd(e.id, 7), e.id).toBe(0);
       expect(declaredRequestCapUsd(e), e.id).toBeNull();

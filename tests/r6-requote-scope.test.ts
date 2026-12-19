@@ -113,6 +113,10 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect(sync7).toHaveLength(45); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the 2 diffbot search entries moved from sinceRev 7 to 9
     expect(directSince(7)).toEqual([...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 7).map((c) => c.id), ...sync7].sort());
     expect([...since.entries()].filter(([id, r]) => r === 7 && catalog.byId.get(id)?.kind === "routed")).toEqual([]);
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9)).toBe(true); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    // DT-20261219-treg-undercharge-sweep (revision 10, D-0651): revision 10 is exactly the 113 price_sync entries with sinceRev 10 (the 622 cap-only entries carry no sinceRev, so no card is re-quoted for them)
+    const sync10 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 10).map((e) => e.id);
+    expect(sync10).toHaveLength(113);
+    expect(directSince(10)).toEqual([...sync10].sort());
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10)).toBe(true); // DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

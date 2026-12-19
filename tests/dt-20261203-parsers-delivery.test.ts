@@ -325,7 +325,8 @@ describe("DT-20261203-catalog-2 execution routing with multi_stage_engine OFF", 
     expect(rFc.mission.delivered_units).toBe(5);
     // the same price and hold as before the free-route change (5da51050): 143 max, 165 held, approved with no paid-sources tap (D-0458)
     expect([rFc.plannedPlan.price.maxChargePoints, rFc.plannedPlan.price.reservePoints, rFc.mission.reserved_points]).toEqual([143, 165, 165]);
-    expect([rFc.plannedPlan.stages[0]?.paid_sources?.paid_only, rFc.plannedPlan.stages[0]?.paid_consent]).toEqual([true, undefined]);
+    // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): tinyfish (the documented-free web news source) is priced, so web news has no free route and the stage is no longer marked paid-only; price and hold above unchanged
+    expect([rFc.plannedPlan.stages[0]?.paid_sources?.paid_only, rFc.plannedPlan.stages[0]?.paid_consent]).toEqual([undefined, undefined]);
     assertReplayInvariants(rFc, { expectDelivered: 5 });
   });
 });

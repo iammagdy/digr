@@ -94,10 +94,12 @@ export const B2B_CARDS: ReadonlyArray<B2BCard> = [
     reader: { kind: "list", fields: {} },
     note: `${NO_PAGE} The catalog has no example answer: the list path and the fields are unknown.` }),
   // ---------------------------------------------------------------------------------------------- a person's e-mail and mobile (lookups)
-  V({ endpointId: "blitzapi.people.email.find", role: "person.email", carries: [], needs: ["person_linkedin"], page: { list: null, cursor: null }, costUsd: 0.000495, costUnit: "record", reader: { kind: "found_email" },
+  // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): the card mirrors the catalog price, 0.000495 -> 0.001 a record (the only verified e-mail card, so the order is unchanged)
+  V({ endpointId: "blitzapi.people.email.find", role: "person.email", carries: [], needs: ["person_linkedin"], page: { list: null, cursor: null }, costUsd: 0.001, costUnit: "record", reader: { kind: "found_email" },
     verifiedOn: [{ mission: M_A, calls: calls(15, 17, 19, 20, 21, 22, 23, 24, 25, 26) }, { mission: M_B, calls: calls(11, 19, 26, 32, 38, 43, 47, 51) }],
     note: `${BY_SHAPE} Verified on 18 real answers: 4 found (one or two addresses) and 14 not found (\`found: false\`, \`email: null\`). The stored values are placeholders, so the value path is tested by putting a fake value at the page's own key. It takes the person's profile link.` }),
-  V({ endpointId: "blitzapi.people.phone.find", role: "person.phone", carries: [], needs: ["person_linkedin"], page: { list: null, cursor: null }, costUsd: 0.000495, costUnit: "record", reader: { kind: "found_phone" },
+  // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): the card mirrors the catalog price, 0.000495 -> 0.001 a record (the only verified phone card, so the order is unchanged)
+  V({ endpointId: "blitzapi.people.phone.find", role: "person.phone", carries: [], needs: ["person_linkedin"], page: { list: null, cursor: null }, costUsd: 0.001, costUnit: "record", reader: { kind: "found_phone" },
     verifiedOn: [{ mission: M_A, calls: calls(27, 28, 29, 30, 31, 32, 33, 34, 35, 36) }, { mission: M_B, calls: calls(14, 21, 28, 34, 40, 45, 49, 53) }],
     note: `${BY_SHAPE} Verified on 18 real answers: 2 found and 16 not found. The stored values are placeholders, so the value path is tested by putting a fake value at the page's own key. It takes the person's profile link.` }),
   U({ endpointId: "treg.people.email.find", role: "person.email", carries: [], needs: ["domain", "person_name"], page: { list: null, cursor: null }, costUsd: 0.000495, costUnit: "call", reader: { kind: "found_email" }, note: NO_PAGE }),

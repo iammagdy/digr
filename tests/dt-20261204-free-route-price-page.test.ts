@@ -25,6 +25,7 @@ import { PaidSourcesSwitch, editsFromState, initialState } from "../src/componen
 import { FREE_SHORT_BUTTON_AR, FREE_SHORT_LINE_AR, PAID_SOURCES_LABEL_AR, PAID_SOURCES_OVER_CAP_AR, customerPlanView, planEditorView, type PlanEditorView, type PricedPlan } from "../src/lib/agentMission/plan";
 import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { customerMissionView, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
+import { freeRoutePair, sampleParams } from "./helpers/freeRoutePair";
 
 /**
  * DT-20261204-free-route-price Part C (CASES r3 P1–P8; C2 card editor, C3 done card). Real catalog, real planner (`assemblePlan`) on the other side of every comparison; fakes only (`fetch` throws).
@@ -108,7 +109,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
         expect(routePageRows(e), `${key} ${e.id} page rows`).toBe(pageRows(e));
       }
     }
-    expect(routes).toBe(2398); // DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399
+    expect(routes).toBe(2466); // DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399; DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +68 routes, 0 lost, all on rows holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub now priced, so they join their rows' routes)
   });
   it("the page-size definition is the gateway's: one shared name list, the same default", () => {
     expect(PAGE_DEFAULT_ROWS).toBe(GATEWAY_DEFAULT_PAGE_ROWS);
@@ -119,7 +120,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
 describe("P2: free bound rows", () => {
   const free = nonListed.filter(([, eps]) => isFreeRow(eps));
   it("49 rows; each page N = 6 = the assemblePlan free-only 1-row max (providerFree, hold 7); R shown ٥٫٥", () => {
-    expect(free.length).toBe(49);
+    expect(free.length).toBe(45); // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 49 -> 45: the 4 web rows whose only free source was tinyfish (fetch, search, news, publications) lose the free route; tinyfish is priced at rev 10
     for (const [key, eps] of free) {
       const f = eps.filter((e) => isZeroFreeEndpoint(e)).find((e) => (e.capability ?? "") !== "") ?? eps.find((e) => isZeroFreeEndpoint(e))!;
       const one = replay(f, 1, 1, true);
@@ -161,17 +162,17 @@ const classes = classify();
 
 describe("P3: estimate rows", () => {
   // DT-20261218-treg-price-holds (revision 7, D-0649): 2 rows move to outside-band (763 -> 761, 191 -> 193): their revision-7 route's smallest request now pays TREG's whole sealed first call (10 rows), so it is no longer within 15% of the default route
-  it("761 rows; page N == the default route's replay; every eligible route's replay <= 1.15 x N", () => {
+  it("760 rows; page N == the default route's replay; every eligible route's replay <= 1.15 x N", () => {
     const rowsOf = classes.filter((c) => c.cls === "estimate");
-    expect(rowsOf.length).toBe(761);
+    expect(rowsOf.length).toBe(760); // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 761 -> 760: -4 moved to outside_band (getleadsio funding feed, exa/influencersclub creators, seranking/serpstat keyword ideas, seranking/serpstat linking domains), +2 tinyfish web rows (news, publications) now estimate, +1 new getleadsio acquisitions row
     for (const c of rowsOf) expect(pageOfRow.get(c.key).pagePrice, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });
   });
 });
 
 describe("P4: outside-band rows", () => {
-  it("193 rows; page N == the highest eligible route's replay; no route above it", () => {
+  it("200 rows; page N == the highest eligible route's replay; no route above it", () => {
     const rowsOf = classes.filter((c) => c.cls === "outside_band");
-    expect(rowsOf.length).toBe(193);
+    expect(rowsOf.length).toBe(200); // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 193 -> 200: +4 from estimate (rows above), +2 tinyfish web rows (fetch, search), +1 new getleadsio colleagues/decision-makers row
     for (const c of rowsOf) {
       const page = pageOfRow.get(c.key).pagePrice as Extract<RowPagePrice, { kind: "estimate" }>;
       expect(page, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });
@@ -237,7 +238,7 @@ describe("P7: the lines", () => {
       expect(t!, t).not.toMatch(/صف/);
       expect(t!, t).not.toMatch(/[A-Za-z0-9]/);
     }
-    expect(wide).toBe(1004);
+    expect(wide).toBe(1006); // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +2 new getleadsio rows (acquisitions feed, colleagues/decision makers), now priced
   });
   it("390 px: a page price takes the card's full width above the button; the estimate's final-price clause is on its own line; a listed price keeps the row", () => {
     const base: SellableCapabilityItem = { id: "x", titleAr: "عنوان", summaryAr: "ملخص", outputColumnsAr: [], sampleQueryAr: "أريد" } as SellableCapabilityItem;
@@ -259,12 +260,12 @@ describe("P8: the digests", () => {
   it("names, explanations, groups, slugs, core flags and order of all 1014 rows are byte-identical to Part A (17053e03); only the price fields changed (cause: C1, D-0445)", () => {
     const all = getLiveServicesCatalog(catalog).sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ sector: s.id, platform: p.slug, v }))));
     const strip = (r: (typeof all)[number]) => JSON.stringify([r.sector, r.platform, { ...r.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
-    expect(all.length).toBe(1014);
-    expect(sha(all.map(strip).join("\n"))).toBe("f57aaf3d98eae7e5c8d53a1efea2fe0792f183225241f458e840f7214f9edd8c");
-    // the price kinds of the 1014 rows: 1004 page prices (49 bound + 954 estimate + 1 over the limit), 6 listed, 4 parsers
+    expect(all.length).toBe(1016); // DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows (acquisitions feed, colleagues/decision makers) now priced; the 1014 earlier rows are byte-identical (checked against main bb6f1e7a)
+    expect(sha(all.map(strip).join("\n"))).toBe("0538764e191d44220582f6d164e35c3d84cf7662fd021a43c4639489036b7388");
+    // the price kinds of the 1016 rows: 1006 page prices (45 bound + 960 estimate + 1 over the limit), 6 listed, 4 parsers; DT-20261219-treg-undercharge-sweep (rev 10): 4 tinyfish web rows bound -> estimate, +2 new getleadsio rows
     const kinds = new Map<string, number>();
     for (const r of all) { const k = r.v.pagePrice ? r.v.pagePrice.kind : r.v.startingUnitPoints !== undefined ? "listed" : r.v.startingRequestPoints !== undefined ? "parser" : "none"; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
-    expect(Object.fromEntries(kinds)).toEqual({ bound: 49, estimate: 954, over_cap: 1, listed: 6, parser: 4 });
+    expect(Object.fromEntries(kinds)).toEqual({ bound: 45, estimate: 960, over_cap: 1, listed: 6, parser: 4 });
   });
   it("C touches no price code: the page module reads the card's function and the shared names, and adds no formula of its own", () => {
     const src = readFileSync("src/lib/servicePagePrice.ts", "utf8");
@@ -388,14 +389,15 @@ describe("C3: a free-only mission that delivered short offers the paid sources",
     expect(html).toContain('data-testid="agent-retry-partial"');
   });
   it("the stored plan's free_only mark is set by code from providerFree and a stage on its free side: the real planner's split plan has it; switching the paid sources on removes it", () => {
-    const ep = (id: string): CatalogEndpoint => catalog.byId.get(id)!;
-    const params = { q: "ذكاء اصطناعي" };
+    // DT-20261219-treg-undercharge-sweep: tinyfish is priced at rev 10, so the free/paid pair is chosen from the catalog data (a documented-free search and its cheapest paid sibling)
+    const PAIR = freeRoutePair(catalog);
+    const params = sampleParams(PAIR.free, "ذكاء اصطناعي");
     const opt = (e: CatalogEndpoint) => ({ endpoint: e, params, cursor: null, parent: null, more: [], notCarried: [] });
     const b: any = {
-      step: { key: "items", title_ar: "العناصر", platform: ep("tinyfish.web.search.news").platform, capability: ep("tinyfish.web.search.news").capability, parent: null, deliver: true, count: { total: 2, per_parent: null, all: false } },
-      option: opt(ep("tinyfish.web.search.news")), mapCode: "return []", columns: [{ key: "id", title_ar: "المعرّف" }], carryKeys: [], sampleRows: [{ id: "1" }], rowsPerPage: 10, callIds: ["call_0001"], hasMore: true,
+      step: { key: "items", title_ar: "العناصر", platform: PAIR.free.platform, capability: PAIR.free.capability, parent: null, deliver: true, count: { total: 2, per_parent: null, all: false } },
+      option: opt(PAIR.free), mapCode: "return []", columns: [{ key: "id", title_ar: "المعرّف" }], carryKeys: [], sampleRows: [{ id: "1" }], rowsPerPage: 10, callIds: ["call_0001"], hasMore: true,
       sample: { rowsPerPage: 10, chargedUsd: 0, checkedParams: params },
-      alternates: [{ option: opt(ep("exa.web.search.news")), mapCode: "return []", rowsPerPage: 10, sample: { rowsPerPage: 10, chargedUsd: 0.0009, checkedParams: params } }],
+      alternates: [{ option: opt(PAIR.paid), mapCode: "return []", rowsPerPage: 10, sample: { rowsPerPage: 10, chargedUsd: 0.0009, checkedParams: params } }],
     };
     const plan = planner.assemblePlan({ understanding_ar: "طلب", assumptions_ar: [], steps: [b.step] } as any, [b], [], undefined, [], undefined, catalog);
     expect(plan.price.providerFree).toBe(true);

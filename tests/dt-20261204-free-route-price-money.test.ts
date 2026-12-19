@@ -24,6 +24,7 @@ import { fakeMoneyClient } from "./helpers/agentMoney";
 import { createMemoryDb } from "./helpers/memoryDb";
 import { fakeRecorder, NOT_ADMIN, USER_ID } from "./helpers/agentHarness";
 import { tregResult } from "./helpers/agentFakeWorld";
+import { freeRoutePair } from "./helpers/freeRoutePair";
 
 /**
  * DT-20261204-free-route-price, Part A (Tier A; D-0438 / D-0440 / D-0445; CASES r3 M1–M21). A stage of a capability the catalog serves through a documented-free source runs its PROVEN-FREE side by default
@@ -42,9 +43,11 @@ const ep = (id: string): CatalogEndpoint => {
   if (!e) throw new Error(`not in the catalog: ${id}`);
   return e;
 };
-// the free-bound web news route (the catalog's documented-free news search) and a paid news search of the same capability; the YouTube pair of the no-minimum suites
-const FREE_NEWS = "tinyfish.web.search.news";
-const PAID_NEWS = "exa.web.search.news";
+// the free-bound route (a documented-free search) and a paid search of the same capability; the YouTube pair of the no-minimum suites
+// DT-20261219-treg-undercharge-sweep: revision 10 prices tinyfish's web news search (TREG bills it, D-0651); the pair is now chosen from the catalog's data (tests/helpers/freeRoutePair.ts)
+const PAIR = freeRoutePair(catalog);
+const FREE_NEWS = PAIR.free.id;
+const PAID_NEWS = PAIR.paid.id;
 const FREE_YT = "youtube.youtube.search.videos";
 const PAID_YT = "crawl4ai.youtube.search.videos";
 const FREE_COMMENTS = "youtube.youtube.video.comments";

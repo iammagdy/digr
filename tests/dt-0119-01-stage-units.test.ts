@@ -12,6 +12,8 @@ import { AGENT_JOB_POINTS_CAP } from "../src/lib/agentMission/constants";
  * DT-20261212-catalog-cost-drift PR-2 (D-0555, revision 5) CHANGED: the g1 companies stage is tomba.companies.search.reveal, now priced at its real page ($0.0089, D-0549) instead of the $0.0005 sample, so every amount below is re-pinned:
  * hold 2,569 -> 2,622, blended unit 148.918671 -> 151.998671, full charge 2,234 -> 2,280, companies unit 74.415 -> 83.655 (people 186.1 unchanged); the no-contact world is no longer set by the minimum (companies 40, people 3.8, blended 15.803334, hold 273).
  * The rules are unchanged: the lower-of rule, the hold and the cap still bound every charge.
+ * DT-20261219-treg-undercharge-sweep (rev 10, D-0651) CHANGED: the people stage's e-mail and phone finders blitzapi.people.{email,phone}.find move 0.000495 -> 0.001 a record, so the people unit 186.1 -> 187.1,
+ * blended unit 151.998671 -> 152.618177, hold 2,622 -> 2,633, full charge 2,280 -> 2,290 (companies 83.655 and the no-contact world unchanged; checked by restoring only those two prices: every number below returns to its old value).
  * DT-20261119-01 (Megz D-0103, D-0107): settlement per stage for a plan whose people stage was priced by an ESTIMATE. The worlds are the real g1 world (5 companies, 10 people, phones and e-mails: hold 2,569, today's blended unit 148.918671,
  * charge at full 2,234) and the same plan with no contact steps, stored before D-0404 with the 200-point minimum (the minimum charge sets the price: companies 40, people 0, blended 13.333333, hold 220). The money fake runs the SAME scenarios as the replica test
  * (tests/replica-settle-by-stage.test.ts, a real PostgreSQL): the charge of every row of the tables below is what the SQL gives.
@@ -31,8 +33,8 @@ beforeAll(async () => {
 const mission = (p: any) => ({ id: "m1", user_id: "u1", plan: p });
 
 describe("the two units of a plan with an estimated people stage", () => {
-  it("g1: companies 83.655, people 186.1 (the rest of the full charge 2,280 over 10 people); a plan without an estimated stage has none", () => {
-    expect(stageUnitsOf(plan)).toEqual({ base: 83.655, estimated: 186.1, rows: { base: 5, estimated: 10 } });
+  it("g1: companies 83.655, people 187.1 (the rest of the full charge 2,290 over 10 people); a plan without an estimated stage has none", () => {
+    expect(stageUnitsOf(plan)).toEqual({ base: 83.655, estimated: 187.1, rows: { base: 5, estimated: 10 } });
     expect(stageUnitsOf({ ...plan, stages: plan.stages.map((s: any) => ({ ...s, estimated: undefined })) })).toBeNull();
     expect(estimatedGroupKeys(plan.stages)).toEqual(new Set(["people"]));
     // a stage below the estimated one (its parent chain reaches it) belongs to the same group; a stage beside it does not
@@ -46,11 +48,11 @@ describe("the two units of a plan with an estimated people stage", () => {
   });
   it("the table of Megz (g1/g2): today's blended charge vs the per-stage charge, every row", () => {
     const u = stageUnitsOf(plan)!;
-    const today = (d: number) => chargeForDelivered(d, 151.998671);
-    const rows: Array<[number, number, number, number]> = [[5, 10, 2280, 2280], [5, 0, 760, 419], [5, 4, 1368, 1163], [5, 5, 1520, 1349], [3, 0, 456, 251], [2, 0, 304, 168], [0, 0, 0, 0]];
+    const today = (d: number) => chargeForDelivered(d, 152.618177);
+    const rows: Array<[number, number, number, number]> = [[5, 10, 2290, 2290], [5, 0, 764, 419], [5, 4, 1374, 1167], [5, 5, 1527, 1354], [3, 0, 458, 251], [2, 0, 306, 168], [0, 0, 0, 0]];
     for (const [dc, dp, was, now] of rows) {
       expect(today(dc + dp), `today ${dc}+${dp}`).toBe(was);
-      expect(settlementChargeByStage({ base: dc, estimated: dp }, u, 151.998671, 2622), `v2 ${dc}+${dp}`).toBe(now);
+      expect(settlementChargeByStage({ base: dc, estimated: dp }, u, 152.618177, 2633), `v2 ${dc}+${dp}`).toBe(now);
     }
   });
   it("the no-contact world: by stage alone zero people would charge the companies 200, MORE than today's 80; the lower-of rule charges 80, and a full delivery is the full charge 238", () => {
@@ -132,10 +134,10 @@ describe("the approval: the per-stage settlement must exist before anything is h
   it("function present: the probe runs BEFORE create_quote_atomic, the accepted quote carries both unit prices and the rows sold, the hold is the blended one as today", async () => {
     const money = fakeMoneyClient();
     const r = await approveMission(money.client, mission(plan));
-    expect(r).toMatchObject({ ok: true, reservePoints: 2622, unitPricePoints: 151.998671, deliveredRows: 15 });
+    expect(r).toMatchObject({ ok: true, reservePoints: 2633, unitPricePoints: 152.618177, deliveredRows: 15 });
     expect(money.calls.map((c) => c.name).slice(0, 2)).toEqual(["settle_job_by_stage_atomic", "create_quote_atomic"]);
     const item = money.calls.find((c) => c.name === "create_quote_atomic")!.args.p_items[0];
-    expect(item).toMatchObject({ stageUnitsPoints: { base: 83.655, estimated: 186.1 }, stageRowsPlanned: { base: 5, estimated: 10 }, unitPricePoints: 151.998671 });
+    expect(item).toMatchObject({ stageUnitsPoints: { base: 83.655, estimated: 187.1 }, stageRowsPlanned: { base: 5, estimated: 10 }, unitPricePoints: 152.618177 });
   });
   it("a plan with an estimated stage that cannot be split is refused before any call; a plan WITHOUT an estimated stage makes no probe and its quote has no stage prices (byte-identical to today)", async () => {
     // companies that are not delivered: nothing to split (the stored price is recomputed so the refusal is the split's, not a changed price)
@@ -162,10 +164,10 @@ describe("the settlement per stage on the money fake (the SQL's rules), end to e
     const s = await settleMission(money.client, { jobId: a.jobId, deliveredUnits: dc + dp, unitPricePoints: a.unitPricePoints, reservedPoints: a.reservePoints, costUsd: 0.1, resultPath: "r.xlsx", stage: { units, counts: { base: dc, estimated: dp } } });
     return { money, a, s };
   }
-  it("(a) everything delivered 2,280; (b) no person 419, the rest released; (c) 5 + 4 people 1,163, 5 + 5 1,349; the customer's balance moves by exactly the charge", async () => {
-    for (const [dc, dp, charged] of [[5, 10, 2280], [5, 0, 419], [5, 4, 1163], [5, 5, 1349], [3, 0, 251]] as Array<[number, number, number]>) {
+  it("(a) everything delivered 2,290; (b) no person 419, the rest released; (c) 5 + 4 people 1,167, 5 + 5 1,354; the customer's balance moves by exactly the charge", async () => {
+    for (const [dc, dp, charged] of [[5, 10, 2290], [5, 0, 419], [5, 4, 1167], [5, 5, 1354], [3, 0, 251]] as Array<[number, number, number]>) {
       const { money, s } = await run(plan, dc, dp);
-      expect(s, `${dc}+${dp}`).toMatchObject({ ok: true, kind: "settled", chargedPoints: charged, expectedChargedPoints: charged, matchesExpectation: true, releasedPoints: 2622 - charged });
+      expect(s, `${dc}+${dp}`).toMatchObject({ ok: true, kind: "settled", chargedPoints: charged, expectedChargedPoints: charged, matchesExpectation: true, releasedPoints: 2633 - charged });
       expect(money.balance()).toBe(10_000 - charged);
     }
   });
@@ -218,7 +220,7 @@ describe("the settlement per stage on the money fake (the SQL's rules), end to e
     const a = await approveMission(money.client, mission(plain));
     if (!a.ok) throw new Error("approve");
     const s = await settleMission(money.client, { jobId: a.jobId, deliveredUnits: 5, unitPricePoints: a.unitPricePoints, reservedPoints: a.reservePoints, costUsd: 0, resultPath: null });
-    expect(s).toMatchObject({ ok: true, chargedPoints: 760 });
+    expect(s).toMatchObject({ ok: true, chargedPoints: 764 }); // DT-20261219-treg-undercharge-sweep (rev 10): 5 x the blended unit 152.618177 (was 760 at 151.998671)
   });
 });
 

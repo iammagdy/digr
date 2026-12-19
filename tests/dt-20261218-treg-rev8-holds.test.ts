@@ -41,19 +41,20 @@ const people = (n: number) => Array.from({ length: n }, (_, i) => ({ first_name:
 
 describe("R1 the data: 3 entries at sinceRev 8, a bill only, unit and price unchanged", () => {
   it("revision 8 (9 since DT-20261219-diffbot-facet-cap), 116 entries; the 3 new ones carry TREG's published rows and nothing else moved", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([9, 9, 116]); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
+    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([10, 10, 841]); // DT-20261219-treg-undercharge-sweep: revision 10, 841 entries (+ 113 rows of revision 10, + 622 cap-only rows); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
     expect(REV8.map((e) => e.id).sort()).toEqual(REV8_IDS);
     const baseline = loadTregPriceBaseline();
     for (const e of REV8) {
       const was = baseline.byId.get(e.id)!.cost!;
       expect(e.was, e.id).toEqual({ unit: was.unit, usd: was.usd });
       expect([e.now.unit, e.now.usd], e.id).toEqual([was.unit, was.usd]);
-      expect(Object.keys(e.now.bill), e.id).toEqual(["rows"]);
+      // DT-20261219-treg-undercharge-sweep B2: leadsforge phone bulk also gains the cap-only request_cap_x (no price move, sinceRev stays 8)
+      expect(Object.keys(e.now.bill), e.id).toEqual(e.id === "leadsforge.people.phone.find.bulk" ? ["rows", "request_cap_x"] : ["rows"]);
       expect(e.since, e.id).toBe("2026-12-18");
     }
     expect(REV8.find((e) => e.id === ICY_CO)!.now.bill).toEqual({ rows: { path: "pagination.size", default: 100, max: 200 } });
     expect(REV8.find((e) => e.id === ICY_PEOPLE)!.now.bill).toEqual({ rows: { path: "pagination.size", default: 100, max: 200 } });
-    expect(REV8.find((e) => e.id === PHONE)!.now.bill).toEqual({ rows: { path: "people", default: null, max: 500, count: "items" } });
+    expect(REV8.find((e) => e.id === PHONE)!.now.bill).toEqual({ rows: { path: "people", default: null, max: 500, count: "items" }, request_cap_x: 1.2 }); // DT-20261219-treg-undercharge-sweep B2: + the cap-only request_cap_x
   });
   it("no `send`: the customer row price is unchanged (no sealed rows, block or fee)", () => {
     for (const id of REV8_IDS) {
@@ -153,7 +154,7 @@ describe("R4 cards: an unapproved card priced before revision 8 on a changed id 
     const usd = unitCost(ep(id), catalog)!.usd;
     const old = plan(id, usd, 7);
     const again = repriceStoredPlan(old);
-    expect(again.pricedUnder).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
+    expect(again.pricedUnder).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
     expect([again.unitPricePoints, again.maxChargePoints, again.reservePoints]).toEqual([old.price.unitPricePoints, old.price.maxChargePoints, old.price.reservePoints]);
   });
   it("COUNTER: a revision-7 card on an id revision 8 did not touch is not re-quoted", () => {

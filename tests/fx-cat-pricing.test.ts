@@ -14,6 +14,8 @@ import { customerPlanView } from "../src/lib/agentMission/plan";
 import { settlementChargeFor } from "../src/lib/missionPricing";
 import { fakeRecorder, NOT_ADMIN, USER_ID } from "./helpers/agentHarness";
 import { tregResult } from "./helpers/agentFakeWorld";
+import { PER_CALL_UNITS, PER_RECORD_UNITS } from "../src/lib/modelPlanner/pricing";
+import { freeRoutePair, sampleParams } from "./helpers/freeRoutePair";
 
 vi.stubGlobal("fetch", () => {
   throw new Error("FX-CAT pricing test attempted real network access");
@@ -122,8 +124,10 @@ describe("FX-CAT pricing 1: Unpriced, credit-zero, and unsupported-unit refusal 
   it("rejects cost:null, cost.usd:null, credit zero non-free, and unsupported units in usableEndpoint, tregCallBoundOf, and gateway.tregCall", async () => {
     const nullCost = makeEndpoint({ id: "fixture.null.cost", cost: null as any });
     const nullUsd = catalog.byId.get("justoneapi.x.llm-doubao-answer-v1")!;
-    const creditZero = catalog.byId.get("getleadsio.companies.acquisitions.feed")!;
-    const badUnit = catalog.byId.get("serpstat.google.domain.overview")!;
+    // DT-20261219-treg-undercharge-sweep: getleadsio.companies.acquisitions.feed is priced at rev 10 (D-0651), so the credit-zero non-free example is chosen from the data
+    const creditZero = catalog.endpoints.filter((e) => e.kind === "direct" && e.cost?.type !== "free" && e.cost?.usd === 0).sort((a, b) => a.id.localeCompare(b.id))[0]!;
+    // DT-20261219-treg-undercharge-sweep: serpstat.google.domain.overview moves to a supported unit (record) at rev 10, so the unsupported-unit example is chosen from the data
+    const badUnit = catalog.endpoints.filter((e) => e.kind === "direct" && typeof e.cost?.usd === "number" && e.cost.usd > 0 && !PER_CALL_UNITS.has(String(e.cost.unit)) && !PER_RECORD_UNITS.has(String(e.cost.unit))).sort((a, b) => a.id.localeCompare(b.id))[0]!;
     const freeBadUnit = makeEndpoint({ id: "fixture.free.char", cost: { unit: "character", usd: 0, type: "free", currency: "USD", value: 0, per: 1, billing_note: null, failed_or_empty_billed: null } });
 
     expect(nullUsd).toBeDefined();
@@ -166,24 +170,27 @@ describe("FX-CAT pricing 1: Unpriced, credit-zero, and unsupported-unit refusal 
 });
 
 describe("FX-CAT pricing 2: Documented free endpoints stay sellable ($0 provider cost, model floor)", () => {
-  it("allows tinyfish.web.search.news and ~200 free catalog endpoints without $0.01 guess", async () => {
-    const tinyfish = catalog.byId.get("tinyfish.web.search.news")!;
+  it("allows a documented-free search (chosen from the data) and ~200 free catalog endpoints without $0.01 guess", async () => {
+    // DT-20261219-treg-undercharge-sweep: tinyfish is priced at rev 10 (D-0651 overrides P-10), so the free search comes from the catalog data, not a name
+    const tinyfish = freeRoutePair(catalog).free;
+    const freeParams = sampleParams(tinyfish, "ai");
     expect(tinyfish).toBeDefined();
     expect(catalogView.usableEndpoint(tinyfish, catalog, null)).toBe(true);
     expect(catalogView.callUsdOf(tinyfish)).toBe(0);
     expect(oneCallUsd(tinyfish, catalog)).toBe(0);
     expect(estimateCallUsd(tinyfish, {}, catalog)).toBe(0);
-    expect(tregCallBoundOf(tinyfish.id, { query: "ai" }, catalog)).toBe(0.001);
+    expect(tregCallBoundOf(tinyfish.id, freeParams, catalog)).toBe(0.001);
 
     const freeSellableCount = catalog.endpoints.filter((e) => e.cost?.type === "free" && e.cost?.usd === 0 && catalogView.usableEndpoint(e, catalog, null)).length;
     // A FLOOR, not an exact pin (Code Reviewer note, batch 3). 208 on main; DT-20261203-catalog-1b (B5_catalog_class) moves 10 free endpoints the reviewed classification marks own-account/write out of the sellable set:
     // apify.web.scrape.job.start, crawl4ai.watch.{budget.get,changes,events,get,list,version}, leadsforge.linkedin.company.followers.job.{results,status}, oceanio.companies.segment.mark_domains
     // DT-20261203-treg-ce-v2 (D-0427) withdraws 7 more free ids TREG retired or rejects (bulk/async status x3, similar.count, email.bulk.status, search.count, search.preview): 198 - 7
-    expect(freeSellableCount).toBeGreaterThanOrEqual(191);
+    // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): tinyfish.web.{fetch,search,search.news,search.publications} are priced, 191 - 4
+    expect(freeSellableCount).toBeGreaterThanOrEqual(187);
 
     const callSpy = vi.fn(async () => tregResult({ results: [{ id: "n1", title: "News", url: "https://ex.com" }] }, 0));
     const { gateway, budget } = makeGatewayEnv(catalog, { call: callSpy });
-    const res = await gateway.tregCall({ endpoint_id: tinyfish.id, params: { query: "ai", domain_type: "news" } });
+    const res = await gateway.tregCall({ endpoint_id: tinyfish.id, params: freeParams });
     expect(res.ok).toBe(true);
     expect(callSpy).toHaveBeenCalledTimes(1);
     expect(Number((callSpy.mock.calls[0] as any)?.[0]?.routeMaxCostUsd)).toBeGreaterThanOrEqual(0.001);
@@ -247,8 +254,10 @@ describe("FX-CAT pricing 3: Per-record, routed worst sibling, sample overrun, si
     expect(singleObjCost).toBeCloseTo(0.001 * planner.VARIANT_OVERLAP_FACTOR, 9);
 
     const unpricedReal = catalog.byId.get("justoneapi.x.llm-doubao-answer-v1")!;
-    const zeroCredit = catalog.byId.get("getleadsio.companies.acquisitions.feed")!;
-    const badUnit = catalog.byId.get("serpstat.google.domain.overview")!;
+    // DT-20261219-treg-undercharge-sweep: getleadsio.companies.acquisitions.feed is priced at rev 10 (D-0651), so the credit-zero non-free example is chosen from the data
+    const zeroCredit = catalog.endpoints.filter((e) => e.kind === "direct" && e.cost?.type !== "free" && e.cost?.usd === 0).sort((a, b) => a.id.localeCompare(b.id))[0]!;
+    // DT-20261219-treg-undercharge-sweep: serpstat.google.domain.overview moves to a supported unit (record) at rev 10, so the unsupported-unit example is chosen from the data
+    const badUnit = catalog.endpoints.filter((e) => e.kind === "direct" && typeof e.cost?.usd === "number" && e.cost.usd > 0 && !PER_CALL_UNITS.has(String(e.cost.unit)) && !PER_RECORD_UNITS.has(String(e.cost.unit))).sort((a, b) => a.id.localeCompare(b.id))[0]!;
     for (const bad of [unpricedReal, zeroCredit, badUnit]) {
       expect(() => (planner as any).stageCostPerRawRowUsd(makeBuiltStep(bad, { rowsPerPage: 10 }), catalog)).toThrow();
     }
@@ -258,7 +267,7 @@ describe("FX-CAT pricing 3: Per-record, routed worst sibling, sample overrun, si
   });
 });
 
-describe("FX-CAT pricing 4: Existing 405+ per-call endpoints stay byte-identical & P-10 tinyfish keeps $0", () => {
+describe("FX-CAT pricing 4: Existing 405+ per-call endpoints stay byte-identical", () => {
   it("matches old formula (usd / rowsPerPage) * VARIANT_OVERLAP_FACTOR across all direct positive per-call endpoints", () => {
     const directPerCall = catalog.endpoints.filter(
       (e) => e.kind === "direct" && e.cost && e.cost.usd !== null && e.cost.usd > 0 && ["call", "page", "step"].includes(String(e.cost.unit ?? "").toLowerCase()),
@@ -324,7 +333,8 @@ describe("FX-CAT pricing 5: Async submit + free poll under exact budget, non-enu
     const pollParamKey = pollParamName;
     const directFreeCall = vi.fn(async () => tregResult({ results: [] }, 0));
     const directEnv = makeGatewayEnv(catalog, { ceilingUsd: 0.001, call: directFreeCall });
-    await directEnv.gateway.tregCall({ endpoint_id: "tinyfish.web.search.news", params: { query: "ai", domain_type: "news" } });
+    const freeSearch = freeRoutePair(catalog).free; // DT-20261219-treg-undercharge-sweep: tinyfish is priced at rev 10; a documented-free search chosen from the data
+    await directEnv.gateway.tregCall({ endpoint_id: freeSearch.id, params: sampleParams(freeSearch, "ai") });
     expect(directEnv.budget.spentUsd()).toBe(0);
     void pollParamKey;
 
@@ -372,8 +382,9 @@ describe("FX-CAT pricing 5: Async submit + free poll under exact budget, non-enu
       submitParams,
     );
     expect(asyncRes.ok).toBe(true);
-    expect((asyncRes as any).charge_usd).toBeCloseTo(0.01, 9);
-    expect((asyncRes as any).reserved_usd).toBeCloseTo(0.01, 9);
+    // DT-20261219-treg-undercharge-sweep (rev 10, B2): this submit carries bill.request_cap_x 1.2, so the header TREG may bill is 1.2 x 0.006 = 0.0072 (not the 0.01 ceiling); an unreported charge falls back to that reservation
+    expect((asyncRes as any).charge_usd).toBeCloseTo(0.0072, 9);
+    expect((asyncRes as any).reserved_usd).toBeCloseTo(0.0072, 9);
     expect(RAW_PATH("call_0002")).toBe("raw/call_0002.json");
   });
 });

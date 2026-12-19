@@ -79,7 +79,8 @@ describe("Phase 5: the $2 daily cap is a HARD cap (audit log only, reserve befor
     seedSpent(db, Number((ADMIN_LOOKUP_DAILY_CAP_USD - 0.0005).toFixed(6)));
     const calls: string[] = [];
     // a free phone endpoint estimates 0 but may be charged up to its 0.001 route cap: with 0.0005 left it is not called
-    const out = await runLookupAttempt({ client: db, adminId: "adm-1", text: "+201001234567", endpointId: "getleadsio.people.phone.lookup", call: async (o) => { calls.push(o.endpointId); return ok(person, 0); }, now: NOW });
+    // DT-20261219-treg-undercharge-sweep: revision 10 prices getleadsio phone lookup at TREG's 0.002 a call (it was 0), so it now needs the admin's confirmation; confirmed, the day's 0.0005 left is still below the call's most
+    const out = await runLookupAttempt({ client: db, adminId: "adm-1", text: "+201001234567", endpointId: "getleadsio.people.phone.lookup", confirmedUsd: 0.002, call: async (o) => { calls.push(o.endpointId); return ok(person, 0); }, now: NOW });
     expect(out).toMatchObject({ ok: false, reason: "daily_cap" });
     expect(calls).toHaveLength(0);
     // refused by the first check (the route cap against the day's sum), before any audit row is written

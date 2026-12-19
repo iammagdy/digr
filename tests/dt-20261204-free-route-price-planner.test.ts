@@ -5,6 +5,7 @@ import { assemblePlan, chooseTools, probeStep, type UnderstoodStep } from "../ag
 import { FREE_ROUTE_COST_UNPROVEN_AR, FREE_ROUTE_EMPTY_AR, stagePriceInputs } from "../src/lib/agentMission/plan";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { checkCustomerText } from "../src/lib/agentMission/text";
+import { freeRoutePair, sampleParams, textInputOf } from "./helpers/freeRoutePair";
 
 /**
  * DT-20261204-free-route-price, Part B (D-0440 / D-0445; CASES r3 S1–S4):
@@ -18,14 +19,16 @@ const ep = (id: string): CatalogEndpoint => {
   if (!found) throw new Error(`missing endpoint ${id}`);
   return found;
 };
+// DT-20261219-treg-undercharge-sweep: revision 10 prices tinyfish's web news search (TREG bills it, D-0651); the suite's free / paid pair is now chosen from the catalog's data (tests/helpers/freeRoutePair.ts)
+const PAIR = freeRoutePair(catalog);
 
 describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   it("S1: candidatesFor puts documented-free exact-capability endpoint first and within max even with >= 9 paid endpoints (both return paths)", () => {
-    const freeNews = ep("tinyfish.web.search.news");
-    const paidNews = ep("exa.web.search.news");
+    const freeNews = PAIR.free;
+    const paidNews = PAIR.paid;
     expect(isDocumentedFreeEndpoint(freeNews)).toBe(true);
 
-    // Build >= 9 high-reliability paid web.search.news endpoints so tregCandidatesFor(max=8) drops the lower-ranked free one
+    // Build >= 9 high-reliability paid endpoints of the free search's capability so tregCandidatesFor(max=8) drops the lower-ranked free one
     const syntheticPaidNews: CatalogEndpoint[] = Array.from({ length: 9 }, (_, i) => ({
       ...paidNews,
       id: `test.paid.web.news.${i + 1}`,
@@ -40,18 +43,18 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
       endpoints: [
         ...syntheticPaidNews,
         lowFreeNews,
-        ...catalog.endpoints.filter((e) => e.id !== freeNews.id && e.platform !== "web"),
+        ...catalog.endpoints.filter((e) => e.id !== freeNews.id && e.platform !== PAIR.free.platform),
       ],
       byId: new Map(),
     };
     searchCat.byId = new Map(searchCat.endpoints.map((e) => [e.id, e]));
 
     // Search return path
-    const searchCands = candidatesFor(searchCat, null, "web", "web.search.news", 8);
+    const searchCands = candidatesFor(searchCat, null, PAIR.free.platform, PAIR.free.capability!, 8);
     expect(searchCands[0].id).toBe(lowFreeNews.id);
     expect(searchCands.some((e) => e.id === lowFreeNews.id)).toBe(true);
     // Count of exact-capability endpoints didn't exceed max (8)
-    expect(searchCands.filter((e) => e.platform === "web" && e.capability === "web.search.news").length).toBeLessThanOrEqual(8);
+    expect(searchCands.filter((e) => e.platform === PAIR.free.platform && e.capability === PAIR.free.capability).length).toBeLessThanOrEqual(8);
 
     // Non-search return path (e.g. a non-search capability with >= 9 paid + 1 low-reliability free)
     const nonSearchPaid: CatalogEndpoint[] = Array.from({ length: 9 }, (_, i) => ({
@@ -80,13 +83,13 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   });
 
   it("S2: chooseTools moves documented-free options first for !funded && !step.parent, leaving funded and child steps untouched", async () => {
-    const freeNews = ep("tinyfish.web.search.news");
-    const paidNews = ep("exa.web.search.news");
+    const freeNews = PAIR.free;
+    const paidNews = PAIR.paid;
     const step = (parent: string | null = null): UnderstoodStep => ({
       key: "news",
       title_ar: "الأخبار",
-      platform: "web",
-      capability: "web.search.news",
+      platform: PAIR.free.platform,
+      capability: PAIR.free.capability!,
       parent,
       deliver: true,
       count: { total: 10, per_parent: null, all: false },
@@ -105,8 +108,8 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
       input: {
         unit_noun: "خبر",
         options: [
-          { endpoint_id: paidNews.id, params: { query: "ذكاء اصطناعي", category: "news" }, cursor_param: null, parent_input: { param: "query", from_field: "id" } },
-          { endpoint_id: freeNews.id, params: { query: "ذكاء اصطناعي", domain_type: "news" }, cursor_param: null, parent_input: { param: "query", from_field: "id" } },
+          { endpoint_id: paidNews.id, params: sampleParams(paidNews, "ذكاء اصطناعي"), cursor_param: null, parent_input: { param: textInputOf(paidNews), from_field: "id" } },
+          { endpoint_id: freeNews.id, params: sampleParams(freeNews, "ذكاء اصطناعي"), cursor_param: null, parent_input: { param: textInputOf(freeNews), from_field: "id" } },
         ],
       },
       costUsd: 0,
@@ -126,13 +129,13 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   });
 
   it("S3: when a documented-free candidate is present and the model omits it, chooseTools makes one restricted re-choice and prepends its options", async () => {
-    const freeNews = ep("tinyfish.web.search.news");
-    const paidNews = ep("exa.web.search.news");
+    const freeNews = PAIR.free;
+    const paidNews = PAIR.paid;
     const step: UnderstoodStep = {
       key: "news",
       title_ar: "الأخبار",
-      platform: "web",
-      capability: "web.search.news",
+      platform: PAIR.free.platform,
+      capability: PAIR.free.capability!,
       parent: null,
       deliver: true,
       count: { total: 10, per_parent: null, all: false },
@@ -148,11 +151,11 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
         calls += 1;
         if (calls === 1) {
           seenCandidates.push(["call1"]);
-          // Model omits tinyfish.web.search.news and returns only exa.web.search.news
+          // Model omits the free search and returns only the paid one
           return {
             input: {
               unit_noun: "خبر",
-              options: [{ endpoint_id: paidNews.id, params: { query: "ذكاء اصطناعي", category: "news" }, cursor_param: null }],
+              options: [{ endpoint_id: paidNews.id, params: sampleParams(paidNews, "ذكاء اصطناعي"), cursor_param: null }],
             },
             costUsd: 0,
           };
@@ -164,7 +167,7 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
         return {
           input: {
             unit_noun: "خبر",
-            options: [{ endpoint_id: freeNews.id, params: { query: "ذكاء اصطناعي", domain_type: "news" }, cursor_param: null }],
+            options: [{ endpoint_id: freeNews.id, params: sampleParams(freeNews, "ذكاء اصطناعي"), cursor_param: null }],
           },
           costUsd: 0,
         };
@@ -183,7 +186,7 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   });
 
   it("S4 (D-0458): a paid tool with no free probe: paid only, no consent, no cause, no note", () => {
-    const paidNews = ep("exa.web.search.news");
+    const paidNews = PAIR.paid;
     const params = { query: "ذكاء اصطناعي" };
     const b: any = {
       step: {
@@ -221,12 +224,12 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   });
 
   it("S5: extra free-first call failure (null, empty, throw, or unusable) keeps original options without failing the step; lookup steps (deliver: false) skip extra call", async () => {
-    const paidNews = ep("exa.web.search.news");
+    const paidNews = PAIR.paid;
     const step = (deliver: boolean): UnderstoodStep => ({
       key: "news",
       title_ar: "الأخبار",
-      platform: "web",
-      capability: "web.search.news",
+      platform: PAIR.free.platform,
+      capability: PAIR.free.capability!,
       parent: null,
       deliver,
       count: { total: 10, per_parent: null, all: false },
@@ -239,7 +242,7 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
     const firstPaidAnswer = {
       input: {
         unit_noun: "خبر",
-        options: [{ endpoint_id: paidNews.id, params: { query: "ذكاء اصطناعي", category: "news" }, cursor_param: null }],
+        options: [{ endpoint_id: paidNews.id, params: sampleParams(paidNews, "ذكاء اصطناعي"), cursor_param: null }],
       },
       costUsd: 0,
     };
@@ -306,7 +309,7 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   };
 
   it("S6 (D-0458): cost_unproven when documented-free primary charged money or has unproved zero charge", () => {
-    const freeNews = ep("tinyfish.web.search.news");
+    const freeNews = PAIR.free;
     const params = { query: "ذكاء اصطناعي" };
     const charged = makeBuilt("news_charged", freeNews, { sample: { rowsPerPage: 10, chargedUsd: 0.00099, checkedParams: params } });
     const unproved = makeBuilt("news_unproved", freeNews);
@@ -328,7 +331,7 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   });
 
   it("S7 (D-0458): free_empty when paid primary has freeEmpty: true", () => {
-    const paidNews = ep("exa.web.search.news");
+    const paidNews = PAIR.paid;
     const params = { query: "ذكاء اصطناعي" };
     const b = makeBuilt("news_empty", paidNews, {
       sample: { rowsPerPage: 10, chargedUsd: 0.0009, checkedParams: params },
@@ -349,13 +352,13 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   });
 
   it("S8 (D-0458): probeStep records empty documented-free option in trace.emptyFreeIds, and ignores failed 500 probe", async () => {
-    const freeNews = ep("tinyfish.web.search.news");
-    const paidNews = ep("exa.web.search.news");
+    const freeNews = PAIR.free;
+    const paidNews = PAIR.paid;
     const step: UnderstoodStep = {
       key: "news",
       title_ar: "الأخبار",
-      platform: "web",
-      capability: "web.search.news",
+      platform: PAIR.free.platform,
+      capability: PAIR.free.capability!,
       parent: null,
       deliver: true,
       count: { total: 5, per_parent: null, all: false },
@@ -364,8 +367,8 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
       search_terms: ["الذكاء الاصطناعي"],
       period: null,
     };
-    const freeOpt = { endpoint: freeNews, params: { query: "ذكاء اصطناعي" }, cursor: null, parent: null, more: [], notCarried: [] };
-    const paidOpt = { endpoint: paidNews, params: { query: "ذكاء اصطناعي" }, cursor: null, parent: null, more: [], notCarried: [] };
+    const freeOpt = { endpoint: freeNews, params: sampleParams(freeNews, "ذكاء اصطناعي"), cursor: null, parent: null, more: [], notCarried: [] };
+    const paidOpt = { endpoint: paidNews, params: sampleParams(paidNews, "ذكاء اصطناعي"), cursor: null, parent: null, more: [], notCarried: [] };
 
     const traceOk = { empties: 0, failures: 0, uncertain: false, emptyFreeIds: new Set<string>() };
     const got = await probeStep(
@@ -411,8 +414,8 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   });
 
   it("S9 (D-0458): two stages (cost_unproven + free_empty) emit both notes, cost first, each once", () => {
-    const freeNews = ep("tinyfish.web.search.news");
-    const paidNews = ep("exa.web.search.news");
+    const freeNews = PAIR.free;
+    const paidNews = PAIR.paid;
     const params = { query: "ذكاء اصطناعي" };
     const a = makeBuilt("news_a", freeNews, { sample: { rowsPerPage: 10, chargedUsd: 0.00099, checkedParams: params } });
     const b = makeBuilt("news_b", paidNews, { sample: { rowsPerPage: 10, chargedUsd: 0.0009, checkedParams: params }, freeEmpty: true });
@@ -436,8 +439,8 @@ describe("DT-20261204-free-route-price Part B (planner S1–S4)", () => {
   });
 
   it("S10 (D-0458): paid_reason does not affect price; both notes pass checkCustomerText and have no digits or صف", () => {
-    const freeNews = ep("tinyfish.web.search.news");
-    const paidNews = ep("exa.web.search.news");
+    const freeNews = PAIR.free;
+    const paidNews = PAIR.paid;
     const params = { query: "ذكاء اصطناعي" };
     const s6 = makeBuilt("news_s6", freeNews, { sample: { rowsPerPage: 10, chargedUsd: 0.00099, checkedParams: params } });
     const s7 = makeBuilt("news_s7", paidNews, { sample: { rowsPerPage: 10, chargedUsd: 0.0009, checkedParams: params }, freeEmpty: true });

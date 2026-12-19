@@ -149,7 +149,7 @@ describe("T5 the validator: only TREG's bill shape, only per-call -> per-record 
   };
   const refused = (data: unknown) => expect(() => validatePriceSyncFile(data, baseline, PINNED_PRICE_IDS)).toThrow(/invalid price sync/);
   it("the file on disk (lusha with no `send`) is valid", () => {
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(116); // DT-20261218-treg-rev8-holds: + 3 entries of revision 8
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(841); // DT-20261218-treg-rev8-holds: + 3 entries of revision 8 (116); DT-20261219-treg-undercharge-sweep: + 113 rows of revision 10 and 622 cap-only rows (7 of them merged into existing rows) = 841
     expect(REV7.find((e) => e.id === LUSHA)!.now.bill.rows.send).toBeUndefined();
   });
   it("refuses a proto path, send:false, call -> record without rows, record -> call, a bad sinceRev and an unknown bill key", () => {
@@ -158,8 +158,10 @@ describe("T5 the validator: only TREG's bill shape, only per-call -> per-record 
     refused(withEntry(LUSHA, (e) => { e.now.bill.rows.send = false; }));
     refused(withEntry(SERP_TOP, (e) => { e.now.bill = { call_fee_usd: 0.0001 }; }));
     refused(withEntry(SERP_TOP, (e) => { delete e.now.bill; }));
-    refused(withEntry("predictleads.news.discover", (e) => { e.now.unit = "call"; delete e.now.bill; }));
-    refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 10; })); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the file revision is 9 now, so the first future revision is 10; DT-20261218-treg-rev8-holds: the file revision is 8 now, so the first future revision is 9
+    // DT-20261219-treg-undercharge-sweep C5 (iii'): record -> call with no rows is allowed only at a per-call price >= the per-record price; a cheaper per-call price is refused
+    refused(withEntry("predictleads.news.discover", (e) => { e.now.unit = "call"; e.now.usd = 0.039; delete e.now.bill; }));
+    expect(() => validatePriceSyncFile(withEntry("predictleads.news.discover", (e) => { e.now.unit = "call"; delete e.now.bill; }), baseline, PINNED_PRICE_IDS)).not.toThrow();
+    refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 11; })); // DT-20261219-treg-undercharge-sweep: the file revision is 10 now, so the first future revision is 11; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the file revision is 9 now, so the first future revision is 10; DT-20261218-treg-rev8-holds: the file revision is 8 now, so the first future revision is 9
     refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 0; }));
     refused(withEntry(SERP_TOP, (e) => { e.sinceRev = 6.5; }));
     refused(withEntry(SERP_TOP, (e) => { e.now.bill.extra = 1; }));

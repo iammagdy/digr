@@ -14,6 +14,7 @@ import { isSellable, loadTregCatalog } from "../src/lib/treg/catalog";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { PROVIDER_NAME_PATTERN } from "../src/lib/publicCapabilityIds";
 import { ACCEPTABLE_USE_SECTIONS, PRIVACY, TERMS } from "../src/lib/legalText";
+import { REV10_NEW_ROWS } from "./helpers/rev10NewRows";
 
 /**
  * DT-20261204-personal-data-listing (D-0430): the personal-contact lookups are LISTED on /services. The data policy decides (a sensitive rule marked `listed`), the plan card and the planner
@@ -60,8 +61,9 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
   it("P1 the 12 services are on /services, the 34 endpoints behind them are live, and the total moves by exactly those 12 (1002 → 1014; platforms stay 101)", () => {
     const keys = shownKeys();
     for (const k of NEW_SERVICES) expect(keys.has(k), k).toBe(true);
-    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1014, coreServices: 38 });
-    expect(buildLiveServicesCatalog(catalog).counts).toEqual({ sectors: 10, platforms: 99, services: 1010, coreServices: 38 }); // the catalog rows alone; the 4 page parsers come on top
+    // DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows now priced (1014 -> 1016, 1010 -> 1012) (core +1: the new people row «جهات الاتصال في مؤسسة بالنطاق أو الدور» is a core row); the 12 rows of this change are unchanged
+    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1016, coreServices: 39 });
+    expect(buildLiveServicesCatalog(catalog).counts).toEqual({ sectors: 10, platforms: 99, services: 1012, coreServices: 39 }); // the catalog rows alone; the 4 page parsers come on top
     const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
     expect(privateLive.length).toBe(34);
     expect(privateLive.filter((e) => policy.endpoints[e.id] === "sensitive").length).toBe(26);
@@ -72,7 +74,9 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     expect(listedSensitiveIds().length).toBe(43);
     expect(unlistedSensitiveIds().length).toBe(7);
     const liveListed = listedSensitiveIds().filter((id) => isLiveCatalogEndpoint(catalog.byId.get(id)!, catalog));
-    expect(liveListed.length).toBe(40); // 14 shown before + 26 now; 3 stay off for their own reasons (a free endpoint with no «free» price type ×2, an unpriced one ×1: the price rule, unchanged)
+    // DT-20261219-treg-undercharge-sweep (rev 10): getleadsio.people.enrich.from_email (S3) and getleadsio.people.phone.lookup (S5) were credit-zero and are priced, so they are live: 40 -> 42
+    expect(liveListed).toEqual(expect.arrayContaining(["getleadsio.people.enrich.from_email", "getleadsio.people.phone.lookup"]));
+    expect(liveListed.length).toBe(42); // 14 shown before + 26 now; 3 stay off for their own reasons (a free endpoint with no «free» price type ×2, an unpriced one ×1: the price rule, unchanged)
     expect(new Set(policy.rules.filter((r) => r.listed).map((r) => r.id))).toEqual(new Set(["S1_personal_contact", "S2_reverse_lookup", "S3_identity_resolve", "S4_person_lookup", "S5_enrich_by_email"]));
     for (const r of policy.rules.filter((x) => x.listed)) expect(r.category, r.id).toBe("sensitive");
   });
@@ -106,7 +110,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
   });
 
   it("P5 COUNTER the 1002 existing rows are byte-identical (name, explanation, group, price, order); the digest is the one main produces", () => {
-    const rows = servicesOf(live()).filter((x) => !NEW_SERVICES.includes(x.key)).map((x) => [x.sector, x.platform, x.v]);
+    // DT-20261219-treg-undercharge-sweep: the 2 rows rev 10 adds (getleadsio priced) are left out, so the 1002 earlier rows are compared as before
+    const rows = servicesOf(live()).filter((x) => !NEW_SERVICES.includes(x.key) && !REV10_NEW_ROWS.includes(x.key)).map((x) => [x.sector, x.platform, x.v]);
     expect(rows.length).toBe(1002);
     // D-0404 (no minimum): the digest of the 1002 rows as the no-minimum branch produced them before #762 (feec5fe9); main's 03f885cd… had the 200 minimum on provider-free rows
     // DT-20261204-no-minimum-2 (D-0437): the 6 listed rows now show their reviewed tariff (YouTube search/channel 5.5→5, YouTube+TikTok comments →0.275, FB comments 8.25→1.034, FB posts 7.425→3.4485); every other row is byte-identical
@@ -114,8 +119,9 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // one with that price field. The control digest beside it leaves the price fields out and is the SAME on 17053e03 (Part A) and on this change: names, explanations, groups, slugs, core flags and order of all 1014 rows are byte-identical.
     // DT-20261216-treg-repricing (rev 6): 26 rows change `pagePrice` only, each from one of the 44 repriced crawl4ai ids (was 8209eb7e…); the control digest below stays f57aaf3d…
     // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold one of the 48 revision-7 ids change `pagePrice` (was 86428dc4…); the control digest below stays f57aaf3d…
-    expect(sha(JSON.stringify(rows))).toBe("e6f925f8bc57ac4b93be4afd238eaa71038528a975675c9de6ace2372003b75c");
-    const noPrice = servicesOf(live()).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
+    // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 19 rows move `pagePrice` only, each holding a rev-10 id (checked row by row against main bb6f1e7a; was e6f925f8…); the control digest below stays f57aaf3d…
+    expect(sha(JSON.stringify(rows))).toBe("43bb8b889bf30f0f8bbef1521625906f2a5d7af9b1da7eb71d5036c5c69e3682");
+    const noPrice = servicesOf(live()).filter((x) => !REV10_NEW_ROWS.includes(x.key)).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
     expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("f57aaf3d98eae7e5c8d53a1efea2fe0792f183225241f458e840f7214f9edd8c");
   });
 

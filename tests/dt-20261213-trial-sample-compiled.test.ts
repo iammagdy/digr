@@ -25,6 +25,7 @@ import { createMemoryDb } from "./helpers/memoryDb";
 
 const FIXTURE_PATH = "tests/fixtures/trial-compiled-x-500.json";
 const GOLDEN_PATH = "tests/fixtures/trial-compiled-x-500.golden.json";
+// DT-20261219-treg-undercharge-sweep (rev 10): the golden's one change is the revision stamp `pricedUnder` 9 -> 10 (the X tools in this plan are not rev-10 ids; every price field is byte-identical)
 // DT-20261216-treg-repricing (rev 6): the golden's one change is the revision stamp `pricedUnder` 5 -> 6 (the X tools in this plan were not repriced; every price field is byte-identical)
 const STORED = JSON.parse(readFileSync(FIXTURE_PATH, "utf8")) as PricedPlan;
 const fresh = (): PricedPlan => structuredClone(STORED);

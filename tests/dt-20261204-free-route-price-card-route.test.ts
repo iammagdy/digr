@@ -4,6 +4,7 @@ import { createMemoryDb, type MemoryDb } from "./helpers/memoryDb";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import * as planner from "../agent/src/llmPlanner/planner";
 import { customerPlanView, type PricedPlan } from "../src/lib/agentMission/plan";
+import { freeRoutePair, sampleParams } from "./helpers/freeRoutePair";
 
 /**
  * DT-20261204-free-route-price C2: the card's price for a paid sources choice comes from the route `preview_paid_sources` (the plan's own dry run, owner scoped, nothing stored); only the numbers the card shows leave it, and the
@@ -25,15 +26,15 @@ const catalog = loadTregCatalog();
 const ME = "u-1";
 const ID = "msn_frpcard01";
 
+// DT-20261219-treg-undercharge-sweep: revision 10 prices tinyfish's web news search (TREG bills it, D-0651); the free / paid pair is now chosen from the catalog's data (tests/helpers/freeRoutePair.ts)
+const PAIR = freeRoutePair(catalog);
 function splitPlan(): PricedPlan {
-  const ep = (id: string) => catalog.byId.get(id)!;
-  const params = { q: "ذكاء اصطناعي" };
-  const opt = (e: any) => ({ endpoint: e, params, cursor: null, parent: null, more: [], notCarried: [] });
+  const opt = (e: any) => ({ endpoint: e, params: sampleParams(e, "ذكاء اصطناعي"), cursor: null, parent: null, more: [], notCarried: [] });
   const b: any = {
-    step: { key: "items", title_ar: "العناصر", platform: ep("tinyfish.web.search.news").platform, capability: ep("tinyfish.web.search.news").capability, parent: null, deliver: true, count: { total: 2, per_parent: null, all: false } },
-    option: opt(ep("tinyfish.web.search.news")), mapCode: "return []", columns: [{ key: "id", title_ar: "المعرّف" }], carryKeys: [], sampleRows: [{ id: "1" }], rowsPerPage: 10, callIds: ["call_0001"], hasMore: true,
-    sample: { rowsPerPage: 10, chargedUsd: 0, checkedParams: params },
-    alternates: [{ option: opt(ep("exa.web.search.news")), mapCode: "return []", rowsPerPage: 10, sample: { rowsPerPage: 10, chargedUsd: 0.0009, checkedParams: params } }],
+    step: { key: "items", title_ar: "العناصر", platform: PAIR.free.platform, capability: PAIR.free.capability, parent: null, deliver: true, count: { total: 2, per_parent: null, all: false } },
+    option: opt(PAIR.free), mapCode: "return []", columns: [{ key: "id", title_ar: "المعرّف" }], carryKeys: [], sampleRows: [{ id: "1" }], rowsPerPage: 10, callIds: ["call_0001"], hasMore: true,
+    sample: { rowsPerPage: 10, chargedUsd: 0, checkedParams: opt(PAIR.free).params },
+    alternates: [{ option: opt(PAIR.paid), mapCode: "return []", rowsPerPage: 10, sample: { rowsPerPage: 10, chargedUsd: 0.0009, checkedParams: opt(PAIR.paid).params } }],
   };
   return planner.assemblePlan({ understanding_ar: "طلب", assumptions_ar: [], steps: [b.step] } as any, [b], [], undefined, [], undefined, catalog);
 }

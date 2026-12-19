@@ -1,0 +1,1743 @@
+{
+  "revision": 9,
+  "entries": [
+    {
+      "id": "apify.linkedin.search.jobs",
+      "was": {
+        "unit": "result",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.001,
+        "bill": {
+          "call_fee_usd": 0.001
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "apify.tiktok-shop.search.products",
+      "was": {
+        "unit": "result",
+        "usd": 0.008
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.008,
+        "bill": {
+          "call_fee_usd": 0.004
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "apify.weibo.post.comments",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "call_fee_usd": 0.00005
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "apify.weibo.post.detail",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "call_fee_usd": 0.00005
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "apify.weibo.search.posts",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "call_fee_usd": 0.00005
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "apify.weibo.trending.hot_search",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "call_fee_usd": 0.00005
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "apify.weibo.user.posts",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "call_fee_usd": 0.00005
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "apify.weibo.user.profile",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "call_fee_usd": 0.00005
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "blitzapi.companies.enrich",
+      "was": {
+        "unit": "record",
+        "usd": 0.000495
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.001
+      },
+      "since": "2026-11-20"
+    },
+    {
+      "id": "blitzapi.companies.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.000495
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.001
+      },
+      "since": "2026-11-20"
+    },
+    {
+      "id": "blitzapi.companies.tam-by-jobs",
+      "was": {
+        "unit": "record",
+        "usd": 0.000495
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.001
+      },
+      "since": "2026-11-20"
+    },
+    {
+      "id": "blitzapi.companies.tam-by-people",
+      "was": {
+        "unit": "record",
+        "usd": 0.000495
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.001
+      },
+      "since": "2026-11-20"
+    },
+    {
+      "id": "blitzapi.jobs.company",
+      "was": {
+        "unit": "record",
+        "usd": 0.000495
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.001,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "blitzapi.jobs.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.000495
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.001,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "brightdata.web.scrape.job.results",
+      "was": {
+        "unit": "record",
+        "usd": 0.0015
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.0015,
+        "bill": {
+          "rows": {
+            "path": "batch_size",
+            "default": 10,
+            "max": 10000,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "companyenrich.companies.enrich.bulk.start",
+      "was": {
+        "unit": "record",
+        "usd": 0.0098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.enrich.bulk.status",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.0098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.async.start",
+      "was": {
+        "unit": "record",
+        "usd": 0.0098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.async.status",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.count",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.preview",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.search.scroll",
+      "was": {
+        "unit": "record",
+        "usd": 0.0098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.similar",
+      "was": {
+        "unit": "record",
+        "usd": 0.049
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.similar.count",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.companies.similar.scroll",
+      "was": {
+        "unit": "record",
+        "usd": 0.049
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.email.bulk.start",
+      "was": {
+        "unit": "record",
+        "usd": 0.098
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.email.bulk.status",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.0196
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.search.async.start",
+      "was": {
+        "unit": "record",
+        "usd": 0.0196
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.search.async.status",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "companyenrich.people.search.scroll",
+      "was": {
+        "unit": "record",
+        "usd": 0.0196
+      },
+      "withdrawn": true,
+      "since": "2026-12-03"
+    },
+    {
+      "id": "crawl4ai.airbnb.listing.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00124
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.amazon.product.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00135
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00146
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.booking.hotel.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.crunchbase.company.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00064
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.etsy.search.products",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.github.repo.files",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.github.repo.issues",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.glassdoor.search.jobs",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.google.serp.maps",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00028
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.google.serp.organic",
+      "was": {
+        "unit": "page",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.00048
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.hackernews.search.stories",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.hackernews.stories.front",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.instagram.user.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00094
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.linkedin.company.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.linkedin.user.posts",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.linkedin.user.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.medium.posts.list",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.packages.package.info",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.producthunt.launches.today",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.producthunt.launches.today_detailed",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.producthunt.product.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.remoteok.search.jobs",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.shopify.store.products",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00079
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.stackoverflow.search.questions",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.steam.app.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.substack.publication.posts",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.tiktok.user.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.00035
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00095
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.tiktok.user.videos",
+      "was": {
+        "unit": "call",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00087
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.tiktok.video.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00081
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.walmart.seller.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.weather.forecast.daily",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.web.extract.batch",
+      "was": {
+        "unit": "call",
+        "usd": 0.00375
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0095,
+        "hold_usd": 0.0925
+      },
+      "since": "2026-12-18"
+    },
+    {
+      "id": "crawl4ai.web.extract.structured",
+      "was": {
+        "unit": "call",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.01,
+        "hold_usd": 0.05
+      },
+      "since": "2026-12-18"
+    },
+    {
+      "id": "crawl4ai.web.map",
+      "was": {
+        "unit": "page",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.00095
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.web.scrape",
+      "was": {
+        "unit": "page",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.00038
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.web.search",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00089
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.web.search.rich",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00089
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.weworkremotely.search.jobs",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00074
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.wikipedia.article.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.wikipedia.search.articles",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.youtube.channel.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00094
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.youtube.search.videos",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00095
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.youtube.video.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.0009
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00099
+      },
+      "since": "2026-12-16"
+    },
+    {
+      "id": "dataforseo.x.dataforseo-labs-google-historical-rank-overview-live",
+      "was": {
+        "unit": "call",
+        "usd": 0.1236
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.15
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "diffbot.companies.enrich",
+      "was": {
+        "unit": "page",
+        "usd": 0.0299
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.0299,
+        "bill": {
+          "rows": {
+            "path": "size",
+            "default": 1,
+            "max": 1,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "diffbot.companies.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.0299
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.0299,
+        "bill": {
+          "rows": {
+            "path": "size",
+            "default": 10,
+            "max": 100,
+            "send": true
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-19",
+      "sinceRev": 9
+    },
+    {
+      "id": "diffbot.people.enrich",
+      "was": {
+        "unit": "page",
+        "usd": 0.0299
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.0299,
+        "bill": {
+          "rows": {
+            "path": "size",
+            "default": 1,
+            "max": 1,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "diffbot.people.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.0299
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.0299,
+        "bill": {
+          "rows": {
+            "path": "size",
+            "default": 10,
+            "max": 100,
+            "send": true
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-19",
+      "sinceRev": 9
+    },
+    {
+      "id": "hunter.companies.emails",
+      "was": {
+        "unit": "record",
+        "usd": 0.00245
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.00245,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          },
+          "block": 10
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "icypeas.companies.search",
+      "was": {
+        "unit": "result",
+        "usd": 0.00038
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.00038,
+        "bill": {
+          "rows": {
+            "path": "pagination.size",
+            "default": 100,
+            "max": 200
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 8
+    },
+    {
+      "id": "icypeas.people.search",
+      "was": {
+        "unit": "result",
+        "usd": 0.00038
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.00038,
+        "bill": {
+          "rows": {
+            "path": "pagination.size",
+            "default": 100,
+            "max": 200
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 8
+    },
+    {
+      "id": "leadsforge.people.email.find.bulk",
+      "was": {
+        "unit": "row",
+        "usd": 0.0245
+      },
+      "now": {
+        "unit": "row",
+        "usd": 0.0245,
+        "bill": {
+          "rows": {
+            "path": "people",
+            "default": null,
+            "max": 500,
+            "count": "items"
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "leadsforge.people.identity.resolve.bulk",
+      "was": {
+        "unit": "row",
+        "usd": 0.0245
+      },
+      "now": {
+        "unit": "row",
+        "usd": 0.0245,
+        "bill": {
+          "rows": {
+            "path": "people",
+            "default": null,
+            "max": 500,
+            "count": "items"
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "leadsforge.people.phone.find.bulk",
+      "was": {
+        "unit": "row",
+        "usd": 0.245
+      },
+      "now": {
+        "unit": "row",
+        "usd": 0.245,
+        "bill": {
+          "rows": {
+            "path": "people",
+            "default": null,
+            "max": 500,
+            "count": "items"
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 8
+    },
+    {
+      "id": "lusha.companies.search",
+      "was": {
+        "unit": "result",
+        "usd": 0.004992
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.004992,
+        "bill": {
+          "rows": {
+            "path": "pagination.size",
+            "default": 25,
+            "max": 100
+          },
+          "block": 25
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "lusha.people.search",
+      "was": {
+        "unit": "result",
+        "usd": 0.004992
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.004992,
+        "bill": {
+          "rows": {
+            "path": "pagination.size",
+            "default": 25,
+            "max": 100
+          },
+          "block": 25
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "moz.web.anchors.list",
+      "was": {
+        "unit": "quota_row",
+        "usd": 0.006667
+      },
+      "now": {
+        "unit": "quota_row",
+        "usd": 0.006667,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "moz.web.backlinks.intersect",
+      "was": {
+        "unit": "quota_row",
+        "usd": 0.033335
+      },
+      "now": {
+        "unit": "quota_row",
+        "usd": 0.033335,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "moz.web.backlinks.list",
+      "was": {
+        "unit": "quota_row",
+        "usd": 0.006667
+      },
+      "now": {
+        "unit": "quota_row",
+        "usd": 0.006667,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "moz.web.global.top_domains",
+      "was": {
+        "unit": "quota_row",
+        "usd": 0.006667
+      },
+      "now": {
+        "unit": "quota_row",
+        "usd": 0.006667,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "moz.web.global.top_pages",
+      "was": {
+        "unit": "quota_row",
+        "usd": 0.006667
+      },
+      "now": {
+        "unit": "quota_row",
+        "usd": 0.006667,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "moz.web.linking_domains.list",
+      "was": {
+        "unit": "quota_row",
+        "usd": 0.006667
+      },
+      "now": {
+        "unit": "quota_row",
+        "usd": 0.006667,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "moz.web.site.top_pages",
+      "was": {
+        "unit": "quota_row",
+        "usd": 0.006667
+      },
+      "now": {
+        "unit": "quota_row",
+        "usd": 0.006667,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "openmart.businesses.search",
+      "was": {
+        "unit": "record",
+        "usd": 0.00894
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.00894,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 25,
+            "send": true
+          },
+          "block": 10
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "openmart.companies.enrich",
+      "was": {
+        "unit": "record",
+        "usd": 0.00894
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.00894,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 25,
+            "send": true
+          },
+          "block": 10
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "openrouter.ai-judge.decide",
+      "was": {
+        "unit": "call",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0005,
+        "hold_usd": 0.0111
+      },
+      "since": "2026-12-18"
+    },
+    {
+      "id": "predictleads.companies.discover",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.companies.similar",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 50,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.financing.discover",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.jobs.discover",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.news.discover",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.portfolio_companies",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.products.discover",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.startup_platform_posts",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.technologies.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.12
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.technologies.list",
+      "was": {
+        "unit": "record",
+        "usd": 0.12
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.12,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "predictleads.technologies.users",
+      "was": {
+        "unit": "record",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.04,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "serpstat.google.domain.competitors",
+      "was": {
+        "unit": "result",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.0005,
+        "bill": {
+          "rows": {
+            "path": "params.size",
+            "default": 10,
+            "max": 500,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "serpstat.google.serp.organic",
+      "was": {
+        "unit": "row",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "row",
+        "usd": 0.0005,
+        "bill": {
+          "rows": {
+            "path": "params.filters.top_size",
+            "default": 10,
+            "max": 100,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "serpstat.web.anchors.list",
+      "was": {
+        "unit": "row",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "row",
+        "usd": 0.0005,
+        "bill": {
+          "rows": {
+            "path": "params.size",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "serpstat.web.backlinks.list",
+      "was": {
+        "unit": "row",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "row",
+        "usd": 0.0005,
+        "bill": {
+          "rows": {
+            "path": "params.size",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "serpstat.web.site.top_pages",
+      "was": {
+        "unit": "page",
+        "usd": 0.0005
+      },
+      "now": {
+        "unit": "row",
+        "usd": 0.0005,
+        "bill": {
+          "rows": {
+            "path": "params.size",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "tavily.web.map",
+      "was": {
+        "unit": "page",
+        "usd": 0.0016
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.0016,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 20,
+            "send": true
+          }
+        }
+      },
+      "since": "2026-12-18",
+      "sinceRev": 7
+    },
+    {
+      "id": "tikhub.x.douyin-web-fetch-user-collects-videos",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-14"
+    }
+  ]
+}

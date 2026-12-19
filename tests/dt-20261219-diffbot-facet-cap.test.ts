@@ -34,6 +34,7 @@ import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { fakeRecorder, NOT_ADMIN, tregResult, USER_ID } from "./helpers/agentHarness";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { createMemoryDb } from "./helpers/memoryDb";
+import { rev9Catalog, REV9_SYNC_FILE } from "./helpers/rev9Catalog";
 
 /**
  * DT-20261219-diffbot-facet-cap (Tier A, revision 9): a facet query is billed at 4x the record price (0.1196 USD instead of 0.0299), a rate our bill does not price.
@@ -124,8 +125,9 @@ async function stageCall(id: string, query: string, pageRows: number, moneyUsd: 
 
 describe("R the data: revision 9, two entries declare `request_cap_x: 1.2`, nothing else moved", () => {
   it("the 2 diffbot search entries carry the cap on sealed rows; unit, price and rows unchanged", () => {
-    expect(SYNC.revision).toBe(9);
-    const capped = SYNC.entries.filter((e) => e.now?.bill?.request_cap_x !== undefined);
+    // DT-20261219-treg-undercharge-sweep: the file is at revision 10 now and 735 more entries declare a cap (tests/dt-20261219-treg-undercharge-sweep.test.ts); the 2 diffbot entries are the ones at sinceRev 9
+    expect(SYNC.revision).toBe(10);
+    const capped = SYNC.entries.filter((e) => e.now?.bill?.request_cap_x !== undefined && e.sinceRev === 9);
     expect(capped.map((e) => e.id).sort()).toEqual(IDS);
     for (const e of capped) {
       expect(e.now).toEqual({ unit: "record", usd: 0.0299, bill: { rows: { path: "size", default: 10, max: 100, send: true }, request_cap_x: 1.2 } });
@@ -253,7 +255,10 @@ describe("[A1] the stage matrix: the rows sent are priced and capped (never the 
     await oneCall({} as any, step, params, stageInput(budget), { call: async (o) => { seen.push(o); return tregResult([], 0.0095); } }, "");
     expect(seen[0]).toEqual({ endpointId: ICY, method: ep(ICY).method, params, userId: USER_ID, jobId: "job1", stepId: "step_0", page: 1, timeoutMs: 12_000, endpointScope: ep(ICY).scope, callBudget: budget, callEstimateUsd: icyEstimate, headerFromBudget: true });
     expect(seen[0].params).toBe(params);
-    for (const e of catalog.endpoints) if (!IDS.includes(e.id)) expect(cappedCallOf(e.id, { size: 10 }), e.id).toBeNull();
+    // DT-20261219-treg-undercharge-sweep: every id whose entry declares a cap is capped on the stage path now; every other id still gets main's options
+    const capIds = new Set(SYNC.entries.filter((e) => e.now?.bill?.request_cap_x !== undefined).map((e) => e.id as string));
+    expect(capIds.has(ICY)).toBe(false);
+    for (const e of catalog.endpoints) expect(cappedCallOf(e.id, { size: 10 }) !== null, e.id).toBe(capIds.has(e.id));
   });
   it.each(IDS)("S5 low money %s: pageRows 50, money 1 → a budget stop, 0 requests, nothing spent (the deliberate change of §2.1)", async (id) => {
     const t = fakeTransport();
@@ -283,7 +288,7 @@ describe("M5/M6 cards", () => {
       expect(calls, String(rev)).toEqual([]);
       expect(ledger.map((row) => row.type), String(rev)).toEqual(["topup"]);
       const again = repriceStoredPlan(old);
-      expect(again.pricedUnder).toBe(9);
+      expect(again.pricedUnder).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10
       expect([again.unitPricePoints, again.maxChargePoints, again.reservePoints]).toEqual([old.price.unitPricePoints, old.price.maxChargePoints, old.price.reservePoints]);
     }
     expect(planNeedsRequote(card(id, 9), catalog)).toBe(false);
@@ -321,10 +326,12 @@ describe("M7 the validator", () => {
     for (let i = 100; i <= 300; i++) { expect(check(withEntry((e) => { e.now.bill.request_cap_x = i / 100; })), String(i / 100)).not.toThrow(); valid++; }
     expect(valid).toBe(201);
   });
-  it("refuses a cap without sealed rows: no rows, rows.send false, or a list count", () => {
-    expect(check(withEntry((e) => { e.now.bill = { request_cap_x: 1.2 }; }))).toThrow(`invalid bill request cap for ${CO}`);
+  // DT-20261219-treg-undercharge-sweep C1: a cap with no rows is allowed now (the call's estimate reads the gateway's default page of 10 rows); rows that are neither sent nor counted are still refused
+  it("refuses a cap on rows that are neither sealed nor counted (rows.send absent); accepts a cap with no rows or on a counted list", () => {
+    expect(check(withEntry((e) => { e.now.bill = { request_cap_x: 1.2 }; }))).not.toThrow();
     expect(check(withEntry((e) => { delete e.now.bill.rows.send; }))).toThrow(`invalid bill request cap for ${CO}`);
-    expect(check(withEntry((e) => { e.now.bill.rows = { path: "size", default: null, max: 100, count: "items" }; }))).toThrow(/invalid price sync/);
+    expect(check(withEntry((e) => { e.now.bill.rows = { path: "size", default: null, max: 100, count: "items" }; }))).not.toThrow();
+    expect(check(withEntry((e) => { e.now.bill.rows = { path: "size", default: 10, max: 100, count: "items" }; }))).toThrow(/invalid price sync/);
   });
 });
 
@@ -363,33 +370,36 @@ describe("[A1] the breaker: a price-cap 402 is not a source failure", () => {
   });
 });
 
-/** origin/main's price-sync bytes, rebuilt from the new file (the cap removed, the stamp back to revision 7 / file revision 8) and proved by its sha256. */
-const OLD_TEXT = NEW_TEXT
+/** DT-20261219-treg-undercharge-sweep: these counter-cases compare main before this change (revision 8) with main after it (revision 9, tests/fixtures/treg-price-sync-rev9.json); revision 10 is tested in tests/dt-20261219-treg-undercharge-sweep.test.ts. */
+const REV9_TEXT = readFileSync(REV9_SYNC_FILE, "utf8");
+const REV9 = rev9Catalog();
+/** origin/main's price-sync bytes, rebuilt from the revision-9 file (the cap removed, the stamp back to revision 7 / file revision 8) and proved by its sha256. */
+const OLD_TEXT = REV9_TEXT
   .replaceAll(`          },\n          "request_cap_x": 1.2\n        }`, `          }\n        }`)
   .replaceAll(`"since": "2026-12-19",\n      "sinceRev": 9`, `"since": "2026-12-18",\n      "sinceRev": 7`)
   .replace(`"revision": 9,`, `"revision": 8,`);
-const oldCatalog = (): TregCatalog => { const dir = mkdtempSync(path.join(tmpdir(), "facet-cap-")); writeFileSync(path.join(dir, "price_sync.json"), OLD_TEXT); return loadTregCatalog({ syncFile: path.join(dir, "price_sync.json") }); };
+const oldCatalog = (): TregCatalog => rev9Catalog(OLD_TEXT);
 const syncedOf = (text: string): SyncedPriceSince[] => (JSON.parse(text).entries as Array<{ id: string; sinceRev?: number; was: { usd: number | null } }>).filter((e) => typeof e.sinceRev === "number").map((e) => ({ id: e.id, sinceRev: e.sinceRev!, wasUsd: e.was.usd }));
 
 describe("counter-cases: nothing else moves", () => {
   const OLD = oldCatalog();
   it("C1 the old bytes are origin/main's; every other id has the same cost, estimate and declared cap and no bill cap; priceChangedSince moves only the 2 ids (to 9)", () => {
     expect(sha(OLD_TEXT)).toBe("159d323b0aca01bdc004801c0ce9849b2ce4cacc707d8b7a51e1256a34cbd3fa");
-    expect(OLD.endpoints.length).toBe(catalog.endpoints.length);
+    expect(OLD.endpoints.length).toBe(REV9.endpoints.length);
     let others = 0;
-    for (const e of catalog.endpoints) {
+    for (const e of REV9.endpoints) {
       const was = OLD.byId.get(e.id)!;
       if (IDS.includes(e.id)) { expect(billRequestCapUsd(was, 0.299)).toBeNull(); expect(billRequestCapUsd(e, 0.299)).toBe(0.3588); continue; }
       others++;
       expect(e.cost, e.id).toEqual(was.cost);
       expect(billRequestCapUsd(e, 1), e.id).toBeNull();
       expect(declaredRequestCapUsd(e), e.id).toBe(declaredRequestCapUsd(was));
-      const uc = unitCost(e, catalog); const ucWas = unitCost(was, OLD);
+      const uc = unitCost(e, REV9); const ucWas = unitCost(was, OLD);
       expect(uc, e.id).toEqual(ucWas);
       if (uc && ucWas) expect(callEstimateUsd(uc), e.id).toBe(callEstimateUsd(ucWas));
     }
-    expect(others).toBe(catalog.endpoints.length - 2);
-    const now = priceChangedSince(catalog);
+    expect(others).toBe(REV9.endpoints.length - 2);
+    const now = priceChangedSince(REV9, DECLARED_PRICE_CORRECTIONS, syncedOf(REV9_TEXT));
     const was = priceChangedSince(OLD, DECLARED_PRICE_CORRECTIONS, syncedOf(OLD_TEXT));
     const moved = [...new Set([...now.keys(), ...was.keys()])].filter((id) => now.get(id) !== was.get(id)).sort();
     expect(moved).toEqual(IDS);
@@ -403,7 +413,7 @@ describe("counter-cases: nothing else moves", () => {
   });
   it("C3 the /services change list: 0 pagePrice rows change", () => {
     const rowsOf = (c: TregCatalog) => new Map(buildLiveServicesCatalog(c).sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((x) => [`${p.slug}|${x.nameAr}`, JSON.stringify(x.pagePrice ?? null)] as const))));
-    const before = rowsOf(OLD); const after = rowsOf(catalog);
+    const before = rowsOf(OLD); const after = rowsOf(REV9);
     expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
     const changed = [...after].filter(([k, v]) => before.get(k) !== v).map(([k]) => k);
     expect(changed).toEqual([]);
@@ -427,8 +437,9 @@ describe("counter-cases: nothing else moves", () => {
     expect(headerOf(r)).toBeGreaterThanOrEqual(0.5);
     expect(callMoney(50, 0.1, 4, { perRequestCapUsd: 0.12, holdUsd: 0.5 })!.perRequestUsd).toBeGreaterThanOrEqual(0.5);
   });
-  it("C9 adminLookup never offers an id that declares a request cap (it passes a unit price as the estimate)", () => {
-    for (const kind of ["phone", "email", "social_url"] as LookupKind[]) for (const c of lookupCandidates(kind, catalog)) expect(ep(c.id).cost?.bill?.request_cap_x, c.id).toBeUndefined();
+  // DT-20261219-treg-undercharge-sweep C6: adminLookup now sends a capped id's header from the call bound, so capped ids may be offered at revision 10 (tested in tests/dt-20261219-treg-undercharge-sweep.test.ts); on main's revision 9 the rule held
+  it("C9 adminLookup never offered an id that declares a request cap at revision 9 (it passed a unit price as the estimate)", () => {
+    for (const kind of ["phone", "email", "social_url"] as LookupKind[]) for (const c of lookupCandidates(kind, REV9)) expect(REV9.byId.get(c.id)!.cost?.bill?.request_cap_x, c.id).toBeUndefined();
   });
 });
 

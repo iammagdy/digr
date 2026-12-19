@@ -1,0 +1,10249 @@
+{
+"candidates": {
+"anyapi.facebook.ad_details": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.ad_details_full": {
+"cells": [
+[
+"absent",
+0.00462,
+0.00462
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.ad_transcript": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.ads_search": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.comment_replies": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.company_ads": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.event_details": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.events": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.events_search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.followers": {
+"cells": [
+[
+"absent",
+0.12,
+0.12
+],
+[
+"10",
+0.12,
+0.12
+],
+[
+"50",
+0.12,
+0.12
+],
+[
+"100",
+0.12,
+0.12
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.group.posts": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.marketplace": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.marketplace_item": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.marketplace_location_search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.page_contact": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.photos": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.post.detail": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.post_comments": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.post_transcript": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.profile": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.profile_events": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.profile_reels": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.search_companies": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.search_pages": {
+"cells": [
+[
+"absent",
+0.1221,
+0.1221
+],
+[
+"10",
+0.1221,
+0.1221
+],
+[
+"50",
+0.1221,
+0.1221
+],
+[
+"100",
+0.1221,
+0.1221
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.search_posts": {
+"cells": [
+[
+"absent",
+0.06606,
+0.06606
+],
+[
+"10",
+0.06606,
+0.06606
+],
+[
+"50",
+0.06606,
+0.06606
+],
+[
+"100",
+0.06606,
+0.06606
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.facebook.user.posts": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.ai_mode": {
+"cells": [
+[
+"absent",
+0.0007,
+0.0007
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.images": {
+"cells": [
+[
+"absent",
+0.00198,
+0.00198
+],
+[
+"10",
+0.00198,
+0.00198
+],
+[
+"50",
+0.00198,
+0.00198
+],
+[
+"100",
+0.00198,
+0.00198
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.keywords.ideas": {
+"cells": [
+[
+"absent",
+0.00099,
+0.00099
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.lens": {
+"cells": [
+[
+"absent",
+0.00297,
+0.00297
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.maps.reviews": {
+"cells": [
+[
+"absent",
+0.0035,
+0.0035
+],
+[
+"10",
+0.0035,
+0.0035
+],
+[
+"50",
+0.0035,
+0.0035
+],
+[
+"100",
+0.0035,
+0.0035
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.patents": {
+"cells": [
+[
+"absent",
+0.00099,
+0.00099
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.scholar": {
+"cells": [
+[
+"absent",
+0.00099,
+0.00099
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.search_100": {
+"cells": [
+[
+"absent",
+0.0018,
+0.0018
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.serp.ai_overview": {
+"cells": [
+[
+"absent",
+0.0018,
+0.0018
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.serp.maps": {
+"cells": [
+[
+"absent",
+0.00175,
+0.00175
+],
+[
+"10",
+0.00175,
+0.00175
+],
+[
+"50",
+0.00175,
+0.00175
+],
+[
+"100",
+0.00175,
+0.00175
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.serp.maps.place": {
+"cells": [
+[
+"absent",
+0.00175,
+0.00175
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.serp.news": {
+"cells": [
+[
+"absent",
+0.00099,
+0.00099
+],
+[
+"10",
+0.00099,
+0.00099
+],
+[
+"50",
+0.00099,
+0.00099
+],
+[
+"100",
+0.00099,
+0.00099
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.serp.organic": {
+"cells": [
+[
+"absent",
+0.0009,
+0.0009
+],
+[
+"10",
+0.0009,
+0.0009
+],
+[
+"50",
+0.0009,
+0.0009
+],
+[
+"100",
+0.0009,
+0.0009
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google.videos": {
+"cells": [
+[
+"absent",
+0.00099,
+0.00099
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.google_shopping.search": {
+"cells": [
+[
+"absent",
+0.0638,
+0.0638
+],
+[
+"10",
+0.0638,
+0.0638
+],
+[
+"50",
+0.0638,
+0.0638
+],
+[
+"100",
+0.0638,
+0.0638
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.audio_reels": {
+"cells": [
+[
+"absent",
+0.0011,
+0.0011
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.basic_profile": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.comment_replies": {
+"cells": [
+[
+"absent",
+0.0011,
+0.0011
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.embed": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.hashtag.posts": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.hashtag_analytics": {
+"cells": [
+[
+"absent",
+0.00297,
+0.00297
+],
+[
+"10",
+0.00297,
+0.00297
+],
+[
+"50",
+0.00297,
+0.00297
+],
+[
+"100",
+0.00297,
+0.00297
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.hashtag_recent_posts": {
+"cells": [
+[
+"absent",
+0.0024,
+0.0024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.hashtag_top_posts": {
+"cells": [
+[
+"absent",
+0.0015,
+0.0015
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.highlight_detail": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.location_posts": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.media_transcript": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.post.comments": {
+"cells": [
+[
+"absent",
+0.00144,
+0.00144
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.post.detail": {
+"cells": [
+[
+"absent",
+0.0015,
+0.0015
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.post_likers": {
+"cells": [
+[
+"absent",
+0.0024,
+0.0024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.profile": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.profile_contact": {
+"cells": [
+[
+"absent",
+0.00721,
+0.00721
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.reel_transcript": {
+"cells": [
+[
+"absent",
+0.0308,
+0.0308
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.search": {
+"cells": [
+[
+"absent",
+0.0036,
+0.0036
+],
+[
+"10",
+0.0036,
+0.0036
+],
+[
+"50",
+0.0036,
+0.0036
+],
+[
+"100",
+0.0036,
+0.0036
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.search.reels": {
+"cells": [
+[
+"absent",
+0.0015,
+0.0015
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.search_locations": {
+"cells": [
+[
+"absent",
+0.0011,
+0.0011
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.search_profiles": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.similar_profiles": {
+"cells": [
+[
+"absent",
+0.00175,
+0.00175
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.stories_full": {
+"cells": [
+[
+"absent",
+0.0022,
+0.0022
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.stories_thin": {
+"cells": [
+[
+"absent",
+0.0015,
+0.0015
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.tagged_posts": {
+"cells": [
+[
+"absent",
+0.0024,
+0.0024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.trending_reels": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.user.posts": {
+"cells": [
+[
+"absent",
+0.0024,
+0.0024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.user.reels": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.user_highlights": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.instagram.user_reposts": {
+"cells": [
+[
+"absent",
+0.0011,
+0.0011
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.ad": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.ads": {
+"cells": [
+[
+"absent",
+0.01656,
+0.01656
+],
+[
+"10",
+0.01656,
+0.01656
+],
+[
+"50",
+0.01656,
+0.01656
+],
+[
+"100",
+0.01656,
+0.01656
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.ads_search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.article": {
+"cells": [
+[
+"absent",
+0.00569,
+0.00569
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.company": {
+"cells": [
+[
+"absent",
+0.00253,
+0.00253
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.company.people": {
+"cells": [
+[
+"absent",
+0.105,
+0.105
+],
+[
+"10",
+0.105,
+0.105
+],
+[
+"50",
+0.105,
+0.105
+],
+[
+"100",
+0.105,
+0.105
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.company_posts": {
+"cells": [
+[
+"absent",
+0.02046,
+0.02046
+],
+[
+"10",
+0.02046,
+0.02046
+],
+[
+"50",
+0.02046,
+0.02046
+],
+[
+"100",
+0.02046,
+0.02046
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.company_posts_thin": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.company_thin": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.email.work.find": {
+"cells": [
+[
+"absent",
+0.011,
+0.011
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.post": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.post_comments": {
+"cells": [
+[
+"absent",
+0.00685,
+0.00685
+],
+[
+"10",
+0.00685,
+0.00685
+],
+[
+"50",
+0.00685,
+0.00685
+],
+[
+"100",
+0.00685,
+0.00685
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.post_reactions": {
+"cells": [
+[
+"absent",
+0.0084,
+0.0084
+],
+[
+"10",
+0.0084,
+0.0084
+],
+[
+"50",
+0.0084,
+0.0084
+],
+[
+"100",
+0.0084,
+0.0084
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.post_transcript": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.profile_posts_full": {
+"cells": [
+[
+"absent",
+0.01951,
+0.01951
+],
+[
+"10",
+0.01951,
+0.01951
+],
+[
+"50",
+0.01951,
+0.01951
+],
+[
+"100",
+0.01951,
+0.01951
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.profile_posts_thin": {
+"cells": [
+[
+"absent",
+0.0274,
+0.0274
+],
+[
+"10",
+0.0274,
+0.0274
+],
+[
+"50",
+0.0274,
+0.0274
+],
+[
+"100",
+0.0274,
+0.0274
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.search.jobs": {
+"cells": [
+[
+"absent",
+0.0005,
+0.0005
+],
+[
+"10",
+0.0005,
+0.0005
+],
+[
+"50",
+0.0005,
+0.0005
+],
+[
+"100",
+0.0005,
+0.0005
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.search.jobs.full": {
+"cells": [
+[
+"absent",
+0.0286,
+0.0286
+],
+[
+"10",
+0.0286,
+0.0286
+],
+[
+"50",
+0.0286,
+0.0286
+],
+[
+"100",
+0.0286,
+0.0286
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.search.posts": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.search.posts.full": {
+"cells": [
+[
+"absent",
+0.0143,
+0.0143
+],
+[
+"10",
+0.0143,
+0.0143
+],
+[
+"50",
+0.0143,
+0.0143
+],
+[
+"100",
+0.0143,
+0.0143
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.search_companies": {
+"cells": [
+[
+"absent",
+0.041,
+0.041
+],
+[
+"10",
+0.041,
+0.041
+],
+[
+"50",
+0.041,
+0.041
+],
+[
+"100",
+0.041,
+0.041
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.search_profiles": {
+"cells": [
+[
+"absent",
+0.18,
+0.18
+],
+[
+"10",
+0.18,
+0.18
+],
+[
+"50",
+0.18,
+0.18
+],
+[
+"100",
+0.18,
+0.18
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.search_profiles_email": {
+"cells": [
+[
+"absent",
+0.305,
+0.305
+],
+[
+"10",
+0.305,
+0.305
+],
+[
+"50",
+0.305,
+0.305
+],
+[
+"100",
+0.305,
+0.305
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.search_profiles_thin": {
+"cells": [
+[
+"absent",
+0.036,
+0.036
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.user.profile": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.linkedin.user.profile.full": {
+"cells": [
+[
+"absent",
+0.0042,
+0.0042
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.maps.contacts": {
+"cells": [
+[
+"absent",
+0.0946,
+0.0946
+],
+[
+"10",
+0.0946,
+0.0946
+],
+[
+"50",
+0.0946,
+0.0946
+],
+[
+"100",
+0.0946,
+0.0946
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.post": {
+"cells": [
+[
+"absent",
+0.00215,
+0.00215
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.post_comments": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.post_transcript": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.profile": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.subreddit_details": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.subreddit_posts": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+],
+[
+"10",
+0.0012,
+0.0012
+],
+[
+"50",
+0.0012,
+0.0012
+],
+[
+"100",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.subreddit_search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.trending_posts": {
+"cells": [
+[
+"absent",
+0.0002,
+0.0002
+],
+[
+"10",
+0.0002,
+0.0002
+],
+[
+"50",
+0.0002,
+0.0002
+],
+[
+"100",
+0.0002,
+0.0002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.user_comments": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+],
+[
+"10",
+0.0012,
+0.0012
+],
+[
+"50",
+0.0012,
+0.0012
+],
+[
+"100",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.reddit.user_posts": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.ad_library_ad": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.ad_library_search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.ad_transparency_search": {
+"cells": [
+[
+"absent",
+0.0005,
+0.0005
+],
+[
+"10",
+0.0005,
+0.0005
+],
+[
+"50",
+0.0005,
+0.0005
+],
+[
+"100",
+0.0005,
+0.0005
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.audience_demographics": {
+"cells": [
+[
+"absent",
+0.018,
+0.018
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.comment_replies": {
+"cells": [
+[
+"absent",
+0.0009,
+0.0009
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.followers": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.following": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.hashtag_videos": {
+"cells": [
+[
+"absent",
+0.0036,
+0.0036
+],
+[
+"10",
+0.0036,
+0.0036
+],
+[
+"50",
+0.0036,
+0.0036
+],
+[
+"100",
+0.0036,
+0.0036
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.live": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.photos": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.profile_contact": {
+"cells": [
+[
+"absent",
+0.00116,
+0.00116
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.profile_region": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.search.general": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.search.users": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.search.videos": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.search_hashtag": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.song": {
+"cells": [
+[
+"absent",
+0.0009,
+0.0009
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.song_videos": {
+"cells": [
+[
+"absent",
+0.0009,
+0.0009
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.top_ads_search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+],
+[
+"10",
+0.0012,
+0.0012
+],
+[
+"50",
+0.0012,
+0.0012
+],
+[
+"100",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.trending_feed": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.trending_hashtags": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+],
+[
+"10",
+0.0012,
+0.0012
+],
+[
+"50",
+0.0012,
+0.0012
+],
+[
+"100",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.user.profile": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.user.videos": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.video": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.video.captions": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.video.comments": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.video_download": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok.video_transcript_full": {
+"cells": [
+[
+"absent",
+0.0176,
+0.0176
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok_shop.categories": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok_shop.creator": {
+"cells": [
+[
+"absent",
+0.0055,
+0.0055
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok_shop.product": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok_shop.product_reviews": {
+"cells": [
+[
+"absent",
+0.00095,
+0.00095
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok_shop.search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+],
+[
+"10",
+0.0012,
+0.0012
+],
+[
+"50",
+0.0012,
+0.0012
+],
+[
+"100",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok_shop.search_suggestions": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok_shop.shop_products": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.tiktok_shop.user_showcase": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.article": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.community": {
+"cells": [
+[
+"absent",
+0.0001,
+0.0001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.community_tweets": {
+"cells": [
+[
+"absent",
+0.00045,
+0.00045
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.followers": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+],
+[
+"10",
+0.00075,
+0.00075
+],
+[
+"50",
+0.00075,
+0.00075
+],
+[
+"100",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.following": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+],
+[
+"10",
+0.00075,
+0.00075
+],
+[
+"50",
+0.00075,
+0.00075
+],
+[
+"100",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.search_communities": {
+"cells": [
+[
+"absent",
+0.0011,
+0.0011
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.search_users": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.thread": {
+"cells": [
+[
+"absent",
+0.00375,
+0.00375
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.trends": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+],
+[
+"10",
+0.00075,
+0.00075
+],
+[
+"50",
+0.00075,
+0.00075
+],
+[
+"100",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.tweet": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.twitter.tweet_transcript": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.web.crawl": {
+"cells": [
+[
+"absent",
+0.0125,
+0.0045
+],
+[
+"10",
+0.0125,
+0.0045
+],
+[
+"50",
+0.0125,
+0.0045
+],
+[
+"100",
+0.0125,
+0.0045
+]
+],
+"flags": [
+"normal_above n=0.0045 P=0.00125",
+"reported_charge",
+"unit result->call"
+]
+},
+"anyapi.web.map": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+],
+[
+"10",
+0.001,
+0.001
+],
+[
+"50",
+0.001,
+0.001
+],
+[
+"100",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.web.scrape": {
+"cells": [
+[
+"absent",
+0.0009,
+0.0009
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.web.screenshot": {
+"cells": [
+[
+"absent",
+0.00174,
+0.00174
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.x.post.comments": {
+"cells": [
+[
+"absent",
+0.0005,
+0.0005
+],
+[
+"10",
+0.0005,
+0.0005
+],
+[
+"50",
+0.0005,
+0.0005
+],
+[
+"100",
+0.0005,
+0.0005
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.x.search.posts": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+],
+[
+"10",
+0.00075,
+0.00075
+],
+[
+"50",
+0.00075,
+0.00075
+],
+[
+"100",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.x.user.posts": {
+"cells": [
+[
+"absent",
+0.0005,
+0.0005
+],
+[
+"10",
+0.0005,
+0.0005
+],
+[
+"50",
+0.0005,
+0.0005
+],
+[
+"100",
+0.0005,
+0.0005
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.x.user.posts.timeline": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.x.user.profile": {
+"cells": [
+[
+"absent",
+0.00022,
+0.00022
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.channel": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.channel_community_posts": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.channel_contact": {
+"cells": [
+[
+"absent",
+0.0718,
+0.0718
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.channel_lives": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.channel_playlists": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.channel_shorts": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.channel_videos": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.comment_replies": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.community_post": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.playlist": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.search": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.search_hashtag": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.search_shorts": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.trending_shorts": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.video": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.video_comments": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.video_sponsors": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.video_transcript": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"anyapi.youtube.video_transcript_full": {
+"cells": [
+[
+"absent",
+0.00308,
+0.00308
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"blitzapi.companies.enrich": {
+"cells": [
+[
+"absent",
+0.01,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"blitzapi.jobs.company": {
+"cells": [
+[
+"absent",
+0.01,
+0.01
+],
+[
+"10",
+0.01,
+0.01
+],
+[
+"50",
+0.05,
+0.05
+],
+[
+"100",
+0.05,
+0.05
+],
+[
+"null",
+0.01,
+0.01
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"blitzapi.jobs.search": {
+"cells": [
+[
+"absent",
+0.01,
+0.01
+],
+[
+"10",
+0.01,
+0.01
+],
+[
+"50",
+0.05,
+0.05
+],
+[
+"100",
+0.05,
+0.05
+],
+[
+"null",
+0.01,
+0.01
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"blitzapi.people.waterfall-icp": {
+"cells": [
+[
+"absent",
+0.01,
+0.01
+],
+[
+"10",
+0.01,
+0.01
+],
+[
+"50",
+0.05,
+0.05
+],
+[
+"100",
+0.1,
+0.1
+],
+[
+"null",
+0.01,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"branddev.web.crawl": {
+"cells": [
+[
+"absent",
+0.02534,
+0.02534
+]
+],
+"flags": [
+"dear usd=0.02534 n=0.002534",
+"fallback",
+"usage",
+"table"
+]
+},
+"branddev.web.map": {
+"cells": [
+[
+"absent",
+0.002534,
+0.002534
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"branddev.web.scrape": {
+"cells": [
+[
+"absent",
+0.002534,
+0.002534
+]
+],
+"flags": [
+"reported_charge",
+"worst_case"
+]
+},
+"branddev.web.search": {
+"cells": [
+[
+"absent",
+0.002534,
+0.002534
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"contactout.people.email.verify": {
+"cells": [],
+"flags": [
+"ours_free_live_paid",
+"ours_no_price"
+]
+},
+"crawl4ai.ai-search.chatgpt.scrape": {
+"cells": [
+[
+"absent",
+0.0032,
+0.0032
+]
+],
+"flags": [
+"usage"
+]
+},
+"crawl4ai.tiktok-shop.product.detail": {
+"cells": [
+[
+"absent",
+0.0009,
+0.0009
+]
+],
+"flags": [
+"usage"
+]
+},
+"crawl4ai.web.crawl": {
+"cells": [
+[
+"absent",
+0.005,
+0.03838
+],
+[
+"10",
+0.005,
+0.00418
+],
+[
+"50",
+0.005,
+0.01938
+],
+[
+"100",
+0.005,
+0.03838
+],
+[
+"null",
+0.005,
+"400 null count"
+]
+],
+"flags": [
+"usage",
+"call_fee",
+"unit result->page",
+"reserve"
+]
+},
+"crawl4ai.web.extract.batch": {
+"cells": [
+[
+"absent",
+0.0095,
+0.0095
+]
+],
+"flags": [
+"fallback",
+"usage",
+"worst_case"
+]
+},
+"dataforseo.google.domain.ranked_keywords": {
+"cells": [
+[
+"absent",
+0.012,
+0.012
+],
+[
+"10",
+0.012,
+0.012
+],
+[
+"50",
+0.012,
+0.012
+],
+[
+"100",
+0.012,
+0.012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.google.keywords.ideas": {
+"cells": [
+[
+"absent",
+0.012,
+0.012
+],
+[
+"10",
+0.012,
+0.012
+],
+[
+"50",
+0.012,
+0.012
+],
+[
+"100",
+0.012,
+0.012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.google.keywords.volume": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.google.serp.organic": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.web.anchors.list": {
+"cells": [
+[
+"absent",
+0.024,
+0.024
+],
+[
+"10",
+0.024,
+0.024
+],
+[
+"50",
+0.024,
+0.024
+],
+[
+"100",
+0.024,
+0.024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.web.backlinks.competitors": {
+"cells": [
+[
+"absent",
+0.024,
+0.024
+],
+[
+"10",
+0.024,
+0.024
+],
+[
+"50",
+0.024,
+0.024
+],
+[
+"100",
+0.024,
+0.024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.web.backlinks.list": {
+"cells": [
+[
+"absent",
+0.024,
+0.024
+],
+[
+"10",
+0.024,
+0.024
+],
+[
+"50",
+0.024,
+0.024
+],
+[
+"100",
+0.024,
+0.024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.web.backlinks.summary": {
+"cells": [
+[
+"absent",
+0.024,
+0.024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.web.linking_domains.list": {
+"cells": [
+[
+"absent",
+0.024,
+0.024
+],
+[
+"10",
+0.024,
+0.024
+],
+[
+"50",
+0.024,
+0.024
+],
+[
+"100",
+0.024,
+0.024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.web.page.audit": {
+"cells": [
+[
+"absent",
+0.00015,
+0.00015
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"dataforseo.web.url.metrics": {
+"cells": [
+[
+"absent",
+0.024,
+0.024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-ai-keyword-data-keywords-search-volume-live": {
+"cells": [
+[
+"absent",
+0.0102,
+0.0102
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-chat-gpt-llm-responses-live": {
+"cells": [
+[
+"absent",
+0.029249,
+0.029249
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-chat-gpt-llm-scraper-live-advanced": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-claude-llm-responses-live": {
+"cells": [
+[
+"absent",
+0.0245,
+0.0245
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-gemini-llm-responses-live": {
+"cells": [
+[
+"absent",
+0.036256,
+0.036256
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-gemini-llm-scraper-live-advanced": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-historical-live": {
+"cells": [
+[
+"absent",
+0.101,
+0.101
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-multi-target-metrics-live": {
+"cells": [
+[
+"absent",
+0.104,
+0.104
+],
+[
+"10",
+0.104,
+0.104
+],
+[
+"50",
+0.104,
+0.104
+],
+[
+"100",
+0.104,
+0.104
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-search-mentions-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-target-metrics-lite-live": {
+"cells": [
+[
+"absent",
+0.101,
+0.101
+],
+[
+"10",
+0.101,
+0.101
+],
+[
+"50",
+0.101,
+0.101
+],
+[
+"100",
+0.101,
+0.101
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-target-metrics-live": {
+"cells": [
+[
+"absent",
+0.101,
+0.101
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-timeseries-delta-live": {
+"cells": [
+[
+"absent",
+0.105,
+0.105
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-timeseries-new-lost-live": {
+"cells": [
+[
+"absent",
+0.105,
+0.105
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-top-mentioned-brand-categories-lite-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-top-mentioned-brand-categories-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-top-mentioned-brands-lite-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-top-mentioned-brands-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-top-mentioned-domains-lite-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-top-mentioned-domains-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-top-mentioned-pages-lite-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-llm-mentions-top-mentioned-pages-live": {
+"cells": [
+[
+"absent",
+0.103,
+0.103
+],
+[
+"10",
+0.103,
+0.103
+],
+[
+"50",
+0.103,
+0.103
+],
+[
+"100",
+0.103,
+0.103
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.ai-optimization-perplexity-llm-responses-live": {
+"cells": [
+[
+"absent",
+0.005861,
+0.005861
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-apple-app-info-task-post": {
+"cells": [
+[
+"absent",
+0.0006,
+0.0006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-apple-app-list-task-post": {
+"cells": [
+[
+"absent",
+0.0024,
+0.0024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-apple-app-listings-search-live": {
+"cells": [
+[
+"absent",
+0.6,
+0.6
+],
+[
+"10",
+0.6,
+0.6
+],
+[
+"50",
+0.6,
+0.6
+],
+[
+"100",
+0.6,
+0.6
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-apple-app-reviews-task-post": {
+"cells": [
+[
+"absent",
+0.006,
+0.006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-apple-app-searches-task-post": {
+"cells": [
+[
+"absent",
+0.0024,
+0.0024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-google-app-info-task-post": {
+"cells": [
+[
+"absent",
+0.0006,
+0.0006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-google-app-list-task-post": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-google-app-listings-search-live": {
+"cells": [
+[
+"absent",
+0.11,
+0.11
+],
+[
+"10",
+0.11,
+0.11
+],
+[
+"50",
+0.11,
+0.11
+],
+[
+"100",
+0.11,
+0.11
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-google-app-reviews-task-post": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.app-data-google-app-searches-task-post": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-bulk-backlinks-live": {
+"cells": [
+[
+"absent",
+0.02436,
+0.02436
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-bulk-new-lost-backlinks-live": {
+"cells": [
+[
+"absent",
+0.0241,
+0.0241
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-bulk-new-lost-referring-domains-live": {
+"cells": [
+[
+"absent",
+0.0241,
+0.0241
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-bulk-pages-summary-live": {
+"cells": [
+[
+"absent",
+0.024072,
+0.024072
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-bulk-referring-domains-live": {
+"cells": [
+[
+"absent",
+0.02436,
+0.02436
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-bulk-spam-score-live": {
+"cells": [
+[
+"absent",
+0.02436,
+0.02436
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-domain-intersection-live": {
+"cells": [
+[
+"absent",
+0.02418,
+0.02418
+],
+[
+"10",
+0.02418,
+0.02418
+],
+[
+"50",
+0.02418,
+0.02418
+],
+[
+"100",
+0.02418,
+0.02418
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-domain-pages-live": {
+"cells": [
+[
+"absent",
+0.02418,
+0.02418
+],
+[
+"10",
+0.02418,
+0.02418
+],
+[
+"50",
+0.02418,
+0.02418
+],
+[
+"100",
+0.02418,
+0.02418
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-domain-pages-summary-live": {
+"cells": [
+[
+"absent",
+0.024144,
+0.024144
+],
+[
+"10",
+0.024144,
+0.024144
+],
+[
+"50",
+0.024144,
+0.024144
+],
+[
+"100",
+0.024144,
+0.024144
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-history-live": {
+"cells": [
+[
+"absent",
+0.024324,
+0.024324
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-page-intersection-live": {
+"cells": [
+[
+"absent",
+0.02418,
+0.02418
+],
+[
+"10",
+0.02418,
+0.02418
+],
+[
+"50",
+0.02418,
+0.02418
+],
+[
+"100",
+0.02418,
+0.02418
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-referring-networks-live": {
+"cells": [
+[
+"absent",
+0.02418,
+0.02418
+],
+[
+"10",
+0.02418,
+0.02418
+],
+[
+"50",
+0.02418,
+0.02418
+],
+[
+"100",
+0.02418,
+0.02418
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-timeseries-new-lost-summary-live": {
+"cells": [
+[
+"absent",
+0.024108,
+0.024108
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.backlinks-timeseries-summary-live": {
+"cells": [
+[
+"absent",
+0.024108,
+0.024108
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-business-listings-categories-aggregation-live": {
+"cells": [
+[
+"absent",
+0.01308,
+0.01308
+],
+[
+"10",
+0.01308,
+0.01308
+],
+[
+"50",
+0.01308,
+0.01308
+],
+[
+"100",
+0.01308,
+0.01308
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-business-listings-search-live": {
+"cells": [
+[
+"absent",
+0.01308,
+0.01308
+],
+[
+"10",
+0.01308,
+0.01308
+],
+[
+"50",
+0.01308,
+0.01308
+],
+[
+"100",
+0.01308,
+0.01308
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-google-extended-reviews-task-post": {
+"cells": [
+[
+"absent",
+0.0015,
+0.0015
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-google-hotel-info-live-advanced": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-google-hotel-searches-live": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-google-my-business-info-live": {
+"cells": [
+[
+"absent",
+0.0054,
+0.0054
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-google-my-business-updates-task-post": {
+"cells": [
+[
+"absent",
+0.00225,
+0.00225
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-google-questions-and-answers-live": {
+"cells": [
+[
+"absent",
+0.0054,
+0.0054
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-google-reviews-task-post": {
+"cells": [
+[
+"absent",
+0.00375,
+0.00375
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-social-media-pinterest-live": {
+"cells": [
+[
+"absent",
+0.00012,
+0.00012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-tripadvisor-reviews-task-post": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-tripadvisor-search-task-post": {
+"cells": [
+[
+"absent",
+0.00075,
+0.00075
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-trustpilot-reviews-task-post": {
+"cells": [
+[
+"absent",
+0.0015,
+0.0015
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.business-data-trustpilot-search-task-post": {
+"cells": [
+[
+"absent",
+0.0015,
+0.0015
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.content-analysis-category-trends-live": {
+"cells": [
+[
+"absent",
+0.024144,
+0.024144
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.content-analysis-phrase-trends-live": {
+"cells": [
+[
+"absent",
+0.024144,
+0.024144
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.content-analysis-rating-distribution-live": {
+"cells": [
+[
+"absent",
+0.024,
+0.024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.content-analysis-search-live": {
+"cells": [
+[
+"absent",
+0.024036,
+0.024036
+],
+[
+"10",
+0.024036,
+0.024036
+],
+[
+"50",
+0.024036,
+0.024036
+],
+[
+"100",
+0.024036,
+0.024036
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.content-analysis-sentiment-analysis-live": {
+"cells": [
+[
+"absent",
+0.024036,
+0.024036
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.content-analysis-summary-live": {
+"cells": [
+[
+"absent",
+0.024036,
+0.024036
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-amazon-bulk-search-volume-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-amazon-product-competitors-live": {
+"cells": [
+[
+"absent",
+0.01968,
+0.01968
+],
+[
+"10",
+0.01968,
+0.01968
+],
+[
+"50",
+0.01968,
+0.01968
+],
+[
+"100",
+0.01968,
+0.01968
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-amazon-product-keyword-intersections-live": {
+"cells": [
+[
+"absent",
+0.012,
+0.012
+],
+[
+"10",
+0.012,
+0.012
+],
+[
+"50",
+0.012,
+0.012
+],
+[
+"100",
+0.012,
+0.012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-amazon-product-rank-overview-live": {
+"cells": [
+[
+"absent",
+0.01224,
+0.01224
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-amazon-ranked-keywords-live": {
+"cells": [
+[
+"absent",
+0.01548,
+0.01548
+],
+[
+"10",
+0.01548,
+0.01548
+],
+[
+"50",
+0.01548,
+0.01548
+],
+[
+"100",
+0.01548,
+0.01548
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-amazon-related-keywords-live": {
+"cells": [
+[
+"absent",
+0.0126,
+0.0126
+],
+[
+"10",
+0.0126,
+0.0126
+],
+[
+"50",
+0.0126,
+0.0126
+],
+[
+"100",
+0.0126,
+0.0126
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-apple-app-competitors-live": {
+"cells": [
+[
+"absent",
+0.0132,
+0.0132
+],
+[
+"10",
+0.0132,
+0.0132
+],
+[
+"50",
+0.0132,
+0.0132
+],
+[
+"100",
+0.0132,
+0.0132
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-apple-app-intersection-live": {
+"cells": [
+[
+"absent",
+0.0132,
+0.0132
+],
+[
+"10",
+0.0132,
+0.0132
+],
+[
+"50",
+0.0132,
+0.0132
+],
+[
+"100",
+0.0132,
+0.0132
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-apple-bulk-app-metrics-live": {
+"cells": [
+[
+"absent",
+0.01224,
+0.01224
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-apple-keywords-for-app-live": {
+"cells": [
+[
+"absent",
+0.0132,
+0.0132
+],
+[
+"10",
+0.0132,
+0.0132
+],
+[
+"50",
+0.0132,
+0.0132
+],
+[
+"100",
+0.0132,
+0.0132
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-app-competitors-live": {
+"cells": [
+[
+"absent",
+0.0132,
+0.0132
+],
+[
+"10",
+0.0132,
+0.0132
+],
+[
+"50",
+0.0132,
+0.0132
+],
+[
+"100",
+0.0132,
+0.0132
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-app-intersection-live": {
+"cells": [
+[
+"absent",
+0.0132,
+0.0132
+],
+[
+"10",
+0.0132,
+0.0132
+],
+[
+"50",
+0.0132,
+0.0132
+],
+[
+"100",
+0.0132,
+0.0132
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-bulk-app-metrics-live": {
+"cells": [
+[
+"absent",
+0.01224,
+0.01224
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-bulk-keyword-difficulty-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-bulk-traffic-estimation-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-categories-for-domain-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-categories-for-keywords-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-competitors-domain-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-domain-intersection-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-domain-metrics-by-categories-live": {
+"cells": [
+[
+"absent",
+0.1236,
+0.1236
+],
+[
+"10",
+0.1236,
+0.1236
+],
+[
+"50",
+0.1236,
+0.1236
+],
+[
+"100",
+0.1236,
+0.1236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-domain-rank-overview-live": {
+"cells": [
+[
+"absent",
+0.01212,
+0.01212
+],
+[
+"10",
+0.01212,
+0.01212
+],
+[
+"50",
+0.01212,
+0.01212
+],
+[
+"100",
+0.01212,
+0.01212
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-historical-bulk-traffic-estimation-live": {
+"cells": [
+[
+"absent",
+0.1236,
+0.1236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-historical-keyword-data-live": {
+"cells": [
+[
+"absent",
+0.01212,
+0.01212
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-historical-rank-overview-live": {
+"cells": [
+[
+"absent",
+0.15,
+0.15
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-historical-serps-live": {
+"cells": [
+[
+"absent",
+0.00012,
+0.00012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-keyword-ideas-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-keyword-overview-live": {
+"cells": [
+[
+"absent",
+0.02412,
+0.02412
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-keyword-suggestions-live": {
+"cells": [
+[
+"absent",
+0.01212,
+0.01212
+],
+[
+"10",
+0.01212,
+0.01212
+],
+[
+"50",
+0.01212,
+0.01212
+],
+[
+"100",
+0.01212,
+0.01212
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-keywords-for-app-live": {
+"cells": [
+[
+"absent",
+0.0132,
+0.0132
+],
+[
+"10",
+0.0132,
+0.0132
+],
+[
+"50",
+0.0132,
+0.0132
+],
+[
+"100",
+0.0132,
+0.0132
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-keywords-for-categories-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-keywords-for-site-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-page-intersection-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-relevant-pages-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-search-intent-live": {
+"cells": [
+[
+"absent",
+0.01248,
+0.01248
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-serp-competitors-live": {
+"cells": [
+[
+"absent",
+0.0126,
+0.0126
+],
+[
+"10",
+0.0126,
+0.0126
+],
+[
+"50",
+0.0126,
+0.0126
+],
+[
+"100",
+0.0126,
+0.0126
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-subdomains-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.dataforseo-labs-google-top-searches-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+],
+[
+"10",
+0.01236,
+0.01236
+],
+[
+"50",
+0.01236,
+0.01236
+],
+[
+"100",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.domain-analytics-technologies-aggregation-technologies-live": {
+"cells": [
+[
+"absent",
+0.0132,
+0.0132
+],
+[
+"10",
+0.0132,
+0.0132
+],
+[
+"50",
+0.0132,
+0.0132
+],
+[
+"100",
+0.0132,
+0.0132
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.domain-analytics-technologies-domain-technologies-live": {
+"cells": [
+[
+"absent",
+0.012,
+0.012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.domain-analytics-technologies-domains-by-html-terms-live": {
+"cells": [
+[
+"absent",
+0.024,
+0.024
+],
+[
+"10",
+0.024,
+0.024
+],
+[
+"50",
+0.024,
+0.024
+],
+[
+"100",
+0.024,
+0.024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.domain-analytics-technologies-domains-by-technology-live": {
+"cells": [
+[
+"absent",
+0.0384,
+0.0384
+],
+[
+"10",
+0.0384,
+0.0384
+],
+[
+"50",
+0.0384,
+0.0384
+],
+[
+"100",
+0.0384,
+0.0384
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.domain-analytics-technologies-technologies-summary-live": {
+"cells": [
+[
+"absent",
+0.0132,
+0.0132
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.domain-analytics-technologies-technology-stats-live": {
+"cells": [
+[
+"absent",
+0.0144,
+0.0144
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.domain-analytics-whois-overview-live": {
+"cells": [
+[
+"absent",
+0.1224,
+0.1224
+],
+[
+"10",
+0.1224,
+0.1224
+],
+[
+"50",
+0.1224,
+0.1224
+],
+[
+"100",
+0.1224,
+0.1224
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-bing-audience-estimation-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-bing-keyword-performance-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-bing-keywords-for-keywords-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-bing-keywords-for-site-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-bing-search-volume-history-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-bing-search-volume-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-clickstream-data-bulk-search-volume-live": {
+"cells": [
+[
+"absent",
+0.01236,
+0.01236
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-clickstream-data-dataforseo-search-volume-live": {
+"cells": [
+[
+"absent",
+0.18,
+0.18
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-clickstream-data-global-search-volume-live": {
+"cells": [
+[
+"absent",
+0.18,
+0.18
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-dataforseo-trends-demography-live": {
+"cells": [
+[
+"absent",
+0.0024,
+0.0024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-dataforseo-trends-explore-live": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-dataforseo-trends-merged-data-live": {
+"cells": [
+[
+"absent",
+0.006,
+0.006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-dataforseo-trends-subregion-interests-live": {
+"cells": [
+[
+"absent",
+0.0024,
+0.0024
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-google-ads-ad-traffic-by-keywords-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-google-ads-keywords-for-keywords-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-google-ads-keywords-for-site-live": {
+"cells": [
+[
+"absent",
+0.09,
+0.09
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.keywords-data-google-trends-explore-live": {
+"cells": [
+[
+"absent",
+0.011,
+0.011
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.merchant-amazon-asin-live-advanced": {
+"cells": [
+[
+"absent",
+0.005,
+0.005
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.merchant-amazon-products-live-advanced": {
+"cells": [
+[
+"absent",
+0.0033,
+0.0033
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.merchant-amazon-sellers-live-advanced": {
+"cells": [
+[
+"absent",
+0.0033,
+0.0033
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.merchant-google-product-info-task-post": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.merchant-google-products-task-post": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.merchant-google-sellers-ad-url-shop-ad-aclk": {
+"cells": [
+[
+"absent",
+0.01,
+1e-06
+]
+],
+"flags": [
+"ours_no_price",
+"reported_charge"
+]
+},
+"dataforseo.x.merchant-google-sellers-task-post": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.on-page-lighthouse-live-json": {
+"cells": [
+[
+"absent",
+0.01,
+0.005
+]
+],
+"flags": [
+"ours_no_price",
+"reported_charge",
+"unit unknown->call"
+]
+},
+"dataforseo.x.on-page-page-screenshot": {
+"cells": [
+[
+"absent",
+0.0048,
+0.0048
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"dataforseo.x.on-page-task-post": {
+"cells": [
+[
+"absent",
+0.018,
+0.018
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-baidu-organic-task-post": {
+"cells": [
+[
+"absent",
+0.0012,
+0.0012
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-bing-organic-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-bing-organic-live-regular": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-ads-advertisers-task-post": {
+"cells": [
+[
+"absent",
+0.0006,
+0.0006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-ads-search-task-post": {
+"cells": [
+[
+"absent",
+0.0006,
+0.0006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-ai-mode-live-advanced": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-autocomplete-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-dataset-info-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-dataset-search-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-finance-explore-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-finance-markets-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-finance-quote-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-finance-ticker-search-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-images-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-jobs-task-post": {
+"cells": [
+[
+"absent",
+0.0006,
+0.0006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-local-finder-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-maps-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-news-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-organic-live-advanced": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-google-search-by-image-task-post": {
+"cells": [
+[
+"absent",
+0.0006,
+0.0006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-naver-organic-task-post": {
+"cells": [
+[
+"absent",
+0.0006,
+0.0006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-seznam-organic-task-post": {
+"cells": [
+[
+"absent",
+0.0006,
+0.0006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-yahoo-organic-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-yahoo-organic-live-regular": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-youtube-organic-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-youtube-video-comments-live-advanced": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-youtube-video-info-live-advanced": {
+"cells": [
+[
+"absent",
+0.006,
+0.006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"dataforseo.x.serp-youtube-video-subtitles-live-advanced": {
+"cells": [
+[
+"absent",
+0.006,
+0.006
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"diffbot.x.nl-process": {
+"cells": [
+[
+"absent",
+1e-06,
+0.0012
+]
+],
+"flags": [
+"ours_no_price"
+]
+},
+"firecrawl.web.batch-scrape": {
+"cells": [
+[
+"absent",
+0.05,
+0.05
+]
+],
+"flags": [
+"fallback",
+"usage",
+"table"
+]
+},
+"firecrawl.web.crawl": {
+"cells": [
+[
+"absent",
+0.05,
+0.05
+],
+[
+"10",
+0.05,
+0.05
+],
+[
+"50",
+0.05,
+0.05
+],
+[
+"100",
+0.05,
+0.05
+]
+],
+"flags": [
+"dear usd=0.05 n=0.005",
+"fallback",
+"usage",
+"table"
+]
+},
+"firecrawl.web.search": {
+"cells": [
+[
+"absent",
+0.01,
+0.01
+],
+[
+"10",
+0.01,
+0.01
+],
+[
+"50",
+0.01,
+0.01
+],
+[
+"100",
+0.01,
+0.01
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"fishaudio.tts.s2-1-pro": {
+"cells": [
+[
+"absent",
+1.5e-05,
+15
+]
+],
+"flags": [
+"ours_no_price"
+]
+},
+"google-ai.image-gen.gemini-3-1-flash-image": {
+"cells": [
+[
+"absent",
+0.165,
+0.075
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"google-ai.image-gen.gemini-3-1-flash-lite-image": {
+"cells": [
+[
+"absent",
+0.04,
+0.04
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"google-ai.image-gen.gemini-3-pro-image": {
+"cells": [
+[
+"absent",
+0.26,
+0.15
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"google-ai.voice-gen.gemini-3-8-flash-lite-tts": {
+"cells": [
+[
+"absent",
+0.035,
+0.035
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"google-ai.voice-gen.gemini-3-8-flash-tts": {
+"cells": [
+[
+"absent",
+0.05,
+0.05
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"harvestapi.linkedin.ads.get": {
+"cells": [
+[
+"absent",
+0.0016,
+0.0016
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.ads.search": {
+"cells": [
+[
+"absent",
+0.0016,
+0.0016
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.comment.reactions": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.company.posts": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.company.profile": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.company.search": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.group.get": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.group.search": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.job.get": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.leads.search": {
+"cells": [
+[
+"absent",
+0.1,
+0.1
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.post.comment_replies": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.post.comments": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.post.get": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.post.reactions": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.post.search": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.profile.search": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.search.jobs": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.service.search": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.user.comments": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.user.posts": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.user.profile": {
+"cells": [
+[
+"absent",
+0.0064,
+0.0064
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.user.profile.email": {
+"cells": [
+[
+"absent",
+0.02,
+0.02
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.user.profile.main": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"harvestapi.linkedin.user.reactions": {
+"cells": [
+[
+"absent",
+0.004,
+0.004
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"hlrlookup.people.phone.network": {
+"cells": [
+[
+"absent",
+0.003304,
+0.003304
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"hlrlookup.people.phone.verify": {
+"cells": [
+[
+"absent",
+0.013216,
+0.006608
+]
+],
+"flags": [
+"dear usd=0.013216 n=0.006608",
+"fallback",
+"reported_charge",
+"table"
+]
+},
+"hunter.x.multi-domain-search-reveal": {
+"cells": [
+[
+"absent",
+0.0245,
+0.0245
+]
+],
+"flags": [
+"reported_charge",
+"unit call->record",
+"reserve"
+]
+},
+"icypeas.bulk.search": {
+"cells": [
+[
+"absent",
+0.19,
+95
+]
+],
+"flags": [
+"dear usd=95.0 n=0.019",
+"fallback",
+"usage",
+"table",
+"unit result->row"
+]
+},
+"leadsforge.linkedin.company.followers.search": {
+"cells": [
+[
+"absent",
+0.245,
+1225
+],
+[
+"10",
+0.245,
+1225
+],
+[
+"50",
+1.225,
+1225
+],
+[
+"100",
+2.45,
+1225
+]
+],
+"flags": [
+"dear usd=1225.0 n=0.0245",
+"fallback",
+"usage",
+"table"
+]
+},
+"leadsforge.people.email.find.bulk": {
+"cells": [
+[
+"absent",
+12.25,
+12.25
+]
+],
+"flags": [
+"normal_above n=12.25 P=0.0245",
+"fallback",
+"usage",
+"table"
+]
+},
+"leadsforge.people.identity.resolve.bulk": {
+"cells": [
+[
+"absent",
+12.25,
+12.25
+]
+],
+"flags": [
+"normal_above n=12.25 P=0.0245",
+"fallback",
+"usage",
+"table"
+]
+},
+"leadsforge.people.phone.find.bulk": {
+"cells": [
+[
+"absent",
+122.5,
+122.5
+]
+],
+"flags": [
+"normal_above n=122.5 P=0.245",
+"fallback",
+"usage",
+"table"
+]
+},
+"lusha.companies.enrich": {
+"cells": [
+[
+"absent",
+0.2496,
+0.2496
+]
+],
+"flags": [
+"reported_charge",
+"unit call->result"
+]
+},
+"lusha.companies.search": {
+"cells": [
+[
+"absent",
+0.1248,
+0.1248
+],
+[
+"10",
+0.1248,
+0.1248
+],
+[
+"50",
+0.2496,
+0.2496
+],
+[
+"100",
+0.4992,
+0.4992
+],
+[
+"null",
+0.1248,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"lusha.people.contacts.enrich": {
+"cells": [
+[
+"absent",
+1.248,
+0.1248
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"lusha.people.enrich": {
+"cells": [
+[
+"absent",
+2.496,
+0.2496
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"lusha.people.phone.find": {
+"cells": [
+[
+"absent",
+7.488,
+0.7488
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"lusha.people.search": {
+"cells": [
+[
+"absent",
+0.1248,
+0.1248
+],
+[
+"10",
+0.1248,
+0.1248
+],
+[
+"50",
+0.2496,
+0.2496
+],
+[
+"100",
+0.4992,
+0.4992
+],
+[
+"null",
+0.1248,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"lusha.x.buying-group": {
+"cells": [
+[
+"absent",
+1.248,
+0.1248
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"lusha.x.companies-enrich-by-id": {
+"cells": [
+[
+"absent",
+1.248,
+0.1248
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"lusha.x.companies-lookalike": {
+"cells": [
+[
+"absent",
+1.248,
+0.624
+],
+[
+"10",
+1.248,
+0.2496
+],
+[
+"50",
+6.24,
+1.248
+],
+[
+"100",
+12.48,
+2.496
+],
+[
+"null",
+1.248,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"lusha.x.contacts-lookalike": {
+"cells": [
+[
+"absent",
+1.248,
+0.624
+],
+[
+"10",
+1.248,
+0.2496
+],
+[
+"50",
+6.24,
+1.248
+],
+[
+"100",
+12.48,
+2.496
+],
+[
+"null",
+1.248,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"minimax.voice-gen.speech-2-8-hd": {
+"cells": [
+[
+"absent",
+0.0001,
+1
+]
+],
+"flags": [
+"ours_no_price"
+]
+},
+"minimax.voice-gen.speech-2-8-turbo": {
+"cells": [
+[
+"absent",
+6e-05,
+0.6
+]
+],
+"flags": [
+"ours_no_price"
+]
+},
+"oceanio.companies.lookalike": {
+"cells": [
+[
+"absent",
+0.162,
+"400 count required"
+],
+[
+"10",
+0.162,
+0.162
+],
+[
+"50",
+0.81,
+0.81
+],
+[
+"100",
+1.62,
+1.62
+],
+[
+"null",
+0.162,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"oceanio.companies.search": {
+"cells": [
+[
+"absent",
+0.162,
+"400 count required"
+],
+[
+"10",
+0.162,
+0.162
+],
+[
+"50",
+0.81,
+0.81
+],
+[
+"100",
+1.62,
+1.62
+],
+[
+"null",
+0.162,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"oceanio.people.enrich": {
+"cells": [
+[
+"absent",
+0.0081,
+0.0081
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"oceanio.people.search": {
+"cells": [
+[
+"absent",
+0.162,
+"400 count required"
+],
+[
+"10",
+0.162,
+0.162
+],
+[
+"50",
+0.81,
+0.81
+],
+[
+"100",
+1.62,
+1.62
+],
+[
+"null",
+0.162,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"olostep.web.crawl": {
+"cells": [
+[
+"absent",
+0.2,
+0.2
+]
+],
+"flags": [
+"dear usd=0.2 n=0.002",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.ai-judge.decide": {
+"cells": [
+[
+"absent",
+0.0005,
+0.0005
+]
+],
+"flags": [
+"usage",
+"worst_case"
+]
+},
+"openrouter.video-gen.seedance-2-5": {
+"cells": [
+[
+"absent",
+6.94,
+6.94
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.video-gen.wan-3-0.from_image": {
+"cells": [
+[
+"absent",
+6.000001,
+6.000001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.video-gen.wan-3-0.from_text": {
+"cells": [
+[
+"absent",
+6.000001,
+6.000001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.alibaba-happyhorse-1-0": {
+"cells": [
+[
+"absent",
+2.541001,
+2.541001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.alibaba-happyhorse-1-1": {
+"cells": [
+[
+"absent",
+1.917001,
+1.917001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.alibaba-wan-2-6": {
+"cells": [
+[
+"absent",
+1.500001,
+1.500001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.alibaba-wan-2-7": {
+"cells": [
+[
+"absent",
+1.000001,
+1.000001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.alibaba-wan-3-0-prime": {
+"cells": [
+[
+"absent",
+8.400001,
+8.400001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.black-forest-labs-flux-3-video": {
+"cells": [
+[
+"absent",
+10.600001,
+10.600001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.google-veo-3-1": {
+"cells": [
+[
+"absent",
+4.800001,
+4.800001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.google-veo-3-1-fast": {
+"cells": [
+[
+"absent",
+2.400001,
+2.400001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.google-veo-3-1-lite": {
+"cells": [
+[
+"absent",
+0.640001,
+0.640001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.heygen-avatar-iv": {
+"cells": [
+[
+"absent",
+1.500001,
+1.500001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.kwaivgi-kling-v3-0-pro": {
+"cells": [
+[
+"absent",
+2.520001,
+2.520001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.kwaivgi-kling-v3-0-std": {
+"cells": [
+[
+"absent",
+1.890001,
+1.890001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.kwaivgi-kling-video-o1": {
+"cells": [
+[
+"absent",
+1.120001,
+1.120001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.minimax-hailuo-2-3": {
+"cells": [
+[
+"absent",
+0.817001,
+0.817001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.openai-sora-2-pro": {
+"cells": [
+[
+"absent",
+10.000001,
+10.000001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.runway-aleph-2": {
+"cells": [
+[
+"absent",
+8.400001,
+8.400001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"openrouter.x.runway-gen-4-5": {
+"cells": [
+[
+"absent",
+1.200001,
+1.200001
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"parallel.web.extract": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"parallel.web.search": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"parallel.web.search.advanced": {
+"cells": [
+[
+"absent",
+0.005,
+0.005
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"perplexity.web.answer.fast": {
+"cells": [
+[
+"absent",
+0.01,
+0.01
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"perplexity.web.answer.low": {
+"cells": [
+[
+"absent",
+0.02,
+0.02
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"piapi.image-gen.gpt-image-2-5": {
+"cells": [
+[
+"absent",
+0.161,
+0.161
+],
+[
+"10",
+0.161,
+0.161
+],
+[
+"50",
+0.161,
+0.161
+],
+[
+"100",
+0.161,
+0.161
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"reapi.image-gen.gpt-image-2-5": {
+"cells": [
+[
+"absent",
+0.41,
+3.21
+],
+[
+"10",
+0.41,
+3.21
+],
+[
+"50",
+0.41,
+3.21
+],
+[
+"100",
+0.41,
+3.21
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"reapi.video-gen.seedance-2-5.unrestricted": {
+"cells": [
+[
+"absent",
+13.87,
+13.87
+],
+[
+"10",
+13.87,
+13.87
+],
+[
+"50",
+13.87,
+13.87
+],
+[
+"100",
+13.87,
+13.87
+]
+],
+"flags": [
+"ours_no_price",
+"fallback",
+"usage",
+"table"
+]
+},
+"scrapecreators.creators.socials.connected": {
+"cells": [
+[
+"absent",
+0.0188,
+0.0188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.instagram.post.comments": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.instagram.user.posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.instagram.user.profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.linkedin.user.profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.reddit.search.posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.reddit.subreddit.posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.tiktok.search.videos": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.tiktok.user.profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.tiktok.video.comments": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.tiktok.video.detail": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.user.posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.user.profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-amazon-shop": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-apple-music-album": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-apple-music-artist": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-apple-music-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-apple-music-track": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-bluesky-post": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-bluesky-profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-bluesky-user-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-detect-age-gender": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-adlibrary-ad": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-adlibrary-ad-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-adlibrary-company-ads": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-adlibrary-search-ads": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-adlibrary-search-companies": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-event-details": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-events": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-events-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-group": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-group-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-marketplace-item": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-marketplace-location-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-marketplace-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+],
+[
+"10",
+0.00188,
+0.00188
+],
+[
+"50",
+0.00188,
+0.00188
+],
+[
+"100",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-post": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-post-comment-replies": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-post-comments": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-post-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-profile-events": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-profile-photos": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-profile-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-facebook-profile-reels": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-repository": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-trending-developers": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-trending-repositories": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-user": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-user-activity": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-user-contributions": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-user-followers": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-user-following": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-user-pull-requests": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-github-user-repositories": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-google-ad": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-google-adlibrary-advertisers-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-google-company-ads": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-google-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-audio-reels": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-basic-profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-post": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-reels-trending": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-search-hashtag": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-search-profiles": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-user-embed": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-user-highlight-detail": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-user-highlights": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-instagram-user-reels": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-kick-clip": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-komi": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-kwai-post": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-kwai-profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-kwai-user-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+],
+[
+"10",
+0.00188,
+0.00188
+],
+[
+"50",
+0.00188,
+0.00188
+],
+[
+"100",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkbio": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkedin-ad": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkedin-ads-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkedin-company": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkedin-company-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkedin-post": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkedin-post-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkedin-search-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linkme": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-linktree": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-pillar": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-pinterest-board": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-pinterest-pin": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-pinterest-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-pinterest-user-boards": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-reddit-post-comments": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-reddit-post-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-reddit-subreddit-details": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-reddit-subreddit-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-rumble-channel-videos": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-rumble-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-rumble-video": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-rumble-video-comments": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-rumble-video-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-snapchat-profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-snapchat-spotlight": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-snapchat-spotlight-comments": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-soundcloud-artist": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-soundcloud-artist-tracks": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-soundcloud-track": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-spotify-album": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-spotify-artist": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-spotify-podcast": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-spotify-podcast-episodes": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-spotify-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-spotify-track": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-threads-post": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-threads-profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-threads-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-threads-search-users": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-threads-user-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-ad-library-ad": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-ad-library-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-creators-popular": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-get-trending-feed": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-live": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-product": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-profile-region": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-search-hashtag": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-search-suggestions": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-search-top": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-search-users": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-shop-product-reviews": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-shop-products": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-shop-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-song": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-song-videos": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-user-audience": {
+"cells": [
+[
+"absent",
+0.04888,
+0.04888
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-user-followers": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-user-following": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-user-live": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-user-showcase": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-video-comment-replies": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-tiktok-video-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-truthsocial-post": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-truthsocial-profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-truthsocial-user-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-twitch-profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-twitch-user-schedule": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-twitch-user-videos": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-twitter-community": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-twitter-community-tweets": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-twitter-tweet": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-twitter-tweet-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-channel-community-posts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-channel-lives": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-channel-playlists": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-channel-shorts": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-channel-videos": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-community-post": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-playlist": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-search-hashtag": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-shorts-trending": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-video-comment-replies": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-video-sponsors": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v1-youtube-video-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v2-instagram-media-transcript": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v2-instagram-reels-search": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.x.v3-tiktok-profile-videos": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.youtube.channel.profile": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.youtube.video.comments": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"scrapecreators.youtube.video.detail": {
+"cells": [
+[
+"absent",
+0.00188,
+0.00188
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.autocomplete": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.images": {
+"cells": [
+[
+"absent",
+0.002,
+0.001
+],
+[
+"10",
+0.002,
+0.001
+],
+[
+"50",
+0.002,
+0.001
+],
+[
+"100",
+0.002,
+0.001
+]
+],
+"flags": [
+"dear usd=0.002 n=0.001",
+"fallback",
+"reported_charge",
+"table"
+]
+},
+"serper.google.serp.lens": {
+"cells": [
+[
+"absent",
+0.003,
+0.003
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.maps": {
+"cells": [
+[
+"absent",
+0.003,
+0.003
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.news": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+],
+[
+"10",
+0.001,
+0.001
+],
+[
+"50",
+0.001,
+0.001
+],
+[
+"100",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.patents": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.places": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.reviews": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.scholar": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.shopping": {
+"cells": [
+[
+"absent",
+0.002,
+0.002
+],
+[
+"10",
+0.002,
+0.002
+],
+[
+"50",
+0.002,
+0.002
+],
+[
+"100",
+0.002,
+0.002
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.google.serp.videos": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"serper.web.extract": {
+"cells": [
+[
+"absent",
+0.01,
+0.01
+]
+],
+"flags": [
+"fallback",
+"reported_charge",
+"table"
+]
+},
+"serper.web.search": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+],
+[
+"10",
+0.001,
+0.001
+],
+[
+"50",
+0.001,
+0.001
+],
+[
+"100",
+0.001,
+0.001
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sixtyfour.companies.intelligence.start": {
+"cells": [
+[
+"absent",
+0.3,
+0.3
+]
+],
+"flags": [
+"fallback",
+"usage",
+"table"
+]
+},
+"sixtyfour.companies.search": {
+"cells": [
+[
+"absent",
+0.3,
+0.3
+],
+[
+"10",
+0.3,
+0.3
+],
+[
+"50",
+1.5,
+"400 count above max"
+],
+[
+"100",
+3,
+"400 count above max"
+],
+[
+"null",
+0.3,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"sixtyfour.people.email.find.personal": {
+"cells": [
+[
+"absent",
+0.6,
+0.6
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sixtyfour.people.email.find.work": {
+"cells": [
+[
+"absent",
+0.15,
+0.15
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sixtyfour.people.email.reverse": {
+"cells": [
+[
+"absent",
+0.15,
+0.15
+]
+],
+"flags": [
+"reported_charge",
+"bills_miss"
+]
+},
+"sixtyfour.people.intelligence.start": {
+"cells": [
+[
+"absent",
+0.3,
+0.3
+]
+],
+"flags": [
+"fallback",
+"usage",
+"table"
+]
+},
+"sixtyfour.people.phone.find": {
+"cells": [
+[
+"absent",
+0.9,
+0.9
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sixtyfour.people.phone.reverse": {
+"cells": [
+[
+"absent",
+0.9,
+0.9
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sixtyfour.people.qualify.start": {
+"cells": [
+[
+"absent",
+0.15,
+0.15
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"sixtyfour.people.search": {
+"cells": [
+[
+"absent",
+0.3,
+0.3
+],
+[
+"10",
+0.3,
+0.3
+],
+[
+"50",
+1.5,
+"400 count above max"
+],
+[
+"100",
+3,
+"400 count above max"
+],
+[
+"null",
+0.3,
+"400 null count"
+]
+],
+"flags": [
+"reported_charge",
+"reserve"
+]
+},
+"sumble.jobs": {
+"cells": [
+[
+"absent",
+0.1,
+0.01
+],
+[
+"10",
+0.1,
+0.01
+],
+[
+"50",
+0.5,
+0.01
+],
+[
+"100",
+1,
+0.01
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sumble.organizations": {
+"cells": [
+[
+"absent",
+0.1,
+0.01
+],
+[
+"10",
+0.1,
+0.01
+],
+[
+"50",
+0.5,
+0.01
+],
+[
+"100",
+1,
+0.01
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sumble.organizations.techs": {
+"cells": [
+[
+"absent",
+0.1,
+0.01
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sumble.teams": {
+"cells": [
+[
+"absent",
+0.1,
+0.01
+],
+[
+"10",
+0.1,
+0.01
+],
+[
+"50",
+0.5,
+0.01
+],
+[
+"100",
+1,
+0.01
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"sumble.technologies.find": {
+"cells": [
+[
+"absent",
+0.01,
+0.01
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"tavily.web.search": {
+"cells": [
+[
+"absent",
+0.016,
+0.008
+],
+[
+"10",
+0.016,
+0.008
+],
+[
+"50",
+0.016,
+0.008
+],
+[
+"100",
+0.016,
+0.008
+]
+],
+"flags": [
+"dear usd=0.016 n=0.008",
+"fallback",
+"reported_charge",
+"table"
+]
+},
+"tinyfish.web.agent.run": {
+"cells": [
+[
+"absent",
+8,
+8
+]
+],
+"flags": [
+"dear usd=8.0 n=2.4",
+"fallback",
+"usage",
+"table"
+]
+},
+"trykitt.people.email.find": {
+"cells": [
+[
+"absent",
+0.005,
+0.005
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"trykitt.people.email.verify": {
+"cells": [
+[
+"absent",
+0.0015,
+0.0015
+]
+],
+"flags": [
+"reported_charge"
+]
+},
+"valyu.crypto.search": {
+"cells": [
+[
+"absent",
+0.06,
+0.06
+]
+],
+"flags": [
+"dear usd=0.06 n=0.03",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.economics.indicators.search": {
+"cells": [
+[
+"absent",
+0.05,
+0.05
+]
+],
+"flags": [
+"dear usd=0.05 n=0.025",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.health.references.search": {
+"cells": [
+[
+"absent",
+0.03,
+0.03
+]
+],
+"flags": [
+"dear usd=0.03 n=0.015",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.health.trials.search": {
+"cells": [
+[
+"absent",
+0.05,
+0.05
+]
+],
+"flags": [
+"dear usd=0.05 n=0.025",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.markets.forex.search": {
+"cells": [
+[
+"absent",
+0.06,
+0.06
+]
+],
+"flags": [
+"dear usd=0.06 n=0.03",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.markets.monitor.search": {
+"cells": [
+[
+"absent",
+0.12,
+0.12
+]
+],
+"flags": [
+"dear usd=0.12 n=0.06",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.markets.predictions.search": {
+"cells": [
+[
+"absent",
+0.05,
+0.05
+]
+],
+"flags": [
+"dear usd=0.05 n=0.025",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.research.deep": {
+"cells": [
+[
+"absent",
+15,
+0.5
+]
+],
+"flags": [
+"dear usd=15.0 n=0.5",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.research.papers.search": {
+"cells": [
+[
+"absent",
+0.05,
+0.05
+]
+],
+"flags": [
+"dear usd=0.05 n=0.025",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.stocks.filings.search": {
+"cells": [
+[
+"absent",
+0.12,
+0.12
+]
+],
+"flags": [
+"dear usd=0.12 n=0.06",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.stocks.insiders.search": {
+"cells": [
+[
+"absent",
+0.12,
+0.12
+]
+],
+"flags": [
+"dear usd=0.12 n=0.06",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.stocks.search": {
+"cells": [
+[
+"absent",
+0.06,
+0.06
+]
+],
+"flags": [
+"dear usd=0.06 n=0.03",
+"fallback",
+"usage",
+"table"
+]
+},
+"valyu.web.contents": {
+"cells": [
+[
+"absent",
+0.001,
+0.001
+]
+],
+"flags": [
+"fallback",
+"usage"
+]
+},
+"valyu.web.search": {
+"cells": [
+[
+"absent",
+0.015,
+0.00625
+]
+],
+"flags": [
+"dear usd=0.00625 n=0.003125",
+"fallback",
+"usage",
+"table"
+]
+},
+"wiza.people.email.find": {
+"cells": [
+[
+"absent",
+0.075,
+0.05
+]
+],
+"flags": [
+"fallback",
+"usage",
+"table"
+]
+},
+"wiza.people.phone.find": {
+"cells": [
+[
+"absent",
+0.15,
+0.125
+]
+],
+"flags": [
+"fallback",
+"usage",
+"table"
+]
+}
+},
+"source": "TREG public catalog metadata, fetched 2026-12-19T06:52:23Z; hold model of DT-20261219-treg-undercharge-sweep live/matrix.json (rc = rows asked: absent or a number; est = our gateway estimate USD; hold = TREG hold USD or the TREG refusal text)"
+}
