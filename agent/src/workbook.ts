@@ -24,12 +24,13 @@ import { parentCountsOf } from "../../src/lib/agentMission/parents";
 import { isTextItemStage, textKeyOf } from "../../src/lib/agentMission/contract";
 import { buildMethodology, routesOfFacts, type MissionFacts } from "./methodology";
 import { methodologyOfWorkbook, type WorkbookMethodology } from "../../src/lib/agentMission/methodology/readWorkbook";
-import { B2B_NOT_SEARCHED_AR, COMMENT_KIND_COMMENT_AR, COMMENT_KIND_KEY, COMMENT_KIND_REPLY_AR, COMMENT_KIND_TITLE_AR, DECISION_MAKER_NO_AR, DECISION_MAKER_YES_AR, NOT_AVAILABLE_AR, NO_DECISION_MAKERS_NOTE_AR, PERSON_NAME_TITLE_AR, PERSON_TITLE_TITLE_AR, REPLY_TO_KEY, REPLY_TO_TITLE_AR, ROW_NUMBER_TITLE_AR, contractTypeOf } from "../../src/lib/agentMission/taskContracts";
+import { B2B_NOT_SEARCHED_AR, COMMENT_KIND_COMMENT_AR, COMMENT_KIND_KEY, COMMENT_KIND_REPLY_AR, COMMENT_KIND_TITLE_AR, DECISION_MAKER_FLAG_TITLE_AR, DECISION_MAKER_NO_AR, DECISION_MAKER_YES_AR, NOT_AVAILABLE_AR, NO_DECISION_MAKERS_NOTE_AR, PERSON_NAME_TITLE_AR, PERSON_TITLE_TITLE_AR, REPLY_TO_KEY, REPLY_TO_TITLE_AR, ROW_NUMBER_TITLE_AR, contractTypeOf } from "../../src/lib/agentMission/taskContracts";
 import { bilingualActivity, bilingualName, bilingualTitle } from "../../src/lib/agentMission/titleLexicon";
 import { titleFieldOf, titleTierOf } from "../../src/lib/agentMission/roles";
 import { isPeopleStage } from "../../src/lib/agentMission/people";
 import { isCompanyStage } from "../../src/lib/agentMission/entities";
-import { VERIFICATION_NOTE_KEY, withCompanyQuality, type CompanyQualityReport } from "../../src/lib/agentMission/companyQuality";
+import { COMPANY_UNCERTAIN_KEY, VERIFICATION_NOTE_KEY, withCompanyQuality, type CompanyQualityReport } from "../../src/lib/agentMission/companyQuality";
+import { unconfirmedRowIds } from "../../src/lib/agentMission/billableRows";
 import { companiesWithoutDecisionMakers } from "./perParentLimits";
 import { ACTIVITY_AR_KEY, NAME_AR_KEY, TITLE_AR_KEY } from "./namesAr";
 import { cleanRowsForCustomer, isProviderUrl, providerContext, withoutProviderNames, withoutProviderUrls, type ProviderCleanReport } from "../../src/lib/agentMission/providerHosts";
@@ -559,6 +560,18 @@ export async function buildMissionFiles(plan: PricedPlan, rowsIn: Record<string,
   for (const st of plan.stages) if (st.replies_of !== undefined && threaded.threaded.has(st.key) && sheetNameOf.has(st.replies_of)) sheetNameOf.set(st.key, sheetNameOf.get(st.replies_of)!);
 
   const billingLayout: WorkbookBillingLayout = [];
+  // NP-14 (D-0661): the rows our own checks mark unconfirmed (billableRows.ts unconfirmedRowIds), read from what the file itself shows: the company check's «الهوية غير مؤكدة» or a possible branch, and «صانع قرار: لا» on a decision-maker ask
+  const unconfirmed = unconfirmedRowIds(plan.stages, Object.fromEntries(layouts.map((l) => [l.stage.key, l.rows])), {
+    companies: Object.fromEntries(layouts.filter((l) => isCompanyStage(l.stage)).map((l) => [l.stage.key, [
+      ...(qualityReports.find((q) => q.stageKey === l.stage.key)?.uncertain ?? []),
+      ...l.rows.filter((r) => r[COMPANY_UNCERTAIN_KEY] === "yes").map((r) => text(r.id)),
+    ]])),
+    notDecisionMakers: Object.fromEntries(layouts.filter((l) => l.stage.role_preference?.role === "manager").map((l) => {
+      const flag = l.columns.find((c) => c.kind === "own" && c.title === DECISION_MAKER_FLAG_TITLE_AR);
+      const parentById = new Map((rowsByStage[l.stage.parent_key ?? ""] ?? []).map((r) => [text(r.id), r]));
+      return [l.stage.key, flag ? l.rows.filter((r) => flag.get(r, parentById.get(text(r.parent_id)) ?? null) === DECISION_MAKER_NO_AR).map((r) => text(r.id)) : []];
+    })),
+  });
   for (const lay of layouts) {
     const name = sheetNameOf.get(lay.stage.key)!;
     const parentLayout = lay.stage.parent_key !== null ? layouts.find((l) => l.stage.key === lay.stage.parent_key) : undefined;
@@ -593,6 +606,8 @@ export async function buildMissionFiles(plan: PricedPlan, rowsIn: Record<string,
         binding.thread = { column, stageByLabel, idColumn: lay.columns.length + 1, stageByKindAndId };
       }
     }
+    const unconfirmedIds = unconfirmed[lay.stage.key];
+    if (unconfirmedIds && unconfirmedIds.length > 0 && !binding.thread) binding.unconfirmed = { idColumn: lay.columns.length + 1, ids: unconfirmedIds };
     billingLayout.push(binding);
     const sheet = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1, rightToLeft: true }] });
     const columnValues = lay.columns.map((c) => lay.rows.map((r) => c.get(r, parentByIdRow.get(text(r.parent_id)) ?? null)));

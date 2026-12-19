@@ -1,4 +1,4 @@
-import { countAr, type ItemNoun } from "./itemNoun";
+import { countAr, GENERIC_ITEM_NOUN, type ItemNoun } from "./itemNoun";
 import { isEmailColumn, type ContactStep } from "./contactFinders";
 import { contactShape } from "./contactShape";
 import type { StageCounts } from "./stageUnits";
@@ -34,6 +34,8 @@ export interface UnbilledPeople {
   total: number;
   /** The kinds the customer asked for, over the stages counted (for the customer's line). */
   kinds: ContactKindAsked[];
+  /** NP-14 (D-0661): how many of `total` are rows our own checks marked unconfirmed (unconfirmedRowIds); absent when none, so every other delivery reads exactly as before. */
+  unconfirmed?: number;
 }
 
 /**
@@ -120,4 +122,101 @@ export function unbilledLineAr(n: number, kinds: ReadonlyArray<ContactKindAsked>
 /** The reason stored with the release when a delivered file has no billable row at all (the whole hold returns, the people stay in the file). */
 export function noBillableReasonAr(kinds: ReadonlyArray<ContactKindAsked>): string {
   return `لم يظهر لأي شخص ما طلبته من ${kindsPhraseAr(kinds, "إيميل أو تليفون")}، فلم يُخصم شيء وعاد الحجز كاملًا.`;
+}
+
+/**
+ * NP-14 (D-0661, DT-20261219-np14-unconfirmed-no-charge): A DELIVERED ROW OUR OWN CHECKS MARK UNCONFIRMED IS NOT CHARGED. It stays in the file with its note (honest); only the BILLABLE count is lowered, through the
+ * same path as D-0117 (readDeliveredWorkbook -> billedUnits -> the existing settlement functions). No price, hold, SQL or e-mail rule changes: an e-mail «غير موثّق» alone never makes a row unconfirmed (D-0117 stays).
+ * The signals are identity and affiliation facts the file itself shows:
+ *  - a company row whose identity its own description or LinkedIn page contradicts (companyQuality.ts CompanyQualityReport.uncertain, «الهوية غير مؤكدة»), or that is stored as a possible branch/copy (`_company_uncertain = "yes"`, runMission.ts dedupeCompanyStages);
+ *  - a person row whose «صانع قرار» cell says «لا» on a stage that asked for decision makers (role_preference manager);
+ *  - every delivered row under an unconfirmed row (the people of an unconfirmed company).
+ */
+export const UNCONFIRMED_ROW_KEY = "__unconfirmed_row";
+
+export interface UnconfirmedSignals {
+  /** By delivered company stage: the ids of the company rows our company check marked. */
+  companies: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** By delivered people stage that asked for decision makers: the ids of the rows whose «صانع قرار» cell says «لا». */
+  notDecisionMakers: Readonly<Record<string, ReadonlyArray<string>>>;
+}
+
+/** The ids of the unconfirmed rows of each delivered stage, in file order, each once: a signal of the stage itself, or a parent row that is unconfirmed. Only rows in `rowsByStage` (the rows of the file) count. */
+export function unconfirmedRowIds(
+  stages: ReadonlyArray<{ key: string; deliver: boolean; parent_key: string | null }>,
+  rowsByStage: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>,
+  signals: UnconfirmedSignals,
+): Record<string, string[]> {
+  const byKey = new Map(stages.map((s) => [s.key, s]));
+  const resolved = new Map<string, Set<string>>();
+  const idOf = (row: Record<string, unknown>): string => (row.id === null || row.id === undefined ? "" : String(row.id));
+  const resolve = (key: string, depth: number): Set<string> => {
+    const done = resolved.get(key);
+    if (done) return done;
+    const stage = byKey.get(key);
+    const out = new Set<string>();
+    if (!stage || !stage.deliver || depth > stages.length) return out;
+    const direct = new Set<string>([...(signals.companies[key] ?? []), ...(signals.notDecisionMakers[key] ?? [])]);
+    const parents = stage.parent_key !== null ? resolve(stage.parent_key, depth + 1) : new Set<string>();
+    for (const row of rowsByStage[key] ?? []) {
+      const id = idOf(row);
+      if (id === "") continue;
+      const parentId = row.parent_id === null || row.parent_id === undefined ? "" : String(row.parent_id);
+      if (direct.has(id) || (parentId !== "" && parents.has(parentId))) out.add(id);
+    }
+    resolved.set(key, out);
+    return out;
+  };
+  const result: Record<string, string[]> = {};
+  for (const stage of stages) {
+    const ids = resolve(stage.key, 0);
+    if (ids.size > 0) result[stage.key] = [...ids];
+  }
+  return result;
+}
+
+/**
+ * The rows of the file that are not charged: the rows the layout marked unconfirmed (`UNCONFIRMED_ROW_KEY`), then, among the OTHER rows, the people without a requested contact (D-0117, unchanged). A row is counted once.
+ * With no unconfirmed row it returns exactly `peopleWithoutRequestedContact` (same object shape, no `unconfirmed` key).
+ */
+export function unbilledRowsOf(plan: BillablePlanLike, rowsByStage: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>>): UnbilledPeople {
+  const delivered = new Set(plan.stages.filter((s) => s.deliver).map((s) => s.key));
+  const rest: Record<string, ReadonlyArray<Record<string, unknown>>> = {};
+  const byStage: Record<string, number> = {};
+  let unconfirmed = 0;
+  for (const [key, rows] of Object.entries(rowsByStage)) {
+    const n = delivered.has(key) ? rows.filter((r) => r[UNCONFIRMED_ROW_KEY] === true).length : 0;
+    if (n > 0) { byStage[key] = n; unconfirmed += n; }
+    rest[key] = n > 0 ? rows.filter((r) => r[UNCONFIRMED_ROW_KEY] !== true) : rows;
+  }
+  const people = peopleWithoutRequestedContact(plan, rest);
+  if (unconfirmed === 0) return people;
+  for (const [key, n] of Object.entries(people.byStage)) byStage[key] = (byStage[key] ?? 0) + n;
+  return { byStage, total: people.total + unconfirmed, kinds: people.kinds, unconfirmed };
+}
+
+/** The customer's line for the rows not charged because our checks did not confirm them (n of them); the rows stay in the file with their notes. */
+export function unconfirmedLineAr(n: number): string {
+  const c = Math.max(1, Math.floor(n));
+  const it = c === 1 ? "مطابقته" : c === 2 ? "مطابقتهما" : "مطابقتها";
+  const stay = c === 1 ? "وهو باقٍ" : c === 2 ? "وهما باقيان" : "وهي باقية";
+  return `لم يُحتسب عليك ${countAr(c, GENERIC_ITEM_NOUN, { subject: true })} لأن فحوصنا لم تؤكد ${it} لطلبك (هوية شركة غير مؤكدة أو شخص ليس صانع قرار)، ${stay} في الملف دون مقابل.`;
+}
+
+/** The customer's lines after a delivery whose charge was lowered: the unconfirmed rows first, then the people without a requested contact. With no `unconfirmed`, exactly today's one line. */
+export function unbilledLinesAr(unbilled: { total: number; kinds: ReadonlyArray<ContactKindAsked>; unconfirmed?: number }): string[] {
+  const total = Math.max(0, Math.floor(unbilled.total));
+  if (total === 0) return [];
+  const unconfirmed = Math.min(total, Math.max(0, Math.floor(unbilled.unconfirmed ?? 0)));
+  const lines: string[] = [];
+  if (unconfirmed > 0) lines.push(unconfirmedLineAr(unconfirmed));
+  if (total - unconfirmed > 0) lines.push(unbilledLineAr(total - unconfirmed, unbilled.kinds));
+  return lines;
+}
+
+/** The reason stored with the release when NO delivered row is billable and some are unconfirmed (`mixed`: the others had none of the asked contacts). */
+export function noBillableUnconfirmedReasonAr(kinds: ReadonlyArray<ContactKindAsked>, mixed: boolean): string {
+  return mixed
+    ? `لم تؤكد فحوصنا مطابقة بعض ما سُلّم لطلبك، ولم يظهر للباقي ما طلبته من ${kindsPhraseAr(kinds, "إيميل أو تليفون")}، فلم يُخصم شيء، ورجع الحجز لمحفظتك كاملًا.`
+    : "لم تؤكد فحوصنا مطابقة ما سُلّم لطلبك (هوية الشركة أو صفة صانع القرار)، فلم يُخصم شيء، ورجع الحجز لمحفظتك كاملًا.";
 }

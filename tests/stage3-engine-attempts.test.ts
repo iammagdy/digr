@@ -11,6 +11,8 @@ import { NOT_AVAILABLE_AR } from "../src/lib/agentMission/taskContracts";
 import { B2B_NOT_SEARCHED_AR, resolveField } from "../src/lib/agentMission/stage3/b2bCompile";
 import { b2bContactCells, b2bLimitLines, createAttemptLog } from "../src/lib/agentMission/stage3/b2bEngine";
 import { readWorkbook, replay } from "./helpers/agentReplay";
+import { planStageWeights, weightedSettlementCharge } from "../src/lib/agentMission/stageWeights";
+import { unconfirmedLineAr } from "../src/lib/agentMission/billableRows";
 import { LIVE_7539, SLUGS, company, stage3Dispatcher, type Stage3World } from "./helpers/stage3World";
 
 beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
@@ -136,8 +138,11 @@ describe("end to end, flag on (fake world): the file says the honest cell and it
     const summary = JSON.stringify(wb.worksheets[0].getSheetValues());
     expect(summary).toContain("الإيميل العام للشركة: لم يكتمل البحث لكل الشركات (٥ شركات).");
     expect(summary).toContain("هاتف المقر الرئيسي: وُجد لـ ٣ شركات من ٥ شركات");
-    // the charge rests on the rows of the file, untouched by the cells
-    expect(r.mission.charged_points).toBe(Math.min(Math.ceil(Math.round(15 * r.plannedPlan.price.unitPricePoints * 1e6) / 1e6 - 1e-9), r.plannedPlan.price.reservePoints));
+    // the charge rests on the rows of the file, untouched by the cells; NP-14 (D-0661): the fifth company's «Engineer» under a decision-maker ask is «صانع قرار: لا» and not charged (5 companies + 9 people, by the stage weights)
+    const plan = r.plannedPlan;
+    const [co, people] = plan.stages.map((s) => s.key);
+    expect(r.mission.charged_points).toBe(weightedSettlementCharge({ unitPricePoints: plan.price.unitPricePoints, weights: planStageWeights(plan)!, billable: { [co]: 5, [people]: 9 }, reservedPoints: plan.price.reservePoints }));
+    expect(r.store.events.map((e) => e.message_ar)).toContain(unconfirmedLineAr(1));
   }, 60_000);
   it("a person whose e-mail finder answered nothing: «غير متوفر»; one whose finder was down: «لم يكتمل البحث»; the people are all delivered", async () => {
     const r = await run({ email: (s, i) => (s === "orascom-em" && i === 2 ? "empty" : s === "orascom-em" && i === 3 ? "fail" : "value") });

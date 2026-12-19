@@ -1,0 +1,779 @@
+{
+  "price": {
+    "rule": 2,
+    "overCap": false,
+    "settings": {
+      "markup": 10,
+      "minChargePoints": 0
+    },
+    "minApplied": false,
+    "pricedUnder": 10,
+    "modelCostUsd": 0.026018000000000003,
+    "totalCostUsd": 0.04975625622923588,
+    "deliveredRows": 2,
+    "reservePoints": 480,
+    "ruleUnitPoints": 208.379205,
+    "maxChargePoints": 417,
+    "minChargePoints": 0,
+    "providerCostUsd": 0.04975625622923588,
+    "reviewBudgetUsd": 0.15163636363636365,
+    "unitPricePoints": 208.379205,
+    "costPerFinalRowUsd": 0.03788712811461794,
+    "freeSourceUnitPoints": 5.5
+  },
+  "stages": [
+    {
+      "key": "companies",
+      "engine": {
+        "params": {
+          "page": 1,
+          "filters": {
+            "industry": {
+              "include": [
+                "software development",
+                "information technology and services"
+              ]
+            },
+            "location_country": {
+              "include": [
+                "EG"
+              ]
+            }
+          }
+        },
+        "map_code": "return inputs.call_0002.data.companies.map(r => ({\n  id: r.website_url,\n  name: r.name || \"\",\n  website: r.website_url || \"\",\n  city: r.city || \"\",\n  street_address: r.street_address || \"\",\n  description: r.description || \"\",\n  company_size: r.company_size || \"\",\n  linkedin: r.linkedin_url || \"\"\n}));",
+        "endpoint_id": "tomba.companies.search.reveal",
+        "map_file_id": "call_0002",
+        "cursor_param": "page",
+        "parent_binding": null
+      },
+      "columns": [
+        {
+          "key": "name",
+          "title_ar": "اسم الشركة"
+        },
+        {
+          "key": "description",
+          "title_ar": "النشاط والتخصص"
+        },
+        {
+          "key": "website",
+          "title_ar": "الموقع الإلكتروني"
+        },
+        {
+          "key": "company_email",
+          "title_ar": "الإيميل العام للشركة"
+        },
+        {
+          "key": "company_email_status",
+          "title_ar": "حالة توثيق الإيميل العام للشركة",
+          "status_of": "company_email"
+        },
+        {
+          "key": "company_phone",
+          "title_ar": "هاتف المقر الرئيسي"
+        },
+        {
+          "key": "city",
+          "title_ar": "المدينة"
+        },
+        {
+          "key": "street_address",
+          "title_ar": "العنوان"
+        },
+        {
+          "key": "company_size",
+          "title_ar": "حجم الشركة"
+        },
+        {
+          "key": "linkedin",
+          "title_ar": "حساب لينكدإن"
+        },
+        {
+          "key": "notes_ar",
+          "computed": "notes",
+          "title_ar": "ملاحظات"
+        }
+      ],
+      "deliver": true,
+      "filters": [
+        {
+          "kind": "exclude_replies",
+          "enabled": false
+        },
+        {
+          "kind": "exclude_reposts",
+          "enabled": false
+        },
+        {
+          "kind": "language",
+          "lang": "ar",
+          "enabled": false
+        },
+        {
+          "kind": "place",
+          "field": "city",
+          "fields": [
+            "city",
+            "website",
+            "street_address"
+          ],
+          "places": [
+            "EG"
+          ],
+          "values": [
+            "مصر"
+          ],
+          "by_source": true
+        }
+      ],
+      "title_ar": "شركات البرمجيات في مصر",
+      "relevance": {
+        "terms": [
+          "software",
+          "برمجيات",
+          "برمجة",
+          "تطوير البرمجيات",
+          "software development",
+          "برمجيه",
+          "technologies",
+          "technology",
+          "systems",
+          "tech",
+          "development",
+          "developments"
+        ],
+        "entity": true,
+        "review": true,
+        "subject_ar": "شركات تطوير البرمجيات",
+        "text_columns": [
+          "description",
+          "name"
+        ],
+        "context_terms": [
+          "software",
+          "saas",
+          "برمجيات",
+          "برمجة",
+          "development",
+          "تطوير"
+        ],
+        "min_own_words": 2,
+        "full_name_is_enough": false
+      },
+      "parent_key": null,
+      "yield_from": "out_0007",
+      "endpoint_id": "tomba.companies.search.reveal",
+      "measured_by": [
+        "call_0002"
+      ],
+      "sample_rows": [
+        {
+          "id": "fedoraproject.org",
+          "city": "Cairo",
+          "name": "Fedora Project",
+          "website": "fedoraproject.org",
+          "linkedin": "https://linkedin.com/company/viewcode",
+          "description": "the fedora project is open and anyone is welcome to join. fedora is a linux-based operating system that showcases the latest in free and open source software. fedora is always free for anyone to use, modify, and distribute. it is built by people across the globe who work together as a community: the fedora project.",
+          "company_size": "5K-10K",
+          "street_address": ""
+        },
+        {
+          "id": "carlog.com",
+          "city": "",
+          "name": "Carlog.com",
+          "website": "carlog.com",
+          "linkedin": "https://linkedin.com/company/357338",
+          "description": "carlog.com is the first web 2.0 automotive portal in the middle east, offering its users a unique online experience by enabling our online users to speed up the boring and time consuming process while, buying, selling or simply maintaining a car, thus transforming it into an exciting part of your online experience. our user-friendly web based portal enables online users to learn everything about the car ownership lifecycle through various applications that was designed to satisfy the user current and future automotive needs. carlog.com marks a significant transformation in middle east webscape as the first web automotive 2.0 platform in the middle east offering users from different backgrounds, educational levels and needs the tools to aid them while conducting related tasks to buying, owning, or selling a car. carlog.com has a dedicated management team from various backgrounds, such as investment banking, technology, marketing, and product development with one common goal of creating a regional online automotive destination that is both dynamic and caters to the various online users technographics in the middle east.",
+          "company_size": "1-10",
+          "street_address": ""
+        },
+        {
+          "id": "daftra.com",
+          "city": "Gîza",
+          "name": "Daftra",
+          "website": "daftra.com",
+          "linkedin": "https://linkedin.com/company/daftra/",
+          "description": "دفترة أول بوابة متكاملة وآمنة بنظم سحابية أونلاين لإدارة المؤسسات على اختلاف طبيعتها تجارية كانت أو خدمية وداعمة لأكثر من 50 مجال عمل مختلف. خدمات دفترة السحابية تعمل على مدار الساعة بضمان تواجد على الشبكة بنسبة 99.9%، حيث تتواجد خوادمنا الآمنة في عدة دول وتعمل بالتوازي لتصل إلى بيانات شركتك على نحو سريع وآمن، وتعطي إمكانية الوصول إلى بياناتك في أي وقت ومن أي مكان وعبر مختلف الأجهزة ومنصات التشغيل. دفترة تم إنشاؤه من قبل شركة أيزام لحلول البرمجيات، وهي شركة متواجدة في مجال إدارة أعمال الشركات منذ 12 عام، وأنشأت العديد من برامج إدارة الأعمال المخصصة للسوق العربي والأجنبي، ولديها وكلاء معتمدون رسميا في المملكة العربية السعودية وباقي الدول العربية ومقر دائم في والولايات المتحدة الأمريكية و مصر. من إجمالي خبرات الشركة خرج دفترة كحل متكامل لإدارة الأعمال والموارد المؤسسية ليعمل كنظام erp متكامل مخصص لخدمة السوق العربي الذي ينمو بشكل متسارع ويتجه في كافة الأصعدة إلى التحول الرقمي باستخدام تكنولوجيا الحوسبة السحابية. مهما كان مجال عملك ستجد أن دفترة قابل للتخصيص بالكامل ليناسب طبيعة شركتك أو نشاطك التجاري والخدمي، فبداية من خدمة الفواتير البسيطة إلى الأعمال الحسابية المعقدة وتوفير مزايا البرامج المحاسبية الدقيقة وإدارة شاملة للمخزون والعملاء، مروراً بتنظيم فرق العمل وبناء تطبيقات مخصصة لتشغيل دورة العمل داخل المؤسسة وانتهاءاً بنظام كامل لإدارة الموارد البشرية لحساب الأجور والمرتبات للموظفين، جميعها في نظام واحد مترابط مؤتمت ليوفر النتيجة المرجوة ويساهم في خفض التكاليف وتعظيم الأرباح وتوفير الوقت المجهود. كل خواص دفترة تم تصميمها خصيصاً لتسهل عليك إدارة العمليات بتوفير واجهات سلسة وسهلة الاستخدام وداعمة للغة العربية بحيث يمكن لأي شخص دون خبرة مسبقة بإدارة الأعمال والمحاسبة أن يبدأً في إدارة عمله بنفس فاعلية المحترف. تم تخصيص دفترة بالكامل ليدعم الأنظمة والعملات وإعدادات الضرائب الخاصة بالدول العربية والأجنبية على حد سواء. وتطبق نسبة الضريبة المقررة في كل دولة. دفترة هو تحقيق لرؤيتنا بتسهيل إدارة الأعمال للشركات في المنطقة العربية تاركين لهم المجال ليُلاحقوا شغفهم دون الحاجة لتعطيل أنفسهم بتعقيدات إدارة العمل وحساباته.",
+          "company_size": "251-1K",
+          "street_address": ""
+        }
+      ],
+      "yield_share": 0.56,
+      "planned_rows": 1,
+      "review_share": 0.56,
+      "expected_rows": 1,
+      "sample_examined": 50,
+      "sample_matching": 14,
+      "measured_from_calls": [
+        "call_0002"
+      ],
+      "measured_ms_per_row": 22,
+      "measured_cost_per_row_usd": 0.000178
+    },
+    {
+      "key": "people",
+      "engine": {
+        "params": {
+          "limit": 1
+        },
+        "map_code": "return inputs.call_0004.data.map(r => ({\n  id: r.profile_url || (r.full_name + \"|\" + r.company_name),\n  full_name: r.full_name || \"\",\n  job_title: r.title || \"\",\n  linkedin: r.profile_url || \"\",\n  company_website: r.website || \"\"\n}));",
+        "endpoint_id": "leadmagic.x.employee-finder",
+        "map_file_id": "call_0004",
+        "cursor_param": null,
+        "parent_binding": {
+          "from": "id",
+          "param": "company_domain",
+          "fallbacks": [
+            {
+              "from": "name",
+              "param": "company_name"
+            }
+          ]
+        }
+      },
+      "columns": [
+        {
+          "key": "full_name",
+          "title_ar": "اسم صانع القرار"
+        },
+        {
+          "key": "job_title",
+          "title_ar": "المسمى الوظيفي"
+        },
+        {
+          "key": "decision_maker",
+          "computed": "decision_maker",
+          "title_ar": "صانع قرار"
+        },
+        {
+          "key": "email",
+          "kind": "work_email",
+          "title_ar": "إيميل المسؤول المباشر"
+        },
+        {
+          "key": "email_status",
+          "title_ar": "حالة توثيق إيميل المسؤول المباشر",
+          "status_of": "email"
+        },
+        {
+          "key": "linkedin",
+          "title_ar": "حساب لينكدإن"
+        },
+        {
+          "key": "notes_ar",
+          "computed": "notes",
+          "title_ar": "ملاحظات"
+        }
+      ],
+      "deliver": true,
+      "title_ar": "المدير من كل شركة",
+      "parent_key": "companies",
+      "endpoint_id": "leadmagic.x.employee-finder",
+      "measured_by": [
+        "call_0004"
+      ],
+      "sample_rows": [
+        {
+          "id": "https://www.linkedin.com/in/mobher",
+          "linkedin": "https://www.linkedin.com/in/mobher",
+          "full_name": "Mostafa Wahba",
+          "job_title": "Founder",
+          "company_website": "baianat.com"
+        }
+      ],
+      "planned_rows": 1,
+      "expected_rows": 1,
+      "page_cost_usd": 0.00125,
+      "per_parent_rows": 1,
+      "role_preference": {
+        "role": "manager"
+      },
+      "pages_per_parent": 3,
+      "measured_from_calls": [
+        "call_0004"
+      ],
+      "measured_ms_per_row": 2631,
+      "measured_cost_per_row_usd": 0.00125
+    }
+  ],
+  "notes_ar": [
+    "نطلب موظفي كل شركة بأول ما يتوفر لها من بياناتها: صفحتها على لينكدإن أو موقعها الإلكتروني أو اسمها، فلا تُستبعد شركة لمجرد أنه لا صفحة لها."
+  ],
+  "quantity": {
+    "source": "edit",
+    "target": 1,
+    "requested": 1,
+    "stage_key": "companies"
+  },
+  "summary_ar": "شركة واحدة برمجيات في مصر، ومن كل شركة مدير واحد بالاسم والمسمى الوظيفي والملف المهني والبريد المهني.",
+  "contact_steps": [
+    {
+      "kind": "email",
+      "finders": [
+        {
+          "id": "blitzapi.people.email.find",
+          "usd": 0.001,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "person_linkedin_url",
+              "required": true
+            }
+          ]
+        },
+        {
+          "id": "anyapi.linkedin.email.work.find",
+          "usd": 0.011,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "profileUrl",
+              "required": true
+            }
+          ]
+        },
+        {
+          "id": "dropleads.people.email.find",
+          "usd": 0.018,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "first_name",
+              "required": true
+            },
+            {
+              "name": "last_name",
+              "required": true
+            },
+            {
+              "name": "company_domain",
+              "required": false
+            },
+            {
+              "name": "company_name",
+              "required": false
+            }
+          ]
+        }
+      ],
+      "stage_key": "people",
+      "verifiers": [
+        {
+          "id": "contactout.people.email.verify",
+          "usd": 0.000001,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "email",
+              "required": true
+            }
+          ]
+        },
+        {
+          "id": "millionverifier.people.email.verify",
+          "usd": 0.00178,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "email",
+              "required": true
+            },
+            {
+              "name": "timeout",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "dropleads.people.email.verify",
+          "usd": 0.0018,
+          "bill": "call",
+          "inputs": [
+            {
+              "name": "email",
+              "required": true
+            }
+          ]
+        }
+      ],
+      "alternates": [
+        {
+          "id": "tomba.people.email.find",
+          "usd": 0.0089,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "domain",
+              "required": true
+            },
+            {
+              "name": "full_name",
+              "required": false
+            },
+            {
+              "name": "first_name",
+              "required": false
+            },
+            {
+              "name": "last_name",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "moltsets.people.email.find.name",
+          "usd": 0.01,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "name",
+              "required": false
+            },
+            {
+              "name": "first_name",
+              "required": false
+            },
+            {
+              "name": "last_name",
+              "required": false
+            },
+            {
+              "name": "company",
+              "required": false
+            },
+            {
+              "name": "company_domain",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "icypeas.people.email.find",
+          "usd": 0.019,
+          "bill": "call",
+          "inputs": [
+            {
+              "name": "firstname",
+              "required": false
+            },
+            {
+              "name": "lastname",
+              "required": false
+            },
+            {
+              "name": "domainOrCompany",
+              "required": true
+            },
+            {
+              "name": "custom",
+              "required": false
+            }
+          ]
+        }
+      ],
+      "column_key": "email",
+      "status_key": "email_status",
+      "max_person_usd": 0.031779999999999996,
+      "per_person_usd": 0.010704113372093024
+    },
+    {
+      "kind": "email",
+      "level": "company",
+      "finders": [
+        {
+          "id": "tomba.companies.emails.list",
+          "usd": 0.0089,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "domain",
+              "required": true
+            },
+            {
+              "name": "limit",
+              "required": false
+            },
+            {
+              "name": "page",
+              "required": false
+            },
+            {
+              "name": "department",
+              "required": false
+            },
+            {
+              "name": "type",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "icypeas.companies.emails.role",
+          "usd": 0.019,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "domainOrCompany",
+              "required": true
+            },
+            {
+              "name": "custom",
+              "required": false
+            }
+          ]
+        }
+      ],
+      "stage_key": "companies",
+      "verifiers": [
+        {
+          "id": "contactout.people.email.verify",
+          "usd": 0.000001,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "email",
+              "required": true
+            }
+          ]
+        },
+        {
+          "id": "millionverifier.people.email.verify",
+          "usd": 0.00178,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "email",
+              "required": true
+            },
+            {
+              "name": "timeout",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "dropleads.people.email.verify",
+          "usd": 0.0018,
+          "bill": "call",
+          "inputs": [
+            {
+              "name": "email",
+              "required": true
+            }
+          ]
+        }
+      ],
+      "column_key": "company_email",
+      "status_key": "company_email_status",
+      "max_person_usd": 0.01068,
+      "per_person_usd": 0.01068
+    },
+    {
+      "kind": "phone",
+      "level": "company",
+      "finders": [],
+      "stage_key": "companies",
+      "column_key": "company_phone",
+      "status_key": "company_phone_status",
+      "company_phone": [
+        {
+          "id": "litescrape.google.serp.maps",
+          "usd": 0.00015,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "q",
+              "required": false
+            },
+            {
+              "name": "type",
+              "required": false
+            },
+            {
+              "name": "place_id",
+              "required": false
+            },
+            {
+              "name": "data_cid",
+              "required": false
+            },
+            {
+              "name": "data",
+              "required": false
+            },
+            {
+              "name": "ll",
+              "required": false
+            },
+            {
+              "name": "location",
+              "required": false
+            },
+            {
+              "name": "lat",
+              "required": false
+            },
+            {
+              "name": "lon",
+              "required": false
+            },
+            {
+              "name": "z",
+              "required": false
+            },
+            {
+              "name": "m",
+              "required": false
+            },
+            {
+              "name": "nearby",
+              "required": false
+            },
+            {
+              "name": "hl",
+              "required": false
+            },
+            {
+              "name": "gl",
+              "required": false
+            },
+            {
+              "name": "google_domain",
+              "required": false
+            },
+            {
+              "name": "start",
+              "required": false
+            },
+            {
+              "name": "min_price",
+              "required": false
+            },
+            {
+              "name": "max_price",
+              "required": false
+            },
+            {
+              "name": "min_rating",
+              "required": false
+            },
+            {
+              "name": "open_state",
+              "required": false
+            },
+            {
+              "name": "open_on_day",
+              "required": false
+            },
+            {
+              "name": "open_at_hour",
+              "required": false
+            },
+            {
+              "name": "timeout",
+              "required": false
+            }
+          ]
+        },
+        {
+          "id": "crawl4ai.google.serp.maps",
+          "usd": 0.00028,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "limit",
+              "required": false
+            },
+            {
+              "name": "location",
+              "required": false
+            },
+            {
+              "name": "query",
+              "required": true
+            }
+          ]
+        },
+        {
+          "id": "anyapi.google.serp.maps",
+          "usd": 0.00175,
+          "bill": "success",
+          "inputs": [
+            {
+              "name": "categoryFilterWords",
+              "required": false
+            },
+            {
+              "name": "language",
+              "required": false
+            },
+            {
+              "name": "limit",
+              "required": false
+            },
+            {
+              "name": "location",
+              "required": true
+            },
+            {
+              "name": "placeMinimumStars",
+              "required": false
+            },
+            {
+              "name": "query",
+              "required": true
+            },
+            {
+              "name": "website",
+              "required": false
+            }
+          ]
+        }
+      ],
+      "max_person_usd": 0.00175,
+      "per_person_usd": 0.00015
+    }
+  ],
+  "assumptions_ar": [
+    "المقصود: شركات تطوير البرمجيات.",
+    "الشركات المصرية التي يدل وصفها أو قطاعها على تطوير البرمجيات، والمقصود الشركات التي تعمل فيها البرمجيات لا مزودو الإنترنت أو المواقع الإعلانية",
+    "المدير هو صاحب المنصب القيادي أولًا (مؤسس، مدير عام، مدير تقني)، ومن كل شركة شخص واحد",
+    "البريد المهني يُبحث عنه للمدير نفسه، ويُعرض معه حالة التحقق"
+  ],
+  "capability_selection": {
+    "v": 1,
+    "digest": "bd731dda",
+    "stages": [
+      {
+        "link": null,
+        "rank": 2,
+        "source": "discovery",
+        "operation": "companies.discover",
+        "stage_key": "companies",
+        "parent_key": null,
+        "capability_id": "tomba.companies.search.reveal"
+      },
+      {
+        "link": {
+          "to": "domain",
+          "from": "website"
+        },
+        "rank": 1,
+        "source": "discovery",
+        "operation": "people.discover",
+        "stage_key": "people",
+        "parent_key": "companies",
+        "capability_id": "leadmagic.x.employee-finder"
+      }
+    ],
+    "status": "supported",
+    "limitations": [],
+    "params_digest": "c48c47b4"
+  },
+  "model_assumptions_ar": [
+    "الشركات المصرية التي يدل وصفها أو قطاعها على تطوير البرمجيات، والمقصود الشركات التي تعمل فيها البرمجيات لا مزودو الإنترنت أو المواقع الإعلانية",
+    "المدير هو صاحب المنصب القيادي أولًا (مؤسس، مدير عام، مدير تقني)، ومن كل شركة شخص واحد",
+    "البريد المهني يُبحث عنه للمدير نفسه، ويُعرض معه حالة التحقق"
+  ]
+}

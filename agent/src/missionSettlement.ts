@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { billedUnits, noBillableReasonAr, peopleWithoutRequestedContact, type ContactKindAsked } from "../../src/lib/agentMission/billableRows";
+import { billedUnits, noBillableReasonAr, noBillableUnconfirmedReasonAr, peopleWithoutRequestedContact, type ContactKindAsked } from "../../src/lib/agentMission/billableRows";
 import { AcceptedCompanies, storedCompanyEvidence } from "../../src/lib/agentMission/companyQuality";
 import { isCompanyStage } from "../../src/lib/agentMission/entities";
 import { missionFileTitleAr } from "../../src/lib/agentMission/fileNames";
@@ -63,7 +63,8 @@ interface Manifest {
   /** DT-20261203-blended-settle: the billable rows of each delivered stage of a weighted card (stageWeights.ts); absent on every other card, so their manifest is byte-identical to before. */
   stage_billable?: Record<string, number>;
   files: Files;
-  unbilled: { total: number; kinds: ContactKindAsked[] };
+  /** `unconfirmed` (NP-14): how many of `total` our checks did not confirm; absent when none, so every other manifest is byte-identical to before. */
+  unbilled: { total: number; kinds: ContactKindAsked[]; unconfirmed?: number };
   cost_usd: string;
   release_reason: string;
   notes: DeliveryNotes;
@@ -168,9 +169,11 @@ async function prepareMissionDelivery(deps: RunnerDeps, mission: MissionRecord, 
     counts, physical_units: physical, billable_units: billed.deliveredUnits, stage_units: billed.counts,
     ...(stageBillable ? { stage_billable: stageBillable } : {}),
     files: candidate.xlsx_sha && csvHash ? descriptors(candidate.xlsx_sha, csvHash, title) : [],
-    unbilled: { total: billed.reduced, kinds: unbilled.kinds },
+    unbilled: { total: billed.reduced, kinds: unbilled.kinds, ...(unbilled.unconfirmed ? { unconfirmed: Math.min(unbilled.unconfirmed, billed.reduced) } : {}) },
     cost_usd: Math.max(0, candidate.notes.costUsd).toFixed(6),
-    release_reason: physical > 0 && billed.deliveredUnits === 0 ? noBillableReasonAr(unbilled.kinds) : "لم يُسلَّم شيء من هذه المهمة، فعاد الحجز المؤقت كاملًا.",
+    release_reason: physical > 0 && billed.deliveredUnits === 0
+      ? (unbilled.unconfirmed ? noBillableUnconfirmedReasonAr(unbilled.kinds, unbilled.unconfirmed < physical) : noBillableReasonAr(unbilled.kinds))
+      : "لم يُسلَّم شيء من هذه المهمة، فعاد الحجز المؤقت كاملًا.",
     notes: candidate.notes,
   };
   return { bytes, csv, manifest };
@@ -198,7 +201,8 @@ async function readMissionDelivery(deps: RunnerDeps, mission: MissionRecord, pro
   try { actual = JSON.parse(stored.toString("utf8")); } catch { throw new DeliveryFault("manifest_invalid"); }
   // JSONB canonicalizes the candidate's key order independently of the raw manifest bytes.
   if (!sameJson(actual, prepared.manifest) || (progress.delivery && progress.delivery.snapshot_sha !== sha(stored))) throw new DeliveryFault("binding_mismatch");
-  const proof = await sampleProofFor(deps, mission, prepared.manifest, progress.delivery);
+  const unconfirmed = new Set(progress.candidate.empty ? [] : (progress.candidate.layout ?? []).flatMap((sheet) => sheet.unconfirmed?.ids ?? []));
+  const proof = await sampleProofFor(deps, mission, prepared.manifest, progress.delivery, unconfirmed);
   return { ...prepared, binding: { ...prepared.manifest, snapshot_sha: sha(stored), ...(proof ?? {}) } };
 }
 
@@ -208,16 +212,16 @@ async function readMissionDelivery(deps: RunnerDeps, mission: MissionRecord, pro
  * is no proof (the delivery still settles; no continuation is offered). Every other plan never reads the item store. A replay of a delivery bound without a proof (a worker from before) stays without one;
  * a bound proof that cannot be read again parks the delivery (a storage fault), never binds other bytes.
  */
-async function sampleProofFor(deps: RunnerDeps, mission: MissionRecord, manifest: Manifest, bound: Binding | null): Promise<SampleProof | null> {
+async function sampleProofFor(deps: RunnerDeps, mission: MissionRecord, manifest: Manifest, bound: Binding | null, unconfirmed: ReadonlySet<string>): Promise<SampleProof | null> {
   const plan = mission.plan;
   if (!plan || !samplePinOf(plan.price_pin)) return null;
   if (bound && bound.sample_keys === undefined && bound.sample_keys_sha === undefined) return null;
-  const proof = await sampleRowsProof(deps, mission, manifest);
+  const proof = await sampleRowsProof(deps, mission, manifest, unconfirmed);
   if (!proof && bound) throw new DeliveryFault("storage_unavailable");
   return proof;
 }
 
-async function sampleRowsProof(deps: RunnerDeps, mission: MissionRecord, manifest: Manifest): Promise<SampleProof | null> {
+async function sampleRowsProof(deps: RunnerDeps, mission: MissionRecord, manifest: Manifest, unconfirmed: ReadonlySet<string>): Promise<SampleProof | null> {
   const plan = withPromiseCaps(mission.plan!);
   const root = plan.stages.length === 1 && plan.stages[0].deliver && plan.stages[0].parent_key === null ? plan.stages[0] : null;
   if (!root || manifest.billable_units > SAMPLE_PROOF_MAX_ROWS || manifest.physical_units !== (manifest.counts[root.key] ?? 0)) return null;
@@ -234,7 +238,7 @@ async function sampleRowsProof(deps: RunnerDeps, mission: MissionRecord, manifes
     }).slice(0, root.planned_rows);
   }
   if (rows.length !== manifest.counts[root.key]) return null;
-  const billable = rows.filter((row) => peopleWithoutRequestedContact(plan, { [root.key]: [row] }).total === 0);
+  const billable = rows.filter((row) => !unconfirmed.has(String(row.id ?? "")) && peopleWithoutRequestedContact(plan, { [root.key]: [row] }).total === 0);
   if (billable.length !== manifest.billable_units) return null;
   return sampleProofOf(billable);
 }

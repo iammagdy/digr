@@ -7,6 +7,8 @@ import { LIVE_7539, stage3Dispatcher, testAccountStore } from "./helpers/stage3W
 import { stagePriceInputs } from "../src/lib/agentMission/plan";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { B2B_CARDS } from "../src/lib/agentMission/stage3/b2bCards";
+import { planStageWeights, weightedSettlementCharge } from "../src/lib/agentMission/stageWeights";
+import { unconfirmedLineAr } from "../src/lib/agentMission/billableRows";
 
 beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
 
@@ -16,6 +18,13 @@ beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
  * any plan. With the flag unset (tests/stage3-flags-off.test.ts) or `test` for a customer, today's model path runs unchanged. A request the code path does not plan keeps today's path.
  */
 afterEach(() => vi.unstubAllEnvs());
+/** NP-14 (D-0661): the charge of the fake world's delivery, 5 companies and 9 of the 10 people billable (one «Engineer» is not a decision maker), by the same weighted rule as the database. */
+const np14Charge = (r: ReplayResult): number => {
+  const plan = r.plannedPlan;
+  const weights = planStageWeights(plan)!;
+  const [co, people] = plan.stages.map((s) => s.key);
+  return weightedSettlementCharge({ unitPricePoints: plan.price.unitPricePoints, weights, billable: { [co]: 5, [people]: 9 }, reservedPoints: plan.price.reservePoints });
+};
 const VERIFIED = new Set(B2B_CARDS.filter((c) => c.status === "verified").map((c) => c.endpointId));
 const sha = (v: unknown): string => createHash("sha256").update(JSON.stringify(v, (k, x) => (k === "measured_ms_per_row" ? undefined : x))).digest("hex").slice(0, 16);
 const codeRun = (flag: string, opts: { test?: boolean; request?: string } = {}): Promise<ReplayResult> => {
@@ -42,7 +51,10 @@ describe("flag «on»: the companies plan is made by code", () => {
     const m = r.mission;
     expect(m.status).toBe("completed");
     expect(Number(m.delivered_units)).toBe(15);
-    expect(m.charged_points).toBe(Math.min(Math.ceil(Math.round(15 * r.plannedPlan.price.unitPricePoints * 1e6) / 1e6 - 1e-9), r.plannedPlan.price.reservePoints));
+    // NP-14 (D-0661): the fake world's fifth company lists an «Engineer» under a decision-maker ask; that row says «صانع قرار: لا», stays in the file and is not charged: 5 companies + 9 people billed, by the stage weights
+    expect(m.charged_points).toBe(np14Charge(r));
+    expect(m.charged_points).toBeLessThan(Math.ceil(Math.round(15 * r.plannedPlan.price.unitPricePoints * 1e6) / 1e6 - 1e-9));
+    expect(r.store.events.map((e) => e.message_ar)).toContain(unconfirmedLineAr(1));
     const wb = await readWorkbook(r);
     const text = JSON.stringify(wb.worksheets.map((ws) => ws.getSheetValues()));
     expect(text).toContain("+20225740001");
