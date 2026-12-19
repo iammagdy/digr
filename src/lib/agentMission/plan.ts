@@ -835,7 +835,9 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   const companyBound = companyRoots.length === 1 && lookup.companyCount !== undefined ? { index: companyRoots[0], value: lookup.companyCount, named: true } : null;
   const companyRootKey = companyBound ? String((stagesIn[companyBound.index] as Record<string, unknown>).key ?? "") : null;
   // what the request asks PER PARENT item (the steps that hang on another step): read by code, never by the model
-  const readAsks = perParentQuantities(`${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, { impliedPerParent: impliedCount });
+  // NP-11: the worker's `requestText` is already the customer's request AND the answer to our question (askedTextOf); the answer is the same words, read once (a number per parent read twice is two asks, and no child stage can serve two)
+  const askedWords = lookup.answerText && (lookup.requestText ?? "").includes(lookup.answerText) ? (lookup.requestText ?? "") : `${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`;
+  const readAsks = perParentQuantities(askedWords, { impliedPerParent: impliedCount });
   const impliedPeopleOffer = lookup.companyOnlyIntent === true && readAsks.some((q) => q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")));
   const perParentAsks = (impliedPeopleOffer ? readAsks.filter((q) => !(q.implied === true && (isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "")))) : readAsks).filter((q) => !(lookup.plannerDecidedNoPeople === true && q.implied === true));
   if (lookup.understoodPeople) {
@@ -858,7 +860,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   let impliedUsed: { noun: string; parent: string } | null = null;
   // THE STAGES WHOSE ITEMS THE CUSTOMER ASKED FOR (the counted noun and every per-parent noun) ARE DELIVERED, whatever the model marked: only items nobody asked for may be an intermediate stage (checked again below, on the finished plan)
   const stageRefs = stagesIn.map((st, index) => ({ index, title_ar: isRecord(st) ? String(st.title_ar ?? "") : "", parent_key: isRecord(st) && st.parent_key !== null && st.parent_key !== undefined && st.parent_key !== "" ? String(st.parent_key) : null }));
-  const requestedStages = new Set<number>([...requestedStageIndexes(quantityText, stageRefs, { impliedPerParent: impliedCount }), ...requestedStageIndexes(`${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`, stageRefs, { impliedPerParent: impliedCount })]);
+  const requestedStages = new Set<number>([...requestedStageIndexes(quantityText, stageRefs, { impliedPerParent: impliedCount }), ...requestedStageIndexes(askedWords, stageRefs, { impliedPerParent: impliedCount })]);
   /** How much the quantity changed the rows of a stage: the stages that hang on it follow in proportion. */
   const rowScale = new Map<string, number>();
 
@@ -1210,8 +1212,19 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   // A STEP THE CUSTOMER ASKED FOR THAT THE PLAN DOES NOT HAVE is never dropped silently («ومن كل شركة اتنين من المديرين» with a plan of companies only): the plan carries it as a stage, or says which step it leaves out and why, and the card shows that
   // BEFORE the customer approves. A per-parent number whose noun is the noun of a top-level stage is a split of that stage's total («١٠ تغريدات لكل لاعب»), not a step of its own.
   const topTitles = priced.filter((s) => s.parent_key === null).map((s) => s.title_ar);
+  // NP-11: the people of the companies are served by a delivered PEOPLE stage under the companies (found by the catalog's capability or the stage's role, never by a word of its title: our own count question prints the label «شخص»);
+  // one people stage serves one people ask
+  const peopleStageCount = priced.filter((s) => s.deliver && isPeopleStage({ parent_key: s.parent_key, title_ar: s.title_ar, ...(s.role_preference ? { role_preference: s.role_preference } : {}), capability: lookup.endpointCapability?.(s.endpoint_id) ?? null })).length;
   const stepAsks = perParentAsks.filter((q) => !topTitles.some((t) => ownTitleWords(t).some((w) => sameNounStem(w, q.noun!))));
-  const missingAsks = unservedPerParentAsks(stepAsks, priced.filter((s) => s.parent_key !== null).map((s) => s.title_ar));
+  const isPeopleAsk = (q: { noun?: string | null; of?: string | null }): boolean => isPeopleNoun(q.noun ?? "") || isPeopleNoun(q.of ?? "");
+  const unservedByTitle = unservedPerParentAsks(stepAsks, priced.filter((s) => s.parent_key !== null).map((s) => s.title_ar));
+  // a people stage that already serves a people ask (by its title, or as the one child of the one ask) is not left over for another
+  let peopleStagesLeft = peopleStageCount - stepAsks.filter((q) => isPeopleAsk(q) && !unservedByTitle.includes(q)).length;
+  // (the rule above runs on ALL the asks first: serving a people ask must not leave one other ask alone with one child stage, which the «one child, one ask» rule would then serve)
+  const missingAsks = unservedByTitle.filter((q) => {
+    if (peopleStagesLeft > 0 && isPeopleAsk(q)) { peopleStagesLeft -= 1; return false; }
+    return true;
+  });
   const unserved: UnservedStep[] = [];
   const confirmedParts = lookup.confirmedUnavailable ?? [];
   const usedParts = new Set<number>();
