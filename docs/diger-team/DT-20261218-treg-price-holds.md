@@ -2,6 +2,7 @@
 
 Plan: `architect/work/DT-20261218-treg-price-holds/PLAN.md` (Gate 1 r1 GREEN, P0 0, P1 2, P2 9). Base origin/main 313fa3c0. This PR is plan §11 P1 + P2. Phase 2 (the nightly drift check, plan §10) is a separate PR after this one is merged.
 0 USD: public TREG catalog metadata only. No provider calls, no production.
+Scope: the website model-planner path (`stageCall` / `executeTregCall`) is out of scope of this task. It is not read or changed here; this task covers the agent gateway path and the catalog data only.
 
 ## What changes
 
