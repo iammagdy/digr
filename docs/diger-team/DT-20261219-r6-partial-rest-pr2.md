@@ -37,5 +37,6 @@ The plan asked for a behaviour test of the **second** «no step delivered» refu
 - Named suites (PLAN §PR-2): `tests/llm-first-planner.test.ts`, `tests/treg-company-admission.test.ts`, `tests/r6-oldpath-handover.test.ts`, `tests/r6-oldpath-unavailable.test.ts`, `tests/dt-20261212-r6-followup.test.ts`, `tests/r6-confirmed-unavailable.test.ts`, `tests/r6-funded-fit.test.ts` + `tests/design-guards.test.ts` → 8 files, 347 passed, 0 failed
 - Fail-first (the four suites that carry a new behaviour test, without the source changes): **10 failed | 306 passed (316)**
 - Full `vitest run` once inside `flock /srv/diger-team/shared/heavy.lock` → see GATES below
+- `vitest related` on the 5 changed source files (928 related test files) inside the same lock → **923 files passed | 5 skipped**, **15183 tests passed | 47 expected fail | 67 skipped (15297)**, exit 0 (log: `/tmp/opencode/vitest-related.log`)
 
 **Needs Megz:** review and merge decision (PR stays draft until CTO orders the push).
