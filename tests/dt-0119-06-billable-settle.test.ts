@@ -119,7 +119,7 @@ describe("the settlement call sites (a pin like the repo's own inventory tests)"
     const worker = readFileSync(new URL("../agent/src/missionSettlement.ts", import.meta.url), "utf8");
     const sql = readFileSync(new URL("../supabase/migrations/20261122010000_finalize_agent_delivery_atomic.sql", import.meta.url), "utf8");
     expect(worker).toMatch(/billable_units: billed.deliveredUnits, stage_units: billed.counts/);
-    expect(worker).toMatch(/physical > 0 && billed.deliveredUnits === 0 \? noBillableReasonAr\(unbilled.kinds\)/);
+    expect(worker).toMatch(/physical > 0 && billed.deliveredUnits === 0\s*\? \(unbilled.unconfirmed \? noBillableUnconfirmedReasonAr\(unbilled.kinds, unbilled.unconfirmed < physical\) : noBillableReasonAr\(unbilled.kinds\)\)/);
     expect(worker).toMatch(/p_delivery: delivery/);
     expect(worker).toMatch(/await ensureOwned\(deps, mission.id\);\s*const result = await bounded\(\(\) => deps.client.rpc\("finalize_agent_delivery_atomic"/);
     expect(worker.indexOf("const billed = billedUnits({")).toBeGreaterThan(worker.indexOf("await readDeliveredWorkbook("));

@@ -28,7 +28,7 @@ import { sourceHealth, statsFromCalls } from "../../src/lib/agentMission/sourceR
 import { loadRegistryArtifact, minLevelFor, routingFactsOf } from "../../src/lib/agentMission/capabilities/routingFacts";
 import { classifyNoCardEnd, noCardSentenceAr, refusalSentenceAr, sourcesAvailableOf } from "../../src/lib/agentMission/refusal";
 import { parentCountsOf, parentsBelowShare } from "../../src/lib/agentMission/parents";
-import { unbilledLineAr } from "../../src/lib/agentMission/billableRows";
+import { unbilledLinesAr } from "../../src/lib/agentMission/billableRows";
 import { planningJudge, topicVariants } from "./researchJudge";
 import { executionSpecFor, readJudged, researchSpecFor, type ResearchSpec } from "./researchSpec";
 import type { StoredCustomerWords } from "../../src/lib/agentMission/customerWords";
@@ -2772,7 +2772,7 @@ async function acknowledgeDelivery(deps: RunnerDeps, mission: MissionRecord, pla
     error: releasedWithoutSnapshot ? "admin: delivery_unavailable" : receipt.notes?.outputError ?? null,
     ...clear,
   });
-  if (receipt.unbilled?.total) await store.addEvent(mission.id, { kind: "result", message_ar: unbilledLineAr(receipt.unbilled.total, receipt.unbilled.kinds) });
+  if (receipt.unbilled?.total) for (const line of unbilledLinesAr(receipt.unbilled)) await store.addEvent(mission.id, { kind: "result", message_ar: line });
   await store.addEvent(mission.id, { kind: "result", message_ar: message, counts: {
     delivered: physical, charged_points: receipt.charged_credits,
     ...Object.fromEntries(plan.stages.map((stage, i) => [`stage_${i + 1}_rows`, receipt.counts?.[stage.key] ?? 0])),
@@ -2843,9 +2843,11 @@ async function settleExecution(deps: RunnerDeps, mission: MissionRecord, plan: P
   if (qualityLine && delivered > 0) await store.addEvent(mission.id, { kind: "result", message_ar: qualityLine });
   // D-0117: what was delivered but not charged, said once, before the final summary (also when nothing is charged and the hold returns whole)
   if (unbilled.total > 0) {
-    flags.push("people_without_contact_unbilled");
-    await store.addEvent(mission.id, { kind: "result", message_ar: unbilledLineAr(unbilled.total, unbilled.kinds) });
-    await store.addEvent(mission.id, { kind: "call", message_ar: "علامة داخلية للمشرف: أشخاص بلا إيميل أو تليفون لم يُحتسبوا.", counts: { adm_flag: 1, adm_unbilled: unbilled.total } });
+    const unconfirmedRows = Math.min(unbilled.total, unbilled.unconfirmed ?? 0);
+    if (unconfirmedRows > 0) flags.push("unconfirmed_rows_unbilled");
+    if (unbilled.total > unconfirmedRows) flags.push("people_without_contact_unbilled");
+    for (const line of unbilledLinesAr(unbilled)) await store.addEvent(mission.id, { kind: "result", message_ar: line });
+    await store.addEvent(mission.id, { kind: "call", message_ar: "علامة داخلية للمشرف: أشخاص بلا إيميل أو تليفون لم يُحتسبوا.", counts: { adm_flag: 1, adm_unbilled: unbilled.total, ...(unconfirmedRows > 0 ? { adm_unconfirmed: unconfirmedRows } : {}) } });
   }
   if (approvedPlan.capability_selection) {
     const line = objectiveOutcomesLineAr(approvedPlan, fileByStage);

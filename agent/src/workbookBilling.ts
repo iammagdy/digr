@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { isEmailColumn } from "../../src/lib/agentMission/contactFinders";
-import { peopleWithoutRequestedContact, type BillablePlanLike, type ContactKindAsked, type UnbilledPeople } from "../../src/lib/agentMission/billableRows";
+import { UNCONFIRMED_ROW_KEY, unbilledRowsOf, type BillablePlanLike, type ContactKindAsked, type UnbilledPeople } from "../../src/lib/agentMission/billableRows";
 import { dataSheetsOf } from "../../src/lib/agentMission/workbookSheets";
 
 type Stage = BillablePlanLike["stages"][number];
@@ -17,7 +17,12 @@ export interface WorkbookBillingSheet {
     idColumn?: number;
     stageByKindAndId?: Record<string, string>;
   };
+  /** NP-14 (D-0661): the rows of this sheet our checks marked unconfirmed (billableRows.ts unconfirmedRowIds), by their id cell; absent when none (the layout is then exactly as before). Never on a thread sheet. */
+  unconfirmed?: { idColumn: number; ids: string[] };
 }
+
+/** The header of the row-key column the writer appends after a sheet's columns (agent/src/workbook.ts ID_HEADER_AR): the only column an unconfirmed binding may read. */
+export const WORKBOOK_ID_HEADER_AR = "المعرّف";
 
 export type WorkbookBillingLayout = WorkbookBillingSheet[];
 
@@ -85,6 +90,15 @@ export async function readDeliveredWorkbook(
     const thread = binding.thread;
     if (thread && (!validColumn(thread.column) || seenColumns.has(thread.column) ||
         (thread.stageByKindAndId && (!thread.idColumn || !validColumn(thread.idColumn))))) return mismatch;
+    const unconfirmed = binding.unconfirmed;
+    let unconfirmedIds: Set<string> | null = null;
+    if (unconfirmed !== undefined) {
+      if (thread || !unconfirmed || !validColumn(unconfirmed.idColumn) || seenColumns.has(unconfirmed.idColumn) ||
+          binding.headers[unconfirmed.idColumn - 1] !== WORKBOOK_ID_HEADER_AR || !Array.isArray(unconfirmed.ids) || unconfirmed.ids.length === 0 ||
+          unconfirmed.ids.some((id) => typeof id !== "string" || id === "")) return mismatch;
+      unconfirmedIds = new Set(unconfirmed.ids);
+      if (unconfirmedIds.size !== unconfirmed.ids.length) return mismatch;
+    }
     let invalid = false;
     sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       if (rowNumber === 1 || invalid) return;
@@ -105,6 +119,10 @@ export async function readDeliveredWorkbook(
       const cells: Record<string, unknown> = Object.create(null);
       if (stageKey === binding.stageKey) {
         for (const contact of binding.contacts) cells[contact.key] = contactValue(row.getCell(contact.column).value);
+        if (unconfirmedIds && unconfirmed) {
+          const id = contactValue(row.getCell(unconfirmed.idColumn).value);
+          if (id !== undefined && unconfirmedIds.has(id)) cells[UNCONFIRMED_ROW_KEY] = true;
+        }
       }
       const rows = data.get(stageKey);
       if (rows) rows.push(cells);
@@ -115,5 +133,5 @@ export async function readDeliveredWorkbook(
   const counts = Object.fromEntries([...data].map(([key, rows]) => [key, rows.length]));
   const target = (plan as BillablePlanLike & { price?: { deliveredRows: number } }).price?.deliveredRows;
   if (target !== undefined && Object.values(counts).reduce((sum, count) => sum + count, 0) > target) return mismatch;
-  return { ok: true, counts, unbilled: peopleWithoutRequestedContact(plan, Object.fromEntries(data)) };
+  return { ok: true, counts, unbilled: unbilledRowsOf(plan, Object.fromEntries(data)) };
 }
