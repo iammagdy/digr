@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { AGENT_MAX_DELIVERED_ROWS } from "./constants";
 import { formatAr } from "../arabicDigits";
 import { GENERIC_ITEM_NOUN } from "./itemNoun";
+import { wholeWordNumber } from "./numberWords";
 import { foldAlefForms, foldAlefMaqsura, foldArabicComma, foldDigits, foldSeparatorMarks, foldTaMarbuta, isArabicComma, isArabicQuestionMark, removeGroupingMarks, stripHarakatDaggerTatweel, trimEdges } from "../arabicNormalize";
 
 /**
@@ -256,26 +257,116 @@ export function confirmFromAnswer(entry: Pick<CountAsk, "kind" | "options_ar" | 
   if (entry.kind === "company") {
     // a bare number, or a number and our printed company noun (B16: «١٠٠ موظف» is a size, never a company count)
     const m = new RegExp(`^${NUM}(?: ?(?:${companyForms}))?$`, "u").exec(t);
-    if (!m) return { kind: "none" };
+    if (!m) {
+      // NP-12: the same slot with the number in words («خمس شركات», «شركة واحدة», «عشرين»)
+      const w = slotNumber(tokensOfReply(t), formsOf(COMPANY_DISPLAY_NOUN), false);
+      if (w === null) return { kind: "none" };
+      return validCount(w) ? { kind: "confirmed", companies: w, per_company: null } : { kind: "invalid" };
+    }
     const n = valueOf(m[1]);
     return validCount(n) ? { kind: "confirmed", companies: n, per_company: null } : { kind: "invalid" };
   }
   if (!entry.person) return { kind: "none" };
+  const pair = (): { kind: "none" } | { kind: "invalid" } | { kind: "confirmed"; companies: number; per_company: number } => {
+    const w = wordPair(t, entry.person!);
+    if (w === null) return { kind: "none" };
+    return validCount(w.companies, w.per) ? { kind: "confirmed", companies: w.companies, per_company: w.per } : { kind: "invalid" };
+  };
   // our printed pair: «N <company noun>», then a comma and/or the pair joiner our open question prints, then «M [<the people label our question printed>] من كل شركة»; every slot is checked on its own
   const personForms = alt([...new Set(entry.person.forms.map(foldForCount))].filter((f) => f.length > 0).sort((x, y) => y.length - x.length));
   const tail = alt([foldForCount("من كل شركة")]);
   const first = new RegExp(`^${NUM} ?(?:${companyForms})`, "u").exec(t);
-  if (!first) return { kind: "none" };
+  if (!first) return pair();
   const rest = t.slice(first[0].length);
   const second = new RegExp(`${NUM}(?: ?(?:${personForms}))? ${tail}$`, "u").exec(rest);
-  if (!second) return { kind: "none" };
+  if (!second) return pair();
   // between the slots: nothing but blanks, one comma and at most the joiner (no word, no number)
   const between = rest.slice(0, second.index).replace(/^ ?,? ?/, "").trim();
-  if (between !== "" && between !== PAIR_JOINER_AR) return { kind: "none" };
+  if (between !== "" && between !== PAIR_JOINER_AR) return pair();
   const m = [first[0], first[1], second[1]];
   const companies = valueOf(m[1]);
   const per = valueOf(m[2]);
   return validCount(companies, per) ? { kind: "confirmed", companies, per_company: per } : { kind: "invalid" };
+}
+
+// ---- NP-12: the same printed shape, a number in words or our generic people label (no new word list: the one number-word reader, the catalog/printed nouns, our own labels) ----------------------
+const DIGITS_TOKEN = /^(?:\d{1,3}(?:,\d{3})+|\d+)$/;
+/** The folded reply as tokens; a comma is its own token («٥ شركات، شخص» → [5, شركات, ",", شخص]). */
+function tokensOfReply(t: string): string[] {
+  return t.replace(/,(?!\d{3}(?!\d))/g, " , ").split(" ").filter((x) => x !== "");
+}
+/** One number token run: digits (one token) or a whole number in words; else null. */
+function numberOfTokens(tokens: ReadonlyArray<string>): number | null {
+  if (tokens.length === 0) return null;
+  if (tokens.length === 1 && DIGITS_TOKEN.test(tokens[0])) return valueOf(tokens[0]);
+  return tokens.some((x) => /\d/.test(x) || x === ",") ? null : wholeWordNumber(tokens.join(" "));
+}
+/**
+ * One slot: exactly ONE number and at most ONE of the allowed noun forms, nothing else: «N», «N <noun>» (digits or words), or «<noun> N» with N in words (the Arabic order of «واحد/اتنين» after the noun).
+ * A noun with no number («شخصين», «شركة») is not a stated number: null.
+ */
+function slotNumber(tokens: ReadonlyArray<string>, nouns: ReadonlyArray<string>, needNoun: boolean): number | null {
+  if (tokens.length === 0) return null;
+  const isNoun = (x: string | undefined): boolean => x !== undefined && nouns.includes(x);
+  if (isNoun(tokens[tokens.length - 1])) {
+    const n = numberOfTokens(tokens.slice(0, -1));
+    if (n !== null) return n;
+  }
+  if (isNoun(tokens[0])) {
+    const rest = tokens.slice(1);
+    if (rest.length > 0 && !(rest.length === 1 && DIGITS_TOKEN.test(rest[0]))) {
+      const n = numberOfTokens(rest);
+      if (n !== null) return n;
+    }
+  }
+  return needNoun ? null : numberOfTokens(tokens);
+}
+/** HoCR G1 P2-1: true when the number words that end `left` and the first word of `right` (with the joiner alone, the word after it) read as ONE number. */
+function splitsOneNumber(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  const next = right[0] === PAIR_JOINER_AR && right.length > 1 ? `${PAIR_JOINER_AR}${right[1]}` : right[0];
+  if (next === undefined) return false;
+  for (let j = left.length - 1; j >= 0; j -= 1) {
+    const tail = left.slice(j);
+    if (wholeWordNumber(tail.join(" ")) === null) continue;
+    if (wholeWordNumber([...tail, next].join(" ")) !== null) return true;
+  }
+  return false;
+}
+/**
+ * The combined reply «<companies slot>[,][ و]<people slot> من كل شركة»: the companies slot must name our company noun; the people slot may name the label our question printed or our generic people label
+ * (PERSON_DISPLAY_LABEL, the label our own question prints when no role is known). Every split of the reply is tried; one reading or several that agree confirm, readings that differ confirm nothing.
+ */
+function wordPair(t: string, person: PersonLabel): { companies: number; per: number } | null {
+  const tail = foldForCount("من كل شركة").split(" ");
+  const all = tokensOfReply(t);
+  if (all.length <= tail.length || all.slice(-tail.length).join(" ") !== tail.join(" ")) return null;
+  const body = all.slice(0, -tail.length);
+  const companyNouns = formsOf(COMPANY_DISPLAY_NOUN);
+  const personNouns = [...new Set([...person.forms, ...PERSON_DISPLAY_LABEL.forms].map(foldForCount))].filter((f) => f.length > 0);
+  const found = new Set<string>();
+  for (let k = 1; k < body.length; k += 1) {
+    const left = body.slice(0, k);
+    let right = body.slice(k);
+    const commaCut = left[left.length - 1] === "," || right[0] === ",";
+    if (left[left.length - 1] === ",") left.pop();
+    if (right[0] === ",") right = right.slice(1);
+    const rawRight = right;
+    // the joiner our open question prints, alone or on the first word of the people slot
+    if (right[0] === PAIR_JOINER_AR) right = right.slice(1);
+    else if (right.length > 0 && right[0].startsWith(PAIR_JOINER_AR) && right[0].length > PAIR_JOINER_AR.length + 1 && !DIGITS_TOKEN.test(right[0])) {
+      const cut = right[0].slice(PAIR_JOINER_AR.length);
+      if (numberOfTokens([cut]) !== null || personNouns.includes(cut)) right = [cut, ...right.slice(1)];
+    }
+    if (left.includes(",") || right.includes(",")) continue;
+    // HoCR G1 P2-1: no cut inside ONE number («شركات خمسة وعشرين من كل شركة» is never 5 × 20); a comma ends a number, so a cut at a comma stays
+    if (!commaCut && splitsOneNumber(left, rawRight)) continue;
+    const companies = slotNumber(left, companyNouns, true);
+    const per = slotNumber(right, personNouns, false);
+    if (companies !== null && per !== null) found.add(`${companies}:${per}`);
+  }
+  if (found.size !== 1) return null;
+  const [c, p] = [...found][0].split(":").map(Number);
+  return { companies: c, per: p };
 }
 
 // ---- the proof the worker carries -----------------------------------------------------------------------------------------------------------------------
