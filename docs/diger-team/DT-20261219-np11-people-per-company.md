@@ -1,7 +1,7 @@
 # DT-20261219-np11-people-per-company — NP-11 (two people per company gets a plan) — Senior Developer
 
 - **Task:** DT-20261219-np11-people-per-company (NP-11), non-money brain fix.
-- **Owner:** Senior Developer (D-0199 — brain files). **Base:** `origin/main` `31dc43d1` (PR #903 merged). **Branch:** `team/DT-20261219-np11-people-per-company`.
+- **Owner:** Senior Developer (D-0199 — brain files). **Branch:** `team/DT-20261219-np11-people-per-company`, cut from `31dc43d1` (PR #903) and rebased onto `origin/main` `ed09fe2f` (PR-A #905 merged; `plan.ts` byte-identical between the two, so the gate below still holds).
 - **Steps:** `/srv/diger-team/architect2/work/DT-20261219-np11-people-per-company/STEPS.md` (v2, sha `b18f08b5`) — Edits 1+2 of `np11-plan.patch` (sha256 `c5af39df…`).
 - **Gate 1 r2 (Code Reviewer):** GREEN — `/srv/diger-team/bughunter2/work/DT-20261219-np11-G1r2.md`.
 - **No money:** no price, points, hold, pin, catalog, ledger or SQL change. 0 USD, 0 provider/model calls, no production.
