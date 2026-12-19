@@ -1468,7 +1468,8 @@ async function stopForCount(deps: RunnerDeps, mission: MissionRecord, turn: Excl
   }
   await store.updateMission(mission.id, { ...extra, ...clear, status: "unserved", plan: null, summary_ar: turn.text });
   await store.addEvent(mission.id, { kind: "result", message_ar: turn.text });
-  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false });
+  // NP-12 (D-0659): the honest cause (our count question got no clear answer), never «خارج مصادرنا»
+  await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false, cause: "count_unconfirmed" });
 }
 
 /**
