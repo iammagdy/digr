@@ -33,8 +33,8 @@ All runs under `flock /srv/diger-team/shared/heavy.lock`, offline, 0 USD, no pro
 - `npx tsc --noEmit -p .` → exit 0
 - `npm run agent:typecheck` → exit 0
 - `git diff --check` → clean
-- B5 named suites: `tests/np12-count-stop-notice.test.ts`, `tests/treg-company-old-path.test.ts`, `tests/agent-notices.test.ts`, `tests/agent-notices-and-requests.test.ts`, `tests/notice-wording.test.ts`, `tests/dt-0119-13-notices.test.ts`, `tests/size-one-answers.test.ts`, `tests/treg-company-admission.test.ts`, `tests/design-guards.test.ts`, `tests/design-guards-allow-monotonic.test.ts` → see GATES below
-- `vitest related` on the two changed source files (`notices.ts`, `runMission.ts`) → counts quoted below
+- B5 named suites: `tests/np12-count-stop-notice.test.ts`, `tests/treg-company-old-path.test.ts`, `tests/agent-notices.test.ts`, `tests/agent-notices-and-requests.test.ts`, `tests/notice-wording.test.ts`, `tests/dt-0119-13-notices.test.ts`, `tests/size-one-answers.test.ts`, `tests/treg-company-admission.test.ts`, `tests/design-guards.test.ts`, `tests/design-guards-allow-monotonic.test.ts` → **10 files, 389 passed, 0 failed** (log `/tmp/opencode/np12b-b5.log`)
+- `vitest related` on the two changed source files (`notices.ts`, `runMission.ts`) → **217 files passed (217)**, **3817 tests passed (3817)**, 0 failed, exit 0 (log `/tmp/opencode/np12b-related.log`)
 - design-guards: 0 unexpected, allow-list file unchanged
 - Mutants: **MU4** (the B2 condition never true) → `tests/np12-count-stop-notice.test.ts` red (1 failed); **MU-E** (the B3 cause dropped) → the G6/M14 runner test red (1 failed)
 - Fail-first on base (the two source files reverted to `31dc43d1`): the two new tests red — `tests/np12-count-stop-notice.test.ts` (M5) and the G6/M14 runner pin — 2 failed / 97 passed
