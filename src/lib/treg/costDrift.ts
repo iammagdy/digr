@@ -53,7 +53,7 @@ export interface CostBasis {
 export interface HoldBasis {
   /** Rows are billed in whole blocks of this many rows (1 = no block). Live: TREG's `per`, read as a block only where it reserves rows. */
   block: number | undefined;
-  /** The fixed fee billed once per charged call, USD. */
+  /** The fixed fee billed once per charged call, USD. Live: `undefined` when TREG states no `call_fee` (absent, null or unconvertible). */
   callFeeUsd: number | undefined;
   /** The rows reserved when the request does not send the rows field. */
   reserveDefault: number | null | undefined;
@@ -69,6 +69,20 @@ export interface HoldBasis {
   unitUsd: number | null | undefined;
   /** Stored only: what our estimate (or the declared hold, when higher) covers for one call of the request the gateway sends by default, USD. */
   estimateUsd: number | null | undefined;
+}
+
+/**
+ * DT-20261219-batch3-p2-cleanup (#899 doc section 6 follow-up, report only): ONE live entry whose published `usd` is above its `usd_default` (TREG can hold or bill a dearer rate than the default request), while our bill declares no
+ * `request_cap_x` (so nothing refuses that dearer rate for free). Read from the structured fields only: no word, no id and no provider is named. It never changes a verdict, a reason, a price or a cap.
+ */
+export interface DearerRateRow { id: string; usd: number; usd_default: number }
+export function dearerRateWithoutCap(id: string, live: Record<string, unknown>, bill: { request_cap_x?: unknown } | null | undefined): DearerRateRow | null {
+  const cost = record(live.cost);
+  const usd = num(cost?.usd);
+  const usdDefault = num(cost?.usd_default);
+  if (usd === null || usdDefault === null || !(usdDefault > 0) || !(usd - usdDefault > usdDefault * 1e-9)) return null;
+  if (typeof bill?.request_cap_x === "number") return null;
+  return { id, usd, usd_default: usdDefault };
 }
 
 export type DriftVerdict = "drift" | "proven_unchanged" | "incomplete";
@@ -158,7 +172,8 @@ function liveHoldOf(cost: Record<string, unknown> | null): HoldBasis {
   const maxes = rows ? [num(rows.max), num(rows.platform_max)].filter((m): m is number => m !== null && m > 0) : [];
   return {
     block: per !== null && per >= 1 ? Math.floor(per) : undefined,
-    callFeeUsd: "call_fee" in cost ? toUsd(num(cost.call_fee)) ?? undefined : 0,
+    // DT-20261219-batch3-p2-cleanup (drift G2 P2-3): a live answer with NO `call_fee` does not state a fee: `undefined` (nothing compared), never 0. A stated 0 is compared as 0.
+    callFeeUsd: toUsd(num(cost.call_fee)) ?? undefined,
     reserveDefault: rows ? dflt : table ? null : undefined,
     reserveMax: rows ? (maxes.length ? Math.min(...maxes) : null) : table ? null : undefined,
     reserveParam: rows ? fieldPath(rows.param) : table ? fieldPath(table!.times) : null,

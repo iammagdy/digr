@@ -11,7 +11,8 @@ import { callMoneyCapUsd } from "../../src/lib/server/callBudget";
 import { unitPricePointsFromCost } from "../../src/lib/recordPricing";
 import { loadTregPriceBaseline, PINNED_PRICE_IDS, type TregCatalog } from "../../src/lib/treg/catalog";
 import { buildPriceSync, type CostDriftRow, type PriceObservation, type PriceSyncRow } from "../../src/lib/treg/priceSync";
-import { validatePriceSyncFile } from "../../src/lib/treg/priceSyncFile";
+import { validatePriceSyncFile, type PriceSyncFile } from "../../src/lib/treg/priceSyncFile";
+import { dearerRateWithoutCap, type DearerRateRow } from "../../src/lib/treg/costDrift";
 import { CATALOG_PRICE_REV, PRICE_SYNC_SHA256 } from "../../src/lib/treg/priceRev";
 import { createLiveFetcher, metadataUrls, type Fetched, type Fetcher } from "./sync-providers";
 
@@ -110,8 +111,32 @@ export function driftSection(drift: readonly CostDriftRow[]): string[] {
   ];
 }
 
+/** DT-20261219-batch3-p2-cleanup (rev-8 G2 P2-4): a withdrawn (retired) id is not sold, so a drift row for it is noise. Rows of the other ids are returned untouched. */
+export function withoutWithdrawn(drift: readonly CostDriftRow[], file: PriceSyncFile): CostDriftRow[] {
+  const withdrawn = new Set(file.entries.filter((entry) => entry.withdrawn === true).map((entry) => entry.id));
+  return drift.filter((row) => !withdrawn.has(row.id));
+}
+
+/** DT-20261219-batch3-p2-cleanup: the compared live entries (the drift rows) whose published `usd` is above `usd_default` while the effective price-sync bill declares no `request_cap_x`. Report only. */
+export function dearerRateRows(drift: readonly CostDriftRow[], observations: ReadonlyMap<string, PriceObservation>, file: PriceSyncFile): DearerRateRow[] {
+  const bills = new Map(file.entries.map((entry) => [entry.id, entry.now?.bill]));
+  return drift.flatMap((row) => {
+    const seen = observations.get(row.id);
+    const hit = seen?.kind === "live" ? dearerRateWithoutCap(row.id, seen.endpoint, bills.get(row.id)) : null;
+    return hit ? [hit] : [];
+  });
+}
+
+export function dearerRateSection(rows: readonly DearerRateRow[]): string[] {
+  return [
+    "", `## Dearer published rate with no per-request cap (report only): ${rows.length}`, "",
+    "A live entry whose published `usd` is above its `usd_default`, while our bill declares no `request_cap_x`: TREG can hold the dearer rate on a request we price at the default. Not counted as drift.", "",
+    ...(rows.length ? rows.map((row) => `- ${row.id}: usd ${row.usd}, usd_default ${row.usd_default} (${(row.usd / row.usd_default).toFixed(2)}x).`) : ["None."]),
+  ];
+}
+
 /** DT-20261218-treg-drift-nightly: the run's drift as data: how many compared endpoints drifted or are incomplete, the endpoints that could not be read live, and every drift and incomplete row. */
-export function driftJson(date: string, rows: readonly PriceSyncRow[], healthy: boolean, drift: readonly CostDriftRow[]) {
+export function driftJson(date: string, rows: readonly PriceSyncRow[], healthy: boolean, drift: readonly CostDriftRow[], dearer: readonly DearerRateRow[] = []) {
   const states: Record<string, number> = {};
   for (const row of rows) states[row.state] = (states[row.state] ?? 0) + 1;
   const of = (verdict: CostDriftRow["verdict"]) => drift.filter((row) => row.verdict === verdict);
@@ -120,10 +145,12 @@ export function driftJson(date: string, rows: readonly PriceSyncRow[], healthy: 
     counts: { drift: of("drift").length, proven_unchanged: of("proven_unchanged").length, incomplete: of("incomplete").length },
     unverified: rows.filter((row) => row.state === "unverified").map((row) => row.id),
     drift: of("drift"), incomplete: of("incomplete"),
+    // DT-20261219-batch3-p2-cleanup: report only, never counted as drift
+    dearer_no_cap: dearer,
   };
 }
 
-export function report(date: string, rows: PriceSyncRow[], healthy: boolean, catalog: TregCatalog, drift: readonly CostDriftRow[] = []): string {
+export function report(date: string, rows: PriceSyncRow[], healthy: boolean, catalog: TregCatalog, drift: readonly CostDriftRow[] = [], dearer: readonly DearerRateRow[] = []): string {
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(row.state, (counts.get(row.state) ?? 0) + 1);
   // F4 (DT-20261212-catalog-cost-drift): a $0 or invalid price has no unit points; it must not end the report
@@ -158,6 +185,7 @@ export function report(date: string, rows: PriceSyncRow[], healthy: boolean, cat
     "", "## Held rises above D-0138 on a default call using the stored billing basis", "",
     ...(aboveCap.length ? aboveCap.map((row) => `- ${row.id}: ${row.before} → ${row.observed} USD per stored billing unit.`) : ["None."]),
     ...driftSection(drift),
+    ...dearerRateSection(dearer),
     "", "COMMANDER merges only after a read-only check shows zero approved or running jobs. Recheck immediately after deployment.",
     "When the overlay changes, regenerate the registry and update the price revision and its SHA-256 pin in the same PR.", "",
   ].join("\n");
@@ -192,11 +220,14 @@ export async function main(argv: string[], fetchOverride?: Fetcher): Promise<num
     writeChecked(dir, target, previous, bytes);
     process.stderr.write(`Update priceRev.ts to revision ${proposal.file.revision}, SHA-256 ${hash(bytes)}\n`);
   }
-  const rendered = report(date, proposal.rows, healthy, baseline, proposal.drift);
+  // DT-20261219-batch3-p2-cleanup: withdrawn ids are noise in the drift lists; the dearer-rate list reads the same compared rows
+  const drift = withoutWithdrawn(proposal.drift, current);
+  const dearer = dearerRateRows(drift, observations, current);
+  const rendered = report(date, proposal.rows, healthy, baseline, drift, dearer);
   if (out) writeFileSync(path.resolve(out), rendered);
   else process.stdout.write(rendered);
   // DT-20261218-treg-drift-nightly: the same run as data, for the nightly drift report (written only when asked; never read back)
-  if (values.json) writeFileSync(path.resolve(values.json), `${JSON.stringify(driftJson(date, proposal.rows, healthy, proposal.drift), null, 2)}\n`);
+  if (values.json) writeFileSync(path.resolve(values.json), `${JSON.stringify(driftJson(date, proposal.rows, healthy, drift, dearer), null, 2)}\n`);
   return 0;
 }
 
