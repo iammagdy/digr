@@ -13,6 +13,8 @@
 export const PER_RECORD_UNITS: ReadonlySet<string> = new Set(["record", "result", "row", "item", "post", "user", "ad", "review", "employee", "quota_row", "target"]);
 /** A catalog unit that is one call. */
 export const PER_CALL_UNITS: ReadonlySet<string> = new Set(["call", "page", "step"]);
+/** The rows a per-record call is estimated at when neither a declared bill nor a page-size input says how many (the gateway's and the stage path's one constant; moved here from agent/src/gateway.ts, DT-20261219-treg-undercharge-sweep C1). */
+export const GATEWAY_DEFAULT_PAGE_ROWS = 10;
 
 export interface CatalogBillRows { path: string; default: number | null; max: number; send?: true; count?: "items" }
 export interface CatalogBill { rows?: CatalogBillRows; block?: number; call_fee_usd?: number; request_cap_x?: number }
@@ -49,6 +51,13 @@ function readPath(params: unknown, segments: string[]): { value: unknown; blocke
 
 export type BillHolder = { cost?: { bill?: CatalogBill } | null } | null | undefined;
 
+/** The number of items in a counted list value (DT-20261219-treg-undercharge-sweep C4): an array's length, or the non-empty comma-separated parts of a string (TREG counts repeated or comma-separated values). An array element that holds commas counts one. */
+function itemCount(value: unknown): number {
+  if (Array.isArray(value)) return value.length;
+  if (typeof value === "string") return value.split(",").map((s) => s.trim()).filter(Boolean).length;
+  return 0;
+}
+
 /**
  * THE ROWS TREG RESERVES FOR THIS REQUEST: the rows asked at `bill.rows.path` (a whole number, at most `max`), else `default`; for `count: "items"` the length of the list there, at most `max`.
  * The most (`max`) when the request cannot be read (a list absent or empty, no default, a parent that is not an object). Null: the endpoint declares no billed rows.
@@ -60,7 +69,7 @@ export function billRowsOf(endpoint: BillHolder, params: Record<string, unknown>
   if (!segments) return rows.max;
   const { value, blocked } = readPath(params, segments);
   if (blocked) return rows.max;
-  if (rows.count === "items") return Array.isArray(value) && value.length > 0 ? Math.min(value.length, rows.max) : rows.max;
+  if (rows.count === "items") { const n = itemCount(value); return n > 0 ? Math.min(n, rows.max) : rows.max; }
   const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
   const asked = Number.isFinite(n) && n >= 1 ? Math.floor(n) : rows.default;
   return asked === null ? rows.max : Math.max(1, Math.min(asked, rows.max));
@@ -68,16 +77,22 @@ export function billRowsOf(endpoint: BillHolder, params: Record<string, unknown>
 
 /** A `count: "items"` list longer than `max` (Gate 1 P2-3): TREG bills the whole list, so the call is refused rather than estimated at `max`. */
 export function billItemsOverMax(endpoint: BillHolder, params: Record<string, unknown>): boolean {
+  const n = billItemsCount(endpoint, params);
+  return n !== null && n > endpoint!.cost!.bill!.rows!.max;
+}
+
+/** The items of a `count: "items"` list in this request (an array, or a comma-separated string; DT-20261219-treg-undercharge-sweep C3/C4). Null when the bill counts no list. Used for the count-only reject trace: no raw value. */
+export function billItemsCount(endpoint: BillHolder, params: Record<string, unknown>): number | null {
   const rows = endpoint?.cost?.bill?.rows;
   const segments = rows?.count === "items" ? billPathSegments(rows.path) : null;
-  if (!rows || !segments) return false;
-  const { value } = readPath(params, segments);
-  return Array.isArray(value) && value.length > rows.max;
+  if (!rows || !segments) return null;
+  return itemCount(readPath(params, segments).value);
 }
 
 /**
  * THE SEAL: the request TREG receives asks exactly the rows the estimate priced. A value given is rewritten as that whole number (clamped to `max`); an absent value is written only when the entry says `send`.
  * Never over a parent that is not a plain object (the request is left as it is and the estimate prices `max`), never for a list count. Returns a new object; the given one is not changed.
+ * A null or empty value that is not sent is DROPPED from the copy (DT-20261219-treg-undercharge-sweep C2), so TREG reads it as absent (its own default), never as null.
  */
 export function sealBillRows(endpoint: BillHolder, params: Record<string, unknown>): Record<string, unknown> {
   const rows = endpoint?.cost?.bill?.rows;
@@ -88,7 +103,8 @@ export function sealBillRows(endpoint: BillHolder, params: Record<string, unknow
   if (blocked) return params;
   const absent = value === undefined || value === null || value === "";
   const sealed = billRowsOf(endpoint, params)!;
-  if (absent ? rows.send !== true : value === sealed) return params;
+  const drop = absent && rows.send !== true && value !== undefined;
+  if (!drop && (absent ? rows.send !== true : value === sealed)) return params;
   const out: Record<string, unknown> = { ...params };
   let node = out;
   for (const key of segments.slice(0, -1)) {
@@ -97,7 +113,8 @@ export function sealBillRows(endpoint: BillHolder, params: Record<string, unknow
     node[key] = copy;
     node = copy;
   }
-  node[segments[segments.length - 1]] = sealed;
+  if (drop) delete node[segments[segments.length - 1]];
+  else node[segments[segments.length - 1]] = sealed;
   return out;
 }
 
@@ -129,8 +146,8 @@ export function billProblem(bill: unknown, usd: number, inputNames: ReadonlySet<
   if (capX !== undefined) {
     // DT-20261219-diffbot-facet-cap (Gate 1 P2-1): two decimals compared with a tolerance (1.1 and 1.15 are not exact in binary)
     if (!(typeof capX === "number" && Number.isFinite(capX) && capX >= 1 && capX <= MAX_REQUEST_CAP_X && Math.abs(capX * 100 - Math.round(capX * 100)) < 1e-9)) return "bill request cap";
-    // the cap is a ratio of the estimate of the rows SENT: the bill must seal them
-    if (!isPlainObject(rows) || rows.send !== true || rows.count === "items") return "bill request cap";
+    // the cap is a ratio of the estimate of the rows SENT (DT-20261219-treg-undercharge-sweep C1): no rows (one call), sealed rows or a counted list; rows neither sent nor counted are refused
+    if (isPlainObject(rows) && rows.send !== true && rows.count !== "items") return "bill request cap";
   }
   return null;
 }

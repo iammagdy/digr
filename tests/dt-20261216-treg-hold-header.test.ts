@@ -144,7 +144,8 @@ describe("T4: the gateway skips a source whose hold does not fit BEFORE any call
   it("the catalog carries the holds of rev 6 (data only) and nothing for other sources", () => {
     expect([STRUCTURED, BATCH, JUDGE].map((id) => holdUsdOf(catalog.byId.get(id)))).toEqual([0.05, 0.0925, 0.0111]);
     expect(holdUsdOf(catalog.byId.get("findymail.search.employees"))).toBe(0);
-    expect(catalog.endpoints.filter((e) => holdUsdOf(e) > 0).map((e) => e.id).sort()).toEqual([BATCH, STRUCTURED, JUDGE].sort());
+    // DT-20261219-treg-undercharge-sweep (rev 10): dataforseo.x.ai-optimization-chat-gpt-llm-responses-live carries TREG's published hold 0.02925 (its price 0.0292488 rounds under it)
+    expect(catalog.endpoints.filter((e) => holdUsdOf(e) > 0).map((e) => e.id).sort()).toEqual([BATCH, STRUCTURED, JUDGE, "dataforseo.x.ai-optimization-chat-gpt-llm-responses-live"].sort());
     expect(estimateCallUsd(catalog.byId.get(STRUCTURED)!, { url: "https://example.test/a" }, catalog)).toBe(0.01);
   });
   it("money that covers the estimate (0.01) but not the hold (0.05): hold_above_money, 0 provider calls, nothing held on any ledger", async () => {

@@ -53,9 +53,9 @@ describe("DT-20261214-douyin-collects-withdraw (data only)", () => {
     expect(entry).toEqual({ id: TARGET, was: { unit: "call", usd: 0.001 }, withdrawn: true, since: "2026-12-14" });
     expect(entry.was).toEqual({ unit: loadTregPriceBaseline().byId.get(TARGET)!.cost?.unit, usd: loadTregPriceBaseline().byId.get(TARGET)!.cost?.usd });
     expect(entries.entries.map((x) => x.id)).toEqual([...entries.entries.map((x) => x.id)].sort()); // sorted, as the loader demands
-    expect(entries.entries[entries.entries.length - 1].id).toBe(TARGET);
+    expect(entries.entries.filter((x) => x.id === TARGET)).toHaveLength(1); // DT-20261219-treg-undercharge-sweep: the file now has ids that sort after tikhub (wiza.*), so the entry is found by id, not by position
     expect(entries.revision).toBe(CATALOG_PRICE_REV); // a withdrawal bumps no revision (5 then; 6 since DT-20261216-treg-repricing)
-    expect(CATALOG_PRICE_REV).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call);
+    expect(CATALOG_PRICE_REV).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call);
   });
 
   it("D1 the id is not sellable, not usable (funded or not), not in the sellable set, and not a planner candidate for its own capability", () => {

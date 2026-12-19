@@ -84,6 +84,7 @@ describe("the standard request after the owner's decision (before #321's follow-
     expect(phone.company_phone).toBeUndefined();
     for (const f of email.finders) expect(f.usd).toBeLessThanOrEqual(0.02);
     for (const f of phone.finders) expect(f.usd).toBeLessThanOrEqual(0.05);
-    expect(email.max_person_usd).toBeCloseTo(0.000495 + 0.011 + 0.018 + 0.00178, 6);
+    // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): blitzapi.people.email.find 0.000495 -> 0.001 a record; the other finders and the verifier are unchanged
+    expect(email.max_person_usd).toBeCloseTo(0.001 + 0.011 + 0.018 + 0.00178, 6);
   });
 });

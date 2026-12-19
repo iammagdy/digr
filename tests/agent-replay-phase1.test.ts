@@ -6,6 +6,11 @@ import type { FakeStep } from "../agent/src/fakeDriver";
 import { aboutWords, firstOutputId } from "./helpers/agentRelevance";
 import { policyVerdict } from "../src/lib/treg/dataPolicy";
 import { isSellable, loadTregCatalog } from "../src/lib/treg/catalog";
+import { EMAIL_FINDER_CAPABILITIES } from "../src/lib/agentMission/contactSampling";
+import { rankEndpoints, statsFromCalls } from "../src/lib/agentMission/sourceRanking";
+import { blockedEndpointReason } from "../src/lib/treg/blockList";
+import type { CallRow } from "../agent/src/types";
+import { createMemoryStore, type MemoryStore } from "../agent/src/memoryStore";
 
 beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
 afterEach(() => vi.unstubAllEnvs());
@@ -264,6 +269,28 @@ describe("a Google Maps reviews mission", () => {
   });
 });
 
+// DT-20261219-treg-undercharge-sweep (rev 10, D-0651, D-0656, NP-4): rev 10 prices blitzapi.people.email.find at 0.001 a record (was 0.000495). With
+// no measured history the contact-sample rule (gateway: the cheapest ranked finder first) now ranks tomba.people.email.find.author first, and the scripted
+// blitz sample is refused. The worker ranks from the measured calls of the last missions (mission_calls), so this store carries a realistic history from
+// another mission: blitz found an e-mail in 7 of 12 calls (58%, 0.001 each), tomba-author in 2 of 8 article pages (25%, 0.0089 each). The ranking is
+// asserted below, so the fixture cannot drift silently. The gap itself (the ranking ignores the input shape) is NP-4.
+const FINDER_HISTORY_MISSION = "msn_finder_history";
+const finderHistory = (id: string, attempts: number, withRows: number, usd: number, at: number): CallRow[] => Array.from({ length: attempts }, (_, i) => ({
+  id: `${FINDER_HISTORY_MISSION}:${id}:${i}`, mission_id: FINDER_HISTORY_MISSION, phase: "execution", endpoint_id: id, params_digest: {}, status: i < withRows ? "ok" : "empty", refused_reason: null, http_status: 200,
+  rows_returned: i < withRows ? 1 : 0, cost_usd: i < withRows ? usd : 0, estimate_usd: usd, provider_cost_id: null, storage_path: null, duration_ms: null, created_at: at,
+} as unknown as CallRow));
+const withFinderHistory = (st: MemoryStore): MemoryStore => {
+  const at = Date.now() - 3_600_000;
+  st.calls.push(...finderHistory("blitzapi.people.email.find", 12, 7, 0.001, at), ...finderHistory("tomba.people.email.find.author", 8, 2, 0.0089, at));
+  return st;
+};
+/** The e-mail finder the planning may sample first, ranked exactly as the gateway's cheapestFinder ranks them, from this store's measured history. */
+const firstEmailFinder = (st: MemoryStore): string => {
+  const cat = loadTregCatalog();
+  const group = cat.endpoints.filter((e) => e.capability && EMAIL_FINDER_CAPABILITIES.has(e.capability) && isSellable(e.id, cat) && !blockedEndpointReason(e.id, e.scope ?? null) && policyVerdict(e.id, { isAdmin: false, verifiedBusiness: false }).allowed);
+  return rankEndpoints(group, cat, statsFromCalls(st.calls as never), Date.now()).ranked[0].id;
+};
+
 describe("a companies + employees + work e-mails mission (the contacts stage)", () => {
   const COMPANIES = "aiark.companies.search";
   const EMPLOYEES = "aviato.companies.employees";
@@ -273,6 +300,7 @@ describe("a companies + employees + work e-mails mission (the contacts stage)", 
   it("delivers 3 companies, 6 employees and only the work e-mails that were found; the missing one is not delivered and not charged (partial)", async () => {
     sellable(COMPANIES, EMPLOYEES, EMAILS);
     expect(policyVerdict(EMAILS, { isAdmin: false, verifiedBusiness: false })).toMatchObject({ allowed: true, category: "b2b_contact" });
+    expect(firstEmailFinder(withFinderHistory(createMemoryStore()))).toBe(EMAILS); // the seeded history ranks blitz first (D-0656)
     const personId = (c: number, p: number) => `co${c}-p${p}`;
     const answers = [
       tregResult(companiesPage(3), 0.0005267),
@@ -284,6 +312,7 @@ describe("a companies + employees + work e-mails mission (the contacts stage)", 
     ];
     const r = await replay({
       request: "عايز ٣ شركات كهروميكانيكا في مصر، وجوه كل شركة موظفين اتنين بإيميلاتهم",
+      makeStore: () => withFinderHistory(createMemoryStore()), // D-0656: the measured finder history above
       deps: (base) => ({ ...base, reviewCall: approvingReview as never }),
       planning: planningFlow({
         progress: "أبحث عن مصدر الشركات ثم الموظفين ثم البريد المهني",

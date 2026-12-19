@@ -9,7 +9,8 @@ export interface PriceSyncTuple { unit: string | null; usd: number | null }
 export interface PriceSyncEntry {
   id: string;
   was: PriceSyncTuple;
-  now?: { unit: string; usd: number; hold_usd?: number; bill?: CatalogBill };
+  /** `quote_floor` (DT-20261219-treg-undercharge-sweep C7): a quote never prices a row of this id below its declared per-record rate (catalog.ts `QUOTE_FLOOR_IDS`). */
+  now?: { unit: string; usd: number; hold_usd?: number; bill?: CatalogBill; quote_floor?: true };
   withdrawn?: true;
   since: string;
   /** DT-20261218-treg-price-holds (Gate 1 P1-1): the catalog price revision this entry's change took effect in; an unapproved card priced under an older revision that reads this endpoint is re-quoted (catalogPriceGuard.ts). */
@@ -32,6 +33,24 @@ export function priceSyncTuple(cost: { unit: string | null; usd: number | null }
 export const holdFits = (now: { usd: number; hold_usd?: unknown }): boolean =>
   now.hold_usd === undefined || (priceNanos(now.hold_usd) !== null && (now.hold_usd as number) > now.usd && (now.hold_usd as number) <= MAX_HOLD_USD);
 
+const knownUnit = (unit: string | null): unit is string => unit !== null && (PER_CALL_UNITS.has(unit) || PER_RECORD_UNITS.has(unit));
+
+/**
+ * When the unit of a price may change (D-0649; DT-20261219-treg-undercharge-sweep C5):
+ *  (i) per-call → per-record, with the rows TREG bills declared (`bill.rows`);
+ *  (ii) from an unknown unit or a zero price to a known unit (a per-record unit with `bill.rows`);
+ *  (iii) per-record → per-call, only at the same price or higher and with no rows (one call is the price; never a cheaper call).
+ */
+function unitChangeFits(was: PriceSyncTuple, now: { unit: string; usd: number; bill?: CatalogBill }): boolean {
+  const rows = now.bill?.rows !== undefined;
+  if (PER_RECORD_UNITS.has(now.unit) && !rows) return false;
+  if (knownUnit(was.unit) && priceNanos(was.usd) !== null) {
+    if (PER_CALL_UNITS.has(was.unit) && PER_RECORD_UNITS.has(now.unit)) return true;
+    return PER_RECORD_UNITS.has(was.unit) && PER_CALL_UNITS.has(now.unit) && now.usd >= (was.usd as number);
+  }
+  return knownUnit(now.unit);
+}
+
 const invalid = (detail: string): never => { throw new Error(`invalid price sync: ${detail}`); };
 
 export function validatePriceSyncFile(data: unknown, baseline: TregCatalog, pinned: ReadonlySet<string>): PriceSyncFile {
@@ -49,9 +68,10 @@ export function validatePriceSyncFile(data: unknown, baseline: TregCatalog, pinn
     if (entry.withdrawn !== undefined && entry.withdrawn !== true) return invalid(`invalid withdrawal for ${entry.id}`);
     if (entry.now === undefined && entry.withdrawn === true) continue;
     if (entry.sinceRev !== undefined && !(Number.isSafeInteger(entry.sinceRev) && entry.sinceRev >= 1 && entry.sinceRev <= file.revision)) return invalid(`invalid revision for ${entry.id}`);
-    if (!entry.now || !was.unit || !priceNanos(was.usd) || !priceNanos(entry.now.usd)) return invalid(`invalid rate for ${entry.id}`);
-    // D-0649: the unit may change only from a per-call unit to a per-record unit, and only with the rows TREG bills declared (bill.rows)
-    if (entry.now.unit !== was.unit && !(PER_CALL_UNITS.has(was.unit) && PER_RECORD_UNITS.has(entry.now.unit) && entry.now.bill?.rows !== undefined)) return invalid(`invalid rate for ${entry.id}`);
+    // DT-20261219-treg-undercharge-sweep C5: a baseline with no unit or no price (priced 0 today) may get a positive price
+    if (!entry.now || !priceNanos(entry.now.usd)) return invalid(`invalid rate for ${entry.id}`);
+    if (entry.now.unit !== was.unit && !unitChangeFits(was, entry.now)) return invalid(`invalid rate for ${entry.id}`);
+    if (entry.now.quote_floor !== undefined && !(entry.now.quote_floor === true && PER_RECORD_UNITS.has(entry.now.unit))) return invalid(`invalid quote floor for ${entry.id}`);
     if (!holdFits(entry.now)) return invalid(`invalid hold for ${entry.id}`);
     if (entry.now.bill !== undefined) {
       const problem = billProblem(entry.now.bill, entry.now.usd, new Set(endpoint.inputs.map((i) => i.name)), priceNanos);

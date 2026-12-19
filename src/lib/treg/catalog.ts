@@ -404,7 +404,8 @@ export { CATALOG_PRICE_REV } from "./priceRev";
 export const DECLARED_PRICE_CORRECTIONS: ReadonlyArray<PriceCorrection> = [
   { id: "findymail.search.employees", why: "TREG's live page: billed PER PERSON (1 credit per contact), `count` default 1, maximum 3; the snapshot says a per-call unit and no limits (D-0135)",
     was: { unit: "call", usd: 0.0198, input: { name: "count", default: null, minimum: null, maximum: null } }, now: { unit: "result", usd: 0.0198, input: { name: "count", default: 1, minimum: 1, maximum: 3 } } },
-  ...["blitzapi.people.employee-finder", "blitzapi.people.search", "blitzapi.people.waterfall-icp"].map((id): PriceCorrection => ({ id, why: "TREG's live page and the 2026-11-14 provider sync: 0.001 USD per record (D-0135)", was: { unit: "record", usd: 0.000495 }, now: { unit: "record", usd: 0.001 } })),  // DT-20261208-crawl4ai-fix (D-0521, per page): TREG's live price is 0.25 credit a crawl + 0.25 a page, settled by the finished job's usage.cost; $0.0005 a delivered page covers the crawl fee for any page count, and one crawl reads 25 pages at most
+  // DT-20261219-treg-undercharge-sweep (D-0651, G2): employee-finder and people.search moved to the price sync (same 0.001 price, sealed rows and a request cap); waterfall-icp stays here unchanged (watch-only)
+  ...["blitzapi.people.waterfall-icp"].map((id): PriceCorrection => ({ id, why: "TREG's live page and the 2026-11-14 provider sync: 0.001 USD per record (D-0135)", was: { unit: "record", usd: 0.000495 }, now: { unit: "record", usd: 0.001 } })),  // DT-20261208-crawl4ai-fix (D-0521, per page): TREG's live price is 0.25 credit a crawl + 0.25 a page, settled by the finished job's usage.cost; $0.0005 a delivered page covers the crawl fee for any page count, and one crawl reads 25 pages at most
   // DT-20261218-treg-price-holds (D-0649): TREG's public metadata 2026-12-18 bills 0.38 credit a crawl + 0.38 a page; the crawl fee is a minimum per call (0.0019 USD) and a floor on every quote, re-quoted from revision 7
   { id: "crawl4ai.web.crawl", why: "TREG live 2026-12-18: 0.38 credit a crawl + 0.38 a page (per_result), settled by the finished job's usage.cost; priced per delivered page with a 0.0019 USD minimum per crawl, 25 pages a crawl at most (D-0521, D-0649)",
     was: { unit: "call", usd: 0.07515, input: { name: "max_pages", default: 100, minimum: null, maximum: 500 } }, now: { unit: "result", usd: 0.0005, input: { name: "max_pages", default: 25, minimum: 1, maximum: 25 }, basis: { min_call_usd: 0.0019 } }, sinceRev: 7, quoteFloor: true },
@@ -452,10 +453,26 @@ export function applyPriceCorrections(catalog: TregCatalog, corrections: Readonl
 export const PINNED_PRICE_IDS: ReadonlySet<string> = new Set(DECLARED_PRICE_CORRECTIONS.map((entry) => entry.id));
 /**
  * THE QUOTE FLOOR (DT-20261212-catalog-cost-drift PR-2, r2 P0-2): the corrected endpoints whose declared price is a FLOOR on every quote. A sample saved before the correction (or a cheaper one measured after it) never prices
- * a card below the declared basis: every quoting path takes the larger of the two (modelPlanner/pricing.ts `declaredFloorRowUsd`). From the correction data (`quoteFloor`): no id is named here.
+ * a card below the declared basis: every quoting path takes the larger of the two (modelPlanner/pricing.ts `declaredFloorRowUsd`). From the correction data (`quoteFloor`) and, DT-20261219-treg-undercharge-sweep C7,
+ * every price-sync entry whose `now.quote_floor` is true: no id is named here.
  */
-export const QUOTE_FLOOR_IDS: ReadonlySet<string> = new Set(DECLARED_PRICE_CORRECTIONS.filter((entry) => entry.quoteFloor === true).map((entry) => entry.id));
-export const SYNCED_PRICE_IDS: ReadonlySet<string> = new Set(priceSync.entries.map((entry: { id: string }) => entry.id));
+export const QUOTE_FLOOR_IDS: ReadonlySet<string> = new Set([
+  ...DECLARED_PRICE_CORRECTIONS.filter((entry) => entry.quoteFloor === true).map((entry) => entry.id),
+  ...(priceSync.entries as unknown as ReadonlyArray<{ id: string; now?: { quote_floor?: unknown } }>).filter((entry) => entry.now?.quote_floor === true).map((entry) => entry.id),
+]);
+/**
+ * A CAP-ONLY ENTRY (DT-20261219-treg-undercharge-sweep B2, D-0654): no `sinceRev`, the same unit and price as `was`, and nothing in `now` but the price and a bill that holds only
+ * `request_cap_x`. It moves no price, so it re-quotes no card, not even under the frozen rule of revisions 1 to 3 (catalogPriceGuard.ts LEGACY_GLOBAL_PRICE_REV).
+ */
+export function isCapOnlyEntry(entry: { sinceRev?: unknown; was?: { unit?: unknown; usd?: unknown }; now?: Record<string, unknown> }): boolean {
+  const now = entry.now;
+  if (entry.sinceRev !== undefined || !now || now.unit !== entry.was?.unit || now.usd !== entry.was?.usd) return false;
+  if (Object.keys(now).some((k) => k !== "unit" && k !== "usd" && k !== "bill")) return false;
+  const bill = now.bill;
+  return typeof bill === "object" && bill !== null && !Array.isArray(bill) && Object.keys(bill).length === 1 && "request_cap_x" in bill;
+}
+/** The price-sync ids whose entry moves a price (every entry but a cap-only one): the frozen legacy re-quote rule reads this set. */
+export const SYNCED_PRICE_IDS: ReadonlySet<string> = new Set((priceSync.entries as unknown as ReadonlyArray<Parameters<typeof isCapOnlyEntry>[0] & { id: string }>).filter((entry) => !isCapOnlyEntry(entry)).map((entry) => entry.id));
 /** A price-sync entry that says which revision its change took effect in (`sinceRev`, DT-20261218-treg-price-holds P1-1) and the price it replaced: read by catalogPriceGuard.ts `priceChangedSince`. */
 export interface SyncedPriceSince { id: string; sinceRev: number; wasUsd: number | null }
 export const SYNCED_PRICE_SINCE: ReadonlyArray<SyncedPriceSince> = (priceSync.entries as unknown as ReadonlyArray<{ id: string; sinceRev?: number; was: { usd: number | null } }>)

@@ -3,6 +3,7 @@ import path from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import baseline from "./fixtures/golden-quote-parity-baseline.json";
+// DT-20261219-treg-undercharge-sweep (rev 10, D-0651): the baseline moves only by the revision stamp `pricedUnder` 9 -> 10 and by blitzapi.people.email/phone.find 0.000495 -> 0.001 a record in the finder chains (+0.000505 a person at the max) and the B2B decision-makers quote (3,995 -> 4,014 points, hold 4,595 -> 4,616); with blitz at its old price every other number is unchanged (checked)
 import { pooledHitRate, finderHitRate } from "../src/lib/agentMission/finderStats";
 import { buildContactSteps, finderSourcesOf, alternateFinderSourcesOf, verifierSourcesOf, validatorSourcesOf } from "../src/lib/agentMission/contactFinders";
 import { loadTregCatalog } from "../src/lib/treg/catalog";

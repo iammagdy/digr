@@ -18,10 +18,11 @@ const WHO = "00000000-0000-0000-0000-0000000000ff";
 
 describe("D-0458: three paid-only plans (the price inputs seen on 0723a59f) approve with no tap at the price they show", () => {
   it.each([
-    ["msn_test_news_13", "13 news, 8 alternatives, consent stored given", 81, 93],
-    ["msn_test_news_14", "14 news, 8 alternatives, consent stored pending", 82, 94],
-    ["msn_test_companies_25", "25 companies", 220, 253],
-  ] as const)("%s (%s): %i max / %i held, approved as stored", async (id, _what, max, hold) => {
+    // DT-20261219-treg-undercharge-sweep: the two news plans run tinyfish's web news search, priced at revision 10 (TREG bills it, D-0651); a card priced before that is re-quoted (plan_changed, nothing held), never approved at the old price
+    ["msn_test_news_13", "13 news, 8 alternatives, consent stored given", 81, 93, false],
+    ["msn_test_news_14", "14 news, 8 alternatives, consent stored pending", 82, 94, false],
+    ["msn_test_companies_25", "25 companies", 220, 253, true],
+  ] as const)("%s (%s): %i max / %i held, approved as stored unless its prices changed since", async (id, _what, max, hold, approves) => {
     const stored = PLANS.find((m) => m.id === id)!.plan;
     expect(stored.stages.every((s) => s.paid_sources?.paid_only === true)).toBe(true);
     expect([stored.price.maxChargePoints, stored.price.reservePoints]).toEqual([max, hold]);
@@ -31,6 +32,11 @@ describe("D-0458: three paid-only plans (the price inputs seen on 0723a59f) appr
     expect(planEditorView(stored).stages.some((s) => s.paid_sources !== undefined)).toBe(false);
     const money = fakeMoneyClient();
     const r = await approveMission(money.client, { id, user_id: WHO, plan: JSON.parse(JSON.stringify(stored)) });
+    if (!approves) {
+      expect(r).toMatchObject({ ok: false, code: "plan_changed" });
+      expect(money.rpcCalls).toEqual([]);
+      return;
+    }
     expect(r).toMatchObject({ ok: true, reservePoints: hold });
     expect(money.rpcCalls.length).toBeGreaterThan(0);
   });

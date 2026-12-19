@@ -29,7 +29,7 @@ import { callMoney, floorMicroUsd } from "../../src/lib/server/callBudget";
 import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
 import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
-import { billItemsOverMax, billRequestCapUsd, billRowsOf, sealBillRows } from "../../src/lib/treg/billRows";
+import { billItemsCount, billItemsOverMax, billRequestCapUsd, billRowsOf, GATEWAY_DEFAULT_PAGE_ROWS, sealBillRows } from "../../src/lib/treg/billRows";
 import { jobConfigOf, jobPollIdsOf, jobSizeInvalid, jobSizeOf } from "../../src/lib/treg/asyncJobs";
 import { runTregJob, type JobChargeSource, type JobClock } from "./tregJob";
 import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
@@ -67,7 +67,7 @@ export function paramsSignature(params: Record<string, unknown>): string {
  */
 export const GATEWAY_CALL_TIMEOUT_MS = 90_000;
 export const GATEWAY_UNKNOWN_PRICE_ESTIMATE_USD = 0.01;
-export const GATEWAY_DEFAULT_PAGE_ROWS = 10;
+export { GATEWAY_DEFAULT_PAGE_ROWS };
 /** The amount one request may take when no budget anywhere limits it (the client's old default header): reserved like any other amount (DT-20261119-11). */
 export const GATEWAY_NO_CEILING_REQUEST_USD = 0.05;
 /** The most real sample calls the PLANNING may make to one source once it has given rows: the rest of the planning budget is for the other stages (a post search and its comments, a company search and its employees). */
@@ -987,7 +987,8 @@ export function createGateway(deps: GatewayDeps) {
       const missing = endpoint.inputs.filter((i) => i.required && (params[i.name] === undefined || params[i.name] === null || params[i.name] === "")).map((i) => i.name);
       // DT-20261218-treg-price-holds (D-0649): the request asks exactly the rows the estimate and the hold priced (billRows.ts `sealBillRows`); a counted list longer than its maximum is refused (TREG bills the whole list)
       if (!funded) {
-        if (billItemsOverMax(endpoint, params)) return reject(id, endpointId, params, "missing_params", endpoint.cost?.bill?.rows?.path ?? "rows");
+        // DT-20261219-treg-undercharge-sweep C3: the trace keeps the count only, never the raw list
+        if (billItemsOverMax(endpoint, params)) { const path = endpoint.cost?.bill?.rows?.path ?? "rows"; return reject(id, endpointId, { [path]: `${billItemsCount(endpoint, params) ?? 0} items` }, "missing_params", path); }
         params = sealBillRows(endpoint, params);
       }
       // what the call log keeps of the parameters: the values sent (after the seal), plus WHY a dearer source was chosen when the agent said so (for the admin's trace; never shown to a customer)

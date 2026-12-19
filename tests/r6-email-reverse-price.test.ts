@@ -11,6 +11,7 @@ import { tregPricingOf } from "../src/lib/agentMission/capabilities/registry";
 import { expectedCost } from "../src/lib/agentMission/sourceRanking";
 import { planNeedsRequote } from "../src/lib/agentMission/catalogPriceGuard";
 import { tregCallBoundOf } from "../agent/src/gateway";
+import { rev9Catalog, REV9_SYNC_FILE } from "./helpers/rev9Catalog";
 
 const ID = "sixtyfour.people.email.reverse";
 const catalog = loadTregCatalog();
@@ -22,7 +23,15 @@ const SNAPSHOT = "data/treg/treg_catalog_sellable.json";
  */
 const REV7_SYNC = new Map((JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number; was: { unit: string | null; usd: number | null } }> }).entries
   .filter((e) => e.sinceRev === 7 || e.sinceRev === 8 || e.sinceRev === 9).map((e) => [e.id, e.was])); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the 2 sinceRev-9 entries add only `request_cap_x` inside the bill (unit and price as before), compared the same way; DT-20261218-treg-rev8-holds (revision 8): the 3 sinceRev-8 entries add only a `bill` (unit and price as before), compared the same way, so the row hash below is unchanged
+/**
+ * DT-20261219-treg-undercharge-sweep (revision 10, D-0651): a row whose price-sync entry is new or changed at revision 10 (113 re-priced rows, 622 cap-only rows) is compared as origin/main loaded it
+ * (tests/helpers/rev9Catalog.ts: main's own file and corrections); tests/dt-20261219-treg-undercharge-sweep.test.ts checks each of those rows against its revision-10 entry.
+ */
+const REV9_ENTRIES = new Map((JSON.parse(readFileSync(REV9_SYNC_FILE, "utf8")) as { entries: Array<{ id: string }> }).entries.map((e) => [e.id, JSON.stringify(e)]));
+const AT_REV10 = new Set((JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string }> }).entries.filter((e) => REV9_ENTRIES.get(e.id) !== JSON.stringify(e)).map((e) => e.id));
+const REV9 = rev9Catalog();
 function withoutRev7<T>(id: string, cost: T): T {
+  if (AT_REV10.has(id)) cost = (REV9.byId.get(id)!.cost ?? cost) as T;
   if (!cost) return cost;
   const was = REV7_SYNC.get(id);
   if (id !== "crawl4ai.web.crawl" && !was) return cost;
@@ -45,7 +54,7 @@ describe("case 5: the reverse e-mail lookup counts the miss", () => {
   });
   it("an older card that uses it is priced again at approval (revision 4)", () => {
     // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5 (it corrects three other sources); this row changed in revision 4, so a revision-4 or revision-5 card is not re-quoted for it
-    expect(CATALOG_PRICE_REV).toBe(9); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
+    expect(CATALOG_PRICE_REV).toBe(10); // DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
     const card = (rev: number) => ({ stages: [{ endpoint_id: ID }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(3))).toBe(true);
     expect(planNeedsRequote(card(4))).toBe(false);
@@ -119,7 +128,7 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     const isRev5 = new Set([...rev5.map((c) => c.id), ...rev6]);
     // DT-20261216-treg-hold-header: the loader now puts TREG's published per-call hold on the cost of exactly 3 ids; it is hashed without that one field (checked in tests/dt-20261216-treg-hold-header.test.ts)
     const held = [...catalog.byId.values()].filter((e) => e.cost?.hold_usd !== undefined).map((e) => e.id).sort();
-    expect(held).toEqual(["crawl4ai.web.extract.batch", "crawl4ai.web.extract.structured", "openrouter.ai-judge.decide"]);
+    expect(held).toEqual(["crawl4ai.web.extract.batch", "crawl4ai.web.extract.structured", "dataforseo.x.ai-optimization-chat-gpt-llm-responses-live", "openrouter.ai-judge.decide"]); // DT-20261219-treg-undercharge-sweep: + the dataforseo ai-optimization row (revision 10; hashed at its revision-9 cost above)
     const noHold = <T extends { hold_usd?: number }>(cost: T | null | undefined) => { if (!cost) return null; const { hold_usd: _hold, ...rest } = cost; return rest; };
     const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id))
       .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, noHold(withoutRev7(e.id, e.cost)), e.inputs]));

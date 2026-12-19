@@ -47,7 +47,8 @@ function fakeTreg(o: FakeOpts) {
     t += o.latencyMs ?? 0;
     if (w.endpointId !== POLL) {
       const n = Number((w.params as Record<string, unknown>).max_pages ?? 100);
-      const holdUsd = w.endpointId === CRAWL ? 0.00025 * (n + 1) : 0.0032;
+      // DT-20261219-treg-undercharge-sweep (B2, CTO design note 2): the TikTok Shop fake holds TREG's real published hold (0.0009 a call), not the made-up 0.0032: B2 caps its header at 1.2 x 0.0009, and a fake hold above the real one would refuse a call that works today
+      const holdUsd = w.endpointId === CRAWL ? 0.00025 * (n + 1) : w.endpointId === SHOP ? 0.0009 : 0.0032;
       if (!(Number(w.routeMaxCostUsd) >= holdUsd - 1e-12)) return { ...base(null, 0, 402), error: "route_max_cost", isRouteMaxCost: true };
       if (o.submitHttp && o.submitHttp !== 200) return base(null, o.submitCostMicro ?? 0, o.submitHttp);
       return base(o.submitBody ?? { data: { job_id: "j1", status: "pending" } }, o.submitCostMicro ?? Math.round(holdUsd * 1e6));
@@ -351,8 +352,8 @@ describe("M14: synchronous and other async endpoints keep today's path (no job r
 describe("D-0528 pin: a non-job sync and a non-job async endpoint keep base's estimate, admission and reservation (values measured on base 35e9f7fc with this same harness)", () => {
   const BASE: Array<{ id: string; params: Record<string, unknown>; data: unknown; estimate: number; ok: boolean; calls: number; header: number[]; reserved: number[]; committed: number[]; refused: string | null }> = [
     { id: "crawl4ai.web.search", params: { q: "x" }, data: { results: [{ url: "https://x.example", title: "x" }] }, estimate: 0.00089 /* DT-20261216-treg-repricing (revision 6): 0.00015 on base; the 0.05 USD header holds (20 x 0.00089 < 0.05) */, ok: true, calls: 1, header: [0.05], reserved: [0.05], committed: [0.00015], refused: null },
-    { id: "dataforseo.x.serp-google-jobs-task-post", params: { keyword: "data engineer", location_code: 2818, language_code: "ar" }, data: { tasks: [{ id: "t1", status_code: 20100, result: null }] }, estimate: 0.0006, ok: true, calls: 1, header: [0.05], reserved: [0.05], committed: [0.00015], refused: null },
-    { id: "crawl4ai.web.scrape.job.start", params: { urls: ["https://a.example"] }, data: { job_id: "j1", status: "done", usage: { cost: 0.15 } }, estimate: 0.075, ok: false, calls: 0, header: [], reserved: [], committed: [], refused: "blocked" },
+    { id: "dataforseo.x.serp-google-jobs-task-post", params: { keyword: "data engineer", location_code: 2818, language_code: "ar" }, data: { tasks: [{ id: "t1", status_code: 20100, result: null }] }, estimate: 0.0006, ok: true, calls: 1, header: [0.001] /* DT-20261219-treg-undercharge-sweep (B2): the header is capped at 1.2 x 0.0006, at least 0.001 (was the 0.05 default) */, reserved: [0.001], committed: [0.00015], refused: null },
+    { id: "crawl4ai.web.scrape.job.start", params: { urls: ["https://a.example"] }, data: { job_id: "j1", status: "done", usage: { cost: 0.15 } }, estimate: 0.19 /* DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 0.075 -> 0.19 a call; still blocked, nothing sent */, ok: false, calls: 0, header: [], reserved: [], committed: [], refused: "blocked" },
   ];
   it.each(BASE)("$id", async (c) => {
     const store = createMemoryStore();
@@ -382,7 +383,7 @@ describe("D-0528 pin: a non-job sync and a non-job async endpoint keep base's es
       params: { keyword: "data engineer", location_code: 2818, language_code: "ar" },
       data: { tasks: [{ id: "t1", status_code: 20100, result: null }] },
       booked: 0.00015,
-      reserved: 0.05,
+      reserved: 0.001, // DT-20261219-treg-undercharge-sweep (B2): reserve = the capped header, 1.2 x 0.0006 at least 0.001 (was 0.05)
       digest: { keyword: "data engineer", location_code: 2818, language_code: "ar", __params_sig: "b8dbc77bccd8e59c4c722172cdca6c87" },
     },
     {
@@ -391,7 +392,7 @@ describe("D-0528 pin: a non-job sync and a non-job async endpoint keep base's es
       params: { keyword: "coffee", location_code: 2840, language_code: "en" },
       data: { tasks: [{ result: [{ items: [{ title: "Cafe", place_id: "p1" }] }] }] },
       booked: 0.00015,
-      reserved: 0.05,
+      reserved: 0.0024, // DT-20261219-treg-undercharge-sweep (B2): reserve = the capped header, 1.2 x 0.002 (was 0.05)
       digest: { keyword: "coffee", location_code: 2840, language_code: "en", __params_sig: "7b5530f047c6820a0082a9110b7d66e6" },
     },
   ];

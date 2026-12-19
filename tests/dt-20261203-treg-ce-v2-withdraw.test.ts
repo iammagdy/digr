@@ -128,8 +128,9 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
   it("W4 /services: 1018 → 1014 (core 40 → 38; both include the 12 personal-contact rows of D-0430); exactly the 4 rows that lost their only tool go; every other row is byte-identical, price included", () => {
     const before = rowsOf(mainLike());
     const after = rowsOf(now());
-    expect(before.counts).toEqual({ sectors: 10, platforms: 101, services: 1018, coreServices: 40 });
-    expect(after.counts).toEqual({ sectors: 10, platforms: 101, services: 1014, coreServices: 38 });
+    // DT-20261219-treg-undercharge-sweep (rev 10): both sides gain the 2 getleadsio rows priced at rev 10 (1018 -> 1020, 1014 -> 1016) (core +1: the new people row «جهات الاتصال في مؤسسة بالنطاق أو الدور» is a core row); the 4 removed rows and the byte-identical check below are unchanged
+    expect(before.counts).toEqual({ sectors: 10, platforms: 101, services: 1020, coreServices: 41 });
+    expect(after.counts).toEqual({ sectors: 10, platforms: 101, services: 1016, coreServices: 39 });
     expect(before.rows.filter((r) => !after.rows.some((a) => a.slug === r.slug)).map((r) => r.slug).sort()).toEqual([...REMOVED_ROW_SLUGS].sort());
     expect(after.rows.map((r) => r.json)).toEqual(before.rows.filter((r) => !REMOVED_ROW_SLUGS.includes(r.slug)).map((r) => r.json));
   });

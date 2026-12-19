@@ -62,8 +62,9 @@ describe("the admin reverse-lookup tool: the order live evidence gave", () => {
     for (const c of email) { expect(c.paramName.length, c.id).toBeGreaterThan(0); expect(c.costUsd, c.id).toBeGreaterThan(0); }
     const phone = lookupCandidates("phone", catalog, policyRuleOf);
     expect(phone.slice(0, 3).map((c) => c.id)).toEqual([...PHONE_REVERSE_ORDER]);
-    expect(phone[0]).toMatchObject({ id: "getleadsio.people.phone.lookup", costUsd: 0, paid: false });
-    expect(phone.slice(1).every((c) => c.paid)).toBe(true);
+    // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): getleadsio.people.phone.lookup is priced (free -> 0.002 a call), so no phone endpoint is free any more; the order is unchanged
+    expect(phone[0]).toMatchObject({ id: "getleadsio.people.phone.lookup", costUsd: 0.002, paid: true });
+    expect(phone.every((c) => c.paid)).toBe(true);
     expect(phone.find((c) => c.id === "blitzapi.people.phone.reverse")!.countries).toEqual(["US"]);
   });
 
@@ -118,16 +119,17 @@ describe("the admin reverse-lookup tool: the order live evidence gave", () => {
   });
 
   it("a phone runs the FREE endpoints only by default: no paid endpoint is called by the automatic search, and a no-data answer from the free one ends it with nothing", async () => {
+    // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): getleadsio.people.phone.lookup is priced (free -> 0.002 a call), so no phone endpoint is free: the automatic search calls NOTHING and every phone endpoint waits for the admin's confirmation
     const { calls, call } = fakeCall({ "getleadsio.people.phone.lookup": nothing });
     const out = await runAdminLookup({ client: state.client, adminId: "adm-1", text: EG, call });
-    expect(calls.map((c) => c.endpointId)).toEqual(["getleadsio.people.phone.lookup"]);
-    expect(out).toMatchObject({ ok: true, found: false, hasDeeper: false });
-    expect(out.ok && out.attempts.map((a) => [a.endpointId, a.outcome])).toEqual([["getleadsio.people.phone.lookup", "no_data"], ["blitzapi.people.phone.reverse", "skipped_country"], ["enrichlayer.contacts.reverse-phone", "needs_confirmation"]]);
-    // the free endpoint answering 410 (as it did live) is a failed attempt, nothing paid runs, and the result says it failed
+    expect(calls).toEqual([]);
+    expect(out).toMatchObject({ ok: false, reason: "no_endpoint" });
+    expect(!out.ok && out.attempts!.map((a) => [a.endpointId, a.outcome])).toEqual([["getleadsio.people.phone.lookup", "needs_confirmation"], ["blitzapi.people.phone.reverse", "skipped_country"], ["enrichlayer.contacts.reverse-phone", "needs_confirmation"]]);
+    // once confirmed, the getleadsio endpoint answering 410 (as it did live) is a failed attempt, and the result says it failed
     const gone = fakeCall({ "getleadsio.people.phone.lookup": 410 });
-    const failed = await runAdminLookup({ client: state.client, adminId: "adm-1", text: EG, call: gone.call });
+    const failed = await runLookupAttempt({ client: state.client, adminId: "adm-1", text: EG, endpointId: "getleadsio.people.phone.lookup", confirmedUsd: 0.002, call: gone.call });
     expect(gone.calls).toHaveLength(1);
-    expect(failed).toMatchObject({ ok: false, reason: "failed" });
+    expect(failed).toMatchObject({ ok: true, attempt: { endpointId: "getleadsio.people.phone.lookup", outcome: "failed" } });
   });
 
   it("a PAID phone endpoint runs only after the admin confirmed its price: without it, or with less, nothing is called; with it the call is made and its real cost is recorded; the warning says coverage is unproven", async () => {
@@ -135,7 +137,7 @@ describe("the admin reverse-lookup tool: the order live evidence gave", () => {
     const paid = plan.find((p) => p.id === "enrichlayer.contacts.reverse-phone")!;
     expect(paid).toMatchObject({ state: "confirm", paid: true });
     expect(paid.warningAr).toContain("غير مثبتة");
-    expect(plan.find((p) => p.id === "getleadsio.people.phone.lookup")).toMatchObject({ state: "auto", paid: false });
+    expect(plan.find((p) => p.id === "getleadsio.people.phone.lookup")).toMatchObject({ state: "confirm", paid: true }); // DT-20261219-treg-undercharge-sweep (rev 10): priced, free -> 0.002 a call
     const { calls, call } = fakeCall({ "enrichlayer.contacts.reverse-phone": person }, () => 300_000);
     const none = await runLookupAttempt({ client: state.client, adminId: "adm-1", text: EG, endpointId: "enrichlayer.contacts.reverse-phone", call });
     expect(none).toMatchObject({ ok: false, reason: "needs_confirmation", priceUsd: paid.usd });
@@ -256,7 +258,7 @@ describe("the admin API route: admin only, plan / attempt / save, the history", 
     const res = await post({ action: "plan", input: EG });
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body.plan.map((p: any) => [p.id, p.state])).toEqual([["getleadsio.people.phone.lookup", "auto"], ["blitzapi.people.phone.reverse", "skipped"], ["enrichlayer.contacts.reverse-phone", "confirm"], ...body.plan.slice(3).map((p: any) => [p.id, p.state])]);
+    expect(body.plan.map((p: any) => [p.id, p.state])).toEqual([["getleadsio.people.phone.lookup", "confirm"] /* DT-20261219-treg-undercharge-sweep (rev 10): priced, free -> 0.002 a call */, ["blitzapi.people.phone.reverse", "skipped"], ["enrichlayer.contacts.reverse-phone", "confirm"], ...body.plan.slice(3).map((p: any) => [p.id, p.state])]);
     expect(body.capUsd).toBe(2);
   });
 

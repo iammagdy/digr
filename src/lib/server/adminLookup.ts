@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import providerMetadata from "../../../data/capabilities/provider-metadata.json";
 import { executeTregCall, maxTregAttempts, type TregCallOptions, type TregCallResult } from "../../functions/shared/tregClient";
 import { callMoney, createJobCallBudget } from "./callBudget";
+import { billRequestCapUsd } from "../treg/billRows";
 import { classifyTregCharge } from "./tregCharge";
 import { runSensitiveCall } from "./sensitiveAccess";
 import { blockedEndpointReason } from "../treg/blockList";
@@ -386,7 +387,10 @@ export async function runLookupAttempt(input: {
   // THE MONEY OF THIS ATTEMPT (DT-20261119-11 D4): the day's money that is left, never above the amount the admin CONFIRMED for a paid phone endpoint (a higher amount needs a new confirmation), split over the requests the call can make. It is the header
   // AND the amount the audit row reserves before the call, so the day's cap holds across concurrent requests; no positive amount that covers the endpoint's price, no request.
   const dayLeft = capUsd - spent;
-  const money = callMoney(entry.state === "confirm" ? Math.min(Math.max(0, Number(input.confirmedUsd) || 0), dayLeft) : dayLeft, Math.max(entry.usd, 0.001), maxTregAttempts({}));
+  // DT-20261219-treg-undercharge-sweep C6: a lookup is one call, so its unit price IS the call's estimate; a declared request cap (bill.request_cap_x) caps the header at that many times it (x >= 1 and the estimate >= 0.001, so the cap is never below the call's own bound)
+  const est = Math.max(entry.usd, 0.001);
+  const capped = billRequestCapUsd(endpoint, est);
+  const money = callMoney(entry.state === "confirm" ? Math.min(Math.max(0, Number(input.confirmedUsd) || 0), dayLeft) : dayLeft, est, maxTregAttempts({}), capped !== null ? { perRequestCapUsd: capped } : {});
   if (!money) return { ok: false, reason: "daily_cap", attempt: skippedAttempt("cap", "the day's cap would be passed"), spentTodayUsd: spent, capUsd };
   const reserveUsd = money.holdUsd;
 
