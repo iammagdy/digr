@@ -119,12 +119,31 @@ const INPUT_KINDS: ReadonlyArray<{ kind: "linkedin" | "name" | "first" | "last" 
 ];
 const inputKindOf = (name: string): (typeof INPUT_KINDS)[number]["kind"] | null => INPUT_KINDS.find((k) => k.test.test(name))?.kind ?? null;
 
+const PERSON_INPUT_KINDS: ReadonlySet<string> = new Set(["linkedin", "name", "first", "last", "email"]);
+/** NP-4 (D-0657): the person facts a call carries, read from the names of its filled parameters (INPUT_KINDS, the finder step's own reading); empty when it carries none (an article page, a stored id). */
+export function personFactsOfCall(params: Readonly<Record<string, unknown>>): ReadonlySet<string> {
+  const kinds = new Set<string>();
+  for (const [k, v] of Object.entries(params)) { if (k.startsWith("_") || v === undefined || v === null || v === "") continue; const kind = inputKindOf(k); if (kind) kinds.add(kind); }
+  return [...kinds].some((k) => PERSON_INPUT_KINDS.has(k)) ? kinds : new Set();
+}
+/** NP-4 (D-0657): a finder TAKES these facts when every input it requires is one of them and at least one person fact it takes is among them (catalog input metadata only, never a provider name). */
+export function finderTakesFacts(finder: { inputs: ReadonlyArray<{ name: string; required: boolean }> }, facts: ReadonlySet<string>): boolean {
+  if (facts.size === 0) return false;
+  if (!finder.inputs.filter((i) => i.required).every((i) => { const k = inputKindOf(i.name); return k !== null && facts.has(k); })) return false;
+  return finder.inputs.some((i) => { const k = inputKindOf(i.name); return k !== null && PERSON_INPUT_KINDS.has(k) && facts.has(k); });
+}
+
 /**
  * THE HELPERS OF A STEP (finders, verifiers, validators), RANKED AND PRICED BY WHAT ONE CALL REALLY COSTS. The general source ranking divides a per-call price by the rows a call is expected to give (a list source returns many); a lookup returns ONE answer, so that division
  * under-prices a call that bills per call five-fold (quickenrich's 0.004834 became 0.00097) and the step's cap and the plan's price rested on it. Here the price is the catalog's price of one call (a routed endpoint at its dearest sibling), health and success rate come from the
  * general ranking, and the order is price over success rate, cheapest first, ties by id.
  */
 export function rankedHelpers(group: ReadonlyArray<CatalogEndpoint>, catalog: TregCatalog, stats: StatsMap, now: number, options: { rank?: (id: string, usd: number) => number; maxUsd?: number; offset?: number } = {}): FinderInfo[] {
+  const from = options.offset ?? 0;
+  return allRankedHelpers(group, catalog, stats, now, options).slice(from, from + FINDERS_PER_STEP);
+}
+/** The whole helper ranking of rankedHelpers, unsliced (NP-4: the contact sample walks it down to the first finder inside its cap). */
+export function allRankedHelpers(group: ReadonlyArray<CatalogEndpoint>, catalog: TregCatalog, stats: StatsMap, now: number, options: { rank?: (id: string, usd: number) => number; maxUsd?: number } = {}): FinderInfo[] {
   const seen = new Set<string>();
   const list: Array<{ key: number; info: FinderInfo }> = [];
   for (const e of group) {
@@ -140,8 +159,7 @@ export function rankedHelpers(group: ReadonlyArray<CatalogEndpoint>, catalog: Tr
     const successRate = expectedCost(e, catalog, stats.get(e.id)).successRate;
     list.push({ key: (options.rank ? options.rank(e.id, usd) : usd / successRate) * (health.state === "demoted" ? SOURCE_DEMOTE_FACTOR : 1), info: { id: e.id, usd, bill: e.cost?.type === "per_success" || e.cost?.type === "free" ? "success" : "call", inputs: e.inputs.map((i) => ({ name: i.name, required: i.required })) } });
   }
-  const from = options.offset ?? 0;
-  return list.sort((a, b) => a.key - b.key || a.info.id.localeCompare(b.info.id)).slice(from, from + FINDERS_PER_STEP).map((x) => x.info);
+  return list.sort((a, b) => a.key - b.key || a.info.id.localeCompare(b.info.id)).map((x) => x.info);
 }
 
 /**

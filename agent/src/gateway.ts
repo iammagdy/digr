@@ -21,6 +21,7 @@ import { isListingEndpoint, sourceInputOf } from "../../src/lib/agentMission/nam
 import { EMAIL_FINDER_CAPABILITIES, contactFinderKind, contactSampleCapUsd, contactSampleMessage, contactSampleRefusal, type ContactFinderKind } from "../../src/lib/agentMission/contactSampling";
 import { PHONE_CAPABILITIES } from "../../src/lib/agentMission/peopleCheck";
 import { oneCallUsd } from "../../src/lib/agentMission/planningBudget";
+import { allRankedHelpers, finderRankKey, finderTakesFacts, personFactsOfCall } from "../../src/lib/agentMission/contactFinders";
 import { rankEndpoints, type StatsMap } from "../../src/lib/agentMission/sourceRanking";
 import type { AgentStore, CallPhase, CallRow } from "./types";
 import { gateAfter, gateBefore, type GateBefore, type GateContext } from "../../src/lib/server/spendGate/gate";
@@ -774,8 +775,19 @@ export function createGateway(deps: GatewayDeps) {
     }
   }
   /** The cheapest ranked finder of a kind that this account may use and whose single call fits inside the cap: the one the planning samples first. */
-  const cheapestFinder = (kind: ContactFinderKind, capUsd: number | null): string | null => {
+  const cheapestFinder = (kind: ContactFinderKind, capUsd: number | null, endpointId: string, params: Readonly<Record<string, unknown>>): string | null => {
     const group = deps.catalog.endpoints.filter((e) => e.capability && FINDER_CAPABILITIES[kind].has(e.capability) && isSellable(e.id, deps.catalog) && !blockedEndpointReason(e.id, e.scope ?? null) && policyVerdict(e.id, deps.access).allowed);
+    // NP-4 (D-0657): a call that carries person facts (profile, name, e-mail, company) samples the cheapest finder that TAKES those facts (catalog input metadata, contactFinders.ts), in the finder step's order (price of a call over its measured hit rate).
+    // The called finder always takes its own call, so when no other finder takes the facts it is the only candidate: allowed when its call fits the cap (never a new refusal). A call that carries no person fact (an article page, a stored id) keeps the general ranking below, exactly as before.
+    const facts = personFactsOfCall(params);
+    if (facts.size > 0) {
+      const takers = group.filter((e) => e.id === endpointId || finderTakesFacts(e, facts));
+      for (const f of allRankedHelpers(takers, deps.catalog, deps.stats ?? new Map(), Date.now(), { rank: (id, usd) => finderRankKey({ id, usd }, kind) })) {
+        const e = deps.catalog.byId.get(f.id);
+        if (e && (capUsd === null || oneCallUsd(e, deps.catalog) <= capUsd + 1e-9)) return f.id;
+      }
+      return null;
+    }
     for (const r of rankEndpoints(group, deps.catalog, deps.stats ?? new Map(), Date.now()).ranked) {
       const e = deps.catalog.byId.get(r.id);
       if (e && (capUsd === null || oneCallUsd(e, deps.catalog) <= capUsd + 1e-9)) return r.id;
@@ -1023,7 +1035,7 @@ export function createGateway(deps: GatewayDeps) {
       const finderKind = deps.phase === "planning" && !isFreePoll ? contactFinderKind(endpoint.capability) : null;
       if (finderKind) {
         const capUsd = contactSampleCapUsd(deps.stageBudget?.budgetUsd ?? deps.budget.ceilingUsd);
-        const cheapestId = cheapestFinder(finderKind, capUsd);
+        const cheapestId = cheapestFinder(finderKind, capUsd, endpointId, params);
         const why = contactSampleRefusal({ kind: finderKind, estimateUsd: estimate, capUsd, sampledKinds: new Set([...contactKinds, ...contactPending]), spentOnContactUsd: contactSpentUsd + contactHeldUsd, endpointId, cheapestId });
         if (why) {
           const refused = await reject(id, endpointId, trace, "contact_sample", `${finderKind}_${why}`);
