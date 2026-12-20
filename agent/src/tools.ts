@@ -1,4 +1,5 @@
 import { effectiveJobPointsCap } from "../../src/lib/jobPointsCap";
+import { answerIsCountReply } from "./countReplyState";
 import { carriesSeveralItems, settledForCompaniesOnly, type UnderstoodItemsInput } from "./understoodItems";
 import { AGENT_COLLECT_MAX_PAGES, AGENT_INLINE_ROWS_MAX, SANDBOX_INLINE_RESULT_CHARS } from "../../src/lib/agentMission/constants";
 import { normalizeText } from "../../src/lib/agentMission/relevance";
@@ -358,6 +359,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       );
       return !ctx.understoodPeople && !proposalHasChild;
     })();
+    const answerIsCountReplyNow = await answerIsCountReply(store, mission);
     const makeLookup = (evMap: Map<string, string | null>) => ({
       ...(noRelevance ? { noRelevance: true } : {}),
       ...(peopleEstimate && !proposalCompaniesOnlyAfterAnswer ? { peopleEstimate } : {}),
@@ -370,6 +372,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       endpointAllowed: (endpointId: string) => (Boolean(ctx.web) && webSourceAvailable(endpointId, webAvailableOf(ctx))) || (isSellable(endpointId, ctx.catalog) && !blockedEndpointReason(endpointId) && policyVerdict(endpointId, ctx.access).allowed),
       requestText: askedTextOf(mission),
       ...(mission.answer_text ? { answerText: mission.answer_text } : {}),
+      ...(answerIsCountReplyNow ? { answerIsCountReply: true } : {}),
       isContactSource,
       pricingSettings: ctx.pricingSettings,
       // DT-20261205-mixed-items AMEND-1 (P0-1): a request with several understood items is priced item by item
