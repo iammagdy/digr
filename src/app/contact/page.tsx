@@ -7,8 +7,9 @@ import { loadCustomerMission } from "@/lib/agentMission/customerActions";
 import { MISSION_TABLE } from "@/lib/agentMission/constants";
 import { ADDON_MARKER_COLUMN, hasAddonMarker } from "@/lib/agentMission/addonMarker";
 import { missionSupportMessageAr } from "@/lib/supportContact";
+import { pageMetadata } from "@/lib/pageMetadata";
 
-export const metadata: Metadata = { title: "تواصل معنا", description: "اكتب لنا مشكلتك أو سؤالك وسنرد عليك على بريدك الإلكتروني." };
+export const metadata: Metadata = pageMetadata("/contact", { title: "تواصل معنا", description: "اكتب لنا مشكلتك أو سؤالك وسنرد عليك على بريدك الإلكتروني." });
 // The contact details come from the admin settings on every request, so the first paint already has them.
 export const dynamic = "force-dynamic";
 

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { PRICING_FAQ_AR, REQUEST_PRICING_AR } from "@/lib/pricingPage";
+import { pageMetadata } from "@/lib/pageMetadata";
 
-export const metadata = { title: "الأسعار", description: "تعرّف على تكلفة التسليم الكامل والحجز المؤقت لخطة طلبك." };
+export const metadata = pageMetadata("/pricing", { title: "الأسعار", description: "تعرّف على تكلفة التسليم الكامل والحجز المؤقت لخطة طلبك." });
 
 export default function PricingPage() {
   return (

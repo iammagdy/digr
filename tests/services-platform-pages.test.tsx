@@ -11,6 +11,7 @@ import { SERVICES_PRIMARY_CTA_AR, isProven } from "../src/lib/servicesAvailabili
 import { PLATFORM_ENTRIES, featuredServices, platformEntryBySlug, platformHref, remainingServices } from "../src/lib/servicesCatalogView";
 import { servicesCountAr } from "../src/lib/servicesCatalogText";
 import { PROVIDER_NAME_PATTERN } from "../src/lib/publicCapabilityIds";
+import { SITE_NAME } from "../src/lib/site";
 
 const catalog = getLiveServicesCatalog();
 const SERVICES_CATALOG = catalog.sectors;
@@ -77,10 +78,21 @@ describe("one static page per platform", () => {
     expect(isProven("tiktok", featuredServices(tiktok, 6)[0]!.nameAr)).toBe(true);
   });
 
-  it("metadata carries the platform's Arabic name and description", async () => {
+  it("metadata carries the platform's Arabic name, description and its own canonical and social URL", async () => {
     const meta = await generateMetadata({ params: Promise.resolve({ platform: "tiktok" }) });
     const tiktok = platformEntryBySlug("tiktok")!.platform;
-    expect(meta).toEqual({ title: `${tiktok.nameAr} — خدماتنا`, description: tiktok.descAr });
+    expect(meta).toEqual({
+      title: `${tiktok.nameAr} — خدماتنا`,
+      description: tiktok.descAr,
+      alternates: { canonical: platformHref(tiktok.slug) },
+      openGraph: {
+        type: "website",
+        siteName: SITE_NAME,
+        locale: "ar_EG",
+        images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "ديجر — ماذا تريد أن تعرف؟" }],
+        url: platformHref(tiktok.slug),
+      },
+    });
   });
 
   it("the sitemap lists every platform page, and the middleware already treats /services/ as public", () => {

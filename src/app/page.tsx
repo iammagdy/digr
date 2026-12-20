@@ -3,6 +3,7 @@ import { HeroLens } from "@/components/landing/HeroLens";
 import { HowItWorks, PriceStrip, WhatYouCanAsk } from "@/components/landing/Overview";
 import { Faq, FinalCta, SampleFile } from "@/components/landing/Sections";
 import { FAQS } from "@/components/landing/landingFaq";
+import { pageMetadata } from "@/lib/pageMetadata";
 
 /**
  * Static: the same HTML for everyone, served from the edge cache, no function run and no call to the sign-in service per visit (the
@@ -10,6 +11,9 @@ import { FAQS } from "@/components/landing/landingFaq";
  * it already holds; until then the header keeps its place and shows no button (no wrong-button flash).
  */
 export const dynamic = "force-static";
+
+/** Only the home page means `/`: its own canonical and og:url. The title and description stay the root defaults. */
+export const metadata = pageMetadata("/");
 
 export default function LandingPage() {
   return (

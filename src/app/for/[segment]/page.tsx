@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { DEMO_LABEL_AR } from "@/lib/landingDemos";
 import { SEGMENTS, segmentBySlug, segmentExample, segmentPeopleLineAr } from "@/lib/segments";
 import { liveDailyCapPoints } from "@/lib/server/liveDailyCap";
+import { pageMetadata } from "@/lib/pageMetadata";
 
 /** The one-job size follows the live daily limit, like the calculator: refreshed every five minutes. */
 export const revalidate = 300;
@@ -13,7 +14,9 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ segment: string }> }) {
   const segment = segmentBySlug((await params).segment);
-  return segment ? { title: segment.nameAr, description: segment.headlineAr } : {};
+  return segment
+    ? pageMetadata("/for/" + segment.slug, { title: segment.nameAr, description: segment.headlineAr })
+    : {};
 }
 
 export default async function SegmentPage({ params }: { params: Promise<{ segment: string }> }) {

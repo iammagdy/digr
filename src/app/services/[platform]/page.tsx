@@ -10,6 +10,7 @@ import {
   remainingServices,
 } from "@/lib/servicesCatalogView";
 import { servicesCountAr } from "@/lib/servicesCatalogText";
+import { pageMetadata } from "@/lib/pageMetadata";
 
 /** Static: one page per platform, generated at build from the catalog module. Nothing here depends on the request. */
 export const dynamic = "force-static";
@@ -24,7 +25,9 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ platform: string }> }) {
   const entry = getPlatformEntryBySlug((await params).platform);
-  return entry ? { title: `${entry.platform.nameAr} — خدماتنا`, description: entry.platform.descAr } : {};
+  return entry
+    ? pageMetadata(platformHref(entry.platform.slug), { title: `${entry.platform.nameAr} — خدماتنا`, description: entry.platform.descAr })
+    : {};
 }
 
 export default async function PlatformServicesPage({ params }: { params: Promise<{ platform: string }> }) {

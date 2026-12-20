@@ -8,8 +8,9 @@ import { platformsCountAr, sectorsCountAr, servicesCountAr } from "@/lib/service
 import { CatalogBrowser } from "@/components/services/CatalogBrowser";
 import { CatalogDynamicView } from "@/components/services/CatalogDynamicView";
 import { PLATFORM_REQUEST_GROUPS, startRequestHref } from "@/lib/servicesRequestExamples";
+import { pageMetadata } from "@/lib/pageMetadata";
 
-export const metadata = { title: "خدماتنا", description: "كل ما يجمعه ديجر من بيانات: القطاعات والمنصات والخدمات، وصناع القرار وبيانات التواصل المهنية." };
+export const metadata = pageMetadata("/services", { title: "خدماتنا", description: "كل ما يجمعه ديجر من بيانات: القطاعات والمنصات والخدمات، وصناع القرار وبيانات التواصل المهنية." });
 
 /** Static: the same HTML for everyone; the catalog is data in the bundle and the search runs in the browser. */
 export const dynamic = "force-static";

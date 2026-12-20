@@ -5,6 +5,7 @@ import { VisitBeacon } from "@/components/analytics/VisitBeacon";
 import { THEME_INIT_SCRIPT, ThemeProvider } from "@/lib/theme";
 import { AUTH_HINT_SCRIPT } from "@/lib/authHint";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { websiteGraph } from "@/lib/pageMetadata";
 import "./globals.css";
 
 // Fonts are committed in src/app/fonts so the build never fetches them from Google.
@@ -32,16 +33,8 @@ export const metadata: Metadata = {
   title: { default: TITLE, template: "%s — ديجر" },
   description: DESCRIPTION,
   applicationName: SITE_NAME,
-  alternates: { canonical: "/" },
-  openGraph: {
-    type: "website",
-    url: "/",
-    siteName: SITE_NAME,
-    locale: "ar_EG",
-    title: TITLE,
-    description: DESCRIPTION,
-    images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "ديجر — ماذا تريد أن تعرف؟" }],
-  },
+  // No canonical here: every page supplies its own (E1). The home page is the only one that means "/".
+  openGraph: { ...websiteGraph, title: TITLE, description: DESCRIPTION },
   twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, images: ["/og-image.png"] },
   icons: {
     icon: [
