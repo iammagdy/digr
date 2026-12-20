@@ -2,6 +2,7 @@ import { peekProviderKey, reportProviderHttpStatus, resolveProviderKey } from ".
 import { POOL_MAX_HOPS, getTregKeyPool, type KeyChoice } from "../../lib/server/tregKeyPool";
 import { blockedEndpointReason, getValidatedAdditions } from "../../lib/treg/blockList";
 import { categoryOf } from "../../lib/treg/dataPolicy";
+import { declaredEnumViolation } from "../../lib/treg/inputEnums";
 import { JOB_BUDGET_ERROR_CODE, callMoney, type JobCallBudget } from "../../lib/server/callBudget";
 import { classifyTregCharge } from "../../lib/server/tregCharge";
 import { declaredBodyChargeMicro } from "../../lib/treg/reportedCharge";
@@ -370,6 +371,12 @@ export async function executeTregCall(options: TregCallOptions): Promise<TregCal
   if (categoryOf(options.endpointId) === "sensitive" && options.sensitiveAccess?.allowed !== true) {
     console.warn(JSON.stringify({ tag: "treg_call_blocked", endpointId: options.endpointId, reason: "sensitive_not_allowed" }));
     return refusedCall({ error: "endpoint_blocked", httpStatus: 403, blocked: "sensitive_not_allowed" });
+  }
+  // DT-20261220-fiber-both-price: a value outside an input's declared values (endpoint_metadata_overlay `input_overrides`) is billed by TREG at a price this endpoint is not priced at; no request is sent, on every path (funded included)
+  const offEnum = declaredEnumViolation(options.endpointId, options.params);
+  if (offEnum) {
+    console.warn(JSON.stringify({ tag: "treg_call_blocked", endpointId: options.endpointId, reason: "undeclared_input_value", input: offEnum }));
+    return refusedCall({ error: "endpoint_blocked", httpStatus: 400, blocked: "undeclared_input_value" });
   }
 
   if (role) {

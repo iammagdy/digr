@@ -8,6 +8,7 @@ import catalogIndex from "../../../data/treg/treg_catalog_index.json";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import declaredPriceCorrections from "../../../data/treg/declared_price_corrections.json";
 import { applyPriceSync } from "./priceSyncFile";
+import { DECLARED_INPUT_ENUMS, declaredInputNoteOf } from "./inputEnums";
 import type { CatalogBill } from "./billRows";
 import { CATALOG_PRICE_REV } from "./priceRev";
 import { validateSizeInput, type SizeInput } from "../agentMission/sizeWire";
@@ -308,6 +309,14 @@ export function applyEndpointMetadataOverlay(catalog: TregCatalog): void {
     if (meta.session_restriction) (ep as any).session_restriction = meta.session_restriction;
     if (meta.observed && typeof meta.observed === "object") {
       ep.observed = { ...((ep.observed as Record<string, unknown> | null) ?? {}), ...meta.observed };
+    }
+    // DT-20261220-fiber-both-price: a reviewed narrowing of an input's values (the planner and the agent see only these; the gateway refuses any other value)
+    for (const [name, allowed] of Object.entries(DECLARED_INPUT_ENUMS[id] ?? {})) {
+      const input = ep.inputs.find((i) => i.name === name);
+      if (!input) throw new Error(`endpoint metadata overlay for ${id}: input ${name} is not in the snapshot`);
+      input.enum = [...allowed];
+      const note = declaredInputNoteOf(id, name);
+      if (note) input.note = note;
     }
   }
 }
