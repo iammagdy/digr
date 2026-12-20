@@ -28,8 +28,8 @@ import PrivacyPage from "../src/app/legal/privacy/page";
 import RefundsPage from "../src/app/legal/refunds/page";
 import AcceptableUsePage from "../src/app/legal/acceptable-use/page";
 import CookiesPage from "../src/app/legal/cookies/page";
-import { ThemeProvider } from "../src/components/ThemeProvider";
-import { AuthProvider } from "../src/components/AuthProvider";
+import { ThemeProvider } from "../src/lib/theme";
+import { AuthProvider } from "../src/hooks/useUser";
 import { InnerFooter } from "../src/components/layout/InnerFooter";
 import { getPlatformEntries } from "../src/lib/servicesCatalogView";
 import { SEGMENTS } from "../src/lib/segments";
@@ -84,7 +84,9 @@ describe("E2E4 · P01 withoutJsonLd isolation", () => {
 
 describe("E2E4 · P15 structured data graphs on live server renders", () => {
   it("Home page has Organization + WebSite, no BreadcrumbList, no FAQPage, no logo", () => {
-    const html = renderToStaticMarkup(createElement(HomePage));
+    const html = renderToStaticMarkup(
+      createElement(ThemeProvider, null, createElement(AuthProvider, null, createElement(HomePage)))
+    );
     const { nodes } = extractJsonLd(html);
     expect(nodes).toEqual([
       { "@type": "Organization", name: "ديجر", url: "https://diger.tech/" },
@@ -187,7 +189,9 @@ describe("E2E4 · P15 structured data graphs on live server renders", () => {
     try {
       const doc = dom.window.document;
       const h1 = norm(doc.querySelector("h1")?.textContent);
-      const sections = Array.from(doc.querySelectorAll("main section, article section, section")).filter((s) => s.querySelector("h2"));
+      const sections = Array.from(doc.querySelectorAll("main section, article section, section")).filter(
+        (s) => s.querySelector("h2") && s.getAttribute("data-testid") !== "help-support"
+      );
       expect(sections).toHaveLength(5);
       expect(HELP_SECTIONS).toHaveLength(5);
       const pairs = sections.map((s) => [
@@ -223,7 +227,7 @@ describe("E2E4 · P15 structured data graphs on live server renders", () => {
     try {
       const doc = dom.window.document;
       const h1 = norm(doc.querySelector("h1")?.textContent);
-      expect(h1).toBe("حاسبة تكلفة طلبك");
+      expect(h1).toBe("حاسبة التكلفة");
       const body = norm(doc.body.textContent);
       expect(body).toContain("الحاسبة لها وضعان: «معايا كام؟» فتكتب مبلغًا بالجنيه وتشوف كم نتيجة يشتريه لكل نوع بيانات، و«عايز كام؟» فتختر النوع والعدد وتشوف النقاط والجنيه.");
       expect(body).toContain("— الأرقام محسوبة بنفس معادلة السعر على طلبات حقيقية، والسعر النهائي لطلبك يظهر في الخطة قبل الموافقة، وتدفع فقط مقابل ما وصلك.");

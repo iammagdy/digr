@@ -75,8 +75,9 @@ describe("row 9: the breadcrumb links on a service page are touch targets", () =
 describe("row 8: the shared footer links are touch targets on a phone and unchanged on a desktop", () => {
   const html = renderToStaticMarkup(createElement(InnerFooter));
   const links = html.match(/<a [^>]*>/g) ?? [];
+  const fullLinks = html.match(/<a [^>]*>[^<]*<\/a>/g) ?? [];
   it("U8a all fifteen links, same destinations and same order", () => {
-    const pairs = links.map((a) => [
+    const pairs = fullLinks.map((a) => [
       a.match(/href="([^"]*)"/)![1],
       a.replace(/<[^>]*>/g, "").trim(),
     ]);

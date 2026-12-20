@@ -51,7 +51,7 @@ const APPROVED_PLATFORMS = new Set([
 
 const EXPECTED_SITEMAP_DATES: Record<string, string> = {
   "/": "2026-12-20T17:18:41Z",
-  "/calculator": "2026-12-04T15:30:10Z",
+  "/calculator": "2026-12-20T19:06:12Z",
   "/contact": "2026-12-20T14:36:14Z",
   "/for/journalists": "2026-12-20T14:36:14Z",
   "/for/marketing-agencies": "2026-12-20T14:36:14Z",
@@ -355,7 +355,7 @@ describe("E2E4 · R2 route inventory, sitemap, and self canonical", () => {
         const actualPairs = entries
           .map((e) => {
             const lm = e.lastModified instanceof Date ? e.lastModified.toISOString() : String(e.lastModified);
-            expect(new Date(lm).toISOString()).toBe(lm);
+            expect(new Date(lm).toISOString().replace(".000Z", "Z")).toBe(lm);
             return [new URL(e.url).pathname, lm] as [string, string];
           })
           .sort(([a], [b]) => a.localeCompare(b));

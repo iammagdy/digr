@@ -5,7 +5,6 @@ import { Faq, FinalCta, SampleFile } from "@/components/landing/Sections";
 import { FAQS } from "@/components/landing/landingFaq";
 import { pageMetadata } from "@/lib/pageMetadata";
 import { JsonLd, absUrl } from "@/components/seo/JsonLd";
-import { SITE_NAME } from "@/lib/site";
 
 /**
  * Static: the same HTML for everyone, served from the edge cache, no function run and no call to the sign-in service per visit (the
@@ -30,8 +29,8 @@ export default function LandingPage() {
       <FinalCta />
       <JsonLd
         nodes={[
-          { "@type": "Organization", name: SITE_NAME, url: absUrl("/") },
-          { "@type": "WebSite", name: SITE_NAME, url: absUrl("/"), inLanguage: "ar" },
+          { "@type": "Organization", name: "ديجر", url: absUrl("/") },
+          { "@type": "WebSite", name: "ديجر", url: absUrl("/"), inLanguage: "ar" },
         ]}
       />
     </div>

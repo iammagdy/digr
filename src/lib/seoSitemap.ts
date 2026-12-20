@@ -21,7 +21,7 @@ export function isPlatformIndexed(slug: string): boolean {
 
 export const SITEMAP_LASTMOD: Readonly<Record<string, string>> = {
   "/": "2026-12-20T17:18:41Z",
-  "/calculator": "2026-12-04T15:30:10Z",
+  "/calculator": "2026-12-20T19:06:12Z",
   "/contact": "2026-12-20T14:36:14Z",
   "/for/journalists": "2026-12-20T14:36:14Z",
   "/for/marketing-agencies": "2026-12-20T14:36:14Z",
