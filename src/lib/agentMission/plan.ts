@@ -9,7 +9,7 @@ import { formatIsoForCustomer, formatSampleValueAr } from "../customerDates";
 import { isLanguageColumn } from "./languageLabel";
 import { CONTACT_KINDS, requestWantsContacts, type ContactKind } from "./contacts";
 import { isPeopleStage, stageKindByCapability } from "./people";
-import { buildCompanySteps, buildContactSteps, isEmailColumn, type ContactAids, type ContactStep, type FinderInfo, type FinderKind } from "./contactFinders";
+import { buildCompanySteps, buildContactSteps, emailStatusKeysOf, isEmailColumn, type ContactAids, type ContactStep, type FinderInfo, type FinderKind } from "./contactFinders";
 import { peopleConditionedOnContactIssues } from "./contactQuestion";
 import { PEOPLE_ESTIMATE_NOTE_AR, type PeopleEstimate } from "./peopleEstimate";
 import { declaredFloorRowUsd, type StageQuoteFloor } from "../modelPlanner/pricing";
@@ -1654,12 +1654,13 @@ export function planEditorView(plan: PricedPlan): PlanEditorView {
       const offReplies = plan.replies_off?.replies_of === s.key;
       const parentStage = plan.stages.find((p) => p.key === s.parent_key);
       const parentTitle = parentStage ? stageEditorTitleAr(parentStage, plan) : "";
+      const hiddenStatus = emailStatusKeysOf(plan.contact_steps, s);
       return {
         key: s.key, title_ar: titleAr, target: s.planned_rows,
         ...(hasReplies || offReplies ? { replies: { on: hasReplies, label_ar: s.parent_key === null ? `تضمين الردود على ${titleAr} في الملف (يدخل في السعر)` : "تضمين الردود على التعليقات في الملف (يدخل في السعر)", ...(hasReplies ? { per_comment: plan.stages.find((x) => x.replies_of === s.key)!.per_parent_rows ?? AGENT_REPLIES_PER_COMMENT_DEFAULT, per_comment_max: AGENT_REPLIES_PER_COMMENT_MAX, per_comment_label_ar: s.parent_key === null ? "عدد الردود لكل عنصر" : "عدد الردود لكل تعليق" } : {}) } } : {}),
         ...(s.parent_key !== null && s.deliver && Number(s.pages_per_parent) >= 1 && s.role_preference ? { pages: Math.floor(Number(s.pages_per_parent)), pages_max: AGENT_PEOPLE_PAGES_MAX, pages_label_ar: `عدد صفحات البحث لكل ${itemNounOf(parentTitle).singular}` } : {}),
         ...(s.parent_key !== null && s.deliver && s.per_parent_rows ? { per_parent: s.per_parent_rows, per_parent_label_ar: `عدد «${titleAr}» لكل ${itemNounOf(parentTitle).singular}` } : {}),
-        columns: [...s.columns.filter((c) => !isInternalColumn(c)).map((c) => ({ key: c.key, title_ar: c.title_ar, on: true, locked: locked.has(c.key) })), ...(s.hidden_columns ?? []).map((c) => ({ key: c.key, title_ar: c.title_ar, on: false, locked: false }))],
+        columns: [...s.columns.filter((c) => !isInternalColumn(c) && !hiddenStatus.has(c.key)).map((c) => ({ key: c.key, title_ar: c.title_ar, on: true, locked: locked.has(c.key) })), ...(s.hidden_columns ?? []).filter((c) => !hiddenStatus.has(c.key)).map((c) => ({ key: c.key, title_ar: c.title_ar, on: false, locked: false }))],
         filters: (s.filters ?? []).map((f) => ({ kind: f.kind, label_ar: filterLabelAr(f), enabled: isEnabled(f), line_ar: filterLineAr({ ...f, enabled: true }), ...(f.lang ? { lang: f.lang } : {}), ...(f.days !== undefined ? { days: f.days } : {}) })),
         // D-0458: a paid-only stage has no choice to make (no free side), so the editor shows no switch for it
         ...(s.paid_sources && s.paid_sources.paid_only !== true ? { paid_sources: { on: s.paid_sources.on === true, pending: pendingPaidStages({ stages: [s] }).length > 0, label_ar: PAID_SOURCES_LABEL_AR } } : {}),
@@ -1815,7 +1816,8 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
     ...(plan.quantity ? { quantity: { requested: plan.quantity.requested, target: plan.quantity.target, stage_key: plan.quantity.stage_key } } : {}),
     ...(plan.unserved_steps && plan.unserved_steps.length > 0 ? { unserved_ar: plan.unserved_steps.map(unservedStepLineAr), unserved_result_ar: plan.unserved_steps.map(unservedResultLineAr) } : {}),
     stages: plan.stages.map((s) => {
-      const columns = s.columns.filter((c) => !isInternalColumn(c));
+      const hiddenStatus = emailStatusKeysOf(plan.contact_steps, s);
+      const columns = s.columns.filter((c) => !isInternalColumn(c) && !hiddenStatus.has(c.key));
       const epNoun = (endpointMetadataOverlay as Record<string, any>)[s.endpoint_id]?.item_noun_ar;
       return {
         key: s.key, title_ar: publicStageTitleAr(s, plan), expected_rows: s.planned_rows, parent_key: s.parent_key, deliver: s.deliver, columns,

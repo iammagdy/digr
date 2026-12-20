@@ -5,6 +5,7 @@ import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, yieldReadOf, t
 import { countAr, itemNounOf, itemNounOfPlan, type ItemNoun } from "./itemNoun";
 import { editedHeadlineAr, entityStagesOfPriced } from "./entityCount";
 import { PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, applyPaidSourcesSide, cheaperPaidSourcesDefault, lockedColumnKeys, pendingPaidStages, stagePriceInputs, targetStageKey, type PlanColumn, type PricedPlan, type PricedStage } from "./plan";
+import { emailStatusKeysOf } from "./contactFinders";
 import { carriedRevision, priceMissionByCode, type MissionPriceResult } from "./price";
 import { classifyRows } from "./relevance";
 import { countedQuantities } from "./quantity";
@@ -353,8 +354,9 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
       // a field a check reads that is not a column of the file at all (a hidden reply flag) is not the customer's to switch
       for (const k of lockedColumnKeys(stage)) if (all.some((c) => c.key === k) && !on.has(k)) return fail("لا يمكن حذف هذا العمود؛ تعتمد عليه فحوص الخطة.");
       if (on.size < 1) return fail("اترك عمودًا واحدًا على الأقل في الملف.");
-      stage.columns = all.filter((c) => on.has(c.key));
-      const hidden = all.filter((c) => !on.has(c.key));
+      const keepStatus = emailStatusKeysOf(plan.contact_steps, { key: stage.key, columns: all });
+      stage.columns = all.filter((c) => on.has(c.key) || keepStatus.has(c.key));
+      const hidden = all.filter((c) => !on.has(c.key) && !keepStatus.has(c.key));
       if (hidden.length > 0) stage.hidden_columns = hidden; else delete stage.hidden_columns;
     }
     if (Array.isArray(e.filters)) {

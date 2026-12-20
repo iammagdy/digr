@@ -62,7 +62,7 @@ export default function ServicesCatalogPage() {
         <section data-testid="core-b2b" aria-labelledby="core-title" className="flex flex-col gap-5 rounded-[28px] border border-ln2 bg-sf2 p-5 min-[760px]:p-8">
           <div className="flex flex-col gap-2">
             <h2 id="core-title" className="m-0 font-display text-[28px] font-medium text-ink">صناع القرار وبيانات التواصل المهنية</h2>
-            <p className="m-0 max-w-2xl text-sm font-light leading-7 text-ink2">اعرف من يقرر في الشركة، وكيف تصل إليه مهنيًا: بريد العمل وهاتف العمل مع حالة التحقق من كل منهما.</p>
+            <p className="m-0 max-w-2xl text-sm font-light leading-7 text-ink2">اعرف من يقرر في الشركة، وكيف تصل إليه مهنيًا: بريد العمل وهاتف العمل.</p>
           </div>
           <ul data-testid="core-featured" className="m-0 grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3">
             {featured.map((service) => (
