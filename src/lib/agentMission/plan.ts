@@ -207,6 +207,8 @@ export interface PlanLookup {
   answerText?: string;
   /** Trusted metadata from the mission/question state: true ONLY when the planner's last question asked for item count, allowing a bare numeric reply (no phrase/noun) to override. */
   answerForQuantityQuestion?: boolean;
+  /** The customer's current answer is the answer to our COUNT question (state read by the worker from the stored question, never from the words). Its words never name the sector. */
+  answerIsCountReply?: boolean;
   /** Is this source one whose rows are contacts (a b2b_contact endpoint, the e-mail / phone parser)? */
   isContactSource?(endpointId: string): boolean;
   /** The markup and the minimum charge in force (the admin's settings); the defaults when absent. */
@@ -1032,6 +1034,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
     const entityStage = raw.deliver === true && !isChild && isEntityStage({ title_ar: title.text });
     const companyStage = entityStage && isCompanyStage({ title_ar: title.text, ...(lookup.noRelevance === true && lookup.endpointCapability ? { capability: lookup.endpointCapability(endpointId) } : {}) });
     const requestWords = `${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`;
+    const sectorText = lookup.answerIsCountReply === true ? (lookup.requestText ?? "") : requestWords;
 
     // RELEVANCE: a stage whose rows were FOUND by a text search must say what «matching» means, and the share of the sample that matches is computed here, by code, from the rows the agent cites
     let relevance: RelevanceSpec | undefined;
@@ -1049,7 +1052,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
         // (round 51, live evaluation Z30: an APP of a store search is an entity named by its title, as a company is; read as text it was «mention_only» and every app was refused. The rule's terms are the model's, unchanged; an app
         // whose name carries no term goes to the model check, never straight to delivery)
         const appStage = !isChild && /^(?:google-play|app-store)\.search\.apps$/.test(String(lookup.endpointCapability?.(endpointId) ?? ""));
-        relevance = companyStage ? { ...checkedRel.spec, entity: true, terms: companyRuleTerms(checkedRel.spec.terms, requestWords) } : appStage ? { ...checkedRel.spec, entity: true } : checkedRel.spec;
+        relevance = companyStage ? { ...checkedRel.spec, entity: true, terms: companyRuleTerms(checkedRel.spec.terms, sectorText) } : appStage ? { ...checkedRel.spec, entity: true } : checkedRel.spec;
         const yieldId = String(raw.yield_from ?? "");
         const yieldText = yieldId ? lookup.evidenceText(yieldId) : null;
         let sampleRows: Array<Record<string, unknown>> | null = null;
@@ -1071,10 +1074,11 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
           if (bad.length && !lookup.noRelevance) issues.push(`${label}: ${bad.length} of your sample_rows do not match your own relevance rule; show only rows that match`);
         }
       }
-    } else if (companyStage && requestNamesSector(requestWords) && cleanColumns.length > 0) {
+    } else if (companyStage && requestNamesSector(sectorText) && cleanColumns.length > 0) {
       // THE KIND OF COMPANY IS CHECKED EVEN WHEN THE MODEL GAVE NO RULE (the customer asked for a sector, and a source that lists companies by country returns exhibitions and other trades too): code builds the rule from the request's own words, over the
       // name and description columns; a company it cannot place in the sector, or that looks like an event or a publication, goes to the model check, never straight to delivery
-      const words = sectorWordsOf(requestWords).slice(0, 4);
+      // the answer to our COUNT question («موافق», «٧ شركات») is no sector word: the sector is read from the request alone (state flag, never a word list)
+      const words = sectorWordsOf(sectorText).slice(0, 4);
       const named = cleanColumns.filter((c) => /name|title|desc|about|industry|sector|summary|text|company/i.test(c.key)).map((c) => c.key).slice(0, 3);
       relevance = { subject_ar: `شركات ${words.slice(0, 3).join(" ")}`, terms: [...new Set(words.flatMap((w) => [w, w.replace(/ات$/, "ة"), ...sectorEnglishWords(w)]))].slice(0, 14), text_columns: named.length > 0 ? named : [cleanColumns[0].key], min_own_words: 0, review: true, entity: true };
     } else if (foundBySearch && raw.deliver === true && !isChild && !lookup.noRelevance) {
