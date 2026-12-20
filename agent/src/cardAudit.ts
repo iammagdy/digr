@@ -33,7 +33,8 @@ export interface RangeCondition { quote: string; column: string; kind: "between"
 export const AUDIT_SYSTEM = `You audit the plan card a customer is about to read. You get the customer's own messages, the numbered lines of the card (the headline sentence, the assumptions, the notes) and the columns of each delivered stage.
 
 1. "conditions": every condition the customer stated that restricts a NUMBER each wanted item has to a range or a threshold (a company's number of employees or its revenue, a rating, a founding year, a price, a number of followers...). Not the number of items wanted, not a place, not a topic, not a period of dates. For each: "quote" is the customer's own words that state it, copied EXACTLY from the messages; "kind" is "between" (both limits), "at_least" or "at_most"; "min" and "max" are the numbers (use 0 for the limit that does not apply); "column" is the key of the stage column that holds that number, or an empty string when no column does. A request with no such condition has an empty list.
-2. "claim_lines": the numbers of the card lines that say or imply this kind of condition is APPLIED, kept, enforced, or that items outside it are left out (in any wording). A line that only says the customer asked for it, or that it is not applied, is not a claim.`;
+2. "claim_lines": the numbers of the card lines that say or imply this kind of condition is APPLIED, kept, enforced, or that items outside it are left out (in any wording). A line that only says the customer asked for it, or that it is not applied, is not a claim.
+3. A card line that says anything about the verification state of an e-mail address is a defect: remove it.`;
 
 export const AUDIT_SCHEMA: Record<string, unknown> = {
   type: "object",
