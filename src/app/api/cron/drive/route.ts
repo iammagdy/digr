@@ -56,7 +56,7 @@ export async function GET(req: NextRequest) {
 
   let baseUrl: string;
   try {
-    baseUrl = resolveInternalBaseUrl(req);
+    baseUrl = resolveInternalBaseUrl();
   } catch {
     return NextResponse.json({ success: false, error: "تعذر تحديد عنوان التنفيذ الداخلي." }, { status: 500 });
   }

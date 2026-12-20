@@ -36,6 +36,8 @@ describe("case 5: a forged x-forwarded-host never receives the internal call or 
       createAdminClient: vi.fn(() => ({ rpc: vi.fn(async () => ({ data: { success: true }, error: null })), from: vi.fn(() => ({ insert: vi.fn(async () => ({ error: null })), update: vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) })) })) })),
     }));
     vi.stubEnv("CRON_SECRET", SECRET);
+    vi.stubEnv("NODE_ENV", "production"); // DT-20261220-S1: what the Heroku standalone server runs with
+    vi.stubEnv("APP_URL", "https://diger.tech");
     vi.stubEnv("VERCEL_ENV", "");
     vi.stubEnv("VERCEL", "");
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any, init: any) => {
@@ -50,29 +52,30 @@ describe("case 5: a forged x-forwarded-host never receives the internal call or 
   }
   const forged = routerHeaders("203.0.113.9", { "x-forwarded-host": "evil.example", "x-forwarded-proto": "http" });
   const hostsOf = () => state.calls.map((c) => new URL(c.url).host);
-  const leaks = () => state.calls.filter((c) => new URL(c.url).host !== HEROKU_HOST && JSON.stringify(c.headers).includes(SECRET));
+  const leaks = () => state.calls.filter((c) => JSON.stringify(c.headers).includes(SECRET)); // DT-20261220-S1: the raw secret goes nowhere
 
-  it("FAIL-FIRST (no wrapper): the internal call, with the secret, goes to the forged host", async () => {
+  it("S1 (no wrapper): the internal call goes only to the fixed https://diger.tech and carries no raw secret", async () => {
     expect(await nudge(forged, () => undefined)).toBe(200);
-    expect(hostsOf()).toEqual(["evil.example"]);
-    expect(leaks()).toHaveLength(1);
-  });
-  it("MUST PASS (wrapper): the internal call goes to the host the router delivered, and no call with the secret goes anywhere else", async () => {
-    expect(await nudge(forged, (h) => { expect(sanitizeIncomingHeaders(h).ok).toBe(true); })).toBe(200);
-    expect(hostsOf()).toEqual([HEROKU_HOST]);
-    expect(state.calls[0].url.startsWith(`https://${HEROKU_HOST}/`) || state.calls[0].url.startsWith(`http://${HEROKU_HOST}/`)).toBe(true);
+    expect(hostsOf()).toEqual(["diger.tech"]);
     expect(leaks()).toEqual([]);
-    expect(state.calls[0].headers["x-cron-secret"]).toBe(SECRET); // the secret still reaches the right host: the call is not broken
+  });
+  it("MUST PASS (wrapper): the internal call goes to the fixed https://diger.tech, HMAC only", async () => {
+    expect(await nudge(forged, (h) => { expect(sanitizeIncomingHeaders(h).ok).toBe(true); })).toBe(200);
+    expect(hostsOf()).toEqual(["diger.tech"]);
+    expect(state.calls[0].url).toBe("https://diger.tech/api/worker/chunk");
+    expect(leaks()).toEqual([]);
+    expect(state.calls[0].headers["x-cron-secret"]).toBeUndefined();
+    expect(state.calls[0].headers["x-worker-signature"]).toMatch(/^[0-9a-f]{64}$/); // the call is not broken: the worker accepts the HMAC
   });
   it("COUNTER: no x-forwarded-host at all keeps working", async () => {
     expect(await nudge(routerHeaders("203.0.113.9"), (h) => { sanitizeIncomingHeaders(h); })).toBe(200);
-    expect(hostsOf()).toEqual([HEROKU_HOST]);
+    expect(hostsOf()).toEqual(["diger.tech"]);
   });
-  it("MUTANT: the wrapper keeps a client-sent x-forwarded-host -> the forged host gets the call again", async () => {
+  it("S1 defence in depth: even a wrapper that keeps a client-sent x-forwarded-host no longer sends the call to the forged host", async () => {
     const { module } = await loadMutant("heroku/requestHeaders.mjs", [{ from: 'headers["x-forwarded-host"] = host;', to: 'headers["x-forwarded-host"] = headers["x-forwarded-host"] || host;' }]);
     await nudge(forged, (h) => { (module as any).sanitizeIncomingHeaders(h); });
-    expect(hostsOf()).toEqual(["evil.example"]);
-    expect(leaks()).toHaveLength(1);
+    expect(hostsOf()).toEqual(["diger.tech"]);
+    expect(leaks()).toEqual([]);
   });
 });
 
