@@ -66,3 +66,45 @@ describe("the guard does not touch the other paths", () => {
     expect(personAtCompany([{ company_name: "365 Ecology", company_domain: "other-ecology.com", job_is_current: false, end_date: "2021-01-01" }], eco)).toBe("mismatch");
   });
 });
+
+/**
+ * NP-17c fix round 1 (Code Reviewer G2 r1: two P0 — a real current employee was dropped).
+ * 1. a regional website («acme.com» ↔ «acme.com.eg») is not another company: the veto is lifted for the EXACT name only.
+ * 2. a company PROFILE page (linkedin.com/company/...) or a placeholder website (example.com) is not an employer's website: it never says «another company».
+ */
+describe("a real employee is not dropped (G2 r1)", () => {
+  const acme = companyIdentityOf({ id: "c5", name: "Acme", website: "acme.com" });
+  const acmeEg = companyIdentityOf({ id: "c6", name: "Acme", website: "acme.com.eg" });
+
+  it("1. the exact name and a regional website: a match, in both directions", () => {
+    expect(personAtCompany([exp("Acme", "acme.com.eg")], acme)).toBe("match");
+    expect(personAtCompany([exp("Acme", "acme.com")], acmeEg)).toBe("match");
+    // the same website on both sides
+    expect(personAtCompany([exp("Acme", "acme.com")], acme)).toBe("match");
+    expect(personAtCompany([exp("Acme", "acme.com.eg")], acmeEg)).toBe("match");
+  });
+
+  it("2. the exact name and a company PROFILE page as the experience's URL: a match", () => {
+    expect(personAtCompany([{ company_name: "Acme", company_url: "https://www.linkedin.com/company/acme", job_is_current: true }], acme)).toBe("match");
+    expect(personAtCompany([{ company_name: "Acme", company_website: "https://linkedin.com/company/acme", job_is_current: true }], acme)).toBe("match");
+  });
+
+  it("3. the exact name and a placeholder website (example.com): a match", () => {
+    expect(personAtCompany([{ company_name: "Acme", company_website: "example.com", job_is_current: true }], acme)).toBe("match");
+  });
+
+  it("4. the exact name and another country code (.io): NOT a match (the counter-case)", () => {
+    expect(personAtCompany([exp("Acme", "acme.io")], acme)).toBe("mismatch");
+    expect(personAtCompany([exp("Daftra", "daftra.io")], companyIdentityOf({ id: "c7", name: "Daftra", website: "daftra.com" }))).toBe("mismatch");
+  });
+
+  it("5. a PARTIAL name and a regional website: as on head (the alias never makes a partial match)", () => {
+    expect(personAtCompany([exp("Acme Foods", "acme.com.eg")], acme, { personPlace: "Giza, Egypt", companyPlace: "الجيزة" })).toBe("mismatch");
+    expect(personAtCompany([exp("Acme Foods", "acme.com.eg")], acme)).toBe("mismatch");
+  });
+
+  it("6. another name and a regional website: not a match", () => {
+    expect(personAtCompany([exp("Separate Firm", "acme.com.eg")], acme)).toBe("mismatch");
+    expect(personAtCompany([exp("Separate Firm", "acme.com")], acmeEg)).toBe("mismatch");
+  });
+});

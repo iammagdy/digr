@@ -50,6 +50,14 @@ export function isPlaceholderCompanyUrl(value: unknown): boolean {
   return PLACEHOLDER_HOSTS.has(host);
 }
 
+/**
+ * A website a company row may carry: a company PAGE on a social/profile host (linkedin.com/company/...) or a placeholder host (example.com) is not the company's website — the company is asked through its other fields. The same rule for the website an experience gives, so a profile page never says «another company».
+ */
+export function isProfileOrPlaceholderWebsite(value: unknown): boolean {
+  if (typeof value !== "string" || !value.trim()) return false;
+  return /linkedin/i.test(value) || isPlaceholderCompanyUrl(value);
+}
+
 // ------------------------------------------------------------------------------------------------ domains and names
 const SECOND_LEVEL: ReadonlySet<string> = new Set(["com", "co", "org", "net", "gov", "edu", "ac", "mil", "sch", "ltd", "plc", "gouv"]);
 /** The registrable domain of an address or a bare domain («mail.falconmisr.com» and «www.falconmisr.com» are «falconmisr.com»; «x.com.eg» keeps three labels). Null when the text holds no domain. */
@@ -65,6 +73,22 @@ export function registrableDomain(value: unknown): string | null {
   const tld = labels[labels.length - 1];
   const second = labels[labels.length - 2];
   return tld.length === 2 && SECOND_LEVEL.has(second) ? labels.slice(-3).join(".") : labels.slice(-2).join(".");
+}
+
+/**
+ * The SAME company's two websites across a country suffix («acme.com» and «acme.com.eg», «acme.co» and «acme.co.uk»): the shorter whole domain is the longer one without a single TWO-LETTER country suffix, and the label under that suffix is a known second level (the same rule `registrableDomain` uses to keep three labels). Either direction. False for anything else («acme.com» and «acme.io», «acme.com» and «acme.net»).
+ *
+ * This is NOT proof of a common owner: it only says the two websites are not a proof of a DIFFERENT company.
+ */
+export function isRegionalAliasDomain(a: string, b: string): boolean {
+  if (!a || !b || a === b) return false;
+  const short = a.length <= b.length ? a : b;
+  const long = a.length <= b.length ? b : a;
+  const labels = long.split(".");
+  if (labels.length !== 3) return false;
+  const [host, second, tld] = labels;
+  if (tld.length !== 2 || !SECOND_LEVEL.has(second)) return false;
+  return `${host}.${second}` === short;
 }
 
 /** Words that only say «a company» («Co», «Ltd», «Group», «شركة»): they never tell two companies apart. «Egypt» and «Misr» are kept: they are part of what a name is. */
@@ -128,7 +152,7 @@ export function companyIdentityOf(row: Record<string, unknown> | null | undefine
       }
       continue;
     }
-    if (domain === null && /(website|domain|site|homepage|url)/i.test(k) && !/linkedin/i.test(t) && !isPlaceholderCompanyUrl(t)) domain = registrableDomain(t);
+    if (domain === null && /(website|domain|site|homepage|url)/i.test(k) && !isProfileOrPlaceholderWebsite(t)) domain = registrableDomain(t);
   }
   return { names, domain };
 }
@@ -185,20 +209,29 @@ export function personAtCompany(experiences: ReadonlyArray<unknown>, company: Co
     // a «company name» that is only a web address («co3.eg») is the company's domain
     const nameDomain = /^(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/?$/i.test(rawName) ? registrableDomain(rawName) : null;
     const name = nameDomain ? "" : rawName;
-    const domain = registrableDomain(pick(e, DOMAIN_KEYS)) ?? nameDomain;
+    const domainText = pick(e, DOMAIN_KEYS);
+    const domain = registrableDomain(domainText) ?? nameDomain;
     if (name || domain) judged = true;
     if (domain && company.domain && domain === company.domain) return "match";
+    // the website the experience gives, when it is a REAL employer website: a company profile page (linkedin.com/company/...) or a placeholder (example.com) is not an employer's website, so it never says «another company»
+    const employer = (domainText && !isProfileOrPlaceholderWebsite(domainText) ? registrableDomain(domainText) : null)
+      ?? (nameDomain && !isProfileOrPlaceholderWebsite(rawName) ? nameDomain : null);
     // the experience names ANOTHER website than the company's: a name that merely equals ours is another company (the same name elsewhere)
-    const contradicted = Boolean(domain && company.domain && domain !== company.domain);
+    const other = employer && company.domain ? employer : null;
+    const contradicted = Boolean(other && company.domain && other !== company.domain);
+    // the SAME company across a country suffix («acme.com» ↔ «acme.com.eg»): not a proof of another company, so it removes the veto on the EXACT name only — it never makes a match by itself
+    const regional = Boolean(other && company.domain && isRegionalAliasDomain(other, company.domain));
+    const vetoExact = contradicted && !regional;
+    const vetoOther = contradicted;
     let partial = false;
     if (name) {
-      for (const n of company.names) { const level = companyNameMatch(n, name); if (level === "exact" && !contradicted) return "match"; if (level === "partial" && !contradicted) partial = true; }
+      for (const n of company.names) { const level = companyNameMatch(n, name); if (level === "exact" && !vetoExact) return "match"; if (level === "partial" && !vetoOther) partial = true; }
       // a company domain label inside the experience's company name («365ecology» in «365ecology Trading»): a partial match
       if (company.domain) {
         const label = company.domain.split(".")[0].replace(/[^a-z0-9]/g, "");
         // the name IS the domain's label once the words that only say «company» are dropped («orascom-em co» for orascom-em.com.eg): exact; a longer name that holds the label is partial
-        if (label.length >= 5 && tokensOf(name).join("").replace(/[^a-z0-9]/g, "") === label && !contradicted) return "match";
-        if (label.length >= 5 && compact(name).includes(label) && !contradicted) partial = true;
+        if (label.length >= 5 && tokensOf(name).join("").replace(/[^a-z0-9]/g, "") === label && !vetoOther) return "match";
+        if (label.length >= 5 && compact(name).includes(label) && !vetoOther) partial = true;
       }
     }
     if (partial && sameGovernorate(where.personPlace || pick(e, ["location", "city", "place"]), where.companyPlace)) return "match";
