@@ -10,6 +10,7 @@ vi.mock("../src/lib/supabase/server", () => ({
 // the chat route, with the rollback constant as shipped (true): no pin here
 import { POST } from "../src/app/api/chat/route";
 import { AGENT_SERVES_CHAT } from "../src/lib/agentMission/constants";
+import { createCustomerMission } from "../src/lib/agentMission/customerActions";
 
 const post = (body: unknown, extra: Record<string, string> = {}) => POST(new NextRequest("http://localhost/api/chat", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...extra } }));
 
@@ -36,5 +37,26 @@ describe("POST /api/chat with the agent on (the constant as shipped)", () => {
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ success: true, isGuest: true, outputType: "agent_mission" });
     expect(db.rows("missions")[0]).toMatchObject({ user_id: "11111111-1111-4111-8111-111111111111", status: "queued" });
+  });
+
+  it("refuses 4001-char messages in both POST /api/chat (413) and createCustomerMission (400) when CHAT_MAX_MESSAGE_CHARS is unset", async () => {
+    vi.stubEnv("CHAT_MAX_MESSAGE_CHARS", undefined);
+    try {
+      state.user = { id: "u1", email: "a@example.com", email_confirmed_at: "2026-10-01T00:00:00Z", user_metadata: {} };
+      const text = "أ".repeat(4001);
+      const res = await post({ message: text });
+      const body = await res.json();
+      expect(res.status).toBe(413);
+      expect(body.success).toBe(false);
+      expect(String(body.error)).toContain("4000 حرف");
+      expect(db.rows("missions")).toHaveLength(0);
+      expect(db.rows("messages")).toHaveLength(0);
+
+      const missionRes = await createCustomerMission(db as any, { userId: "u1", text });
+      expect(missionRes).toEqual({ ok: false, status: 400, error: "نص المهمة أطول من المسموح." });
+      expect(db.rows("missions")).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
