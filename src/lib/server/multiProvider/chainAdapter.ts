@@ -4,6 +4,7 @@ import { resolveProviderKey } from "../providerKeys";
 import type { ProviderAdapterFn } from "../tregAdapter";
 import type { FetchFn } from "./adapterTypes";
 import { createCallRecorder } from "./callRecorder";
+import { processCapOf } from "./concurrencyGate";
 import { runChainChunk, type ChainChunkInput, type ChainDeps } from "./chainRunner";
 import { getProviderTransport, getRobotsTransport } from "./fakeTransport";
 import { PREVIEW_WORLD_DAILY_CAP_USD } from "../../multiProvider/previewWorld";
@@ -33,11 +34,19 @@ let testTransport: TestTransport | null = null;
 /** Test-only. Ignored in production: the network of a production deployment is never replaced. */
 export function setChainTransportForTesting(value: TestTransport | null): void { testTransport = value; }
 const testHooksAllowed = () => process.env.NODE_ENV !== "production";
+/** NP-15: the boot line of the gate is written once per process. */
+let capLogged = false;
 
 export function createChainAdapter(env: ChainAdapterEnv): ProviderAdapterFn {
   return async (input) => {
     if (!multiProviderEnabled()) {
       return { ok: false, httpStatus: 503, rows: [], nextCursor: null, costUsd: 0, costMicro: 0, tregCallId: "", errorCode: "multi_provider_off", errorMessageAr: "هذه الخدمة غير متاحة حاليًا؛ رجع لمحفظتك كاملًا ولم يُخصم أي رصيد." };
+    }
+    // NP-15: the per-process cap of Context.dev is written once, when this process starts sending (the cap is 2 in total only while the processes × this value stay ≤ 2).
+    if (!capLogged) {
+      capLogged = true;
+      const cap = processCapOf("contextdev");
+      console.log(`[multi-provider] context.dev: at most ${cap === undefined ? "no limit" : `${cap} request(s)`} in flight in this process`);
     }
     const hooks = testHooksAllowed() ? testTransport : null;
     const keys: Partial<Record<DataProviderId, string>> = { ...(hooks?.keys ?? {}) };

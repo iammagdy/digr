@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { loadTregCatalog } from "../../src/lib/treg/catalog";
 import { createCallRecorder } from "../../src/lib/server/multiProvider/callRecorder";
+import { processCapOf } from "../../src/lib/server/multiProvider/concurrencyGate";
 import { resolveAccountAccess } from "../../src/lib/server/sensitiveAccess";
 import { sendMissionNotice } from "../../src/lib/server/missionNotify";
 import { resolveProviderKey, useProviderKeyStoreClient } from "../../src/lib/server/providerKeys";
@@ -174,6 +175,9 @@ async function main() {
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
   log(`worker ${workerId} started (${VERSION}); planning ${models.planning}, execution ${models.execution}, ${concurrency} mission(s) at a time`);
+  // NP-15: the per-process cap of Context.dev is written at boot, so the log says how many requests this process may have at the same moment (the cap is 2 in total only while the processes × this value stay ≤ 2).
+  const contextdevCap = processCapOf("contextdev");
+  log(`context.dev: at most ${contextdevCap === undefined ? "no limit" : `${contextdevCap} request(s)`} in flight in this process`);
   await worker.run();
   await Promise.race([worker.idle(), new Promise((r) => setTimeout(r, 20_000))]);
   // a recycle restarts THIS process with a fresh heap (no exit, so the platform counts no crash); a platform stop, or a Node without `process.execve`, exits as before

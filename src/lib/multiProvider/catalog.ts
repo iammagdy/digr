@@ -37,8 +37,10 @@ export interface ProviderFacts {
   usdPerCredit: number | null;
   usdPerCreditBasisAr: string;
   docs: string[];
-  /** Calls running at the same time inside one chunk. Both services limit concurrent requests per plan (Free: 2), so the lowest is used. */
+  /** Calls running at the same time inside one chunk, FOR THE RECORD ONLY (never enforced from here: the two services limit their own requests per plan and a 429 is mapped and the call falls back). */
   maxConcurrentCalls: number;
+  /** OPT-IN, process-wide: the most requests of this provider in flight at the same moment in ONE process (FIFO gate in httpCall.ts). Absent: no gate. Context.dev Free plan: 2 (Burst Mode bills 2x above it). */
+  processConcurrencyCap?: number;
   /** One call is abandoned after this long, so a slow site cannot outlast the worker's own time limit. */
   callTimeoutMs: number;
   /** Most billed calls one chunk of one job may make on this provider. */
@@ -84,6 +86,7 @@ export const PROVIDER_FACTS: Record<DataProviderId, ProviderFacts> = {
     usdPerCreditBasisAr: "أعلى سعر للرصيد بين الباقات المنشورة (باقة Developer)",
     docs: [CONTEXTDEV_CREDITS_URL, CONTEXTDEV_PRICING_URL, "https://docs.context.dev/optimization/rate-limits"],
     maxConcurrentCalls: 2,
+    processConcurrencyCap: 2,
     callTimeoutMs: 20_000,
     maxCallsPerChunk: 24,
     rateLimitNote: "concurrency by plan (Free 2, Developer 10, Pro 100); 429 with Retry-After; no default per-minute cap on the core APIs",

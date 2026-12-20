@@ -84,6 +84,10 @@ export interface OperationResult<T> {
   retryable: boolean;
   /** Set (always `true`, never `false`) only on a SEARCH call that got HTTP 404 or 410 with no WEBSITE_NOT_FOUND code: the search endpoint itself is gone, not a page. Its errorCode is then server_error. */
   endpointGone?: true;
+  /** Context.dev only: the burst flag the answer carried (header or key_metadata). Absent when the answer had none. Admin record only. */
+  burst?: boolean;
+  /** Milliseconds the call waited for a slot of the process-wide gate; absent when it did not wait. */
+  gateWaitMs?: number;
 }
 
 export interface SearchHit { url: string; title: string; description: string }

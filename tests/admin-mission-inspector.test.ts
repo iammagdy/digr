@@ -82,7 +82,7 @@ describe("the response is an allow-list", () => {
     expect(b.judgedRows).toEqual([]);
     expect(b.judgedRowsDropped).toBe(0);
     expect(Object.keys(b.mission).sort()).toEqual(["chargedPoints", "createdAt", "deliveredRows", "error", "id", "kind", "requestText", "requestedRows", "reservedPoints", "status", "summaryAr", "terminal", "updatedAt"].sort());
-    expect(Object.keys(b.calls[0]).sort()).toEqual(["at", "durationMs", "endpointId", "failure", "httpStatus", "id", "paramKeys", "phase", "refusedReason", "rowsReturned", "costUsd", "status"].sort());
+    expect(Object.keys(b.calls[0]).sort()).toEqual(["at", "burst", "durationMs", "endpointId", "failure", "gateWaitMs", "httpStatus", "id", "paramKeys", "phase", "refusedReason", "rowsReturned", "costUsd", "status"].sort());
     expect(JSON.stringify(b)).not.toMatch(/secretcol|never-named-column|worker|lease|question_ar|plan_public/);
     expect(r.headers.get("cache-control")).toBe("no-store");
   });
