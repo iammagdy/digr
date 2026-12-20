@@ -1,7 +1,15 @@
+**DO NOT MERGE before the owner has applied 00_ → 01 → 02_ on production and the smoke passed.**
+
 # DT-20261220-S2: RLS and grants hardening (owner-applied)
 
 **OWNER APPROVAL REQUIRED:** `supabase/migrations/20261220130000_s2_rls_grants_hardening.sql` (new) and its copies in `docs/proposals/s2-rls-grants/*`.
-Applying this to prod is done by **Megz only** (D-0669). Merging this PR does **not** change prod: no workflow runs `supabase db push`. Prod changes only when the owner runs the steps below.
+Applying this to prod is done by **Megz only** (D-0669). **Merging this PR DOES change prod:** the Supabase GitHub integration applies every new `supabase/migrations/*.sql` to production on merge to main (team records: #871 auto-applied on merge, BOARD.md:645). `[skip deploy]` stops only Vercel; the Supabase integration does not read it.
+
+Order (CTO D-0678):
+1. Owner approval.
+2. Megz runs on prod: `00_verify_before_apply.sql` (no STOP) → `01_s2_rls_grants_hardening.sql` → `02_verify_after_apply.sql` (13/13 PASS) → the smoke list below.
+3. Only THEN merge this PR. The integration re-runs the same file on merge (a hand apply is not recorded in `schema_migrations`); that re-run is a proven no-op (re-apply tests R1–R2, and the snapshot is kept, not overwritten).
+4. If prod is rolled back, this PR is **never merged** (close it or drop the migration file).
 
 Plan: `architect/work/DT-20261220-S2-rls-grants/PLAN.md` (r2). HoCR Gate 1 r1 GREEN. This PR applies P1-1, P1-2, P1-3 and P2-1 to P2-6.
 
@@ -47,6 +55,10 @@ RLS: it is turned on for the 19 original tables, but **only when it is off** (`I
    - logged-out pricing value;
    - send a chat message on a test account; one worker or cron tick with no `permission denied` in the logs; admin pages load.
 
+## Merge-time notes (HoCR G2 r1 P2-1, P2-2)
+- **P2-1:** the integration re-run on merge also uses `lock_timeout` 5s. On prod RLS is already on, so it takes only light locks and a timeout is very unlikely. If it does time out, the Supabase check on main goes red until someone re-runs it. Merge in a quiet minute; the merger (CTO) watches the "Supabase Preview" check on main right after the merge.
+- **P2-2:** a rollback AFTER the merge leaves the version recorded on prod and the file in the repo, so any rebuild or preview branch re-applies S2. A rollback after merge therefore needs a follow-up revert migration.
+
 ## Rollback and its proof
 - Run `01_s2_rls_grants_hardening.rollback.sql`. If the snapshot (`s2_rollback.grants_before`) is missing, it stops before changing anything.
 - It restores table grants, column grants and default privileges exactly, including WITH GRANT OPTION. RLS stays on, and prod's `ensure_rls` stays.
@@ -84,7 +96,7 @@ RLS: it is turned on for the 19 original tables, but **only when it is off** (`I
   - Fail-first: TRUNCATE, the ledger INSERT and the private-settings read are not refused before S2.
   - Then it checks the locks; the verify files (one result set each; 00_ has no STOP; 02_ has 8 FAIL before the apply and 13/13 PASS after); I1 to I11, C1 to C12 and F1 to F13; K1 to K3 and K6; re-apply; rollback (B1 to B5); grantor and grant option; and a rebuild from the repo alone.
   - It is skipped where no PostgreSQL server binary exists (`replicaAvailable()`, the same helper the money replica tests use).
-- **P2-5:** the text test always runs in CI. The behavioural test runs only where a PostgreSQL server binary is installed. It ran green here on PG17. Whether it runs on the CI runner is for QA to confirm on the CI log of this head.
+- **P2-5:** the text test always runs in CI. The behavioural test runs only where a PostgreSQL server binary is installed. It ran green here on PG17. Whether it runs on the CI runner is for QA to confirm on the CI log of this head. (HoCR G2 r1 P2-3: by `tests/helpers/replicaDb.ts:17-29` it most likely ran on the runner's PG16, UNVERIFIED; HoCR's local probe ran it on PG17.11 with 0 skipped. QA greps the Vitest log for `s2-rls-grants.replica`.)
 - **Fail-first against the r1 SQL:** 7 of 15 tests are red (the guarded ENABLE, lock_timeout, one result set per file, the lock probe, the 02_ result, and the two-grantor snapshot).
 
 ## Deviations from PLAN §5
