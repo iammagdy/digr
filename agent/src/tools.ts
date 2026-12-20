@@ -372,7 +372,7 @@ function createPlanCoordinator(ctx: ToolContext) {
       endpointAllowed: (endpointId: string) => (Boolean(ctx.web) && webSourceAvailable(endpointId, webAvailableOf(ctx))) || (isSellable(endpointId, ctx.catalog) && !blockedEndpointReason(endpointId) && policyVerdict(endpointId, ctx.access).allowed),
       requestText: askedTextOf(mission),
       ...(mission.answer_text ? { answerText: mission.answer_text } : {}),
-      ...(answerIsCountReplyNow ? { answerIsCountReply: true } : {}),
+      ...(answerIsCountReplyNow ? { answerIsCountReply: true, requestOnlyText: mission.request_text } : {}),
       isContactSource,
       pricingSettings: ctx.pricingSettings,
       // DT-20261205-mixed-items AMEND-1 (P0-1): a request with several understood items is priced item by item
