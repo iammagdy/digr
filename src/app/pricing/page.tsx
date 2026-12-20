@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { PRICING_FAQ_AR, REQUEST_PRICING_AR } from "@/lib/pricingPage";
 import { pageMetadata } from "@/lib/pageMetadata";
+import { DEFAULT_CREDIT_VALUE_EGP } from "@/lib/creditValue";
+import { formatAr } from "@/lib/arabicDigits";
+import { topupReviewSentenceAr } from "@/lib/topupConfig";
 
 export const metadata = pageMetadata("/pricing", { title: "الأسعار", description: "تعرّف على تكلفة التسليم الكامل والحجز المؤقت لخطة طلبك." });
 
@@ -24,6 +27,19 @@ export default function PricingPage() {
             <li>— قد يصلك أقل مما طلبت إن لم تتوفر نتائج كافية في المصدر، وتدفع مقابل ما وصل فقط.</li>
             <li>— نجمع من المصادر المتاحة علنًا فقط، ولا نصل إلى محتوى خاص.</li>
           </ul>
+        </section>
+
+        <section aria-labelledby="points-title" className="flex flex-col gap-3 rounded-[20px] border border-ln bg-sf2 p-6">
+          <h2 id="points-title" className="m-0 text-[18px] font-semibold">النقاط والشحن</h2>
+          <p className="m-0 text-sm font-light leading-[1.9] text-ink2">النقطة الواحدة = {formatAr(DEFAULT_CREDIT_VALUE_EGP, 2)} جنيه</p>
+          <p className="m-0 text-sm font-light leading-[1.9] text-ink2">اشحن رصيدك من محفظتك في ثلاث خطوات:</p>
+          <ol className="m-0 flex list-none flex-col gap-2 p-0 text-sm font-light leading-[1.9] text-ink2">
+            <li>— اختر عدد النقاط الذي تريده.</li>
+            <li>— حوّل المبلغ من تطبيق إنستاباي إلى عنوان الدفع الذي يظهر لك.</li>
+            <li>— ارفع صورة الإيصال وأرسل الطلب، وتُضاف النقاط إلى محفظتك بعد الاعتماد.</li>
+          </ol>
+          <p className="m-0 text-xs font-light text-fnt">{topupReviewSentenceAr()}</p>
+          <Link href="/dashboard/topup" className="inline-flex min-h-11 items-center rounded-full bg-ac px-5 text-sm text-onac no-underline">اشحن رصيدك</Link>
         </section>
 
         <section aria-labelledby="faq-title" className="flex flex-col gap-4">

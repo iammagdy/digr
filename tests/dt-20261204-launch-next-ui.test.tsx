@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: any) => createElement("a", { href, ...rest }, children) }));
@@ -10,6 +11,23 @@ import { AMOUNT_MAX_POINTS } from "../src/lib/calculator/amountInput";
 import { BUDGET_TOO_LARGE_HINT, BUDGET_ZERO_HINT, CATALOG_EMPTY } from "../src/lib/calculator/copy";
 import { unitNounBySingular } from "../src/lib/agentMission/itemNoun";
 import type { CalculatorValuePayload } from "../src/lib/calculator/rates";
+
+/**
+ * The limits section only: the pricing page grew a points section between the limits and the FAQ, so the digit check
+ * must look at the limits section alone (the points section shows a price on purpose).
+ */
+const limitsSection = (markup: string): { count: number; text: string; items: string[] } => {
+  const req = createRequire(import.meta.url);
+  const { JSDOM } = req("jsdom") as { JSDOM: new (html: string) => { window: { document: Document; close(): void } } };
+  const dom = new JSDOM(markup);
+  const doc = dom.window.document;
+  const sections = Array.from(doc.querySelectorAll('section[aria-labelledby="limits-title"]'));
+  const section = sections[0];
+  const items = section ? Array.from(section.querySelectorAll("li")).map((li) => (li.textContent ?? "").replace(/^—\s*/, "").trim()) : [];
+  const text = (section?.textContent ?? "").replace(/\s+/g, " ").trim();
+  dom.window.close();
+  return { count: sections.length, text, items };
+};
 
 /**
  * DT-20261204-launch-next (items 2, 3, 4a). Non-money: wording swap (meaning and numbers unchanged) and an input limit between the calculator box and the price route.
@@ -36,9 +54,20 @@ describe("item 2: the /pricing limits list uses «نتائج», not «سجلات
       "لا يوجد حد أدنى: تدفع مقابل ما يُسلَّم لك فعلًا فقط، ولا يُخصم أي رصيد إذا لم يُسلَّم شيء.",
       "نجمع من المصادر المتاحة علنًا فقط، ولا نصل إلى محتوى خاص.",
     ]) expect(text).toContain(line);
-    const limits = text.slice(text.indexOf("حدود نذكرها بصراحة"), text.indexOf("أسئلة عن الأسعار"));
-    expect(limits.length).toBeGreaterThan(100);
+    // the limits section alone (the pricing page grew a points section after it)
+    const limits = limitsSection(html);
+    expect(limits.count).toBe(1);
+    expect(limits.items).toHaveLength(4);
+    expect(limits.items).toContain("قد يصلك أقل مما طلبت إن لم تتوفر نتائج كافية في المصدر، وتدفع مقابل ما وصل فقط.");
+    expect(limits.text.length).toBeGreaterThan(100);
+    expect(limits.text.match(/[0-9٠-٩]/g)).toBeNull();
+  });
+  it("L3 counter: a digit inside a limit is still caught, the check is about the limits section only", () => {
+    const limits = limitsSection(html).text;
     expect(limits.match(/[0-9٠-٩]/g)).toBeNull();
+    const withDigit = limits.replace("نجمع من المصادر المتاحة", "نجمع ٥ من المصادر المتاحة");
+    expect(withDigit).not.toBe(limits);
+    expect(withDigit.match(/[0-9٠-٩]/g)).not.toBeNull();
   });
 });
 

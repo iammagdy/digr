@@ -7,10 +7,16 @@ import { getLiveServicesCatalog } from "../src/lib/liveServicesCatalog";
 import { platformsCountAr, sectorsCountAr } from "../src/lib/servicesCatalogText";
 import { CONTACT_VERIFICATION_LABELS } from "../src/lib/contactVerification";
 import { PROVIDER_NAME_PATTERN } from "../src/lib/publicCapabilityIds";
+import { checkCustomerText } from "../src/lib/agentMission/text";
 
 const catalog = getLiveServicesCatalog();
 const SERVICES_CATALOG = catalog.sectors;
 const catalogCounts = () => catalog.counts;
+
+/** The approved delivery sentence (D-0670) and the approved decision-maker sentence (D-0671): independent literals. */
+const DELIVERY_STEP_AR = "ملف إكسل أو ملف مفصول بفواصل، منظم بدقة وجاهز للتحليل.";
+const DECISION_MAKERS_AR =
+  "من يقرر في الشركة: مسمّاه الوظيفي وشركته وبريد عمله وهاتف مكتبه، ما توفّر منها في المصدر.";
 
 const html = renderToStaticMarkup(createElement(Overview));
 const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
@@ -36,6 +42,15 @@ describe("landing clarity (Part 3)", () => {
     expect(html.match(/<li class="flex flex-col gap-2/g)?.length).toBe(3);
   });
 
+  it("the third step says what the customer really receives, and no guide and no status come with it", () => {
+    expect(OVERVIEW_STEPS_AR[2].text).toBe(DELIVERY_STEP_AR);
+    expect(html).toContain(DELIVERY_STEP_AR);
+    expect(text).not.toContain("دليل كامل للمتغيرات");
+    expect(text).not.toContain("حالات التحقق");
+    expect(text).not.toContain("بجانب كل بريد وكل هاتف حالة تحقق واضحة");
+    expect(checkCustomerText(DELIVERY_STEP_AR).issues).toEqual([]);
+  });
+
   it("the sectors are exactly the catalog's, and the counts are computed from it", () => {
     for (const sector of SERVICES_CATALOG) expect(html).toContain(sector.nameAr);
     expect(html.match(/data-testid="landing-sectors"/g)?.length).toBe(1);
@@ -45,11 +60,22 @@ describe("landing clarity (Part 3)", () => {
     expect(text).toContain("تصفّح خدماتنا");
   });
 
-  it("a dedicated line on decision makers' work e-mails and phones, with the verification status a field can carry", () => {
+  it("the decision-makers card names the fields the source gives, with no status promise and no status chip", () => {
     expect(html).toContain('data-testid="landing-decision-makers"');
     expect(text).toContain("صناع القرار وبيانات التواصل المهنية");
     expect(text).toContain("بريد عمله وهاتف مكتبه");
-    for (const label of CONTACT_VERIFICATION_LABELS) expect(html).toContain(`>${label}<`);
+    // the whole approved sentence, word for word
+    expect(text).toContain(DECISION_MAKERS_AR);
+    expect(checkCustomerText(DECISION_MAKERS_AR).issues).toEqual([]);
+    // no status label may stand on its own as a chip, in any tag
+    for (const label of CONTACT_VERIFICATION_LABELS) {
+      expect(html, label).not.toContain(`>${label}<`);
+      expect(html, label).not.toContain(`> ${label} <`);
+    }
+    // and the component does not even import the labels anymore
+    const source = readFileSync("src/components/landing/Overview.tsx", "utf8");
+    expect(source).not.toContain("CONTACT_VERIFICATION_LABELS");
+    expect(source).not.toContain("aria-label=\"حالات التحقق\"");
   });
 
   it("what is paid is said once, in the merged section: only what is delivered, the rest is a released hold (the approval line is the hero's alone)", () => {

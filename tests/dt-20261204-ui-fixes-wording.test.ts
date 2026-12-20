@@ -11,7 +11,9 @@ import { checkCustomerText } from "../src/lib/agentMission/text";
 describe("row 10: the Terms service clause has no Latin file-format label", () => {
   it("W10 clause 1 names the two file kinds in Arabic only and keeps the rest of the clause", () => {
     const clause = TERMS[0]![1];
-    expect(clause).toContain("ملفات إكسل منظمة وموثقة أو ملفات جدولية مفصولة بفواصل.");
+    expect(clause).toContain("ملفات إكسل منظمة أو ملفات جدولية مفصولة بفواصل.");
+    expect(clause).not.toContain("وموثقة");
+    expect(clause).not.toContain("المعتمدة");
     expect(clause).not.toMatch(/[A-Za-z]/);
     expect(clause).toContain("بعد موافقتهم الصريحة");
     expect(clause).toContain("المصادر العامة المتاحة");

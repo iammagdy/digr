@@ -13,11 +13,44 @@ import {
 import { SERVICES_PRIMARY_CTA_AR } from "../src/lib/servicesAvailability";
 import { normalizeArabicSearch, platformsCountAr, sectorsCountAr, servicesCountAr } from "../src/lib/servicesCatalogText";
 import { PROVIDER_NAME_PATTERN } from "../src/lib/publicCapabilityIds";
+import { SERVICES_CATALOG as GENERATED } from "../src/lib/servicesCatalog";
+import { FEATURED_CORE_NAMES, getSellableCatalogView } from "../src/lib/servicesCatalogView";
+import { hasCodeExecutor, isProven } from "../src/lib/servicesAvailability";
+import { TERMS } from "../src/lib/legalText";
+import { checkCustomerText } from "../src/lib/agentMission/text";
 
 type Row = { idx: number; sector: string; platform: string; key: string; en: string; cls: string; group: string; nameAr: string };
 const ROWS: Row[] = JSON.parse(readFileSync("scripts/catalog/classification.json", "utf8"));
+const PLATFORMS_FILE = JSON.parse(readFileSync("scripts/catalog/platforms.json", "utf8")) as {
+  sectors: Record<string, { nameAr: string; descAr: string }>;
+  platforms: Record<string, { nameAr: string; descAr: string }>;
+};
+const EXPLANATIONS: Record<string, string> = JSON.parse(readFileSync("scripts/catalog/explanations.json", "utf8"));
 const catalog = getLiveServicesCatalog();
 const SERVICES_CATALOG = catalog.sectors;
+
+/** The approved copy (D-0672), as independent literals: never read from the module under test. */
+const SECTOR_S4_DESCRIPTION = "الشركات وصناع القرار فيها وبيانات التواصل المهنية عند توفّرها في المصدر.";
+const PEOPLE_DESCRIPTION = "من يقرر في الشركة: مسمّاه الوظيفي وشركته وبريد عمله وهاتف مكتبه، ما توفّر منها في المصدر.";
+const SERVICE_NAME = "إثراء بيانات شخص";
+const SERVICE_EXPLANATION = "تثري بيانات شخص معيّن عندما يتوفّر له بريد إلكتروني في المصدر.";
+/** The names this service carried before the rename (none of them may survive). */
+const SUPERSEDED_NAMES = [
+  "إثراء بيانات شخص مع اشتراط بريد موثّق",
+  "إثراء بيانات شخص مع اشتراط بريد مهني",
+  "إثراء بيانات شخص مع بريد مهني",
+];
+/** The slug of the same service in each of the two catalogs: they are two different lists and never the same one. */
+const GENERATED_SERVICE_ID = "bdb522a";
+const LIVE_SERVICE_ID = "930fe28";
+/** The people service lists of each catalog, in order, as they are measured (the rename changes no id). */
+const GENERATED_PEOPLE_IDS =
+  "c2b4625 e345dd3 e4e1389 2ae437a bdb522a 3f25c32 977ee92 d7ea051 ca026f5 79cb7e3 f04ccb1 53bdc62 3acce05 d3323c1 bda3c43 12857cf ab64094 f3182e1 17b7135 d1315a7 86f6a31 6ee52e4 717e2be 88f22fa 7cd5264 dd052c9 05f49ba 1167f25 c2e3991 1c9f59c";
+const LIVE_PEOPLE_IDS =
+  "3f537f4 d5b642c b303663 4a4bdc6 72b7386 930fe28 ea02e17 aa873cc 595c730 59458ea c256e3e 4d85f7f bb5ca28 ff15c9f 9ba4300 0fef816 9dc4c6f 54dd86c 93fc9e0 2cfabd1 9cac017 0e17580 656c1df c7fc5b3 e22ec9a b6f43c2 81fe590 72ee2e5 1d68409 1cd0195 e8b0702 c74e14d 311ac20 005cb61 8da529b 195f02f 0a04028";
+/** The generated module after the regeneration (the Facebook pages of #753 included). */
+const GENERATED_SERVICE_COUNT = 962;
+const LIVE_SERVICE_COUNT = 1016;
 
 /** Provider, endpoint and model-vendor words that must never reach a customer (Latin and Arabic spellings). */
 const BANNED = [
@@ -169,5 +202,135 @@ describe("/services: the full catalog, from one data module", () => {
     const text = normalizeArabicSearch("البريد المهني لشخص");
     expect(["بريد", "مهني"].every((word) => text.includes(normalizeArabicSearch(word)))).toBe(true);
     expect(text.includes("هاتف")).toBe(false);
+  });
+});
+
+describe("/services: the renamed people service and the two descriptions (D-0672)", () => {
+  it("the classification row keeps its identity and carries the approved name only", () => {
+    const rows = ROWS.filter((row) => row.idx === 922);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      idx: 922,
+      sector: "Enrichment",
+      platform: "people",
+      key: "enrich.verified",
+      en: "Enrich one person and require verified email data",
+      cls: "core",
+      group: "الأشخاص وصناع القرار",
+      nameAr: SERVICE_NAME,
+    });
+    expect(ROWS.filter((row) => row.nameAr === SERVICE_NAME)).toHaveLength(1);
+    for (const old of SUPERSEDED_NAMES) {
+      expect(ROWS.filter((row) => row.nameAr === old), old).toHaveLength(0);
+    }
+  });
+
+  it("the explanation moves with the name: one new key, the exact value, no old key", () => {
+    const peopleKeys = Object.keys(EXPLANATIONS).filter((key) => key.startsWith("people|"));
+    expect(peopleKeys.filter((key) => key === `people|${SERVICE_NAME}`)).toHaveLength(1);
+    expect(EXPLANATIONS[`people|${SERVICE_NAME}`]).toBe(SERVICE_EXPLANATION);
+    for (const old of SUPERSEDED_NAMES) {
+      expect(EXPLANATIONS[`people|${old}`], old).toBeUndefined();
+    }
+    const others = peopleKeys.filter((key) => key !== `people|${SERVICE_NAME}`).map((key) => EXPLANATIONS[key]);
+    expect(others).not.toContain(SERVICE_EXPLANATION);
+  });
+
+  it("the sector and the platform descriptions are the approved ones", () => {
+    expect(PLATFORMS_FILE.sectors.Enrichment.descAr).toBe(SECTOR_S4_DESCRIPTION);
+    expect(PLATFORMS_FILE.platforms.people.descAr).toBe(PEOPLE_DESCRIPTION);
+  });
+
+  it("the renamed service is no featured name and has neither a proven flag nor a code executor", () => {
+    expect(FEATURED_CORE_NAMES.includes(SERVICE_NAME)).toBe(false);
+    expect(isProven("people", SERVICE_NAME)).toBe(false);
+    expect(hasCodeExecutor("people", SERVICE_NAME)).toBe(false);
+  });
+
+  it("the generated module carries the approved copy, in its own list and with its own id", () => {
+    const generatedTotal = GENERATED.flatMap((sector) => sector.platforms).reduce((sum, platform) => sum + platform.services.length, 0);
+    expect(generatedTotal).toBe(GENERATED_SERVICE_COUNT);
+    const generatedSector = GENERATED.find((sector) => sector.platforms.some((platform) => platform.slug === "people"))!;
+    expect(generatedSector.descAr).toBe(SECTOR_S4_DESCRIPTION);
+    const generatedPeople = generatedSector.platforms.find((platform) => platform.slug === "people")!;
+    expect(generatedPeople.descAr).toBe(PEOPLE_DESCRIPTION);
+    const generatedHits = generatedPeople.services.filter((service) => service.nameAr === SERVICE_NAME);
+    expect(generatedHits).toHaveLength(1);
+    expect(generatedHits[0].slug).toBe(GENERATED_SERVICE_ID);
+    expect(generatedHits[0].explainAr).toBe(SERVICE_EXPLANATION);
+    expect(generatedHits[0].group).toBe("الأشخاص وصناع القرار");
+    expect(generatedHits[0].core).toBe(true);
+    expect(generatedPeople.services.map((service) => service.slug).join(" ")).toBe(GENERATED_PEOPLE_IDS);
+    for (const old of SUPERSEDED_NAMES) {
+      expect(generatedSector.platforms.flatMap((platform) => platform.services).filter((service) => service.nameAr === old), old).toHaveLength(0);
+    }
+    // no generic fallback, and the slugs stay opaque and unique
+    expect(generatedPeople.services.filter((service) => service.nameAr === "جمع بيانات عامة من المنصة")).toHaveLength(0);
+    const generatedIds = generatedSector.platforms.flatMap((platform) => platform.services).map((service) => service.slug);
+    expect(new Set(generatedIds).size).toBe(generatedIds.length);
+    for (const id of generatedIds) expect(id).toMatch(/^[0-9a-f]{7}$/);
+  });
+
+  it("the live catalog carries the approved copy too, in its own list and with its own id", () => {
+    expect(catalog.counts.services).toBe(LIVE_SERVICE_COUNT);
+    const liveSector = SERVICES_CATALOG.find((sector) => sector.platforms.some((platform) => platform.slug === "people"))!;
+    expect(liveSector.descAr).toBe(SECTOR_S4_DESCRIPTION);
+    const livePeople = liveSector.platforms.find((platform) => platform.slug === "people")!;
+    expect(livePeople.descAr).toBe(PEOPLE_DESCRIPTION);
+    const liveHits = livePeople.services.filter((service) => service.nameAr === SERVICE_NAME);
+    expect(liveHits).toHaveLength(1);
+    expect(liveHits[0].slug).toBe(LIVE_SERVICE_ID);
+    expect(liveHits[0].explainAr).toBe(SERVICE_EXPLANATION);
+    expect(liveHits[0].group).toBe("الأشخاص وصناع القرار");
+    expect(liveHits[0].core).toBe(true);
+    expect(livePeople.services.map((service) => service.slug).join(" ")).toBe(LIVE_PEOPLE_IDS);
+    for (const old of SUPERSEDED_NAMES) {
+      expect(liveSector.platforms.flatMap((platform) => platform.services).filter((service) => service.nameAr === old), old).toHaveLength(0);
+    }
+    expect(livePeople.services.filter((service) => service.nameAr === "جمع بيانات عامة من المنصة")).toHaveLength(0);
+    // the two catalogs are two different lists: they are never equated
+    expect(LIVE_PEOPLE_IDS).not.toBe(GENERATED_PEOPLE_IDS);
+    expect(LIVE_SERVICE_COUNT).not.toBe(GENERATED_SERVICE_COUNT);
+  });
+
+  it("the sellable catalog view shows the new name, its explanation and its ready-made request", () => {
+    const view = getSellableCatalogView(catalog);
+    const group = view.groups.find((entry) => entry.id === "s4")!;
+    expect(group.descAr).toBe(SECTOR_S4_DESCRIPTION);
+    const peopleGroup = view.groups.find((entry) => entry.items.some((item) => item.titleAr === SERVICE_NAME))!;
+    const item = peopleGroup.items.filter((entry) => entry.titleAr === SERVICE_NAME);
+    expect(item).toHaveLength(1);
+    expect(item[0].id).toBe(LIVE_SERVICE_ID);
+    expect(item[0].summaryAr).toBe(SERVICE_EXPLANATION);
+    expect(item[0].sampleQueryAr).toBe("أريد إثراء بيانات شخص");
+    for (const old of SUPERSEDED_NAMES) {
+      expect(view.groups.flatMap((entry) => entry.items).filter((entry) => entry.titleAr === old), old).toHaveLength(0);
+    }
+  });
+
+  it("the rendered catalog page shows both descriptions and the renamed service with its explanation in the core list", () => {
+    const html = renderToStaticMarkup(createElement(ServicesCatalogPage));
+    expect(html).toContain(SECTOR_S4_DESCRIPTION);
+    expect(html).toContain(PEOPLE_DESCRIPTION);
+    const coreAll = html.slice(html.indexOf('data-testid="core-all"'));
+    const items = coreAll.split("<li").slice(1);
+    const hits = items.filter((item) => item.includes(SERVICE_NAME));
+    expect(hits.length).toBe(1);
+    expect(hits[0]).toContain(SERVICE_EXPLANATION);
+    expect(hits[0]).not.toContain("إثراء بيانات شخص مع اشتراط بريد");
+  });
+
+  it("every new public string passes the customer-text guard on its own", () => {
+    for (const line of [
+      TERMS[0][1],
+      TERMS[4][0],
+      TERMS[4][1],
+      SECTOR_S4_DESCRIPTION,
+      PEOPLE_DESCRIPTION,
+      SERVICE_NAME,
+      SERVICE_EXPLANATION,
+    ]) {
+      expect(checkCustomerText(line).issues, line.slice(0, 30)).toEqual([]);
+    }
   });
 });
