@@ -80,6 +80,7 @@ describe("5. account questions are answered from the pages that really exist (an
   const shell = readFileSync(new URL("../src/components/app/AppShell.tsx", import.meta.url), "utf8");
   const topup = readFileSync(new URL("../src/app/dashboard/topup/page.tsx", import.meta.url), "utf8");
   const contact = readFileSync(new URL("../src/app/contact/page.tsx", import.meta.url), "utf8");
+  const seoMetadata = readFileSync(new URL("../src/lib/seoMetadata.ts", import.meta.url), "utf8");
   const login = readFileSync(new URL("../src/app/login/page.tsx", import.meta.url), "utf8");
 
   it("the pages and labels the answers name exist in the code: «الإعدادات»، «الملف الشخصي»، «الاسم»، «كلمة المرور»، «تغيير كلمة المرور»، «حذف الحساب»، «المحفظة»، «شحن الرصيد»، «تواصل معنا»، «نسيت كلمة المرور؟»", () => {
@@ -87,7 +88,8 @@ describe("5. account questions are answered from the pages that really exist (an
     expect(shell).toContain('label: "المحفظة"');
     for (const t of ["الملف الشخصي", ">الاسم<", ">كلمة المرور<", "تغيير كلمة المرور", "حذف الحساب"]) expect(settings, t).toContain(t);
     expect(topup).toContain("شحن الرصيد");
-    expect(contact).toContain("تواصل معنا");
+    expect(contact).toContain('fixedCopy["/contact"]');
+    expect(seoMetadata).toContain('title: "تواصل معنا"');
     expect(login).toContain("نسيت كلمة المرور؟");
   });
   it("there is NO e-mail field in the settings (the e-mail is shown, not editable): the answer says so plainly and points to support", () => {
