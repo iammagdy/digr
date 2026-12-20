@@ -179,7 +179,7 @@ export function createWebGateway(deps: WebGatewayDeps) {
   };
 
   /** The common part: budget, key, the call itself, the record, the raw answer, the digest. `run` makes the provider call with the context it is given. */
-  async function execute<T extends { costUsd: number; ok: boolean; status: string; units: number; durationMs: number; httpStatus: number | null; errorCode?: string; data: any }>(args: {
+  async function execute<T extends { costUsd: number; ok: boolean; status: string; units: number; durationMs: number; httpStatus: number | null; errorCode?: string; data: any; burst?: boolean; gateWaitMs?: number }>(args: {
     id: string; source: string; provider: "firecrawl" | "contextdev"; params: Record<string, unknown>; estimateUsd: number;
     /** ROUND 62: what the provider may charge AT MOST for this operation (bounds.ts); used only when the spend gate is on. */
     bound: ProviderOp;
@@ -270,7 +270,7 @@ export function createWebGateway(deps: WebGatewayDeps) {
       try { await deps.store.putFile(deps.missionId, RAW_PATH(id), JSON.stringify(shaped.saved), "application/json"); storage = RAW_PATH(id); } catch { storage = null; }
     }
     const status = !result.ok ? "failed" : shaped.rows.length === 0 && (result.status === "empty" || shaped.emptyIfNoRows) ? "empty" : "ok";
-    await log({ id, source, params: { ...params, cost_basis: shaped.costBasis, ...(noAnswer ? { charge_unknown: true } : {}) }, status, http: result.httpStatus, rows: shaped.rows.length, cost: result.costUsd, estimate: args.estimateUsd, storage, ms: result.durationMs, costId });
+    await log({ id, source, params: { ...params, cost_basis: shaped.costBasis, ...(noAnswer ? { charge_unknown: true } : {}), ...(typeof result.burst === "boolean" ? { _burst: result.burst } : {}), ...(typeof result.gateWaitMs === "number" ? { _gate_wait_ms: Math.round(result.gateWaitMs * 1000) / 1000 } : {}) }, status, http: result.httpStatus, rows: shaped.rows.length, cost: result.costUsd, estimate: args.estimateUsd, storage, ms: result.durationMs, costId });
     if (args.onOutcome) await args.onOutcome(result.ok ? { ok: true, result } : { ok: false, code: String(result.errorCode ?? "unknown"), thrown: false }).catch(() => undefined);
     if (!result.ok) return { ok: false, call_id: id, failed: true, message: shaped.failedMessage ?? `the source answered with an error (${result.errorCode ?? "unknown"})` };
     const rows = shaped.rows as Array<Record<string, unknown>>;

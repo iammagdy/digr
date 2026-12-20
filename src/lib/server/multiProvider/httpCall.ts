@@ -1,6 +1,7 @@
 import { PROVIDER_FACTS } from "../../multiProvider/catalog";
 import type { CapabilityDef } from "../../multiProvider/types";
 import { RETRYABLE_ON_ANOTHER_PROVIDER, type AdapterContext, type CallStatus, type ErrorCode, type OperationResult } from "./adapterTypes";
+import { GATE_HOLD_GRACE_MS, effectiveGateLimit, envLimitFor, providerGateFor } from "./concurrencyGate";
 
 export interface InterpretedAnswer<T> {
   status: CallStatus;
@@ -37,6 +38,18 @@ export function mapHttpError(httpStatus: number, json: any, opts?: { endpointGon
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /**
+ * The burst flags of a provider answer: header `x-ratelimit-burst` and body `key_metadata.burst`, as booleans. Undefined when the answer carries neither (the field is then absent from the record). Never reads anything else.
+ */
+export function burstOf(answer: HttpAnswer | null): boolean | undefined {
+  if (!answer) return undefined;
+  const header = String(answer.headers?.get?.("x-ratelimit-burst") ?? "").trim().toLowerCase();
+  const meta = answer.json?.key_metadata?.burst;
+  if (header === "true" || meta === true) return true;
+  if (header === "false" || meta === false) return false;
+  return undefined;
+}
+
+/**
  * One billed provider call, with the cost-recording hook around it: reserve against the provider's daily cap, send, interpret,
  * commit what the call really cost. Failed and empty calls are committed too (cost 0, or the credits the provider reported).
  * A call the cap refuses is not sent and writes nothing.
@@ -63,6 +76,11 @@ export async function runRecordedCall<T>(args: {
     return { ok: false, status: "failed", data: null, units: 0, credits: 0, costUsd: 0, durationMs: 0, httpStatus: null, errorCode: ctx.chainStrict ? (reservation.reason === "budget" ? "budget_reached" : reservation.reason === "error" ? "ledger_unavailable" : "cap_reached") : "cap_reached", retryable: true };
   }
 
+  // NP-15: a provider that declares `processConcurrencyCap` has at most that many requests in flight in this process; the next ones wait their turn (FIFO). Only the send and the body read are inside the gate.
+  // NOTHING INSIDE THE GATED BLOCK MAY CALL `runRecordedCall` AGAIN: the gate is not re-entrant and a nested acquire would deadlock (the inner call would wait for a slot the outer one holds).
+  const gate = providerGateFor(capability.provider, effectiveGateLimit(facts.processConcurrencyCap, envLimitFor(capability.provider)));
+  const slot = gate ? await gate.acquire({ holdMaxMs: timeoutMs + GATE_HOLD_GRACE_MS }) : null;
+
   const started = now();
   let answer: HttpAnswer | null = null;
   let errorCode: ErrorCode | undefined;
@@ -81,6 +99,9 @@ export async function runRecordedCall<T>(args: {
   } catch (error) {
     const name = (error as { name?: string } | null)?.name;
     errorCode = name === "TimeoutError" || name === "AbortError" ? "timeout" : "network";
+  } finally {
+    // the slot is freed on EVERY path (a throw, a 4xx/5xx, a timeout, a body that cannot be read)
+    slot?.release();
   }
   const durationMs = Math.max(0, now() - started);
 
@@ -110,6 +131,11 @@ export async function runRecordedCall<T>(args: {
       retryable: read.errorCode ? RETRYABLE_ON_ANOTHER_PROVIDER.has(read.errorCode) : false,
     };
   }
+
+  // NP-15: the admin record of the call carries the burst flag of the answer and the time the call waited for a slot of the gate. Neither is charged and neither is recorded in the ledger row.
+  const burst = burstOf(answer);
+  if (burst !== undefined) result = { ...result, burst };
+  if (slot && slot.waitMs > 0) result = { ...result, gateWaitMs: slot.waitMs };
 
   try {
     await ctx.recorder.commit(reservation.costId, { provider: capability.provider, capabilityId: capability.id, status: result.status, units: result.units, costUsd: result.costUsd, durationMs, jobId: ctx.jobId });

@@ -763,10 +763,12 @@ describe("worker: multi-provider chain job (fake providers)", () => {
       await new Promise((r) => setTimeout(r, 10));
     }
   }
-  async function startAndHang(hung: { count: number }): Promise<void> {
+  async function startAndHang(hung: { count: number }, step = 0): Promise<void> {
     const before = hung.count;
+    const markersBefore = [...db.partials.keys()].filter((k) => k.startsWith(`${JOB}/start_${step}_`)).length;
     void postChunk();
-    await waitUntil(() => hung.count > before);
+    // NP-15: the per-process gate of Context.dev lets at most 2 requests leave at the same moment, so a later start WAITS for a slot instead of calling the provider: the test waits for the START MARKER (the route writes it BEFORE the call), not for the call itself.
+    await waitUntil(() => hung.count > before || [...db.partials.keys()].filter((k) => k.startsWith(`${JOB}/start_${step}_`)).length > markersBefore);
   }
   const expireLease = () => {
     db.jobs[0].lease_until = new Date(Date.now() - 60_000).toISOString();

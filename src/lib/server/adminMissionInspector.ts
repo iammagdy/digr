@@ -8,6 +8,7 @@ import { AGENT_BUCKET, MISSION_CALLS_TABLE, MISSION_EVENTS_TABLE, MISSION_TABLE 
  * NO SECRETS AND NO CUSTOMER DATA, by two guards: (1) every field of the response is NAMED here (an allow-list: a new column of `missions` or `mission_calls` is invisible until it is named; there is no `select("*")`), and (2) every string passes `redactText`
  * (or the stricter `redactFailure` for the free text a provider or the model writes: a failure, an error) and a final walk throws when a string still looks like a secret (the route then answers 500, never a leak).
  * NEVER in the response: sample rows or any cell of a sample, `params_digest` VALUES (only the names of its keys), the customer's user id, e-mail or phone, storage paths or links, ledger / top-up / invoice rows, provider keys or any private setting, the worker id, the lease.
+ * THE ONLY TWO VALUES of `params_digest` that are returned are the two NP-15 gate numbers of the call: the burst flag of the provider's answer (a boolean) and the milliseconds the call waited for a slot of the process-wide gate (a number). No request parameter, no row and no customer text is among them.
  * The customer's own request text is shown (the team reads what was asked) with e-mail addresses, phone numbers and tokens masked; names the customer wrote stay (stated, by design).
  */
 export const INSPECT_CALL_LIMIT = 500;
@@ -210,6 +211,7 @@ export function buildInspection(input: InspectInput) {
     id: String(c.id ?? ""), at: iso(c.created_at), phase: c.phase === "execution" ? "execution" : "planning", endpointId: String(c.endpoint_id ?? "").slice(0, 120),
     status: ["ok", "failed", "empty", "refused"].includes(String(c.status)) ? String(c.status) : "unknown", httpStatus: num(c.http_status), refusedReason: c.refused_reason ? redactFailure(c.refused_reason, 120) : null,
     rowsReturned: num(c.rows_returned), costUsd: usd(c.cost_usd), durationMs: num(c.duration_ms), failure: failureOf(c.params_digest), paramKeys: paramKeysOf(c.params_digest),
+    burst: typeof (c.params_digest as Record<string, unknown> | null)?._burst === "boolean" ? ((c.params_digest as Record<string, unknown>)._burst as boolean) : null, gateWaitMs: num((c.params_digest as Record<string, unknown> | null)?._gate_wait_ms),
   }));
   const byEndpoint = new Map<string, { endpointId: string; ok: number; empty: number; failed: number; refused: number; rows: number; costUsd: number }>();
   for (const c of calls) {
