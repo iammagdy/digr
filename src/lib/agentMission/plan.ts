@@ -209,6 +209,8 @@ export interface PlanLookup {
   answerForQuantityQuestion?: boolean;
   /** The customer's current answer is the answer to our COUNT question (state read by the worker from the stored question, never from the words). Its words never name the sector. */
   answerIsCountReply?: boolean;
+  /** Raw request text without `answer_text` appended, used for `sectorText` when `answerIsCountReply` is true. */
+  requestOnlyText?: string;
   /** Is this source one whose rows are contacts (a b2b_contact endpoint, the e-mail / phone parser)? */
   isContactSource?(endpointId: string): boolean;
   /** The markup and the minimum charge in force (the admin's settings); the defaults when absent. */
@@ -1034,7 +1036,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
     const entityStage = raw.deliver === true && !isChild && isEntityStage({ title_ar: title.text });
     const companyStage = entityStage && isCompanyStage({ title_ar: title.text, ...(lookup.noRelevance === true && lookup.endpointCapability ? { capability: lookup.endpointCapability(endpointId) } : {}) });
     const requestWords = `${lookup.requestText ?? ""} ${lookup.answerText ?? ""}`;
-    const sectorText = lookup.answerIsCountReply === true ? (lookup.requestText ?? "") : requestWords;
+    const sectorText = lookup.answerIsCountReply === true ? (lookup.requestOnlyText ?? lookup.requestText ?? "") : requestWords;
 
     // RELEVANCE: a stage whose rows were FOUND by a text search must say what «matching» means, and the share of the sample that matches is computed here, by code, from the rows the agent cites
     let relevance: RelevanceSpec | undefined;
