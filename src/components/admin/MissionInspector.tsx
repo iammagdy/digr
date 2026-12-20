@@ -39,7 +39,7 @@ export function noCardReasonAr(r: { cls: string; reason: string; rejectionCount?
 }
 const STAGE_STATE_AR: Record<string, [string, BadgeTone]> = { not_reached: ["لم تصل", "mute"], running: ["جارية", "warn"], done: ["اكتملت", "ok"], empty: ["رجعت فاضية", "warn"], failed: ["فشلت", "bad"] };
 const CALL_STATUS_AR: Record<string, [string, BadgeTone]> = { ok: ["نجح", "ok"], empty: ["فاضي", "warn"], failed: ["فشل", "bad"], refused: ["رُفض", "bad"], unknown: ["غير معروف", "mute"] };
-const STATUS_AR: Record<string, string> = { queued: "في الانتظار", planning: "تخطيط", needs_input: "ينتظر إجابة", plan_ready: "كارت جاهز", approved: "معتمد", executing: "يُنفَّذ", completed: "اكتمل", failed: "فشل", unserved: "غير مخدوم", cancelled: "أُلغي" };
+const STATUS_AR: Record<string, string> = { queued: "في الانتظار", planning: "تخطيط", needs_input: "ينتظر إجابة", plan_ready: "كارت جاهز", approved: "معتمد", executing: "يُنفَّذ", completed: "اكتمل", failed: "فشل", unserved: "غير مخدوم", cancelled: "أُلغي", no_plan_silent: "لا_plan صامت" };
 const FILTERS: Array<["all" | "bad" | "ok" | "empty", string]> = [["all", "الكل"], ["bad", "الفاشلة والمرفوضة"], ["empty", "الفاضية"], ["ok", "الناجحة"]];
 const n = (v: number | null | undefined): string => (typeof v === "number" ? formatAr(v) : "—");
 const money = (v: number): string => toArabicDigits(v.toFixed(4));

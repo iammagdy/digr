@@ -26,7 +26,7 @@ import { MISSION_PRICING_SETTING_KEY, normalizeMissionPricingSettings } from "..
 import { planningBudgetFacts, webPlanningCeilingUsd } from "../../src/lib/agentMission/planningBudget";
 import { sourceHealth, statsFromCalls } from "../../src/lib/agentMission/sourceRanking";
 import { loadRegistryArtifact, minLevelFor, routingFactsOf } from "../../src/lib/agentMission/capabilities/routingFacts";
-import { classifyNoCardEnd, noCardSentenceAr, refusalSentenceAr, sourcesAvailableOf } from "../../src/lib/agentMission/refusal";
+import { classifyNoCardEnd, NO_PLAN_SILENT_AR, noCardSentenceAr, refusalSentenceAr, sourcesAvailableOf } from "../../src/lib/agentMission/refusal";
 import { parentCountsOf, parentsBelowShare } from "../../src/lib/agentMission/parents";
 import { unbilledLinesAr } from "../../src/lib/agentMission/billableRows";
 import { planningJudge, topicVariants } from "./researchJudge";
@@ -54,7 +54,8 @@ import type { WorkerSpendGate } from "./spendGateWiring";
 import { spendGateOf, withMissionSpendGate } from "./spendGateKeys";
 import { loadSystemPrompt } from "./prompt";
 import { anyWebAvailable, NO_WEB, resolveWebAvailability } from "../../src/lib/agentMission/webAvailability";
-import { PLANNING_NUDGE } from "./nudge";
+import { PLANNING_NUDGE, NO_CALLS_NUDGE } from "./nudge";
+import { buildOfferPartialTool } from "./partialOffer";
 import { readRunState, updateRunState, type RunState } from "./runState";
 import { MAILBOX_LISTER_CAPABILITIES, PEOPLE_OF_COMPANY_CAPABILITIES, isPeopleOfCompanyStep, understoodPeopleOf } from "../../src/lib/agentMission/childSources";
 import { isContactSource } from "../../src/lib/agentMission/contacts";
@@ -1944,6 +1945,17 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   // the model cost of earlier runs of this phase (a requeue, a takeover): this run adds to it, and every model message checkpoints the running total, so a run that is killed still leaves its cost on the mission
   const baseLlm = Number((await store.getMission(mission.id))?.planning_llm_usd ?? mission.planning_llm_usd ?? 0);
   let llmBase = baseLlm;
+  // O-FIBER-NOPLAN P4 (HoCR P2-6): a tool attempt that was REFUSED before any send writes NO call row, so the call log cannot show it. Code counts it here; the admin sees the count and the planner is told what was refused.
+  const toolRefusals = new Map<string, number>();
+  const countToolRefusal = (name: string, r: Record<string, unknown>): void => {
+    if (name !== "treg_call") return;
+    if (!r || r.ok !== false) return;
+    const refused = r.refused;
+    if (typeof refused !== "string" || refused === "") return;
+    if (r.call_id !== undefined) return;
+    toolRefusals.set(refused, (toolRefusals.get(refused) ?? 0) + 1);
+  };
+  const toolRefusalLines = (m: Map<string, number>): string => m.size === 0 ? "" : `Refused before sending: ${[...m].map(([k, n]) => `${k} x${n}`).join(", ")}.`;
   const checkpoint = async ({ costUsd }: { costUsd: number }) => { try { await store.updateMission(mission.id, { planning_llm_usd: Number((llmBase + costUsd).toFixed(6)) }); } catch { /* a lost checkpoint never stops a run */ } };
   // THE PLANNING CHECKPOINT (S1 item 1.11, redesigned mode only): what an earlier, stopped run of this planning learned is restored, and after every tool the state is saved again, so a restart or the memory guard no longer throws the run away
   const checkpointOn = (ctx.redesign !== undefined && anyRedesignFlag(ctx.redesign.flags, ctx.redesign.platformFlags)) || readCapabilityDiscoveryFlag(settings, mission.user_id);
@@ -1953,7 +1965,13 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     const earlier = await readPlanningState(store, mission.id);
     if (earlier) { applySnapshot(state, earlier); resumeNote = resumeNoteOf(earlier); lastNote = earlier.summary_ar; }
   }
-  const toolsOf = (): ToolSpec[] => (checkpointOn ? buildTools(ctx).map((t) => ({ ...t, handler: async (a: Record<string, unknown>) => { const r = await t.handler(a); if (t.name === "report_progress" && typeof a.message_ar === "string") lastNote = a.message_ar; await writePlanningState(store, mission.id, snapshotOf(state, lastNote), deps.log); return r; } })) : buildTools(ctx));
+  const toolsOf = (): ToolSpec[] => {
+    const base: ToolSpec[] = checkpointOn ? buildTools(ctx).map((t) => ({ ...t, handler: async (a: Record<string, unknown>) => { const r = await t.handler(a); countToolRefusal(t.name, r); return r; } })) : buildTools(ctx);
+    // O-FIBER-NOPLAN P3: the closed question of a source that gives only part of the request (the question and its options are built by code, never by the model)
+    const withOffer: ToolSpec[] = [...base, buildOfferPartialTool({ store, mission, state, catalog: deps.catalog, access })];
+    // the refusal counter wraps every tool of the run (the checkpoint wrapper stays inside it)
+    return withOffer.map((t) => ({ ...t, handler: async (a: Record<string, unknown>) => { const r = await t.handler(a); countToolRefusal(t.name, r); return r; } }));
+  };
   // DT-20261204-mission-progress-2 item 1: the source tools write a customer line after each call that worked (the counters live across the possible second run of this planning)
   const sourceProgress = newSourceProgressState();
   const runOnce = async (userPrompt: string): Promise<Awaited<ReturnType<ModelDriver["run"]>>> => {
@@ -2125,6 +2143,15 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     if (!fresh.some((c) => (c.phase ?? "planning") === "planning" && c.status === "ok" && Number(c.rows_returned ?? 0) > 0)) break;
     output = await runOnce(`${planningPrompt(planMission, fresh, resumeNote)}${capabilityPrompt}\n\n${PLANNING_NUDGE}`);
     await recordTokens(deps, mission.id, 0, output.usage, { inputTokens: 0, outputTokens: 0, calls: 0 }, output.llmCostUsd);
+  }
+  // O-FIBER-NOPLAN P4: a silent end with NO sent planning call (every tool attempt was refused before any send) is asked once more, told what was refused
+  if (!state.countStopped && !state.sizeFallbackPlan && endedSilently(output, state)) {
+    const fresh = await store.listCalls(mission.id);
+    if (!fresh.some((c) => (c.phase ?? "planning") === "planning")) {
+      llmBase += output.llmCostUsd;
+      output = await runOnce(`${planningPrompt(planMission, fresh, resumeNote)}${capabilityPrompt}\n\n${toolRefusalLines(toolRefusals)}\n\n${NO_CALLS_NUDGE}`);
+      await recordTokens(deps, mission.id, 0, output.usage, { inputTokens: 0, outputTokens: 0, calls: 0 }, output.llmCostUsd);
+    }
   }
   // D-0371 A3: the run ended (a silent end, a finish, a memory or restart stop) with no plan and no question after its one size send-back: the kept plan is used at once, written as a normal accept writes it (tools.ts), BEFORE the requeue and recovery checks
   if (!state.proposedPlan && !state.question && state.sizeFallbackPlan) {
@@ -2323,11 +2350,16 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
     } else {
       // ROUND 30: no usable Instagram account was given: the honest sentence says what the source can do (an account's posts), not the general «our sources do not serve this»
       // P0 (15 Nov 2026): a search that gave no plan says WHAT was searched and what it gave (searchScope.ts), never «we searched the available sources and nothing matches»
+      // O-FIBER-NOPLAN P4: also check for no_plan_silent (classified by classifyNoCardEnd)
       const own = compiled?.kind === "cannot" ? (compiled.reason === "no_topic" ? NO_TOPIC_END_AR : compiled.reason === "no_rows" && compiled.scope ? searchScopeEndAr(compiled.scope) : compiled.reason === "instagram_account_missing" ? INSTAGRAM_ACCOUNT_DECLINED_AR : compiled.reason === "source_missing" || compiled.reason === "source_unenforceable" ? SOURCE_DECLINED_AR : compiled.reason === "youtube_channel_missing" ? YOUTUBE_CHANNEL_DECLINED_AR : compiled.reason === "youtube_channel_unidentified" ? YOUTUBE_CHANNEL_UNIDENTIFIED_AR : null) : null;
-      const sentence = own ?? refusalSentenceAr(verdict.cls as "unsupported" | "empty_source");
+      const sentence = own ?? (verdict.reason === "no_plan_silent" ? NO_PLAN_SILENT_AR : refusalSentenceAr(verdict.cls as "unsupported" | "empty_source"));
       await store.updateMission(mission.id, { ...base, status: "unserved", summary_ar: sentence });
       await store.addEvent(mission.id, { kind: "result", message_ar: sentence });
       await tell(deps, mission, null, "unserved", { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false, ...(verdict.cls === "empty_source" ? { cause: "empty" as const } : {}) });
+      // O-FIBER-NOPLAN P4: admin event for no_plan_silent
+      if (verdict.reason === "no_plan_silent") {
+        await store.addEvent(mission.id, { kind: "call", message_ar: "علامة للمشرف: انتهى التخطيط بلا خطة ولا استدعاء مصدر.", counts: { adm_flag: 1, no_plan_silent: 1, ...Object.fromEntries([...toolRefusals].map(([k, n]) => [`tool_refused_${k}`.replace(/[^a-z0-9_]/g, "_").slice(0, 40), n])) } });
+      }
     }
     if (recoveryDiag && recoveryDiag.reason !== "not_people_request") {
       const recKey = `issue_rec_${recoveryDiag.reason}`.replace(/[^a-z0-9_]/g, "_").slice(0, 40);

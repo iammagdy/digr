@@ -3,7 +3,7 @@ import { seedCountConfirmation } from "./helpers/countSeed";
 import { ABSENT_COUNT_PROPOSAL } from "../src/lib/agentMission/countEvidence";
 import ExcelJS from "exceljs";
 import { describe, expect, it, vi } from "vitest";
-import { classifyNoCardEnd, EMPTY_SOURCE_AR, INTERNAL_PLANNING_AR, refusalSentenceAr, UNSUPPORTED_AR } from "../src/lib/agentMission/refusal";
+import { classifyNoCardEnd, EMPTY_SOURCE_AR, INTERNAL_PLANNING_AR, NO_PLAN_SILENT_AR, refusalSentenceAr, UNSUPPORTED_AR } from "../src/lib/agentMission/refusal";
 import { defaultLanguageOf, filterVerdict, isEnabled } from "../src/lib/agentMission/filters";
 import { customerPlanView, validateAndPricePlan, type PlanLookup } from "../src/lib/agentMission/plan";
 import { customerMissionView, stagesView, type EventForCustomer } from "../src/lib/agentMission/customerView";
@@ -115,10 +115,16 @@ describe("A. every no-card end is exactly one of four classes, each with its own
   });
 
   it("internal: the planning ended with no plan, no question and no ending", async () => {
+    // O-FIBER-NOPLAN P4: a silent end with no sent planning call is asked once more (NO_CALLS_NUDGE),
+    // then classified as unsupported with reason "no_plan_silent", and the customer reads NO_PLAN_SILENT_AR.
+    // Status changes from "failed" to "unserved"; no planning_failed error is held.
     const r = await plan([{ tool: "report_progress", args: { message_ar: "أبحث عن مصدر", counts: { sources: 1 } } }]);
-    expect(r.m.status).toBe("failed");
-    expect(r.m.error).toMatch(/^admin: planning_failed class=internal reason=no_plan/);
-    expect(r.m.summary_ar).toBe(INTERNAL_PLANNING_AR);
+    expect(r.m.status).toBe("unserved");
+    expect(r.m.summary_ar).toBe(NO_PLAN_SILENT_AR);
+    // The error should not contain "planning_failed" — P4 avoids that label
+    expect(r.m.error).toBeNull();
+    // The notice should reflect unserved, not failed
+    expect(r.notices[0]?.kind).toBe("unserved");
   });
 
   it("needs a detail: ONE question with 2 to 4 ready answers (a question without answers is refused)", async () => {

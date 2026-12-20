@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { catalogSearch, describeEndpoint, type CatalogEndpoint, type CatalogHit, type TregCatalog, loadTregCatalog } from "../treg/catalog";
+import { nextCapabilitiesFor } from "../agentMission/childSources";
 import { blockedEndpointReason } from "../treg/blockList";
 import { jobPollIdsOf } from "../treg/asyncJobs";
 import { categoryOf, policyVerdict, type AccountAccess } from "../treg/dataPolicy";
@@ -129,6 +130,11 @@ export function toolDescribeEndpoint(input: { id?: string }, access: AccountAcce
       exampleRows: example ? example.digest.sampleRows.slice(0, 2) : null,
       observed: e.observed ? { samples: (e.observed as any).samples, okRate: (e.observed as any).ok_rate } : null,
       recipe: recipe ? { note: "a previous plan on this endpoint delivered rows with this field map; reuse it when it fits the request and you may skip sample_call", steps: recipe.steps } : undefined,
+      // O-FIBER-NOPLAN P3: what this route GIVES is what can follow it (the catalog's own inputs say what a capability takes). A route that gives only part of the request is known from here, never from a name.
+      ...(e.output_links && e.output_links.length > 0 ? {
+        nextSteps: nextCapabilitiesFor(e, catalog, (id) => policyVerdict(id, access).allowed && !blockedEndpointReason(id)).map((n) => ({ capability: n.capability, endpoint_ids: n.endpoint_ids, gives_work_email: n.gives_work_email })),
+        nextStepsNote: "This route does not return everything a request may ask (e.g. email). If the customer asked for more, call offer_partial instead of stopping.",
+      } : {}),
       sensitiveCategory: verdict.category === "sensitive" ? "personal data: used only with a stated purpose" : undefined,
     },
   };
