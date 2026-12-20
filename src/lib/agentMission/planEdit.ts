@@ -1,4 +1,5 @@
 import { formatAr, toArabicDigits } from "../arabicDigits";
+import { cutListCopies } from "./listInputs";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_PEOPLE_PAGES_MAX, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX } from "./constants";
 import { textKeyOf } from "./contract";
 import { FILTER_KINDS, filterVerdict, isEnabled, kindsPromisedBy, yieldReadOf, type FilterKind } from "./filters";
@@ -213,11 +214,14 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
 
   // 1. THE NUMBER OF ITEMS: the target of the stage the customer's quantity counts; what hangs on it follows in proportion, and a parent that cannot give that many grows
   if (editsIn.count !== undefined && editsIn.count !== null) {
-    const count = Number(editsIn.count);
-    if (!Number.isInteger(count) || count < 1 || count > AGENT_MAX_DELIVERED_ROWS) return fail(`العدد لازم يكون رقمًا صحيحًا من ${toArabicDigits(1)} إلى ${toArabicDigits(AGENT_MAX_DELIVERED_ROWS)}.`);
+    const asked = Number(editsIn.count);
+    if (!Number.isInteger(asked) || asked < 1 || asked > AGENT_MAX_DELIVERED_ROWS) return fail(`العدد لازم يكون رقمًا صحيحًا من ${toArabicDigits(1)} إلى ${toArabicDigits(AGENT_MAX_DELIVERED_ROWS)}.`);
     const key = targetStageKey(plan);
     const target = plan.stages.find((s) => s.key === key);
     if (!target) return fail("لا توجد مرحلة يُعدَّل عددها.");
+    // O-FIBER-NOPLAN PR-2: a stage that reads the customer's own list never grows past the items given
+    const listTotal = target.engine?.list_input?.total;
+    const count = typeof listTotal === "number" && listTotal >= 1 ? Math.min(asked, listTotal) : asked;
     const before = target.planned_rows;
     const rowsBefore = new Map(plan.stages.map((x) => [x.key, x.planned_rows] as const));
     const setRows = (s: PricedStage, rows: number) => { s.planned_rows = rows; s.expected_rows = rows; };
@@ -257,6 +261,8 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
     }
     // Gate 2 P0-2: every runnable copy of a job-only source (the recipe, its alternatives, the side copies) follows the applied count
     sealJobCopies(plan.stages, catalog).forEach((sealed, i) => { if (sealed !== plan.stages[i]) Object.assign(plan.stages[i], sealed); });
+    // O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P0-2): every runnable copy of a customer-list stage reads exactly its new count of the list (the recipe, its alternatives, the named sources, both paid sides)
+    cutListCopies(plan.stages).forEach((cut, i) => { if (cut !== plan.stages[i]) Object.assign(plan.stages[i], cut); });
     if (plan.notes_ar.length === 0) delete plan.notes_ar;
     const applied = target.planned_rows;
     plan.quantity = { requested: count, stage_key: target.key, target: applied, source: "edit" };

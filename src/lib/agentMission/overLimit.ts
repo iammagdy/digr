@@ -10,6 +10,7 @@ import { pointsAr } from "../pointsFormat";
 import { formatAr } from "../arabicDigits";
 import { applyPlanEdits, hasStaleCapNoteAr } from "./planEdit";
 import { repriceStoredPlan } from "./lifecycle";
+import { cutListCopies } from "./listInputs";
 
 /**
  * A PLAN THAT CANNOT BE APPROVED IS NEVER SHOWN WITH AN APPROVE BUTTON (live round 11, Facebook msn_9d196025e7929324983a: after the customer chose «fill from other pages» the card said «السعر حتى ٩٬١٢٥» and «حجز مؤقت ٢٦٬٦٥٣», above the job cap of
@@ -165,7 +166,10 @@ function repriceAffordable(plan: PricedPlan, limitPoints: number): PricedPlan | 
 
 function sameStageScope(first: PricedStage, second: PricedStage): boolean {
   const scopeOf = ({ planned_rows, expected_rows, title_ar, how_ar, ...scope }: PricedStage) => scope;
-  return isDeepStrictEqual(scopeOf(first), scopeOf(second));
+  // O-FIBER-NOPLAN PR-2 (MP2e): a customer-list stage's recipe reads its planned count of the list (cutListCopies), so both are compared at the smaller count: the same list, one a prefix of the other
+  const rows = Math.min(first.planned_rows, second.planned_rows);
+  const [a, b] = cutListCopies([{ ...first, planned_rows: rows }, { ...second, planned_rows: rows }]);
+  return isDeepStrictEqual(scopeOf(a), scopeOf(b));
 }
 
 export function affordableVersionOf(plan: PricedPlan, limitPoints: number): AffordableVersion | null {

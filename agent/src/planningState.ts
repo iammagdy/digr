@@ -19,6 +19,8 @@ export interface PlanningSnapshot {
   tried: string[];
   samples: Record<string, Array<{ rows: number; key: string }>>;
   callParams: Record<string, Record<string, unknown>>;
+  /** O-FIBER-NOPLAN PR-2: the sampled customer lists by call id (no items: they live in their own mission files). Absent in notes written before. */
+  listTotals?: Record<string, { param: string; total: number; endpoint_id: string; file: string }>;
   skips: Record<string, string>;
   described: string[];
   ranking: string[] | null;
@@ -48,6 +50,7 @@ export function snapshotOf(state: RunState, summaryAr: string | null): PlanningS
     tried: [...state.tried],
     samples: Object.fromEntries([...state.samples.entries()].map(([k, v]) => [k, v.slice(-MAX_CALLS).map((s) => ({ rows: Number(s.rows) || 0, key: createHash("sha1").update(String(s.key)).digest("hex").slice(0, 12) }))])),
     callParams: Object.fromEntries(calls.map(([id, p]) => [id, scrub(p)])),
+    ...(state.listTotals && state.listTotals.size > 0 ? { listTotals: Object.fromEntries([...state.listTotals.entries()].slice(-MAX_CALLS).map(([id, t]) => [id, { ...t }])) } : {}),
     skips: Object.fromEntries([...state.skips.entries()].map(([k, v]) => [k, String(v).slice(0, 80)])),
     described: [...state.described],
     ranking: state.ranking ? [...state.ranking] : null,
@@ -65,6 +68,7 @@ export function applySnapshot(state: RunState, snap: PlanningSnapshot): void {
   for (const e of snap.tried) state.tried.add(e);
   for (const [e, list] of Object.entries(snap.samples)) state.samples.set(e, list.map((s) => ({ rows: s.rows, key: s.key })));
   for (const [id, p] of Object.entries(snap.callParams)) state.callParams.set(id, { ...p });
+  for (const [id, t] of Object.entries(snap.listTotals ?? {})) (state.listTotals ??= new Map()).set(id, { ...t });
   for (const [k, v] of Object.entries(snap.skips)) state.skips.set(k, v);
   for (const d of snap.described) state.described.add(d);
   if (snap.ranking && state.ranking === null) state.ranking = [...snap.ranking];
@@ -83,9 +87,16 @@ export async function readPlanningState(store: AgentStore, missionId: string): P
     if (isObject(o.samples)) for (const [k, v] of Object.entries(o.samples)) if (Array.isArray(v)) samples[k] = v.filter(isObject).map((s) => ({ rows: Number(s.rows) || 0, key: String(s.key ?? "") }));
     const callParams: PlanningSnapshot["callParams"] = {};
     if (isObject(o.callParams)) for (const [k, v] of Object.entries(o.callParams)) if (isObject(v) && /^call_\d{4,6}$/.test(k)) callParams[k] = scrub(v);
+    const listTotals: NonNullable<PlanningSnapshot["listTotals"]> = {};
+    if (isObject(o.listTotals)) for (const [k, v] of Object.entries(o.listTotals)) {
+      if (!/^call_\d{4,6}$/.test(k) || !isObject(v)) continue;
+      const total = Number(v.total);
+      if (typeof v.param !== "string" || typeof v.endpoint_id !== "string" || v.file !== `lists/${k}.json` || !Number.isSafeInteger(total) || total < 1) continue;
+      listTotals[k] = { param: v.param, total, endpoint_id: v.endpoint_id, file: v.file };
+    }
     const skips: Record<string, string> = {};
     if (isObject(o.skips)) for (const [k, v] of Object.entries(o.skips)) skips[k] = String(v);
-    return { version: 1, tried: strings(o.tried), samples, callParams, skips, described: strings(o.described), ranking: Array.isArray(o.ranking) ? strings(o.ranking) : null, summary_ar: typeof o.summary_ar === "string" ? o.summary_ar : null, hadQuestion: o.hadQuestion === true, hadPlan: o.hadPlan === true };
+    return { version: 1, tried: strings(o.tried), samples, callParams, ...(Object.keys(listTotals).length > 0 ? { listTotals } : {}), skips, described: strings(o.described), ranking: Array.isArray(o.ranking) ? strings(o.ranking) : null, summary_ar: typeof o.summary_ar === "string" ? o.summary_ar : null, hadQuestion: o.hadQuestion === true, hadPlan: o.hadPlan === true };
   } catch { return null; }
 }
 

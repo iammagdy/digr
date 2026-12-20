@@ -1,4 +1,6 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
+import { cutListCopies, listInputOf, listPlannedRows, withListItems } from "../../../src/lib/agentMission/listInputs";
+import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
 import { askedNotCarried, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
@@ -4072,6 +4074,11 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       }
     }
     planned = Math.max(1, Math.min(MAX_STEP_ITEMS, Math.floor(planned)));
+    // O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P2-3): a root step that reads the CUSTOMER'S LIST (a per-record source with one required list input) is planned at that list (at most the asked count and the
+    // delivered-rows cap): the probe sent only its first items, the recipe below keeps them all
+    const listIn = !s.parent ? listInputOf(b.option.endpoint, b.option.params) : null;
+    const listInput = listIn && listIn.total > PLANNING_LIST_SAMPLE_ITEMS ? { param: listIn.param, total: listPlannedRows(listIn.total), items: listIn.items.slice(0, listPlannedRows(listIn.total)), ...(listIn.total > listPlannedRows(listIn.total) ? { given: listIn.total } : {}) } : undefined;
+    if (listInput) planned = typeof s.count?.total === "number" ? Math.max(1, Math.min(s.count.total, listInput.total)) : listInput.total;
     // DT-20261208-crawl4ai-fix P0-4: a job-only source reads at most its one-shot size in one call (no next page): the plan promises that many, and the count the customer asked is kept and said before approval
     const oneShot = oneShotSizeOfEndpoint(b.option.endpoint);
     const requestedRows = oneShot !== null && planned > oneShot ? planned : undefined;
@@ -4081,7 +4088,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     }
     plannedOf.set(s.key, planned);
     // THE REAL SAMPLE IS SMALL (live X, 15 Nov 2026: the account's precise searches gave 0 and 2 for a request of 400): said before approval, with the honest consequence; the customer pays only for what is delivered
-    if (!s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
+    if (!listInput && !s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
     // DT-20261209-card-honesty (b): only the conditions this step carries (the model's list is its own claim)
     const askedGap = askedNotCarried(b.option.notCarried, s);
     if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
@@ -4150,7 +4157,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(freeClass?.kind === "pending" ? { paid_sources: { on: true, free_only: { alternatives: [] }, with_paid: sideOf(measured), paid_only: true as const } } : {}),
       ...(freeClass?.kind === "pending" ? paidReasonOf(measured, catalog!) : {}),
       engine: {
-        endpoint_id: b.option.endpoint.id, params: b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
+        endpoint_id: b.option.endpoint.id, params: listIn && listInput ? withListItems(b.option.params, listIn.param, listIn.items, planned) : b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
+        ...(listInput ? { list_input: listInput } : {}),
         mapped_keys: keysOfRows(b.sampleRows),
         // D-0532 amend (gate: treg-company-admission D-0514): the FUNDED route binds its place through its own proven filter (allowFundedPlace), never through the trusted record: no place_keys there
         ...(s.country && options?.funded !== true ? { place_keys: [...(b.placeKeys ?? [])] } : {}),
@@ -4160,6 +4168,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
         ...(alternatives.length > 0 ? { alternatives } : {}),
       },
     };
+    // every runnable copy of a list step (its alternatives, its paid/free sides) reads the same planned count of the list (P0-2)
+    if (listInput) Object.assign(stageObject, cutListCopies([stageObject])[0]);
     const recipes = runnableRecipesOf(stageObject as unknown as Parameters<typeof runnableRecipesOf>[0]);
     const cc = compileStageConstraints(
       { period: s.period, language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [] },

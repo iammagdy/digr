@@ -142,7 +142,13 @@ export type CustomerAffordability = {
   availablePoints: number | null;
   reservePoints: number | null;
   limitedBy: "wallet" | "cap" | null;
-  offer?: OfferSelection & { maxChargePoints: number; countAr: string; /** DT-20261213-trial-points C2: a trial sample (the full card's rows and price P, and «up to» the rest); absent on every other offer. */ sample?: SampleOffer };
+  offer?: OfferSelection & { maxChargePoints: number; countAr: string; /** DT-20261213-trial-points C2: a trial sample (the full card's rows and price P, and «up to» the rest); absent on every other offer. */ sample?: SampleOffer;
+    /** O-FIBER-NOPLAN PR-2 (COPY.md P2): the plan reads the CUSTOMER'S OWN LIST: the full list's count (and its words) and the full plan's most-charged points, for «اشحن وشغّل <N> بـ <X> نقطة». Absent on every other offer. */
+    list?: { total: number; totalAr: string; fullPoints: number;
+      /** O-NOPLAN-PR2-FIX1 (HoCR G2 P2-4): the hold the FULL plan needs at approval (what the wallet must cover, not its most-charged points) */
+      fullReservePoints: number;
+      /** the whole points to top up so that approval of the full plan passes (`wholePoints >= reservePoints`, approveForCustomer); null when no top-up can make the full plan approvable (over the job cap) */
+      topUpPoints: number | null } };
   /** DT-20261212 PR-3: the stored plan has a definite-zero stage (storedPlanReplanReason); the card shows the re-plan line, no price, no hold, no approve. */
   zeroMatch?: true;
 };
@@ -334,6 +340,8 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan, lo
     ? { kind: "count" as const, count: root.planned_rows, plan, countAr: countAr(root.planned_rows, itemNounOf(root.title_ar)) }
     : trial?.kind === "sample" ? trial.version
     : plan.sampleContinuation !== undefined ? null : affordableVersionOf(plan, limit);
+  // O-FIBER-NOPLAN PR-2: the root stage that reads the customer's own list (its full count is what «the full plan» means on the card)
+  const listStage = plan.stages.find((s) => s.parent_key === null && s.engine?.list_input !== undefined);
   if (!candidate) {
     const fitsCap = (!price.overCap && price.reservePoints <= capPoints) || Boolean(affordableVersionOf(plan, capPoints));
     const canTopUp = limitedBy === "wallet" && fitsCap;
@@ -344,7 +352,11 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan, lo
       ...info, limitedBy, mode: "offer",
       offer: { kind: candidate.kind, count: candidate.count, countAr: candidate.countAr,
         reservePoints: candidate.plan.price.reservePoints, maxChargePoints: candidate.plan.price.maxChargePoints,
-        ...(trial?.kind === "sample" ? { sample: trial.version.sample } : {}) },
+        ...(trial?.kind === "sample" ? { sample: trial.version.sample } : {}),
+        ...(candidate.kind === "count" && listStage ? { list: { total: listStage.planned_rows, totalAr: countAr(listStage.planned_rows, itemNounOf(listStage.title_ar)), fullPoints: price.maxChargePoints,
+          fullReservePoints: price.reservePoints,
+          // the SAME test approveForCustomer applies (no preview card, not over the cap, wholePoints >= reservePoints): topping up exactly this many whole points makes the full plan approvable
+          topUpPoints: !plan.hold_cap_preview && !price.overCap && price.reservePoints <= capPoints ? Math.max(1, price.reservePoints - wallet.wholePoints) : null } } : {}) },
     },
     candidate: candidate.plan,
     limit,
