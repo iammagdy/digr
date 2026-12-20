@@ -1,4 +1,5 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
+import { sampleListParams } from "../../../src/lib/agentMission/listInputs";
 import { MODEL_SONNET } from "../../../src/lib/agentMission/constants";
 import { isPeopleOfCompanyStep } from "../../../src/lib/agentMission/childSources";
 import { isOtherOperationCapability } from "../../../src/lib/agentMission/capabilities/registry";
@@ -260,7 +261,8 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       model: input.model,
       catalog: input.catalog,
       access: input.access,
-      probe: (endpointId, params) => probeAny(input, web, endpointId, params),
+      // O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P2-3): a probe of a customer list sends its first items only (the planner's own option keeps the whole list for the recipe)
+      probe: (endpointId, params) => probeAny(input, web, endpointId, sampleListParams(input.catalog.byId.get(endpointId), params).sent),
       ...((input.web || input.createWebForUnderstanding) && input.webAvailable ? { webTools: directWebEndpoints(input.webAvailable), parserTools: directParserEndpoints(input.webAvailable) } : {}),
       ...(input.createWebForUnderstanding ? {
         onUnderstanding: (u: Understanding) => { web = input.createWebForUnderstanding!(u); },

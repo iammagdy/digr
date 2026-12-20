@@ -1,4 +1,5 @@
 import type { EngineSpec, PricedPlan } from "../../../src/lib/agentMission/plan";
+import { listPlannedRows, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { sealJobSize } from "../../../src/lib/treg/asyncJobs";
 import { proveMappedRows } from "../../../src/lib/agentMission/contract";
 import { CHILD_RAW_FILTER_KINDS, filterVerdict, findFilterFields, isEnabled, refitFilters, type StageFilter } from "../../../src/lib/agentMission/filters";
@@ -37,6 +38,8 @@ export interface DeriveDeps {
   codeRuns: ReadonlyMap<string, CodeRun>;
   /** The full inputs of the measuring calls of this run (the call log keeps short values only). */
   callParams: ReadonlyMap<string, Record<string, unknown>>;
+  /** O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P0-1): the FULL customer list of each sampled measuring call, by call id (the call itself sent only its first items). */
+  listItems?: ReadonlyMap<string, { param: string; items: ReadonlyArray<unknown> }>;
   sandbox: (code: string, inputs: Record<string, unknown>) => Promise<SandboxResult>;
   /** The redesigned mode (S1 item 1.6): the request of each stage is built by code from the tool's own fields and the stage's typed filters. Absent: the model's measured inputs are frozen as they were (the old path, byte for byte). */
 }
@@ -205,8 +208,12 @@ export async function deriveEngineSpecsChecked(plan: PricedPlan, deps: DeriveDep
       if (lifted) params[lifted.param] = lifted.to;
       // DT-20261208-crawl4ai-fix P0-2/P0-4: a job-only source's run reads exactly the count the plan approved (its sealed size input, at most its one-shot size)
       Object.assign(params, sealJobSize(endpoint, params, stage.planned_rows));
+      // O-FIBER-NOPLAN PR-2 (P0-1): a sampled customer list runs WHOLE (the first planned items of it; the sample sent only its first few), and the stage says so for a later count edit (P0-2)
+      const fullList = deps.listItems?.get(callId);
+      const listInput = fullList && Object.prototype.hasOwnProperty.call(params, fullList.param) ? { param: fullList.param, total: listPlannedRows(fullList.items.length), items: fullList.items.slice(0, listPlannedRows(fullList.items.length)) } : undefined;
+      if (fullList && listInput) Object.assign(params, withListItems(params, fullList.param, fullList.items, Math.min(stage.planned_rows, listInput.total)));
       const window = stage.parent_key === null && !sources ? dateWindowOf(endpoint, params) : null;
-      specs.set(stage.key, { endpoint_id: stage.endpoint_id, params, cursor_param: cursorParam, map_code: mapCode, map_file_id: callId, parent_binding: binding, ...(proof.idField !== "id" ? { id_field: proof.idField } : {}), ...(window ? { window } : {}), ...(sources ? { sources } : {}), ...(sources && listing ? { source_listing: true } : {}), ...(builtBy ? { built_by: builtBy } : {}), ...(stageGaps.length > 0 ? { gaps: stageGaps } : {}) });
+      specs.set(stage.key, { endpoint_id: stage.endpoint_id, params, cursor_param: cursorParam, map_code: mapCode, map_file_id: callId, parent_binding: binding, ...(proof.idField !== "id" ? { id_field: proof.idField } : {}), ...(window ? { window } : {}), ...(sources ? { sources } : {}), ...(sources && listing ? { source_listing: true } : {}), ...(builtBy ? { built_by: builtBy } : {}), ...(stageGaps.length > 0 ? { gaps: stageGaps } : {}), ...(listInput ? { list_input: listInput } : {}) });
       if (stageGaps.length > 0) gapsOut.set(stage.key, stageGaps);
       filtersOut.set(stage.key, refit.filters);
       mappedRows.set(stage.key, mapped);

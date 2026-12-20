@@ -2,6 +2,7 @@ import { effectiveJobPointsCap } from "../../src/lib/jobPointsCap";
 import { answerIsCountReply } from "./countReplyState";
 import { carriesSeveralItems, settledForCompaniesOnly, type UnderstoodItemsInput } from "./understoodItems";
 import { AGENT_COLLECT_MAX_PAGES, AGENT_INLINE_ROWS_MAX, SANDBOX_INLINE_RESULT_CHARS } from "../../src/lib/agentMission/constants";
+import { listPlannedRows, sampleListParams } from "../../src/lib/agentMission/listInputs";
 import { normalizeText } from "../../src/lib/agentMission/relevance";
 import type { MissionPricingSettings } from "../../src/lib/missionPricing";
 import { isContactSource } from "../../src/lib/agentMission/contacts";
@@ -70,8 +71,18 @@ export interface ToolSpec {
   handler: (args: Record<string, any>) => Promise<Record<string, unknown>>;
 }
 
+/** O-FIBER-NOPLAN PR-2: one sampled customer list (RunState.listTotals). */
+export interface ListTotal { param: string; total: number; endpoint_id: string; file: string }
+/** The mission file that keeps a sampled call's full list. */
+export const listFileOf = (callId: string): string => `lists/${callId}.json`;
+
 export interface RunState {
   proposedPlan: PricedPlan | null;
+  /**
+   * O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P0-1, P2-4): the CUSTOMER LISTS this planning sampled, keyed by the sampling call's id: the list input, its full item count, the endpoint, and the mission file that keeps
+   * every item (the planning snapshot cuts long values, so the items never live in it). The recipe reads the full list from the file (engine/spec.ts).
+   */
+  listTotals?: Map<string, ListTotal>;
   /** D-0371 A3: this planning run already sent back its ONE size-only rejection (a run flag, not a stage key the proposal controls). */
   sizeRejected?: true;
   /** D-0371 A3: the otherwise-valid plan kept at that rejection; used at once when the run ends with no plan and no question (never planning_failed because of the size). */
@@ -419,9 +430,18 @@ function createPlanCoordinator(ctx: ToolContext) {
         });
         if (advice.length > 0) return { ok: false, advice };
       }
+      // O-FIBER-NOPLAN PR-2 (P0-1): the full lists of the sampled calls, read back from their mission files; a list that cannot be read refuses the plan (never a run on the sample)
+      const listItems = new Map<string, { param: string; items: unknown[] }>();
+      for (const [callId, lt] of state.listTotals ?? []) {
+        const raw = await store.getFile(mission.id, lt.file).catch(() => null);
+        let items: unknown = null;
+        try { items = raw === null ? null : JSON.parse(raw); } catch { items = null; }
+        if (!Array.isArray(items) || items.length !== lt.total) return { ok: false, issues: [`the full list of call ${callId} could not be read back: sample that call again`] };
+        listItems.set(callId, { param: lt.param, items });
+      }
       let derived: Awaited<ReturnType<typeof deriveEngineSpecsChecked>> | null = null;
       try {
-        derived = await deriveEngineSpecsChecked(planIn, { store, missionId: mission.id, catalog: ctx.catalog, calls: currentCalls, codeRuns: state.codeRuns, callParams: state.callParams, sandbox: runSandbox });
+        derived = await deriveEngineSpecsChecked(planIn, { store, missionId: mission.id, catalog: ctx.catalog, calls: currentCalls, codeRuns: state.codeRuns, callParams: state.callParams, listItems, sandbox: runSandbox });
       } catch { /* a plan without recipes is carried out by the model, through the same item store */ }
       if (derived && derived.issues.length > 0) return { ok: false, issues: derived.issues };
       if (derived) {
@@ -945,6 +965,12 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         if (isObject(sent)) {
           sent = clampOutgoingPageSize(endpoint, sent as Record<string, unknown>);
         }
+        // O-FIBER-NOPLAN PR-2 (P0-1): a planning sample of a customer list sends its first items only; the full list is kept for the recipe below (execution is never trimmed)
+        let fullList: { param: string; items: unknown[]; total: number } | null = null;
+        if (ctx.phase === "planning" && isObject(sent)) {
+          const sampled = sampleListParams(endpoint, sent as Record<string, unknown>);
+          if (sampled.list) { fullList = sampled.list; sent = sampled.sent; }
+        }
         // C5: small planning samples for a child (people) stage using catalog metadata size input = asked per-parent count (default 1)
         const hasPeopleStructure = ctx.understoodPeople !== undefined || ctx.peopleOfCompanies === true;
         const textAsksPeople = ctx.companyOnlyIntent !== true && askedPerParent(ctx, askedTextOf(mission)).some((q) => isPeopleNoun(q.noun ?? ""));
@@ -974,6 +1000,14 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         // the full inputs of this call, kept for the plan's execution recipe (the call log keeps short values only)
         if (!result.ok && "refused" in result && result.refused === "count_unproven") state.countUnproven = true;
         if (isObject(sent) && typeof result.call_id === "string") state.callParams.set(result.call_id, { ...(sent as Record<string, unknown>) });
+        // O-FIBER-NOPLAN PR-2 (P0-1, P2-4): the full list of a sampled call, kept by the call's id in a mission file (the recipe reads it; the planning snapshot never holds it)
+        let listNote: string | undefined;
+        if (fullList && result.ok === true && typeof result.call_id === "string") {
+          const file = listFileOf(result.call_id);
+          await store.putFile(mission.id, file, JSON.stringify(fullList.items), "application/json");
+          (state.listTotals ??= new Map()).set(result.call_id, { param: fullList.param, total: fullList.total, endpoint_id: id, file });
+          listNote = `list sample: only the first items of «${fullList.param}» were sent (${fullList.total} given); the plan runs all ${listPlannedRows(fullList.total)} of them, so its expected_rows is ${listPlannedRows(fullList.total)}`;
+        }
         if (result.ok === true && typeof result.rows_in_code === "string") (state.rowsAt ??= new Map()).set(result.call_id, { rows: Number(result.rows_in_page ?? 0) || 0, expr: result.rows_in_code });
         if (ctx.phase === "planning" && "failed" in result && result.failed === true) {
           const st = Number((result as { http_status?: unknown }).http_status);
@@ -993,7 +1027,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         }
         // A SAMPLE THAT FAILS IS NOT THE END OF EXPLORATION: a failed call, an empty page or a source that refuses this search says which sources of the ranking are still untried, so the next one is sampled (within the budget)
         const unsuitable = ("failed" in result && result.failed === true) || ("refused" in result && result.refused === "needs_login") || (result.ok === true && result.rows_in_page === 0);
-        if (!unsuitable) return { ...result };
+        if (!unsuitable) return { ...result, ...(listNote ? { list_note: listNote } : {}) };
         const msg422 = "failed" in result && (result as { http_status?: unknown }).http_status === 422 ? /\b([a-zA-Z_][a-zA-Z0-9_.]*)\s*:\s*Expected an array,\s*got a string/i.exec(String((result as { message?: unknown }).message ?? "")) : null;
         if (msg422) {
           return { ...result, next_sources: untriedSources(state, id), next_step: `input «${msg422[1]}» expects an array of strings, not a scalar string; wrap the value in [...] and retry this source or sample the next untried source` };
@@ -1315,6 +1349,14 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
             coord.excludedParentAssumptions.add(checkCustomerText(str, { maxChars: 160 }).text);
           }
         });
+        // O-FIBER-NOPLAN PR-2 (P0-1): a stage measured by a sampled customer list is planned at the WHOLE list (at most the delivered-rows cap), never at the sample or the model's own number
+        for (const st of stagesIn) {
+          if (!isObject(st) || !Array.isArray(st.measured_by)) continue;
+          const lt = st.measured_by.map((cid: unknown) => state.listTotals?.get(String(cid))).find((x: ListTotal | undefined) => x !== undefined && x.endpoint_id === st.endpoint_id);
+          if (!lt) continue;
+          st.expected_rows = listPlannedRows(lt.total);
+          delete st.target_reason_ar;
+        }
         const checked = validateAndPricePlan({ summary_ar: a.summary_ar, stages: stagesIn, ...(a.contacts_note_ar !== undefined ? { contacts_note_ar: a.contacts_note_ar } : {}), ...(unservedSteps !== undefined ? { unserved_steps: unservedSteps } : {}), ...(a.assumptions_ar !== undefined ? { assumptions_ar: a.assumptions_ar } : {}) }, lookup);
         if (!checked.ok && checked.countUnconfirmed) {
           state.countUnproven = true;

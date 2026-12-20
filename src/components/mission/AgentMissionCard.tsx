@@ -564,7 +564,14 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
             <>
               {affordability?.limitedBy === "cap" && v.limit?.over ? <p>{v.limit.sentenceAr ?? "المهمة أكبر من الحد المسموح للحجز الواحد."}</p> : null}
               {affordability?.limitedBy === "cap" && v.limit?.rowsAr ? <p data-testid="agent-over-limit-rows">{v.limit.rowsAr}</p> : null}
-              {offer ? <>
+              {offer?.list ? <>
+                {/* O-FIBER-NOPLAN PR-2 (COPY.md P2): the customer's own list does not fit the balance: run its first K now, or top up and run it whole */}
+                <p className="m-0 font-semibold" data-testid="agent-list-title">رصيدك لا يكفي للخطة كاملة</p>
+                <p data-testid="agent-list-line">{`الخطة كاملة تكلّف ${toArabicDigits(offer.list.fullPoints)} نقطة لعدد ${offer.list.totalAr}، ورصيدك الحالي لا يكفي. لم يُخصم منك شيء.`}</p>
+                <p data-testid="agent-list-choice">الخيار الأول ينفّذ ما يناسب رصيدك الآن، والثاني ينفّذ الطلب كاملًا بعد الشحن.</p>
+                <button className={BTN_PRIMARY} type="button" disabled={busy || affordabilityBlocked} onClick={() => onAct("smaller")} data-testid="agent-smaller">{`شغّل أول ${toArabicDigits(offer.count)} بـ ${toArabicDigits(offer.maxChargePoints)} نقطة`}</button>
+                <a className={`${BTN_PLAIN} inline-flex items-center justify-center no-underline`} href="/dashboard/topup" data-testid="agent-topup">{`اشحن وشغّل ${toArabicDigits(offer.list.total)} بـ ${toArabicDigits(offer.list.fullPoints)} نقطة`}</a>
+              </> : offer ? <>
                 <p data-testid="agent-smaller-line">{affordability?.limitedBy === "wallet"
                   ? `أقصى عدد يناسب رصيدك حاليًا: ${offer.countAr}. الحجز المؤقت لهذه النسخة ${pointsAr(offer.reservePoints)}.`
                   : `أقصى عدد يناسب حد الحجز لهذه المهمة: ${offer.countAr}. الحجز المؤقت لهذه النسخة ${pointsAr(offer.reservePoints)}.`}</p>

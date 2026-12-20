@@ -92,6 +92,8 @@ export interface EngineSpec {
   window?: DateWindow;
   /** A stage whose customer named SEVERAL sources (channels, pages, accounts) read by one measuring call each: the first-page inputs that gave each named source (or several of them, when one call showed them all), the engine reads them in turn, each named source up to its own share (namedSources.ts). Absent: one query serves the stage. */
   sources?: Array<{ names: string[]; params: Record<string, unknown> }>;
+  /** O-FIBER-NOPLAN PR-2: the recipe reads a customer list of `total` items through `param`; a count edit cuts it in every runnable copy (listInputs.ts cutListCopies). */
+  list_input?: { param: string; total: number; /** the whole list (at most the delivered-rows cap): a count edit re-cuts every copy from it, up or down */ items?: unknown[] };
   /** The endpoint lists the items of ONE source named by its own input (a channel's videos): an item that names no author belongs to the source that was asked for. */
   source_listing?: boolean;
   /** WHO WROTE THE REQUEST of this recipe (S1 item 1.6): `code` when the inputs were built by code from the tool's own fields and every input was checked against the endpoint; absent or `model` when the model's measured inputs were frozen as they were. Raw delivery runs only for `code` (redesignFlags.ts rawDeliveryEffective). */

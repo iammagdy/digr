@@ -247,6 +247,9 @@ export const AGENT_EXCLUDED_ROWS_KEPT = 500;
 /** accept_quote_atomic refuses a target volume above this. */
 export const AGENT_MAX_DELIVERED_ROWS = 5_000;
 
+/** O-FIBER-NOPLAN PR-2: a planning sample of a per-record list endpoint sends at most this many items of the customer's list (the recipe keeps the full list). */
+export const PLANNING_LIST_SAMPLE_ITEMS = 3;
+
 /**
  * REPLIES (the replies PR, owner decision: researchers analyse FULL threads). The customer's number («١٠ تعليقات») counts TOP-LEVEL comments only; the replies of those comments are delivered IN ADDITION and priced by code. The most replies read for one comment (a thread with
  * forty replies is cut here, and the limits row says so), and the replies a source is assumed to give in one call when the catalog does not say (the price of the step rests on it).
