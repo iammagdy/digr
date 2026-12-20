@@ -1,6 +1,6 @@
 // DT-20261216-heroku-web-trial (C4). Pure functions: what the Heroku web wrapper does to every incoming request before Next sees it.
 // Off Vercel nothing in front of Next cleans these headers, and the app trusts some of them:
-//  - src/lib/server/cronAuth.ts:21-22  x-forwarded-proto / x-forwarded-host build the origin of the internal call that carries the CRON_SECRET (jobs/[id]/nudge),
+//  - (until DT-20261220-S1) src/lib/server/cronAuth.ts built the internal worker origin from x-forwarded-proto / x-forwarded-host; it now uses a fixed allowlisted origin only,
 //  - src/lib/server/publicRateLimit.ts:49-51, adminAuth.ts:18, support/messages/route.ts:43, account/delete/route.ts:84  first hop of x-forwarded-for, then x-real-ip,
 //  - src/lib/analytics/privacy.ts:84  x-vercel-ip-country,
 //  - Next itself (next/dist/server/lib/router-server.js:161 already drops its INTERNAL_HEADERS; the wrapper repeats them and adds the x-middleware-* / x-invoke-* / x-vercel-* families).

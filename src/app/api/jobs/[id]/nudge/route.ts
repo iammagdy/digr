@@ -169,7 +169,7 @@ export async function POST(
 
     // 4. Stalled or unassigned lease: Trigger worker chunk safely
     try {
-      const baseUrl = resolveInternalBaseUrl(req);
+      const baseUrl = resolveInternalBaseUrl();
       const workerResult = await dispatchWorkerChunk(baseUrl, job.id, job.step ?? 0, createInternalWorkerAuthHeaders(job.id));
       if (!workerResult.started && workerResult.body?.claimed !== false) {
         console.warn(`[nudge:worker_trigger_failed] jobId=${job.id} status=${workerResult.status} code=${workerResult.failureCode || "dispatch_failed"}`);

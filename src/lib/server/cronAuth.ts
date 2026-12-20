@@ -2,32 +2,32 @@ import { NextRequest } from "next/server";
 import crypto from "node:crypto";
 import { isIP } from "node:net";
 
+/** The only origins a production server-to-server worker call (which carries the worker signature) may go to. */
+export const INTERNAL_ORIGIN_ALLOWLIST: readonly string[] = ["https://diger.tech", "https://diger-web-c600a5e614bf.herokuapp.com"];
+export const DEFAULT_INTERNAL_ORIGIN = "https://diger.tech";
+
 /**
- * Resolves the canonical internal base URL for server-to-server worker calls.
- * Prioritizes custom app domain over temporary Vercel deployment URLs to avoid
- * deployment protection or preview auth barriers.
+ * Resolves the internal base URL for server-to-server worker calls. DT-20261220-S1: it never reads the incoming request
+ * (Host / X-Forwarded-Host / nextUrl are client-controlled off Vercel), only fixed configuration:
+ *  - Vercel preview (VERCEL_ENV=preview): the platform-set deployment URL https://$VERCEL_URL (*.vercel.app).
+ *  - production (NODE_ENV=production, VERCEL_ENV=production or DYNO set: Heroku included): APP_URL when it is an allowlisted origin,
+ *    https://diger.tech when APP_URL is unset; any other APP_URL throws (fail closed: no request, no signature).
+ *  - development / test: APP_URL, NEXT_PUBLIC_SITE_URL, VERCEL_PROJECT_PRODUCTION_URL, VERCEL_URL, else http://127.0.0.1:3000.
  */
-export function resolveInternalBaseUrl(req?: NextRequest): string {
-  const isProduction = process.env.VERCEL_ENV === "production" ||
-    (process.env.NODE_ENV === "production" && process.env.VERCEL === "1");
-
-  // In production, use the origin that actually received the authenticated
-  // request. APP_URL can accidentally contain a local development URL, which
-  // turns internal worker dispatches into requests to 127.0.0.1 on Vercel.
-  if (req) {
-    const origin = isProduction
-      ? req.nextUrl?.origin
-      : (() => {
-          const proto = req.headers.get("x-forwarded-proto") || req.nextUrl?.protocol?.replace(":", "") || "https";
-          const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || req.nextUrl?.host;
-          return host ? `${proto}://${host}` : undefined;
-        })();
-    if (origin) return validateInternalOrigin(origin, isProduction);
+export function resolveInternalBaseUrl(): string {
+  if (process.env.VERCEL_ENV === "preview") {
+    const host = (process.env.VERCEL_URL || "").trim().toLowerCase();
+    if (!host.endsWith(".vercel.app")) throw new InvalidInternalOriginError();
+    return validateInternalOrigin(`https://${host}`, true);
   }
-
-  // A production dispatch must always use the actual request origin. Do not
-  // fall back to deployment metadata or APP_URL, which may be stale.
-  if (isProduction) throw new InvalidInternalOriginError();
+  // Heroku: the standalone server.js sets NODE_ENV=production itself; DYNO (set by Heroku on every dyno) is the second, independent signal.
+  if (process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production" || Boolean(process.env.DYNO)) {
+    const configured = (process.env.APP_URL || "").trim();
+    if (!configured) return DEFAULT_INTERNAL_ORIGIN;
+    const origin = validateInternalOrigin(configured, true);
+    if (!INTERNAL_ORIGIN_ALLOWLIST.includes(origin)) throw new InvalidInternalOriginError();
+    return origin;
+  }
 
   if (process.env.APP_URL) {
     return validateInternalOrigin(process.env.APP_URL, false);
@@ -77,19 +77,13 @@ function getWorkerSigningSecret(): string {
 }
 
 /**
- * Creates authentication headers for internal server-to-server worker execution.
- * Includes both Bearer CRON_SECRET (if present) and an HMAC-SHA256 signature
- * so internal triggers work reliably regardless of environment configuration.
+ * Creates authentication headers for internal server-to-server worker execution: an HMAC-SHA256 signature only
+ * (x-worker-signature / x-worker-timestamp / x-worker-job-id). The raw CRON_SECRET is never sent (DT-20261220-S1);
+ * verifyCronSecret still accepts the scheduler's Bearer CRON_SECRET on the receiving side.
  */
 export function createInternalWorkerAuthHeaders(jobId?: string): Record<string, string> {
   const secret = getWorkerSigningSecret();
   const headers: Record<string, string> = {};
-
-  if (process.env.CRON_SECRET) {
-    const cronSecret = process.env.CRON_SECRET.trim();
-    headers["Authorization"] = `Bearer ${cronSecret}`;
-    headers["x-cron-secret"] = cronSecret;
-  }
 
   if (secret) {
     const timestamp = Date.now().toString();

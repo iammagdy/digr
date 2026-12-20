@@ -140,8 +140,8 @@ function reviewCustomerRequestFor(params: Record<string, any> | undefined): stri
     .filter((part) => typeof part === "string" && part.trim()).join(" ").slice(0, 400);
 }
 
-function getWorkerBaseUrl(req?: NextRequest): string {
-  return resolveInternalBaseUrl(req);
+function getWorkerBaseUrl(): string {
+  return resolveInternalBaseUrl();
 }
 
 function scheduleNextChunkWithWaitUntil(task: () => Promise<void>): void {
@@ -2631,11 +2631,11 @@ async function chunkPost(req: NextRequest, adminClient: ReturnType<typeof create
 
     // 13. Not finished: chain next chunk via waitUntil (after from next/server) with cronAuth headers
     if (!useMockProvider || !body?.disableSelfChain) {
-      const nextUrl = `${getWorkerBaseUrl(req)}/api/worker/chunk`;
-      const authHeaders = createInternalWorkerAuthHeaders(jobId);
       const nextStep = currentStep + 1;
       scheduleNextChunkWithWaitUntil(async () => {
         try {
+          const nextUrl = `${getWorkerBaseUrl()}/api/worker/chunk`;
+          const authHeaders = createInternalWorkerAuthHeaders(jobId);
           const res = await fetch(nextUrl, {
             method: "POST",
             headers: {

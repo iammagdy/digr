@@ -38,7 +38,7 @@ describe("Job Execution Triggering, Worker Auth & Progress Navigation", () => {
       vi.stubEnv("CRON_SECRET", "test-cron-secret");
       const headers = createInternalWorkerAuthHeaders("job_test");
       expect(headers["x-vercel-protection-bypass"]).toBe("test-bypass-secret");
-      expect(headers.Authorization).toBe("Bearer test-cron-secret");
+      expect(headers.Authorization).toBeUndefined(); // DT-20261220-S1: HMAC only, the raw CRON_SECRET is never sent
       expect(headers["x-worker-job-id"]).toBe("job_test");
     });
 
@@ -48,15 +48,12 @@ describe("Job Execution Triggering, Worker Auth & Progress Navigation", () => {
       expect(resolveInternalBaseUrl()).toBe("https://diger.tech");
     });
 
-    it("prefers the actual HTTPS production request origin over a stale localhost APP_URL", () => {
+    it("DT-20261220-S1: production fails closed on a localhost APP_URL (the request origin is never used)", () => {
       vi.stubEnv("NODE_ENV", "production");
       process.env.VERCEL = "1";
       process.env.VERCEL_ENV = "production";
       process.env.APP_URL = "http://127.0.0.1:3000";
-      const req = new NextRequest("https://diger.tech/api/jobs/job-test/nudge", {
-        headers: { host: "diger.tech", "x-forwarded-proto": "https", "x-forwarded-host": "127.0.0.1:3000" },
-      });
-      expect(resolveInternalBaseUrl(req)).toBe("https://diger.tech");
+      expect(() => resolveInternalBaseUrl()).toThrow("internal worker origin is invalid");
     });
 
     it("never uses possibly stale production URL environment values without a request origin", () => {
@@ -68,12 +65,12 @@ describe("Job Execution Triggering, Worker Auth & Progress Navigation", () => {
       expect(() => resolveInternalBaseUrl()).toThrow("internal worker origin is invalid");
     });
 
-    it("rejects a non-public or malformed production origin", () => {
+    it("DT-20261220-S1: production with APP_URL unset uses the fixed https://diger.tech", () => {
       vi.stubEnv("NODE_ENV", "production");
       process.env.VERCEL = "1";
       process.env.VERCEL_ENV = "production";
-      const req = new NextRequest("https://127.0.0.1:3000/api/jobs/job-test/nudge");
-      expect(() => resolveInternalBaseUrl(req)).toThrow("internal worker origin is invalid");
+      delete process.env.APP_URL;
+      expect(resolveInternalBaseUrl()).toBe("https://diger.tech");
     });
 
     it("falls back to request headers or VERCEL_PROJECT_PRODUCTION_URL when APP_URL is absent", () => {
@@ -85,8 +82,8 @@ describe("Job Execution Triggering, Worker Auth & Progress Navigation", () => {
     it("creates internal signed HMAC auth headers using CRON_SECRET or service role key", () => {
       process.env.CRON_SECRET = "test_cron_secret_12345";
       const headers = createInternalWorkerAuthHeaders("job_123");
-      expect(headers["Authorization"]).toBe("Bearer test_cron_secret_12345");
-      expect(headers["x-cron-secret"]).toBe("test_cron_secret_12345");
+      expect(headers["Authorization"]).toBeUndefined(); // DT-20261220-S1
+      expect(headers["x-cron-secret"]).toBeUndefined();
       expect(headers["x-worker-signature"]).toBeDefined();
       expect(headers["x-worker-timestamp"]).toBeDefined();
       expect(headers["x-worker-job-id"]).toBe("job_123");
