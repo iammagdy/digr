@@ -89,7 +89,7 @@ describe("Item 3: client bundle secret scanner", () => {
       setup(dir);
       const res = spawnSync(process.execPath, ["--import", TSX_LOADER_URL, CHECKER_PATH], {
         cwd: dir,
-        env: { PATH: process.env.PATH ?? "" },
+        env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" },
         encoding: "utf8",
       });
       expect(res.status).toBe(expectedStatus);

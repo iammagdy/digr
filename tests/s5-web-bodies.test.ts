@@ -117,7 +117,7 @@ describe("Item 2: /api/csp-report byte cap and stream handling", () => {
       headers,
       body: obs.stream,
       duplex: "half",
-    } as RequestInit & { duplex: "half" });
+    } as ConstructorParameters<typeof NextRequest>[1]);
 
     const res = await POST(req);
     expect(res.status).toBe(204);
@@ -147,7 +147,7 @@ describe("Item 2: /api/csp-report byte cap and stream handling", () => {
       headers: { "content-length": "8193", "x-forwarded-for": "198.51.100.2" },
       body: obs.stream,
       duplex: "half",
-    } as RequestInit & { duplex: "half" });
+    } as ConstructorParameters<typeof NextRequest>[1]);
 
     const res = await POST(req);
     expect(res.status).toBe(204);
@@ -167,7 +167,7 @@ describe("Item 2: /api/csp-report byte cap and stream handling", () => {
       headers: { "x-forwarded-for": "198.51.100.3" },
       body: obs.stream,
       duplex: "half",
-    } as RequestInit & { duplex: "half" });
+    } as ConstructorParameters<typeof NextRequest>[1]);
 
     const res = await Promise.race([
       POST(req),
@@ -189,7 +189,7 @@ describe("Item 2: /api/csp-report byte cap and stream handling", () => {
       headers: { "x-forwarded-for": "198.51.100.4" },
       body: errObs.stream,
       duplex: "half",
-    } as RequestInit & { duplex: "half" });
+    } as ConstructorParameters<typeof NextRequest>[1]);
     expect((await POST(errReq)).status).toBe(204);
 
     const emptyReq = new NextRequest("http://localhost/api/csp-report", {
@@ -221,7 +221,7 @@ describe("Item 2: /api/csp-report per-visitor rate limiting", () => {
           headers,
           body: obs.stream,
           duplex: "half",
-        } as RequestInit & { duplex: "half" }),
+        } as ConstructorParameters<typeof NextRequest>[1]),
       };
     };
 
@@ -275,7 +275,7 @@ describe("Item 2: /api/csp-report per-visitor rate limiting", () => {
         headers: { "x-forwarded-for": "203.0.113.12" },
         body: bigObs.stream,
         duplex: "half",
-      } as RequestInit & { duplex: "half" });
+      } as ConstructorParameters<typeof NextRequest>[1]);
       expect((await POST(bigReq)).status).toBe(204);
     }
     const afterBad = makeValidReq("203.0.113.12");
