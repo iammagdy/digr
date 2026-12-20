@@ -282,7 +282,7 @@ export function personPlaceVerdict(keys: ReadonlyArray<string>, mapped: Record<s
     if (value === null || value === undefined || typeof value === "object") continue;
     const raw = String(value);
     if (!raw.trim()) continue;
-    const parts = raw.split(/[,،]/).map((part) => normalizeText(part)).filter((part) => part.length > 0);
+    const parts = raw.replaceAll("،", ",").split(",").map((part) => normalizeText(part)).filter((part) => part.length > 0);
     if (parts.length < 3) continue;
     const namesAsked = parts.some((part) => wanted.some((e) => textHas(e, part)) || ENTRIES.some((e) => e.kind === "city" && wantedCountries.has(e.country) && textHas(e, part)));
     if (!namesAsked) return "other_place";
