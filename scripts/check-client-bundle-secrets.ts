@@ -43,13 +43,30 @@ function getAllFiles(dir: string): string[] {
 export function runBundleSecretCheck(): { passed: boolean; violations: string[] } {
   console.log("🔍 Scanning Next.js client bundle (.next/static) for secrets...");
 
-  if (!fs.existsSync(STATIC_DIR)) {
-    console.warn("⚠️ .next/static directory not found. Run 'next build' first.");
-    return { passed: true, violations: [] };
+  let isDir = false;
+  try {
+    isDir = fs.statSync(STATIC_DIR).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) {
+    console.error("❌ CRITICAL BUILD ERROR: .next/static bundle directory is missing or unreadable.");
+    return { passed: false, violations: ["bundle_unavailable"] };
   }
 
-  const files = getAllFiles(STATIC_DIR);
+  let files: string[];
+  try {
+    files = getAllFiles(STATIC_DIR);
+  } catch {
+    console.error("❌ CRITICAL BUILD ERROR: .next/static bundle directory is missing or unreadable.");
+    return { passed: false, violations: ["bundle_unavailable"] };
+  }
   console.log(`  Found ${files.length} client-side static bundle files.`);
+
+  if (files.length === 0) {
+    console.error("❌ CRITICAL BUILD ERROR: .next/static contains no client bundle files.");
+    return { passed: false, violations: ["bundle_empty"] };
+  }
 
   const violations: string[] = [];
 
@@ -60,7 +77,7 @@ export function runBundleSecretCheck(): { passed: boolean; violations: string[] 
     for (const rule of FORBIDDEN_PATTERNS) {
       const match = content.match(rule.regex);
       if (match) {
-        violations.push(`[${rule.name}] in ${relativePath}: "${match[0].slice(0, 30)}..."`);
+        violations.push(`[${rule.name}] in ${relativePath}`);
       }
     }
   }

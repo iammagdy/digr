@@ -1,0 +1,77 @@
+name: Dependency Audit (report only)
+
+on:
+  pull_request:
+  schedule:
+    - cron: "15 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Dependency Audit (report only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [".", "agent"]
+    env:
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Verify PR head commit
+        if: github.event_name == 'pull_request'
+        run: test "$(git rev-parse HEAD)" = "$PR_HEAD_SHA"
+
+      - name: Set up Node 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Run npm audit and summarize counts
+        working-directory: ${{ matrix.directory }}
+        env:
+          AUDIT_DIR: ${{ matrix.directory }}
+        run: |
+          npm audit --package-lock-only --ignore-scripts --include=dev --json > audit.json || true
+          node -e '
+            const fs = require("node:fs");
+            let parsed;
+            try {
+              parsed = JSON.parse(fs.readFileSync("audit.json", "utf8"));
+            } catch (err) {
+              console.error("Invalid audit.json:", err.message);
+              process.exit(1);
+            }
+            const v = parsed?.metadata?.vulnerabilities;
+            if (!v || typeof v !== "object" || typeof v.total !== "number") {
+              console.error("Missing metadata.vulnerabilities in audit.json");
+              process.exit(1);
+            }
+            const dir = process.env.AUDIT_DIR || ".";
+            const lines = [
+              `### Dependency Audit (${dir})`,
+              "",
+              "| Severity | Count |",
+              "|---|---:|",
+              `| info | ${v.info ?? 0} |`,
+              `| low | ${v.low ?? 0} |`,
+              `| moderate | ${v.moderate ?? 0} |`,
+              `| high | ${v.high ?? 0} |`,
+              `| critical | ${v.critical ?? 0} |`,
+              `| **total** | **${v.total}** |`,
+              "",
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '

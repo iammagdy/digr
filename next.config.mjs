@@ -8,6 +8,7 @@ const __dirname = path.dirname(__filename);
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  poweredByHeader: false,
   // Keep PDFKit's package import map intact; Next's server bundle otherwise
   // drops its #standard-fonts/* imports under the deployed Node runtime.
   serverExternalPackages: ["pdfkit"],
