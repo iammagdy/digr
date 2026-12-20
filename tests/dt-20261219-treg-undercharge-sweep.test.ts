@@ -51,6 +51,8 @@ const ep = (id: string, c: TregCatalog = catalog) => c.byId.get(id)! as CatalogE
 
 const R10 = SYNC.entries.filter((e) => e.sinceRev === 10);
 const R10_IDS = new Set(R10.map((e) => e.id));
+/** OPS-TREG-cloro-reprice: the 5 Cloro rows of revision 11 (TREG dropped the sync surcharge); tests/ops-treg-cloro-reprice.test.ts proves them. */
+const R11_IDS = new Set(SYNC.entries.filter((e) => e.sinceRev === 11).map((e) => e.id));
 /** B2: an entry that declares the cap, outside revisions 9 and 10 (new, or an older entry with the cap merged in). */
 const B2 = SYNC.entries.filter((e) => e.now?.bill?.request_cap_x !== undefined && e.sinceRev !== 10 && e.sinceRev !== 9);
 const B2_IDS = new Set(B2.map((e) => e.id));
@@ -112,7 +114,7 @@ function rowCasesOf(e: ReturnType<typeof ep>): Array<[string, Record<string, unk
 
 describe("D the data: revision 10, the whole file loads, and it is main's file plus the listed changes only", () => {
   it("revision 10, the sha, 841 entries: 113 at sinceRev 10 and 622 cap-only (615 new + 7 merged)", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([10, 10, 841]);
+    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([11, 11, 846]); // OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11)
     expect(createHash("sha256").update(SYNC_BYTES).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(R10).toHaveLength(113);
     expect(B2).toHaveLength(622);
@@ -120,7 +122,7 @@ describe("D the data: revision 10, the whole file loads, and it is main's file p
     expect(SYNC.entries.map((e) => e.id)).toEqual([...SYNC.entries.map((e) => e.id)].sort());
   });
   it("the validator loads the whole file", () => {
-    expect(validatePriceSyncFile(structuredClone(SYNC), loadTregPriceBaseline(), PINNED_PRICE_IDS).entries).toHaveLength(841);
+    expect(validatePriceSyncFile(structuredClone(SYNC), loadTregPriceBaseline(), PINNED_PRICE_IDS).entries).toHaveLength(846); // OPS-TREG-cloro-reprice: + 5 rows of revision 11
   });
   it("every main entry is kept byte for byte, except the 3 re-priced at sinceRev 10 and the 7 that gain only the cap; every new entry is sinceRev 10 or cap-only", () => {
     const now = new Map(SYNC.entries.map((e) => [e.id, e]));
@@ -138,7 +140,7 @@ describe("D the data: revision 10, the whole file loads, and it is main's file p
     expect(replaced.sort()).toEqual(["blitzapi.companies.search", "blitzapi.companies.tam-by-jobs", "blitzapi.companies.tam-by-people"]);
     expect(merged).toHaveLength(7);
     for (const e of SYNC.entries.filter((x) => !REV9_BY_ID.has(x.id))) {
-      if (e.sinceRev === 10) continue;
+      if (e.sinceRev === 10 || e.sinceRev === 11) continue; // OPS-TREG-cloro-reprice: revision 11 rows are new priced rows, not cap-only
       expect([e.sinceRev, e.since, e.now!.unit, e.now!.usd], e.id).toEqual([undefined, "2026-12-19", e.was.unit, e.was.usd]);
       expect(e.now!.bill!.request_cap_x, e.id).toBe(B2_REQUEST_CAP_X);
     }
@@ -216,14 +218,17 @@ describe("T2 the full-catalog diff against main (revision 9): the gateway call b
     expect(before.endpoints.filter((e) => isSellable(e.id, before)).map((e) => e.id)).toEqual(sellable);
   });
   it("87 ids move the call bound, 55 the quote, 90 in all, every one a revision-10 id; 3173 are unchanged (B2 included)", () => {
-    const bound = moved(boundsOf); const quote = moved(quoteOf);
+    // OPS-TREG-cloro-reprice: the 5 revision-11 Cloro ids move both the bound and the quote; they are counted apart so the revision-10 counts stay as proven
+    const bound0 = moved(boundsOf); const quote0 = moved(quoteOf);
+    expect([bound0.filter((id) => R11_IDS.has(id)).sort(), quote0.filter((id) => R11_IDS.has(id)).sort()]).toEqual([[...R11_IDS].sort(), [...R11_IDS].sort()]);
+    const bound = bound0.filter((id) => !R11_IDS.has(id)); const quote = quote0.filter((id) => !R11_IDS.has(id));
     const all = new Set([...bound, ...quote]);
-    expect([bound.length, quote.length, all.size, sellable.length - all.size]).toEqual([87, 55, 90, 3173]);
+    expect([bound.length, quote.length, all.size, sellable.length - all.size - R11_IDS.size]).toEqual([87, 55, 90, 3168]);
     expect([...all].filter((id) => !R10_IDS.has(id))).toEqual([]);
     expect([...all].filter((id) => B2_IDS.has(id))).toEqual([]);
   });
   it("every id outside revision 10 and B2 has main's catalog cost byte for byte (no margin raise outside D-0651, D-0653 add.1)", () => {
-    const diff = catalog.endpoints.filter((e) => !R10_IDS.has(e.id) && !B2_IDS.has(e.id) && JSON.stringify(e.cost) !== JSON.stringify(ep(e.id, before).cost)).map((e) => e.id);
+    const diff = catalog.endpoints.filter((e) => !R10_IDS.has(e.id) && !R11_IDS.has(e.id) && !B2_IDS.has(e.id) && JSON.stringify(e.cost) !== JSON.stringify(ep(e.id, before).cost)).map((e) => e.id);
     expect(diff).toEqual([]);
   });
   it("a B2 id keeps main's price and quote; only its bill gains the cap", () => {

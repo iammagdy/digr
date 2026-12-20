@@ -95,7 +95,7 @@
     },
     "price": {
       "rule": 2,
-      "pricedUnder": 10,
+      "pricedUnder": 11,
       "totalCostUsd": 0.024984375000000003,
       "providerCostUsd": 0.024984375000000003,
       "modelCostUsd": 0.013000000000000001,

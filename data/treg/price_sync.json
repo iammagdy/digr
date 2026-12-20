@@ -1,5 +1,5 @@
 {
-  "revision": 10,
+  "revision": 11,
   "entries": [
     {
       "id": "anyapi.facebook.ad_details",
@@ -3934,6 +3934,71 @@
       },
       "since": "2026-12-19",
       "sinceRev": 10
+    },
+    {
+      "id": "cloro.ai-search.chatgpt.scrape",
+      "was": {
+        "unit": "call",
+        "usd": 0.0036
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0028
+      },
+      "since": "2026-12-20",
+      "sinceRev": 11
+    },
+    {
+      "id": "cloro.ai-search.gemini.scrape",
+      "was": {
+        "unit": "call",
+        "usd": 0.0024
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0016
+      },
+      "since": "2026-12-20",
+      "sinceRev": 11
+    },
+    {
+      "id": "cloro.google.serp.ai_mode",
+      "was": {
+        "unit": "call",
+        "usd": 0.0024
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0016
+      },
+      "since": "2026-12-20",
+      "sinceRev": 11
+    },
+    {
+      "id": "cloro.google.serp.news",
+      "was": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0012
+      },
+      "since": "2026-12-20",
+      "sinceRev": 11
+    },
+    {
+      "id": "cloro.google.serp.organic",
+      "was": {
+        "unit": "call",
+        "usd": 0.0028
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "since": "2026-12-20",
+      "sinceRev": 11
     },
     {
       "id": "companyenrich.companies.enrich",
