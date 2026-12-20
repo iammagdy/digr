@@ -996,10 +996,11 @@ export function createGateway(deps: GatewayDeps) {
 
       // 4: parameters
       const known = new Set([...endpoint.inputs.map((i) => i.name), ...(endpoint.pagination ?? [])]);
-      for (const k of Object.keys(params)) if (!known.has(k)) delete params[k];
-      // DT-20261220-fiber-both-price: a value outside the input's DECLARED values (endpoint_metadata_overlay `input_overrides`) switches TREG to a price this endpoint is not priced at: refused before any reserve or call
+      // DT-20261220-fiber-both-price: a value outside the input's DECLARED values (endpoint_metadata_overlay `input_overrides`) switches TREG to a price this endpoint is not priced at: refused before any reserve or call,
+      // checked BEFORE the unknown-key strip so a case variant of the input ("OutputType") is refused, not silently dropped (HoCR G2 r1 P2-1)
       const offEnum = declaredEnumViolation(endpointId, params);
       if (offEnum) return reject(id, endpointId, { [offEnum]: params[offEnum] }, "missing_params", offEnum);
+      for (const k of Object.keys(params)) if (!known.has(k)) delete params[k];
       const missing = endpoint.inputs.filter((i) => i.required && (params[i.name] === undefined || params[i.name] === null || params[i.name] === "")).map((i) => i.name);
       // DT-20261218-treg-price-holds (D-0649): the request asks exactly the rows the estimate and the hold priced (billRows.ts `sealBillRows`); a counted list longer than its maximum is refused (TREG bills the whole list)
       if (!funded) {

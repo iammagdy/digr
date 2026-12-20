@@ -30,5 +30,14 @@ SpyFu is not in this PR.
   - the 73 test files that use the gateway, client or catalog view: 1933 passed, 3 skipped;
   - overlay, catalog and price-pin suites: 37 files, 548 passed.
 
+## Fix 1 (HoCR G2 r1, D-0257)
+- P0-1: the cost and inputs pin in `tests/r6-email-reverse-price.test.ts` is now `cef5cb67…` and carries a comment naming this task. Only the fiber row moved it: with that row's inputs put back, the hash is `eb322f05…`, main's value, and the changed rows are just `fiber-ai.people.github.to_linkedin.trigger` (HoCR probe, rerun on this head).
+- P2-1: the declared key is matched case-insensitively, so `"OutputType": "both"` is refused like `outputType`. The gateway now checks before it strips unknown keys, so a case variant is refused rather than silently dropped. The TREG client refuses it too.
+- P2-3: the gateway test asserts that a refusal makes no job-budget reserve and no spend-row hold. A linkedin counter-case proves the spies are live.
+- Accepted as they are (CTO):
+  - P2-2: `""` stays refused, the safe side.
+  - P2-4: an older stored plan or card that already holds `both` or `email` is refused at execution with 0 charge. That is under-delivery, never under-charge.
+- No price changed: CATALOG_PRICE_REV stays 11, and price_sync is untouched.
+
 ## Rollback
 Revert the PR. No data or migration is involved.

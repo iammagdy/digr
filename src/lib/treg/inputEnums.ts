@@ -31,14 +31,21 @@ export function declaredInputNoteOf(endpointId: string, input: string): string |
   return typeof note === "string" && note.trim() !== "" ? note : null;
 }
 
-/** The first input of this endpoint whose value is outside its declared values, or null. An absent value (undefined / null) passes: TREG then uses its own default. */
+/**
+ * The first request key whose value is outside its input's declared values, or null. An absent value (undefined / null) passes: TREG then uses its own default.
+ * Keys are matched case-insensitively (HoCR G2 r1 P2-1): the TREG client serializes a declared input under any casing (tregClient.ts `serializeProviderParams`), so "OutputType": "both" is checked like "outputType".
+ * The key returned is the key as sent.
+ */
 export function declaredEnumViolation(endpointId: string, params: Record<string, unknown> | null | undefined): string | null {
   const enums = Object.prototype.hasOwnProperty.call(DECLARED_INPUT_ENUMS, endpointId) ? DECLARED_INPUT_ENUMS[endpointId] : null;
   if (!enums || !params) return null;
-  for (const [name, allowed] of Object.entries(enums)) {
-    const value = params[name];
+  const byLower = new Map(Object.entries(enums).map(([name, allowed]) => [name.toLowerCase(), allowed]));
+  for (const key of Object.keys(params)) {
+    const allowed = byLower.get(key.toLowerCase());
+    if (!allowed) continue;
+    const value = params[key];
     if (value === undefined || value === null) continue;
-    if (typeof value !== "string" || !allowed.includes(value)) return name;
+    if (typeof value !== "string" || !allowed.includes(value)) return key;
   }
   return null;
 }

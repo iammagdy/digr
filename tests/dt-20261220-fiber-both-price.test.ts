@@ -27,8 +27,11 @@ function rig() {
   const rec = fakeRecorder({ dailyCapUsd: 100 });
   const seen: TregCallOptions[] = [];
   const call = vi.fn(async (opts: TregCallOptions) => { seen.push(opts); return tregResult([{ name: "A" }], 0.001); });
-  const gateway = createGateway({ store, client: CLIENT, missionId: "m1", userId: USER_ID, jobId: "j1", phase: "execution", access: { ...NOT_ADMIN, verifiedBusiness: true }, catalog, budget: createJobCallBudget({ ceilingUsd: 5, spentUsd: 0 }), recorder: rec.recorder, commit: rec.commit, call, defaultPurpose: "t", counter: { seq: 0 } });
-  return { gateway, seen, call, store, rec };
+  const budget = createJobCallBudget({ ceilingUsd: 5, spentUsd: 0 });
+  const budgetReserve = vi.spyOn(budget, "reserve");
+  const recorderReserve = vi.spyOn(rec.recorder, "reserve");
+  const gateway = createGateway({ store, client: CLIENT, missionId: "m1", userId: USER_ID, jobId: "j1", phase: "execution", access: { ...NOT_ADMIN, verifiedBusiness: true }, catalog, budget, recorder: rec.recorder, commit: rec.commit, call, defaultPurpose: "t", counter: { seq: 0 } });
+  return { gateway, seen, call, store, rec, budgetReserve, recorderReserve };
 }
 const refusedOf = (res: Awaited<ReturnType<Gateway["tregCall"]>>) => ("refused" in res ? res.refused : null);
 
@@ -61,6 +64,14 @@ describe("declaredEnumViolation", () => {
     expect(declaredEnumViolation(FIBER, { people: PEOPLE, outputType: null })).toBeNull();
     expect(declaredEnumViolation(FIBER, undefined)).toBeNull();
   });
+  it("a case variant of the declared key is checked like the key (HoCR G2 r1 P2-1); the key returned is the key as sent", () => {
+    for (const key of ["OutputType", "OUTPUTTYPE", "outputtype"]) {
+      expect(declaredEnumViolation(FIBER, { people: PEOPLE, [key]: "both" }), key).toBe(key);
+      expect(declaredEnumViolation(FIBER, { people: PEOPLE, [key]: "email" }), key).toBe(key);
+      expect(declaredEnumViolation(FIBER, { people: PEOPLE, [key]: "linkedin" }), key).toBeNull();
+    }
+    expect(declaredEnumViolation(FIBER, { people: PEOPLE, outputType: "linkedin", OutputType: "both" })).toBe("OutputType");
+  });
   it("counter-case: an endpoint without a declared narrowing is never checked", () => {
     expect(declaredEnumViolation(OTHER, { outputType: "both", domain: "a.example" })).toBeNull();
     expect(declaredEnumViolation("__proto__", { outputType: "both" })).toBeNull();
@@ -68,14 +79,32 @@ describe("declaredEnumViolation", () => {
 });
 
 describe("the agent gateway (planner stages and the treg_call tool both call it)", () => {
-  it("outputType both or email: refused before any reserve or call, nothing recorded as spent", async () => {
-    for (const value of ["both", "email"]) {
+  it("outputType both, email, \"\" or a case variant (OutputType both): refused before any reserve, hold or call, nothing recorded as spent", async () => {
+    const cases: Array<Record<string, unknown>> = [{ outputType: "both" }, { outputType: "email" }, { outputType: "" }, { OutputType: "both" }, { OUTPUTTYPE: "email" }];
+    for (const extra of cases) {
       const r = rig();
-      const res = await r.gateway.tregCall({ endpoint_id: FIBER, params: { people: PEOPLE, outputType: value } });
-      expect(refusedOf(res), value).toBe("missing_params");
-      expect(r.call).not.toHaveBeenCalled();
-      expect(r.store.calls.filter((c) => c.status === "ok")).toEqual([]);
+      const res = await r.gateway.tregCall({ endpoint_id: FIBER, params: { people: PEOPLE, ...extra } });
+      const label = JSON.stringify(extra);
+      expect(refusedOf(res), label).toBe("missing_params");
+      expect(r.call, label).not.toHaveBeenCalled();
+      expect(r.budgetReserve, label).not.toHaveBeenCalled(); // HoCR G2 r1 P2-3: the job budget reserves nothing
+      expect(r.recorderReserve, label).not.toHaveBeenCalled(); // and no spend row is held
+      expect(r.rec.rows, label).toEqual([]);
+      expect(r.store.calls.filter((c) => c.status === "ok"), label).toEqual([]);
     }
+  });
+  it("counter-case: the same rig with outputType linkedin DOES reserve and call (the spies are live)", async () => {
+    const r = rig();
+    await r.gateway.tregCall({ endpoint_id: FIBER, params: { people: PEOPLE, outputType: "linkedin" } });
+    expect(r.budgetReserve).toHaveBeenCalled();
+    expect(r.recorderReserve).toHaveBeenCalled();
+    expect(r.call).toHaveBeenCalledTimes(1);
+  });
+  it("counter-case: an unrelated endpoint is untouched: an unknown case-variant key is still only stripped, the call goes out", async () => {
+    const r = rig();
+    await r.gateway.tregCall({ endpoint_id: OTHER, params: { domain: "a.example", OutputType: "both" } });
+    expect(r.call).toHaveBeenCalledTimes(1);
+    expect(r.seen[0].params).not.toHaveProperty("OutputType");
   });
   it("counter-case: linkedin, or no outputType, goes through to TREG exactly as sent", async () => {
     const r = rig();
@@ -94,6 +123,15 @@ describe("the TREG client (every path that sends a request: website, worker, fun
     const fetchSpy = vi.fn(async () => { throw new Error("a request was sent"); });
     vi.stubGlobal("fetch", fetchSpy);
     const res = await executeTregCall({ ...base, params: { people: PEOPLE, outputType: "both" } });
+    expect(res.ok).toBe(false);
+    expect(res.costMicro).toBe(0);
+    expect(res.blocked).toBe("undeclared_input_value");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+  it("a case variant (OutputType both) sends no request either, cost 0", async () => {
+    const fetchSpy = vi.fn(async () => { throw new Error("a request was sent"); });
+    vi.stubGlobal("fetch", fetchSpy);
+    const res = await executeTregCall({ ...base, params: { people: PEOPLE, OutputType: "both" } });
     expect(res.ok).toBe(false);
     expect(res.costMicro).toBe(0);
     expect(res.blocked).toBe("undeclared_input_value");
