@@ -26,7 +26,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
 import type { CallRow } from "../agent/src/types";
-import { NOT_ADMIN, USER_ID, fakeRecorder, tregResult } from "./helpers/agentHarness";
+import { NOT_ADMIN, USER_ID, fakeRecorder } from "./helpers/agentHarness";
+import { fiberJobFake } from "./helpers/fiberJob";
 import { fakeMoneyClient, withAtomicMissionApproval } from "./helpers/agentMoney";
 import { createMemoryDb } from "./helpers/memoryDb";
 
@@ -43,11 +44,13 @@ function world(phase: "planning" | "execution" = "planning", requestText = "حو
   const mission = newMission({ id: "msn_fiberpr2", user_id: USER_ID, status: phase === "planning" ? "planning" : "executing", request_text: requestText });
   store.missions.set(mission.id, mission);
   const rec = fakeRecorder({ dailyCapUsd: 100 });
-  const call = vi.fn(async (o: { params?: any }) => tregResult({ data: (o.params?.people ?? []).map((p: any) => ({ github: p.githubUsername, linkedin: `https://linkedin.com/in/${p.githubUsername}` })) }, 0.1 * (o.params?.people?.length ?? 0)));
+  // O-GH-LIST: the fiber trigger is job-only now (overlay async_config): the fake follows the job contract (trigger -> run id, free poll -> DONE rows); call.mock.calls[0] stays the trigger
+  const fiberJob = fiberJobFake();
+  const call = vi.fn(fiberJob.call);
   const gateway = createGateway({
     store, client: fakeMoneyClient().client, missionId: mission.id, userId: USER_ID, jobId: null, phase, access: NOT_ADMIN, catalog,
     budget: createJobCallBudget({ ceilingUsd: 20, spentUsd: 0 }), recorder: rec.recorder, commit: rec.commit, call: call as never,
-    defaultPurpose: mission.request_text, counter: { seq: 0 }, priorCalls: [],
+    defaultPurpose: mission.request_text, counter: { seq: 0 }, priorCalls: [], jobClock: fiberJob.clock,
   });
   const state = newRunState();
   const ctx: ToolContext = { phase, mission, plan: null, store, gateway, catalog, access: NOT_ADMIN, state };
@@ -108,8 +111,8 @@ describe("MP1: the planning sample of a 300-person list sends 3 and keeps 300", 
     const w = world();
     const out = await w.tregCall.handler({ endpoint_id: FIBER, params: listParams(300), why: "sample the list" });
     expect(out.ok).toBe(true);
-    expect(w.call).toHaveBeenCalledTimes(1);
-    expect(w.call.mock.calls[0][0].params.people).toEqual(people(3));
+    expect(w.call.mock.calls.filter((c) => c[0].endpointId === FIBER)).toHaveLength(1); // O-GH-LIST: one trigger send; the free poll is not a send of the list
+    expect(w.call.mock.calls[0][0].params?.people).toEqual(people(3));
     const callId = String(out.call_id);
     expect(w.state.listTotals?.get(callId)).toEqual({ param: "people", total: 300, endpoint_id: FIBER, file: `lists/${callId}.json` });
     expect(JSON.parse((await w.store.getFile(w.mission.id, `lists/${callId}.json`))!)).toEqual(people(300));
@@ -120,14 +123,14 @@ describe("MP1: the planning sample of a 300-person list sends 3 and keeps 300", 
   it("CC2: execution is never trimmed (the run sends the whole list it was given)", async () => {
     const w = world("execution");
     await w.tregCall.handler({ endpoint_id: FIBER, params: listParams(8), why: "run" });
-    expect(w.call.mock.calls[0]?.[0].params.people).toEqual(people(8));
+    expect(w.call.mock.calls[0]?.[0].params?.people).toEqual(people(8));
     expect(w.state.listTotals).toBeUndefined();
   });
 
   it("CC1 (tool): a planning list of 3 or fewer is sent whole and keeps no list file", async () => {
     const w = world();
     const out = await w.tregCall.handler({ endpoint_id: FIBER, params: listParams(2), why: "small" });
-    expect(w.call.mock.calls[0][0].params.people).toEqual(people(2));
+    expect(w.call.mock.calls[0][0].params?.people).toEqual(people(2));
     expect(w.state.listTotals).toBeUndefined();
     expect(out).not.toHaveProperty("list_note");
   });
@@ -283,9 +286,10 @@ describe("O-NOPLAN-PR2-FIX1 (HoCR G2 r1 P2-1, P2-2, P2-4, P2-5)", () => {
     const handler = (n: string) => tools.find((t) => t.name === n)!.handler;
     const sampled = await handler("treg_call")({ endpoint_id: FIBER, params: listParams(30), why: "sample the list" });
     expect(sampled.ok).toBe(true);
-    expect(h.call.mock.calls[0][0].params.people).toEqual(people(3));
+    expect(h.call.mock.calls[0][0].params?.people).toEqual(people(3));
     const callId = String(sampled.call_id);
-    const mapped: any = await handler("run_code")({ code: `return inputs.${callId}.data.map(r => ({ id: r.github, linkedin: r.linkedin, email: r.github + "@example.com" }))`, files: [callId] });
+    // O-GH-LIST: a finished job's file is its rows array (the job result path output.data), not {data}
+    const mapped: any = await handler("run_code")({ code: `return inputs.${callId}.map(r => ({ id: r.github, linkedin: r.linkedin, email: r.github + "@example.com" }))`, files: [callId] });
     expect(mapped.ok, JSON.stringify(mapped)).toBe(true);
     const proposed: any = await handler("propose_plan")({ summary_ar: "حسابات لينكدإن لقائمة جيت هب.", stages: [{ key: "people", title_ar: "حسابات لينكدإن", endpoint_id: FIBER, expected_rows: 3, parent_key: null, deliver: true, columns: [{ key: "linkedin", title_ar: "لينكدإن" }, { key: "email", title_ar: "البريد", kind: "work_email" }], measured_by: [callId], yield_from: mapped.output_id, sample_rows: [{ id: "u0", linkedin: "https://linkedin.com/in/u0" }] }] });
     expect(proposed.ok, JSON.stringify(proposed)).toBe(true);

@@ -65,7 +65,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1016, coreServices: 39 });
     expect(buildLiveServicesCatalog(catalog).counts).toEqual({ sectors: 10, platforms: 99, services: 1012, coreServices: 39 }); // the catalog rows alone; the 4 page parsers come on top
     const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
-    expect(privateLive.length).toBe(34);
+    expect(privateLive.length).toBe(33); // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): 34 -> 33, the GitHub job's poll is no longer a live service; its row stays shown through the trigger
     expect(privateLive.filter((e) => policy.endpoints[e.id] === "sensitive").length).toBe(26);
     expect(new Set(privateLive.map((e) => keyOf(e)))).toEqual(new Set(NEW_SERVICES));
   });

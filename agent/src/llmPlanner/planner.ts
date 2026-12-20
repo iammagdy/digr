@@ -4046,6 +4046,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
 
     let planned: number;
     let perParent: number | undefined;
+    // O-FIBER-NOPLAN PR-2 / O-NOPLAN-ROUTE r2: the customer list a ROOT step reads (null for a child); set in the root branch before its count lines
+    let listIn: ReturnType<typeof listInputOf> = null;
     if (s.parent) {
       if (isTotalOnlyChild) {
         perParent = undefined;
@@ -4057,6 +4059,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       else if (!s.count.per_parent && !s.count.total && perParent !== undefined) assumptions.push(`لم تحدد عدد ${stageUnitAr} لكل عنصر، فاخترنا ${toArabicDigits(perParent)}؛ يمكنك تعديله قبل الموافقة.`);
     } else {
       const total = s.count?.total ?? null;
+      // O-NOPLAN-ROUTE r2 (B-B, G1 P2-5): a root step that reads the customer's list (any length) is planned at that list, so it never gets the «not given» count line
+      listIn = listInputOf(b.option.endpoint, b.option.params);
       if (total !== null) {
         planned = (b.timelineExhausted && b.timelineAcceptedCount !== undefined) ? b.timelineAcceptedCount : total;
       } else if (b.timelineAcceptedCount !== undefined) {
@@ -4065,20 +4069,21 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
         const honestRemaining = (!b.timelineExhausted && b.hasMore && onTopicPerPage > 0) ? onTopicPerPage : 0;
         const reachable = Math.max(1, Math.min(b.timelineAcceptedCount + honestRemaining, DEFAULT_COUNT));
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
-        assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
+        if (!listIn) assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       } else {
         const sampleCount = b.sampleRows.length;
         const reachable = b.hasMore ? Math.max(1, Math.min(b.rowsPerPage * 2, 20)) : Math.max(1, sampleCount);
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
-        assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
+        if (!listIn) assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       }
     }
     planned = Math.max(1, Math.min(MAX_STEP_ITEMS, Math.floor(planned)));
     // O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P2-3): a root step that reads the CUSTOMER'S LIST (a per-record source with one required list input) is planned at that list (at most the asked count and the
     // delivered-rows cap): the probe sent only its first items, the recipe below keeps them all
-    const listIn = !s.parent ? listInputOf(b.option.endpoint, b.option.params) : null;
     const listInput = listIn && listIn.total > PLANNING_LIST_SAMPLE_ITEMS ? { param: listIn.param, total: listPlannedRows(listIn.total), items: listIn.items.slice(0, listPlannedRows(listIn.total)), ...(listIn.total > listPlannedRows(listIn.total) ? { given: listIn.total } : {}) } : undefined;
     if (listInput) planned = typeof s.count?.total === "number" ? Math.max(1, Math.min(s.count.total, listInput.total)) : listInput.total;
+    // O-NOPLAN-ROUTE r2 (MP-N4): a pasted list of 1-3 items is planned at its own size, as a longer one already is
+    if (listIn && !listInput && typeof s.count?.total !== "number") planned = Math.max(1, listPlannedRows(listIn.total));
     // DT-20261208-crawl4ai-fix P0-4: a job-only source reads at most its one-shot size in one call (no next page): the plan promises that many, and the count the customer asked is kept and said before approval
     const oneShot = oneShotSizeOfEndpoint(b.option.endpoint);
     const requestedRows = oneShot !== null && planned > oneShot ? planned : undefined;

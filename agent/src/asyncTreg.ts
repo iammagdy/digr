@@ -74,7 +74,8 @@ export async function callTregWithAsync(
   const res = await callFn(endpointId, params);
   if (res.ok) {
     cb.recordSuccess(endpointId);
-  } else {
+  } else if ((res as { resumable?: unknown }).resumable !== true) {
+    // O-GH-LIST P0-2: a resumable job timeout is not a source fault (the job runs on and is read by the next call); it records neither success nor failure
     const status = (res as any).http_status;
     if (typeof status === "number" && (status === 400 || (status >= 500 && status < 600))) {
       cb.recordFailure(endpointId, status);

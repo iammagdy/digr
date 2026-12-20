@@ -17535,7 +17535,45 @@
         "kind": "person_profile_url",
         "platform": "linkedin"
       }
-    ]
+    ],
+    "async_config": {
+      "job_only": true,
+      "id_from": "output.githubAgentRunId",
+      "poll": {
+        "endpoint": "fiber-ai.people.github.to_linkedin.poll",
+        "param": {
+          "in": "body",
+          "name": "githubAgentRunId"
+        }
+      },
+      "status": {
+        "path": "output.status",
+        "progress": [
+          "NOT_STARTED",
+          "STARTED"
+        ],
+        "success": [
+          "DONE"
+        ],
+        "failure": [
+          "FAILED"
+        ]
+      },
+      "result": {
+        "path": "output.data"
+      },
+      "page": {
+        "cursor_param": "cursor",
+        "cursor_from": "output.nextCursor",
+        "has_more_from": "output.hasMore",
+        "size_param": "pageSize",
+        "size": 100
+      },
+      "charge_at_submit": true,
+      "interval": 5,
+      "max_age": 180,
+      "max_total": 1800
+    }
   },
   "limadata.people.identity.from-email": {
     "item_noun_ar": {
