@@ -2809,6 +2809,18 @@ async function resumeExecutionDelivery(deps: RunnerDeps, mission: MissionRecord,
   return true;
 }
 
+/**
+ * NP-16 / P2-5 (#908 G2): the ADMIN-ONLY flag of a delivery whose charge was lowered names the real reason. Rows our own checks did not confirm (NP-14: company identity, or «صانع قرار: لا») are not
+ * «people without an e-mail or phone»; a delivery with both says both. With no unconfirmed row the text is exactly today's. The counts (adm_unbilled, adm_unconfirmed) are unchanged. Never shown to the customer («علامة داخلية» prefix).
+ */
+export function unbilledAdminFlagAr(total: number, unconfirmed: number): string {
+  const u = Math.min(Math.max(0, total), Math.max(0, unconfirmed));
+  const UNCONFIRMED_AR = "عناصر لم تؤكدها فحوصنا (هوية الشركة أو صفة صانع القرار)";
+  if (u === 0) return "علامة داخلية للمشرف: أشخاص بلا إيميل أو تليفون لم يُحتسبوا.";
+  if (total > u) return `علامة داخلية للمشرف: ${UNCONFIRMED_AR} وأشخاص بلا إيميل أو تليفون لم يُحتسبوا.`;
+  return `علامة داخلية للمشرف: ${UNCONFIRMED_AR} لم تُحتسب.`;
+}
+
 async function settleExecution(deps: RunnerDeps, mission: MissionRecord, plan: PricedPlan, reserve: number, a: ExecutionEnd): Promise<void> {
   const { store } = deps;
   const built: { context?: Awaited<ReturnType<typeof prepareExecutionDelivery>> } = {};
@@ -2852,7 +2864,7 @@ async function settleExecution(deps: RunnerDeps, mission: MissionRecord, plan: P
     if (unconfirmedRows > 0) flags.push("unconfirmed_rows_unbilled");
     if (unbilled.total > unconfirmedRows) flags.push("people_without_contact_unbilled");
     for (const line of unbilledLinesAr(unbilled)) await store.addEvent(mission.id, { kind: "result", message_ar: line });
-    await store.addEvent(mission.id, { kind: "call", message_ar: "علامة داخلية للمشرف: أشخاص بلا إيميل أو تليفون لم يُحتسبوا.", counts: { adm_flag: 1, adm_unbilled: unbilled.total, ...(unconfirmedRows > 0 ? { adm_unconfirmed: unconfirmedRows } : {}) } });
+    await store.addEvent(mission.id, { kind: "call", message_ar: unbilledAdminFlagAr(unbilled.total, unconfirmedRows), counts: { adm_flag: 1, adm_unbilled: unbilled.total, ...(unconfirmedRows > 0 ? { adm_unconfirmed: unconfirmedRows } : {}) } });
   }
   if (approvedPlan.capability_selection) {
     const line = objectiveOutcomesLineAr(approvedPlan, fileByStage);

@@ -9,6 +9,7 @@ import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { B2B_CARDS } from "../src/lib/agentMission/stage3/b2bCards";
 import { planStageWeights, weightedSettlementCharge } from "../src/lib/agentMission/stageWeights";
 import { unconfirmedLineAr } from "../src/lib/agentMission/billableRows";
+import { unbilledAdminFlagAr } from "../agent/src/runMission";
 
 beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
 
@@ -55,6 +56,10 @@ describe("flag «on»: the companies plan is made by code", () => {
     expect(m.charged_points).toBe(np14Charge(r));
     expect(m.charged_points).toBeLessThan(Math.ceil(Math.round(15 * r.plannedPlan.price.unitPricePoints * 1e6) / 1e6 - 1e-9));
     expect(r.store.events.map((e) => e.message_ar)).toContain(unconfirmedLineAr(1));
+    // NP-16 / P2-5: the admin flag names our checks, not «people without an e-mail or phone»
+    const flag = r.store.events.find((e) => e.kind === "call" && (e.counts as Record<string, number> | undefined)?.adm_unbilled !== undefined);
+    expect(flag?.message_ar).toBe(unbilledAdminFlagAr(Number((flag?.counts as Record<string, number>).adm_unbilled), 1));
+    expect(flag?.message_ar).toContain("لم تؤكدها فحوصنا");
     const wb = await readWorkbook(r);
     const text = JSON.stringify(wb.worksheets.map((ws) => ws.getSheetValues()));
     expect(text).toContain("+20225740001");

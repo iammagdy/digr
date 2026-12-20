@@ -23,11 +23,22 @@ interface RoleDef {
   words: string[];
   /** Phrases (several words) that name the role. */
   phrases?: string[];
+  /**
+   * NP-16 (DT-20261220-np16-title-tier): titles that name the role only when they are WHOLE: one `core` (every word of one alternative) plus nothing but `modifiers` («Partner», «Managing Partner», «شريك إداري»,
+   * «Board Member», «عضو مجلس الإدارة»). In a longer title the same words name something else («HR Business Partner», «Channel Partner», «Advisory Board Member», «عضو مجلس استشاري»), so one other word keeps
+   * today's verdict. Words are compared after normalisation and without «ال».
+   */
+  wholeTitles?: ReadonlyArray<{ core: string[][]; modifiers: string[] }>;
 }
 
 const ROLES: ReadonlyArray<RoleDef> = [
   // the DECISION MAKERS («صناع القرار») are this role: the owner, the founders, the chairman, the chiefs, the general manager, the directors, the managers and the heads
-  { key: "manager", nounStems: ["مدير", "مدرا", "مسؤول", "مسئول", "رئيس", "قيادي", "صناع", "صانع", "manager", "director", "decision"], pluralAr: "مديرون", pluralAccAr: "مديرين", singularAr: "مدير", words: ["manager", "managers", "director", "directors", "head", "chief", "ceo", "coo", "cfo", "cto", "cmo", "cio", "president", "vp", "gm", "owner", "owners", "founder", "founders", "cofounder", "co-founder", "chairman", "chairwoman", "مدير", "مديرة", "مديرين", "رئيس", "رئيسة", "مسؤول", "مسئول", "مدير عام", "مالك", "مالكة", "صاحب", "صاحبة", "مؤسس", "مؤسسة"], phrases: ["vice president", "general manager", "managing director", "team lead", "head of", "chief executive", "chief operating", "chief financial"] },
+  { key: "manager", nounStems: ["مدير", "مدرا", "مسؤول", "مسئول", "رئيس", "قيادي", "صناع", "صانع", "manager", "director", "decision"], pluralAr: "مديرون", pluralAccAr: "مديرين", singularAr: "مدير", words: ["manager", "managers", "director", "directors", "head", "chief", "ceo", "coo", "cfo", "cto", "cmo", "cio", "president", "vp", "gm", "owner", "owners", "founder", "founders", "cofounder", "co-founder", "chairman", "chairwoman", "مدير", "مديرة", "مديرين", "رئيس", "رئيسة", "مسؤول", "مسئول", "مدير عام", "مالك", "مالكة", "صاحب", "صاحبة", "مؤسس", "مؤسسة"], phrases: ["vice president", "general manager", "managing director", "team lead", "head of", "chief executive", "chief operating", "chief financial"], wholeTitles: [
+    // an owner-partner of the firm
+    { core: [["partner"], ["partners"], ["co-partner"], ["شريك"], ["شريكة"], ["شركاء"]], modifiers: ["managing", "senior", "founding", "co", "equity", "general", "executive", "name", "and", "إداري", "إدارية", "أول", "تنفيذي", "عام", "منتدب"] },
+    // a member of the company's own board (not an advisory board)
+    { core: [["board", "member"], ["عضو", "مجلس"], ["عضوة", "مجلس"], ["عضو", "بمجلس"], ["عضوة", "بمجلس"]], modifiers: ["of", "the", "directors", "independent", "non", "non-executive", "executive", "إدارة", "في", "مستقل", "مستقلة", "تنفيذي", "تنفيذية", "غير"] },
+  ] },
   { key: "engineer", nounStems: ["مهندس", "engineer"], pluralAr: "مهندسون", pluralAccAr: "مهندسين", singularAr: "مهندس", words: ["engineer", "engineers", "engineering", "مهندس", "مهندسة", "مهندسين"] },
   { key: "sales", nounStems: ["مبيع", "مندوب", "sales"], pluralAr: "مسؤولو مبيعات", pluralAccAr: "مسؤولي مبيعات", singularAr: "مسؤول مبيعات", words: ["sales", "salesman", "salesperson", "مبيعات", "مندوب", "business development"] },
   { key: "hr", nounStems: ["موارد", "hr"], pluralAr: "مسؤولو موارد بشرية", pluralAccAr: "مسؤولي موارد بشرية", singularAr: "مسؤول موارد بشرية", words: ["hr", "recruiter", "recruitment", "talent", "موارد", "توظيف"], phrases: ["human resources"] },
@@ -58,6 +69,12 @@ export function titleRoleVerdict(title: unknown, role: RoleKey): TitleVerdict {
   if (def.phrases?.some((p) => norm.includes(normalizeText(p)))) return "match";
   // a word is compared as written and without the Arabic definite article («المدير» is «مدير»)
   if (words.some((w) => def.words.some((d) => normalizeText(d) === w || normalizeText(d) === w.replace(/^ال(?=.{2,})/, "")))) return "match";
+  // a lone dash between parts («Partner - Managing», «عضو مجلس الإدارة - مستقل») is a separator, not a word; a joined word («Managing-Partner») is not split (it keeps today's verdict)
+  const bare = words.filter((w) => !/^-+$/.test(w)).map((w) => w.replace(/^ال(?=.{2,})/, ""));
+  for (const whole of def.wholeTitles ?? []) {
+    const allowed = new Set([...whole.core.flat(), ...whole.modifiers].map(normalizeText));
+    if (whole.core.some((alt) => alt.every((c) => bare.includes(normalizeText(c)))) && bare.every((w) => allowed.has(w))) return "match";
+  }
   if (GENERIC_TITLES.has(norm) || words.every((w) => GENERIC_TITLES.has(w))) return "unclear";
   return "other";
 }

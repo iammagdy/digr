@@ -75,6 +75,8 @@ describe("D-0117 end to end: the whole file is delivered, only the rows with a r
     expect(at).toBeGreaterThanOrEqual(0);
     expect(at).toBeLessThan(results.length - 1);
     expect(r.store.events.some((e) => e.kind === "call" && e.counts?.adm_unbilled === 5)).toBe(true);
+    // NP-16 / P2-5: with no unconfirmed row the admin flag is exactly today's text
+    expect(r.store.events.find((e) => e.kind === "call" && e.counts?.adm_unbilled === 5)?.message_ar).toBe("علامة داخلية للمشرف: أشخاص بلا إيميل أو تليفون لم يُحتسبوا.");
     // the admin-only note (never shown to the customer) names the reduction; no settlement problem is recorded
     expect(String(m.error ?? "")).toContain("people_without_contact_unbilled");
     expect(String(m.error ?? "")).not.toMatch(/settlement|differs/);
