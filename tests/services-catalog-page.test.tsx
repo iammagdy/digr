@@ -49,7 +49,7 @@ const GENERATED_PEOPLE_IDS =
 const LIVE_PEOPLE_IDS =
   "3f537f4 d5b642c b303663 4a4bdc6 72b7386 930fe28 ea02e17 aa873cc 595c730 59458ea c256e3e 4d85f7f bb5ca28 ff15c9f 9ba4300 0fef816 9dc4c6f 54dd86c 93fc9e0 2cfabd1 9cac017 0e17580 656c1df c7fc5b3 e22ec9a b6f43c2 81fe590 72ee2e5 1d68409 1cd0195 e8b0702 c74e14d 311ac20 005cb61 8da529b 195f02f 0a04028";
 /** The generated module after the regeneration (the Facebook pages of #753 included). */
-const GENERATED_SERVICE_COUNT = 962;
+const GENERATED_SERVICE_COUNT = 959;
 const LIVE_SERVICE_COUNT = 1016;
 
 /** Provider, endpoint and model-vendor words that must never reach a customer (Latin and Arabic spellings). */

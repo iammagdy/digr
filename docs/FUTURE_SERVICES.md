@@ -9,9 +9,9 @@ The status of every service comes from ONE constant: `PROVEN_REGISTRY_SLUGS` in 
 | status | services |
 |---|---|
 | متاح الآن | 6 |
-| قريبًا | 956 |
+| قريبًا | 953 |
 | of which have a code executor that was NOT proven live | 11 |
-| total shown | 962 |
+| total shown | 959 |
 
 «متاح الآن» today (registry slugs: `icypeas-companies-search`, `social-x-posts`, `social-facebook-keyword-comments`, `social-facebook-posts`, `social-facebook-comments`, `social-tiktok-comments`):
 
@@ -73,7 +73,7 @@ Before any service is flipped, measure per service (all UNKNOWN today unless sta
 
 ## «قريبًا» services by sector and platform
 
-Total: 956. «executor» = a code executor exists in the registry (not proven live).
+Total: 953. «executor» = a code executor exists in the registry (not proven live).
 
 ### محركات البحث وتحليل المواقع (106)
 
@@ -216,7 +216,7 @@ Total: 956. «executor» = a code executor exists in the registry (not proven li
 
 - Get organic search results [read] kind: keyword-search
 
-### التواصل الاجتماعي وصناع المحتوى (459)
+### التواصل الاجتماعي وصناع المحتوى (456)
 
 #### دوين (douyin) - 47
 
@@ -434,7 +434,7 @@ Total: 956. «executor» = a code executor exists in the registry (not proven li
 - Get a member's profile [read] kind: lookup-one - executor
 - List posts a member reacted to [read] kind: children-of-known
 
-#### فيسبوك (facebook) - 18
+#### فيسبوك (facebook) - 15
 
 - List a comment's replies [read] kind: children-of-known
 - Get event details [read] kind: lookup-one
@@ -444,9 +444,6 @@ Total: 956. «executor» = a code executor exists in the registry (not proven li
 - Get a marketplace listing [read] kind: lookup-one
 - Search marketplace locations [read] kind: keyword-search
 - Search marketplace listings [read] kind: lookup-one
-- List a Page's events [read] kind: children-of-known
-- List Page photos [read] kind: children-of-known
-- List Page reels [read] kind: children-of-known
 - Get post details [read] kind: children-of-known
 - List a post's likes [read] kind: children-of-known
 - Get post reaction breakdown [read] kind: children-of-known
