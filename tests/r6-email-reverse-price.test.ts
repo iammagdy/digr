@@ -133,6 +133,7 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id))
       .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, noHold(withoutRev7(e.id, e.cost)), e.inputs]));
     expect(rows).toHaveLength(3269);
-    expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("eb322f058e92f6ff7d788fa173e2956abeaf6e83f5a4b324d9a13de5903aa81e");
+    // DT-20261220-fiber-both-price: fiber-ai.people.github.to_linkedin.trigger's inputs carry the declared outputType enum ["linkedin"] + its note (no cost changed); that row alone moves this hash (with it put back: eb322f05…, main's value)
+    expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("cef5cb675608c1b462104189e46e7516c65e2290826284e4c48f224143b774ad");
   });
 });

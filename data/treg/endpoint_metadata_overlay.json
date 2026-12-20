@@ -17521,6 +17521,14 @@
       "plural": "عناصر",
       "tamyiz": "عنصرًا",
       "feminine": false
+    },
+    "input_overrides": {
+      "outputType": {
+        "enum": [
+          "linkedin"
+        ],
+        "note": "linkedin only (the default). 'email' and 'both' are not sold on this endpoint: TREG bills them at a different per-person price than the one this endpoint is priced at (both = 8 credits, linkedin = 5)."
+      }
     }
   },
   "limadata.people.identity.from-email": {
