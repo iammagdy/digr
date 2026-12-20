@@ -100,10 +100,10 @@ describe("an exception in a run never leaves a mission leased", () => {
   it("a run that returns without leaving the mission in any state is treated the same way (a lost write cannot leave a lease nobody works on)", async () => {
     const t = setup();
     t.store.missions.set("msn_x2", newMission({ id: "msn_x2", user_id: USER_ID, request_text: "طلب", status: "planning", worker_id: "w1", lease_until: new Date(Date.now() + 60_000).toISOString() }));
-    // the first write that tries to end the mission (status «failed») is lost
+    // the first write that tries to end the mission is lost. INTENDED change (STEPS-PR1 Step 4, MP5): a silent end with no sent call now ends «unserved» (no_plan_silent), so that is the end write the guard must survive losing
     const realUpdate = t.store.updateMission.bind(t.store);
     let dropped = false;
-    t.store.updateMission = async (id, patch) => { if (!dropped && patch.status === "failed") { dropped = true; return; } await realUpdate(id, patch); };
+    t.store.updateMission = async (id, patch) => { if (!dropped && patch.status === "unserved") { dropped = true; return; } await realUpdate(id, patch); };
     await runMissionSafely(t.deps(), t.store.missions.get("msn_x2")!);
     expect(dropped).toBe(true);
     expect(t.store.missions.get("msn_x2")!.status).toBe("queued");

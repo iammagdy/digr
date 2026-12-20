@@ -47,7 +47,12 @@ export function sourcesAvailableOf(discovery: { stages: ReadonlyArray<{ eligible
 }
 
 export function classifyNoCardEnd(input: NoCardEndInput): { cls: RefusalClass; reason: string } {
-  if (input.endedWithoutAnswer) return { cls: "internal", reason: `no_plan(${(input.stop ?? "unknown").slice(0, 40)})` };
+  if (input.endedWithoutAnswer) {
+    // O-FIBER-NOPLAN P4: a plain end (no limit reached) with NO sent planning call: the sources did not give what was asked; never «a limit on our side»
+    const stop = input.stop ?? "unknown";
+    if (stop === "end" && !input.calls.some((c) => (c.phase ?? "planning") === "planning")) return { cls: "unsupported", reason: "no_plan_silent" };
+    return { cls: "internal", reason: `no_plan(${stop.slice(0, 40)})` };
+  }
   const planning = input.calls.filter((c) => (c.phase ?? "planning") === "planning");
   const limit = planning.find((c) => c.status === "refused" && OWN_LIMIT.test(String(c.refused_reason ?? "")));
   if (limit) return { cls: "internal", reason: `planning_${String(limit.refused_reason).split(":")[0]}` };
@@ -69,6 +74,8 @@ export function classifyNoCardEnd(input: NoCardEndInput): { cls: RefusalClass; r
 }
 
 export const UNSUPPORTED_AR = "مصادرنا لا تخدم هذا الطلب بالدقة المطلوبة الآن، فلم نجهّز له خطة ولم يُخصم منك شيء. يمكنك تعديل الطلب أو تجربة صيغة أخرى له.";
+/** O-FIBER-NOPLAN P4 (COPY.md d751ab85): a silent end with no sent source call. */
+export const NO_PLAN_SILENT_AR = "لم نتمكن من تجهيز خطة لهذا الطلب، لأن المصادر المتاحة لا تقدّم البيانات التي طلبتها. لم يُخصم منك شيء. عدّل الطلب: قلّل العدد أو اكتب البيانات التي تريدها بدقّة.";
 export const INTERNAL_PLANNING_AR = "تعذّر تجهيز خطة لطلبك بسبب حد من جانبنا، وليس لأن المصدر خالٍ من النتائج. أبلغنا فريقنا ليراجعه، ولم يُخصم منك شيء. جرّب الطلب مرة أخرى بعد قليل.";
 export const EMPTY_SOURCE_AR = "بحثنا في المصادر المتاحة فلم نجد ما يطابق طلبك، ولم يُخصم منك شيء.";
 
@@ -80,7 +87,7 @@ export const PEOPLE_UNAVAILABLE_AR = "تعذّر الوصول إلى مصدر ب
 /** DT-20261119-11 D6: every source the planning tried failed (a provider that answered an error, a price the approved planning money did not cover): a plain source failure, never «a limit on our side» and never a name, a number or a cause. The typed reason (`sources_failed`) stays for the admin only. */
 export const SOURCES_FAILED_AR = "تعذّر الوصول إلى المصادر المناسبة لطلبك الآن، وليس لأن النتائج غير موجودة. لم نجهّز خطة ولم يُخصم منك شيء. جرّب الطلب مرة أخرى بعد قليل.";
 /** The sentence of a no-card end: the people sentence when the reason is about the people sources, the source-failure sentence when every source failed, else the class's own. */
-export const noCardSentenceAr = (v: { cls: RefusalClass; reason: string }): string => (v.cls === "internal" && /^people_sources_/.test(v.reason) ? PEOPLE_UNAVAILABLE_AR : v.cls === "internal" && v.reason === "sources_failed" ? SOURCES_FAILED_AR : refusalSentenceAr(v.cls as Exclude<RefusalClass, "needs_detail">));
+export const noCardSentenceAr = (v: { cls: RefusalClass; reason: string }): string => (v.reason === "no_plan_silent" ? NO_PLAN_SILENT_AR : v.cls === "internal" && /^people_sources_/.test(v.reason) ? PEOPLE_UNAVAILABLE_AR : v.cls === "internal" && v.reason === "sources_failed" ? SOURCES_FAILED_AR : refusalSentenceAr(v.cls as Exclude<RefusalClass, "needs_detail">));
 
 /**
  * DT-20261128-treg-company-tools PR-5 CUSTOMER COPY (D-0306, D-0307, D-0308), keyed by the DESIGNER's copy ids (handoff customer-copy-v2.md / copy-v2.json). Code builds every customer string of the

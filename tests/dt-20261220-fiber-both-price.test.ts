@@ -41,6 +41,7 @@ describe("the data: outputType is narrowed to the value the price covers", () =>
     const input = e.inputs.find((i) => i.name === "outputType")!;
     expect(input.enum).toEqual(["linkedin"]);
     expect(input.note).toMatch(/linkedin only/);
+    expect(input.note).toMatch(/Email is not returned/);
     expect(e.cost).toMatchObject({ unit: "record", usd: 0.1 });
     expect(DECLARED_INPUT_ENUMS[FIBER]).toEqual({ outputType: ["linkedin"] });
   });

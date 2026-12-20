@@ -322,7 +322,8 @@ it("blocks ordinary, web, and tagged sends when a restarted phase cannot prove i
     ...common, driver, providerKey: async () => "synthetic-key", fetchFn: webFetch,
     resolveAccess: async () => NOT_ADMIN, models: { planning: "fake-model", execution: "fake-model" },
   }, mission);
-  expect(driver.results.map(({ result }) => result.ok)).toEqual([false, false]);
+  // INTENDED change (STEPS-PR1 Step 2, MP5): both attempts are refused before any send, so the silent end gets its ONE NO_CALLS run, where the fake driver replays both: four refusals, still no send
+  expect(driver.results.map(({ result }) => result.ok)).toEqual([false, false, false, false]);
   expect(fetch).not.toHaveBeenCalled();
   expect(webFetch).not.toHaveBeenCalled();
 });

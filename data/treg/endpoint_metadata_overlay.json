@@ -17527,9 +17527,15 @@
         "enum": [
           "linkedin"
         ],
-        "note": "linkedin only (the default). 'email' and 'both' are not sold on this endpoint: TREG bills them at a different per-person price than the one this endpoint is priced at (both = 8 credits, linkedin = 5)."
+        "note": "linkedin only. Email is not returned by this route."
       }
-    }
+    },
+    "output_links": [
+      {
+        "kind": "person_profile_url",
+        "platform": "linkedin"
+      }
+    ]
   },
   "limadata.people.identity.from-email": {
     "item_noun_ar": {

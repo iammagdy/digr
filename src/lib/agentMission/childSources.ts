@@ -1,4 +1,4 @@
-import type { CatalogEndpoint, TregCatalog } from "../treg/catalog";
+import { isSellable, type CatalogEndpoint, type TregCatalog } from "../treg/catalog";
 import { normalizeText } from "./relevance";
 import { rankEndpoints, type RankedSource } from "./sourceRanking";
 
@@ -182,4 +182,29 @@ export const isPeopleNoun = (noun: string): boolean => {
  */
 export function childStepSourcesFor(noun: string, catalog: TregCatalog, isAllowed: (id: string) => boolean, now = Date.now()): PeopleSource[] {
   return isPeopleNoun(noun) ? peopleSourcesForCompanies(catalog, isAllowed, now) : [];
+}
+
+
+/** O-FIBER-NOPLAN P3: capabilities that take what this endpoint gives (a person's profile link) as their required input. */
+export function nextCapabilitiesFor(endpoint: CatalogEndpoint, catalog: TregCatalog, isAllowed: (id: string) => boolean): Array<{ capability: string; endpoint_ids: string[]; gives_work_email: boolean }> {
+  if (!(endpoint.output_links ?? []).some((l) => l.kind === "person_profile_url")) return [];
+  const groups = new Map<string, { capability: string; endpoint_ids: string[]; gives_work_email: boolean }>();
+  for (const e of catalog.endpoints) {
+    if (!e.capability) continue;
+    if (!isAllowed(e.id)) continue;
+    if (!isSellable(e.id, catalog)) continue;
+    if (!e.inputs.some((i) => i.required && /^(person_)?linkedin_url$|^profile_?url$/i.test(i.name))) continue;
+    const segments = e.capability.split(".");
+    if (segments.includes("personal")) continue; // a personal route is never offered as a next step
+    const givesWorkEmail = segments.includes("email") && !segments.includes("personal");
+    const group = groups.get(e.capability);
+    if (!group) {
+      groups.set(e.capability, { capability: e.capability, endpoint_ids: [e.id], gives_work_email: givesWorkEmail });
+    } else {
+      group.endpoint_ids.push(e.id);
+    }
+  }
+  return [...groups.values()]
+    .map((g) => ({ ...g, endpoint_ids: g.endpoint_ids.slice(0, 5) }))
+    .sort((a, b) => a.capability.localeCompare(b.capability));
 }
