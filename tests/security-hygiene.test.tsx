@@ -44,11 +44,15 @@ describe("14. no provider name in page markup", () => {
 describe("14. Content-Security-Policy (report-only first)", () => {
   it("is sent as report-only on every path, never as an enforcing header", async () => {
     const config = (await import("../next.config.mjs")).default as any;
+    expect(config.poweredByHeader).toBe(false);
     const rules = await config.headers();
     const all = rules.find((r: any) => r.source === "/:path*").headers as Array<{ key: string; value: string }>;
     const csp = all.find((h) => h.key === "Content-Security-Policy-Report-Only");
     expect(csp?.value).toBe(CONTENT_SECURITY_POLICY_REPORT_ONLY);
     expect(all.some((h) => h.key === "Content-Security-Policy")).toBe(false);
+    const hsts = all.filter((h) => h.key === "Strict-Transport-Security");
+    expect(hsts).toHaveLength(1);
+    expect(hsts[0].value).toBe("max-age=31536000");
   });
 
   it("is restrictive where it can be: same-origin by default, no plugins, no foreign framing, own Supabase only", () => {
