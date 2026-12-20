@@ -24,6 +24,7 @@ import { toArabicDigits } from "../arabicDigits";
 import { isPeopleNoun } from "./childSources";
 import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, countedQuantities, ownTitleWords, perParentAskFor, perParentAskOf, perParentQuantities, perSourceQuantities, requestedStageIndexes, sameNounStem, unservedPerParentAsks } from "./quantity";
 import { itemNounOf } from "./itemNoun";
+import { listCapLinesAr } from "./listInputs";
 import { revisionChangesLatestFirst } from "./revisionText";
 import { isTextItemStage, textKeyOf } from "./contract";
 import { repliesLinesAr } from "./repliesCard";
@@ -93,7 +94,7 @@ export interface EngineSpec {
   /** A stage whose customer named SEVERAL sources (channels, pages, accounts) read by one measuring call each: the first-page inputs that gave each named source (or several of them, when one call showed them all), the engine reads them in turn, each named source up to its own share (namedSources.ts). Absent: one query serves the stage. */
   sources?: Array<{ names: string[]; params: Record<string, unknown> }>;
   /** O-FIBER-NOPLAN PR-2: the recipe reads a customer list of `total` items through `param`; a count edit cuts it in every runnable copy (listInputs.ts cutListCopies). */
-  list_input?: { param: string; total: number; /** the whole list (at most the delivered-rows cap): a count edit re-cuts every copy from it, up or down */ items?: unknown[] };
+  list_input?: { param: string; total: number; /** the whole list (at most the delivered-rows cap): a count edit re-cuts every copy from it, up or down */ items?: unknown[]; /** O-NOPLAN-PR2-FIX1 (HoCR G2 P2-5): the items the customer gave, only when above the delivered-rows cap (the card says the rest do not run) */ given?: number };
   /** The endpoint lists the items of ONE source named by its own input (a channel's videos): an item that names no author belongs to the source that was asked for. */
   source_listing?: boolean;
   /** WHO WROTE THE REQUEST of this recipe (S1 item 1.6): `code` when the inputs were built by code from the tool's own fields and every input was checked against the endpoint; absent or `model` when the model's measured inputs were frozen as they were. Raw delivery runs only for `code` (redesignFlags.ts rawDeliveryEffective). */
@@ -1807,7 +1808,7 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
   // what the card promises about the items is backed by the filters that are switched ON: a line of the model that promises one is shown only while its filter is on, and a filter that is on gets its own sentence, built by code
   const assumptions = assumptionLinesOf(plan);
   // fewer than the customer asked for: the reason the card shows next to the one target number
-  const notes = [...(plan.notes_ar ?? []), ...(plan.quantity?.reason_ar ? [plan.quantity.reason_ar] : []), ...childRuleLinesAr(plan.stages), ...repliesLinesAr(plan), ...roleLinesAr(plan.stages), ...priceIncludesLinesAr(plan), ...platformCostNotesAr(plan.stages), ...plan.stages.filter((s) => (s.unresolved_sources ?? []).length > 0 && (s.filters ?? []).some((f) => f.kind === "account" && isEnabled(f))).map((s) => unresolvedSourcesLineAr(s.unresolved_sources!)), ...(plan.stages.some((s) => (s.approx_dates ?? []).length > 0) ? [APPROX_DATES_CARD_LINE_AR] : [])];
+  const notes = [...(plan.notes_ar ?? []), ...listCapLinesAr(plan), ...(plan.quantity?.reason_ar ? [plan.quantity.reason_ar] : []), ...childRuleLinesAr(plan.stages), ...repliesLinesAr(plan), ...roleLinesAr(plan.stages), ...priceIncludesLinesAr(plan), ...platformCostNotesAr(plan.stages), ...plan.stages.filter((s) => (s.unresolved_sources ?? []).length > 0 && (s.filters ?? []).some((f) => f.kind === "account" && isEnabled(f))).map((s) => unresolvedSourcesLineAr(s.unresolved_sources!)), ...(plan.stages.some((s) => (s.approx_dates ?? []).length > 0) ? [APPROX_DATES_CARD_LINE_AR] : [])];
   return {
     summary_ar: firstSentenceAr(plan.summary_ar),
     // a plan built by the compiler says so (the orders page promises a finished mission the judged total only for those: one number on every surface)

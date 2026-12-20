@@ -4077,7 +4077,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     // O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P2-3): a root step that reads the CUSTOMER'S LIST (a per-record source with one required list input) is planned at that list (at most the asked count and the
     // delivered-rows cap): the probe sent only its first items, the recipe below keeps them all
     const listIn = !s.parent ? listInputOf(b.option.endpoint, b.option.params) : null;
-    const listInput = listIn && listIn.total > PLANNING_LIST_SAMPLE_ITEMS ? { param: listIn.param, total: listPlannedRows(listIn.total), items: listIn.items.slice(0, listPlannedRows(listIn.total)) } : undefined;
+    const listInput = listIn && listIn.total > PLANNING_LIST_SAMPLE_ITEMS ? { param: listIn.param, total: listPlannedRows(listIn.total), items: listIn.items.slice(0, listPlannedRows(listIn.total)), ...(listIn.total > listPlannedRows(listIn.total) ? { given: listIn.total } : {}) } : undefined;
     if (listInput) planned = typeof s.count?.total === "number" ? Math.max(1, Math.min(s.count.total, listInput.total)) : listInput.total;
     // DT-20261208-crawl4ai-fix P0-4: a job-only source reads at most its one-shot size in one call (no next page): the plan promises that many, and the count the customer asked is kept and said before approval
     const oneShot = oneShotSizeOfEndpoint(b.option.endpoint);

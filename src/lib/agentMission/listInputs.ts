@@ -1,6 +1,9 @@
 import type { CatalogEndpoint } from "../treg/catalog";
 import { PER_RECORD_UNITS } from "../treg/billRows";
 import { AGENT_MAX_DELIVERED_ROWS, PLANNING_LIST_SAMPLE_ITEMS } from "./constants";
+import { countAr, itemNounOf } from "./itemNoun";
+import { formatAr } from "../arabicDigits";
+import { pointsAr } from "../pointsFormat";
 
 /**
  * O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P0-1, P2-1..P2-4): A CUSTOMER LIST sent to a per-record source (a github → linkedin lookup of 300 people).
@@ -79,5 +82,17 @@ export function cutListCopies<S extends { planned_rows: number; engine?: unknown
       ...(s.engine !== undefined ? { engine: walk(s.engine) } : {}),
       ...(s.paid_sources !== undefined ? { paid_sources: walk(s.paid_sources) } : {}),
     };
+  });
+}
+
+/**
+ * O-NOPLAN-PR2-FIX1 (HoCR G2 P2-5): A LIST ABOVE THE CAP IS NEVER CUT SILENTLY. A root stage planned at the cap of a longer customer list says, in one line, that only the first items run and
+ * what they cost at most. A stage the customer edited below the cap (it no longer reads «the first 5,000») and a list within the cap get no line.
+ */
+export function listCapLinesAr(plan: { stages: ReadonlyArray<{ parent_key: string | null; planned_rows: number; title_ar: string; engine?: { list_input?: { total: number; given?: number } } }>; price: { maxChargePoints: number } }): string[] {
+  return plan.stages.flatMap((s) => {
+    const li = s.engine?.list_input;
+    if (s.parent_key !== null || !li || typeof li.given !== "number" || li.given <= li.total || s.planned_rows !== li.total) return [];
+    return [`قائمتك فيها ${countAr(li.given, itemNounOf(s.title_ar))}، وأقصى ما تنفّذه المهمة الواحدة ${formatAr(li.total)}؛ فنشغّل أول ${formatAr(li.total)} فقط، وسعرها حتى ${pointsAr(plan.price.maxChargePoints)}. الباقي (${formatAr(li.given - li.total)}) لا يدخل في هذه المهمة.`];
   });
 }

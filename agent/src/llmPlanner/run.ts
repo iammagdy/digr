@@ -262,7 +262,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       catalog: input.catalog,
       access: input.access,
       // O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P2-3): a probe of a customer list sends its first items only (the planner's own option keeps the whole list for the recipe)
-      probe: (endpointId, params) => probeAny(input, web, endpointId, sampleListParams(input.catalog.byId.get(endpointId), params).sent),
+      probe: plannerProbeOf(input, () => web),
       ...((input.web || input.createWebForUnderstanding) && input.webAvailable ? { webTools: directWebEndpoints(input.webAvailable), parserTools: directParserEndpoints(input.webAvailable) } : {}),
       ...(input.createWebForUnderstanding ? {
         onUnderstanding: (u: Understanding) => { web = input.createWebForUnderstanding!(u); },
@@ -324,7 +324,15 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
 export const handedOver = (r: LlmPlanResult): boolean => r.kind === "cannot" && r.detail === "handed_over";
 
 /** Direct web and catalog probes use their respective gateways and return the same answer shape. */
-async function probeAny(input: RunLlmPlanningInput, web: RunLlmPlanningInput["web"], endpointId: string, params: Record<string, unknown>, funded?: ReturnType<Gateway["fundedCaller"]>): Promise<GatewayCallResult> {
+/**
+ * O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P2-3; G2 P2-2 pins it): the llm planner's probe. A probe of a customer list sends its first items only (the planner's own option keeps the whole list for the
+ * recipe). `webOf` reads the web tools at call time (they are made when the request is understood).
+ */
+export function plannerProbeOf(input: Pick<RunLlmPlanningInput, "catalog" | "store" | "mission" | "gateway" | "createWebForUnderstanding">, webOf: () => RunLlmPlanningInput["web"]): (endpointId: string, params: Record<string, unknown>) => Promise<GatewayCallResult> {
+  return (endpointId, params) => probeAny(input, webOf(), endpointId, sampleListParams(input.catalog.byId.get(endpointId), params).sent);
+}
+
+async function probeAny(input: Pick<RunLlmPlanningInput, "catalog" | "store" | "mission" | "gateway" | "createWebForUnderstanding">, web: RunLlmPlanningInput["web"], endpointId: string, params: Record<string, unknown>, funded?: ReturnType<Gateway["fundedCaller"]>): Promise<GatewayCallResult> {
   if (funded) return funded({ endpoint_id: endpointId, params });
   const req = webRequestOf(endpointId, params);
   if (req && input.createWebForUnderstanding && !web) throw new Error("Web planning budget was not initialized");

@@ -15,11 +15,16 @@ import { applySnapshot, readPlanningState, snapshotOf } from "../agent/src/plann
 import { deriveEngineSpecs } from "../agent/src/engine/spec";
 import { runInSandbox } from "../agent/src/sandbox";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../src/lib/agentMission/constants";
-import { cutListCopies, listInputOf, listItemsOf, listPlannedRows, sampleListParams, withListItems } from "../src/lib/agentMission/listInputs";
+import { cutListCopies, listCapLinesAr, listInputOf, listItemsOf, listPlannedRows, sampleListParams, withListItems } from "../src/lib/agentMission/listInputs";
 import { customerPlanView, validateAndPricePlan, type PlanLookup, type PricedPlan } from "../src/lib/agentMission/plan";
 import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { affordableVersionOf } from "../src/lib/agentMission/overLimit";
-import { loadCustomerMission } from "../src/lib/agentMission/customerActions";
+import { approveForCustomer, loadCustomerMission } from "../src/lib/agentMission/customerActions";
+import { plannerProbeOf } from "../agent/src/llmPlanner/run";
+import { pointsAr } from "../src/lib/pointsFormat";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
 import type { CallRow } from "../agent/src/types";
 import { NOT_ADMIN, USER_ID, fakeRecorder, tregResult } from "./helpers/agentHarness";
 import { fakeMoneyClient, withAtomicMissionApproval } from "./helpers/agentMoney";
@@ -33,9 +38,9 @@ const fiber = catalog.byId.get(FIBER)!;
 const people = (n: number, tag = "u") => Array.from({ length: n }, (_, i) => ({ githubUsername: `${tag}${i}` }));
 const listParams = (n: number, tag = "u") => ({ people: people(n, tag), outputType: "linkedin" });
 
-function world(phase: "planning" | "execution" = "planning") {
+function world(phase: "planning" | "execution" = "planning", requestText = "حوّل حسابات جيت هب دي إلى لينكدإن") {
   const store = createMemoryStore();
-  const mission = newMission({ id: "msn_fiberpr2", user_id: USER_ID, status: phase === "planning" ? "planning" : "executing", request_text: "حوّل حسابات جيت هب دي إلى لينكدإن" });
+  const mission = newMission({ id: "msn_fiberpr2", user_id: USER_ID, status: phase === "planning" ? "planning" : "executing", request_text: requestText });
   store.missions.set(mission.id, mission);
   const rec = fakeRecorder({ dailyCapUsd: 100 });
   const call = vi.fn(async (o: { params?: any }) => tregResult({ data: (o.params?.people ?? []).map((p: any) => ({ github: p.githubUsername, linkedin: `https://linkedin.com/in/${p.githubUsername}` })) }, 0.1 * (o.params?.people?.length ?? 0)));
@@ -47,7 +52,7 @@ function world(phase: "planning" | "execution" = "planning") {
   const state = newRunState();
   const ctx: ToolContext = { phase, mission, plan: null, store, gateway, catalog, access: NOT_ADMIN, state };
   const tregCall = buildTools(ctx).find((t) => t.name === "treg_call")!;
-  return { store, mission, state, call, tregCall };
+  return { store, mission, state, call, tregCall, ctx };
 }
 
 describe("listInputs: which call carries a customer list, and how it is cut", () => {
@@ -265,5 +270,140 @@ describe("MP2 / CC11: the list plan's count edit and the over-balance offer", ()
     const plan = listPlan();
     delete (plan.stages[0].engine as any).list_input;
     expect(cutListCopies(plan.stages)[0]).toBe(plan.stages[0]);
+  });
+});
+
+describe("O-NOPLAN-PR2-FIX1 (HoCR G2 r1 P2-1, P2-2, P2-4, P2-5)", () => {
+  beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("P2-1 (kills M1): sample a 30-person list (3 sent), map, propose expected_rows 3: the saved plan plans 30 and its recipe carries all 30 (read back from the list file)", async () => {
+    const h = world(); // the request names no count, so only the list can lift expected_rows 3 to 30
+    const tools = buildTools(h.ctx);
+    const handler = (n: string) => tools.find((t) => t.name === n)!.handler;
+    const sampled = await handler("treg_call")({ endpoint_id: FIBER, params: listParams(30), why: "sample the list" });
+    expect(sampled.ok).toBe(true);
+    expect(h.call.mock.calls[0][0].params.people).toEqual(people(3));
+    const callId = String(sampled.call_id);
+    const mapped: any = await handler("run_code")({ code: `return inputs.${callId}.data.map(r => ({ id: r.github, linkedin: r.linkedin, email: r.github + "@example.com" }))`, files: [callId] });
+    expect(mapped.ok, JSON.stringify(mapped)).toBe(true);
+    const proposed: any = await handler("propose_plan")({ summary_ar: "حسابات لينكدإن لقائمة جيت هب.", stages: [{ key: "people", title_ar: "حسابات لينكدإن", endpoint_id: FIBER, expected_rows: 3, parent_key: null, deliver: true, columns: [{ key: "linkedin", title_ar: "لينكدإن" }, { key: "email", title_ar: "البريد", kind: "work_email" }], measured_by: [callId], yield_from: mapped.output_id, sample_rows: [{ id: "u0", linkedin: "https://linkedin.com/in/u0" }] }] });
+    expect(proposed.ok, JSON.stringify(proposed)).toBe(true);
+    const plan = (await h.store.getMission(h.mission.id))!.plan as PricedPlan;
+    expect(plan.stages[0].planned_rows).toBe(30);
+    expect(plan.stages[0].engine?.params.people).toEqual(people(30));
+    expect(plan.stages[0].engine?.list_input).toMatchObject({ param: "people", total: 30 });
+  }, 30_000);
+
+  it("P2-2 (kills M7): the llm planner's probe of a 300-person list sends the first 3; a short list and a non-list endpoint are sent as given", async () => {
+    const tregCall = vi.fn(async (o: { endpoint_id: string; params: Record<string, unknown> }) => ({ ok: true, call_id: "call_0001", http_status: 200, rows_in_page: 1, has_more: false, next_cursor: null, params: o.params }) as never);
+    const store = createMemoryStore();
+    const probe = plannerProbeOf({ catalog, store, mission: { id: "msn_probe" } as never, gateway: { tregCall } as never }, () => undefined);
+    await probe(FIBER, listParams(300));
+    expect(tregCall.mock.calls[0][0].params.people).toEqual(people(3));
+    await probe(FIBER, listParams(2));
+    expect(tregCall.mock.calls[1][0].params.people).toEqual(people(2));
+    const other = { query: "x", limit: 20 };
+    await probe("anyapi.x.search.posts", other);
+    expect(tregCall.mock.calls[2][0].params).toEqual(other);
+  });
+
+  const lookup30 = { call: (id: string) => (id === "call_0001" ? { id, endpointId: FIBER, ok: true, costUsd: 0.3, rows: 3, params: { outputType: "linkedin" } } : null) as never, evidenceText: () => "https://linkedin.com/in/u0", endpointAllowed: () => true, requestText: "حوّل 30 حساب جيت هب إلى لينكدإن" } as PlanLookup;
+  function plan30(): PricedPlan {
+    const r = validateAndPricePlan({ summary_ar: "حسابات لينكدإن لقائمة جيت هب.", stages: [{ key: "people", title_ar: "حسابات لينكدإن", endpoint_id: FIBER, expected_rows: 30, parent_key: null, deliver: true, columns: [{ key: "linkedin", title_ar: "لينكدإن" }], sample_rows: [{ id: "u0", linkedin: "https://linkedin.com/in/u0" }], measured_by: ["call_0001"] }] }, lookup30);
+    if (!r.ok) throw new Error(r.issues.join("; "));
+    const plan = structuredClone(r.plan);
+    plan.stages[0].engine = { endpoint_id: FIBER, params: { people: people(30), outputType: "linkedin" }, cursor_param: null, map_code: "return []", map_file_id: "call_0001", parent_binding: null, list_input: { param: "people", total: 30, items: people(30) } } as never;
+    return plan;
+  }
+  function wallet(plan: PricedPlan, balance: number) {
+    const db = createMemoryDb();
+    const id = "msn_fibertopup";
+    const ts = "2026-12-20T10:00:00.000Z";
+    db.seed("missions", [{ id, user_id: "fiber-owner", status: "plan_ready", request_text: "x", plan, plan_public: customerPlanView(plan), created_at: ts, updated_at: ts, reserved_points: plan.price.reservePoints, unit_price_points: plan.price.unitPricePoints }]);
+    db.seed("credit_ledger", [{ id: "topup", user_id: "fiber-owner", delta: balance }]);
+    const money = fakeMoneyClient({ balance });
+    const client = { ...db, rpc: withAtomicMissionApproval(db, money).rpc };
+    const read = async () => { const r = await loadCustomerMission(client as never, { id, userId: "fiber-owner" }); if (!r.ok) throw new Error("read"); return (r as any).view; };
+    const approve = (approvalVersion: unknown) => approveForCustomer(client as never, { id, userId: "fiber-owner", isGuest: false, emailVerified: true, approvalVersion } as never);
+    const holds = () => money.ledger.filter((e) => e.type === "reserve").map((e) => -e.delta);
+    return { read, approve, holds };
+  }
+
+  it("P2-4 must-pass: the card's top-up is the HOLD gap (not the price); topping up exactly that amount makes the full list approvable, and it holds the full reserve once", async () => {
+    const plan = plan30();
+    expect(plan.price.reservePoints).toBeGreaterThan(plan.price.maxChargePoints);
+    const balance = Math.floor(plan.price.reservePoints / 3);
+    const before = await wallet(plan, balance).read();
+    const list = before.affordability.offer.list;
+    expect(list).toMatchObject({ total: 30, fullPoints: plan.price.maxChargePoints, fullReservePoints: plan.price.reservePoints, topUpPoints: plan.price.reservePoints - balance });
+    const after = wallet(plan, balance + list.topUpPoints);
+    const ready = await after.read();
+    expect(ready.affordability.mode).toBe("ready");
+    expect(await after.approve(ready.approvalVersion)).toMatchObject({ ok: true, reservePoints: plan.price.reservePoints });
+    expect(after.holds()).toEqual([plan.price.reservePoints]);
+  });
+
+  it("P2-4 counter-case: one point less than the shown top-up is still refused honestly (402, nothing held)", async () => {
+    const plan = plan30();
+    const balance = Math.floor(plan.price.reservePoints / 3);
+    const list = (await wallet(plan, balance).read()).affordability.offer.list;
+    const short = wallet(plan, balance + list.topUpPoints - 1);
+    const view = await short.read();
+    expect(view.affordability.mode).toBe("offer");
+    expect(view.affordability.offer.list.topUpPoints).toBe(1);
+    expect(await short.approve(view.approvalVersion)).toMatchObject({ ok: false, status: 402 });
+    expect(short.holds()).toEqual([]);
+  });
+
+  it("P2-4: a full list that no top-up can approve (over the job cap) offers no top-up", async () => {
+    const plan = plan30();
+    vi.stubEnv("JOB_MAX_POINTS_CAP", String(plan.price.reservePoints - 1));
+    const view = await wallet(plan, Math.floor(plan.price.reservePoints / 3)).read();
+    expect(view.affordability.mode).toBe("offer");
+    expect(view.affordability.offer.list.topUpPoints).toBeNull();
+  });
+
+  it("P2-4 card: the top-up link names the hold gap, the full hold and this version's hold are on the card; no top-up link when no top-up can approve", async () => {
+    const plan = plan30();
+    const balance = Math.floor(plan.price.reservePoints / 3);
+    const render = (view: unknown) => renderToStaticMarkup(createElement(AgentMissionCardBody, { view: view as never, isGuest: false, authoritative: true }));
+    const view = await wallet(plan, balance).read();
+    const html = render(view);
+    expect(html).toContain(`اشحن ${pointsAr(plan.price.reservePoints - balance)} وشغّل`);
+    expect(html).toContain(`يُحجز لها مؤقتًا ${pointsAr(plan.price.reservePoints)}`);
+    expect(html).toContain(`الحجز المؤقت لهذه النسخة ${pointsAr(view.affordability.offer.reservePoints)}`);
+    vi.stubEnv("JOB_MAX_POINTS_CAP", String(plan.price.reservePoints - 1));
+    const capped = render(await wallet(plan, balance).read());
+    expect(capped).not.toContain("agent-topup");
+    expect(capped).toContain("المتاح الآن هو الخيار الأول");
+  });
+  it("P2-5: a list above 5,000 says in one line that only the first 5,000 run, at what price; within the cap, or edited below it, no line", async () => {
+    const MISSION = "msn_fibercap";
+    const store = createMemoryStore();
+    const page = { data: people(3).map((p) => ({ github: p.githubUsername, linkedin: "x" })) };
+    const MAP = "return inputs.call_0001.data.map(r => ({ id: r.github, linkedin: r.linkedin }))";
+    await store.putFile(MISSION, "raw/call_0001.json", JSON.stringify(page), "application/json");
+    await store.putFile(MISSION, "out/out_0001.json", JSON.stringify(page.data.map((r) => ({ id: r.github, linkedin: r.linkedin }))), "application/json");
+    const row: CallRow = { id: `${MISSION}:call_0001`, mission_id: MISSION, phase: "planning", endpoint_id: FIBER, params_digest: {}, status: "ok", refused_reason: null, http_status: 200, rows_returned: 3, cost_usd: 0.3, estimate_usd: 0.3, provider_cost_id: null, storage_path: "raw/call_0001.json", duration_ms: 1 };
+    const stage = { key: "people", title_ar: "حسابات لينكدإن", endpoint_id: FIBER, expected_rows: 5000, planned_rows: 5000, parent_key: null, deliver: true, columns: [], sample_rows: [], measured_by: ["call_0001"], measured_from_calls: ["call_0001"] };
+    const specs = await deriveEngineSpecs({ summary_ar: "x", price: {}, stages: [stage] } as unknown as PricedPlan, { store, missionId: MISSION, catalog, calls: [row], codeRuns: new Map([["out_0001", { code: MAP, files: ["call_0001"] }]]), callParams: new Map([["call_0001", { people: people(3) }]]), listItems: new Map([["call_0001", { param: "people", items: people(6000) }]]), sandbox: runInSandbox } as never);
+    const li = specs.get("people")!.list_input!;
+    expect(li).toMatchObject({ total: 5000, given: 6000 });
+    expect(li.items).toHaveLength(5000);
+    const plan = { stages: [{ ...stage, engine: { list_input: li } }], price: { maxChargePoints: 4321 } };
+    const lines = listCapLinesAr(plan);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("٥٬٠٠٠");
+    expect(lines[0]).toContain("٦٬٠٠٠");
+    expect(lines[0]).toContain(pointsAr(4321));
+    expect(listCapLinesAr({ ...plan, stages: [{ ...plan.stages[0], planned_rows: 100 }] })).toEqual([]);
+    expect(listCapLinesAr({ ...plan, stages: [{ ...plan.stages[0], engine: { list_input: { total: 300 } } }] })).toEqual([]);
+    const real = plan30();
+    real.stages[0].engine!.list_input = { ...real.stages[0].engine!.list_input!, given: 31 };
+    expect(listCapLinesAr(real)).toHaveLength(1);
+    expect(customerPlanView(real).notes_ar).toContain(listCapLinesAr(real)[0]);
+    delete real.stages[0].engine!.list_input!.given;
+    expect(customerPlanView(real).notes_ar ?? []).not.toContain("لا يدخل في هذه المهمة");
   });
 });
