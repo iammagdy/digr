@@ -1,5 +1,6 @@
 import { TablesDB, Query } from "./dbCompat";
 import { resolveProviderLimits, resolveProviderLimitsStrict } from "../../lib/server/providerLimits";
+import { DEFAULT_CHAT_MESSAGE_CHARS } from "../../lib/chat/messageLimit";
 
 export interface RateLimitConfig {
   /** Per-account burst protection: max USER messages per minute. No daily quota. */
@@ -105,7 +106,7 @@ export async function checkUserRateLimits(
 /** Maximum input size per user message (characters). Friendly rejection. */
 export function checkMessageLength(
   message: string,
-  maxChars: number = configuredCap("CHAT_MAX_MESSAGE_CHARS", 4000),
+  maxChars: number = configuredCap("CHAT_MAX_MESSAGE_CHARS", DEFAULT_CHAT_MESSAGE_CHARS),
 ): RateLimitCheckResult {
   if ((message || "").length > maxChars) {
     return {

@@ -39,7 +39,7 @@ export const READ_UNAVAILABLE_AR = "تعذّر تحديث حالة طلبك من
 const bad = (status: number, error: string): { ok: false; status: number; error: string } => ({ ok: false, status, error });
 
 const MIN_TEXT = 3;
-const MAX_TEXT = 4000;
+import { DEFAULT_CHAT_MESSAGE_CHARS as MAX_TEXT } from "../chat/messageLimit";
 const CANCELLABLE = ["queued", "needs_input", "plan_ready"];
 const SAFE_COLUMNS = `id,user_id,status,request_text,question_ar,plan_public,job_id,reserved_points,unit_price_points,delivered_units,charged_points,summary_ar,files,error,created_at,${ADDON_MARKER_COLUMN}`;
 /**

@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState, type FormEvent, type ChangeEvent } from "react";
+import { formatAr } from "@/lib/arabicDigits";
+import { DEFAULT_CHAT_MESSAGE_CHARS as limit } from "@/lib/chat/messageLimit";
 
 export interface AttachedFile {
   file: File;
@@ -38,6 +40,10 @@ export default function Composer({
   const [attachedFile, setAttachedFile] = useState<AttachedFile | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+
+  const remaining = limit - value.length;
+  const overLimit = remaining < 0;
+  const nearLimit = remaining >= 0 && remaining <= 200;
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     setFileError(null);
@@ -91,7 +97,7 @@ export default function Composer({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (disabled || sending) return;
+    if (disabled || sending || overLimit) return;
     const trimmed = value.trim();
     if (!trimmed && !attachedFile) return;
     setSending(true);
@@ -212,7 +218,7 @@ export default function Composer({
             aria-label="اسأل ديجر"
             enterKeyHint="send"
             autoComplete="off"
-            maxLength={2000}
+            aria-describedby={overLimit ? "chat-length-warning" : nearLimit ? "chat-length-count" : undefined}
             className={`min-w-0 flex-1 border-0 bg-transparent px-[14px] font-light text-ink outline-none ${hero ? "min-h-[56px] text-[17px]" : "min-h-[46px] text-base"}`}
           />
 
@@ -220,7 +226,7 @@ export default function Composer({
           <button
             type="submit"
             aria-label={disabled || sending ? "جارٍ الإرسال…" : "إرسال"}
-            disabled={disabled || sending || (!value.trim() && !attachedFile)}
+            disabled={disabled || sending || overLimit || (!value.trim() && !attachedFile)}
             className="flex min-h-[46px] min-w-[46px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-ac text-onac px-2 text-xs disabled:cursor-not-allowed disabled:opacity-60 transition-opacity"
           >
             {disabled || sending ? "جارٍ الإرسال…" : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -228,6 +234,17 @@ export default function Composer({
             </svg>}
           </button>
         </form>
+        {nearLimit && (
+          <p id="chat-length-count" className="m-0 text-center text-xs text-mut">{`متبقٍّ ${formatAr(remaining)} حرفًا`}</p>
+        )}
+        <p
+          id="chat-length-warning"
+          role="status"
+          aria-atomic="true"
+          className={overLimit ? "m-0 w-full min-w-0 text-start text-sm leading-relaxed text-warning" : "sr-only"}
+        >
+          {overLimit ? `نصّك أطول من الحد المسموح (${formatAr(limit)} حرف) بـ ${formatAr(-remaining)} حرفًا، ولن يُرسَل قبل تقصيره. اختصره أو قسّمه على أكثر من طلب.` : ""}
+        </p>
         {disabled && (
           <p id="chat-attach-wait" role="status" data-testid="attach-wait" className="m-0 text-center text-[11px] font-light text-mut">{ATTACH_WAIT_AR}</p>
         )}
