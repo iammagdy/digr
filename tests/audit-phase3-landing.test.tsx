@@ -127,6 +127,24 @@ describe("audit phase 3: the hero", () => {
     expect(all).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(all).not.toMatch(/https?:|www\.|\.com|@/i);
   });
+  it("the records promise no PDF, no methodology and no variable guide, and offer a real delivery instead", () => {
+    const records = buildFieldItems();
+    const all = records.join("\n");
+    // the three removed promises may not appear in any generated line
+    expect(all).not.toContain("بي دي إف");
+    expect(all).not.toContain("PDF");
+    expect(all).not.toContain("المنهجية");
+    expect(all).not.toContain("دليل المتغيرات");
+    // an approved file example is still there
+    expect(all).toContain("ملف إكسل");
+    // and the generator itself carries none of the removed words, whatever the seed picks
+    const source = src("src/components/landing/heroField.ts");
+    expect(source).not.toContain("بي دي إف");
+    expect(source).not.toContain("PDF");
+    expect(source).not.toContain("المنهجية");
+    expect(source).not.toContain("دليل المتغيرات");
+    expect(source).toContain("ملف إكسل جاهز للتحليل");
+  });
   it("still sends the typed question to sign-up or the chat", () => {
     const source = src("src/components/landing/HeroLens.tsx");
     expect(source).toContain("savePendingQuestion(q)");

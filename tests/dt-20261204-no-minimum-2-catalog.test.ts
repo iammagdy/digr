@@ -102,11 +102,12 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   // with the one approved name-only rename applied («… جيت هب …» -> «… مطوّر …», COPY.md item 2). The 6 listed rows are excluded (their units are P2's business).
   // DT-20261204-free-route-price C1 (D-0445): a non-listed row shows its page price (`pagePrice`, replayed from the plan card's function) instead of `startingUnitPoints`, so the digest WITH prices moved (cause: C1, named in D-0440).
   // The CONTROL digest leaves the price fields out and is the same on 17053e03 (Part A) and on this change: the 1008 rows' sector, platform, name, explanation, group and core flag are byte-identical.
-  const CONTROL_DIGEST = "588fa35669e60eeb5a08cc92d48b064a2ff8bab24dd7bfb5e11f80181aede4ef";
+  // DT-20261220-E3-claims (D-0672): one row moves (the people enrich row: name and explanation), so both digests below are the new ones; no other row changed (proof: docs/diger-team/DT-20261220-E3-claims/proof/)
+  const CONTROL_DIGEST = "e6036d0ec869b4ff64c85d707cda4f8cdb203455f8fd5d8c70f720b7016f8e26";
   // DT-20261216-treg-repricing (revision 6): 26 rows on crawl4ai-only platforms (zillow, indeed, airbnb, wikipedia, …) show their page price at the revision-6 cost (0.11 -> 0.46 to 1.6 USD); the CONTROL digest is unchanged and no other row moved.
   // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold a revision-7 endpoint move their page price (the smallest request pays TREG's whole sealed first call; was a41b1b78…); every changed row holds one of the 48 revision-7 ids (checked by cutting those ids out), and the CONTROL digest is unchanged
   // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 19 rows move their page price, each holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub, tinyfish; checked row by row against main bb6f1e7a); was 8efe4076…; the CONTROL digest is unchanged
-  const DIGEST_WITH_PAGE_PRICE = "1ceb3271b09bd2e2c35b3b933f1188ddf47a50bea55c6e15a5b60d3f6436bed6";
+  const DIGEST_WITH_PAGE_PRICE = "14e1f9dbaaa4d6cd6e89f2fef303296699a2ce8fdeb52000b530e2f07ecb7560";
   it("digest of the non-listed rows", () => {
     const control: string[] = [];
     const priced: string[] = [];

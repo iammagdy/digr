@@ -261,7 +261,8 @@ describe("P8: the digests", () => {
     const all = getLiveServicesCatalog(catalog).sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ sector: s.id, platform: p.slug, v }))));
     const strip = (r: (typeof all)[number]) => JSON.stringify([r.sector, r.platform, { ...r.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
     expect(all.length).toBe(1016); // DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows (acquisitions feed, colleagues/decision makers) now priced; the 1014 earlier rows are byte-identical (checked against main bb6f1e7a)
-    expect(sha(all.map(strip).join("\n"))).toBe("0538764e191d44220582f6d164e35c3d84cf7662fd021a43c4639489036b7388");
+    // DT-20261220-E3-claims (D-0672): the people enrich row (930fe28) carries the new name and explanation; every other row is byte-identical (proof: docs/diger-team/DT-20261220-E3-claims/proof/)
+    expect(sha(all.map(strip).join("\n"))).toBe("c4dfa65512385d61d45e1b49ff38e5fe401ccde54563585e8defc55aa1c8cb7b");
     // the price kinds of the 1016 rows: 1006 page prices (45 bound + 960 estimate + 1 over the limit), 6 listed, 4 parsers; DT-20261219-treg-undercharge-sweep (rev 10): 4 tinyfish web rows bound -> estimate, +2 new getleadsio rows
     const kinds = new Map<string, number>();
     for (const r of all) { const k = r.v.pagePrice ? r.v.pagePrice.kind : r.v.startingUnitPoints !== undefined ? "listed" : r.v.startingRequestPoints !== undefined ? "parser" : "none"; kinds.set(k, (kinds.get(k) ?? 0) + 1); }

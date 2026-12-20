@@ -26,7 +26,7 @@ const markazi = localFont({
 
 const TITLE = "ديجر — مصادر متاحة جاهزة للتحليل";
 const DESCRIPTION =
-  "منصة عربية ذكية لاستخراج مجموعات البيانات من المصادر المتاحة وتجهيزها للتحليل في ملفات Excel و PDF مع دليل المتغيرات ومنهجية الجمع.";
+  "منصة عربية تجمع البيانات من مصادر متاحة علنًا وتجهّزها للتحليل في ملف Excel أو CSV، وتدفع مقابل ما يصلك فقط.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

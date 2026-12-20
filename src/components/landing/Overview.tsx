@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { getLiveServicesCatalog } from "@/lib/liveServicesCatalog";
 import { platformsCountAr, sectorsCountAr } from "@/lib/servicesCatalogText";
-import { CONTACT_VERIFICATION_LABELS } from "@/lib/contactVerification";
 import { formatAr, toArabicDigits } from "@/lib/arabicDigits";
 import { homePriceStrip } from "@/lib/pricingPage";
 
@@ -9,7 +8,7 @@ import { homePriceStrip } from "@/lib/pricingPage";
 export const OVERVIEW_STEPS_AR = [
   { title: "اطلب", text: "اكتب طلبك بالعربية كما تقوله لزميل، بالفصحى أو بالعامية." },
   { title: "راجع الخطة والسعر", text: "تظهر لك خطة قابلة للتعديل وسعرها بالنقاط." },
-  { title: "استلم ملفك", text: "ملف إكسل أو ملف مفصول بفواصل، منظم بدقة ومعه دليل كامل للمتغيرات وحالات التحقق." },
+  { title: "استلم ملفك", text: "ملف إكسل أو ملف مفصول بفواصل، منظم بدقة وجاهز للتحليل." },
 ] as const;
 
 /** What the customer pays, in one place (the sentence that nothing is charged before approval is the hero's alone). */
@@ -63,7 +62,7 @@ export function HowItWorks() {
   );
 }
 
-/** «إيه اللي ممكن تطلبه»: the data sectors (names from the catalog module only) and the decision makers with the verification statuses, one section. */
+/** «إيه اللي ممكن تطلبه»: the data sectors (names from the catalog module only) and the decision makers as the source gives them, one section. */
 export function WhatYouCanAsk() {
   const { counts, sectors } = getLiveServicesCatalog();
   return (
@@ -83,12 +82,7 @@ export function WhatYouCanAsk() {
         <div className="flex flex-col gap-4">
           <div data-testid="landing-decision-makers" className="flex flex-col gap-3 rounded-[24px] border border-ln2 bg-sf p-6 text-right min-[760px]:p-8">
             <h3 className="m-0 text-[24px] font-medium text-ink">صناع القرار وبيانات التواصل المهنية</h3>
-            <p className="m-0 text-[15px] font-light leading-[2] text-ink2">من يقرر في الشركة، وبريد عمله وهاتف مكتبه عند توفرهما. بجانب كل بريد وكل هاتف حالة تحقق واضحة، فلا تعتمد رقمًا لم يتأكد.</p>
-            <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="حالات التحقق">
-              {CONTACT_VERIFICATION_LABELS.map((label) => (
-                <li key={label} className="rounded-full bg-sf2 px-3 py-1 text-[12px] text-ink">{label}</li>
-              ))}
-            </ul>
+            <p className="m-0 text-[15px] font-light leading-[2] text-ink2">من يقرر في الشركة: مسمّاه الوظيفي وشركته وبريد عمله وهاتف مكتبه، ما توفّر منها في المصدر.</p>
           </div>
         </div>
       </div>

@@ -120,9 +120,10 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // DT-20261216-treg-repricing (rev 6): 26 rows change `pagePrice` only, each from one of the 44 repriced crawl4ai ids (was 8209eb7e…); the control digest below stays f57aaf3d…
     // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold one of the 48 revision-7 ids change `pagePrice` (was 86428dc4…); the control digest below stays f57aaf3d…
     // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 19 rows move `pagePrice` only, each holding a rev-10 id (checked row by row against main bb6f1e7a; was e6f925f8…); the control digest below stays f57aaf3d…
-    expect(sha(JSON.stringify(rows))).toBe("43bb8b889bf30f0f8bbef1521625906f2a5d7af9b1da7eb71d5036c5c69e3682");
+    // DT-20261220-E3-claims (D-0672): the people enrich row (930fe28) is renamed to «إثراء بيانات شخص» and its explanation is rewritten; every other row is byte-identical (proof: docs/diger-team/DT-20261220-E3-claims/proof/)
+    expect(sha(JSON.stringify(rows))).toBe("3f6cb15986afd83a16c2f71cad535de044a28829ce51b6cebe6d1fd380e93698");
     const noPrice = servicesOf(live()).filter((x) => !REV10_NEW_ROWS.includes(x.key)).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
-    expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("f57aaf3d98eae7e5c8d53a1efea2fe0792f183225241f458e840f7214f9edd8c");
+    expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("cc3cfc97774571e0ec0604f1caa439e408060fa8f3c1dd33f132b40c073e674f");
   });
 
   it("P6 COUNTER the planner and the plan card read the data policy exactly as before: the category and verdict of every id are the ones main gives, and the 34 new endpoints were already offered", () => {

@@ -23,6 +23,7 @@ import { getPlatformEntryBySlug } from "../src/lib/servicesCatalogView";
 import { SEGMENTS } from "../src/lib/segments";
 import { SITE_NAME } from "../src/lib/site";
 import { pageMetadata } from "../src/lib/pageMetadata";
+import { LATIN_WORD_ISSUE, checkCustomerText } from "../src/lib/agentMission/text";
 
 /**
  * E1 canonical and Open Graph (DT-20261220-sec-seo-audit).
@@ -45,8 +46,12 @@ vi.mock("next/font/local", () => ({
 type RouteModule = { metadata?: Metadata };
 
 const TITLE = "ديجر — مصادر متاحة جاهزة للتحليل";
+/** The owner-approved home description (Megz, D-0670): the delivery is Excel or CSV, and nothing else is promised. */
 const DESCRIPTION =
-  "منصة عربية ذكية لاستخراج مجموعات البيانات من المصادر المتاحة وتجهيزها للتحليل في ملفات Excel و PDF مع دليل المتغيرات ومنهجية الجمع.";
+  "منصة عربية تجمع البيانات من مصادر متاحة علنًا وتجهّزها للتحليل في ملف Excel أو CSV، وتدفع مقابل ما يصلك فقط.";
+/** The people platform description (D-0672): an independent literal, never read from the module under test. */
+const PEOPLE_DESCRIPTION =
+  "من يقرر في الشركة: مسمّاه الوظيفي وشركته وبريد عمله وهاتف مكتبه، ما توفّر منها في المصدر.";
 const OG_MEDIA = [
   { url: "/og-image.png", width: 1200, height: 630, alt: "ديجر — ماذا تريد أن تعرف؟" },
 ];
@@ -117,6 +122,19 @@ const FIXED_COPY: Record<string, { title?: string; description?: string }> = {
   "/register": {},
 };
 
+/** The routes that carry no description of their own, so they show the root description (the E3 matrix). */
+const INHERITED_ROOT_DESCRIPTION = [
+  "/",
+  "/calculator",
+  "/legal/terms",
+  "/legal/privacy",
+  "/legal/refunds",
+  "/legal/acceptable-use",
+  "/legal/cookies",
+  "/login",
+  "/register",
+];
+
 const SITEMAP_URLS = sitemap().map((entry) => entry.url);
 
 describe("E1 · R1 copy", () => {
@@ -132,6 +150,19 @@ describe("E1 · R1 copy", () => {
     const root = RootLayoutModule.metadata!;
     expect(root.title).toEqual({ default: TITLE, template: "%s — ديجر" });
     expect(root.description).toBe(DESCRIPTION);
+  });
+
+  it("the owner-approved description passes the customer-text guard with only the accepted Latin issue", () => {
+    expect(checkCustomerText(DESCRIPTION).issues).toEqual([LATIN_WORD_ISSUE]);
+  });
+
+  it("the nine routes without a description of their own show the root description", async () => {
+    const root = RootLayoutModule.metadata!;
+    expect(root.description).toBe(DESCRIPTION);
+    for (const pathname of INHERITED_ROOT_DESCRIPTION) {
+      const metadata = await metadataForPath(pathname);
+      expect(metadata.description ?? root.description, pathname).toBe(DESCRIPTION);
+    }
   });
 
   it("each platform page keeps its catalog name, services suffix and description", async () => {
@@ -310,7 +341,8 @@ describe.runIf(process.env.E1_BUILT === "1")("E1 · rendered HTML (E1_BUILT=1)",
       const entry = getPlatformEntryBySlug(platformMatch[1])!;
       return {
         title: `${entry.platform.nameAr} — خدماتنا — ديجر`,
-        description: entry.platform.descAr,
+        // The people page is pinned to the approved literal, never to the module under test.
+        description: platformMatch[1] === "people" ? PEOPLE_DESCRIPTION : entry.platform.descAr,
       };
     }
     const segmentMatch = /^\/for\/([^/]+)$/.exec(pathname);
@@ -352,6 +384,66 @@ describe.runIf(process.env.E1_BUILT === "1")("E1 · rendered HTML (E1_BUILT=1)",
       expect(doc.querySelector('meta[name="twitter:title"]')?.getAttribute("content"), pathname).toBe(TITLE);
       expect(doc.querySelector('meta[name="twitter:description"]')?.getAttribute("content"), pathname).toBe(DESCRIPTION);
       expect(new URL(doc.querySelector('meta[name="twitter:image"]')!.getAttribute("content")!).pathname, pathname).toBe("/og-image.png");
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it("the home page carries exactly one description, one Open Graph description and one Twitter description, all of them the approved text", () => {
+    const dom = loadDom(htmlFileFor("/"));
+    try {
+      const doc = dom.window.document;
+      const documentDescriptions = doc.querySelectorAll('meta[name="description"]');
+      const openGraphDescriptions = doc.querySelectorAll('meta[property="og:description"]');
+      const twitterDescriptions = doc.querySelectorAll('meta[name="twitter:description"]');
+      expect(documentDescriptions).toHaveLength(1);
+      expect(openGraphDescriptions).toHaveLength(1);
+      expect(twitterDescriptions).toHaveLength(1);
+      expect(documentDescriptions[0].getAttribute("content")).toBe(DESCRIPTION);
+      expect(openGraphDescriptions[0].getAttribute("content")).toBe(DESCRIPTION);
+      expect(twitterDescriptions[0].getAttribute("content")).toBe(DESCRIPTION);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it("the people page shows the approved description in the document, in the social card and in the visible paragraph", () => {
+    const dom = loadDom(htmlFileFor("/services/people"));
+    try {
+      const doc = dom.window.document;
+      expect(doc.querySelector('meta[name="description"]')?.getAttribute("content")).toBe(PEOPLE_DESCRIPTION);
+      expect(doc.querySelector('meta[property="og:description"]')?.getAttribute("content")).toBe(PEOPLE_DESCRIPTION);
+      expect(doc.body.textContent).toContain(PEOPLE_DESCRIPTION);
+      expect(doc.body.textContent).not.toContain("مع حالة التحقق");
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it("the renamed people service is on the page exactly once, with its approved explanation", () => {
+    const dom = loadDom(htmlFileFor("/services/people"));
+    try {
+      const doc = dom.window.document;
+      const items = Array.from(doc.querySelectorAll("li")).filter((item) => (item.textContent ?? "").includes("إثراء بيانات شخص"));
+      expect(items).toHaveLength(1);
+      expect(items[0].textContent).toContain("تثري بيانات شخص معيّن عندما يتوفّر له بريد إلكتروني في المصدر.");
+      expect(doc.body.textContent).not.toContain("إثراء بيانات شخص مع اشتراط بريد");
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it("the terms page shows the approved first and fifth sections", () => {
+    const dom = loadDom(htmlFileFor("/legal/terms"));
+    try {
+      const doc = dom.window.document;
+      const body = doc.body.textContent ?? "";
+      expect(body).toContain("ديجر منصة متخصصة تساعد الباحثين والمؤسسات على تصميم خطط استخراج وتنظيم البيانات من المصادر العامة المتاحة وتنفيذها بعد موافقتهم الصريحة، وتسليم النتائج في ملفات إكسل منظمة أو ملفات جدولية مفصولة بفواصل.");
+      expect(body).toContain("٥. حدود المسؤولية");
+      expect(body).toContain("نبذل أقصى جهد للتحقق، ولا نضمن حداثة كل معلومة. تقع على العميل مسؤولية استخدام النتائج وفق الأنظمة وشروط المصادر.");
+      expect(body).not.toContain("ونوضح حالة التحقق لكل خانة");
+      expect(body).not.toContain("٥. حدود المسؤولية والتحقق المنهجي");
+      expect(body).not.toContain("النتائج المعتمدة");
     } finally {
       dom.window.close();
     }
