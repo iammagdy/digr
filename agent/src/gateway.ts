@@ -30,7 +30,7 @@ import { callMoney, floorMicroUsd } from "../../src/lib/server/callBudget";
 import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
 import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
-import { billItemsCount, billItemsOverMax, billRequestCapUsd, billRowsOf, GATEWAY_DEFAULT_PAGE_ROWS, sealBillRows } from "../../src/lib/treg/billRows";
+import { billItemsCount, billItemsOverMax, billRequestCapUsd, billRowsOf, GATEWAY_DEFAULT_PAGE_ROWS, itemCount, PER_RECORD_UNITS, sealBillRows } from "../../src/lib/treg/billRows";
 import { jobConfigOf, jobPollIdsOf, jobSizeInvalid, jobSizeOf } from "../../src/lib/treg/asyncJobs";
 import { runTregJob, type JobChargeSource, type JobClock } from "./tregJob";
 import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
@@ -311,7 +311,20 @@ function pageRowsOf(endpoint: CatalogEndpoint, params: Record<string, unknown>):
   const asked = input ? Number(params[input.name]) : NaN;
   const dflt = input ? Number(input.default) : NaN;
   const n = Number.isFinite(asked) && asked > 0 ? asked : Number.isFinite(dflt) && dflt > 0 ? dflt : GATEWAY_DEFAULT_PAGE_ROWS;
-  return Math.max(1, Math.floor(input?.maximum ? Math.min(n, input.maximum) : n));
+  const rows = Math.max(1, Math.floor(input?.maximum ? Math.min(n, input.maximum) : n));
+  // DT-20261220-estimate-list-size: a per-record call is priced at least at the items of the list it SENDS (raise only: never below the rows above)
+  return Math.max(rows, requiredListItemsOf(endpoint, params));
+}
+
+/**
+ * THE LIST A PER-RECORD CALL SENDS (DT-20261220-estimate-list-size, CTO GO eb56d98d): the items of the endpoint's ONE required array input, from catalog metadata (no tool name).
+ * 0 when the unit is not per-record, when the endpoint has no required array input or more than one, or when the list is absent. An array counts its length, a string its non-empty comma-separated parts.
+ */
+function requiredListItemsOf(endpoint: CatalogEndpoint, params: Record<string, unknown>): number {
+  if (!PER_RECORD_UNITS.has(String(endpoint.cost?.unit ?? "").toLowerCase())) return 0;
+  const lists = endpoint.inputs.filter((i) => i.required === true && /^array/i.test(String(i.type ?? "")));
+  if (lists.length !== 1 || !lists[0].name) return 0;
+  return params && Object.prototype.hasOwnProperty.call(params, lists[0].name) ? itemCount(params[lists[0].name]) : 0;
 }
 
 export const isCatalogPollEndpoint = (endpointId: string, catalog: TregCatalog): boolean =>
