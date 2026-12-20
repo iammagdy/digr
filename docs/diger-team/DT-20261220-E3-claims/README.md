@@ -41,7 +41,7 @@
 
 ## البناء والمقارنة
 
-- `flock $L env NEXT_TELEMETRY_DISABLED=1 npm run build` → exit 0، «✅ Zero client bundle secrets detected»، كل المسارات (191 مدخل في جدول Route) احتفظت بتصنيفها (○/●/ƒ)، مفيش فقدان prerender ولا اعتماد متصفح جديد ولا fetch جديد.
+- بناء نهائي بعد الـ rebase على `main` = exit 0 والـ rendered `259 passed / 0 failed`. والأول `flock $L env NEXT_TELEMETRY_DISABLED=1 npm run build` → exit 0، «✅ Zero client bundle secrets detected»، كل المسارات (191 مدخل في جدول Route) احتفظت بتصنيفها (○/●/ƒ)، مفيش فقدان prerender ولا اعتماد متصفح جديد ولا fetch جديد.
 - الفرق عن E1: 22 سطر في جدول المسارات، كلها فروق بايت ±1–2 بايت في الحجم بسبب النص (`/pricing` 180 B → 179 B إلخ)، First Load JS shared = 103 kB في الاتنين، Middleware 95.7 → 95.8 kB. مفيش تغيير في عدد المسارات أو التصنيف.
 
 ## المولّد والأرقام
@@ -60,7 +60,7 @@
 ## المراجعة والـ QA
 
 - CR G1-r2: GREEN (P2 اتحل). G2 وQA PASS وCTO APPROVED لسه على نفس الـ head الجديد — هيتسجلوا هنا قبل أي دمج.
-- رابط الـ PR: يُضاف بعد الإنشاء.
+- PR مسودة: **#926** https://github.com/iammagdy/digr/pull/926 — بعد rebase على main `acea921a`، دفعة واحدة + دفعة تصحيح توثيق واحدة. الـ head النهائي في تقرير التسليم.
 
 ## بوابة D-0274
 
