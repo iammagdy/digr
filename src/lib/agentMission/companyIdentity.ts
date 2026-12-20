@@ -188,15 +188,17 @@ export function personAtCompany(experiences: ReadonlyArray<unknown>, company: Co
     const domain = registrableDomain(pick(e, DOMAIN_KEYS)) ?? nameDomain;
     if (name || domain) judged = true;
     if (domain && company.domain && domain === company.domain) return "match";
+    // the experience names ANOTHER website than the company's: a name that merely equals ours is another company (the same name elsewhere)
+    const contradicted = Boolean(domain && company.domain && domain !== company.domain);
     let partial = false;
     if (name) {
-      for (const n of company.names) { const level = companyNameMatch(n, name); if (level === "exact") return "match"; if (level === "partial") partial = true; }
+      for (const n of company.names) { const level = companyNameMatch(n, name); if (level === "exact" && !contradicted) return "match"; if (level === "partial" && !contradicted) partial = true; }
       // a company domain label inside the experience's company name («365ecology» in «365ecology Trading»): a partial match
       if (company.domain) {
         const label = company.domain.split(".")[0].replace(/[^a-z0-9]/g, "");
         // the name IS the domain's label once the words that only say «company» are dropped («orascom-em co» for orascom-em.com.eg): exact; a longer name that holds the label is partial
-        if (label.length >= 5 && tokensOf(name).join("").replace(/[^a-z0-9]/g, "") === label) return "match";
-        if (label.length >= 5 && compact(name).includes(label)) partial = true;
+        if (label.length >= 5 && tokensOf(name).join("").replace(/[^a-z0-9]/g, "") === label && !contradicted) return "match";
+        if (label.length >= 5 && compact(name).includes(label) && !contradicted) partial = true;
       }
     }
     if (partial && sameGovernorate(where.personPlace || pick(e, ["location", "city", "place"]), where.companyPlace)) return "match";
