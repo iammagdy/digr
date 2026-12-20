@@ -171,9 +171,10 @@ export interface CatalogEndpoint {
    * O-FIBER-NOPLAN P3: the LINKS this route gives (today: a person's profile link). The planner reads them to know what can follow this route (the capability that takes such a link as its input), so a route that gives only part of
    * the request is known from the catalog's own metadata and never from a name list.
    */
-output_links?: Array<{ kind: "person_profile_url"; platform: string }>;
-  };
-  export interface TregCatalog {
+  output_links?: Array<{ kind: "person_profile_url"; platform: string }>;
+};
+
+export interface TregCatalog {
   source: string;
   count: number;
   excluded: { own_account: number; write: number; paused: number };
@@ -305,6 +306,8 @@ export function parseCatalog(snapshot: unknown, writeActions: unknown, adapterCo
   return catalog;
 }
 
+const warnedInvalidOutputLinks = new Set<string>();
+
 export function applyEndpointMetadataOverlay(catalog: TregCatalog): void {
   for (const [id, meta] of Object.entries(endpointMetadataOverlay as Record<string, any>)) {
     const ep = catalog.byId.get(id);
@@ -320,7 +323,7 @@ export function applyEndpointMetadataOverlay(catalog: TregCatalog): void {
       const platforms = platformKeysOf();
       const ok = Array.isArray(links) && links.length > 0 && links.every((l: any) => l && l.kind === "person_profile_url" && typeof l.platform === "string" && platforms.has(l.platform));
       if (ok) ep.output_links = links.map((l: any) => ({ kind: "person_profile_url" as const, platform: String(l.platform) }));
-      else console.warn(`output_links_invalid ${id}`);
+      else if (!warnedInvalidOutputLinks.has(id)) { warnedInvalidOutputLinks.add(id); console.warn(`output_links_invalid ${id}`); }
     }
     // DT-20261220-fiber-both-price: a reviewed narrowing of an input's values (the planner and the agent see only these; the gateway refuses any other value)
     for (const [name, allowed] of Object.entries(DECLARED_INPUT_ENUMS[id] ?? {})) {
@@ -675,25 +678,36 @@ export const holdUsdOf = (endpoint: { cost?: { hold_usd?: number } | null } | nu
   return Number.isFinite(h) && h > 0 ? Math.ceil(h * 1e6 - 1e-6) / 1e6 : 0;
 };
 
-/** O-FIBER-NOPLAN P3: the platform keys of the catalogue's own platforms file (scripts/catalog/platforms.json), read once per process. The file is the one the services catalogue reads
+/** O-FIBER-NOPLAN P3: the platforms metadata of the catalogue's own platforms file (scripts/catalog/platforms.json), read once per process. The file is the one the services catalogue reads
  * (src/lib/liveServicesCatalog.ts), so a platform named here is named by the product and never by a list written in code.
  */
-let platformKeysCache: Set<string> | null = null;
-function platformKeysOf(): Set<string> {
-  if (platformKeysCache) return platformKeysCache;
+let platformsCache: { keys: Set<string>; namesAr: Map<string, string> } | null = null;
+function loadPlatformsMeta(): { keys: Set<string>; namesAr: Map<string, string> } {
+  if (platformsCache) return platformsCache;
   const keys = new Set<string>();
+  const namesAr = new Map<string, string>();
   try {
-    const raw = JSON.parse(readFileSync(path.join(process.cwd(), "scripts", "catalog", "platforms.json"), "utf-8")) as { platforms?: Record<string, unknown> };
-    for (const key of Object.keys(raw.platforms ?? {})) keys.add(key);
+    const raw = JSON.parse(readFileSync(path.join(process.cwd(), "scripts", "catalog", "platforms.json"), "utf-8")) as {
+      platforms?: Record<string, { nameAr?: unknown }>;
+    };
+    for (const [key, entry] of Object.entries(raw.platforms ?? {})) {
+      keys.add(key);
+      if (typeof entry?.nameAr === "string" && entry.nameAr.trim()) {
+        namesAr.set(key, entry.nameAr.trim());
+      }
+    }
   } catch {
     // no platforms file: no link is accepted (the route simply gives no declared link)
   }
-  platformKeysCache = keys;
-  return keys;
+  platformsCache = { keys, namesAr };
+  return platformsCache;
+}
+
+function platformKeysOf(): Set<string> {
+  return loadPlatformsMeta().keys;
 }
 
 /** O-FIBER-NOPLAN P3: the Arabic name of a platform key, from the catalogue's own platforms file (never a list written in code). */
 export function platformNameArOf(key: string): string {
-  const platforms = platformKeysOf();
-  return platforms.has(key) ? /* look up name from platforms file */ '' : "";
+  return loadPlatformsMeta().namesAr.get(key) ?? "";
 }

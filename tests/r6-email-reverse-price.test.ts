@@ -133,7 +133,7 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id))
       .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, noHold(withoutRev7(e.id, e.cost)), e.inputs]));
     expect(rows).toHaveLength(3269);
-    // O-FIBER-NOPLAN PR-1: the same row's note ("linkedin only. Email is not returned by this route.") + output_links (no cost changed); that row alone moves this hash (with it put back: cef5cb675608c1b462104189e46e7516c65e2290826284e4c48f224143b774ad, main's value).
+    // O-FIBER-NOPLAN PR-1: the same row's note (no cost changed); that row alone moves this hash (with it put back: cef5cb675608c1b462104189e46e7516c65e2290826284e4c48f224143b774ad, main's value).
     expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("3b211f9f7dc1957150bb66a8744287de39098436a62dd995b212ff5576aff325");
   });
 });

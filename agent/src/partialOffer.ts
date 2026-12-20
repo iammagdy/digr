@@ -1,4 +1,4 @@
-import { formatAr } from "../../src/lib/arabicDigits";
+import { toArabicDigits } from "../../src/lib/arabicDigits";
 import { nextCapabilitiesFor } from "../../src/lib/agentMission/childSources";
 import { AGENT_MAX_DELIVERED_ROWS } from "../../src/lib/agentMission/constants";
 import { priceMissionByCode } from "../../src/lib/agentMission/price";
@@ -16,7 +16,7 @@ import type { RunState, ToolSpec } from "./tools";
 /** O-FIBER-NOPLAN P3 (COPY.md d751ab85): the question the customer reads. */
 export const PARTIAL_QUESTION_AR = "لا يقدّم المصدر المتاح كل ما في طلبك. كيف نبدأ؟";
 /** O-FIBER-NOPLAN P3 (COPY.md d751ab85): the note under the question (what the second option means, and that nothing was charged). */
-export const PARTIAL_NOTE_AR = "بريد العمل يُضاف فقط عند وجوده، ولا يُخصم إلا ما_found_therefrom. ولم يُخصم منك شيء.";
+export const PARTIAL_NOTE_AR = "بريد العمل يُضاف فقط عند وجوده، ولا يُخصم إلا ما وجدناه منه. ولم يُخصم منك شيء.";
 
 export interface OfferPartialDeps {
   store: AgentStore;
@@ -80,7 +80,7 @@ export function buildPartialOffer(endpoint: CatalogEndpoint, catalog: TregCatalo
   return {
     question: PARTIAL_QUESTION_AR,
     note: PARTIAL_NOTE_AR,
-    options: [`${fill} فقط (${formatAr(xPoints)} نقطة)`, `${fill} + بريد العمل (حتى ${formatAr(yPoints)} punto)`],
+    options: [`${fill} فقط (${toArabicDigits(xPoints)} نقطة)`, `${fill} + بريد العمل (حتى ${toArabicDigits(yPoints)} نقطة)`],
     x: xPoints,
     y: yPoints,
     fill,
@@ -110,7 +110,7 @@ export function buildOfferPartialTool(deps: OfferPartialDeps): ToolSpec {
       if (!endpoint || !isSellable(id, catalog)) return refuse("not_allowed", "this endpoint cannot be used for this customer");
       if (!(count >= 1 && count <= AGENT_MAX_DELIVERED_ROWS)) return refuse("bad_count", `the count must be between 1 and ${AGENT_MAX_DELIVERED_ROWS}`);
       const offer = buildPartialOffer(endpoint, catalog, access, count);
-      if (!offer) return refuse("no_partial_source", "this source gives the whole request: plan it with propose_plan instead of offering a part of it");
+      if (!offer) return refuse("no_partial_source", "this source does not offer a partial-result choice: use the normal planning tools instead");
       for (const text of [offer.question, offer.note, ...offer.options]) {
         const checked = checkCustomerText(text);
         if (checked.issues.length) return refuse("bad_copy", `the offer's own text is not clean: ${checked.issues.join("; ")}`);
