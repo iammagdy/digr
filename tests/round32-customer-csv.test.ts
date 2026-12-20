@@ -298,7 +298,7 @@ describe("11 to 14. ownership, cross-account, missing objects, storage failures:
     expect(calls.downloads).toEqual([]);
     const none = fakeClient(null, {});
     expect(await customerCsvFile(none.client, { id: "msn_x", userId: "u1", name: "result.csv" })).toMatchObject({ ok: false, status: 404 });
-    for (const name of ["result.xlsx", "../result.csv", "admin/excluded.csv", "result.CSV", ""]) expect(await customerCsvFile(client, { id: "msn_csv000001", userId: "u1", name }), name).toEqual({ ok: false, status: 400, error: CSV_REQUEST_INVALID_AR });
+    for (const name of ["result.xlsx", "../result.csv", "admin/excluded.csv", "admin/contact_status.csv", "result.CSV", ""]) expect(await customerCsvFile(client, { id: "msn_csv000001", userId: "u1", name }), name).toEqual({ ok: false, status: 400, error: CSV_REQUEST_INVALID_AR });
     void ok;
   });
   it("the Excel is missing from the storage: 404 and a sentence; a storage error: 502 and a retry sentence; a thrown error: 502; an unreadable workbook: 500 and an Excel is suggested", async () => {
@@ -351,7 +351,7 @@ describe("the route: the customer's own CSV as a file, an Arabic error otherwise
     state.viewer = null;
     expect((await ask("result.csv")).status).toBe(401);
     state.viewer = { userId: "u1", isGuest: false, emailVerified: true };
-    for (const bad of ["result.zip", "../../x", "result.csv.exe", "admin/excluded.csv"]) { const b = await ask(bad); expect(b.status, bad).toBe(400); expect((await b.json()).error).toBe(CSV_REQUEST_INVALID_AR); }
+    for (const bad of ["result.zip", "../../x", "result.csv.exe", "admin/excluded.csv", "admin/contact_status.csv"]) { const b = await ask(bad); expect(b.status, bad).toBe(400); expect((await b.json()).error).toBe(CSV_REQUEST_INVALID_AR); }
     expect((await ask("result.csv", "../x")).status).toBe(400);
   });
   it("a missing object and a storage failure keep their statuses and Arabic words; a failure never returns a file", async () => {

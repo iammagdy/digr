@@ -77,9 +77,10 @@ describe("the benchmark shapes, through a whole mission", () => {
     const s = await peopleSheet(r);
     expect(s.n).toBe(10);
     const emails = s.col("إيميل المسؤول المباشر");
-    const emailStatus = s.col("حالة توثيق إيميل المسؤول المباشر");
+    expect(s.header).not.toContain("حالة توثيق إيميل المسؤول المباشر");
     expect(emails.filter((e) => e && e !== "غير متوفر").length).toBe(8);
-    emails.forEach((e, i) => expect(emailStatus[i]).toBe(e && e !== "غير متوفر" ? "موثّق" : ""));
+    const adminStatus = await r.store.getFile(r.missionId, "admin/contact_status.csv");
+    expect(adminStatus).toContain("موثّق");
     const phones = s.col("هاتف / محمول المسؤول");
     // CHANGED (DT-20261118-03, Megz D-0084): no personal phone found; the company's head-office phone is a column of the company, never a stand-in here
     expect(phones.filter((v) => v && v !== "غير متوفر")).toEqual([]);
@@ -110,6 +111,7 @@ describe("the benchmark shapes, through a whole mission", () => {
       expect(s.header).toContain(title);
       expect(s.col(title).filter((v) => v && v !== "غير متوفر")).toEqual([]);
     }
-    for (const title of ["حالة توثيق إيميل المسؤول المباشر", "حالة توثيق هاتف / محمول المسؤول", "نوع الرقم"]) expect(s.col(title).filter(Boolean)).toEqual([]);
+    expect(s.header).not.toContain("حالة توثيق إيميل المسؤول المباشر");
+    for (const title of ["حالة توثيق هاتف / محمول المسؤول", "نوع الرقم"]) expect(s.col(title).filter(Boolean)).toEqual([]);
   });
 });

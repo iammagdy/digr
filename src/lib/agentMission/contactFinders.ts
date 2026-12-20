@@ -346,6 +346,19 @@ export function buildContactSteps(
 
 /** A stage's e-mail column, known by STRUCTURE (D-0086: never by the words of its title): marked kind «work_email», or keyed as an e-mail. */
 export const isEmailColumn = (c: { key: string; kind?: string }): boolean => c.kind === "work_email" || /mail/i.test(c.key);
+
+/** The keys of a stage's e-mail STATUS columns, known by STRUCTURE only (no words): the status key of each e-mail step of the stage, every column whose `status_of` is an e-mail column, and the status key an e-mail column would have. A phone status column is never in it. */
+export function emailStatusKeysOf(steps: ReadonlyArray<ContactStep> | undefined, stage: { key: string; columns: ReadonlyArray<{ key: string; kind?: string; status_of?: string }> }): Set<string> {
+  const out = new Set<string>();
+  const emailKeys = new Set<string>(stage.columns.filter(isEmailColumn).map((c) => c.key));
+  for (const s of steps ?? []) if (s.stage_key === stage.key && s.kind === "email") { out.add(s.status_key); emailKeys.add(s.column_key); }
+  for (const c of stage.columns) if (c.status_of !== undefined && emailKeys.has(c.status_of)) out.add(c.key);
+  for (const k of emailKeys) out.add(statusKeyOf(k));
+  // an e-mail ADDRESS column is never a status column, even when a step writes its status into it (status_key === column_key): hiding it would drop the address from the delivered file and from the charge read from that file
+  for (const s of steps ?? []) if (s.stage_key === stage.key && s.kind === "email") out.delete(s.column_key);
+  for (const c of stage.columns) if (c.kind === "work_email") out.delete(c.key);
+  return out;
+}
 /** The stage columns with the step's contact column (added when the planner left it out) and, right after it, the Arabic status column. A plan without steps is returned as it is. Idempotent. */
 export function withContactColumns<C extends { key: string; title_ar: string; kind?: ContactKind; status_of?: string; type_of?: string }>(stageKey: string, columns: ReadonlyArray<C>, steps: ReadonlyArray<ContactStep> | undefined): C[] {
   // (a step of the COMPANY has its own columns, taskContracts.ts: it never adds a person's e-mail or phone column to the company's stage)

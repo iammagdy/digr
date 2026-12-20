@@ -34,6 +34,7 @@ import { unconfirmedRowIds } from "../../src/lib/agentMission/billableRows";
 import { companiesWithoutDecisionMakers } from "./perParentLimits";
 import { ACTIVITY_AR_KEY, NAME_AR_KEY, TITLE_AR_KEY } from "./namesAr";
 import { cleanRowsForCustomer, isProviderUrl, providerContext, withoutProviderNames, withoutProviderUrls, type ProviderCleanReport } from "../../src/lib/agentMission/providerHosts";
+import { emailStatusKeysOf } from "../../src/lib/agentMission/contactFinders";
 
 type Row = Record<string, unknown>;
 
@@ -53,6 +54,8 @@ const GREY = "FF6B7280";
 const BORDER = { top: { style: "thin" as const, color: { argb: "FFD0D7DE" } }, left: { style: "thin" as const, color: { argb: "FFD0D7DE" } }, bottom: { style: "thin" as const, color: { argb: "FFD0D7DE" } }, right: { style: "thin" as const, color: { argb: "FFD0D7DE" } } };
 export const ID_HEADER_AR = "المعرّف";
 export const PARENT_HEADER_AR = "معرّف الأصل";
+export const PERSONAL_EMAIL_EXTRA_TITLE_AR = "إيميل شخصي";
+const ADDRESS_SHAPE_G = /[^\s@\u200E\u200F"<>,;]+@[^\s@"<>,;]+\.[^\s@"<>,;]+/g;
 const MAX_PARENT_CONTEXT_COLUMNS = 2;
 
 const text = (v: unknown): string => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
@@ -177,7 +180,8 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
     // the named-source verdict of a row is the mark column of the raw sheet («مطابق» / «غير مطابق»): the plan's own column of that key is not repeated beside it
     const rawMarked = stage.parent_key === null && rows.some((r) => r[MARKS_KEY] !== undefined);
     const rawSheet = rawMarked;
-    const own = readableColumns(stage).filter((c) => !(rawMarked && c.key === NAMED_MARK_KEY));
+    const emailStatusKeys = emailStatusKeysOf(plan.contact_steps, stage);
+    const own = readableColumns(stage).filter((c) => !(rawMarked && c.key === NAMED_MARK_KEY) && !emailStatusKeys.has(c.key));
     const columns: SheetColumn[] = [];
     const titles = new Set<string>();
     const sample = (get: (row: Row, parent: Row | null) => unknown) => rows.map((r) => get(r, parentById.get(text(r.parent_id)) ?? null));
@@ -251,6 +255,14 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
         if (!titles.has(title)) { titles.add(title); columns.push({ title, get: (r) => (isBlankCell(r[c.key]) ? "" : approxColumnsOf(r).includes(c.key) ? DATE_PRECISION_APPROX_AR : DATE_PRECISION_EXACT_AR), kind: "own", key: `__acc_${columns.length}` }); }
       }
     }
+    if (!running) {
+      for (const step of (plan.contact_steps ?? []).filter((x) => x.stage_key === stage.key && x.kind === "email" && x.level === undefined)) {
+        const extraOf = (r: Row): string => { const ownVal = text(r[step.column_key]).trim().toLowerCase(); return (text(r[step.status_key]).match(ADDRESS_SHAPE_G) ?? []).find((a) => a.toLowerCase() !== ownVal) ?? ""; };
+        if (!rows.some((r) => extraOf(r) !== "") || titles.has(PERSONAL_EMAIL_EXTRA_TITLE_AR)) continue;
+        titles.add(PERSONAL_EMAIL_EXTRA_TITLE_AR);
+        columns.push({ title: PERSONAL_EMAIL_EXTRA_TITLE_AR, get: (r) => extraOf(r), kind: "own", key: `__extra_${step.column_key}` });
+      }
+    }
     // D-0485 item 4: the reply, repost, language and period marks are NOT columns of the customer's file: they are enforced as filters when the row is read (ingest.ts), so the file is data only. The named-source mark is the one that stays (rawMarks.ts namedMarkColumnShown)
     if (rawSheet && namedMarkColumnShown(rows, plan.compiled?.conditions)) columns.push({ title: MARK_COLUMNS_AR.named, get: (r) => markCellAr("named", r[MARKS_KEY] as Partial<RowMarks> | undefined), kind: "own", key: "__mark_named" });
     layouts.push({ stageIndex, stage, rows, columns: columns.map((c) => (isNameColumn(c) ? { ...c, get: (row: Row, parent: Row | null) => withoutDirectionMarks(c.get(row, parent)) } : c)), hasParent: stage.parent_key !== null });
@@ -309,7 +321,31 @@ export function buildExcludedAdminCsv(plan: PricedPlan, excludedByStage: Record<
     lines.push(["المرحلة", "سبب الاستبعاد", ...cols.map((c) => c.title_ar), ID_HEADER_AR].map(esc).join(","));
     for (const e of rows) lines.push([stage.title_ar, (REASON_AR as Record<string, string>)[e.reason] ?? (FILTER_REASON_LABEL_AR as Record<string, string>)[e.reason] ?? e.reason, ...cols.map((c) => e.row[c.key]), e.id].map(esc).join(","));
   }
-  return lines.length > 0 ? `﻿${lines.join("\r\n")}` : null;
+  return lines.length > 0 ? `\uFEFF${lines.join("\r\n")}` : null;
+}
+
+/** ADMIN ONLY: every e-mail status cell next to its address, per delivered stage (the customer's file has no such column). Null when no stage has an e-mail status. */
+export function buildContactStatusAdminCsv(plan: PricedPlan, rowsIn: Record<string, Row[]>, companyMailboxes?: CompanyMailboxes): string | null {
+  const esc = (v: unknown) => `"${csvText(text(v)).replace(/"/g, '""')}"`;
+  const { rowsByStage, layoutPlan } = companyMailboxes ? withCompanyMailboxes(plan, rowsIn, companyMailboxes) : { rowsByStage: rowsIn, layoutPlan: plan };
+  const lines: string[] = [];
+  for (const stage of layoutPlan.stages) {
+    const emailSteps = (layoutPlan.contact_steps ?? []).filter((s) => s.stage_key === stage.key && s.kind === "email");
+    const keys = [...emailStatusKeysOf(layoutPlan.contact_steps, stage)].filter((k) => stage.columns.some((c) => c.key === k) || emailSteps.some((s) => s.status_key === k));
+    const rows = rowsByStage[stage.key] ?? [];
+    if (keys.length === 0 || rows.length === 0) continue;
+    for (const k of keys) {
+      const col = stage.columns.find((c) => c.key === k);
+      const step = emailSteps.find((s) => s.status_key === k);
+      const valueKey = col?.status_of ?? step?.column_key ?? k.replace(/_status$/, "");
+      const colTitle = col?.title_ar ?? "حالة توثيق الإيميل";
+      if (!rows.some((r) => text(r[k]) !== "" || text(r[valueKey]) !== "")) continue;
+      if (lines.length > 0) lines.push("");
+      lines.push(["المرحلة", "العمود", "الإيميل", "الحالة", ID_HEADER_AR].map(esc).join(","));
+      for (const r of rows) lines.push([stage.title_ar, colTitle, r[valueKey], r[k], r.id].map(esc).join(","));
+    }
+  }
+  return lines.length > 0 ? `\uFEFF${lines.join("\r\n")}` : null;
 }
 
 /** What the first sheet's closing note may say about the file: only what the file really has. */

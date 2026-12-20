@@ -63,7 +63,7 @@ describe("A1 replay: the people's e-mail and phone cells", () => {
     expect(s.people.length).toBe(10);
     expect(s.col("إيميل المسؤول المباشر").filter((v) => v && v !== "غير متوفر")).toEqual([]);
     expect(s.col("هاتف / محمول المسؤول").filter((v) => v && v !== "غير متوفر")).toEqual([]);
-    expect(s.col("حالة توثيق إيميل المسؤول المباشر").filter(Boolean).length).toBe(0);
+    expect(s.header).not.toContain("حالة توثيق إيميل المسؤول المباشر");
   });
 
   it("AFTER: finders that answer: e-mails and phones fill the cells with their Arabic status next to them; the people, the delivered count and the charge are unchanged; the spend is inside the approved reserve", async () => {
@@ -72,28 +72,23 @@ describe("A1 replay: the people's e-mail and phone cells", () => {
     const s = await peopleSheet(r);
     expect(s.people.length).toBe(10);
     const emails = s.col("إيميل المسؤول المباشر");
-    const status = s.col("حالة توثيق إيميل المسؤول المباشر");
+    expect(s.header).not.toContain("حالة توثيق إيميل المسؤول المباشر");
     const filled = emails.filter((v) => v && v !== "غير متوفر");
     expect(filled.length).toBeGreaterThan(0);
-    // every value has its status beside it, and the empty cells have none
-    emails.forEach((e, i) => expect(status[i] === "").toBe(e === "" || e === "غير متوفر"));
-    // D-0118: the verifier verdict stays first, and the personal mailbox keeps its label in the cell or note.
-    expect(new Set(status.filter(Boolean))).toEqual(new Set(["موثّق", "موثّق — إيميل شخصي", "موثّق — إيميل شخصي: \u200Eperson6421@gmail.com"]));
-    const noteAt = status.findIndex((v) => v.includes("\u200E"));
-    const statusColumn = s.header.indexOf("حالة توثيق إيميل المسؤول المباشر");
-    expect(noteAt).toBeGreaterThanOrEqual(0);
-    expect(s.people[noteAt].getCell(statusColumn).alignment).toMatchObject({ readingOrder: "rtl" });
+    // D-0118 / NP-18: customer sees the personal address in «إيميل شخصي» without status words, while admin CSV keeps every status.
+    const adminStatus = await r.store.getFile(r.missionId, "admin/contact_status.csv");
+    expect(adminStatus).toContain("موثّق");
+    expect(adminStatus).toContain("موثّق — إيميل شخصي");
+    expect(s.header).toContain("إيميل شخصي");
+    expect(s.col("إيميل شخصي")).toContain("person6421@gmail.com");
     expect(emails.some((e) => /@gmail\.com$/i.test(e))).toBe(true);
-    emails.forEach((e, i) => {
+    emails.forEach((e) => {
       if (!e || e === "غير متوفر") return;
-      if (/@gmail\.com$/i.test(e)) expect(status[i]).toBe("موثّق — إيميل شخصي");
-      else expect(e).toMatch(/\.com\.eg$/);
+      if (!/@gmail\.com$/i.test(e)) expect(e).toMatch(/\.com\.eg$/);
     });
     const phones = s.col("هاتف / محمول المسؤول").filter((v) => v && v !== "غير متوفر");
     expect(phones.length).toBeGreaterThan(0);
     expect(s.col("حالة توثيق هاتف / محمول المسؤول").filter(Boolean).length).toBe(phones.length);
-    // the status column sits right after its value column
-    expect(s.header.indexOf("حالة توثيق إيميل المسؤول المباشر")).toBe(s.header.indexOf("إيميل المسؤول المباشر") + 1);
     // decision-maker titles first: every chief executive / general manager is looked up before an accountant is
     // money: the delivered count and the charge do not depend on what the finders found; the spend stays inside what the reserve allows
     expect(r.mission.delivered_units).toBe(none.mission.delivered_units);

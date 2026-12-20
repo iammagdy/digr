@@ -128,7 +128,7 @@ import { childShortfallClauseAr, namedSourceTruthAr, shortfallClauseAr, shortfal
 import { namedAuthorVerdict } from "../../src/lib/agentMission/foundation/pool";
 import { createReviewer, readReviewState, type ReviewCall } from "./review";
 import type { TokenUsage } from "./llmCost";
-import { buildExcludedAdminCsv, buildMissionFiles, type CompanyMailboxes, type ExcludedRow } from "./workbook";
+import { buildContactStatusAdminCsv, buildExcludedAdminCsv, buildMissionFiles, type CompanyMailboxes, type ExcludedRow } from "./workbook";
 import { storeFirstVersion } from "./stage4/firstVersion";
 import { isPeopleStage, mailboxesOf } from "../../src/lib/agentMission/people";
 import { availableContactAnswerNote } from "../../src/lib/agentMission/contactQuestion";
@@ -2692,6 +2692,11 @@ async function prepareExecutionDelivery(deps: RunnerDeps, mission: MissionRecord
     }
     // STAGE 3, PART B: each contact column's gap, read from the cells of these very rows, joins «حدود هذا التسليم» only when DIGER_STAGE3_COMPANIES is on for the account (unset: no line, the file as it was)
     const b2bLines = b2bFlagSet() && b2bEngineOn(await accountIsTest(store, mission.user_id)) ? b2bLimitLines(plan, rowsByStage) : [];
+    const companyMailboxes = companyMailboxesOf(plan, snap);
+    const statusCsv = buildContactStatusAdminCsv(plan, rowsByStage, companyMailboxes);
+    if (statusCsv) {
+      try { await store.putFile(mission.id, "admin/contact_status.csv", statusCsv, "text/csv"); } catch { /* optional admin sidecar */ }
+    }
     const built = await buildMissionFiles(plan, rowsByStage, missionFactsOf({
         requestText: mission.request_text,
         customerWords: (await executionResearchSpec(deps, store, mission, plan).catch(() => null))?.customerWords ?? null,
@@ -2701,7 +2706,7 @@ async function prepareExecutionDelivery(deps: RunnerDeps, mission: MissionRecord
         ...(incompleteCells.length > 0 ? { incompleteCells } : {}),
         filterNotesAr: filterNotes.lines,
       }),
-      companyMailboxesOf(plan, snap),
+      companyMailboxes,
       {
         ...(hadOpenReplies ? { repliesJudged: true } : {}),
         approvedPlan,

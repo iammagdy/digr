@@ -28,10 +28,11 @@ describe("G1 replay, part b: the company sheet", () => {
   it("the company sheet carries the reference columns in the reference order: name, sector, website, e-mail with its status, HQ phone", async () => {
     const r = await g1();
     const { header } = await companySheet(r);
-    const order = ["اسم الشركة", "النشاط والتخصص", "الموقع الإلكتروني", "الإيميل العام للشركة", "حالة توثيق الإيميل العام للشركة", "هاتف المقر الرئيسي"];
+    const order = ["اسم الشركة", "النشاط والتخصص", "الموقع الإلكتروني", "الإيميل العام للشركة", "هاتف المقر الرئيسي"];
     const at = order.map((t) => header.indexOf(t));
     expect(at.every((i) => i > 0), JSON.stringify(header)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(header).not.toContain("حالة توثيق الإيميل العام للشركة");
     // the planner's other columns follow the reference's, the system columns stay last, and the old by-product column is gone (its addresses ARE the company e-mail now)
     expect(header).not.toContain("إيميلات عامة للشركة");
     expect(header.indexOf("المدينة")).toBeGreaterThan(at[at.length - 1]);
@@ -52,7 +53,12 @@ describe("G1 replay, part b: the company sheet", () => {
     const r = await g1();
     const s = await companySheet(r);
     expect(s.col("الإيميل العام للشركة")).toEqual(["info@orascom-em.com.eg", "info@nile-em.com.eg", "webmaster@delta-em.com.eg", "غير متوفر", "غير متوفر"]);
-    expect(s.col("حالة توثيق الإيميل العام للشركة")).toEqual(["موثّق", "موثّق", "غير موثّق", "", ""]);
+    expect(s.header).not.toContain("حالة توثيق الإيميل العام للشركة");
+    const adminStatus = await r.store.getFile(r.missionId, "admin/contact_status.csv");
+    expect(adminStatus).toContain("info@orascom-em.com.eg");
+    expect(adminStatus).toContain("webmaster@delta-em.com.eg");
+    expect(adminStatus).toContain("موثّق");
+    expect(adminStatus).toContain("غير موثّق");
     // nile's mailbox came with the people source: no lister call for it; the other four companies were looked up once each
     const listerCalls = (await r.store.listCalls(r.missionId)).filter((c) => c.phase === "execution" && catalog.byId.get(c.endpoint_id)?.capability === "companies.emails.list");
     expect(listerCalls.length).toBe(4);

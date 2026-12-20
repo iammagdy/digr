@@ -142,7 +142,7 @@ describe("decision makers are normal B2B work (owner decision D3)", () => {
     expect(res.outputType).not.toBe("refuse");
     expect(res.contentAr).toContain(CONTACT_EXPECTATION_AR);
     expect(res.contentAr).toContain(CONTACT_BILLING_NOTE_AR);
-    expect(res.contentAr).toContain("حالة التحقق واضحة بجانبه");
+    expect(res.contentAr).not.toMatch(/حالة التحقق|حالة مستقلة للبريد/);
     expect(res.contentAr).not.toContain("مؤكداً في المصادر المتاحة");
     expect(res.contentAr).not.toMatch(/لا أستطيع|غير متاحة حالياً/);
     expect(res.planQuote.items[0].capabilitySlug).toBe("professional-people-search");

@@ -48,9 +48,10 @@ describe("G1 replay, part c: the people sheet in the owner's order", () => {
     expect(people.header[1]).toBe("م");
     expect(company.col("م")).toEqual(["1", "2", "3", "4", "5"]);
     expect(people.col("م")).toEqual(Array.from({ length: 10 }, (_, i) => String(i + 1)));
-    const order = ["اسم صانع القرار", "المسمى الوظيفي", "صانع قرار", "إيميل المسؤول المباشر", "حالة توثيق إيميل المسؤول المباشر", "هاتف / محمول المسؤول", "حالة توثيق هاتف / محمول المسؤول", "ملاحظات"];
+    const order = ["اسم صانع القرار", "المسمى الوظيفي", "صانع قرار", "إيميل المسؤول المباشر", "هاتف / محمول المسؤول", "حالة توثيق هاتف / محمول المسؤول", "ملاحظات"];
     const at = order.map((t) => people.header.indexOf(t));
     expect(at.every((i) => i > 0), JSON.stringify(people.header)).toBe(true);
+    expect(people.header).not.toContain("حالة توثيق إيميل المسؤول المباشر");
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect(people.header.slice(-2)).toEqual(["المعرّف", "معرّف الأصل"]);
     expect(company.header.indexOf("ملاحظات")).toBeGreaterThan(company.header.indexOf("هاتف المقر الرئيسي"));
