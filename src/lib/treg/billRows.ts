@@ -52,7 +52,7 @@ function readPath(params: unknown, segments: string[]): { value: unknown; blocke
 export type BillHolder = { cost?: { bill?: CatalogBill } | null } | null | undefined;
 
 /** The number of items in a counted list value (DT-20261219-treg-undercharge-sweep C4): an array's length, or the non-empty comma-separated parts of a string (TREG counts repeated or comma-separated values). An array element that holds commas counts one. */
-function itemCount(value: unknown): number {
+export function itemCount(value: unknown): number {
   if (Array.isArray(value)) return value.length;
   if (typeof value === "string") return value.split(",").map((s) => s.trim()).filter(Boolean).length;
   return 0;
