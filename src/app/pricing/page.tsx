@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { PRICING_FAQ_AR, REQUEST_PRICING_AR } from "@/lib/pricingPage";
 import { pageMetadata } from "@/lib/pageMetadata";
+import { fixedCopy } from "@/lib/seoMetadata";
+import { JsonLd, breadcrumbs, faq } from "@/components/seo/JsonLd";
 import { DEFAULT_CREDIT_VALUE_EGP } from "@/lib/creditValue";
 import { formatAr } from "@/lib/arabicDigits";
 import { topupReviewSentenceAr } from "@/lib/topupConfig";
 
-export const metadata = pageMetadata("/pricing", { title: "الأسعار", description: "تعرّف على تكلفة التسليم الكامل والحجز المؤقت لخطة طلبك." });
+export const metadata = pageMetadata("/pricing", fixedCopy["/pricing"]);
 
 export default function PricingPage() {
   return (
@@ -56,6 +58,15 @@ export default function PricingPage() {
           <Link href="/register" className="inline-flex min-h-12 items-center rounded-full bg-ac px-7 text-[15px] text-onac no-underline">ابدأ طلبك الأول</Link>
         </div>
       </div>
+      <JsonLd
+        nodes={[
+          breadcrumbs([
+            ["الرئيسية", "/"],
+            ["تدفع على ما يصلك فعلًا", "/pricing"],
+          ]),
+          faq(PRICING_FAQ_AR),
+        ]}
+      />
     </main>
   );
 }

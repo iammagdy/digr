@@ -6,6 +6,11 @@ export function InnerFooter() {
       <div className="mx-auto flex max-w-[1000px] flex-col items-center justify-between gap-4 text-center sm:flex-row sm:text-start">
         <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-0 text-[13px] text-mut sm:justify-start sm:gap-y-2">
           <Link href="/" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">الرئيسية</Link>
+          <Link href="/services" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">خدماتنا</Link>
+          <Link href="/for/marketing-agencies" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">لمن نخدم</Link>
+          <Link href="/for/researchers" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">للباحثين</Link>
+          <Link href="/for/journalists" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">للصحفيين</Link>
+          <Link href="/for/sales-teams" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">لفرق المبيعات</Link>
           <Link href="/pricing" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">الأسعار</Link>
           <Link href="/calculator" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">احسب طلبك</Link>
           <Link href="/help" className="inline-flex min-h-11 min-w-11 items-center justify-center text-ink2 transition-colors hover:text-ink sm:min-h-0 sm:min-w-0 sm:justify-start">مركز المساعدة</Link>

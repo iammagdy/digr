@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { withoutJsonLd } from "./helpers/withoutJsonLd";
 import ServicesCatalogPage from "../src/app/services/page";
 import { CapabilityCard } from "../src/components/services/CapabilityCard";
 import { ServicesSkeleton } from "../src/components/services/ServicesSkeleton";
@@ -17,7 +18,7 @@ import { checkCustomerText } from "../src/lib/agentMission/text";
 const LATIN = /[A-Za-z]/;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const MARKDOWN = /[*_`~#]|\]\(|\[\w/;
-const textOf = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
+const textOf = (html: string) => withoutJsonLd(html).replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
 
 describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
   const liveCatalog = getLiveServicesCatalog();

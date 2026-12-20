@@ -75,8 +75,28 @@ describe("row 9: the breadcrumb links on a service page are touch targets", () =
 describe("row 8: the shared footer links are touch targets on a phone and unchanged on a desktop", () => {
   const html = renderToStaticMarkup(createElement(InnerFooter));
   const links = html.match(/<a [^>]*>/g) ?? [];
-  it("U8a all ten links, same destinations and same order", () => {
-    expect(links.map((a) => a.match(/href="([^"]*)"/)![1])).toEqual(["/", "/pricing", "/calculator", "/help", "/contact", "/legal/terms", "/legal/privacy", "/legal/refunds", "/legal/acceptable-use", "/legal/cookies"]);
+  it("U8a all fifteen links, same destinations and same order", () => {
+    const pairs = links.map((a) => [
+      a.match(/href="([^"]*)"/)![1],
+      a.replace(/<[^>]*>/g, "").trim(),
+    ]);
+    expect(pairs).toEqual([
+      ["/", "الرئيسية"],
+      ["/services", "خدماتنا"],
+      ["/for/marketing-agencies", "لمن نخدم"],
+      ["/for/researchers", "للباحثين"],
+      ["/for/journalists", "للصحفيين"],
+      ["/for/sales-teams", "لفرق المبيعات"],
+      ["/pricing", "الأسعار"],
+      ["/calculator", "احسب طلبك"],
+      ["/help", "مركز المساعدة"],
+      ["/contact", "اتصل بنا"],
+      ["/legal/terms", "الشروط والأحكام"],
+      ["/legal/privacy", "سياسة الخصوصية"],
+      ["/legal/refunds", "سياسة الرصيد"],
+      ["/legal/acceptable-use", "الاستخدام المقبول"],
+      ["/legal/cookies", "ملفات تعريف الارتباط"],
+    ]);
   });
   it("U8b each link has min-h-11 min-w-11 on a phone and returns to its natural size from sm up", () => {
     for (const a of links) { expect(a).toMatch(/\bmin-h-11\b/); expect(a).toMatch(/\bmin-w-11\b/); expect(a).toContain("sm:min-h-0"); expect(a).toContain("sm:min-w-0"); }

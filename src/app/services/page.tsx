@@ -9,8 +9,10 @@ import { CatalogBrowser } from "@/components/services/CatalogBrowser";
 import { CatalogDynamicView } from "@/components/services/CatalogDynamicView";
 import { PLATFORM_REQUEST_GROUPS, startRequestHref } from "@/lib/servicesRequestExamples";
 import { pageMetadata } from "@/lib/pageMetadata";
+import { fixedCopy } from "@/lib/seoMetadata";
+import { JsonLd, absUrl, breadcrumbs, service } from "@/components/seo/JsonLd";
 
-export const metadata = pageMetadata("/services", { title: "خدماتنا", description: "كل ما يجمعه ديجر من بيانات: القطاعات والمنصات والخدمات، وصناع القرار وبيانات التواصل المهنية." });
+export const metadata = pageMetadata("/services", fixedCopy["/services"]);
 
 /** Static: the same HTML for everyone; the catalog is data in the bundle and the search runs in the browser. */
 export const dynamic = "force-static";
@@ -102,6 +104,21 @@ export default function ServicesCatalogPage() {
           <Link href="/register" className="inline-flex min-h-11 items-center rounded-full bg-ac px-6 text-sm text-onac no-underline">{SERVICES_PRIMARY_CTA_AR}</Link>
         </section>
       </div>
+      <JsonLd
+        nodes={[
+          breadcrumbs([
+            ["الرئيسية", "/"],
+            ["ماذا تقدر تطلب من ديجر؟", "/services"],
+          ]),
+          {
+            "@type": "CollectionPage",
+            name: "ماذا تقدر تطلب من ديجر؟",
+            url: absUrl("/services"),
+            description: PLATFORM_GUIDE.product.descriptionAr,
+          },
+          service("/services", "ماذا تقدر تطلب من ديجر؟", PLATFORM_GUIDE.product.descriptionAr),
+        ]}
+      />
     </main>
   );
 }

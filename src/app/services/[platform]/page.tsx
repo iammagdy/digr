@@ -11,6 +11,9 @@ import {
 } from "@/lib/servicesCatalogView";
 import { servicesCountAr } from "@/lib/servicesCatalogText";
 import { pageMetadata } from "@/lib/pageMetadata";
+import { platformSeoMeta } from "@/lib/seoMetadata";
+import { isPlatformIndexed } from "@/lib/seoSitemap";
+import { JsonLd, breadcrumbs, service } from "@/components/seo/JsonLd";
 
 /** Static: one page per platform, generated at build from the catalog module. Nothing here depends on the request. */
 export const dynamic = "force-static";
@@ -25,9 +28,11 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ platform: string }> }) {
   const entry = getPlatformEntryBySlug((await params).platform);
-  return entry
-    ? pageMetadata(platformHref(entry.platform.slug), { title: `${entry.platform.nameAr} — خدماتنا`, description: entry.platform.descAr })
-    : {};
+  if (!entry) return {};
+  const meta = pageMetadata(platformHref(entry.platform.slug), platformSeoMeta(entry.platform));
+  return isPlatformIndexed(entry.platform.slug)
+    ? meta
+    : { ...meta, robots: { index: false, follow: true } };
 }
 
 export default async function PlatformServicesPage({ params }: { params: Promise<{ platform: string }> }) {
@@ -102,6 +107,16 @@ export default async function PlatformServicesPage({ params }: { params: Promise
           <Link href="/register" className="inline-flex min-h-11 items-center rounded-full bg-ac px-6 text-sm text-onac no-underline">{SERVICES_PRIMARY_CTA_AR}</Link>
         </section>
       </div>
+      <JsonLd
+        nodes={[
+          breadcrumbs([
+            ["خدماتنا", "/services"],
+            [sector.nameAr, `/services#${sector.id}`],
+            [platform.nameAr, platformHref(platform.slug)],
+          ]),
+          service(platformHref(platform.slug), platform.nameAr, platform.descAr, sector.nameAr),
+        ]}
+      />
     </main>
   );
 }
