@@ -7,7 +7,7 @@ import { contactShape, phoneShape } from "../../../src/lib/agentMission/contactS
 import { isNamedPerson, isPeopleStage, personVerdict } from "../../../src/lib/agentMission/people";
 import type { PricedPlan } from "../../../src/lib/agentMission/plan";
 import { canonicalUrlKey, dedupeScope, deriveItemId, isTextItemStage, textDedupeKey, textKeyOf, titleDedupeKey, ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
-import { placeCellsAr } from "../../../src/lib/agentMission/places";
+import { placeCellsAr, placeKeyKind, personPlaceVerdict } from "../../../src/lib/agentMission/places";
 import { nameKeysOf, withCleanName, withRealName, withTidyNames } from "../../../src/lib/agentMission/companyNames";
 import { entityDoubt, type DoubtInput } from "../../../src/lib/agentMission/entityDoubts";
 import { namedSourceOf, SOURCE_KEY } from "../../../src/lib/agentMission/namedSources";
@@ -139,6 +139,11 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   const now = options.now ?? Date.now();
   const placeFilter = enabledFilters.find((f) => f.kind === "place" && f.places && f.places.length > 0);
   const promisedPlace = placeFilter ? { places: placeFilter.places!, fields: placeFilter.fields ?? (placeFilter.field ? [placeFilter.field] : []) } : null;
+  // DT-20261220-np17 part (a): A PERSON OF A COMPANY THE CUSTOMER ASKED FOR IN A PLACE INHERITS THAT ASK — in its COUNTRIES only, checked on the person's own mapped place columns. A child stage's own `place` filter is stripped from `enabledFilters`
+  // (CHILD_RAW_FILTER_KINDS), so without this a source that placed a person in another country («Tehran, Tehran, Iran») put them under an Egypt company list. A filter the customer switched off never applies, and a parent with no place ask leaves everyone alone.
+  const parentStage = isChild && peopleStage ? plan.stages.find((s) => s.key === stage.parent_key) : undefined;
+  const parentPlace = parentStage?.filters?.find((f) => f.kind === "place" && isEnabled(f) && (f.places?.length ?? 0) > 0)?.places ?? null;
+  const personPlaceFields = stage.columns.filter((c) => placeKeyKind(c.key) !== null).map((c) => c.key);
   // THE SAME TEXT TWICE (a post or a comment): the first is kept, the rest are counted as duplicates. A text of a child stage is unique among the items of its own parent.
   const dedupeText = isTextItemStage(stage) && !isChild && !rawMode;
   const seenTexts = new Set<string>();
@@ -332,6 +337,9 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       const xReply = raw.is_reply === true || raw.is_reply === "true" || raw.is_reply === "True";
       if (why || xReply) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: why ?? "filter_reply", row }); continue; }
     }
+    // DT-20261220-np17 part (a): A PERSON OF A COMPANY ASKED FOR IN A PLACE INHERITS THAT ASK — in its COUNTRIES only, read on the person's OWN place columns. The people stage's own place filter is stripped from `enabledFilters` (CHILD_RAW_FILTER_KINDS stays as it is), so without this a
+    // source that placed a person in another country («Tehran, Tehran, Iran») put that person under an Egypt company list. Only `other_place` is a rejection; no evidence is not. The reason is `filter_place`, already one of OUR_FILTER_REASONS (finalize.ts), so the customer note exists.
+    if (parentPlace && personPlaceFields.length > 0 && personPlaceVerdict(parentPlace, raw, personPlaceFields) === "other_place") { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: "filter_place", row }); continue; }
     // WHAT THE CARD PROMISES, checked here on the mapped item (replies, language, period, account, place): an item a filter rejects is neither delivered nor charged, and is kept with its reason
     if (!rawMode && enabledFilters.length > 0) {
       // THE DAYS OF A PERIOD ARE CAIRO DAYS here too (live finding B: the old reading, UTC days, accepted a tweet of 2026-11-01 00:14 Cairo into an October file and refused the first three hours of 1 October)

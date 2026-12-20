@@ -265,6 +265,32 @@ export function placeVerdict(placeKeys: ReadonlyArray<string>, mapped: Record<st
 }
 
 /**
+ * DT-20261220-np17 part (a): the place verdict for a PERSON row of a company's people stage. Such a stage has its own place filter honestly stripped (`CHILD_RAW_FILTER_KINDS`), so a person the source placed in another country («Tehran, Tehran, Iran») was delivered
+ * under an Egypt company list. The company's own place ask is inherited, but only its COUNTRIES: a person is not the company, and an «EG:cairo» company ask must never reject a person who lives in Giza, Alexandria or Mansoura. `placeVerdict` then runs on the person's own
+ * mapped place fields, and only when it finds NO evidence at all and a location is written in the source's own three-part form «City, Region, Country» — with none of its parts naming an asked country or one of that country's cities — is the person elsewhere.
+ * Structural (D-0086): no word list and no new country in COUNTRIES. A two-part foreign text («Tehran, Iran») stays `no_evidence`, the same limit as today; an empty or «Remote» location is left alone.
+ */
+export function personPlaceVerdict(keys: ReadonlyArray<string>, mapped: Record<string, unknown>, fields: ReadonlyArray<string>): PlaceVerdict {
+  const countries = [...new Set(keys.map((k) => String(k).split(":")[0]))];
+  const verdict = placeVerdict(countries, mapped, fields);
+  if (verdict !== "no_evidence") return verdict;
+  const wanted = countries.map((k) => byKey.get(k)).filter((e): e is PlaceEntry => Boolean(e));
+  if (wanted.length === 0) return "no_evidence";
+  const wantedCountries = new Set(wanted.map((e) => e.country));
+  for (const field of fields) {
+    const value = mapped[field];
+    if (value === null || value === undefined || typeof value === "object") continue;
+    const raw = String(value);
+    if (!raw.trim()) continue;
+    const parts = raw.replaceAll("،", ",").split(",").map((part) => normalizeText(part)).filter((part) => part.length > 0);
+    if (parts.length < 3) continue;
+    const namesAsked = parts.some((part) => wanted.some((e) => textHas(e, part)) || ENTRIES.some((e) => e.kind === "city" && wantedCountries.has(e.country) && textHas(e, part)));
+    if (!namesAsked) return "other_place";
+  }
+  return "no_evidence";
+}
+
+/**
  * Was the SOURCE itself asked for the place? True when a structured input of the recorded first-page call (a country, a location, a place, a region or a city filter, however deep) holds a value that names one of the places: an ISO code («EG»),
  * a name («Egypt»), a city. A free-text search phrase is not a place filter and does not count.
  */
