@@ -54,6 +54,7 @@ describe("decision-maker field billing", () => {
     expect(CONTACT_BILLING_NOTE_AR).toContain("سعر البريد المهني");
     expect(CONTACT_BILLING_NOTE_AR).toContain("سعر الهاتف المكتبي");
     expect(CONTACT_BILLING_NOTE_AR).toContain("لا يُحتسب سعر حقل لم يُرجعه المصدر");
-    expect(CONTACT_EXPECTATION_AR).toContain("لم يتوفر تأكيد");
+    expect(CONTACT_EXPECTATION_AR).toContain("للبريد المهني");
+    expect(CONTACT_EXPECTATION_AR).not.toMatch(/لم يتوفر تأكيد|حالة التحقق|حالة[^.،]*للبريد/);
   });
 });

@@ -354,6 +354,9 @@ export function emailStatusKeysOf(steps: ReadonlyArray<ContactStep> | undefined,
   for (const s of steps ?? []) if (s.stage_key === stage.key && s.kind === "email") { out.add(s.status_key); emailKeys.add(s.column_key); }
   for (const c of stage.columns) if (c.status_of !== undefined && emailKeys.has(c.status_of)) out.add(c.key);
   for (const k of emailKeys) out.add(statusKeyOf(k));
+  // an e-mail ADDRESS column is never a status column, even when a step writes its status into it (status_key === column_key): hiding it would drop the address from the delivered file and from the charge read from that file
+  for (const s of steps ?? []) if (s.stage_key === stage.key && s.kind === "email") out.delete(s.column_key);
+  for (const c of stage.columns) if (c.kind === "work_email") out.delete(c.key);
   return out;
 }
 /** The stage columns with the step's contact column (added when the planner left it out) and, right after it, the Arabic status column. A plan without steps is returned as it is. Idempotent. */

@@ -387,6 +387,20 @@ describe("NP-18: hide e-mail verification status from the customer", () => {
   it("T2: CONTACT_EXPECTATION_AR has no e-mail verification clause", () => {
     expect(CONTACT_EXPECTATION_AR).toContain("للبريد المهني");
     expect(CONTACT_EXPECTATION_AR).toContain("الهاتف المكتبي");
-    expect(CONTACT_EXPECTATION_AR).not.toMatch(/حالة التحقق|موثّق|توثيق|لم يتوفر تأكيد/);
+    expect(CONTACT_EXPECTATION_AR).not.toMatch(/حالة التحقق|موثّق|توثيق|لم يتوفر تأكيد|حالة[^.،]*للبريد/);
+  });
+
+  it("G2 root cause: the e-mail ADDRESS column is never an e-mail status key (status_key === column_key)", () => {
+    const people = { key: "people", columns: [{ key: "name" }, { key: "phone", kind: "phone" }, { key: "email", kind: "work_email" }] };
+    const steps = (["email", "phone"] as const).map((kind) => ({ kind, column_key: kind, stage_key: "people", status_key: kind, per_person_usd: 0, finders: [] })) as never;
+    const keys = emailStatusKeysOf(steps, people);
+    expect(keys.has("email")).toBe(false);
+  });
+
+  it("G2 root cause: a normal plan (status_key = <col>_status) keeps working", () => {
+    const st = [{ kind: "email", column_key: "work_email", stage_key: "people", status_key: "work_email_status", per_person_usd: 0, finders: [] }] as never;
+    const keys = emailStatusKeysOf(st, { key: "people", columns: [{ key: "work_email", kind: "work_email" }, { key: "work_email_status", status_of: "work_email" }] });
+    expect([...keys].sort()).toContain("work_email_status");
+    expect(keys.has("work_email")).toBe(false);
   });
 });
