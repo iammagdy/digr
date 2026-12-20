@@ -4,6 +4,7 @@ import { AGENT_MAX_DELIVERED_ROWS } from "../../src/lib/agentMission/constants";
 import { priceMissionByCode } from "../../src/lib/agentMission/price";
 import { checkCustomerText } from "../../src/lib/agentMission/text";
 import { unitCost } from "../../src/lib/modelPlanner/pricing";
+import type { MissionPricingSettings } from "../../src/lib/missionPricing";
 import { isSellable, platformNameArOf, type CatalogEndpoint, type TregCatalog } from "../../src/lib/treg/catalog";
 import { policyVerdict, type AccountAccess } from "../../src/lib/treg/dataPolicy";
 import type { AgentStore, MissionRecord } from "./types";
@@ -24,6 +25,8 @@ export interface OfferPartialDeps {
   state: RunState;
   catalog: TregCatalog;
   access: AccountAccess;
+  /** O-NOPLAN-P2 (HoCR G2 r3 P2-1): the run's pricing settings (the planning ToolContext's, runMission.ts), so the offer is priced as the card is (plan.ts `settings: lookup.pricingSettings`). */
+  pricingSettings?: MissionPricingSettings;
 }
 
 /** What the customer is offered: the two options, their prices and the question. */
@@ -50,7 +53,7 @@ const usdPerRowOf = (endpoint: CatalogEndpoint, catalog: TregCatalog): number | 
 /** O-FIBER-NOPLAN P3: the closed question of a partial source, built by code: the fill (what the route really gives), the two prices (a display estimate: the price of the part, and the ceiling of the part plus the work e-mail) and the two option
  * labels. Returns null when the route gives nothing the customer can be offered (no declared link, no platform name, no price, no work-e-mail route after it), when either size is over the job cap, or when the second price is not above the first.
  */
-export function buildPartialOffer(endpoint: CatalogEndpoint, catalog: TregCatalog, access: AccountAccess, count: number): PartialOffer | null {
+export function buildPartialOffer(endpoint: CatalogEndpoint, catalog: TregCatalog, access: AccountAccess, count: number, settings?: MissionPricingSettings): PartialOffer | null {
   const links = (endpoint.output_links ?? []).filter((l) => l.kind === "person_profile_url");
   if (links.length === 0) return null;
   const platform = links[0]!.platform;
@@ -69,11 +72,12 @@ export function buildPartialOffer(endpoint: CatalogEndpoint, catalog: TregCatalo
     .sort((a, b) => a.usd - b.usd || a.id.localeCompare(b.id))[0];
   if (!emailUsd) return null;
   // X: the price of the part the route gives. Y: the ceiling of the same part plus the work e-mail (one e-mail row per profile row: a helper stage, the rows the customer receives are the same rows).
-  const x = priceMissionByCode([{ rows: count, costPerRowUsd: routeUsd, deliver: true }]);
+  // O-NOPLAN-P2 (HoCR G2 r3 P2-1): the card's own settings (markup), never the defaults
+  const x = priceMissionByCode([{ rows: count, costPerRowUsd: routeUsd, deliver: true }], { settings });
   const y = priceMissionByCode([
     { rows: count, costPerRowUsd: routeUsd, deliver: true, stageKey: "part" },
     { rows: count, costPerRowUsd: emailUsd.usd, deliver: false, stageKey: "email", parentKey: "part" },
-  ]);
+  ], { settings });
   // O-NOPLAN-PR1-FIX3 (G2 r2 P0-B, D-0682): ONE basis, the ceiling the plan card shows the customer (plan.ts `max_charge_points` = `maxChargePoints`), no clamp. Two equal or crossed prices,
   // or a size the job cap would cap or refuse (overCap), is not a real choice: no offer (the tool refuses no_partial_source)
   if (x.overCap || y.overCap) return null;
@@ -95,7 +99,7 @@ export function buildPartialOffer(endpoint: CatalogEndpoint, catalog: TregCatalo
  * run, the account may buy it, the route declares what it gives, a work-e-mail route can follow it, and the count is a real number of rows. A refused call writes NOTHING.
  */
 export function buildOfferPartialTool(deps: OfferPartialDeps): ToolSpec {
-  const { store, mission, state, catalog, access } = deps;
+  const { store, mission, state, catalog, access, pricingSettings } = deps;
   return {
     name: "offer_partial",
     description: "When ONE catalog source gives only PART of what the customer asked for (for example it gives the person's profile link but not the work e-mail), show the customer ONE closed question with two ready answers: the part the source gives, or that part plus the work e-mail. The question and its answers are built by code from the source's own outputs: you write nothing. Call it once, in the planning phase, and stop.",
@@ -113,7 +117,7 @@ export function buildOfferPartialTool(deps: OfferPartialDeps): ToolSpec {
       const endpoint = catalog.byId.get(id);
       if (!endpoint || !isSellable(id, catalog)) return refuse("not_allowed", "this endpoint cannot be used for this customer");
       if (!(count >= 1 && count <= AGENT_MAX_DELIVERED_ROWS)) return refuse("bad_count", `the count must be between 1 and ${AGENT_MAX_DELIVERED_ROWS}`);
-      const offer = buildPartialOffer(endpoint, catalog, access, count);
+      const offer = buildPartialOffer(endpoint, catalog, access, count, pricingSettings);
       if (!offer) return refuse("no_partial_source", "this source does not offer a partial-result choice: use the normal planning tools instead");
       for (const text of [offer.question, offer.note, ...offer.options]) {
         const checked = checkCustomerText(text);
