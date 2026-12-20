@@ -252,7 +252,18 @@ describe("audit phase 3: one closing action and the footer unchanged", () => {
     expect(closing).toContain("سؤال واحد يكفي للبدء.");
   });
   it("keeps the footer links and the copyright line exactly", () => {
-    for (const href of ["/pricing", "/for/marketing-agencies", "/calculator", "/legal/terms", "/legal/privacy", "/contact"]) expect(closing).toContain(`href="${href}"`);
+    const navLinks: Array<[string, string]> = [
+      ["/services", "خدماتنا"],
+      ["/for/marketing-agencies", "لمن نخدم"],
+      ["/for/researchers", "للباحثين"],
+      ["/for/journalists", "للصحفيين"],
+      ["/for/sales-teams", "لفرق المبيعات"],
+    ];
+    for (const [href, label] of navLinks) {
+      const re = new RegExp(`<a [^>]*href="${href}"[^>]*>\\s*${label}\\s*</a>`, "g");
+      expect(closing.match(re)?.length ?? 0, `${href} -> ${label}`).toBe(1);
+    }
+    for (const href of ["/pricing", "/calculator", "/legal/terms", "/legal/privacy", "/contact"]) expect(closing).toContain(`href="${href}"`);
     expect(text(closing)).toContain("© ٢٠٢٦ ديجر — من مصادر متاحة · موافقة صريحة قبل أي جمع");
     for (const label of ["الأسعار", "لمن نخدم", "حاسبة التكلفة", "الشروط والأحكام", "سياسة الخصوصية", "تواصل معنا"]) expect(text(closing)).toContain(label);
   });

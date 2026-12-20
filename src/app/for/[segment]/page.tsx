@@ -4,6 +4,8 @@ import { DEMO_LABEL_AR } from "@/lib/landingDemos";
 import { SEGMENTS, segmentBySlug, segmentExample, segmentPeopleLineAr } from "@/lib/segments";
 import { liveDailyCapPoints } from "@/lib/server/liveDailyCap";
 import { pageMetadata } from "@/lib/pageMetadata";
+import { segmentSeoMeta } from "@/lib/seoMetadata";
+import { JsonLd, absUrl, breadcrumbs } from "@/components/seo/JsonLd";
 
 /** The one-job size follows the live daily limit, like the calculator: refreshed every five minutes. */
 export const revalidate = 300;
@@ -15,7 +17,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ segment: string }> }) {
   const segment = segmentBySlug((await params).segment);
   return segment
-    ? pageMetadata("/for/" + segment.slug, { title: segment.nameAr, description: segment.headlineAr })
+    ? pageMetadata("/for/" + segment.slug, segmentSeoMeta(segment))
     : {};
 }
 
@@ -68,6 +70,15 @@ export default async function SegmentPage({ params }: { params: Promise<{ segmen
           {SEGMENTS.filter((other) => other.slug !== segment.slug).map((other) => <Link key={other.slug} href={`/for/${other.slug}`} className="text-mut">{other.nameAr}</Link>)}
         </nav>
       </div>
+      <JsonLd
+        nodes={[
+          breadcrumbs([
+            ["الرئيسية", "/"],
+            [segment.headlineAr, `/for/${segment.slug}`],
+          ]),
+          { "@type": "WebPage", name: segment.headlineAr, url: absUrl(`/for/${segment.slug}`) },
+        ]}
+      />
     </main>
   );
 }

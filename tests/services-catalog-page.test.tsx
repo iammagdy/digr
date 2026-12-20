@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { withoutJsonLd } from "./helpers/withoutJsonLd";
 import ServicesCatalogPage from "../src/app/services/page";
 import { CatalogBrowser } from "../src/components/services/CatalogBrowser";
 import {
@@ -62,7 +63,7 @@ const BANNED = [
 const EMOJI = /\p{Extended_Pictographic}/u;
 const MARKDOWN = /[*_`~#]|\]\(|\[\w/;
 const LATIN = /[A-Za-z]/;
-const textOf = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
+const textOf = (html: string) => withoutJsonLd(html).replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
 
 const everyText = () => SERVICES_CATALOG.flatMap((sector) => [sector.nameAr, sector.descAr, ...sector.platforms.flatMap((platform) => [platform.nameAr, platform.descAr, ...platform.services.flatMap((service) => [service.nameAr, service.explainAr, service.group])])]);
 

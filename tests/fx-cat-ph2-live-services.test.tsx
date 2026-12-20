@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { withoutJsonLd } from "./helpers/withoutJsonLd";
 import { loadTregCatalog, parseCatalog, type CatalogEndpoint, type CatalogCost } from "../src/lib/treg/catalog";
 import {
   getLiveServicesCatalog,
@@ -63,7 +64,7 @@ function mockCost(cost: { type: string; usd: number | null; unit: string }): Cat
   };
 }
 
-const textOf = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
+const textOf = (html: string) => withoutJsonLd(html).replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
 
 describe("FX-CAT Ph2: Live Services Catalog & Render Guards", () => {
   it("1. Live catalog completeness vs static snapshot (loadTregCatalog)", () => {

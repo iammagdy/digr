@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { withoutJsonLd } from "./helpers/withoutJsonLd";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: any) => createElement("a", { href, ...rest }, children) }));
 
@@ -26,7 +27,7 @@ import { understandMission } from "../src/lib/consultantCopy";
 const person = DECISION_MAKER_UNIT_PRICES_POINTS.basePerson + DECISION_MAKER_UNIT_PRICES_POINTS.workEmail + DECISION_MAKER_UNIT_PRICES_POINTS.phone;
 const SIZING_NUMBER = recordsInOneJob({ unitPricePoints: person, capPoints: DEFAULT_JOB_POINTS_CAP, safetyBuffer: DEFAULT_PRICING_SETTINGS.safetyBuffer, chargeCapped: true });
 const SENTENCE = `الطلب الواحد يتسع حتى ${peopleCountAr(SIZING_NUMBER)}؛ ويمكنك تقديم أكثر من طلب.`;
-const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const textOf = (html: string) => withoutJsonLd(html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("D5: the sentence and its number", () => {
   it("is built from the shared sizing function: two decision makers at the lowered cap of 600 (258 points a person), in the owner's own wording", () => {

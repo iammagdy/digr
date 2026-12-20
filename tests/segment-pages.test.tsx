@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { withoutJsonLd } from "./helpers/withoutJsonLd";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: any) => createElement("a", { href, ...rest }, children) }));
 
@@ -18,7 +19,7 @@ describe("segment pages", () => {
 
   it.each(SEGMENTS.map((s) => s.slug))("%s: one example mission with an approximate price, marked as an example, and a sign-up path", async (slug) => {
     const html = await render(slug);
-    const text = html.replace(/<[^>]+>/g, " ");
+    const text = withoutJsonLd(html).replace(/<[^>]+>/g, " ");
     expect((html.match(/data-testid="segment-example"/g) || []).length).toBe(1);
     expect(html).toMatch(/data-testid="segment-price"[^>]*>[^<]*حوالي/);
     expect(text).toContain("مثال توضيحي");

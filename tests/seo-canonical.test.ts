@@ -15,30 +15,20 @@ import * as PrivacyModule from "../src/app/legal/privacy/page";
 import * as RefundsModule from "../src/app/legal/refunds/page";
 import * as AcceptableUseModule from "../src/app/legal/acceptable-use/page";
 import * as CookiesModule from "../src/app/legal/cookies/page";
+import * as LoginModule from "../src/app/login/layout";
+import * as RegisterModule from "../src/app/register/layout";
+import * as NotFoundModule from "../src/app/not-found";
 import * as PlatformModule from "../src/app/services/[platform]/page";
 import * as SegmentModule from "../src/app/for/[segment]/page";
 
 import sitemap from "../src/app/sitemap";
-import { getPlatformEntryBySlug } from "../src/lib/servicesCatalogView";
+import { getPlatformEntries, getPlatformEntryBySlug } from "../src/lib/servicesCatalogView";
+import { servicesCountAr } from "../src/lib/servicesCatalogText";
 import { SEGMENTS } from "../src/lib/segments";
 import { SITE_NAME } from "../src/lib/site";
 import { pageMetadata } from "../src/lib/pageMetadata";
 import { LATIN_WORD_ISSUE, checkCustomerText } from "../src/lib/agentMission/text";
 
-/**
- * E1 canonical and Open Graph (DT-20261220-sec-seo-audit).
- *
- * Every sitemap URL must carry its OWN self canonical and its own og:url, match the rendered title and
- * description exactly, and keep the shared social media. The root layout must stop pointing every page at the home URL.
- *
- * Two groups:
- *  - the export walk runs always (CI, no build): imports the real route modules and sitemap and checks the route exports.
- *  - the rendered walk runs only with E1_BUILT=1 against a fresh local build (`.next/server/app/*.html`), so a normal
- *    test run never needs a build.
- *
- * `next/font/local` is a compile-time boundary: only it is stubbed, so the root layout module can be imported in node.
- * The page components are imported but never rendered; no Supabase, server or provider is touched.
- */
 vi.mock("next/font/local", () => ({
   default: () => ({ variable: "--font-stub", className: "font-stub" }),
 }));
@@ -46,17 +36,51 @@ vi.mock("next/font/local", () => ({
 type RouteModule = { metadata?: Metadata };
 
 const TITLE = "ديجر — مصادر متاحة جاهزة للتحليل";
-/** The owner-approved home description (Megz, D-0670): the delivery is Excel or CSV, and nothing else is promised. */
 const DESCRIPTION =
   "منصة عربية تجمع البيانات من مصادر متاحة علنًا وتجهّزها للتحليل في ملف Excel أو CSV، وتدفع مقابل ما يصلك فقط.";
-/** The people platform description (D-0672): an independent literal, never read from the module under test. */
 const PEOPLE_DESCRIPTION =
   "من يقرر في الشركة: مسمّاه الوظيفي وشركته وبريد عمله وهاتف مكتبه، ما توفّر منها في المصدر.";
 const OG_MEDIA = [
   { url: "/og-image.png", width: 1200, height: 630, alt: "ديجر — ماذا تريد أن تعرف؟" },
 ];
 
-/** Literal paths from the point table, each mapped to its route module. Login/register layouts may be absent on a base checkout. */
+const APPROVED_PLATFORMS = new Set([
+  "google", "web", "ai-search", "facebook", "tiktok", "instagram", "youtube",
+  "x", "linkedin", "meta-ads", "tiktok-ads", "companies", "people", "amazon",
+]);
+
+const EXPECTED_SITEMAP_DATES: Record<string, string> = {
+  "/": "2026-12-20T17:18:41Z",
+  "/calculator": "2026-12-20T19:06:12Z",
+  "/contact": "2026-12-20T14:36:14Z",
+  "/for/journalists": "2026-12-20T14:36:14Z",
+  "/for/marketing-agencies": "2026-12-20T14:36:14Z",
+  "/for/researchers": "2026-12-20T14:36:14Z",
+  "/for/sales-teams": "2026-12-20T14:36:14Z",
+  "/help": "2026-12-20T14:36:14Z",
+  "/legal/acceptable-use": "2026-12-20T17:18:41Z",
+  "/legal/cookies": "2026-12-20T17:18:41Z",
+  "/legal/privacy": "2026-12-20T17:18:41Z",
+  "/legal/refunds": "2026-12-20T17:18:41Z",
+  "/legal/terms": "2026-12-20T17:18:41Z",
+  "/pricing": "2026-12-20T17:18:41Z",
+  "/services": "2026-12-20T14:36:14Z",
+  "/services/ai-search": "2026-12-20T14:36:14Z",
+  "/services/amazon": "2026-12-20T14:36:14Z",
+  "/services/companies": "2026-12-20T14:36:14Z",
+  "/services/facebook": "2026-12-20T14:36:14Z",
+  "/services/google": "2026-12-20T14:36:14Z",
+  "/services/instagram": "2026-12-20T14:36:14Z",
+  "/services/linkedin": "2026-12-20T14:36:14Z",
+  "/services/meta-ads": "2026-12-20T14:36:14Z",
+  "/services/people": "2026-12-20T14:36:14Z",
+  "/services/tiktok": "2026-12-20T14:36:14Z",
+  "/services/tiktok-ads": "2026-12-20T14:36:14Z",
+  "/services/web": "2026-12-20T14:36:14Z",
+  "/services/x": "2026-12-20T14:36:14Z",
+  "/services/youtube": "2026-12-20T14:36:14Z",
+};
+
 const literalRoutes: Record<string, () => Promise<RouteModule>> = {
   "/": async () => HomeModule,
   "/services": async () => ServicesModule,
@@ -69,20 +93,10 @@ const literalRoutes: Record<string, () => Promise<RouteModule>> = {
   "/legal/refunds": async () => RefundsModule,
   "/legal/acceptable-use": async () => AcceptableUseModule,
   "/legal/cookies": async () => CookiesModule,
-  "/login": async () => optionalModule("../src/app/login/layout"),
-  "/register": async () => optionalModule("../src/app/register/layout"),
+  "/login": async () => LoginModule,
+  "/register": async () => RegisterModule,
 };
 
-/** A route module that may not exist yet: a missing login/register layout yields empty metadata, never a skipped row. */
-async function optionalModule(path: string): Promise<RouteModule> {
-  try {
-    return (await import(/* @vite-ignore */ path)) as RouteModule;
-  } catch {
-    return {};
-  }
-}
-
-/** The metadata a route exports for one pathname (static export or the dynamic generator), or a hard failure when unmapped. */
 async function metadataForPath(pathname: string): Promise<Metadata> {
   const loader = literalRoutes[pathname];
   if (loader) return (await loader()).metadata ?? {};
@@ -97,109 +111,259 @@ async function metadataForPath(pathname: string): Promise<Metadata> {
   throw new Error(`seo-canonical: no route mapped for ${pathname}`);
 }
 
-/** The exact copy each fixed route must keep (independent literals, not read from the route under test). Title-only entries keep the root description. */
 const FIXED_COPY: Record<string, { title?: string; description?: string }> = {
   "/": {},
   "/services": {
     title: "خدماتنا",
     description:
-      "كل ما يجمعه ديجر من بيانات: القطاعات والمنصات والخدمات، وصناع القرار وبيانات التواصل المهنية.",
+      "تصفح خدمات ديجر على كل منصة ومصدر: تعليقات ومنشورات وشركات وصناع قرار وبيانات تواصل، مع عدد الخدمات في كل منصة، والسعر يظهر بالنقاط قبل الموافقة.",
   },
-  "/pricing": { title: "الأسعار", description: "تعرّف على تكلفة التسليم الكامل والحجز المؤقت لخطة طلبك." },
+  "/pricing": {
+    title: "الأسعار",
+    description:
+      "تعرّف على تكلفة التسليم الكامل والحجز المؤقت قبل موافقتك، وكم تساوي النقطة الواحدة، وكيف تشحن رصيدك عبر إنستاباي خطوة بخطوة.",
+  },
   "/help": {
     title: "مركز المساعدة",
     description:
-      "كيف تطلب، وكيف تعمل النقاط، وماذا يحدث عند الاعتماد، وكيف تستلم ملفاتك، وما سياسة الحجز المؤقت.",
+      "أجوبة قصيرة عن أسئلة العملاء: كيف أطلب، وكيف تعمل النقاط، وماذا يحدث عند الاعتماد، وكيف أستلم ملفاتي، وماذا لو وصلني أقل مما طلبت أو تعذّر الطلب.",
   },
-  "/contact": { title: "تواصل معنا", description: "اكتب لنا مشكلتك أو سؤالك وسنرد عليك على بريدك الإلكتروني." },
-  "/calculator": { title: "حاسبة التكلفة" },
-  "/legal/terms": { title: "الشروط والأحكام" },
-  "/legal/privacy": { title: "سياسة الخصوصية" },
-  "/legal/refunds": { title: "سياسة الرصيد وإلغاء الطلبات" },
-  "/legal/acceptable-use": { title: "سياسة الاستخدام المقبول" },
-  "/legal/cookies": { title: "إشعار ملفات تعريف الارتباط" },
-  "/login": {},
-  "/register": {},
+  "/contact": {
+    title: "تواصل معنا",
+    description:
+      "راسل فريق ديجر في أي وقت: اكتب سؤالك أو مشكلتك في طلب بعينه، وسنرد عليك على بريدك الإلكتروني، أو كلّمنا مباشرة على واتساب من نفس الصفحة.",
+  },
+  "/calculator": {
+    title: "حاسبة تكلفة طلبك",
+    description:
+      "حاسبة تكلفة طلبك بطريقتين: اكتب مبلغًا بالجنيه لترى كم نتيجة تقريبًا يشتريه لكل نوع بيانات، أو اختر نوع البيانات وعددها لترى النقاط والجنيه.",
+  },
+  "/legal/terms": {
+    title: "الشروط والأحكام",
+    description:
+      "شروط وأحكام استخدام منصة ديجر: ما تقدّمه الخدمة، والمصادر المتاحة التي نجمع منها، وكيف تُحتسب النقاط، وماذا يحدث لبقية رصيدك.",
+  },
+  "/legal/privacy": {
+    title: "سياسة الخصوصية",
+    description:
+      "سياسة خصوصية ديجر: ما البيانات التي نجمعها منك، ولماذا نحتاجها، ومن يطّلع عليها، ومتى نحذفها، وحقوقك في طلب نسخة أو تصحيح أو حذف.",
+  },
+  "/legal/refunds": {
+    title: "سياسة الرصيد وإلغاء الطلبات",
+    description:
+      "سياسة الرصيد في ديجر: كيف تشحن نقاطك، ومتى يحجز الطلب مبلغًا مؤقتًا، ومتى يُخصم منك مقابل ما وصل فقط، وماذا يحدث لغير المستخدم.",
+  },
+  "/legal/acceptable-use": {
+    title: "سياسة الاستخدام المقبول",
+    description:
+      "سياسة الاستخدام المقبول: ما يُسمح بجمعه من البيانات وما يُمنع، ومسؤوليتك عن مشروعية الغرض، وحقنا في إيقاف أي طلب يخالف هذه السياسة.",
+  },
+  "/legal/cookies": {
+    title: "إشعار ملفات تعريف الارتباط",
+    description:
+      "إشعار ملفات تعريف الارتباط: ما الملفات التي نستخدمها لتشغيل المنصة وحفظ جلستك، وكيف تتحكم فيها أو تحذفها من متصفحك في أي وقت.",
+  },
+  "/login": {
+    title: "تسجيل الدخول",
+    description:
+      "سجّل الدخول إلى حسابك في ديجر لمتابعة طلباتك، ومعرفة رصيد نقاطك، وتنزيل الملفات التي سُلّمت لك في كل طلب بالتفصيل من مكان واحد.",
+  },
+  "/register": {
+    title: "إنشاء حساب جديد",
+    description:
+      "أنشئ حسابك في ديجر وابدأ طلبك الأول: اشحن رصيدك، واكتب طلبك بالعربية كما تقوله لزميل، وراجع الخطة وسعرها في النقاط قبل أن توافق.",
+  },
 };
 
-/** The routes that carry no description of their own, so they show the root description (the E3 matrix). */
-const INHERITED_ROOT_DESCRIPTION = [
-  "/",
-  "/calculator",
-  "/legal/terms",
-  "/legal/privacy",
-  "/legal/refunds",
-  "/legal/acceptable-use",
-  "/legal/cookies",
-  "/login",
-  "/register",
-];
+const NOT_FOUND_COPY = {
+  title: "الصفحة غير موجودة",
+  description:
+    "الرابط الذي فتحته غير موجود أو تم نقل الصفحة. ابدأ من الصفحة الرئيسية، أو تصفّح كتالوج الخدمات، أو اكتب لنا سؤالك وسنساعدك.",
+};
+
+const SEGMENT_LENGTHS = {
+  "marketing-agencies": 151,
+  researchers: 153,
+  journalists: 141,
+  "sales-teams": 144,
+} as const;
+
+const SEGMENT_OUTPUTS: Record<keyof typeof SEGMENT_LENGTHS, string> = {
+  "marketing-agencies":
+    "وكالات التسويق: اسمع جمهور العلامة وجمهور منافسيها من تعليقاتهم في ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتدفع فقط مقابل ما وصلك.",
+  researchers:
+    "الباحثون والأكاديميون: عيّنة منظمة من النقاش العام حول موضوع بحثك في ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتدفع فقط مقابل ما وصلك.",
+  journalists:
+    "الصحفيون: كيف تفاعل الناس مع الحدث؟ اجمع الردود بسرعة في ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتدفع فقط مقابل ما وصلك.",
+  "sales-teams":
+    "فرق المبيعات للشركات: قائمة شركات مستهدفة، ومن يقرر فيها في ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتدفع فقط مقابل ما وصلك.",
+};
+
+function expectedPlatformDescription(slug: string): string {
+  const entry = getPlatformEntryBySlug(slug)!;
+  const p = entry.platform;
+  const countPart = `${servicesCountAr(p.services.length)} في ديجر`;
+  const tails = [
+    "والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة.",
+    "اطلب البيانات بالعربية، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة.",
+    "اطلب البيانات بالعربية من ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتظهر النتائج في ملف منظم.",
+    "اطلب البيانات بالعربية من ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتظهر النتائج في ملف منظم جاهز للتحليل.",
+  ];
+  const headWithDesc = `${p.nameAr}: ${p.descAr.replace(/\.$/, "")}`;
+  for (const head of [headWithDesc, p.nameAr]) {
+    for (const tail of tails) {
+      const candidate = `${head} ${countPart}، ${tail}`;
+      if (candidate.length >= 120 && candidate.length <= 155) return candidate;
+    }
+  }
+  throw new Error(`No fitting description for platform ${slug}`);
+}
+
+const ALL_PLATFORM_SLUGS = getPlatformEntries().map((e) => e.platform.slug);
+const ROUTE_URLS = [
+  ...Object.keys(FIXED_COPY),
+  ...ALL_PLATFORM_SLUGS.map((s) => `/services/${s}`),
+  ...SEGMENTS.map((s) => `/for/${s.slug}`),
+].map((p) => new URL(p, "https://diger.tech/").href);
 
 const SITEMAP_URLS = sitemap().map((entry) => entry.url);
 
-describe("E1 · R1 copy", () => {
-  it("each fixed route keeps its exact title and description (title-only entries keep the root description)", async () => {
+describe("E2E4 · R1 copy and length contracts", () => {
+  it("each fixed route keeps its exact title and description (only home inherits root description)", async () => {
     for (const [pathname, copy] of Object.entries(FIXED_COPY)) {
       const metadata = await metadataForPath(pathname);
       expect(metadata.title, pathname).toEqual(copy.title);
       expect(metadata.description, pathname).toEqual(copy.description);
+      if (copy.title) {
+        expect(checkCustomerText(copy.title).issues, `${pathname} title`).toEqual([]);
+        expect(copy.title, `${pathname} title`).not.toMatch(/[A-Za-z0-9]/);
+      }
+      if (copy.description) {
+        expect(checkCustomerText(copy.description).issues, `${pathname} desc`).toEqual([]);
+        expect(copy.description, `${pathname} desc`).not.toMatch(/[A-Za-z0-9]/);
+        expect(copy.description.length, `${pathname} len`).toBeGreaterThanOrEqual(120);
+        expect(copy.description.length, `${pathname} len`).toBeLessThanOrEqual(155);
+      }
     }
+  });
+
+  it("404 exports its own title, description, noindex, and zero canonical/og:url", () => {
+    const meta = NotFoundModule.metadata!;
+    expect(meta).toBeDefined();
+    expect(meta.title).toBe(NOT_FOUND_COPY.title);
+    expect(meta.description).toBe(NOT_FOUND_COPY.description);
+    expect(meta.robots).toMatchObject({ index: false });
+    expect(meta.alternates?.canonical).toBeUndefined();
+    expect(meta.openGraph?.url).toBeUndefined();
+    expect(checkCustomerText(NOT_FOUND_COPY.description).issues).toEqual([]);
+    expect(NOT_FOUND_COPY.description.length).toBeGreaterThanOrEqual(120);
+    expect(NOT_FOUND_COPY.description.length).toBeLessThanOrEqual(155);
   });
 
   it("the root layout keeps the same default title and description", () => {
     const root = RootLayoutModule.metadata!;
     expect(root.title).toEqual({ default: TITLE, template: "%s — ديجر" });
     expect(root.description).toBe(DESCRIPTION);
+    expect(DESCRIPTION.length).toBe(108);
   });
 
-  it("the owner-approved description passes the customer-text guard with only the accepted Latin issue", () => {
+  it("the owner-approved home description passes the customer-text guard with only the accepted Latin issue", () => {
     expect(checkCustomerText(DESCRIPTION).issues).toEqual([LATIN_WORD_ISSUE]);
   });
 
-  it("the nine routes without a description of their own show the root description", async () => {
-    const root = RootLayoutModule.metadata!;
-    expect(root.description).toBe(DESCRIPTION);
-    for (const pathname of INHERITED_ROOT_DESCRIPTION) {
-      const metadata = await metadataForPath(pathname);
-      expect(metadata.description ?? root.description, pathname).toBe(DESCRIPTION);
-    }
-  });
-
-  it("each platform page keeps its catalog name, services suffix and description", async () => {
+  it("each platform page keeps its catalog name, services suffix and COPY §2 description (120–155)", async () => {
+    const lengths: Array<{ slug: string; len: number }> = [];
     for (const { platform } of PlatformModule.generateStaticParams()) {
       const entry = getPlatformEntryBySlug(platform)!;
+      const expected = expectedPlatformDescription(platform);
       const metadata = await metadataForPath(`/services/${platform}`);
       expect(metadata.title, platform).toBe(`${entry.platform.nameAr} — خدماتنا`);
-      expect(metadata.description, platform).toBe(entry.platform.descAr);
+      expect(metadata.description, platform).toBe(expected);
+      expect(expected.length, platform).toBeGreaterThanOrEqual(120);
+      expect(expected.length, platform).toBeLessThanOrEqual(155);
+      expect(checkCustomerText(expected).issues, platform).toEqual([]);
+      expect(expected, platform).not.toMatch(/[A-Za-z0-9]/);
+      lengths.push({ slug: platform, len: expected.length });
     }
+    const naver = lengths.find((x) => x.slug === "naver")!;
+    const kick = lengths.find((x) => x.slug === "kick")!;
+    expect(naver.len).toBe(120);
+    expect(kick.len).toBe(153);
   });
 
-  it("each segment page keeps its segment name and headline", async () => {
+  it("each segment page keeps its segment name and COPY §3 description with exact lengths", async () => {
     for (const segment of SEGMENTS) {
-      const metadata = await metadataForPath(`/for/${segment.slug}`);
-      expect(metadata.title, segment.slug).toBe(segment.nameAr);
-      expect(metadata.description, segment.slug).toBe(segment.headlineAr);
+      const slug = segment.slug as keyof typeof SEGMENT_LENGTHS;
+      const metadata = await metadataForPath(`/for/${slug}`);
+      expect(metadata.title, slug).toBe(segment.nameAr);
+      expect(metadata.description, slug).toBe(SEGMENT_OUTPUTS[slug]);
+      expect(String(metadata.description).length, slug).toBe(SEGMENT_LENGTHS[slug]);
+      expect(String(metadata.description).length, slug).toBeGreaterThanOrEqual(120);
+      expect(String(metadata.description).length, slug).toBeLessThanOrEqual(155);
+      expect(checkCustomerText(String(metadata.description)).issues, slug).toEqual([]);
+      expect(String(metadata.description), slug).not.toMatch(/[A-Za-z0-9]/);
     }
   });
 });
 
-describe("E1 · R2 self canonical and og:url", () => {
-  it("the sitemap inventory is distinct, has exactly one root, and covers the fixed and both dynamic families", () => {
-    const paths = SITEMAP_URLS.map((url) => new URL(url).pathname);
-    expect(new Set(SITEMAP_URLS).size).toBe(SITEMAP_URLS.length);
-    expect(paths.filter((pathname) => pathname === "/")).toHaveLength(1);
-    for (const pathname of Object.keys(FIXED_COPY)) expect(paths, pathname).toContain(pathname);
-    const platformPaths = new Set(
-      PlatformModule.generateStaticParams().map((entry) => `/services/${entry.platform}`),
-    );
-    const segmentPaths = new Set(SegmentModule.generateStaticParams().map((entry) => `/for/${entry.segment}`));
-    expect(new Set(paths.filter((pathname) => pathname.startsWith("/services/")))).toEqual(platformPaths);
-    expect(new Set(paths.filter((pathname) => pathname.startsWith("/for/")))).toEqual(segmentPaths);
-    expect(SITEMAP_URLS).toContain("https://diger.tech/services/google");
-    expect(SITEMAP_URLS).toContain("https://diger.tech/");
-    expect(SITEMAP_URLS).toContain("https://diger.tech/services");
-    expect(SITEMAP_URLS).toContain("https://diger.tech/pricing");
-    expect(SITEMAP_URLS).toContain("https://diger.tech/help");
+describe("E2E4 · R2 route inventory, sitemap, and self canonical", () => {
+  it("route inventory is 101 platforms + 4 segments + 13 fixed = 118, and static params match sources", () => {
+    expect(ALL_PLATFORM_SLUGS).toHaveLength(101);
+    expect(SEGMENTS).toHaveLength(4);
+    expect(Object.keys(FIXED_COPY)).toHaveLength(13);
+    expect(ROUTE_URLS).toHaveLength(118);
+
+    const staticPlatforms = PlatformModule.generateStaticParams().map((p) => p.platform);
+    expect(new Set(staticPlatforms).size).toBe(staticPlatforms.length);
+    expect([...staticPlatforms].sort()).toEqual([...ALL_PLATFORM_SLUGS].sort());
+
+    const staticSegments = SegmentModule.generateStaticParams().map((s) => s.segment);
+    expect(new Set(staticSegments).size).toBe(staticSegments.length);
+    expect([...staticSegments].sort()).toEqual(SEGMENTS.map((s) => s.slug).sort());
+
+    for (const slug of APPROVED_PLATFORMS) {
+      expect(ALL_PLATFORM_SLUGS, slug).toContain(slug);
+    }
+  });
+
+  it("sitemap contains exactly 29 approved URLs (11 fixed + 4 segments + 14 approved platforms)", () => {
+    const expectedPaths = [
+      ...Object.keys(FIXED_COPY).filter((p) => p !== "/login" && p !== "/register"),
+      ...SEGMENTS.map((s) => `/for/${s.slug}`),
+      ...[...APPROVED_PLATFORMS].map((s) => `/services/${s}`),
+    ];
+    const expectedUrls = expectedPaths.map((p) => new URL(p, "https://diger.tech/").href).sort();
+    expect(SITEMAP_URLS).toHaveLength(29);
+    expect(new Set(SITEMAP_URLS).size).toBe(29);
+    expect([...SITEMAP_URLS].sort()).toEqual(expectedUrls);
+    expect(SITEMAP_URLS.filter((u) => new URL(u).pathname === "/")).toHaveLength(1);
+    for (const slug of ALL_PLATFORM_SLUGS) {
+      const url = `https://diger.tech/services/${slug}`;
+      expect(SITEMAP_URLS.includes(url), slug).toBe(APPROVED_PLATFORMS.has(slug));
+    }
+  });
+
+  it("sitemap lastModified dates are deterministic across two frozen clocks (2030 and 2040)", async () => {
+    const expectedPairs = Object.entries(EXPECTED_SITEMAP_DATES).sort(([a], [b]) => a.localeCompare(b));
+    for (const isoNow of ["2030-01-01T00:00:00.000Z", "2040-01-01T00:00:00.000Z"]) {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(isoNow));
+      try {
+        vi.resetModules();
+        const mod = (await import("../src/app/sitemap")) as { default: typeof sitemap };
+        const entries = mod.default();
+        const actualPairs = entries
+          .map((e) => {
+            const lm = e.lastModified instanceof Date ? e.lastModified.toISOString() : String(e.lastModified);
+            expect(new Date(lm).toISOString().replace(".000Z", "Z")).toBe(lm);
+            return [new URL(e.url).pathname, lm] as [string, string];
+          })
+          .sort(([a], [b]) => a.localeCompare(b));
+        expect(actualPairs, isoNow).toEqual(expectedPairs);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
   });
 
   it("an unmapped path fails with its path", async () => {
@@ -211,23 +375,20 @@ describe("E1 · R2 self canonical and og:url", () => {
     expect(String(root.metadataBase)).toBe("https://diger.tech/");
   });
 
-  it.each(SITEMAP_URLS.map((url) => [url]))("self metadata %s", async (url) => {
+  it.each(ROUTE_URLS.map((url) => [url]))("self metadata %s", async (url) => {
     const pathname = new URL(url).pathname;
     const metadata = await metadataForPath(pathname);
-    // On the route export itself, the path is stored verbatim (never the home URL, never an absolute URL).
     expect(metadata.alternates?.canonical, pathname).toBe(pathname);
     expect(metadata.openGraph?.url, pathname).toBe(pathname);
-    // No query and no fragment may leak into either field.
     expect(String(metadata.alternates?.canonical), pathname).not.toMatch(/[?#]/);
     expect(String(metadata.openGraph?.url), pathname).not.toMatch(/[?#]/);
-    // Resolved against the root base, each field must equal the exact sitemap URL (the root means https://diger.tech/).
     const base = RootLayoutModule.metadata!.metadataBase!;
     expect(new URL(String(metadata.alternates!.canonical), base).href, pathname).toBe(url);
     expect(new URL(String(metadata.openGraph!.url), base).href, pathname).toBe(url);
   });
 });
 
-describe("E1 · R3 inputs never leak", () => {
+describe("E2E4 · R3 inputs never leak", () => {
   it.each([
     ["platform", async () => PlatformModule.generateMetadata({ params: Promise.resolve({ platform: "no-such-platform" }) })],
     ["segment", async () => SegmentModule.generateMetadata({ params: Promise.resolve({ segment: "no-such-segment" }) })],
@@ -251,19 +412,40 @@ describe("E1 · R3 inputs never leak", () => {
     expect(() => pageMetadata("//help")).toThrow();
   });
 
-  it("a dynamic generator ignores extra props (no query reaches the canonical)", async () => {
-    const clean = await PlatformModule.generateMetadata({ params: Promise.resolve({ platform: "google" }) });
-    const withExtra = await PlatformModule.generateMetadata({
-      params: Promise.resolve({ platform: "google", q: "?src=test#part" }),
-    } as { params: Promise<{ platform: string }> });
-    expect(withExtra).toEqual(clean);
+  it("dynamic generators ignore sibling searchParams without casting", async () => {
+    const cleanPlatform = await PlatformModule.generateMetadata({ params: Promise.resolve({ platform: "google" }) });
+    const platformVar = {
+      params: Promise.resolve({ platform: "google" }),
+      searchParams: Promise.resolve({ q: "?src=test#part" }),
+    };
+    const withSearchPlatform = await PlatformModule.generateMetadata(platformVar);
+    expect(withSearchPlatform).toEqual(cleanPlatform);
+
+    const cleanSegment = await SegmentModule.generateMetadata({ params: Promise.resolve({ segment: "marketing-agencies" }) });
+    const segmentVar = {
+      params: Promise.resolve({ segment: "marketing-agencies" }),
+      searchParams: Promise.resolve({ q: "?src=test#part" }),
+    };
+    const withSearchSegment = await SegmentModule.generateMetadata(segmentVar);
+    expect(withSearchSegment).toEqual(cleanSegment);
   });
 });
 
-describe("E1 · R4 noindex stays", () => {
+describe("E2E4 · R4 robots policy (accounts + excluded platforms)", () => {
   it("the login and register layouts are noindex", async () => {
     expect((await metadataForPath("/login")).robots, "/login").toMatchObject({ index: false });
     expect((await metadataForPath("/register")).robots, "/register").toMatchObject({ index: false });
+  });
+
+  it("excluded platforms export { index: false, follow: true } and KEEP platforms omit robots", async () => {
+    for (const slug of ALL_PLATFORM_SLUGS) {
+      const meta = await metadataForPath(`/services/${slug}`);
+      if (APPROVED_PLATFORMS.has(slug)) {
+        expect(meta.robots, slug).toBeUndefined();
+      } else {
+        expect(meta.robots, slug).toEqual({ index: false, follow: true });
+      }
+    }
   });
 
   it("the admin area keeps its X-Robots-Tag noindex", async () => {
@@ -275,7 +457,7 @@ describe("E1 · R4 noindex stays", () => {
   });
 });
 
-describe("E1 · R5 social cards kept", () => {
+describe("E2E4 · R5 social cards kept across all 118 routes", () => {
   it("the root keeps the full Open Graph and Twitter card", () => {
     const root = RootLayoutModule.metadata!;
     expect(root.openGraph).toMatchObject({
@@ -294,8 +476,8 @@ describe("E1 · R5 social cards kept", () => {
     });
   });
 
-  it("every sitemap route keeps the shared media and does not override the root Twitter card", async () => {
-    for (const url of SITEMAP_URLS) {
+  it("every route keeps the shared media and does not override the root Twitter card", async () => {
+    for (const url of ROUTE_URLS) {
       const pathname = new URL(url).pathname;
       const metadata = await metadataForPath(pathname);
       expect(metadata.openGraph, pathname).toMatchObject({
@@ -304,7 +486,6 @@ describe("E1 · R5 social cards kept", () => {
         locale: "ar_EG",
         images: OG_MEDIA,
       });
-      // OG text is left empty on purpose: Next fills it from the resolved page title/description.
       expect(metadata.openGraph?.title, pathname).toBeUndefined();
       expect(metadata.openGraph?.description, pathname).toBeUndefined();
       expect(metadata.twitter, pathname).toBeUndefined();
@@ -312,19 +493,25 @@ describe("E1 · R5 social cards kept", () => {
   });
 });
 
-describe.runIf(process.env.E1_BUILT === "1")("E1 · rendered HTML (E1_BUILT=1)", () => {
+describe.runIf(process.env.E1_BUILT === "1")("E2E4 · rendered HTML (E1_BUILT=1, 117 built + _not-found)", () => {
   type JsdomInstance = { window: { document: Document; close(): void } };
-  // jsdom is loaded lazily so a normal run (no build) never needs it; the built run needs the dev dependency.
   const loadDom = (file: string): JsdomInstance => {
     const req = createRequire(import.meta.url);
     const { JSDOM } = req("jsdom") as { JSDOM: new (html: string) => JsdomInstance };
     return new JSDOM(readFileSync(file, "utf8"));
   };
 
-  // /contact is force-dynamic: it has no prerendered HTML, so its canonical/noindex is checked by the export walk and by QA live.
-  const DYNAMIC_EXCEPTION = "/contact";
-  const renderedUrls = SITEMAP_URLS.filter((url) => new URL(url).pathname !== DYNAMIC_EXCEPTION);
+  function oneValue(doc: Document, selector: string, attr?: string): string {
+    const nodes = doc.querySelectorAll(selector);
+    expect(nodes, selector).toHaveLength(1);
+    const raw = attr ? nodes[0].getAttribute(attr) : nodes[0].textContent;
+    expect(raw, selector).not.toBeNull();
+    expect(raw!.trim().length, selector).toBeGreaterThan(0);
+    return raw!;
+  }
 
+  const DYNAMIC_EXCEPTION = "/contact";
+  const renderedUrls = ROUTE_URLS.filter((url) => new URL(url).pathname !== DYNAMIC_EXCEPTION);
   const htmlFileFor = (pathname: string) =>
     pathname === "/" ? ".next/server/app/index.html" : `.next/server/app${pathname}.html`;
 
@@ -341,17 +528,23 @@ describe.runIf(process.env.E1_BUILT === "1")("E1 · rendered HTML (E1_BUILT=1)",
       const entry = getPlatformEntryBySlug(platformMatch[1])!;
       return {
         title: `${entry.platform.nameAr} — خدماتنا — ديجر`,
-        // The people page is pinned to the approved literal, never to the module under test.
-        description: platformMatch[1] === "people" ? PEOPLE_DESCRIPTION : entry.platform.descAr,
+        description: expectedPlatformDescription(platformMatch[1]),
       };
     }
     const segmentMatch = /^\/for\/([^/]+)$/.exec(pathname);
     if (segmentMatch) {
       const segment = SEGMENTS.find((entry) => entry.slug === segmentMatch[1])!;
-      return { title: `${segment.nameAr} — ديجر`, description: segment.headlineAr };
+      return {
+        title: `${segment.nameAr} — ديجر`,
+        description: SEGMENT_OUTPUTS[segment.slug as keyof typeof SEGMENT_LENGTHS],
+      };
     }
     throw new Error(`seo-canonical rendered: no copy mapped for ${pathname}`);
   };
+
+  it("rendered inventory has 117 built files", () => {
+    expect(renderedUrls).toHaveLength(117);
+  });
 
   it.each(renderedUrls.map((url) => [url]))("rendered %s", (url) => {
     const pathname = new URL(url).pathname;
@@ -360,60 +553,97 @@ describe.runIf(process.env.E1_BUILT === "1")("E1 · rendered HTML (E1_BUILT=1)",
     const dom = loadDom(file);
     try {
       const doc = dom.window.document;
-      const canonical = doc.querySelectorAll('link[rel="canonical"]');
-      expect(canonical, pathname).toHaveLength(1);
-      expect(new URL(canonical[0].getAttribute("href")!).href, pathname).toBe(url);
-      const ogUrl = doc.querySelectorAll('meta[property="og:url"]');
-      expect(ogUrl, pathname).toHaveLength(1);
-      expect(new URL(ogUrl[0].getAttribute("content")!).href, pathname).toBe(url);
+      expect(new URL(oneValue(doc, 'link[rel="canonical"]', "href")).href, pathname).toBe(url);
+      expect(new URL(oneValue(doc, 'meta[property="og:url"]', "content")).href, pathname).toBe(url);
 
       const { title, description } = expectedTitleAndDescription(pathname);
-      expect(doc.title, pathname).toBe(title);
-      expect(doc.querySelector('meta[property="og:title"]')?.getAttribute("content"), pathname).toBe(doc.title);
-      expect(doc.querySelector('meta[name="description"]')?.getAttribute("content"), pathname).toBe(description);
-      expect(doc.querySelector('meta[property="og:description"]')?.getAttribute("content"), pathname).toBe(description);
+      expect(oneValue(doc, "title"), pathname).toBe(title);
+      expect(oneValue(doc, 'meta[property="og:title"]', "content"), pathname).toBe(title);
+      expect(oneValue(doc, 'meta[name="description"]', "content"), pathname).toBe(description);
+      expect(oneValue(doc, 'meta[property="og:description"]', "content"), pathname).toBe(description);
 
-      expect(doc.querySelector('meta[property="og:type"]')?.getAttribute("content"), pathname).toBe("website");
-      expect(doc.querySelector('meta[property="og:site_name"]')?.getAttribute("content"), pathname).toBe(SITE_NAME);
-      expect(doc.querySelector('meta[property="og:locale"]')?.getAttribute("content"), pathname).toBe("ar_EG");
-      expect(new URL(doc.querySelector('meta[property="og:image"]')!.getAttribute("content")!).pathname, pathname).toBe("/og-image.png");
-      expect(doc.querySelector('meta[property="og:image:width"]')?.getAttribute("content"), pathname).toBe("1200");
-      expect(doc.querySelector('meta[property="og:image:height"]')?.getAttribute("content"), pathname).toBe("630");
-      expect(doc.querySelector('meta[property="og:image:alt"]')?.getAttribute("content"), pathname).toBe("ديجر — ماذا تريد أن تعرف؟");
-      expect(doc.querySelector('meta[name="twitter:card"]')?.getAttribute("content"), pathname).toBe("summary_large_image");
-      expect(doc.querySelector('meta[name="twitter:title"]')?.getAttribute("content"), pathname).toBe(TITLE);
-      expect(doc.querySelector('meta[name="twitter:description"]')?.getAttribute("content"), pathname).toBe(DESCRIPTION);
-      expect(new URL(doc.querySelector('meta[name="twitter:image"]')!.getAttribute("content")!).pathname, pathname).toBe("/og-image.png");
+      expect(oneValue(doc, 'meta[property="og:type"]', "content"), pathname).toBe("website");
+      expect(oneValue(doc, 'meta[property="og:site_name"]', "content"), pathname).toBe(SITE_NAME);
+      expect(oneValue(doc, 'meta[property="og:locale"]', "content"), pathname).toBe("ar_EG");
+      expect(new URL(oneValue(doc, 'meta[property="og:image"]', "content")).pathname, pathname).toBe("/og-image.png");
+      expect(oneValue(doc, 'meta[property="og:image:width"]', "content"), pathname).toBe("1200");
+      expect(oneValue(doc, 'meta[property="og:image:height"]', "content"), pathname).toBe("630");
+      expect(oneValue(doc, 'meta[property="og:image:alt"]', "content"), pathname).toBe("ديجر — ماذا تريد أن تعرف؟");
+      expect(oneValue(doc, 'meta[name="twitter:card"]', "content"), pathname).toBe("summary_large_image");
+      expect(oneValue(doc, 'meta[name="twitter:title"]', "content"), pathname).toBe(TITLE);
+      expect(oneValue(doc, 'meta[name="twitter:description"]', "content"), pathname).toBe(DESCRIPTION);
+      expect(new URL(oneValue(doc, 'meta[name="twitter:image"]', "content")).pathname, pathname).toBe("/og-image.png");
+
+      const platformMatch = /^\/services\/([^/]+)$/.exec(pathname);
+      if (platformMatch) {
+        const slug = platformMatch[1];
+        if (APPROVED_PLATFORMS.has(slug)) {
+          const robots = Array.from(doc.querySelectorAll('meta[name="robots"]'));
+          for (const node of robots) {
+            expect(node.getAttribute("content") ?? "", slug).not.toMatch(/\b(noindex|none)\b/i);
+          }
+        } else {
+          const tokens = oneValue(doc, 'meta[name="robots"]', "content")
+            .split(",")
+            .map((t) => t.trim().toLowerCase())
+            .sort();
+          expect(tokens, slug).toEqual(["follow", "noindex"]);
+        }
+      }
     } finally {
       dom.window.close();
     }
   });
 
-  it("the home page carries exactly one description, one Open Graph description and one Twitter description, all of them the approved text", () => {
-    const dom = loadDom(htmlFileFor("/"));
+  it("404 built HTML (_not-found.html) has unique title, description, noindex, and zero canonical/og:url", () => {
+    const file = ".next/server/app/_not-found.html";
+    expect(existsSync(file)).toBe(true);
+    const dom = loadDom(file);
     try {
       const doc = dom.window.document;
-      const documentDescriptions = doc.querySelectorAll('meta[name="description"]');
-      const openGraphDescriptions = doc.querySelectorAll('meta[property="og:description"]');
-      const twitterDescriptions = doc.querySelectorAll('meta[name="twitter:description"]');
-      expect(documentDescriptions).toHaveLength(1);
-      expect(openGraphDescriptions).toHaveLength(1);
-      expect(twitterDescriptions).toHaveLength(1);
-      expect(documentDescriptions[0].getAttribute("content")).toBe(DESCRIPTION);
-      expect(openGraphDescriptions[0].getAttribute("content")).toBe(DESCRIPTION);
-      expect(twitterDescriptions[0].getAttribute("content")).toBe(DESCRIPTION);
+      expect(oneValue(doc, "title")).toBe(`${NOT_FOUND_COPY.title} — ديجر`);
+      expect(oneValue(doc, 'meta[name="description"]', "content")).toBe(NOT_FOUND_COPY.description);
+      const robots = Array.from(doc.querySelectorAll('meta[name="robots"]')).map((n) => n.getAttribute("content") ?? "");
+      expect(robots.length).toBeGreaterThanOrEqual(1);
+      expect(robots.some((c) => /\bnoindex\b/i.test(c))).toBe(true);
+      expect(robots.some((c) => /\bindex\b/i.test(c))).toBe(false);
+      expect(doc.querySelectorAll('link[rel="canonical"]')).toHaveLength(0);
+      expect(doc.querySelectorAll('meta[property="og:url"]')).toHaveLength(0);
     } finally {
       dom.window.close();
     }
+  });
+
+  it("oneValue rejects absent, empty, identical duplicate, and conflicting duplicate tags", () => {
+    const req = createRequire(import.meta.url);
+    const { JSDOM } = req("jsdom") as { JSDOM: new (html: string) => JsdomInstance };
+    const baseHtml = readFileSync(htmlFileFor("/services"), "utf8");
+
+    const checkRejects = (html: string, selector: string, attr?: string) => {
+      const d = new JSDOM(html);
+      try {
+        expect(() => oneValue(d.window.document, selector, attr)).toThrow();
+      } finally {
+        d.window.close();
+      }
+    };
+
+    checkRejects(baseHtml.replace(/<meta property="og:title"[^>]*>/g, ""), 'meta[property="og:title"]', "content");
+    checkRejects(baseHtml.replace(/<meta name="description"[^>]*>/, '<meta name="description" content="   ">'), 'meta[name="description"]', "content");
+    checkRejects(baseHtml.replace("</head>", '<meta property="og:title" content="dup"></head>'), 'meta[property="og:title"]', "content");
+    checkRejects(baseHtml.replace("</head>", '<meta name="twitter:image" content="https://diger.tech/og-image.png"></head>'), 'meta[name="twitter:image"]', "content");
   });
 
   it("the people page shows the approved description in the document, in the social card and in the visible paragraph", () => {
     const dom = loadDom(htmlFileFor("/services/people"));
     try {
       const doc = dom.window.document;
-      expect(doc.querySelector('meta[name="description"]')?.getAttribute("content")).toBe(PEOPLE_DESCRIPTION);
-      expect(doc.querySelector('meta[property="og:description"]')?.getAttribute("content")).toBe(PEOPLE_DESCRIPTION);
-      expect(doc.body.textContent).toContain(PEOPLE_DESCRIPTION);
+      expect(oneValue(doc, 'meta[name="description"]', "content")).toBe(expectedPlatformDescription("people"));
+      expect(oneValue(doc, 'meta[property="og:description"]', "content")).toBe(expectedPlatformDescription("people"));
+      const visibleParagraphs = Array.from(doc.querySelectorAll("p")).filter((p) =>
+        (p.textContent ?? "").includes(PEOPLE_DESCRIPTION)
+      );
+      expect(visibleParagraphs).toHaveLength(1);
       expect(doc.body.textContent).not.toContain("مع حالة التحقق");
     } finally {
       dom.window.close();
@@ -459,19 +689,6 @@ describe.runIf(process.env.E1_BUILT === "1")("E1 · rendered HTML (E1_BUILT=1)",
       } finally {
         dom.window.close();
       }
-    }
-  });
-
-  it("the not-found page carries neither a canonical nor an og:url", () => {
-    const file = ".next/server/app/_not-found.html";
-    expect(existsSync(file)).toBe(true);
-    const dom = loadDom(file);
-    try {
-      const doc = dom.window.document;
-      expect(doc.querySelectorAll('link[rel="canonical"]')).toHaveLength(0);
-      expect(doc.querySelectorAll('meta[property="og:url"]')).toHaveLength(0);
-    } finally {
-      dom.window.close();
     }
   });
 });

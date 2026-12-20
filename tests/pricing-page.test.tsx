@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
+import { withoutJsonLd } from "./helpers/withoutJsonLd";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: any) => createElement("a", { href, ...rest }, children) }));
 
@@ -26,7 +27,7 @@ const parseDom = (markup: string): Document => {
 };
 
 const html = renderToStaticMarkup(createElement(PricingPage));
-const text = html.replace(/<[^>]+>/g, " ");
+const text = withoutJsonLd(html).replace(/<[^>]+>/g, " ");
 
 describe("the pricing page", () => {
   it("lists a price per type taken from the shared pricing function", () => {

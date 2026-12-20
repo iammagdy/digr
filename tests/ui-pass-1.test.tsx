@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
 import { fakeSupabase } from "./helpers/fakeSupabase";
+import { withoutJsonLd } from "./helpers/withoutJsonLd";
 
 const state = vi.hoisted(() => ({ user: null as any, admin: null as any }));
 vi.mock("../src/lib/supabase/server", () => ({
@@ -91,7 +92,7 @@ describe("1. «مركز المساعدة» and «تواصل مع الدعم» go
     expect(page).toContain('href="/contact"');
     expect(page).toContain("mailto:");
     // the page is Arabic: no Latin word in what is read (the support address itself is the one Latin text)
-    expect(text(page).replace(/support@diger\.tech/g, "")).not.toMatch(/[A-Za-z]{2,}/);
+    expect(text(withoutJsonLd(page)).replace(/support@diger\.tech/g, "")).not.toMatch(/[A-Za-z]{2,}/);
   });
 });
 

@@ -84,8 +84,8 @@ describe("FX-05: Site Fixes", () => {
       expect(urls).toContain("https://diger.tech/services");
       expect(urls).toContain("https://diger.tech/pricing");
       expect(urls).toContain("https://diger.tech/calculator");
-      expect(urls).toContain("https://diger.tech/register");
-      expect(urls).toContain("https://diger.tech/login");
+      expect(urls).not.toContain("https://diger.tech/register");
+      expect(urls).not.toContain("https://diger.tech/login");
       expect(urls).toContain("https://diger.tech/contact");
       expect(urls).toContain("https://diger.tech/legal/terms");
       expect(urls).toContain("https://diger.tech/legal/privacy");

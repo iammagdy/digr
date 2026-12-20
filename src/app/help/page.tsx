@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { HELP_SECTIONS, HELP_SUPPORT_EMAIL, HELP_SUPPORT_LINE_AR } from "@/lib/helpContent";
 import { pageMetadata } from "@/lib/pageMetadata";
+import { fixedCopy } from "@/lib/seoMetadata";
+import { JsonLd, breadcrumbs, faq } from "@/components/seo/JsonLd";
 
-export const metadata: Metadata = pageMetadata("/help", { title: "مركز المساعدة", description: "كيف تطلب، وكيف تعمل النقاط، وماذا يحدث عند الاعتماد، وكيف تستلم ملفاتك، وما سياسة الحجز المؤقت." });
+export const metadata: Metadata = pageMetadata("/help", fixedCopy["/help"]);
 export const dynamic = "force-static";
 
 /** «مركز المساعدة»: a plain Arabic page (how to ask, how points work, approval, files, refunds) and the way to reach support. */
@@ -33,6 +35,15 @@ export default function HelpPage() {
           </div>
         </section>
       </div>
+      <JsonLd
+        nodes={[
+          breadcrumbs([
+            ["الرئيسية", "/"],
+            ["مركز المساعدة", "/help"],
+          ]),
+          faq(HELP_SECTIONS.map((s) => [s.titleAr, s.paragraphsAr.join(" ")] as const)),
+        ]}
+      />
     </main>
   );
 }

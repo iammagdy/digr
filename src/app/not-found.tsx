@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { fixedCopy } from "@/lib/seoMetadata";
+
+export const metadata: Metadata = {
+  ...fixedCopy["404"],
+  robots: { index: false },
+};
 
 export default function NotFound() {
   return (

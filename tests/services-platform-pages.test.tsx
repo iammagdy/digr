@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { withoutJsonLd } from "./helpers/withoutJsonLd";
 import PlatformServicesPage, { dynamicParams, dynamic, generateMetadata, generateStaticParams } from "../src/app/services/[platform]/page";
 import ServicesCatalogPage from "../src/app/services/page";
 import sitemap from "../src/app/sitemap";
@@ -16,7 +17,7 @@ import { SITE_NAME } from "../src/lib/site";
 const catalog = getLiveServicesCatalog();
 const SERVICES_CATALOG = catalog.sectors;
 
-const textOf = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
+const textOf = (html: string) => withoutJsonLd(html).replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ");
 const renderPlatform = async (slug: string) => renderToStaticMarkup(await PlatformServicesPage({ params: Promise.resolve({ platform: slug }) }));
 const STATUS_TEXT = ["متاح الآن", "قريبًا", "قريباً", "ستُضاف تدريجيًا", "اطلبها الآن"];
 
@@ -81,9 +82,20 @@ describe("one static page per platform", () => {
   it("metadata carries the platform's Arabic name, description and its own canonical and social URL", async () => {
     const meta = await generateMetadata({ params: Promise.resolve({ platform: "tiktok" }) });
     const tiktok = platformEntryBySlug("tiktok")!.platform;
+    const head = `${tiktok.nameAr}: ${tiktok.descAr.replace(/\.$/, "")}`;
+    const countPart = `${servicesCountAr(tiktok.services.length)} في ديجر`;
+    const tails = [
+      "والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة.",
+      "اطلب البيانات بالعربية، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة.",
+      "اطلب البيانات بالعربية من ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتظهر النتائج في ملف منظم.",
+      "اطلب البيانات بالعربية من ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتظهر النتائج في ملف منظم جاهز للتحليل.",
+    ];
+    const expectedDesc =
+      tails.map((t) => `${head} ${countPart}، ${t}`).find((s) => s.length >= 120 && s.length <= 155) ??
+      tails.map((t) => `${tiktok.nameAr} ${countPart}، ${t}`).find((s) => s.length >= 120 && s.length <= 155)!;
     expect(meta).toEqual({
       title: `${tiktok.nameAr} — خدماتنا`,
-      description: tiktok.descAr,
+      description: expectedDesc,
       alternates: { canonical: platformHref(tiktok.slug) },
       openGraph: {
         type: "website",
@@ -95,9 +107,20 @@ describe("one static page per platform", () => {
     });
   });
 
-  it("the sitemap lists every platform page, and the middleware already treats /services/ as public", () => {
+  it("the sitemap lists only the 14 approved platform pages, and the middleware already treats /services/ as public", () => {
+    const APPROVED_PLATFORMS = new Set([
+      "google", "web", "ai-search", "facebook", "tiktok", "instagram", "youtube",
+      "x", "linkedin", "meta-ads", "tiktok-ads", "companies", "people", "amazon",
+    ]);
     const urls = sitemap().map((entry) => entry.url);
-    for (const { platform } of PLATFORM_ENTRIES) expect(urls.some((url) => url.endsWith(platformHref(platform.slug)))).toBe(true);
+    const platformUrls = urls.filter((url) => url.startsWith("https://diger.tech/services/")).sort();
+    const expectedUrls = [...APPROVED_PLATFORMS].map((slug) => `https://diger.tech${platformHref(slug)}`).sort();
+    expect(platformUrls).toEqual(expectedUrls);
+    for (const { platform } of PLATFORM_ENTRIES) {
+      expect(urls.some((url) => url.endsWith(platformHref(platform.slug))), platform.slug).toBe(
+        APPROVED_PLATFORMS.has(platform.slug)
+      );
+    }
     expect(readFileSync("src/lib/publicPaths.ts", "utf8")).toContain('"/services/"');
   });
 });
