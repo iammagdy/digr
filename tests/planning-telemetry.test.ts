@@ -31,8 +31,9 @@ describe("one internal event per model turn, counts only", () => {
     const t = setup([say(1), say(2), say(3)]);
     await runMissionSafely(t.deps, t.store.missions.get("msn_t1")!);
     const turns = t.store.events.filter((e) => e.counts && "turn_n" in e.counts);
-    expect(turns).toHaveLength(3);
-    expect(turns.map((e) => e.counts!.turn_n)).toEqual([1, 2, 3]);
+    // INTENDED change (STEPS-PR1 Step 2, MP5): this script ends silently with no sent call, so it gets its ONE NO_CALLS run; the fake driver replays the same 3 turns there. Each run numbers its own turns from 1
+    expect(turns).toHaveLength(6);
+    expect(turns.map((e) => e.counts!.turn_n)).toEqual([1, 2, 3, 1, 2, 3]);
     for (const e of turns) {
       expect(e.kind).toBe("call");
       expect(Object.keys(e.counts!).sort()).toEqual(["turn_cache_read", "turn_cache_write", "turn_in", "turn_n", "turn_out", "turn_rss_mb"]);

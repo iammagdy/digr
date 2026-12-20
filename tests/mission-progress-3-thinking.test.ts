@@ -516,12 +516,13 @@ describe("through the real planning run", () => {
     const { runPlanning } = await import("../agent/src/runMission");
     const { NOT_ADMIN, POSTS_ENDPOINT, USER_ID, fakeRecorder, postsPage, tregResult } = await import("./helpers/agentHarness");
     const { fakeMoneyClient } = await import("./helpers/agentMoney");
-    const { PLANNING_NUDGE } = await import("../agent/src/nudge");
+    const { PLANNING_NUDGE, NO_CALLS_NUDGE } = await import("../agent/src/nudge");
     vi.useFakeTimers();
     const store = createMemoryStore(); const money = fakeMoneyClient(); const rec = fakeRecorder();
     store.missions.set(id, newMission({ id, user_id: USER_ID, request_text: "أريد منشورات عن القهوة", status: "planning" }));
     const queue = [tregResult(postsPage(5), 0.025)];
-    const driver = { run: async (input: any) => { if (String(input.userPrompt).includes(PLANNING_NUDGE)) return { llmCostUsd: 0, turns: 0, stop: "end" }; await script({ ...input, POSTS_ENDPOINT }); return { llmCostUsd: 0, turns: 1, stop: "end" }; } };
+    // INTENDED change (STEPS-PR1 Step 2, MP5): a script with no sent call ends silently and gets ONE NO_CALLS run; like the rows nudge run, it returns at once here (replaying the script would sleep on a fake clock this test no longer advances)
+    const driver = { run: async (input: any) => { if (String(input.userPrompt).includes(PLANNING_NUDGE) || String(input.userPrompt).includes(NO_CALLS_NUDGE)) return { llmCostUsd: 0, turns: 0, stop: "end" }; await script({ ...input, POSTS_ENDPOINT }); return { llmCostUsd: 0, turns: 1, stop: "end" }; } };
     const deps: any = { store, client: money.client, catalog: loadTregCatalog(), driver, recorder: rec.recorder, commit: rec.commit, call: async () => queue.shift()!, models: { planning: "claude-haiku-5-5", execution: "claude-haiku-5-5" }, resolveAccess: async () => NOT_ADMIN };
     const done = runPlanning(deps, store.missions.get(id)!);
     const lines = () => store.events.filter((e) => e.kind === "progress").map((e) => e.message_ar);

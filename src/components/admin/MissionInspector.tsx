@@ -22,7 +22,7 @@ export const NO_CARD_REASON_AR: Record<string, string> = {
   people_sources_failed: "فشل مصدر بيانات مسؤولي الشركات في العينة",
   people_sources_not_tried: "لم تُجرَّب مصادر مسؤولي الشركات قبل إنهاء التخطيط",
   no_plan: "انتهى التخطيط من غير خطة",
-  no_plan_silent: "لا خطة (انتهى بصمت)",
+  no_plan_silent: "انتهى التخطيط بلا خطة ولا استدعاء مصدر (رُفضت المحاولات قبل الإرسال)",
   sample_empty: "عينة المصدر رجعت فارغة",
   not_served: "الطلب غير مخدوم بمصادر الكتالوج",
   claimed_empty_but_rows_returned: "النموذج اعتبر المصدر فارغًا مع أن النداءات رجّعت بيانات",

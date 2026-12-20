@@ -7,6 +7,7 @@ import { readPlanningState } from "../agent/src/planningState";
 import { runPlanning, type RunnerDeps } from "../agent/src/runMission";
 import { newRunState } from "../agent/src/tools";
 import { CAPABILITY_DISCOVERY_FLAG_KEY } from "../src/lib/agentMission/capabilities/flag";
+import { AGENT_MAX_DELIVERED_ROWS } from "../src/lib/agentMission/constants";
 import { nextCapabilitiesFor } from "../src/lib/agentMission/childSources";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { classifyNoCardEnd, NO_PLAN_SILENT_AR, noCardSentenceAr } from "../src/lib/agentMission/refusal";
@@ -31,7 +32,7 @@ describe("O-FIBER-NOPLAN PR-1: platformNameArOf", () => {
 });
 
 describe("O-FIBER-NOPLAN PR-1: MP3 & MP3b partial offer and describe nextSteps", () => {
-  it("MP3: described fiber trigger + offer_partial(300) produces needs_input with exact COPY strings and priceMissionByCode X < Y", async () => {
+  it("MP3: described fiber trigger + offer_partial(10) produces needs_input with exact COPY strings; X and Y are both the card's ceiling basis (ceil maxChargePoints, no clamp) with the $0.001 work-email finder", async () => {
     const catalog = loadTregCatalog();
     const ep = catalog.byId.get(FIBER_TRIGGER)!;
     expect(ep).toBeDefined();
@@ -44,29 +45,33 @@ describe("O-FIBER-NOPLAN PR-1: MP3 & MP3b partial offer and describe nextSteps",
       .map((e) => unitCost(e, catalog)?.usd)
       .filter((u): u is number => typeof u === "number" && u > 0)
       .sort((a, b) => a - b)[0]!;
+    // the cheapest allowed work-email finder after this route (G2 r2: $0.001 a row)
+    expect(emailUsd).toBe(0.001);
 
-    const expectedX = Math.max(1, Math.round(priceMissionByCode([{ rows: 300, costPerRowUsd: routeUsd, deliver: true }]).reservePoints));
-    const expectedY = Math.max(
-      expectedX + 1,
-      Math.ceil(
-        priceMissionByCode([
-          { rows: 300, costPerRowUsd: routeUsd, deliver: true, stageKey: "part" },
-          { rows: 300, costPerRowUsd: emailUsd, deliver: false, stageKey: "email", parentKey: "part" },
-        ]).maxChargePoints,
-      ),
-    );
+    // O-NOPLAN-PR1-FIX3 (D-0682, STEPS-PR1 line 124): X = ceil(one-stage maxChargePoints), Y = ceil(two-stage maxChargePoints), the basis of the card's max_charge_points (plan.ts), no clamp
+    const one = priceMissionByCode([{ rows: 10, costPerRowUsd: routeUsd, deliver: true }]);
+    const two = priceMissionByCode([
+      { rows: 10, costPerRowUsd: routeUsd, deliver: true, stageKey: "part" },
+      { rows: 10, costPerRowUsd: emailUsd, deliver: false, stageKey: "email", parentKey: "part" },
+    ]);
+    expect(one.overCap).toBe(false);
+    expect(two.overCap).toBe(false);
+    const expectedX = Math.ceil(one.maxChargePoints);
+    const expectedY = Math.ceil(two.maxChargePoints);
     expect(expectedX).toBeLessThan(expectedY);
+    // the old mixed basis (X = reserve, Y clamped above it) gives a different X: this test fails on 78fee034
+    expect(expectedX).not.toBe(Math.round(one.reservePoints));
 
     const store = createMemoryStore();
     const missionId = "msn_mp3";
-    const req = "عايز ٣٠٠ شخص من جيت هاب مع بريد العمل";
+    const req = "عايز ١٠ أشخاص من جيت هاب مع بريد العمل";
     store.missions.set(missionId, newMission({ id: missionId, user_id: USER_ID, request_text: req, status: "planning" }));
-    await seedCountConfirmation(store, missionId, req, { companies: 300 });
+    await seedCountConfirmation(store, missionId, req, { companies: 10 });
 
     const rec = fakeRecorder();
     const driver = createFakeDriver([
       { tool: "describe_endpoint", args: { id: FIBER_TRIGGER } },
-      { tool: "offer_partial", args: { endpoint_id: FIBER_TRIGGER, count: 300 } },
+      { tool: "offer_partial", args: { endpoint_id: FIBER_TRIGGER, count: 10 } },
     ]);
     const deps: RunnerDeps = {
       store,
@@ -109,6 +114,48 @@ describe("O-FIBER-NOPLAN PR-1: MP3 & MP3b partial offer and describe nextSteps",
     expect(checkCustomerText(opts[1]).issues).toEqual([]);
   });
 
+  const offerTool = (described: string[], access = NOT_ADMIN, build = buildOfferPartialTool) => {
+    const store = createMemoryStore();
+    const mission = newMission({ id: "msn_mp3x", user_id: USER_ID, request_text: "test", status: "planning" });
+    store.missions.set(mission.id, mission);
+    const state = newRunState();
+    for (const d of described) state.described.add(d);
+    const tool = build({ store, mission, state, catalog: loadTregCatalog(), access });
+    return { store, mission, state, tool };
+  };
+  const nothingWritten = (t: ReturnType<typeof offerTool>) => {
+    expect(t.state.question).toBeNull();
+    expect(t.store.missions.get(t.mission.id)?.question_ar).toBeNull();
+    expect((t.store.missions.get(t.mission.id)?.plan_public as any)?.question_options).toBeUndefined();
+    expect(t.store.events.filter((e) => e.kind === "question")).toHaveLength(0);
+  };
+
+  it("MP3c: a size the job cap caps or refuses (300 people: both prices overCap) is no real choice: refused no_partial_source, nothing written", async () => {
+    const t = offerTool([FIBER_TRIGGER]);
+    const r = await t.tool.handler({ endpoint_id: FIBER_TRIGGER, count: 300 });
+    expect(r).toMatchObject({ ok: false, refused: "no_partial_source" });
+    nothingWritten(t);
+  });
+
+  it("MP3d: when the two-stage ceiling is not above the one-stage ceiling (Y <= X) there is no offer: refused no_partial_source, nothing written", async () => {
+    vi.resetModules();
+    vi.doMock("../src/lib/agentMission/price", async (orig) => {
+      const real = await orig<typeof import("../src/lib/agentMission/price")>();
+      // the same ceiling for both sizes: Y == X
+      return { ...real, priceMissionByCode: (stages: Parameters<typeof real.priceMissionByCode>[0], ...rest: unknown[]) => ({ ...(real.priceMissionByCode as any)(stages, ...rest), maxChargePoints: 5000, overCap: false }) };
+    });
+    try {
+      const fresh = await import("../agent/src/partialOffer");
+      const t = offerTool([FIBER_TRIGGER], NOT_ADMIN, fresh.buildOfferPartialTool);
+      const r = await t.tool.handler({ endpoint_id: FIBER_TRIGGER, count: 10 });
+      expect(r).toMatchObject({ ok: false, refused: "no_partial_source" });
+      nothingWritten(t);
+    } finally {
+      vi.doUnmock("../src/lib/agentMission/price");
+      vi.resetModules();
+    }
+  });
+
   it("MP3b: toolDescribeEndpoint of fiber trigger exposes nextSteps with gives_work_email: true and only allowed endpoints (no personal email)", () => {
     const catalog = loadTregCatalog();
     const res = toolDescribeEndpoint({ id: FIBER_TRIGGER }, NOT_ADMIN, catalog);
@@ -129,7 +176,7 @@ describe("O-FIBER-NOPLAN PR-1: MP3 & MP3b partial offer and describe nextSteps",
 });
 
 describe("O-FIBER-NOPLAN PR-1: CC7 & CC8 & MP5", () => {
-  it("CC7: offer_partial refuses on no output_links, not_described, and when question already asked without writing", async () => {
+  it("CC7: offer_partial refuses on no output_links, not_described, question already asked, not_allowed and bad_count, without writing", async () => {
     const catalog = loadTregCatalog();
     const noLinksEp = [...catalog.byId.values()].find((e) => !e.output_links || e.output_links.length === 0)!;
     expect(noLinksEp).toBeDefined();
@@ -169,6 +216,28 @@ describe("O-FIBER-NOPLAN PR-1: CC7 & CC8 & MP5", () => {
       const r = await tool.handler({ endpoint_id: FIBER_TRIGGER, count: 10 });
       expect(r).toMatchObject({ ok: false, refused: "question_asked" });
       expect(store.missions.get(mission.id)?.question_ar).toBeNull();
+      expect(store.events.filter((e) => e.kind === "question")).toHaveLength(0);
+    }
+
+    // 4. not allowed for this account (a blocked or personal-data endpoint), even when described
+    {
+      const blocked = [...catalog.byId.values()].find((e) => !policyVerdict(e.id, NOT_ADMIN).allowed)!;
+      expect(blocked).toBeDefined();
+      const { store, mission, tool } = makeTool([blocked.id], null);
+      const r = await tool.handler({ endpoint_id: blocked.id, count: 10 });
+      expect(r).toMatchObject({ ok: false, refused: "not_allowed" });
+      expect(store.missions.get(mission.id)?.question_ar).toBeNull();
+      expect((store.missions.get(mission.id)?.plan_public as any)?.question_options).toBeUndefined();
+      expect(store.events.filter((e) => e.kind === "question")).toHaveLength(0);
+    }
+
+    // 5. bad count: below 1 and above the delivered-rows ceiling
+    for (const count of [0, AGENT_MAX_DELIVERED_ROWS + 1]) {
+      const { store, mission, tool } = makeTool([FIBER_TRIGGER], null);
+      const r = await tool.handler({ endpoint_id: FIBER_TRIGGER, count });
+      expect(r, String(count)).toMatchObject({ ok: false, refused: "bad_count" });
+      expect(store.missions.get(mission.id)?.question_ar).toBeNull();
+      expect((store.missions.get(mission.id)?.plan_public as any)?.question_options).toBeUndefined();
       expect(store.events.filter((e) => e.kind === "question")).toHaveLength(0);
     }
   });

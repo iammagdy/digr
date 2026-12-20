@@ -5,6 +5,7 @@ import { callIds, tregResult, type Results } from "./helpers/agentFakeWorld";
 import { firstOutputId } from "./helpers/agentRelevance";
 import { readSnapshot } from "../agent/src/items/itemStore";
 import type { FakeStep } from "../agent/src/fakeDriver";
+import { NO_CALLS_NUDGE, PLANNING_NUDGE } from "../agent/src/nudge";
 
 /**
  * REPLAYS OF THE LIVE RETEST OF 2026-10-29 23:50 - 2026-10-30 00:37 CAIRO (after #297, test account; `missions`, `mission_events`, `mission_calls` read with SELECT; the stored plans, the call logs and the counts are the evidence, the pages are
@@ -282,11 +283,14 @@ describe("2. Facebook «هات ٥ فيديوهات ... عن منتخب مصر، 
     for (const stop of ["end", "wall"]) {
       const store = createMemoryStore();
       store.missions.set("msn_n", newMission({ id: "msn_n", user_id: USER_ID, status: "planning", request_text: REQUEST }));
-      let runs = 0;
-      const driver = { async run() { runs += 1; return { llmCostUsd: 0.001, turns: 1, stop, usage: { input_tokens: 1, output_tokens: 1 } } as never; } };
+      const prompts: string[] = [];
+      const driver = { async run(a: { userPrompt: string }) { prompts.push(a.userPrompt); return { llmCostUsd: 0.001, turns: 1, stop, usage: { input_tokens: 1, output_tokens: 1 } } as never; } };
       const rec = fakeRecorder();
       await runPlanning({ store, client: fakeMoneyClient().client, catalog: loadTregCatalog(), driver, recorder: rec.recorder, commit: rec.commit, call: (async () => { throw new Error("no call"); }) as never, models: { planning: "claude-haiku-5-5", execution: "claude-haiku-5-5" }, resolveAccess: async () => NOT_ADMIN } as never, store.missions.get("msn_n")!);
-      expect(runs, stop).toBe(1);
+      // the rows nudge (PLANNING_NUDGE) is never used without rows. INTENDED change (STEPS-PR1 Step 2, MP5): a plain silent end with NO sent call gets exactly ONE more run with NO_CALLS_NUDGE; a limit stop (wall) gets none
+      expect(prompts.some((p) => p.includes(PLANNING_NUDGE)), stop).toBe(false);
+      expect(prompts.length, stop).toBe(stop === "end" ? 2 : 1);
+      if (stop === "end") expect(prompts[1]).toContain(NO_CALLS_NUDGE);
     }
   });
 });

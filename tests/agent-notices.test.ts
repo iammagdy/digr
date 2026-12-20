@@ -27,12 +27,13 @@ describe("the worker tells the customer how a mission ended", () => {
     expect(t.notify).toHaveBeenCalledWith({ userId: USER_ID, missionId: "msn_n1", jobId: null, kind: "unserved", facts: { delivered: 0, planned: 0, chargedPoints: 0, releasedPoints: 0, hasJob: false } });
   });
 
-  it("planning that ends without a plan: a «failed» notice", async () => {
+  // INTENDED change (STEPS-PR1 Step 4, MP5): a silent planning end with no sent call is no internal failure any more; after its one NO_CALLS run it ends «unserved» (no_plan_silent) with nothing reserved
+  it("planning that ends without a plan and without any sent call: an «unserved» notice (no_plan_silent)", async () => {
     const t = deps();
     t.store.missions.set("msn_n2", newMission({ id: "msn_n2", user_id: USER_ID, status: "planning" }));
     await runPlanning(t.d(createFakeDriver([])), t.store.missions.get("msn_n2")!);
-    expect(t.store.missions.get("msn_n2")!.status).toBe("failed");
-    expect(t.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "failed", jobId: null }));
+    expect(t.store.missions.get("msn_n2")!.status).toBe("unserved");
+    expect(t.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "unserved", jobId: null }));
   });
 
   it("execution that delivers nothing: the whole reserve came back, said in the notice", async () => {

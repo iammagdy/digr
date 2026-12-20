@@ -48,7 +48,7 @@ const usdPerRowOf = (endpoint: CatalogEndpoint, catalog: TregCatalog): number | 
 };
 
 /** O-FIBER-NOPLAN P3: the closed question of a partial source, built by code: the fill (what the route really gives), the two prices (a display estimate: the price of the part, and the ceiling of the part plus the work e-mail) and the two option
- * labels. Returns null when the route gives nothing the customer can be offered (no declared link, no platform name, no price, no work-e-mail route after it).
+ * labels. Returns null when the route gives nothing the customer can be offered (no declared link, no platform name, no price, no work-e-mail route after it), when either size is over the job cap, or when the second price is not above the first.
  */
 export function buildPartialOffer(endpoint: CatalogEndpoint, catalog: TregCatalog, access: AccountAccess, count: number): PartialOffer | null {
   const links = (endpoint.output_links ?? []).filter((l) => l.kind === "person_profile_url");
@@ -74,8 +74,12 @@ export function buildPartialOffer(endpoint: CatalogEndpoint, catalog: TregCatalo
     { rows: count, costPerRowUsd: routeUsd, deliver: true, stageKey: "part" },
     { rows: count, costPerRowUsd: emailUsd.usd, deliver: false, stageKey: "email", parentKey: "part" },
   ]);
-  const xPoints = Math.max(1, Math.round(x.reservePoints));
-  const yPoints = Math.max(xPoints + 1, Math.ceil(y.maxChargePoints));
+  // O-NOPLAN-PR1-FIX3 (G2 r2 P0-B, D-0682): ONE basis, the ceiling the plan card shows the customer (plan.ts `max_charge_points` = `maxChargePoints`), no clamp. Two equal or crossed prices,
+  // or a size the job cap would cap or refuse (overCap), is not a real choice: no offer (the tool refuses no_partial_source)
+  if (x.overCap || y.overCap) return null;
+  const xPoints = Math.ceil(x.maxChargePoints);
+  const yPoints = Math.ceil(y.maxChargePoints);
+  if (!(xPoints >= 1) || yPoints <= xPoints) return null;
   const fill = `روابط صفحات ${nameAr}`;
   return {
     question: PARTIAL_QUESTION_AR,
