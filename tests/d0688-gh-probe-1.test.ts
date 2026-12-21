@@ -4,10 +4,11 @@
  * The run still sends the whole list in one trigger; the plan is still sized from the list; the 1-person sample is the cut, not a shortfall (no scout, no question).
  * Offline only: fake transports, a memory store and the fake money client; no provider, no model, no key.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POOL_MAX_HOPS } from "../src/lib/server/tregKeyPool";
 import { loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../src/lib/treg/catalog";
 import { jobConfigOf } from "../src/lib/treg/asyncJobs";
-import { planningSampleItemsOf, sampleListParams } from "../src/lib/agentMission/listInputs";
+import { listInputShapeOf, planningSampleItemsOf, sampleListParams } from "../src/lib/agentMission/listInputs";
 import { AGENT_PLANNING_BUDGET_CAP_USD, PLANNING_LIST_SAMPLE_ITEMS } from "../src/lib/agentMission/constants";
 import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { buildTools, newRunState, type ToolContext } from "../agent/src/tools";
@@ -21,6 +22,13 @@ import { fakeMoneyClient } from "./helpers/agentMoney";
 import overlay from "../data/treg/endpoint_metadata_overlay.json";
 
 vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempted"); });
+
+// C5: production has the TREG key pool (1 + POOL_MAX_HOPS = 4 attempts); under vitest the pool is off (1 attempt). The C5 tests turn the prod count on.
+const pool = vi.hoisted(() => ({ attempts: null as number | null }));
+vi.mock("../src/functions/shared/tregClient", async (orig) => {
+  const real = await orig<typeof import("../src/functions/shared/tregClient")>();
+  return { ...real, maxTregAttempts: (o: Parameters<typeof real.maxTregAttempts>[0]) => (pool.attempts !== null && !o.token && !o.singleAttempt ? pool.attempts : real.maxTregAttempts(o)) };
+});
 
 const catalog = loadTregCatalog();
 const FIBER = "fiber-ai.people.github.to_linkedin.trigger";
@@ -214,6 +222,57 @@ describe("T9 (D-0688 option A): the gateway estimate of a job that declares esti
     const param = lusha.inputs.find((i) => i.required === true && /^array/i.test(String(i.type ?? "")))!.name;
     expect(estimateCallUsd(lusha, { [param]: ["x"] }, catalog)).toBeCloseTo(1.248, 9);
   });
+
+  it("C4: no list keeps 1.00; the key dropped (M5) puts 1 person back at 1.00; icypeas.bulk.search with 1 item stays 0.19", () => {
+    expect(estimateCallUsd(fiber, {}, catalog)).toBeCloseTo(1, 9);
+    expect(estimateCallUsd(fiber, { outputType: "linkedin" }, catalog)).toBeCloseTo(1, 9);
+    const { estimate_rows: _drop, ...noKey } = fiber.async_config as Record<string, unknown>;
+    expect(estimateCallUsd({ ...fiber, async_config: noKey } as CatalogEndpoint, listParams(1), catalog)).toBeCloseTo(1, 9);
+    const search = catalog.byId.get("icypeas.bulk.search")!;
+    const param = listInputShapeOf(search)!;
+    expect(estimateCallUsd(search, { [param]: ["x"] }, catalog)).toBeCloseTo(0.19, 9);
+  });
+
+  it("C2: exactly one catalog endpoint carries estimate_rows, the fiber trigger", () => {
+    expect(catalog.endpoints.filter((e) => jobConfigOf(e)?.estimate_rows !== undefined).map((e) => e.id)).toEqual([FIBER]);
+  });
+});
+
+describe("C5 (HoCR G1-delta): the X-Treg-Route-Max-Cost header through the real gateway (fake TREG captures it)", () => {
+  beforeEach(() => { pool.attempts = 1 + POOL_MAX_HOPS; });
+  afterEach(() => { pool.attempts = null; });
+  it("planning, 1 person, cap 0.20, the prod key pool (4 attempts): header exactly 0.10, one attempt (0.10 / 4 is under 0.10), one trigger", async () => {
+    const w = world();
+    const out = await w.gateway.tregCall({ endpoint_id: FIBER, params: listParams(1), purpose: "sample", why: "sample" } as never);
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(w.triggers()).toHaveLength(1);
+    expect(w.sentPeople()).toEqual([1]);
+    expect(Number(w.triggers()[0].routeMaxCostUsd)).toBe(0.1);
+    expect(w.triggers()[0].singleAttempt).toBe(true);
+  });
+
+  it("execution, 2 people: header at least 0.20 (2 x 0.10) and at most 4.00 (20 x the estimate)", async () => {
+    const w = world({ phase: "execution" });
+    const out = await w.gateway.tregCall({ endpoint_id: FIBER, params: listParams(2), purpose: "run", why: "run" } as never);
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(w.sentPeople()).toEqual([2]);
+    const header = Number(w.triggers()[0].routeMaxCostUsd);
+    expect(header).toBeGreaterThanOrEqual(0.2);
+    expect(header).toBeLessThanOrEqual(4);
+  });
+
+  for (const phase of ["planning", "execution"] as const) {
+    it(`${phase}: outputType "both" is refused before any reserve (no budget reserve, no TREG call)`, async () => {
+      const w = world({ phase });
+      const reserve = vi.spyOn(w.budget, "reserve");
+      const out = await w.gateway.tregCall({ endpoint_id: FIBER, params: { people: people(2), outputType: "both" }, purpose: "run", why: "run" } as never);
+      expect(out.ok).toBe(false);
+      expect(JSON.stringify(out)).toContain("missing_params");
+      expect(reserve).not.toHaveBeenCalled();
+      expect(w.call).not.toHaveBeenCalled();
+      expect(w.budget.spentUsd()).toBe(0);
+    });
+  }
 });
 
 describe("T7: a 3-item sample of a 300-item list asked for 300 is the cut, not a shortfall (icypeas bulk)", () => {
