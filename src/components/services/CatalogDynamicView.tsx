@@ -1,12 +1,31 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SellableCapabilityGroup } from "@/lib/servicesCatalogView";
 import { CapabilityCard } from "./CapabilityCard";
 import { ServicesSkeleton } from "./ServicesSkeleton";
 import { normalizeArabicSearch } from "@/lib/servicesCatalogText";
 import { formatAr } from "@/lib/arabicDigits";
+import { useOptionalUser } from "@/hooks/useUser";
+import { startRequestHref } from "@/lib/servicesRequestExamples";
+
+export function ServiceRequestLink({
+  templateId,
+  className,
+  children,
+}: {
+  templateId: string;
+  className: string;
+  children: ReactNode;
+}) {
+  const user = useOptionalUser();
+  return (
+    <Link href={user ? startRequestHref(templateId) : "/register"} className={className}>
+      {children}
+    </Link>
+  );
+}
 
 export function CatalogDynamicView({
   groups,
@@ -15,6 +34,7 @@ export function CatalogDynamicView({
   groups: SellableCapabilityGroup[];
   initialMounted?: boolean;
 }) {
+  const signedIn = Boolean(useOptionalUser());
   const [mounted, setMounted] = useState(initialMounted);
   const [searchQuery, setSearchQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -116,7 +136,7 @@ export function CatalogDynamicView({
             </p>
           </div>
           <Link
-            href="/dashboard/chat"
+            href={signedIn ? "/dashboard/chat" : "/register"}
             className="inline-flex min-h-11 items-center rounded-full bg-ac px-6 text-sm font-medium text-onac no-underline"
           >
             تحدث مع المساعد الذكي
@@ -148,7 +168,7 @@ export function CatalogDynamicView({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {group.items.map((item) => (
-              <CapabilityCard key={item.id} item={item} />
+              <CapabilityCard key={item.id} item={item} signedIn={signedIn} />
             ))}
           </div>
         </section>

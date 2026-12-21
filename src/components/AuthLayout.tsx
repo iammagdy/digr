@@ -17,41 +17,68 @@ export const authLabel = "text-[13px] font-medium text-mut";
 /** A 44px tap target for a text link on a phone (row 12); the visual weight stays a text link. */
 export const authTapLink = "inline-flex min-h-11 items-center px-2";
 
-/** Centered single column (max 440) shared by sign up, login, verify, forgot and reset. */
+/** Centered single column (max 440) shared by login, verify, forgot and reset; two-column RTL grid when `registerPanel` is supplied. */
 export function AuthLayout({
   title,
   subtitle,
   children,
   footer,
   showPending = true,
+  registerPanel,
+  registerIntro,
+  noPendingText,
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
   footer?: ReactNode;
   showPending?: boolean;
+  registerPanel?: ReactNode;
+  registerIntro?: ReactNode;
+  noPendingText?: string;
 }) {
-  const [pending, setPending] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
   useEffect(() => { setPending(readPendingQuestion()); }, []);
 
+  const content = (
+    <>
+      {showPending && pending && (
+        <div
+          tabIndex={registerPanel ? 0 : undefined}
+          className={`mb-8 rounded-[22px] bg-sf2 px-[18px] py-4 ${registerPanel ? "max-h-32 overflow-y-auto [overflow-wrap:anywhere]" : ""}`}
+          style={{ animation: "up .6s both" }}
+        >
+          <p className="m-0 text-xs text-fnt">سؤالك محفوظ — نكمل بعد التسجيل</p>
+          <p className="mb-0 mt-1.5 text-[15px] leading-[1.85] text-ink">«{pending}»</p>
+        </div>
+      )}
+      <h1 className="m-0 text-[44px] font-extralight leading-[1.2] text-ink" style={{ animation: "up .8s both" }}>{title}</h1>
+      <p className="mb-0 mt-3 text-[15px] font-light leading-[1.9] text-mut">{subtitle}</p>
+      {registerIntro}
+      {registerPanel && showPending && pending === "" && noPendingText && (
+        <p data-testid="register-no-pending" className="mb-0 mt-3 text-[13px] font-light leading-[1.8] text-mut">
+          {noPendingText}
+        </p>
+      )}
+      {children}
+      {footer}
+    </>
+  );
+
   return (
-    <main className="flex min-h-dvh flex-col items-center bg-bg px-5 pb-10 pt-7 text-ink2">
-      <div className="flex w-full max-w-[440px] items-center justify-between">
+    <main className={`flex min-h-dvh flex-col items-center bg-bg px-5 pb-10 pt-7 text-ink2 ${registerPanel ? "lg:px-8" : ""}`}>
+      <div className={`flex w-full max-w-[440px] items-center justify-between ${registerPanel ? "lg:max-w-[1000px]" : ""}`}>
         <Link href="/" aria-label="ديجر" className="flex min-h-11 items-center"><Logo height={30} /></Link>
         <ThemeToggle className="!text-mut" />
       </div>
-      <div className="flex w-full max-w-[440px] flex-1 flex-col justify-center py-12">
-        {showPending && pending && (
-          <div className="mb-8 rounded-[22px] bg-sf2 px-[18px] py-4" style={{ animation: "up .6s both" }}>
-            <p className="m-0 text-xs text-fnt">سؤالك محفوظ — نكمل بعد التسجيل</p>
-            <p className="mb-0 mt-1.5 text-[15px] leading-[1.85] text-ink">«{pending}»</p>
-          </div>
-        )}
-        <h1 className="m-0 text-[44px] font-extralight leading-[1.2] text-ink" style={{ animation: "up .8s both" }}>{title}</h1>
-        <p className="mb-0 mt-3 text-[15px] font-light leading-[1.9] text-mut">{subtitle}</p>
-        {children}
-        {footer}
-      </div>
+      {registerPanel ? (
+        <div className="w-full max-w-[440px] flex-1 py-12 lg:grid lg:max-w-[1000px] lg:grid-cols-[440px_480px] lg:items-start lg:justify-center lg:gap-10">
+          <div className="flex min-w-0 flex-col">{content}</div>
+          <div className="mt-7 min-w-0 lg:sticky lg:top-6 lg:mt-0">{registerPanel}</div>
+        </div>
+      ) : (
+        <div className="flex w-full max-w-[440px] flex-1 flex-col justify-center py-12">{content}</div>
+      )}
     </main>
   );
 }

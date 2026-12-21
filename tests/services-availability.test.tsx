@@ -13,6 +13,7 @@ import { formatAr } from "../src/lib/arabicDigits";
 import {
   PROVEN_REGISTRY_SLUGS, REGISTRY_SERVICE_MAP, SERVICES_PRIMARY_CTA_AR, DECISION_MAKERS_LINE_AR, isProven, platformProvenCount, platformsProvenFirst,
 } from "../src/lib/servicesAvailability";
+import { PLATFORM_REQUEST_GROUPS } from "../src/lib/servicesRequestExamples";
 
 const catalog = getLiveServicesCatalog();
 const SERVICES_CATALOG = catalog.sectors;
@@ -88,7 +89,8 @@ describe("the public page shows no status, no per-service call to action", () =>
 
   it("one primary call to action «ابدأ طلبك», at the top and at the bottom, and none inside any service row", () => {
     expect(SERVICES_PRIMARY_CTA_AR).toBe("ابدأ طلبك");
-    const links = html.match(/<a [^>]*href="\/register"[^>]*>[^<]*<\/a>/g) ?? [];
+    const allRegister = html.match(/<a [^>]*href="\/register"[^>]*>[^<]*<\/a>/g) ?? [];
+    const links = allRegister.filter((link) => link.replace(/<[^>]+>/g, "").trim() === SERVICES_PRIMARY_CTA_AR);
     expect(links).toHaveLength(2);
     for (const link of links) expect(link).toContain(SERVICES_PRIMARY_CTA_AR);
     expect(html.indexOf(links[0]!)).toBeLessThan(html.indexOf('data-testid="core-b2b"'));
@@ -100,6 +102,17 @@ describe("the public page shows no status, no per-service call to action", () =>
       expect(li).not.toContain(SERVICES_PRIMARY_CTA_AR);
     }
     expect(readFileSync("src/components/services/CatalogBrowser.tsx", "utf8")).not.toMatch(/SERVICES_PRIMARY_CTA_AR|\/register/);
+    expect(PLATFORM_REQUEST_GROUPS).toHaveLength(5);
+    expect(allRegister).toHaveLength(2 + PLATFORM_REQUEST_GROUPS.length);
+    for (const group of PLATFORM_REQUEST_GROUPS) {
+      const marker = `data-testid="request-group-${group.id}"`;
+      const article = html.split(marker)[1]!.split("</article>")[0]!;
+      const anchors = article.match(/<a [^>]*>[^<]*<\/a>/g) ?? [];
+      expect(anchors).toHaveLength(1);
+      expect(anchors[0]).toContain('href="/register"');
+      expect(anchors[0]).toContain("ابدأ طلبًا");
+      expect(article).not.toContain("/dashboard/chat");
+    }
   });
 
   it("the decision-makers block: the six chosen services as cards, every other core service behind «عرض باقي»; each row is its name and its explanation, nothing else", () => {

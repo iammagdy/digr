@@ -108,6 +108,8 @@ export function AppShell({ children, allowGuest = false }: { children: ReactNode
 
   const isAdmin = user?.app_metadata?.role === "admin" || (Array.isArray(user?.labels) && user.labels.includes("admin"));
   const isChat = pathname === "/dashboard/chat";
+  const publicVisitor = allowGuest && !isChat && !user;
+  const resolvingVisitor = publicVisitor && authLoading;
   const compactSidebar = canvasActive ? !sidebarPinnedOpen : sidebarCollapsed;
 
   /* Escape closes the drawer, the account menu and the notifications (a hardware keyboard on a tablet, or the Android back gesture mapped to Escape) */
@@ -162,9 +164,13 @@ export function AppShell({ children, allowGuest = false }: { children: ReactNode
 
   const newQuestion = useCallback(() => {
     setDrawer(false);
+    if (publicVisitor) {
+      if (!resolvingVisitor) router.push("/register");
+      return;
+    }
     if (pathname === "/dashboard/chat") window.dispatchEvent(new Event("diger:new-chat"));
     else startNewResearch(() => router.push("/dashboard/chat"));
-  }, [pathname, router]);
+  }, [pathname, router, publicVisitor, resolvingVisitor]);
 
   const setTitle = useCallback((t: string) => setTitleState(t), []);
   const ctx = useMemo(() => ({ setTitle, newQuestion }), [setTitle, newQuestion]);
@@ -197,6 +203,10 @@ export function AppShell({ children, allowGuest = false }: { children: ReactNode
   ] : [
     { id: "chat", label: "المساعد البحثي", icon: SIDEBAR_ICONS.chat, active: pathname === "/dashboard/chat", onClick: () => {
       setDrawer(false);
+      if (publicVisitor) {
+        if (!resolvingVisitor) router.push("/register");
+        return;
+      }
       if (pathname === "/dashboard/chat") window.dispatchEvent(new Event("diger:show-history"));
       else router.push("/dashboard/chat?history=1");
     } },
@@ -263,7 +273,7 @@ export function AppShell({ children, allowGuest = false }: { children: ReactNode
             </div>
             <div className="px-3">
               <button
-                type="button" onClick={newQuestion}
+                type="button" onClick={newQuestion} disabled={resolvingVisitor}
                 title={compactSidebar && !mobile ? "سؤال بحثي جديد" : undefined}
                 className={`flex min-h-12 w-full cursor-pointer items-center gap-2.5 rounded-[14px] border border-ln2 bg-bg px-2 text-sm font-medium text-ink transition-[border-color,box-shadow] duration-200 hover:border-gold hover:shadow-[var(--shadow)] ${compactSidebar && !mobile ? "justify-center" : ""}`}
               >
@@ -287,7 +297,7 @@ export function AppShell({ children, allowGuest = false }: { children: ReactNode
                 return n.href ? (
                   <Link key={n.id} href={n.href} title={compactSidebar && !mobile ? n.label : undefined} aria-current={n.active ? "page" : undefined} className={cls}>{inner}</Link>
                 ) : (
-                  <button key={n.id} type="button" title={compactSidebar && !mobile ? n.label : undefined} onClick={n.onClick} aria-expanded={n.active} className={cls}>{inner}</button>
+                  <button key={n.id} type="button" disabled={resolvingVisitor && n.id === "chat"} title={compactSidebar && !mobile ? n.label : undefined} onClick={n.onClick} aria-expanded={n.active} className={cls}>{inner}</button>
                 );
               })}
             </nav>
