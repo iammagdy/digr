@@ -11,7 +11,9 @@ import { CURRENCY_UNIT } from "./calculator/copy";
  * keeps step <= value, so a priced row never shows «≈ ٠». Half rounds up; trailing zeros dropped. Under one piastre -> «(≈ أقل من ٠٫٠١ جنيه)».
  * No points, zero, a negative or a non-finite value -> "" (no «≈ ٠»).
  */
-export const EGP_UNDER_PIASTRE_AR = `(≈ أقل من ${formatAr(0.01)} ${CURRENCY_UNIT})`;
+/** U+00A0 inside the chunk (O-SUNZU2-FIX1): «(≈ X جنيه)» never breaks across lines; the line may break only before «(». */
+const NBSP = "\u00A0";
+export const EGP_UNDER_PIASTRE_AR = `(≈${NBSP}أقل${NBSP}من${NBSP}${formatAr(0.01)}${NBSP}${CURRENCY_UNIT})`;
 const MICRO = 1_000_000;
 const decimalsOf = (x: number): number => { const s = String(x); const i = s.indexOf("."); return s.includes("e") ? 6 : i < 0 ? 0 : s.length - i - 1; };
 
@@ -25,5 +27,5 @@ export function egpApproxAr(points: number, creditValueEgp: number = DEFAULT_CRE
   const step = Math.max(ruleStep, capStep);
   const q = Math.floor((micro + step / 2) / step) * step;
   const dec = Math.max(0, Math.round(Math.log10(MICRO / step)));
-  return `(≈ ${formatAr(Number((q / MICRO).toFixed(dec)))} ${CURRENCY_UNIT})`;
+  return `(≈${NBSP}${formatAr(Number((q / MICRO).toFixed(dec)))}${NBSP}${CURRENCY_UNIT})`;
 }
