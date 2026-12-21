@@ -17570,6 +17570,8 @@
         "size": 100
       },
       "charge_at_submit": true,
+      "planning_sample_items": 1,
+      "estimate_rows": "list_items",
       "interval": 5,
       "max_age": 180,
       "max_total": 1800

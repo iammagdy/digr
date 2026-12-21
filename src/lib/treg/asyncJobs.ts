@@ -1,5 +1,6 @@
 import type { CatalogEndpoint, TregCatalog } from "./catalog";
 import { getPath } from "./shapeReader";
+import { PLANNING_LIST_SAMPLE_ITEMS } from "../agentMission/constants";
 
 /**
  * JOB-ONLY SOURCES (DT-20261208-crawl4ai-fix, D-0527): a catalog endpoint whose `async_config.job_only` is true answers a submit with a JOB, never with data. The gateway runs the whole
@@ -22,6 +23,10 @@ export interface JobConfig {
   charge_at_submit?: boolean;
   /** O-GH-LIST F1.2: how long (seconds) a job may be resumed across calls, counted from its intent; at most JOB_MAX_TOTAL_S. */
   max_total?: number;
+  /** D-0688: a planning sample of this job's customer list sends at most this many items (1..PLANNING_LIST_SAMPLE_ITEMS; it can only LOWER the default). */
+  planning_sample_items?: number;
+  /** D-0688 option A: "list_items" = a call is estimated (and held) at the items of the customer list it SENDS, without the 10-row default (TREG bills this job per person sent). */
+  estimate_rows?: "list_items";
 }
 
 /** The longest a job may run (submit and polls together), seconds. */
@@ -60,6 +65,8 @@ export function jobConfigOf(endpoint: Pick<CatalogEndpoint, "async_config"> | nu
     || (page.size !== undefined && (!Number.isSafeInteger(page.size) || (page.size as number) < 1 || (page.size as number) > 1000)))) return null;
   if (c.charge_at_submit !== undefined && typeof c.charge_at_submit !== "boolean") return null;
   if (c.max_total !== undefined && (!Number.isSafeInteger(c.max_total) || (c.max_total as number) < 1)) return null;
+  if (c.planning_sample_items !== undefined && (!Number.isSafeInteger(c.planning_sample_items) || (c.planning_sample_items as number) < 1 || (c.planning_sample_items as number) > PLANNING_LIST_SAMPLE_ITEMS)) return null;
+  if (c.estimate_rows !== undefined && c.estimate_rows !== "list_items") return null;
   return c as unknown as JobConfig;
 }
 
