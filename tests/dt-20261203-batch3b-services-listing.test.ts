@@ -164,7 +164,10 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
       expect(svc.startingRequestPoints).toBe(fromCard.maxChargePoints);
       expect(svc.startingUnitPoints, "a service never carries both prices").toBeUndefined();
       const item = view.groups.flatMap((g) => g.items).find((i) => i.titleAr === p.listing.nameAr)!;
-      expect(item.pricingUnitLabelAr).toBe(`أصغر طلب بحد أقصى ${toAr(fromCard.maxChargePoints)} نقطة`);
+      // DT-20261221-sunzu-ux: + «(≈ … جنيه)» at the default credit value, pinned as literals per request price (display only)
+      const egpOfRequest: Record<number, string> = { 72: "٧٫٢", 73: "٧٫٣", 75: "٧٫٥", 77: "٧٫٧" };
+      expect(egpOfRequest[fromCard.maxChargePoints], `${p.id} pinned EGP`).toBeDefined();
+      expect(item.pricingUnitLabelAr).toBe(`أصغر طلب بحد أقصى ${toAr(fromCard.maxChargePoints)} نقطة (≈ ${egpOfRequest[fromCard.maxChargePoints]} جنيه)`);
       // THE CARD: the real planning path (scripted model, no live call) prices the same request; its card price is the number on /services
       const { result } = await runThrough(p, { contextdev: true });
       expect(result.kind, `${p.id} planned`).toBe("plan");

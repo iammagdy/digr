@@ -220,8 +220,8 @@ describe("P7: the lines", () => {
   const forms: Array<[number, string]> = [[1, "١ نقطة"], [2, "٢ من النقاط"], [3, "٣ نقاط"], [6, "٦ نقاط"], [10, "١٠ نقاط"], [11, "١١ نقطة"], [17947, "١٧٬٩٤٧ نقطة"], [5.5, "٥٫٥ نقطة"], [0.275, "٠٫٢٧٥ نقطة"], [0, "٠ نقطة"]];
   it.each(forms)("the unit follows the displayed value: %s -> %s", (v, expected) => { expect(pointsPhraseAr(v)).toBe(expected); });
   it("the three C0 lines are the Designer's words, with Arabic-Indic digits", () => {
-    expect(pagePriceLineAr({ kind: "bound", n: 6, r: 5.5 })).toBe("أصغر طلب بحد أقصى ٦ نقاط، ثم ٥٫٥ نقطة للعنصر");
-    expect(pagePriceLineAr({ kind: "estimate", n: 178, r: 10.5 })).toBe("أصغر طلب حوالي ١٧٨ نقطة، ثم حوالي ١٠٫٥ نقطة للعنصر، السعر النهائي يظهر في خطتك قبل أن توافق");
+    expect(pagePriceLineAr({ kind: "bound", n: 6, r: 5.5 })).toBe("أصغر طلب بحد أقصى ٦ نقاط (≈ ٠٫٦ جنيه)، ثم ٥٫٥ نقطة (≈ ٠٫٥٥ جنيه) للعنصر"); // DT-20261221-sunzu-ux: + the ≈ EGP after each points figure (display only)
+    expect(pagePriceLineAr({ kind: "estimate", n: 178, r: 10.5 })).toBe("أصغر طلب حوالي ١٧٨ نقطة (≈ ١٧٫٨ جنيه)، ثم حوالي ١٠٫٥ نقطة (≈ ١٫١ جنيه) للعنصر، السعر النهائي يظهر في خطتك قبل أن توافق");
     expect(pagePriceLineAr({ kind: "over_cap" })).toBe("أصغر طلب أكبر من حد الطلب الواحد");
     expect(PAGE_PRICE_OVER_CAP_AR).toBe("أصغر طلب أكبر من حد الطلب الواحد");
     expect(FINAL_PRICE_CLAUSE_AR).toBe("السعر النهائي يظهر في خطتك قبل أن توافق");
@@ -231,7 +231,7 @@ describe("P7: the lines", () => {
     let wide = 0;
     for (const item of view.groups.flatMap((g) => g.items)) {
       const t = item.pricingUnitLabelAr;
-      if (!item.pricingWide) { if (t?.startsWith("أصغر طلب بحد أقصى")) expect(t, "parser row").toMatch(/^أصغر طلب بحد أقصى [٠-٩٬]+ نقطة$/); continue; }
+      if (!item.pricingWide) { if (t?.startsWith("أصغر طلب بحد أقصى")) expect(t, "parser row").toMatch(/^أصغر طلب بحد أقصى [٠-٩٬]+ نقطة \(≈ [٠-٩٬٫]+ جنيه\)$/); continue; }
       wide++;
       expect(t, item.titleAr).toBeDefined();
       expect(checkCustomerText(t!).issues, t).toEqual([]);
@@ -245,11 +245,11 @@ describe("P7: the lines", () => {
     const estimate = renderToStaticMarkup(createElement(CapabilityCard, { item: { ...base, pricingUnitLabelAr: pagePriceLineAr({ kind: "estimate", n: 178, r: 10.5 }), pricingWide: true } }));
     expect(estimate).toContain("flex-col items-stretch");
     expect(estimate).toContain('data-testid="page-price-x"');
-    expect(estimate).toContain('<span class="block">أصغر طلب حوالي ١٧٨ نقطة، ثم حوالي ١٠٫٥ نقطة للعنصر،</span>');
+    expect(estimate).toContain('<span class="block">أصغر طلب حوالي ١٧٨ نقطة (≈ ١٧٫٨ جنيه)، ثم حوالي ١٠٫٥ نقطة (≈ ١٫١ جنيه) للعنصر،</span>');
     expect(estimate).toContain('<span class="block">السعر النهائي يظهر في خطتك قبل أن توافق</span>');
     const bound = renderToStaticMarkup(createElement(CapabilityCard, { item: { ...base, pricingUnitLabelAr: pagePriceLineAr({ kind: "bound", n: 6, r: 5.5 }), pricingWide: true } }));
     expect(bound).toContain("flex-col items-stretch");
-    expect(bound).toContain("أصغر طلب بحد أقصى ٦ نقاط، ثم ٥٫٥ نقطة للعنصر");
+    expect(bound).toContain("أصغر طلب بحد أقصى ٦ نقاط (≈ ٠٫٦ جنيه)، ثم ٥٫٥ نقطة (≈ ٠٫٥٥ جنيه) للعنصر");
     const listed = renderToStaticMarkup(createElement(CapabilityCard, { item: { ...base, pricingUnitLabelAr: "٥ نقطة" } }));
     expect(listed).toContain("items-center justify-between");
     expect(listed).not.toContain("flex-col items-stretch");
