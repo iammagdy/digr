@@ -179,7 +179,7 @@ describe("customer rules, for every template", () => {
 
   it("the top-up received e-mail keeps the review sentence of the top-up page; the other top-up e-mails do not invent another", () => {
     const text = visibleText(render("topup-received").html);
-    expect(text).toContain("غالبًا يتم الاعتماد خلال ١٥ دقيقة، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.");
+    expect(text).toContain("غالبًا يتم الاعتماد خلال دقائق، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.");
     expect(text).not.toContain("ساعات العمل");
     for (const id of ["topup-approved", "topup-rejected", "admin-topup-alert"] as const) expect(visibleText(render(id).html), id).not.toContain("ساعات العمل");
   });
