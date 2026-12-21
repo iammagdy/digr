@@ -33,12 +33,20 @@ function firstItems(value: unknown, n: number): unknown {
  */
 export function listInputOf(endpoint: Pick<CatalogEndpoint, "cost" | "inputs"> | null | undefined, params: Record<string, unknown> | null | undefined): { param: string; items: unknown[]; total: number } | null {
   if (!endpoint || !isRecord(params)) return null;
+  const param = listInputShapeOf(endpoint);
+  if (param === null || !Object.prototype.hasOwnProperty.call(params, param)) return null;
+  const items = listItemsOf(params[param]);
+  if (!items) return null;
+  return { param, items, total: items.length };
+}
+
+/** O-NOPLAN-ROUTE r2: the endpoint half of `listInputOf`: the name of its one required array input when it is billed per record; null otherwise. */
+export function listInputShapeOf(endpoint: Pick<CatalogEndpoint, "cost" | "inputs"> | null | undefined): string | null {
+  if (!endpoint) return null;
   if (!PER_RECORD_UNITS.has(String(endpoint.cost?.unit ?? "").toLowerCase())) return null;
   const lists = (endpoint.inputs ?? []).filter((i) => i.required === true && /^array/i.test(String(i.type ?? "")));
-  if (lists.length !== 1 || !lists[0].name || !Object.prototype.hasOwnProperty.call(params, lists[0].name)) return null;
-  const items = listItemsOf(params[lists[0].name]);
-  if (!items) return null;
-  return { param: lists[0].name, items, total: items.length };
+  if (lists.length !== 1 || !lists[0].name) return null;
+  return lists[0].name;
 }
 
 /** The planning sample of a list request: its first PLANNING_LIST_SAMPLE_ITEMS items (in the value's own form), and the full list kept beside it. A list of that many or fewer is sent as it is (the same object). */

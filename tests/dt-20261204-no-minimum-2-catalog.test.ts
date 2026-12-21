@@ -107,7 +107,8 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   // DT-20261216-treg-repricing (revision 6): 26 rows on crawl4ai-only platforms (zillow, indeed, airbnb, wikipedia, …) show their page price at the revision-6 cost (0.11 -> 0.46 to 1.6 USD); the CONTROL digest is unchanged and no other row moved.
   // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold a revision-7 endpoint move their page price (the smallest request pays TREG's whole sealed first call; was a41b1b78…); every changed row holds one of the 48 revision-7 ids (checked by cutting those ids out), and the CONTROL digest is unchanged
   // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 19 rows move their page price, each holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub, tinyfish; checked row by row against main bb6f1e7a); was 8efe4076…; the CONTROL digest is unchanged
-  const DIGEST_WITH_PAGE_PRICE = "14e1f9dbaaa4d6cd6e89f2fef303296699a2ce8fdeb52000b530e2f07ecb7560";
+  // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): one row moves its page price only, ea02e17 (bound 6 / 5.5 -> over the cap at this file's 600 cap; 787 / 715 at 25,000); was 14e1f9db…; row-by-row diff against main e7406ac3; the CONTROL digest is unchanged
+  const DIGEST_WITH_PAGE_PRICE = "76ea76a44ac208720a0fcf15a04f3e6ea68446a1683d67b74cae15fda798295a";
   it("digest of the non-listed rows", () => {
     const control: string[] = [];
     const priced: string[] = [];
@@ -392,7 +393,8 @@ describe("N2: the renamed row keeps its identity", () => {
     expect(row!.sector).toBe("s4");
     expect(row!.service.slug).toBe("ea02e17");
     // DT-20261204-free-route-price C1: a provider-free row shows its page price: the smallest request's ceiling 6 and the rate 5.5 (the same sealed unit as before)
-    expect(row!.service.pagePrice).toEqual({ kind: "bound", n: 6, r: 5.5 });
+    // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): the row's only free endpoint was the job's poll, so it is no longer a free route; its one route (the paid trigger) is over this file's 600 cap (787 / 715 per item at 25,000)
+    expect(row!.service.pagePrice).toEqual({ kind: "over_cap" });
     expect(row!.service.group).toBe("الأشخاص وصناع القرار");
     expect(rowOf("people", "تحويل اسم مستخدم جيت هب إلى ملف شخصي")).toBeUndefined();
   });

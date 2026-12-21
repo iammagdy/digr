@@ -89,7 +89,10 @@ export interface EngineOutcome {
 }
 
 // DT-20261216-treg-hold-header: a source whose TREG hold does not fit the money left was not called (free); the stage goes on with the next tool, as after any failed source
-const refusalStop = (code: string): StopReason => (code === "hold_above_money" ? "failed" : code === "over_budget" ? "budget" : code === "daily_cap" || code === "daily_limit" ? "daily_cap" : "refused");
+// O-GH-LIST F1.2: a job that is expired or may still run for the same input was not sent again (free); the stage ends with what it saved
+const refusalStop = (code: string): StopReason => (code === "hold_above_money" || code === "job_expired" || code === "job_in_flight" ? "failed" : code === "over_budget" ? "budget" : code === "daily_cap" || code === "daily_limit" ? "daily_cap" : "refused");
+/** O-GH-LIST F1.2: the most times one stage repeats a call whose paid job timed out and can be resumed (each repeat polls the same job, never submits again). */
+const JOB_MAX_RESUMES = 20;
 const FATAL_STOPS: ReadonlySet<StopReason> = new Set<StopReason>(["budget", "daily_cap", "refused", "time_limit", "review_limit", "page_limit", "topic_dry"]);
 /** Why a parent that gave nothing is read again (the same input once, then the next tool). */
 const RETRY_ON: ReadonlySet<StopReason> = new Set<StopReason>(["failed", "source_exhausted", "no_new_items"]);
@@ -813,6 +816,7 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
   let stallStreak = 0;
   let dryStreak = 0;
   let failures = 0;
+  let resumes = 0;
   let pageCount = 0;
   let sawDefinitiveEmpty200 = false;
   for (;;) {
@@ -853,6 +857,9 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
     const result = fundedCall ? await fundedCall({ endpoint_id: spec.endpoint_id, params: callParams }) : deps.sources ? await deps.sources.call({ stageKey: stage.key, endpoint_id: spec.endpoint_id, params: callParams }) : await gateway.tregCall({ endpoint_id: spec.endpoint_id, params: callParams });
     if (!result.ok) {
       if ("refused" in result) return { reason: refusalStop(result.refused), aborted: null };
+      // O-GH-LIST F1.2: a paid job that did not deliver is final (a repeat would be refused before send); a timed-out job that can be resumed is read again by the same call, never counted as a failure
+      if ("final" in result && result.final === true) return { reason: "failed", aborted: null };
+      if ("resumable" in result && result.resumable === true && resumes < JOB_MAX_RESUMES) { resumes += 1; continue; }
       // A PARENT THE SOURCE DOES NOT KNOW (live: aviato.companies.employees answered 404 «Not Found» for 14 of 23 companies, each asked twice by the same input, and three such companies in a row ended the stage with 20 companies never asked): a client error
       // of a lookup for ONE parent is the source's answer for that parent («no such company»), not a failure of the source. It is not asked again with the same input, and it is not counted against the stage; the parent's next input is tried.
       if (parentId !== null && "http_status" in result && PARENT_UNKNOWN_HTTP.has(Number(result.http_status))) return { reason: "source_exhausted", aborted: null };

@@ -109,7 +109,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
         expect(routePageRows(e), `${key} ${e.id} page rows`).toBe(pageRows(e));
       }
     }
-    expect(routes).toBe(2466); // DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399; DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +68 routes, 0 lost, all on rows holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub now priced, so they join their rows' routes)
+    expect(routes).toBe(2467); // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): +1, the GitHub trigger of row ea02e17 is now replayed (its free poll no longer makes the row a free route); DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399; DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +68 routes, 0 lost, all on rows holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub now priced, so they join their rows' routes)
   });
   it("the page-size definition is the gateway's: one shared name list, the same default", () => {
     expect(PAGE_DEFAULT_ROWS).toBe(GATEWAY_DEFAULT_PAGE_ROWS);
@@ -120,7 +120,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
 describe("P2: free bound rows", () => {
   const free = nonListed.filter(([, eps]) => isFreeRow(eps));
   it("49 rows; each page N = 6 = the assemblePlan free-only 1-row max (providerFree, hold 7); R shown ٥٫٥", () => {
-    expect(free.length).toBe(45); // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 49 -> 45: the 4 web rows whose only free source was tinyfish (fetch, search, news, publications) lose the free route; tinyfish is priced at rev 10
+    expect(free.length).toBe(44); // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): 45 -> 44, row ea02e17 loses the false free route (its only free endpoint was the job's poll); DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 49 -> 45: the 4 web rows whose only free source was tinyfish (fetch, search, news, publications) lose the free route; tinyfish is priced at rev 10
     for (const [key, eps] of free) {
       const f = eps.filter((e) => isZeroFreeEndpoint(e)).find((e) => (e.capability ?? "") !== "") ?? eps.find((e) => isZeroFreeEndpoint(e))!;
       const one = replay(f, 1, 1, true);
@@ -164,7 +164,7 @@ describe("P3: estimate rows", () => {
   // DT-20261218-treg-price-holds (revision 7, D-0649): 2 rows move to outside-band (763 -> 761, 191 -> 193): their revision-7 route's smallest request now pays TREG's whole sealed first call (10 rows), so it is no longer within 15% of the default route
   it("760 rows; page N == the default route's replay; every eligible route's replay <= 1.15 x N", () => {
     const rowsOf = classes.filter((c) => c.cls === "estimate");
-    expect(rowsOf.length).toBe(760); // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 761 -> 760: -4 moved to outside_band (getleadsio funding feed, exa/influencersclub creators, seranking/serpstat keyword ideas, seranking/serpstat linking domains), +2 tinyfish web rows (news, publications) now estimate, +1 new getleadsio acquisitions row
+    expect(rowsOf.length).toBe(761); // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): 760 -> 761, row ea02e17 is now an estimate (787, 715 per item); DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 761 -> 760: -4 moved to outside_band (getleadsio funding feed, exa/influencersclub creators, seranking/serpstat keyword ideas, seranking/serpstat linking domains), +2 tinyfish web rows (news, publications) now estimate, +1 new getleadsio acquisitions row
     for (const c of rowsOf) expect(pageOfRow.get(c.key).pagePrice, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });
   });
 });
@@ -266,7 +266,8 @@ describe("P8: the digests", () => {
     // the price kinds of the 1016 rows: 1006 page prices (45 bound + 960 estimate + 1 over the limit), 6 listed, 4 parsers; DT-20261219-treg-undercharge-sweep (rev 10): 4 tinyfish web rows bound -> estimate, +2 new getleadsio rows
     const kinds = new Map<string, number>();
     for (const r of all) { const k = r.v.pagePrice ? r.v.pagePrice.kind : r.v.startingUnitPoints !== undefined ? "listed" : r.v.startingRequestPoints !== undefined ? "parser" : "none"; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
-    expect(Object.fromEntries(kinds)).toEqual({ bound: 45, estimate: 960, over_cap: 1, listed: 6, parser: 4 });
+    // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): row ea02e17 bound -> estimate (6 / 5.5 -> 787 / 715 per item); no other row moved (row-by-row diff against main e7406ac3)
+    expect(Object.fromEntries(kinds)).toEqual({ bound: 44, estimate: 961, over_cap: 1, listed: 6, parser: 4 });
   });
   it("C touches no price code: the page module reads the card's function and the shared names, and adds no formula of its own", () => {
     const src = readFileSync("src/lib/servicePagePrice.ts", "utf8");

@@ -27,7 +27,7 @@ export interface SourceCall { stageKey: string; endpoint_id: string; params: Rec
 export type SourceCallResult =
   | { ok: true; call_id: string; endpoint_id: string; provider: string; via: "treg" | "web"; http_status: number; rows_in_page: number; has_more: boolean | null; next_cursor: string | null }
   | { ok: false; call_id: string; endpoint_id: string; refused: string; message: string }
-  | { ok: false; call_id: string; endpoint_id: string; failed: true; http_status: number; message: string };
+  | { ok: false; call_id: string; endpoint_id: string; failed: true; http_status: number; message: string; /** O-GH-LIST F1.2 (gateway.ts) */ resumable?: true; final?: true };
 
 export interface SourceCallRecord { stageKey: string; endpoint_id: string; provider: string; via: "treg" | "web" | "none"; call_id: string; outcome: "ok" | "refused" | "failed"; refused?: string; spentUsd: number }
 
@@ -199,7 +199,7 @@ export function createSourceGateway(deps: {
         const charge = "charge_usd" in t || "reserved_usd" in t ? { usd: (t as { charge_usd?: number | null }).charge_usd, reserved: (t as { reserved_usd?: number }).reserved_usd } : undefined;
         if (t.ok) return note({ ok: true, call_id: t.call_id, endpoint_id: input.endpoint_id, provider, via: "treg", http_status: t.http_status, rows_in_page: t.rows_in_page, has_more: t.has_more, next_cursor: t.next_cursor }, "treg", charge);
         if ("refused" in t) return note({ ok: false, call_id: t.call_id, endpoint_id: input.endpoint_id, refused: t.refused, message: t.message }, "treg", charge);
-        return note({ ok: false, call_id: t.call_id, endpoint_id: input.endpoint_id, failed: true, http_status: t.http_status, message: t.message }, "treg", charge);
+        return note({ ok: false, call_id: t.call_id, endpoint_id: input.endpoint_id, failed: true, http_status: t.http_status, message: t.message, ...(t.resumable ? { resumable: true as const } : {}), ...(t.final ? { final: true as const } : {}) }, "treg", charge);
       };
       if (scope.capUsd === null) return dispatch();
       try {

@@ -16,6 +16,12 @@ export interface JobConfig {
   interval?: number;
   max_age?: number;
   size?: { param: string; max: number };
+  /** O-GH-LIST F1.1: read a finished job page by page on the SAME job id (the poll's own cursor input). */
+  page?: { cursor_param: string; cursor_from: string; has_more_from: string; size_param?: string; size?: number };
+  /** O-GH-LIST F1.1/F1.2: the job's charge is the submit's header (polls of a documented-free poll add 0). Without it: today's charge rule. */
+  charge_at_submit?: boolean;
+  /** O-GH-LIST F1.2: how long (seconds) a job may be resumed across calls, counted from its intent; at most JOB_MAX_TOTAL_S. */
+  max_total?: number;
 }
 
 /** The longest a job may run (submit and polls together), seconds. */
@@ -23,6 +29,10 @@ export const JOB_MAX_AGE_S = 180;
 /** The one deadline of a job (submit and polls together), ms: its catalog max_age, at most JOB_MAX_AGE_S. */
 export const jobDeadlineMsOf = (cfg: Pick<JobConfig, "max_age">): number => Math.min(cfg.max_age ?? JOB_MAX_AGE_S, JOB_MAX_AGE_S) * 1000;
 /** What the planner waits for a job-only sample beyond the job's own deadline (the gateway's reservation before the submit and its settlement after the answer). */
+/** O-GH-LIST F1.2: the longest a job may be resumed across calls (from its intent), seconds. */
+export const JOB_MAX_TOTAL_S = 3600;
+/** The resume window of a job, ms: its max_total (else max_age, else JOB_MAX_AGE_S), at most JOB_MAX_TOTAL_S. */
+export const jobMaxTotalMsOf = (cfg: Pick<JobConfig, "max_total" | "max_age">): number => Math.min(cfg.max_total ?? cfg.max_age ?? JOB_MAX_AGE_S, JOB_MAX_TOTAL_S) * 1000;
 export const JOB_PLANNER_GRACE_MS = 15_000;
 
 /** USD of one TREG credit. */
@@ -43,6 +53,13 @@ export function jobConfigOf(endpoint: Pick<CatalogEndpoint, "async_config"> | nu
   if (!isRecord(status) || typeof status.path !== "string" || !isRecord(result) || typeof result.path !== "string") return null;
   const size = c.size as Record<string, unknown> | undefined;
   if (size !== undefined && (!isRecord(size) || typeof size.param !== "string" || !Number.isSafeInteger(size.max) || (size.max as number) < 1)) return null;
+  const nonBlank = (v: unknown): boolean => typeof v === "string" && v.trim() !== "";
+  const page = c.page as Record<string, unknown> | undefined;
+  if (page !== undefined && (!isRecord(page) || !nonBlank(page.cursor_param) || !nonBlank(page.cursor_from) || !nonBlank(page.has_more_from)
+    || (page.size_param !== undefined && !nonBlank(page.size_param))
+    || (page.size !== undefined && (!Number.isSafeInteger(page.size) || (page.size as number) < 1 || (page.size as number) > 1000)))) return null;
+  if (c.charge_at_submit !== undefined && typeof c.charge_at_submit !== "boolean") return null;
+  if (c.max_total !== undefined && (!Number.isSafeInteger(c.max_total) || (c.max_total as number) < 1)) return null;
   return c as unknown as JobConfig;
 }
 

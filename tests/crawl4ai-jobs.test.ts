@@ -329,7 +329,8 @@ describe("M10: the status poll of a job-only source is internal; other async pol
   });
   it("M10c the fence is ONLY the job-only polls: sixtyfour.jobs.get and the dataforseo task-get polls are not in it", () => {
     const fenced = jobPollIdsOf(catalog);
-    expect([...fenced]).toEqual([POLL]);
+    // O-GH-LIST S3: the fiber GitHub -> LinkedIn trigger is job-only now (overlay async_config), so its poll joins the fence
+    expect([...fenced].sort()).toEqual([POLL, "fiber-ai.people.github.to_linkedin.poll"].sort());
     for (const id of ["sixtyfour.jobs.get", "dataforseo.x.serp-google-jobs-task-get-advanced", "replicate.predictions.get"]) expect(fenced.has(id), id).toBe(false);
   });
   it("M10d describe_endpoint refuses the job-only poll and still describes the job tool itself", () => {

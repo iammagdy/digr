@@ -32,7 +32,7 @@ import { classifyTregCharge } from "../../src/lib/server/tregCharge";
 import { PROVIDER_RESERVATION_TTL_SECONDS, spendReservationKey } from "./spendGateKeys";
 import { LIMIT_PARAM_NAMES } from "../../src/lib/treg/limitParamNames";
 import { billItemsCount, billItemsOverMax, billRequestCapUsd, billRowsOf, GATEWAY_DEFAULT_PAGE_ROWS, itemCount, PER_RECORD_UNITS, sealBillRows } from "../../src/lib/treg/billRows";
-import { jobConfigOf, jobPollIdsOf, jobSizeInvalid, jobSizeOf } from "../../src/lib/treg/asyncJobs";
+import { jobConfigOf, jobMaxTotalMsOf, jobPollIdsOf, jobSizeInvalid, jobSizeOf } from "../../src/lib/treg/asyncJobs";
 import { runTregJob, type JobChargeSource, type JobClock } from "./tregJob";
 import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
 
@@ -79,12 +79,14 @@ export const GATEWAY_MAX_NAMED_SOURCE_SAMPLES = 8;
 
 export type RefusalCode =
   | "not_sellable" | "blocked" | "sensitive_not_allowed" | "purpose_required" | "daily_limit" | "audit_unavailable"
-  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan" | "free_plan_charged" | "count_unproven" | "hold_above_money";
+  | "missing_params" | "over_budget" | "daily_cap" | "recording_unavailable" | "needs_login" | "repeat_sample" | "stage_reserved" | "contact_sample" | "spend_gate" | "repeat_validation_failed" | "outside_free_plan" | "free_plan_charged" | "count_unproven" | "hold_above_money" | "job_expired" | "job_in_flight";
 
 export type GatewayCallResult =
   | { ok: true; call_id: string; charge_usd?: number | null; reserved_usd?: number; http_status: number; rows_in_page: number; has_more: boolean | null; next_cursor: string | null; shape: unknown; first_rows: unknown[]; warnings: string[]; saved: string; funded_auxiliary?: unknown; /** the JavaScript expression that reads this page's rows in run_code */ rows_in_code?: string; stop_reason?: string }
   | { ok: false; call_id: string; refused: RefusalCode; message: string }
-  | { ok: false; call_id: string; failed: true; http_status: number; message: string; /** THIS call's own charge (USD) when it is known, null when it is not; and what was reserved for it (DT-20261119-11 D3) */ charge_usd?: number | null; reserved_usd?: number };
+  | { ok: false; call_id: string; failed: true; http_status: number; message: string; /** THIS call's own charge (USD) when it is known, null when it is not; and what was reserved for it (DT-20261119-11 D3) */ charge_usd?: number | null; reserved_usd?: number;
+      /** O-GH-LIST F1.2: a journaled job that timed out and can be resumed by repeating the same call (no new submit) */ resumable?: true;
+      /** O-GH-LIST F1.2: a journaled job whose submit may have gone out and that did not deliver: the stage ends (a repeat would be refused before send) */ final?: true };
 
 export interface GatewayCallInput {
   endpoint_id?: unknown;
@@ -557,6 +559,30 @@ function validSpendClaim(value: unknown, phase: CallPhase, key: string): value i
     && isMicroAmount(claim.reservedMicros);
 }
 
+/**
+ * O-GH-LIST F1.2 (PLAN r2 §3): THE JOB JOURNAL of a job-only source whose charge is its submit (`async_config.charge_at_submit`). Two create-only files per phase + SENT params:
+ * `<sig>.intent.json` before the submit, `<sig>.job.json` once the submit gave a job id. A later call of the same params resumes the recorded job for $0, or is refused before send; it never submits again.
+ * Known gap (G1 r2 N4/T1): a worker that dies after the submit and before the job file is written leaves an intent alone; every later call is then refused `job_in_flight` (nothing sent, the paid job is not read).
+ */
+const jobFolder = (phase: CallPhase) => `job-journal/${phase}`;
+const jobIntentPath = (phase: CallPhase, sig: string) => `${jobFolder(phase)}/${sig}.intent.json`;
+const jobFilePath = (phase: CallPhase, sig: string) => `${jobFolder(phase)}/${sig}.job.json`;
+export interface JobJournalState { intent: { callId: string; intentAtMs: number } | null; job: { jobId: string } | null }
+/** Reads the journal of one job; a file that does not match exactly counts as absent. A read error throws (the call is then refused before any reservation). */
+export async function readJobState(store: AgentStore, missionId: string, phase: CallPhase, sig: string, endpointId: string, nowMs: number): Promise<JobJournalState> {
+  const read = async (path: string): Promise<Record<string, unknown> | null> => {
+    const text = await store.getFile(missionId, path);
+    if (text === null) return null;
+    try { const v = JSON.parse(text) as unknown; return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null; } catch { return null; }
+  };
+  const same = (v: Record<string, unknown> | null): v is Record<string, unknown> => v !== null && v.version === 1 && v.phase === phase && v.endpointId === endpointId && v.sig === sig;
+  const i = await read(jobIntentPath(phase, sig));
+  const j = await read(jobFilePath(phase, sig));
+  const intent = same(i) && typeof i.callId === "string" && Number.isSafeInteger(i.intentAtMs) && (i.intentAtMs as number) <= nowMs ? { callId: i.callId, intentAtMs: i.intentAtMs as number } : null;
+  const job = same(j) && typeof j.jobId === "string" && j.jobId.trim() !== "" && j.jobId.length <= 200 ? { jobId: j.jobId } : null;
+  return { intent, job };
+}
+
 export async function recordPhaseSpendClaim(store: AgentStore, missionId: string, phase: CallPhase,
   entry: { callId: string | null; costId: number | null; reservedMicros: number }): Promise<PhaseSpendClaim | null> {
   const claim: PhaseSpendClaim = { version: 1, phase, key: randomUUID(), ...entry };
@@ -737,6 +763,8 @@ const REFUSAL_TEXT: Record<RefusalCode, string> = {
   count_unproven: "the number of companies is not confirmed yet: no company search is sent before the customer confirms it; finish without a plan and the customer is asked",
   free_plan_charged: "this mission was sold at the provider-free rate and a source call has already been charged, so no further source call is made; deliver what was collected",
   hold_above_money: "this source holds more per call than the approved money left can cover, so it was NOT called and cost nothing; use the next source",
+  job_expired: "this source's earlier paid job for the same input ran past its time limit; it was NOT sent again and cost nothing",
+  job_in_flight: "a paid job for the same input may still be running and cannot be read; it was NOT sent again and cost nothing",
   repeat_validation_failed: "these exact inputs already failed the source's input validation in this planning, so the same call was NOT made again and cost nothing: change the inputs the error named, or sample another source",
 };
 
@@ -1001,6 +1029,11 @@ export function createGateway(deps: GatewayDeps) {
       }
       // DT-20261208-crawl4ai-fix P0-2: a job-only source runs as ONE job inside this call; its size input is SEALED (a whole number from 1 to the one-shot size, the count the plan approved), never defaulted
       const jobCfg = funded ? null : jobConfigOf(endpoint);
+      // O-GH-LIST F1.2 (G1 r2 N1): only a job charged at its submit is journaled and resumed; every other job source keeps today's behaviour exactly
+      const journaled = jobCfg?.charge_at_submit === true;
+      const jobNow = (): number => deps.jobClock?.now() ?? Date.now();
+      let jobSig: string | null = null;
+      let resumeJob: { jobId: string; intentAtMs: number } | null = null;
       if (jobCfg?.size && jobSizeInvalid(endpoint, params)) return reject(id, endpointId, params, "missing_params", jobCfg.size.param);
 
       // 3: data policy
@@ -1024,6 +1057,15 @@ export function createGateway(deps: GatewayDeps) {
       // what the call log keeps of the parameters: the values sent (after the seal), plus WHY a dearer source was chosen when the agent said so (for the admin's trace; never shown to a customer)
       const trace: Record<string, unknown> = funded ? { _funded: 1 } : { ...params, ...(input.why ? { _why: clip(input.why, 300) } : {}) };
       if (missing.length) return reject(id, endpointId, trace, "missing_params", missing.join(","));
+      if (jobCfg && journaled) {
+        // the signature of the params that are SENT (after the seals), without the trace-only keys (P2-3)
+        jobSig = paramsSignature({ __endpoint: endpointId, ...Object.fromEntries(Object.entries(params).filter(([k]) => k !== "_why" && k !== "_failure" && k !== VALIDATION_CLASS_KEY && k !== VALIDATION_SIG_KEY && k !== COST_BASIS_KEY)) });
+        let jobState: JobJournalState;
+        try { jobState = await readJobState(deps.store, deps.missionId, deps.phase, jobSig, endpointId, jobNow()); } catch { return reject(id, endpointId, trace, "recording_unavailable", "job_journal"); }
+        if (jobState.intent && !jobState.job) return reject(id, endpointId, trace, "job_in_flight", "");
+        if (jobState.intent && jobState.job && jobNow() - jobState.intent.intentAtMs > jobMaxTotalMsOf(jobCfg)) return reject(id, endpointId, trace, "job_expired", "");
+        if (jobState.intent && jobState.job) resumeJob = { jobId: jobState.job.jobId, intentAtMs: jobState.intent.intentAtMs };
+      }
 
       if (funded && paramsSignature(params) !== paramsSignature(serializeProviderParams(params, [...known]))) {
         return fundedRefusal("missing_params");
@@ -1046,7 +1088,7 @@ export function createGateway(deps: GatewayDeps) {
       // 5: the mission's USD budget (a free documented poll endpoint of an async tool is exempt from budget reserve/caps/repeat-sample)
       const isFreePoll = funded ? funded.role !== "delivery" : isCatalogPoll && isZeroFreeEndpoint(endpoint);
       // D-0434 (DT-20261204-no-minimum-2): a plan sold as provider-free (zeroSpendOnly) authorizes ZERO spend on the wire: every admitted call is documented free and goes out like a free poll (hold 0, reserve 0, ceiling 0)
-      const zeroCeiling = isFreePoll || (deps.zeroSpendOnly === true && !funded && isZeroFreeEndpoint(endpoint));
+      const zeroCeiling = isFreePoll || (deps.zeroSpendOnly === true && !funded && isZeroFreeEndpoint(endpoint)) || resumeJob !== null;
       const estimate = zeroCeiling ? 0 : funded ? funded.schedule.maxPerCallMicros / 1_000_000 : estimateCallUsd(endpoint, params, deps.catalog);
       // DT-20261216-treg-hold-header: what TREG holds for ONE call of this source (catalog data, price_sync `hold_usd`); TREG refuses a header below it, so a request never carries less (0: no published hold, as before)
       const holdUsd = zeroCeiling ? 0 : holdUsdOf(endpoint);
@@ -1101,7 +1143,7 @@ export function createGateway(deps: GatewayDeps) {
       const sampled = samplesWithRows.get(endpointId) ?? 0;
       const perSource = Math.max(GATEWAY_MAX_SAMPLES_PER_SOURCE, deps.maxSamplesPerSource ?? 0);
       const repeated = sourceKey !== null ? (samplesBySource.get(sourceKey) ?? 0) >= perSource || sampled >= Math.max(GATEWAY_MAX_NAMED_SOURCE_SAMPLES, perSource) : sampled >= perSource;
-      if (!isFreePoll && deps.phase === "planning" && repeated) { settleHeld(estimate, 0); return reject(id, endpointId, trace, "repeat_sample", "planning"); }
+      if (!isFreePoll && !resumeJob && deps.phase === "planning" && repeated) { settleHeld(estimate, 0); return reject(id, endpointId, trace, "repeat_sample", "planning"); }
 
       // 6: THE MONEY THIS CALL MAY TAKE (DT-20261119-11, D1/D2/D5). The header sent to TREG IS the amount reserved here, on EVERY ledger, BEFORE anything is sent: the job's money (the estimate held until now is REPLACED in one step, so two calls in flight can
       // never hold the same money), the planning stages' kept share, a capped stage's money, the provider's daily cap and the owner's grant. TREG refuses a route above the header before billing, so a stale catalog price can never make a call that
@@ -1244,12 +1286,12 @@ export function createGateway(deps: GatewayDeps) {
       const settleSpendRecord = async (usd: number) => {
         if (spendClaim) await recordPhaseSpendReceipt(deps.store, deps.missionId, spendClaim, usd);
       };
-      async function refuseBeforeSend() {
+      async function refuseBeforeSend(code: RefusalCode = "recording_unavailable") {
         settleHeld(held, 0);
         if (gated) await gateAfter(deps.spendGate, gated, 0);
         await settleSpendRecord(0);
         await commit(deps.client, { costId: reservation.costId, costUsd: 0, units: 0, capabilityId, status: "failed", durationMs: 0, jobId: deps.jobId });
-        return fundedRefusal("recording_unavailable");
+        return fundedRefusal(code);
       }
       if (deps.providerAdmission && !(await deps.providerAdmission.ownsPhase())) return refuseBeforeSend();
       if (!funded && deps.providerAdmission?.recordsSpend?.()) {
@@ -1257,6 +1299,16 @@ export function createGateway(deps: GatewayDeps) {
           callId: id, costId: reservation.costId ?? null, reservedMicros: Math.round(reservedUsd * 1_000_000),
         });
         if (!spendClaim) return refuseBeforeSend();
+      }
+      // O-GH-LIST F1.2: the intent is written BEFORE the submit (create-only); a call that cannot create it sends nothing. G1 r2 N3: it ends only this stage
+      // (`job_in_flight` → "failed"), not the whole run: nothing was sent, the hold is given back, nothing is billed
+      const intentAtMs = jobNow();
+      if (jobCfg && journaled && !resumeJob) {
+        const w = await deps.store.putNewStrict(deps.missionId, jobIntentPath(deps.phase, jobSig!), JSON.stringify({ version: 1, phase: deps.phase, endpointId, sig: jobSig, callId: id, intentAtMs }), "application/json").catch(() => null);
+        if (w?.created !== true) {
+          console.log(JSON.stringify({ tag: "treg_job_journal_failed", endpointId, callId: id, file: "intent" }));
+          return refuseBeforeSend("job_in_flight");
+        }
       }
 
       let claim: FundedClaim | null = null;
@@ -1289,6 +1341,9 @@ export function createGateway(deps: GatewayDeps) {
       let jobCharge: number | null | undefined;
       // DT-20261212-crawl4ai-usage-cost F2: where jobCharge came from (trace only; no amount reads it)
       let jobChargeSource: JobChargeSource | undefined;
+      // O-GH-LIST F1.2: what the journaled job reported (a submit went out; it can be resumed)
+      let jobSubmitted = false;
+      let jobResumable = false;
       const knownChargeUsd = (): number | null => {
         if (thrown) return null;
         if (jobCharge !== undefined) return jobCharge;
@@ -1310,8 +1365,26 @@ export function createGateway(deps: GatewayDeps) {
           };
           if (jobCfg && !claim) {
             // the whole job (submit, polls, the finished answer) inside this ONE call, under this one reservation, settled once below
-            const job = await runTregJob({ cfg: jobCfg, call, wire, pollScope: deps.catalog.byId.get(jobCfg.poll.endpoint)?.scope ?? null, requestTimeoutMs: GATEWAY_CALL_TIMEOUT_MS, ...(deps.jobClock ? { clock: deps.jobClock } : {}) });
+            const pollEp = deps.catalog.byId.get(jobCfg.poll.endpoint);
+            // O-GH-LIST N4/T1: the job file is written once the submit gave a job id, retried once; a file that is still not created is logged (the job is then not resumable, never re-submitted)
+            const writeJobFile = (jobId: string) => deps.store.putNewStrict(deps.missionId, jobFilePath(deps.phase, jobSig!), JSON.stringify({ version: 1, phase: deps.phase, endpointId, sig: jobSig, jobId, callId: id }), "application/json")
+              .then((w) => w?.created === true, () => false);
+            const job = await runTregJob({
+              cfg: jobCfg, call, wire, pollScope: pollEp?.scope ?? null, requestTimeoutMs: GATEWAY_CALL_TIMEOUT_MS, ...(deps.jobClock ? { clock: deps.jobClock } : {}),
+              ...(journaled ? {
+                pollMethod: pollEp?.method === "GET" ? "GET" as const : "POST" as const,
+                pollFree: Boolean(pollEp && isZeroFreeEndpoint(pollEp)),
+                resume: resumeJob ? { jobId: resumeJob.jobId } : undefined,
+                onJobId: async (jobId: string) => {
+                  const created = (await writeJobFile(jobId)) || (await writeJobFile(jobId));
+                  if (!created) console.log(JSON.stringify({ tag: "treg_job_journal_failed", endpointId, callId: id, file: "job" }));
+                  return created;
+                },
+              } : {}),
+            });
             res = job.result;
+            jobSubmitted = job.submitted;
+            jobResumable = journaled && job.resumable && job.failure === "job_timeout" && (resumeJob?.intentAtMs ?? intentAtMs) + jobMaxTotalMsOf(jobCfg) > jobNow();
             if (job.chargeUsd !== undefined) jobCharge = job.chargeUsd;
             jobChargeSource = job.chargeSource;
           } else {
@@ -1329,8 +1402,9 @@ export function createGateway(deps: GatewayDeps) {
         return { result: null, costUsd: actualUsd, ok: Boolean(r?.ok) };
       };
       // F2: a job-only call that started a job (or threw) records the basis of its booked amount, LAST in its trace (the 20-key digest cut can only drop this flag), plus one log line. Other calls: nothing.
-      const costBasisOf = (): "usage" | "headers" | "reserved_unknown" | null => {
+      const costBasisOf = (): "usage" | "headers" | "reserved_unknown" | "resume" | null => {
         if (!jobCfg || claim || !performed) return null;
+        if (resumeJob) return "resume";
         if (thrown) return "reserved_unknown";
         if (jobChargeSource === undefined) return null;
         return jobChargeSource === "unknown" ? "reserved_unknown" : jobChargeSource;
@@ -1340,6 +1414,12 @@ export function createGateway(deps: GatewayDeps) {
         if (basis === null) return params;
         console.log(JSON.stringify({ tag: "treg_job_charge", endpointId, callId: id, basis, bookedUsd: actualUsd, reservedUsd }));
         return { ...params, [COST_BASIS_KEY]: basis };
+      };
+      // O-GH-LIST F1.2: the not-ok answer of a journaled job: resumable (a timed-out job with a job file and time left), else final once a submit may have gone out (or on a resume)
+      const jobMarker = (): { resumable?: true; final?: true } => {
+        if (!jobCfg || !journaled || claim || !performed) return {};
+        if (jobResumable && !thrown) return { resumable: true };
+        return jobSubmitted || resumeJob || thrown ? { final: true } : {};
       };
       const purpose = clip(input.purpose, 300) || clip(deps.defaultPurpose, 300);
       // the gate's settlement: what TREG reported, 0 when nothing was sent, and UNKNOWN (the whole bound stays spent) for a cut call or a charge TREG did not report
@@ -1429,7 +1509,7 @@ export function createGateway(deps: GatewayDeps) {
       if (!result) {
         await commit(deps.client, { costId: reservation.costId, costUsd: actualUsd, units: 0, capabilityId, status: "failed", durationMs, jobId: deps.jobId });
         await logCall({ id, endpoint_id: endpointId, params: withCostBasis({ ...trace, _failure: "the call did not complete (no answer)" }), status: "failed", cost_usd: actualUsd, estimate_usd: estimate, provider_cost_id: reservation.costId, duration_ms: durationMs });
-        return withFacts({ ok: false, call_id: id, failed: true, http_status: 0, message: "the call did not complete; it may be tried once more" } as GatewayCallResult);
+        return withFacts({ ok: false, call_id: id, failed: true, http_status: 0, message: "the call did not complete; it may be tried once more", ...jobMarker() } as GatewayCallResult);
       }
       if (result.blocked) {
         // executeTregCall's own gate refused (it runs the same lists): nothing was sent
@@ -1463,7 +1543,7 @@ export function createGateway(deps: GatewayDeps) {
       await logCall({ id, endpoint_id: endpointId, params: withCostBasis(failure ? { ...(typedValidation ? { [VALIDATION_CLASS_KEY]: "validation", [VALIDATION_SIG_KEY]: validationSig } : {}), ...trace, _failure: failure, ...(result.isRouteMaxCost ? { _failure_kind: "price_cap" } : result.paymentScope === "endpoint" ? { _failure_kind: "endpoint_payment" } : {}) } : trace), status: status === "success" ? "ok" : status, http_status: result.httpStatus, rows, cost_usd: actualUsd, estimate_usd: estimate, provider_cost_id: reservation.costId, storage_path: storagePath, duration_ms: durationMs });
 
       if (!result.ok) {
-        return withFacts({ ok: false, call_id: id, failed: true, http_status: result.httpStatus, message: clip(result.errorDetails || result.detail || result.error || "the source answered with an error", 240) } as GatewayCallResult);
+        return withFacts({ ok: false, call_id: id, failed: true, http_status: result.httpStatus, message: clip(result.errorDetails || result.detail || result.error || "the source answered with an error", 240), ...jobMarker() } as GatewayCallResult);
       }
       const rowsIn = storagePath && rows > 0 ? rowsExpressionOf(id, digest?.listPath, digest?.listStrategy) : null;
       const pagination = getContractPagination(endpoint);

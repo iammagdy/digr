@@ -8,6 +8,7 @@ import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { DECLARED_INPUT_ENUMS, declaredEnumViolation, readDeclaredInputEnums } from "../src/lib/treg/inputEnums";
 import { executeTregCall, type TregCallOptions } from "../src/functions/shared/tregClient";
 import { fakeRecorder, NOT_ADMIN, tregResult, USER_ID } from "./helpers/agentHarness";
+import { FIBER_POLL, fiberJobFake } from "./helpers/fiberJob";
 
 /**
  * DT-20261220-fiber-both-price (Tier A). The fiber-ai github→linkedin trigger is priced at ONE rate: 0.10 USD a person (linkedin, 5 credits). TREG bills
@@ -26,11 +27,13 @@ function rig() {
   store.missions.set("m1", newMission({ id: "m1", user_id: USER_ID, request_text: "x", status: "executing", job_id: "j1" }));
   const rec = fakeRecorder({ dailyCapUsd: 100 });
   const seen: TregCallOptions[] = [];
-  const call = vi.fn(async (opts: TregCallOptions) => { seen.push(opts); return tregResult([{ name: "A" }], 0.001); });
+  // O-GH-LIST: the fiber trigger is job-only now (overlay async_config), so its fake follows the job contract; `seen` keeps the sends the test is about (never the free poll)
+  const fiberJob = fiberJobFake();
+  const call = vi.fn(async (opts: TregCallOptions) => { if (opts.endpointId !== FIBER_POLL) seen.push(opts); return opts.endpointId === FIBER || opts.endpointId === FIBER_POLL ? fiberJob.call(opts) : tregResult([{ name: "A" }], 0.001); });
   const budget = createJobCallBudget({ ceilingUsd: 5, spentUsd: 0 });
   const budgetReserve = vi.spyOn(budget, "reserve");
   const recorderReserve = vi.spyOn(rec.recorder, "reserve");
-  const gateway = createGateway({ store, client: CLIENT, missionId: "m1", userId: USER_ID, jobId: "j1", phase: "execution", access: { ...NOT_ADMIN, verifiedBusiness: true }, catalog, budget, recorder: rec.recorder, commit: rec.commit, call, defaultPurpose: "t", counter: { seq: 0 } });
+  const gateway = createGateway({ store, client: CLIENT, missionId: "m1", userId: USER_ID, jobId: "j1", phase: "execution", access: { ...NOT_ADMIN, verifiedBusiness: true }, catalog, budget, recorder: rec.recorder, commit: rec.commit, call, defaultPurpose: "t", counter: { seq: 0 }, jobClock: fiberJob.clock });
   return { gateway, seen, call, store, rec, budgetReserve, recorderReserve };
 }
 const refusedOf = (res: Awaited<ReturnType<Gateway["tregCall"]>>) => ("refused" in res ? res.refused : null);
@@ -99,7 +102,7 @@ describe("the agent gateway (planner stages and the treg_call tool both call it)
     await r.gateway.tregCall({ endpoint_id: FIBER, params: { people: PEOPLE, outputType: "linkedin" } });
     expect(r.budgetReserve).toHaveBeenCalled();
     expect(r.recorderReserve).toHaveBeenCalled();
-    expect(r.call).toHaveBeenCalledTimes(1);
+    expect(r.seen).toHaveLength(1); // O-GH-LIST: one trigger send (its free poll is not counted)
   });
   it("counter-case: an unrelated endpoint is untouched: an unknown case-variant key is still only stripped, the call goes out", async () => {
     const r = rig();

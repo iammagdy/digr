@@ -1,14 +1,15 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
-import { sampleListParams } from "../../../src/lib/agentMission/listInputs";
+import { listInputShapeOf, sampleListParams } from "../../../src/lib/agentMission/listInputs";
+import { PER_RECORD_UNITS } from "../../../src/lib/treg/billRows";
 import { MODEL_SONNET } from "../../../src/lib/agentMission/constants";
-import { isPeopleOfCompanyStep } from "../../../src/lib/agentMission/childSources";
-import { isOtherOperationCapability } from "../../../src/lib/agentMission/capabilities/registry";
+import { isPeopleOfCompanyStep, PEOPLE_OF_COMPANY_CAPABILITIES } from "../../../src/lib/agentMission/childSources";
+import { isOtherOperationCapability, operationOfCapability } from "../../../src/lib/agentMission/capabilities/registry";
 import { cairoDayOf } from "../../../src/lib/agentMission/cairoTime";
 import { RAW_PATH, type FundedSchedule, type Gateway, type GatewayCallResult } from "../gateway";
 import { callTregWithAsync } from "../asyncTreg";
 import type { WebGateway } from "../webGateway";
 import { webRequestOf } from "../engine/sourceGateway";
-import { directParserEndpoints, directWebEndpoints, peopleOfCompanyCapabilitiesOf } from "./catalogView";
+import { capabilityOf, directParserEndpoints, directWebEndpoints, hasSupportedAsync, peopleOfCompanyCapabilitiesOf, usableEndpoint } from "./catalogView";
 import type { AgentStore, MissionRecord } from "../types";
 import type { StoredCustomerWords } from "../../../src/lib/agentMission/customerWords";
 import type { TregCatalog } from "../../../src/lib/treg/catalog";
@@ -36,14 +37,36 @@ export const B2B_PLATFORMS: ReadonlySet<string> = new Set(["companies", "people"
  * DT-20261206-realestate-news-refusal: a step belongs to the B2B path by what it DOES, not by the platform key alone: the catalog files company news (and other non-company data) under the `companies` platform, and a news step handed over was read as a company list and refused by the plan check
  * (a live request). A step on a B2B platform whose capability the registry maps to another operation (registry.ts `isOtherOperationCapability`) stays here, with the planner that plans everything else; a capability with no operation is handed over as before.
  */
-export const isB2BStep = (s: { platform: string; capability?: string | null }): boolean =>
-  isPeopleOfCompanyStep(s) || (B2B_PLATFORMS.has(s.platform) && !isOtherOperationCapability(s.capability));
-export const handsOverToB2B = (u: { steps: ReadonlyArray<{ platform: string; capability?: string | null }>; people_of_companies?: { asked: boolean } | null }, catalogHasPeople = false): boolean =>
-  u.steps.some(isB2BStep) || (catalogHasPeople && u.people_of_companies?.asked === true);
+/**
+ * O-NOPLAN-ROUTE r2 (PLAN-AMENDMENT-RCA2 "The rule (r2)"): a ROOT people step whose capability is a CUSTOMER-LIST LOOKUP is not a B2B step: it stays with this planner.
+ * `lookup` says whether a capability is a list lookup (`isListLookupCapability`); without it (no catalog) the rule is today's.
+ */
+export const isB2BStep = (s: { platform: string; capability?: string | null; parent?: string | null }, lookup?: (capability: string | null | undefined) => boolean): boolean => {
+  if (lookup && s.parent === null && s.platform === "people" && lookup(s.capability)) return false;
+  return isPeopleOfCompanyStep(s) || (B2B_PLATFORMS.has(s.platform) && !isOtherOperationCapability(s.capability));
+};
+export const handsOverToB2B = (u: { steps: ReadonlyArray<{ platform: string; capability?: string | null; parent?: string | null }>; people_of_companies?: { asked: boolean } | null }, catalogHasPeople = false, lookup?: (capability: string | null | undefined) => boolean): boolean =>
+  u.steps.some((s) => isB2BStep(s, lookup)) || (catalogHasPeople && u.people_of_companies?.asked === true);
+/**
+ * O-NOPLAN-ROUTE r2: a capability is a customer-list lookup when it is not a people-of-company tool (3a, 3b) and EVERY usable endpoint of it (at least one) is billed per record (4a), takes one
+ * required list input (4b) and answers its items by structure (4c: a list path, or a job/async config whose poll is usable). Catalog structure only: no words, no provider or endpoint names.
+ */
+export function isListLookupCapability(capability: string, catalog: TregCatalog, access: AccountAccess | null): boolean {
+  if (PEOPLE_OF_COMPANY_CAPABILITIES.has(capability)) return false;
+  if (operationOfCapability(capability) !== null) return false;
+  const usable = catalog.endpoints.filter((e) => capabilityOf(e) === capability && usableEndpoint(e, catalog, access));
+  return usable.length > 0 && usable.every((e) =>
+    PER_RECORD_UNITS.has(String(e.cost?.unit ?? "").toLowerCase())
+    && listInputShapeOf(e) !== null
+    && ((Boolean(e.list_path) && e.list_path !== "NOT FOUND") || (e.async_config != null && hasSupportedAsync(e, catalog))));
+}
 /** Whether the planner plans what the model understood: not a company-and-people request, and not a request whose required answer says the people of the companies were asked while this catalog can give them (DT-20261118-08: code acts on the answer even when the model wrote no people step). */
 export function acceptOf(catalog: TregCatalog, access: AccountAccess | null): (u: Understanding) => boolean {
   const catalogHasPeople = peopleOfCompanyCapabilitiesOf(catalog, access).length > 0;
-  return (u) => !handsOverToB2B(u, catalogHasPeople);
+  // G1 P2-4: a memo that lives as long as this planning run (one acceptOf per run); nothing grows across missions
+  const seen = new Map<string, boolean>();
+  const lookup = (cap: string | null | undefined): boolean => typeof cap === "string" && (seen.get(cap) ?? (seen.set(cap, isListLookupCapability(cap, catalog, access)), seen.get(cap)!));
+  return (u) => !handsOverToB2B(u, catalogHasPeople, lookup);
 }
 
 /** DT-20261205-size-one-pr: a count question as stored, with what the customer's answer confirmed (validated before it is stored). */
@@ -278,6 +301,8 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       ...(input.log ? { log: input.log } : {}),
     },
   );
+  // O-NOPLAN-ROUTE r2 2b: a handed-over request logs its steps' shape only (root/child, platform key, capability id, a 0/1 flag): never the request's words
+  if (result.kind === "cannot" && result.detail === "handed_over" && result.understanding) input.log?.(`llm_planner_handed_over ${mission.id} steps=${result.understanding.steps.map((s) => `${s.parent === null ? "root" : "child"}:${s.platform}:${s.capability ?? "-"}`).join(",") || "none"} asked=${result.understanding.people_of_companies?.asked === true ? 1 : 0}`);
   // a request that did not enter the funded route while reviewed paid rows are active says why (admin only: the event carries an internal count key, never customer text)
   if (result.kind === "cannot" && result.fundedSkip && getValidatedAdditions().byId.size > 0) {
     input.log?.(`llm_planner_funded_skip ${mission.id} reason=${result.fundedSkip}`);

@@ -12,6 +12,7 @@ import { DECLARED_INPUT_ENUMS, declaredInputNoteOf } from "./inputEnums";
 import type { CatalogBill } from "./billRows";
 import { CATALOG_PRICE_REV } from "./priceRev";
 import { validateSizeInput, type SizeInput } from "../agentMission/sizeWire";
+import { jobConfigOf } from "./asyncJobs";
 
 /**
  * The TREG catalog as DATA: a local snapshot (data/treg/treg_catalog_sellable.json, 3,276 endpoints with inputs, cost, observed stats, siblings, a test request, the
@@ -316,6 +317,13 @@ export function applyEndpointMetadataOverlay(catalog: TregCatalog): void {
     if (meta.session_restriction) (ep as any).session_restriction = meta.session_restriction;
     if (meta.observed && typeof meta.observed === "object") {
       ep.observed = { ...((ep.observed as Record<string, unknown> | null) ?? {}), ...meta.observed };
+    }
+    // O-GH-LIST F1.3: a reviewed job config for an endpoint whose snapshot has none; anything else fails the load (CI catches a bad entry)
+    if (meta.async_config !== undefined) {
+      if (ep.async_config != null) throw new Error(`endpoint metadata overlay for ${id}: the snapshot already has an async_config`);
+      if (jobConfigOf({ async_config: meta.async_config }) === null) throw new Error(`endpoint metadata overlay for ${id}: async_config is not a valid job config`);
+      if (!catalog.byId.has(meta.async_config.poll.endpoint)) throw new Error(`endpoint metadata overlay for ${id}: poll endpoint is not in the snapshot`);
+      ep.async_config = meta.async_config;
     }
     // O-FIBER-NOPLAN P3: copy output_links from overlay when valid
     if (meta.output_links !== undefined) {
