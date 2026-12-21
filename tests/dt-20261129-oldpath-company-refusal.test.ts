@@ -913,10 +913,10 @@ describe("DT-20261129-oldpath-company-refusal: S1/S2/S3/S6 + A1/A2/price guard",
     expect(pExplicit.stages.map((s) => s.key)).toEqual(["companies", "people"]);
     expect(pExplicit.stages.find((s) => s.key === "people")?.per_parent_rows).toBe(2);
     expect(pNamed.price.reservePoints).toBeGreaterThanOrEqual(1564);
-    expect(pExplicit.price.reservePoints).toBe(2633); // DT-20261212-catalog-cost-drift PR-2 (D-0555): the tomba companies stage at its real page (2,569 before); DT-20261219-treg-undercharge-sweep (rev 10): blitzapi.people.{email,phone}.find 0.000495 -> 0.001 (2,622 before)
+    expect(pExplicit.price.reservePoints).toBe(2678); // OPS-TREG-price-rev12: anyapi.linkedin.email.work.find 0.011 -> 0.012 (2,633 before; D-0722 ruling 2); DT-20261212-catalog-cost-drift PR-2 (D-0555): the tomba companies stage at its real page (2,569 before); DT-20261219-treg-undercharge-sweep (rev 10): blitzapi.people.{email,phone}.find 0.000495 -> 0.001 (2,622 before)
     const apExplicit = await approveMissionQuote(rExplicit.mission);
     expect(apExplicit.res, JSON.stringify(apExplicit.res)).toMatchObject({ ok: true });
-    if (apExplicit.res.ok) expect(apExplicit.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-2633);
+    if (apExplicit.res.ok) expect(apExplicit.money.ledger.find((l) => l.type === "reserve")?.delta).toBe(-2678);
   }, 30_000);
 
   it("P0 FIX (D-0343): interrupted question publication requeues at 0 money; second worker claim stays needs_input idempotently (no 1920 hold, approval impossible)", async () => {
