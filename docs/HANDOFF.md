@@ -2259,7 +2259,7 @@ All applied by the owner by hand; the repo only has proposals or code that expec
 - **No reset of test data.** There are real customers (two accounts, owner-reported) and the ledger is append-only. Test accounts stay and are told apart by the shared classifier: `@digr.local`, `iam.magdy@outlook.com`, `iam.magdy+*@outlook.com`, known test ids. The admin account is not a test account. `iam.magdy+1` keeps its balance.
 - `docs/OWNER_SQL.md` **section 1 (reset) must NEVER be run**; section 6 (seed) is stale and must never be run.
 - Anthropic monthly limit: 50 USD (owner-reported). An InstaPay link cannot carry an amount.
-- Review sentence on the top-up page: «غالبًا يتم الاعتماد خلال ١٥ دقيقة، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط».
+- Review sentence on the top-up page: «غالبًا يتم الاعتماد خلال دقائق، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط».
 
 ### Standing rules
 

@@ -160,7 +160,7 @@ describe("the design's rules for this page", () => {
     expect(src("src/lib/creditKinds.ts")).toContain("رجع لمحفظتك");
     const form_ = src("src/app/dashboard/topup/TopupForm.tsx");
     expect(form_.match(/topupReviewSentenceAr\(/g)).toHaveLength(1);
-    expect(form_).not.toContain("غالبًا يتم الاعتماد خلال ١٥ دقيقة</"); // the header copy of the mock is not added
+    expect(form_).not.toContain("غالبًا يتم الاعتماد خلال دقائق</"); // the header copy of the mock is not added
     for (const file of files) {
       expect(src(file), file).not.toMatch(/googleapis|gstatic/);
       expect(src(file).replace(/✓/g, ""), file).not.toMatch(/\p{Extended_Pictographic}/u);

@@ -183,7 +183,7 @@ describe("5. a phone outside the normal digit count of its country code is marke
 
 describe("6. the top-up review sentence", () => {
   it("is the owner-approved sentence, in Arabic-Indic digits, while nothing is configured", () => {
-    expect(TOPUP_REVIEW_DEFAULT_AR).toBe("غالبًا يتم الاعتماد خلال ١٥ دقيقة، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.");
+    expect(TOPUP_REVIEW_DEFAULT_AR).toBe("غالبًا يتم الاعتماد خلال دقائق، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.");
     expect(topupReviewSentenceAr(null)).toBe(TOPUP_REVIEW_DEFAULT_AR);
     expect(topupReviewSentenceAr("   ")).toBe(TOPUP_REVIEW_DEFAULT_AR);
     expect(TOPUP_REVIEW_DEFAULT_AR).not.toMatch(/\d/);

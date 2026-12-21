@@ -76,7 +76,7 @@ describe("audit phase 2: the bell counts only what needs the customer (point 25)
 describe("audit phase 2: top-up texts promise nothing the code cannot keep (point 26)", () => {
   it("without a configured time the sentence is the owner-approved one, in Arabic-Indic digits only", () => {
     const sentence = topupReviewSentenceAr(null);
-    expect(sentence).toBe("غالبًا يتم الاعتماد خلال ١٥ دقيقة، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.");
+    expect(sentence).toBe("غالبًا يتم الاعتماد خلال دقائق، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.");
     expect(sentence).not.toMatch(/\d/);
   });
   it("with a configured time the sentence states exactly that time", () => {

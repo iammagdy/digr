@@ -127,7 +127,7 @@ describe("A. the customer's «استلمنا طلب الشحن» e-mail", () => 
     await submitTopup(100);
     const [mail] = sentTo("topup-received");
     expect(mail.vars.ReviewNote).toBe(TOPUP_REVIEW_DEFAULT_AR);
-    expect(mail.vars.ReviewNote).toBe("غالبًا يتم الاعتماد خلال ١٥ دقيقة، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.");
+    expect(mail.vars.ReviewNote).toBe("غالبًا يتم الاعتماد خلال دقائق، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.");
     const text = visibleText(renderEmailTemplate("topup-received", mail.vars).html);
     expect(text).toContain(TOPUP_REVIEW_DEFAULT_AR);
     expect(text).not.toContain("عادةً خلال ساعات العمل");

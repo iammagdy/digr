@@ -3,7 +3,7 @@ import { toArabicDigits } from "./arabicDigits";
 /**
  * Top-up screen texts the owner can change without touching the screen.
  *
- * `TOPUP_REVIEW_TIME_AR` is empty: the screen then says the owner-approved sentence (usually 15 minutes, 24 hours at most). To promise another
+ * `TOPUP_REVIEW_TIME_AR` is empty: the screen then says the owner-approved sentence (usually minutes, 24 hours at most). To promise another
  * duration, set it here («خلال ساعة في أيام العمل»), or in the public settings row `pricing` as `value.reviewTimeAr` (it wins over this constant).
  */
 export const TOPUP_REVIEW_TIME_AR: string | null = null;
@@ -16,7 +16,7 @@ export const TOPUP_REVIEW_TIME_AR: string | null = null;
 export const TOPUP_PAYMENT_LABEL_AR = "عنوان الدفع اللحظي · منصة ديجر";
 
 /** The owner-approved sentence under the send button (used while no review time is configured). */
-export const TOPUP_REVIEW_DEFAULT_AR = "غالبًا يتم الاعتماد خلال ١٥ دقيقة، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.";
+export const TOPUP_REVIEW_DEFAULT_AR = "غالبًا يتم الاعتماد خلال دقائق، وبحد أقصى ٢٤ ساعة، وتصلك رسالة عند إضافة النقاط.";
 
 /** The sentence under the send button: the configured review time when there is one, otherwise the owner-approved sentence. Digits are Arabic-Indic. */
 export function topupReviewSentenceAr(configured?: string | null): string {
