@@ -22,9 +22,26 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
     const ids = new Set<string>([...snapshot.endpoints.map((e: any) => e.id), ...writes.map((w) => w.id)]);
     expect(Object.keys(policy.endpoints).length).toBe(ids.size);
     for (const id of ids) expect(["public", "b2b_contact", "sensitive", "blocked"], id).toContain(categoryOf(id));
-    expect(DATA_POLICY_COUNTS).toEqual({ public: 2960, b2b_contact: 231, sensitive: 50, blocked: 312 });
+    expect(DATA_POLICY_COUNTS).toEqual({ public: 2953, b2b_contact: 231, sensitive: 50, blocked: 319 });
     expect(DATA_POLICY_COUNTS.public + DATA_POLICY_COUNTS.b2b_contact + DATA_POLICY_COUNTS.sensitive + DATA_POLICY_COUNTS.blocked).toBe(ids.size);
     expect(categoryOf("not.an.endpoint")).toBe("unclassified");
+  });
+
+  it("the seven retired video ids are held by the B6 rule and nothing else moved (DT-20261221-retired-hold, D-0718)", () => {
+    // DT-20261221-retired-hold (D-0718): exactly seven ids are held by B6_held_contract; the other categories keep their counts
+    expect(policy.ruleCounts.B6_held_contract).toBe(7);
+    expect(policy.ruleCounts.B1_write_action).toBe(276);
+    const held = endpointIdsOf("blocked").filter((id) => policy.rule[id] === "B6_held_contract").sort();
+    expect(held).toEqual([
+      "openrouter.x.alibaba-wan-2-6",
+      "openrouter.x.alibaba-wan-2-7",
+      "openrouter.x.bytedance-seedance-1-5-pro",
+      "openrouter.x.kwaivgi-kling-v3-0-pro",
+      "openrouter.x.kwaivgi-kling-v3-0-std",
+      "openrouter.x.kwaivgi-kling-video-o1",
+      "openrouter.x.openai-sora-2-pro",
+    ]);
+    for (const id of held) expect(policy.endpoints[id], id).toBe("blocked");
   });
 
   it("BLOCKED: all 276 write actions, the two private-messaging deep links; apollo and datagma are blocked by NAME (they are not in the snapshot)", () => {
@@ -101,9 +118,9 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
   it("the lists file is up to date and carries the counts", () => {
     const md = readFileSync("docs/proposals/agent-loop/DATA_POLICY_LISTS.md", "utf-8");
     expect(md).toContain("| sensitive | 50 |");
-    expect(md).toContain("| blocked | 312 |");
+    expect(md).toContain("| blocked | 319 |");
     expect(md).toContain("| b2b_contact | 231 |");
-    expect(md).toContain("| public | 2960 |");
+    expect(md).toContain("| public | 2953 |");
     for (const id of endpointIdsOf("sensitive")) expect(md, id).toContain(`\`${id}\``);
   });
 });

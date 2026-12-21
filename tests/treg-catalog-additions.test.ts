@@ -180,7 +180,7 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
       expect(BLOCK_LIST_SIZES.sellable).toBe(3277);
       expect(BLOCK_LIST_SIZES.writeActions).toBe(276);
       expect(CATALOG_SNAPSHOT.count).toBe(3277);
-      expect(DATA_POLICY_COUNTS.public).toBe(2960);
+      expect(DATA_POLICY_COUNTS.public).toBe(2953);
 
       const catalog = loadTregCatalog();
       expect(catalog.count).toBe(3277 + 4);

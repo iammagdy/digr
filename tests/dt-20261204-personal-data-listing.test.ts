@@ -92,7 +92,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
       expect(keys.has(keyOf(e)), `${id} -> ${keyOf(e)}`).toBe(false);
     }
     const blocked = Object.keys(policy.endpoints).filter((id) => policy.endpoints[id] === "blocked");
-    expect(blocked.length).toBe(312);
+    expect(blocked.length).toBe(319);
     for (const id of blocked) { const e = catalog.byId.get(id); if (e) expect(isLiveCatalogEndpoint(e, catalog), id).toBe(false); }
     // the policy's own answer (three other layers also hide a blocked id, so the question itself is asserted here)
     for (const id of blocked) expect(isListableOnServices(id), id).toBe(false);
@@ -127,11 +127,11 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("cc3cfc97774571e0ec0604f1caa439e408060fa8f3c1dd33f132b40c073e674f");
   });
 
-  it("P6 COUNTER the planner and the plan card read the data policy exactly as before: the category and verdict of every id are the ones main gives, and the 34 new endpoints were already offered", () => {
+  it("P6 COUNTER the planner and the plan card read the data policy exactly as before, except for the seven D-0718 retired video holds: the category and verdict of every other id are the ones main gives, and the 34 new endpoints were already offered", () => {
     // DT-20261208-crawl4ai-fix: the 3 held crawl4ai job tools are released (the digest is main's before the hold, 94c42801…); the new status poll of those jobs is the one added id, pinned apart
     const ids = [...new Set([...Object.keys(policy.endpoints), ...catalog.endpoints.map((e) => e.id)])].filter((id) => id !== "crawl4ai.web.crawl.status").sort();
     const lines = ids.map((id) => `${id}|${categoryOf(id)}|${policyVerdict(id, null).allowed}|${isSellable(id, catalog)}`);
-    expect(sha(lines.join("\n"))).toBe("b603e8f81b6769db8444b922007389da2a7a31294a009d8dc096f8a2c5e2a803"); // DT-20261214-douyin-collects-withdraw: one withdrawn id (isSellable false)
+    expect(sha(lines.join("\n"))).toBe("f71ae4fbbc3033e281c1b1165701cf174033a17b627179a7d571994767b6dd05"); // DT-20261214-douyin-collects-withdraw: one withdrawn id (isSellable false); DT-20261221-retired-hold (D-0718): the seven retired video ids move from public to blocked
     expect(`${categoryOf("crawl4ai.web.crawl.status")}|${isSellable("crawl4ai.web.crawl.status", catalog)}`).toBe("public|true");
     const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
     for (const e of privateLive) {
@@ -188,8 +188,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     }
   });
 
-  it("P9 the policy file: the four categories and their counts move only by the crawl4ai job tools (released) and their status poll (2960 / 231 / 50 / 312), only the rule marks are new, and the generator's own check passes", () => {
-    expect(policy.counts).toEqual({ public: 2960, b2b_contact: 231, sensitive: 50, blocked: 312 });
+  it("P9 the policy file: the four categories and their counts move only by the seven D-0718 retired video holds and the crawl4ai job tools (released) and their status poll (2953 / 231 / 50 / 319), only the rule marks are new, and the generator's own check passes", () => {
+    expect(policy.counts).toEqual({ public: 2953, b2b_contact: 231, sensitive: 50, blocked: 319 });
     expect(() => execFileSync("node", ["scripts/treg/build-data-policy.mjs", "--check"], { stdio: "pipe" })).not.toThrow();
   });
 

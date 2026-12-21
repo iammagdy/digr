@@ -1,5 +1,41 @@
 {
   "version": 1,
   "note": "Endpoints held (category blocked) until Diger supports the provider's current contract. Remove an entry to release it.",
-  "holds": {}
+  "holds": {
+    "openrouter.x.alibaba-wan-2-6": {
+      "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
+      "since": "2026-12-21",
+      "task": "DT-20261221-retired-hold"
+    },
+    "openrouter.x.alibaba-wan-2-7": {
+      "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
+      "since": "2026-12-21",
+      "task": "DT-20261221-retired-hold"
+    },
+    "openrouter.x.bytedance-seedance-1-5-pro": {
+      "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
+      "since": "2026-12-21",
+      "task": "DT-20261221-retired-hold"
+    },
+    "openrouter.x.kwaivgi-kling-v3-0-pro": {
+      "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
+      "since": "2026-12-21",
+      "task": "DT-20261221-retired-hold"
+    },
+    "openrouter.x.kwaivgi-kling-v3-0-std": {
+      "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
+      "since": "2026-12-21",
+      "task": "DT-20261221-retired-hold"
+    },
+    "openrouter.x.kwaivgi-kling-video-o1": {
+      "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
+      "since": "2026-12-21",
+      "task": "DT-20261221-retired-hold"
+    },
+    "openrouter.x.openai-sora-2-pro": {
+      "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
+      "since": "2026-12-21",
+      "task": "DT-20261221-retired-hold"
+    }
+  }
 }
