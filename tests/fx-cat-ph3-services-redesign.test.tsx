@@ -105,7 +105,7 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
       pricingUnitLabelAr: "٥ نقاط",
     };
 
-    const html = renderToStaticMarkup(createElement(CapabilityCard, { item: sampleItem }));
+    const html = renderToStaticMarkup(createElement(CapabilityCard, { item: sampleItem, signedIn: true }));
 
     expect(html).toContain('data-testid="capability-card-abc1234"');
     expect(html).toContain("حصر الشركات حسب النشاط والموقع");
@@ -116,6 +116,10 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
     expect(html).toContain('/dashboard/chat?prompt=%D8%A3%D8%B1%D9%8A%D8%AF%20%D8%AD%D8%B5%D8%B1%20%D8%A7%D9%84%D8%B4%D8%B1%D9%83%D8%A7%D8%AA%20%D9%81%D9%8A%20%D8%A7%D9%84%D8%B1%D9%8A%D8%A7%D8%B6');
     expect(html).toContain("اطلب الآن");
     expect(html).toContain("عرض ٢ من الأعمدة الإضافية");
+
+    const guest = renderToStaticMarkup(createElement(CapabilityCard, { item: sampleItem }));
+    expect(guest).toContain('href="/register"');
+    expect(guest).not.toContain("/dashboard/chat");
 
     // Clean text: no English, no emoji
     const cleanText = textOf(html);
@@ -175,7 +179,8 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
     expect(html).toContain('role="status"');
     expect(html).toContain("لم نعثر على خدمات مطابقة لبحثك");
     expect(html).toContain("تحدث مع المساعد الذكي");
-    expect(html).toContain('href="/dashboard/chat"');
+    expect(html).toContain('href="/register"');
+    expect(html).not.toContain("/dashboard/chat");
 
     const clean = textOf(html);
     expect(clean).not.toMatch(LATIN);

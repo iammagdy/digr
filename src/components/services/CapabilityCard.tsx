@@ -6,12 +6,12 @@ import type { SellableCapabilityItem } from "@/lib/servicesCatalogView";
 import { FINAL_PRICE_CLAUSE_AR } from "@/lib/pointsPhraseAr";
 import { formatAr } from "@/lib/arabicDigits";
 
-export function CapabilityCard({ item }: { item: SellableCapabilityItem }) {
+export function CapabilityCard({ item, signedIn = false }: { item: SellableCapabilityItem; signedIn?: boolean }) {
   const [showAllColumns, setShowAllColumns] = useState(false);
   const visibleColumns = showAllColumns ? item.outputColumnsAr : item.outputColumnsAr.slice(0, 4);
   const hasMoreColumns = item.outputColumnsAr.length > 4;
 
-  const chatHref = `/dashboard/chat?prompt=${encodeURIComponent(item.sampleQueryAr)}`;
+  const chatHref = signedIn ? `/dashboard/chat?prompt=${encodeURIComponent(item.sampleQueryAr)}` : "/register";
 
   return (
     <article

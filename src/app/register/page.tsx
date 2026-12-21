@@ -9,6 +9,77 @@ import { normalizePromoCode, savePendingPromo } from "@/lib/signupPromo";
 import { AuthLayout, AuthToast, PasswordInput, authInput, authLabel, authPrimaryBtn, authTapLink } from "@/components/AuthLayout";
 import { CaptchaWidget, useCaptcha } from "@/components/CaptchaWidget";
 import { captchaAwareMessage, withCaptcha } from "@/lib/captcha";
+import { buildLandingDemos, DEMO_LABEL_AR } from "@/lib/landingDemos";
+import { toArabicDigits } from "@/lib/arabicDigits";
+
+const EXAMPLE_DEMO = buildLandingDemos().find((demo) => demo.id === "companies");
+
+function RegisterExample() {
+  if (!EXAMPLE_DEMO) return null;
+  return (
+    <section id="register-example" aria-labelledby="register-example-title" tabIndex={-1} className="flex scroll-mt-6 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="register-example-title" className="m-0 text-[17px] font-medium text-ink">مثال من الطلب إلى الملف</h2>
+        <span className="rounded-full border border-ln2 bg-sf2 px-3 py-1 text-xs font-medium text-ink2">{DEMO_LABEL_AR}</span>
+      </div>
+      <p className="m-0 text-xs leading-[1.9] text-mut">هذا مثال توضيحي من طلبات أخرى وليس طلبك؛ خطتك وسعرك يظهران لك قبل أن توافق.</p>
+      <article data-testid="register-demo" className="flex min-w-0 flex-col gap-3 rounded-[22px] border border-ln bg-sf p-6 text-right [overflow-wrap:anywhere]">
+        <h3 className="m-0 text-[17px] font-medium text-ink">{EXAMPLE_DEMO.titleAr}</h3>
+        <p className="m-0 rounded-[14px] bg-sf2 p-3.5 text-[14px] font-light leading-[1.9] text-ink">{EXAMPLE_DEMO.requestAr}</p>
+        {EXAMPLE_DEMO.understoodAr ? <p className="m-0 text-[14px] font-light leading-[1.9] text-ink2">{EXAMPLE_DEMO.understoodAr}</p> : null}
+        <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] font-light text-mut">
+          {EXAMPLE_DEMO.planAr.map((line) => <li key={line}>— {line}</li>)}
+        </ul>
+        <p className="m-0 text-[16px] font-medium text-ink">{EXAMPLE_DEMO.priceAr}</p>
+        <p className="m-0 text-[13px] font-light leading-[1.9] text-mut">{EXAMPLE_DEMO.outputAr}</p>
+      </article>
+      <p className="m-0 text-xs leading-[1.9] text-mut">السعر المعروض تقدير من نفس حاسبة التكلفة، والسعر النهائي يظهر في خطتك قبل الموافقة.</p>
+    </section>
+  );
+}
+
+function RegisterGift() {
+  const [points, setPoints] = useState<number | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2500);
+    fetch("/api/register/gift", {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (res.status !== 200) return;
+        const data = (await res.json()) as { enabled?: unknown; points?: unknown } | null;
+        if (
+          !controller.signal.aborted &&
+          data &&
+          typeof data === "object" &&
+          data.enabled === true &&
+          typeof data.points === "number" &&
+          Number.isSafeInteger(data.points) &&
+          data.points > 0
+        ) {
+          setPoints(data.points);
+        }
+      })
+      .catch(() => {})
+      .finally(() => window.clearTimeout(timer));
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  if (points === null) return null;
+  return (
+    <p data-testid="register-gift" className="m-0 rounded-2xl bg-sf2 px-3.5 py-3 text-sm font-medium leading-[1.8] text-ink">
+      {`هدية ${toArabicDigits(points)} نقطة لما تأكد بريدك`}
+    </p>
+  );
+}
 
 function RegisterForm() {
   const { user, loading: authLoading, register } = useUser();
@@ -53,7 +124,23 @@ function RegisterForm() {
   }
 
   return (
-    <AuthLayout title="أنشئ حسابك" subtitle="ابدأ في تصميم خطط بحثك والحصول على عروض أسعار شفافة بالنقاط.">
+    <AuthLayout
+      title="أنشئ حسابك"
+      subtitle="ابدأ في تصميم خطط بحثك والحصول على عروض أسعار شفافة بالنقاط."
+      registerPanel={<RegisterExample />}
+      noPendingText="بعد التسجيل تكتب سؤالك مباشرة، ونبدأ بالتخطيط."
+      registerIntro={
+        <div data-testid="register-intro" className="mt-3 flex min-w-0 flex-col gap-2 max-sm:min-h-[212px]">
+          <p data-testid="register-free" className="m-0 rounded-2xl bg-sf2 px-3.5 py-3 text-sm font-medium leading-[1.8] text-ink max-sm:flex max-sm:grow max-sm:items-center">
+            التسجيل مجاني، من غير كارت، ومفيش خصم قبل موافقتك
+          </p>
+          <RegisterGift />
+          <a href="#register-example" className="inline-flex min-h-11 items-center self-start text-sm text-ink underline underline-offset-4 max-sm:grow">
+            شوف مثال توضيحي على خطة كاملة وسعرها
+          </a>
+        </div>
+      }
+    >
       <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="register-name" className={authLabel}>الاسم</label>

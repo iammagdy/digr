@@ -6,8 +6,8 @@ import { FEATURED_CORE_NAMES, getSellableCatalogView } from "@/lib/servicesCatal
 import { formatAr } from "@/lib/arabicDigits";
 import { platformsCountAr, sectorsCountAr, servicesCountAr } from "@/lib/servicesCatalogText";
 import { CatalogBrowser } from "@/components/services/CatalogBrowser";
-import { CatalogDynamicView } from "@/components/services/CatalogDynamicView";
-import { PLATFORM_REQUEST_GROUPS, startRequestHref } from "@/lib/servicesRequestExamples";
+import { CatalogDynamicView, ServiceRequestLink } from "@/components/services/CatalogDynamicView";
+import { PLATFORM_REQUEST_GROUPS } from "@/lib/servicesRequestExamples";
 import { pageMetadata } from "@/lib/pageMetadata";
 import { fixedCopy } from "@/lib/seoMetadata";
 import { JsonLd, absUrl, breadcrumbs, service } from "@/components/seo/JsonLd";
@@ -46,7 +46,7 @@ export default function ServicesCatalogPage() {
                 <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[14px] font-light leading-[1.8] text-ink2">
                   {group.examplesAr.map((line) => <li key={line}>{line}</li>)}
                 </ul>
-                <Link href={startRequestHref(group.templateId)} className="mt-auto inline-flex min-h-11 w-fit items-center rounded-full bg-ac px-5 text-[13px] font-medium text-onac no-underline">ابدأ طلبًا</Link>
+                <ServiceRequestLink templateId={group.templateId} className="mt-auto inline-flex min-h-11 w-fit items-center rounded-full bg-ac px-5 text-[13px] font-medium text-onac no-underline">ابدأ طلبًا</ServiceRequestLink>
               </article>
             ))}
           </div>
