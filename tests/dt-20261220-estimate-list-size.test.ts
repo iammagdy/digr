@@ -9,7 +9,7 @@ import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { tregCallBoundUsd } from "../src/lib/server/spendGate/bounds";
 import { loadTregCatalog, type CatalogEndpoint } from "../src/lib/treg/catalog";
 import { billRowsOf, PER_RECORD_UNITS } from "../src/lib/treg/billRows";
-import { jobSizeOf } from "../src/lib/treg/asyncJobs";
+import { jobConfigOf, jobSizeOf } from "../src/lib/treg/asyncJobs";
 import { callEstimateUsd, unitCost } from "../src/lib/modelPlanner/pricing";
 import { classifyNoCardEnd, INTERNAL_PLANNING_AR, noCardSentenceAr } from "../src/lib/agentMission/refusal";
 import type { TregCallOptions } from "../src/functions/shared/tregClient";
@@ -32,9 +32,9 @@ const ids = (n: number) => Array.from({ length: n }, (_, i) => `v${i}`);
 const close = (a: number, b: number) => expect(a).toBeCloseTo(b, 9);
 
 describe("E1 the estimate counts the list a per-record call sends (raise only)", () => {
-  it("fiber: 1 and 10 people stay at today's 1.00 USD; 11 -> 1.10, 150 -> 15.00, 1000 -> 100.00", () => {
+  it("fiber: no list stays at today's 1.00 USD; D-0688 option A (its job declares estimate_rows list_items): 1 -> 0.10, 10 -> 1.00, 11 -> 1.10, 150 -> 15.00, 1000 -> 100.00", () => {
     close(estimateCallUsd(ep(FIBER), {}, catalog), 1);
-    close(estimateCallUsd(ep(FIBER), { people: people(1) }, catalog), 1);
+    close(estimateCallUsd(ep(FIBER), { people: people(1) }, catalog), 0.1);
     close(estimateCallUsd(ep(FIBER), { people: people(10) }, catalog), 1);
     close(estimateCallUsd(ep(FIBER), { people: people(11) }, catalog), 1.1);
     close(estimateCallUsd(ep(FIBER), { people: people(150) }, catalog), 15);
@@ -78,8 +78,13 @@ const countedListOf = (e: CatalogEndpoint): string | null => {
   return lists.length === 1 ? lists[0].name : null;
 };
 
-describe("E3 whole-catalog sweep: no estimate goes down anywhere, and only counted lists move", () => {
+describe("E3 whole-catalog sweep: no estimate goes down anywhere (except a job that declares estimate_rows list_items: exactly its items), and only counted lists move", () => {
   const all = [...catalog.byId.values()];
+  // D-0688 option A: the ONLY endpoints estimated at exactly the items they send (no 10-row default) are the jobs that declare it in data
+  const itemsOnly = all.filter((e) => jobConfigOf(e)?.estimate_rows === "list_items");
+  it("D-0688: exactly one endpoint declares estimate_rows list_items: the fiber trigger", () => {
+    expect(itemsOnly.map((e) => e.id)).toEqual([FIBER]);
+  });
   const counted = all.filter((e) => countedListOf(e) !== null && unitCost(e, catalog) !== null);
   it("the counted set is the ~65 per-record endpoints with one required list (67 at this catalog), fiber included", () => {
     expect(counted.length).toBeGreaterThanOrEqual(60);
@@ -96,6 +101,7 @@ describe("E3 whole-catalog sweep: no estimate goes down anywhere, and only count
         const cost = unitCost(e, catalog);
         const name = countedListOf(e);
         if (e.cost?.bill?.rows && cost && jobSizeOf(e, params) === null) { expect(est, `${e.id} n=${n}`).toBe(Math.max(callEstimateUsd(cost, billRowsOf(e, params)!), 0.000001)); continue; }
+        if (itemsOnly.includes(e) && name && cost) { expect(est, `${e.id} n=${n} = items (D-0688)`).toBeCloseTo(Math.max(callEstimateUsd(cost, n), 0.000001), 9); continue; }
         expect(est, `${e.id} n=${n}`).toBeGreaterThanOrEqual(base);
         if (!name || !cost || jobSizeOf(e, params) !== null) expect(est, `${e.id} n=${n}`).toBe(base);
         else expect(est, `${e.id} n=${n} = max(today, items)`).toBeCloseTo(Math.max(base, Math.max(callEstimateUsd(cost, n), 0.000001)), 9);
@@ -130,12 +136,12 @@ describe("E4 the gateway reserves the real size: a too-big list is refused befor
       expect(r.reserve.mock.calls.map((c) => c[0])[0]).toBeCloseTo(n * 0.1, 9);
     }
   });
-  it("planning with 2 USD left: 1 person goes out, reserving today's 1.00 USD", async () => {
+  it("planning with 2 USD left: 1 person goes out, reserving 0.10 USD (D-0688 option A: its items, no 10-row default)", async () => {
     const r = rig("planning", 2);
     const res = await r.gateway.tregCall({ endpoint_id: FIBER, params: { people: people(1) } });
     expect(refusedOf(res)).toBeNull();
     expect(r.seen).toHaveLength(1);
-    close(r.store.calls.find((c) => c.endpoint_id === FIBER)!.estimate_usd as number, 1);
+    close(r.store.calls.find((c) => c.endpoint_id === FIBER)!.estimate_usd as number, 0.1);
   });
   it("execution with a 20 USD pool: 150 people reserve 15.00 USD and the fake TREG charge (15.00) is within it", async () => {
     const r = rig("execution", 20);

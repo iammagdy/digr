@@ -1,5 +1,6 @@
 import type { CatalogEndpoint } from "../treg/catalog";
 import { PER_RECORD_UNITS } from "../treg/billRows";
+import { jobConfigOf } from "../treg/asyncJobs";
 import { AGENT_MAX_DELIVERED_ROWS, PLANNING_LIST_SAMPLE_ITEMS } from "./constants";
 import { countAr, itemNounOf } from "./itemNoun";
 import { formatAr } from "../arabicDigits";
@@ -49,11 +50,15 @@ export function listInputShapeOf(endpoint: Pick<CatalogEndpoint, "cost" | "input
   return lists[0].name;
 }
 
-/** The planning sample of a list request: its first PLANNING_LIST_SAMPLE_ITEMS items (in the value's own form), and the full list kept beside it. A list of that many or fewer is sent as it is (the same object). */
-export function sampleListParams(endpoint: Pick<CatalogEndpoint, "cost" | "inputs"> | null | undefined, params: Record<string, unknown>): { sent: Record<string, unknown>; list: { param: string; items: unknown[]; total: number } | null } {
+/** D-0688: how many items a planning sample of this endpoint's customer list sends: the job's own `planning_sample_items` (1..PLANNING_LIST_SAMPLE_ITEMS), else PLANNING_LIST_SAMPLE_ITEMS. */
+export const planningSampleItemsOf = (endpoint: Pick<CatalogEndpoint, "async_config"> | null | undefined): number => jobConfigOf(endpoint)?.planning_sample_items ?? PLANNING_LIST_SAMPLE_ITEMS;
+
+/** The planning sample of a list request: its first planningSampleItemsOf(endpoint) items (in the value's own form), and the full list kept beside it. A list of that many or fewer is sent as it is (the same object). */
+export function sampleListParams(endpoint: Pick<CatalogEndpoint, "cost" | "inputs" | "async_config"> | null | undefined, params: Record<string, unknown>): { sent: Record<string, unknown>; list: { param: string; items: unknown[]; total: number } | null } {
   const list = listInputOf(endpoint, params);
-  if (!list || list.total <= PLANNING_LIST_SAMPLE_ITEMS) return { sent: params, list: null };
-  return { sent: { ...params, [list.param]: firstItems(params[list.param], PLANNING_LIST_SAMPLE_ITEMS) }, list };
+  const n = planningSampleItemsOf(endpoint);
+  if (!list || list.total <= n) return { sent: params, list: null };
+  return { sent: { ...params, [list.param]: firstItems(params[list.param], n) }, list };
 }
 
 /** The rows a list stage is planned at: every item, at most the delivered-rows cap (HoCR P2-2). */

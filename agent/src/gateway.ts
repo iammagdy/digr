@@ -310,13 +310,16 @@ function pageRowsOf(endpoint: CatalogEndpoint, params: Record<string, unknown>):
   // DT-20261218-treg-price-holds (D-0649): a declared bill names the field TREG reserves rows on (nested paths included), its default and its maximum
   const billed = billRowsOf(endpoint, params);
   if (billed !== null) return billed;
+  // D-0688 option A: a job that declares `estimate_rows: "list_items"` (data, overlay async_config) is billed per item sent: its rows are the list it sends, no 10-row default
+  const listItems = requiredListItemsOf(endpoint, params);
+  if (listItems > 0 && jobConfigOf(endpoint)?.estimate_rows === "list_items") return listItems;
   const input = endpoint.inputs.find((i) => LIMIT_PARAM_NAMES.includes(i.name));
   const asked = input ? Number(params[input.name]) : NaN;
   const dflt = input ? Number(input.default) : NaN;
   const n = Number.isFinite(asked) && asked > 0 ? asked : Number.isFinite(dflt) && dflt > 0 ? dflt : GATEWAY_DEFAULT_PAGE_ROWS;
   const rows = Math.max(1, Math.floor(input?.maximum ? Math.min(n, input.maximum) : n));
   // DT-20261220-estimate-list-size: a per-record call is priced at least at the items of the list it SENDS (raise only: never below the rows above)
-  return Math.max(rows, requiredListItemsOf(endpoint, params));
+  return Math.max(rows, listItems);
 }
 
 /**

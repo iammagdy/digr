@@ -1,5 +1,5 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
-import { cutListCopies, listInputOf, listPlannedRows, withListItems } from "../../../src/lib/agentMission/listInputs";
+import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
 import { askedNotCarried, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
@@ -2526,6 +2526,11 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           probedWebRows: probedWebCount,
         });
       }
+      // D-0688: when the planning sample sent fewer list items than the customer asked (a 1-person sample of a 10-person github list), its few rows are the cut, not a shortfall:
+      // no scout (more paid probes on the planning budget) and no weak-findings question; the plan is sized from the list (the listInput gate below)
+      const custList = listInputOf(got.option.endpoint, got.option.params);
+      const sentItems = custList ? Math.min(custList.total, planningSampleItemsOf(got.option.endpoint)) : 0;
+      const sampleCutBelowAsk = custList !== null && custList.total > sentItems && step.count.total !== null && sentItems < step.count.total;
       if (isTimelineScan && judgeAffirmative && !judgeFailedInSample) {
         const builtStep = built.get(step.key);
         const effectiveRequested = step.count.total ?? DEFAULT_COUNT;
@@ -2559,7 +2564,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             probedWebRows: probedWebCount,
           });
         }
-      } else if (!step.parent && step.count.total !== null && input.scoutAllowed !== false) {
+      } else if (!step.parent && step.count.total !== null && input.scoutAllowed !== false && !sampleCutBelowAsk) {
         const y = await scoutYield({ option: got.option, mapCode, firstRows: sampleRows, hasMore: isTimelineScan && stopReason ? false : got.hasMore, nextCursor: got.nextCursor, otherHasMore: secondMore, extraRows: [...secondRows, ...webRows], requested: step.count.total, initialMeasured: cursorPagesProbed,
           onSample: (params, rows, chargedUsd) => {
             const observed = pageSample(rows, params, chargedUsd);
@@ -4080,7 +4085,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     planned = Math.max(1, Math.min(MAX_STEP_ITEMS, Math.floor(planned)));
     // O-FIBER-NOPLAN PR-2 (HoCR G1-r1 P2-3): a root step that reads the CUSTOMER'S LIST (a per-record source with one required list input) is planned at that list (at most the asked count and the
     // delivered-rows cap): the probe sent only its first items, the recipe below keeps them all
-    const listInput = listIn && listIn.total > PLANNING_LIST_SAMPLE_ITEMS ? { param: listIn.param, total: listPlannedRows(listIn.total), items: listIn.items.slice(0, listPlannedRows(listIn.total)), ...(listIn.total > listPlannedRows(listIn.total) ? { given: listIn.total } : {}) } : undefined;
+    const listInput = listIn && listIn.total > planningSampleItemsOf(b.option.endpoint) ? { param: listIn.param, total: listPlannedRows(listIn.total), items: listIn.items.slice(0, listPlannedRows(listIn.total)), ...(listIn.total > listPlannedRows(listIn.total) ? { given: listIn.total } : {}) } : undefined;
     if (listInput) planned = typeof s.count?.total === "number" ? Math.max(1, Math.min(s.count.total, listInput.total)) : listInput.total;
     // O-NOPLAN-ROUTE r2 (MP-N4): a pasted list of 1-3 items is planned at its own size, as a longer one already is
     if (listIn && !listInput && typeof s.count?.total !== "number") planned = Math.max(1, listPlannedRows(listIn.total));

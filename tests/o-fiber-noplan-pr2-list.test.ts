@@ -14,8 +14,7 @@ import { createJobCallBudget } from "../src/lib/server/callBudget";
 import { applySnapshot, readPlanningState, snapshotOf } from "../agent/src/planningState";
 import { deriveEngineSpecs } from "../agent/src/engine/spec";
 import { runInSandbox } from "../agent/src/sandbox";
-import { PLANNING_LIST_SAMPLE_ITEMS } from "../src/lib/agentMission/constants";
-import { cutListCopies, listCapLinesAr, listInputOf, listItemsOf, listPlannedRows, sampleListParams, withListItems } from "../src/lib/agentMission/listInputs";
+import { cutListCopies, listCapLinesAr, listInputOf, listItemsOf, listPlannedRows, planningSampleItemsOf, sampleListParams, withListItems } from "../src/lib/agentMission/listInputs";
 import { customerPlanView, validateAndPricePlan, type PlanLookup, type PricedPlan } from "../src/lib/agentMission/plan";
 import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { affordableVersionOf } from "../src/lib/agentMission/overLimit";
@@ -66,16 +65,19 @@ describe("listInputs: which call carries a customer list, and how it is cut", ()
   });
 
   it("CC1: a list of S or fewer items is sent as it is (the same object); more is cut to the first S, in its own form", () => {
-    const small = listParams(PLANNING_LIST_SAMPLE_ITEMS);
+    // D-0688: the fiber job's own planning_sample_items (1) is its S
+    const S = planningSampleItemsOf(fiber);
+    expect(S).toBe(1);
+    const small = listParams(S);
     expect(sampleListParams(fiber, small)).toEqual({ sent: small, list: null });
     expect(sampleListParams(fiber, small).sent).toBe(small);
     const big = sampleListParams(fiber, listParams(300));
-    expect(big.sent.people).toEqual(people(PLANNING_LIST_SAMPLE_ITEMS));
+    expect(big.sent.people).toEqual(people(S));
     expect(big.sent.outputType).toBe("linkedin");
     expect(big.list?.total).toBe(300);
     const asString = { people: "a, b,, c ,d,e", outputType: "linkedin" };
     expect(listItemsOf(asString.people)).toEqual(["a", "b", "c", "d", "e"]);
-    expect(sampleListParams(fiber, asString).sent.people).toBe("a,b,c");
+    expect(sampleListParams(fiber, asString).sent.people).toBe("a");
   });
 
   it("CC9/CC10: planned rows are the whole list, at most the 5000 delivered-rows cap, at least 1", () => {
@@ -112,11 +114,11 @@ describe("MP1: the planning sample of a 300-person list sends 3 and keeps 300", 
     const out = await w.tregCall.handler({ endpoint_id: FIBER, params: listParams(300), why: "sample the list" });
     expect(out.ok).toBe(true);
     expect(w.call.mock.calls.filter((c) => c[0].endpointId === FIBER)).toHaveLength(1); // O-GH-LIST: one trigger send; the free poll is not a send of the list
-    expect(w.call.mock.calls[0][0].params?.people).toEqual(people(3));
+    expect(w.call.mock.calls[0][0].params?.people).toEqual(people(1)); // D-0688: the fiber sample sends 1
     const callId = String(out.call_id);
     expect(w.state.listTotals?.get(callId)).toEqual({ param: "people", total: 300, endpoint_id: FIBER, file: `lists/${callId}.json` });
     expect(JSON.parse((await w.store.getFile(w.mission.id, `lists/${callId}.json`))!)).toEqual(people(300));
-    expect(w.state.callParams.get(callId)?.people).toEqual(people(3));
+    expect(w.state.callParams.get(callId)?.people).toEqual(people(1)); // D-0688
     expect(String(out.list_note)).toContain("300");
   });
 
@@ -127,10 +129,10 @@ describe("MP1: the planning sample of a 300-person list sends 3 and keeps 300", 
     expect(w.state.listTotals).toBeUndefined();
   });
 
-  it("CC1 (tool): a planning list of 3 or fewer is sent whole and keeps no list file", async () => {
+  it("CC1 (tool): a planning list of S (fiber: 1, D-0688) or fewer is sent whole and keeps no list file", async () => {
     const w = world();
-    const out = await w.tregCall.handler({ endpoint_id: FIBER, params: listParams(2), why: "small" });
-    expect(w.call.mock.calls[0][0].params?.people).toEqual(people(2));
+    const out = await w.tregCall.handler({ endpoint_id: FIBER, params: listParams(1), why: "small" });
+    expect(w.call.mock.calls[0][0].params?.people).toEqual(people(1));
     expect(w.state.listTotals).toBeUndefined();
     expect(out).not.toHaveProperty("list_note");
   });
@@ -286,7 +288,7 @@ describe("O-NOPLAN-PR2-FIX1 (HoCR G2 r1 P2-1, P2-2, P2-4, P2-5)", () => {
     const handler = (n: string) => tools.find((t) => t.name === n)!.handler;
     const sampled = await handler("treg_call")({ endpoint_id: FIBER, params: listParams(30), why: "sample the list" });
     expect(sampled.ok).toBe(true);
-    expect(h.call.mock.calls[0][0].params?.people).toEqual(people(3));
+    expect(h.call.mock.calls[0][0].params?.people).toEqual(people(1)); // D-0688: the fiber sample sends 1
     const callId = String(sampled.call_id);
     // O-GH-LIST: a finished job's file is its rows array (the job result path output.data), not {data}
     const mapped: any = await handler("run_code")({ code: `return inputs.${callId}.map(r => ({ id: r.github, linkedin: r.linkedin, email: r.github + "@example.com" }))`, files: [callId] });
@@ -304,9 +306,9 @@ describe("O-NOPLAN-PR2-FIX1 (HoCR G2 r1 P2-1, P2-2, P2-4, P2-5)", () => {
     const store = createMemoryStore();
     const probe = plannerProbeOf({ catalog, store, mission: { id: "msn_probe" } as never, gateway: { tregCall } as never }, () => undefined);
     await probe(FIBER, listParams(300));
-    expect(tregCall.mock.calls[0][0].params.people).toEqual(people(3));
-    await probe(FIBER, listParams(2));
-    expect(tregCall.mock.calls[1][0].params.people).toEqual(people(2));
+    expect(tregCall.mock.calls[0][0].params.people).toEqual(people(1)); // D-0688: the fiber sample sends 1
+    await probe(FIBER, listParams(1)); // D-0688: the fiber's short list is 1 (S = 1)
+    expect(tregCall.mock.calls[1][0].params.people).toEqual(people(1));
     const other = { query: "x", limit: 20 };
     await probe("anyapi.x.search.posts", other);
     expect(tregCall.mock.calls[2][0].params).toEqual(other);
