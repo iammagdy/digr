@@ -1,0 +1,248 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { estimateCallUsd } from "../agent/src/gateway";
+import { planNeedsRequote } from "../src/lib/agentMission/catalogPriceGuard";
+import { priceMissionByCode } from "../src/lib/agentMission/price";
+import { expectedCost } from "../src/lib/agentMission/sourceRanking";
+import { unitCost } from "../src/lib/modelPlanner/pricing";
+import { DEFAULT_PRICING_BASIS, unitPricePointsFromCost } from "../src/lib/recordPricing";
+import { callMoney } from "../src/lib/server/callBudget";
+import { tregCallBoundUsd } from "../src/lib/server/spendGate/bounds";
+import { billRequestCapUsd } from "../src/lib/treg/billRows";
+import { CATALOG_PRICE_REV, holdUsdOf, loadTregCatalog, loadTregPriceBaseline, PINNED_PRICE_IDS, type CatalogEndpoint, type TregCatalog } from "../src/lib/treg/catalog";
+import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
+import { validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
+import { cappedCallOf } from "../src/lib/treg/requestCap";
+
+/**
+ * OPS-TREG-price-rev12 (Tier A, revision 12; D-0719/D-0722/D-0723; D-0648 provider price update). Source of every TREG number below: ProvAn run_20261221_1300 treg_diff_summary.json (TREG's public docs, seen 2026-12-21)
+ * and run_20261220_1500 for the SpyFu row maximum; no TREG call was made (0 USD). Ids are named here only as test pins of the data.
+ *
+ * The cap rule (HoCR Gate 1 r1, P2-1/P2-2): the invariant for every id below is TREG's minimum accepted ceiling <= the header the gateway sends <= the customer charge of one call (10 x usd).
+ *  - I1 (price rises only): the catalog usd is TREG's new price. The two hold-only ids (a transcript, a keyword list) keep their price and are protected by I2 and I3.
+ *  - I2: the customer charge covers min(TREG's worst charge, the header): a dearer source is refused for free by the header, so it is never billed.
+ *  - I3: the header is not below what TREG refuses below.
+ */
+// [id, was (rev 11 price), new usd, TREG's minimum accepted ceiling, TREG's worst charge (null = its new price)]
+type Row = readonly [string, number, number, number, number | null];
+const RISES: ReadonlyArray<Row> = [
+  ["anyapi.instagram.hashtag_top_posts", 0.0015, 0.00187, 0.00187, null],
+  ["anyapi.instagram.search.reels", 0.0015, 0.00186, 0.00186, null],
+  ["anyapi.instagram.search_locations", 0.0011, 0.0024, 0.0024, null],
+  ["anyapi.instagram.stories_thin", 0.0015, 0.00183, 0.00183, null],
+  ["anyapi.linkedin.article", 0.00569, 0.00616, 0.00616, null],
+  ["anyapi.linkedin.email.work.find", 0.011, 0.012, 0.012, null],
+  ["anyapi.linkedin.search.jobs.full", 0.0286, 0.0312, 0.0312, null],
+  ["anyapi.reddit.trending_posts", 0.0002, 0.0003, 0.0003, null],
+  ["anyapi.tiktok.ad_transparency_search", 0.0005, 0.0008, 0.0008, null],
+  ["anyapi.tiktok_shop.creator", 0.0055, 0.006, 0.006, null],
+  ["anyapi.twitter.community", 0.0001, 0.00012, 0.00012, 0.0032],
+  ["anyapi.twitter.community_tweets", 0.00045, 0.00049, 0.00049, null],
+  ["anyapi.youtube.channel_contact", 0.0718, 0.11, 0.11, 0.452],
+];
+// hold-only ids: the price is kept, `hold_usd` is added. [id, usd, hold, TREG minimum ceiling, TREG worst]
+const HOLDS: ReadonlyArray<Row> = [
+  ["anyapi.tiktok.video_transcript_full", 0.0176, 0.095, 0.095, 0.0995],
+  ["dataforseo.x.dataforseo-labs-google-keywords-for-app-live", 0.0132, 0.132, 0.024, 0.132],
+];
+const SPYFU = ["spyfu.google.domain.competitors", "spyfu.google.domain.ppc_competitors"] as const;
+const CHANGED = [...RISES.map((r) => r[0]), ...HOLDS.map((r) => r[0]), ...SPYFU].sort();
+const ROUTED: ReadonlyArray<[string, number]> = [
+  ["treg.instagram.search.reels", 0.01476],
+  ["treg.instagram.post.comments", 0.01476],
+  ["treg.tiktok.search.videos", 0.01476],
+  ["treg.facebook.user.profile", 0.015],
+  ["treg.x.search.posts", 0.01476],
+];
+
+type Entry = { id: string; was: { unit: string; usd: number }; now: { unit: string; usd: number; hold_usd?: number; bill?: { request_cap_x?: number; rows?: { path: string; default: number; max: number; send?: boolean } } }; since: string; sinceRev?: number };
+const catalog = loadTregCatalog();
+const baseline = loadTregPriceBaseline();
+const usdPerPoint = DEFAULT_PRICING_BASIS.creditValueEgp / DEFAULT_PRICING_BASIS.usdToEgp;
+const RAW = readFileSync("data/treg/price_sync.json", "utf8");
+const SYNC = JSON.parse(RAW) as { revision: number; entries: Entry[] };
+const entryOf = (id: string) => SYNC.entries.find((e) => e.id === id)!;
+const ep = (id: string, c: TregCatalog = catalog): CatalogEndpoint => c.byId.get(id)!;
+const plan = (endpoint: string, pricedUnder: number) => ({ stages: [{ endpoint_id: endpoint }], price: { rule: 2, unitPricePoints: 1, reservePoints: 1, deliveredRows: 1, pricedUnder } }) as never;
+/** The money of ONE request exactly as the gateway builds it (agent/src/gateway.ts: minBound, declared cap, hold), with plenty of money left. */
+const header = (id: string, params: Record<string, unknown> = {}): number => {
+  const e = ep(id);
+  const estimate = estimateCallUsd(e, params, catalog);
+  const hold = holdUsdOf(e);
+  const cap = billRequestCapUsd(e, estimate);
+  const minBound = Math.max(tregCallBoundUsd(estimate), hold);
+  return callMoney(10, estimate, 1, { ...(cap !== null ? { perRequestCapUsd: Math.max(cap, minBound) } : {}), ...(hold > 0 ? { holdUsd: hold } : {}) })!.perRequestUsd;
+};
+/** What the customer pays for one call of the id, on the real pricing path (points -> USD at the 10 x markup). */
+const callCharge = (id: string) => {
+  const ec = expectedCost(ep(id), catalog, undefined);
+  const rows = Math.max(1, Math.round(ec.rowsPerCall));
+  return priceMissionByCode([{ rows, costPerRowUsd: ec.usdPerItem as number, deliver: true }]).unitPricePoints * rows * usdPerPoint;
+};
+
+describe("OPS-TREG-price-rev12: the data", () => {
+  it("revision 12 in the file and the pins; 846 entries, sorted and unique, and the validator accepts the file", () => {
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([12, 12]);
+    expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
+    expect(SYNC.entries).toHaveLength(846);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(846);
+    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12, e.id).toBe(true);
+  });
+  it("exactly 17 entries carry sinceRev 12: 13 price rises, 2 holds, 2 SpyFu row maxima", () => {
+    const r12 = SYNC.entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
+    expect(r12).toEqual(CHANGED);
+    expect(r12).toHaveLength(17);
+  });
+  it("every other entry is main's, byte for byte: a pinned digest of the 829 entries outside the 17 (T3)", () => {
+    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id));
+    expect(rest).toHaveLength(829);
+    expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("4b2a30e29df9ee95c38a504f5694b6e52b4459d74fd27e239a33833ea76bf726");
+  });
+});
+
+describe("T1 the 13 price rises: TREG's new price, header and customer charge (I1, I2, I3)", () => {
+  it.each(RISES)("%s: snapshot holds the old price, the loaded catalog the new one; the entry keeps cap 1.2 and says why", (id, was, now) => {
+    expect(ep(id, baseline).cost).toMatchObject({ unit: "call", usd: was });
+    expect(ep(id).cost).toMatchObject({ unit: "call", usd: now });
+    expect(ep(id).cost?.hold_usd).toBeUndefined();
+    expect(estimateCallUsd(ep(id), {}, catalog)).toBe(now);
+    expect(entryOf(id)).toMatchObject({ was: { unit: "call", usd: was }, now: { unit: "call", usd: now, bill: { request_cap_x: 1.2 } }, since: "2026-12-21", sinceRev: 12 });
+    expect(Object.keys(entryOf(id).now).sort()).toEqual(["bill", "unit", "usd"]);
+    expect(now).toBeGreaterThan(was);
+  });
+  it.each(RISES)("%s: points = usd x 5500; I3 header >= TREG's minimum ceiling; I2 customer charge >= min(TREG worst, header)", (id, _was, now, minCeiling, worst) => {
+    expect(unitPricePointsFromCost(now)).toBeCloseTo(now * 5500, 6);
+    const h = header(id);
+    expect(h).toBeGreaterThanOrEqual(minCeiling);
+    expect(callCharge(id)).toBeGreaterThanOrEqual(Math.min(worst ?? now, h) - 1e-12);
+    expect(callCharge(id)).toBeGreaterThanOrEqual(now - 1e-12); // I1
+  });
+  it("the four cheap ids sit on the gateway's 0.001 floor, not on 1.2 x usd (HoCR P2-3): the real header is the larger one", () => {
+    for (const id of ["anyapi.reddit.trending_posts", "anyapi.tiktok.ad_transparency_search", "anyapi.twitter.community", "anyapi.twitter.community_tweets"]) {
+      expect(header(id), id).toBe(0.001);
+      expect(billRequestCapUsd(ep(id), estimateCallUsd(ep(id), {}, catalog)), id).toBeLessThan(0.001);
+    }
+  });
+  it("the biggest rise, instagram.search_locations: 0.0011 -> 0.0024 (+118%), 6.05 -> 13.2 points, header 0.00288", () => {
+    expect(unitPricePointsFromCost(0.0011)).toBeCloseTo(6.05, 9);
+    expect(unitPricePointsFromCost(0.0024)).toBeCloseTo(13.2, 9);
+    expect(header("anyapi.instagram.search_locations")).toBe(0.00288);
+  });
+  it("only linkedin.email.work.find moves a pinned company-world quote (+1.7%, D-0722 ruling 2); its customer charge covers the new cost", () => {
+    expect(unitPricePointsFromCost(0.012) / unitPricePointsFromCost(0.011)).toBeCloseTo(12 / 11, 9);
+    expect(callCharge("anyapi.linkedin.email.work.find")).toBeGreaterThanOrEqual(0.012);
+  });
+});
+
+describe("T2 the cap is part of the proof (mutant: cap 1.2 -> 1.0 must fail here, HoCR P2-4)", () => {
+  it.each(RISES)("%s: request_cap_x is 1.2 and the declared cap is 1.2 x the new price (rounded up to the micro-dollar)", (id, _was, now) => {
+    expect(ep(id).cost?.bill?.request_cap_x).toBe(1.2);
+    expect(billRequestCapUsd(ep(id), now)).toBe(Math.ceil(now * 1.2 * 1e6 - 1e-6) / 1e6);
+  });
+});
+
+describe("T5 the two hold-only ids: the price is kept, the hold covers TREG's worst call", () => {
+  it.each(HOLDS)("%s: usd %f unchanged, hold_usd %f, header >= TREG's minimum ceiling and the hold, customer charge >= min(worst, header)", (id, usd, hold, minCeiling, worst) => {
+    expect(ep(id, baseline).cost).toMatchObject({ unit: "call", usd });
+    expect(ep(id).cost).toMatchObject({ unit: "call", usd, hold_usd: hold });
+    expect(hold).toBeGreaterThan(usd);
+    expect(hold).toBeLessThanOrEqual(1);
+    expect(holdUsdOf(ep(id))).toBe(hold);
+    expect(entryOf(id)).toMatchObject({ now: { unit: "call", usd, hold_usd: hold, bill: { request_cap_x: 1.2 } }, since: "2026-12-21", sinceRev: 12 });
+    expect(header(id)).toBeGreaterThanOrEqual(Math.max(minCeiling, hold));
+    expect(callCharge(id)).toBeGreaterThanOrEqual(Math.min(worst ?? usd, header(id)) - 1e-12);
+    expect(estimateCallUsd(ep(id), {}, catalog)).toBe(usd); // the quote does not move
+  });
+  it("the transcript: today's header 0.02112 is below AnyAPI's minimum 0.095, so every call was refused; now the header is 0.095 and the customer pays 0.176 (>= the worst real charge 0.0995)", () => {
+    expect(billRequestCapUsd(ep("anyapi.tiktok.video_transcript_full"), 0.0176)).toBe(0.02112);
+    expect(header("anyapi.tiktok.video_transcript_full")).toBe(0.095);
+    expect(unitPricePointsFromCost(0.0176) * usdPerPoint).toBeCloseTo(0.176, 9); // the pure markup of the price: 10 x
+    expect(unitPricePointsFromCost(0.0176) * usdPerPoint).toBeGreaterThanOrEqual(0.0995);
+    expect(callCharge("anyapi.tiktok.video_transcript_full")).toBeGreaterThanOrEqual(0.176); // the real pricing path adds to it, never less
+  });
+  it("keywords-for-app-live: the header carries the whole 1000-keyword worst case (0.132); the customer charge equals it at markup 10 (zero margin at limit 1000, never below)", () => {
+    expect(header("dataforseo.x.dataforseo-labs-google-keywords-for-app-live")).toBe(0.132);
+    expect(unitPricePointsFromCost(0.0132) * usdPerPoint).toBeCloseTo(0.132, 9); // the pure markup of the price: 10 x; D-0701: CTO re-reads the live markup before merge
+    expect(callCharge("dataforseo.x.dataforseo-labs-google-keywords-for-app-live")).toBeGreaterThanOrEqual(0.132);
+  });
+  it("a planning call may hold at most half of what is left: on a small budget the 0.095 hold is refused (availability only, nothing is spent)", () => {
+    expect(callMoney(0.1, 0.0176, 1, { maxShare: 0.5, holdUsd: 0.095 })).toBeNull();
+    expect(callMoney(0.3, 0.0176, 1, { maxShare: 0.5, holdUsd: 0.095 })?.perRequestUsd).toBeGreaterThanOrEqual(0.095);
+  });
+  it("R7 (residual, HoCR P2-7): the STAGE path (requestCap.ts) does not carry hold_usd, so its header stays 1.2 x usd; those two ids are still refused for free there, never under-charged", () => {
+    expect(cappedCallOf("anyapi.tiktok.video_transcript_full", {})?.capUsd).toBe(0.02112);
+    expect(cappedCallOf("dataforseo.x.dataforseo-labs-google-keywords-for-app-live", {})?.capUsd).toBe(0.01584);
+  });
+});
+
+describe("T6 SpyFu: the row maximum 1000 -> 550 only; estimate and header only go down; the price is untouched", () => {
+  it.each(SPYFU)("%s: rows max 550, price 0.0002 per row unchanged, sinceRev 12", (id) => {
+    expect(entryOf(id)).toMatchObject({ now: { unit: "row", usd: 0.0002, bill: { rows: { path: "pageSize", default: 10, max: 550, send: true }, request_cap_x: 1.2 }, quote_floor: true }, since: "2026-12-21", sinceRev: 12 });
+    expect(ep(id).cost).toMatchObject({ unit: "row", usd: 0.0002 });
+    expect(ep(id, baseline).cost).toMatchObject({ unit: "row", usd: 0.0002 });
+  });
+  it.each(SPYFU)("%s: 10 rows is 0.002, 550 rows 0.11; a request for 551..1000 rows is sealed at 550 (estimate 0.11, header 0.132; it was 0.2 and 0.24 at 1000)", (id) => {
+    expect(estimateCallUsd(ep(id), {}, catalog)).toBeCloseTo(0.002, 9);
+    for (const pageSize of [550, 551, 1000]) {
+      expect(estimateCallUsd(ep(id), { pageSize }, catalog), `${pageSize}`).toBeCloseTo(0.11, 9);
+      expect(header(id, { pageSize }), `${pageSize}`).toBeCloseTo(0.132, 9);
+    }
+  });
+  it("no SpyFu price of 0.0005 exists in the file: that price waits for CTO's real-charge proof (out of this PR)", () => {
+    expect(SYNC.entries.filter((e) => e.id.startsWith("spyfu.") && e.now.usd === 0.0005)).toEqual([]);
+    expect(entryOf("spyfu.google.domain.competitors").now.usd).toBe(0.0002);
+  });
+});
+
+describe("T7 counter-cases: what TREG's diff touched but this PR must leave alone", () => {
+  it("the DataForSEO trio keeps unit call, price and cap 1.2; no hold except the keywords one (a per-result model needs a validator change: out of scope)", () => {
+    for (const [id, usd] of [["dataforseo.x.backlinks-bulk-pages-summary-live", 0.024072], ["dataforseo.x.business-data-trustpilot-reviews-task-post", 0.0015]] as const) {
+      expect(ep(id).cost).toMatchObject({ unit: "call", usd, bill: { request_cap_x: 1.2 } });
+      expect(holdUsdOf(ep(id))).toBe(0);
+      expect(entryOf(id).sinceRev).toBeUndefined();
+    }
+    expect(ep("dataforseo.x.dataforseo-labs-google-keywords-for-app-live").cost?.unit).toBe("call");
+  });
+  it("backlinks and trustpilot: the worst real charge a request can reach stays below what the customer pays", () => {
+    expect(header("dataforseo.x.backlinks-bulk-pages-summary-live")).toBeLessThan(callCharge("dataforseo.x.backlinks-bulk-pages-summary-live"));
+    expect(header("dataforseo.x.business-data-trustpilot-reviews-task-post")).toBeLessThan(callCharge("dataforseo.x.business-data-trustpilot-reviews-task-post"));
+  });
+  it("apify.linkedin.search.jobs: TREG's price and call fee are unchanged (only the note moved): the entry is main's", () => {
+    expect(ep("apify.linkedin.search.jobs").cost).toMatchObject({ unit: "result", usd: 0.001, bill: { call_fee_usd: 0.001 } });
+    expect(entryOf("apify.linkedin.search.jobs").sinceRev).not.toBe(12);
+  });
+  it("the five note-only ids and the five untouched neighbours keep their price", () => {
+    for (const id of ["anyapi.facebook.page_contact", "anyapi.google.search_100", "treg.companies.search", "treg.companies.similar", "treg.people.search", "anyapi.facebook.ad_details", "anyapi.tiktok.audience_demographics"]) {
+      const e = ep(id);
+      expect(e, id).toBeDefined();
+      expect(e.cost?.usd, id).toBe(ep(id, baseline).cost?.usd);
+      expect(SYNC.entries.find((x) => x.id === id)?.sinceRev, id).not.toBe(12);
+    }
+  });
+});
+
+describe("T8 routed ids: TREG's drops (and the reels rise) move no customer price", () => {
+  it.each(ROUTED)("%s: priced at its worst sibling %f before and after (routed_worst_sibling), never an entry of its own", (id, usd) => {
+    expect(ep(id).kind).toBe("routed");
+    expect(unitCost(ep(id), catalog)).toMatchObject({ usd, unit: "call", basis: "routed_worst_sibling" });
+    expect(unitCost(ep(id, baseline), baseline)).toMatchObject({ usd, unit: "call", basis: "routed_worst_sibling" });
+    expect(SYNC.entries.some((e) => e.id === id)).toBe(false);
+  });
+  it("a price-sync entry for a routed id still fails loudly (ineligible endpoint), so the drops cannot be written by mistake", () => {
+    const copy = structuredClone(SYNC);
+    copy.entries.push({ id: "treg.x.search.posts", was: { unit: "call", usd: 0.00075 }, now: { unit: "call", usd: 0.00065 }, since: "2026-12-21", sinceRev: 12 });
+    copy.entries.sort((a, b) => (a.id < b.id ? -1 : 1));
+    expect(() => validatePriceSyncFile(copy, baseline, PINNED_PRICE_IDS)).toThrow(/ineligible endpoint/);
+  });
+});
+
+describe("T4 cards: an unapproved card priced before revision 12 on a changed id is re-quoted; others are not", () => {
+  it.each(CHANGED)("%s: a revision-11 card is re-quoted (0 money calls), a revision-12 card is not", (id) => {
+    expect(planNeedsRequote(plan(id, 11), catalog)).toBe(true);
+    expect(planNeedsRequote(plan(id, 12), catalog)).toBe(false);
+  });
+  it("a card that reads only untouched ids (a DFS id without a hold, a routed id, the apify id) is not re-quoted", () => {
+    for (const id of ["dataforseo.x.backlinks-bulk-pages-summary-live", "treg.x.search.posts", "apify.linkedin.search.jobs", "anyapi.facebook.page_contact"]) expect(planNeedsRequote(plan(id, 11), catalog), id).toBe(false);
+  });
+});

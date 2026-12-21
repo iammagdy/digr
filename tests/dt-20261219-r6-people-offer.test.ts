@@ -21,6 +21,7 @@ import { approveForCustomer, loadCustomerMission, smallerVersionForCustomer } fr
 import { fakeMoneyClient, withAtomicMissionApproval } from "./helpers/agentMoney";
 import { createMemoryDb } from "./helpers/memoryDb";
 
+// OPS-TREG-price-rev12 CHANGED (revision 12): the golden moves by the stamp pricedUnder 11 -> 12 only (19 places); every number in it is byte-identical to the revision-11 golden.
 const GOLDEN = join(__dirname, "fixtures", "dt-20261219-r6-people-offer.golden.json");
 
 // ---- fixtures: a company list and two people per company (the live Case B shape), priced by the planner's own code ----
