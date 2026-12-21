@@ -369,7 +369,7 @@ describe("P03: mounted registration journey & session-aware public links", () =>
     let capturedSignal: AbortSignal | undefined;
     let resolveLate!: (r: Response) => void;
     h.fetchHandler = (_url, init) => {
-      capturedSignal = init?.signal;
+      capturedSignal = init?.signal ?? undefined;
       return new Promise<Response>((resolve) => {
         resolveLate = resolve;
       });
@@ -397,7 +397,7 @@ describe("P03: mounted registration journey & session-aware public links", () =>
     let firstSignal: AbortSignal | undefined;
     let resolveFirst!: (r: Response) => void;
     h.fetchHandler = (_url, init) => {
-      firstSignal = init?.signal;
+      firstSignal = init?.signal ?? undefined;
       return new Promise<Response>((resolve) => {
         resolveFirst = resolve;
       });
@@ -490,7 +490,7 @@ describe("P03: mounted registration journey & session-aware public links", () =>
       resolve: resolveSession,
     };
 
-    const shell = mount(createElement(AppShell, { allowGuest: true }, createElement("div", null, "content")));
+    const shell = mount(createElement(AppShell, { allowGuest: true, children: createElement("div", null, "content") }));
     await flush();
 
     const findBtn = (label: string) =>
@@ -612,7 +612,7 @@ describe("P03: mounted registration journey & session-aware public links", () =>
         "div",
         null,
         ...PLATFORM_REQUEST_GROUPS.map((g) =>
-          createElement(ServiceRequestLink, { key: g.id, templateId: g.templateId, className: "btn" }, "ابدأ طلبًا"),
+          createElement(ServiceRequestLink, { key: g.id, templateId: g.templateId, className: "btn", children: "ابدأ طلبًا" }),
         ),
       ),
     );
