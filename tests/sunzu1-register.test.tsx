@@ -3,20 +3,26 @@ import { createElement, act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({
-  push: vi.fn(),
-  replace: vi.fn(),
-  pathname: "/register",
+const h = vi.hoisted(() => {
+  const push = vi.fn();
+  const replace = vi.fn();
+  const router = { push, replace, prefetch: vi.fn(), back: vi.fn() };
+  return {
+    push,
+    replace,
+    router,
+    pathname: "/register",
   searchParams: new URLSearchParams(),
   sessionUser: null as null | Record<string, unknown>,
   sessionDeferred: null as null | { promise: Promise<{ data: { session: { user: Record<string, unknown> } | null } }>; resolve: (v: { data: { session: { user: Record<string, unknown> } | null } }) => void },
   authListeners: new Set<(event: string, session: { user: Record<string, unknown> } | null) => void>(),
   fetchCalls: [] as Array<{ url: string; method: string; signal?: AbortSignal }>,
   fetchHandler: null as null | ((url: string, init?: RequestInit) => Promise<Response>),
-}));
+};
+});
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: h.push, replace: h.replace, prefetch: vi.fn(), back: vi.fn() }),
+  useRouter: () => h.router,
   usePathname: () => h.pathname,
   useSearchParams: () => h.searchParams,
 }));
