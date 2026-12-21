@@ -160,7 +160,10 @@ describe("P5: the unit label of the 6 rows is the format the page shows", () => 
     const view = getSellableCatalogView(live());
     const item = view.groups.flatMap((g) => g.items).find((i) => i.id === row!.service.slug);
     expect(item, `view item of ${row!.service.slug}`).toBeDefined();
-    expect(item!.pricingUnitLabelAr).toBe(`${formatAr(r.unit)} نقطة`);
+    // DT-20261221-sunzu-ux: + «(≈ … جنيه)» at the default credit value, pinned as literals per unit (display only)
+    const egpOfUnit: Record<number, string> = { 0.275: "٠٫٠٣", 1.034: "٠٫١", 3.4485: "٠٫٣٤", 5: "٠٫٥" };
+    expect(egpOfUnit[r.unit], `${r.unit} pinned EGP`).toBeDefined();
+    expect(item!.pricingUnitLabelAr).toBe(`${formatAr(r.unit)} نقطة (≈\u00A0${egpOfUnit[r.unit]}\u00A0جنيه)`);
   });
 });
 

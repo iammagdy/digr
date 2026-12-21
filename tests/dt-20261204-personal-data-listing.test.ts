@@ -179,7 +179,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     NEW_SERVICES.forEach((k) => {
       expect(cardText, k).toContain(k.split("|")[1]);
       expect(cardText, k).toContain(EXPLANATIONS[k]);
-      expect(cardText, `${k}: price line`).toContain(pagePriceLineAr(byKey.get(k)!.pagePrice!));
+      expect(cardText, `${k}: price line`).toContain(pagePriceLineAr(byKey.get(k)!.pagePrice!).replace(/\s+/g, " ")); // textOf folds every \s (also the U+00A0 inside «(≈ … جنيه)», O-SUNZU2-FIX1): compare like with like
     });
     for (const html of [cards, renderToStaticMarkup(createElement(ServicesCatalogPage))]) {
       expect(textOf(html)).not.toMatch(/[A-Za-z]/);
