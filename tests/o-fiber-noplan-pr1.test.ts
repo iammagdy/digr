@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createFakeDriver } from "../agent/src/fakeDriver";
 import { createMemoryStore, newMission } from "../agent/src/memoryStore";
 import { NO_CALLS_NUDGE, PLANNING_NUDGE } from "../agent/src/nudge";
-import { buildOfferPartialTool, PARTIAL_NOTE_AR, PARTIAL_QUESTION_AR } from "../agent/src/partialOffer";
+import { buildOfferPartialTool, buildPartialOffer, PARTIAL_NOTE_AR, PARTIAL_QUESTION_AR } from "../agent/src/partialOffer";
 import { readPlanningState } from "../agent/src/planningState";
 import { runPlanning, type RunnerDeps } from "../agent/src/runMission";
 import { newRunState } from "../agent/src/tools";
@@ -13,6 +13,7 @@ import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { classifyNoCardEnd, NO_PLAN_SILENT_AR, noCardSentenceAr } from "../src/lib/agentMission/refusal";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 import { toArabicDigits } from "../src/lib/arabicDigits";
+import { MISSION_PRICING_SETTING_KEY } from "../src/lib/missionPricing";
 import { toolDescribeEndpoint } from "../src/lib/modelPlanner/tools";
 import { unitCost } from "../src/lib/modelPlanner/pricing";
 import { loadTregCatalog, platformNameArOf } from "../src/lib/treg/catalog";
@@ -154,6 +155,58 @@ describe("O-FIBER-NOPLAN PR-1: MP3 & MP3b partial offer and describe nextSteps",
       vi.doUnmock("../src/lib/agentMission/price");
       vi.resetModules();
     }
+  });
+
+  // O-NOPLAN-P2 (HoCR G2 r3 P2-1): the offer is priced with the run's pricing settings, as the card is (plan.ts `settings: lookup.pricingSettings`); HoCR probe G2-r3-files/offer-vs-card.out: markup 15, count 10 -> 8,358 / 8,547
+  const MARKUP_15 = { markup: 15, minChargePoints: 0 };
+  it("MP3e: buildPartialOffer at markup 15, count 10 equals the card's max_charge_points at markup 15 (8,358 / 8,547), not the default-settings prices", () => {
+    const catalog = loadTregCatalog();
+    const ep = catalog.byId.get(FIBER_TRIGGER)!;
+    const routeUsd = unitCost(ep, catalog)!.usd;
+    const one = priceMissionByCode([{ rows: 10, costPerRowUsd: routeUsd, deliver: true }], { settings: MARKUP_15 });
+    const two = priceMissionByCode([
+      { rows: 10, costPerRowUsd: routeUsd, deliver: true, stageKey: "part" },
+      { rows: 10, costPerRowUsd: 0.001, deliver: false, stageKey: "email", parentKey: "part" },
+    ], { settings: MARKUP_15 });
+    expect([Math.ceil(one.maxChargePoints), Math.ceil(two.maxChargePoints)]).toEqual([8358, 8547]);
+    const offer = buildPartialOffer(ep, catalog, NOT_ADMIN, 10, MARKUP_15)!;
+    expect(offer).not.toBeNull();
+    expect([offer.x, offer.y]).toEqual([8358, 8547]);
+    expect(offer.options[0]).toContain(`(${toArabicDigits(8358)} نقطة)`);
+    expect(offer.options[1]).toContain(`(حتى ${toArabicDigits(8547)} نقطة)`);
+    // no settings = the defaults (markup 10): today's numbers stay
+    const dflt = buildPartialOffer(ep, catalog, NOT_ADMIN, 10)!;
+    expect([dflt.x, dflt.y]).toEqual([5572, 5698]);
+  });
+
+  it("MP3f: a run whose stored mission_pricing markup is 15 shows the markup-15 offer (8,358 / 8,547): the tool gets the run's settings", async () => {
+    const catalog = loadTregCatalog();
+    const store = createMemoryStore();
+    store.settings[MISSION_PRICING_SETTING_KEY] = { markup: 15, min_charge_points: 0 };
+    const missionId = "msn_mp3f";
+    const req = "عايز ١٠ أشخاص من جيت هاب مع بريد العمل";
+    store.missions.set(missionId, newMission({ id: missionId, user_id: USER_ID, request_text: req, status: "planning" }));
+    await seedCountConfirmation(store, missionId, req, { companies: 10 });
+    const rec = fakeRecorder();
+    const driver = createFakeDriver([
+      { tool: "describe_endpoint", args: { id: FIBER_TRIGGER } },
+      { tool: "offer_partial", args: { endpoint_id: FIBER_TRIGGER, count: 10 } },
+    ]);
+    const deps: RunnerDeps = {
+      store, client: fakeMoneyClient().client, catalog, driver, recorder: rec.recorder, commit: rec.commit,
+      call: vi.fn(async () => tregResult({}, 0)) as any,
+      models: { planning: "claude-haiku-5-5", execution: "claude-haiku-5-5" },
+      resolveAccess: async () => NOT_ADMIN,
+    };
+    deps.plannerModel = async () => ({ input: { decision: "plan", understanding_ar: "جمع بيانات الأشخاص.", steps: [{ key: "people", platform: "people", capability: "people.search", parent: null }] }, costUsd: 0 });
+    await runPlanning(deps, store.missions.get(missionId)!);
+    expect(driver.results[1].result).toMatchObject({ ok: true });
+    const m = store.missions.get(missionId)!;
+    expect(m.status).toBe("needs_input");
+    expect((m.plan_public as any)?.question_options).toEqual([
+      `روابط صفحات لينكد إن فقط (${toArabicDigits(8358)} نقطة)`,
+      `روابط صفحات لينكد إن + بريد العمل (حتى ${toArabicDigits(8547)} نقطة)`,
+    ]);
   });
 
   it("MP3b: toolDescribeEndpoint of fiber trigger exposes nextSteps with gives_work_email: true and only allowed endpoints (no personal email)", () => {

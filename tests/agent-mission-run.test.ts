@@ -95,8 +95,13 @@ describe("PLANNING with a fake model transcript", () => {
     await runPlanning(t.deps(driver), t.store.missions.get("msn_p2")!);
     // INTENDED change (STEPS-PR1 Step 2, MP5): the run ends silently with no sent call, so it gets its ONE NO_CALLS run, where the fake driver replays the script: the same three verdicts, twice
     expect(driver.results.map((r) => r.result.ok)).toEqual([false, false, true, false, false, true]);
-    // one clean line stored per run (the replayed run stores its own); the two rejected lines are never stored
-    expect(t.store.events.filter((e) => e.kind === "progress").map((e) => e.message_ar)).toEqual(["وجدت ١٠ منشورات", "وجدت ١٠ منشورات"]);
+    // O-NOPLAN-P2 (HoCR G2 r3 P2-2): the replayed second run repeating the first run's line is a fake-driver artefact, so it is not pinned. Pinned: only the clean line is stored, at most one per run, and the two rejected lines never
+    const stored = t.store.events.filter((e) => e.kind === "progress").map((e) => e.message_ar);
+    const runs = driver.results.filter((r) => r.tool === "report_progress" && r.result.ok).length;
+    expect(runs).toBe(2);
+    expect(stored.length).toBeGreaterThanOrEqual(1);
+    expect(stored.length).toBeLessThanOrEqual(runs);
+    expect(new Set(stored)).toEqual(new Set(["وجدت ١٠ منشورات"]));
   });
 
   it("a plan with an invented sample id is rejected with the exact issue and no plan is stored", async () => {

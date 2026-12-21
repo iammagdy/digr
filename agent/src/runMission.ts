@@ -1968,7 +1968,7 @@ export async function runPlanning(deps: RunnerDeps, mission: MissionRecord): Pro
   const toolsOf = (): ToolSpec[] => {
     const base: ToolSpec[] = checkpointOn ? buildTools(ctx).map((t) => ({ ...t, handler: async (a: Record<string, unknown>) => { const r = await t.handler(a); if (t.name === "report_progress" && typeof a.message_ar === "string") lastNote = a.message_ar; await writePlanningState(store, mission.id, snapshotOf(state, lastNote), deps.log); return r; } })) : buildTools(ctx);
     // O-FIBER-NOPLAN P3: the closed question of a source that gives only part of the request (the question and its options are built by code, never by the model)
-    const withOffer: ToolSpec[] = [...base, buildOfferPartialTool({ store, mission, state, catalog: deps.catalog, access })];
+    const withOffer: ToolSpec[] = [...base, buildOfferPartialTool({ store, mission, state, catalog: deps.catalog, access, pricingSettings })];
     // the refusal counter wraps every tool of the run (the checkpoint wrapper stays inside it)
     return withOffer.map((t) => ({ ...t, handler: async (a: Record<string, unknown>) => { const r = await t.handler(a); countToolRefusal(t.name, r); return r; } }));
   };
