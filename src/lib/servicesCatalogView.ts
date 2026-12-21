@@ -10,6 +10,8 @@ import { loadTregCatalog } from "./treg/catalog";
 import { toArabicDigits, formatAr } from "./arabicDigits";
 import { FINAL_PRICE_CLAUSE_AR, pointsPhraseAr } from "./pointsPhraseAr";
 import type { RowPagePrice } from "./servicePagePrice";
+import { DEFAULT_CREDIT_VALUE_EGP } from "./creditValue";
+import { egpApproxAr } from "./egpApproxAr";
 
 export type { CatalogPlatform, CatalogSector, CatalogService };
 
@@ -137,15 +139,17 @@ export function defaultColumnsForSector(sectorId: string): string[] {
   }
 }
 
-/** C0 (Designer-approved, COPY.md): the three page price lines. The numbers come from the row's replayed page price; nothing is computed here. */
+/** C0 (Designer-approved, COPY.md): the three page price lines. The points come from the row's replayed page price; the «(≈ … جنيه)» after each points figure is display only (egpApproxAr at DEFAULT_CREDIT_VALUE_EGP, DT-20261221-sunzu-ux). */
 export const PAGE_PRICE_OVER_CAP_AR = "أصغر طلب أكبر من حد الطلب الواحد";
-export function pagePriceLineAr(p: RowPagePrice): string {
+export function pagePriceLineAr(p: RowPagePrice, creditValueEgp: number = DEFAULT_CREDIT_VALUE_EGP): string {
   if (p.kind === "over_cap") return PAGE_PRICE_OVER_CAP_AR;
-  if (p.kind === "bound") return `أصغر طلب بحد أقصى ${pointsPhraseAr(p.n)}، ثم ${pointsPhraseAr(p.r)} للعنصر`;
-  return `أصغر طلب حوالي ${pointsPhraseAr(p.n)}، ثم حوالي ${pointsPhraseAr(p.r)} للعنصر، ${FINAL_PRICE_CLAUSE_AR}`;
+  const n = `${pointsPhraseAr(p.n)} ${egpApproxAr(p.n, creditValueEgp)}`.trimEnd();
+  const r = `${pointsPhraseAr(p.r)} ${egpApproxAr(p.r, creditValueEgp)}`.trimEnd();
+  if (p.kind === "bound") return `أصغر طلب بحد أقصى ${n}، ثم ${r} للعنصر`;
+  return `أصغر طلب حوالي ${n}، ثم حوالي ${r} للعنصر، ${FINAL_PRICE_CLAUSE_AR}`;
 }
 
-export function getSellableCatalogView(catalog: LiveServicesCatalog = getLiveServicesCatalog()): SellableCatalogViewData {
+export function getSellableCatalogView(catalog: LiveServicesCatalog = getLiveServicesCatalog(), creditValueEgp: number = DEFAULT_CREDIT_VALUE_EGP): SellableCatalogViewData {
   const groups: SellableCapabilityGroup[] = catalog.sectors.map((sector) => {
     const items: SellableCapabilityItem[] = sector.platforms.flatMap((platform) =>
       platform.services.map((service) => ({
@@ -156,10 +160,10 @@ export function getSellableCatalogView(catalog: LiveServicesCatalog = getLiveSer
         sampleQueryAr: `أريد ${service.nameAr}`,
         badgeAr: service.core ? "صناع القرار" : undefined,
         pricingUnitLabelAr: service.pagePrice
-          ? pagePriceLineAr(service.pagePrice)
+          ? pagePriceLineAr(service.pagePrice, creditValueEgp)
           : service.startingRequestPoints
-            ? `أصغر طلب بحد أقصى ${formatAr(service.startingRequestPoints)} نقطة`
-            : service.startingUnitPoints ? `${formatAr(service.startingUnitPoints)} نقطة` : undefined,
+            ? `أصغر طلب بحد أقصى ${formatAr(service.startingRequestPoints)} نقطة ${egpApproxAr(service.startingRequestPoints, creditValueEgp)}`.trimEnd()
+            : service.startingUnitPoints ? `${formatAr(service.startingUnitPoints)} نقطة ${egpApproxAr(service.startingUnitPoints, creditValueEgp)}`.trimEnd() : undefined,
         ...(service.pagePrice ? { pricingWide: true as const } : {}),
       })),
     );
