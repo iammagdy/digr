@@ -121,7 +121,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold one of the 48 revision-7 ids change `pagePrice` (was 86428dc4…); the control digest below stays f57aaf3d…
     // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 19 rows move `pagePrice` only, each holding a rev-10 id (checked row by row against main bb6f1e7a; was e6f925f8…); the control digest below stays f57aaf3d…
     // DT-20261220-E3-claims (D-0672): the people enrich row (930fe28) is renamed to «إثراء بيانات شخص» and its explanation is rewritten; every other row is byte-identical (proof: docs/diger-team/DT-20261220-E3-claims/proof/)
-    expect(sha(JSON.stringify(rows))).toBe("3f6cb15986afd83a16c2f71cad535de044a28829ce51b6cebe6d1fd380e93698");
+    // OPS-TREG-price-rev12 (revision 12): 3 rows move their page price only (linkedin job search 276 -> 295 points, reddit profile and account 73 -> 74, tiktok-shop products 111 -> 115), each holding a rev-12 rise (anyapi.linkedin.search.jobs.full, anyapi.reddit.trending_posts, anyapi.tiktok_shop.creator); checked row by row against main 0b384a75 (the 1002 rows dumped under main's price file give 3f6cb159… again, and differ from this state in those 3 rows only); was 3f6cb159…; the CONTROL digest below is unchanged
+    expect(sha(JSON.stringify(rows))).toBe("fa17c160e5eb13033da988b3bbf5b510d165dd840912300f1eef71dbeb08285f");
     const noPrice = servicesOf(live()).filter((x) => !REV10_NEW_ROWS.includes(x.key)).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
     expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("cc3cfc97774571e0ec0604f1caa439e408060fa8f3c1dd33f132b40c073e674f");
   });

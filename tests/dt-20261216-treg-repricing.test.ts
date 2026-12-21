@@ -33,7 +33,7 @@ const SYNC = JSON.parse(SYNC_BYTES.toString("utf8")) as PriceSyncFile;
 const REV6_SYNC = SYNC.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd && e.sinceRev === undefined);
 /** Addendum 5 (hold-header Gate 1 GREEN): TREG's published one-call hold; DT-20261216-treg-hold-header applies it to the endpoint cost (`cost.hold_usd`). */
 // DT-20261219-treg-undercharge-sweep: revision-10 holds are tested in tests/dt-20261219-treg-undercharge-sweep.test.ts
-const HOLDS = SYNC.entries.filter((e) => e.now?.hold_usd !== undefined && e.sinceRev !== 10);
+const HOLDS = SYNC.entries.filter((e) => e.now?.hold_usd !== undefined && e.sinceRev !== 10 && e.sinceRev !== 12); // OPS-TREG-price-rev12: the revision-12 holds (transcript 0.095, keywords-for-app 0.132) are checked in tests/ops-treg-price-rev12.test.ts
 // The file as origin/main bb6f1e7a shipped it (revision 9); the counts of revisions 2-9 are checked on it
 const REV9 = JSON.parse(readFileSync(REV9_SYNC_FILE, "utf8")) as PriceSyncFile;
 const REV6_DECLARED = DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6);
@@ -74,8 +74,8 @@ const card = (endpointId: string, rows: number, usd: number, pricedUnder: number
 
 describe("revision 6: the data", () => {
   it("the revision pins move together: CATALOG_PRICE_REV 6, price_sync.json revision 6 and its sha256, the corrections file revision 6", () => {
-    expect(CATALOG_PRICE_REV).toBe(11); // OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
-    expect(SYNC.revision).toBe(11); // OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8
+    expect(CATALOG_PRICE_REV).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
+    expect(SYNC.revision).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8
     expect(createHash("sha256").update(SYNC_BYTES).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).revision).toBe(6);
   });

@@ -47,9 +47,10 @@ describe("the standard request after the owner's decision (before #321's follow-
     // the numbers of this run: unit 100.58 points, the most that can be charged 1,509 points, the hold 1,736 (CHANGED in PR 1 part b: the company's own e-mail and HQ phone steps are in the price, five companies x 0.0108 USD; before: 80.73, 1,211, 1,393; before #322: 24.81, 373, 429)
     // CHANGED (DT-20261118-03 PR-2c, Megz D-0085): the person-phone chain may use finders up to 0.05 USD a call (the ones that find the person's own phone more often), so the price rises: max 2,603, hold 2,993 on these fakes (before: max 1,400-1,600, hold 1,600-1,850)
     expect(p.price.maxChargePoints).toBeGreaterThan(2500);
-    expect(p.price.maxChargePoints).toBeLessThan(2700);
+    // OPS-TREG-price-rev12 (D-0722 ruling 2): anyapi.linkedin.email.work.find 0.011 -> 0.012 (+1.7%) lifts this run to max 2,700 (unit 179.986717), hold 3,105; the ceilings moved 2,700 -> 2,800 and 3,100 -> 3,200, the floors stay
+    expect(p.price.maxChargePoints).toBeLessThan(2800);
     expect(p.price.reservePoints).toBeGreaterThan(2900);
-    expect(p.price.reservePoints).toBeLessThan(3100);
+    expect(p.price.reservePoints).toBeLessThan(3200);
   });
   it("it stays inside the job cap", () => {
     const p = priced();
@@ -85,6 +86,7 @@ describe("the standard request after the owner's decision (before #321's follow-
     for (const f of email.finders) expect(f.usd).toBeLessThanOrEqual(0.02);
     for (const f of phone.finders) expect(f.usd).toBeLessThanOrEqual(0.05);
     // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): blitzapi.people.email.find 0.000495 -> 0.001 a record; the other finders and the verifier are unchanged
-    expect(email.max_person_usd).toBeCloseTo(0.001 + 0.011 + 0.018 + 0.00178, 6);
+    // OPS-TREG-price-rev12 (revision 12, D-0722 ruling 2): anyapi.linkedin.email.work.find 0.011 -> 0.012
+    expect(email.max_person_usd).toBeCloseTo(0.001 + 0.012 + 0.018 + 0.00178, 6);
   });
 });

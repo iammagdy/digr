@@ -1,5 +1,5 @@
 {
-  "revision": 11,
+  "revision": 12,
   "entries": [
     {
       "id": "anyapi.facebook.ad_details",
@@ -729,12 +729,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0015,
+        "usd": 0.00187,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.instagram.highlight_detail",
@@ -894,12 +895,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0015,
+        "usd": 0.00186,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.instagram.search_locations",
@@ -909,12 +911,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0011,
+        "usd": 0.0024,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.instagram.search_profiles",
@@ -969,12 +972,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0015,
+        "usd": 0.00183,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.instagram.tagged_posts",
@@ -1119,12 +1123,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.00569,
+        "usd": 0.00616,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.linkedin.company",
@@ -1209,12 +1214,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.011,
+        "usd": 0.012,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.linkedin.post",
@@ -1329,12 +1335,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0286,
+        "usd": 0.0312,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.linkedin.search.posts",
@@ -1599,12 +1606,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0002,
+        "usd": 0.0003,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.reddit.user_comments",
@@ -1674,12 +1682,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0005,
+        "usd": 0.0008,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.tiktok.audience_demographics",
@@ -2052,9 +2061,11 @@
         "usd": 0.0176,
         "bill": {
           "request_cap_x": 1.2
-        }
+        },
+        "hold_usd": 0.095
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.tiktok_shop.categories",
@@ -2079,12 +2090,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0055,
+        "usd": 0.006,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.tiktok_shop.product",
@@ -2199,12 +2211,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0001,
+        "usd": 0.00012,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.twitter.community_tweets",
@@ -2214,12 +2227,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.00045,
+        "usd": 0.00049,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.twitter.followers",
@@ -2499,12 +2513,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0718,
+        "usd": 0.11,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "anyapi.youtube.channel_lives",
@@ -6409,9 +6424,11 @@
         "usd": 0.0132,
         "bill": {
           "request_cap_x": 1.2
-        }
+        },
+        "hold_usd": 0.132
       },
-      "since": "2026-12-19"
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-keywords-for-categories-live",
@@ -12641,15 +12658,15 @@
           "rows": {
             "path": "pageSize",
             "default": 10,
-            "max": 1000,
+            "max": 550,
             "send": true
           },
           "request_cap_x": 1.2
         },
         "quote_floor": true
       },
-      "since": "2026-12-19",
-      "sinceRev": 10
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "spyfu.google.domain.overview",
@@ -12703,15 +12720,15 @@
           "rows": {
             "path": "pageSize",
             "default": 10,
-            "max": 1000,
+            "max": 550,
             "send": true
           },
           "request_cap_x": 1.2
         },
         "quote_floor": true
       },
-      "since": "2026-12-19",
-      "sinceRev": 10
+      "since": "2026-12-21",
+      "sinceRev": 12
     },
     {
       "id": "sumble.job_functions.lookup",

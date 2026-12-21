@@ -115,12 +115,16 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect([...since.entries()].filter(([id, r]) => r === 7 && catalog.byId.get(id)?.kind === "routed")).toEqual([]);
     // DT-20261219-treg-undercharge-sweep (revision 10, D-0651): revision 10 is exactly the 113 price_sync entries with sinceRev 10 (the 622 cap-only entries carry no sinceRev, so no card is re-quoted for them)
     const sync10 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 10).map((e) => e.id);
-    expect(sync10).toHaveLength(113);
+    expect(sync10).toHaveLength(111); // OPS-TREG-price-rev12: 113 -> 111, the two SpyFu competitors rows (sinceRev 10) moved to sinceRev 12 with their 550-row maximum
     expect(directSince(10)).toEqual([...sync10].sort());
     // OPS-TREG-cloro-reprice (revision 11): revision 11 is exactly the 5 Cloro price_sync entries with sinceRev 11
     const sync11 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 11).map((e) => e.id);
     expect(sync11).toHaveLength(5);
     expect(directSince(11)).toEqual([...sync11].sort());
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11)).toBe(true); // OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    // OPS-TREG-price-rev12 (revision 12): exactly the 17 price_sync entries with sinceRev 12; no routed row moved with them (its dearest sibling is unchanged, tests/ops-treg-price-rev12.test.ts T8)
+    const sync12 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
+    expect(sync12).toHaveLength(17);
+    expect(directSince(12)).toEqual([...sync12].sort());
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12)).toBe(true); // OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

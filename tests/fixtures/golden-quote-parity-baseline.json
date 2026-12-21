@@ -3,7 +3,7 @@
   "recordedMissions": {
     "msn_c41586cf9d40986250d0": {
       "rule": 2,
-      "pricedUnder": 11,
+      "pricedUnder": 12,
       "totalCostUsd": 0.000025069767441860464,
       "providerCostUsd": 0.000025069767441860464,
       "modelCostUsd": 0.013000000000000001,
@@ -25,7 +25,7 @@
     },
     "msn_f91f7e220bbf60fd7c9c": {
       "rule": 2,
-      "pricedUnder": 11,
+      "pricedUnder": 12,
       "totalCostUsd": 0.0001531578947368421,
       "providerCostUsd": 0.0001531578947368421,
       "modelCostUsd": 0.013000000000000001,
@@ -82,8 +82,8 @@
   },
   "b2bSteps": {
     "email": {
-      "per_person_usd": 0.010704113372093024,
-      "max_person_usd": 0.031779999999999996
+      "per_person_usd": 0.01141826065891473,
+      "max_person_usd": 0.03278
     },
     "phone": {
       "per_person_usd": 0.02119402556818182,
@@ -92,16 +92,16 @@
   },
   "b2bPrice": {
     "rule": 2,
-    "pricedUnder": 11,
-    "totalCostUsd": 0.7037227788054967,
-    "providerCostUsd": 0.7037227788054967,
+    "pricedUnder": 12,
+    "totalCostUsd": 0.718005724541931,
+    "providerCostUsd": 0.718005724541931,
     "modelCostUsd": 0.026000000000000002,
     "deliveredRows": 30,
-    "costPerFinalRowUsd": 0.02432409262684989,
-    "ruleUnitPoints": 133.78251,
-    "unitPricePoints": 133.78251,
-    "reservePoints": 4616,
-    "maxChargePoints": 4014,
+    "costPerFinalRowUsd": 0.02480019081806437,
+    "ruleUnitPoints": 136.40105,
+    "unitPricePoints": 136.40105,
+    "reservePoints": 4706,
+    "maxChargePoints": 4093,
     "minChargePoints": 0,
     "minApplied": false,
     "settings": {
@@ -110,7 +110,7 @@
     },
     "overCap": false,
     "freeSourceUnitPoints": 5.5,
-    "reviewBudgetUsd": 1.4596363636363638
+    "reviewBudgetUsd": 1.4883636363636366
   },
   "listedUnitPoints": {
     "social-youtube-videos": 5,
@@ -126,7 +126,7 @@
   "listedMissions": {
     "fbComments": {
       "rule": 2,
-      "pricedUnder": 11,
+      "pricedUnder": 12,
       "totalCostUsd": 0.20133333333333334,
       "providerCostUsd": 0.20133333333333334,
       "modelCostUsd": 0.026000000000000002,
@@ -153,7 +153,7 @@
     },
     "yt5": {
       "rule": 2,
-      "pricedUnder": 11,
+      "pricedUnder": 12,
       "totalCostUsd": 0,
       "providerCostUsd": 0,
       "modelCostUsd": 0.013000000000000001,
@@ -179,7 +179,7 @@
     },
     "yt60": {
       "rule": 2,
-      "pricedUnder": 11,
+      "pricedUnder": 12,
       "totalCostUsd": 0,
       "providerCostUsd": 0,
       "modelCostUsd": 0.013000000000000001,

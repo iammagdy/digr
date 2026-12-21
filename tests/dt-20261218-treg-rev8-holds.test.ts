@@ -41,7 +41,7 @@ const people = (n: number) => Array.from({ length: n }, (_, i) => ({ first_name:
 
 describe("R1 the data: 3 entries at sinceRev 8, a bill only, unit and price unchanged", () => {
   it("revision 8 (9 since DT-20261219-diffbot-facet-cap), 116 entries; the 3 new ones carry TREG's published rows and nothing else moved", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([11, 11, 846]); // OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10, 841 entries (+ 113 rows of revision 10, + 622 cap-only rows); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
+    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([12, 12, 846]); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10, 841 entries (+ 113 rows of revision 10, + 622 cap-only rows); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
     expect(REV8.map((e) => e.id).sort()).toEqual(REV8_IDS);
     const baseline = loadTregPriceBaseline();
     for (const e of REV8) {
@@ -154,7 +154,7 @@ describe("R4 cards: an unapproved card priced before revision 8 on a changed id 
     const usd = unitCost(ep(id), catalog)!.usd;
     const old = plan(id, usd, 7);
     const again = repriceStoredPlan(old);
-    expect(again.pricedUnder).toBe(11); // OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
+    expect(again.pricedUnder).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
     expect([again.unitPricePoints, again.maxChargePoints, again.reservePoints]).toEqual([old.price.unitPricePoints, old.price.maxChargePoints, old.price.reservePoints]);
   });
   it("COUNTER: a revision-7 card on an id revision 8 did not touch is not re-quoted", () => {

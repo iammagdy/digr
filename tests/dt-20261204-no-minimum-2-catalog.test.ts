@@ -108,7 +108,8 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold a revision-7 endpoint move their page price (the smallest request pays TREG's whole sealed first call; was a41b1b78…); every changed row holds one of the 48 revision-7 ids (checked by cutting those ids out), and the CONTROL digest is unchanged
   // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 19 rows move their page price, each holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub, tinyfish; checked row by row against main bb6f1e7a); was 8efe4076…; the CONTROL digest is unchanged
   // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): one row moves its page price only, ea02e17 (bound 6 / 5.5 -> over the cap at this file's 600 cap; 787 / 715 at 25,000); was 14e1f9db…; row-by-row diff against main e7406ac3; the CONTROL digest is unchanged
-  const DIGEST_WITH_PAGE_PRICE = "76ea76a44ac208720a0fcf15a04f3e6ea68446a1683d67b74cae15fda798295a";
+  // OPS-TREG-price-rev12 (revision 12): 3 rows move their page price only (linkedin job search 276 -> 295 points, reddit profile and account 73 -> 74, tiktok-shop products 111 -> 115), each holding a rev-12 rise (anyapi.linkedin.search.jobs.full, anyapi.reddit.trending_posts, anyapi.tiktok_shop.creator); row-by-row diff against main 0b384a75 in docs/diger-team/OPS-TREG-price-rev12.md; the CONTROL digest is unchanged; was 76ea76a4…
+  const DIGEST_WITH_PAGE_PRICE = "3d6d2b6ccc51c71fe1a37210e6e662ff12a73f481102ed60a96058773abb257b";
   it("digest of the non-listed rows", () => {
     const control: string[] = [];
     const priced: string[] = [];
