@@ -72,7 +72,7 @@ import { defaultJobProviderCeilingUsd } from "../../../../lib/server/jobSpendCei
 import { createJobCallBudget, jobCallCeilingUsd } from "../../../../lib/server/callBudget";
 import { createFirstPageCapture, rawCaptureEnabled } from "../../../../lib/server/rawCapture";
 import { reserveForUnits } from "../../../../lib/recordPricing";
-import { CEILING_MESSAGE_AR, evaluateSpendCeilings, readJobSpendUsd, readSpendForCeilings, resolveProviderLimits, type CeilingReason, type ProviderLimits } from "../../../../lib/server/providerLimits";
+import { CEILING_MESSAGE_AR, evaluateSpendCeilings, readJobSpendUsd, readSpendForCeilings, defaultProviderLimits, resolveProviderLimitsStrict, type CeilingReason, type ProviderLimits } from "../../../../lib/server/providerLimits";
 import {
   generateMethodologyText,
   generateCsvReport,
@@ -160,9 +160,15 @@ async function resolveLimitsFromSettings(adminClient: any): Promise<{
   jobPointsCap: number;
   limits: ProviderLimits;
 }> {
-  // The daily limit and the per-job / per-user ceilings come from the ONE shared resolver (admin-editable, 30 s cache,
-  // falls back to the current constants). The points cap stays on its own existing source.
-  const { limits } = await resolveProviderLimits(adminClient);
+  // The daily limit and the per-job / per-user ceilings come from the ONE shared resolver (admin-editable, falls back to the current constants when a value is MISSING).
+  // S4 C2: a settings read that FAILS is not a missing value: the strict resolver throws, and the day's cap is then 0 (no provider spend at all): the reserve below is refused and the
+  // existing cap path runs (the rows already delivered are settled, the rest is released). It never falls back to the built-in daily amount. The points cap stays on its own existing source.
+  let limits: ProviderLimits;
+  try {
+    ({ limits } = await resolveProviderLimitsStrict(adminClient));
+  } catch {
+    limits = { ...defaultProviderLimits(), dailyUsd: 0 };
+  }
   // The settlement cap is the shared CONSTANT, never the environment-lowered cap: a job sold under a higher cap must never be under-charged when the cap is lowered afterwards.
   let jobPointsCap = Math.max(getConfiguredJobPointsCap(), JOB_MAX_POINTS_CAP);
 
@@ -614,6 +620,8 @@ async function chunkPost(req: NextRequest, adminClient: ReturnType<typeof create
       ? { data: { allowed: false }, error: null }
       : needsProvider && isChainJob
       ? { data: { allowed: true, cost_id: null }, error: null } // the chain reserves each call against its OWN provider's daily cap (see chainRunner)
+      : needsProvider && !(dailyCapUsd > 0)
+      ? { data: { allowed: false }, error: null } // S4 C2 / P2-2: a day's cap of 0 (or less, or not a number) spends nothing: refused here, before the database is asked (same rule as callRecorder)
       : needsProvider
       ? await adminClient.rpc("reserve_provider_spend_atomic", {
           p_job_id: jobId,

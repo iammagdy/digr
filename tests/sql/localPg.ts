@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -44,9 +44,23 @@ export function scratchPgTarget(): { host: string; port: string } | null {
   return assertScratchPgTarget(raw);
 }
 
+/** One long-lived psql connection (its own backend), so a test can hold a transaction open while another session runs. */
+export interface PsqlSession {
+  /** Sends text to psql. A statement that blocks on a lock simply produces no output until it is released. */
+  send: (text: string) => void;
+  /** Resolves with the first match in everything psql has printed so far; rejects (with the output) after `ms`. */
+  waitFor: (pattern: RegExp, ms?: number) => Promise<RegExpMatchArray>;
+  /** True when the output so far already matches. */
+  has: (pattern: RegExp) => boolean;
+  /** Ends the session and resolves once its backend process is gone (an open transaction is rolled back), so no lock outlives the test. */
+  close: () => Promise<void>;
+}
+
 export interface ScratchDb {
   sql: (statement: string) => string;
   sqlAsync: (statement: string) => Promise<string>;
+  /** A new interactive session on this database (same host, port and session time zone as `sql`). */
+  open: () => PsqlSession;
   drop: () => void;
 }
 
@@ -74,6 +88,34 @@ export function createScratchDb(): ScratchDb {
   return {
     sql: (statement) => execFileSync("psql", args(statement), { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(),
     sqlAsync: async (statement) => (await execFileAsync("psql", args(statement), { encoding: "utf8" })).stdout.trim(),
+    open: () => {
+      const child = spawn("psql", [...base, "-d", name, "-At", "-q"], { stdio: ["pipe", "pipe", "pipe"] });
+      let out = "";
+      child.stdout.on("data", (chunk) => { out += chunk.toString(); });
+      child.stderr.on("data", (chunk) => { out += chunk.toString(); });
+      return {
+        send: (text) => { child.stdin.write(text); },
+        has: (pattern) => pattern.test(out),
+        waitFor: (pattern, ms = 10000) =>
+          new Promise((resolve, reject) => {
+            const deadline = Date.now() + ms;
+            const tick = () => {
+              const m = out.match(pattern);
+              if (m) return resolve(m);
+              if (Date.now() > deadline) return reject(new Error(`psql session: ${pattern} not seen within ${ms} ms; output so far: ${JSON.stringify(out)}`));
+              setTimeout(tick, 20);
+            };
+            tick();
+          }),
+        close: () =>
+          new Promise<void>((resolve) => {
+            if (child.exitCode !== null || child.signalCode !== null) return resolve();
+            const killer = setTimeout(() => child.kill(), 3000);
+            child.once("exit", () => { clearTimeout(killer); resolve(); });
+            try { child.stdin.end(); } catch { child.kill(); }
+          }),
+      };
+    },
     drop: () => {
       try { execFileSync("psql", [...base, "-d", "postgres", "-c", `drop database if exists ${name} with (force)`]); } catch { /* best effort */ }
     },
