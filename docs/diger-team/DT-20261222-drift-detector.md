@@ -58,7 +58,17 @@
 - `npx tsc --noEmit`: 0 أخطاء.
 - `npm run agent:typecheck`: 0 أخطاء.
 - `npx vitest related --run` على الملفات المتغيّرة (أو المجموعة المسمّاة لو أكتر من 200 ملف): 0 فشل.
-- `git diff --check`: نضيف. الأوردر: 4 مسارات فقط (A2/M2).
+- `git diff --check`: نضيف. الأوردر: 5 مسارات (A2/M2 + مسار حارس R62، تصحيح D-0746).
+
+## تصحيح D-0746 · حارس R62 (الرنجة الخامسة)
+
+CI على الرأس `b294455c` كان. Typecheck أخضر، بس Vitest أحمر في `tests/spend-gate-r61.test.ts:591`: الحارس R62 «الملفات المذكورة بس هي اللي بتشاور على بوابة الإنفاق» بقى `src/lib/treg/costDrift.ts` مطابق لـ `/spendGate\//`، لأن الملف بيقرأ `tregCallBoundUsd` من `../server/spendGate/bounds` (رياضيات الحد النقي، من غير مستدعي ولا نداء مدفوع).
+
+بأمر CTO (D-0746) اتضاف المسار `src/lib/treg/costDrift.ts` للقائمة المتوقعة في `tests/spend-gate-r61.test.ts` بس، بسطر تعليق واحد: «DT-20261222-drift-detector (D-0745): the nightly drift REPORT reads only the pure bound math (spendGate/bounds.tregCallBoundUsd); no caller, no paid call.» — نفس precedents (llmDailyMeter). وكمان نفس المسار اتضاف للقائمة التانية في نفس الاختبار (قائمة ملفات `src/` غير `src/app/`)، لأنها كانت هتفشل من غير كده.
+
+مفيش أي تعديل في `src/lib/treg/costDrift.ts` نفسه، ومفيش تغيير في منطق الحارس ولا في أي حاجة تانية في الملف.
+
+بوابات قبل دفعة التصحيح: `npx tsc --noEmit` → 0 أخطاء، `npm run agent:typecheck` → 0 أخطاء، و`npx vitest run` على `tests/spend-gate-r61.test.ts` + `tests/dt-20261222-drift-detector.test.ts` + `tests/dt-20261219-batch3-p2-cleanup.test.ts` + المجموعات المسمّاة في الخطة → **198 نجاح / 0 فشل على 6 ملفات**.
 
 ## النطاق
 
