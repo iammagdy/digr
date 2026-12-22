@@ -12,6 +12,9 @@ import { SOCIAL_PLATFORM_LABEL_AR, detectSocialIntent, type SocialPlatformId } f
 import { understandMission, understoodLineAr } from "./consultantCopy";
 import { volumeForPointsCap } from "./pointsCap";
 import { decisionMakersPerRequestLineAr, limitedByServiceCeiling, recordsInOneJob, reserveInOneJob } from "./jobSizing";
+import { AGENT_MAX_DELIVERED_ROWS } from "./agentMission/constants";
+import { defaultCalculatorRows } from "./calculator/rates";
+import { largestFitting, priceFor } from "./calculator/math";
 
 type CardFields = Pick<CustomerMissionView, "phase" | "summaryAr" | "requestPartsAr" | "countLinesAr" |
   "assumptionsAr" | "unservedAr" | "questionAr" | "questionOptionsAr" | "priceFacts" | "priceNoteAr" | "currentLineAr">;
@@ -129,8 +132,13 @@ export function decisionMakersPerRequestLine(options: { contactFields?: ContactF
 
 const n = (value: number) => toArabicDigits(Math.max(0, Math.round(value)));
 const egp = (points: number, creditValueEgp: number) => Number((points * creditValueEgp).toFixed(2));
+const reserveNoteAr = (reservePoints: number) => `السعر تقريبي: يُخصم فقط مقابل النتائج المطابقة التي تصلك فعلًا، والحجز (${pointsAr(reservePoints, n)}) يشمل احتياطيًا، وما لم يُستخدم منه رجع لمحفظتك.`;
 
-export function estimateMission(input: EstimateInput): EstimateResult {
+/**
+ * The per-record estimate (unit price x volume, no model allowance). It is the price of the listed services and of the kinds with no calculator
+ * example; for a kind the calculator prices (companies, X posts) a public page uses estimateMission, which reads the calculator rows instead.
+ */
+export function estimatePerRecord(input: EstimateInput): EstimateResult {
   const settings = DEFAULT_PRICING_SETTINGS;
   const slug = estimateSlug(input.kind, input.platform, input.byKeyword === true);
   if (!slug) {
@@ -173,7 +181,7 @@ export function estimateMission(input: EstimateInput): EstimateResult {
   const reservePoints = Math.max(minCharge, fitsInOneJob ? reserveInOneJob(volume, sizing) : unclippedReserve);
   const jobsNeeded = fitsInOneJob ? 1 : maxVolumeInOneJob > 0 ? Math.ceil(volume / maxVolumeInOneJob) : 0;
 
-  const notesAr: string[] = [`السعر تقريبي: يُخصم فقط مقابل النتائج المطابقة التي تصلك فعلًا، والحجز (${pointsAr(reservePoints, n)}) يشمل احتياطيًا، وما لم يُستخدم منه رجع لمحفظتك.`];
+  const notesAr: string[] = [reserveNoteAr(reservePoints)];
   if (minCharge > 0) notesAr.push(minimumLineAr(DEFAULT_MISSION_PRICING_SETTINGS));
   if (!fitsInOneJob) {
     notesAr.push(maxVolumeInOneJob > 0
@@ -195,6 +203,47 @@ export function estimateMission(input: EstimateInput): EstimateResult {
     maxVolumeInOneJob,
     jobsNeeded,
     notesAr,
+  };
+}
+
+/** The estimate slugs a public page prices from the calculator rows (the quote writer's own function, `priceFor`), and the example row of each. */
+const CALCULATOR_EXAMPLE_BY_SLUG: Readonly<Record<string, string>> = {
+  "icypeas-companies-search": "companies",
+  "social-x-posts": "x-posts",
+};
+
+/**
+ * The public estimate. Companies and X posts take charge and hold from the calculator rows (`priceFor`: the same function as the quote writer, with the
+ * model allowance), so a page never shows less than the calculator. Listed services and the other kinds keep the per-record estimate.
+ */
+export function estimateMission(input: EstimateInput): EstimateResult {
+  const slug = estimateSlug(input.kind, input.platform, input.byKeyword === true);
+  const exampleId = slug ? CALCULATOR_EXAMPLE_BY_SLUG[slug] : undefined;
+  if (!slug || !exampleId) return estimatePerRecord(input);
+  const example = defaultCalculatorRows().find((row) => row.id === exampleId);
+  // No calculator row: say so rather than fall back to the lower per-record price.
+  if (!example) return { status: "unsupported", notesAr: ["هذه الخدمة غير متاحة حاليًا."] };
+
+  const settings = DEFAULT_PRICING_SETTINGS;
+  const jobCapPoints = Math.min(DEFAULT_JOB_POINTS_CAP, typeof input.dailyCapPoints === "number" && input.dailyCapPoints >= 0 ? Math.floor(input.dailyCapPoints) : DEFAULT_JOB_POINTS_CAP);
+  const ctx = { settings: DEFAULT_MISSION_PRICING_SETTINGS, capPoints: jobCapPoints, ceilingRows: AGENT_MAX_DELIVERED_ROWS };
+  let volume = input.volume && input.volume > 0 ? Math.floor(input.volume) : 0;
+  if (!volume && input.budgetPoints && input.budgetPoints > 0) volume = largestFitting(example, input.budgetPoints, ctx);
+
+  // The per-record estimate gives the status and the shared fields; its own price and fit fields are replaced below.
+  const base = estimatePerRecord({ ...input, volume: volume || null, budgetPoints: null });
+  if (base.status !== "ok") return base;
+
+  const priced = priceFor(example, base.volume, ctx);
+  // Price and hold come from the calculator. The one-job fit fields stay the per-record estimate's (they only matter above a page's fixed example volumes).
+  return {
+    ...base,
+    unitPricePoints: priced.maxChargePoints / base.volume,
+    expectedPoints: priced.maxChargePoints,
+    reservePoints: priced.reservePoints,
+    expectedEgp: egp(priced.maxChargePoints, settings.creditValueEgp),
+    reserveEgp: egp(priced.reservePoints, settings.creditValueEgp),
+    notesAr: [reserveNoteAr(priced.reservePoints), ...base.notesAr.slice(1)],
   };
 }
 

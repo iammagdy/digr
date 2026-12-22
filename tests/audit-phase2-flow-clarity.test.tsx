@@ -1,3 +1,4 @@
+// CHANGED: DT-20261222-PRICE-FIX1 (D-0764): the home strip and X-post/company pages now show the calculator price (priceFor), so the pinned page numbers below moved; nothing else changed.
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -340,10 +341,11 @@ describe("audit phase 2/3: the home page price example is computed by the shared
     expect(companies.status === "ok" && strip[0].points === companies.expectedPoints).toBe(true);
     expect(posts.status === "ok" && strip[1].points === posts.expectedPoints).toBe(true);
   });
-  it("the companies item agrees with the pricing page's unit price", () => {
+  it("the companies item is the calculator price, never below the pricing page's per-record price", () => {
     const unit = buildPriceRows().find((row) => row.id === "companies")!.unitPricePoints;
-    // no minimum (D-0404, DT-20261203-no-minimum): back to the old line, the price of 5 companies at the unit price
-    expect(homePriceStrip()[0].points).toBe(Math.ceil(5 * unit));
+    // DT-20261222-PRICE-FIX1 (D-0764): the strip shows the calculator price of 5 companies (97), which is above the per-record price (Math.ceil(5 x unit) = 16)
+    expect(homePriceStrip()[0].points).toBe(97);
+    expect(homePriceStrip()[0].points).toBeGreaterThanOrEqual(Math.ceil(5 * unit));
   });
   it("the strip is rendered on the home page from the shared function, not typed by hand", () => {
     expect(src("src/app/page.tsx")).toContain("<PriceStrip />");

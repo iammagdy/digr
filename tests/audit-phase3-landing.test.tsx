@@ -1,3 +1,4 @@
+// CHANGED: DT-20261222-PRICE-FIX1 (D-0764): the home strip and X-post/company pages now show the calculator price (priceFor), so the pinned page numbers below moved; nothing else changed.
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -169,13 +170,15 @@ describe("audit phase 3: the price strip is computed", () => {
     expect(markup).toContain(`${formatAr(posts.expectedPoints)} نقطة`);
     expect(markup).not.toMatch(/[0-9]/);
   });
-  it("agrees with the pricing page's unit prices", () => {
+  it("shows the calculator prices, never below the pricing page's per-record unit prices", () => {
     const rows = buildPriceRows();
     const unit = (id: string) => rows.find((row) => row.id === id)!.unitPricePoints;
     const strip = homePriceStrip();
-    // no minimum (D-0404, DT-20261203-no-minimum): back to the old lines, the price of the request at the unit prices
-    expect(strip[0].points).toBe(Math.ceil(5 * unit("companies")));
-    expect(Math.abs(strip[1].points - 100 * unit("x-posts"))).toBeLessThan(1);
+    // DT-20261222-PRICE-FIX1 (D-0764): the calculator price of 5 companies is 97 and of 100 X posts is 99 (they were 16 and 12 at the per-record unit prices)
+    expect(strip[0].points).toBe(97);
+    expect(strip[1].points).toBe(99);
+    expect(strip[0].points).toBeGreaterThanOrEqual(Math.ceil(5 * unit("companies")));
+    expect(strip[1].points).toBeGreaterThanOrEqual(100 * unit("x-posts") - 1);
   });
   it("links to the pricing page and the calculator and states that the real price is in the plan", () => {
     expect(page[1]).toContain('href="/pricing"');

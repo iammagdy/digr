@@ -1,3 +1,4 @@
+// CHANGED: DT-20261222-PRICE-FIX1 (D-0764): for X posts and companies the page estimate is the calculator price, so "equal to the writer / the detailed calculator" became "never below it" (unit price and reserve); one-job size, cap and fit fields are still equal.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createChatDb } from "./helpers/chatSession";
 import { limitedByServiceCeiling, recordsInOneJob, reserveInOneJob } from "../src/lib/jobSizing";
@@ -137,13 +138,15 @@ describe("one job's size comes from ONE function, the quote writer's own rule", 
     const small = await writerXPosts();
     expect(small.targetVolumeMax).toBe(500);
     expect(small.quotedPoints).toBe(68);
-    // the public estimate and the writer give the same hold: 68 (it was the 200-point minimum until D-0404, DT-20261203-no-minimum)
-    expect(estimateMission({ kind: "posts", platform: "x", volume: 500 })).toMatchObject({ maxVolumeInOneJob: 4453, fitsInOneJob: true, reservePoints: small.quotedPoints });
+    // one job's size is the same. D-0764 (DT-20261222-PRICE-FIX1): the public estimate shows the calculator price, which is never BELOW the real hold (the writer's 68; the page says 237)
+    expect(estimateMission({ kind: "posts", platform: "x", volume: 500 })).toMatchObject({ maxVolumeInOneJob: 4453, fitsInOneJob: true });
+    expect((estimateMission({ kind: "posts", platform: "x", volume: 500 }) as any).reservePoints).toBeGreaterThanOrEqual(small.quotedPoints);
     const large = await writerXPosts("٤٠٠٠٠");
     expect(large.targetVolumeMax).toBe(4453);
     expect(large.quotedPoints).toBe(600);
     expect(estimateMission({ kind: "posts", platform: "x", volume: 40000 })).toMatchObject({ maxVolumeInOneJob: 4453, fitsInOneJob: false });
-    expect(estimateMission({ kind: "posts", platform: "x", volume: 4453 })).toMatchObject({ reservePoints: 600, fitsInOneJob: true });
+    expect(estimateMission({ kind: "posts", platform: "x", volume: 4453 })).toMatchObject({ fitsInOneJob: true });
+    expect((estimateMission({ kind: "posts", platform: "x", volume: 4453 }) as any).reservePoints).toBeGreaterThanOrEqual(600); // D-0764: the calculator price, never below the writer's 600
   });
 
   it("companies: the public estimate says what the real quote says (the points cap holds 164: 598 held)", async () => {
@@ -153,7 +156,8 @@ describe("one job's size comes from ONE function, the quote writer's own rule", 
     expect(res.planQuote.targetVolumeMax).toBe(164);
     expect(res.planQuote.quotedPoints).toBe(598);
     expect(estimateMission({ kind: "companies", volume: 500 })).toMatchObject({ maxVolumeInOneJob: 164, fitsInOneJob: false });
-    expect(estimateMission({ kind: "companies", volume: 164 })).toMatchObject({ reservePoints: 598, fitsInOneJob: true });
+    expect(estimateMission({ kind: "companies", volume: 164 })).toMatchObject({ fitsInOneJob: true });
+    expect((estimateMission({ kind: "companies", volume: 164 }) as any).reservePoints).toBeGreaterThanOrEqual(598); // D-0764: the calculator price, never below the writer's 598
   });
 
   const SERVICES: Array<{ label: string; input: any; slug: string }> = [
@@ -168,7 +172,9 @@ describe("one job's size comes from ONE function, the quote writer's own rule", 
       for (const dailyCapPoints of [undefined, 600, 200]) {
         const estimate: any = estimateMission({ ...service.input, volume: 100000, dailyCapPoints });
         const detailed = computePublicCalculatorQuote(service.slug, 100000, 100000, undefined, undefined, undefined, undefined, dailyCapPoints);
-        expect(estimate.unitPricePoints, `${service.label} unit`).toBe(detailed.unitPricePoints);
+        // D-0764: the two services that are not listed (X posts, companies) show the calculator's example price on the pages, which is never below the detailed calculator's volume price; the others are equal
+        if (service.slug === "social-x-posts" || service.slug === "icypeas-companies-search") expect(estimate.unitPricePoints, `${service.label} unit`).toBeGreaterThanOrEqual(detailed.unitPricePoints);
+        else expect(estimate.unitPricePoints, `${service.label} unit`).toBe(detailed.unitPricePoints);
         expect(estimate.jobCapPoints, `${service.label} cap`).toBe(detailed.maxCapPoints);
         // the detailed calculator never shows less than one record; the estimate says 0 when not even one fits
         expect(Math.max(1, estimate.maxVolumeInOneJob), `${service.label} @${dailyCapPoints}`).toBe(detailed.maxCappedVolume);
