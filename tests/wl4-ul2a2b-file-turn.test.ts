@@ -107,10 +107,10 @@ describe("decideTurn: the file turn of the decision", () => {
     const d2 = await decideTurn({ ...ctx, ...withResult }, scripted({ file_turn: "unclear" }));
     expect(d2.fileTurn).toBe("unclear");
   });
-  it("without an open result the field is never asked and never read: the decision is exactly what it was (no fileTurn, no usage key)", async () => {
+  it("without an open result the field is never asked and never read: no fileTurn; the call's tokens are still reported (S4 A3: usage is on every branch)", async () => {
     const d = await decideTurn(ctx, scripted({ file_turn: "shape" }));
     expect(d.fileTurn).toBeUndefined();
-    expect("usage" in d).toBe(false);
+    expect(d.usage).toEqual({ inputTokens: 700, outputTokens: 40 });
     expect(d.type).toBe("other");
   });
   it("only the types without a handling of their own may be a file turn: a greeting, an account question, a methodology request never are", async () => {

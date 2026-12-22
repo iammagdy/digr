@@ -37,6 +37,8 @@ function configuredCap(name: string, fallback: number): number {
 
 /** The customer's line when the daily model cap is reached (chat, research approval): honest and generic, never limits, quotas or "tomorrow". */
 export const SPEND_CAP_REASON_AR = "المساعد مشغول الآن، حاول بعد قليل.";
+/** S4 A4: the text when the day's spend cannot be read in the middle of a turn (fail closed). Same words as the route's protection text; no amount, no digits, no provider name. */
+export const SPEND_CAP_UNAVAILABLE_AR = "المساعد متوقف مؤقتاً للحماية. يرجى المحاولة لاحقاً.";
 
 function spendCapResult(): RateLimitCheckResult {
   return {

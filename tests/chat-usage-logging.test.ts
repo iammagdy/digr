@@ -143,10 +143,21 @@ describe("every chat turn leaves exactly one llm_usage row", () => {
     expect(rows[0]).toMatchObject({ tokens_in: 15000, tokens_out: 300, cost_usd: 0.0132, reason: "refuse:schema_invalid" });
   });
 
-  it("guests are not logged (their id is not a real user)", async () => {
+  it("a guest's turn is logged too (S4 A3), with NO user id, so the guest budget and the day's cap see it", async () => {
     const db = createChatDb();
     const handler = new ChatHandler(db as any);
     await handler.handleUserMessage({ userId: "guest_1", message: "مساء الخير", userBalance: 0, isGuest: true } as any);
-    expect(usageRows(db)).toHaveLength(0);
+    const rows = usageRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].userId).toBeNull();
+  });
+
+  it("a guest's row (Supabase client) has user_id null and a guest_ reason", async () => {
+    const sb = makeSupabaseStub("guest_1", "c_g");
+    await new ChatHandler(sb as any).handleUserMessage({ userId: "guest_1", conversationId: "c_g", message: "مساء الخير", userBalance: 0, isGuest: true } as any);
+    const rows = sb.usage();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].user_id).toBeNull();
+    expect(rows[0].reason).toMatch(/^guest_/);
   });
 });

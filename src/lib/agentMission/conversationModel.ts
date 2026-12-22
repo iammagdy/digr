@@ -124,7 +124,7 @@ export interface Decision {
   refers_to_open_request?: boolean;
   /** UL2a-2b: set only when the context carried an open result and the model named the message a file turn. Never set by the keyword fallback (a failed call says nothing about the file). */
   fileTurn?: FileTurn;
-  /** UL2a-2b: the tokens of the calls this decision took (every try), only when the context carried an open result, so a turn that ends as a file turn can log them. */
+  /** The tokens of every model call this decision took (every try, the alone-reading too; zeros when no model call was billed), on EVERY branch of `decideTurn` (DT-20261222-S4 A3), so a turn can always log what its decision cost. */
   usage?: { inputTokens: number; outputTokens: number };
 }
 
@@ -616,9 +616,10 @@ function conversationFor(ctx: TurnContext): Array<{ role: "user" | "assistant"; 
 }
 
 /** The decision of the model for this message ALONE: no open request, no earlier message (the one thing that cannot be mixed up with them). Null when the model could not give one (the keyword rules would have). Never throws. */
-async function readMessageAlone(ctx: TurnContext, model: ChatModelCall): Promise<Decision | null> {
+async function readMessageAlone(ctx: TurnContext, model: ChatModelCall, usage: ModelUsageTotal): Promise<Decision | null> {
   try {
-    const alone = await decideTurn({ message: ctx.message, balancePoints: ctx.balancePoints, open: null }, model);
+    // the same accumulator: the alone-reading's tokens are added ONCE to the decision's total (never a second total)
+    const alone = await decideTurnCounting({ message: ctx.message, balancePoints: ctx.balancePoints, open: null }, model, usage);
     return alone.source === "model" ? alone : null;
   } catch { return null; }
 }
@@ -627,8 +628,17 @@ async function readMessageAlone(ctx: TurnContext, model: ChatModelCall): Promise
  * THE TYPE OF THE MESSAGE AND, FOR A MESSAGE THAT IS NOT A DATA REQUEST, THE REPLY. One call of the chat model; its answer is validated here; any failure is the keyword rules. Never throws.
  */
 export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getChatModel()): Promise<Decision> {
+  // DT-20261222-S4 A3: the cost of the decision is on EVERY branch (model decision, keyword fallbacks, the alone-reading), whether or not a result file is open.
+  const usage: ModelUsageTotal = { inputTokens: 0, outputTokens: 0 };
+  const decision = await decideTurnCounting(ctx, model, usage);
+  return { ...decision, usage: { ...usage } };
+}
+
+/** The running total of the billed tokens of one decision. */
+type ModelUsageTotal = { inputTokens: number; outputTokens: number };
+
+async function decideTurnCounting(ctx: TurnContext, model: ChatModelCall, usage: ModelUsageTotal): Promise<Decision> {
   let answer: ParsedAnswer | null = null;
-  const usage = { inputTokens: 0, outputTokens: 0 };
   let failure = "unreadable";
   /** One more try of the reply when the code's guard refused the first (the reasons go back to the model in plain words): set inside the try below. */
   let regenerate: ((hints: string[]) => Promise<ParsedAnswer | null>) | null = null;
@@ -667,7 +677,7 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     // the model answered twice in prose (the earlier messages of a conversation are prose, and it imitates them): the SAME message is read once more with nothing before it, which is the case it answers in the format.
     // Only a non-request reading is taken, with a card open or not (K4b, G2 round 2): a request reading (or none) is the keyword rules, with a card open the card is kept and says so, as before. This never opens or replaces anything.
     if (failure === "unreadable" && ctx.brief?.enabled !== true && (ctx.open !== null || (ctx.history?.length ?? 0) > 0)) {
-      const alone = await readMessageAlone(ctx, model);
+      const alone = await readMessageAlone(ctx, model, usage);
       if (alone !== null && alone.type !== "data_request") return alone;
     }
     return keywordDecision(ctx, failure);
@@ -695,7 +705,7 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
   // (live replay: «كيف تعمل المنصة» came back as «collect tweets»). A new request replaces that card, so before it does the message is read ONCE MORE with nothing around it (no open request, no earlier message): a reading
   // that is not a data request is taken, and the card is untouched; a data request stands as before; a second reading that could not be made keeps the card and says so. Never for a message the model says refers to the open request, and not in research-brief mode (off in production: the llm planner is on).
   if (type === "data_request" && ctx.open && ctx.open.state !== "needs_input" && ctx.brief?.enabled !== true && answer.refers_to_open_request !== true) {
-    const alone = await readMessageAlone(ctx, model);
+    const alone = await readMessageAlone(ctx, model, usage);
     if (alone === null) return keywordDecision(ctx, "recheck_unavailable");
     if (alone.type !== "data_request") return alone;
   }
@@ -712,7 +722,6 @@ export async function decideTurn(ctx: TurnContext, model: ChatModelCall = getCha
     guarded,
     ...(answer!.refers_to_open_request !== undefined ? { refers_to_open_request: answer!.refers_to_open_request } : {}),
     ...(fileTurn ? { fileTurn } : {}),
-    ...(ctx.openResult ? { usage: { ...usage } } : {}),
   });
   const allowed = { message: ctx.message, balancePoints: ctx.balancePoints, extraAr: [...(ctx.brief?.numbersAr ?? []), ...planNumbersAr(ctx.open?.facts ?? null), ...(ctx.open?.state === "needs_input" ? numbersIn(String(ctx.open.questionAr ?? "")) : [])], facts: ctx.open?.facts ?? null, customerTexts: (ctx.history ?? []).filter((m) => m.role === "user").map((m) => m.content) };
   // UL2a-2h: a question about the open file is answered by code from the file: the model's reply (and any number in it) is never read, guarded or regenerated

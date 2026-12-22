@@ -118,7 +118,10 @@ describe("b) a result is open + a clear new data request → the agent, as today
       // ONE call for the turn, as before: the decision made for the file question is the agent's own
       expect(w.calls).toHaveLength(1);
       expect(w.shapingCalls()).toBe(0);
-      expect(w.db.rows("llm_usage").every((u: any) => !(u.tokens_in > 0))).toBe(true);
+      // S4 A3: the decision's tokens are the turn's spend on EVERY branch (they used to be counted only for a file turn): one row carries them
+      const usage = w.db.rows("llm_usage");
+      expect(usage).toHaveLength(1);
+      expect(usage[0].tokens_in).toBeGreaterThan(0);
     });
   }
   it("the same message with the same answer, with and without a result open, makes the same mission (only the prompt differs)", async () => {

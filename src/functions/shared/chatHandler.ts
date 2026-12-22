@@ -26,7 +26,7 @@ import { FAKE_MODEL_LITERALS, LlmClient, LlmTurnOutput, type LlmCallResult } fro
 import { loadLatestResultColumns } from "../../lib/server/savedResultColumns";
 import { columnProfile, distinctValues, groupableKeys, loadLatestResultTable, longTextKeys, sampleValues, tableMatchesColumns, type ColumnProfileEntry, type ResultTable } from "../../lib/server/resultTable";
 import { detectTopicGathering, hasTopicResearchService, studiesUnavailableReplyAr, topicSourceQuestion } from "./topicGathering";
-import { noteLocalLlmSpend } from "./rateLimits";
+import { SPEND_CAP_REASON_AR, SPEND_CAP_UNAVAILABLE_AR, SPEND_READ_CACHE_MS, llmDailyCapState, noteLocalLlmSpend } from "./rateLimits";
 import { MIN_MODEL_CALL_BUDGET_MS, SLOW_TURN_INTRO_AR, TURN_BUDGET_MS, compactHistoryForModel, isPlanAnnouncementOnly, turnBudgetLeftMs } from "./turnGuards";
 import {
   getEnabledCapabilitiesWithCoreServices,
@@ -115,7 +115,7 @@ import { findRecentDuplicateRequest } from "../../lib/server/duplicateRequest";
 import { PlanRefusalError } from "../../lib/capacityRefusal";
 import { findParamProvenanceGaps, provenanceQuestionCard } from "../../lib/paramProvenance";
 import { plannerCostUsd } from "../../lib/modelPlanner/transport";
-import { agentChatTurn, prepareAgentTurn, type PreparedAgentTurn } from "../../lib/agentMission/chatTurn";
+import { agentChatTurn, prepareAgentTurn, turnNeedsNoDecision, type PreparedAgentTurn } from "../../lib/agentMission/chatTurn";
 import { chatModelName } from "../../lib/agentMission/chatModel";
 import { pairRoleOf } from "../../lib/planFit";
 import { handlesInText, videosCountAr } from "../../lib/channelNames";
@@ -1468,6 +1468,20 @@ interface TurnUsageLog {
   messageId?: string;
 }
 
+/**
+ * DT-20261222-S4 A4: thrown BEFORE a model call of a turn when the day's model spend (the rows already written plus what THIS turn has already spent) has used up the daily cap (`cap`), or when the cap cannot be read
+ * (`unreadable`, fail closed). The turn ends with an honest customer text and nothing is charged; a turn holds no points. It is never thrown because a call's ESTIMATE would not fit (D-0136/D-0137).
+ */
+export class TurnCapReachedError extends Error {
+  constructor(public readonly kind: "cap" | "unreadable") {
+    super(kind === "cap" ? "turn_cap_reached" : "turn_cap_unreadable");
+    this.name = "TurnCapReachedError";
+  }
+}
+
+/** What an llm_usage row of a guest looks like: no user id (the account may be deleted later) and a reason that the guest budget reads (guest_llm_spend_today). */
+export const GUEST_USAGE_REASON_PREFIX = "guest_";
+
 export class ChatHandler {
   private tables: TablesDB | any;
   private llm: LlmClient;
@@ -1505,8 +1519,41 @@ export class ChatHandler {
     return response;
   }
 
+  /**
+   * DT-20261222-S4 A4: called immediately BEFORE every model call of a turn (the decision, the shaping call, the planning calls, the closest-columns call). It reads the ONE daily reader (`llmDailyCapState`, the same
+   * 45 s cached sum the route used, so the first call of a turn costs no extra read) and refuses when the day's total plus this turn's own not-yet-written spend has reached the cap. No per-call estimate is compared
+   * (D-0137): only "is the cap used up". A read that fails refuses too. No second meter, no new table.
+   */
+  private async assertTurnMayCallModel(turn: TurnUsageLog): Promise<void> {
+    let state: Awaited<ReturnType<typeof llmDailyCapState>>;
+    try {
+      state = await llmDailyCapState(this.tables, { readCacheMs: SPEND_READ_CACHE_MS });
+    } catch {
+      console.warn("[llm:SPEND_CAP_STORAGE_UNAVAILABLE]");
+      throw new TurnCapReachedError("unreadable");
+    }
+    if (!(state.totalUsd + turn.usage.costUsd < state.capUsd)) {
+      console.warn("[llm:error] reason=spend_cap_mid_turn");
+      throw new TurnCapReachedError("cap");
+    }
+  }
+
+  /** The tokens of one chat-model decision go on the turn (calls, tokens and money), once. Zero tokens: nothing is added. */
+  private addDecisionUsageToTurn(turn: TurnUsageLog, usage: { inputTokens: number; outputTokens: number } | undefined): boolean {
+    const inputTokens = Number(usage?.inputTokens) || 0;
+    const outputTokens = Number(usage?.outputTokens) || 0;
+    if (inputTokens <= 0 && outputTokens <= 0) return false;
+    turn.model = chatModelName();
+    turn.usage.calls += 1;
+    turn.usage.inputTokens += inputTokens;
+    turn.usage.outputTokens += outputTokens;
+    turn.usage.costUsd += plannerCostUsd({ inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 });
+    return true;
+  }
+
   private async logTurnUsageIfMissing(input: ChatHandlerInput, turn: TurnUsageLog, reason: string, startedAt: number): Promise<void> {
-    if (turn.written || input.isGuest || !input.userId) return;
+    // A guest's turn is recorded too (S4 A3), with no user id and a `guest_` reason: the guest budget and the day's cap sum read it.
+    if (turn.written || (!input.isGuest && !input.userId)) return;
     const sb =
       this.tables && typeof (this.tables as any).from === "function"
         ? (this.tables as any)
@@ -1518,12 +1565,12 @@ export class ChatHandler {
     try {
       if (sb) {
         await sb.from("llm_usage").insert({
-          user_id: input.userId,
+          user_id: input.isGuest ? null : input.userId,
           tokens_in: turn.usage.inputTokens,
           tokens_out: turn.usage.outputTokens,
           model,
           latency_ms: Math.max(0, Date.now() - startedAt),
-          reason,
+          reason: input.isGuest ? `${GUEST_USAGE_REASON_PREFIX}${reason}` : reason,
           cost_usd: costUsd,
           created_at: new Date().toISOString(),
         });
@@ -1534,7 +1581,7 @@ export class ChatHandler {
           rowId: ID.unique(),
           data: {
             conversationId: turn.conversationId || input.conversationId || "",
-            userId: input.userId,
+            userId: input.isGuest ? null : input.userId,
             messageId: turn.messageId || "",
             model,
             inputTokens: turn.usage.inputTokens,
@@ -1560,8 +1607,13 @@ export class ChatHandler {
 
   /** One chat turn answered by the AGENT (see `agentChat`): a mission is created for the customer; the page draws its card. Never calls a model or a source itself. */
   private async answerWithAgent(ctx: { calculatorPlanOnly?: true; /** UL2a-2b: the turn was already read (the one chat-model decision made); not read again */ prepared?: PreparedAgentTurn | null; sb: any; turn: TurnUsageLog; conversationId: string; assistantMsgId: string; userMsgId: string; userId: string; message: string; conversationTitle: string | null; stats: () => NonNullable<ChatHandlerResponse["turnStats"]>; /** PHASE 5.3: the brief's server-parsed exclusion file (null: none). */ exclusionFile?: { name?: unknown; baselineRowCount?: unknown; normalizedEntities?: unknown } | null }): Promise<ChatHandlerResponse> {
-    const r = await agentChatTurn({ sb: ctx.sb, userId: ctx.userId, conversationId: ctx.conversationId, userMsgId: ctx.userMsgId, assistantMsgId: ctx.assistantMsgId, message: ctx.message, conversationTitle: ctx.conversationTitle, ...(ctx.exclusionFile ? { exclusionFile: ctx.exclusionFile } : {}), ...(ctx.prepared ? { prepared: ctx.prepared } : {}) });
-    ctx.turn.model = "agent";
+    // S4 A4 (P2-1): the agent's turn makes its ONE chat-model decision inside `agentChatTurn` unless the handler already made it (`prepared`): the cap is checked before that call, for a message that needs a decision.
+    if (!ctx.prepared && !turnNeedsNoDecision(ctx.message)) await this.assertTurnMayCallModel(ctx.turn);
+    // S4 A3: the cost of that decision goes on the turn the moment it is made (also when the turn then ends in an error), once.
+    let decisionCounted = false;
+    const r = await agentChatTurn({ sb: ctx.sb, userId: ctx.userId, conversationId: ctx.conversationId, userMsgId: ctx.userMsgId, assistantMsgId: ctx.assistantMsgId, message: ctx.message, conversationTitle: ctx.conversationTitle, ...(ctx.exclusionFile ? { exclusionFile: ctx.exclusionFile } : {}), ...(ctx.prepared ? { prepared: ctx.prepared } : {}), onDecisionUsage: (usage) => { decisionCounted = this.addDecisionUsageToTurn(ctx.turn, usage) || decisionCounted; } });
+    // the row of a turn that spent model money names the chat model (it used to say «agent» with cost 0)
+    if (!decisionCounted && ctx.turn.usage.calls === 0) ctx.turn.model = "agent";
     const base = { conversationId: ctx.conversationId, messageId: ctx.assistantMsgId, role: "assistant" as const, intent: "research" as const, tokensUsed: { input: 0, output: 0, costUsd: 0 }, turnStats: ctx.stats() };
     const scope = ctx.calculatorPlanOnly
       ? { calculatorReplyScope: (r.splitSummary || (r.ok && r.summaryOnly) ? "split" : "single") as "single" | "split" }
@@ -2117,6 +2169,8 @@ export class ChatHandler {
     /** The chat model's name when its decision was logged on this turn (the usage row then names it, even when the answer was built by code). */
     let decisionModel: string | null = null;
     if (this.agentChat?.enabled && sb && !isTestSearchScenario && !shapeAnswer && shapingColumns.length > 0) {
+      // S4 A4: the cap is checked before the decision's model call (a message that needs no decision makes none)
+      if (!turnNeedsNoDecision(message)) await this.assertTurnMayCallModel(turn);
       preparedAgentTurn = await prepareAgentTurn({ sb, userId, conversationId, userMsgId, assistantMsgId, message, conversationTitle: currentConversationTitle, exclusionFile: brief.exclusionFile ?? null }, { columns: shapingColumns.filter((c) => !isInternalColumnKey(c.key)).map((c) => c.titleAr) });
       if (preparedAgentTurn) {
         const routed = routeFileTurn({ readerSaysShaping: isFileShapingTurn, decision: preparedAgentTurn.decision });
@@ -2124,16 +2178,9 @@ export class ChatHandler {
         unclearFileTurn = routed.unclear;
         askFileTurn = routed.ask === true;
         isGeneralQuestion = greetingOrGeneral.isGeneralQuestion || isFileShapingTurn;
-        // the tokens of the decision belong to the turn only when it ends as a file turn (a data request or a question keeps today's accounting: the agent's turn)
-        const decided = preparedAgentTurn.decision;
-        if (routed.by === "model" && routed.shaping && decided.usage && (decided.usage.inputTokens > 0 || decided.usage.outputTokens > 0)) {
-          turn.model = chatModelName();
-          decisionModel = turn.model;
-          turn.usage.calls += 1;
-          turn.usage.inputTokens += decided.usage.inputTokens;
-          turn.usage.outputTokens += decided.usage.outputTokens;
-          turn.usage.costUsd += plannerCostUsd({ inputTokens: decided.usage.inputTokens, outputTokens: decided.usage.outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 });
-        }
+        // S4 A3: the tokens of the decision belong to the turn on EVERY branch (a file turn, a data request, a question, a keyword fallback after a billed call): the money was spent either way, and the
+        // daily cap reads these rows. The decision is made once: the agent's turn is handed this prepared decision and adds nothing for it.
+        if (this.addDecisionUsageToTurn(turn, preparedAgentTurn.decision.usage)) decisionModel = turn.model;
       }
     }
 
@@ -2961,6 +3008,7 @@ export class ChatHandler {
       // is never asked about a turn on the delivered file, so such a turn can never plan, search, quote or start a job.
       const shapeTable = !codeBuiltOutput && isFileShapingTurn ? await getResultTable() : null;
       const shapeProfile = shapeTable ? await getTableProfile() : null;
+      if (!codeBuiltOutput && isFileShapingTurn) await this.assertTurnMayCallModel(turn);
       const shapeModelRun = !codeBuiltOutput && isFileShapingTurn
         ? await runShapeModel({
             text: shapingText,
@@ -2970,6 +3018,8 @@ export class ChatHandler {
           })
         : null;
       if (!codeBuiltOutput) modelCallCount++;
+      // S4 A4: the planning model call of this turn (the shaping call above, when it ran, already spent): the cap is checked again with that spend counted
+      if (!codeBuiltOutput && !shapeModelRun) await this.assertTurnMayCallModel(turn);
       const resolvedDisplayName =
         (userProfile?.name && String(userProfile.name).trim()) ||
         (userProfile?.full_name && String(userProfile.full_name).trim()) ||
@@ -3025,6 +3075,7 @@ export class ChatHandler {
       // plan validation accepts, not the hardcoded registry.
       const turnSearchResults: CatalogEndpointSummary[] = [...liveCatalogEndpoints];
       const repeatTurn = async () => {
+        await this.assertTurnMayCallModel(turn);
         modelCallCount++;
         const tLlmRepeatStart = Date.now();
         llmResult = await this.llm.executeTurn({
@@ -3305,6 +3356,7 @@ export class ChatHandler {
         // (a failure keeps the list as it was). Its tokens are added to this turn's usage row (the model name replaces «deterministic» only when it really spent tokens); nothing is charged to the customer.
         // For a request that CODE read, and for a named-column problem the shaping model found but gave no nearest columns for (a request the shaping model read otherwise asks for them in its own answer).
         if (checkedShape && checkedShape.kind !== "ok" && checkedShape.missing.length > 0 && !checkedShape.closestUsed && (!shapeModelRun || checkedShape.namedProblem)) {
+          await this.assertTurnMayCallModel(turn);
           const closestRun = await runClosestColumns({ missing: checkedShape.missing, columns: shapingColumns });
           if (closestRun.inputTokens + closestRun.outputTokens > 0) {
             modelCallCount++;
@@ -4620,13 +4672,14 @@ export class ChatHandler {
         noteLocalLlmSpend(Number(turnUsage.costUsd.toFixed(6)));
         if (sb) {
           await sb.from("llm_usage").insert({
-            user_id: userId,
+            // a guest's row has no user id (S4 A3: the guest account can be deleted; the guest budget reads `guest_` reasons)
+            user_id: input.isGuest ? null : userId,
             tokens_in: turnUsage.inputTokens,
             tokens_out: turnUsage.outputTokens,
             model: llmResult.model,
             latency_ms: Math.max(0, Date.now() - tLlmStart),
             // A provider-error refusal carries its short code (for example refuse:timeout); never shown to the customer.
-            reason: output.type === "refuse" && llmResult.fallbackCode ? `refuse:${llmResult.fallbackCode}` : output.type,
+            reason: `${input.isGuest ? GUEST_USAGE_REASON_PREFIX : ""}${output.type === "refuse" && llmResult.fallbackCode ? `refuse:${llmResult.fallbackCode}` : output.type}`,
             cost_usd: Number(turnUsage.costUsd.toFixed(6)),
             created_at: new Date().toISOString(),
           });
@@ -4813,6 +4866,36 @@ export class ChatHandler {
       }
       const safeReason = toSafeReasonCode(err, currentStep);
       console.warn(`[chat:handler_failed] step=${currentStep} reason=${safeReason}`);
+      // S4 A4 (P2-3): the cap refusal comes BEFORE the result-followup fallback below, which would otherwise answer a cap stop with a normal-looking reply and mark the request completed.
+      if (err instanceof TurnCapReachedError) {
+        const capText = err.kind === "cap" ? SPEND_CAP_REASON_AR : SPEND_CAP_UNAVAILABLE_AR;
+        const capConversationId = turn.conversationId || input.conversationId || "";
+        try {
+          if (sb) {
+            await Promise.all([
+              assistantMsgId ? sb.from("messages").update({ content_ar: capText, clarification_items: null, plan: null, quote: null }).eq("id", assistantMsgId) : Promise.resolve(),
+              userMsgId ? sb.from("messages").update({ request_status: "failed", request_error: capText }).eq("id", userMsgId) : Promise.resolve(),
+            ]);
+          } else {
+            await Promise.all([
+              assistantMsgId ? this.tables.updateRow({ databaseId: "digr", tableId: "messages", rowId: assistantMsgId, data: { content: capText, status: "ready" } }) : Promise.resolve(),
+              userMsgId ? this.tables.updateRow({ databaseId: "digr", tableId: "messages", rowId: userMsgId, data: { requestStatus: "failed", requestError: capText } }) : Promise.resolve(),
+            ]);
+          }
+        } catch {
+          console.warn(`[chat:cap_refusal_persist_failed] reason=${safeReason}`);
+        }
+        return {
+          conversationId: capConversationId,
+          messageId: assistantMsgId,
+          role: "assistant",
+          contentAr: capText,
+          outputType: "answer_question",
+          intent: "chat",
+          tokensUsed: { input: turn.usage.inputTokens, output: turn.usage.outputTokens, costUsd: turn.usage.costUsd },
+          turnStats: zeroModelTurnStats(capConversationId, assistantMsgId, turnStartTime),
+        };
+      }
       const fallbackReply = buildResultFollowupReply(message, messagesContext, followupBrief);
       if (fallbackReply && assistantMsgId && input.conversationId) {
         try {

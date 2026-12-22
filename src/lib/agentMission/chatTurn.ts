@@ -49,6 +49,11 @@ export interface AgentChatTurnInput {
   exclusionFile?: { name?: unknown; baselineRowCount?: unknown; normalizedEntities?: unknown } | null;
   /** UL2a-2b: the turn was already read (`prepareAgentTurn`, by the handler, to learn whether it is about the open result file): the reads and the ONE chat-model call are not made again. */
   prepared?: PreparedAgentTurn | null;
+  /**
+   * DT-20261222-S4 A3: called ONCE with the tokens of the chat-model decision when `agentChatTurn` made that decision itself (nothing was passed in `prepared`), right after the decision and before anything
+   * that can fail, so the caller can put the cost on its turn even when the turn then ends in an error. Never called when `prepared` was passed (the caller already has that decision's usage): no double count.
+   */
+  onDecisionUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
 }
 
 /** UL2a-2b: what `agentChatTurn` reads and decides before it acts: everything it needs from the database and the ONE decision of the chat model. */
@@ -418,7 +423,9 @@ export async function agentChatTurn(input: AgentChatTurnInput): Promise<AgentCha
   if (!isRetrySamePlanMessage(input.message) && !isReviewPlanMessage(input.message)) {
     // In LLM-first turn flow, account and trust intents are classified by decideTurn
     // and served with canonical checked copy directly by code.
-    const { mode, open, balancePoints, priorState, prior, customerTurns, assistantQuestion, decision } = (input.prepared ?? (await prepareAgentTurn(input)))!;
+    const preparedHere = input.prepared ? null : await prepareAgentTurn(input);
+    if (preparedHere?.decision.usage) { try { input.onDecisionUsage?.(preparedHere.decision.usage); } catch { /* the caller's accounting never breaks the turn */ } }
+    const { mode, open, balancePoints, priorState, prior, customerTurns, assistantQuestion, decision } = (input.prepared ?? preparedHere)!;
     const briefCtx: BriefTurnContext = { customerTurns, assistantQuestion, prior, semantic: mode.semantic, outcome: "off", ...(mode.registry ? { registry: mode.registry } : {}), ...(priorState.group ? { priorGroup: priorState.group } : {}) };
     const viaBrief = mode.enabled ? await briefTurn(input, decision, open, briefCtx) : null;
     console.info(JSON.stringify({ tag: "chat_message_type", type: decision.type, source: decision.source, guarded: decision.guarded, open: open?.state ?? "none", brief: mode.enabled ? briefCtx.outcome : "off", ...(decision.failure ? { failure: decision.failure } : {}) }));
