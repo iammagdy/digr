@@ -1,5 +1,6 @@
 import type { PageCopy } from "./pageMetadata";
 import type { CatalogPlatform } from "./servicesCatalogView";
+import type { IntentPage } from "./intentPages";
 import type { Segment } from "./segments";
 import { servicesCountAr } from "./servicesCatalogText";
 
@@ -102,5 +103,16 @@ export function segmentSeoMeta(segment: Segment): PageCopy {
   return {
     title: segment.nameAr,
     description: `${segment.nameAr}: ${segment.headlineAr} في ديجر، والسعر والحجز المؤقت يظهران في خطة طلبك قبل الموافقة، وتدفع فقط مقابل ما وصلك.`,
+  };
+}
+
+/**
+ * The metadata of one E5 buying-intent page (DT-20261220-sec-seo-audit, PR-B): the raw title and the description of
+ * the page, verbatim. The title is the raw one — the brand suffix is added once by the root title template, never here.
+ */
+export function intentSeoMeta(page: IntentPage): PageCopy {
+  return {
+    title: page.title,
+    description: page.description,
   };
 }
