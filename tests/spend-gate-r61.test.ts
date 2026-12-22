@@ -599,9 +599,11 @@ describe("R62: WIRED INTO THE WORKER ONLY (the website is not wired; the gate st
       ...R62_SENDERS,
       // PR-C2: the standing read of the trial sample offer
       ...R62_STANDING_READERS,
+      // DT-20261222-drift-detector (D-0745): the nightly drift REPORT reads only the pure bound math (spendGate/bounds.tregCallBoundUsd); no caller, no paid call.
+      "src/lib/treg/costDrift.ts",
     ].sort());
     expect(users.filter((u) => u.startsWith("src/app/")).sort()).toEqual([...R62_ENTRY_ROUTES].sort());
-    expect(users.filter((u) => u.startsWith("src/") && !u.startsWith("src/app/")).sort()).toEqual([...R62_SENDERS, ...R62_STANDING_READERS].sort());
+    expect(users.filter((u) => u.startsWith("src/") && !u.startsWith("src/app/")).sort()).toEqual([...R62_SENDERS, ...R62_STANDING_READERS, "src/lib/treg/costDrift.ts"].sort());
     for (const route of R62_ENTRY_ROUTES) {
       const src = readFileSync(path.resolve(__dirname, "..", route), "utf8");
       const named = src.split("\n").filter((l) => /spendGate\/|modelGate|spendGateWiring/.test(l));

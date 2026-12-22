@@ -224,7 +224,7 @@ describe("the whole run (main, offline of the network): withdrawn ids out of the
       const answers: Record<string, unknown> = {};
       for (const name of [WITHDRAWN, OPEN, capped.id]) {
         const cost = baseline.byId.get(name)!.cost!;
-        answers[name] = { endpoint: { id: name, input: {}, cost: { type: "per_call", unit: "call", per: 1, usd: 0.1196, usd_default: 0.0299, failed_or_empty_billed: cost.failed_or_empty_billed } } };
+        answers[name] = { endpoint: { id: name, input: {}, cost: { type: "per_call", unit: "call", per: 1, usd: 0.1196, usd_default: 0.0299, ...(name === capped.id ? { reported_charge: { path: "costUsd", unit: "usd" } } : {}), failed_or_empty_billed: cost.failed_or_empty_billed } } };
       }
       const out = path.join(dir, "report.md");
       const json = path.join(dir, "report.json");
