@@ -15,7 +15,7 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   messagesPerMinute: 20,
   conversationMaxTokens: 40_000,
   // Global kill switch (platform protection). Override via LLM_DAILY_SPEND_CAP_USD or settings_private.
-  globalDailySpendCapUsd: 50.0,
+  globalDailySpendCapUsd: 20.0,
 };
 
 export interface RateLimitCheckResult {
@@ -261,8 +261,10 @@ export async function llmDailyCapState(tables: any, options: LlmDailyCapOptions 
 
   let cap: number;
   if (tables && typeof tables.from === "function") {
-    // One shared resolver (admin-editable, 30 s cache): settings, then legacy pricing row, then the environment or 50.
-    const resolved = await resolveProviderLimits(tables);
+    // One shared resolver (admin-editable, 30 s cache): settings, then legacy pricing row, then the environment or 20.
+    // FAIL CLOSED (DT-20261222-S4 A2): a settings read that fails throws (the chat route answers its 503 protection text); the built-in
+    // constants are never the answer to a failed read, and an entry another caller made after an error is not trusted.
+    const resolved = await resolveProviderLimits(tables, { failClosed: true });
     cap = resolved.source === "default" ? configuredCap("LLM_DAILY_SPEND_CAP_USD", configuredLimit) : resolved.limits.llmDailyUsd;
   } else {
     cap = configuredCap("LLM_DAILY_SPEND_CAP_USD", configuredLimit);

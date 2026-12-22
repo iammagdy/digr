@@ -91,14 +91,17 @@ describe("Phase 3: Chat, Plans & Rate Limits Integration", () => {
     it("enforces global daily spend cap from llm_usage table", async () => {
       // Mock Supabase returning $1.20 accumulated LLM cost today (cap is $1.00)
       const mockSupabase = {
-        from: vi.fn(() => ({
-          select: vi.fn(() => ({
-            gte: vi.fn(async () => ({
-              data: [{ cost_usd: 0.70 }, { cost_usd: 0.50 }],
-              error: null,
+        from: vi.fn((table: string) => table === "settings_private"
+          // S4 A2: the chat's cap reader fails closed, so the fake must answer the settings read (an absent row)
+          ? { select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn(async () => ({ data: null, error: null })) })) })) }
+          : {
+            select: vi.fn(() => ({
+              gte: vi.fn(async () => ({
+                data: [{ cost_usd: 0.70 }, { cost_usd: 0.50 }],
+                error: null,
+              })),
             })),
-          })),
-        })),
+          }),
       };
 
       const res = await checkGlobalDailySpendCap(mockSupabase, {
