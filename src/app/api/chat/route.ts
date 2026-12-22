@@ -24,7 +24,8 @@ import { findUnresolvedResearchPlaceholder, unresolvedResearchPlaceholderMessage
 import { withDeadline } from "../../../functions/shared/deadline";
 import { AGENT_SERVES_CHAT } from "../../../lib/agentMission/constants";
 import { resolveTrustedEmailVerified } from "../../../lib/server/trustedEmailVerification";
-import { isDisposableGuestAccount, ownGuestAccountId } from "../../../lib/server/guestIdentity";
+import { ownGuestAccountId } from "../../../lib/server/guestIdentity";
+import { GUEST_BUSY_AR, GUEST_IP_LIMIT_AR, GUEST_UNAVAILABLE_AR, admitGuestEvent, guestBudgetAllows, guestIpKey } from "../../../lib/server/guestLimits";
 import { withPaidCaller } from "../../../lib/server/spendGate/paidCaller";
 import { withResponseStartKeepAlive, type ChatKeepAlive } from "../../../lib/server/chatKeepAlive";
 
@@ -125,6 +126,28 @@ async function handleChatPost(req: NextRequest, keepAlive: ChatKeepAlive) {
 
     let guestSessionCookie = req.cookies.get("guest_session_id")?.value || null;
     let newGuestCookieToSet: string | null = null;
+    /** S4 B2: the guest cookie of a final answer: the same one the final success sets (an account created in this request must not be lost by a refusal that comes after it). */
+    const setGuestCookie = (res: NextResponse): NextResponse => {
+      if (newGuestCookieToSet) {
+        res.cookies.set("guest_session_id", newGuestCookieToSet, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "lax",
+          maxAge: 30 * 24 * 60 * 60,
+          path: "/",
+        });
+      }
+      return res;
+    };
+    /** S4 B2: the refusal of a guest by the start / turn / budget limits, in the shape of the existing guest refusal. Texts carry no amount, digit or provider name. */
+    const guestLimitRefusal = (why: "ip" | "global" | "over" | "unavailable"): NextResponse =>
+      setGuestCookie(NextResponse.json(
+        {
+          success: false, requestId, isGuest: true, guestLimitReached: true,
+          error: why === "ip" ? GUEST_IP_LIMIT_AR : why === "unavailable" ? GUEST_UNAVAILABLE_AR : GUEST_BUSY_AR,
+        },
+        { status: why === "unavailable" ? 503 : 403 },
+      ));
     const isGuestHeader = req.headers.get("x-guest-mode") === "true";
     const isGuestBody = body.isGuest === true;
 
@@ -192,25 +215,18 @@ async function handleChatPost(req: NextRequest, keepAlive: ChatKeepAlive) {
       // The cookie is the browser's own word: it may name ONLY a disposable guest account Diger created, never a real customer's id.
       const existingGuestId: string | null = await ownGuestAccountId(tables, guestSessionCookie);
 
+      const guestIpHash = guestIpKey(req.headers);
       if (existingGuestId) {
         verifiedUserId = existingGuestId;
-      } else if (tables.auth?.admin?.createUser) {
-        try {
-          // Hard safety limit: cap guest users to protect MAU limits and prune oldest guest if needed
-          const MAX_CONCURRENT_GUESTS = 500;
-          if (typeof tables.auth.admin.listUsers === "function") {
-            try {
-              const { data: oldGuests } = await tables.auth.admin.listUsers({ page: 1, perPage: 10 });
-              const guestUsers = (oldGuests?.users || []).filter((u: any) => isDisposableGuestAccount(u));
-              if (guestUsers.length >= MAX_CONCURRENT_GUESTS) {
-                const oldest = guestUsers[0];
-                if (oldest?.id) {
-                  await tables.auth.admin.deleteUser(oldest.id).catch(() => {});
-                }
-              }
-            } catch {}
-          }
+      } else {
+        // S4 B2: a NEW guest (no cookie naming a real guest account) is admitted BEFORE any account is made: per connection address and in total. The old "prune the oldest guest at 500" block read ten
+        // users of a list of everybody, so it never fired and limited nothing; it is gone.
+        const startGate = await admitGuestEvent(tables, "start", guestIpHash);
+        if (startGate !== "allowed") return guestLimitRefusal(startGate);
+      }
 
+      if (!existingGuestId && tables.auth?.admin?.createUser) {
+        try {
           const { data: newGuestUser, error: createGuestErr } = await tables.auth.admin.createUser({
             email: `guest_${crypto.randomUUID().replace(/-/g, "")}@diger.tech`,
             password: crypto.randomUUID(),
@@ -339,6 +355,12 @@ async function handleChatPost(req: NextRequest, keepAlive: ChatKeepAlive) {
       }
 
       remainingGuestMessages = Math.max(0, GUEST_MESSAGE_LIMIT - (usedCount + 1));
+
+      // S4 B2: every guest turn counts against the connection's turn limit, then the guests' own daily model budget (apart from the platform's cap below). Both fail closed.
+      const turnGate = await admitGuestEvent(tables, "turn", guestIpKey(req.headers));
+      if (turnGate !== "allowed") return guestLimitRefusal(turnGate);
+      const budget = await guestBudgetAllows(tables);
+      if (budget !== "ok") return guestLimitRefusal(budget);
     }
 
     currentStep = "init_db_client";
