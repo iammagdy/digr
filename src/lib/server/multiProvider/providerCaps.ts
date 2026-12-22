@@ -1,4 +1,4 @@
-import { resolveProviderLimits, PROVIDER_LIMITS_KEY, MAX_LIMIT_USD } from "../providerLimits";
+import { resolveProviderLimits, resolveProviderLimitsStrict, PROVIDER_LIMITS_KEY, MAX_LIMIT_USD } from "../providerLimits";
 import { selectAllRows } from "../selectAll";
 import type { DataProviderId } from "../../multiProvider/types";
 
@@ -29,9 +29,12 @@ async function readStoredCaps(client: any): Promise<Partial<Record<"firecrawlDai
   }
 }
 
-/** The daily cap (USD) of one provider in force: TREG from the existing resolver, the others from the settings row (0 until set). */
+/**
+ * The daily cap (USD) of one provider in force: TREG from the strict resolver, the others from the settings row (0 until set).
+ * S4 C2: the TREG cap is read STRICTLY: a settings read that fails THROWS (the caller, `callRecorder.reserve`, turns a throw into cap 0 = refuse), never the built-in default.
+ */
 export async function resolveProviderDailyCapUsd(client: any, provider: DataProviderId): Promise<number> {
-  if (provider === "treg") return (await resolveProviderLimits(client)).limits.dailyUsd;
+  if (provider === "treg") return (await resolveProviderLimitsStrict(client)).limits.dailyUsd;
   const stored = await readStoredCaps(client);
   return stored[PROVIDER_CAP_KEYS[provider]] ?? 0;
 }

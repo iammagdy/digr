@@ -107,7 +107,8 @@ export async function runRecordedCall<T>(args: {
 
   let result: OperationResult<T>;
   if (!answer) {
-    result = { ok: false, status: "failed", data: null, units: 0, credits: 0, costUsd: ctx.chainStrict ? estimatedUsd : 0, durationMs, httpStatus: null, errorCode, retryable: true };
+    result = { ok: false, status: "failed", data: null, units: 0, credits: 0, // S4 C3: a call that TIMED OUT may still have been served and billed by the provider, so it is recorded at its estimate (not 0) in every mode; a plain network failure keeps its old rule.
+      costUsd: errorCode === "timeout" || ctx.chainStrict ? estimatedUsd : 0, durationMs, httpStatus: null, errorCode, retryable: true };
   } else if (answer.httpStatus < 200 || answer.httpStatus >= 300) {
     const code = mapHttpError(answer.httpStatus, answer.json, { endpointGone: args.endpointGone === true });
     const gone = args.endpointGone === true && (answer.httpStatus === 404 || answer.httpStatus === 410) && code === "server_error";
