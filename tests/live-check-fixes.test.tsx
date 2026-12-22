@@ -1,3 +1,4 @@
+// CHANGED: DT-20261222-PRICE-FIX1 (D-0764): the home strip and X-post/company pages now show the calculator price (priceFor), so the pinned page numbers below moved; nothing else changed.
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -355,7 +356,7 @@ describe("live check 12: a range reads low to high, in points and in pounds", ()
     expect(summary).toContain("حوالي ٢٥٠٠ إلى ٣١٦٨٠ ج.م");
   });
   it("the pounds keep the exact tenth (a point is a tenth of a pound)", () => {
-    expect(estimateSummaryAr(estimateMission({ kind: "companies", volume: 5 }) as any)).toBe("من حوالي ١٦ إلى ١٩ نقطة (حوالي ١٫٦ إلى ١٫٩ ج.م)"); // (was «حتى حوالي ٢٠٠ نقطة (حوالي ٢٠ ج.م)», the 200-point minimum, until D-0404)
+    expect(estimateSummaryAr(estimateMission({ kind: "companies", volume: 5 }) as any)).toBe("من حوالي ٩٧ إلى ١١١ نقطة (حوالي ٩٫٧ إلى ١١٫١ ج.م)"); // DT-20261222-PRICE-FIX1: the calculator price of 5 companies (was «من حوالي ١٦ إلى ١٩ نقطة»); (was «حتى حوالي ٢٠٠ نقطة (حوالي ٢٠ ج.م)», the 200-point minimum, until D-0404)
   });
 });
 

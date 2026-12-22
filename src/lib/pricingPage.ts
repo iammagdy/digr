@@ -1,5 +1,5 @@
 import { toArabicDigits } from "./arabicDigits";
-import { decisionMakersPerRequestLine, estimateMission, type EstimateInput } from "./missionEstimate";
+import { decisionMakersPerRequestLine, estimateMission, estimatePerRecord, type EstimateInput } from "./missionEstimate";
 import { DEFAULT_PRICING_SETTINGS } from "../functions/shared/quotes";
 import { DECISION_MAKER_UNIT_PRICES_POINTS } from "../functions/shared/decisionMakerPricing";
 import { volumeForPointsCap } from "./pointsCap";
@@ -32,7 +32,7 @@ const ROWS: Array<{ id: string; labelAr: string; unitLabelAr: string; input: Est
 export function buildPriceRows(): PriceRow[] {
   const rows: PriceRow[] = [];
   for (const row of ROWS) {
-    const result = estimateMission({ ...row.input, volume: 1 });
+    const result = estimatePerRecord({ ...row.input, volume: 1 });
     if (result.status === "ok") rows.push({ ...row, unitPricePoints: result.unitPricePoints });
   }
   return rows;

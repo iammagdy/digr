@@ -9,6 +9,7 @@ import {
   DEFAULT_MISSION_PRICING_SETTINGS,
   pointsPerCostUsd,
   readMissionPricingSettings,
+  type MissionPricingSettings,
 } from "../missionPricing";
 import { TOPUP_MIN_POINTS, TOPUP_PRESET_POINTS } from "../topupConfig";
 import { SCOPE_BY_KEY, rowTitleAr } from "./copy";
@@ -65,25 +66,8 @@ export async function readCalculatorCreditValueEgp(client: { from: (t: string) =
   }
 }
 
-export async function loadCalculatorRates(
-  client: { from: (t: string) => any },
-  options: { examples?: ReadonlyArray<RawExampleEntry> } = {},
-): Promise<LoadedCalculatorRates> {
-  const [settings, cv] = await Promise.all([
-    readMissionPricingSettings(client).catch(() => ({ ...DEFAULT_MISSION_PRICING_SETTINGS })),
-    readCalculatorCreditValueEgp(client),
-  ]);
-  const capPoints = effectiveJobPointsCap();
-  const ceilingRows = AGENT_MAX_DELIVERED_ROWS;
-  const ctx: CalculatorContext = {
-    settings,
-    capPoints,
-    ceilingRows,
-    cv,
-    minTopupPoints: TOPUP_MIN_POINTS,
-    presets: TOPUP_PRESET_POINTS,
-  };
-  const raw = options.examples ?? (examplesData as ReadonlyArray<RawExampleEntry>);
+/** The calculator rows for one set of settings: pure and synchronous, so a static page can price from the same rows the calculator uses. */
+export function buildCalculatorRows(settings: MissionPricingSettings, raw: ReadonlyArray<RawExampleEntry>): CalculatorExampleRow[] {
   const rows: CalculatorExampleRow[] = [];
 
   for (let i = 0; i < raw.length; i += 1) {
@@ -120,6 +104,35 @@ export async function loadCalculatorRates(
       });
     }
   }
+
+  return rows;
+}
+
+/** The calculator rows with the default pricing settings (what a static public page prices from). */
+export function defaultCalculatorRows(): CalculatorExampleRow[] {
+  return buildCalculatorRows(DEFAULT_MISSION_PRICING_SETTINGS, examplesData as ReadonlyArray<RawExampleEntry>);
+}
+
+export async function loadCalculatorRates(
+  client: { from: (t: string) => any },
+  options: { examples?: ReadonlyArray<RawExampleEntry> } = {},
+): Promise<LoadedCalculatorRates> {
+  const [settings, cv] = await Promise.all([
+    readMissionPricingSettings(client).catch(() => ({ ...DEFAULT_MISSION_PRICING_SETTINGS })),
+    readCalculatorCreditValueEgp(client),
+  ]);
+  const capPoints = effectiveJobPointsCap();
+  const ceilingRows = AGENT_MAX_DELIVERED_ROWS;
+  const ctx: CalculatorContext = {
+    settings,
+    capPoints,
+    ceilingRows,
+    cv,
+    minTopupPoints: TOPUP_MIN_POINTS,
+    presets: TOPUP_PRESET_POINTS,
+  };
+  const raw = options.examples ?? (examplesData as ReadonlyArray<RawExampleEntry>);
+  const rows = buildCalculatorRows(settings, raw);
 
   return { ctx, rows };
 }

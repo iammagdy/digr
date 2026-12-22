@@ -1,3 +1,4 @@
+// CHANGED: DT-20261222-PRICE-FIX1 (D-0764): the three GOLDEN rows of X posts and companies carry the calculator price now (unit, expected, reserve); every fit field (one-job size, jobs, fits) is unchanged.
 import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
@@ -166,12 +167,12 @@ describe("2. methodology offer: not shown where the purchase would be refused (n
 describe("3. calculator: the note and over-limit messages say the item's noun («النتائج» where no noun fits), never «سجل»", () => {
   // the numbers before this change (captured from the previous code): wording changes, these do not (D-0404 re-pinned the two small requests the 200-point minimum used to set)
   const GOLDEN: Array<[any, Record<string, number | boolean>]> = [
-    [{ kind: "posts", platform: "x", volume: 50 }, { unitPricePoints: 0.11715, volume: 50, expectedPoints: 6, reservePoints: 7, maxVolumeInOneJob: 4500, jobsNeeded: 1, fitsInOneJob: true }], // D-0404: no 200-point minimum
+    [{ kind: "posts", platform: "x", volume: 50 }, { unitPricePoints: 1.7, volume: 50, expectedPoints: 85, reservePoints: 98, maxVolumeInOneJob: 4500, jobsNeeded: 1, fitsInOneJob: true }], // D-0404: no 200-point minimum; D-0764: the calculator price (was 0.11715 / 6 / 7)
     [{ kind: "comments", platform: "youtube", volume: 100 }, { unitPricePoints: 0.275, volume: 100, expectedPoints: 28, reservePoints: 32, maxVolumeInOneJob: 2000, jobsNeeded: 1, fitsInOneJob: true }], // D-0404: no 200-point minimum
     [{ kind: "videos", platform: "tiktok", volume: 1000 }, { unitPricePoints: 6, volume: 1000, expectedPoints: 6000, reservePoints: 6900, maxVolumeInOneJob: 200, jobsNeeded: 5, fitsInOneJob: false }],
-    [{ kind: "posts", platform: "x", volume: 900000 }, { unitPricePoints: 0.11715, volume: 900000, expectedPoints: 105435, reservePoints: 121251, maxVolumeInOneJob: 4500, jobsNeeded: 200, fitsInOneJob: false }],
+    [{ kind: "posts", platform: "x", volume: 900000 }, { unitPricePoints: 0.26820555555555553, volume: 900000, expectedPoints: 241385, reservePoints: 277593, maxVolumeInOneJob: 4500, jobsNeeded: 200, fitsInOneJob: false }], // D-0764: the calculator price (was 0.11715 / 105435 / 121251)
     [{ kind: "comments", platform: "facebook", volume: 800000 }, { unitPricePoints: 1.034, volume: 800000, expectedPoints: 827200, reservePoints: 951280, maxVolumeInOneJob: 1500, jobsNeeded: 534, fitsInOneJob: false }],
-    [{ kind: "companies", volume: 20000 }, { unitPricePoints: 3.168, volume: 20000, expectedPoints: 63360, reservePoints: 72864, maxVolumeInOneJob: 500, jobsNeeded: 40, fitsInOneJob: false }],
+    [{ kind: "companies", volume: 20000 }, { unitPricePoints: 4.9536, volume: 20000, expectedPoints: 99072, reservePoints: 113933, maxVolumeInOneJob: 500, jobsNeeded: 40, fitsInOneJob: false }], // D-0764: the calculator price (was 3.168 / 63360 / 72864)
     [{ kind: "people", volume: 5000 }, { unitPricePoints: 258, volume: 5000, expectedPoints: 1290000, reservePoints: 1483500, maxVolumeInOneJob: 96, jobsNeeded: 53, fitsInOneJob: false }],
     [{ kind: "comments", platform: "youtube", budgetPoints: 500 }, { unitPricePoints: 0.275, volume: 1581, expectedPoints: 435, reservePoints: 500, maxVolumeInOneJob: 2000, jobsNeeded: 1, fitsInOneJob: true }],
   ];
