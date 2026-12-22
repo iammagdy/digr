@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { catalogInputFields } from "../agentMission/capabilities/providerDrift";
-import { PER_RECORD_UNITS, callEstimateUsd, unitCost } from "../modelPlanner/pricing";
-import { billRowsOf } from "./billRows";
+import { PER_RECORD_UNITS, callEstimateUsd, declaredRequestCapUsd, unitCost, type CallCost } from "../modelPlanner/pricing";
+import { tregCallBoundUsd } from "../server/spendGate/bounds";
+import { billRequestCapUsd, billRowsOf } from "./billRows";
 import { holdUsdOf, type CatalogEndpoint, type TregCatalog } from "./catalog";
 import { LIMIT_PARAM_NAMES } from "./limitParamNames";
 
@@ -48,6 +49,16 @@ export interface CostBasis {
    * `reserve.rows` (or a priced list `table[].times`) and `worst_case`, converted to USD. `undefined` = this side does not state it. These fields never make a row `incomplete`: they add report-only reasons.
    */
   hold: HoldBasis;
+  /**
+   * DT-20261222-drift-detector (D-0743): the inputs the rise comparison needs, never serialized. Live: the published default and minimum unit rates (`cost.usd_default` / `cost.usd_min`). Stored: the result-list path that stands in
+   * for a missing settle count (`listPath`), the declared hold (`declaredHoldUsd`), the gross per-unit upper bound the request cap gives (`capPerUnitUsd`) and whether the hold strictly lifted that cap (`holdRaisedCap`).
+   */
+  tierDefaultUsd?: number | null;
+  tierMinUsd?: number | null;
+  listPath?: string | null;
+  declaredHoldUsd?: number;
+  capPerUnitUsd?: number | null;
+  holdRaisedCap?: boolean;
 }
 
 export interface HoldBasis {
@@ -100,7 +111,11 @@ export interface CostDriftResult {
 const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const num = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
+/** A nonnegative finite rate, else null (a negative or nonfinite tier is not a rate). */
+const rate = (value: unknown): number | null => { const n = num(value); return n !== null && n >= 0 ? n : null; };
 const text = (value: unknown): string | null => typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+/** The stored result-list path, when it can stand in for a missing settle count: nonempty and not the snapshot's `NOT FOUND` sentinel (`root` is valid). */
+const usableListPath = (value: unknown): string | null => { const path = text(value); return path !== null && path !== "NOT FOUND" ? path : null; };
 
 export function billingClassOf(type: string | null, unit: string | null): BillingClass | null {
   if (!type && !unit) return null;
@@ -143,10 +158,15 @@ const fieldPath = (value: unknown): string | null => text(value)?.replace(/^(bod
 const NO_CATALOG = { byId: new Map() } as unknown as TregCatalog;
 const NOT_STATED: HoldBasis = { block: undefined, callFeeUsd: undefined, reserveDefault: undefined, reserveMax: undefined, reserveParam: undefined, reserveSent: undefined, worstCaseUsd: undefined, unitUsd: undefined, estimateUsd: undefined };
 
-/** Our side: the declared bill, and the estimate of the request the gateway sends when the plan asks no rows (the sealed default). */
-function storedHoldOf(endpoint: CatalogEndpoint, omittedRows: number): HoldBasis {
+/** The direct unit cost and the rows of the request the gateway sends when the plan asks none: the sealed rows, else the omitted-size rows of a per-record unit, else one call. */
+function storedUnitOf(endpoint: CatalogEndpoint, omittedRows: number): { uc: CallCost | null; rows: number } {
   const uc = endpoint.kind === "direct" ? unitCost(endpoint, NO_CATALOG) : null;
   const rows = billRowsOf(endpoint, {}) ?? (uc?.unit === "record" ? omittedRows : 1);
+  return { uc, rows };
+}
+
+/** Our side: the declared bill, and the estimate of the request the gateway sends when the plan asks no rows (the sealed default). */
+function storedHoldOf(endpoint: CatalogEndpoint, uc: CallCost | null, rows: number): HoldBasis {
   const estimate = uc ? Math.max(callEstimateUsd(uc, rows), holdUsdOf(endpoint)) : null;
   const bill = endpoint.cost?.bill;
   if (!bill) return { ...NOT_STATED, estimateUsd: estimate };
@@ -155,6 +175,27 @@ function storedHoldOf(endpoint: CatalogEndpoint, omittedRows: number): HoldBasis
     reserveDefault: bill.rows ? bill.rows.default : undefined, reserveMax: bill.rows ? bill.rows.max : undefined, reserveParam: bill.rows ? bill.rows.path : undefined,
     reserveSent: bill.rows ? bill.rows.send === true || bill.rows.count === "items" : undefined, worstCaseUsd: undefined, unitUsd: undefined, estimateUsd: estimate,
   };
+}
+
+/**
+ * THE GROSS PER-UNIT UPPER BOUND OF THE STORED BASIS (D-0743, report only). The request cap is the tighter of the declared `max_call_usd` and the declared `request_cap_x` times the call estimate, never below the gateway's own bound,
+ * lifted by the declared hold when the hold is higher. It is divided back to the compared unit: one call, or the whole billed rows of a record basis (at least one, whole blocks). Null when the endpoint declares no cap, its unit or quantity
+ * is unknown, the billing class does not match the unit, or the rows are a variable item count with no sealed default. Never written; only compared.
+ */
+function storedCapOf(endpoint: CatalogEndpoint, uc: CallCost | null, rows: number, declaredHoldUsd: number): { capPerUnitUsd: number | null; holdRaisedCap: boolean } {
+  const none = { capPerUnitUsd: null, holdRaisedCap: false };
+  if (!uc || !(uc.usd > 0) || !Number.isFinite(uc.usd)) return none;
+  if (!Number.isFinite(rows) || rows < 1) return none;
+  if (endpoint.cost?.bill?.rows?.count === "items") return none;
+  const cls = billingClassOf(endpoint.cost?.type ?? null, endpoint.cost?.unit ?? null);
+  if (cls === null || cls !== (uc.unit === "call" ? "per_call" : "per_row")) return none;
+  const E = Math.max(callEstimateUsd(uc, rows), 0.000001);
+  const caps = [declaredRequestCapUsd(endpoint), billRequestCapUsd(endpoint, E)].filter((cap): cap is number => typeof cap === "number" && cap > 0 && Number.isFinite(cap));
+  if (caps.length === 0) return none;
+  const B = Math.max(Math.min(...caps), tregCallBoundUsd(E));
+  const C = Math.max(B, declaredHoldUsd);
+  const divisor = uc.unit === "call" ? 1 : Math.max(1, uc.blockRows ? Math.ceil(rows / uc.blockRows) * uc.blockRows : rows);
+  return { capPerUnitUsd: C / divisor, holdRaisedCap: C > B };
 }
 
 /** TREG's side: its block, fee, rows reserve (or priced list) and worst case, in USD. */
@@ -196,14 +237,20 @@ export function storedCostBasis(endpoint: CatalogEndpoint): CostBasis {
   const raw = record(cost);
   const reserve = raw && "reserve" in raw ? reserveOf(raw) : undefined;
   const size = sizeFrom(endpoint.inputs.map((i) => ({ name: i.name, default: i.default, minimum: i.minimum, maximum: i.maximum, enum: i.enum })));
+  const omittedRows = omittedRowsOf(size);
+  const { uc, rows } = storedUnitOf(endpoint, omittedRows);
+  const declaredHoldUsd = holdUsdOf(endpoint);
+  const { capPerUnitUsd, holdRaisedCap } = storedCapOf(endpoint, uc, rows, declaredHoldUsd);
   return {
     billing: billingClassOf(cost?.type ?? null, cost?.unit ?? null), type: cost?.type ?? null, unit: cost?.unit ?? null, usd: num(cost?.usd),
-    size, omittedRows: omittedRowsOf(size), maxRows: maxRowsOf(size, reserve?.max ?? null),
+    size, omittedRows, maxRows: maxRowsOf(size, reserve?.max ?? null),
     reserveRows: reserve,
-    settleCount: raw && "settle" in raw ? text(record(record(raw.settle)?.count)?.path) : undefined,
+    settleCount: raw?.settle !== undefined ? text(record(record(raw.settle)?.count)?.path) : undefined,
     reportedCharge: raw && "reported_charge" in raw ? text(record(raw.reported_charge)?.path) : undefined,
     emptyBilled: emptyBilledOf(cost?.failed_or_empty_billed),
-    hold: storedHoldOf(endpoint, omittedRowsOf(size)),
+    hold: storedHoldOf(endpoint, uc, rows),
+    listPath: usableListPath(endpoint.list_path),
+    declaredHoldUsd, capPerUnitUsd, holdRaisedCap,
   };
 }
 
@@ -226,6 +273,7 @@ export function liveCostBasis(live: Record<string, unknown>): CostBasis {
     reportedCharge: text(record(cost?.reported_charge)?.path),
     emptyBilled: emptyBilledOf(cost?.failed_or_empty_billed),
     hold: liveHoldOf(cost),
+    tierDefaultUsd: rate(cost?.usd_default), tierMinUsd: rate(cost?.usd_min),
   };
 }
 
@@ -282,6 +330,8 @@ const perRowAtMax = (b: CostBasis): number | null =>
   b.usd === null || b.billing === null ? null : b.billing === "per_row" ? b.usd : b.maxRows !== null ? b.usd / b.maxRows : null;
 const rose = (before: number | null, after: number | null): boolean =>
   before !== null && after !== null && before > 0 && after > before * COST_RISE_FACTOR;
+/** DT-20261222-drift-detector (D-0743): the rate a rise is measured on. The first valid nonnegative finite published default, else the minimum, else the legacy scalar `usd`. Null when none is stated. */
+const selectedRate = (b: CostBasis): number | null => rate(b.tierDefaultUsd) ?? rate(b.tierMinUsd) ?? rate(b.usd);
 
 /**
  * THE COMPARISON. Drift when: the billing class changed; the cost per call or per row at the largest page rose above `COST_RISE_FACTOR`; for a PER-CALL stored basis, any effective row bound changed (size default, minimum,
@@ -305,8 +355,24 @@ export function compareCostBasis(stored: CostBasis, live: CostBasis): Omit<CostD
   };
 
   if (stored.billing && live.billing && stored.billing !== live.billing) reasons.push("billing_class_changed");
+  // DT-20261222-drift-detector (D-0743): compare the STORED rate with the published tier (default, else minimum, else the legacy scalar), clipped to the positive normalized stored cap when both bases bill the same class. The narrow
+  // matched-ceiling case — both per call, a positive stored rate, an explicit hold above it that lifted a declared cap, a stated reported charge, the raw price above the hold, and both live tiers equal to the hold — compares the hold: it
+  // already covers the published rate, so it is not a rise. It never suppresses the independent reasons (limits, charge, settle, fee) and never touches the caller's objects.
+  const hold = stored.declaredHoldUsd;
+  const matchedCeiling = stored.billing === "per_call" && live.billing === "per_call"
+    && typeof stored.usd === "number" && stored.usd > 0
+    && typeof hold === "number" && hold > stored.usd
+    && stored.holdRaisedCap === true
+    && typeof live.reportedCharge === "string" && live.reportedCharge !== ""
+    && typeof live.usd === "number" && live.usd > hold
+    && samePrice(hold, live.tierDefaultUsd) && samePrice(hold, live.tierMinUsd);
+  const cap = typeof stored.capPerUnitUsd === "number" && stored.capPerUnitUsd > 0 ? stored.capPerUnitUsd : null;
+  const liveRate = selectedRate(live);
+  const comparable = stored.billing !== null && stored.billing === live.billing;
+  const riseStored: CostBasis = { ...stored, usd: matchedCeiling && typeof hold === "number" ? hold : stored.usd };
+  const riseLive: CostBasis = { ...live, usd: liveRate !== null && cap !== null && comparable ? Math.min(liveRate, cap) : liveRate };
   // a per-row basis is compared per row only (its call price follows the page size, which is not drift); a per-call basis per call and per row at the largest page
-  const costRose = stored.billing === "per_row" ? rose(perRowAtMax(stored), perRowAtMax(live)) : rose(perCall(stored), perCall(live)) || rose(perRowAtMax(stored), perRowAtMax(live));
+  const costRose = stored.billing === "per_row" ? rose(perRowAtMax(riseStored), perRowAtMax(riseLive)) : rose(perCall(riseStored), perCall(riseLive)) || rose(perRowAtMax(riseStored), perRowAtMax(riseLive));
   if (costRose) reasons.push("cost_rise");
   if (stored.billing === "per_call") {
     const bounds = (b: CostBasis) => [b.size?.name ?? null, b.size?.default ?? null, b.size?.minimum ?? null, b.size?.maximum ?? null, b.size?.enum ?? null, b.omittedRows];
@@ -317,7 +383,11 @@ export function compareCostBasis(stored: CostBasis, live: CostBasis): Omit<CostD
   }
   if (stored.emptyBilled === "free" && live.emptyBilled === "billed") reasons.push("empty_billed");
   if (stated("reported_charge", stored.reportedCharge, live.reportedCharge)) reasons.push("reported_charge_changed");
-  if (stated("settle_count", stored.settleCount, live.settleCount)) reasons.push("settle_count_changed");
+  // DT-20261222-drift-detector (D-0743): when ONLY the stored settle count is missing, the stored result-list path is the evidence. A stated count or a stated null still wins over it; a missing live path stays unobserved.
+  const storedSettle = stored.settleCount === undefined && typeof live.settleCount === "string" && live.settleCount !== "" && typeof stored.listPath === "string" && stored.listPath !== ""
+    ? stored.listPath
+    : stored.settleCount;
+  if (stated("settle_count", storedSettle, live.settleCount)) reasons.push("settle_count_changed");
   // DT-20261218-treg-drift-nightly: the hold reasons, after the others (a reason above explains a higher hold); they never add an unobserved field
   if (stored.hold && live.hold) reasons.push(...holdDriftReasons(stored, live, reasons));
 
