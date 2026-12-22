@@ -78,6 +78,15 @@ describe("S4 A4: the cap is checked before every model call of a turn", () => {
     expect(rows[0].inputTokens).toBe(1000);
   });
 
+  // S4 G2-r1 P2-b: the day's total plus this turn's spend EQUALS the cap exactly: the cap is used up, so the next call is refused
+  it("the total reaches the cap exactly (equal, not above): the second call is refused", async () => {
+    const db = await seededDb(19.98);
+    const { handler, calls } = handlerWith(db, [SEARCH], 0.02);
+    const res: any = await send(handler);
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(res.contentAr).toBe(SPEND_CAP_REASON_AR);
+  });
+
   it("a big catalog estimate with room left is NOT refused (no per-call estimate is compared)", async () => {
     const db = await seededDb(15);
     const { handler, calls } = handlerWith(db, [SEARCH, SEARCH, ANSWER], 0.01);
