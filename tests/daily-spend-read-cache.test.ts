@@ -139,7 +139,8 @@ describe("the daily model-spend READ is kept for a short time by one instance; t
     const handler = readFileSync("src/functions/shared/chatHandler.ts", "utf8");
     const notes = [...handler.matchAll(/noteLocalLlmSpend\(/g)].length;
     expect(notes).toBe(2);
-    for (const marker of ['await sb.from("llm_usage").insert({\n          user_id: input.userId', 'await sb.from("llm_usage").insert({\n            user_id: userId']) {
+    // S4 A3: a guest's row has no user id (user_id is null for a guest), so the marker is the first line of each insert
+    for (const marker of ['await sb.from("llm_usage").insert({\n          user_id: input.isGuest ? null : input.userId', 'await sb.from("llm_usage").insert({\n            // a guest\'s row has no user id']) {
       const at = handler.indexOf(marker);
       expect(at).toBeGreaterThan(0);
       expect(handler.lastIndexOf("noteLocalLlmSpend(", at)).toBeGreaterThan(at - 400);

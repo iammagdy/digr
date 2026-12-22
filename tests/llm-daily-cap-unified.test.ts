@@ -192,7 +192,7 @@ describe("DT-20261206-unified-llm-cap: C1, C2, C10d, C15, C16, C20", () => {
     expect(await checkGlobalDailySpendCap(db.client)).toEqual({ allowed: true });
   });
 
-  it("C15: cap source Q4=A — settings (20) beats legacy (50); missing llmDailyUsd uses legacy (50); no rows/env defaults to 50 across chat, worker, and approval", async () => {
+  it("C15: cap source Q4=A — settings (20) beats legacy (50); missing llmDailyUsd uses legacy (50); no rows/env defaults to 20 (DT-20261222-S4 A1) across chat, worker, and approval", async () => {
     const today = "2026-12-06T08:00:00.000Z";
     // 1. settings 20 + legacy 50 -> 20
     const both = makeClient({
@@ -214,13 +214,20 @@ describe("DT-20261206-unified-llm-cap: C1, C2, C10d, C15, C16, C20", () => {
     expect((await llmDailyCapState(partialSettings.client, { strict: true })).capUsd).toBe(50);
     expect(await llmCapAllowsApproval(partialSettings.client)).toBe(true);
 
-    // 3. no rows, no env -> 50
+    // 3. no rows, no env -> 20 (S4 A1: the code default went 50 -> 20; the live settings already say 20)
     flushProviderLimitsCache();
     resetSpendReadCacheForTesting();
-    const empty = makeClient({ usage: [{ cost_usd: 20, created_at: today }] });
+    const empty = makeClient({ usage: [{ cost_usd: 19.5, created_at: today }] });
     expect((await checkGlobalDailySpendCap(empty.client)).allowed).toBe(true);
-    expect((await llmDailyCapState(empty.client, { strict: true })).capUsd).toBe(50);
+    expect((await llmDailyCapState(empty.client, { strict: true })).capUsd).toBe(20);
     expect(await llmCapAllowsApproval(empty.client)).toBe(true);
+    // ... and 20 USD of spend is now refused on every path (it was allowed under the old default of 50)
+    flushProviderLimitsCache();
+    resetSpendReadCacheForTesting();
+    const emptyFull = makeClient({ usage: [{ cost_usd: 20, created_at: today }] });
+    expect((await checkGlobalDailySpendCap(emptyFull.client)).allowed).toBe(false);
+    expect((await llmDailyCapState(emptyFull.client, { strict: true })).allowed).toBe(false);
+    expect(await llmCapAllowsApproval(emptyFull.client)).toBe(false);
   });
 
   it("C16: wiring and scope — main.ts, runMission.ts, exact reasons, reviewDailyGuard unchanged, no money/migration files in diff", () => {
@@ -245,7 +252,7 @@ describe("DT-20261206-unified-llm-cap: C1, C2, C10d, C15, C16, C20", () => {
 
   });
 
-  it("C20 (unified): settings read error throws in strict path, does NOT poison shared cache; missing row falls back to 50; chat uses fallback on error", async () => {
+  it("C20 (unified): settings read error throws in strict path, does NOT poison shared cache; missing row falls back to 20; chat REFUSES on error (S4 A2)", async () => {
     const today = "2026-12-06T10:00:00.000Z";
     const db = makeClient({
       settings: { [PROVIDER_LIMITS_KEY]: { llmDailyUsd: 20 } },
@@ -267,20 +274,19 @@ describe("DT-20261206-unified-llm-cap: C1, C2, C10d, C15, C16, C20", () => {
     db.state.settingsThrow = false;
     expect((await resolveProviderLimits(db.client)).limits.llmDailyUsd).toBe(20);
 
-    // Counter (missing): absent settings & legacy -> strict uses fallback 50 -> 20.00 is allowed, and does NOT overwrite shared cache (still 20)
-    const missing = makeClient({ usage: [{ cost_usd: 20.0, created_at: today }] });
+    // Counter (missing): absent settings & legacy -> strict uses the default 20 -> 19.50 is allowed, and does NOT overwrite shared cache (still 20)
+    const missing = makeClient({ usage: [{ cost_usd: 19.5, created_at: today }] });
     expect(await llmDailyCapState(missing.client, { strict: true })).toEqual({
       allowed: true,
-      totalUsd: 20,
-      capUsd: 50,
+      totalUsd: 19.5,
+      capUsd: 20,
     });
     expect((await resolveProviderLimits(db.client)).limits.llmDailyUsd).toBe(20);
 
-    // Chat with settings error (cold cache) falls back instead of throwing
+    // Chat with settings error (cold cache) now FAILS CLOSED (S4 A2): it throws (the route answers its 503 protection text) instead of using a default
     flushProviderLimitsCache();
     resetSpendReadCacheForTesting();
     db.state.settingsError = true;
-    const chatOnError = await checkGlobalDailySpendCap(db.client);
-    expect(chatOnError.allowed).toBe(true);
+    await expect(checkGlobalDailySpendCap(db.client)).rejects.toThrow("provider_limits_read_failed");
   });
 });

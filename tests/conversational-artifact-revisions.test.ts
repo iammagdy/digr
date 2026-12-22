@@ -38,6 +38,7 @@ function createMockSupabase(initialData?: any) {
         return builder;
       },
       order: () => builder,
+      gte: async () => ({ data: table === "llm_usage" ? [] : rows, error: null }), // S4 A4: the spend-cap read before a model call (llm_usage .gte) needs a builder method; otherwise the guard fails closed
       limit: (n: number) => {
         rows = rows.slice(0, n);
         return builder;

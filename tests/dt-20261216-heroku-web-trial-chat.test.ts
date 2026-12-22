@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createMemoryDb, type MemoryDb } from "./helpers/memoryDb";
+import { allowGuests } from "./helpers/guestRpc";
 import { cleanMutants, loadMutant } from "./helpers/mutants";
 import { readChatResponse } from "../src/lib/customerError";
 import { TEMPORARY_FAILURE_NO_CHARGE_AR } from "../src/lib/customerError";
@@ -83,7 +84,7 @@ const storedAssistantMessages = () => db.rows("messages").filter((m: any) => m.r
 describe("chat reply start limit (RESPONSE_START_LIMIT_MS)", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-    db = createMemoryDb(); state.db = db;
+    db = allowGuests(createMemoryDb()); state.db = db;
     db.seed("profiles", [{ id: "u1", email: "a@example.com" }]);
     realHandle = ChatHandler.prototype.handleUserMessage as any;
     vi.spyOn(console, "info").mockImplementation(() => undefined);

@@ -257,7 +257,7 @@ describe("DT-20261206-unified-llm-cap: C14 and C20 (approval)", () => {
     expect(wFree.money.calls.some((c) => c.name === "accept_quote_atomic")).toBe(true);
   });
 
-  it("C20 (approval): settings error or client throw -> 503, 0 RPC/grant; counter missing settings uses fallback 50 and proceeds at 20.00", async () => {
+  it("C20 (approval): settings error or client throw -> 503, 0 RPC/grant; counter missing settings uses fallback 20 and proceeds at 19.99", async () => {
     // (a) settings read returns error
     const wErr = approvalWorld({ usageUsd: 20, capUsd: 20, settingsError: true, freeRerun: true });
     const rFreeErr: any = await approveFreeRerun(wErr.client, { id: "msn_app01", adminId: "admin_1" });
@@ -278,8 +278,8 @@ describe("DT-20261206-unified-llm-cap: C14 and C20 (approval)", () => {
     expect(rCustThrow).toMatchObject({ ok: false, status: 503, error: SPEND_CAP_REASON_AR });
     expect(wThrow.money.calls).toEqual([]);
 
-    // Counter (missing): absent settings & legacy -> fallback 50 -> at 20.00 approval proceeds
-    const wMissing = approvalWorld({ usageUsd: 20, capUsd: null });
+    // Counter (missing): absent settings & legacy -> fallback 20 (S4 A1) -> at 19.99 approval proceeds
+    const wMissing = approvalWorld({ usageUsd: 19.99, capUsd: null });
     const vMissing = await versionOf(wMissing.client);
     const rMissing: any = await approveForCustomer(wMissing.client, {
       id: "msn_app01",

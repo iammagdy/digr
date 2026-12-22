@@ -6,14 +6,14 @@ import { selectAllRows } from "./selectAll";
  * worker, the LLM daily kill switch, the admin tab, the public calculator):
  *   1. settings_private row 'provider_limits' (written only by the SECURITY DEFINER function, with an audit row),
  *   2. the legacy settings_private 'pricing' row (providerDailySpendCapUsd / llmDailySpendCapUsd),
- *   3. the environment, then the built-in constants (0.80 USD per day for the data provider).
+ *   3. the environment, then the built-in constants (0.80 USD per day for the data provider, 20 USD per day for the language model).
  * Results are cached 30 seconds per server instance and flushed at once on the instance that saves. A missing or
  * unreadable store always falls back to the current constants, so the code works before and after the migration.
  */
 
 export const PROVIDER_LIMITS_KEY = "provider_limits";
 export const DEFAULT_PROVIDER_DAILY_LIMIT_USD = 0.80;
-export const DEFAULT_LLM_DAILY_LIMIT_USD = 50;
+export const DEFAULT_LLM_DAILY_LIMIT_USD = 20;
 export const DEFAULT_WARN_PERCENT = 80;
 /** A very large number is allowed on purpose (the owner may set one to effectively disable a limit). */
 export const MAX_LIMIT_USD = 1e12;
@@ -72,7 +72,9 @@ export function normalizeStoredLimits(raw: unknown): Partial<ProviderLimits> {
 }
 
 // ---- Cache (30 s per server instance) ----------------------------------------------------------------------------
-let cache: { at: number; value: ResolvedProviderLimits } | null = null;
+// `clean` = BOTH settings reads of this entry returned without an error. An entry made after an error holds the built-in constants:
+// display and sizing callers may use it for the 30 s, a fail-closed caller (`failClosed`) never trusts it (DT-20261222-S4 P1-1).
+let cache: { at: number; value: ResolvedProviderLimits; clean: boolean } | null = null;
 const flushListeners = new Set<() => void>();
 
 /** Other modules that cache values derived from the limits (for example the plan-estimate balance) register here. */
@@ -83,12 +85,13 @@ export function flushProviderLimitsCache(): void {
   for (const listener of flushListeners) { try { listener(); } catch { /* best effort */ } }
 }
 
-async function readRow(client: any, key: string): Promise<unknown | undefined> {
+/** `clean` is false when the read failed (an error answer) or could not be made: the value is then absent because of the failure. */
+async function readRow(client: any, key: string): Promise<{ value: unknown | undefined; clean: boolean }> {
   const query = client?.from?.("settings_private")?.select?.("value");
-  if (!query || typeof query.eq !== "function") return undefined;
+  if (!query || typeof query.eq !== "function") return { value: undefined, clean: false };
   const { data, error } = await query.eq("key", key).maybeSingle();
-  if (error) return undefined;
-  return data?.value !== undefined ? data.value : undefined;
+  if (error) return { value: undefined, clean: false };
+  return { value: data?.value !== undefined ? data.value : undefined, clean: true };
 }
 
 /** The settings row over the legacy pricing row over the constants (one rule for the cached and the strict reader). */
@@ -108,28 +111,46 @@ function mergeLimits(storedRaw: unknown, legacyRaw: unknown): ResolvedProviderLi
   return { limits: merged, source };
 }
 
-async function readFromStore(client: any): Promise<ResolvedProviderLimits> {
+async function readFromStore(client: any): Promise<{ value: ResolvedProviderLimits; clean: boolean }> {
   const base = defaultProviderLimits();
   try {
-    return mergeLimits(await readRow(client, PROVIDER_LIMITS_KEY), await readRow(client, "pricing"));
+    const stored = await readRow(client, PROVIDER_LIMITS_KEY);
+    const legacy = await readRow(client, "pricing");
+    const clean = stored.clean && legacy.clean;
+    if (!clean) console.warn("[provider_limits:fallback_to_defaults]");
+    return { value: mergeLimits(stored.value, legacy.value), clean };
   } catch {
     // The store is unreadable: keep working on the current constants and say so once, with nothing secret in the line.
     console.warn("[provider_limits:fallback_to_defaults]");
-    return { limits: base, source: "default" };
+    return { value: { limits: base, source: "default" }, clean: false };
   }
 }
 
 /**
  * The limits in force. With a client it reads the store (cached for 30 s); without one it uses the cache or the
  * constants. `forceRefresh` bypasses the cache (the admin tab uses it after a save).
+ *
+ * `failClosed` (DT-20261222-S4 A2/P1-1, the chat's cap reader): only a CLEAN cache entry (both reads of it returned without an error) is
+ * served; otherwise the settings are read strictly, a read error THROWS, and nothing is cached on error. The built-in constants are never
+ * the answer to a failed read. The cache is shared with the callers below that do not set it, so an entry that one of them made after an
+ * error is invisible to a fail-closed caller.
  */
-export async function resolveProviderLimits(client?: any, options?: { forceRefresh?: boolean; now?: number }): Promise<ResolvedProviderLimits> {
+export async function resolveProviderLimits(client?: any, options?: { forceRefresh?: boolean; now?: number; failClosed?: boolean }): Promise<ResolvedProviderLimits> {
   const now = options?.now ?? Date.now();
-  if (!options?.forceRefresh && cache && now - cache.at < PROVIDER_LIMITS_CACHE_TTL_MS) return cache.value;
-  if (!client || typeof client.from !== "function") return cache?.value ?? { limits: defaultProviderLimits(), source: "default" };
-  const value = await readFromStore(client);
-  cache = { at: now, value };
-  return value;
+  const failClosed = options?.failClosed === true;
+  if (!options?.forceRefresh && cache && now - cache.at < PROVIDER_LIMITS_CACHE_TTL_MS && (!failClosed || cache.clean)) return cache.value;
+  if (!client || typeof client.from !== "function") {
+    if (failClosed) throw new Error("provider_limits_no_client");
+    return cache?.value ?? { limits: defaultProviderLimits(), source: "default" };
+  }
+  if (failClosed) {
+    const strict = await resolveProviderLimitsStrict(client);
+    cache = { at: now, value: strict, clean: true };
+    return strict;
+  }
+  const read = await readFromStore(client);
+  cache = { at: now, value: read.value, clean: read.clean };
+  return read.value;
 }
 
 /** A read that FAILS (an error answer or a thrown client) throws; a row that is simply absent is undefined. */

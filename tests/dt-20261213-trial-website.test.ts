@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryDb, type MemoryDb } from "./helpers/memoryDb";
+import { allowGuests } from "./helpers/guestRpc";
 import { providerCallBound } from "../src/lib/server/spendGate/bounds";
 import { modelRequestBound, modelUsageCost } from "../src/lib/server/spendGate/modelBound";
 import { existsSync, readFileSync } from "node:fs";
@@ -325,7 +326,7 @@ describe("the routes set the caller at their entry", () => {
   beforeEach(() => {
     state.seen = [];
     state.client = null;
-    db = createMemoryDb();
+    db = allowGuests(createMemoryDb());
     state.db = db;
   });
   it("/api/chat: the turn of a signed-in customer (and what it starts) runs as that customer", async () => {

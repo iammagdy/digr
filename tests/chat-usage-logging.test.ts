@@ -143,10 +143,51 @@ describe("every chat turn leaves exactly one llm_usage row", () => {
     expect(rows[0]).toMatchObject({ tokens_in: 15000, tokens_out: 300, cost_usd: 0.0132, reason: "refuse:schema_invalid" });
   });
 
-  it("guests are not logged (their id is not a real user)", async () => {
+  it("a guest's turn is logged too (S4 A3), with NO user id, so the guest budget and the day's cap see it", async () => {
     const db = createChatDb();
     const handler = new ChatHandler(db as any);
     await handler.handleUserMessage({ userId: "guest_1", message: "مساء الخير", userBalance: 0, isGuest: true } as any);
-    expect(usageRows(db)).toHaveLength(0);
+    const rows = usageRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].userId).toBeNull();
+  });
+
+  it("a guest's row (Supabase client) has user_id null and a guest_ reason", async () => {
+    const sb = makeSupabaseStub("guest_1", "c_g");
+    await new ChatHandler(sb as any).handleUserMessage({ userId: "guest_1", conversationId: "c_g", message: "مساء الخير", userBalance: 0, isGuest: true } as any);
+    const rows = sb.usage();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].user_id).toBeNull();
+    expect(rows[0].reason).toMatch(/^guest_/);
+  });
+
+  // S4 G2-r1 P1-1: the MAIN answer path (a model turn, chatHandler "usage_log" step) is the guest budget's biggest input.
+  it("a guest's MODEL turn (main answer path) logs user_id null and the exact guest_ reason, with its tokens and cost", async () => {
+    const sb = makeSupabaseStub("guest_2", "c_gm");
+    const handler = new ChatHandler(sb as any);
+    (handler as any).llm.executeTurn = async () => ({
+      output: { type: "answer_question", answerAr: "تمام", intent: "chat" },
+      inputTokens: 900, outputTokens: 60, costUsd: 0.0009, model: "claude-haiku-5-5", promptVersion: "t",
+    });
+    await handler.handleUserMessage({ userId: "guest_2", conversationId: "c_gm", message: "ما أفضل طريقة لتنظيم بحث السوق؟", userBalance: 0, isGuest: true } as any);
+    const rows = sb.usage();
+    expect(rows).toHaveLength(1);
+    // the model ran, so this row is the main path's (not the code-built-reply row written elsewhere)
+    expect(rows[0]).toMatchObject({ tokens_in: 900, tokens_out: 60, cost_usd: 0.0009, model: "claude-haiku-5-5" });
+    expect(rows[0].user_id).toBeNull();
+    expect(rows[0].reason).toBe("guest_answer_question");
+  });
+
+  it("the same main-path model turn for a signed-in user keeps its user id and an unprefixed reason", async () => {
+    const sb = makeSupabaseStub("u_main", "c_um");
+    const handler = new ChatHandler(sb as any);
+    (handler as any).llm.executeTurn = async () => ({
+      output: { type: "answer_question", answerAr: "تمام", intent: "chat" },
+      inputTokens: 900, outputTokens: 60, costUsd: 0.0009, model: "claude-haiku-5-5", promptVersion: "t",
+    });
+    await handler.handleUserMessage({ userId: "u_main", conversationId: "c_um", message: "ما أفضل طريقة لتنظيم بحث السوق؟", userBalance: 500 });
+    const rows = sb.usage();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ user_id: "u_main", reason: "answer_question", model: "claude-haiku-5-5" });
   });
 });
