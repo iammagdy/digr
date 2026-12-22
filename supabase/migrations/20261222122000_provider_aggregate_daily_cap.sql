@@ -25,7 +25,7 @@ BEGIN
     COALESCE(SUM(cost_usd) FILTER (WHERE provider IS DISTINCT FROM 'llm'), 0)
   INTO v_current_spend, v_aggregate_spend
   FROM public.provider_costs
-  WHERE created_at >= date_trunc('day', timezone('utc'::text, now()));
+  WHERE created_at >= (date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc');
 
   IF (v_current_spend + p_estimated_cost_usd) > p_daily_cap_usd THEN
     RETURN jsonb_build_object(
@@ -54,7 +54,7 @@ BEGIN
     job_id, provider, units, cost_usd, is_estimate, created_at
   ) VALUES (
     p_job_id, p_provider, 0, p_estimated_cost_usd, true,
-    timezone('utc'::text, now())
+    now()
   ) RETURNING id INTO v_cost_id;
 
   RETURN jsonb_build_object(
