@@ -484,6 +484,10 @@ describe("Step D: POST /api/chat on Preview with Supabase Admin Client & Structu
 
     const pureSupabaseClient = {
       from: vi.fn((table: string) => {
+        // S4 A2: the chat's cap reader fails closed, so the fake answers the settings read (an absent row = the shipped defaults)
+        if (table === "settings_private") {
+          return { select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn(async () => ({ data: null, error: null })) })) })) };
+        }
         if (table === "llm_usage") {
           return {
             select: vi.fn(() => ({
@@ -632,6 +636,10 @@ describe("Step D: POST /api/chat on Preview with Supabase Admin Client & Structu
 
     const failingSupabaseClient = {
       from: vi.fn((table: string) => {
+        // S4 A2: the chat's cap reader fails closed, so the fake answers the settings read (an absent row = the shipped defaults)
+        if (table === "settings_private") {
+          return { select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn(async () => ({ data: null, error: null })) })) })) };
+        }
         if (table === "llm_usage") {
           return {
             select: vi.fn(() => ({

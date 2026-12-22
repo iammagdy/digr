@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createMemoryDb, type MemoryDb } from "./helpers/memoryDb";
+import { allowGuests } from "./helpers/guestRpc";
 
 const state = vi.hoisted(() => ({ user: null as any, db: null as any }));
 vi.mock("../src/lib/supabase/server", () => ({
@@ -16,7 +17,7 @@ const post = (body: unknown, extra: Record<string, string> = {}) => POST(new Nex
 
 describe("POST /api/chat with the agent on (the constant as shipped)", () => {
   let db: MemoryDb;
-  beforeEach(() => { db = createMemoryDb(); state.db = db; db.seed("profiles", [{ id: "u1", email: "a@example.com" }]); });
+  beforeEach(() => { db = allowGuests(createMemoryDb()); state.db = db; db.seed("profiles", [{ id: "u1", email: "a@example.com" }]); });
 
   it("a signed-in customer's research request becomes a mission and the answer carries its id", async () => {
     expect(AGENT_SERVES_CHAT).toBe(true);

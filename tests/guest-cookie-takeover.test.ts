@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createMemoryDb, type MemoryDb } from "./helpers/memoryDb";
+import { allowGuests } from "./helpers/guestRpc";
 import { cleanMutants, loadMutant } from "./helpers/mutants";
 import { GUEST_EMAIL_RE, guestUuidOfCookie, isDisposableGuestAccount, ownGuestAccountId } from "../src/lib/server/guestIdentity";
 
@@ -35,7 +36,7 @@ let db: MemoryDb;
 let deleted: string[];
 let created: number;
 function world(opts: { createFails?: boolean } = {}) {
-  db = createMemoryDb();
+  db = allowGuests(createMemoryDb());
   deleted = []; created = 0;
   (db.auth.admin as any).getUserById = async (id: string) => ({ data: { user: USERS[id] ?? null }, error: null });
   (db.auth.admin as any).deleteUser = async (id: string) => { deleted.push(id); return { error: null }; };
