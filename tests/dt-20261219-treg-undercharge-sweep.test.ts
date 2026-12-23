@@ -70,11 +70,13 @@ const R14_B2_ORIGIN = SYNC.entries.filter((e) => e.sinceRev === 14 && !R14_NEW_I
 const R14_B2_ORIGIN_IDS = new Set(R14_B2_ORIGIN.map((e) => e.id));
 /** OPS-TREG-price-rev14: the 4 ids whose bound or quote move (DFS serp organic and the 3 leadsforge ids). */
 const R14_PRICED_IDS = new Set([...R14_B2_ORIGIN_IDS, ...[...R14_NEW_IDS].filter((id) => id.startsWith("leadsforge."))]);
+/** OPS-TREG-price-rev15 (D-0796): the 22 DataForSEO per_result ids were cap-only B2 entries at revision 10; at revision 15 they carry a per-item price + call fee + sealed rows (sinceRev 15). They stay in B2_ALL (compared in their cap-only form, like the revision-12 and -14 re-stamped ids) but are no longer cap-only; every move is proven in tests/ops-treg-price-rev15.test.ts. Their frozen published holds (the old flat per-call holds, TREG re-priced them) are replaced there by the new published holds. */
+const R15_IDS = new Set(SYNC.entries.filter((e) => e.sinceRev === 15).map((e) => e.id));
 /** B2: an entry that declares the cap, outside revisions 9 and 10 (new, or an older entry with the cap merged in). */
 const B2_ALL = SYNC.entries.filter((e) => e.now?.bill?.request_cap_x !== undefined && e.sinceRev !== 10 && e.sinceRev !== 9 && e.sinceRev !== 13 && !(e.sinceRev === 12 && REV10_COSTS[e.id] !== undefined) && !R14_NEW_IDS.has(e.id)); // OPS-TREG-price-rev14: the 4 new ids are counted apart
 const B2_ALL_IDS = new Set(B2_ALL.map((e) => e.id));
 /** OPS-TREG-price-rev12: the B2 entries that are still cap-only (607 of the 622; the other 15 carry a price or a hold now, sinceRev 12). */
-const B2 = B2_ALL.filter((e) => e.sinceRev !== 12 && e.sinceRev !== 14); // OPS-TREG-price-rev14: the DFS serp organic entry (sinceRev 14) is no longer cap-only
+const B2 = B2_ALL.filter((e) => e.sinceRev !== 12 && e.sinceRev !== 14 && e.sinceRev !== 15); // OPS-TREG-price-rev15: the 22 DFS per_result entries (sinceRev 15) are no longer cap-only; OPS-TREG-price-rev14: the DFS serp organic entry (sinceRev 14) is no longer cap-only
 const B2_IDS = new Set(B2.map((e) => e.id));
 /** The 15 revision-12 ids in the cap-only form they had at revision 11 (was = now, the cap alone), for the generator test. */
 const asCapOnly = (e: Entry): Entry => ({ id: e.id, was: e.was, now: { unit: e.was.unit!, usd: e.was.usd!, bill: { request_cap_x: B2_REQUEST_CAP_X } }, since: "2026-12-19" });
@@ -135,12 +137,12 @@ function rowCasesOf(e: ReturnType<typeof ep>): Array<[string, Record<string, unk
 
 describe("D the data: revision 10, the whole file loads, and it is main's file plus the listed changes only", () => {
   it("revision 10, the sha, 841 entries: 113 at sinceRev 10 and 622 cap-only (615 new + 7 merged)", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([14, 14, 855]); // OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14; the entry count 851 -> 855); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11)
+    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([15, 15, 855]); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result ids: per item + call fee + sealed rows, sinceRev 15), the entry count stays 855; OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14; the entry count 851 -> 855); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11)
     expect(createHash("sha256").update(SYNC_BYTES).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(R10).toHaveLength(113); // OPS-TREG-price-rev12: 111 at sinceRev 10 + the 2 SpyFu rows re-stamped sinceRev 12
     expect(B2_ALL).toHaveLength(622); // OPS-TREG-price-rev12: 607 still cap-only + 15 that carry a rev-12 price or hold
     expect(B2_ALL.filter((e) => !REV9_BY_ID.has(e.id))).toHaveLength(615);
-    expect([B2.length, R12_B2_ORIGIN.length, R14_B2_ORIGIN.length]).toEqual([606, 15, 1]); // OPS-TREG-price-rev14 CHANGED: 607 -> 606, the DFS serp organic entry carries a price now (it is the 1 re-stamped revision-14 id that was cap-only)
+    expect([B2.length, R12_B2_ORIGIN.length, R14_B2_ORIGIN.length, R15_IDS.size]).toEqual([584, 15, 1, 22]); // OPS-TREG-price-rev15 CHANGED: 606 -> 584, the 22 DFS per_result entries carry a price now (4th count is new); OPS-TREG-price-rev14 CHANGED: 607 -> 606, the DFS serp organic entry carries a price now (it is the 1 re-stamped revision-14 id that was cap-only)
     expect(SYNC.entries.map((e) => e.id)).toEqual([...SYNC.entries.map((e) => e.id)].sort());
   });
   it("the validator loads the whole file", () => {
@@ -162,7 +164,7 @@ describe("D the data: revision 10, the whole file loads, and it is main's file p
     expect(replaced.sort()).toEqual(["blitzapi.companies.search", "blitzapi.companies.tam-by-jobs", "blitzapi.companies.tam-by-people"]);
     expect(merged).toHaveLength(7);
     for (const e of SYNC.entries.filter((x) => !REV9_BY_ID.has(x.id))) {
-      if (e.sinceRev === 10 || e.sinceRev === 11 || e.sinceRev === 12 || e.sinceRev === 13 || e.sinceRev === 14 || R14_NEW_IDS.has(e.id)) continue; // OPS-TREG-price-rev14 (PART 2, D-0788): the DFS serp organic entry is sinceRev 14 and the Akta cap-only entry is dated 2026-12-23 (both proven in tests/ops-treg-price-rev14.test.ts); // OPS-TREG-price-rev13 (A1): the 5 new Findymail rows are sinceRev 13; // OPS-TREG-cloro-reprice: revision 11 rows are new priced rows, not cap-only; OPS-TREG-price-rev12: the 15 revision-12 ids were cap-only and now carry a rise or a hold (proven in tests/ops-treg-price-rev12.test.ts)
+      if (e.sinceRev === 10 || e.sinceRev === 11 || e.sinceRev === 12 || e.sinceRev === 13 || e.sinceRev === 14 || e.sinceRev === 15 || R14_NEW_IDS.has(e.id)) continue; // OPS-TREG-price-rev15: the 22 DFS per_result entries are sinceRev 15 (proven in tests/ops-treg-price-rev15.test.ts); // OPS-TREG-price-rev14 (PART 2, D-0788): the DFS serp organic entry is sinceRev 14 and the Akta cap-only entry is dated 2026-12-23 (both proven in tests/ops-treg-price-rev14.test.ts); // OPS-TREG-price-rev13 (A1): the 5 new Findymail rows are sinceRev 13; // OPS-TREG-cloro-reprice: revision 11 rows are new priced rows, not cap-only; OPS-TREG-price-rev12: the 15 revision-12 ids were cap-only and now carry a rise or a hold (proven in tests/ops-treg-price-rev12.test.ts)
       expect([e.sinceRev, e.since, e.now!.unit, e.now!.usd], e.id).toEqual([undefined, "2026-12-19", e.was.unit, e.was.usd]);
       expect(e.now!.bill!.request_cap_x, e.id).toBe(B2_REQUEST_CAP_X);
     }
@@ -246,7 +248,8 @@ describe("T2 the full-catalog diff against main (revision 9): the gateway call b
     // OPS-TREG-price-rev12: the 15 revision-12 ids that were cap-only before (13 rises, 2 holds) move their bound or quote too; they are counted apart (every move is checked in tests/ops-treg-price-rev12.test.ts), so the revision-10 counts stay as proven
     // OPS-TREG-price-rev13 (A1, D-0781): the 7 Findymail rows + the 2 derived ids (employees, routed phone.find) are counted apart too (proven in tests/ops-treg-price-rev13.test.ts)
     // OPS-TREG-price-rev14 (PART 2, D-0788): the 4 revision-14 priced ids (DFS serp organic, 3 leadsforge) are counted apart too (proven in tests/ops-treg-price-rev14.test.ts)
-    const bound = bound0.filter((id) => !R11_IDS.has(id) && !R12_B2_ORIGIN_IDS.has(id) && !isR13(id) && !R14_PRICED_IDS.has(id)); const quote = quote0.filter((id) => !R11_IDS.has(id) && !R12_B2_ORIGIN_IDS.has(id) && !isR13(id) && !R14_PRICED_IDS.has(id));
+    // OPS-TREG-price-rev15 (D-0796): the 22 DFS per_result ids move both the bound and the quote; counted apart too (proven in tests/ops-treg-price-rev15.test.ts)
+    const bound = bound0.filter((id) => !R11_IDS.has(id) && !R12_B2_ORIGIN_IDS.has(id) && !isR13(id) && !R14_PRICED_IDS.has(id) && !R15_IDS.has(id)); const quote = quote0.filter((id) => !R11_IDS.has(id) && !R12_B2_ORIGIN_IDS.has(id) && !isR13(id) && !R14_PRICED_IDS.has(id) && !R15_IDS.has(id));
     const all = new Set([...bound, ...quote]);
     const r12Moved = [...new Set([...bound0, ...quote0])].filter((id) => R12_B2_ORIGIN_IDS.has(id));
     expect(r12Moved.length).toBe(13); // the 13 price rises move the bound or the quote; the 2 hold-only ids (transcript, keywords-for-app) move neither here (their gateway header is pinned in tests/ops-treg-price-rev12.test.ts T5) and stay among the unchanged
@@ -254,12 +257,14 @@ describe("T2 the full-catalog diff against main (revision 9): the gateway call b
     expect(r13Moved.sort()).toEqual([...R13_IDS, "treg.people.phone.find"].sort()); // OPS-TREG-price-rev13 (A1): the 7 rows and the routed phone.find move the bound and the quote, nothing else; employees is not seen here because rev9Catalog() applies today's catalog.ts corrections, so its 0.049 is on both sides (proven in tests/ops-treg-price-rev13.test.ts)
     const r14Moved = [...new Set([...bound0, ...quote0])].filter((id) => R14_PRICED_IDS.has(id));
     expect(r14Moved.sort()).toEqual([...R14_PRICED_IDS].sort()); // OPS-TREG-price-rev14: DFS serp organic and the 3 leadsforge ids move the bound and the quote, nothing else (the Akta cap-only id moves neither)
-    expect([bound.length, quote.length, all.size, sellable.length - all.size - R11_IDS.size - r12Moved.length - r13Moved.length - r14Moved.length]).toEqual([87, 55, 90, 3143]); // OPS-TREG-price-rev14 (PART 2, D-0788): 3147 -> 3143, the 4 revision-14 priced ids moved out of the unchanged set (the first three counts are unchanged); // OPS-TREG-price-rev13 (A1): 3155 -> 3147, the 8 revision-13 ids moved out of the unchanged set; // OPS-TREG-price-rev12: 3168 -> 3155, the 13 revision-12 rises moved out of the unchanged set (counted apart above)
+    const r15Moved = [...new Set([...bound0, ...quote0])].filter((id) => R15_IDS.has(id));
+    expect(r15Moved.sort()).toEqual([...R15_IDS].sort()); // OPS-TREG-price-rev15: the 22 DFS per_result ids move the bound and the quote, nothing else
+    expect([bound.length, quote.length, all.size, sellable.length - all.size - R11_IDS.size - r12Moved.length - r13Moved.length - r14Moved.length - r15Moved.length]).toEqual([87, 55, 90, 3121]); // OPS-TREG-price-rev15 (D-0796): 3143 -> 3121, the 22 DFS per_result ids moved out of the unchanged set (the first three counts are unchanged); OPS-TREG-price-rev14 (PART 2, D-0788): 3147 -> 3143, the 4 revision-14 priced ids moved out of the unchanged set (the first three counts are unchanged); // OPS-TREG-price-rev13 (A1): 3155 -> 3147, the 8 revision-13 ids moved out of the unchanged set; // OPS-TREG-price-rev12: 3168 -> 3155, the 13 revision-12 rises moved out of the unchanged set (counted apart above)
     expect([...all].filter((id) => !R10_IDS.has(id))).toEqual([]);
     expect([...all].filter((id) => B2_IDS.has(id))).toEqual([]);
   });
   it("every id outside revision 10 and B2 has main's catalog cost byte for byte (no margin raise outside D-0651, D-0653 add.1)", () => {
-    const diff = catalog.endpoints.filter((e) => !R10_IDS.has(e.id) && !R11_IDS.has(e.id) && !R12_B2_ORIGIN_IDS.has(e.id) && !isR13(e.id) && !R14_PRICED_IDS.has(e.id) && !R14_NEW_IDS.has(e.id) && !B2_IDS.has(e.id) && JSON.stringify(e.cost) !== JSON.stringify(ep(e.id, before).cost)).map((e) => e.id); // OPS-TREG-price-rev14 (PART 2, D-0788): the 4 new revision-14 entries and the DFS serp organic price are counted apart (proven in tests/ops-treg-price-rev14.test.ts)
+    const diff = catalog.endpoints.filter((e) => !R10_IDS.has(e.id) && !R11_IDS.has(e.id) && !R12_B2_ORIGIN_IDS.has(e.id) && !isR13(e.id) && !R14_PRICED_IDS.has(e.id) && !R14_NEW_IDS.has(e.id) && !R15_IDS.has(e.id) && !B2_IDS.has(e.id) && JSON.stringify(e.cost) !== JSON.stringify(ep(e.id, before).cost)).map((e) => e.id); // OPS-TREG-price-rev14 (PART 2, D-0788): the 4 new revision-14 entries and the DFS serp organic price are counted apart (proven in tests/ops-treg-price-rev14.test.ts)
     expect(diff).toEqual([]);
   });
   it("a B2 id keeps main's price and quote; only its bill gains the cap", () => {
@@ -277,7 +282,7 @@ describe("T3 B2: a normal call that runs today still runs (D-0652)", () => {
   it("every cell of the frozen hold fixture for a B2 id: TREG's hold <= the header the gateway sends", async () => {
     const fx = readHoldFixture();
     const refused: string[] = []; const sameAsMain: string[] = []; let checked = 0;
-    for (const id of [...B2_ALL_IDS].sort()) { // OPS-TREG-price-rev12: the 15 re-stamped ids stay in this loop, so TREG's published hold is still checked against the new header on the gateway path
+    for (const id of [...B2_ALL_IDS].filter((x) => !R15_IDS.has(x)).sort()) { // OPS-TREG-price-rev15 (D-0796): the 22 DFS per_result ids are checked in tests/ops-treg-price-rev15.test.ts against TREG's NEW published holds (the frozen cells here are the old flat per-call holds, 4 cells each); OPS-TREG-price-rev12: the 15 re-stamped ids stay in this loop, so TREG's published hold is still checked against the new header on the gateway path
       const e = ep(id);
       const lim = limitInput(e);
       for (const [rc, , hold] of fx.candidates[id].cells) {
@@ -298,7 +303,7 @@ describe("T3 B2: a normal call that runs today still runs (D-0652)", () => {
     expect(refused).toEqual([]);
     // tinyfish agent run is a blocked action; the leadsforge bulk example (its full list) is over a 50 USD mission on main too
     expect(sameAsMain).toEqual(["leadsforge.people.phone.find.bulk absent over_budget", "tinyfish.web.agent.run absent blocked"]);
-    expect(checked).toBe(963); // CTO design note 2: 963 published-hold cells over the 622 B2 ids (2 refused before any call, as on main), 0 refused below the real hold
+    expect(checked).toBe(875); // OPS-TREG-price-rev15 CHANGED: 963 -> 875 (the 22 DFS per_result ids x 4 frozen cells move to tests/ops-treg-price-rev15.test.ts); CTO design note 2: 963 published-hold cells over the 622 B2 ids (2 refused before any call, as on main), 0 refused below the real hold
   });
   it("coverage (CTO design note 2): every capped id is checked against a published hold: the revision-10 ones in T1, the B2 ones above, the rest are main's", () => {
     const capped = catalog.endpoints.filter((e) => e.cost?.bill?.request_cap_x !== undefined).map((e) => e.id);
@@ -431,7 +436,7 @@ describe("T8 B2 is the generated rule over the frozen fixture (D-0654, CTO O-COD
     writeFileSync(path.join(dir, "price_sync.json"), JSON.stringify(preB2));
     const pre = loadTregCatalog({ syncFile: path.join(dir, "price_sync.json") });
     const generated = capOnlyEntries(pre, preB2.entries, readHoldFixture(), PINNED_PRICE_IDS);
-    expect(generated).toEqual(B2_ALL.map((e) => (e.sinceRev === 12 || e.sinceRev === 14 ? asCapOnly(e) : e))); // OPS-TREG-price-rev14: the DFS serp organic entry (sinceRev 14) is compared in its cap-only form too; // OPS-TREG-price-rev12: the 15 re-stamped ids are compared in their revision-11 cap-only form
+    expect(generated).toEqual(B2_ALL.map((e) => (e.sinceRev === 12 || e.sinceRev === 14 || e.sinceRev === 15 ? asCapOnly(e) : e))); // OPS-TREG-price-rev15: the 22 DFS per_result entries (sinceRev 15) are compared in their cap-only form too; OPS-TREG-price-rev14: the DFS serp organic entry (sinceRev 14) is compared in its cap-only form too; // OPS-TREG-price-rev12: the 15 re-stamped ids are compared in their revision-11 cap-only form
   });
   it("watch-only: P1-A ids and every id with a hold above 1.2 x its price or a minimum call have no B2 entry", () => {
     for (const id of P1A_WATCH) expect(B2_IDS.has(id), id).toBe(false);

@@ -5,6 +5,8 @@ import { captureConsole } from "./helpers/providerKeyTestKit";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { blockedEndpointReason } from "../src/lib/treg/blockList";
 import { categoryOf } from "../src/lib/treg/dataPolicy";
+import { sealBillRows } from "../src/lib/treg/billRows";
+import { estimateCallUsd } from "../agent/src/gateway";
 
 const state = vi.hoisted(() => ({ user: null as any, client: null as any }));
 vi.mock("../src/lib/supabase/server", () => ({
@@ -70,7 +72,8 @@ describe("the probe: the cheapest sellable data endpoint", () => {
       .filter((e) => e.kind === "direct" && e.category !== "AI generation")
       .filter((e) => { const req = e.inputs.filter((i) => i.required); return req.length > 0 && req.every((i) => i.example !== null && i.example !== undefined); })
       .filter((e) => Number(e.observed?.samples) >= 1000 && Number(e.observed?.ok_rate) >= 0.95)
-      .sort((a, b) => a.cost!.usd! - b.cost!.usd! || Number(b.observed?.ok_rate) - Number(a.observed?.ok_rate) || Number(a.observed?.p50_ms) - Number(b.observed?.p50_ms) || a.id.localeCompare(b.id));
+      // OPS-TREG-price-rev15 CHANGED (D-0796): the order is by the price of ONE sealed call (fee + usd x the default page), not by the raw `usd`, which for a per-record entry is the price of one record: the 22 DFS ids (usd 0.00012 a record, 0.012 a call fee) are not the cheapest call. For a flat per-call entry this is the same number as before.
+      .sort((a, b) => estimateCallUsd(a, sealBillRows(a, {}), cat) - estimateCallUsd(b, sealBillRows(b, {}), cat) || Number(b.observed?.ok_rate) - Number(a.observed?.ok_rate) || Number(a.observed?.p50_ms) - Number(b.observed?.p50_ms) || a.id.localeCompare(b.id));
     expect(eligible[0].id).toBe(KEY_CHECK_PROBE.endpointId);
     expect(eligible[0].cost!.usd).toBe(KEY_CHECK_PROBE.estimateUsd);
     expect((eligible[0].test_request as any).body).toEqual(KEY_CHECK_PROBE.params);

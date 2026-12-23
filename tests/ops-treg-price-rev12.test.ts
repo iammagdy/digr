@@ -65,6 +65,7 @@ const baseline = loadTregPriceBaseline();
 const usdPerPoint = DEFAULT_PRICING_BASIS.creditValueEgp / DEFAULT_PRICING_BASIS.usdToEgp;
 const RAW = readFileSync("data/treg/price_sync.json", "utf8");
 const SYNC = JSON.parse(RAW) as { revision: number; entries: Entry[] };
+const R15_IDS = SYNC.entries.filter((e) => e.sinceRev === 15).map((e) => e.id); // OPS-TREG-price-rev15 (D-0796): the 22 DFS per_result ids of revision 15, proven in tests/ops-treg-price-rev15.test.ts
 const entryOf = (id: string) => SYNC.entries.find((e) => e.id === id)!;
 const ep = (id: string, c: TregCatalog = catalog): CatalogEndpoint => c.byId.get(id)!;
 const plan = (endpoint: string, pricedUnder: number) => ({ stages: [{ endpoint_id: endpoint }], price: { rule: 2, unitPricePoints: 1, reservePoints: 1, deliveredRows: 1, pricedUnder } }) as never;
@@ -85,25 +86,27 @@ const callCharge = (id: string) => {
 };
 
 describe("OPS-TREG-price-rev12: the data", () => {
-  it("revision 14 (PART 2) in the file and the pins; 855 entries, sorted and unique, and the validator accepts the file", () => {
+  it("revision 15 (D-0796) in the file and the pins; 855 entries, sorted and unique, and the validator accepts the file", () => {
+    // OPS-TREG-price-rev15 CHANGED (D-0796): the pins moved 14 -> 15; the entry count stays 855 (the 22 DFS per_result entries were edited in place).
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the entry count 851 -> 855 (4 new entries: Akta cap-only, 3 leadsforge; the DFS serp organic entry was edited in place).
     // OPS-TREG-price-rev13 CHANGED (A1, D-0781): the pins moved 12 -> 13 and the entry count 846 -> 851 (5 new Findymail entries; 2 more were edited in place).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([14, 14]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([15, 15]);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(SYNC.entries).toHaveLength(855);
     expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(855);
-    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)), e.id).toBe(true);
+    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)) || (e.sinceRev === 15 && R15_IDS.includes(e.id)), e.id).toBe(true);
   });
   it("exactly 17 entries carry sinceRev 12: 13 price rises, 2 holds, 2 SpyFu row maxima", () => {
     const r12 = SYNC.entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
     expect(r12).toEqual(CHANGED);
     expect(r12).toHaveLength(17);
   });
-  it("every other entry is main's, byte for byte: a pinned digest of the 826 entries outside the 17, the 7 revision-13 Findymail ids and the 5 revision-14 ids (T3)", () => {
+  it("every other entry is main's, byte for byte: a pinned digest of the entries outside the 17, the 7 revision-13 Findymail ids, the 5 revision-14 ids and the 22 revision-15 DFS ids (T3)", () => {
+    // OPS-TREG-price-rev15 CHANGED (D-0796): the 22 revision-15 DFS ids are left out too (they are the only entries that moved); the digest is main's over the same entries (proven by the control run in the OPS doc and tests/ops-treg-price-rev15.test.ts T2).
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 827 -> 826 entries; the DFS serp organic entry (a cap-only entry before) is one of the 5 revision-14 ids now, the 4 other new ids are not in main's file; the digest is the old one over the same entries minus that one.
-    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id));
-    expect(rest).toHaveLength(826);
-    expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("0feab8d3a92cb0b111bab42bc58d39e8453c03b0c95d504748e0b8d6878d72a0");
+    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id) && !R15_IDS.includes(e.id));
+    expect(rest).toHaveLength(804);
+    expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("8c3f4ace7c82ea064259255292093137669ae239dfe44926c07f96cdf08323b8");
   });
 });
 

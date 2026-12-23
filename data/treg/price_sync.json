@@ -1,5 +1,5 @@
 {
-  "revision": 14,
+  "revision": 15,
   "entries": [
     {
       "id": "akta.companies.enrich",
@@ -4857,13 +4857,21 @@
         "usd": 0.012
       },
       "now": {
-        "unit": "call",
-        "usd": 0.012,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.google.keywords.ideas",
@@ -5145,13 +5153,21 @@
         "usd": 0.103
       },
       "now": {
-        "unit": "call",
-        "usd": 0.103,
+        "unit": "record",
+        "usd": 0.001,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 700,
+            "send": true
+          },
+          "call_fee_usd": 0.1,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.ai-optimization-llm-mentions-target-metrics-lite-live",
@@ -5265,13 +5281,21 @@
         "usd": 0.103
       },
       "now": {
-        "unit": "call",
-        "usd": 0.103,
+        "unit": "record",
+        "usd": 0.001,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 700,
+            "send": true
+          },
+          "call_fee_usd": 0.1,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.ai-optimization-llm-mentions-top-mentioned-domains-lite-live",
@@ -5280,13 +5304,21 @@
         "usd": 0.103
       },
       "now": {
-        "unit": "call",
-        "usd": 0.103,
+        "unit": "record",
+        "usd": 0.001,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 700,
+            "send": true
+          },
+          "call_fee_usd": 0.1,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.ai-optimization-llm-mentions-top-mentioned-domains-live",
@@ -5295,13 +5327,21 @@
         "usd": 0.103
       },
       "now": {
-        "unit": "call",
-        "usd": 0.103,
+        "unit": "record",
+        "usd": 0.001,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 700,
+            "send": true
+          },
+          "call_fee_usd": 0.1,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.ai-optimization-llm-mentions-top-mentioned-pages-lite-live",
@@ -5310,13 +5350,21 @@
         "usd": 0.103
       },
       "now": {
-        "unit": "call",
-        "usd": 0.103,
+        "unit": "record",
+        "usd": 0.001,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 700,
+            "send": true
+          },
+          "call_fee_usd": 0.1,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.ai-optimization-llm-mentions-top-mentioned-pages-live",
@@ -5325,13 +5373,21 @@
         "usd": 0.103
       },
       "now": {
-        "unit": "call",
-        "usd": 0.103,
+        "unit": "record",
+        "usd": 0.001,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 700,
+            "send": true
+          },
+          "call_fee_usd": 0.1,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.ai-optimization-perplexity-llm-responses-live",
@@ -5460,13 +5516,21 @@
         "usd": 0.11
       },
       "now": {
-        "unit": "call",
-        "usd": 0.11,
+        "unit": "record",
+        "usd": 0.001,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 700,
+            "send": true
+          },
+          "call_fee_usd": 0.1,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.app-data-google-app-reviews-task-post",
@@ -5730,13 +5794,21 @@
         "usd": 0.01308
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01308,
+        "unit": "record",
+        "usd": 0.00036,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.business-data-google-extended-reviews-task-post",
@@ -6075,13 +6147,21 @@
         "usd": 0.01548
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01548,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-amazon-related-keywords-live",
@@ -6150,13 +6230,21 @@
         "usd": 0.0132
       },
       "now": {
-        "unit": "call",
-        "usd": 0.0132,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-app-competitors-live",
@@ -6270,13 +6358,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-domain-intersection-live",
@@ -6285,13 +6381,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-domain-metrics-by-categories-live",
@@ -6391,13 +6495,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-keyword-overview-live",
@@ -6421,13 +6533,21 @@
         "usd": 0.01212
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01212,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-keywords-for-app-live",
@@ -6468,13 +6588,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-page-intersection-live",
@@ -6483,13 +6611,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-relevant-pages-live",
@@ -6498,13 +6634,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-search-intent-live",
@@ -6528,13 +6672,21 @@
         "usd": 0.0126
       },
       "now": {
-        "unit": "call",
-        "usd": 0.0126,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-subdomains-live",
@@ -6603,13 +6755,21 @@
         "usd": 0.024
       },
       "now": {
-        "unit": "call",
-        "usd": 0.024,
+        "unit": "record",
+        "usd": 0.0012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 600,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.domain-analytics-technologies-domains-by-technology-live",
@@ -6618,13 +6778,21 @@
         "usd": 0.0384
       },
       "now": {
-        "unit": "call",
-        "usd": 0.0384,
+        "unit": "record",
+        "usd": 0.0012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 600,
+            "send": true
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.domain-analytics-technologies-technologies-summary-live",
@@ -6663,13 +6831,21 @@
         "usd": 0.1224
       },
       "now": {
-        "unit": "call",
-        "usd": 0.1224,
+        "unit": "record",
+        "usd": 0.0012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 500,
+            "send": true
+          },
+          "call_fee_usd": 0.12,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 15
     },
     {
       "id": "dataforseo.x.keywords-data-bing-audience-estimation-live",

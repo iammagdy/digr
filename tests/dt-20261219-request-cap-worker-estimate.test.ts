@@ -59,7 +59,7 @@ describe("C8 the worker's estimate and cap are the gateway's", () => {
       }
     }
     expect(mismatches).toEqual([]);
-    expect(checked).toBe(1862); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 1852 -> 1862, +10 = the requests tried for the 4 new capped entries (rows absent, then each page-size count; the mismatch list stays empty: worker cap == gateway cap). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 1847 -> 1852, one request with the rows absent for each of the 5 new capped entries (the mismatch list stays empty: worker cap == gateway cap). Earlier pin: 1847 // 735 requests with the rows absent + the distinct row counts of the entries with bill rows or a page-size input
+    expect(checked).toBe(1884); // OPS-TREG-price-rev15 CHANGED (D-0796): 1862 -> 1884, +22 = the 22 DFS ids now declare bill rows, so their request list is built from `rows` (counts 1, 3, 10, 13, 50, 100 and the max at `limit`) instead of from the endpoint's page-size input: net one more request each; the mismatch list stays empty: worker cap == gateway cap. Earlier: OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 1852 -> 1862, +10 = the requests tried for the 4 new capped entries (rows absent, then each page-size count; the mismatch list stays empty: worker cap == gateway cap). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 1847 -> 1852, one request with the rows absent for each of the 5 new capped entries (the mismatch list stays empty: worker cap == gateway cap). Earlier pin: 1847 // 735 requests with the rows absent + the distinct row counts of the entries with bill rows or a page-size input
   });
   it("an id with no cap gets no worker cap (its stage call is unchanged)", () => {
     const capIds = new Set(CAPPED.map((e) => e.id));
