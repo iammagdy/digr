@@ -47,6 +47,8 @@ const HOLDS: ReadonlyArray<Row> = [
   ["dataforseo.x.dataforseo-labs-google-keywords-for-app-live", 0.0132, 0.132, 0.024, 0.132],
 ];
 const SPYFU = ["spyfu.google.domain.competitors", "spyfu.google.domain.ppc_competitors"] as const;
+// OPS-TREG-price-rev13 CHANGED (A1, D-0781): revision 13 adds 7 Findymail entries (sinceRev 13); two of them (domain, reverse-email) were main's revision-10 cap-only entries. They are not revision-12 ids: they are left out of the "rest" digest below, which is the revision-12 file's rest of 827 entries (it was 829 with those two).
+const R13_FINDYMAIL = ["findymail.search.business-profile", "findymail.search.company", "findymail.search.domain", "findymail.search.name", "findymail.search.phone", "findymail.search.reverse-email", "findymail.technologies"];
 const CHANGED = [...RISES.map((r) => r[0]), ...HOLDS.map((r) => r[0]), ...SPYFU].sort();
 const ROUTED: ReadonlyArray<[string, number]> = [
   ["treg.instagram.search.reels", 0.01476],
@@ -82,22 +84,23 @@ const callCharge = (id: string) => {
 };
 
 describe("OPS-TREG-price-rev12: the data", () => {
-  it("revision 12 in the file and the pins; 846 entries, sorted and unique, and the validator accepts the file", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([12, 12]);
+  it("revision 13 (A1) in the file and the pins; 851 entries, sorted and unique, and the validator accepts the file", () => {
+    // OPS-TREG-price-rev13 CHANGED (A1, D-0781): the pins moved 12 -> 13 and the entry count 846 -> 851 (5 new Findymail entries; 2 more were edited in place).
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([13, 13]);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
-    expect(SYNC.entries).toHaveLength(846);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(846);
-    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12, e.id).toBe(true);
+    expect(SYNC.entries).toHaveLength(851);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(851);
+    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)), e.id).toBe(true);
   });
   it("exactly 17 entries carry sinceRev 12: 13 price rises, 2 holds, 2 SpyFu row maxima", () => {
     const r12 = SYNC.entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
     expect(r12).toEqual(CHANGED);
     expect(r12).toHaveLength(17);
   });
-  it("every other entry is main's, byte for byte: a pinned digest of the 829 entries outside the 17 (T3)", () => {
-    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id));
-    expect(rest).toHaveLength(829);
-    expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("4b2a30e29df9ee95c38a504f5694b6e52b4459d74fd27e239a33833ea76bf726");
+  it("every other entry is main's, byte for byte: a pinned digest of the 827 entries outside the 17 and the 7 revision-13 Findymail ids (T3)", () => {
+    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id));
+    expect(rest).toHaveLength(827);
+    expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("90a27ff5565e5c7a5a5467e381701f89405f3751ca85f7e5cfdd525c166c8e07");
   });
 });
 

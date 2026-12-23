@@ -171,9 +171,10 @@ describe("the people stage priced by an estimate: the card", () => {
     const ids = ranked.map((x) => x.id);
     const e0 = peopleEstimateOf(ranked, new Set())!;
     // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): getleadsio.people.decision_makers (free -> 0.000855 a record) joins the table: 12 -> 13 sources
-    expect(e0.endpointIds.length).toBe(13); // findymail (now priced per person: 0.0198 / its hit rate) left the table (D-0135)
-    expect(e0.endpointIds).toEqual(ids.slice(0, 13));
-    expect(ids.slice(13).every((id) => ranked.find((x) => x.id === id)!.effectiveUsd > PEOPLE_ESTIMATE_MAX_USD)).toBe(true);
+    // OPS-TREG-price-rev13 (A1, D-0781): findymail.search.domain (0.0198 -> 0.049 a call; 0.00916 -> 0.02266 USD per person at its hit rate) now sits above the 0.02 ceiling and leaves the table: 13 -> 12 sources (a derived effect of the finder credit, named in docs/diger-team/OPS-TREG-price-rev13.md)
+    expect(e0.endpointIds.length).toBe(12); // findymail (now priced per person: 0.0198 / its hit rate) left the table (D-0135)
+    expect(e0.endpointIds).toEqual(ids.slice(0, 12));
+    expect(ids.slice(12).every((id) => ranked.find((x) => x.id === id)!.effectiveUsd > PEOPLE_ESTIMATE_MAX_USD)).toBe(true);
     expect(e0.ceilingPersonUsd).toBeCloseTo(0.0196, 6);
     // 0 / 1 / 3 / 5 sources tried empty: the estimate follows the next three (USD per person); DT-20261219-treg-undercharge-sweep (rev 10): the getleadsio row at rank 3 shifts every window by one
     expect(peopleEstimateOf(ranked, new Set(ids.slice(0, 0)))!.costPerPersonUsd).toBeCloseTo(0.0009654, 6);
@@ -181,8 +182,8 @@ describe("the people stage priced by an estimate: the card", () => {
     expect(peopleEstimateOf(ranked, new Set(ids.slice(0, 3)))!.costPerPersonUsd).toBeCloseTo(0.0014602, 6);
     expect(peopleEstimateOf(ranked, new Set(ids.slice(0, 5)))!.costPerPersonUsd).toBeCloseTo(0.0063647, 6);
     // every source of the table tried empty (or none left under the ceiling): no estimate, no card
-    expect(peopleEstimateOf(ranked, new Set(ids.slice(0, 13)))).toBeNull();
-    expect(peopleEstimateOf(ranked.slice(13), new Set())).toBeNull();
+    expect(peopleEstimateOf(ranked, new Set(ids.slice(0, 12)))).toBeNull();
+    expect(peopleEstimateOf(ranked.slice(12), new Set())).toBeNull();
     expect(peopleEstimateOf([], new Set())).toBeNull();
     // a source tried empty is never the endpoint of the estimated stage
     expect(peopleEstimateOf(ranked, new Set([ids[0]]))!.endpointIds).not.toContain(ids[0]);

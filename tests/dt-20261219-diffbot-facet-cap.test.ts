@@ -126,7 +126,7 @@ async function stageCall(id: string, query: string, pageRows: number, moneyUsd: 
 describe("R the data: revision 9, two entries declare `request_cap_x: 1.2`, nothing else moved", () => {
   it("the 2 diffbot search entries carry the cap on sealed rows; unit, price and rows unchanged", () => {
     // DT-20261219-treg-undercharge-sweep: the file is at revision 10 now and 735 more entries declare a cap (tests/dt-20261219-treg-undercharge-sweep.test.ts); the 2 diffbot entries are the ones at sinceRev 9
-    expect(SYNC.revision).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11)
+    expect(SYNC.revision).toBe(13); // OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11)
     const capped = SYNC.entries.filter((e) => e.now?.bill?.request_cap_x !== undefined && e.sinceRev === 9);
     expect(capped.map((e) => e.id).sort()).toEqual(IDS);
     for (const e of capped) {
@@ -288,7 +288,7 @@ describe("M5/M6 cards", () => {
       expect(calls, String(rev)).toEqual([]);
       expect(ledger.map((row) => row.type), String(rev)).toEqual(["topup"]);
       const again = repriceStoredPlan(old);
-      expect(again.pricedUnder).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10
+      expect(again.pricedUnder).toBe(13); // OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10
       expect([again.unitPricePoints, again.maxChargePoints, again.reservePoints]).toEqual([old.price.unitPricePoints, old.price.maxChargePoints, old.price.reservePoints]);
     }
     expect(planNeedsRequote(card(id, 9), catalog)).toBe(false);

@@ -43,10 +43,10 @@ describe("T7 (D8): the declared correction layer checks the WHOLE old tuple and 
   });
   it("the pinned snapshot bytes are untouched and the real loader applies every entry exactly once", () => {
     const real = loadTregCatalog();
-    expect(real.byId.get(FIND)!.cost).toMatchObject({ unit: "result", usd: 0.0198 });
+    expect(real.byId.get(FIND)!.cost).toMatchObject({ unit: "result", usd: 0.049 }); // CHANGED (OPS-TREG-price-rev13, D-0781): 0.0198 -> 0.049, the finder credit; unit, count default 1, min 1 and max 3 are as before
     expect(real.byId.get(FIND)!.inputs.find((i) => i.name === "count")).toMatchObject({ default: 1, minimum: 1, maximum: 3 });
     for (const id of BLITZ) expect(real.byId.get(id)!.cost?.usd).toBe(0.001);
-    expect(CATALOG_PRICE_REV).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4; DT-20261212-catalog-cost-drift PR-2: aiark, tomba and anyapi are revision 5
+    expect(CATALOG_PRICE_REV).toBe(13); // OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price); DT-20261208-crawl4ai-fix: web.crawl was revision 3; DT-20261212-r6-oldpath: email.reverse's billed-miss price is revision 4; DT-20261212-catalog-cost-drift PR-2: aiark, tomba and anyapi are revision 5
   });
   it("T8 parity: the stage3 card copy of the blitz employee-finder price equals the catalog", () => {
     const card = B2B_CARDS.find((c) => c.endpointId === "blitzapi.people.employee-finder")!;
@@ -62,15 +62,15 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
   applyPriceCorrections(after);
   // DT-20261219-treg-undercharge-sweep (D-0651, G2): two of the three blitz rows now get their 0.001 from the price sync (revision 10), so the blitz checks read the loaded catalog (corrections + sync); the list test below stays on the correction layer alone
   const loaded = loadTregCatalog();
-  it("findymail estimate: 0.0198 x min(count, 3) (unset = 1); blitz 0.001 x max_results; controls identical", () => {
+  it("findymail estimate: 0.049 x min(count, 3) (unset = 1) (CHANGED, OPS-TREG-price-rev13: 0.0198 before); blitz 0.001 x max_results; controls identical", () => {
     const bound = (c: TregCatalog, id: string, p: Record<string, unknown>) => tregCallBoundOf(id, p, c)!;
-    for (const [count, want] of [[undefined, 0.0198], [1, 0.0198], [2, 0.0396], [3, 0.0594], [5, 0.0594], [10, 0.0594]] as Array<[number | undefined, number]>) expect(bound(after, FIND, count === undefined ? {} : { count })).toBeCloseTo(want, 9);
+    for (const [count, want] of [[undefined, 0.049], [1, 0.049], [2, 0.098], [3, 0.147], [5, 0.147], [10, 0.147]] as Array<[number | undefined, number]>) expect(bound(after, FIND, count === undefined ? {} : { count })).toBeCloseTo(want, 9);
     expect(bound(before, FIND, { count: 3 })).toBeCloseTo(0.0198, 9);
     for (const [n, want] of [[1, 0.001], [2, 0.002], [10, 0.01]] as Array<[number, number]>) for (const id of BLITZ) expect(bound(loaded, id, { max_results: n })).toBeCloseTo(want, 9);
     for (const id of CONTROLS) expect(bound(after, id, {})).toBe(bound(before, id, {}));
   });
-  it("findymail is priced PER PERSON: 0.0198 whatever the sample size (the call-unit division by sample rows no longer applies); a call-unit endpoint WITHOUT per-result still divides", () => {
-    for (const rows of [1, 3, 20]) expect(priceStep(unitCost(after.byId.get(FIND)!, after)!, { rowsPerCall: rows, passRate: 1, source: "sample" }).costPerRecordUsd).toBeCloseTo(0.0198, 9);
+  it("findymail is priced PER PERSON: 0.049 (CHANGED, OPS-TREG-price-rev13: 0.0198 before) whatever the sample size (the call-unit division by sample rows no longer applies); a call-unit endpoint WITHOUT per-result still divides", () => {
+    for (const rows of [1, 3, 20]) expect(priceStep(unitCost(after.byId.get(FIND)!, after)!, { rowsPerCall: rows, passRate: 1, source: "sample" }).costPerRecordUsd).toBeCloseTo(0.049, 9);
     expect(priceStep(unitCost(before.byId.get(FIND)!, before)!, { rowsPerCall: 3, passRate: 1, source: "sample" }).costPerRecordUsd).toBeCloseTo(0.0066, 9);
     const control = after.byId.get("aviato.people.search")!;
     expect(priceStep(unitCost(control, after)!, { rowsPerCall: 5, passRate: 1, source: "sample" }).costPerRecordUsd).toBeCloseTo(0.0025 / 5, 9);
@@ -85,9 +85,9 @@ describe("T8 (D8): estimates and customer quotes recomputed from the REAL correc
     expect(only(2)).toEqual([200, 200]);
     expect(only(5)).toEqual([200, 200]);
     expect(card(before, FIND, 2, 2)).toEqual([200, 200]);
-    expect(card(after, FIND, 2, 2)).toEqual([367, 422]);
+    expect(card(after, FIND, 2, 2)).toEqual([688, 791]); // CHANGED (OPS-TREG-price-rev13): [367, 422] at 0.0198; recomputed by hand with priceMissionByCode at 0.049 a person
     expect(card(before, FIND, 5, 10)).toEqual([212, 243]);
-    expect(card(after, FIND, 5, 10)).toEqual([1246, 1433]);
+    expect(card(after, FIND, 5, 10)).toEqual([2852, 3280]); // CHANGED (OPS-TREG-price-rev13): [1246, 1433] at 0.0198
     expect(card(before, BLITZ[1], 2, 2)).toEqual([200, 200]);
     expect(card(loaded, BLITZ[1], 2, 2)).toEqual([200, 200]);
     expect(card(before, BLITZ[1], 5, 10)).toEqual([200, 212]);

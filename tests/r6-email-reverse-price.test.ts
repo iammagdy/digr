@@ -30,8 +30,15 @@ const REV7_SYNC = new Map((JSON.parse(readFileSync("data/treg/price_sync.json", 
 const REV9_ENTRIES = new Map((JSON.parse(readFileSync(REV9_SYNC_FILE, "utf8")) as { entries: Array<{ id: string }> }).entries.map((e) => [e.id, JSON.stringify(e)]));
 const AT_REV10 = new Set((JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string }> }).entries.filter((e) => REV9_ENTRIES.get(e.id) !== JSON.stringify(e)).map((e) => e.id));
 const REV9 = rev9Catalog();
+/**
+ * OPS-TREG-price-rev13 (A1, D-0781): findymail.search.employees (pinned, one declared correction in catalog.ts) moved 0.0198 -> 0.049 at revision 13 with no price_sync entry,
+ * so rev9Catalog() (which applies today's corrections) cannot give main's value; it is put back here by its one amount, so the row still hashes as main loaded it.
+ * tests/ops-treg-price-rev13.test.ts proves the new 0.049 and that nothing else about the row moved.
+ */
+const REV13_MAIN_USD: Record<string, number> = { "findymail.search.employees": 0.0198 };
 function withoutRev7<T>(id: string, cost: T): T {
   if (AT_REV10.has(id)) cost = (REV9.byId.get(id)!.cost ?? cost) as T;
+  if (cost && REV13_MAIN_USD[id] !== undefined) cost = { ...(cost as Record<string, unknown>), usd: REV13_MAIN_USD[id] } as T;
   if (!cost) return cost;
   const was = REV7_SYNC.get(id);
   if (id !== "crawl4ai.web.crawl" && !was) return cost;
@@ -54,7 +61,7 @@ describe("case 5: the reverse e-mail lookup counts the miss", () => {
   });
   it("an older card that uses it is priced again at approval (revision 4)", () => {
     // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5 (it corrects three other sources); this row changed in revision 4, so a revision-4 or revision-5 card is not re-quoted for it
-    expect(CATALOG_PRICE_REV).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
+    expect(CATALOG_PRICE_REV).toBe(13); // OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
     const card = (rev: number) => ({ stages: [{ endpoint_id: ID }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(3))).toBe(true);
     expect(planNeedsRequote(card(4))).toBe(false);

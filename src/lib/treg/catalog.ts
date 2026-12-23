@@ -434,8 +434,8 @@ export interface PriceTuple {
 export interface PriceCorrection { id: string; why: string; was: PriceTuple; now: PriceTuple; sinceRev?: number; quoteFloor?: true }
 export { CATALOG_PRICE_REV } from "./priceRev";
 export const DECLARED_PRICE_CORRECTIONS: ReadonlyArray<PriceCorrection> = [
-  { id: "findymail.search.employees", why: "TREG's live page: billed PER PERSON (1 credit per contact), `count` default 1, maximum 3; the snapshot says a per-call unit and no limits (D-0135)",
-    was: { unit: "call", usd: 0.0198, input: { name: "count", default: null, minimum: null, maximum: null } }, now: { unit: "result", usd: 0.0198, input: { name: "count", default: 1, minimum: 1, maximum: 3 } } },
+  { id: "findymail.search.employees", why: "TREG's live page: billed PER PERSON (1 credit per contact), `count` default 1, maximum 3; the snapshot says a per-call unit and no limits (D-0135); TREG's finder credit rose to 0.049 USD on 2026-12-22 (revision 13, D-0781)",
+    was: { unit: "call", usd: 0.0198, input: { name: "count", default: null, minimum: null, maximum: null } }, now: { unit: "result", usd: 0.049, input: { name: "count", default: 1, minimum: 1, maximum: 3 } }, sinceRev: 13 },
   // DT-20261219-treg-undercharge-sweep (D-0651, G2): employee-finder and people.search moved to the price sync (same 0.001 price, sealed rows and a request cap); waterfall-icp stays here unchanged (watch-only)
   ...["blitzapi.people.waterfall-icp"].map((id): PriceCorrection => ({ id, why: "TREG's live page and the 2026-11-14 provider sync: 0.001 USD per record (D-0135)", was: { unit: "record", usd: 0.000495 }, now: { unit: "record", usd: 0.001 } })),  // DT-20261208-crawl4ai-fix (D-0521, per page): TREG's live price is 0.25 credit a crawl + 0.25 a page, settled by the finished job's usage.cost; $0.0005 a delivered page covers the crawl fee for any page count, and one crawl reads 25 pages at most
   // DT-20261218-treg-price-holds (D-0649): TREG's public metadata 2026-12-18 bills 0.38 credit a crawl + 0.38 a page; the crawl fee is a minimum per call (0.0019 USD) and a floor on every quote, re-quoted from revision 7
