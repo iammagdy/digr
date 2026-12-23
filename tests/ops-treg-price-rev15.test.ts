@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { estimateCallUsd } from "../agent/src/gateway";
 import { planNeedsRequote } from "../src/lib/agentMission/catalogPriceGuard";
 import { buildLiveServicesCatalog, listedParsers } from "../src/lib/liveServicesCatalog";
@@ -208,7 +208,7 @@ describe("R15-T8 cards: an unapproved card priced under revision 14 or older on 
   });
 });
 
-describe("R15-T9 the /services page: only 4 rows move, only their page price, and only because of the 22 ids (row by row, HoCR G1 P2-6)", () => {
+describe("R15-T9 the /services page: only a few rows move, only their page price, and only because of the 22 ids (row by row, HoCR G1 P2-6, G2-r1 P1-1): at the TEST cap of 600 points exactly 4 rows, at the PRODUCTION cap of 25,000 exactly 8 rows", () => {
   /** The world BEFORE revision 15: the committed file with each of the 22 entries put back to its cap-only flat form (as main had it), the same withdrawals as production. */
   const beforeRev15 = (): TregCatalog => {
     const sync = JSON.parse(RAW) as { entries: Entry[] };
@@ -217,33 +217,56 @@ describe("R15-T9 the /services page: only 4 rows move, only their page price, an
     writeFileSync(file, `${JSON.stringify(sync, null, 2)}\n`);
     return loadTregCatalog({ syncFile: file });
   };
-  const MOVED: Record<string, { name: string; was: unknown; is: unknown }> = {
-    "54e4a3c": { name: "استخراج كلمات مفتاحية ونتائج حسب الدولة", was: { kind: "estimate", n: 159, r: 8.7 }, is: { kind: "estimate", n: 166, r: 8.6 } },
-    "60e3fe3": { name: "استخراج كلمات مفتاحية ونتائج بالكلمة المفتاحية", was: { kind: "estimate", n: 347, r: 27.5 }, is: { kind: "estimate", n: 283, r: 21.1 } },
-    "82e3451": { name: "كلمات يظهر بها منتج برمز المنتج", was: { kind: "estimate", n: 183, r: 11.1 }, is: { kind: "estimate", n: 166, r: 8.6 } },
-    "5d19709": { name: "كلمات يظهر بها تطبيق بمعرّف التطبيق", was: { kind: "estimate", n: 166, r: 9.4 }, is: { kind: "estimate", n: 166, r: 8.6 } },
-  };
-  it("the same 1016 rows in the same order; exactly 4 rows differ; each differs in `pagePrice` only; the other 1012 rows are byte-identical", () => {
+  type Moved = Record<string, { name: string; was: unknown; is: unknown }>;
+  /** The same 1016 rows in the same order; exactly the rows of `moved` differ, each in `pagePrice` only with the stated numbers; every other row is byte-identical. */
+  const proveRows = (moved: Moved) => {
     const was = rowsOf(beforeRev15());
     const is = rowsOf(catalog);
     expect(is.map((r) => r.slug)).toEqual(was.map((r) => r.slug));
     expect(is).toHaveLength(1016);
-    const moved = is.filter((r, i) => r.json !== was[i].json);
-    expect(moved.map((r) => r.slug).sort()).toEqual(Object.keys(MOVED).sort());
-    for (const r of moved) {
+    const differing = is.filter((r, i) => r.json !== was[i].json);
+    expect(differing.map((r) => r.slug).sort()).toEqual(Object.keys(moved).sort());
+    for (const r of differing) {
       const w = was[is.findIndex((x) => x.slug === r.slug)];
-      expect(r.v.nameAr).toBe(MOVED[r.slug].name);
-      expect(w.v.pagePrice, r.slug).toEqual(MOVED[r.slug].was);
-      expect(r.v.pagePrice, r.slug).toEqual(MOVED[r.slug].is);
+      expect(r.v.nameAr).toBe(moved[r.slug].name);
+      expect(w.v.pagePrice, r.slug).toEqual(moved[r.slug].was);
+      expect(r.v.pagePrice, r.slug).toEqual(moved[r.slug].is);
       expect({ ...w.v, pagePrice: 0 }, r.slug).toEqual({ ...r.v, pagePrice: 0 });
     }
+  };
+  const est = (n: number, r: number) => ({ kind: "estimate", n, r });
+  // At the test cap (vitest.config.mts sets JOB_MAX_POINTS_CAP=600) the rows of G3 and G5 are over the cap, so these rows show another route.
+  const MOVED_TEST_CAP_600: Moved = {
+    "54e4a3c": { name: "استخراج كلمات مفتاحية ونتائج حسب الدولة", was: est(159, 8.7), is: est(166, 8.6) },
+    "60e3fe3": { name: "استخراج كلمات مفتاحية ونتائج بالكلمة المفتاحية", was: est(347, 27.5), is: est(283, 21.1) },
+    "82e3451": { name: "كلمات يظهر بها منتج برمز المنتج", was: est(183, 11.1), is: est(166, 8.6) },
+    "5d19709": { name: "كلمات يظهر بها تطبيق بمعرّف التطبيق", was: est(166, 9.4), is: est(166, 8.6) },
+  };
+  // The production cap (src/lib/jobPointsCap.ts, 25,000; an empty JOB_MAX_POINTS_CAP means the default). 54e4a3c and 60e3fe3 do NOT move here (1144 / 107.3 and 1359 / 128.7 on both sides). HoCR G2-r1 P1-1 table, exactly.
+  const MOVED_PRODUCTION_CAP_25000: Moved = {
+    "9ca4911": { name: "البحث في حالات الذكر ضمن إجابات الذكاء الاصطناعي", was: est(808, 73.6), is: est(858, 71.5) },
+    "05162ef": { name: "أكثر العلامات التجارية ذكرًا", was: est(808, 73.6), is: est(858, 71.5) },
+    "f9019c8": { name: "أكثر النطاقات ذكرًا", was: est(808, 73.6), is: est(858, 71.5) },
+    "5064457": { name: "أكثر الصفحات ذكرًا", was: est(808, 73.6), is: est(858, 71.5) },
+    "4971e3e": { name: "استخراج كلمات مفتاحية ونتائج", was: est(947, 87.5), is: est(1016, 85.8) },
+    "82e3451": { name: "كلمات يظهر بها منتج برمز المنتج", was: est(183, 11.1), is: est(166, 8.6) },
+    "5d19709": { name: "كلمات يظهر بها تطبيق بمعرّف التطبيق", was: est(166, 9.4), is: est(166, 8.6) },
+    "9af685c": { name: "البحث عن تطبيقات مع التقييم وعدد المراجعات والسعر", was: est(858, 78.6), is: est(858, 71.5) },
+  };
+  it("at the test cap 600: the same 1016 rows in the same order; exactly 4 rows differ; each differs in `pagePrice` only; the other 1012 rows are byte-identical", () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", "600");
+    try { proveRows(MOVED_TEST_CAP_600); } finally { vi.unstubAllEnvs(); }
+  });
+  it("at the production cap 25,000 (the real page): exactly 8 rows differ, each in `pagePrice` only, the group numbers of option A' (G3 808 -> 858, G5 947 -> 1016); the other 1008 rows are byte-identical", () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", "");
+    try { proveRows(MOVED_PRODUCTION_CAP_25000); } finally { vi.unstubAllEnvs(); }
   });
 });
 
 describe("R15-T10 customer impact (points; one-item card `n` and per-item rate `r`, option A'): the card of every id stays near today's", () => {
   it.each(TABLE)("%s", (name, g) => {
     const r = routeReplay(ep(PREFIX + name), catalog);
-    // `overCap` is unchanged from main (probe at b489a400: true for G3 and G5, whose one-call reserve is already above the card's job cap there, false for G1/G2/G4): revision 15 neither adds nor removes it.
+    // `overCap` is unchanged from main AT THE TEST CAP 600 that vitest sets (probe at b489a400: true for G3 and G5, whose one-call reserve is already above the card's job cap there, false for G1/G2/G4): revision 15 neither adds nor removes it.
     expect(r.overCap).toBe(g === G3 || g === G5);
     expect(Math.abs(r.n - g.n)).toBeLessThanOrEqual(0.5);
     expect(displayRate(r.r)).toBe(g.r);
