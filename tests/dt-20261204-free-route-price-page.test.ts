@@ -109,7 +109,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
         expect(routePageRows(e), `${key} ${e.id} page rows`).toBe(pageRows(e));
       }
     }
-    expect(routes).toBe(2467); // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): +1, the GitHub trigger of row ea02e17 is now replayed (its free poll no longer makes the row a free route); DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399; DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +68 routes, 0 lost, all on rows holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub now priced, so they join their rows' routes)
+    expect(routes).toBe(2473); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 2467 -> 2473 (+6): leadsforge.companies.lookalike.preview and people.search(.count) are priced (D-0785); proof: this whole file passes with its old pins on the production-like world without those 3 entries. Earlier: O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): +1, the GitHub trigger of row ea02e17 is now replayed (its free poll no longer makes the row a free route); DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399; DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +68 routes, 0 lost, all on rows holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub now priced, so they join their rows' routes)
   });
   it("the page-size definition is the gateway's: one shared name list, the same default", () => {
     expect(PAGE_DEFAULT_ROWS).toBe(GATEWAY_DEFAULT_PAGE_ROWS);
@@ -120,7 +120,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
 describe("P2: free bound rows", () => {
   const free = nonListed.filter(([, eps]) => isFreeRow(eps));
   it("49 rows; each page N = 6 = the assemblePlan free-only 1-row max (providerFree, hold 7); R shown ٥٫٥", () => {
-    expect(free.length).toBe(44); // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): 45 -> 44, row ea02e17 loses the false free route (its only free endpoint was the job's poll); DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 49 -> 45: the 4 web rows whose only free source was tinyfish (fetch, search, news, publications) lose the free route; tinyfish is priced at rev 10
+    expect(free.length).toBe(43); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 44 -> 43, row be4e581 «شركات مشابهة لشركة أو نطاق نموذجي» loses its free route (leadsforge.companies.lookalike.preview is priced). Earlier: O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): 45 -> 44, row ea02e17 loses the false free route (its only free endpoint was the job's poll); DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 49 -> 45: the 4 web rows whose only free source was tinyfish (fetch, search, news, publications) lose the free route; tinyfish is priced at rev 10
     for (const [key, eps] of free) {
       const f = eps.filter((e) => isZeroFreeEndpoint(e)).find((e) => (e.capability ?? "") !== "") ?? eps.find((e) => isZeroFreeEndpoint(e))!;
       const one = replay(f, 1, 1, true);
@@ -172,7 +172,7 @@ describe("P3: estimate rows", () => {
 describe("P4: outside-band rows", () => {
   it("200 rows; page N == the highest eligible route's replay; no route above it", () => {
     const rowsOf = classes.filter((c) => c.cls === "outside_band");
-    expect(rowsOf.length).toBe(199); // OPS-TREG-price-rev13 CHANGED (D-0781): 200 -> 199, the same single row moved to estimate (see P3). Earlier pin: 200 // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 193 -> 200: +4 from estimate (rows above), +2 tinyfish web rows (fetch, search), +1 new getleadsio colleagues/decision-makers row
+    expect(rowsOf.length).toBe(200); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 199 -> 200, row be4e581 joins the outside-band rows (bound 6 / 5.5 -> estimate 422 / 35). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 200 -> 199, the same single row moved to estimate (see P3). Earlier pin: 200 // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 193 -> 200: +4 from estimate (rows above), +2 tinyfish web rows (fetch, search), +1 new getleadsio colleagues/decision-makers row
     for (const c of rowsOf) {
       const page = pageOfRow.get(c.key).pagePrice as Extract<RowPagePrice, { kind: "estimate" }>;
       expect(page, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });
@@ -267,7 +267,7 @@ describe("P8: the digests", () => {
     const kinds = new Map<string, number>();
     for (const r of all) { const k = r.v.pagePrice ? r.v.pagePrice.kind : r.v.startingUnitPoints !== undefined ? "listed" : r.v.startingRequestPoints !== undefined ? "parser" : "none"; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
     // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): row ea02e17 bound -> estimate (6 / 5.5 -> 787 / 715 per item); no other row moved (row-by-row diff against main e7406ac3)
-    expect(Object.fromEntries(kinds)).toEqual({ bound: 44, estimate: 961, over_cap: 1, listed: 6, parser: 4 });
+    expect(Object.fromEntries(kinds)).toEqual({ bound: 43, estimate: 962, over_cap: 1, listed: 6, parser: 4 }); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): row be4e581 bound -> estimate (bound 44 -> 43, estimate 961 -> 962); no other row moved
   });
   it("C touches no price code: the page module reads the card's function and the shared names, and adds no formula of its own", () => {
     const src = readFileSync("src/lib/servicePagePrice.ts", "utf8");

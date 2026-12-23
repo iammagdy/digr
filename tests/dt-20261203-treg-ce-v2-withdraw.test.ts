@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { loadTregCatalog, loadTregPriceBaseline, isSellable, type TregCatalog } from "../src/lib/treg/catalog";
 import { buildLiveServicesCatalog, listedParsers, catalogCounts } from "../src/lib/liveServicesCatalog";
@@ -39,6 +41,25 @@ const withWithdrawn = (ids: ReadonlyArray<string>): TregCatalog => {
   return c;
 };
 const now = () => loadTregCatalog();
+// PRICE-REV14 (PART 2, D-0788, HoCR P2-3): the 3 leadsforge ids that the revision-14 file prices (D-0785). The row «شركات مشابهة لشركة أو نطاق نموذجي» (slug be4e581) is the ONLY /services row they move.
+const LEADSFORGE_PRICED = ["leadsforge.people.search", "leadsforge.people.search.count", "leadsforge.companies.lookalike.preview"];
+const LOOKALIKE_SLUG = "be4e581";
+/** The production-like world BEFORE revision 14: the committed file without the 3 leadsforge entries (so they are free again, as on main), the 17 withdrawals as in production. */
+const beforeRev14 = (): TregCatalog => {
+  const sync = JSON.parse(readFileSync(path.join(process.cwd(), "data/treg/price_sync.json"), "utf8")) as { entries: Array<{ id: string }> };
+  sync.entries = sync.entries.filter((e) => !LEADSFORGE_PRICED.includes(e.id));
+  const file = path.join(mkdtempSync(path.join(os.tmpdir(), "rev14-w4-")), "price_sync.json");
+  writeFileSync(file, `${JSON.stringify(sync, null, 2)}\n`);
+  return loadTregCatalog({ syncFile: file });
+};
+const pageOf = (r: { rows: Array<{ slug: string; json: string }> }) => {
+  const hit = r.rows.filter((x) => x.slug === LOOKALIKE_SLUG);
+  expect(hit).toHaveLength(1);
+  const v = (JSON.parse(hit[0].json) as [string, string, { nameAr: string; pagePrice: unknown }])[2];
+  expect(v.nameAr).toBe("شركات مشابهة لشركة أو نطاق نموذجي");
+  return v.pagePrice;
+};
+const otherRows = (r: { rows: Array<{ slug: string; json: string }> }) => r.rows.filter((x) => x.slug !== LOOKALIKE_SLUG).map((x) => x.json);
 const mainLike = () => withWithdrawn([]);
 const rowsOf = (catalog: TregCatalog) => {
   const live = buildLiveServicesCatalog(catalog, listedParsers());
@@ -132,7 +153,22 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
     expect(before.counts).toEqual({ sectors: 10, platforms: 101, services: 1020, coreServices: 41 });
     expect(after.counts).toEqual({ sectors: 10, platforms: 101, services: 1016, coreServices: 39 });
     expect(before.rows.filter((r) => !after.rows.some((a) => a.slug === r.slug)).map((r) => r.slug).sort()).toEqual([...REMOVED_ROW_SLUGS].sort());
-    expect(after.rows.map((r) => r.json)).toEqual(before.rows.filter((r) => !REMOVED_ROW_SLUGS.includes(r.slug)).map((r) => r.json));
+    // PRICE-REV14 (PART 2, D-0788, HoCR P2-3): leadsforge.companies.lookalike.preview is priced now (it was a free route), so exactly ONE row is excluded by its exact slug and asserted on BOTH sides:
+    // main-like (the 17 restored, companyenrich.companies.similar first) shows estimate n 422 / r 350.4; now (those ids gone, the max-n route is the routed treg.companies.similar) shows estimate n 422 / r 35. The counts line above and every other row stay byte-identical.
+    expect(pageOf(before)).toEqual({ kind: "estimate", n: 422, r: 350.4 });
+    expect(pageOf(after)).toEqual({ kind: "estimate", n: 422, r: 35 });
+    expect(after.rows.filter((r) => r.slug === LOOKALIKE_SLUG)).toHaveLength(1);
+    expect(otherRows(after)).toEqual(before.rows.filter((r) => r.slug !== LOOKALIKE_SLUG && !REMOVED_ROW_SLUGS.includes(r.slug)).map((r) => r.json));
+  });
+
+  it("W4b PRICE-REV14 (D-0785): on the production-like world the live row moves from «bound n 6 / r 5.5» (preview free) to «estimate n 422 / r 35» (preview priced), a customer-visible rise that is intended; the counts and every other row are byte-identical", () => {
+    const was = rowsOf(beforeRev14());
+    const is = rowsOf(now());
+    expect(pageOf(was)).toEqual({ kind: "bound", n: 6, r: 5.5 });
+    expect(pageOf(is)).toEqual({ kind: "estimate", n: 422, r: 35 });
+    expect(is.counts).toEqual(was.counts);
+    expect(is.rows.map((r) => r.slug)).toEqual(was.rows.map((r) => r.slug));
+    expect(otherRows(is)).toEqual(otherRows(was));
   });
 
   it("W5 COUNTER withdrawing only the 9 retired ids would silently re-price the bulk/export rows (5.5 → 53.9 / 107.8 since D-0404; 200 under the old minimum): the 17 go together", () => {
