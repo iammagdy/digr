@@ -479,8 +479,8 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
     (the first 8 of 16 validated; any of the 16 may be planned, describe_endpoint shows the others)
     1. leadmagic.x.employee-finder [treg] gives name/text/website/url/email/phone; takes domain; one call, up to 20 rows; 0.001250 USD/row
     2. anyapi.linkedin.company.people [treg] gives name/website/url; takes domain; one call, up to 10 rows; 0.010500 USD/row
-    3. findymail.search.employees [treg] gives name/url/website; takes domain; one call, up to 1 rows; 0.019800 USD/row
-    4. findymail.search.domain [treg] gives name/email/website; takes domain; one call, up to 5 rows; 0.003960 USD/row
+    3. findymail.search.employees [treg] gives name/url/website; takes domain; one call, up to 1 rows; 0.049000 USD/row
+    4. findymail.search.domain [treg] gives name/email/website; takes domain; one call, up to 5 rows; 0.009800 USD/row
     5. aviato.companies.employees [treg] gives date/url/name/id; takes post_ref/domain; pages; 0.000250 USD/row
     6. blitzapi.people.search [treg] gives name/url; takes domain; pages; 0.001000 USD/row
     7. hunter.companies.emails [treg] gives url/phone/date; takes domain/place_ref; pages; 0.002450 USD/row
@@ -512,8 +512,8 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
     (the first 8 of 16 validated; any of the 16 may be planned, describe_endpoint shows the others)
     1. leadmagic.x.employee-finder [treg] gives name/text/website/url/email/phone; takes domain; one call, up to 20 rows; 0.001250 USD/row
     2. anyapi.linkedin.company.people [treg] gives name/website/url; takes domain; one call, up to 10 rows; 0.010500 USD/row
-    3. findymail.search.employees [treg] gives name/url/website; takes domain; one call, up to 1 rows; 0.019800 USD/row
-    4. findymail.search.domain [treg] gives name/email/website; takes domain; one call, up to 5 rows; 0.003960 USD/row
+    3. findymail.search.employees [treg] gives name/url/website; takes domain; one call, up to 1 rows; 0.049000 USD/row
+    4. findymail.search.domain [treg] gives name/email/website; takes domain; one call, up to 5 rows; 0.009800 USD/row
     5. aviato.companies.employees [treg] gives date/url/name/id; takes post_ref/domain; pages; 0.000250 USD/row
     6. blitzapi.people.search [treg] gives name/url; takes domain; pages; 0.001000 USD/row
     7. hunter.companies.emails [treg] gives url/phone/date; takes domain/place_ref; pages; 0.002450 USD/row
@@ -700,7 +700,7 @@ exports[`D-0550 counter-cases: the whole planning run is byte-identical to the b
     "minChargePoints": 0,
     "modelCostUsd": 0.013000000000000001,
     "overCap": false,
-    "pricedUnder": 12,
+    "pricedUnder": 13,
     "providerCostUsd": 0.0089,
     "reservePoints": 139,
     "reviewBudgetUsd": 0.04400000000000001,
@@ -1095,7 +1095,7 @@ exports[`D-0550 counter-cases: the whole planning run is byte-identical to the b
     "minChargePoints": 0,
     "modelCostUsd": 0.013000000000000001,
     "overCap": false,
-    "pricedUnder": 12,
+    "pricedUnder": 13,
     "providerCostUsd": 0.0089,
     "reservePoints": 139,
     "reviewBudgetUsd": 0.04400000000000001,

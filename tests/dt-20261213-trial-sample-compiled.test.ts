@@ -28,6 +28,7 @@ const GOLDEN_PATH = "tests/fixtures/trial-compiled-x-500.golden.json";
 // DT-20261219-treg-undercharge-sweep (rev 10): the golden's one change is the revision stamp `pricedUnder` 9 -> 10 (the X tools in this plan are not rev-10 ids; every price field is byte-identical)
 // OPS-TREG-cloro-reprice CHANGED (revision 11): only the price stamp pricedUnder 10 -> 11 was re-pinned; the run where ONLY the stamps were 11 (no Cloro price moved) gives the same pins byte for byte, so rows, prices, holds and money are unchanged.
 // OPS-TREG-price-rev12 CHANGED (revision 12): only the price stamp pricedUnder 11 -> 12 was re-pinned; the run where ONLY the stamps were 12 (no price moved) gives the same pins byte for byte, so rows, prices, holds and money are unchanged.
+// OPS-TREG-price-rev13 CHANGED (revision 13, D-0781): only the price stamp pricedUnder 12 -> 13 was re-pinned in the golden (1 place); every other field deep-equals the old golden.
 // DT-20261216-treg-repricing (rev 6): the golden's one change is the revision stamp `pricedUnder` 5 -> 6 (the X tools in this plan were not repriced; every price field is byte-identical)
 const STORED = JSON.parse(readFileSync(FIXTURE_PATH, "utf8")) as PricedPlan;
 const fresh = (): PricedPlan => structuredClone(STORED);
