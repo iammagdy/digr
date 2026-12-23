@@ -138,6 +138,10 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     const sync14 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 14).map((e) => e.id);
     expect(sync14).toEqual(["dataforseo.google.serp.organic", "leadsforge.companies.lookalike.preview", "leadsforge.people.search", "leadsforge.people.search.count"]);
     expect(directSince(14)).toEqual([...sync14].sort());
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14)).toBe(true); // OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    // OPS-TREG-price-rev15 (D-0796): revision 15 is exactly the 22 price_sync entries with sinceRev 15 (the DFS per_result ids); no routed row moved with them (proven in tests/ops-treg-price-rev15.test.ts)
+    const sync15 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 15).map((e) => e.id);
+    expect(sync15).toHaveLength(22);
+    expect(directSince(15)).toEqual([...sync15].sort());
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15)).toBe(true); // OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

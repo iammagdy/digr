@@ -137,9 +137,10 @@ describe("A1-T3 the cap: header = ceil(1.2 x usd); a TREG hold above it is refus
 });
 
 describe("A1-T4 the data file: validator, bounds, shape", () => {
-  it("revision 14 (PART 2) in the file and the pins; 855 entries, sorted and unique, the sha pin matches, and the validator accepts the file", () => {
+  it("revision 15 (D-0796) in the file and the pins; 855 entries, sorted and unique, the sha pin matches, and the validator accepts the file", () => {
+    // OPS-TREG-price-rev15 CHANGED (D-0796): the pins moved 14 -> 15; the count stays 855 (22 DFS entries edited in place); the seven Findymail entries are byte-identical.
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the count 851 -> 855 (4 new entries); the seven Findymail entries below are byte-identical (proven by T8 and by tests/ops-treg-price-rev14.test.ts T2).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([14, 14]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([15, 15]);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     expect(SYNC.entries).toHaveLength(855);
@@ -262,12 +263,13 @@ describe("A1-T7 registry parity", () => {
 });
 
 describe("A1-T8 counter-cases: nothing else moves", () => {
-  it("every price_sync entry outside the seven is main's, byte for byte (a pinned digest of the 843 entries outside the seven and the 5 revision-14 ids; main also had the rev-10 cap-only entries of domain and reverse-email, which A1 edits in place)", () => {
+  it("every price_sync entry outside the seven is main's, byte for byte (a pinned digest of the 843 entries outside the seven the 5 revision-14 ids and the 22 revision-15 DFS ids; main also had the rev-10 cap-only entries of domain and reverse-email, which A1 edits in place)", () => {
+    // OPS-TREG-price-rev15 CHANGED (D-0796): the 22 revision-15 DFS ids are left out too (843 -> 821 entries); the digest is main's over the same entries (control run in the OPS doc; tests/ops-treg-price-rev15.test.ts T2 pins the 833 outside the 22).
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 844 -> 843 entries: the 5 revision-14 ids are left out (the DFS serp organic entry was one of the 844; the 4 others are new); the digest is the old one over the same entries minus the DFS one, and tests/ops-treg-price-rev14.test.ts T2 pins it again.
     const R14 = ["akta.companies.enrich", "dataforseo.google.serp.organic", "leadsforge.people.search", "leadsforge.people.search.count", "leadsforge.companies.lookalike.preview"];
-    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never) && !R14.includes(e.id));
-    expect(keep).toHaveLength(843);
-    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("0f5199ccb721808cc5063dcc3506af92a64cdc53ac501ccb9f10990593954cea");
+    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never) && !R14.includes(e.id) && e.sinceRev !== 15);
+    expect(keep).toHaveLength(821);
+    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("d78a54355d082983a268fced615726e84517579c0e5dc3c7a8a6d7e3a9831f7f");
   });
   it("no catalog price other than the seven ids, the employees correction and the routed phone.find is anything but the baseline price or its (pinned) sync entry", () => {
     const entry = new Map(SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never)).map((e) => [e.id, e] as const));

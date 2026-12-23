@@ -49,8 +49,9 @@ const header = (id: string, pool = 10, attempts = 1, params: Record<string, unkn
 const points = (usd: number) => unitPricePointsFromCost(usd);
 
 describe("R14-T1 the data file: revision 14, 855 entries, the five entries exactly", () => {
-  it("revision 14 in the file and the pins, the sha pin matches, 855 entries sorted and unique, the validator accepts the file", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([14, 14]);
+  it("revision 15 (D-0796) in the file and the pins, the sha pin matches, 855 entries sorted and unique, the validator accepts the file", () => {
+    // OPS-TREG-price-rev15 CHANGED (D-0796): the pins moved 14 -> 15; the count stays 855 (22 DFS per_result entries edited in place); the five revision-14 entries below are byte-identical (T2).
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([15, 15]);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     expect(SYNC.entries).toHaveLength(855);
@@ -76,10 +77,11 @@ describe("R14-T1 the data file: revision 14, 855 entries, the five entries exact
 });
 
 describe("R14-T2 byte guard: every entry outside the twelve touched ids is the PR #949 head's, byte for byte", () => {
-  it("a pinned digest of the 843 entries outside the 7 revision-13 ids and the 5 revision-14 ids (the same digest as tests/ops-treg-price-rev13.test.ts A1-T8; no git is run)", () => {
-    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id) && !R14_IDS.includes(e.id));
-    expect(keep).toHaveLength(843);
-    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("0f5199ccb721808cc5063dcc3506af92a64cdc53ac501ccb9f10990593954cea");
+  it("a pinned digest of the 821 entries outside the 7 revision-13 ids, the 5 revision-14 ids and the 22 revision-15 DFS ids (the same digest as tests/ops-treg-price-rev13.test.ts A1-T8; no git is run)", () => {
+    // OPS-TREG-price-rev15 CHANGED (D-0796): the 22 revision-15 DFS ids are left out too (843 -> 821 entries); the digest is main's over the same entries (tests/ops-treg-price-rev15.test.ts T2 pins the 833 outside the 22).
+    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id) && !R14_IDS.includes(e.id) && e.sinceRev !== 15);
+    expect(keep).toHaveLength(821);
+    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("d78a54355d082983a268fced615726e84517579c0e5dc3c7a8a6d7e3a9831f7f");
   });
   it("the seven revision-13 entries still carry sinceRev 13 and the 1.2 cap (PART 2 does not touch them)", () => {
     const seven = SYNC.entries.filter((e) => R13_IDS.includes(e.id));

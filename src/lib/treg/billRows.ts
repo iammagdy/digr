@@ -21,6 +21,8 @@ export interface CatalogBill { rows?: CatalogBillRows; block?: number; call_fee_
 
 /** The largest `rows.max` and `block` an entry may declare. */
 export const MAX_BILL_ROWS = 10_000;
+/** A fee above ten unit prices (DFS per_result: 100x a record) is allowed up to this many USD, with sent rows only. */
+export const MAX_CALL_FEE_USD = 0.15;
 /** The largest `request_cap_x` a bill may declare (DT-20261219-diffbot-facet-cap). */
 export const MAX_REQUEST_CAP_X = 3;
 const FORBIDDEN_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
@@ -123,7 +125,7 @@ const onlyKeys = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).
 
 /**
  * What is wrong with a declared bill, or null when it fits: known fields only; a plain dotted path; `max` 1..10000; `default` null or 1..max; `send` true or absent; `count` "items" or absent
- * (a list count has no default and is never sent); a path that is written (`send`) or counted must start at an input of the endpoint; `block` 2..10000 and only with rows; `call_fee_usd` an exact amount, at most ten unit prices.
+ * (a list count has no default and is never sent); a path that is written (`send`) or counted must start at an input of the endpoint; `block` 2..10000 and only with rows; `call_fee_usd` an exact amount, at most ten unit prices; above that only with sent rows (`send`), at most `usd x max` and at most `MAX_CALL_FEE_USD` (DT-20261223-DFS-PER-RESULT: DataForSEO per_result fees are 10x to 100x an item).
  */
 export function billProblem(bill: unknown, usd: number, inputNames: ReadonlySet<string>, exactUsd: (v: unknown) => number | null): string | null {
   if (!isPlainObject(bill) || !onlyKeys(bill, ["rows", "block", "call_fee_usd", "request_cap_x"])) return "bill";
@@ -142,7 +144,12 @@ export function billProblem(bill: unknown, usd: number, inputNames: ReadonlySet<
     if ((rows.send === true || rows.count === "items") && !inputNames.has(segments[0])) return "bill path is not an input";
   }
   if (block !== undefined && (rows === undefined || !isWhole(block, 2, MAX_BILL_ROWS))) return "bill block";
-  if (fee !== undefined && (exactUsd(fee) === null || (fee as number) > usd * 10)) return "bill fee";
+  if (fee !== undefined) {
+    // a fee above ten unit prices is allowed only with declared sent rows, at most the price of a full page (usd x max) and at most MAX_CALL_FEE_USD
+    const maxRows = isPlainObject(rows) && rows.send === true && typeof rows.max === "number" ? rows.max : 0;
+    const wide = maxRows > 0 && (fee as number) <= MAX_CALL_FEE_USD && (fee as number) <= usd * maxRows;
+    if (exactUsd(fee) === null || ((fee as number) > usd * 10 && !wide)) return "bill fee";
+  }
   if (capX !== undefined) {
     // DT-20261219-diffbot-facet-cap (Gate 1 P2-1): two decimals compared with a tolerance (1.1 and 1.15 are not exact in binary)
     if (!(typeof capX === "number" && Number.isFinite(capX) && capX >= 1 && capX <= MAX_REQUEST_CAP_X && Math.abs(capX * 100 - Math.round(capX * 100)) < 1e-9)) return "bill request cap";
