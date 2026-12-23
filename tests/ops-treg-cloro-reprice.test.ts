@@ -32,7 +32,7 @@ const callCharge = (c: TregCatalog, id: string) => {
 
 describe("OPS-TREG-cloro-reprice: the five Cloro ids at TREG's price without the sync surcharge", () => {
   it("revision 11; exactly these five entries carry sinceRev 11, each a per-call price and nothing else", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([12, 12]); // OPS-TREG-price-rev12: the file is at revision 12 now; this test still proves the five Cloro rows (sinceRev 11)
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([13, 13]); // OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: the file is at revision 12 now; this test still proves the five Cloro rows (sinceRev 11)
     const r11 = SYNC.entries.filter((e) => e.sinceRev === 11);
     expect(r11.map((e) => e.id)).toEqual(NEW.map(([id]) => id));
     for (const [id, , now] of NEW) expect(r11.find((e) => e.id === id)!.now).toEqual({ unit: "call", usd: now });

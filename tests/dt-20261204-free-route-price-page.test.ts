@@ -164,7 +164,7 @@ describe("P3: estimate rows", () => {
   // DT-20261218-treg-price-holds (revision 7, D-0649): 2 rows move to outside-band (763 -> 761, 191 -> 193): their revision-7 route's smallest request now pays TREG's whole sealed first call (10 rows), so it is no longer within 15% of the default route
   it("760 rows; page N == the default route's replay; every eligible route's replay <= 1.15 x N", () => {
     const rowsOf = classes.filter((c) => c.cls === "estimate");
-    expect(rowsOf.length).toBe(761); // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): 760 -> 761, row ea02e17 is now an estimate (787, 715 per item); DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 761 -> 760: -4 moved to outside_band (getleadsio funding feed, exa/influencersclub creators, seranking/serpstat keyword ideas, seranking/serpstat linking domains), +2 tinyfish web rows (news, publications) now estimate, +1 new getleadsio acquisitions row
+    expect(rowsOf.length).toBe(762); // OPS-TREG-price-rev13 CHANGED (D-0781): 761 -> 762, one row leaves outside-band: companies «التقنيات التي تستخدمها شركة» (findymail.technologies, 0.0198 -> 0.049) now sits within 15% of its default route (checked row by row against main 98d3d46a: that is the only row whose class moved). Earlier pin: 761 // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): 760 -> 761, row ea02e17 is now an estimate (787, 715 per item); DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 761 -> 760: -4 moved to outside_band (getleadsio funding feed, exa/influencersclub creators, seranking/serpstat keyword ideas, seranking/serpstat linking domains), +2 tinyfish web rows (news, publications) now estimate, +1 new getleadsio acquisitions row
     for (const c of rowsOf) expect(pageOfRow.get(c.key).pagePrice, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });
   });
 });
@@ -172,7 +172,7 @@ describe("P3: estimate rows", () => {
 describe("P4: outside-band rows", () => {
   it("200 rows; page N == the highest eligible route's replay; no route above it", () => {
     const rowsOf = classes.filter((c) => c.cls === "outside_band");
-    expect(rowsOf.length).toBe(200); // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 193 -> 200: +4 from estimate (rows above), +2 tinyfish web rows (fetch, search), +1 new getleadsio colleagues/decision-makers row
+    expect(rowsOf.length).toBe(199); // OPS-TREG-price-rev13 CHANGED (D-0781): 200 -> 199, the same single row moved to estimate (see P3). Earlier pin: 200 // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 193 -> 200: +4 from estimate (rows above), +2 tinyfish web rows (fetch, search), +1 new getleadsio colleagues/decision-makers row
     for (const c of rowsOf) {
       const page = pageOfRow.get(c.key).pagePrice as Extract<RowPagePrice, { kind: "estimate" }>;
       expect(page, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });

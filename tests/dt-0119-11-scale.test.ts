@@ -77,16 +77,16 @@ function run(o: { budgetUsd: number; dailyCapUsd: number; call: (x: TregCallOpti
 const findCall = (g: ReturnType<typeof run>, i: number, count: number) => g.gateway.tregCall({ endpoint_id: FIND, params: { website: `c${i}.example`, job_titles: ["CEO"], count } });
 
 describe("T-S2: at scale the job's money covers EVERY call and the D-0138 header/hold never refuses a normal call", () => {
-  for (const n of [50, 100]) for (const k of [1, 2]) it(`${n} companies x ${k} manager(s) of findymail: ${n} calls of ${(0.0198 * k).toFixed(4)} USD, the budget is the execution budget of the card's own hold`, async () => {
+  for (const n of [50, 100]) for (const k of [1, 2]) it(`${n} companies x ${k} manager(s) of findymail: ${n} calls of ${(0.049 * k).toFixed(4)} USD, the budget is the execution budget of the card's own hold`, async () => {
     const q = card(after, FIND, n, k, "email");
     // a card above the 25,000-point cap cannot be approved (the customer lowers the count; nothing is held): there is no run to simulate
     if (q.overCap) { expect(q.hold).toBeGreaterThan(AGENT_JOB_POINTS_CAP); return; }
-    const g = run({ budgetUsd: executionBudgetUsd(q.hold), dailyCapUsd: 1000, call: provider(() => 0.0198 * k) });
+    const g = run({ budgetUsd: executionBudgetUsd(q.hold), dailyCapUsd: 1000, call: provider(() => 0.049 * k) });
     const out = [];
     for (let i = 0; i < n; i += 1) out.push(await findCall(g, i, k));
     expect(out.filter((r) => !r.ok)).toHaveLength(0); // no over_budget, no daily_cap, no 402: every call of the run went out and was answered
     expect(g.call).toHaveBeenCalledTimes(n);
-    expect(g.budget.spentUsd()).toBeCloseTo(n * 0.0198 * k, 6);
+    expect(g.budget.spentUsd()).toBeCloseTo(n * 0.049 * k, 6);
     expect(g.budget.spentUsd()).toBeLessThanOrEqual(executionBudgetUsd(q.hold) + 1e-9);
     expect(g.budget.leftUsd(0)!).toBeGreaterThanOrEqual(0);
     // the money held while a call runs is released: nothing stays reserved at the end
@@ -108,15 +108,15 @@ describe("T-S2: at scale the job's money covers EVERY call and the D-0138 header
 });
 
 describe("T-S3: a provider daily limit in the middle of the run: calls go out until the day's money is used, then each is refused daily_cap; nothing is lost to the held amounts", () => {
-  it("100 companies, 1 manager each, a 0.80 USD day: the first 40 calls (0.0198 each) are answered, the other 60 are refused daily_cap, and the day's total never passes 0.80", async () => {
-    const g = run({ budgetUsd: 50, dailyCapUsd: 0.8, call: provider(() => 0.0198) });
+  it("100 companies, 1 manager each, a 0.80 USD day: the first 16 calls (0.049 each; CHANGED, OPS-TREG-price-rev13: 40 at 0.0198, and 0.80 / 0.049 = 16.3) are answered, the other 84 are refused daily_cap, and the day's total never passes 0.80", async () => {
+    const g = run({ budgetUsd: 50, dailyCapUsd: 0.8, call: provider(() => 0.049) });
     const out = [];
     for (let i = 0; i < 100; i += 1) out.push(await findCall(g, i, 1));
     const done = out.filter((r) => r.ok).length;
-    expect(done).toBe(40);
+    expect(done).toBe(16);
     expect(out.filter((r) => !r.ok).every((r) => (r as { refused?: string }).refused === "daily_cap")).toBe(true);
     expect(g.rec.rows.reduce((n, r) => n + (r.committedUsd ?? r.reservedUsd), 0)).toBeLessThanOrEqual(0.8 + 1e-9);
-    expect(g.budget.spentUsd()).toBeCloseTo(40 * 0.0198, 6);
+    expect(g.budget.spentUsd()).toBeCloseTo(16 * 0.049, 6);
   });
 });
 

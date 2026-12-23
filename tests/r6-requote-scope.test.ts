@@ -90,8 +90,12 @@ describe("P0-2: a card whose dependency changed in revision 4 is re-quoted, what
 describe("P0-2: the two routed rows whose price moved with no change to their own row are re-quoted too", () => {
   const ROUTED = ["treg.people.email.find.personal", "treg.people.email.verify"];
   it("exactly these routed ids are in revision 4's set, each because its dearest sibling is a corrected row (pricing.ts: a routed price is the worst sibling)", () => {
-    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed").sort();
+    // OPS-TREG-price-rev13 (A1, D-0781): treg.people.phone.find joins the set at revision 13 (its dearest sibling findymail.search.phone rose to 0.49); this historical check is scoped to the routed ids that are not revision 13's, which stay exactly these two
+    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) !== 13).sort();
     expect(routedInSet).toEqual(ROUTED);
+    const routed13 = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) === 13).sort();
+    expect(routed13).toEqual(["treg.people.phone.find"]);
+    expect(catalog.byId.get("treg.people.phone.find")!.siblings).toContain("findymail.search.phone");
     const corrected = new Map(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => [c.id, c]));
     for (const id of ROUTED) {
       const e = catalog.byId.get(id)!;
@@ -115,7 +119,7 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect([...since.entries()].filter(([id, r]) => r === 7 && catalog.byId.get(id)?.kind === "routed")).toEqual([]);
     // DT-20261219-treg-undercharge-sweep (revision 10, D-0651): revision 10 is exactly the 113 price_sync entries with sinceRev 10 (the 622 cap-only entries carry no sinceRev, so no card is re-quoted for them)
     const sync10 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 10).map((e) => e.id);
-    expect(sync10).toHaveLength(111); // OPS-TREG-price-rev12: 113 -> 111, the two SpyFu competitors rows (sinceRev 10) moved to sinceRev 12 with their 550-row maximum
+    expect(sync10).toHaveLength(109); // OPS-TREG-price-rev13 (A1): 111 -> 109, findymail.search.domain and .reverse-email (sinceRev 10) moved to sinceRev 13; OPS-TREG-price-rev12: 113 -> 111, the two SpyFu competitors rows (sinceRev 10) moved to sinceRev 12 with their 550-row maximum
     expect(directSince(10)).toEqual([...sync10].sort());
     // OPS-TREG-cloro-reprice (revision 11): revision 11 is exactly the 5 Cloro price_sync entries with sinceRev 11
     const sync11 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 11).map((e) => e.id);
@@ -125,6 +129,11 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     const sync12 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
     expect(sync12).toHaveLength(17);
     expect(directSince(12)).toEqual([...sync12].sort());
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12)).toBe(true); // OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    // OPS-TREG-price-rev13 (A1, D-0781): revision 13 is the 7 price_sync entries with sinceRev 13 plus the one declared employees correction (sinceRev 13); the one routed id that moves with them is treg.people.phone.find (checked above)
+    const sync13 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 13).map((e) => e.id);
+    expect(sync13).toHaveLength(7);
+    expect(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 13).map((c) => c.id)).toEqual(["findymail.search.employees"]);
+    expect(directSince(13)).toEqual([...sync13, "findymail.search.employees"].sort());
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13)).toBe(true); // OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

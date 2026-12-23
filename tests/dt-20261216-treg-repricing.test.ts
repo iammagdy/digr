@@ -74,8 +74,8 @@ const card = (endpointId: string, rows: number, usd: number, pricedUnder: number
 
 describe("revision 6: the data", () => {
   it("the revision pins move together: CATALOG_PRICE_REV 6, price_sync.json revision 6 and its sha256, the corrections file revision 6", () => {
-    expect(CATALOG_PRICE_REV).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
-    expect(SYNC.revision).toBe(12); // OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8
+    expect(CATALOG_PRICE_REV).toBe(13); // OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649)
+    expect(SYNC.revision).toBe(13); // OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8
     expect(createHash("sha256").update(SYNC_BYTES).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(JSON.parse(readFileSync(`${DIR}declared_price_corrections.json`, "utf8")).revision).toBe(6);
   });
@@ -127,7 +127,12 @@ describe("revision 6: the data", () => {
   it("MUST 5 (the checker's rules): pinned prices equal the baseline, routed estimates are unchanged, a withdrawal is not sellable", () => {
     const baseline = loadTregPriceBaseline();
     for (const id of PINNED_PRICE_IDS) expect(catalog.byId.get(id)?.cost?.usd, id).toBe(baseline.byId.get(id)?.cost?.usd);
-    for (const e of baseline.endpoints) if (e.kind === "routed") expect(JSON.stringify(unitCost(catalog.byId.get(e.id)!, catalog)), e.id).toBe(JSON.stringify(unitCost(e, baseline)));
+    // OPS-TREG-price-rev13 (A1, D-0781; HoCR G1-r1 ruling): exactly ONE routed estimate moves, treg.people.phone.find 0.25 -> 0.49 (its worst sibling findymail.search.phone rose to 0.49); every other routed estimate is the baseline's
+    const movedRouted: string[] = [];
+    for (const e of baseline.endpoints) if (e.kind === "routed") { if (JSON.stringify(unitCost(catalog.byId.get(e.id)!, catalog)) !== JSON.stringify(unitCost(e, baseline))) movedRouted.push(e.id); }
+    expect(movedRouted).toEqual(["treg.people.phone.find"]);
+    expect(unitCost(catalog.byId.get("treg.people.phone.find")!, catalog)).toMatchObject({ usd: 0.49, unit: "call", basis: "routed_worst_sibling" });
+    expect(unitCost(baseline.byId.get("treg.people.phone.find")!, baseline)).toMatchObject({ usd: 0.25 });
     for (const id of catalog.withdrawnIds ?? []) expect(isSellable(id, catalog)).toBe(false);
   });
   it("COUNTER 7: a false `was` price, a pinned id in the file, or a file whose revision disagrees fails to load", () => {

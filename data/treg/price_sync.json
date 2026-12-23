@@ -1,5 +1,5 @@
 {
-  "revision": 12,
+  "revision": 13,
   "entries": [
     {
       "id": "anyapi.facebook.ad_details",
@@ -7813,6 +7813,38 @@
       "sinceRev": 10
     },
     {
+      "id": "findymail.search.business-profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.0198
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.049,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-22",
+      "sinceRev": 13
+    },
+    {
+      "id": "findymail.search.company",
+      "was": {
+        "unit": "call",
+        "usd": 0.0198
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.049,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-22",
+      "sinceRev": 13
+    },
+    {
       "id": "findymail.search.domain",
       "was": {
         "unit": "call",
@@ -7820,13 +7852,45 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0198,
+        "usd": 0.049,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19",
-      "sinceRev": 10
+      "since": "2026-12-22",
+      "sinceRev": 13
+    },
+    {
+      "id": "findymail.search.name",
+      "was": {
+        "unit": "call",
+        "usd": 0.0198
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.049,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-22",
+      "sinceRev": 13
+    },
+    {
+      "id": "findymail.search.phone",
+      "was": {
+        "unit": "call",
+        "usd": 0.198
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.49,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-22",
+      "sinceRev": 13
     },
     {
       "id": "findymail.search.reverse-email",
@@ -7836,13 +7900,29 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.0198,
+        "usd": 0.049,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19",
-      "sinceRev": 10
+      "since": "2026-12-22",
+      "sinceRev": 13
+    },
+    {
+      "id": "findymail.technologies",
+      "was": {
+        "unit": "call",
+        "usd": 0.0198
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.049,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-22",
+      "sinceRev": 13
     },
     {
       "id": "firecrawl.web.batch-scrape",
