@@ -37,7 +37,7 @@ const FREE_YT = "youtube.youtube.search.videos";
 const PAID_YT = "crawl4ai.youtube.search.videos";
 // two documented free people searches (a free-only recipe with a distinct fallback), and a paid one
 const FREE_PEOPLE = "dropleads.people.search";
-const FREE_PEOPLE_2 = "leadsforge.people.search";
+const FREE_PEOPLE_2 = "quickenrich.people.search"; // CHANGED (OPS-TREG-price-rev14, PART 2, D-0788): was leadsforge.people.search, which is now priced (0.0245 a call, D-0785) and so no longer a documented free fallback; quickenrich.people.search is another documented free people search, the test logic is untouched
 
 type Alt = { option: any; mapCode: string; sample?: { rowsPerPage: number; chargedUsd: number; checkedParams: Record<string, unknown> }; rowsPerPage?: number };
 function option(e: CatalogEndpoint, q: string, more: Record<string, unknown>[] = []) {

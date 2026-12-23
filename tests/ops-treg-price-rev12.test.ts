@@ -49,6 +49,7 @@ const HOLDS: ReadonlyArray<Row> = [
 const SPYFU = ["spyfu.google.domain.competitors", "spyfu.google.domain.ppc_competitors"] as const;
 // OPS-TREG-price-rev13 CHANGED (A1, D-0781): revision 13 adds 7 Findymail entries (sinceRev 13); two of them (domain, reverse-email) were main's revision-10 cap-only entries. They are not revision-12 ids: they are left out of the "rest" digest below, which is the revision-12 file's rest of 827 entries (it was 829 with those two).
 const R13_FINDYMAIL = ["findymail.search.business-profile", "findymail.search.company", "findymail.search.domain", "findymail.search.name", "findymail.search.phone", "findymail.search.reverse-email", "findymail.technologies"];
+const R14_IDS = ["akta.companies.enrich", "dataforseo.google.serp.organic", "leadsforge.people.search", "leadsforge.people.search.count", "leadsforge.companies.lookalike.preview"]; // OPS-TREG-price-rev14 (PART 2, D-0788): the 5 ids of revision 14, proven in tests/ops-treg-price-rev14.test.ts
 const CHANGED = [...RISES.map((r) => r[0]), ...HOLDS.map((r) => r[0]), ...SPYFU].sort();
 const ROUTED: ReadonlyArray<[string, number]> = [
   ["treg.instagram.search.reels", 0.01476],
@@ -84,23 +85,25 @@ const callCharge = (id: string) => {
 };
 
 describe("OPS-TREG-price-rev12: the data", () => {
-  it("revision 13 (A1) in the file and the pins; 851 entries, sorted and unique, and the validator accepts the file", () => {
+  it("revision 14 (PART 2) in the file and the pins; 855 entries, sorted and unique, and the validator accepts the file", () => {
+    // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the entry count 851 -> 855 (4 new entries: Akta cap-only, 3 leadsforge; the DFS serp organic entry was edited in place).
     // OPS-TREG-price-rev13 CHANGED (A1, D-0781): the pins moved 12 -> 13 and the entry count 846 -> 851 (5 new Findymail entries; 2 more were edited in place).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([13, 13]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([14, 14]);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
-    expect(SYNC.entries).toHaveLength(851);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(851);
-    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)), e.id).toBe(true);
+    expect(SYNC.entries).toHaveLength(855);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(855);
+    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)), e.id).toBe(true);
   });
   it("exactly 17 entries carry sinceRev 12: 13 price rises, 2 holds, 2 SpyFu row maxima", () => {
     const r12 = SYNC.entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
     expect(r12).toEqual(CHANGED);
     expect(r12).toHaveLength(17);
   });
-  it("every other entry is main's, byte for byte: a pinned digest of the 827 entries outside the 17 and the 7 revision-13 Findymail ids (T3)", () => {
-    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id));
-    expect(rest).toHaveLength(827);
-    expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("90a27ff5565e5c7a5a5467e381701f89405f3751ca85f7e5cfdd525c166c8e07");
+  it("every other entry is main's, byte for byte: a pinned digest of the 826 entries outside the 17, the 7 revision-13 Findymail ids and the 5 revision-14 ids (T3)", () => {
+    // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 827 -> 826 entries; the DFS serp organic entry (a cap-only entry before) is one of the 5 revision-14 ids now, the 4 other new ids are not in main's file; the digest is the old one over the same entries minus that one.
+    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id));
+    expect(rest).toHaveLength(826);
+    expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("0feab8d3a92cb0b111bab42bc58d39e8453c03b0c95d504748e0b8d6878d72a0");
   });
 });
 

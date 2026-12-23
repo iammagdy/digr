@@ -1,6 +1,21 @@
 {
-  "revision": 13,
+  "revision": 14,
   "entries": [
+    {
+      "id": "akta.companies.enrich",
+      "was": {
+        "unit": "call",
+        "usd": 0.875
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.875,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-23"
+    },
     {
       "id": "anyapi.facebook.ad_details",
       "was": {
@@ -4888,12 +4903,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.002,
+        "usd": 0.004,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-23",
+      "sinceRev": 14
     },
     {
       "id": "dataforseo.web.anchors.list",
@@ -8706,6 +8722,22 @@
       "sinceRev": 10
     },
     {
+      "id": "leadsforge.companies.lookalike.preview",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0245,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-23",
+      "sinceRev": 14
+    },
+    {
       "id": "leadsforge.people.email.find.bulk",
       "was": {
         "unit": "row",
@@ -8770,6 +8802,38 @@
       },
       "since": "2026-12-18",
       "sinceRev": 8
+    },
+    {
+      "id": "leadsforge.people.search",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0245,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-23",
+      "sinceRev": 14
+    },
+    {
+      "id": "leadsforge.people.search.count",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0245,
+        "bill": {
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-23",
+      "sinceRev": 14
     },
     {
       "id": "lusha.companies.enrich",
