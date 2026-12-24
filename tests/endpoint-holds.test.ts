@@ -6,6 +6,8 @@ import { categoryOf, isListableOnServices, policyRuleOf, policyVerdict } from ".
 import { isSellable, loadTregCatalog } from "../src/lib/treg/catalog";
 import { getLiveServicesCatalog, isLiveCatalogEndpoint } from "../src/lib/liveServicesCatalog";
 import { candidatesFor, capabilityOf, usableEndpoint } from "../agent/src/llmPlanner/catalogView";
+import { buildCapabilityRegistry, discoverCapabilities, researchNeedOf, whyUnsupportedAr, type CapabilityRegistry, type RegistryAvailability } from "../src/lib/agentMission/capabilities";
+import { loadRegistryArtifact, minLevelFor, routingFactsOf } from "../src/lib/agentMission/capabilities/routingFacts";
 
 const RELEASED_IDS = [
   "crawl4ai.web.crawl",
@@ -325,6 +327,83 @@ describe("O-RETIRED-HOLD-2 (D-0828) and DT-20261221-retired-hold (D-0718): the h
       expect(r.usable, id).toBe(false);
       expect(r.inCandidates, id).toBe(false);
       expect(r.live, id).toBe(false);
+    }
+  });
+});
+
+/**
+ * D-0835 (the one plan amendment of O-RETIRED-HOLD-2): a HELD id is a TOOL WE DO NOT SELL RIGHT NOW, not a permission refusal for the customer's account.
+ * Its capability reads «not sellable», exactly like a withdrawn tool, so nobody is told that a source is «not permitted for your account» because we stopped selling it. Every other blocked tool keeps «not permitted».
+ */
+describe("D-0835: a held tool reads as «not sellable», never as «not permitted for your account»", () => {
+  /** The held ids, read from the file under test (never hard-coded here: the rule is about whatever is held). */
+  const heldIds = Object.keys((JSON.parse(readFileSync("data/treg/endpoint_holds.json", "utf8")) as { holds: Record<string, unknown> }).holds);
+  const allowed = (id: string): boolean => !blockedEndpointReason(id) && policyVerdict(id, { isAdmin: false, verifiedBusiness: false }).allowed;
+  const registryOf = (extra: Partial<RegistryAvailability> = {}): CapabilityRegistry =>
+    buildCapabilityRegistry(catalog, { isAllowed: allowed, webKeys: { firecrawl: true, contextdev: true }, dailyCapUsd: { firecrawl: 1, contextdev: 1 }, handCards: true, extendedFamilies: true, ...extra });
+  const facts = routingFactsOf(loadRegistryArtifact(), { minLevel: minLevelFor(false) });
+  const REG = registryOf();
+
+  it("1) J14 unchanged: a customer who still has non-held routes and a spent daily cap is told the provider is unavailable, not that his account is not permitted", () => {
+    const exhausted = registryOf({ tregDailyCapUsd: 0.8, spentTodayUsd: { treg: 0.9 }, webKeys: { firecrawl: false, contextdev: false } });
+    // the comments request has two stages; the parents one is the one the cap spends
+    const comments = discoverCapabilities(researchNeedOf({ request: "هات تعليقات تيك توك عن السياحة", extendedFamilies: true }), exhausted, { routing: facts });
+    expect(comments.status).toBe("unsupported");
+    const parents = comments.unsupported.find((u) => u.stageKey === "tiktok_parents")!;
+    expect(parents.reason).toBe("provider_unavailable");
+    // the customer still has routes that are not held: they are refused only because the daily cap is spent
+    const stage = comments.stages.find((s) => s.stage.key === "tiktok_parents")!;
+    expect(stage.rejected.filter((r) => r.reason === "provider_daily_cap_exhausted").length).toBeGreaterThan(0);
+    // the one sentence the customer reads is the provider's, not his account's
+    const posts = discoverCapabilities(researchNeedOf({ request: "هات بوستات تيك توك عن السعرات", extendedFamilies: true }), exhausted, { routing: facts });
+    expect(posts.unsupported.map((u) => u.reason)).toEqual(["provider_unavailable"]);
+    expect(whyUnsupportedAr(posts.unsupported.map((u) => u.reason))).toBe("المصدر الذي يقدّمها غير متاح الآن");
+    expect(posts.messageAr).toContain("المصدر الذي يقدّمها غير متاح الآن");
+    expect(posts.messageAr).not.toContain("غير مسموح بها لحسابك");
+  });
+
+  it("2) every held id that has a capability reads «not sellable» (the tool we do not sell right now)", () => {
+    const heldCaps = REG.all.filter((c) => heldIds.includes(c.id));
+    expect(heldCaps.length, "the held ids that carry a capability").toBeGreaterThan(0);
+    for (const c of heldCaps) expect(c.unavailable, c.id).toBe("not_sellable");
+    // and none of them reads as a permission refusal
+    for (const c of heldCaps) expect(c.unavailable === "not_permitted", c.id).toBe(false);
+  });
+
+  it("3) counter-case: a blocked tool that is NOT held still reads «not permitted»", () => {
+    // a real blocked id that the policy refuses for a reason other than the hold (found by the code, not named here)
+    const blockedNotHeld = catalog.endpoints.filter((e) => categoryOf(e.id) === "blocked" && policyRuleOf(e.id) !== "B6_held_contract" && isSellable(e.id, catalog));
+    expect(blockedNotHeld.length, "blocked ids that are not held").toBeGreaterThan(0);
+    // the source row keeps its capability, so the registry builds a capability for it
+    const source = REG.all.find((c) => c.operation === "social.parents" && c.provider === "treg")!;
+    let checked = 0;
+    for (const target of blockedNotHeld) {
+      const copy = { ...catalog.byId.get(source.id)!, id: target.id };
+      const probeCatalog = { ...catalog, endpoints: [copy], byId: new Map(catalog.byId).set(target.id, copy) };
+      const probeRegistry = buildCapabilityRegistry(probeCatalog, { isAllowed: allowed, webKeys: { firecrawl: true, contextdev: true }, dailyCapUsd: { firecrawl: 1, contextdev: 1 }, handCards: true, extendedFamilies: true });
+      const cap = probeRegistry.all.find((c) => c.id === target.id);
+      expect(cap, target.id).toBeTruthy();
+      expect(cap!.unavailable, target.id).toBe("not_permitted");
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it("4) counter-case: a stage whose only capable routes are held ids says «no capability», never «not permitted»", () => {
+    const heldOnly = { ...REG, all: REG.all.filter((c) => heldIds.includes(c.id)), byId: new Map([...REG.byId].filter(([id]) => heldIds.includes(id))) };
+    const d = discoverCapabilities(researchNeedOf({ request: "هات بوستات تيك توك عن السعرات", extendedFamilies: true }), heldOnly);
+    expect(d.unsupported.length).toBeGreaterThan(0);
+    for (const u of d.unsupported) expect(u.reason, u.stageKey).toBe("no_capability");
+    expect(d.unsupported.map((u) => u.reason)).not.toContain("not_permitted");
+  });
+
+  it("5) the execution gate still refuses a held id before any call", () => {
+    for (const id of heldIds) {
+      const e = catalog.byId.get(id);
+      expect(e, id).toBeTruthy();
+      expect(blockedEndpointReason(id, e?.scope ?? null), id).toBe("policy_blocked");
+      expect(policyVerdict(id, null).allowed, id).toBe(false);
+      expect(usableEndpoint(e!, catalog, null), id).toBe(false);
     }
   });
 });

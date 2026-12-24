@@ -134,18 +134,56 @@
 |---|---|---|---|
 | 1 | `tests/private-data-guards.test.ts` | **INTENDED** | قاعدة «تيليجرام = محتوى قناة عام» بقت شايفة معرّف محجوب (`brightdata.x.telegram-channels`): بيتوقّع `public` وهو `blocked`. التثبيت بقى: المعرّف المحجوب = `blocked`، وكل معرّف تاني = `public` زي ما هو، وفحص «مفيش group ولا private ولا chat» فضل على كل معرّف تيليجرام (متاعملناش أي تساهل). |
 | 2 | `tests/mixed-items-child-item.counter.test.ts` | **INTENDED** | لقطة الـ people stage: **16 مصدر → 15**، لأن `justoneapi.x.linkedin-search-user-v1` محجوب وطلع من القائمة، فالمصدر رقم 8 بقى `leadmagic.x.role-finder`. غير كده اللقطة زي ما هي (٤ سطور اتغيّروا بس). |
-| 3 | `tests/intelligence-phases-2-4-acceptance.test.ts` (J14) | **REGRESSION** | السبب `provider_unavailable` بقى `not_permitted` لعميل لسه عنده مصادر تانية غير محجوبة (السقف اليومي خلص). السبب الوحيد: `tikhub.x.tiktok-web-fetch-general-search` (معرّف محجوب) بقى `not_permitted` بدل `provider_daily_cap_exhausted`، فخلط الأسباب في `src/lib/agentMission/capabilities/discover.ts:248` غيّر **نص الرد للعميل** («مفيش مصدر متاح» ← «المصادر غير مسموح بها لحسابك»). الإصلاح محتاج **src** → وقف. |
+| 3 | `tests/intelligence-phases-2-4-acceptance.test.ts` (J14) | **REGRESSION** (اتصلّح بتعديل D-0835) | السبب `provider_unavailable` بقى `not_permitted` لعميل لسه عنده مصادر تانية غير محجوبة (السقف اليومي خلص). السبب الوحيد: `tikhub.x.tiktok-web-fetch-general-search` (معرّف محجوب) بقى `not_permitted` بدل `provider_daily_cap_exhausted`، فخلط الأسباب في `src/lib/agentMission/capabilities/discover.ts:248` غيّر **نص الرد للعميل** («مفيش مصدر متاح» ← «المصادر غير مسموح بها لحسابك»). |
 | 4 | `tests/fx-cat-pricing.test.ts` | **INTENDED** | أرضية المصادر المجانية: **183 → 182**، والسبب الوحيد `diffbot.x.account` المحجوب (كان ضمن الـ 183 وهو مصدر مجاني قابل للبيع). |
 | 5 | `tests/foundation-flags-off.test.ts` | **INTENDED** | 9 بعثات TikTok: بصمة التخطيط `800a18b32e1cce56 → 2f486e008d87fe8d`، وبصمة الـ selector زي ما هي. السبب الوحيد: **3 معرّفات TikHub TikTok المحجوبة خرجت من قائمة `catalog_search`** (الـ «hidden» من 0 لـ 3). إثبات: بنفس الكود وبـ holds/‏policy/‏registry بتوع الـ main الـ 20 بصمة رجعت زي ما هي. |
 | 6 | `tests/dt-20261221-services-egp.test.ts` | **INTENDED** | عدد الـ chunks على صفحة الخدمات: **2020 → 2014**. فرق التلاتة (6) = تلات كروت راحت × 2 chunks لكل كارت (`3bd4aa1`، `c8cc444`، `3dc8969`)، و**مفيش** أي label تاني اتغيّر. |
 | 7 | `tests/dt-20261219-treg-undercharge-sweep.test.ts` | **INTENDED** | `dataforseo.x.business-data-social-media-pinterest-live` بقى يترفض قبل أي نداء (محجوب) زي المعرّفين التانيين، فالسطر طلع 3 بدل 2. |
 | 8 | `tests/cross-platform-retrieval.test.ts` | **INTENDED** | الشكل D كان بيختار أول معرّف في الـ archetype، وهو دلوقتي محجوب (`brightdata.x.amazon-best-sellers` / `brightdata.x.tripadvisor-hotels`) فمش بيترشّح من قائمة المرشّحين. الاختيار بقى على **أول معرّف لسه معروض** (sellable)، والفحص نفسه اتغيّرش. |
 
-**وقف (#3):** التصنيف بيقول إن الإصلاح محتاج ملف `src`، فمفيش دفعة ولا كوميت على الفرع. التفاصيل
-في تقرير التسليم.
+**تعديل الخطة الوحيد (D-0835) — المعرّف المحجوب «مش بنبيعه دلوقتي»، مش «حسابك مش مسموح»**
 
-## الملفات (21)
+المهندس لم يقدر يصلّح J14 من ملف اختبار من غير ما يمسح الفحص نفسه، فالـ CTO يجوز تعديل واحد على الخطة
+(D-0835) في ملف واحد بس: `src/lib/agentMission/capabilities/registry.ts`.
 
-16 ملف اختبار (P01–P16) + `data/treg/endpoint_holds.json` + `data/treg/data_policy.json` +
-`docs/proposals/agent-loop/DATA_POLICY_LISTS.md` + `data/capabilities/registry.json` + هذا الملف.
-مفيش ولا ملف SQL ولا migration ولا سر (secret) ولا استدعاء مزوّد مدفوع.
+- **القاعدة:** المعرّف المحجوب (held) أداة **مش بنبيعها دلوقتي**، مش رفض إذن لحساب العميل. فبيبقى
+  `unavailable` = `"not_sellable"` بالظبط زي الأداة المسحوبة من الكتالوج، مش `"not_permitted"`.
+- **التنفيذ:** سطرين بس في ملف واحد (`registry.ts`): مسار الكتالوج (:425) ومسار الكروت (:445) بيستخدموا
+  نفس الدالة `tregUnavailable(id, sellable, allowed, cap)`، واللي بتقرأ `policyRuleOf(id)` من
+  `src/lib/treg/dataPolicy.ts`: لو القاعدة `B6_held_contract` ⇒ `"not_sellable"`، وكل حالة تانية
+  مرفوضة (رسالة خاصة، كتابة، حساب العميل نفسه) بتفضل `"not_permitted"`.
+- **مفيش** ولا معرّف ولا مزوّد ولا اسم في `src`، و**مفيش** قائمة جديدة: القاعدة بتتقرأ من ملف السياسة نفسه.
+- **`discover.ts` ما اتمسّش**: قاعدته بتقول أصلًا إن الأداة اللي الكتالوج مش بيبيعها «ما بتقولش حاجة عن سبب
+  إن المرحلة مش متاحة»، فالمحجوب بيخرج من مجموعة الأسباب ومبيرجعش يغيّر السبب اللي العميل بيقراه.
+
+**سلسلة سبب J14 (اللي اتغيّر ولّا ما اتغيّرش):**
+
+| # | المكان | السلوك قبل وبعد |
+|---|---|---|
+| 1 | `src/lib/treg/data_policy.json` (من `endpoint_holds.json`) | المعرّف المحجوب بقى `blocked` بالقاعدة `B6_held_contract` — زي ما هو |
+| 2 | `src/lib/agentMission/capabilities/registry.ts:425` (وكمان :445) | `unavailable` بقى `"not_sellable"` بدل `"not_permitted"` (**التعديل الجديد**) |
+| 3 | `src/lib/agentMission/capabilities/discover.ts:107` | سبب الرفض بقى `not_sellable` (كان `not_permitted`) |
+| 4 | `src/lib/agentMission/capabilities/discover.ts:248` | مجموعة الأسباب ما بقاش فيها `not_permitted`، فالمجموعة المختلطة رجعت `provider_unavailable` |
+| 5 | `src/lib/agentMission/capabilities/discover.ts:285` | جملة العميل رجعت «المصدر الذي يقدّمها غير متاح الآن» (بدل «المصادر التي تقدّمها غير مسموح بها لحسابك») |
+
+**الاختبارات (P01، نفس الملف `tests/endpoint-holds.test.ts`، مفيش ملف اختبار جديد):** ٥ حالات لازم تعدّي:
+(1) J14 زي ما هو: السبب `provider_unavailable` وجملة العميل «المصدر الذي يقدّمها غير متاح الآن»، والعميل لسه
+عنده مصادر غير محجوبة مرفوضة بسقف اليومي؛ (2) أي معرّف محجوب له capability ⇒ `unavailable === "not_sellable"`؛
+(3) عكسي: معرّف مرفوض بغير الحجب (قاعدته `B5_catalog_class`) ⇒ لسه `"not_permitted"`؛ (4) عكسي: مرحلة كل
+مساراتها capable معرّفات محجوبة ⇒ `"no_capability"` مش `"not_permitted"`؛ (5) بوابة التنفيذ لسه بترفض المعرّف
+المحجوب (`blockedEndpointReason === "policy_blocked"`).
+
+## الملفات
+
+**الأساس (P01–P21):** 16 ملف اختبار (P01–P16) + `data/treg/endpoint_holds.json` +
+`data/treg/data_policy.json` + `docs/proposals/agent-loop/DATA_POLICY_LISTS.md` +
+`data/capabilities/registry.json` + هذا الملف (P21) = **21 ملف**.
+
+**تعديل D-0835 (دفعة الإصلاح الأولى):** ملف `src` واحد
+(`src/lib/agentMission/capabilities/registry.ts`) + ملفات الاختبارات اللي التصنيف بيغطيها
+(`tests/private-data-guards.test.ts`, `tests/mixed-items-child-item.counter.test.ts` +لقطة `tests/__snapshots__/mixed-items-child-item.counter.test.ts.snap`, `tests/fx-cat-pricing.test.ts`,
+`tests/foundation-flags-off.test.ts` + `tests/fixtures/foundation-flags-off.json`,
+`tests/dt-20261221-services-egp.test.ts`, `tests/dt-20261219-treg-undercharge-sweep.test.ts`,
+`tests/cross-platform-retrieval.test.ts`, `tests/endpoint-holds.test.ts`).
+
+مفيش ولا ملف SQL ولا migration ولا سر (secret) ولا استدعاء مزوّد مدفوع. ولا ملف فلوس ولا أسعار ولا نقاط.
