@@ -235,9 +235,14 @@ describe("the whole run (main, offline of the network): withdrawn ids out of the
         return { ok: true, status: 200, text: url.endsWith("/meta") ? '{"treg_version":"test"}' : JSON.stringify(answers[name]) };
       })).resolves.toBe(0);
       const data = JSON.parse(readFileSync(json, "utf8"));
-      expect(data.drift.map((row: { id: string }) => row.id)).toEqual([OPEN, capped.id].sort());
+      // DT-20261224-drift-noise (D-0812): the capped id answers a live-only reported_charge, which is now "not stated" (incomplete), no longer a drift reason; the dearer-rate list still reads it and skips it by its cap
+      expect(data.drift.map((row: { id: string }) => row.id)).toEqual([OPEN]);
+      expect(data.incomplete.map((row: { id: string }) => row.id)).toEqual([capped.id]);
+      expect(data.incomplete[0].reasons).toEqual([]);
+      expect(data.incomplete[0].unobserved).toContain("reported_charge");
       expect(data.dearer_no_cap).toEqual([{ id: OPEN, usd: 0.1196, usd_default: 0.0299 }]);
-      expect(data.counts.drift).toBe(2);
+      expect(data.counts.drift).toBe(1);
+      expect(data.counts.incomplete).toBe(1);
       const text = readFileSync(out, "utf8");
       expect(text).toContain("## Dearer published rate with no per-request cap (report only): 1");
       expect(text).toContain(`- ${OPEN}: usd 0.1196, usd_default 0.0299 (4.00x).`);
