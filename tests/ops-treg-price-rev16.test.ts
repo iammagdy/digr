@@ -336,9 +336,10 @@ describe("R16-T14 the cost drift against TREG's own published blocks (inline, no
     const r = costDriftOf(ep(id), { cost: infCost, input: infInput });
     expect(r.reasons).toEqual([]);
   });
-  it.each(LIMA)("%s: only `settle_count_changed` stays (out of scope, HoCR P2-4)", (id) => {
+  it.each(LIMA)("%s: no drift reason; the live-only settle path is `unobserved` (D-0812 rule, D-0830)", (id) => {
     const r = costDriftOf(ep(id), { cost: limaCost, input: limaInput });
-    expect(r.reasons).toEqual(["settle_count_changed"]);
+    expect(r.reasons).toEqual([]);
+    expect(r.unobserved).toContain("settle_count");
   });
   it("a block of 10 or a reserve param left at `page_size` would raise the reason again (the detector is not blind)", () => {
     expect(costDriftOf(ep(ICY[0]), { cost: { ...icyCost, per: 10 }, input: icyInput }).reasons).toContain("block_changed");
