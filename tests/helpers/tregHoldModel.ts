@@ -21,8 +21,9 @@ const strip = (p: string) => p.replace(/^(body|queryParams|query|pathParams)\./,
 const getAt = (o: unknown, p: string): unknown => p.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), o);
 const lookup = (sent: Record<string, unknown>, param: string): unknown => { const v = getAt(sent, strip(param)); return v !== undefined ? v : sent[strip(param).split(".").at(-1)!]; };
 const countOf = (v: unknown): number | null => Array.isArray(v) ? v.length : typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean).length : typeof v === "number" ? v : null;
+// OPS-TREG-price-rev16 (D-0810): `paging` (influencersclub's `body.paging.limit`, TREG bills the creators sent in it) is a page-size source like `pagination`; it only lowers a hold when a request sends `paging.limit`, which no other revision-10 id does (checked: the only other `paging` inputs, diffbot extract-article/-discussion, are not objects with a limit)
 const pageField = (sent: Record<string, unknown>): number | null => {
-  for (const src of [sent, sent.pagination]) if (src && typeof src === "object") for (const k of PAGE_FIELDS) { const v = Number((src as Record<string, unknown>)[k]); if (Number.isFinite(v) && v > 0) return v; }
+  for (const src of [sent, sent.pagination, sent.paging]) if (src && typeof src === "object") for (const k of PAGE_FIELDS) { const v = Number((src as Record<string, unknown>)[k]); if (Number.isFinite(v) && v > 0) return v; }
   return null;
 };
 

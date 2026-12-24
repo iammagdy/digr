@@ -104,7 +104,9 @@ describe("pricing: by code only, from the catalog and what was measured", () => 
     expect(cost).toMatchObject({ usd: 0.00038, unit: "record" });
     expect(priceStep(cost, { rowsPerCall: 10, passRate: 1, source: "sample" }).costPerRecordUsd).toBeCloseTo(0.00038, 12);
     expect(priceStep(cost, { rowsPerCall: 10, passRate: 0.25, source: "sample" }).costPerRecordUsd).toBeCloseTo(0.00152, 12);
-    expect(callEstimateUsd(cost, 10)).toBeCloseTo(0.0038, 12);
+    // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-3): icypeas is billed per started block of 50 rows since revision 16 (1 credit = 0.019 USD), so a 10-row call is estimated at one whole block, 0.0038 -> 0.019; 100 rows are two blocks, 0.038
+    expect(callEstimateUsd(cost, 10)).toBeCloseTo(0.019, 12);
+    expect(callEstimateUsd(cost, 100)).toBeCloseTo(0.038, 12);
     expect(callEstimateUsd(unitCost(xEndpoint, catalog)!, 10)).toBe(0.0005);
   });
 

@@ -138,9 +138,10 @@ describe("A1-T3 the cap: header = ceil(1.2 x usd); a TREG hold above it is refus
 
 describe("A1-T4 the data file: validator, bounds, shape", () => {
   it("revision 15 (D-0796) in the file and the pins; 855 entries, sorted and unique, the sha pin matches, and the validator accepts the file", () => {
+    // OPS-TREG-price-rev16 CHANGED (D-0810): the pins moved 15 -> 16; the count stays 855 (4 entries edited in place); the seven Findymail entries are byte-identical; the registry rows of the 2 icypeas ids that revision 16 moves (usd_per_row 0.00038 -> 0.0038) are put back below, so the file is still main's byte for byte (the pinned sha is unchanged).
     // OPS-TREG-price-rev15 CHANGED (D-0796): the pins moved 14 -> 15; the count stays 855 (22 DFS entries edited in place); the seven Findymail entries are byte-identical.
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the count 851 -> 855 (4 new entries); the seven Findymail entries below are byte-identical (proven by T8 and by tests/ops-treg-price-rev14.test.ts T2).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([15, 15]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([16, 16]);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     expect(SYNC.entries).toHaveLength(855);
@@ -248,28 +249,33 @@ describe("A1-T7 registry parity", () => {
     const lines = readFileSync("data/capabilities/registry.json", "utf8").split("\n");
     let changed = 0;
     let changedRev14 = 0;
+    let changedRev16 = 0;
     const back = lines.map((line) => {
       // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the two registry rows that revision 14 moves (DFS serp organic 0.002 -> 0.004; leadsforge.people.search 0 -> 0.0245, usd_per_row null -> 0.001225) are put back too, so the file is still main's byte for byte (the pinned sha is unchanged)
       if (line.includes('"key":"dataforseo.google.serp.organic#web.search"')) { changedRev14 += 1; return line.replace('"usd":0.004,', '"usd":0.002,').replace('"usd_per_row":0.0008,', '"usd_per_row":0.0004,'); }
       if (line.includes('"key":"leadsforge.people.search#people.discover"')) { changedRev14 += 1; return line.replace('"usd":0.0245,', '"usd":0,').replace('"usd_per_row":0.001225,', '"usd_per_row":null,'); }
+      // OPS-TREG-price-rev16 CHANGED (D-0810): the two icypeas search rows (usd_per_row 0.00038 -> 0.0038, the estimate now one 50-row block over the 5-row sample) are put back
+      if (/"key":"icypeas\.(companies|people)\.search#/.test(line)) { changedRev16 += 1; return line.replace('"usd_per_row":0.0038,', '"usd_per_row":0.00038,'); }
       if (!/findymail\.search\.(company|domain|employees)/.test(line) || !line.includes("0.049")) return line;
       changed += 1;
       return line.replace(/"usd_per_row":0\.0098/g, '"usd_per_row":0.00396').replace(/0\.049/g, "0.0198");
     });
     expect(changed).toBe(3);
     expect(changedRev14).toBe(2);
+    expect(changedRev16).toBe(2);
     expect(createHash("sha256").update(back.join("\n")).digest("hex")).toBe("4981325f293565d36d441f80e1773a03cdf1fce3e88e3d5e0c59a3d5fa543d28");
   });
 });
 
 describe("A1-T8 counter-cases: nothing else moves", () => {
-  it("every price_sync entry outside the seven is main's, byte for byte (a pinned digest of the 843 entries outside the seven the 5 revision-14 ids and the 22 revision-15 DFS ids; main also had the rev-10 cap-only entries of domain and reverse-email, which A1 edits in place)", () => {
+  it("every price_sync entry outside the seven is main's, byte for byte (a pinned digest of the 843 entries outside the seven the 5 revision-14 ids, the 22 revision-15 DFS ids and the 4 revision-16 ids; main also had the rev-10 cap-only entries of domain and reverse-email, which A1 edits in place)", () => {
+    // OPS-TREG-price-rev16 CHANGED (D-0810): the 4 revision-16 ids are left out too (821 -> 817 entries); the digest is main's over the same 817 entries (computed on main's file and on this file with the same id sets: equal).
     // OPS-TREG-price-rev15 CHANGED (D-0796): the 22 revision-15 DFS ids are left out too (843 -> 821 entries); the digest is main's over the same entries (control run in the OPS doc; tests/ops-treg-price-rev15.test.ts T2 pins the 833 outside the 22).
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 844 -> 843 entries: the 5 revision-14 ids are left out (the DFS serp organic entry was one of the 844; the 4 others are new); the digest is the old one over the same entries minus the DFS one, and tests/ops-treg-price-rev14.test.ts T2 pins it again.
     const R14 = ["akta.companies.enrich", "dataforseo.google.serp.organic", "leadsforge.people.search", "leadsforge.people.search.count", "leadsforge.companies.lookalike.preview"];
-    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never) && !R14.includes(e.id) && e.sinceRev !== 15);
-    expect(keep).toHaveLength(821);
-    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("d78a54355d082983a268fced615726e84517579c0e5dc3c7a8a6d7e3a9831f7f");
+    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never) && !R14.includes(e.id) && e.sinceRev !== 15 && e.sinceRev !== 16);
+    expect(keep).toHaveLength(817);
+    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("7a42e1dd6762d9eb7c6873410c3897e98a7dcf4a858d91d9088e4ecec5fedc90");
   });
   it("no catalog price other than the seven ids, the employees correction and the routed phone.find is anything but the baseline price or its (pinned) sync entry", () => {
     const entry = new Map(SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never)).map((e) => [e.id, e] as const));
@@ -285,7 +291,8 @@ describe("A1-T8 counter-cases: nothing else moves", () => {
     expect(odd).toEqual([]);
   });
   it("the other 19 declared price corrections are main's, byte for byte (a pinned digest): only the employees row moves in catalog.ts", () => {
-    const rest = DECLARED_PRICE_CORRECTIONS.filter((c) => c.id !== EMPLOYEES);
+    // OPS-TREG-price-rev16 CHANGED (D-0810): the 3 limadata corrections of revision 16 are left out too (the 19 older ones are byte-identical: same digest as before; tests/ops-treg-price-rev16.test.ts T1/T4 pin the 3 new ones)
+    const rest = DECLARED_PRICE_CORRECTIONS.filter((c) => c.id !== EMPLOYEES && c.sinceRev !== 16);
     expect(rest).toHaveLength(19);
     expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("6c9b8dc493e83d29479850a50e70f7eed549539e512a463b08cea050044bab0d");
   });

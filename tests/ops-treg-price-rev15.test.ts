@@ -85,7 +85,7 @@ const ceil6 = (x: number) => Math.ceil(x * 1e6 - 1e-6) / 1e6;
 
 describe("R15-T1 the data file: revision 15, 855 entries", () => {
   it("revision 15 in the file and the pins, the sha pin matches, 855 entries sorted and unique, the validator accepts the file", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([15, 15]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([16, 16]); // OPS-TREG-price-rev16 CHANGED (D-0810): the pins moved 15 -> 16 (4 other entries edited in place); the 22 revision-15 entries below are byte-identical (T2, T6)
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     expect(SYNC.entries).toHaveLength(855);
@@ -185,10 +185,11 @@ describe("R15-T5 an oversized `limit` is CLAMPED to rows.max, not refused (HoCR 
 });
 
 describe("R15-T6 byte guard: every entry outside the 22 is the main head's, byte for byte", () => {
-  it("a pinned digest of the 833 entries outside the 22 revision-15 ids (the digest main gives over the same entries; no git is run)", () => {
-    const keep = SYNC.entries.filter((e) => !IDS.includes(e.id));
-    expect(keep).toHaveLength(833);
-    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("77bafc7355341ea5c3b0c36da0016f279250e5c6116553eadd2f6496f1d878dd");
+  it("a pinned digest of the 829 entries outside the 22 revision-15 ids and the 4 revision-16 ids (the digest main gives over the same entries; no git is run)", () => {
+    // OPS-TREG-price-rev16 CHANGED (D-0810): the 4 revision-16 ids are left out too (833 -> 829 entries); the digest is main's over the same 829 entries (computed on main's file and on this file with the same id sets: equal).
+    const keep = SYNC.entries.filter((e) => !IDS.includes(e.id) && e.sinceRev !== 16);
+    expect(keep).toHaveLength(829);
+    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("7a31ea0c0e0c419aa7619d294e40ce19bd1b56035e985b8be82a882f52ccc7e9");
   });
 });
 

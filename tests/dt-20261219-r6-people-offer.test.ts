@@ -23,6 +23,7 @@ import { createMemoryDb } from "./helpers/memoryDb";
 
 // OPS-TREG-price-rev12 CHANGED (revision 12): the golden moves by the stamp pricedUnder 11 -> 12 only (19 places); every number in it is byte-identical to the revision-11 golden.
 // OPS-TREG-price-rev13 CHANGED (revision 13, D-0781): the golden moves by the stamp pricedUnder 12 -> 13 only (19 places); every other number in it is byte-identical (the test deep-equals everything else).
+// OPS-TREG-price-rev16 CHANGED (revision 16, D-0810): the golden moves by the stamp pricedUnder 15 -> 16 only (19 places); every other number in it is byte-identical (the test deep-equals everything else).
 const GOLDEN = join(__dirname, "fixtures", "dt-20261219-r6-people-offer.golden.json");
 
 // ---- fixtures: a company list and two people per company (the live Case B shape), priced by the planner's own code ----

@@ -252,6 +252,57 @@
         "usd": 0.00165
       },
       "sinceRev": 6
+    },
+    {
+      "id": "limadata.companies.search",
+      "why": "TREG public metadata read 2026-12-24 (its own `checked` date is 2026-09-17): 0.1 credit a record (0.002 USD), billed in whole-credit blocks of ten with a one-credit minimum per request, so one call is billed at least 0.02 USD whatever the rows it returns (D-0807, DT-20261224-price-rev16)",
+      "was": {
+        "unit": "record",
+        "usd": 0.002
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.002,
+        "basis": {
+          "min_call_usd": 0.02
+        }
+      },
+      "sinceRev": 16,
+      "quoteFloor": true
+    },
+    {
+      "id": "limadata.people.employees.search",
+      "why": "TREG public metadata read 2026-12-24 (its own `checked` date is 2026-09-17): 0.1 credit a record (0.002 USD), billed in whole-credit blocks of ten with a one-credit minimum per request, so one call is billed at least 0.02 USD whatever the rows it returns (D-0807, DT-20261224-price-rev16)",
+      "was": {
+        "unit": "record",
+        "usd": 0.002
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.002,
+        "basis": {
+          "min_call_usd": 0.02
+        }
+      },
+      "sinceRev": 16,
+      "quoteFloor": true
+    },
+    {
+      "id": "limadata.people.search",
+      "why": "TREG public metadata read 2026-12-24 (its own `checked` date is 2026-09-17): 0.1 credit a record (0.002 USD), billed in whole-credit blocks of ten with a one-credit minimum per request, so one call is billed at least 0.02 USD whatever the rows it returns (D-0807, DT-20261224-price-rev16)",
+      "was": {
+        "unit": "record",
+        "usd": 0.002
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.002,
+        "basis": {
+          "min_call_usd": 0.02
+        }
+      },
+      "sinceRev": 16,
+      "quoteFloor": true
     }
   ]
 }
