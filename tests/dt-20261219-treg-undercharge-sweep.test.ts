@@ -51,8 +51,10 @@ const ep = (id: string, c: TregCatalog = catalog) => c.byId.get(id)! as CatalogE
 
 const REV10_COSTS = (JSON.parse(readFileSync("tests/fixtures/treg-undercharge-rev10.json", "utf8")) as { costs: Record<string, TregCost> }).costs;
 /** OPS-TREG-price-rev12: the revision-10 ids are the 113 of the frozen fixture; the 2 SpyFu competitors rows among them were re-stamped sinceRev 12 (max 550 rows), so they stay in every revision-10 check (the matrix runs them at 550 rows). */
-const R10 = SYNC.entries.filter((e) => e.sinceRev === 10 || ((e.sinceRev === 12 || e.sinceRev === 13) && REV10_COSTS[e.id] !== undefined)); // OPS-TREG-price-rev13 (A1): findymail.search.domain and .reverse-email (revision-10 ids) were re-stamped sinceRev 13 (price 0.0198 -> 0.049), so they stay in every revision-10 check
+const R10 = SYNC.entries.filter((e) => e.sinceRev === 10 || ((e.sinceRev === 12 || e.sinceRev === 13 || e.sinceRev === 16) && REV10_COSTS[e.id] !== undefined)); // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-1): influencersclub.creators.search and .similar (revision-10 ids, fixture cost blocks kept) are re-stamped sinceRev 16 (a row path paging.limit, max 33), so they stay in every revision-10 check; the matrix stays at 113 ids; OPS-TREG-price-rev13 (A1): findymail.search.domain and .reverse-email (revision-10 ids) were re-stamped sinceRev 13 (price 0.0198 -> 0.049), so they stay in every revision-10 check
 const R10_IDS = new Set(R10.map((e) => e.id));
+/** OPS-TREG-price-rev16 (D-0810): the 4 revision-16 ids (2 icypeas search, 2 influencersclub); tests/ops-treg-price-rev16.test.ts proves them, so they are counted apart here (the 2 influencersclub ids are also revision-10 ids above). */
+const R16_IDS = new Set(SYNC.entries.filter((e) => e.sinceRev === 16).map((e) => e.id));
 /** OPS-TREG-price-rev12: the 15 revision-12 ids that were cap-only (B2) entries before: 13 price rises + 2 hold-only ids; tests/ops-treg-price-rev12.test.ts proves them (like R11_IDS, counted apart here). */
 const R12_B2_ORIGIN = SYNC.entries.filter((e) => e.sinceRev === 12 && REV10_COSTS[e.id] === undefined);
 const R12_B2_ORIGIN_IDS = new Set(R12_B2_ORIGIN.map((e) => e.id));
@@ -137,7 +139,7 @@ function rowCasesOf(e: ReturnType<typeof ep>): Array<[string, Record<string, unk
 
 describe("D the data: revision 10, the whole file loads, and it is main's file plus the listed changes only", () => {
   it("revision 10, the sha, 841 entries: 113 at sinceRev 10 and 622 cap-only (615 new + 7 merged)", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([15, 15, 855]); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result ids: per item + call fee + sealed rows, sinceRev 15), the entry count stays 855; OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14; the entry count 851 -> 855); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11)
+    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([16, 16, 855]); // OPS-TREG-price-rev16 (D-0810): revision 16 (4 price_sync entries sinceRev 16 + 3 limadata declared corrections sinceRev 16; stamp only for this assertion); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result ids: per item + call fee + sealed rows, sinceRev 15), the entry count stays 855; OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14; the entry count 851 -> 855); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11)
     expect(createHash("sha256").update(SYNC_BYTES).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(R10).toHaveLength(113); // OPS-TREG-price-rev12: 111 at sinceRev 10 + the 2 SpyFu rows re-stamped sinceRev 12
     expect(B2_ALL).toHaveLength(622); // OPS-TREG-price-rev12: 607 still cap-only + 15 that carry a rev-12 price or hold
@@ -150,12 +152,13 @@ describe("D the data: revision 10, the whole file loads, and it is main's file p
   });
   it("every main entry is kept byte for byte, except the 3 re-priced at sinceRev 10 and the 7 that gain only the cap; every new entry is sinceRev 10 or cap-only", () => {
     const now = new Map(SYNC.entries.map((e) => [e.id, e]));
-    const replaced: string[] = []; const merged: string[] = [];
+    const replaced: string[] = []; const merged: string[] = []; const r16Changed: string[] = []; const r16New: string[] = [];
     for (const old of REV9.entries) {
       const e = now.get(old.id)!;
       expect(e, old.id).toBeDefined();
       if (JSON.stringify(e) === JSON.stringify(old)) continue;
       if (e.sinceRev === 10) { replaced.push(e.id); continue; }
+      if (e.sinceRev === 16) { r16Changed.push(e.id); continue; } // OPS-TREG-price-rev16 (D-0810): the 4 revision-16 entries carry a row bill (paging / pagination path) instead of the cap-only form; pinned exactly below, proven in tests/ops-treg-price-rev16.test.ts
       const { request_cap_x: cap, ...bill } = e.now!.bill!;
       expect(cap, e.id).toBe(B2_REQUEST_CAP_X);
       expect({ ...e, now: { ...e.now, bill: Object.keys(bill).length ? bill : undefined } }, e.id).toEqual({ ...old, now: { ...old.now, bill: old.now?.bill } });
@@ -164,10 +167,12 @@ describe("D the data: revision 10, the whole file loads, and it is main's file p
     expect(replaced.sort()).toEqual(["blitzapi.companies.search", "blitzapi.companies.tam-by-jobs", "blitzapi.companies.tam-by-people"]);
     expect(merged).toHaveLength(7);
     for (const e of SYNC.entries.filter((x) => !REV9_BY_ID.has(x.id))) {
+      if (e.sinceRev === 16) { r16New.push(e.id); continue; } // OPS-TREG-price-rev16 (D-0810): the 2 influencersclub entries were new at revision 10 and are re-stamped sinceRev 16 (a row path); pinned exactly below
       if (e.sinceRev === 10 || e.sinceRev === 11 || e.sinceRev === 12 || e.sinceRev === 13 || e.sinceRev === 14 || e.sinceRev === 15 || R14_NEW_IDS.has(e.id)) continue; // OPS-TREG-price-rev15: the 22 DFS per_result entries are sinceRev 15 (proven in tests/ops-treg-price-rev15.test.ts); // OPS-TREG-price-rev14 (PART 2, D-0788): the DFS serp organic entry is sinceRev 14 and the Akta cap-only entry is dated 2026-12-23 (both proven in tests/ops-treg-price-rev14.test.ts); // OPS-TREG-price-rev13 (A1): the 5 new Findymail rows are sinceRev 13; // OPS-TREG-cloro-reprice: revision 11 rows are new priced rows, not cap-only; OPS-TREG-price-rev12: the 15 revision-12 ids were cap-only and now carry a rise or a hold (proven in tests/ops-treg-price-rev12.test.ts)
       expect([e.sinceRev, e.since, e.now!.unit, e.now!.usd], e.id).toEqual([undefined, "2026-12-19", e.was.unit, e.was.usd]);
       expect(e.now!.bill!.request_cap_x, e.id).toBe(B2_REQUEST_CAP_X);
     }
+    expect([r16Changed.sort(), r16New.sort()]).toEqual([["icypeas.companies.search", "icypeas.people.search"], ["influencersclub.creators.search", "influencersclub.creators.similar"]]); // OPS-TREG-price-rev16 (D-0810): the 4 revision-16 ids, each proven in tests/ops-treg-price-rev16.test.ts
   });
 });
 
@@ -204,7 +209,8 @@ describe("T1 the matrix: every revision-10 id at rows absent / 1 / default / max
     expect(refused).toEqual(["crawl4ai.web.scrape.job.start absent blocked", "majestic.web.backlinks.summary absent not_sellable", "majestic.web.url.metrics absent not_sellable"]);
     expect(below).toEqual([]);
     // influencersclub: no cap (its page size is not an input, so it is never sealed); TREG holds a 20-row page against our 15-row estimate, and the header (no cap) still covers it
-    expect(estBelow).toEqual(["influencersclub.creators.search absent (no cap)", "influencersclub.creators.similar absent (no cap)"]);
+    // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-1): the 2 "absent (no cap)" ids are gone, influencersclub now declares a row path (paging.limit, default 15, max 33), so the estimate covers TREG's hold in every cell; pinned to exactly []
+    expect(estBelow).toEqual([]);
   });
   it("the customer charge for the rows one call delivers >= what TREG may bill for it (min of the header and the hold); majestic has no customer row price (unchanged from main)", async () => {
     const short: string[] = []; const unquoted = new Set<string>();
@@ -241,7 +247,7 @@ describe("T2 the full-catalog diff against main (revision 9): the gateway call b
     expect(sellable).toHaveLength(3263);
     expect(before.endpoints.filter((e) => isSellable(e.id, before)).map((e) => e.id)).toEqual(sellable);
   });
-  it("87 ids move the call bound, 55 the quote, 90 in all, every one a revision-10 id; 3173 are unchanged (B2 included)", () => {
+  it("87 ids move the call bound, 57 the quote, 92 in all, every one a revision-10 id or an icypeas search id of revision 16; 3173 are unchanged (B2 included)", () => {
     // OPS-TREG-cloro-reprice: the 5 revision-11 Cloro ids move both the bound and the quote; they are counted apart so the revision-10 counts stay as proven
     const bound0 = moved(boundsOf); const quote0 = moved(quoteOf);
     expect([bound0.filter((id) => R11_IDS.has(id)).sort(), quote0.filter((id) => R11_IDS.has(id)).sort()]).toEqual([[...R11_IDS].sort(), [...R11_IDS].sort()]);
@@ -259,12 +265,12 @@ describe("T2 the full-catalog diff against main (revision 9): the gateway call b
     expect(r14Moved.sort()).toEqual([...R14_PRICED_IDS].sort()); // OPS-TREG-price-rev14: DFS serp organic and the 3 leadsforge ids move the bound and the quote, nothing else (the Akta cap-only id moves neither)
     const r15Moved = [...new Set([...bound0, ...quote0])].filter((id) => R15_IDS.has(id));
     expect(r15Moved.sort()).toEqual([...R15_IDS].sort()); // OPS-TREG-price-rev15: the 22 DFS per_result ids move the bound and the quote, nothing else
-    expect([bound.length, quote.length, all.size, sellable.length - all.size - R11_IDS.size - r12Moved.length - r13Moved.length - r14Moved.length - r15Moved.length]).toEqual([87, 55, 90, 3121]); // OPS-TREG-price-rev15 (D-0796): 3143 -> 3121, the 22 DFS per_result ids moved out of the unchanged set (the first three counts are unchanged); OPS-TREG-price-rev14 (PART 2, D-0788): 3147 -> 3143, the 4 revision-14 priced ids moved out of the unchanged set (the first three counts are unchanged); // OPS-TREG-price-rev13 (A1): 3155 -> 3147, the 8 revision-13 ids moved out of the unchanged set; // OPS-TREG-price-rev12: 3168 -> 3155, the 13 revision-12 rises moved out of the unchanged set (counted apart above)
-    expect([...all].filter((id) => !R10_IDS.has(id))).toEqual([]);
+    expect([bound.length, quote.length, all.size, sellable.length - all.size - R11_IDS.size - r12Moved.length - r13Moved.length - r14Moved.length - r15Moved.length]).toEqual([87, 57, 92, 3119]); // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-1): 55 -> 57, 90 -> 92, 3121 -> 3119, the 2 influencersclub ids (revision-10 ids) now move the quote and the unchanged set loses the 2 icypeas ids; the bound count 87 is unchanged; OPS-TREG-price-rev15 (D-0796): 3143 -> 3121, the 22 DFS per_result ids moved out of the unchanged set (the first three counts are unchanged); OPS-TREG-price-rev14 (PART 2, D-0788): 3147 -> 3143, the 4 revision-14 priced ids moved out of the unchanged set (the first three counts are unchanged); // OPS-TREG-price-rev13 (A1): 3155 -> 3147, the 8 revision-13 ids moved out of the unchanged set; // OPS-TREG-price-rev12: 3168 -> 3155, the 13 revision-12 rises moved out of the unchanged set (counted apart above)
+    expect([...all].filter((id) => !R10_IDS.has(id)).sort()).toEqual(["icypeas.companies.search", "icypeas.people.search"]); // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-1): the 2 icypeas search ids (revision 16, a block of 50 rows) move the quote, so they are the 2 ids beyond the 55 that raise 55 -> 57 and 90 -> 92; every other id is a revision-10 id, as before
     expect([...all].filter((id) => B2_IDS.has(id))).toEqual([]);
   });
   it("every id outside revision 10 and B2 has main's catalog cost byte for byte (no margin raise outside D-0651, D-0653 add.1)", () => {
-    const diff = catalog.endpoints.filter((e) => !R10_IDS.has(e.id) && !R11_IDS.has(e.id) && !R12_B2_ORIGIN_IDS.has(e.id) && !isR13(e.id) && !R14_PRICED_IDS.has(e.id) && !R14_NEW_IDS.has(e.id) && !R15_IDS.has(e.id) && !B2_IDS.has(e.id) && JSON.stringify(e.cost) !== JSON.stringify(ep(e.id, before).cost)).map((e) => e.id); // OPS-TREG-price-rev14 (PART 2, D-0788): the 4 new revision-14 entries and the DFS serp organic price are counted apart (proven in tests/ops-treg-price-rev14.test.ts)
+    const diff = catalog.endpoints.filter((e) => !R10_IDS.has(e.id) && !R11_IDS.has(e.id) && !R12_B2_ORIGIN_IDS.has(e.id) && !isR13(e.id) && !R14_PRICED_IDS.has(e.id) && !R14_NEW_IDS.has(e.id) && !R15_IDS.has(e.id) && !R16_IDS.has(e.id) && !B2_IDS.has(e.id) && JSON.stringify(e.cost) !== JSON.stringify(ep(e.id, before).cost)).map((e) => e.id); // OPS-TREG-price-rev14 (PART 2, D-0788): the 4 new revision-14 entries and the DFS serp organic price are counted apart (proven in tests/ops-treg-price-rev14.test.ts)
     expect(diff).toEqual([]);
   });
   it("a B2 id keeps main's price and quote; only its bill gains the cap", () => {
@@ -449,9 +455,9 @@ describe("T8 B2 is the generated rule over the frozen fixture (D-0654, CTO O-COD
 });
 
 describe("T9 C7 the declared quote floor", () => {
-  it("QUOTE_FLOOR_IDS holds the 45 price-sync floors, each on a per-record unit; a floor prices a stage at least at the declared row rate", () => {
+  it("QUOTE_FLOOR_IDS holds the 47 price-sync floors, each on a per-record unit; a floor prices a stage at least at the declared row rate", () => {
     const floors = SYNC.entries.filter((e) => e.now?.quote_floor === true);
-    expect(floors).toHaveLength(45);
+    expect(floors).toHaveLength(47); // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-1): 45 -> 47, the 2 icypeas search ids declare quote_floor
     for (const e of floors) {
       expect(QUOTE_FLOOR_IDS.has(e.id), e.id).toBe(true);
       expect(declaredFloorRowUsd(e.id, 100, catalog), e.id).toBeGreaterThan(0);

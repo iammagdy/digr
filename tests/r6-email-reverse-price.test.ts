@@ -22,7 +22,7 @@ const SNAPSHOT = "data/treg/treg_catalog_sellable.json";
  * unit and price without its `bill`, the crawl correction without its new `min_call_usd`. Key order is kept, so every other row hashes exactly as before.
  */
 const REV7_SYNC = new Map((JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number; was: { unit: string | null; usd: number | null } }> }).entries
-  .filter((e) => e.sinceRev === 7 || e.sinceRev === 8 || e.sinceRev === 9).map((e) => [e.id, e.was])); // DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the 2 sinceRev-9 entries add only `request_cap_x` inside the bill (unit and price as before), compared the same way; DT-20261218-treg-rev8-holds (revision 8): the 3 sinceRev-8 entries add only a `bill` (unit and price as before), compared the same way, so the row hash below is unchanged
+  .filter((e) => e.sinceRev === 7 || e.sinceRev === 8 || e.sinceRev === 9 || (e.sinceRev === 16 && e.id.startsWith("icypeas."))).map((e) => [e.id, e.was])); // OPS-TREG-price-rev16 (D-0810): the 2 icypeas search entries (revision 8's bill, hashed without it as before) moved to sinceRev 16 (they add the 50-row block), so they are named here; the 2 influencersclub entries are hashed at their revision-9 cost (AT_REV10); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9): the 2 sinceRev-9 entries add only `request_cap_x` inside the bill (unit and price as before), compared the same way; DT-20261218-treg-rev8-holds (revision 8): the 3 sinceRev-8 entries add only a `bill` (unit and price as before), compared the same way, so the row hash below is unchanged
 /**
  * DT-20261219-treg-undercharge-sweep (revision 10, D-0651): a row whose price-sync entry is new or changed at revision 10 (113 re-priced rows, 622 cap-only rows) is compared as origin/main loaded it
  * (tests/helpers/rev9Catalog.ts: main's own file and corrections); tests/dt-20261219-treg-undercharge-sweep.test.ts checks each of those rows against its revision-10 entry.
@@ -36,7 +36,15 @@ const REV9 = rev9Catalog();
  * tests/ops-treg-price-rev13.test.ts proves the new 0.049 and that nothing else about the row moved.
  */
 const REV13_MAIN_USD: Record<string, number> = { "findymail.search.employees": 0.0198 };
+/**
+ * OPS-TREG-price-rev16 (D-0810): the three limadata search rows gained one declared correction each (sinceRev 16: min_call_usd 0.02, nothing else) with no price_sync entry,
+ * so rev9Catalog() cannot give main's value; the one field is put back here, so the row still hashes as main loaded it.
+ * (The two influencersclub rows have a price_sync entry that moved after revision 9, so AT_REV10 already hashes them at their revision-9 cost; the two icypeas rows stay in REV7_SYNC below.)
+ * tests/ops-treg-price-rev16.test.ts proves the new min_call_usd and that nothing else about the three rows moved.
+ */
+const REV16_LIMADATA = new Set(["limadata.companies.search", "limadata.people.search", "limadata.people.employees.search"]);
 function withoutRev7<T>(id: string, cost: T): T {
+  if (cost && REV16_LIMADATA.has(id)) { const { min_call_usd: _floor, ...rest } = cost as Record<string, unknown>; cost = rest as T; }
   if (AT_REV10.has(id)) cost = (REV9.byId.get(id)!.cost ?? cost) as T;
   if (cost && REV13_MAIN_USD[id] !== undefined) cost = { ...(cost as Record<string, unknown>), usd: REV13_MAIN_USD[id] } as T;
   if (!cost) return cost;
@@ -61,7 +69,7 @@ describe("case 5: the reverse e-mail lookup counts the miss", () => {
   });
   it("an older card that uses it is priced again at approval (revision 4)", () => {
     // DT-20261212-catalog-cost-drift PR-2 fix 2 (D-0563): the current revision is 5 (it corrects three other sources); this row changed in revision 4, so a revision-4 or revision-5 card is not re-quoted for it
-    expect(CATALOG_PRICE_REV).toBe(15); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result entries rewritten to a per-record price with a call fee, sinceRev 15; stamp only for this assertion); // OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14, stamp only for this assertion); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
+    expect(CATALOG_PRICE_REV).toBe(16); // OPS-TREG-price-rev16 (D-0810): revision 16 (4 price_sync entries sinceRev 16 + 3 limadata declared corrections sinceRev 16; stamp only for this assertion); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result entries rewritten to a per-record price with a call fee, sinceRev 15; stamp only for this assertion); // OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14, stamp only for this assertion); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 (3 TREG row bills with sinceRev 8: icypeas x2, leadsforge phone bulk); DT-20261218-treg-price-holds: revision 7 (D-0649: 47 TREG billing entries with sinceRev 7, the crawl minimum per call); DT-20261216-treg-repricing: revision 6 (44 crawl4ai prices rose to TREG's live price)
     const card = (rev: number) => ({ stages: [{ endpoint_id: ID }], price: { pricedUnder: rev } }) as never;
     expect(planNeedsRequote(card(3))).toBe(true);
     expect(planNeedsRequote(card(4))).toBe(false);

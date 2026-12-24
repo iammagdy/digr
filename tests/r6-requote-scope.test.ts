@@ -119,7 +119,7 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect([...since.entries()].filter(([id, r]) => r === 7 && catalog.byId.get(id)?.kind === "routed")).toEqual([]);
     // DT-20261219-treg-undercharge-sweep (revision 10, D-0651): revision 10 is exactly the 113 price_sync entries with sinceRev 10 (the 622 cap-only entries carry no sinceRev, so no card is re-quoted for them)
     const sync10 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 10).map((e) => e.id);
-    expect(sync10).toHaveLength(109); // OPS-TREG-price-rev13 (A1): 111 -> 109, findymail.search.domain and .reverse-email (sinceRev 10) moved to sinceRev 13; OPS-TREG-price-rev12: 113 -> 111, the two SpyFu competitors rows (sinceRev 10) moved to sinceRev 12 with their 550-row maximum
+    expect(sync10).toHaveLength(107); // OPS-TREG-price-rev16 (D-0810): 109 -> 107, influencersclub.creators.search and .similar (sinceRev 10) moved to sinceRev 16; OPS-TREG-price-rev13 (A1): 111 -> 109, findymail.search.domain and .reverse-email (sinceRev 10) moved to sinceRev 13; OPS-TREG-price-rev12: 113 -> 111, the two SpyFu competitors rows (sinceRev 10) moved to sinceRev 12 with their 550-row maximum
     expect(directSince(10)).toEqual([...sync10].sort());
     // OPS-TREG-cloro-reprice (revision 11): revision 11 is exactly the 5 Cloro price_sync entries with sinceRev 11
     const sync11 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 11).map((e) => e.id);
@@ -142,6 +142,11 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     const sync15 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 15).map((e) => e.id);
     expect(sync15).toHaveLength(22);
     expect(directSince(15)).toEqual([...sync15].sort());
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15)).toBe(true); // OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    // OPS-TREG-price-rev16 (D-0810): revision 16 is exactly 4 price_sync entries with sinceRev 16 (2 icypeas bill-block entries and 2 influencersclub page-limit entries) plus the 3 limadata declared corrections (sinceRev 16); no routed row moved with them (proven in tests/ops-treg-price-rev16.test.ts)
+    const sync16 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 16).map((e) => e.id);
+    expect(sync16.sort()).toEqual(["icypeas.companies.search", "icypeas.people.search", "influencersclub.creators.search", "influencersclub.creators.similar"]);
+    expect(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 16).map((c) => c.id).sort()).toEqual(["limadata.companies.search", "limadata.people.employees.search", "limadata.people.search"]);
+    expect(directSince(16)).toEqual([...sync16, ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 16).map((c) => c.id)].sort());
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15 || r === 16)).toBe(true); // OPS-TREG-price-rev16: revision 16; OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

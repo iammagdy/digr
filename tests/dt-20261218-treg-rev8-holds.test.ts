@@ -29,6 +29,8 @@ const PHONE = "leadsforge.people.phone.find.bulk";
 const REV8_IDS = [ICY_CO, ICY_PEOPLE, PHONE].sort();
 const SYNC = JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { revision: number; entries: Array<Record<string, any>> };
 const REV8 = SYNC.entries.filter((e) => e.sinceRev === 8);
+// OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-5): the 2 icypeas search entries are re-stamped sinceRev 16 (a block of 50 rows, a floor), so the sinceRev-8 set shrinks to the leadsforge phone bulk; the 3 ids stay the revision-8 ids and the icypeas pair is checked under its revision-16 stamp (tests/ops-treg-price-rev16.test.ts proves the rest)
+const REV8_ALL = SYNC.entries.filter((e) => [ICY_CO, ICY_PEOPLE, PHONE].includes(e.id));
 const ep = (id: string) => catalog.byId.get(id)!;
 
 /** TREG's published bill: `pagination.size` (default 100, max 200) x 0.00038 USD for icypeas; the people list x 0.245 USD (max 500) for the phone bulk. */
@@ -41,26 +43,35 @@ const people = (n: number) => Array.from({ length: n }, (_, i) => ({ first_name:
 
 describe("R1 the data: 3 entries at sinceRev 8, a bill only, unit and price unchanged", () => {
   it("revision 8 (9 since DT-20261219-diffbot-facet-cap), 116 entries; the 3 new ones carry TREG's published rows and nothing else moved", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([15, 15, 855]); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result entries rewritten to a per-record price with a call fee, sinceRev 15; stamp only for this assertion); OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14; the entry count 851 -> 855); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10, 841 entries (+ 113 rows of revision 10, + 622 cap-only rows); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
-    expect(REV8.map((e) => e.id).sort()).toEqual(REV8_IDS);
+    expect([CATALOG_PRICE_REV, SYNC.revision, SYNC.entries.length]).toEqual([16, 16, 855]); // OPS-TREG-price-rev16 (D-0810): revision 16 (4 price_sync entries sinceRev 16 + 3 limadata declared corrections sinceRev 16; stamp only for this assertion); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result entries rewritten to a per-record price with a call fee, sinceRev 15; stamp only for this assertion); OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14; the entry count 851 -> 855); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11, 846 entries (+ 5 Cloro rows at sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10, 841 entries (+ 113 rows of revision 10, + 622 cap-only rows); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
+    expect(REV8.map((e) => e.id)).toEqual([PHONE]); // OPS-TREG-price-rev16 CHANGED: 3 -> the leadsforge id alone
+    expect(REV8_ALL.map((e) => e.id).sort()).toEqual(REV8_IDS);
+    expect(REV8_ALL.filter((e) => e.sinceRev === 16).map((e) => e.id).sort()).toEqual([ICY_CO, ICY_PEOPLE]);
     const baseline = loadTregPriceBaseline();
-    for (const e of REV8) {
+    for (const e of REV8_ALL) {
       const was = baseline.byId.get(e.id)!.cost!;
       expect(e.was, e.id).toEqual({ unit: was.unit, usd: was.usd });
       expect([e.now.unit, e.now.usd], e.id).toEqual([was.unit, was.usd]);
       // DT-20261219-treg-undercharge-sweep B2: leadsforge phone bulk also gains the cap-only request_cap_x (no price move, sinceRev stays 8)
-      expect(Object.keys(e.now.bill), e.id).toEqual(e.id === "leadsforge.people.phone.find.bulk" ? ["rows", "request_cap_x"] : ["rows"]);
-      expect(e.since, e.id).toBe("2026-12-18");
+      expect(Object.keys(e.now.bill), e.id).toEqual(e.id === "leadsforge.people.phone.find.bulk" ? ["rows", "request_cap_x"] : ["rows", "block"]); // OPS-TREG-price-rev16 CHANGED: the icypeas bill gains `block` (50)
+      expect(e.since, e.id).toBe(e.id === PHONE ? "2026-12-18" : "2026-12-24");
     }
-    expect(REV8.find((e) => e.id === ICY_CO)!.now.bill).toEqual({ rows: { path: "pagination.size", default: 100, max: 200 } });
-    expect(REV8.find((e) => e.id === ICY_PEOPLE)!.now.bill).toEqual({ rows: { path: "pagination.size", default: 100, max: 200 } });
+    expect(REV8_ALL.find((e) => e.id === ICY_CO)!.now.bill).toEqual({ rows: { path: "pagination.size", default: 100, max: 200 }, block: 50 }); // OPS-TREG-price-rev16 CHANGED (D-0810): + block 50
+    expect(REV8_ALL.find((e) => e.id === ICY_PEOPLE)!.now.bill).toEqual({ rows: { path: "pagination.size", default: 100, max: 200 }, block: 50 }); // OPS-TREG-price-rev16 CHANGED (D-0810): + block 50
     expect(REV8.find((e) => e.id === PHONE)!.now.bill).toEqual({ rows: { path: "people", default: null, max: 500, count: "items" }, request_cap_x: 1.2 }); // DT-20261219-treg-undercharge-sweep B2: + the cap-only request_cap_x
   });
   it("no `send`: the customer row price is unchanged (no sealed rows, block or fee)", () => {
     for (const id of REV8_IDS) {
       const uc = unitCost(ep(id), catalog)!;
-      expect([uc.blockRows, uc.callFeeUsd, uc.sealedRows], id).toEqual([undefined, undefined, undefined]);
-      expect(declaredRowUsd(ep(id), uc, 10, 50), id).toBeCloseTo(uc.usd, 12);
+      // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-5): icypeas blockRows is 50 now (TREG bills 1 credit per started block of 50 rows); the call fee and sealed rows stay undefined; the leadsforge id is unchanged
+      expect([uc.blockRows, uc.callFeeUsd, uc.sealedRows], id).toEqual([id === PHONE ? undefined : 50, undefined, undefined]);
+      // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-5): a 10-row page of icypeas starts a whole block of 50 (0.019 USD), so its per-row rate is 0.0019; a full block (50 rows) and 100 rows are the old 0.00038 per row; the leadsforge id is unchanged
+      if (id === PHONE) expect(declaredRowUsd(ep(id), uc, 10, 50), id).toBeCloseTo(uc.usd, 12);
+      else {
+        expect(declaredRowUsd(ep(id), uc, 10, 50), id).toBeCloseTo(0.0019, 12);
+        expect(declaredRowUsd(ep(id), uc, 50, 50), id).toBeCloseTo(0.00038, 12);
+        expect(declaredRowUsd(ep(id), uc, 100, 100), id).toBeCloseTo(0.00038, 12);
+      }
     }
   });
   it("COUNTER: the retired companyenrich scroll ids stay withdrawn and are never sold (no entry in revision 8)", () => {
@@ -81,7 +92,7 @@ describe("R2 MUST-PASS: our estimate >= TREG's hold at rows 1, default (absent),
   });
   it("the exact numbers: icypeas absent 0.038 (was 0.0038, a free 402), phone 11 people 2.695 (was 2.45, a free 402)", () => {
     expect(estimateCallUsd(ep(ICY_CO), { query: "x" }, catalog)).toBeCloseTo(0.038, 12);
-    expect(estimateCallUsd(ep(ICY_CO), { query: "x", pagination: { size: 5 } }, catalog)).toBeCloseTo(0.0019, 12);
+    expect(estimateCallUsd(ep(ICY_CO), { query: "x", pagination: { size: 5 } }, catalog)).toBeCloseTo(0.019, 12); // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-5): 0.0019 -> 0.019, 5 rows still start one block of 50 (1 credit); icypeas absent stays 0.038 (100 rows = 2 blocks)
     expect(estimateCallUsd(ep(PHONE), { people: people(11) }, catalog)).toBeCloseTo(2.695, 12);
   });
 });
@@ -130,22 +141,26 @@ function plan(endpointId: string, usd: number, revision: number): PricedPlan {
 const mission = (stored: PricedPlan) => ({ plan: stored, id: "msn_rev8", user_id: "user_test" });
 
 describe("R4 cards: an unapproved card priced before revision 8 on a changed id is re-quoted with 0 money calls; approved work keeps its price", () => {
-  it("exactly the 3 ids take effect at 8; the revision-7 ids stay at 7", () => {
+  it("exactly the leadsforge id takes effect at 8 (the 2 icypeas ids moved to 16); the revision-7 ids stay at 7", () => {
     const since = priceChangedSince(catalog);
-    expect([...since].filter(([, r]) => r === 8).map(([id]) => id).sort()).toEqual(REV8_IDS);
-    expect(SYNCED_PRICE_SINCE.filter((s) => s.sinceRev === 8).map((s) => s.id).sort()).toEqual(REV8_IDS);
+    expect([...since].filter(([, r]) => r === 8).map(([id]) => id).sort()).toEqual([PHONE]); // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-5): the sinceRev-8 set shrinks to leadsforge only
+    expect(SYNCED_PRICE_SINCE.filter((s) => s.sinceRev === 8).map((s) => s.id).sort()).toEqual([PHONE]);
+    expect([...since].filter(([id]) => [ICY_CO, ICY_PEOPLE].includes(id)).sort()).toEqual([[ICY_CO, 16], [ICY_PEOPLE, 16]]);
     expect(since.get("leadsforge.people.email.find.bulk")).toBe(7);
   });
-  it.each(REV8_IDS)("%s: a revision-7 card → plan_changed before any reserve (0 money calls); a revision-8 card approves at its shown hold", async (id) => {
+  it.each(REV8_IDS)("%s: a stale card → plan_changed before any reserve (0 money calls); a card priced under the id's current revision approves at its shown hold", async (id) => {
     const usd = unitCost(ep(id), catalog)!.usd;
-    for (const rev of [1, 6, 7]) {
+    // OPS-TREG-price-rev16 CHANGED (D-0810, HoCR G1-r1 P1-5): both halves kept. The icypeas pair is stale under every revision below 16 (8 and 15 too), the leadsforge id below 8; the current card is priced under 16 / 8
+    const stale = id === PHONE ? [1, 6, 7] : [1, 6, 7, 8, 15];
+    const currentRev = id === PHONE ? 8 : 16;
+    for (const rev of stale) {
       expect(planNeedsRequote(plan(id, usd, rev), catalog), String(rev)).toBe(true);
       const { client, calls, ledger } = fakeMoneyClient();
       expect(await approveMission(client, mission(plan(id, usd, rev))), String(rev)).toMatchObject({ ok: false, code: "plan_changed" });
       expect(calls, String(rev)).toEqual([]);
       expect(ledger.map((row) => row.type), String(rev)).toEqual(["topup"]);
     }
-    const current = plan(id, usd, 8);
+    const current = plan(id, usd, currentRev);
     expect(planNeedsRequote(current, catalog)).toBe(false);
     const { client } = fakeMoneyClient();
     expect(await approveMission(client, mission(current))).toMatchObject({ ok: true, reservePoints: current.price.reservePoints });
@@ -154,7 +169,7 @@ describe("R4 cards: an unapproved card priced before revision 8 on a changed id 
     const usd = unitCost(ep(id), catalog)!.usd;
     const old = plan(id, usd, 7);
     const again = repriceStoredPlan(old);
-    expect(again.pricedUnder).toBe(15); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result entries rewritten to a per-record price with a call fee, sinceRev 15; stamp only for this assertion); // OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14, stamp only for this assertion); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
+    expect(again.pricedUnder).toBe(16); // OPS-TREG-price-rev16 (D-0810): revision 16 (4 price_sync entries sinceRev 16 + 3 limadata declared corrections sinceRev 16; stamp only for this assertion); // OPS-TREG-price-rev15 (D-0796): revision 15 (22 DFS per_result entries rewritten to a per-record price with a call fee, sinceRev 15; stamp only for this assertion); // OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 (Akta cap-only, DFS serp organic 0.004, 3 leadsforge ids priced; DFS + leadsforge sinceRev 14, stamp only for this assertion); OPS-TREG-price-rev13 (A1, D-0781): revision 13 (7 Findymail finder rows, sinceRev 13; the employees price moved by the declared correction, sinceRev 13); OPS-TREG-price-rev12: revision 12 (13 TREG price rises, 2 hold ids, 2 SpyFu row maxima, all sinceRev 12); OPS-TREG-cloro-reprice: revision 11 (5 Cloro prices lose TREG's sync surcharge, sinceRev 11); DT-20261219-treg-undercharge-sweep: revision 10 (D-0651: 113 TREG price rows with sinceRev 10, 622 cap-only rows with no price move); DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9)
     expect([again.unitPricePoints, again.maxChargePoints, again.reservePoints]).toEqual([old.price.unitPricePoints, old.price.maxChargePoints, old.price.reservePoints]);
   });
   it("COUNTER: a revision-7 card on an id revision 8 did not touch is not re-quoted", () => {
