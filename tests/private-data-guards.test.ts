@@ -304,10 +304,12 @@ describe("the data policy: no sellable endpoint reads a private chat or a person
     for (const e of privateMessage) expect(categoryOf(e.id), e.id).toBe("blocked");
   });
   it("the only Telegram data sold is PUBLIC channel content (no group or chat endpoint exists)", () => {
+    // D-0828 (O-RETIRED-HOLD-2): an endpoint we HOLD is no longer sold (it is blocked, not public), so it leaves the «data sold» set; the rule itself is unchanged for every id we still sell
+    const held = new Set(Object.keys((JSON.parse(readFileSync(new URL("../data/treg/endpoint_holds.json", import.meta.url), "utf8")) as { holds?: Record<string, unknown> }).holds ?? {}));
     const telegram = endpoints.filter((e) => /telegram/i.test(text(e)));
     expect(telegram.length).toBeGreaterThan(0);
     for (const e of telegram) {
-      expect(categoryOf(e.id), e.id).toBe("public");
+      expect(categoryOf(e.id), e.id).toBe(held.has(e.id) ? "blocked" : "public");
       expect(/group|private|chat\b|dm\b|inbox/i.test(e.id), e.id).toBe(false);
     }
   });

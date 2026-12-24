@@ -103,7 +103,7 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   // DT-20261204-free-route-price C1 (D-0445): a non-listed row shows its page price (`pagePrice`, replayed from the plan card's function) instead of `startingUnitPoints`, so the digest WITH prices moved (cause: C1, named in D-0440).
   // The CONTROL digest leaves the price fields out and is the same on 17053e03 (Part A) and on this change: the 1008 rows' sector, platform, name, explanation, group and core flag are byte-identical.
   // DT-20261220-E3-claims (D-0672): one row moves (the people enrich row: name and explanation), so both digests below are the new ones; no other row changed (proof: docs/diger-team/DT-20261220-E3-claims/proof/)
-  const CONTROL_DIGEST = "e6036d0ec869b4ff64c85d707cda4f8cdb203455f8fd5d8c70f720b7016f8e26";
+  const CONTROL_DIGEST = "72f810654864190065f8965bb912a589146a7e6d8ed5733d3caf4d5f20c9c5a1"; // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the non-listed subset (was e6036d0e…)
   // DT-20261216-treg-repricing (revision 6): 26 rows on crawl4ai-only platforms (zillow, indeed, airbnb, wikipedia, …) show their page price at the revision-6 cost (0.11 -> 0.46 to 1.6 USD); the CONTROL digest is unchanged and no other row moved.
   // DT-20261218-treg-price-holds (revision 7, D-0649): only rows that hold a revision-7 endpoint move their page price (the smallest request pays TREG's whole sealed first call; was a41b1b78…); every changed row holds one of the 48 revision-7 ids (checked by cutting those ids out), and the CONTROL digest is unchanged
   // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 19 rows move their page price, each holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub, tinyfish; checked row by row against main bb6f1e7a); was 8efe4076…; the CONTROL digest is unchanged
@@ -112,7 +112,7 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): ONE row moves its page price only, «شركات مشابهة لشركة أو نطاق نموذجي» (be4e581: bound 6 points / 5.5 a row -> estimate 422 / 35), because leadsforge.companies.lookalike.preview is priced now (D-0785); proven whole-row by tests/dt-20261203-treg-ce-v2-withdraw.test.ts W4b (the other rows are byte-identical on the production-like world; was ed42dc9c…); the control digest below stays as pinned.
   // OPS-TREG-price-rev15 CHANGED (D-0796): 4 rows move their page price only, each holding a revision-15 DFS id (google «استخراج كلمات مفتاحية ونتائج حسب الدولة» 8.7 -> 8.6 a row, web «…بالكلمة المفتاحية» 27.5 -> 21.1, amazon «كلمات يظهر بها منتج برمز المنتج» 11.1 -> 8.6, app-store «كلمات يظهر بها تطبيق بمعرّف التطبيق» 9.4 -> 8.6); proven row by row by tests/ops-treg-price-rev15.test.ts T9 (the other 1012 rows are byte-identical on the production-like world; was ef79d4ba…); the control digest below stays as pinned.
   // OPS-TREG-price-rev16 CHANGED (D-0810): ONE row moves its page price only, «البحث عن موظفين في شركات محددة» (s4 / people: estimate 86 points, 14.3 a row -> 215 points, 13 a row), because it holds limadata.people.employees.search, which carries a minimum of 0.02 USD per call since revision 16 (the plan's /services replay pin n 215, r 13.0); proven by dumping the 1008 priced rows on a control checkout of main (the stamps only at 16, which still gives the pinned digest below: a6b5f3a5…) and on this change and diffing them line by line: exactly that one row differs, the other 1007 are byte-identical; the CONTROL digest is unchanged. Was a6b5f3a5…
-  const DIGEST_WITH_PAGE_PRICE = "00b9dedc6627b0e17e26b22418952f21c76b0db99a2f571981cde17479940d2f";
+  const DIGEST_WITH_PAGE_PRICE = "12b38ce9c1b148b9a6a9ed7e4b9cd0cf016f3ddb9a167317124697fed5b4638f"; // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the priced subset (was 00b9dedc…)
   // OPS-TREG-price-rev13 CHANGED (A1, D-0781): 2 rows move their page price only (companies «technologies a company uses» and people «email or file to linked identities»: page quote 358 -> 422 points, 28.6 -> 35 a row), each holding a revision-13 Findymail id (technologies.search, reverse-email); row-by-row diff of the live services rows against main 98d3d46a lists exactly these two lines; was 3d6d2b6c…; the CONTROL digest is unchanged.
   it("digest of the non-listed rows", () => {
     const control: string[] = [];
@@ -127,7 +127,7 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
         }
       }
     }
-    expect(control.length).toBe(1008);
+    expect(control.length).toBe(1005); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the non-listed subset (1008 -> 1005)
     expect(createHash("sha256").update(control.join("\n")).digest("hex")).toBe(CONTROL_DIGEST);
     expect(createHash("sha256").update(priced.join("\n")).digest("hex")).toBe(DIGEST_WITH_PAGE_PRICE);
   });

@@ -2,6 +2,126 @@
   "version": 1,
   "note": "Endpoints held (category blocked) until Diger supports the provider's current contract. Remove an entry to release it.",
   "holds": {
+    "cloro.ai-search.copilot.scrape": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "treg.ai-search.perplexity.answer": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "cloro.ai-search.perplexity.answer": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "brightdata.x.amazon-best-sellers": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.douyin-xingtu-search-kol-v1": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.douyin-xingtu-v2-get-author-touch-distribution": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.douyin-xingtu-v2-get-excellent-case-category-list": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.instagram-v1-fetch-section-posts": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "brightdata.x.instagram-hashtag-info": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.instagram-v1-fetch-comment-replies": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.instagram-v1-fetch-post-comments-v2": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.instagram-v1-fetch-user-about-info": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "justoneapi.x.jd-get-item-detail-v2": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "justoneapi.x.linkedin-get-company-employees-v1": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "justoneapi.x.linkedin-get-post-comments-v1": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "justoneapi.x.linkedin-get-post-reactions-v1": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "justoneapi.x.linkedin-search-user-v1": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "justoneapi.x.linkedin-get-user-posts-v1": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "dataforseo.x.business-data-social-media-pinterest-live": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "brightdata.x.telegram-channels": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.tiktok-web-fetch-general-search": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.tiktok-web-fetch-search-user": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.tiktok-web-fetch-search-video": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "brightdata.x.tripadvisor-hotels": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
     "openrouter.x.alibaba-wan-2-6": {
       "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
       "since": "2026-12-21",
@@ -36,6 +156,26 @@
       "reason": "Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)",
       "since": "2026-12-21",
       "task": "DT-20261221-retired-hold"
+    },
+    "valyu.web.answer": {
+      "reason": "Retired upstream in TREG 2026-12-24 13:00 UTC snapshot (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "exa.web.similar": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "diffbot.x.account": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
+    },
+    "brightdata.x.xiaohongshu-posts": {
+      "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
+      "since": "2026-12-24",
+      "task": "O-RETIRED-HOLD-2"
     }
   }
 }

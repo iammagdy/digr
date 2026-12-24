@@ -476,7 +476,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
     7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
     8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
 - stage company_people (people.discover, child of companies; must give: name)
-    (the first 8 of 16 validated; any of the 16 may be planned, describe_endpoint shows the others)
+    (the first 8 of 15 validated; any of the 15 may be planned, describe_endpoint shows the others)
     1. leadmagic.x.employee-finder [treg] gives name/text/website/url/email/phone; takes domain; one call, up to 20 rows; 0.001250 USD/row
     2. anyapi.linkedin.company.people [treg] gives name/website/url; takes domain; one call, up to 10 rows; 0.010500 USD/row
     3. findymail.search.employees [treg] gives name/url/website; takes domain; one call, up to 1 rows; 0.049000 USD/row
@@ -484,7 +484,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
     5. aviato.companies.employees [treg] gives date/url/name/id; takes post_ref/domain; pages; 0.000250 USD/row
     6. blitzapi.people.search [treg] gives name/url; takes domain; pages; 0.001000 USD/row
     7. hunter.companies.emails [treg] gives url/phone/date; takes domain/place_ref; pages; 0.002450 USD/row
-    8. justoneapi.x.linkedin-search-user-v1 [treg] gives unknown fields (prove them on a sample); takes domain; pages; 0.005904 USD/row
+    8. leadmagic.x.role-finder [treg] gives unknown fields (prove them on a sample); takes domain; one call, up to 5 rows; 0.010000 USD/row
 Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
 Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.",
     "The customer's mission (Arabic):
@@ -509,7 +509,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
     7. exa.companies.search [treg] gives id/text/name/website/url/date/author; takes query; one call, up to 5 rows; 0.001400 USD/row
     8. tomba.companies.search.suggestions [treg] gives name/website/email; takes query; one call, up to 5 rows; 0.001780 USD/row
 - stage company_people (people.discover, child of companies; must give: name)
-    (the first 8 of 16 validated; any of the 16 may be planned, describe_endpoint shows the others)
+    (the first 8 of 15 validated; any of the 15 may be planned, describe_endpoint shows the others)
     1. leadmagic.x.employee-finder [treg] gives name/text/website/url/email/phone; takes domain; one call, up to 20 rows; 0.001250 USD/row
     2. anyapi.linkedin.company.people [treg] gives name/website/url; takes domain; one call, up to 10 rows; 0.010500 USD/row
     3. findymail.search.employees [treg] gives name/url/website; takes domain; one call, up to 1 rows; 0.049000 USD/row
@@ -517,7 +517,7 @@ VALIDATED CAPABILITIES (computed by code from the catalog, the web sources, the 
     5. aviato.companies.employees [treg] gives date/url/name/id; takes post_ref/domain; pages; 0.000250 USD/row
     6. blitzapi.people.search [treg] gives name/url; takes domain; pages; 0.001000 USD/row
     7. hunter.companies.emails [treg] gives url/phone/date; takes domain/place_ref; pages; 0.002450 USD/row
-    8. justoneapi.x.linkedin-search-user-v1 [treg] gives unknown fields (prove them on a sample); takes domain; pages; 0.005904 USD/row
+    8. leadmagic.x.role-finder [treg] gives unknown fields (prove them on a sample); takes domain; one call, up to 5 rows; 0.010000 USD/row
 Ids marked «call with …» are web providers: call them with that tool, never with treg_call; every other id is a catalog source (treg_call / collect_pages). One plan may combine sources of different providers, stage by stage (e.g. places from the catalog and their reviews from a parser): pick per stage what serves it best.
 Plan stages ONLY with these ids (a stage reading any other id is refused by code). Sample them in this order unless one cannot give the fields; never call an id that is not listed for a stage you plan.
 

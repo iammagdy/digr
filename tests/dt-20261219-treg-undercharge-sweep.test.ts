@@ -308,7 +308,8 @@ describe("T3 B2: a normal call that runs today still runs (D-0652)", () => {
     }
     expect(refused).toEqual([]);
     // tinyfish agent run is a blocked action; the leadsforge bulk example (its full list) is over a 50 USD mission on main too
-    expect(sameAsMain).toEqual(["leadsforge.people.phone.find.bulk absent over_budget", "tinyfish.web.agent.run absent blocked"]);
+    // D-0828 (O-RETIRED-HOLD-2): dataforseo.x.business-data-social-media-pinterest-live is held (absent upstream), so the gateway refuses it before any TREG call, exactly as it refuses the two ids main refuses
+    expect(sameAsMain).toEqual(["dataforseo.x.business-data-social-media-pinterest-live absent blocked", "leadsforge.people.phone.find.bulk absent over_budget", "tinyfish.web.agent.run absent blocked"]);
     expect(checked).toBe(875); // OPS-TREG-price-rev15 CHANGED: 963 -> 875 (the 22 DFS per_result ids x 4 frozen cells move to tests/ops-treg-price-rev15.test.ts); CTO design note 2: 963 published-hold cells over the 622 B2 ids (2 refused before any call, as on main), 0 refused below the real hold
   });
   it("coverage (CTO design note 2): every capped id is checked against a published hold: the revision-10 ones in T1, the B2 ones above, the rest are main's", () => {

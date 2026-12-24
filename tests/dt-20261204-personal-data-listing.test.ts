@@ -62,8 +62,9 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     const keys = shownKeys();
     for (const k of NEW_SERVICES) expect(keys.has(k), k).toBe(true);
     // DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows now priced (1014 -> 1016, 1010 -> 1012) (core +1: the new people row «جهات الاتصال في مؤسسة بالنطاق أو الدور» is a core row); the 12 rows of this change are unchanged
-    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1016, coreServices: 39 });
-    expect(buildLiveServicesCatalog(catalog).counts).toEqual({ sectors: 10, platforms: 99, services: 1012, coreServices: 39 }); // the catalog rows alone; the 4 page parsers come on top
+    // O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the live catalog: the full list 1016 -> 1013 and the catalog rows alone 1012 -> 1009
+    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1013, coreServices: 39 });
+    expect(buildLiveServicesCatalog(catalog).counts).toEqual({ sectors: 10, platforms: 99, services: 1009, coreServices: 39 }); // the catalog rows alone; the 4 page parsers come on top
     const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
     expect(privateLive.length).toBe(33); // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): 34 -> 33, the GitHub job's poll is no longer a live service; its row stays shown through the trigger
     expect(privateLive.filter((e) => policy.endpoints[e.id] === "sensitive").length).toBe(26);
@@ -92,7 +93,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
       expect(keys.has(keyOf(e)), `${id} -> ${keyOf(e)}`).toBe(false);
     }
     const blocked = Object.keys(policy.endpoints).filter((id) => policy.endpoints[id] === "blocked");
-    expect(blocked.length).toBe(319);
+    expect(blocked.length).toBe(347); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids join the blocked rows (319 -> 347)
     for (const id of blocked) { const e = catalog.byId.get(id); if (e) expect(isLiveCatalogEndpoint(e, catalog), id).toBe(false); }
     // the policy's own answer (three other layers also hide a blocked id, so the question itself is asserted here)
     for (const id of blocked) expect(isListableOnServices(id), id).toBe(false);
@@ -112,7 +113,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
   it("P5 COUNTER the 1002 existing rows are byte-identical (name, explanation, group, price, order); the digest is the one main produces", () => {
     // DT-20261219-treg-undercharge-sweep: the 2 rows rev 10 adds (getleadsio priced) are left out, so the 1002 earlier rows are compared as before
     const rows = servicesOf(live()).filter((x) => !NEW_SERVICES.includes(x.key) && !REV10_NEW_ROWS.includes(x.key)).map((x) => [x.sector, x.platform, x.v]);
-    expect(rows.length).toBe(1002);
+    expect(rows.length).toBe(999); // O-RETIRED-HOLD-2 (D-0828): 3 of the cohort's rows leave the live catalog (1002 -> 999)
     // D-0404 (no minimum): the digest of the 1002 rows as the no-minimum branch produced them before #762 (feec5fe9); main's 03f885cd… had the 200 minimum on provider-free rows
     // DT-20261204-no-minimum-2 (D-0437): the 6 listed rows now show their reviewed tariff (YouTube search/channel 5.5→5, YouTube+TikTok comments →0.275, FB comments 8.25→1.034, FB posts 7.425→3.4485); every other row is byte-identical
     // DT-20261204-free-route-price C1 (D-0445): every non-listed row now carries its page price (`pagePrice`: bound / estimate / over the limit, replayed from the plan card's function) instead of `startingUnitPoints`; the digest below is the
@@ -126,16 +127,16 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): ONE row moves its page price only, «شركات مشابهة لشركة أو نطاق نموذجي» (be4e581: bound 6 points / 5.5 a row -> estimate 422 / 35), because leadsforge.companies.lookalike.preview is priced now (D-0785); proven whole-row by tests/dt-20261203-treg-ce-v2-withdraw.test.ts W4b (the other rows are byte-identical on the production-like world; was 919a32aa…); the control digest below stays as pinned.
     // OPS-TREG-price-rev15 CHANGED (D-0796): 4 rows move their page price only, each holding a revision-15 DFS id (google «استخراج كلمات مفتاحية ونتائج حسب الدولة» 8.7 -> 8.6 a row, web «…بالكلمة المفتاحية» 27.5 -> 21.1, amazon «كلمات يظهر بها منتج برمز المنتج» 11.1 -> 8.6, app-store «كلمات يظهر بها تطبيق بمعرّف التطبيق» 9.4 -> 8.6); proven row by row by tests/ops-treg-price-rev15.test.ts T9 (the other 1012 rows are byte-identical on the production-like world; was d98743c2…); the control digest below stays as pinned.
     // OPS-TREG-price-rev16 CHANGED (D-0810): ONE row moves its page price only, «البحث عن موظفين في شركات محددة» (s4 / people: estimate 86 points, 14.3 a row -> 215 points, 13 a row), because it holds limadata.people.employees.search (a minimum of 0.02 USD per call since revision 16); proven by dumping the 1002 rows on a control checkout of main (the stamps only at 16, which still gives the pinned digest below: 228efe3b…) and on this change and diffing them: exactly that one row differs, the other 1001 are byte-identical; the control digest below is unchanged. Was 228efe3b…
-    expect(sha(JSON.stringify(rows))).toBe("26ffc533013914c45a385ce60eabdeb1035650b5e31e00bd7189cbb8fc342a20");
+    expect(sha(JSON.stringify(rows))).toBe("6f53fc62ff60096626fe9020a122c492c3f0c6bdff74eb52f94b5fceb64933fa"); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the cohort and the 3 surviving rows move their estimate only (was 26ffc533…)
     const noPrice = servicesOf(live()).filter((x) => !REV10_NEW_ROWS.includes(x.key)).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
-    expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("cc3cfc97774571e0ec0604f1caa439e408060fa8f3c1dd33f132b40c073e674f");
+    expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("a8775b3f0bf0380ad24530e4afd3639b24c1549f70162ea495d6c7a89683ebf7"); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the control (was cc3cfc97…)
   });
 
   it("P6 COUNTER the planner and the plan card read the data policy exactly as before, except for the seven D-0718 retired video holds: the category and verdict of every other id are the ones main gives, and the 34 new endpoints were already offered", () => {
     // DT-20261208-crawl4ai-fix: the 3 held crawl4ai job tools are released (the digest is main's before the hold, 94c42801…); the new status poll of those jobs is the one added id, pinned apart
     const ids = [...new Set([...Object.keys(policy.endpoints), ...catalog.endpoints.map((e) => e.id)])].filter((id) => id !== "crawl4ai.web.crawl.status").sort();
     const lines = ids.map((id) => `${id}|${categoryOf(id)}|${policyVerdict(id, null).allowed}|${isSellable(id, catalog)}`);
-    expect(sha(lines.join("\n"))).toBe("f71ae4fbbc3033e281c1b1165701cf174033a17b627179a7d571994767b6dd05"); // DT-20261214-douyin-collects-withdraw: one withdrawn id (isSellable false); DT-20261221-retired-hold (D-0718): the seven retired video ids move from public to blocked
+    expect(sha(lines.join("\n"))).toBe("418c3f66ea86881c3f2f975d724d91d760cb7ecabe2f9f9aaa92e2b823f4b768"); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids move from public|true|true to blocked|false|true (was f71ae4fb…)
     expect(`${categoryOf("crawl4ai.web.crawl.status")}|${isSellable("crawl4ai.web.crawl.status", catalog)}`).toBe("public|true");
     const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
     for (const e of privateLive) {
@@ -192,8 +193,8 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     }
   });
 
-  it("P9 the policy file: the four categories and their counts move only by the seven D-0718 retired video holds and the crawl4ai job tools (released) and their status poll (2953 / 231 / 50 / 319), only the rule marks are new, and the generator's own check passes", () => {
-    expect(policy.counts).toEqual({ public: 2953, b2b_contact: 231, sensitive: 50, blocked: 319 });
+  it("P9 the policy file: the four categories and their counts move only by the seven D-0718 retired video holds, the 28 O-RETIRED-HOLD-2 holds and the crawl4ai job tools (released) and their status poll (2925 / 231 / 50 / 347), only the rule marks are new, and the generator's own check passes", () => {
+    expect(policy.counts).toEqual({ public: 2925, b2b_contact: 231, sensitive: 50, blocked: 347 });
     expect(() => execFileSync("node", ["scripts/treg/build-data-policy.mjs", "--check"], { stdio: "pipe" })).not.toThrow();
   });
 

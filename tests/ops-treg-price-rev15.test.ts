@@ -219,12 +219,12 @@ describe("R15-T9 the /services page: only a few rows move, only their page price
     return loadTregCatalog({ syncFile: file });
   };
   type Moved = Record<string, { name: string; was: unknown; is: unknown }>;
-  /** The same 1016 rows in the same order; exactly the rows of `moved` differ, each in `pagePrice` only with the stated numbers; every other row is byte-identical. */
+  /** The same 1013 rows in the same order (O-RETIRED-HOLD-2, D-0828: the 3 withdrawn cards leave the list, 1016 -> 1013); exactly the rows of `moved` differ, each in `pagePrice` only with the stated numbers; every other row is byte-identical. */
   const proveRows = (moved: Moved) => {
     const was = rowsOf(beforeRev15());
     const is = rowsOf(catalog);
     expect(is.map((r) => r.slug)).toEqual(was.map((r) => r.slug));
-    expect(is).toHaveLength(1016);
+    expect(is).toHaveLength(1013); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn cards leave the list (1016 -> 1013)
     const differing = is.filter((r, i) => r.json !== was[i].json);
     expect(differing.map((r) => r.slug).sort()).toEqual(Object.keys(moved).sort());
     for (const r of differing) {
@@ -254,11 +254,11 @@ describe("R15-T9 the /services page: only a few rows move, only their page price
     "5d19709": { name: "كلمات يظهر بها تطبيق بمعرّف التطبيق", was: est(166, 9.4), is: est(166, 8.6) },
     "9af685c": { name: "البحث عن تطبيقات مع التقييم وعدد المراجعات والسعر", was: est(858, 78.6), is: est(858, 71.5) },
   };
-  it("at the test cap 600: the same 1016 rows in the same order; exactly 4 rows differ; each differs in `pagePrice` only; the other 1012 rows are byte-identical", () => {
+  it("at the test cap 600: the same 1013 rows in the same order; exactly 4 rows differ; each differs in `pagePrice` only; the other 1009 rows are byte-identical", () => {
     vi.stubEnv("JOB_MAX_POINTS_CAP", "600");
     try { proveRows(MOVED_TEST_CAP_600); } finally { vi.unstubAllEnvs(); }
   });
-  it("at the production cap 25,000 (the real page): exactly 8 rows differ, each in `pagePrice` only, the group numbers of option A' (G3 808 -> 858, G5 947 -> 1016); the other 1008 rows are byte-identical", () => {
+  it("at the production cap 25,000 (the real page): exactly 8 rows differ, each in `pagePrice` only, the group numbers of option A' (G3 808 -> 858, G5 947 -> 1016); the other 1005 rows are byte-identical", () => {
     vi.stubEnv("JOB_MAX_POINTS_CAP", "");
     try { proveRows(MOVED_PRODUCTION_CAP_25000); } finally { vi.unstubAllEnvs(); }
   });

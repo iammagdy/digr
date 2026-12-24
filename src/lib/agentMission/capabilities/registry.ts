@@ -1,4 +1,5 @@
 import { isSellable, type CatalogEndpoint, type EndpointAdapterContract, type EndpointQuerySyntax, type TregCatalog } from "../../treg/catalog";
+import { policyRuleOf } from "../../treg/dataPolicy";
 import { expectedCost, priorRowsPerCall } from "../sourceRanking";
 import { canExpress, toolProfile } from "../toolProfile";
 import { CONTEXTDEV_PARSE_USD_ESTIMATE, PARSERS, WEB_SOURCES, type ParserName, type WebProvider } from "../sources";
@@ -260,6 +261,21 @@ function capUnavailable(cap: number | undefined, spent: number | null | undefine
   return null;
 }
 
+/**
+ * The rule of the data policy that means «this tool is not for sale right now» (the provider's current contract is not supported yet), not «your account may not use it».
+ */
+const HOLD_RULE_ID = "B6_held_contract";
+
+/**
+ * WHY A TOOL IS UNAVAILABLE (D-0835). A HELD id is a TOOL WE DO NOT SELL RIGHT NOW, not a permission refusal for the customer's account: it reads «not sellable», exactly like a withdrawn tool, so nobody is told
+ * that a source is «not permitted for your account» because we stopped selling it. Every other !allowed case (a private-message tool, a write action, an account's own endpoint) keeps «not_permitted».
+ */
+function tregUnavailable(id: string, sellable: boolean, allowed: boolean, cap: Capability["unavailable"]): Capability["unavailable"] {
+  if (!sellable) return "not_sellable";
+  if (allowed) return cap;
+  return policyRuleOf(id) === HOLD_RULE_ID ? "not_sellable" : "not_permitted";
+}
+
 function webUnavailable(provider: WebProvider, a: RegistryAvailability): Capability["unavailable"] {
   if (a.webKeys && a.webKeys[provider] === false) return "provider_key_missing";
   return capUnavailable(a.dailyCapUsd?.[provider], a.spentTodayUsd?.[provider]);
@@ -422,7 +438,7 @@ export function buildCapabilityRegistry(catalog: TregCatalog, availability: Regi
       filters: { date: canExpress(profile, "date"), country: canExpress(profile, "country"), language: canExpress(profile, "language") },
       usdPerRow: cost.usdPerItem,
       privacy: "public",
-      unavailable: !sellable ? "not_sellable" : !allowed ? "not_permitted" : tregCap,
+      unavailable: tregUnavailable(e.id, sellable, allowed, tregCap),
       summary: String(e.summary ?? e.name ?? "").replace(/\s+/g, " ").slice(0, 160),
       limits: e.kind === "routed" ? "routed: any sibling may serve the call; misses of earlier siblings are billed up to the route cap" : limitations ?? null,
       access: e.kind === "routed" ? "treg_routed" : "treg_direct",
@@ -442,7 +458,7 @@ export function buildCapabilityRegistry(catalog: TregCatalog, availability: Regi
     if (catalogOperation !== null && catalogOperation !== operation) continue;
     let allowed = true;
     try { allowed = availability.isAllowed(e.id); } catch { allowed = false; }
-    all.push(cardCapability(card, e, operation, !isSellable(e.id, catalog) ? "not_sellable" : !allowed ? "not_permitted" : capUnavailable(availability.tregDailyCapUsd, availability.spentTodayUsd?.treg)));
+    all.push(cardCapability(card, e, operation, tregUnavailable(e.id, isSellable(e.id, catalog), allowed, capUnavailable(availability.tregDailyCapUsd, availability.spentTodayUsd?.treg))));
   }
   for (const p of Object.values(PARSERS)) {
     for (const spec of PARSER_CAPABILITIES[p.name] ?? []) {
