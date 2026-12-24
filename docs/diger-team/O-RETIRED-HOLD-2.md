@@ -6,7 +6,8 @@
 **بوابة مراجعة الكود (Gate 1):** تقرير رئيس مراجعة الكود (Head of Code Review) في
 `architect2/plans/G1-r1.md` (sha256 `68fd8d820e4e03881eae215f359a540a63642dbbc5664927a34dd005fa28ae1c`)،
 النتيجة **GREEN** بثلاثة أرقام: **P0: 0 · P1: 1 · P2: 3**.
-**الحالة:** مسودة PR واحدة (draft) — رقم الـ PR: *يُملأ وقت التسليم*.
+**الحالة:** مسودة PR واحدة (draft) — رقم الـ PR: **#955** (https://github.com/iammagdy/digr/pull/955)،
+ورأس الفرع الحالي `de979b0f1d12f49de4ee2114616a503e2089e840`.
 
 > مفيش ولا سطر في الكود اتغيّر. التغيير كله في **جداول البيانات** (availability data): الحجب قرار سياسة
 > (policy)، مش فلتر وقت الطلب. صفر تغيير في الأسعار ولا في التعرفة ولا في الأرصدة ولا في النقاط.
@@ -123,6 +124,25 @@
 - **P2-1:** أسطر صريحة لأرقام العرض الثلاثة (فوق).
 - **P2-2:** مقارنة السجل بايت-ببايت بقت فحص مشكول (scripted) مش كلام.
 - **P2-3:** البوابة كانت لرئيس مراجعة الكود، والأرقام دي مسجّلة (فوق).
+
+## تصنيف ملفات الاختبار الثمانية اللي كانت حمرا في الـ CI (أمر O-RETIRED-HOLD-2-FIX1)
+
+الـ CI على رأس `de979b0f` كان **8 ملفات حمرا / 23,734 خضرا**. التلاتة و자들을 كلهم بيعدّوا على نفس
+الأساس (base = `cd536d00`): الـ 8 ملفات **بتخضر على الـ base**، يعني كل فشل سببه تغيير الحجب نفسه.
+
+| # | الملف | التصنيف | السبب بالدليل |
+|---|---|---|---|
+| 1 | `tests/private-data-guards.test.ts` | **INTENDED** | قاعدة «تيليجرام = محتوى قناة عام» بقت شايفة معرّف محجوب (`brightdata.x.telegram-channels`): بيتوقّع `public` وهو `blocked`. التثبيت بقى: المعرّف المحجوب = `blocked`، وكل معرّف تاني = `public` زي ما هو، وفحص «مفيش group ولا private ولا chat» فضل على كل معرّف تيليجرام (متاعملناش أي تساهل). |
+| 2 | `tests/mixed-items-child-item.counter.test.ts` | **INTENDED** | لقطة الـ people stage: **16 مصدر → 15**، لأن `justoneapi.x.linkedin-search-user-v1` محجوب وطلع من القائمة، فالمصدر رقم 8 بقى `leadmagic.x.role-finder`. غير كده اللقطة زي ما هي (٤ سطور اتغيّروا بس). |
+| 3 | `tests/intelligence-phases-2-4-acceptance.test.ts` (J14) | **REGRESSION** | السبب `provider_unavailable` بقى `not_permitted` لعميل لسه عنده مصادر تانية غير محجوبة (السقف اليومي خلص). السبب الوحيد: `tikhub.x.tiktok-web-fetch-general-search` (معرّف محجوب) بقى `not_permitted` بدل `provider_daily_cap_exhausted`، فخلط الأسباب في `src/lib/agentMission/capabilities/discover.ts:248` غيّر **نص الرد للعميل** («مفيش مصدر متاح» ← «المصادر غير مسموح بها لحسابك»). الإصلاح محتاج **src** → وقف. |
+| 4 | `tests/fx-cat-pricing.test.ts` | **INTENDED** | أرضية المصادر المجانية: **183 → 182**، والسبب الوحيد `diffbot.x.account` المحجوب (كان ضمن الـ 183 وهو مصدر مجاني قابل للبيع). |
+| 5 | `tests/foundation-flags-off.test.ts` | **INTENDED** | 9 بعثات TikTok: بصمة التخطيط `800a18b32e1cce56 → 2f486e008d87fe8d`، وبصمة الـ selector زي ما هي. السبب الوحيد: **3 معرّفات TikHub TikTok المحجوبة خرجت من قائمة `catalog_search`** (الـ «hidden» من 0 لـ 3). إثبات: بنفس الكود وبـ holds/‏policy/‏registry بتوع الـ main الـ 20 بصمة رجعت زي ما هي. |
+| 6 | `tests/dt-20261221-services-egp.test.ts` | **INTENDED** | عدد الـ chunks على صفحة الخدمات: **2020 → 2014**. فرق التلاتة (6) = تلات كروت راحت × 2 chunks لكل كارت (`3bd4aa1`، `c8cc444`، `3dc8969`)، و**مفيش** أي label تاني اتغيّر. |
+| 7 | `tests/dt-20261219-treg-undercharge-sweep.test.ts` | **INTENDED** | `dataforseo.x.business-data-social-media-pinterest-live` بقى يترفض قبل أي نداء (محجوب) زي المعرّفين التانيين، فالسطر طلع 3 بدل 2. |
+| 8 | `tests/cross-platform-retrieval.test.ts` | **INTENDED** | الشكل D كان بيختار أول معرّف في الـ archetype، وهو دلوقتي محجوب (`brightdata.x.amazon-best-sellers` / `brightdata.x.tripadvisor-hotels`) فمش بيترشّح من قائمة المرشّحين. الاختيار بقى على **أول معرّف لسه معروض** (sellable)، والفحص نفسه اتغيّرش. |
+
+**وقف (#3):** التصنيف بيقول إن الإصلاح محتاج ملف `src`، فمفيش دفعة ولا كوميت على الفرع. التفاصيل
+في تقرير التسليم.
 
 ## الملفات (21)
 

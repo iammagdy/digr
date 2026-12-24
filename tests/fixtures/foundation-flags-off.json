@@ -1,5 +1,5 @@
 {
- "_about": "Written on main = 1b4049a by tests/foundation-flags-off.test.ts (WRITE_FLAGS_OFF_DIGESTS=1), before PR 2a.",
+ "_about": "Written on main = 1b4049a by tests/foundation-flags-off.test.ts (WRITE_FLAGS_OFF_DIGESTS=1), before PR 2a. D-0828 (O-RETIRED-HOLD-2): the 9 TikTok missions moved (800a18b32e1cce56 -> 2f486e008d87fe8d) because the 3 held TikHub TikTok ids left the catalog_search menu (hidden 0 -> 3); every other digest and every selector digest is main's.",
  "missions": {
   "msn_a254618740b9b9878126": {
    "planning_flags_off": "98af62511694b160",
@@ -12,8 +12,8 @@
    "selector": "672c149a9916dd1b"
   },
   "msn_481a78e310d9e68fddce": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "d91c867f195bc87c"
   },
   "msn_3ec7bb6012a36a703180": {
@@ -27,43 +27,43 @@
    "selector": "6904c2de1518c835"
   },
   "msn_48f6c7c80eb7068f2a38": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "d91c867f195bc87c"
   },
   "msn_a6dacebce7e7b7432aa1": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "672c149a9916dd1b"
   },
   "msn_7a35b44e35e6f3f1b8e9": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "d91c867f195bc87c"
   },
   "msn_c796a6ff13d79f7a973d": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "d91c867f195bc87c"
   },
   "msn_6066498b5da3dd512595": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "d91c867f195bc87c"
   },
   "msn_5d849cbac96092de0287": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "d91c867f195bc87c"
   },
   "msn_5851abc92a1e6645a9cd": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "d91c867f195bc87c"
   },
   "msn_f22426e67810c2ce852e": {
-   "planning_flags_off": "800a18b32e1cce56",
-   "planning_type_flags_test": "800a18b32e1cce56",
+   "planning_flags_off": "2f486e008d87fe8d",
+   "planning_type_flags_test": "2f486e008d87fe8d",
    "selector": "d91c867f195bc87c"
   },
   "msn_b060d3347ed7660f972e": {

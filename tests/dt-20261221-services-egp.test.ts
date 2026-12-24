@@ -233,7 +233,8 @@ describe("E12: the «(≈ X جنيه)» chunk never breaks across lines (O-SUNZU
         expect(t[m.index! - 1], t).toBe(" ");
       }
     }
-    expect(chunks).toBe(2020);
+    // D-0828 (O-RETIRED-HOLD-2): three live service cards leave the page (web/3bd4aa1 = exa.web.similar, pinterest/c8cc444 = dataforseo…pinterest-live, tripadvisor/3dc8969 = brightdata.x.tripadvisor-hotels); each carried exactly 2 chunks, and no other label changed
+    expect(chunks).toBe(2014);
   });
   it("the less-than line and the rendered card keep the chunk whole", () => {
     expect(EGP_UNDER_PIASTRE_AR).not.toMatch(/ /);

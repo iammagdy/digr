@@ -51,6 +51,7 @@ describe("D-0550 counter-cases: the need each counter request gives discovery is
 
 describe("D-0550 counter-cases: the whole planning run is byte-identical to the base", () => {
   it("companies → people children", async () => {
+    // D-0828 (O-RETIRED-HOLD-2): the snapshot moved only because the HELD id justoneapi.x.linkedin-search-user-v1 left the people menu (16 -> 15 validated sources; the 8th shown is now leadmagic.x.role-finder)
     expect(fingerprint(await runCase(COUNTER.people, [...sample, companiesOnlyPlan]))).toMatchSnapshot();
   });
   it("companies → contacts children", async () => {

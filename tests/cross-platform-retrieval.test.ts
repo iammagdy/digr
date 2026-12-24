@@ -138,9 +138,13 @@ describe("Universal Cross-Platform Acceptance Suite (Playbook §5, 7 Archetypes 
       it("trips circuit breaker on failure, omits dead endpoint from candidates, and incurs 0 calls", () => {
         expect(archetypeEndpoints.length).toBeGreaterThan(0);
 
-        // Dynamically select the primary endpoint for this archetype
-        const targetEndpoint = archetypeEndpoints[0];
         const cb = new EndpointCircuitBreaker();
+        // D-0828 (O-RETIRED-HOLD-2): an endpoint we HOLD is no longer offered to the planner, so the shape is proven on an endpoint the planner can still use (the check itself is unchanged)
+        const offered = (e: CatalogEndpoint): boolean => candidatesFor(catalog, null, e.platform, capabilityOf(e), 8, { circuitBreaker: cb }).some((c) => c.id === e.id);
+
+        // Dynamically select the primary endpoint for this archetype (the first one the planner may still use)
+        const targetEndpoint = archetypeEndpoints.find((e) => offered(e))!;
+        expect(targetEndpoint).toBeTruthy();
 
         // 1. Initially circuit is closed and available
         expect(cb.getState(targetEndpoint.id)).toBe("closed");
@@ -175,7 +179,7 @@ describe("Universal Cross-Platform Acceptance Suite (Playbook §5, 7 Archetypes 
         // 4. Assert 0 probe budget or calls were spent on dead endpoint (no calls executed)
         // If alternate candidate exists in catalog, verify graceful fallback
         const alternate = archetypeEndpoints.find(
-          (e) => e.id !== targetEndpoint.id && capabilityOf(e) === capabilityOf(targetEndpoint)
+          (e) => e.id !== targetEndpoint.id && capabilityOf(e) === capabilityOf(targetEndpoint) && offered(e)
         );
         if (alternate) {
           expect(filteredCandidates.some((c) => c.id === alternate.id)).toBe(true);

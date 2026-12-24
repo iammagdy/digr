@@ -188,7 +188,8 @@ describe("FX-CAT pricing 2: Documented free endpoints stay sellable ($0 provider
     // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): tinyfish.web.{fetch,search,search.news,search.publications} are priced, 191 - 4
     // O-GH-LIST S3: fiber-ai.people.github.to_linkedin.poll is now a job-only poll (the trigger's overlay async_config), so it leaves the sellable set: 187 - 1
     // PRICE-REV14 (D-0785): leadsforge.{people.search, people.search.count, companies.lookalike.preview} are priced: 186 - 3
-    expect(freeSellableCount).toBeGreaterThanOrEqual(183);
+    // D-0828 (O-RETIRED-HOLD-2): diffbot.x.account is held (absent upstream in the 2026-12-21 and 2026-12-24 13:00 snapshots), so it leaves the sellable set: 183 - 1
+    expect(freeSellableCount).toBeGreaterThanOrEqual(182);
 
     const callSpy = vi.fn(async () => tregResult({ results: [{ id: "n1", title: "News", url: "https://ex.com" }] }, 0));
     const { gateway, budget } = makeGatewayEnv(catalog, { call: callSpy });
