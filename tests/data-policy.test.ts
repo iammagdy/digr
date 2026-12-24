@@ -22,17 +22,33 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
     const ids = new Set<string>([...snapshot.endpoints.map((e: any) => e.id), ...writes.map((w) => w.id)]);
     expect(Object.keys(policy.endpoints).length).toBe(ids.size);
     for (const id of ids) expect(["public", "b2b_contact", "sensitive", "blocked"], id).toContain(categoryOf(id));
-    expect(DATA_POLICY_COUNTS).toEqual({ public: 2953, b2b_contact: 231, sensitive: 50, blocked: 319 });
+    expect(DATA_POLICY_COUNTS).toEqual({ public: 2925, b2b_contact: 231, sensitive: 50, blocked: 347 });
     expect(DATA_POLICY_COUNTS.public + DATA_POLICY_COUNTS.b2b_contact + DATA_POLICY_COUNTS.sensitive + DATA_POLICY_COUNTS.blocked).toBe(ids.size);
     expect(categoryOf("not.an.endpoint")).toBe("unclassified");
   });
 
-  it("the seven retired video ids are held by the B6 rule and nothing else moved (DT-20261221-retired-hold, D-0718)", () => {
-    // DT-20261221-retired-hold (D-0718): exactly seven ids are held by B6_held_contract; the other categories keep their counts
-    expect(policy.ruleCounts.B6_held_contract).toBe(7);
+  it("the 35 retired ids are held by the B6 rule and nothing else moved (O-RETIRED-HOLD-2, D-0828; the original seven of DT-20261221-retired-hold, D-0718)", () => {
+    // O-RETIRED-HOLD-2 (D-0828): exactly 35 ids are held by B6_held_contract (the original seven plus the 28 of the new order); the other categories keep their counts
+    expect(policy.ruleCounts.B6_held_contract).toBe(35);
     expect(policy.ruleCounts.B1_write_action).toBe(276);
     const held = endpointIdsOf("blocked").filter((id) => policy.rule[id] === "B6_held_contract").sort();
     expect(held).toEqual([
+      "brightdata.x.amazon-best-sellers",
+      "brightdata.x.instagram-hashtag-info",
+      "brightdata.x.telegram-channels",
+      "brightdata.x.tripadvisor-hotels",
+      "brightdata.x.xiaohongshu-posts",
+      "cloro.ai-search.copilot.scrape",
+      "cloro.ai-search.perplexity.answer",
+      "dataforseo.x.business-data-social-media-pinterest-live",
+      "diffbot.x.account",
+      "exa.web.similar",
+      "justoneapi.x.jd-get-item-detail-v2",
+      "justoneapi.x.linkedin-get-company-employees-v1",
+      "justoneapi.x.linkedin-get-post-comments-v1",
+      "justoneapi.x.linkedin-get-post-reactions-v1",
+      "justoneapi.x.linkedin-get-user-posts-v1",
+      "justoneapi.x.linkedin-search-user-v1",
       "openrouter.x.alibaba-wan-2-6",
       "openrouter.x.alibaba-wan-2-7",
       "openrouter.x.bytedance-seedance-1-5-pro",
@@ -40,6 +56,18 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
       "openrouter.x.kwaivgi-kling-v3-0-std",
       "openrouter.x.kwaivgi-kling-video-o1",
       "openrouter.x.openai-sora-2-pro",
+      "tikhub.x.douyin-xingtu-search-kol-v1",
+      "tikhub.x.douyin-xingtu-v2-get-author-touch-distribution",
+      "tikhub.x.douyin-xingtu-v2-get-excellent-case-category-list",
+      "tikhub.x.instagram-v1-fetch-comment-replies",
+      "tikhub.x.instagram-v1-fetch-post-comments-v2",
+      "tikhub.x.instagram-v1-fetch-section-posts",
+      "tikhub.x.instagram-v1-fetch-user-about-info",
+      "tikhub.x.tiktok-web-fetch-general-search",
+      "tikhub.x.tiktok-web-fetch-search-user",
+      "tikhub.x.tiktok-web-fetch-search-video",
+      "treg.ai-search.perplexity.answer",
+      "valyu.web.answer",
     ]);
     for (const id of held) expect(policy.endpoints[id], id).toBe("blocked");
   });
@@ -118,9 +146,9 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
   it("the lists file is up to date and carries the counts", () => {
     const md = readFileSync("docs/proposals/agent-loop/DATA_POLICY_LISTS.md", "utf-8");
     expect(md).toContain("| sensitive | 50 |");
-    expect(md).toContain("| blocked | 319 |");
+    expect(md).toContain("| blocked | 347 |");
     expect(md).toContain("| b2b_contact | 231 |");
-    expect(md).toContain("| public | 2953 |");
+    expect(md).toContain("| public | 2925 |");
     for (const id of endpointIdsOf("sensitive")) expect(md, id).toContain(`\`${id}\``);
   });
 });

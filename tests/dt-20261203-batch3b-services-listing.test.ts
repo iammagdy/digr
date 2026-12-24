@@ -67,8 +67,9 @@ describe("DT-20261203 batch 3b: the planner's page parsers are listed on /servic
 
   it("L2 counts: 1010 services / 99 platforms from the catalog (998 + 12 personal-contact rows, D-0430), +4 services and +2 platforms (g2, webpage) from the parsers; core services unchanged", () => {
     // DT-20261219-treg-undercharge-sweep (rev 10): +2 catalog rows (getleadsio acquisitions feed, colleagues/decision makers) now priced: 1010 -> 1012, 1014 -> 1016 (core +1: the new people row «جهات الاتصال في مؤسسة بالنطاق أو الدور» is a core row); the parser delta below is unchanged
-    expect(base().counts).toEqual({ sectors: 10, platforms: 99, services: 1012, coreServices: 39 });
-    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1016, coreServices: 39 });
+    // O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the live catalog: the catalog rows alone 1012 -> 1009 and the full list 1016 -> 1013
+    expect(base().counts).toEqual({ sectors: 10, platforms: 99, services: 1009, coreServices: 39 });
+    expect(live().counts).toEqual({ sectors: 10, platforms: 101, services: 1013, coreServices: 39 });
     const before = new Set(slugsOf(base()));
     const after = slugsOf(live());
     expect(after.filter((x) => !before.has(x)).length).toBe(4);

@@ -22,11 +22,11 @@ const scripted = (override: (msg: string) => Record<string, unknown>): ChatModel
 };
 
 describe("DT-20261204-front-door-refusals: live catalog front-door prompt", () => {
-  it("B1: builds dynamic summary from getLiveServicesCatalog().sectors (10 sectors, 101 platforms, 1014+ services)", () => {
+  it("B1: builds dynamic summary from getLiveServicesCatalog().sectors (10 sectors, 101 platforms, 1013 services)", () => {
     const live = getLiveServicesCatalog();
     expect(live.counts.sectors).toBeGreaterThanOrEqual(10);
     expect(live.counts.platforms).toBeGreaterThanOrEqual(101);
-    expect(live.counts.services).toBeGreaterThanOrEqual(1014);
+    expect(live.counts.services).toBe(1013); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the live catalog (1016 -> 1013)
 
     const lines = liveCatalogSummaryLines();
     expect(lines.length).toBe(live.sectors.filter((s) => s.platforms.length > 0).length);

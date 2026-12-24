@@ -1065,9 +1065,9 @@ describe("services page (D-0288)", () => {
   const only = (keep: string[]) => ({ ...ACTIVE, endpoints: ACTIVE.endpoints.filter(({ id }) => keep.includes(id)),
     contracts: ACTIVE.contracts.filter((contract) => keep.includes((contract as { endpoint_id: string }).endpoint_id)) });
 
-  it("count and columns render no card, the delivery rows add no card of their own, and the total stays 1012 (998 + the 12 personal-contact rows, D-0430, + 2 getleadsio rows priced at rev 10)", () => {
+  it("count and columns render no card, the delivery rows add no card of their own, and the total stays 1009 (998 + the 12 personal-contact rows, D-0430, + 2 getleadsio rows priced at rev 10, - 3 rows withdrawn by O-RETIRED-HOLD-2)", () => {
     const base = cardsOf(validateCatalogAdditions({ version: 1, entries: [] }));
-    expect(base).toHaveLength(1012); // DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows now priced, 1010 -> 1012
+    expect(base).toHaveLength(1009); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the catalog (1012 -> 1009)
     for (const id of IDS) expect(cardsOf(only([id]))).toEqual(base);
     expect(cardsOf(ACTIVE)).toEqual(base);
     const catalog = loadTregCatalog({ additions: ACTIVE });

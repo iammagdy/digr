@@ -263,7 +263,7 @@ describe("A1-T7 registry parity", () => {
     expect(changed).toBe(3);
     expect(changedRev14).toBe(2);
     expect(changedRev16).toBe(2);
-    expect(createHash("sha256").update(back.join("\n")).digest("hex")).toBe("4981325f293565d36d441f80e1773a03cdf1fce3e88e3d5e0c59a3d5fa543d28");
+    expect(createHash("sha256").update(back.join("\n")).digest("hex")).toBe("d82d4963d7381663c5f8a7120459a01f6e48c970c41114c148c5cac9e662dc9c"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 4981325f…)
   });
 });
 

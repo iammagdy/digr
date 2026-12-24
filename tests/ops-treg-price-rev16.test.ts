@@ -358,7 +358,7 @@ describe("R16-T15 registry parity: only the 2 icypeas rows of data/capabilities/
   });
   it("every other registry line, the limadata and influencersclub rows included, is byte-identical to main's (pinned digest)", () => {
     const rest = REG.split("\n").filter((l) => !/"id":"icypeas\.(companies|people)\.search"/.test(l)).join("\n");
-    expect(createHash("sha256").update(rest).digest("hex")).toBe("16486d8402fdad9644ad6dbc70773efbe688663f004b26b3a6def276e2c19d9c");
+    expect(createHash("sha256").update(rest).digest("hex")).toBe("c9c52bf9c99162adee8686324284756e6684fefd4d5cf2acdb109268febe3bc6"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 16486d84…)
   });
 });
 

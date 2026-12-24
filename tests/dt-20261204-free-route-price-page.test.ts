@@ -109,7 +109,7 @@ describe("P1: every route of every non-listed row: the page's replay is the real
         expect(routePageRows(e), `${key} ${e.id} page rows`).toBe(pageRows(e));
       }
     }
-    expect(routes).toBe(2473); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 2467 -> 2473 (+6): leadsforge.companies.lookalike.preview and people.search(.count) are priced (D-0785); proof: this whole file passes with its old pins on the production-like world without those 3 entries. Earlier: O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): +1, the GitHub trigger of row ea02e17 is now replayed (its free poll no longer makes the row a free route); DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399; DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +68 routes, 0 lost, all on rows holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub now priced, so they join their rows' routes)
+    expect(routes).toBe(2447); // O-RETIRED-HOLD-2 (D-0828): the 26 routes of the 28 held ids leave the replay (2473 -> 2447). Earlier: OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 2467 -> 2473 (+6): leadsforge.companies.lookalike.preview and people.search(.count) are priced (D-0785); proof: this whole file passes with its old pins on the production-like world without those 3 entries. Earlier: O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): +1, the GitHub trigger of row ea02e17 is now replayed (its free poll no longer makes the row a free route); DT-20261214-douyin-collects-withdraw: one withdrawn route removed from 2399; DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +68 routes, 0 lost, all on rows holding a rev-10 id (getleadsio, seranking, serpstat, exa, influencersclub now priced, so they join their rows' routes)
   });
   it("the page-size definition is the gateway's: one shared name list, the same default", () => {
     expect(PAGE_DEFAULT_ROWS).toBe(GATEWAY_DEFAULT_PAGE_ROWS);
@@ -172,7 +172,7 @@ describe("P3: estimate rows", () => {
 describe("P4: outside-band rows", () => {
   it("200 rows; page N == the highest eligible route's replay; no route above it", () => {
     const rowsOf = classes.filter((c) => c.cls === "outside_band");
-    expect(rowsOf.length).toBe(200); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 199 -> 200, row be4e581 joins the outside-band rows (bound 6 / 5.5 -> estimate 422 / 35). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 200 -> 199, the same single row moved to estimate (see P3). Earlier pin: 200 // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 193 -> 200: +4 from estimate (rows above), +2 tinyfish web rows (fetch, search), +1 new getleadsio colleagues/decision-makers row
+    expect(rowsOf.length).toBe(197); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the outside-band rows (200 -> 197). Earlier: OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 199 -> 200, row be4e581 joins the outside-band rows (bound 6 / 5.5 -> estimate 422 / 35). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 200 -> 199, the same single row moved to estimate (see P3). Earlier pin: 200 // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): 193 -> 200: +4 from estimate (rows above), +2 tinyfish web rows (fetch, search), +1 new getleadsio colleagues/decision-makers row
     for (const c of rowsOf) {
       const page = pageOfRow.get(c.key).pagePrice as Extract<RowPagePrice, { kind: "estimate" }>;
       expect(page, c.key).toEqual({ kind: "estimate", n: c.n, r: c.r });
@@ -238,7 +238,7 @@ describe("P7: the lines", () => {
       expect(t!, t).not.toMatch(/صف/);
       expect(t!, t).not.toMatch(/[A-Za-z0-9]/);
     }
-    expect(wide).toBe(1006); // DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +2 new getleadsio rows (acquisitions feed, colleagues/decision makers), now priced
+    expect(wide).toBe(1003); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the wide-price rows (1006 -> 1003). Earlier: DT-20261219-treg-undercharge-sweep (rev 10, D-0651): +2 new getleadsio rows (acquisitions feed, colleagues/decision makers), now priced
   });
   it("390 px: a page price takes the card's full width above the button; the estimate's final-price clause is on its own line; a listed price keeps the row", () => {
     const base: SellableCapabilityItem = { id: "x", titleAr: "عنوان", summaryAr: "ملخص", outputColumnsAr: [], sampleQueryAr: "أريد" } as SellableCapabilityItem;
@@ -260,14 +260,14 @@ describe("P8: the digests", () => {
   it("names, explanations, groups, slugs, core flags and order of all 1014 rows are byte-identical to Part A (17053e03); only the price fields changed (cause: C1, D-0445)", () => {
     const all = getLiveServicesCatalog(catalog).sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ sector: s.id, platform: p.slug, v }))));
     const strip = (r: (typeof all)[number]) => JSON.stringify([r.sector, r.platform, { ...r.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
-    expect(all.length).toBe(1016); // DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows (acquisitions feed, colleagues/decision makers) now priced; the 1014 earlier rows are byte-identical (checked against main bb6f1e7a)
+    expect(all.length).toBe(1013); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the live catalog (1016 -> 1013). Earlier: DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows (acquisitions feed, colleagues/decision makers) now priced; the 1014 earlier rows are byte-identical (checked against main bb6f1e7a)
     // DT-20261220-E3-claims (D-0672): the people enrich row (930fe28) carries the new name and explanation; every other row is byte-identical (proof: docs/diger-team/DT-20261220-E3-claims/proof/)
-    expect(sha(all.map(strip).join("\n"))).toBe("c4dfa65512385d61d45e1b49ff38e5fe401ccde54563585e8defc55aa1c8cb7b");
+    expect(sha(all.map(strip).join("\n"))).toBe("5978efa404d293077c82afd8cc01dc286e07090c615f5c24056d653e92493d5e"); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the digest (was c4dfa655…)
     // the price kinds of the 1016 rows: 1006 page prices (45 bound + 960 estimate + 1 over the limit), 6 listed, 4 parsers; DT-20261219-treg-undercharge-sweep (rev 10): 4 tinyfish web rows bound -> estimate, +2 new getleadsio rows
     const kinds = new Map<string, number>();
     for (const r of all) { const k = r.v.pagePrice ? r.v.pagePrice.kind : r.v.startingUnitPoints !== undefined ? "listed" : r.v.startingRequestPoints !== undefined ? "parser" : "none"; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
     // O-GH-LIST (PLAN r2 F1.3, PLAN.md:42 'the poll becomes poll-only'; liveServicesCatalog.ts:234 a poll is never a service): row ea02e17 bound -> estimate (6 / 5.5 -> 787 / 715 per item); no other row moved (row-by-row diff against main e7406ac3)
-    expect(Object.fromEntries(kinds)).toEqual({ bound: 43, estimate: 962, over_cap: 1, listed: 6, parser: 4 }); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): row be4e581 bound -> estimate (bound 44 -> 43, estimate 961 -> 962); no other row moved
+    expect(Object.fromEntries(kinds)).toEqual({ bound: 43, estimate: 959, over_cap: 1, listed: 6, parser: 4 }); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the estimate rows (962 -> 959); no other row moved. Earlier: OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): row be4e581 bound -> estimate (bound 44 -> 43, estimate 961 -> 962); no other row moved
   });
   it("C touches no price code: the page module reads the card's function and the shared names, and adds no formula of its own", () => {
     const src = readFileSync("src/lib/servicePagePrice.ts", "utf8");

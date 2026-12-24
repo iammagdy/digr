@@ -14,8 +14,8 @@ import { loadTregCatalog } from "../src/lib/treg/catalog";
  * ever derived from the file under test.
  */
 
-/** The seven retired ids, as independent literals. */
-const R = [
+/** The seven retired ids of DT-20261221-retired-hold (D-0718), as independent literals. */
+const H = [
   "openrouter.x.alibaba-wan-2-6",
   "openrouter.x.alibaba-wan-2-7",
   "openrouter.x.bytedance-seedance-1-5-pro",
@@ -24,6 +24,45 @@ const R = [
   "openrouter.x.kwaivgi-kling-video-o1",
   "openrouter.x.openai-sora-2-pro",
 ] as const;
+
+/** The 17 ids gone upstream in the TREG 2026-12-24 13:00 UTC snapshot (O-RETIRED-HOLD-2, D-0828). */
+const A = [
+  "dataforseo.x.business-data-social-media-pinterest-live",
+  "justoneapi.x.jd-get-item-detail-v2",
+  "justoneapi.x.linkedin-get-company-employees-v1",
+  "justoneapi.x.linkedin-get-post-comments-v1",
+  "justoneapi.x.linkedin-get-post-reactions-v1",
+  "justoneapi.x.linkedin-get-user-posts-v1",
+  "justoneapi.x.linkedin-search-user-v1",
+  "tikhub.x.douyin-xingtu-search-kol-v1",
+  "tikhub.x.douyin-xingtu-v2-get-author-touch-distribution",
+  "tikhub.x.douyin-xingtu-v2-get-excellent-case-category-list",
+  "tikhub.x.instagram-v1-fetch-comment-replies",
+  "tikhub.x.instagram-v1-fetch-post-comments-v2",
+  "tikhub.x.instagram-v1-fetch-section-posts",
+  "tikhub.x.tiktok-web-fetch-general-search",
+  "tikhub.x.tiktok-web-fetch-search-user",
+  "tikhub.x.tiktok-web-fetch-search-video",
+  "valyu.web.answer",
+] as const;
+
+/** The 11 ids gone upstream in both the TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (O-RETIRED-HOLD-2, D-0828). */
+const B = [
+  "brightdata.x.amazon-best-sellers",
+  "brightdata.x.instagram-hashtag-info",
+  "brightdata.x.telegram-channels",
+  "brightdata.x.tripadvisor-hotels",
+  "brightdata.x.xiaohongshu-posts",
+  "cloro.ai-search.copilot.scrape",
+  "cloro.ai-search.perplexity.answer",
+  "diffbot.x.account",
+  "exa.web.similar",
+  "tikhub.x.instagram-v1-fetch-user-about-info",
+  "treg.ai-search.perplexity.answer",
+] as const;
+
+/** Every held id: the original seven plus the 28 of O-RETIRED-HOLD-2 (D-0828). */
+const R = [...H, ...A, ...B] as const;
 
 /** The three siblings that must stay matched. */
 const S = ["openrouter.x.bytedance-seedance-2-0", "openrouter.x.alibaba-wan-3-0-prime", "replicate.x.openai-sora-2"] as const;
@@ -146,6 +185,8 @@ describe("check-retired: the catalog audit (G3)", () => {
     expect(audit.missing).toEqual([]);
     expect(audit.file).toBe(nameFor("2026-12-21", "13:00"));
     expect(audit.upstreamCount).toBe(catalogIds().length - R.length);
+    // O-RETIRED-HOLD-2 (D-0828): the 35 held ids are not eligible any more, so the detector must not count them
+    expect(audit.eligibleCount).toBe(3192);
   });
 
   it("G3: an ordinary id and a validated addition that vanish upstream are both reported", () => {
