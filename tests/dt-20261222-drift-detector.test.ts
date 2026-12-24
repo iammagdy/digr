@@ -57,9 +57,9 @@ const anyapiLive = (id: string, cost: Record<string, unknown>): Record<string, u
 describe("incident: the published tier, not the raw scalar", () => {
   it("1. tiktok: the published default (covered by the hold) is not a rise", () => {
     const result = drift(clone(TIKTOK), anyapiLive(TIKTOK, { usd: 0.0995, usd_default: 0.095, usd_min: 0.095 }));
-    expect(result.reasons).toEqual(["limits_changed", "reported_charge_changed"]);
+    expect(result.reasons).toEqual(["limits_changed"]);
     expect(result.reasons).not.toContain("cost_rise");
-    expect(result.unobserved).toEqual(["empty_billed", "reserve_rows", "settle_count"]);
+    expect(result.unobserved).toEqual(["empty_billed", "reserve_rows", "reported_charge", "settle_count"]);
     expect(result.stored.usd).toBe(0.0176);
     expect(result.live.usd).toBe(0.0995);
     expect(result.stored.hold.estimateUsd).toBeCloseTo(0.095, 10);
@@ -67,9 +67,9 @@ describe("incident: the published tier, not the raw scalar", () => {
 
   it("2. youtube: the published default is not a rise; the nominal request bound is 0.132", () => {
     const result = drift(clone(YOUTUBE), anyapiLive(YOUTUBE, { usd: 0.452, usd_default: 0.11, usd_min: 0.11 }));
-    expect(result.reasons).toEqual(["limits_changed", "reported_charge_changed"]);
+    expect(result.reasons).toEqual(["limits_changed"]);
     expect(result.reasons).not.toContain("cost_rise");
-    expect(result.unobserved).toEqual(["empty_billed", "reserve_rows", "settle_count"]);
+    expect(result.unobserved).toEqual(["empty_billed", "reserve_rows", "reported_charge", "settle_count"]);
     expect(result.stored.usd).toBe(0.11);
     expect(result.live.usd).toBe(0.452);
   });
@@ -284,8 +284,14 @@ describe("path presence: the stored list path stands in for a missing settle cou
     expect(drift(make("result.items"), answer(null)).reasons).not.toContain("settle_count_changed");
   });
 
-  it("no usable list (null, blank, NOT FOUND) beside a stated live path keeps the one-sided change", () => {
-    for (const bad of [null, "", "NOT FOUND"]) expect(drift(make(bad), answer("result.items")).reasons).toContain("settle_count_changed");
+  // DT-20261224-drift-noise (D-0812, HoCR G1-r1 P1-3): a SEMANTIC pin. D-0743 kept the one-sided change here; no runtime code reads a settle count and the 13 ids with no usable list_path
+  // could never clear the alarm, so it is now `unobserved` (the stored list path still stands in for a missing settle count; an explicit stored count or null still wins, pinned above and in dt-20261224-drift-noise C6)
+  it("no usable list (null, blank, NOT FOUND) beside a stated live path is unobserved, not a change", () => {
+    for (const bad of [null, "", "NOT FOUND"]) {
+      const result = drift(make(bad), answer("result.items"));
+      expect(result.reasons, String(bad)).not.toContain("settle_count_changed");
+      expect(result.unobserved, String(bad)).toContain("settle_count");
+    }
   });
 
   it("a changed reported charge beside a matching list still fires", () => {
@@ -325,7 +331,7 @@ describe("report isolation", () => {
 // ------------------------------------------------------------------------------------------------ P1 controls
 
 describe("P1 combined reasons", () => {
-  const INDEPENDENT = ["limits_changed", "reported_charge_changed", "settle_count_changed", "fee_changed"];
+  const INDEPENDENT = ["limits_changed", "settle_count_changed", "fee_changed"];
   const combinedLive = (cost: Record<string, unknown> = {}, maxItems: Record<string, unknown> = {}): Record<string, unknown> =>
     ({ id: TIKTOK,
       input: { queryParams: { max_items: { type: "integer", required: false, min: 0, ...maxItems } } },
@@ -350,7 +356,7 @@ describe("P1 combined reasons", () => {
 });
 
 describe("P1 boundary table", () => {
-  const EXPECT3 = ["cost_rise", "limits_changed", "reported_charge_changed"];
+  const EXPECT3 = ["cost_rise", "limits_changed"];
   const case1Live = (cost: Record<string, unknown>): Record<string, unknown> => anyapiLive(TIKTOK, { usd: 0.0995, usd_default: 0.095, usd_min: 0.095, ...cost });
 
   it("extra-equalRaw: raw equal to H still uses the stored rate and rises", () => {

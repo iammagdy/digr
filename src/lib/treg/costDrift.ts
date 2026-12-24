@@ -43,6 +43,8 @@ export interface CostBasis {
   reserveRows: { param: string | null; max: number | null } | null | undefined;
   settleCount: string | null | undefined;
   reportedCharge: string | null | undefined;
+  /** Live only: the unit TREG states for its reported charge (`cost.reported_charge.unit`, e.g. "usd" or "credit"); `undefined` when not stated. Never serialized. */
+  reportedChargeUnit?: string;
   emptyBilled: EmptyBilled | undefined;
   /**
    * DT-20261218-treg-drift-nightly (D-0649 Phase 2): HOW ONE CALL IS HELD AND BILLED. Stored: read only from the declared bill (`cost.bill`), `undefined` when the endpoint declares none. Live: TREG's `per`, `call_fee`,
@@ -271,6 +273,7 @@ export function liveCostBasis(live: Record<string, unknown>): CostBasis {
     reserveRows: reserve,
     settleCount: text(record(record(cost?.settle)?.count)?.path),
     reportedCharge: text(record(cost?.reported_charge)?.path),
+    reportedChargeUnit: text(record(cost?.reported_charge)?.unit) ?? undefined,
     emptyBilled: emptyBilledOf(cost?.failed_or_empty_billed),
     hold: liveHoldOf(cost),
     tierDefaultUsd: rate(cost?.usd_default), tierMinUsd: rate(cost?.usd_min),
@@ -382,12 +385,22 @@ export function compareCostBasis(stored: CostBasis, live: CostBasis): Omit<CostD
     if (reserveChanged || !isDeepStrictEqual(bounds(stored), bounds(live))) reasons.push("limits_changed");
   }
   if (stored.emptyBilled === "free" && live.emptyBilled === "billed") reasons.push("empty_billed");
-  if (stated("reported_charge", stored.reportedCharge, live.reportedCharge)) reasons.push("reported_charge_changed");
+  // DT-20261224-drift-noise-money: a charge path the LIVE side publishes and the stored basis never stated (`undefined`: the snapshot schema has no such field, 3280 of 3281 endpoints) is a field we do not read, not a change: it is unobserved.
+  // A stored path (the gateway READS it, reportedCharge.ts) or a stored explicit null still compares exactly as before.
+  if (stored.reportedCharge === undefined && typeof live.reportedCharge === "string" && live.reportedCharge !== "") unobserved.push("reported_charge");
+  else if (stated("reported_charge", stored.reportedCharge, live.reportedCharge)) reasons.push("reported_charge_changed");
+  // the gateway reads a stored path as USD (no conversion): TREG stating any other unit for that path is a mis-bill waiting to happen
+  if (typeof stored.reportedCharge === "string" && stored.reportedCharge !== "") {
+    if (live.reportedChargeUnit === undefined) unobserved.push("reported_charge_unit");
+    else if (live.reportedChargeUnit.toLowerCase() !== "usd") reasons.push("reported_charge_not_usd");
+  }
   // DT-20261222-drift-detector (D-0743): when ONLY the stored settle count is missing, the stored result-list path is the evidence. A stated count or a stated null still wins over it; a missing live path stays unobserved.
   const storedSettle = stored.settleCount === undefined && typeof live.settleCount === "string" && live.settleCount !== "" && typeof stored.listPath === "string" && stored.listPath !== ""
     ? stored.listPath
     : stored.settleCount;
-  if (stated("settle_count", storedSettle, live.settleCount)) reasons.push("settle_count_changed");
+  // DT-20261224-drift-noise-money: neither a stored settle count nor a usable stored list path, beside a live path: nothing we read or state, so it is unobserved (no runtime code reads a settle count)
+  if (storedSettle === undefined && typeof live.settleCount === "string" && live.settleCount !== "") unobserved.push("settle_count");
+  else if (stated("settle_count", storedSettle, live.settleCount)) reasons.push("settle_count_changed");
   // DT-20261218-treg-drift-nightly: the hold reasons, after the others (a reason above explains a higher hold); they never add an unobserved field
   if (stored.hold && live.hold) reasons.push(...holdDriftReasons(stored, live, reasons));
 
