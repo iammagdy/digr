@@ -197,8 +197,16 @@ describe("PR-G G2 every account that is not a trial in enforce sees exactly orig
     if (process.env.RECORD_GOLDEN === "1") writeFileSync(GOLDEN_PATH, `${JSON.stringify(now, null, 2)}\n`);
     const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8"));
     expect(now).toEqual(golden);
-    expect(golden.affordableVersionOf).toBeNull();
-    for (const s of ["paying", "shadow", "account_error", "limits_error", "throws"]) expect(golden[s].affordability.offer).toBeUndefined();
+    // A4M M1 CHANGED: paying, shadow and standing-error accounts now get the plain count offer for a compiled one-root plan (affordableVersionOf → count 373 at wallet 226) (CTO D-0878)
+    expect(golden.affordableVersionOf).toMatchObject({ kind: "count", count: 373 });
+    // A4M M1 CHANGED: paying, shadow and standing-error accounts now get the plain count offer for a compiled one-root plan (affordableVersionOf → count 373 at wallet 226) (unit 0.526846)
+    expect(golden.affordableVersionOf.plan.price).toMatchObject({ reservePoints: 226, maxChargePoints: 197 });
+    for (const s of ["paying", "shadow", "account_error", "limits_error", "throws"]) {
+      // A4M M1 CHANGED: paying, shadow and standing-error accounts now get the plain count offer for a compiled one-root plan (affordableVersionOf → count 373 at wallet 226)
+      expect(golden[s].affordability.offer).toMatchObject({ kind: "count", count: 373, reservePoints: 226, maxChargePoints: 197 });
+      // A4M M1 CHANGED: paying, shadow and standing-error accounts now get the plain count offer for a compiled one-root plan (affordableVersionOf → count 373 at wallet 226)
+      expect(golden[s].affordability.offer.sample).toBeUndefined();
+    }
   });
 });
 
@@ -264,7 +272,13 @@ describe("PR-G HoCR P2-1/P2-2 the trial logs are written once per mission plan, 
   it("shadow would_offer on the compiled plan: 3 views = 1 line, and the card is today's [skip_logged_once]", async () => {
     const spy = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const w = world(fresh(), WALLET, "shadow", "msn_g6_shadow");
-    for (let i = 0; i < 3; i += 1) expect((await view(w)).affordability.offer).toBeUndefined();
+    for (let i = 0; i < 3; i += 1) {
+      const offer = (await view(w)).affordability.offer;
+      // A4M M1 CHANGED: paying, shadow and standing-error accounts now get the plain count offer for a compiled one-root plan (affordableVersionOf → count 373 at wallet 226)
+      expect(offer).toMatchObject({ kind: "count", count: 373 });
+      // A4M M1 CHANGED: paying, shadow and standing-error accounts now get the plain count offer for a compiled one-root plan (affordableVersionOf → count 373 at wallet 226)
+      expect(offer.sample).toBeUndefined();
+    }
     expect(logs(spy)).toEqual([{ tag: "trial.sample_would_offer", count: 410, full_rows: 500 }]);
   });
 });

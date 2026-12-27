@@ -679,8 +679,8 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   const price = checkedPrice(next);
   if (!price || price.overCap || price.reservePoints !== view.offer.reservePoints
     || price.reservePoints > limit
-    // PR-G: a sample is cut from `sampleBasketOf` (a compiled single-stage plan has no `fixedCountBasket`); every other offer is checked on the basket it was cut from (`affordableVersionOf`: `reducibleCountBasket`, DT-20261219-r6-partial-rest PR-1)
-    || (view.offer.kind === "count" && (next.price_pin?.kind === "sample" ? sampleBasketOf(next) : reducibleCountBasket(next))?.root.planned_rows !== view.offer.count)) return affordabilityChanged(409);
+    // PR-G + A4M M1 (D-0878): a sample and a compiled one-root plain count are cut from `sampleBasketOf` (a compiled plan has no `reducibleCountBasket`); every other offer is checked on the basket it was cut from (`affordableVersionOf`: `reducibleCountBasket`, DT-20261219-r6-partial-rest PR-1)
+    || (view.offer.kind === "count" && (next.price_pin?.kind === "sample" || next.compiled ? sampleBasketOf(next) : reducibleCountBasket(next))?.root.planned_rows !== view.offer.count)) return affordabilityChanged(409);
   // F2 (DT-20261212): the smaller card is sealed like an edit (neutral headline from the new numbers, notes re-derived); the price object is never touched
   const parity = Boolean(next.compiled?.llm && next.compiled?.constraints);
   const sealed = parity ? sealCardParity(next) : null;
