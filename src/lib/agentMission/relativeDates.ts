@@ -151,6 +151,14 @@ function calendarAgoMs(_value: unknown, relativeText: unknown, now: number): num
 /** True when the range of a relative age overlaps the span [fromMs, toMs]: the item MAY be inside it. */
 export const rangeOverlaps = (age: RelativeAge, fromMs: number, toMs: number): boolean => age.toMs >= fromMs && age.fromMs <= toMs;
 
+/** True when more than half of the one-unit range sits inside [fromMs, toMs]. A tie rejects. Overlap stays for callers that still mean «may be inside». */
+export function rangeMostlyInside(age: RelativeAge, fromMs: number, toMs: number): boolean {
+  const span = age.toMs - age.fromMs;
+  if (!(span > 0)) return false;
+  const inside = Math.max(0, Math.min(age.toMs, toMs) - Math.max(age.fromMs, fromMs));
+  return inside * 2 > span;
+}
+
 /** The key an item's row carries (internal, never a column of the file) listing the columns whose date is approximate. */
 export const APPROX_DATES_KEY = "_approx_dates";
 
@@ -179,7 +187,7 @@ export const APPROX_WORD_AR = "تقريبًا";
 export const APPROX_DATE_NUMBER_FORMAT = `"${APPROX_WORD_AR} "yyyy-mm-dd`;
 
 /** The sentence on the first sheet when any date of the file is approximate (the source gave only «قبل ٣ أيام» and the like). */
-export const APPROX_DATES_NOTE_AR = `بعض التواريخ تقريبية لأن المصدر يذكر وقت النشر نسبيًا فقط (مثل «قبل ٣ أيام»)، فحُسبت من وقت جلبها وتظهر مسبوقة بكلمة «${APPROX_WORD_AR}»، ويُقبل في الفترة المطلوبة كل عنصر يحتمل أن يقع داخلها.`;
+export const APPROX_DATES_NOTE_AR = `بعض التواريخ تقريبية لأن المصدر يذكر وقت النشر نسبيًا فقط (مثل «قبل ٣ أيام»)، فحُسبت من وقت جلبها وتظهر مسبوقة بكلمة «${APPROX_WORD_AR}». يُقبل العنصر في الفترة المطلوبة فقط عندما يقع أكثر من نصف المدى الذي تحتمله العبارة داخل الفترة.`;
 
 /** ROUND 38: what the plan says BEFORE approval when the customer asked for the publication date and the chosen source gives only a relative time (never «unavailable»: the file has a date column, filled with approximate days). */
 export const APPROX_FIELD_NOTE_AR = `طلبت التواريخ، والمصدر المختار يذكر وقت النشر نسبيًا فقط (مثل «قبل ٣ أيام»)، فستكون تواريخ هذه النتائج تقريبية: تُحسب يومًا من وقت قراءتها، وتظهر في الملف مسبوقة بكلمة «${APPROX_WORD_AR}» ومعلَّمة «${DATE_PRECISION_APPROX_AR}» في عمود «${DATE_PRECISION_TITLE_AR}». لم نخمّن أي تاريخ لا يذكره المصدر.`;
