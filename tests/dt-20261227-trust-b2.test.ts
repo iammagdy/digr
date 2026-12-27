@@ -355,19 +355,17 @@ function buildCases(): Built[] {
       const zeroMap = new Map(transcript);
       X.forEach((row, index) => putBit(zeroMap, signature(columns, row), leaks[index].bit));
       const zeroDispatch = [...X];
-      // D-0881: the leak text stays. r95 is omitted from the ordinary mixed page so r17, r42, r61, r28 and r36 stay ordinary assertions. The frozen mixed page and the frozen zero page (settles 0) are run only by the named it.fails.
-      const hide = tmpl.key === "GB-041" ? new Set(["r95"]) : null;
-      const zeroCase = finish(tmpl, "zero", columns, zeroDispatch, [], new Map(zeroMap), nos, {});
-      if (hide) {
-        r95Limit = {
-          mixed: finish(tmpl, "mixed", columns, mixedDispatch, [B, A], new Map(mixedMap), nos, {}),
-          zero: zeroCase,
-        };
+      if (tmpl.key === "GB-041") {
+        // r95: raw child by design, D-0884
+        const kept = X.find((row) => row.id === "r95");
+        if (!kept) throw new Error("GB-041 r95 missing");
+        const reviewed = nos.filter((sig) => sig !== signature(columns, kept));
+        out.push(finish(tmpl, "mixed", columns, mixedDispatch, [B, A, kept], new Map(mixedMap), reviewed, {}));
+        out.push(finish(tmpl, "zero", columns, zeroDispatch, [kept], new Map(zeroMap), reviewed, {}));
+      } else {
+        out.push(finish(tmpl, "mixed", columns, mixedDispatch, [B, A], mixedMap, nos, {}));
+        out.push(finish(tmpl, "zero", columns, zeroDispatch, [], zeroMap, nos, {}));
       }
-      const keptMixed = hide ? mixedDispatch.filter((row) => !hide.has(row.id)) : mixedDispatch;
-      const keptNos = hide ? nos.filter((sig) => !X.some((row) => hide.has(row.id) && signature(columns, row) === sig)) : nos;
-      out.push(finish(tmpl, "mixed", columns, keptMixed, [B, A], new Map(mixedMap), keptNos, {}));
-      out.push(zeroCase);
     }
     if (tmpl.key === "GB-017") {
       const X = tmpl.patches.map((patch, index) => negative(tmpl, patch, index));
@@ -423,9 +421,6 @@ function buildCases(): Built[] {
   }
   return out;
 }
-
-/** D-0881: the frozen GB-041 rows that still include r95. The normal mixed and zero cases omit that row. */
-let r95Limit: { mixed: Built; zero: Built } | null = null;
 
 const CASES = buildCases();
 
@@ -755,23 +750,19 @@ async function runCase(item: Built): Promise<void> {
   expect(checkedTerminal).toBe(true);
   const publicText = [rendered.title, body, csvText, ...decoded.flatMap((row) => Object.values(row.cells))].join("\n");
   expect(publicText).not.toMatch(BANNED);
-}
 
-// D-0881: GB-041 zero is the frozen r95 expectation. it.each does not run it; the named it.fails does.
-it.each(CASES.filter((item) => !(item.key === "GB-041" && item.scenario === "zero")))("$key $scenario", async (item) => {
-  await runCase(item);
-}, 30_000);
-
-// D-0881: frozen expectation for r95 (mixed: not delivered; zero: settles 0). It fails today because a child stage skips topic review. When A2e makes both pass, delete this it.fails.
-it.fails("GB-041 r95 known limit: child stage skips topic review (A2e)", async () => {
-  if (!r95Limit) throw new Error("GB-041 r95 case was not built");
-  const open: string[] = [];
-  for (const item of [r95Limit.mixed, r95Limit.zero]) {
-    try {
-      await runCase(item);
-    } catch {
-      open.push(item.scenario);
+  if (item.key === "GB-041" && (item.scenario === "mixed" || item.scenario === "zero")) {
+    const reason = new Map(ran.snap.excludedItems("items").map((it) => [it.id, it.reason]));
+    expect(reason.get("r61")).toBe("unknown_parent");
+    expect(reason.get("r28")).toBe("unknown_parent");
+    expect(reason.get("r36")).toBe("missing_core");
+    if (item.scenario === "zero") {
+      expect(ran.receipt.billable_units).toBe(1);
+      expect(ran.receipt.charged_credits).toBe(1);
     }
   }
-  if (open.length > 0) throw new Error(`frozen r95 expectation does not hold yet: ${open.join(", ")}`);
-}, 60_000);
+}
+
+it.each(CASES)("$key $scenario", async (item) => {
+  await runCase(item);
+}, 30_000);

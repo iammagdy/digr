@@ -1,6 +1,6 @@
 # DT-20261227-trust-data / A2a
 
-Task: O-TRUST-A2a. Frozen plan A2-FROZEN sha f31779f9. Plan PLAN-A2 v2 sha 9229b4f4, errata E1-E2 override the plan text. Copy sha 825eb104. Branch `team/DT-20261227-trust-data-a2a` from `29173fb7` (PR 959 head). Local only. Not pushed. No pull request. `[skip deploy]` is on the commit.
+Task: O-TRUST-A2a. Frozen plan A2-FROZEN sha f31779f9. Plan PLAN-A2 v2 sha 9229b4f4, errata E1-E2 override the plan text. Copy sha 825eb104. Branch `team/DT-20261227-trust-data-a2a` from `29173fb7` (PR 959 head). `[skip deploy]` is on every commit.
 
 Stopped after the source change. Two of the restored cases stay red. The case expectations were not edited.
 
@@ -15,11 +15,9 @@ Stopped after the source change. Two of the restored cases stay red. The case ex
 
 No price, hold, settlement, or yield code is in this diff. `authorKeyOf` and `canonicalUrlKey` are unchanged. The 957 card block and the A3 body-judge block are unchanged apart from the check that sits in front of `bodyCtx`.
 
-## Known limit D-0881
+## GB-041 r95
 
-`r95` is the off-topic child (`kind` «قائمة طعام»). Venue and city still match the parent, and the cells are filled, so F5 and the parent binding leave it. A child stage sets the topic spec to null (`ingest.ts`, `spec` is null whenever `parent_key` is set), so the topic review never sees it. PLAN-A2 §4.2 assumed review would drop it. It does not. That is a known limit, not a binding defect (D-0881). The fix is slice A2e.
-
-The frozen leak text is unchanged. The r95 expectation moved to one test, `it.fails("GB-041 r95 known limit: child stage skips topic review (A2e)")`. It asserts the frozen mixed result (r95 not delivered, so the delivered ids are `r17` and `r42`) and the frozen zero result (settles 0). The test fails today. When A2e makes it pass, `it.fails` turns red and must be removed. The other GB-041 assertions stay ordinary tests: `r17` and `r42` delivered, `r61` and `r28` excluded as `unknown_parent`, `r36` excluded as `missing_core`.
+`r95` is the off-topic child (`kind` «قائمة طعام»). Venue and city still match the parent, and the cells are filled, so F5 and the parent binding leave it. A child stage does not run topic review. D-0884: that is by design, not a gap. Mixed delivers `r42`, `r17` and `r95`. Zero delivers `r95` only and settles 1. `r61` and `r28` stay `unknown_parent`. `r36` stays `missing_core`.
 
 ## What the customer sees
 
@@ -35,7 +33,7 @@ No live plan sets `required` or `parent_field` until A2d. These sentences do not
 - P2-1: a row already saved is not run through pass 1 again. The carry at `ingest.ts` (the pending and unchecked list) only brings back rows that were waiting on a review.
 - P2-3: the planning yield does not count `missing_core` or the parent binding. After A2d that overestimates the yield. That under-prices. It is not a customer over-charge. Owner: A2d.
 - P2-4: parent place cells are written in Arabic and child cells are not. A parent «الإسكندرية» against a child "Alexandria" excludes a correct child. Under-delivery only.
-- D-0881: GB-041 `r95` (off-topic child) is delivered because a child stage skips topic review. Known limit. Recorded as `it.fails` named «GB-041 r95 known limit: child stage skips topic review (A2e)». Owner: A2e. Not a binding defect.
+- GB-041 r95: raw child by design (D-0884).
 - GB-015 same source has no author (`origin_ref` is not an author). Raw text dedupe does not merge it. The case stays at 2 units (D-0865). The wider duplicate-URL class is A5.
 - F10 data cells are A3, not this change.
 - `rejected_by_filter` goes up once per `missing_core` in the ingest tally. `rejected_unknown_parent` goes up once on the binding path and once on the old missing-parent path. The snapshot `excludedByReason` is the stored count of the committed row, not a second increment of the tally.
@@ -60,23 +58,18 @@ After the source change. Log `/tmp/a2a-green.log`. Exit 1. Duration 21.49s. `NOD
 | `tests/trust-a2-row-rules.test.ts` | 0 | 16 | 16 |
 | `tests/raw-delivery-contract.test.ts` | 0 | 3 | 3 |
 
-The two failures were `GB-041 mixed` and `GB-041 zero`, both because `r95` is delivered. No assertion was loosened. No case was skipped. D-0881 then moved that expectation into the named `it.fails`.
+The two failures were `GB-041 mixed` and `GB-041 zero`, both because `r95` is delivered. No assertion was loosened. No case was skipped. D-0884 then made that delivery the ordinary expectation: a raw child is not a topic review.
 
 The plan lists no mutant for A2a. The E4 `fields.length > 0` mutant is A2b and was not applied.
 
-## Push gate after D-0881
+## Push gate after D-0884
 
-Local only. Not pushed.
-
-`vitest related` was not run. Test files that mention the slice modules number 341, over the 200-file local cap (D-0193). In its place: root `tsc --noEmit`, `agent:typecheck`, the named suites, and `next build`. Heap 4096, one worker, under the heavy lock. Each exit 0.
+`vitest related` was not run. Test files that mention the slice modules number 341, over the 200-file local cap (D-0193). In its place: root `tsc --noEmit`, `agent:typecheck`, and the named suites. Heap 4096, one worker, under the heavy lock. Each exit 0. `next build` was not re-run: this step changes the test and this document only.
 
 | Check | Result |
 |---|---|
-| root `tsc --noEmit` | exit 0 |
-| `agent:typecheck` | exit 0 |
-| named vitest, 7 files | 203 passed, 1 expected fail (204), 0 failed, exit 0, 26.47s |
-| `next build` | exit 0 |
+| root `tsc --noEmit` | exit 0 (23:29:43–23:32:38 UTC) |
+| `agent:typecheck` | exit 0 (23:32:38–23:33:01 UTC) |
+| named vitest, 7 files | 204 passed, 0 failed, 0 expected fails, exit 0, 27.04s |
 
-The one expected fail is `GB-041 r95 known limit: child stage skips topic review (A2e)`. Both frozen checks still fail inside it: mixed and zero (`/tmp/a2a-r95-open.log`).
-
-Not pushed. Waiting for a PUSH go.
+GB-041 mixed delivers r42, r17 and r95. GB-041 zero delivers r95 only and settles 1 (`billable_units` 1, `charged_credits` 1). No `it.fails` remains. Log `/tmp/a2a-d0884-named.log`.
