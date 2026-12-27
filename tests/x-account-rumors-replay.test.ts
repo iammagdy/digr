@@ -1849,6 +1849,13 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       // Verify off-topic rows are never accepted, preventing card 20 -> 0!
       expect(accepted.every((r: any) => r.id === post1.id || r.id === post2.id)).toBe(true);
       expect(items.pendingItems("tweets").length + items.excludedItems("tweets").length).toBe(96);
+
+      // O-TRUST-A1FIX (CTO D-C, HoCR G1-r1 P0-1): the live failure was an EXPLICIT no. The card's own posts survive a reviewer that says false to every row it is asked.
+      expect((tweetsStage as any).sample_rows.map((r: any) => String(r.id))).toEqual(expect.arrayContaining([post1.id, post2.id]));
+      const itemsNo = await ItemStore.open(store, "msn_8841_parity_explicit_no", { legacyStages: ["tweets"] });
+      const explicitNo = { budgetUsd: 10, state: async () => ({ ...emptyReviewState(), spentUsd: 0.001 }), review: async (input: any) => new Map<string, boolean>(input.rows.map((r: any) => [r.id, false])) };
+      await ingestRows({ items: itemsNo, plan: res.plan as any, reviewer: explicitNo as any, addEvent: async () => {} }, tweetsStage as any, all98Rows, { idField: "id" });
+      expect(itemsNo.acceptedRows("tweets").map((r: any) => r.id).sort()).toEqual([post1.id, post2.id].sort());
     });
 
     it("Must-Pass 3: Counter-cases (generic discrimination, on-topic timeline, explicit count, failed judge)", async () => {

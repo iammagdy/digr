@@ -71,10 +71,10 @@ describe("personPlaceVerdict: the person's own place columns, the asked COUNTRIE
       expect(personPlaceVerdict(keys, { location: "6th of October City, Giza, Egypt" }, ["location"])).toBe("pass");
     }
   });
-  it("no evidence is not a rejection: an empty location, «Remote» and a two-part foreign text stay as they are", () => {
+  it("no evidence is not a rejection: an empty location and «Remote» stay; a two-part text whose last part is a foreign region is other_place", () => {
     expect(personPlaceVerdict(["EG"], { location: "" }, ["location"])).toBe("no_evidence");
     expect(personPlaceVerdict(["EG"], { location: "Remote" }, ["location"])).toBe("no_evidence");
-    expect(personPlaceVerdict(["EG"], { location: "Tehran, Iran" }, ["location"])).toBe("no_evidence");
+    expect(personPlaceVerdict(["EG"], { location: "Tehran, Iran" }, ["location"])).toBe("other_place");
   });
 });
 

@@ -134,6 +134,25 @@ export function textDedupeKey(text: unknown): string | null {
   return [...t].length >= MIN_DEDUPE_CHARS ? t : null;
 }
 
+/** The row key that remembers who wrote a text, for raw-mode de-duplication. Internal like `_src`: never a column of the file. */
+export const DEDUPE_AUTHOR_KEY = "_dedupe_author";
+/** Fixed priority (E2, not alphabetical and not insertion order): an id, then a handle, then a display name. Whole key names only. */
+const AUTHOR_PRIORITY = ["author_id", "user_id", "channel_id", "author_username", "username", "handle", "user", "author", "channel"];
+/** Who wrote a mapped item, as the source says it (a handle or an id), lower case, no «@»; null when the row names nobody. */
+export function authorKeyOf(row: Record<string, unknown>): string | null {
+  const byLower = new Map<string, string>();
+  for (const key of Object.keys(row)) byLower.set(key.toLowerCase(), key);
+  for (const name of AUTHOR_PRIORITY) {
+    const actual = byLower.get(name);
+    if (actual === undefined) continue;
+    const v = row[actual];
+    if (typeof v !== "string" && typeof v !== "number") continue;
+    const s = String(v).trim().replace(/^@/, "").toLowerCase();
+    if (s) return s;
+  }
+  return null;
+}
+
 /**
  * The deduplication key for titles/headlines: trailing publisher suffixes come off, normalized text,
  * minimum 4 characters so short but identical titles like «غير متوفر» are matched and collapsed.

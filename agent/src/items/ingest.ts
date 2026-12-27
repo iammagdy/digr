@@ -6,7 +6,7 @@ import { CONTACT_KINDS, isContactSource, verifyContactValue } from "../../../src
 import { contactShape, phoneShape } from "../../../src/lib/agentMission/contactShape";
 import { isNamedPerson, isPeopleStage, personVerdict } from "../../../src/lib/agentMission/people";
 import type { PricedPlan } from "../../../src/lib/agentMission/plan";
-import { canonicalUrlKey, dedupeScope, deriveItemId, isTextItemStage, textDedupeKey, textKeyOf, titleDedupeKey, ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
+import { authorKeyOf, canonicalUrlKey, DEDUPE_AUTHOR_KEY, dedupeScope, deriveItemId, isTextItemStage, textDedupeKey, textKeyOf, titleDedupeKey, ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
 import { placeCellsAr, placeKeyKind, personPlaceVerdict } from "../../../src/lib/agentMission/places";
 import { nameKeysOf, withCleanName, withRealName, withTidyNames } from "../../../src/lib/agentMission/companyNames";
 import { entityDoubt, type DoubtInput } from "../../../src/lib/agentMission/entityDoubts";
@@ -103,6 +103,8 @@ export async function ingestRows(deps: IngestDeps, stage: Stage, incoming: unkno
   return deps.items.exclusive(() => ingestLocked(deps, stage, incoming, options));
 }
 
+const PLANNING_CHECK_SLICE = 25;
+
 async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[], options: IngestOptions): Promise<IngestResult> {
   const { items, plan, reviewer } = deps;
   const key = stage.key;
@@ -145,11 +147,12 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   const parentPlace = parentStage?.filters?.find((f) => f.kind === "place" && isEnabled(f) && (f.places?.length ?? 0) > 0)?.places ?? null;
   const personPlaceFields = stage.columns.filter((c) => placeKeyKind(c.key) !== null).map((c) => c.key);
   // THE SAME TEXT TWICE (a post or a comment): the first is kept, the rest are counted as duplicates. A text of a child stage is unique among the items of its own parent.
-  const dedupeText = isTextItemStage(stage) && !isChild && !rawMode;
-  const seenTexts = new Set<string>();
+  const dedupeText = isTextItemStage(stage) && !isChild;
+  const seenTexts = new Map<string, Array<string | null>>();
+  const noteText = (scoped: string, author: string | null): void => { const list = seenTexts.get(scoped); if (list) list.push(author); else seenTexts.set(scoped, [author]); };
   if (dedupeText) {
     const dedupeKey = textKeyOf(stage);
-    if (dedupeKey) for (const it of items.stage(key).items.values()) { const k = it.row ? textDedupeKey(it.row[dedupeKey]) : null; if (k) seenTexts.add(`${dedupeScope(it.row?.parent_id === undefined ? null : String(it.row.parent_id))}|${k}`); }
+    if (dedupeKey) for (const it of items.stage(key).items.values()) { const k = it.row ? textDedupeKey(it.row[dedupeKey]) : null; if (k) noteText(`${dedupeScope(it.row?.parent_id === undefined ? null : String(it.row.parent_id))}|${k}`, rawMode && typeof it.row?.[DEDUPE_AUTHOR_KEY] === "string" ? String(it.row[DEDUPE_AUTHOR_KEY]) : null); }
   }
   // Point 3.5: Canonical platform ID deduplication.
   // Scope: parent_id (for child stages) + branch_id (for branch-scoped root stages).
@@ -292,8 +295,11 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       const k = textField ? textDedupeKey(raw[textField]) : null;
       if (k) {
         const scoped = `${dedupeScope(parentId)}|${k}`;
-        if (seenTexts.has(scoped)) { duplicates += 1; tally.duplicates_ignored += 1; tally.duplicate_texts += 1; continue; }
-        seenTexts.add(scoped);
+        const author = rawMode ? authorKeyOf(raw) : null;
+        // non-raw: one text = one item, as today. RAW: the same text is one item ONLY when the source names the SAME author on both (REDESIGN-PLAN item 2 keeps same text from different people; a missing author on either side = never merged).
+        const seen = seenTexts.get(scoped);
+        if (seen && (!rawMode || (author !== null && seen.some((a) => a === author)))) { duplicates += 1; tally.duplicates_ignored += 1; tally.duplicate_texts += 1; continue; }
+        noteText(scoped, author);
       }
     }
     seenNow.add(id);
@@ -303,6 +309,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     for (const k of stage.carry_keys ?? []) if (raw[k] !== undefined && raw[k] !== null && raw[k] !== "" && !(k in row)) row[k] = raw[k];
     // the person's professional page read from the source's raw answer (engine/run.ts, DT-20261118-05 item 4a): kept on the stored row for the finders, never a column of the file
     if (typeof raw[SOURCE_PROFILE_KEY] === "string" && raw[SOURCE_PROFILE_KEY] !== "" && !(SOURCE_PROFILE_KEY in row)) row[SOURCE_PROFILE_KEY] = raw[SOURCE_PROFILE_KEY];
+    if (dedupeText && rawMode) { const a = authorKeyOf(raw); if (a !== null) row[DEDUPE_AUTHOR_KEY] = a; }
     if (companyEvidence) {
       if (id !== sourceId) row[COMPANY_SOURCE_ID_KEY] = sourceId;
       if (uncertainCompany) row[COMPANY_UNCERTAIN_KEY] = "yes";
@@ -444,6 +451,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   if (writtenOnly) for (const c of candidates) if (!hasWrittenBody(c.row)) outcome.set(c.id, { state: "excluded", reason: "no_text" });
   let reviewedNow = 0;
   let reviewStop: "budget" | "failed" | null = null;
+  const cardAcceptedIds = new Set<string>();
   const left: Record<string, number> = {};
   if (spec) {
     // a company that MAY be a public body (a research institute, a university, «national»: government.ts) goes to the model check even when the rule would accept it; the model is told the customer wants no government bodies
@@ -461,18 +469,32 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       (planningAcceptedIds.has(c.id) ||
         (c.row.id !== undefined && c.row.id !== null && planningAcceptedIds.has(String(c.row.id).trim())) ||
         planningAcceptedIds.has(deriveItemId(c.row, options.idField ?? null)));
+    // THE CARD SAMPLE AS THE CUSTOMER SAW IT: a planning-accepted row with the id AND the written text of a row stored in stage.sample_rows (the planner wrote them; the card shows them). Same text = the spec's own text columns, whitespace-normalised, exact. A card id whose text changed is a different item: it is asked like any other.
+    const sampleTextKeys = spec.text_columns && spec.text_columns.length > 0 ? spec.text_columns : ["text", "title"];
+    const textSigOf = (r: Record<string, unknown>): string => sampleTextKeys.map((k) => String(r[k] ?? "").replace(/\s+/g, " ").trim()).join("\u0001");
+    const sampleSigs = new Map<string, string>();
+    for (const s of stage.sample_rows ?? []) {
+      const sig = textSigOf(s);
+      for (const sid of [String(s.id ?? "").trim(), deriveItemId(s, options.idField ?? null), deriveItemId(s)]) if (sid) sampleSigs.set(sid, sig);
+    }
+    const isCardSample = (c: Candidate): boolean => {
+      if (!isAcceptedAtPlanning(c)) return false;
+      const sig = textSigOf(c.row);
+      if (sig.replaceAll("\u0001", "") === "") return false;
+      return [c.id, String(c.row.id ?? "").trim(), deriveItemId(c.row, options.idField ?? null)].some((rid) => rid !== "" && sampleSigs.get(rid) === sig);
+    };
     const verdicts = checkable.map((c) => { const v0 = classifyRowDetailed(spec, c.row); const v = namedSource && v0.verdict === "exclude" && v0.reason === "no_term" ? ({ verdict: "review", reason: "uncertain" } as const) : v0; return { c, v: v.verdict === "match" && (govUnclear.has(c.id) || doubts.has(c.id) || (c.carried && (governmentUnclear(stage.filters, c.row) || typeof c.row._doubt === "string"))) ? ({ verdict: "review", reason: "uncertain" } as const) : v }; });
     const matches = verdicts.filter((x) => x.v.verdict === "match").length;
     let verdictOf = new Map<string, boolean>();
     let modelAccepted = 0;
-    for (const x of verdicts) {
-      if (x.v.verdict === "review" && isAcceptedAtPlanning(x.c)) {
-        verdictOf.set(x.c.id, true);
-        modelAccepted += 1;
-      }
-    }
-    const uncertain = verdicts.filter((x) => x.v.verdict === "review" && !verdictOf.has(x.c.id));
-    if (uncertain.length > 0 && spec.review !== false && reviewer && matches + modelAccepted < room) {
+    // Planning-accepted rows still COUNT toward the room as before. Card samples stay yes and are never asked; the others are asked FIRST (below) and only an explicit «no» takes one out (r8, msn_8841: the live failure was an explicit no on the card's own posts).
+    const planningRows = verdicts.filter((x) => x.v.verdict === "review" && isAcceptedAtPlanning(x.c));
+    const checkFirst = planningRows.filter((x) => !isCardSample(x.c));
+    const checkFirstIds = new Set(checkFirst.map((x) => x.c.id));
+    for (const x of planningRows) if (!checkFirstIds.has(x.c.id)) { verdictOf.set(x.c.id, true); cardAcceptedIds.add(x.c.id); }
+    modelAccepted += planningRows.length;
+    const uncertain = verdicts.filter((x) => x.v.verdict === "review" && !isAcceptedAtPlanning(x.c));
+    if (spec.review !== false && reviewer && (checkFirst.length > 0 || (uncertain.length > 0 && matches + modelAccepted < room))) {
       const governmentAsked = (stage.filters ?? []).some((f) => f.kind === "exclude_government" && isEnabled(f));
       // a company stage with a promised place: the model check is told the company must really be of that kind and place (a head office abroad, a law firm, a news site, a trade show is not)
       const placeWords = spec.entity && placeFilter ? (placeFilter.values ?? []).join("، ") : "";
@@ -489,8 +511,16 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       const baseSubject = critSummary ? `${spec.subject_ar} (${critSummary})` : spec.subject_ar;
       const subject = `${baseSubject}${governmentAsked ? " (ليست جهة حكومية أو عسكرية ولا مركز أبحاث أو معهدًا حكوميًا)" : ""}${placeWords ? ` (شركة حقيقية من هذا النوع مقرها أو نشاطها في ${placeWords}؛ وليست حدثًا أو معرضًا أو مكتب محاماة أو موقعًا إخباريًا أو منتدى أو شركة مقرها في بلد آخر)` : ""}`;
       // THE REVIEW GOES ON, SLICE AFTER SLICE, UNTIL THE ROOM IS FILLED, EVERY WAITING ITEM WAS REVIEWED, OR A STOP WAS RECORDED (audit G13: one slice per pass left paid rows waiting for a later round). Each slice is no more than the room still left can use (x3 for the rows the model says no to, plus 25).
+      // PLANNING-ACCEPTED ROWS THAT ARE NOT THE CARD SAMPLE go to the reviewer first, whatever the room (they are already counted in it). An explicit «no» takes the row out and gives its place back; no answer (budget stop, failed call, empty reply) leaves the planning yes.
+      let stopped = false;
+      for (let first = 0; first < checkFirst.length && !stopped; first += PLANNING_CHECK_SLICE) {
+        const slice = checkFirst.slice(first, first + PLANNING_CHECK_SLICE);
+        const got = await reviewer.review({ subject, rows: slice.map((x) => ({ id: x.c.id, text: formatJudgeRowText(x.c.row, spec.text_columns) })) });
+        for (const [id, ok] of got) { if (!checkFirstIds.has(id)) continue; verdictOf.set(id, ok); if (!ok) modelAccepted -= 1; }
+        stopped = Boolean((await reviewer.state()).stop);
+      }
       let at = 0;
-      while (at < uncertain.length && matches + modelAccepted < room) {
+      while (!stopped && at < uncertain.length && matches + modelAccepted < room) {
         const slice = uncertain.slice(at, at + (room - matches - modelAccepted) * 3 + 25);
         at += slice.length;
         const got = await reviewer.review({ subject, rows: slice.map((x) => ({ id: x.c.id, text: formatJudgeRowText(x.c.row, spec.text_columns) })) });
@@ -500,6 +530,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       reviewedNow = verdictOf.size;
       reviewStop = (await reviewer.state()).stop;
     }
+    for (const x of checkFirst) if (!verdictOf.has(x.c.id)) verdictOf.set(x.c.id, true);
     for (const { c, v } of verdicts) {
       if (v.verdict === "match") { outcome.set(c.id, { state: "accepted", by: "rule", basis: (v as { basis?: RuleBasis }).basis }); continue; }
       if (v.verdict === "exclude") { outcome.set(c.id, { state: "excluded", reason: v.reason }); continue; }
@@ -516,7 +547,11 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   const stageTarget = options.targetRows ?? stage.planned_rows;
   let acceptedNow = 0;
   let modelAccepted = 0;
+  let cardLeft = [...cardAcceptedIds].filter((id) => outcome.get(id)?.state === "accepted").length;
   for (const c of candidates) {
+    const isCard = cardAcceptedIds.has(c.id) && outcome.get(c.id)?.state === "accepted";
+    if (isCard) cardLeft -= 1;
+    const reserved = isCard ? 0 : cardLeft;
     const o = outcome.get(c.id)!;
     let state: "accepted" | "excluded" | "pending" | "unchecked" = o.state;
     let reason: ItemReason | undefined = o.reason;
@@ -527,7 +562,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       reason = companyDecision;
     }
     // a match beyond the volume the customer bought was checked and is not needed: it is kept (never delivered, never charged) with that reason
-    if (state === "accepted" && (before.accepted + acceptedNow >= stageTarget || (options.acceptCap !== undefined && acceptedNow >= options.acceptCap))) { state = "excluded"; reason = "target_reached"; tally.rejected_over_limit += 1; }
+    if (state === "accepted" && (before.accepted + acceptedNow + reserved >= stageTarget || (options.acceptCap !== undefined && acceptedNow + reserved >= options.acceptCap))) { state = "excluded"; reason = "target_reached"; tally.rejected_over_limit += 1; }
     // a named source whose share is full: its match is kept, not delivered (the other sources still have room)
     if (state === "accepted" && quota) {
       const src = c.row[SOURCE_KEY];
