@@ -179,11 +179,11 @@ export function canonicalUrlKey(url: unknown): string | null {
   if (!u || !/^https?:\/\//i.test(u)) return null;
   try {
     const parsed = new URL(u);
-    const toDelete: string[] = [];
-    for (const k of parsed.searchParams.keys()) {
-      if (/^(utm_|ref|fbclid|gclid|source|origin)/i.test(k)) toDelete.push(k);
-    }
-    for (const k of toDelete) parsed.searchParams.delete(k);
+    const isTracking = (k: string) => (/^(utm_|ref|fbclid|gclid|source|origin)/i.test(k) && !/^(refresh|source_id)$/i.test(k)) || /^(mc_cid|mc_eid|_ga)$/i.test(k);
+    for (const k of [...parsed.searchParams.keys()]) if (isTracking(k)) parsed.searchParams.delete(k);
+    const kept = [...parsed.searchParams.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    parsed.search = "";
+    for (const [k, v] of kept) parsed.searchParams.append(k, v);
     const path = parsed.pathname.replace(/\/+$/, "");
     return `${parsed.protocol}//${parsed.hostname.toLowerCase()}${path}${parsed.search ? parsed.search : ""}`;
   } catch {
