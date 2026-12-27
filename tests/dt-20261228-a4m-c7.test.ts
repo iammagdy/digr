@@ -244,3 +244,59 @@ describe("A4M M1 counters: everything else is as before", () => {
     }
   });
 });
+
+describe("A4M M1 side effect (HoCR G2-960 P1-1): a compiled one-root card above the hold cap in force", () => {
+  // the env may only LOWER the 25,000 cap (jobPointsCap.ts). At 200 the 500-tweet card (hold 275) is above the cap in force. `affordabilityOf` → `fitsCap` → `affordableVersionOf(plan, capPoints)`
+  // now finds the compiled smaller count, so a wallet below every hold sees top_up (on main: edit / limitedBy cap, no offer). No hold above the balance, no charge above the max.
+  const CAP = 200;
+  afterEach(() => { vi.stubEnv("JOB_MAX_POINTS_CAP", ""); });
+
+  it("SE-1 wallet 82 (below the 1-row hold 83): top_up, the full card is refused with nothing held; topped up to 200: the 305-row offer holds 200 and settles at most its max", async () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", String(CAP));
+    expect(priced(1).reservePoints).toBe(83);
+    expect(affordableVersionOf(fresh(), CAP)).toMatchObject({ kind: "count", count: 305, plan: { price: { reservePoints: 200, maxChargePoints: 174 } } });
+    const w = world(fresh(), 82, "paying", "msn_a4m_c7_se1");
+    const v = await view(w);
+    expect(v.affordability).toMatchObject({ mode: "top_up", limitedBy: "wallet" });
+    expect(v.affordability.offer).toBeUndefined();
+    expect(await approveNow(w)).toMatchObject({ ok: false, status: 409, code: "affordability_changed" });
+    expect(w.money.ledger.filter((l) => l.type === "reserve")).toEqual([]);
+    expect(w.money.calls.filter((c) => c.name === "create_quote_atomic")).toEqual([]);
+    expect(w.row().status).toBe("plan_ready");
+    w.money.ledger.push({ id: "se1_topup", delta: CAP - 82, type: "topup" });
+    const after = await view(w);
+    expect(after.affordability).toMatchObject({ mode: "offer", limitedBy: "cap", offer: { kind: "count", count: 305, reservePoints: 200, maxChargePoints: 174 } });
+    expect(after.affordability.offer.sample).toBeUndefined();
+    expect(await select(w)).toMatchObject({ ok: true, status: "plan_ready" });
+    const r = await approveNow(w);
+    expect(r).toMatchObject({ ok: true, reservePoints: 200 });
+    expect(w.money.ledger.filter((l) => l.type === "reserve").reduce((n, l) => n + l.delta, 0)).toBe(-200);
+    expect(w.money.balance()).toBe(0);
+    const plan = w.row().plan as PricedPlan;
+    expect(plan.stages[0].planned_rows).toBe(305);
+    const settled = await settleMission(w.money.client, { jobId: r.jobId, deliveredUnits: 305, unitPricePoints: plan.price.unitPricePoints, reservedPoints: 200, costUsd: 0.01, resultPath: null });
+    if (!settled.ok || settled.kind !== "settled") throw new Error("expected settled");
+    expect(settled.chargedPoints).toBeLessThanOrEqual(plan.price.maxChargePoints);
+    expect(plan.price.maxChargePoints).toBe(174);
+  });
+
+  it("SE-2 wallet 1000 (above the cap): offer limitedBy cap, 305 rows, hold 200 <= cap", async () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", String(CAP));
+    const v = await view(world(fresh(), 1000, "paying", "msn_a4m_c7_se2"));
+    expect(v.affordability).toMatchObject({ mode: "offer", limitedBy: "cap", offer: { kind: "count", count: 305, reservePoints: 200, maxChargePoints: 174 } });
+  });
+
+  it("SE-3 a trial account in enforce, wallet 150, card above the cap (no sample can help): the plain count 175 at hold 150, no sample", async () => {
+    vi.stubEnv("JOB_MAX_POINTS_CAP", String(CAP));
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const offer = (await view(world(fresh(), 150, "enforce", "msn_a4m_c7_se3"))).affordability.offer;
+    expect(offer).toMatchObject({ kind: "count", count: 175, reservePoints: 150, maxChargePoints: 131 });
+    expect(offer.sample).toBeUndefined();
+  });
+
+  it("SE-4 counter: the production cap (env unset), wallet 82: top_up as on main (the full card fits the cap)", async () => {
+    const v = await view(world(fresh(), 82, "paying", "msn_a4m_c7_se4"));
+    expect(v.affordability).toMatchObject({ mode: "top_up", limitedBy: "wallet" });
+    expect(v.affordability.offer).toBeUndefined();
+  });
+});

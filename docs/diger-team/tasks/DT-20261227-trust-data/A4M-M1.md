@@ -46,4 +46,5 @@ M1-1 إلى M1-6 (ثلاث محافظ) + العدّادات: محفظة ≥ 275 
 
 ## ما ما اتغيّرش
 ما فيش ملف NEVER-TOUCH، ولا Arabic جديد في المصدر، ولا migration، ولا تغيير في `price.ts` أو `missionPricing.ts`.
-أثر جانبي مقصود: `fitsCap` في `affordabilityOf` بيستعمل `affordableVersionOf(plan, capPoints)`، فخطة compiled بجذر واحد فوق سقف الحجز بيبقى ليها `top_up` لو عدد أصغر يدخل تحت السقف، زي باقي الخطط (من قراءة الكود، مش متثبّت باختبار لوحده).
+أثر جانبي مقصود: `fitsCap` في `affordabilityOf` بيستعمل `affordableVersionOf(plan, capPoints)`، فخطة compiled بجذر واحد فوق سقف الحجز بيبقى ليها `top_up` لو عدد أصغر يدخل تحت السقف، زي باقي الخطط (متثبّت بـ SE-1..SE-4).
+- سلوك معروف: «trial enforce + card above the cap in force → plain count offer, no sample (same as non-compiled plans; HoCR G2-960 P2-1, D-0890)».

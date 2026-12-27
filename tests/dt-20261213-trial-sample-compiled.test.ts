@@ -192,6 +192,7 @@ async function goldenNow() {
 }
 
 describe("PR-G G2 every account that is not a trial in enforce sees exactly origin/main [paying_unchanged]", () => {
+  // title kept as the trace key; since A4M M1 (D-0878) affordableVersionOf is a count offer, see (a)
   it("paying, shadow and standing errors: the view and the select deep-equal the golden of the base; affordableVersionOf is null as on main [paying_unchanged]", async () => {
     const now = await goldenNow();
     if (process.env.RECORD_GOLDEN === "1") writeFileSync(GOLDEN_PATH, `${JSON.stringify(now, null, 2)}\n`);
