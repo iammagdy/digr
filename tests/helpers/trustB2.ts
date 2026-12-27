@@ -152,9 +152,9 @@ function planOf(w: World): PricedPlan {
   };
 }
 
-const boom = (queries: unknown[], faults: string[], message: string): never => {
+function boom(queries: unknown[], faults: string[], message: string): never {
   throw new Error(`${message} queries=${JSON.stringify(queries)} faults=${JSON.stringify(faults)}`);
-};
+}
 
 /**
  * One in-memory execution of a synthetic compiled plan. The provider page, the review and the
