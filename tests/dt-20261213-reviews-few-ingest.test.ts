@@ -57,14 +57,15 @@ describe("PR-1 ingest: text_required (written items only)", () => {
     expect(b.accepted).toHaveLength(6);
     expect(b.billed).toBe(6);
   });
-  it("I2 before the planning-accepted skip: r1 is no_text and never reaches the reviewer; COUNTER without text_required: r1 accepted as planning-accepted", async () => {
+  it("I2 before the planning-accepted skip: r1 is no_text and never reaches the reviewer; COUNTER without text_required: r1 is planning-accepted but not on the card, so the reviewer's explicit no excludes it", async () => {
     const asked: Asked[] = [];
-    const a = await run(stageOf({ text_required: true, relevance: SPEC({ text_columns: ["text", "title"], accepted_ids: ["r1", "r5"] }) }), ROWS, fakeReviewer([], asked));
+    const a = await run(stageOf({ text_required: true, sample_rows: [ROWS[4]], relevance: SPEC({ text_columns: ["text", "title"], accepted_ids: ["r1", "r5"] }) }), ROWS, fakeReviewer([], asked));
     expect(a.excluded.get("r1")).toBe("no_text");
     expect(a.accepted).toContain("r5");
     expect(asked.flatMap((x) => x.rows.map((r) => r.id))).not.toContain("r1");
     const b = await run(stageOf({ relevance: SPEC({ text_columns: ["text", "title"], accepted_ids: ["r1", "r5"] }) }), ROWS, fakeReviewer([], []));
-    expect(b.accepted).toContain("r1");
+    expect(b.excluded.get("r1")).toBe("review_no");
+    expect(b.accepted).not.toContain("r1");
   });
   it("I3 child stage: same result as I1", async () => {
     const a = await run(stageOf({ text_required: true }, "p"), ROWS.map((r) => ({ ...r, parent_id: "p" })), undefined, true);
