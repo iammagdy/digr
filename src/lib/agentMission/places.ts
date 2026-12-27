@@ -267,9 +267,31 @@ export function placeVerdict(placeKeys: ReadonlyArray<string>, mapped: Record<st
 /**
  * DT-20261220-np17 part (a): the place verdict for a PERSON row of a company's people stage. Such a stage has its own place filter honestly stripped (`CHILD_RAW_FILTER_KINDS`), so a person the source placed in another country («Tehran, Tehran, Iran») was delivered
  * under an Egypt company list. The company's own place ask is inherited, but only its COUNTRIES: a person is not the company, and an «EG:cairo» company ask must never reject a person who lives in Giza, Alexandria or Mansoura. `placeVerdict` then runs on the person's own
- * mapped place fields, and only when it finds NO evidence at all and a location is written in the source's own three-part form «City, Region, Country» — with none of its parts naming an asked country or one of that country's cities — is the person elsewhere.
- * Structural (D-0086): no word list and no new country in COUNTRIES. A two-part foreign text («Tehran, Iran») stays `no_evidence`, the same limit as today; an empty or «Remote» location is left alone.
+ * mapped place fields, and only when it finds NO evidence at all is a written location checked again. A two-part text is elsewhere only when its last part is a region ICU names and the ask does not include it; text ICU cannot name («Zagazig, Sharqia») and an empty or «Remote» location stay `no_evidence`. A three-part text with none of its parts naming an asked country or one of that country's cities is elsewhere.
+ * Structural (D-0086): no word list and no new country in COUNTRIES. Known limit: a US ask plus «Macon, Georgia» reads Georgia as the country and is excluded. One-part text («Iran») stays `no_evidence`.
  */
+let regionIndex: Map<string, string> | null = null;
+/** The ISO region whose English or Arabic ICU name is exactly this text (platform data, no list of ours). Deprecated codes (DD, YD, UK, FX, SU...) are skipped, so «Germany» is DE. Null when ICU cannot name it. */
+export function regionCodeOfName(text: string): string | null {
+  if (regionIndex === null) {
+    const index = new Map<string, string>();
+    try {
+      for (const locale of ["en", "ar"]) {
+        const names = new Intl.DisplayNames([locale], { type: "region", fallback: "none" });
+        for (let i = 0; i < 26; i += 1) for (let j = 0; j < 26; j += 1) {
+          const code = String.fromCharCode(65 + i, 65 + j);
+          if (code === "ZZ" || Intl.getCanonicalLocales(`und-${code}`)[0] !== `und-${code}`) continue;
+          const name = names.of(code);
+          const key = typeof name === "string" ? normalizeText(name) : "";
+          if (key && !index.has(key)) index.set(key, code);
+        }
+      }
+    } catch { /* ICU unavailable: nothing is named, the old behaviour stays */ }
+    regionIndex = index;
+  }
+  return regionIndex.get(normalizeText(text)) ?? null;
+}
+
 export function personPlaceVerdict(keys: ReadonlyArray<string>, mapped: Record<string, unknown>, fields: ReadonlyArray<string>): PlaceVerdict {
   const countries = [...new Set(keys.map((k) => String(k).split(":")[0]))];
   const verdict = placeVerdict(countries, mapped, fields);
@@ -283,9 +305,12 @@ export function personPlaceVerdict(keys: ReadonlyArray<string>, mapped: Record<s
     const raw = String(value);
     if (!raw.trim()) continue;
     const parts = raw.replaceAll("،", ",").split(",").map((part) => normalizeText(part)).filter((part) => part.length > 0);
-    if (parts.length < 3) continue;
+    if (parts.length < 2) continue;
     const namesAsked = parts.some((part) => wanted.some((e) => textHas(e, part)) || ENTRIES.some((e) => e.kind === "city" && wantedCountries.has(e.country) && textHas(e, part)));
-    if (!namesAsked) return "other_place";
+    if (namesAsked) continue;
+    if (parts.length >= 3) return "other_place";
+    const region = regionCodeOfName(parts[parts.length - 1]);
+    if (region !== null && !wantedCountries.has(region)) return "other_place";
   }
   return "no_evidence";
 }
