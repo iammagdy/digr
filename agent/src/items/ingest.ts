@@ -140,7 +140,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   }
   const parentIds = stage.parent_key !== null ? new Set(items.acceptedIds(stage.parent_key)) : null;
   const tally = { saved_now: 0, duplicates_ignored: 0, duplicate_texts: 0, rejected_missing_id: 0, rejected_unknown_parent: 0, rejected_over_limit: 0, rejected_not_object: 0, rejected_no_verified_contact: 0, rejected_not_a_person: 0, rejected_not_at_company: 0, rejected_by_filter: 0, contact_values_left_empty: 0 };
-  const held: Array<{ id: string; row: Row; questions: BodyQuestion[]; text: string }> = [];
+  const held: Array<{ id: string; row: Row; questions: BodyQuestion[]; text: string; carried: boolean }> = [];
   const enabledFilters = (stage.filters ?? []).filter(isEnabled).filter((f) => !(isChild && CHILD_RAW_FILTER_KINDS.includes(f.kind)));
   const now = options.now ?? Date.now();
   const placeFilter = enabledFilters.find((f) => f.kind === "place" && f.places && f.places.length > 0);
@@ -311,6 +311,8 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     for (const k of columnKeys) if (k !== "id" && k !== "parent_id") row[k] = raw[k] ?? "";
     // the tokens the stage's replies tool needs from the item's own row (rule 6 of the consolidation): kept on the stored row, never a column of the file
     for (const k of stage.carry_keys ?? []) if (raw[k] !== undefined && raw[k] !== null && raw[k] !== "" && !(k in row)) row[k] = raw[k];
+    // A2e: the fields the body check reads (a language tag, a reply flag) stay on the stored row, so a held row that comes back is asked the same questions; never a column of the file
+    for (const f of enabledFilters) if ((f.kind === "language" || f.kind === "exclude_replies") && f.field && !(f.field in row) && raw[f.field] !== undefined && raw[f.field] !== null && raw[f.field] !== "") row[f.field] = raw[f.field];
     // the person's professional page read from the source's raw answer (engine/run.ts, DT-20261118-05 item 4a): kept on the stored row for the finders, never a column of the file
     if (typeof raw[SOURCE_PROFILE_KEY] === "string" && raw[SOURCE_PROFILE_KEY] !== "" && !(SOURCE_PROFILE_KEY in row)) row[SOURCE_PROFILE_KEY] = raw[SOURCE_PROFILE_KEY];
     if (dedupeText && rawMode) { const a = authorKeyOf(raw); if (a !== null) row[DEDUPE_AUTHOR_KEY] = a; }
@@ -462,11 +464,26 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     const bodyCtx = { textKey: textKeyOf(stage, Object.keys(raw)), now, cairoDays: true as const, ...(quota?.defaultSource ? { listing: true } : {}) };
     const questions = isChild ? [] : bodyQuestions(enabledFilters, raw, bodyCtx);
     if (questions.length === 0 || !reviewer?.judgeBody) fresh.push(row);
-    else held.push({ id, row, questions, text: bodyCtx.textKey ? String(raw[bodyCtx.textKey] ?? "") : "" });
+    else held.push({ id, row, questions, text: bodyCtx.textKey ? String(raw[bodyCtx.textKey] ?? "") : "", carried: false });
   }
-  const askHeld = held.slice(0, room);
-  const pastRoom = held.slice(room);
-  for (const h of pastRoom) { tally.rejected_over_limit += 1; excludedStructural.push({ id: h.id, reason: "target_reached", row: h.row }); }
+  const carriedIds = new Set(carry.map((c) => c.id));
+  const carryOpen: Array<{ id: string; row: Row }> = [];
+  for (const c of carry) {
+    if (isChild || !reviewer?.judgeBody) { carryOpen.push(c); continue; }
+    const carriedCtx = { textKey: textKeyOf(stage, Object.keys(c.row)), now, cairoDays: true as const, ...(quota?.defaultSource ? { listing: true } : {}) };
+    const carriedQuestions = bodyQuestions(enabledFilters, c.row, carriedCtx);
+    if (carriedQuestions.length === 0) carryOpen.push(c);
+    else held.push({ id: c.id, row: c.row, questions: carriedQuestions, text: carriedCtx.textKey ? String(c.row[carriedCtx.textKey] ?? "") : "", carried: true });
+  }
+  const heldRoom = Math.max(0, room - fresh.length);
+  const askHeld = held.slice(0, heldRoom);
+  const pastRoom = held.slice(heldRoom);
+  for (const h of pastRoom) {
+    // a carried row past the room is already stored pending: it stays pending and is asked on a later round, never excluded for a target that was not reached
+    if (h.carried) continue;
+    tally.rejected_over_limit += 1;
+    excludedStructural.push({ id: h.id, reason: "target_reached", row: h.row });
+  }
   if (askHeld.length > 0 && reviewer?.judgeBody) {
     const judgeBody = reviewer.judgeBody.bind(reviewer);
     const langOf = (lang: "ar" | "en") => askHeld.filter((h) => h.questions.some((q) => q.kind === "language" && q.lang === lang)).map((h) => ({ id: h.id, text: h.text }));
@@ -483,13 +500,29 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       if (langQ && langQ.kind === "language") {
         const v = langMaps.get(langQ.lang)?.get(h.id);
         const languageYes = v === true;
-        if (!languageYes && v !== false) { ops.push({ t: "item", stage: key, id: h.id, state: "pending", reason: bodyStop === "budget" ? "not_reviewed" : "review_failed", row: h.row }); continue; }
-        if (!languageYes) { tally.rejected_by_filter += 1; excludedStructural.push({ id: h.id, reason: "filter_language", row: h.row }); continue; }
+        if (!languageYes && v !== false) {
+          if (!h.carried) ops.push({ t: "item", stage: key, id: h.id, state: "pending", reason: bodyStop === "budget" ? "not_reviewed" : "review_failed", row: h.row });
+          continue;
+        }
+        if (!languageYes) {
+          tally.rejected_by_filter += 1;
+          if (h.carried) ops.push({ t: "resolve", stage: key, id: h.id, state: "excluded", reason: "filter_language" });
+          else excludedStructural.push({ id: h.id, reason: "filter_language", row: h.row });
+          continue;
+        }
       }
       if (h.questions.some((q) => q.kind === "reply")) {
         const v = replyMap.get(h.id);
-        if (v !== true && v !== false) { ops.push({ t: "item", stage: key, id: h.id, state: "pending", reason: bodyStop === "budget" ? "not_reviewed" : "review_failed", row: h.row }); continue; }
-        if (v === true) { tally.rejected_by_filter += 1; excludedStructural.push({ id: h.id, reason: "filter_reply", row: h.row }); continue; }
+        if (v !== true && v !== false) {
+          if (!h.carried) ops.push({ t: "item", stage: key, id: h.id, state: "pending", reason: bodyStop === "budget" ? "not_reviewed" : "review_failed", row: h.row });
+          continue;
+        }
+        if (v === true) {
+          tally.rejected_by_filter += 1;
+          if (h.carried) ops.push({ t: "resolve", stage: key, id: h.id, state: "excluded", reason: "filter_reply" });
+          else excludedStructural.push({ id: h.id, reason: "filter_reply", row: h.row });
+          continue;
+        }
       }
       fresh.push(h.row);
     }
@@ -498,7 +531,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
 
   // pass 2: RELEVANCE. Only items that are about what the customer asked are saved (so only they are delivered and charged).
   type Candidate = { id: string; row: Row; carried: boolean };
-  const candidates: Candidate[] = [...carry.filter((c) => !fresh.some((f) => String(f.id) === c.id)).map((c) => ({ id: c.id, row: c.row, carried: true })), ...fresh.map((row) => ({ id: String(row.id), row, carried: false }))];
+  const candidates: Candidate[] = [...carryOpen.filter((c) => !fresh.some((f) => String(f.id) === c.id)).map((c) => ({ id: c.id, row: c.row, carried: true })), ...fresh.map((row) => ({ id: String(row.id), row, carried: carriedIds.has(String(row.id)) }))];
   const outcome = new Map<string, { state: "accepted" | "excluded" | "pending"; by?: "rule" | "model"; basis?: RuleBasis; reason?: RelevanceReason }>();
   // DT-20261213-reviews-few P0-2: WRITTEN ITEMS ONLY is its own mode (stage.text_required, set by code), for a child or a top-level stage, with or without a topic check.
   // It runs BEFORE the topic check and before a planning-accepted id can skip the check: a row with no written body is left out as no_text, never delivered, never charged.
