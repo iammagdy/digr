@@ -13,7 +13,7 @@ import { entityDoubt, type DoubtInput } from "../../../src/lib/agentMission/enti
 import { namedSourceOf, SOURCE_KEY } from "../../../src/lib/agentMission/namedSources";
 import { looksLikeDateColumn, parseMoment } from "../../../src/lib/agentMission/dateCells";
 import { APPROX_DATES_KEY, DATE_UNREAD_KEY, approxColumnsOf, approxDayOf, approxDayOfMs, derivedRelativeDay, parseRelativeAge } from "../../../src/lib/agentMission/relativeDates";
-import { CHILD_RAW_FILTER_KINDS, filterVerdict, governmentUnclear, isEnabled } from "../../../src/lib/agentMission/filters";
+import { CHILD_RAW_FILTER_KINDS, bodyQuestions, filterVerdict, governmentUnclear, isEnabled, type BodyQuestion } from "../../../src/lib/agentMission/filters";
 import { RAW_CHILD_ENFORCED_KINDS, RAW_ROOT_ENFORCED_KINDS } from "../../../src/lib/agentMission/enforcement";
 import { MARK_FILTER_KINDS, MARKS_KEY, markExclusion, markVerdict, marksExclusion } from "../../../src/lib/agentMission/rawMarks";
 import type { MissionEventInput } from "../types";
@@ -137,6 +137,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   }
   const parentIds = stage.parent_key !== null ? new Set(items.acceptedIds(stage.parent_key)) : null;
   const tally = { saved_now: 0, duplicates_ignored: 0, duplicate_texts: 0, rejected_missing_id: 0, rejected_unknown_parent: 0, rejected_over_limit: 0, rejected_not_object: 0, rejected_no_verified_contact: 0, rejected_not_a_person: 0, rejected_not_at_company: 0, rejected_by_filter: 0, contact_values_left_empty: 0 };
+  const held: Array<{ id: string; row: Row; questions: BodyQuestion[]; text: string }> = [];
   const enabledFilters = (stage.filters ?? []).filter(isEnabled).filter((f) => !(isChild && CHILD_RAW_FILTER_KINDS.includes(f.kind)));
   const now = options.now ?? Date.now();
   const placeFilter = enabledFilters.find((f) => f.kind === "place" && f.places && f.places.length > 0);
@@ -436,7 +437,40 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     // A PERSON ROW MUST BE A PERSON (people.ts): a row of a people stage with no person's name, or whose address is a role or generic mailbox (info@, customer_care@, webmaster@), is a COMPANY e-mail. It is kept with its reason and its address (the company's sheet
     // shows it), and it is not a decision maker, not counted and not charged.
     if (peopleStage && !personVerdict(raw, stage.columns).person) { tally.rejected_not_a_person += 1; excludedStructural.push({ id, reason: "not_a_person", row }); continue; }
-    fresh.push(row);
+    const bodyCtx = { textKey: textKeyOf(stage, Object.keys(raw)), now, cairoDays: true as const, ...(quota?.defaultSource ? { listing: true } : {}) };
+    const questions = isChild ? [] : bodyQuestions(enabledFilters, raw, bodyCtx);
+    if (questions.length === 0 || !reviewer?.judgeBody) fresh.push(row);
+    else held.push({ id, row, questions, text: bodyCtx.textKey ? String(raw[bodyCtx.textKey] ?? "") : "" });
+  }
+  const askHeld = held.slice(0, room);
+  const pastRoom = held.slice(room);
+  for (const h of pastRoom) { tally.rejected_over_limit += 1; excludedStructural.push({ id: h.id, reason: "target_reached", row: h.row }); }
+  if (askHeld.length > 0 && reviewer?.judgeBody) {
+    const judgeBody = reviewer.judgeBody.bind(reviewer);
+    const langOf = (lang: "ar" | "en") => askHeld.filter((h) => h.questions.some((q) => q.kind === "language" && q.lang === lang)).map((h) => ({ id: h.id, text: h.text }));
+    const langMaps = new Map<"ar" | "en", Map<string, boolean>>();
+    for (const lang of ["ar", "en"] as const) {
+      const rows = langOf(lang);
+      if (rows.length > 0) langMaps.set(lang, await judgeBody({ kind: "language", lang, rows }));
+    }
+    const replyRows = askHeld.filter((h) => h.questions.some((q) => q.kind === "reply")).map((h) => ({ id: h.id, text: h.text }));
+    const replyMap = replyRows.length > 0 ? await judgeBody({ kind: "reply", rows: replyRows }) : new Map<string, boolean>();
+    const bodyStop = (await reviewer.state()).stop;
+    for (const h of askHeld) {
+      const langQ = h.questions.find((q) => q.kind === "language");
+      if (langQ && langQ.kind === "language") {
+        const v = langMaps.get(langQ.lang)?.get(h.id);
+        const languageYes = v === true;
+        if (!languageYes && v !== false) { ops.push({ t: "item", stage: key, id: h.id, state: "pending", reason: bodyStop === "budget" ? "not_reviewed" : "review_failed", row: h.row }); continue; }
+        if (!languageYes) { tally.rejected_by_filter += 1; excludedStructural.push({ id: h.id, reason: "filter_language", row: h.row }); continue; }
+      }
+      if (h.questions.some((q) => q.kind === "reply")) {
+        const v = replyMap.get(h.id);
+        if (v !== true && v !== false) { ops.push({ t: "item", stage: key, id: h.id, state: "pending", reason: bodyStop === "budget" ? "not_reviewed" : "review_failed", row: h.row }); continue; }
+        if (v === true) { tally.rejected_by_filter += 1; excludedStructural.push({ id: h.id, reason: "filter_reply", row: h.row }); continue; }
+      }
+      fresh.push(h.row);
+    }
   }
   for (const e of excludedStructural) ops.push({ t: "item", stage: key, id: e.id, state: "excluded", reason: e.reason, row: e.row });
 

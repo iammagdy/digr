@@ -6,7 +6,7 @@ import { governmentVerdict, excludesGovernment, EXCLUDES_GOVERNMENT } from "./go
 import { isPlaceEvidenceKey, placeEntry, placeKeysOfValues, placeLabelsAr, placeVerdict } from "./places";
 import { matchesAnyNamedSource } from "./namedSources";
 import { normalizeText } from "./relevance";
-import { parseRelativeAge, rangeOverlaps } from "./relativeDates";
+import { parseRelativeAge, rangeMostlyInside } from "./relativeDates";
 import { coerceItemNoun, countAr, itemNounOf, GENERIC_ITEM_NOUN } from "./itemNoun";
 import { checkCustomerText } from "./text";
 
@@ -143,12 +143,15 @@ const ARABIC_LETTER = /[؀-ۿݐ-ݿ]/g;
 const LATIN_LETTER = /[A-Za-z]/g;
 const stripNoise = (s: string): string => s.replace(/https?:\/\/\S+|www\.\S+/gi, " ").replace(/[@#]\S+/g, " ");
 
+/** The Arabic and Latin letters of a text (links, mentions and hashtags are not words). */
+export function scriptLetters(text: string): { arabic: number; latin: number } {
+  const t = stripNoise(text);
+  return { arabic: (t.match(ARABIC_LETTER) ?? []).length, latin: (t.match(LATIN_LETTER) ?? []).length };
+}
 /** The script of a text: the share of Arabic letters among the letters it writes (links, mentions and hashtags are not words). Null when it has too few letters to say. */
 export function arabicShare(text: string): number | null {
-  const t = stripNoise(text);
-  const ar = (t.match(ARABIC_LETTER) ?? []).length;
-  const la = (t.match(LATIN_LETTER) ?? []).length;
-  return ar + la < 3 ? null : ar / (ar + la);
+  const { arabic, latin } = scriptLetters(text);
+  return arabic + latin < 3 ? null : arabic / (arabic + latin);
 }
 
 /** Language tags that name no language: undetermined, no linguistic content, several, uncoded, and X's own «q…» tags (media only, hashtags only, cashtags only …). */
@@ -217,13 +220,15 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
       }
       case "language": {
         const fromField = f.field ? langCodeOf(mapped[f.field]) : null;
-        if (fromField) { if (fromField !== f.lang) return "filter_language"; break; }
-        if (f.require_tag === true && f.lang === "en") return "filter_language";
+        if (fromField && fromField !== f.lang) return "filter_language";
+        if (f.require_tag === true && f.lang === "en" && !fromField) return "filter_language";
         const share = arabicShare(text);
-        // D-0502 fix 1: a FULL language condition needs language evidence: no usable tag and no letters to read → not delivered as compliant
-        if (share === null && f.level === "full") return "filter_language";
-        // a text with no letters of its own (only a link, a mention, an emoji) has no language to reject
-        if (share === null) break;
+        if (share === null) { if (fromField || f.level !== "full") break; return "filter_language"; }
+        const letters = scriptLetters(text);
+        const count = letters.arabic + letters.latin;
+        if (f.lang === "en" && count >= 10 && share >= 0.9) return "filter_language";
+        if (f.lang === "ar" && fromField === "ar" && count >= 10 && share <= 0.1) break;
+        if (fromField) break;
         if (f.lang === "ar" ? share < 0.5 : share > 0.5) return "filter_language";
         break;
       }
@@ -236,7 +241,7 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
         if (!moment) {
           // A SOURCE THAT GIVES ONLY A RELATIVE TIME («قبل ٤ أيام», «4 days ago»): the item stands for a RANGE of moments, and it is accepted when that range overlaps the period (relativeDates.ts); any other value has no moment
           const age = parseRelativeAge(value, ctx.now);
-          if (!age || !rangeOverlaps(age, from, to)) return "filter_period";
+          if (!age || !rangeMostlyInside(age, from, to)) return "filter_period";
           break;
         }
         const t = moment.getTime();
@@ -284,6 +289,34 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
     }
   }
   return null;
+}
+
+export type BodyQuestion = { kind: "language"; lang: "ar" | "en" } | { kind: "reply" };
+export function bodyQuestions(filters: ReadonlyArray<StageFilter> | undefined, mapped: Record<string, unknown>, ctx: FilterContext): BodyQuestion[] {
+  const out: BodyQuestion[] = [];
+  const text = ctx.textKey ? String(mapped[ctx.textKey] ?? "") : "";
+  const letters = scriptLetters(text);
+  const count = letters.arabic + letters.latin;
+  const share = count < 3 ? null : letters.arabic / count;
+  for (const f of filters ?? []) {
+    if (!isEnabled(f)) continue;
+    if (f.kind === "language" && (f.lang === "ar" || f.lang === "en")) {
+      const tag = f.field ? langCodeOf(mapped[f.field]) : null;
+      if (tag && tag !== f.lang) continue;
+      if (f.require_tag === true && f.lang === "en" && !tag) continue;
+      if (share === null || count < 10) continue;
+      if (f.lang === "en" && share >= 0.9) continue;
+      if (f.lang === "ar" && tag === "ar" && share <= 0.1) out.push({ kind: "language", lang: "ar" });
+      if (f.lang === "en" && share <= 0.5) out.push({ kind: "language", lang: "en" });
+    }
+    if (f.kind === "exclude_replies") {
+      if (f.field && unclassified(mapped[f.field]) && f.level === "full") continue;
+      if (f.field && !unclassified(mapped[f.field])) continue;
+      if (startsWithHandle(text)) continue;
+      if (count >= 10) out.push({ kind: "reply" });
+    }
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------- finding the fields
