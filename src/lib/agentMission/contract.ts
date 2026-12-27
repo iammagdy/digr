@@ -110,6 +110,17 @@ const MIN_DEDUPE_CHARS = 12;
 /** True when a stage's items are posts or comments (judged from the noun of the stage title, the same noun the card uses). */
 export const isTextItemStage = (stage: { title_ar: string }): boolean => TEXT_ITEM_NOUNS.has(itemNounOf(stage.title_ar).key);
 
+/** True when the plan says the items are text, or the title noun already says so. The title check stays the fallback. */
+export const isTextStageOf = (stage: { title_ar: string; item_kind?: string }): boolean => stage.item_kind === "text" || isTextItemStage(stage);
+
+/** A cell the customer asked for is filled. Blank after trim, null, undefined and NaN are empty. The number 0 and the boolean false are filled. */
+export function isPresent(v: unknown): boolean {
+  if (v === null || v === undefined) return false;
+  if (typeof v === "number") return !Number.isNaN(v);
+  if (typeof v === "string") return v.trim().length > 0;
+  return true;
+}
+
 /** Words that open a post to say what KIND of post it is («عاجل», «بالفيديو», «الآن»): the same news is often posted again with another one in front. Written as the normalized text has them. */
 const LEADING_MARKERS = /^(?:(?:خبر\s+)?عاجل|الان|بالفيديو|بالصور|بالفيديو\s+والصور|شاهد|فيديو|صور|تحديث|متابعه|رسميا|حصري|حصريا|قبل\s+قليل|breaking(?:\s+news)?|urgent|update|just\s+in|rt)(?![\p{L}\p{N}])\s*/u;
 /** An emoji, a keycap digit («1️⃣»), a symbol: shown, never said. */

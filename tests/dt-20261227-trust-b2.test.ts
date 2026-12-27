@@ -80,6 +80,7 @@ const TURNS: Record<string, string[]> = {
 };
 
 interface Patch { bit: 0 | 1; field: string; value: Cell }
+interface Leak { bit: 0 | 1; sets: Record<string, Cell>; exactText?: boolean }
 interface Tmpl {
   key: string;
   title: string;
@@ -195,11 +196,109 @@ function positive(tmpl: Tmpl, which: "A" | "B"): Row {
   return { id, text: String(rec.text), ...rec };
 }
 
+/** The 29 restored rows. F is a topical yes the engine must still reject. N is a topical no. H is a topical yes a filter already rejects. */
+const LEAKS: Record<string, Leak[]> = {
+  "GB-033": [
+    { bit: 0, sets: { text: "جراب هاتف" } },
+    { bit: 0, sets: { kind: "مقال" } },
+    { bit: 1, sets: { price: "" } },
+    { bit: 1, sets: { rating: "" } },
+  ],
+  "GB-041": [
+    { bit: 1, sets: { city: "القاهرة" } },
+    { bit: 1, sets: { venue: "مطعم النهر" } },
+    { bit: 0, sets: { kind: "قائمة طعام" } },
+    { bit: 1, sets: { venue: "" } },
+  ],
+  "GB-049": [
+    { bit: 1, sets: { city: "طنطا" } },
+    { bit: 0, sets: { role: "مهندس" } },
+    { bit: 0, sets: { kind: "سيرة ذاتية" } },
+    { bit: 1, sets: { employer: "" } },
+  ],
+  "GB-068": [
+    { bit: 0, sets: { ticker: "XXXX" } },
+    { bit: 1, sets: { published_at: "2026-02-27" } },
+    { bit: 1, sets: { published_at: "2026-04-01" } },
+    { bit: 0, sets: { session: "عطلة" } },
+    { bit: 1, sets: { close: "" } },
+  ],
+  "GB-073": [
+    { bit: 0, sets: { text: "الري بمياه المطر" } },
+    { bit: 0, sets: { kind: "تدوينة" } },
+    { bit: 1, sets: { publisher: "" } },
+    { bit: 1, sets: { year: "" } },
+  ],
+  "GB-001": [
+    { bit: 0, sets: { text: "بيع الأثاث" } },
+    { bit: 1, sets: { city: "طنطا" } },
+    { bit: 1, sets: { text: "Cairo koshary", lang: "en" }, exactText: true },
+    { bit: 1, sets: { text: "" } },
+  ],
+  "GB-015": [
+    { bit: 0, sets: { community: "السفر" } },
+    { bit: 1, sets: { published_at: "2026-04-14" } },
+    { bit: 0, sets: { text: "زراعة الورد" } },
+    { bit: 1, sets: { text: "" } },
+  ],
+  "GB-052": [
+    { bit: 0, sets: { visibility: "خاص" } },
+    { bit: 1, sets: { channel: "مطبخ ثان" } },
+    { bit: 0, sets: { kind: "رسالة" } },
+    { bit: 1, sets: { text: "" } },
+  ],
+  "GB-054": [
+    { bit: 0, sets: { text: "تحديث الشاشة" } },
+    { bit: 0, sets: { kind: "إعلان" } },
+    { bit: 0, sets: { platform: "منتدى آخر" } },
+    { bit: 1, sets: { text: "" } },
+  ],
+  "GB-057": [
+    { bit: 0, sets: { visibility: "خاص" } },
+    { bit: 0, sets: { kind: "حزمة" } },
+    { bit: 0, sets: { text: "محرر صور" } },
+    { bit: 1, sets: { stars: "" } },
+    { bit: 1, sets: { text: "" } },
+  ],
+  "GB-058": [
+    { bit: 0, sets: { state: "مغلق" } },
+    { bit: 0, sets: { kind: "إجابة" } },
+    { bit: 0, sets: { text: "تصميم الخطوط" } },
+    { bit: 1, sets: { text: "" } },
+  ],
+  "GB-059": [
+    { bit: 0, sets: { package: "عارض الصور", text: "عرض صورة" } },
+    { bit: 0, sets: { kind: "مستودع" } },
+    { bit: 1, sets: { version: "" } },
+  ],
+  "GB-055": [
+    { bit: 1, sets: { city: "القاهرة" } },
+    { bit: 0, sets: { role: "مهندس" } },
+    { bit: 1, sets: { employer: "" } },
+  ],
+  "GB-055-P": [
+    { bit: 1, sets: { city: "القاهرة" } },
+    { bit: 0, sets: { platform: "إنديد" } },
+    { bit: 0, sets: { role: "مهندس" } },
+    { bit: 1, sets: { employer: "" } },
+  ],
+};
+
 function negative(tmpl: Tmpl, patch: Patch, index: number): Row {
   const rec: Record<string, Cell> = { ...tmpl.base, extra: "تفصيل متاح" };
   rec[patch.field] = patch.value;
   rec.text = `${rec.text}${SUFFIX[index + 2]}`;
   const id = NEG_IDS[index];
+  return { id, text: String(rec.text), ...rec };
+}
+
+function leaked(tmpl: Tmpl, leak: Leak, index: number): Row {
+  const rec: Record<string, Cell> = { ...tmpl.base, extra: "تفصيل متاح", ...leak.sets };
+  if (leak.sets.text === "") rec.text = "";
+  else if (leak.exactText === true) rec.text = String(leak.sets.text);
+  else rec.text = `${rec.text}${SUFFIX[index + 2]}`;
+  const id = NEG_IDS[index];
+  if (!id) throw new Error(`no negative id for ${tmpl.key} ${index}`);
   return { id, text: String(rec.text), ...rec };
 }
 
@@ -212,18 +311,19 @@ function earlierOf(key: string): string[] {
   return key === "GB-055" || key === "GB-055-P" ? [...TURNS["GB-049"]] : [];
 }
 
-function worldOf(tmpl: Tmpl, columns: World["columns"], rows: Row[], transcript: Map<string, 0 | 1>, planningSample?: Row): World {
+function worldOf(tmpl: Tmpl, columns: World["columns"], rows: Row[], transcript: Map<string, 0 | 1>, planningSample?: Row, itemKind?: "text"): World {
   return {
     key: tmpl.key, title: tmpl.title, turns: turnsOf(tmpl.key), earlier: earlierOf(tmpl.key), cap: tmpl.cap, child: tmpl.child,
     filters: tmpl.filters, columns, rows, transcript, ...(planningSample ? { planningSample } : {}),
+    ...(itemKind === "text" ? { item_kind: "text" as const } : {}),
   };
 }
 
-function finish(tmpl: Tmpl, scenario: string, columns: World["columns"], dispatch: Row[], expected: Row[], transcript: Map<string, 0 | 1>, nos: string[], flags: { zeroBatch?: Built["zeroBatch"]; overflow?: boolean; changed?: boolean; planningSample?: Row }): Built {
+function finish(tmpl: Tmpl, scenario: string, columns: World["columns"], dispatch: Row[], expected: Row[], transcript: Map<string, 0 | 1>, nos: string[], flags: { zeroBatch?: Built["zeroBatch"]; overflow?: boolean; changed?: boolean; planningSample?: Row; itemKind?: "text" }): Built {
   if (tmpl.child) putBit(transcript, VENUE_SIG, 1);
   const yes = tmpl.child ? [VENUE_SIG] : expected.map((row) => signature(columns, row));
   return {
-    key: tmpl.key, scenario, world: worldOf(tmpl, columns, dispatch, transcript, flags.planningSample),
+    key: tmpl.key, scenario, world: worldOf(tmpl, columns, dispatch, transcript, flags.planningSample, flags.itemKind),
     expected: expected.map((row) => ({ ...row })), dispatch: dispatch.map((row) => ({ ...row })),
     yes, nos, zeroBatch: flags.zeroBatch ?? null, overflow: flags.overflow === true, changed: flags.changed === true,
   };
@@ -245,6 +345,17 @@ function buildCases(): Built[] {
     const { A, B, transcript } = withPositives(tmpl, columns);
     out.push(finish(tmpl, "all", columns, [A, B], [A, B], new Map(transcript), [], {}));
     out.push(finish(tmpl, "duplicates", columns, [A, { ...A }, B, { ...B }], [A, B], new Map(transcript), [], {}));
+    const leaks = LEAKS[tmpl.key];
+    if (leaks) {
+      const X = leaks.map((leak, index) => leaked(tmpl, leak, index));
+      const mixedMap = new Map(transcript);
+      X.forEach((row, index) => putBit(mixedMap, signature(columns, row), leaks[index].bit));
+      const nos = leaks.map((leak, index) => (leak.bit === 0 ? signature(columns, X[index]) : null)).filter((sig): sig is string => sig !== null);
+      out.push(finish(tmpl, "mixed", columns, [X[0], B, ...X.slice(1), A], [B, A], mixedMap, nos, {}));
+      const zeroMap = new Map(transcript);
+      X.forEach((row, index) => putBit(zeroMap, signature(columns, row), leaks[index].bit));
+      out.push(finish(tmpl, "zero", columns, [...X], [], zeroMap, nos, {}));
+    }
     if (tmpl.key === "GB-017") {
       const X = tmpl.patches.map((patch, index) => negative(tmpl, patch, index));
       const mixedMap = new Map(transcript);
@@ -275,6 +386,12 @@ function buildCases(): Built[] {
       const urlMap = new Map<string, 0 | 1>();
       putBit(urlMap, signature(urlColumns, left), bitForPositive("A"));
       out.push(finish({ ...tmpl, url: true }, "canonical control", urlColumns, [left, right], [left], urlMap, [], {}));
+      const sameLeft: Row = { ...A, origin_ref: "thread7", url: "https://example.invalid/t/7?s=1" };
+      const sameRight: Row = { ...A, id: "r88", origin_ref: "thread7", url: "https://example.invalid/t/7?s=2" };
+      const sameMap = new Map<string, 0 | 1>();
+      putBit(sameMap, signature(urlColumns, sameLeft), bitForPositive("A"));
+      // D-0865: A and r88 name no author. Raw text dedupe cannot merge them. The case stays at today's two units.
+      out.push(finish({ ...tmpl, url: true }, "same source", urlColumns, [sameLeft, sameRight], [sameLeft, sameRight], sameMap, [], { itemKind: "text" }));
     }
     if (tmpl.key === "GB-055" || tmpl.key === "GB-055-P") {
       const X = tmpl.patches.map((patch, index) => negative(tmpl, patch, index));
@@ -297,28 +414,28 @@ function buildCases(): Built[] {
 const CASES = buildCases();
 
 const NAMES = [
-  "GB-033 all", "GB-033 duplicates",
-  "GB-041 all", "GB-041 duplicates",
+  "GB-033 all", "GB-033 duplicates", "GB-033 mixed", "GB-033 zero",
+  "GB-041 all", "GB-041 duplicates", "GB-041 mixed", "GB-041 zero",
   "GB-017 all", "GB-017 duplicates", "GB-017 mixed", "GB-017 zero",
-  "GB-049 all", "GB-049 duplicates",
-  "GB-068 all", "GB-068 duplicates",
-  "GB-073 all", "GB-073 duplicates", "GB-073 changed content",
-  "GB-001 all", "GB-001 duplicates",
-  "GB-015 all", "GB-015 duplicates", "GB-015 canonical control",
-  "GB-052 all", "GB-052 duplicates",
-  "GB-054 all", "GB-054 duplicates",
-  "GB-057 all", "GB-057 duplicates",
-  "GB-058 all", "GB-058 duplicates",
-  "GB-059 all", "GB-059 duplicates",
-  "GB-055 all", "GB-055 duplicates", "GB-055 revised cap",
-  "GB-055-P all", "GB-055-P duplicates", "GB-055-P revised cap",
+  "GB-049 all", "GB-049 duplicates", "GB-049 mixed", "GB-049 zero",
+  "GB-068 all", "GB-068 duplicates", "GB-068 mixed", "GB-068 zero",
+  "GB-073 all", "GB-073 duplicates", "GB-073 mixed", "GB-073 zero", "GB-073 changed content",
+  "GB-001 all", "GB-001 duplicates", "GB-001 mixed", "GB-001 zero",
+  "GB-015 all", "GB-015 duplicates", "GB-015 mixed", "GB-015 zero", "GB-015 canonical control", "GB-015 same source",
+  "GB-052 all", "GB-052 duplicates", "GB-052 mixed", "GB-052 zero",
+  "GB-054 all", "GB-054 duplicates", "GB-054 mixed", "GB-054 zero",
+  "GB-057 all", "GB-057 duplicates", "GB-057 mixed", "GB-057 zero",
+  "GB-058 all", "GB-058 duplicates", "GB-058 mixed", "GB-058 zero",
+  "GB-059 all", "GB-059 duplicates", "GB-059 mixed", "GB-059 zero",
+  "GB-055 all", "GB-055 duplicates", "GB-055 mixed", "GB-055 zero", "GB-055 revised cap",
+  "GB-055-P all", "GB-055-P duplicates", "GB-055-P mixed", "GB-055-P zero", "GB-055-P revised cap",
 ];
 
 beforeAll(() => {
   const got = CASES.map((item) => `${item.key} ${item.scenario}`);
   const missing = NAMES.filter((name) => !got.includes(name));
   const extra = got.filter((name) => !NAMES.includes(name));
-  if (got.length !== 36 || new Set(got).size !== 36 || missing.length > 0 || extra.length > 0) {
+  if (got.length !== 65 || new Set(got).size !== 65 || missing.length > 0 || extra.length > 0) {
     throw new Error(`case names drifted missing=${missing.join("|")} extra=${extra.join("|")}`);
   }
   const headphones = TEMPLATES.find((tmpl) => tmpl.key === "GB-033");
@@ -426,21 +543,23 @@ async function runCase(item: Built): Promise<void> {
   }
 
   expect(ran.batches.length).toBeGreaterThan(0);
-  const prompt = ran.batches[0].user;
   const marker = "The customer's own messages of THIS request (authoritative; a later one corrects an earlier one):";
-  const at = prompt.indexOf(marker);
-  expect(at).toBeGreaterThanOrEqual(0);
-  const above = prompt.slice(0, at);
-  const below = prompt.slice(at);
-  let cursor = 0;
-  for (const turn of item.world.turns) {
-    const needle = `- «${turn}»`;
-    const found = below.indexOf(needle, cursor);
-    expect(found, turn).toBeGreaterThanOrEqual(0);
-    cursor = found + needle.length;
-  }
-  for (const turn of item.world.earlier) {
-    expect(above).toContain(`- «${turn}»`);
+  for (const batch of ran.batches) {
+    const at = batch.user.indexOf(marker);
+    expect(at, "current-request marker").toBeGreaterThanOrEqual(0);
+    const above = batch.user.slice(0, at);
+    const below = batch.user.slice(at);
+    let cursor = 0;
+    for (const turn of item.world.turns) {
+      const needle = `- «${turn}»`;
+      const found = below.indexOf(needle, cursor);
+      expect(found, turn).toBeGreaterThanOrEqual(0);
+      cursor = found + needle.length;
+    }
+    for (const turn of item.world.earlier) {
+      expect(above).toContain(`- «${turn}»`);
+      expect(below).not.toContain(`- «${turn}»`);
+    }
   }
 
   const itemCounts = ran.snap.counts("items");
@@ -459,10 +578,11 @@ async function runCase(item: Built): Promise<void> {
   }
 
   const resultEvents = ran.store.events.filter((event) => event.kind === "result" && event.counts !== undefined && Object.prototype.hasOwnProperty.call(event.counts, "delivered"));
-  expect(resultEvents.length).toBeGreaterThan(0);
-  const resultEvent = resultEvents[resultEvents.length - 1];
-  expect(ran.notices.length).toBeGreaterThan(0);
-  const terminal = ran.notices[ran.notices.length - 1];
+  expect(resultEvents).toHaveLength(1);
+  const resultEvent = resultEvents[0];
+  const terminalNotices = ran.notices.filter((notice) => Object.prototype.hasOwnProperty.call(notice.facts, "delivered"));
+  expect(terminalNotices).toHaveLength(1);
+  const terminal = terminalNotices[0];
   const observedReceipt = receiptForCheck(ran.receipt);
   expect.soft(ran.mission.delivered_units).toBe(N);
   expect.soft(ran.job.delivered_units).toBe(N);
@@ -476,6 +596,7 @@ async function runCase(item: Built): Promise<void> {
 
   let decoded: Decoded[] = [];
   let csvText = "";
+  const missionResultFiles = await ran.store.listFiles(ran.MISSION, "result");
   if (N === 0) {
     expect(ran.mission).toMatchObject({ status: "unserved", files: null, charged_points: 0 });
     expect(terminal.kind).toBe("unserved");
@@ -483,6 +604,9 @@ async function runCase(item: Built): Promise<void> {
     expect(ran.receipt.xlsx_path).toBeNull();
     expect(ran.receipt.csv_path).toBeNull();
     expect(ran.store.published.filter((row) => row.jobId === ran.JOB)).toEqual([]);
+    expect(missionResultFiles).toEqual([]);
+    const stray = [...ran.store.files.keys()].filter((key) => key.startsWith(`${ran.MISSION}/result/`) || key.startsWith("results/"));
+    expect(stray).toEqual([]);
     expect(ran.mission.summary_ar ?? "").toContain("لم يبقَ منه ما يطابق طلبك");
     expect(ran.mission.summary_ar ?? "").toContain("لم يُخصم منك شيء");
   } else {

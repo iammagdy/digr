@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { CONTACT_STATUS_UNVERIFIED_AR, SOURCE_PROFILE_KEY, statusKeyOf } from "../../../src/lib/agentMission/contactFinders";
 import { TOPIC_RELATION_KEY, topicRelationAr } from "../../../src/lib/agentMission/foundation/topicChoice";
-import { classifyRowDetailed, type RelevanceReason, type RuleBasis } from "../../../src/lib/agentMission/relevance";
+import { classifyRowDetailed, normalizeText, type RelevanceReason, type RuleBasis } from "../../../src/lib/agentMission/relevance";
 import { CONTACT_KINDS, isContactSource, verifyContactValue } from "../../../src/lib/agentMission/contacts";
 import { contactShape, phoneShape } from "../../../src/lib/agentMission/contactShape";
 import { isNamedPerson, isPeopleStage, personVerdict } from "../../../src/lib/agentMission/people";
 import type { PricedPlan } from "../../../src/lib/agentMission/plan";
-import { authorKeyOf, canonicalUrlKey, DEDUPE_AUTHOR_KEY, dedupeScope, deriveItemId, isTextItemStage, textDedupeKey, textKeyOf, titleDedupeKey, ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
+import { authorKeyOf, canonicalUrlKey, DEDUPE_AUTHOR_KEY, dedupeScope, deriveItemId, isPresent, isTextStageOf, textDedupeKey, textKeyOf, titleDedupeKey, ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
 import { placeCellsAr, placeKeyKind, personPlaceVerdict } from "../../../src/lib/agentMission/places";
 import { nameKeysOf, withCleanName, withRealName, withTidyNames } from "../../../src/lib/agentMission/companyNames";
 import { entityDoubt, type DoubtInput } from "../../../src/lib/agentMission/entityDoubts";
@@ -119,6 +119,9 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   const before = items.counts(key);
   const room = Math.max(0, stage.planned_rows - before.accepted);
   const columnKeys = stage.columns.map((c) => c.key);
+  // A2a: a column the customer asked for. A contact, a status, a type or a computed column is never this check.
+  const requiredKeys = stage.columns.filter((c) => c.required === true && !c.kind && !c.computed && !c.status_of && !c.type_of).map((c) => c.key);
+  const blankRequired = (cells: Record<string, unknown>): boolean => requiredKeys.some((k) => !isPresent(cells[k]));
   const contactColumns = stage.columns.filter((c) => c.kind !== undefined && CONTACT_KINDS.includes(c.kind));
   const contactStage = isContactSource(stage.endpoint_id);
   const peopleStage = isPeopleStage(stage);
@@ -148,7 +151,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   const parentPlace = parentStage?.filters?.find((f) => f.kind === "place" && isEnabled(f) && (f.places?.length ?? 0) > 0)?.places ?? null;
   const personPlaceFields = stage.columns.filter((c) => placeKeyKind(c.key) !== null).map((c) => c.key);
   // THE SAME TEXT TWICE (a post or a comment): the first is kept, the rest are counted as duplicates. A text of a child stage is unique among the items of its own parent.
-  const dedupeText = isTextItemStage(stage) && !isChild;
+  const dedupeText = isTextStageOf(stage) && !isChild;
   const seenTexts = new Map<string, Array<string | null>>();
   const noteText = (scoped: string, author: string | null): void => { const list = seenTexts.get(scoped); if (list) list.push(author); else seenTexts.set(scoped, [author]); };
   if (dedupeText) {
@@ -348,6 +351,23 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     // DT-20261220-np17 part (a): A PERSON OF A COMPANY ASKED FOR IN A PLACE INHERITS THAT ASK — in its COUNTRIES only, read on the person's OWN place columns. The people stage's own place filter is stripped from `enabledFilters` (CHILD_RAW_FILTER_KINDS stays as it is), so without this a
     // source that placed a person in another country («Tehran, Tehran, Iran») put that person under an Egypt company list. Only `other_place` is a rejection; no evidence is not. The reason is `filter_place`, already one of OUR_FILTER_REASONS (finalize.ts), so the customer note exists.
     if (parentPlace && personPlaceFields.length > 0 && personPlaceVerdict(parentPlace, raw, personPlaceFields) === "other_place") { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: "filter_place", row }); continue; }
+    // A2a F5: a blank cell the customer asked for is not delivered and not charged. On the mapped item, before a later filter or a topical yes can keep it.
+    if (blankRequired(raw)) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: "missing_core", row }); continue; }
+    // A2a: a child cell that names a different parent value is unknown_parent. A blank child cell is missing_core above. A missing parent stays on the earlier path, which stores nothing.
+    if (isChild && parentId !== null && stage.parent_key) {
+      const parentRow = items.stage(stage.parent_key).items.get(parentId)?.row ?? null;
+      let unbound = false;
+      if (parentRow) {
+        for (const c of stage.columns) {
+          if (!c.parent_field) continue;
+          const childVal = row[c.key];
+          const parentVal = parentRow[c.parent_field];
+          if (!isPresent(childVal) || !isPresent(parentVal)) continue;
+          if (normalizeText(String(childVal)) !== normalizeText(String(parentVal))) { unbound = true; break; }
+        }
+      }
+      if (unbound) { tally.rejected_unknown_parent += 1; excludedStructural.push({ id, reason: "unknown_parent", row }); continue; }
+    }
     // WHAT THE CARD PROMISES, checked here on the mapped item (replies, language, period, account, place): an item a filter rejects is neither delivered nor charged, and is kept with its reason
     if (!rawMode && enabledFilters.length > 0) {
       // THE DAYS OF A PERIOD ARE CAIRO DAYS here too (live finding B: the old reading, UTC days, accepted a tweet of 2026-11-01 00:14 Cairo into an October file and refused the first three hours of 1 October)
@@ -437,6 +457,8 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     // A PERSON ROW MUST BE A PERSON (people.ts): a row of a people stage with no person's name, or whose address is a role or generic mailbox (info@, customer_care@, webmaster@), is a COMPANY e-mail. It is kept with its reason and its address (the company's sheet
     // shows it), and it is not a decision maker, not counted and not charged.
     if (peopleStage && !personVerdict(raw, stage.columns).person) { tally.rejected_not_a_person += 1; excludedStructural.push({ id, reason: "not_a_person", row }); continue; }
+    // A2a F5 (b): a required cell blanked later in this pass (an unreadable relative date) is the same exclusion, before the row is held, asked or kept.
+    if (blankRequired(row)) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: "missing_core", row }); continue; }
     const bodyCtx = { textKey: textKeyOf(stage, Object.keys(raw)), now, cairoDays: true as const, ...(quota?.defaultSource ? { listing: true } : {}) };
     const questions = isChild ? [] : bodyQuestions(enabledFilters, raw, bodyCtx);
     if (questions.length === 0 || !reviewer?.judgeBody) fresh.push(row);

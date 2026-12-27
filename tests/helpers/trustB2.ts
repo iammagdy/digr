@@ -25,6 +25,8 @@ export interface World {
   rows: Row[];
   transcript: ReadonlyMap<string, 0 | 1>;
   planningSample?: Row;
+  /** Set only for the GB-015 same-source world. Every other world leaves the title noun to decide. */
+  item_kind?: "text";
 }
 
 export interface ReviewBatch {
@@ -59,6 +61,9 @@ function stageOf(input: {
   child: boolean;
   sample: Row[];
   acceptedIds?: string[];
+  itemKind?: "text";
+  decorate?: boolean;
+  worldKey?: string;
 }): PricedStage {
   const factKeys = factKeysOf(input.columns);
   const relevance: NonNullable<PricedStage["relevance"]> & { accepted_ids?: string[] } = {
@@ -87,7 +92,15 @@ function stageOf(input: {
     parent_key: input.parent,
     ...(input.child ? { per_parent_rows: input.cap } : {}),
     deliver: input.deliver,
-    columns: input.columns,
+    ...(input.itemKind === "text" ? { item_kind: "text" as const } : {}),
+    columns: input.decorate === true
+      ? input.columns.map((c) => ({
+          ...c,
+          ...(c.key === "extra" || c.key === "shipping" ? {} : { required: true as const }),
+          ...(input.worldKey === "GB-041" && c.key === "venue" ? { parent_field: "text" } : {}),
+          ...(input.worldKey === "GB-041" && c.key === "city" ? { parent_field: "city" } : {}),
+        }))
+      : input.columns,
     sample_rows: input.sample.map((r) => ({ ...r })),
     measured_by: [],
     measured_from_calls: [],
@@ -115,6 +128,9 @@ function planOf(w: World): PricedPlan {
     child: w.child,
     sample,
     acceptedIds,
+    itemKind: w.item_kind,
+    decorate: true,
+    worldKey: w.key,
   });
   const stages: PricedStage[] = [];
   if (w.child) {
