@@ -707,4 +707,40 @@ describe("A2d-2 parent binds", () => {
     );
     expect(map?.extra.map((e) => e.key)).toEqual(["x_venue_name", "x_venue_city"]);
   });
+
+  // CHANGED (LEFTOVERS-1, D-0924): CR G2-973 P1-1. The first extra repeats the title path, so it cannot claim the key: the second extra (a different path) keeps the column.
+  it("CR case: an extra whose path repeats the title path does not claim the key, so the next extra keeps the column", () => {
+    const map = planner.checkFieldMap(
+      { fields: { id: ["id"], title: ["label"] }, extra: [
+        { key: "venue", title_ar: "المكان", path: ["label"] },
+        { key: "x_venue", title_ar: "المكان", path: ["city"] },
+      ] },
+      [{ id: "1", label: "first", city: "second" }],
+    );
+    expect(map?.fields.title).toEqual(["label"]);
+    expect(map?.extra.map((e) => e.key)).toEqual(["x_venue"]);
+    expect(map?.extra.map((e) => e.path)).toEqual([["city"]]);
+  });
+
+  // CHANGED (LEFTOVERS-1, D-0924): CR G2-973 P2-1. Two distinct stems with no title collision stay two columns.
+  it("P2-1 pin: two extras with distinct stems and no title collision stay two columns", () => {
+    const map = planner.checkFieldMap(
+      { fields: { id: ["id"] }, extra: [
+        { key: "a", title_ar: "حقل", path: ["label"] },
+        { key: "x_x_a", title_ar: "حقل", path: ["city"] },
+      ] },
+      [{ id: "1", label: "first", city: "second" }],
+    );
+    expect(map?.extra.map((e) => e.key)).toEqual(["x_a", "x_x_a"]);
+  });
+
+  // CHANGED (LEFTOVERS-1, D-0924): CR G2-973. A counter yields to an extra reading the same path (unchanged from main).
+  it("counter priority unchanged: a standard counter and an extra on the same path keep the extra and drop the counter", () => {
+    const map = planner.checkFieldMap(
+      { fields: { id: ["id"], likes: ["score"] }, extra: [{ key: "rating", title_ar: "التقييم", path: ["score"] }] },
+      [{ id: "1", score: 5 }],
+    );
+    expect(map?.fields.likes).toBeUndefined();
+    expect(map?.extra.map((e) => e.key)).toEqual(["x_rating"]);
+  });
 });

@@ -851,7 +851,11 @@ export function checkFieldMap(answer: unknown, items: ReadonlyArray<Record<strin
     if (!isObj(e)) continue;
     const key = extraKeyStem(str(e.key));
     const p = pathOf(e.path);
-    if (!key || !p || !reads(p) || fields[key] || key === "id" || key === "parent_id" || extra.some((x) => x.key === `x_${key}`)) continue;
+    if (!key || !p || !reads(p) || fields[key] || key === "id" || key === "parent_id") continue;
+    // an extra claims its key only if it would survive the twin rules: a path a chosen standard field already reads (a counter yields to the extra) or a path an earlier kept extra reads is not a claim (LEFTOVERS-1, D-0924, CR G2-973 P1-1)
+    if (Object.entries(fields).some(([k, q]) => k !== "id" && !COUNTER_FIELDS.has(k) && samePath(q, p))) continue;
+    if (extra.some((x) => samePath(x.path, p))) continue;
+    if (extra.some((x) => x.key === `x_${key}`)) continue;
     extra.push({ key: `x_${key}`, title_ar: str(e.title_ar) || key, path: p });
   }
   return withoutTwinPaths({ fields, linkTemplate, extra });

@@ -1,6 +1,6 @@
 /**
- * THE RAW-DELIVERY CONTRACT, AS CONSTANTS (docs/REDESIGN.md section 5; owner decisions D5 and D6). In raw mode a delivery is what the source gave, with the smallest possible set of removals; every content rule (language, period, reply,
- * repost, topic, place, account) becomes a MARK column on the row instead of a removal. No runtime code reads these constants to remove anything: they are the single written list the tests hold the code to.
+ * THE RAW-DELIVERY CONTRACT, AS CONSTANTS (docs/REDESIGN.md section 5; owner decisions D5 and D6). In raw mode a delivery is what the source gave, with the smallest possible set of removals; every content rule becomes a MARK column on the row instead of a removal, and the customer's own conditions are the exception: the reply, repost, language and period conditions are filters (D-0485 item 4), and so is the customer's own PLACE condition, which the raw root enforces (agent/src/items/ingest.ts:411-413): a row of another place leaves the file with its reason, never delivered and never billed.
+ * No runtime code reads these constants to remove anything: they are the single written list the tests hold the code to.
  */
 export type RemovalReason = string;
 
@@ -12,9 +12,10 @@ export const EXISTING_REMOVAL_REASONS: ReadonlyArray<RemovalReason> = [
 ];
 
 /**
- * The only removals allowed in raw mode: the same record id twice (a duplicate is counted, never stored), an item whose parent is not saved, an item beyond the volume the customer bought (the count cap, D6) and the share of a named source
- * (stored under the reason `target_reached`).
- * Since D-0485 item 4 the customer's own reply, repost, language and period conditions are filters too, and since LEFTOVERS-1 (D-0921) so is the customer's own place condition.
+ * The only removals allowed in raw mode, the five structural ones and the customer's own: the same record id twice (a duplicate is counted, never stored, `id_duplicate`), an item whose parent is not saved (`unknown_parent`), an item whose required cell is
+ * empty (`missing_core`), an item beyond the volume the customer bought (the count cap, D6, `target_reached`) and the share of a named source (`named_source_share`, stored under the reason `target_reached`); and the customer's own conditions: the approved exclusion list
+ * (`customer_exclusion`), what an earlier mission delivered (`already_delivered`) and the five condition filters.
+ * Since D-0485 item 4 the customer's own reply, repost, language and period conditions are filters, and since LEFTOVERS-1 (D-0921) so is the customer's own place condition, which the raw root enforces (agent/src/items/ingest.ts:411-413): a row of another place leaves the file with its reason, never delivered and never billed.
  */
 export const ALLOWED_REMOVALS_RAW: ReadonlySet<RemovalReason> = new Set(["id_duplicate", "unknown_parent", "missing_core", "target_reached", "named_source_share", /** PHASE 5.3: a company in the customer's own approved exclusion list. */ "customer_exclusion", /** P0 (15 Nov 2026): an item an earlier mission of the conversation delivered, when the customer asked not to receive it again. */ "already_delivered", /** D-0485 item 4: the customer's own reply, repost, language and period conditions are filters (rawMarks.ts markExclusion): a row one of them excludes is kept out with its reason. */ "filter_reply", "filter_repost", "filter_language", "filter_period", /** LEFTOVERS-1 (D-0921): the customer's own place condition is a filter at the raw root too (agent/src/items/ingest.ts:411-413, RAW_ROOT_ENFORCED_KINDS holds "place"), so a row of another place is kept out with its reason, never delivered and never billed. */ "filter_place"]);
 

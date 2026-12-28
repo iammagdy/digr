@@ -6,7 +6,7 @@ Task: O-LEFTOVERS-1 (D-0922). Steps STEPS-LEFTOVERS1 sha256 prefix 9de39de5, ord
 
 Four leftovers of the trust-data review, of which three are code or a pin and one is a doc line.
 
-- **Item 1 (P2-c, HoCR G2-970-r2): the duplicate-extra guard never matched.** `agent/src/llmPlanner/planner.ts`, one line: the guard compared the stored extra key (`x_<stem>`) with the bare stem, so two extras that clean to the same stem both survived and both became the same column key. The guard now compares the stored form (`x_${key}`), the form the line below stores. `extraKeyStem` is untouched: no new rule, no new helper, no new regex, no word list.
+- **Item 1 (P2-c, HoCR G2-970-r2): the duplicate-extra guard never matched.** `agent/src/llmPlanner/planner.ts`: the guard compared the stored extra key (`x_<stem>`) with the bare stem, so two extras that clean to the same stem both survived and both became the same column key. The guard now compares the stored form (`x_${key}`), the form the line below stores, and an extra claims its key only if its path would survive the twin rules: a path a chosen standard field already reads (a counter yields to the extra) or a path an earlier kept extra reads is not a claim (D-0924, CR G2-973 P1-1). `extraKeyStem` and `withoutTwinPaths` are untouched: no new rule, no new helper, no new regex, no word list.
 - **Item 2 (P2-a, HoCR G2-972): `filter_place` joins the allowed raw removals.** `src/lib/agentMission/rawDelivery.ts`: the raw root enforces the place filter (`RAW_ROOT_ENFORCED_KINDS` holds `place`) and has done so since before A2b, so a row of another place leaves the file with `filter_place` while the written contract called that reason forbidden. The CTO took option (a) at the design check: `filter_place` is now an allowed raw removal (12 allowed) and the forbidden list is 16. The raw root is NOT touched. No new reason code and no new Arabic: `filter_place` is already a stored reason with its note in `finalize.ts` (never-touch file, read only).
 - **Item 3 (P2-b): the A2b push-gate count.** `docs/diger-team/tasks/DT-20261227-trust-data/A2b.md`: 391 → 386 tests, because the new A2b file holds 11 tests, not the 16 of STEPS-A2b-v3.
 - **Item 4 (CR G2-971 P2-1): SKIPPED.** PR 971 (A6b, head `3fb0a296`) is NOT merged into main (checked 2026-12-28 against `d5f55ec9`: `git log origin/main --oneline | grep -c "pull request #971"` = 0, and `3fb0a296` is not an ancestor of `origin/main`). `docs/diger-team/DT-20261121-audit-fx01a.md` is therefore untouched. This is the complete answer for that item, not a failure.
@@ -14,7 +14,7 @@ Four leftovers of the trust-data review, of which three are code or a pin and on
 
 ## Effect, stated plainly
 
-- Item 1: two model extras that clean to the same stem now make ONE column instead of two columns with the same key. The map keeps the first path. No prompt text, no card, no count, no price input changed: the model still answers the same field map.
+- Item 1: the FIRST PATH THAT SURVIVES THE TWIN RULES claims the key. Two model extras that clean to the same stem now make ONE column instead of two columns with the same key, and the first surviving path wins. Two extras with DISTINCT stems stay two columns (the P2-1 pin: `a→label` and `x_x_a→city` with no title collision keep `x_a` and `x_x_a`). No prompt text, no card, no count, no price input changed: the model still answers the same field map.
 - Item 2: the written contract now tells the truth about what the code already does. The allowed set has NO runtime reader (the grep shows the module and four test files only), so no row is delivered, held, billed or shown differently: no delivery change, no bill change, no card change.
 - Item 3: a doc line.
 - Item 4: skipped.
@@ -25,6 +25,13 @@ Four leftovers of the trust-data review, of which three are code or a pin and on
 |---|---|---|---|
 | 1 | `tests/trust-a2d2-parent-binds.test.ts` | **X5 red** (two `x_venue_name` columns), X6 green, 60 other tests green (1 failed / 60 passed) | 61 of 61 green |
 | 2 | `tests/raw-delivery-contract.test.ts` | **2 red** (the allowed-set equality and the reason-set row), the 26-reason inventory test green (2 failed / 1 passed) | 3 of 3 green |
+| 1 (fix push, D-0924) | the CR case, the P2-1 pin and the counter-priority case, next to X5/X6 | on the first head `2c23570b`: **the CR case red** (the city column lost), the other two new cases green, 63 other tests green (**1 failed / 63 passed**) | 64 of 64 green |
+
+## Fix push 1/1 (D-0924, CR G2-973 P1-1)
+
+- **P1-1, the regression this PR would add:** extras `venue→label` (the title path) then `x_venue→city`: the first claimed the key `x_venue`, `withoutTwinPaths` later dropped it as a twin of the title, and the city path was already rejected, so the city column was lost (the base keeps it). An extra now claims its key only if it would survive the twin rules: a path a chosen standard field already reads (a counter yields to the extra) or a path an earlier kept extra reads is not a claim. `withoutTwinPaths` is unchanged.
+- **P2-1:** the distinct-stem pair is pinned (`a→label` and `x_x_a→city`, no title collision, keep `x_a` and `x_x_a`), and the doc now says the FIRST PATH THAT SURVIVES THE TWIN RULES claims the key.
+- **P2-2:** the raw-delivery header now says the place condition is enforced at the raw root (not always marked at the top) and names all five structural entries (`id_duplicate`, `unknown_parent`, `missing_core`, `target_reached`, `named_source_share`); the contract test names them too. The allowed set itself did not change: 12 allowed / 16 forbidden.
 
 ## Mutants
 
@@ -32,19 +39,20 @@ Four leftovers of the trust-data review, of which three are code or a pin and on
 |---|---|---|---|
 | MU1 | the old guard back (`x.key === key`) | `tests/trust-a2d2-parent-binds.test.ts` X5 (1 failed / 60 passed) | yes |
 | MU2 | `"filter_place"` out of the allowed set again | `tests/raw-delivery-contract.test.ts` (2 failed / 1 passed) | yes |
+| MU3 | the twin-rule path claim dropped (the first head's behaviour) | `tests/trust-a2d2-parent-binds.test.ts` the CR case (D-0924) | yes |
 
 ## Push gate
 
 All under `flock /srv/diger-team/shared/heavy.lock` with `NODE_OPTIONS=--max-old-space-size=4096` and `--maxWorkers=1`:
 
-- the 11 named files of §4: **11 files, 264 tests, 0 failed** (the same 11 files on the base `d5f55ec9`: 11 files, 262 tests, 0 failed; the +2 are X5 and X6).
+- the 11 named files of §4: **11 files, 267 tests, 0 failed** (the same 11 files on the base `d5f55ec9`: 11 files, 262 tests, 0 failed; the +5 are X5, X6 and the three cases of the fix push D-0924). After the first head: 264 tests.
 - root `tsc --noEmit -p .`: exit 0.
 - `npm run agent:typecheck`: exit 0.
 - no local full vitest (GitHub CI is the proof, D-0193 (2)).
 
 ## Honest limits
 
-1. No real-model replay and no paid call. Item 1 changes only which of two same-stem extras survives; item 2 changes a written list with no runtime reader; items 3 and 4 are doc lines. The CTO and the planner agree no D-0202 run is needed.
+1. No real-model replay and no paid call. Item 1 changes only which of two same-stem extras survives: the first path that survives the twin rules claims the key. Item 2 changes a written list with no runtime reader; items 3 and 4 are doc lines. The CTO and the planner agree no D-0202 run is needed.
 2. Item 2 keeps the raw root as it is: a row of another place is removed from the raw file, not marked. That is the behaviour of the code since before A2b and the CTO's choice (a). If the raw root should MARK the place instead, the delivered count and the charge basis move, and that is money work for the Lead Architect under a new order.
 3. Item 4 is not done: the audit document still describes the old privacy rule until PR 971 (A6b) is on main.
 4. No price, price-input, hold, settlement, yield, ledger, `billableRows`, `missionPricing`, `finalize.ts` or SQL file is in this diff. `src/lib/agentMission/text.ts` is not touched.
