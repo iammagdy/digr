@@ -573,8 +573,12 @@ export interface FieldMap { fields: Record<string, string[]>; linkTemplate: { te
 
 const pathOf = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.length <= 8 && v.every((k) => typeof k === "string" || typeof k === "number") ? v.map(String) : null);
 
-/** Extra-column key stem: lowercase, anything outside a-z 0-9 and _ becomes _, at most 30 characters. Shared with the field-map ask. */
-const extraKeyStem = (raw: string): string => raw.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 30);
+/** Extra-column key stem: lowercase, anything outside a-z 0-9 and _ becomes _, one leading x_ is removed, at most 30 characters. Shared with the field-map ask. */
+const extraKeyStem = (raw: string): string => {
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+  const stripped = cleaned.startsWith("x_") ? cleaned.slice(2) : cleaned;
+  return stripped.slice(0, 30);
+};
 
 /** A column stays required only when at least this share of the sample has it filled. The text-items check uses the same share. */
 export const ASK_MIN_SHARE = 0.8;
@@ -677,6 +681,149 @@ export function withColumnAsk(columns: readonly PlanColumn[], ask: ColumnAsk): P
   });
 }
 
+export interface ParentBind { key: string; parent_field: string }
+
+/** True when every other recipe of the parent uses the same map and the same non-empty endpoint id. None other: true. A missing id does not count as equal. */
+export function parentRecipesAgree(parent: {
+  mapCode: string;
+  option: { endpoint: { id: string } };
+  second?: { mapCode: string; option: { endpoint: { id: string } } };
+  alternates?: ReadonlyArray<{ mapCode: string; option: { endpoint: { id: string } } }>;
+  webFallbacks?: ReadonlyArray<{ mapCode: string; option: { endpoint: { id: string } } }>;
+} | null | undefined): boolean {
+  if (!parent) return false;
+  const idOf = (recipe: { option?: { endpoint?: { id?: unknown } } } | undefined): string => {
+    const id = recipe?.option?.endpoint?.id;
+    return typeof id === "string" && id.trim() !== "" ? id : "";
+  };
+  const primary = idOf(parent);
+  const others = [parent.second, ...(parent.alternates ?? []), ...(parent.webFallbacks ?? [])];
+  return others.every((recipe) => {
+    if (recipe === undefined) return true;
+    const id = idOf(recipe);
+    return recipe.mapCode === parent.mapCode && primary !== "" && id !== "" && id === primary;
+  });
+}
+
+/**
+ * A2d2: pairs the model's parent_columns that name a raw or carried child field, not a built column.
+ * A bad answer is an empty result. Never throws.
+ */
+export function parentBindsOf(
+  answer: unknown,
+  ctx: {
+    items: readonly Record<string, unknown>[];
+    columnKeys: readonly string[];
+    ownIdentityPaths: readonly string[][];
+    carry: Readonly<Record<string, string[]>>;
+    parentColumnKeys: readonly string[];
+    parentCarryKeys: readonly string[];
+    parentSampleRows: readonly Record<string, unknown>[];
+    parentSingleMapping: boolean;
+  },
+): { binds: ParentBind[]; carryAdded: Record<string, string[]> } {
+  const empty = (): { binds: ParentBind[]; carryAdded: Record<string, string[]> } => ({ binds: [], carryAdded: {} });
+  try {
+    if (!ctx || !isObj(answer) || !Array.isArray(answer.parent_columns)) return empty();
+    const items = Array.isArray(ctx.items) ? ctx.items : [];
+    const columnKeys = Array.isArray(ctx.columnKeys) ? ctx.columnKeys : [];
+    const columnKeySet = new Set(columnKeys);
+    const parentColumnKeys = Array.isArray(ctx.parentColumnKeys) ? ctx.parentColumnKeys : [];
+    const parentCarryKeys = Array.isArray(ctx.parentCarryKeys) ? ctx.parentCarryKeys : [];
+    const parentSampleRows = Array.isArray(ctx.parentSampleRows) ? ctx.parentSampleRows : [];
+    const carry = isObj(ctx.carry) ? ctx.carry : {};
+    const ownIdentityPaths = Array.isArray(ctx.ownIdentityPaths) ? ctx.ownIdentityPaths : [];
+    if ((parentColumnKeys.length === 0 && parentCarryKeys.length === 0) || parentSampleRows.length === 0) return empty();
+    const parentColumnSet = new Set(parentColumnKeys);
+    const parentCarrySet = new Set(parentCarryKeys);
+    const resolvesColumn = (column: string): boolean => columnKeySet.has(column) || columnKeySet.has(`x_${extraKeyStem(column)}`);
+    const columnEntries = new Set<string>();
+    for (const entry of answer.parent_columns) {
+      if (!isObj(entry) || typeof entry.column !== "string") continue;
+      if (resolvesColumn(entry.column)) columnEntries.add(entry.column);
+    }
+    const slots = 3 - columnEntries.size;
+    if (slots <= 0) return empty();
+    const scalar = (v: unknown): boolean => (typeof v === "string" && v !== "" && v.length <= 300) || (typeof v === "number" && Number.isFinite(v));
+    const samePath = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((part, i) => part === b[i]);
+    const decimal = (part: string): boolean => /^[0-9]+$/.test(part);
+    const binds: ParentBind[] = [];
+    const carryAdded: Record<string, string[]> = {};
+    const used = new Set<string>();
+    for (const entry of answer.parent_columns) {
+      if (binds.length >= slots) break;
+      if (!isObj(entry) || typeof entry.column !== "string" || typeof entry.parent_column !== "string") continue;
+      const column = entry.column;
+      const parentColumn = entry.parent_column;
+      if (resolvesColumn(column)) continue;
+      const onColumn = parentColumnSet.has(parentColumn);
+      const onCarry = parentCarrySet.has(parentColumn);
+      if (!onColumn && !onCarry) continue;
+      const carrySide = onCarry && !onColumn;
+      if (carrySide && ctx.parentSingleMapping !== true) continue;
+      if (column === "id" || column === "link") continue;
+      let path: string[] | null = null;
+      let fromCarry = false;
+      const carried = carry[column];
+      if (Array.isArray(carried)) {
+        if (carried.length < 1 || carried.length > 3 || carried.some((part) => typeof part !== "string" || part === "")) continue;
+        path = [...carried];
+        fromCarry = true;
+      } else if (column.startsWith("[")) {
+        let parsed: unknown;
+        try { parsed = JSON.parse(column); } catch { parsed = null; }
+        if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 3 || parsed.some((part) => typeof part !== "string" || part === "")) continue;
+        path = parsed;
+      } else {
+        const parts = column.split(".");
+        if (parts.length < 1 || parts.length > 3 || parts.some((part) => part === "")) continue;
+        path = parts;
+      }
+      if (!path || path.some(decimal)) continue;
+      if (ownIdentityPaths.some((own) => Array.isArray(own) && own.every((part) => typeof part === "string") && samePath(own, path!))) continue;
+      const childPresent: unknown[] = [];
+      for (const item of items) {
+        const value = at(item, path);
+        if (scalar(value)) childPresent.push(value);
+      }
+      if (childPresent.length < 3 || items.length === 0 || childPresent.length / items.length < ASK_MIN_SHARE) continue;
+      const parentPresent: string[] = [];
+      for (const row of parentSampleRows) {
+        if (!isObj(row) || !isPresent(row[parentColumn])) continue;
+        parentPresent.push(normalizeText(String(row[parentColumn])));
+      }
+      if (parentPresent.length < 1 || new Set(parentPresent).size !== parentPresent.length) continue;
+      if (parentPresent.length < 2 && !carrySide) continue;
+      const parentSet = new Set(parentPresent);
+      let hits = 0;
+      for (const value of childPresent) if (parentSet.has(normalizeText(String(value)))) hits += 1;
+      if (hits / childPresent.length < ASK_MIN_SHARE) continue;
+      let key: string | null = null;
+      if (fromCarry) key = column;
+      else {
+        const held = Object.entries(carry).find(([, heldPath]) => Array.isArray(heldPath) && samePath(heldPath, path!))
+          ?? Object.entries(carryAdded).find(([, heldPath]) => samePath(heldPath, path));
+        if (held) key = held[0];
+        else {
+          for (let n = 1; n <= 3; n += 1) {
+            const name = `c_bind_${n}`;
+            if (name in carry || name in carryAdded || columnKeySet.has(name)) continue;
+            key = name;
+            break;
+          }
+        }
+      }
+      if (!key || used.has(key)) continue;
+      if (!(key in carry)) carryAdded[key] = path;
+      used.add(key);
+      binds.push({ key, parent_field: parentColumn });
+    }
+    return { binds, carryAdded };
+  } catch {
+    return empty();
+  }
+}
+
 /** True only when the model said the items are text and the sample's text column is filled. */
 export function textItemsOf(answer: unknown, ctx: { columns: readonly PlanColumn[]; sampleRows: readonly Record<string, unknown>[] }): boolean {
   if (!isObj(answer) || answer.text_items !== true) return false;
@@ -754,16 +901,37 @@ export function flatPathsOf(items: ReadonlyArray<Record<string, unknown>>, maxPa
   return [...seen.entries()].slice(0, maxPaths).map(([k, v]) => `[${k}] = ${v}`);
 }
 
-export function fieldMapPrompt(step: UnderstoodStep, endpoint: CatalogEndpoint, items: ReadonlyArray<Record<string, unknown>>, parentColumns?: readonly string[]): string {
+export function fieldMapPrompt(step: UnderstoodStep, endpoint: CatalogEndpoint, items: ReadonlyArray<Record<string, unknown>>, parentColumns?: readonly string[], parentIdentifiers?: ReadonlyArray<{ key: string; example: string }>): string {
   const small = items.slice(0, 2).map((it) => JSON.stringify(it)).every((s) => s.length <= 3000);
   const parents = parentColumns && parentColumns.length > 0 ? [`Parent columns: ${parentColumns.join(", ")}`] : [];
+  const identifiers = parentIdentifiers && parentIdentifiers.length > 0 ? [`Parent identifiers: ${parentIdentifiers.map((id) => `${id.key} (e.g. "${id.example}")`).join(", ")}`] : [];
   return [
     `Tool: ${endpoint.id} — ${str(endpoint.summary ?? endpoint.name).slice(0, 300)}`, `Items of this step: ${step.title_ar} (${step.capability})`,
     ...(step.fields_wanted && step.fields_wanted.length > 0 ? [`Fields the customer asked for: ${step.fields_wanted.join(", ")}`] : []),
     ...parents,
+    ...identifiers,
     "",
     ...(small ? ["Sample items:", ...items.slice(0, 2).map((it) => JSON.stringify(it))] : ["The items are large: every field of the sample items as [path] = example value (use these exact paths):", ...flatPathsOf(items)]),
   ].join("\n");
+}
+
+/** Up to six parent carry keys, with one short example each, for the field-map prompt. Null, no keys or no rows: none. */
+export function parentIdentifiersOf(parent: { carryKeys: readonly string[]; sampleRows: readonly Record<string, unknown>[] } | null | undefined): Array<{ key: string; example: string }> {
+  if (!parent || !Array.isArray(parent.carryKeys) || parent.carryKeys.length === 0 || !Array.isArray(parent.sampleRows) || parent.sampleRows.length === 0) return [];
+  const out: Array<{ key: string; example: string }> = [];
+  for (const key of parent.carryKeys) {
+    if (out.length >= 6) break;
+    if (typeof key !== "string" || key === "") continue;
+    for (const row of parent.sampleRows) {
+      if (!isObj(row)) continue;
+      const value = row[key];
+      const usable = isPresent(value) && (typeof value === "string" || (typeof value === "number" && Number.isFinite(value)));
+      if (!usable) continue;
+      out.push({ key, example: String(value).slice(0, 40) });
+      break;
+    }
+  }
+  return out;
 }
 
 /** The hand-card shape the existing mapping generator reads, made from the checked paths (the list path is the one the shape reader found on the real page). */
@@ -819,6 +987,8 @@ interface PageSample {
 
 interface BuiltStep {
   step: UnderstoodStep; option: ToolOption; mapCode: string; columns: PlanColumn[]; carryKeys: string[];
+  /** A2d2: hidden child values that must repeat a stored parent value. Absent: no binding. */
+  parentBinds?: ParentBind[];
   /** D-0522 (v3): the mapped keys that carry the row's OWN trusted place on this recipe (placeBinding.ts). Set only when the step asked a place; absent: nothing trusted (the place is not enforced). */
   placeKeys?: string[];
   sampleRows: Array<Record<string, unknown>>; rowsPerPage: number; callIds: string[]; hasMore: boolean; nextCursor?: string | null;
@@ -2056,7 +2226,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (!got && !step.parent && trace.empties > 0 && !trace.uncertain) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: trace.empties });
     if (!got) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const parentColumnKeys = parent?.columns.map((c) => c.key);
-    const mapAnswer = await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got.option.endpoint, got.items, parentColumnKeys), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
+    const mapAnswer = await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got.option.endpoint, got.items, parentColumnKeys, parent ? parentIdentifiersOf(parent) : undefined), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
     const modelMap = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
     // the source answered, but nothing usable came back for a top-level step (a named account that does not exist answers with a stray item): for the customer that is «nothing found», so they are asked, not told «unreadable»
     const noUsable = (): void => { if (!step.parent) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: Math.max(1, trace.empties + 1) }); };
@@ -2064,14 +2234,16 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // D-0522 (v3): a place asked is read from the catalog's trusted place fields of this tool (never the model's pick of path); no place asked: the map is untouched
     const placed = withTrustedPlace(got.option.endpoint.id, modelMap, Boolean(step.country));
     const map = placed.map;
-    const carry = carryFieldsOf(got.items, map);
+    const builtColumns: PlanColumn[] = [...COLUMN_ORDER.filter((k) => map.fields[k] || (k === "link" && map.linkTemplate)).map((k) => ({ key: k, title_ar: COLUMN_TITLES[k] })), ...map.extra.map((e) => ({ key: e.key, title_ar: e.title_ar }))];
+    const carry0 = carryFieldsOf(got.items, map);
+    const bound = parent ? parentBindsOf(mapAnswer, { items: got.items, columnKeys: builtColumns.map((c) => c.key), ownIdentityPaths: [map.fields.id, map.fields.link, map.linkTemplate?.field].filter((p): p is string[] => Array.isArray(p)), carry: carry0, parentColumnKeys: parent.columns.map((c) => c.key), parentCarryKeys: parent.carryKeys, parentSampleRows: parent.sampleRows, parentSingleMapping: parentRecipesAgree(parent) }) : { binds: [], carryAdded: {} };
+    const carry = { ...carry0, ...bound.carryAdded };
     const card = pseudoCard(got.option.endpoint, got.listPath, map, got.items.length, carry, got.items);
     const mapCode = cardMapCode(card);
     const sampleRows = runMap(mapCode, got.page);
     if (sampleRows.length === 0) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const sample = pageSample(sampleRows, got.checkedParams, got.chargedUsd);
     const variantSamples = new Map<Record<string, unknown>, PageSample>();
-    const builtColumns: PlanColumn[] = [...COLUMN_ORDER.filter((k) => map.fields[k] || (k === "link" && map.linkTemplate)).map((k) => ({ key: k, title_ar: COLUMN_TITLES[k] })), ...map.extra.map((e) => ({ key: e.key, title_ar: e.title_ar }))];
     // a LIST OF PLACES reads «الاسم» and the customer's order; the reviews, posts or photos of a place keep today's columns (placeColumns.ts proves the rows are places)
     const columns: PlanColumn[] = placeStageColumnsOf({ endpointId: got.option.endpoint.id, capability: capabilityOf(got.option.endpoint), columns: builtColumns, classOfKey: placeClassOfKey(map.extra, sampleRows as Array<Record<string, unknown>>), textSamples: sampleRows.map((r) => String((r as Record<string, unknown>).text ?? "")) });
     step.title_ar = customerSafe(step.title_ar, 60, said) ?? "العناصر";
@@ -2199,7 +2371,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -4290,6 +4462,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       ...(alternatives.length > 0 && proof.allFree ? { free_alternatives: alternatives.length } : {}),
       ...(proof.paidSeen || (alternatives.length > 0 && !proof.allFree) ? { paid_option_seen: true as const } : {}),
       ...(b.carryKeys.length > 0 ? { carry_keys: [...b.carryKeys] } : {}),
+      ...(b.parentBinds && b.parentBinds.length > 0 ? { parent_binds: b.parentBinds.map((x) => ({ ...x })) } : {}),
       ...(freeClass?.kind === "split" ? { paid_sources: { on: false, free_only: sideOf(b), with_paid: sideOf(measured) } } : {}),
       ...(freeClass?.kind === "pending" ? { paid_sources: { on: true, free_only: { alternatives: [] }, with_paid: sideOf(measured), paid_only: true as const } } : {}),
       ...(freeClass?.kind === "pending" ? paidReasonOf(measured, catalog!) : {}),
