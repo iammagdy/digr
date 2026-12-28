@@ -738,10 +738,11 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
     if (denom !== null && Number.isFinite(denom) && (phase !== "partial" || (realDelivered !== null && nums.includes(realDelivered)))) {
       allowed.add(Math.round(denom));
     }
-    // The card line may name the ask and the plan. A stored summary may repeat those two only when it also states the real delivery. A number that is not the delivered count stays hidden.
+    // The ask and the plan are allowed in a stored summary only when that summary repeats the printed card line. Any other disagreeing number stays hidden, as on main.
     const printsAsk = (phase === "done" || phase === "partial" || phase === "failed" || phase === "unserved")
       && delivered !== null && delivered > 0 && planned > 0 && delivered < planned && requestedRows > 0;
-    if (printsAsk && realDelivered !== null && nums.includes(realDelivered)) {
+    const cardLine = resultLinesAr[0] ?? "";
+    if (printsAsk && cardLine.length > 0 && normalizeDigits(text).includes(normalizeDigits(cardLine))) {
       allowed.add(Math.round(requestedRows));
       allowed.add(Math.round(planned));
     }

@@ -8,7 +8,7 @@ Task: O-TRUST-A4b. Plan PLAN-A4 v2. Frozen spec A4-FROZEN sha ea7d3328. Copy A4-
 - The charge is read from `charged_units`. It is not computed. A finite number, including 0, fills `A4_RESULT_FOUR_AR`. Genuine 0 is ٠. A null or non-finite charge fills `A4_RESULT_THREE_AR`. That line has no charge word and no extra count.
 - A delivery that fills the card keeps today's denominator line. `deliveryDenominatorOf` is not edited.
 - `deliveredChargedLineAr` is not called on the short branch, and the function is not deleted. The old wording test still calls it.
-- `summaryMatchesCardNumbers` allows the ask and the plan only when this line is the one on the card.
+- `summaryMatchesCardNumbers` allows the ask and the plan only when the stored summary repeats the printed card line. Any other number that disagrees with the delivery stays hidden.
 
 The bodies are pasted from A4-COPY. No other Arabic was written.
 
@@ -44,3 +44,9 @@ Root `tsc --noEmit`, heap 4096. Log `/tmp/a4b-tsc4.log`. Exit 0.
 `summaryMatchesCardNumbers` still rejects a stored summary that claims a higher delivery (`سلّمت ٣٠٠` when 250 arrived). Allowing the ask does not show that sentence.
 
 Old short-line expectations were updated in the files listed in the commit. Filled cards and the workbook sheet keep the denominator line. Only `g4_live_world.finalView` and `g4_full_world.finalView` moved in the flags-off digests.
+
+## A4b-2
+
+PR 965 is parked. This branch starts at main `516733e5` and carries the A4b card line. It supersedes #965.
+
+A stored summary may name the ask and the plan only when it repeats the printed card line (`normalizeDigits` of the summary contains `normalizeDigits` of that line). Otherwise the summary is hidden, as on main. No new regex and no new word list. The protected money assertions are unchanged. P1-1 (failed and unserved have no role check) is not in this change.
