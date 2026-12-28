@@ -1,8 +1,8 @@
 # DT-20261227-trust-data / A2d
 
-Task: O-TRUST-A2d. Frozen file A2d-FROZEN sha256 prefix 02a215dd. Plan PLAN-A2d v2 sha256 prefix dcd79f12. Branch `team/DT-20261227-trust-data-a2d` from `50aada22` (current main; A2e is already in PR 963). `[skip deploy]` is on the commit.
+Task: O-TRUST-A2d. Frozen file A2d-FROZEN sha256 prefix 02a215dd. Plan PLAN-A2d v2 sha256 prefix dcd79f12. The work was written on `50aada22` (A2e is already in PR 963) and rebased onto `516733e5` (A5, PR 964) before the push. Branch `team/DT-20261227-trust-data-a2d`. `[skip deploy]` is on the commits.
 
-P2-1: A2e landed first, so E1 ran on this base. No rebase onto a later A2e was needed.
+P2-1: A2e landed first, so E1 ran on `50aada22`. After the rebase onto `516733e5`, root tsc, agent typecheck, and the ingest suites were run again (tsc 0, agent typecheck 0, 4 files, 127 tests, 0 failed).
 
 ## What changed
 
@@ -57,7 +57,9 @@ G0 built the same plan with the flags on and off. The price inputs and the price
 
 ## Gate
 
-Root `tsc --noEmit` exit 0. `npm run agent:typecheck` exit 0. Named vitest (`--maxWorkers=1`, heap 4096) 8 files, 224 passed, 0 failed: producers 39, llm-first planner 68, place-columns 15, np18 prompt guards 3, design-guards 7, A2a row rules 16, B2 65, plan-edit 11. `vitest related` was not run.
+On `50aada22`, before the rebase (`/tmp/a2d-gate.log`): root `tsc --noEmit` exit 0, `npm run agent:typecheck` exit 0, named vitest (`--maxWorkers=1`, heap 4096) 8 files, 224 passed, 0 failed: producers 39, llm-first planner 68, place-columns 15, np18 prompt guards 3, design-guards 7, A2a row rules 16, B2 65, plan-edit 11.
+
+After the rebase onto `516733e5` (`/tmp/a2d-rebase-gate.log`): root `tsc --noEmit` exit 0, `npm run agent:typecheck` exit 0, and the four suites that meet the A5 ingest change: 4 files, 127 passed, 0 failed (producers 39, A2a row rules 16, B2 65, design-guards 7). llm-first, place-columns, np18, and plan-edit do not read the A5 files and stayed green on `50aada22`. `vitest related` was not run (D-0274 named path).
 
 ## Rollback
 
