@@ -216,7 +216,7 @@ export type PlaceVerdict = "pass" | "other_place" | "no_evidence";
  * Does this mapped item carry evidence of one of the named places? A location text that names the place passes; one that names ANOTHER country fails (a Luxembourg company in an Egypt request) unless it also names the place; a website's
  * country suffix or an international phone prefix passes only when no location text says otherwise; no evidence at all fails.
  */
-export function placeVerdict(placeKeys: ReadonlyArray<string>, mapped: Record<string, unknown>, fields: ReadonlyArray<string>, options: { bySource?: boolean } = {}): PlaceVerdict {
+export function placeVerdict(placeKeys: ReadonlyArray<string>, mapped: Record<string, unknown>, fields: ReadonlyArray<string>, options: { bySource?: boolean; strictBySource?: boolean } = {}): PlaceVerdict {
   const wanted = placeKeys.map((k) => byKey.get(k)).filter((e): e is PlaceEntry => Boolean(e));
   if (wanted.length === 0) return "no_evidence";
   const wantedCountries = new Set(wanted.map((e) => e.country));
@@ -261,7 +261,8 @@ export function placeVerdict(placeKeys: ReadonlyArray<string>, mapped: Record<st
   if (weakPositive) return "pass";
   if (weakNegative) return "other_place";
   // THE SOURCE WAS ASKED FOR THE PLACE (its own country filter, recorded with the measuring call): the item came back under that filter, and nothing in the item says otherwise. A source that gives no country field of its own is not left with a stage that delivers 33 of 842.
-  return options.bySource === true ? "pass" : "no_evidence";
+  // INGEST ONLY (A2b, D-0866 a): when the plan NAMES a country field and the row gave nothing the place read could use (a blank cell), the source's ask is not evidence about this row: no_evidence. Only ingest sets strictBySource; planning, price and hold never do.
+  return options.bySource === true && !(options.strictBySource === true && fields.some((k) => placeKeyKind(k) === "country")) ? "pass" : "no_evidence";
 }
 
 /**

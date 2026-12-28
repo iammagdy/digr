@@ -386,7 +386,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     // WHAT THE CARD PROMISES, checked here on the mapped item (replies, language, period, account, place): an item a filter rejects is neither delivered nor charged, and is kept with its reason
     if (!rawMode && enabledFilters.length > 0) {
       // THE DAYS OF A PERIOD ARE CAIRO DAYS here too (live finding B: the old reading, UTC days, accepted a tweet of 2026-11-01 00:14 Cairo into an October file and refused the first three hours of 1 October)
-      const why = filterVerdict(enabledFilters, raw, { textKey: textKeyOf(stage, Object.keys(raw)), now, cairoDays: true, ...(quota?.defaultSource ? { listing: true } : {}) });
+      const why = filterVerdict(enabledFilters, raw, { textKey: textKeyOf(stage, Object.keys(raw)), now, cairoDays: true, strictBySource: true, ...(quota?.defaultSource ? { listing: true } : {}) });
       if (why) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: why, row }); continue; }
       if (governmentUnclear(enabledFilters, raw)) govUnclear.add(id);
     }
@@ -409,7 +409,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       const markWhy = markExclusion(stage.filters, raw, { ...markCtx, cairoDays: true }) ?? marksExclusion(stage.filters, marks);
       if (markWhy) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: markWhy, row }); continue; }
       const rootOn = (stage.filters ?? []).filter((f) => isEnabled(f) && RAW_ROOT_ENFORCED_KINDS.includes(f.kind) && !MARK_FILTER_KINDS.includes(f.kind));
-      const rootWhy = rootOn.length > 0 ? filterVerdict(rootOn, raw, { textKey: markCtx.textKey, now, cairoDays: true }) : null;
+      const rootWhy = rootOn.length > 0 ? filterVerdict(rootOn, raw, { textKey: markCtx.textKey, now, cairoDays: true, strictBySource: true }) : null;
       if (rootWhy) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: rootWhy, row }); continue; }
       row[MARKS_KEY] = marks;
     }
@@ -649,10 +649,18 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   const stageTarget = options.targetRows ?? stage.planned_rows;
   let acceptedNow = 0;
   let modelAccepted = 0;
-  let cardLeft = [...cardAcceptedIds].filter((id) => outcome.get(id)?.state === "accepted").length;
+  // A2b P2-2: a card whose named source is already full is not counted: it will be target_reached by the quota below and must not hold a slot against the other sources
+  const candidateById = new Map(candidates.map((x) => [x.id, x] as const));
+  const cardCounted = new Set([...cardAcceptedIds].filter((id) => {
+    if (outcome.get(id)?.state !== "accepted") return false;
+    if (!quota) return true;
+    const src = candidateById.get(id)?.row[SOURCE_KEY];
+    return !(typeof src === "string" && (quotaHave.get(src) ?? 0) >= quota.perValue);
+  }));
+  let cardLeft = cardCounted.size;
   for (const c of candidates) {
     const isCard = cardAcceptedIds.has(c.id) && outcome.get(c.id)?.state === "accepted";
-    if (isCard) cardLeft -= 1;
+    if (isCard && cardCounted.has(c.id)) cardLeft -= 1;
     const reserved = isCard ? 0 : cardLeft;
     const o = outcome.get(c.id)!;
     let state: "accepted" | "excluded" | "pending" | "unchecked" = o.state;
