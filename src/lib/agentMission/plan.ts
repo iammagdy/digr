@@ -26,7 +26,7 @@ import { DEFAULT_PEOPLE_PER_PARENT, bindQuantity, bindQuantityDetailed, countedQ
 import { itemNounOf } from "./itemNoun";
 import { listCapLinesAr } from "./listInputs";
 import { revisionChangesLatestFirst } from "./revisionText";
-import { isTextItemStage, textKeyOf } from "./contract";
+import { isTextItemStage, isTextStageOf, textKeyOf } from "./contract";
 import { repliesLinesAr } from "./repliesCard";
 import { childCardTitleAr, childRuleLinesAr } from "./childItems";
 import { platformCostNotesAr } from "./platformNotes";
@@ -1422,10 +1422,10 @@ const SAMPLE_CELL_CHARS = 120;
 const CUSTOMER_SAMPLE_ROWS = 3;
 
 /** The columns a customer may not switch off in the plan editor: the ones a check reads (the relevance text, the field of an enabled filter) and the contact columns, which are the point of a contact stage. */
-export function lockedColumnKeys(stage: Pick<PricedStage, "columns" | "relevance" | "filters" | "title_ar">): Set<string> {
+export function lockedColumnKeys(stage: Pick<PricedStage, "columns" | "relevance" | "filters" | "title_ar" | "item_kind">): Set<string> {
   const locked = new Set<string>(stage.relevance?.text_columns ?? []);
   // the text of a post or a comment is what two items are compared by (the same text twice is one item): it stays in the file
-  if (isTextItemStage(stage)) { const t = textKeyOf(stage); if (t) locked.add(t); }
+  if (isTextStageOf(stage)) { const t = textKeyOf(stage); if (t) locked.add(t); }
   for (const f of stage.filters ?? []) if (isEnabled(f) && f.field) locked.add(f.field);
   for (const c of stage.columns) if (c.kind !== undefined) locked.add(c.key);
   return locked;
@@ -1808,6 +1808,15 @@ function approxSampleCellAr(row: Record<string, unknown>, key: string): string |
   return Number.isFinite(ms) ? `${APPROX_WORD_AR} ${formatIsoForCustomer(approxDayOfMs(ms))}` : null;
 }
 
+/** Engine flags stay off the customer card. An unflagged column is the same object. */
+function publicColumn(c: PlanColumn): PlanColumn {
+  if (c.required === undefined && c.parent_field === undefined) return c;
+  const copy = { ...c };
+  delete copy.required;
+  delete copy.parent_field;
+  return copy;
+}
+
 export function customerPlanView(plan: PricedPlan, options: { now?: number } = {}) {
   const now = options.now ?? Date.now();
   const split = repliesSplitOf(plan);
@@ -1832,7 +1841,7 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
     ...(plan.unserved_steps && plan.unserved_steps.length > 0 ? { unserved_ar: plan.unserved_steps.map(unservedStepLineAr), unserved_result_ar: plan.unserved_steps.map(unservedResultLineAr) } : {}),
     stages: plan.stages.map((s) => {
       const hiddenStatus = emailStatusKeysOf(plan.contact_steps, s);
-      const columns = s.columns.filter((c) => !isInternalColumn(c) && !hiddenStatus.has(c.key));
+      const columns = s.columns.filter((c) => !isInternalColumn(c) && !hiddenStatus.has(c.key)).map(publicColumn);
       const epNoun = (endpointMetadataOverlay as Record<string, any>)[s.endpoint_id]?.item_noun_ar;
       return {
         key: s.key, title_ar: publicStageTitleAr(s, plan), expected_rows: s.planned_rows, parent_key: s.parent_key, deliver: s.deliver, columns,
