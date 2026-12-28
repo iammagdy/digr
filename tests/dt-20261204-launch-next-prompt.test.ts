@@ -30,6 +30,12 @@ describe("item 1: what the model is told", () => {
     expect(otherLine).not.toContain("بديل عام متاح");
     expect(otherLine).toContain("فيخدمها الكتالوج وتبقى data_request");
   });
+  // CHANGED (A6b fix push 1/1, D-0929): the A6b edit of the `other` line took away «وreply هنا إلزامي» with the privacy clauses, so the model may answer a creative ask (CC-3 «اكتبلي قصيدة») with an empty reply and the customer gets the clarify line instead of a reply. The `other` line says the reply is required again.
+  it("N2b the other definition says the reply is required with other (CC-3: a creative ask gets a real reply, not the clarify line)", () => {
+    expect(otherLine).toContain("وreply إلزامي مع other");
+    expect(otherLine).toContain("ردّ قصير صادق بكلماتك على ما كتبه العميل");
+    expect(prompt).toContain("وreply إلزامي مع other");
+  });
   it("N3 counter: the trust definition still carries its own example and the general-topic exception, and data_request still covers company contact data", () => {
     expect(trustLine).toContain("الموقع ده نصب ولا حقيقي وفلوسي مضمونة؟");
     expect(trustLine).toContain("طلب جمع منشورات أو آراء عن النصب والاحتيال في موضوع عام هو data_request");
