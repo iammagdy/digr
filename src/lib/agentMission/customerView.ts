@@ -746,7 +746,7 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
       allowed.add(Math.round(planned));
     }
     if (phase === "partial") {
-      const claimsDelivered = /(?:تم تسليم|سُ?لّمت?|تسليم|وصلك)\s+([0-9٠-٩]+)/u.exec(normalizeDigits(text));
+      const claimsDelivered = /(?:تم تسليم|سُلّمت?|تسليم|وصلك)\s+([0-9٠-٩]+)/u.exec(normalizeDigits(text));
       if (claimsDelivered && Number(claimsDelivered[1]) > (realDelivered ?? 0)) return false;
       const claimsCharged = /(?:خصم|بخصم|تم خصم|خصمنا)\s+([0-9٠-٩]+)/u.exec(normalizeDigits(text));
       if (claimsCharged && Number(claimsCharged[1]) > (realCharged ?? 0)) return false;
