@@ -48,7 +48,7 @@ Mutants, each reverted after the run (the CTO cut dropped M5, M6 and M9 with the
 
 ## Push gate
 
-The named suites of STEPS §11 under `flock /srv/diger-team/shared/heavy.lock` with `NODE_OPTIONS=--max-old-space-size=4096` and `--maxWorkers=1`: 18 files, 391 tests, 0 failed. Root `tsc` and `npm run agent:typecheck`: exit 0. No local full vitest (GitHub CI is the proof, D-0193 (2)).
+The named suites of STEPS §11 under `flock /srv/diger-team/shared/heavy.lock` with `NODE_OPTIONS=--max-old-space-size=4096` and `--maxWorkers=1`: 18 files, 386 tests, 0 failed (the new file holds 11 tests, not the 16 of STEPS-A2b-v3). Root `tsc` and `npm run agent:typecheck`: exit 0. No local full vitest (GitHub CI is the proof, D-0193 (2)).
 
 ## Honest limits
 

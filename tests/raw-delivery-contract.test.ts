@@ -11,6 +11,7 @@ import { ALLOWED_REMOVALS_RAW, EXISTING_REMOVAL_REASONS, isAllowedRemovalRaw, ra
 // the customer's explicit criterion, never a content rule. The inventory stays pinned exactly.
 // CHANGED (P0, 15 Nov 2026, msn_8824508f840f703dee69): the 25th reason `already_delivered` (an item an earlier mission of the same conversation delivered, when the customer asked «من دون تكرار») is added on purpose and is an allowed raw
 // removal for the same reason as `customer_exclusion`: the customer's own explicit criterion, enforced from a snapshot pinned on the approved plan.
+// CHANGED (LEFTOVERS-1, D-0921): the customer's own place condition is a filter at the raw root (agent/src/items/ingest.ts:411-413), so `filter_place` is an allowed raw removal and the forbidden list is 16.
 const PINNED_24 = [
   "no_text", "no_term", "mention_only", "other_person", "name_extended", "other_meaning", "uncertain", "not_reviewed", "review_no", "review_failed",
   "filter_reply", "filter_repost", "filter_language", "filter_period", "filter_account", "filter_place", "filter_government", "filter_media",
@@ -25,18 +26,18 @@ describe("the removal reasons that exist today are pinned", () => {
   });
 });
 
-describe("only six removals are allowed when raw mode is on (four, plus the customer's own exclusion list since Phase 5.3 and what was delivered before since P0 15 Nov 2026)", () => {
+describe("only twelve removals are allowed when raw mode is on (the four structural ones, the customer's own exclusion list, what was delivered before, and the five condition filters)", () => {
   it("the allowed set is fixed", () => {
-    expect([...ALLOWED_REMOVALS_RAW].sort()).toEqual(["already_delivered", "customer_exclusion", "filter_language", "filter_period", "filter_reply", "filter_repost", "id_duplicate", "missing_core", "named_source_share", "target_reached", "unknown_parent"]); // CHANGED (D-0485 item 4): the customer's reply, repost, language and period conditions are filters
+    expect([...ALLOWED_REMOVALS_RAW].sort()).toEqual(["already_delivered", "customer_exclusion", "filter_language", "filter_period", "filter_place", "filter_reply", "filter_repost", "id_duplicate", "missing_core", "named_source_share", "target_reached", "unknown_parent"]); // CHANGED (D-0485 item 4): the customer's reply, repost, language and period conditions are filters; CHANGED (LEFTOVERS-1, D-0921): the customer's own place condition is a filter at the raw root too
   });
-  it("of the 26 stored reasons only the structural ones, the customer's exclusion list, what was delivered before and the four condition filters stay; the other 17 must become marks", () => {
+  it("of the 26 stored reasons only the structural ones, the customer's exclusion list, what was delivered before and the five condition filters stay; the other 16 must become marks", () => {
     expect(isAllowedRemovalRaw("unknown_parent")).toBe(true);
     expect(isAllowedRemovalRaw("target_reached")).toBe(true);
     expect(isAllowedRemovalRaw("id_duplicate")).toBe(true);
-    for (const r of ["filter_language", "filter_reply", "filter_repost", "filter_period"]) expect(isAllowedRemovalRaw(r)).toBe(true);
-    for (const r of ["no_term", "review_no", "uncertain", "not_a_person", "filter_account", "filter_place"]) expect(isAllowedRemovalRaw(r)).toBe(false);
+    for (const r of ["filter_language", "filter_reply", "filter_repost", "filter_period", "filter_place"]) expect(isAllowedRemovalRaw(r)).toBe(true);
+    for (const r of ["no_term", "review_no", "uncertain", "not_a_person", "filter_account"]) expect(isAllowedRemovalRaw(r)).toBe(false);
     const forbidden = rawForbiddenReasons();
-    expect(forbidden).toHaveLength(17);
+    expect(forbidden).toHaveLength(16);
     expect(forbidden).not.toContain("unknown_parent");
     expect(forbidden).not.toContain("target_reached");
   });

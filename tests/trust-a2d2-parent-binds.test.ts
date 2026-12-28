@@ -684,4 +684,27 @@ describe("A2d-2 parent binds", () => {
     );
     expect([...ask.required]).toEqual(["x_phone"]);
   });
+
+  it("X5 two extras with the same stem and different paths make ONE column", () => {
+    const map = planner.checkFieldMap(
+      { fields: { id: ["id"] }, extra: [
+        { key: "venue_name", title_ar: "المكان", path: ["venue_name"] },
+        { key: "x_venue_name", title_ar: "المكان", path: ["place_name"] },
+      ] },
+      [{ id: "1", venue_name: "v", place_name: "w" }],
+    );
+    expect(map?.extra.map((e) => e.key)).toEqual(["x_venue_name"]);
+    expect(map?.extra.map((e) => e.path)).toEqual([["venue_name"]]);
+  });
+
+  it("X6 two extras with different stems stay two columns", () => {
+    const map = planner.checkFieldMap(
+      { fields: { id: ["id"] }, extra: [
+        { key: "venue_name", title_ar: "المكان", path: ["venue_name"] },
+        { key: "venue_city", title_ar: "المكان", path: ["venue_city"] },
+      ] },
+      [{ id: "1", venue_name: "v", venue_city: "w" }],
+    );
+    expect(map?.extra.map((e) => e.key)).toEqual(["x_venue_name", "x_venue_city"]);
+  });
 });

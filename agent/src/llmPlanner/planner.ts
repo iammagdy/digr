@@ -851,7 +851,7 @@ export function checkFieldMap(answer: unknown, items: ReadonlyArray<Record<strin
     if (!isObj(e)) continue;
     const key = extraKeyStem(str(e.key));
     const p = pathOf(e.path);
-    if (!key || !p || !reads(p) || fields[key] || key === "id" || key === "parent_id" || extra.some((x) => x.key === key)) continue;
+    if (!key || !p || !reads(p) || fields[key] || key === "id" || key === "parent_id" || extra.some((x) => x.key === `x_${key}`)) continue;
     extra.push({ key: `x_${key}`, title_ar: str(e.title_ar) || key, path: p });
   }
   return withoutTwinPaths({ fields, linkTemplate, extra });
