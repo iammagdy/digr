@@ -14,22 +14,22 @@ import { ALLOWED_REMOVALS_RAW, EXISTING_REMOVAL_REASONS, isAllowedRemovalRaw, ra
 const PINNED_24 = [
   "no_text", "no_term", "mention_only", "other_person", "name_extended", "other_meaning", "uncertain", "not_reviewed", "review_no", "review_failed",
   "filter_reply", "filter_repost", "filter_language", "filter_period", "filter_account", "filter_place", "filter_government", "filter_media",
-  "unknown_parent", "no_verified_contact", "not_a_person", "target_reached", "not_at_company", "customer_exclusion", "already_delivered",
+  "unknown_parent", "missing_core", "no_verified_contact", "not_a_person", "target_reached", "not_at_company", "customer_exclusion", "already_delivered",
 ];
 
 describe("the removal reasons that exist today are pinned", () => {
-  it("finalize.ts knows exactly these 25 codes, and the contract constant lists the same", () => {
+  it("finalize.ts knows exactly these 26 codes, and the contract constant lists the same", () => {
     expect(Object.keys(REASON_TEXT_AR).sort()).toEqual([...PINNED_24].sort());
     expect([...EXISTING_REMOVAL_REASONS].sort()).toEqual([...PINNED_24].sort());
-    expect(PINNED_24).toHaveLength(25);
+    expect(PINNED_24).toHaveLength(26);
   });
 });
 
 describe("only six removals are allowed when raw mode is on (four, plus the customer's own exclusion list since Phase 5.3 and what was delivered before since P0 15 Nov 2026)", () => {
   it("the allowed set is fixed", () => {
-    expect([...ALLOWED_REMOVALS_RAW].sort()).toEqual(["already_delivered", "customer_exclusion", "filter_language", "filter_period", "filter_reply", "filter_repost", "id_duplicate", "named_source_share", "target_reached", "unknown_parent"]); // CHANGED (D-0485 item 4): the customer's reply, repost, language and period conditions are filters
+    expect([...ALLOWED_REMOVALS_RAW].sort()).toEqual(["already_delivered", "customer_exclusion", "filter_language", "filter_period", "filter_reply", "filter_repost", "id_duplicate", "missing_core", "named_source_share", "target_reached", "unknown_parent"]); // CHANGED (D-0485 item 4): the customer's reply, repost, language and period conditions are filters
   });
-  it("of the 25 stored reasons only the structural ones, the customer's exclusion list, what was delivered before and the four condition filters stay; the other 17 must become marks", () => {
+  it("of the 26 stored reasons only the structural ones, the customer's exclusion list, what was delivered before and the four condition filters stay; the other 17 must become marks", () => {
     expect(isAllowedRemovalRaw("unknown_parent")).toBe(true);
     expect(isAllowedRemovalRaw("target_reached")).toBe(true);
     expect(isAllowedRemovalRaw("id_duplicate")).toBe(true);

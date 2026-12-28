@@ -62,6 +62,10 @@ export interface PlanColumn {
   type_of?: string;
   /** Set by code (taskContracts.ts) on a column the workbook COMPUTES from the delivered rows instead of reading it: the decision-maker marker «صانع قرار» («نعم» / «لا») and the per-company notes. */
   computed?: "decision_maker" | "notes";
+  /** A2a: the customer asked for this cell. A blank one excludes the row (`missing_core`). Ignored when `kind`, `computed`, `status_of` or `type_of` is set. Absent: the cell may be empty. */
+  required?: true;
+  /** A2a: the parent-stage column this child cell must repeat. A different value is `unknown_parent`. Absent: the cell is not bound. */
+  parent_field?: string;
 }
 
 /**
@@ -142,6 +146,8 @@ export interface ProposedStage {
   relevance?: RelevanceSpec;
   /** Set BY CODE (planner, DT-20261213-reviews-few) when the customer asked for written items only: ingest leaves out a row with no written body (hasWrittenBody) as `no_text` BEFORE any topic check. Independent of `relevance`. */
   text_required?: boolean;
+  /** A2a: the stage's items are text even when the title noun is not. Absent: the title noun decides (`isTextItemStage`). Set by code only. */
+  item_kind?: "text";
   /** The id of a run_code output holding ALL the rows of the measured page, mapped to this stage's columns: the code classifies them to know the share of matching rows (the yield) the price rests on. */
   yield_from?: string;
   /** Set by code when the stage can be executed without the model (see EngineSpec). Absent: the model carries the stage out, through the same item store. */

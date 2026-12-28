@@ -143,7 +143,7 @@ export const REASON_TEXT_AR: Record<string, string> = {
   no_text: "لا نص فيه", no_term: "لا يذكر الموضوع في نصه", mention_only: "إشارة عابرة أو رد فارغ", other_person: "عن شخص آخر يحمل الاسم نفسه", name_extended: "الاسم فيه امتداد يدل على شخص آخر", other_meaning: "عن معنى آخر للاسم نفسه",
   uncertain: "لم يتأكد أنه عن المقصود", not_reviewed: "لم يُراجَع لأن المراجعة الآلية بلغت حدها", review_no: "رُفض عند المراجعة الآلية", review_failed: "تعذّرت مراجعته",
   filter_reply: "رد على غيره", filter_repost: "إعادة نشر", filter_language: "بلغة غير التي حددتها", filter_period: "خارج الفترة المحددة", filter_account: "من مصدر لم تسمّه", filter_place: "من مكان غير الذي حددته", filter_government: "جهة حكومية أو عسكرية", filter_media: "لا يثبت أنه فيديو أو صورة",
-  unknown_parent: "لا ينتمي لعنصر مقروء", no_verified_contact: "لا اسم شخص فيه ولا بيانات تواصل موثّقة", not_a_person: "لا يخص شخصًا بعينه (بريد عام أو اسم جهة أو بلا اسم؛ يظهر البريد في عمود إيميلات الشركة)", target_reached: "زاد عن العدد المعتمد",
+  unknown_parent: "ينتمي لعنصر غيره", missing_core: "الحقل الذي طلبته فارغ", no_verified_contact: "لا اسم شخص فيه ولا بيانات تواصل موثّقة", not_a_person: "لا يخص شخصًا بعينه (بريد عام أو اسم جهة أو بلا اسم؛ يظهر البريد في عمود إيميلات الشركة)", target_reached: "زاد عن العدد المعتمد",
   not_at_company: "لا يعمل حاليًا في هذه الشركة (شركته الحالية غير الشركة المطلوبة)",
   customer_exclusion: EXCLUSION_REASON_TEXT_AR,
   already_delivered: PRIOR_DELIVERY_REASON_TEXT_AR,
@@ -151,7 +151,7 @@ export const REASON_TEXT_AR: Record<string, string> = {
 export const reasonTextAr = (reason: string): string => REASON_TEXT_AR[reason] ?? "سبب آخر";
 
 /** The reasons that are OUR row rules (the shape of a row), not the customer's own criteria: when they left out what the source gave, «the source gave no more» is not the truth. */
-const OUR_ROW_RULE_REASONS: ReadonlyArray<string> = ["no_verified_contact", "not_a_person", "unknown_parent"];
+const OUR_ROW_RULE_REASONS: ReadonlyArray<string> = ["no_verified_contact", "not_a_person", "unknown_parent", "missing_core"];
 /**
  * EVERY FILTER OF THE PLAN IS OURS TOO (golden run round 2, G1: 242 companies found, the place filter left 240 out, and the closing sentence said «the source gave no more»): a row a filter of the plan removed (place, period, account, media, replies, reposts, government bodies) or
  * a person who is not at the company is counted and said, for every stage. The language filter keeps its own sentence (shortfallClauseAr) and the topic check keeps «this is all that matched».
