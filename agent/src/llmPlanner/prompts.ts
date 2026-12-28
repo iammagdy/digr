@@ -51,18 +51,8 @@ export const UNDERSTAND_SCHEMA: Record<string, unknown> = {
     question_ar: { type: "string" },
     options_ar: {
       type: "array",
-      description: "2 to 4 choices, in the order the customer will see them. A label the customer cannot be shown is dropped together with its value.",
-      items: {
-        type: "object",
-        properties: {
-          stepKey: { type: "string" },
-          kind: { type: "string", enum: ["count", "period", "batch"] },
-          value: { anyOf: [{ type: "integer" }, { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] }] },
-          label: { type: "string" },
-          target: { type: "string", enum: ["total", "per_parent", "period"], description: "Where the value is written. A child cap is per_parent and is never written onto total." },
-        },
-        required: ["stepKey", "kind", "value", "label", "target"],
-      },
+      description: "2 to 4 choices, in the order the customer will see them, each a short label. Code still reads a choice object when one is returned: kind is count, period, or batch; target is total, per_parent, or period; value_int is the integer for a count or a batch; from and to are optional date strings for a period. A label the customer cannot be shown is dropped together with its value. This array stays a list of labels: a nested object or anyOf here is rejected by the schema guard.",
+      items: { type: "string" },
     },
     cannot_ar: { type: "string" },
     unavailable_parts: {

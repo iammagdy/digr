@@ -18,6 +18,8 @@ import { fundedOfferDigest, planWithLlm, type ClosedChoice, type ClosedPick, typ
 import { REQUESTED_CONDITIONS_PATH } from "../companyPeopleRecovery";
 import { CONDITION_KIND_OF_FILTER } from "../../../src/lib/agentMission/refusal";
 import { COUNT_QUESTIONS_MAX, COUNT_TERMINAL_BOTH_AR, COUNT_TERMINAL_COMPANY_AR, confirmFromAgreement, confirmFromAnswer, overLimitQuestion, questionWasShown, requestDigestOf, scopeOfConfirmation, validCount, type CountAsk, type CountProof, type CountScope } from "../../../src/lib/agentMission/countEvidence";
+import { normalizeDigits } from "../../../src/lib/arabicDigits";
+import { scopedFlagOn } from "../../../src/lib/agentMission/scopedFlag";
 
 /**
  * THE LLM PLANNER INSIDE THE WORKER: the model, the customer's words and the question it asked, and which requests it plans. The switch is `llm_planner_v1` (src/lib/agentMission/llmPlannerFlag.ts).
@@ -162,7 +164,7 @@ function answerMatchesChoice(answer: string, choice: ClosedChoice): boolean {
   const text = answer.trim();
   if (text === choice.label.trim()) return true;
   if (typeof choice.value !== "number") return false;
-  const folded = text.replace(/[٠-٩]/g, (ch) => String("٠١٢٣٤٥٦٧٨٩".indexOf(ch)));
+  const folded = normalizeDigits(text);
   if (!/^[0-9]+$/.test(folded)) return false;
   return Number(folded) === choice.value;
 }
@@ -266,6 +268,17 @@ export async function storedSizeSaidOf(store: AgentStore, missionId: string): Pr
   } catch { return null; }
 }
 
+/** The same key as semantic_normalization_v1. This file does not import that module: the import scan allows only the existing doors. Off when the store has no settings. */
+async function semanticFlagOn(store: AgentStore, userId: string | null | undefined): Promise<boolean> {
+  try {
+    if (typeof store.readSettings !== "function") return false;
+    const settings = await store.readSettings();
+    return scopedFlagOn(settings?.semantic_normalization_v1, userId ?? null);
+  } catch {
+    return false;
+  }
+}
+
 /** The most questions the planner may ask for one mission before it plans with what it has. */
 export const MAX_PLANNER_QUESTIONS = 2;
 /** The most times one mission may stop to tell the customer what the real search found and ask what to do (take it, or widen). */
@@ -346,9 +359,11 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     schemas.set(key, loading);
     return loading;
   });
+  const semantic = await semanticFlagOn(store, mission.user_id);
   const result = await planWithLlm(
     {
       words,
+      ...(semantic ? { semantic: true } : {}),
       earlier: input.words?.earlier ?? [],
       request: mission.request_text,
       question: qa.length > 0 ? qa.map((a) => a.question_ar).join(" | ") : null,

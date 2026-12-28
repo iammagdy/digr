@@ -1869,7 +1869,7 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
       expect(formatted.length).toBeGreaterThan(160);
       expect(formatted).toContain("سلامة اللقاحات والأدوية");
 
-      // 3b: On-topic timeline without count returns kind === 'plan' with planned_rows === 20
+      // 3b: On-topic timeline without a count asks with 2 to 4 choices, then the stored pick plans at that value.
       const onTopicFeed = Array.from({ length: 20 }, (_, i) => ({
         id: `news_${i + 1}`,
         title: `تقرير إخباري رقم ${i + 1}`,
@@ -1881,8 +1881,15 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
         if (tool?.name === "request_plan") {
           return {
             input: {
-              decision: "plan",
+              decision: "ask",
+              missing: ["count"],
               understanding_ar: "أخبار الحساب الإخباري",
+              question_ar: "تحب نجمع كام خبر؟",
+              options_ar: [
+                { stepKey: "news", kind: "count", value: 10, label: "عشرة", target: "total" },
+                { stepKey: "news", kind: "count", value: 12, label: "اتناشر", target: "total" },
+                { stepKey: "news", kind: "count", value: 15, label: "خمستاشر", target: "total" },
+              ],
               steps: [
                 {
                   key: "news",
@@ -1937,10 +1944,25 @@ describe("DT-20261123-x-account-rumors: @SaudiMOH Replay & Fixes Verification", 
           readPage: vi.fn().mockResolvedValue({ output: { data: { tweets: onTopicFeed } } }),
         }
       );
-      expect(resOnTopic.kind).toBe("plan");
-      if (resOnTopic.kind === "plan") {
-        expect(resOnTopic.plan.stages[0].planned_rows).toBe(20);
-      }
+      expect(resOnTopic.kind).toBe("question");
+      if (resOnTopic.kind !== "question") return;
+      expect(resOnTopic.options_ar.length).toBeGreaterThanOrEqual(2);
+      expect(resOnTopic.options_ar.length).toBeLessThanOrEqual(4);
+      expect(resOnTopic).not.toHaveProperty("plan");
+      const picked = await planWithLlm(
+        { words: ["عايز أخبار الحساب"], request: "", scoutAllowed: true, closedPick: { stepKey: "news", kind: "count", value: 12, target: "total" } },
+        {
+          model: mockModelOnTopic,
+          catalog,
+          access,
+          today: "2026-11-23",
+          probe: vi.fn().mockResolvedValue({ ok: true, rows_in_page: 20, call_id: "c_ot2", has_more: true, charge_usd: 0.00048 }),
+          readPage: vi.fn().mockResolvedValue({ output: { data: { tweets: onTopicFeed } } }),
+        }
+      );
+      expect(picked.kind).toBe("plan");
+      if (picked.kind !== "plan") return;
+      expect(picked.plan.stages[0].planned_rows).toBe(12);
 
       // 3c: Explicit count 50 kept
       const mockModel50 = vi.fn().mockImplementation(async ({ tool }) => {

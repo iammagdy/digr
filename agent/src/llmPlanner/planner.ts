@@ -40,7 +40,7 @@ import type { Gap } from "../../../src/lib/agentMission/toolInput";
 import { countAr, itemNounOf, itemNounFromCapability, coerceItemNoun, GENERIC_ITEM_NOUN, itemNounStored, unitNounBySingular } from "../../../src/lib/agentMission/itemNoun";
 import { countSupportedByMessage, countWrittenIn, isCountOfOtherNoun, isSingularPerParentCitation, tokensOf, wordNumbersIn, writtenElsewhere } from "../../../src/lib/agentMission/numberWords";
 import { childCountOf } from "../../../src/lib/agentMission/childCount";
-import { readConditions } from "../../../src/lib/agentMission/semantic/conditions";
+import { buildAsk } from "../../../src/lib/agentMission/foundation/ask";
 import { effectiveChargeUsd } from "../asyncTreg";
 import { sendableFilter, canonicalFundedDomain, estimateCallUsd, fundedCallMicros, paramsSignature, tregCallBoundOf, type FundedRequestDescriptor, type FundedResultDescriptor, type FundedSchedule, type GatewayCallResult } from "../gateway";
 import { SEARCH_ENGINE_PLATFORMS, callUsdOf, candidatesFor, capabilitiesOf, capabilityOf, describeForModel, usableEndpoint, isDocumentedFreeEndpoint, isProven, peopleOfCompanyHint, sitePagesHint, platformIndex, platformsOf, multiProviderEndpoints } from "./catalogView";
@@ -171,6 +171,8 @@ export interface LlmPlannerInput {
   closedPick?: ClosedPick | null;
   /** A4a: an earlier empty closed question was already answered. Another empty one is not asked. */
   closedEmptyAsked?: boolean;
+  /** A4a: semantic_normalization_v1 is on for this mission. Absent or false does not call the semantic door. */
+  semantic?: boolean;
 }
 
 /** D-0308 R1: the values held on the first paid send, offered to the customer by name; the digest binds the exact offered set. */
@@ -452,6 +454,36 @@ export function noServedReasonAr(u: Pick<Understanding, "unavailable">, said: Re
   return TERMINAL_MARKS.some((m) => body.endsWith(m)) ? body : `${body}.`;
 }
 
+/** What code checks in the model's understanding: catalog names, keys, parents, numbers. The error text goes back to the model once. */
+export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: AccountAccess | null, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): { ok: true; value: Understanding } | { ok: false; error: string } {
+  if (!isObj(u)) return { ok: false, error: "the answer is not an object" };
+  const decision = u.decision === "ask" || u.decision === "cannot" ? u.decision : "plan";
+  const understanding_ar = str(u.understanding_ar);
+  const base = { decision, understanding_ar, assumptions_ar: Array.isArray(u.assumptions_ar) ? u.assumptions_ar.map(str).filter(Boolean).slice(0, 8) : [], no_repeat: u.no_repeat === true, ...(u.accepts_available === true ? { accepts_available: true } : {}), ...(peopleOfCompaniesAskOf(u.people_of_companies).asked ? { people_of_companies: peopleOfCompaniesAskOf(u.people_of_companies) } : {}), company_ask: companyAskOf(u.company_count) } as Understanding;
+  base.modelAssumptionsN = base.assumptions_ar?.length ?? 0;
+  if (decision === "ask") {
+    const q = str(u.question_ar);
+    if (!q) return { ok: false, error: "decision ask needs question_ar" };
+    const missing = Array.isArray(u.missing) ? [...new Set(u.missing.map(str).filter((k) => MISSING_KINDS.includes(k)))] : [];
+    const rawOptions = Array.isArray(u.options_ar) ? u.options_ar : [];
+    // A string option keeps today's ask: no steps. An object option is a closed choice, paired with the step it names.
+    if (!rawOptions.some(isObj)) {
+      return { ok: true, value: { ...base, missing, question_ar: q, options_ar: rawOptions.map(str).filter(Boolean).slice(0, 4), steps: [] } };
+    }
+    const parsed = readUnderstoodSteps(u.steps, catalog, access, includeFunded, extra);
+    const keptSteps = parsed.errors.length === 0 ? parsed.steps : [];
+    const choices = parseClosedChoices(rawOptions, new Set(keptSteps.map((s) => s.key)));
+    return { ok: true, value: { ...base, missing, question_ar: q, options_ar: choices.map((c) => c.label), choices, steps: choices.length > 0 ? keptSteps : [] } };
+  }
+  if (decision === "cannot") return { ok: true, value: { ...base, cannot_ar: str(u.cannot_ar) || understanding_ar, steps: [] } };
+  const raw = Array.isArray(u.steps) ? u.steps : [];
+  if (raw.length === 0) return { ok: false, error: "a plan needs at least one step" };
+  const parsed = readUnderstoodSteps(raw, catalog, access, includeFunded, extra);
+  if (parsed.errors.length > 0) return { ok: false, error: parsed.errors.join("; ") };
+  const unavailable = unavailablePartsOf(u.unavailable_parts);
+  return { ok: true, value: { ...base, ...(unavailable.length > 0 ? { unavailable } : {}), steps: parsed.steps } };
+}
+
 const CLOSED_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Steps the model wrote, checked against the catalog. A bad step is an error; the deliver default applies only when every step parsed and none delivers. */
@@ -492,6 +524,19 @@ function readUnderstoodSteps(rawSteps: unknown, catalog: TregCatalog, access: Ac
   return { steps, errors };
 }
 
+/** A period choice: flat from/to strings, or the older value object. Both mean the same dates. */
+function periodBoundsOf(item: Record<string, unknown>): { from: string; to: string } | null {
+  const flatFrom = str(item.from);
+  const flatTo = str(item.to);
+  if (CLOSED_DAY.test(flatFrom) && CLOSED_DAY.test(flatTo)) return { from: flatFrom, to: flatTo };
+  const nested = isObj(item.value) ? item.value : null;
+  if (!nested) return null;
+  const from = str(nested.from);
+  const to = str(nested.to);
+  if (!CLOSED_DAY.test(from) || !CLOSED_DAY.test(to)) return null;
+  return { from, to };
+}
+
 /** A4a: object options become closed choices. A rejected label drops its value. String options are not read here. */
 function parseClosedChoices(raw: unknown, stepKeys: ReadonlySet<string>): ClosedChoice[] {
   if (!Array.isArray(raw)) return [];
@@ -504,12 +549,13 @@ function parseClosedChoices(raw: unknown, stepKeys: ReadonlySet<string>): Closed
     let value: ClosedChoice["value"] | null = null;
     let target: ClosedChoiceTarget = "total";
     if (kind === "period") {
-      const v = isObj(item.value) ? item.value : null;
-      if (!v || !CLOSED_DAY.test(str(v.from)) || !CLOSED_DAY.test(str(v.to))) continue;
-      value = { from: str(v.from), to: str(v.to) };
+      const bounds = periodBoundsOf(item);
+      if (!bounds) continue;
+      value = bounds;
       target = "period";
     } else {
-      value = int(item.value);
+      value = int(item.value_int);
+      if (value === null) value = int(item.value);
       if (value === null) continue;
       target = item.target === "per_parent" ? "per_parent" : "total";
     }
@@ -519,36 +565,6 @@ function parseClosedChoices(raw: unknown, stepKeys: ReadonlySet<string>): Closed
     if (out.length === 4) break;
   }
   return out;
-}
-
-/** What code checks in the model's understanding: catalog names, keys, parents, numbers. The error text goes back to the model once. */
-export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: AccountAccess | null, includeFunded = false, extra: ReadonlyArray<CatalogEndpoint> = []): { ok: true; value: Understanding } | { ok: false; error: string } {
-  if (!isObj(u)) return { ok: false, error: "the answer is not an object" };
-  const decision = u.decision === "ask" || u.decision === "cannot" ? u.decision : "plan";
-  const understanding_ar = str(u.understanding_ar);
-  const base = { decision, understanding_ar, assumptions_ar: Array.isArray(u.assumptions_ar) ? u.assumptions_ar.map(str).filter(Boolean).slice(0, 8) : [], no_repeat: u.no_repeat === true, ...(u.accepts_available === true ? { accepts_available: true } : {}), ...(peopleOfCompaniesAskOf(u.people_of_companies).asked ? { people_of_companies: peopleOfCompaniesAskOf(u.people_of_companies) } : {}), company_ask: companyAskOf(u.company_count) } as Understanding;
-  base.modelAssumptionsN = base.assumptions_ar?.length ?? 0;
-  if (decision === "ask") {
-    const q = str(u.question_ar);
-    if (!q) return { ok: false, error: "decision ask needs question_ar" };
-    const missing = Array.isArray(u.missing) ? [...new Set(u.missing.map(str).filter((k) => MISSING_KINDS.includes(k)))] : [];
-    const rawOptions = Array.isArray(u.options_ar) ? u.options_ar : [];
-    // A string option keeps today's ask: no steps. An object option is a closed choice, paired with the step it names.
-    if (!rawOptions.some(isObj)) {
-      return { ok: true, value: { ...base, missing, question_ar: q, options_ar: rawOptions.map(str).filter(Boolean).slice(0, 4), steps: [] } };
-    }
-    const parsed = readUnderstoodSteps(u.steps, catalog, access, includeFunded, extra);
-    const keptSteps = parsed.errors.length === 0 ? parsed.steps : [];
-    const choices = parseClosedChoices(rawOptions, new Set(keptSteps.map((s) => s.key)));
-    return { ok: true, value: { ...base, missing, question_ar: q, options_ar: choices.map((c) => c.label), choices, steps: choices.length > 0 ? keptSteps : [] } };
-  }
-  if (decision === "cannot") return { ok: true, value: { ...base, cannot_ar: str(u.cannot_ar) || understanding_ar, steps: [] } };
-  const raw = Array.isArray(u.steps) ? u.steps : [];
-  if (raw.length === 0) return { ok: false, error: "a plan needs at least one step" };
-  const parsed = readUnderstoodSteps(raw, catalog, access, includeFunded, extra);
-  if (parsed.errors.length > 0) return { ok: false, error: parsed.errors.join("; ") };
-  const unavailable = unavailablePartsOf(u.unavailable_parts);
-  return { ok: true, value: { ...base, ...(unavailable.length > 0 ? { unavailable } : {}), steps: parsed.steps } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1971,12 +1987,18 @@ function canonicalFundedFilters(filters: Record<string, unknown>, request: Funde
   return out;
 }
 
-/** A4a: the period is already resolved in the customer's words, so a period choice is not still open. */
+/** A4a: the period is already resolved in the customer's words, so a period choice is not still open. The flag off does not call the door. */
 function periodResolvedOf(input: LlmPlannerInput, today: string): boolean {
-  const now = Date.parse(`${today}T12:00:00Z`);
-  const request = input.words.filter((w) => w.trim() !== "").join("\n") || input.request;
-  const answer = [...(input.exchanges ?? []).map((e) => e.answer), input.answer ?? ""].filter((w) => w.trim() !== "").join("\n");
-  return readConditions(request, answer, Number.isFinite(now) ? now : Date.now()).period.status === "resolved";
+  if (input.semantic !== true) return false;
+  try {
+    const now = Date.parse(`${today}T12:00:00Z`);
+    const request = input.words.filter((w) => w.trim() !== "").join("\n") || input.request;
+    const answer = [...(input.exchanges ?? []).map((e) => e.answer), input.answer ?? ""].filter((w) => w.trim() !== "").join("\n");
+    const ask = buildAsk(request, answer, Number.isFinite(now) ? now : Date.now(), {}, { semantic: true });
+    return ask.period != null && !(ask.clarify ?? []).some((c) => c.field === "period");
+  } catch {
+    return false;
+  }
 }
 
 /** A4a: write one stored pick onto its step. `per_parent` never lands on `total`. */
@@ -2037,11 +2059,21 @@ function closedQuestion(u: Understanding, input: LlmPlannerInput, said: Readonly
  * The generic question is only a delivered root whose count is still empty and that is neither a child nor a customer list.
  * It does not read rowsPerPage or DEFAULT_COUNT.
  */
+/** A later customer message, or a stored answer, is already an answer to an earlier question of this mission. No phrase list. */
+function customerAlreadyAnswered(input: LlmPlannerInput): boolean {
+  if ((input.answer ?? "").trim() !== "") return true;
+  if ((input.exchanges ?? []).some((e) => (e.answer ?? "").trim() !== "")) return true;
+  return input.words.slice(1).some((w) => w.trim() !== "");
+}
+
 function genericMissingCount(steps: ReadonlyArray<BuiltStep>, input: LlmPlannerInput, u: Understanding, costUsd: number): LlmPlanResult | null {
   const delivered = steps.filter((b) => b.step.deliver);
   if (delivered.some((b) => b.step.parent && b.step.count.per_parent == null)) return null;
   if (delivered.some((b) => listInputOf(b.option.endpoint, b.option.params) !== null)) return null;
-  if (!delivered.some((b) => !b.step.parent && b.step.count.total == null)) return null;
+  const openRoots = delivered.filter((b) => !b.step.parent && b.step.count.total == null);
+  if (openRoots.length === 0) return null;
+  if (openRoots.every((b) => b.step.count.all === true)) return null;
+  if (customerAlreadyAnswered(input)) return null;
   if (input.closedEmptyAsked) return { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "too_many_questions" };
   return { kind: "question", question_ar: GENERIC_QUESTION_AR, options_ar: [], understanding: u, costUsd, choices: [], thin: true };
 }

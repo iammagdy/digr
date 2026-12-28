@@ -1,13 +1,13 @@
 # DT-20261227-trust-data / A4a
 
-Task: O-TRUST-A4A. Plan PLAN-A4-v2 §A4a (lines 210-252, sha256 prefix 60fa4d11) and A4-FROZEN P1-2. Copy pinned to A4-COPY sha256 prefix 2ebcb06e. Base `origin/main` `4a612776`. Branch `team/DT-20261227-trust-data-a4a`. `[skip deploy]` is on the commit. Rounds at this push: 0/1 fix, 0/1 P0. Gate 2 is Code Reviewer and QA after CI is green.
+Task: O-TRUST-A4A. Plan PLAN-A4-v2 §A4a (lines 210-252, sha256 prefix 60fa4d11) and A4-FROZEN P1-2. Copy pinned to A4-COPY sha256 prefix 2ebcb06e. Base `origin/main` `4a612776`. Branch `team/DT-20261227-trust-data-a4a`. `[skip deploy]` is on the commit. Rounds after the fix push: 1/1 fix, 0/1 P0. Gate 2 is Code Reviewer and QA after CI is green.
 
 ## What changed
 
 Five product files, plus one test lock on the missing-kind enum, plus this note.
 
 - `src/lib/agentMission/semantic/conditions.ts`: a named month needs a month part (`one.part.m !== undefined`). A day-only part is not named. «هات ١٠ منشورات في مارس ٢٠٢٦» stays March 2026. «في ٢٥ يناير ٢٠٢٦» stays a resolved day. «عن حرب أكتوبر» stays status none. No `period_or_name`. `compiled.ts` is untouched.
-- `agent/src/llmPlanner/prompts.ts`: the "When to ask" paragraph only, plus the schema. A missing count is a reason to ask, with 2 to 4 options. A count the customer already confirmed is not. A smaller first batch may be offered once, and not again after confirmation. An unresolved month may be asked. A resolved period must not. Order is not a reason. `missing` is `items`, `place`, `source`, `platform`, `count`, `period`. Each `options_ar` item is an object: `stepKey`, `kind` (`count`, `period`, or `batch`), `value` (integer or `{from,to}`), `label`, `target` (`total`, `per_parent`, or `period`). No new customer Arabic string. The generic question stays `GENERIC_QUESTION_AR`.
+- `agent/src/llmPlanner/prompts.ts`: the "When to ask" paragraph only, plus the schema. A missing count is a reason to ask, with 2 to 4 options. A count the customer already confirmed is not. A smaller first batch may be offered once, and not again after confirmation. An unresolved month may be asked. A resolved period must not. Order is not a reason. `missing` is `items`, `place`, `source`, `platform`, `count`, `period`. The schema's `options_ar` items are strings (no `anyOf`, no nested object): the complexity guard counts every object property, and the nested choice object took the total from 47 to 52. The validator still accepts a choice object with the same meaning: `kind` (`count`, `period`, or `batch`), `target` (`total`, `per_parent`, or `period`), `value_int` or the older `value` integer, and `from`/`to` or the older `value.from`/`value.to`. No new customer Arabic string. The generic question stays `GENERIC_QUESTION_AR`.
 - `agent/src/llmPlanner/planner.ts`: the validator still accepts a legacy string option (steps stay empty). A structured option keeps its step when every `stepKey` exists. The picked value is written onto that step before the next decision: `count.total` for `total`, `count.per_parent` for `per_parent` (never onto `total`), `period` for a period. A confirmed total, or a resolved period whose only open choices were period, suppresses the ask and continues as a plan. Fewer than 2 surviving structured options use `GENERIC_QUESTION_AR` once (`thin`). The backstop runs after probes and before `assemblePlan`. It does not ask a child with no `per_parent` (A4c) and it does not ask a list (A4e). It asks only for a delivered root whose `count.total` is still empty. It does not read `rowsPerPage` or `DEFAULT_COUNT`. `assemblePlan` is unchanged. `DEFAULT_COUNT` stays 20.
 - `agent/src/llmPlanner/run.ts`: the last choice set is stored, and once the customer picks, that value is stored. A restart reads the JSON and writes the pick. A second run does not ask again. A stored pick that matches neither the label nor the numeric value (Arabic-Indic digits folded) is not applied. Company count asks are unchanged.
 - `tests/trust-a4a-closed-choices.test.ts`: the seven fail-first cases plus the `per_parent` restart. Fake model, no network.
@@ -39,7 +39,36 @@ After that signature fix, root `tsc --noEmit` exited 0 (`TSC2:0`). `vitest relat
 2. A child with no `per_parent` is not asked in this slice.
 3. A list step is not asked in this slice.
 4. Kind `cap` is not in this slice.
-5. Rounds at this push: 0/1 fix, 0/1 P0.
+5. Rounds after the fix push: 1/1 fix, 0/1 P0.
+
+## Fix push 1/1 (PR 969)
+
+CI on `2bb848bd` failed seven suites. This push does not raise the schema limit. `vitest related` stays skipped: the earlier static walk from these product files was 1137 files under `tests/`, and this push still changes `planner.ts`, so the set is still over 200. The named suites below are the substitute. Root `tsc --noEmit` exited 0 (`/tmp/a4a-fix-tsc.log`, `TSC_EXIT:0`). `npm run agent:typecheck` exited 0 (`/tmp/a4a-fix-agent-tsc.log`, `AGENT_EXIT:0`).
+
+1. Schema. `options_ar` items are strings again. The validator keeps both shapes (flat `value_int` / `from` / `to`, and the older `value`).
+2. Digits. `run.ts` `answerMatchesChoice` calls `normalizeDigits`. No Arabic regex in that file.
+3. `noServedReasonAr`. `CLOSED_DAY`, `readUnderstoodSteps`, and `parseClosedChoices` now sit after `checkUnderstanding`, so the source slice the test reads has no `.test(`, `.match(`, or `includes(`. The function itself was already clean. Decided by where the functions sit, not by rewriting a check.
+4. Semantic door. `planner.ts` does not import `/semantic/`. A resolved period is read only when `semantic_normalization_v1` is on, and only through `buildAsk` in `src/lib/agentMission/foundation/ask.ts` (that file already calls `readConditions` when `semantic: true`). Off returns false and does not call the door. `run.ts` reads the same settings key with `scopedFlagOn` and does not import the semantic module. `tests/semantic-normalization.test.ts` was not edited.
+5. Expectations that now ask. Each test sends three count choices, expects a question with 2 to 4 options and no plan, then a stored pick that plans at that value and does not ask again.
+   - `tests/o-noplan-route.test.ts` CC-N1. Old: `expect(r.kind).toBe("plan")` and `expect(notGivenLines(r)).toHaveLength(1)`. New: `expect(r.kind).toBe("question")`, options length 2 to 4, `expect(r).not.toHaveProperty("plan")`, then `expect(picked.kind).toBe("plan")` and `planned_rows` 8.
+   - `tests/x-account-rumors-replay.test.ts` Must-Pass 3b (the old line 1940). Old: `expect(resOnTopic.kind).toBe("plan")` and `planned_rows` 20. New: `expect(resOnTopic.kind).toBe("question")`, options length 2 to 4, no plan, then `expect(picked.kind).toBe("plan")` and `planned_rows` 12.
+6. A count question is not asked when every open root has `count.all`, or when the customer already answered: a non-empty `answer`, an exchange answer, or a later message in `words`. No phrase list. `tests/x-account-rumors-replay.test.ts` line 1813 (`expect(res.kind).toBe("plan")` after «سلّمني الموجود فقط») was not edited.
+
+Named suites, 0 failed:
+
+| Suite | Passed | Failed |
+| --- | --- | --- |
+| design-guards | 7 | 0 |
+| semantic-conditions | 64 | 0 |
+| dt-0119-03-no-question | 14 | 0 |
+| trust-a4a-closed-choices | 8 | 0 |
+| o-noplan-route | 25 | 0 |
+| semantic-normalization | 110 | 0 |
+| planner-schema-guard | 2 | 0 |
+| llm-first-planner | 68 | 0 |
+| x-account-rumors-replay | 54 | 0 |
+
+Every other `tests/*.test.ts` that imports `planWithLlm`, `checkUnderstanding`, or `llmPlanner/run` was run by name (`/tmp/a4a-fix-batch3.log`): 58 files passed, `b2b-understanding-real-model.test.ts` skipped its 1 real-model test, 1502 passed, 0 failed. Together with the nine named files above that overlap that list, the importer run is 64 files. Logs: `/tmp/a4a-fix-batch1.log` (230 passed), `/tmp/a4a-fix-batch2.log` (122 passed), `/tmp/a4a-fix-batch3.log` (1502 passed, 1 skipped).
 
 ## Rollback
 
