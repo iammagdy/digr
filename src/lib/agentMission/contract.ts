@@ -1,6 +1,7 @@
 import { filterFieldsRequired, INVISIBLE, isEnabled, type StageFilter } from "./filters";
 import { itemNounOf } from "./itemNoun";
 import { normalizeText, stripLinksAndMentions } from "./relevance";
+import { urlIdentityOf } from "./urlIdentity";
 
 /**
  * THE CONTRACT BETWEEN A PLAN AND THE ENGINE (the model plans, code executes). What the engine and the file need from the mapped items of a stage is checked BY CODE at plan time, on the very page the mapping was measured on, before a plan
@@ -182,25 +183,9 @@ export function titleDedupeKey(title: unknown): string | null {
 }
 
 /**
- * Normalizes a URL for deduplication: lowercase protocol and host, strips tracking query parameters,
- * and removes trailing slash.
+ * One URL identity for deduplication. Scheme, www/m/mobile and repeated slashes are ignored, tracking parameters are dropped, and the host is lowercase.
  */
-export function canonicalUrlKey(url: unknown): string | null {
-  const u = String(url ?? "").trim();
-  if (!u || !/^https?:\/\//i.test(u)) return null;
-  try {
-    const parsed = new URL(u);
-    const isTracking = (k: string) => (/^(utm_|ref|fbclid|gclid|source|origin)/i.test(k) && !/^(refresh|source_id)$/i.test(k)) || /^(mc_cid|mc_eid|_ga)$/i.test(k);
-    for (const k of [...parsed.searchParams.keys()]) if (isTracking(k)) parsed.searchParams.delete(k);
-    const kept = [...parsed.searchParams.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    parsed.search = "";
-    for (const [k, v] of kept) parsed.searchParams.append(k, v);
-    const path = parsed.pathname.replace(/\/+$/, "");
-    return `${parsed.protocol}//${parsed.hostname.toLowerCase()}${path}${parsed.search ? parsed.search : ""}`;
-  } catch {
-    return u.toLowerCase().replace(/\/+$/, "");
-  }
-}
+export const canonicalUrlKey = (url: unknown): string | null => urlIdentityOf(url);
 
 /** The scope a text is unique in: a stage's items, and for a child stage (comments) the items of the same parent. */
 export const dedupeScope = (parentId: string | null | undefined): string => (parentId ? `p:${parentId}` : "root");

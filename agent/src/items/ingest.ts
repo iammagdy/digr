@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { CONTACT_STATUS_UNVERIFIED_AR, SOURCE_PROFILE_KEY, statusKeyOf } from "../../../src/lib/agentMission/contactFinders";
 import { TOPIC_RELATION_KEY, topicRelationAr } from "../../../src/lib/agentMission/foundation/topicChoice";
-import { classifyRowDetailed, normalizeText, type RelevanceReason, type RuleBasis } from "../../../src/lib/agentMission/relevance";
+import { classifyRowDetailed, type RelevanceReason, type RuleBasis } from "../../../src/lib/agentMission/relevance";
+import { sameBoundValue } from "../../../src/lib/agentMission/urlIdentity";
 import { CONTACT_KINDS, isContactSource, verifyContactValue } from "../../../src/lib/agentMission/contacts";
 import { contactShape, phoneShape } from "../../../src/lib/agentMission/contactShape";
 import { isNamedPerson, isPeopleStage, personVerdict } from "../../../src/lib/agentMission/people";
@@ -365,7 +366,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
           const childVal = row[c.key];
           const parentVal = parentRow[c.parent_field];
           if (!isPresent(childVal) || !isPresent(parentVal)) continue;
-          if (normalizeText(String(childVal)) !== normalizeText(String(parentVal))) { unbound = true; break; }
+          if (!sameBoundValue(childVal, parentVal)) { unbound = true; break; }
         }
       }
       if (unbound) { tally.rejected_unknown_parent += 1; excludedStructural.push({ id, reason: "unknown_parent", row }); continue; }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import ExcelJS from "exceljs";
 import { createMemoryStore } from "../agent/src/memoryStore";
 import { drainPending, ingestRows, type IngestDeps } from "../agent/src/items/ingest";
-import { ItemStore } from "../agent/src/items/itemStore";
+import { ItemStore, type Op } from "../agent/src/items/itemStore";
+import { buildMissionFiles } from "../agent/src/workbook";
 import { billedUnits } from "../src/lib/agentMission/billableRows";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { stagePriceInputs, type PricedPlan } from "../src/lib/agentMission/plan";
@@ -26,8 +28,20 @@ const fakeReviewer = (judge: (rows: Array<{ id: string }>) => Map<string, boolea
   judgeBody: async (input) => { log.body += 1; return judge(input.rows); },
   state: async () => ({ ...emptyReviewState(), stop }),
 });
+/** A switchable fake: `mode.answer` is the body verdict for every asked row (undefined = no answer), `mode.stop` the reviewer state. */
+function switchable(mode: { answer: boolean | undefined; stop: "budget" | "failed" | null }, log: { body: number; topic: number; asked: string[] }): NonNullable<IngestDeps["reviewer"]> {
+  return {
+    budgetUsd: 1,
+    review: async () => { log.topic += 1; throw new Error("topic judge must not run"); },
+    judgeBody: async (input) => { log.body += 1; log.asked.push(...input.rows.map((r) => r.id)); return mode.answer === undefined ? new Map() : new Map(input.rows.map((r) => [r.id, mode.answer as boolean])); },
+    state: async () => ({ ...emptyReviewState(), stop: mode.stop }),
+  };
+}
 async function world(s: any, reviewer: NonNullable<IngestDeps["reviewer"]>) {
   const items = await ItemStore.open(createMemoryStore(), "msn_a2e");
+  const ops: Op[] = [];
+  const orig = items.commit.bind(items);
+  (items as any).commit = async (input: Op[]) => { ops.push(...input); return orig(input); };
   const deps: IngestDeps = { items, plan: planOf([s]), addEvent: async () => undefined, reviewer };
   const snap = () => ({
     accepted: (items.acceptedRows("s") as Array<Record<string, unknown>>).map((r) => String(r.id)),
@@ -35,7 +49,16 @@ async function world(s: any, reviewer: NonNullable<IngestDeps["reviewer"]>) {
     excluded: items.excludedItems("s").map((p) => [p.id, p.reason]),
     billed: billedUnits({ delivered: items.acceptedRows("s").length, unbilledTotal: 0, unbilledInGroup: 0, stageCounts: null }).deliveredUnits,
   });
-  return { items, deps, snap };
+  const opsOf = (id: string, from = 0) => ops.slice(from).filter((o: any) => o.id === id).map((o: any) => `${o.t}:${o.state}${o.reason ? `:${o.reason}` : ""}`);
+  return { items, deps, snap, ops, opsOf };
+}
+async function headersOf(built: { csv: string; xlsx: Buffer }) {
+  const csvHeader = built.csv.replace(/^\uFEFF/, "").split("\r\n")[0];
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(built.xlsx as any);
+  const cells: string[] = [];
+  wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((c) => cells.push(String(c.value ?? "")))));
+  return { csvHeader, csv: built.csv, cells };
 }
 
 const VENUE = {
@@ -180,4 +203,112 @@ describe("A2e held row is billed only after its own yes", () => {
     expect(items.acceptedIds("items")).toEqual(["c1"]);
     expect(log).toEqual({ review: 0, body: 0 });
   });
+
+  it("P3 carried row, budget stop then a body NO: resolved excluded filter_language exactly once, no item op, no excludedStructural duplicate, billed 0; a later drain writes nothing", async () => {
+    const log = { body: 0, topic: 0, asked: [] as string[] };
+    const mode = { answer: undefined as boolean | undefined, stop: "budget" as "budget" | "failed" | null };
+    const s = stage({ relevance: SPEC });
+    const w = await world(s, switchable(mode, log));
+    await ingestRows(w.deps, s, [{ id: "r1", lang: "ar", text: EN_BODY }], { now: NOW });
+    expect(w.snap().pending).toEqual([["r1", "not_reviewed"]]);
+    expect(w.opsOf("r1")).toEqual(["item:pending:not_reviewed"]);
+    const mark = w.ops.length;
+    mode.answer = false; mode.stop = null;
+    await drainPending(w.deps, s);
+    expect(w.opsOf("r1", mark)).toEqual(["resolve:excluded:filter_language"]);
+    expect(w.snap().excluded).toEqual([["r1", "filter_language"]]);
+    expect(w.snap().pending).toEqual([]);
+    expect(w.snap().billed).toBe(0);
+    const mark2 = w.ops.length;
+    await drainPending(w.deps, s);
+    await ingestRows(w.deps, s, [], { now: NOW });
+    expect(w.opsOf("r1", mark2)).toEqual([]);
+    expect(log.topic).toBe(0);
+  });
+
+  it("P3b carried NO via ingestRows result: rejected_by_filter counts r1 once", async () => {
+    const log = { body: 0, topic: 0, asked: [] as string[] };
+    const mode = { answer: undefined as boolean | undefined, stop: "budget" as "budget" | "failed" | null };
+    const s = stage({ relevance: SPEC });
+    const w = await world(s, switchable(mode, log));
+    await ingestRows(w.deps, s, [{ id: "r1", lang: "ar", text: EN_BODY }], { now: NOW });
+    mode.answer = false; mode.stop = null;
+    const res: any = await ingestRows(w.deps, s, [], { now: NOW });
+    expect(res.rejected_by_filter).toBe(1);
+    expect(w.snap().excluded).toEqual([["r1", "filter_language"]]);
+  });
+
+  it("P4 carried row on budget then failed verdicts: no new pending op for r1 in any later round; still pending, billed 0", async () => {
+    const log = { body: 0, topic: 0, asked: [] as string[] };
+    const mode = { answer: undefined as boolean | undefined, stop: "budget" as "budget" | "failed" | null };
+    const s = stage({ relevance: SPEC });
+    const w = await world(s, switchable(mode, log));
+    await ingestRows(w.deps, s, [{ id: "r1", lang: "ar", text: EN_BODY }], { now: NOW });
+    const mark = w.ops.length;
+    await ingestRows(w.deps, s, [], { now: NOW });
+    await drainPending(w.deps, s);
+    await ingestRows(w.deps, s, [{ id: "h2", lang: "ar", text: `${EN_BODY} two` }], { now: NOW });
+    mode.stop = "failed";
+    await ingestRows(w.deps, s, [], { now: NOW });
+    mode.stop = null;
+    await ingestRows(w.deps, s, [], { now: NOW });
+    expect(log.asked.filter((id) => id === "r1").length).toBeGreaterThan(0);
+    expect(w.opsOf("r1", mark)).toEqual([]);
+    expect(w.opsOf("h2", mark)).toEqual(["item:pending:not_reviewed"]);
+    expect(w.snap().pending).toEqual(expect.arrayContaining([["r1", "not_reviewed"], ["h2", "not_reviewed"]]));
+    expect(w.snap().billed).toBe(0);
+  });
+
+  it("P5 carried row, body YES, rule match: accepted once by one resolve op, billed 1; the same id arriving again is a duplicate, never a second item", async () => {
+    const log = { body: 0, topic: 0, asked: [] as string[] };
+    const mode = { answer: undefined as boolean | undefined, stop: "budget" as "budget" | "failed" | null };
+    const s = stage({ relevance: SPEC });
+    const w = await world(s, switchable(mode, log));
+    await ingestRows(w.deps, s, [{ id: "r1", lang: "ar", text: EN_BODY }], { now: NOW });
+    const mark = w.ops.length;
+    mode.answer = true; mode.stop = null;
+    // the carried r1 and a fresh copy of r1 on the same page
+    const res: any = await ingestRows(w.deps, s, [{ id: "r1", lang: "ar", text: EN_BODY }], { now: NOW });
+    expect(w.opsOf("r1", mark)).toEqual(["resolve:accepted"]);
+    expect(w.snap().accepted).toEqual(["r1"]);
+    expect(w.snap().pending).toEqual([]);
+    expect(w.snap().billed).toBe(1);
+    expect(res.newlyAccepted).toBe(1);
+    const mark2 = w.ops.length;
+    await ingestRows(w.deps, s, [{ id: "r1", lang: "ar", text: EN_BODY }], { now: NOW });
+    await drainPending(w.deps, s);
+    expect(w.opsOf("r1", mark2)).toEqual([]);
+    expect(w.snap().accepted).toEqual(["r1"]);
+    expect(w.snap().billed).toBe(1);
+    expect(log.topic).toBe(0);
+  });
+});
+
+describe("G2-963 probe: kept fields never reach the customer file", () => {
+  const FILTERS: StageFilter[] = [{ kind: "language", lang: "ar", field: "lang" }, { kind: "exclude_replies", field: "is_reply" } as StageFilter];
+  for (const carriedPath of [false, true]) {
+    it(`P7 ${carriedPath ? "carried" : "fresh"} body yes: the stored row keeps lang and is_reply; the CSV has 2 columns and neither CSV nor xlsx names them`, async () => {
+      const log = { body: 0, topic: 0, asked: [] as string[] };
+      const mode = { answer: (carriedPath ? undefined : true) as boolean | undefined, stop: (carriedPath ? "budget" : null) as "budget" | "failed" | null };
+      const s = stage({ relevance: SPEC, filters: FILTERS }, 10, cols("id", "text"));
+      const w = await world(s, switchable(mode, log));
+      await ingestRows(w.deps, s, [{ id: "r1", lang: "ar", is_reply: "no", text: EN_BODY }], { now: NOW });
+      if (carriedPath) {
+        expect(w.snap().pending).toEqual([["r1", "not_reviewed"]]);
+        mode.answer = true; mode.stop = null;
+        await drainPending(w.deps, s);
+      }
+      expect(w.snap().accepted).toEqual(["r1"]);
+      const rows = w.items.acceptedRows("s") as Array<Record<string, unknown>>;
+      expect(rows[0].lang).toBe("ar");
+      const built = await buildMissionFiles(planOf([s]), { s: rows }, undefined, undefined, { completeContract: false, now: NOW });
+      const h = await headersOf(built);
+      expect(h.csvHeader.split(",").map((x) => x.replace(/"/g, "").trim())).not.toEqual(expect.arrayContaining(["lang"]));
+      expect(h.csvHeader).not.toMatch(/is_reply|\blang\b/);
+      expect(rows[0].is_reply).toBe("no");
+      expect(h.csvHeader.split(",").length).toBe(2);
+      expect(h.cells).not.toEqual(expect.arrayContaining(["lang", "is_reply"]));
+      expect(h.csv).toContain("This body is English");
+    });
+  }
 });
