@@ -151,6 +151,11 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
   const parentStage = isChild && peopleStage ? plan.stages.find((s) => s.key === stage.parent_key) : undefined;
   const parentPlace = parentStage?.filters?.find((f) => f.kind === "place" && isEnabled(f) && (f.places?.length ?? 0) > 0)?.places ?? null;
   const personPlaceFields = stage.columns.filter((c) => placeKeyKind(c.key) !== null).map((c) => c.key);
+  // A2d2 D9: a bind on a parent field that is not a column of the parent reads a carry key. It is trusted only when the parent's stored recipes share one map code and, when endpoint ids are stored, one endpoint id.
+  const bindParentStage = isChild && (stage.parent_binds ?? []).length > 0 ? plan.stages.find((s) => s.key === stage.parent_key) : undefined;
+  const bindParentCodes = new Set([bindParentStage?.engine?.map_code, ...(bindParentStage?.engine?.alternatives ?? []).map((a) => a.map_code)].filter((c): c is string => typeof c === "string"));
+  const bindParentIds = new Set([bindParentStage?.engine?.endpoint_id, ...(bindParentStage?.engine?.alternatives ?? []).map((a) => a.endpoint_id)].filter((c): c is string => typeof c === "string" && c !== ""));
+  const bindCarryTrusted = bindParentStage !== undefined && bindParentCodes.size <= 1 && bindParentIds.size <= 1;
   // THE SAME TEXT TWICE (a post or a comment): the first is kept, the rest are counted as duplicates. A text of a child stage is unique among the items of its own parent.
   const dedupeText = isTextStageOf(stage) && !isChild;
   const seenTexts = new Map<string, Array<string | null>>();
@@ -356,7 +361,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
     if (parentPlace && personPlaceFields.length > 0 && personPlaceVerdict(parentPlace, raw, personPlaceFields) === "other_place") { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: "filter_place", row }); continue; }
     // A2a F5: a blank cell the customer asked for is not delivered and not charged. On the mapped item, before a later filter or a topical yes can keep it.
     if (blankRequired(raw)) { tally.rejected_by_filter += 1; excludedStructural.push({ id, reason: "missing_core", row }); continue; }
-    // A2a: a child cell that names a different parent value is unknown_parent. A blank child cell is missing_core above. A missing parent stays on the earlier path, which stores nothing.
+    // A2a/A2d2: a child column, or a trusted bind, that names a different parent value is unknown_parent (D9 skips a carry-key bind when the parent recipes disagree). A blank child cell is missing_core above. A missing parent stays on the earlier path, which stores nothing.
     if (isChild && parentId !== null && stage.parent_key) {
       const parentRow = items.stage(stage.parent_key).items.get(parentId)?.row ?? null;
       let unbound = false;
@@ -365,6 +370,13 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
           if (!c.parent_field) continue;
           const childVal = row[c.key];
           const parentVal = parentRow[c.parent_field];
+          if (!isPresent(childVal) || !isPresent(parentVal)) continue;
+          if (!sameBoundValue(childVal, parentVal)) { unbound = true; break; }
+        }
+        if (!unbound) for (const b of stage.parent_binds ?? []) {
+          if (!bindCarryTrusted && !bindParentStage?.columns?.some((c) => c.key === b.parent_field)) continue;
+          const childVal = row[b.key];
+          const parentVal = parentRow[b.parent_field];
           if (!isPresent(childVal) || !isPresent(parentVal)) continue;
           if (!sameBoundValue(childVal, parentVal)) { unbound = true; break; }
         }

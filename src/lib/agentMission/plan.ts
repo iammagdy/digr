@@ -119,6 +119,8 @@ export interface ProposedStage {
   spare_rows?: Array<Record<string, unknown>>;
   /** Fields of the mapped item kept on the stored row beside the columns, never shown (the tokens a replies tool needs from the comment's own row: Facebook's feedback_id and expansion_token). Set by code only. */
   carry_keys?: string[];
+  /** A2d2: a hidden carried child value that must repeat a stored value of the parent row. A different value is `unknown_parent`. Set by code only. Absent: no binding. */
+  parent_binds?: Array<{ key: string; parent_field: string }>;
   /** The source dates these rows only by a RELATIVE TEXT («3 days ago»): ingest turns a readable one into an approximate day (marked) and leaves an unreadable one empty, counted (relativeDates.ts). Set by code only, from the comments card. */
   relative_dates?: boolean;
   /** An OPEN comments stage (no counter before reading): the most comments read from each parent, the limit the card and the file state (it also sizes the hold). */
