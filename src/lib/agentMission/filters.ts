@@ -180,6 +180,8 @@ export interface FilterContext {
   listing?: boolean;
   /** The days of a period range are Cairo days (the marks of the new pipeline); false: UTC days, as the old pipeline reads them. */
   cairoDays?: boolean;
+  /** A2b (D-0866 a): INGEST ONLY. A `by_source` place filter no longer passes a row when the plan names a country field and the row left it blank. Planning, price, hold, the plan edit and the spec gate never set it. */
+  strictBySource?: boolean;
 }
 
 /** Characters that show nothing: zero-width and direction marks, the byte-order mark, the non-breaking space. A text that «starts with» a handle may have any of them in front of it. */
@@ -279,7 +281,7 @@ export function filterVerdict(filters: ReadonlyArray<StageFilter> | undefined, m
         const places = f.places && f.places.length > 0 ? f.places : placeKeysOfValues(f.values ?? []);
         if (places.length > 0) {
           const fields = f.fields && f.fields.length > 0 ? f.fields : [...new Set([...(f.field ? [f.field] : []), ...Object.keys(mapped).filter((k) => isPlaceEvidenceKey(k))])];
-          if (placeVerdict(places, mapped, fields, { bySource: f.by_source === true }) !== "pass") return "filter_place";
+          if (placeVerdict(places, mapped, fields, { bySource: f.by_source === true, ...(ctx.strictBySource === true ? { strictBySource: true } : {}) }) !== "pass") return "filter_place";
           break;
         }
         const where = f.field ? normalizeText(String(mapped[f.field] ?? "")) : "";
