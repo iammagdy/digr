@@ -48,7 +48,7 @@ describe("the schema carries the permission: `missing` is required, a closed set
   it("UNDERSTAND_SCHEMA requires `missing` (array of the enum items, place, source, platform) and the prompt says it is the ONLY reason to ask", () => {
     const s = UNDERSTAND_SCHEMA as any;
     expect(s.required).toContain("missing");
-    expect(s.properties.missing).toMatchObject({ type: "array", items: { type: "string", enum: ["items", "place", "source", "platform"] } });
+    expect(s.properties.missing).toMatchObject({ type: "array", items: { type: "string", enum: ["items", "place", "source", "platform", "count", "period"] } });
     expect(UNDERSTAND_SYSTEM).toMatch(/missing/);
   });
 });
