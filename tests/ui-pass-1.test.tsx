@@ -234,7 +234,9 @@ describe("6. the plan card", () => {
     // CHANGED (card redesign): three cells (the count, the highest price, the time); the hold is told once, in the money sentence under them
     for (const label of ["هتستلم", "الفترة", "أقصى سعر", "الوقت"]) expect(facts).toContain(label);
     expect(facts).not.toContain("حجز مؤقت");
-    expect(text(markup)).toContain("تُحجز");
+    // CHANGED (A4M S1): the hold is told once, in the money sentence under the facts
+    const priceSentence = text(markup.slice(at('data-testid="agent-price-sentence"'), markup.indexOf("</p>", at('data-testid="agent-price-sentence"'))));
+    expect(priceSentence).toContain("الحجز المؤقت يشمل هامش أمان");
     expect(facts).toContain("آخر ٩٠ يومًا");
     // the details element is closed by default
     expect(markup).toMatch(/<details[^>]*data-testid="agent-details"/);
