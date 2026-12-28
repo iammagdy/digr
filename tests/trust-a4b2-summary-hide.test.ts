@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { customerMissionView, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
+import { deliveredChargedLineAr } from "../src/lib/jobs/requestStatus";
 import { normalizeDigits } from "../src/lib/arabicDigits";
 
 // A4b-2. The sentences are the order's hidden and shown cases. No new wording.
@@ -91,13 +92,24 @@ describe("A4b-2: a stored summary hides a disagreeing number unless it repeats t
     expect(view.resultSummaryAr).toBe("وصلك ١٢٥ تغريدة.");
   });
 
-  it("keeps the card line, and adds the stored charge when one was stored", () => {
+  it("hides a summary that contains the card line and then another allowed number", () => {
+    const extra = `${THREE_LINE} ووصلك ١١٤.`;
+    const view = customerMissionView({ mission: mission({ summary_ar: extra }), events: [] });
+    expect(view.resultLinesAr[0]).toBe(THREE_LINE);
+    expect(view.resultSummaryAr).toBeNull();
+  });
+
+  it("keeps the three-part line, explains a lower billable count, and shows only an exact repeat", () => {
     const three = customerMissionView({ mission: mission(), events: [] });
     expect(three.resultLinesAr[0]).toBe(THREE_LINE);
-    expect(three.resultLinesAr[0]).not.toContain("المحسوب");
-    const four = customerMissionView({ mission: mission({ charged_units: 114 }), events: [] });
-    expect(four.resultLinesAr[0]).toBe(FOUR_LINE);
-    const repeated = customerMissionView({ mission: mission({ charged_units: 114, summary_ar: FOUR_LINE }), events: [] });
-    expect(repeated.resultSummaryAr).toBe(FOUR_LINE);
+    expect(three.resultLinesAr.join("\n")).not.toContain("المحسوب");
+    const gap = customerMissionView({ mission: mission({ charged_units: 114 }), events: [] });
+    expect(gap.resultLinesAr[0]).toBe(THREE_LINE);
+    expect(gap.resultLinesAr[1]).toBe(deliveredChargedLineAr({ delivered: 125, charged: 114 }));
+    expect(gap.resultLinesAr.join("\n")).not.toContain("المحسوب");
+    const repeated = customerMissionView({ mission: mission({ charged_units: 114, summary_ar: THREE_LINE }), events: [] });
+    expect(repeated.resultSummaryAr).toBe(THREE_LINE);
+    const oldFour = customerMissionView({ mission: mission({ charged_units: 114, summary_ar: FOUR_LINE }), events: [] });
+    expect(oldFour.resultSummaryAr).toBeNull();
   });
 });

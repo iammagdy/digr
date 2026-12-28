@@ -30,6 +30,7 @@ import { freeShortDraftAr } from "./freeShortDraft";
 import { countAr, coerceItemNoun, deliveredOfAr, GENERIC_ITEM_NOUN, itemNounOf, itemNounOfPlan, knownItemNoun, specificModelUnitNoun } from "./itemNoun";
 import { entityBreakdownOf, entityStagesOfPublic, pricedTotalAr, receiveLineAr, targetLineAr } from "./entityCount";
 import { moneyLineAr } from "./moneyText";
+import { deliveredChargedLineAr } from "../jobs/requestStatus";
 import { isFreeRerunEvents } from "./freeRerunMark";
 import { fixFileWordingAr } from "./fileWording";
 import { remainingLineAr, stageMetricLines, trackMission } from "./tracker";
@@ -615,7 +616,7 @@ export function requestedRowsOf(planPublic: unknown): number {
   return planned + (quantity ? Math.max(0, Math.floor(Number(quantity.requested) || 0) - Math.floor(Number(quantity.target) || 0)) : 0);
 }
 
-/** Pasted from A4-COPY. A short delivery names the ask, the plan, what arrived, and the charge that was stored. */
+/** Pasted from A4-COPY. The card does not print this: a bare count has no unit and no reason. */
 export const A4_RESULT_FOUR_AR = "طلبك {المطلوب}، وخُطّط لِـ {الخطة}، وتم تسليم {المسلَّم}، والمحسوب {المحسوب}.";
 /** Pasted from A4-COPY §8. The same line when the stored charge is missing: no zero and no charge word. */
 export const A4_RESULT_THREE_AR = "طلبك {المطلوب}، وخُطّط لِـ {الخطة}، وتم تسليم {المسلَّم}.";
@@ -694,15 +695,15 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const fileRowsAr = delivered !== null && delivered > 0 && (phase === "done" || phase === "partial") ? countAr(delivered, itemNounOfPlan(plan)) : null;
   if (delivered !== null && (phase === "done" || phase === "partial" || phase === "failed" || phase === "unserved")) {
     const noun = itemNounOfPlan(plan);
-    // Short of the card, the line names the ask. A delivery that fills the card keeps the denominator line.
+    // Short of the card, the line names the ask, the plan and what arrived. A bare fourth count is never printed.
+    // Fewer billable rows than arrived: main's contact-data reason, on a short card and on a full card.
     if (requestedRows > 0 && delivered > 0) {
-      // Short of the card: say the ask, the plan, what arrived, and the stored charge. The charge is read, never computed.
-      if (planned > 0 && delivered < planned) {
-        const charged = typeof mission.charged_units === "number" && Number.isFinite(mission.charged_units) ? mission.charged_units : null;
-        resultLinesAr.push(a4ResultLineAr(charged === null ? A4_RESULT_THREE_AR : A4_RESULT_FOUR_AR, requestedRows, planned, delivered, charged));
-      } else {
-        resultLinesAr.push(`تم تسليم ${deliveredOfAr(delivered, deliveryDenominatorOf(delivered, planned, requestedRows), noun)}.`);
-      }
+      const charged = typeof mission.charged_units === "number" && Number.isFinite(mission.charged_units) ? mission.charged_units : null;
+      const short = planned > 0 && delivered < planned;
+      const gap = charged !== null && charged < delivered;
+      if (short) resultLinesAr.push(a4ResultLineAr(A4_RESULT_THREE_AR, requestedRows, planned, delivered, null));
+      if (gap) resultLinesAr.push(deliveredChargedLineAr({ delivered, charged }));
+      else if (!short) resultLinesAr.push(`تم تسليم ${deliveredOfAr(delivered, deliveryDenominatorOf(delivered, planned, requestedRows), noun)}.`);
     } else if (requestedRows > 0) {
       resultLinesAr.push("لم يُسلَّم أي شيء.");
     }
@@ -738,11 +739,11 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
     if (denom !== null && Number.isFinite(denom) && (phase !== "partial" || (realDelivered !== null && nums.includes(realDelivered)))) {
       allowed.add(Math.round(denom));
     }
-    // The ask and the plan are allowed in a stored summary only when that summary repeats the printed card line. Any other disagreeing number stays hidden, as on main.
+    // The ask and the plan are allowed in a stored summary only when the whole summary is the printed card line. A line that only contains it stays hidden.
     const printsAsk = (phase === "done" || phase === "partial" || phase === "failed" || phase === "unserved")
       && delivered !== null && delivered > 0 && planned > 0 && delivered < planned && requestedRows > 0;
     const cardLine = resultLinesAr[0] ?? "";
-    if (printsAsk && cardLine.length > 0 && normalizeDigits(text).includes(normalizeDigits(cardLine))) {
+    if (printsAsk && cardLine.length > 0 && normalizeDigits(text).trim() === normalizeDigits(cardLine)) {
       allowed.add(Math.round(requestedRows));
       allowed.add(Math.round(planned));
     }

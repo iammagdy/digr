@@ -50,3 +50,13 @@ Old short-line expectations were updated in the files listed in the commit. Fill
 PR 965 is parked. This branch starts at main `516733e5` and carries the A4b card line. It supersedes #965.
 
 A stored summary may name the ask and the plan only when it repeats the printed card line (`normalizeDigits` of the summary contains `normalizeDigits` of that line). Otherwise the summary is hidden, as on main. No new regex and no new word list. The protected money assertions are unchanged. P1-1 (failed and unserved have no role check) is not in this change.
+
+## A4b-2 fix, the fourth slot
+
+CTO amendment to A4-FROZEN, the one allowed change to that slot. PR 967, same branch.
+
+- A short card always prints `A4_RESULT_THREE_AR`. The card never prints a bare «المحسوب».
+- When `charged_units` is lower than what arrived, in any phase, the card prints `deliveredChargedLineAr` (the contact-data reason). On a short card that sentence is the next line. On a full card it replaces the denominator line, as on main.
+- When `charged_units` equals what arrived, the three-part line stands alone. The footer already states the points.
+- A stored summary may name the ask and the plan only when `normalizeDigits` of the whole summary, trimmed, equals `normalizeDigits` of the printed card line. A summary that only contains that line is hidden.
+- No new regex and no new word list. The money test file is not edited again. `workbook.ts` is not in this change.

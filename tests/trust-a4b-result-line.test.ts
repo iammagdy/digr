@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { customerMissionView, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
 import { deliveryDenominatorOf } from "../src/lib/agentMission/plan";
 import { checkCustomerText } from "../src/lib/agentMission/text";
+import { deliveredChargedLineAr } from "../src/lib/jobs/requestStatus";
 import { normalizeDigits } from "../src/lib/arabicDigits";
 
 // Pasted from Designer A4-COPY.md sha 2ebcb06e. The test does not invent a sentence.
@@ -9,7 +10,6 @@ const FOUR_BODY = "طلبك {المطلوب}، وخُطّط لِـ {الخطة}�
 const THREE_BODY = "طلبك {المطلوب}، وخُطّط لِـ {الخطة}، وتم تسليم {المسلَّم}.";
 const FOUR_LINE = "طلبك ١٠٠٠، وخُطّط لِـ ٢١٦، وتم تسليم ١٢٥، والمحسوب ١١٤.";
 const THREE_LINE = "طلبك ١٠٠٠، وخُطّط لِـ ٢١٦، وتم تسليم ١٢٥.";
-const ZERO_LINE = "طلبك ١٠٠٠، وخُطّط لِـ ٢١٦، وتم تسليم ١٢٥، والمحسوب ٠.";
 
 function mission(over: Partial<MissionRowForCustomer> = {}, planRows = 216, asked = 1000): MissionRowForCustomer {
   return {
@@ -37,22 +37,27 @@ function countsIn(line: string): number[] {
 }
 
 describe("A4b: the result line keeps the ask", () => {
-  it("four: 1000 / 216 / 125 / 114 is the pasted body, and the customer text check is clean", () => {
+  it("gap: 1000 / 216 / 125 with 114 billable rows keeps the three-part line and the contact reason", () => {
     const view = customerMissionView({
       mission: mission({ charged_units: 114, summary_ar: FOUR_LINE }),
       events: [],
     });
-    expect(view.resultLinesAr[0]).toBe(FOUR_LINE);
+    expect(view.resultLinesAr[0]).toBe(THREE_LINE);
+    expect(view.resultLinesAr[1]).toBe(deliveredChargedLineAr({ delivered: 125, charged: 114 }));
+    expect(view.resultLinesAr.join("\n")).not.toContain("المحسوب");
     expect(checkCustomerText(FOUR_BODY).issues).toEqual([]);
     expect(checkCustomerText(view.resultLinesAr[0]).issues).toEqual([]);
-    expect(view.resultSummaryAr).toBe(FOUR_LINE);
+    expect(checkCustomerText(view.resultLinesAr[1]).issues).toEqual([]);
+    expect(view.resultSummaryAr).toBeNull();
   });
 
-  it("genuine-zero: charged 0 is the four-slot body and the charged slot is ٠", () => {
+  it("genuine-zero: charged 0 is a contact gap, so the reason names ٠ and the card has no bare count", () => {
     const view = customerMissionView({ mission: mission({ charged_units: 0 }), events: [] });
-    expect(view.resultLinesAr[0]).toBe(ZERO_LINE);
-    expect(view.resultLinesAr[0]).toContain("٠");
-    expect(view.resultLinesAr[0]).not.toContain(THREE_BODY);
+    expect(view.resultLinesAr[0]).toBe(THREE_LINE);
+    expect(view.resultLinesAr[1]).toBe(deliveredChargedLineAr({ delivered: 125, charged: 0 }));
+    expect(view.resultLinesAr[1]).toContain("٠");
+    expect(view.resultLinesAr.join("\n")).not.toContain("المحسوب");
+    expect(view.resultLinesAr.join("\n")).not.toContain(THREE_BODY);
   });
 
   it("unknown: a null charge keeps 1000, 216 and 125 and does not add a fourth count", () => {
