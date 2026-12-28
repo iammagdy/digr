@@ -2743,7 +2743,7 @@ export class ChatHandler {
         };
       }
 
-      // A request none of whose parts the platform sells (news, prices, ads, maps, search results, jobs, forums, private data): said plainly by
+      // A request none of whose parts the platform sells (news, prices, ads, maps, search results, jobs, forums): said plainly by
       // code with what IS available, never priced, never charged, and kept in the unserved-requests list the owner reads.
       const coverage = !isTestSearchScenario && !isFileShapingTurn ? assessCoverage(conversationRequestText) : null;
       if (coverage && coverage.status === "not_supported") {

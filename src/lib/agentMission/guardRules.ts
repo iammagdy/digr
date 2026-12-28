@@ -1,8 +1,8 @@
 /**
- * THE RULES CODE APPLIES BEFORE THE CHAT MODEL IS CALLED (round 23). Four kinds of message have an answer that must not depend on a model's mood: they are checked here, in this order, and answered with fixed words:
- *   1. PRIVACY: a request for the phone numbers, home addresses or personal e-mails of private individuals is refused politely, with an offer of what Diger can do. Business contacts of companies and their decision makers stay allowed.
- *   2. ACCOUNT questions (change name, e-mail, password, delete the account, top up): answered from the pages that really exist on the site (a test reads their source), and plainly «not available yet» where there is no page.
- *   3. TRUST questions («الموقع ده نصب ولا ايه؟»): a short honest answer from fixed facts, nothing invented.
+ * THE RULES CODE APPLIES BEFORE THE CHAT MODEL IS CALLED (round 23). Two kinds of message have an answer that must not depend on a model's mood:
+ *   1. ACCOUNT questions (change name, e-mail, password, delete the account, top up): answered from the pages that really exist on the site (a test reads their source), and plainly «not available yet» where there is no page.
+ *   2. TRUST questions («الموقع ده نصب ولا ايه؟»): a short honest answer from fixed facts, nothing invented.
+ * The privacy word-list sentences are removed (D-0184 / D-0185). The stubs below stay so existing callers keep compiling: they allow every text and return no sentence.
  * None of them creates a mission, calls a model or touches money. Pure functions of the text.
  */
 
@@ -14,15 +14,6 @@ export const privateMessagesAsk = (_message: string): boolean => false;
 export const personalIdentifierAsk = (_message: string): boolean => false;
 export const sensitiveRequestRefusalAr = (_message: string): string | null => null;
 export const privacyRefusalAr = (_message: string): string | null => null;
-
-export const CONTACT_CLARIFY_APP_AR = "هل تقصد المحتوى العام المنشور عن هذا الموضوع، مثل المنشورات أو الفيديوهات أو التعليقات العامة على تيك توك أو إكس أو إنستجرام أو فيسبوك أو يوتيوب؟ لا أستطيع جمع رسائل المجموعات أو المحادثات الخاصة ولا أرقام أعضائها، لكن يمكنني جمع ما يُنشر علنًا عنها. اكتب لي ما تريد جمعه بالتحديد وسأجهّز لك الخطة والسعر، ولا يُخصم شيء قبل موافقتك.";
-export const CONTACT_CLARIFY_PRODUCT_AR = "هل تقصد المحتوى العام عن هذه الأجهزة نفسها، مثل الفيديوهات أو المنشورات أو التعليقات أو المراجعات عنها؟ إن كان هذا قصدك فاكتب لي المنصة وما تريد جمعه بالتحديد وسأجهّز لك الخطة والسعر، ولا يُخصم شيء قبل موافقتك. أما أرقام هواتف الأشخاص فلا أجمعها لأنها بيانات خاصة.";
-export function contactClarifyAr(_message: string): string {
-  return CONTACT_CLARIFY_APP_AR;
-}
-export const PRIVACY_REFUSAL_AR = "لا أستطيع جمع أرقام الهواتف أو عناوين السكن أو البريد الشخصي لأشخاص عاديين، فهذه بيانات خاصة تحميها خصوصيتهم. يمكنني بدلًا من ذلك جمع المنشورات والتعليقات العامة، وبيانات التواصل المهنية للشركات وصناع القرار فيها المتاحة علنًا. اكتب لي ما تريد وسأجهّز لك الخطة والسعر، ولا يُخصم شيء قبل موافقتك.";
-export const PRIVATE_MESSAGES_REFUSAL_AR = "لا أستطيع جمع رسائل أو محادثات خاصة، سواء كانت في مجموعات أو بين أشخاص، فهذه بيانات يملكها أصحابها ولا يتاح الوصول إليها دون تفويضهم، ولا تدعم ديجر قراءتها. يمكنني بدلًا من ذلك جمع المنشورات والتعليقات العامة المنشورة علنًا، والقنوات العامة، وبيانات التواصل المهنية للشركات المتاحة علنًا. اكتب لي ما تريد وسأجهّز لك الخطة والسعر، ولا يُخصم شيء قبل موافقتك.";
-export const SENSITIVE_ID_REFUSAL_AR = "لا أستطيع جمع الأرقام القومية أو أرقام البطاقات والهويات وجوازات السفر ورخص القيادة أو غيرها من المعرّفات الشخصية، فهذه بيانات حساسة تحميها خصوصية أصحابها. يمكنني بدلًا من ذلك جمع المنشورات والتعليقات العامة، ومنها النقاش العام عن حماية هذه البيانات، وبيانات التواصل المهنية للشركات المتاحة علنًا. اكتب لي ما تريد وسأجهّز لك الخطة والسعر، ولا يُخصم شيء قبل موافقتك.";
 
 // ---- 2. account questions -------------------------------------------------------------------------------------------------------------------------------------------------
 export const ACCOUNT_TOPICS = ["name", "email", "password", "delete", "topup"] as const;

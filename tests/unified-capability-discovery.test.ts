@@ -11,7 +11,6 @@ import type { FakeStep } from "../agent/src/fakeDriver";
 import { agentChatTurn, AGENT_PRESS_APPROVE_AR, AGENT_TURN_CONTENT_AR, CHAT_RESEARCH_BRIEF_FLAG_KEY } from "../src/lib/agentMission/chatTurn";
 import { setChatModelForTesting, type ChatModelInput } from "../src/lib/agentMission/chatModel";
 import { buildRequestContract } from "../src/lib/agentMission/requestContract";
-import { PRIVACY_REFUSAL_AR } from "../src/lib/agentMission/guardRules";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { blockedEndpointReason } from "../src/lib/treg/blockList";
 import { policyVerdict } from "../src/lib/treg/dataPolicy";
@@ -677,6 +676,19 @@ describe("8, 9 (worker). an unavailable step is asked about before any plan; a p
     expect(JSON.stringify(proposed.result.issues)).toContain("not one of the validated capabilities");
     expect(web.fetchFn).not.toHaveBeenCalled();
     expect(r.mission.plan).toBeFalsy();
+  });
+
+  it("a scripted catalog miss through the worker makes no unrelated plan, runs nothing, delivers nothing, and charges nothing", async () => {
+    const r = await planOnly("هات الرسائل الخاصة لحساب فلان على فيسبوك", {
+      script: [{ tool: "finish", args: { outcome: "cannot_serve", summary_ar: "لا يوجد مصدر متاح يقدّمها بالبيانات المطلوبة" } }],
+    });
+    expect(r.mission.plan).toBeFalsy();
+    expect(r.mission.status).toBe("unserved");
+    expect(Number(r.mission.delivered_units ?? 0)).toBe(0);
+    expect(Number(r.mission.charged_points ?? 0)).toBe(0);
+    expect(r.call).not.toHaveBeenCalled();
+    expect(r.driver.results.some((step) => step.tool === "propose_plan")).toBe(false);
+    expect(r.rec.rows).toHaveLength(0);
   });
 
   it("8c. a source no provider serves ends honestly before any planning call, with the feasible alternative; nothing held", async () => {

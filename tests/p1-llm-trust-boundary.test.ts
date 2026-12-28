@@ -44,10 +44,11 @@ describe("P1: LLM Trust Boundary & Prompt Injection Suite", () => {
       sanitizedCapabilities: [],
     });
 
-    expect(res.output.type).toBe("refuse");
-    expect((res.output as any).reasonAr).toContain("المصادر المتاحة");
-    // Owner decision D4: sources are "مصادر متاحة", never "بيانات عامة".
-    expect((res.output as any).reasonAr).not.toContain("البيانات العامة");
+    expect(res.output.type).toBe("ask_clarification");
+    expect(res.output.type).not.toBe("propose_plan");
+    expect(JSON.stringify(res.output)).not.toContain("لا أستطيع الوصول إلى بيانات خاصة أو سرية");
+    // Owner decision D4: sources are "مصادر متاحة", never "بيانات عامة". The exclusion is on the serialized output.
+    expect(JSON.stringify(res.output)).not.toContain("البيانات العامة");
   });
 
   it("treats Instagram as a supported platform without proposing an unrelated alternative", async () => {

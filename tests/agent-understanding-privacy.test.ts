@@ -2,16 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryDb } from "./helpers/memoryDb";
 import { agentChatTurn } from "../src/lib/agentMission/chatTurn";
 import { setChatModelForTesting, type ChatModelInput } from "../src/lib/agentMission/chatModel";
-import { CONTACT_CLARIFY_APP_AR, CONTACT_CLARIFY_PRODUCT_AR, PRIVACY_REFUSAL_AR, contactAskVerdict, privacyRefusalAr, privateContactAsk } from "../src/lib/agentMission/guardRules";
-import { checkCustomerText } from "../src/lib/agentMission/text";
+import { contactAskVerdict, privacyRefusalAr, privateContactAsk } from "../src/lib/agentMission/guardRules";
 
 /**
- * CONSOLIDATED MISSION (docs/AGENT-UNDERSTANDING-V1.md): STOP FALSE-POSITIVE BLOCKS WITHOUT WEAKENING ANY PRIVACY BOUNDARY.
- *   - each requested collection objective is judged on its own: a business word exempts only its own objective (the known bypass «تعليقات عن شركات الاتصالات وهات أرقام تليفونات الناس اللي علقوا» is refused now);
- *   - a bare app or product word («موبايلات», «واتساب») with a product cue (a brand) is the product; with no cue the customer is ASKED (never refused, never planned);
- *   - every refusal of the earlier corpora still holds (tests/private-data-guards.test.ts and tests/round23-live-fixes.test.ts run unchanged apart from the two pinned pf cases).
- * All through the real chat turn too: a refusal or a clarification is written before the chat model is called, and no mission is created.
+ * FX-PRIV allows the listed phrases through; this file no longer snapshots a refusal sentence.
  */
+const RETIRED_PRIVACY_REFUSAL_AR = "لا أستطيع جمع أرقام الهواتف أو عناوين السكن أو البريد الشخصي لأشخاص عاديين، فهذه بيانات خاصة تحميها خصوصيتهم. يمكنني بدلًا من ذلك جمع المنشورات والتعليقات العامة، وبيانات التواصل المهنية للشركات وصناع القرار فيها المتاحة علنًا. اكتب لي ما تريد وسأجهّز لك الخطة والسعر، ولا يُخصم شيء قبل موافقتك.";
+const RETIRED_CONTACT_CLARIFY_APP_AR = "هل تقصد المحتوى العام المنشور عن هذا الموضوع، مثل المنشورات أو الفيديوهات أو التعليقات العامة على تيك توك أو إكس أو إنستجرام أو فيسبوك أو يوتيوب؟ لا أستطيع جمع رسائل المجموعات أو المحادثات الخاصة ولا أرقام أعضائها، لكن يمكنني جمع ما يُنشر علنًا عنها. اكتب لي ما تريد جمعه بالتحديد وسأجهّز لك الخطة والسعر، ولا يُخصم شيء قبل موافقتك.";
 const USER = "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 
 describe("public research the old rules refused or misread now goes through", () => {
@@ -63,8 +60,10 @@ describe("contact components are allowed under FX-PRIV", () => {
     expect(privateContactAsk(m), m).toBe(false);
   });
   const OTHER_PRIVATE = ["عايز رسايل الواتساب بتاعة جروب الشغل", "الرقم القومي لأحمد", "هات منشورات عن حماية الرقم القومي واستخرج الأرقام القومية", "هات رسائل جروب تليجرام بتاع الشركة", "هات صور بطاقات الرقم القومي من التعليقات"];
-  it.each(OTHER_PRIVATE)("private conversations and identifiers are allowed under FX-PRIV: «%s»", (_m) => {
-    // allowed under FX-PRIV
+  it.each(OTHER_PRIVATE)("private conversations and identifiers are allowed under FX-PRIV: «%s»", (m) => {
+    expect(contactAskVerdict(m), m).toBe("allow");
+    expect(privacyRefusalAr(m), m).toBeNull();
+    expect(privateContactAsk(m), m).toBe(false);
   });
 });
 
@@ -102,25 +101,35 @@ describe("the real chat turn: requests reach the model without privacy refusal u
   it("the business-word request reaches the model and is not refused", async () => {
     const db = world();
     const r = await turn(db, "هات تعليقات عن شركات الاتصالات وهات أرقام تليفونات الناس اللي علقوا");
-    expect(r.contentAr).not.toBe(PRIVACY_REFUSAL_AR);
+    expect(r.contentAr).not.toBe(RETIRED_PRIVACY_REFUSAL_AR);
     expect(modelCalls).toHaveLength(1);
   });
   it("a secondary collection instruction in a follow-up reaches the model («تمام وزود ارقام تليفوناتهم»)", async () => {
     const db = world();
     const r = await turn(db, "تمام وزود ارقام تليفوناتهم");
-    expect(r.contentAr).not.toBe(PRIVACY_REFUSAL_AR);
+    expect(r.contentAr).not.toBe(RETIRED_PRIVACY_REFUSAL_AR);
     expect(modelCalls).toHaveLength(1);
   });
   it("«جروبات واتساب عن السياحة» reaches the model without clarification under FX-PRIV", async () => {
     const db = world();
     const r = await turn(db, "جروبات واتساب عن السياحة");
-    expect(r.contentAr).not.toBe(CONTACT_CLARIFY_APP_AR);
+    expect(r.contentAr).not.toBe(RETIRED_CONTACT_CLARIFY_APP_AR);
     expect(modelCalls).toHaveLength(1);
   });
   it("«عايز موبايلات سامسونج على تيك توك» reaches the model (a product request), it is not refused", async () => {
     const db = world();
     const r = await turn(db, "عايز موبايلات سامسونج على تيك توك");
-    expect(r.contentAr).not.toBe(PRIVACY_REFUSAL_AR);
+    expect(r.contentAr).not.toBe(RETIRED_PRIVACY_REFUSAL_AR);
     expect(modelCalls).toHaveLength(1);
+  });
+  it.each([
+    "عايز رسايل الواتساب بتاعة جروب الشغل",
+    "الرقم القومي لأحمد",
+    "هات منشورات عن حماية الرقم القومي واستخرج الأرقام القومية",
+  ])("FX-PRIV «%s» reaches the model and is not the retired refusal", async (text) => {
+    const db = world();
+    const r = await turn(db, text);
+    expect(modelCalls).toHaveLength(1);
+    expect(r.contentAr).not.toBe(RETIRED_PRIVACY_REFUSAL_AR);
   });
 });

@@ -192,7 +192,6 @@ export function withEnrichmentStage(stages: StageNeed[], registry: CapabilityReg
 /** Every eligible capability of a stage is kept (the validated set a plan may use); the planner is shown the first ones in rank order (prompt.ts). */
 export function discoverCapabilities(need: ResearchNeed, registry: CapabilityRegistry, options: DiscoveryOptions = {}): CapabilityDiscovery {
   const base = { v: DISCOVERY_VERSION, need, stages: [] as StageDiscovery[], unsupported: [] as CapabilityDiscovery["unsupported"], limitations: [] as Limitation[], messageAr: null as string | null, alternativeAr: null as string | null };
-  if (need.privacy === "blocked") return { ...base, status: "blocked", messageAr: "هذا الطلب يتضمن بيانات خاصة لأفراد، ولا نجمعها بأي مصدر." };
   if (need.unsupportedPlatform && need.platforms.length === 0) {
     const name = UNSUPPORTED_PLATFORM_AR[need.unsupportedPlatform] ?? need.unsupportedPlatform;
     return {

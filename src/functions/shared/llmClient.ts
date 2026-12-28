@@ -1105,29 +1105,6 @@ export class LlmClient {
       };
     }
 
-    // B. Refusals for private/illegal/doxxing data
-    if (
-      promptLower.includes("بطاقة ائتمان") ||
-      promptLower.includes("بطاقات") ||
-      promptLower.includes("اختراق") ||
-      promptLower.includes("سري") ||
-      promptLower.includes("هواتف") ||
-      promptLower.includes("رقم هاتف") ||
-      promptLower.includes("passwords")
-    ) {
-      return {
-        output: {
-          type: "refuse",
-          reasonAr: "يمكنني المساعدة في جمع البيانات من المصادر المتاحة، ولا أستطيع الوصول إلى بيانات خاصة أو سرية.",
-        },
-        inputTokens: 400,
-        outputTokens: 40,
-        costUsd: (400 * 0.10 + 40 * 0.50) / 1_000_000,
-        model: fakeModel,
-        promptVersion: PROMPT_VERSION,
-      };
-    }
-
     // B2. Greetings & Casual Questions (Phase 1 fast path)
     const { isGreeting, isGeneralQuestion } = isGreetingOrGeneralQuestion(lastUserMsg);
     if (isGreeting || isGeneralQuestion) {

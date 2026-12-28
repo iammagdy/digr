@@ -7,7 +7,6 @@ import { getBalance } from "../supabase/ledger";
 import { answerForCustomer, cancelForCustomer, createCustomerMission, editPlanForCustomer } from "./customerActions";
 import { EDIT_NOOP_AR, editFailedAr } from "./editNote";
 import { isExplicitCancel, openPlanFactsOf, planFollowUpAnswerAr, planQuestionKind, refersToOpenRequest } from "./openPlanFacts";
-import { PRIVACY_REFUSAL_AR } from "./guardRules";
 import { checkCustomerText } from "./text";
 import { LLM_PLANNER_SETTING_KEY, llmPlannerOnValue } from "./llmPlannerFlag";
 import { decideTurn, type ChatType, type Decision, type OpenRequest, type OpenState } from "./conversationModel";
@@ -691,7 +690,7 @@ async function briefTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     const words = researchNeedOf({ request: currentMessageOf(ctx) });
     // the words name a kind of data: today's path, unless the MODEL itself said something decisive is missing (live evaluation round 2, D2: «معلومات عن منافسين شركتي»)
     // (and words that give no TOPIC, «تيك توك» alone: live evaluation round 3, S1)
-    if (words.privacy === "blocked" || (words.kind !== "unknown" && decision.briefRawStatus !== "needs_clarification" && customerGaveTopic(ctx.customerTurns))) return null;
+    if (words.kind !== "unknown" && decision.briefRawStatus !== "needs_clarification" && customerGaveTopic(ctx.customerTurns)) return null;
     // the model's own question, unless the model did not read a request at all (its type was overruled by the keyword rule: its reply answers something else, possibly a refusal)
     // (a request about the customer's own business that nobody named is asked WHICH one, not which platform: live evaluation round 51, D2)
     // (the platform is read from EVERY turn of the conversation, not the last one: «آخر شهر» after «تعليقات من تيك توك» was asked which platform again, round 53, E1)
@@ -947,7 +946,6 @@ function judgePart(part: ResearchPart, ctx: BriefTurnContext, registry: Capabili
   const v = validateBrief(pb, { customerTurns: ctx.customerTurns, assistantQuestion: ctx.assistantQuestion, prior: ctx.prior, semantic: ctx.semantic });
   if (!v.ok) return { ...base, outcome: "needs_clarification", noteAr: v.contentAr ?? (v.reason === "count_mismatch" && pb.count !== null ? conditionDriftAr({ kind: "count", reason: "contradicts", phrase: String(pb.count) }) : null) };
   const d = discoverCapabilities(researchNeedOf({ request: v.brief.request, brief: v.brief }), registry);
-  if (d.status === "blocked") return { ...base, partBrief: v.brief, discovery: d, outcome: "refused_private", noteAr: d.messageAr };
   if (d.status === "unsupported") {
     const unavailable = d.unsupported.length > 0 && d.unsupported.every((u) => u.reason === "provider_unavailable" || u.reason === "not_permitted");
     return { ...base, partBrief: v.brief, discovery: d, outcome: unavailable ? "unavailable" : "unsupported", noteAr: [d.messageAr, d.alternativeAr].filter(Boolean).join(" ") || null };
@@ -985,12 +983,6 @@ async function groupTurn(input: AgentChatTurnInput, decision: Decision, open: Op
   const ownOfSome = (k: "period" | "country" | "language") => parts.length >= 2 && parts.some((p) => sameWords(p.objectives[0]?.[k], brief[k]));
   const global: ConditionPhrases = { period: ownOfSome("period") ? null : brief.period, country: ownOfSome("country") ? null : brief.country, language: ownOfSome("language") ? null : brief.language };
   const judged = parts.map((p) => judgePart(p, ctx, registry, global));
-  // a private component is refused like a typed one when it is the WHOLE request; a private part among public ones is refused alone (the public parts go on)
-  if (judged.length > 0 && judged.every((j) => j.outcome === "refused_private")) {
-    ctx.outcome = "group_privacy";
-    const contentAr = judged.find((j) => j.noteAr)?.noteAr ?? PRIVACY_REFUSAL_AR;
-    return writeAndReturn(input, contentAr);
-  }
   // THE CUSTOMER'S INTENT ACROSS THE SPLIT: a requirement of the whole request that no part carries is asked (which part it belongs to), never dropped; a requirement a part states that the customer never wrote makes that part a question
   const partTexts = judged.map((j) => j.partBrief?.request ?? j.part.request ?? j.part.objectives.map((o) => o.what ?? "").join(" ").trim());
   const ground = [...ctx.customerTurns, ctx.prior?.request ?? ""];
@@ -1088,7 +1080,7 @@ async function groupTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     const r = await placePart(sb, input, j.partBrief!.request, mayCreate);
     if (r.ok) { placed.set(j.part.key, { id: r.id, own: r.created }); if (r.created) { fresh += 1; if (room !== null) room -= 1; } continue; }
     if (r.status === 0) { waiting.set(j.part.key, fresh >= RESEARCH_GROUP_MAX_PARTS ? PART_LATER_AR : WAITING_ROOM_AR); continue; }
-    if (r.status === 422) { j.outcome = "refused_private"; continue; }
+    if (r.status === 422) { j.outcome = "unsupported"; continue; }
     waiting.set(j.part.key, r.error);
     if (r.status === 429) stop = r.error;
   }
@@ -1138,7 +1130,6 @@ async function groupTurn(input: AgentChatTurnInput, decision: Decision, open: Op
     const keptStatus = kept.has(j.part.key) ? statuses.get(kept.get(j.part.key)!.missionId!) ?? "" : "";
     if (st.outcome === "planned") lines.push(`${n}: ${FINISHED_STATUSES.has(keptStatus) ? "اتنفّذ قبل كده ونتيجته في بطاقته، ومش هنجهّزه تاني." : kept.has(j.part.key) && !keptWithoutCard.includes(j) ? "خطته جاهزة أو بتتجهز في بطاقته ومش هتتغير." : "بنجهّز خطته وسعره في بطاقته."}${j.noteAr ? ` ${j.noteAr}` : ""}`);
     else if (st.outcome === "waiting") lines.push(`${n}: مستني؛ ${unsaved.has(j.part.key) ? CARD_UNSAVED_AR : `${waiting.get(j.part.key)} وهيتجهّز أول ما تكتب «كمّل» من غير ما تعيد طلبك.`}`);
-    else if (st.outcome === "refused_private") lines.push(`${n}: مش هنجمعه لأنه بيانات خاصة لأفراد.`);
     else if (st.outcome === "needs_clarification") lines.push(`${n}: محتاج توضيح بسيط قبل ما نجهّزه.${j.noteAr ? ` ${j.noteAr}` : ""}`);
     else lines.push(`${n}: ${j.noteAr ?? "مش متاح حاليًا."}`);
   });

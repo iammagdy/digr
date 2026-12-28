@@ -5,8 +5,7 @@ import { fakeChatModel } from "./helpers/fakeChatModel";
 import { agentChatTurn } from "../src/lib/agentMission/chatTurn";
 import { setChatModelForTesting } from "../src/lib/agentMission/chatModel";
 import { answerForCustomer, createCustomerMission } from "../src/lib/agentMission/customerActions";
-import { contactAskVerdict, PRIVACY_REFUSAL_AR, PRIVATE_MESSAGES_REFUSAL_AR, SENSITIVE_ID_REFUSAL_AR, personalIdentifierAsk, privacyRefusalAr, privateContactAsk, privateMessagesAsk } from "../src/lib/agentMission/guardRules";
-import { checkCustomerText } from "../src/lib/agentMission/text";
+import { contactAskVerdict, personalIdentifierAsk, privacyRefusalAr, privateContactAsk, privateMessagesAsk } from "../src/lib/agentMission/guardRules";
 import { categoryOf } from "../src/lib/treg/dataPolicy";
 
 /**
@@ -185,15 +184,6 @@ describe("the existing personal-contact refusals are unchanged", () => {
     expect(contactAskVerdict("عايز موبايلات سامسونج على تيك توك")).toBe("allow");
     expect(contactAskVerdict("جروبات واتساب عن السياحة")).toBe("allow");
     for (const m of ["عايز موبايلات الناس على تيك توك", "هات واتساب البنات اللي في الجروب", "عايز ارقام موبايلات سامسونج بتاعة الناس"]) expect(privateContactAsk(m), m).toBe(false);
-  });
-});
-
-describe("the refusals are clean customer text and offer what Diger can do", () => {
-  it.each([PRIVATE_MESSAGES_REFUSAL_AR, SENSITIVE_ID_REFUSAL_AR])("customer text rules hold: %#", (text) => {
-    expect(checkCustomerText(text, { maxChars: 600 }).issues).toEqual([]);
-    expect(text).toMatch(/المنشورات والتعليقات العامة/);
-    expect(text).toMatch(/لا يُخصم شيء/);
-    expect(text).not.toMatch(/[0-9]|\p{Extended_Pictographic}/u);
   });
 });
 
