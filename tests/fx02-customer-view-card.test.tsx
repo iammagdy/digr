@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { checkCustomerText } from "@/lib/agentMission/text";
+import { deliveredChargedLineAr } from "@/lib/jobs/requestStatus";
 import {
   customerMissionView,
   EXPIRED_PLAN_END_AR,
@@ -160,10 +161,16 @@ describe("FX-02 Phase C: customer view and mission card fixes (N9, N4, N2, N12, 
       events: [],
     });
 
-    expect(view.resultLinesAr[0]).toBe("تم تسليم ٦ عناصر، وحُسبت تكلفة ٥ فقط لأن عنصرًا واحدًا لم يحتوِ على بيانات الاتصال المطلوبة.");
+    // A short card names the ask. A lower billable count keeps the contact-data reason. No bare count.
+    expect(view.resultLinesAr[0]).toBe("طلبك ١٠، وخُطّط لِـ ١٠، وتم تسليم ٦.");
+    expect(view.resultLinesAr[1]).toBe(deliveredChargedLineAr({ delivered: 6, charged: 5 }));
+    expect(view.resultLinesAr.join("\n")).not.toContain("المحسوب");
     expect(view.resultLinesAr[0]).not.toContain("صف");
+    expect(view.resultLinesAr[1]).not.toContain("صف");
     expect(view.resultLinesAr[0]).not.toContain("سجل");
+    expect(view.resultLinesAr[1]).not.toContain("سجل");
     expect(checkCustomerText(view.resultLinesAr[0]).issues).toEqual([]);
+    expect(checkCustomerText(view.resultLinesAr[1]).issues).toEqual([]);
   });
 
   it("N12: sample and editor columns with non-Arabic titles fall back to «عمود ١»", () => {

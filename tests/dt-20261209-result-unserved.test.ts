@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { customerPlanView, validateAndPricePlan, unservedStepLineAr, unservedResultLineAr, type PlanLookup } from "../src/lib/agentMission/plan";
 import { customerMissionView, type MissionRowForCustomer } from "../src/lib/agentMission/customerView";
+import { deliveredChargedLineAr } from "../src/lib/jobs/requestStatus";
 import { AgentMissionCardBody } from "../src/components/mission/AgentMissionCard";
 import { checkCustomerText } from "../src/lib/agentMission/text";
 
@@ -88,7 +89,7 @@ describe("R2: the result card after delivery", () => {
     expect(b.endLineAr).toBe(a.endLineAr);
     expect(b.fileRowsAr).toBe(a.fileRowsAr);
     expect((b as { partialRefundAr?: unknown }).partialRefundAr).toEqual((a as { partialRefundAr?: unknown }).partialRefundAr);
-    expect(a.resultLinesAr).toEqual(["تم تسليم ١٩ من ٢٠ تغريدة.", "خُصم ٩٥ نقطة مقابل ١٩ تغريدة."]);
+    expect(a.resultLinesAr).toEqual(["طلبك ٢٠، وخُطّط لِـ ٢٠، وتم تسليم ١٩.", "خُصم ٩٥ نقطة مقابل ١٩ تغريدة."]);
     expect(b.resultLinesAr.some((l) => l.includes("لم نتمكّن من جلب"))).toBe(false);
     // the card's money line is the same text in the same place
     const moneyOf = (out: string): string => /خُصم[^<]*/.exec(out)?.[0] ?? "";
@@ -97,8 +98,16 @@ describe("R2: the result card after delivery", () => {
   });
   it("MUST-PASS 3 (source pin): the money code is not edited: the new line is a separate view field, the money lines are still built by the same pushes", () => {
     const src = readFileSync(new URL("../src/lib/agentMission/customerView.ts", import.meta.url), "utf8");
-    expect(src.match(/resultLinesAr\.push\(/g)?.length).toBe(5);
-    expect(src).toContain("resultLinesAr.push(deliveredChargedLineAr({ delivered, charged: mission.charged_units }));");
+    expect(src.match(/resultLinesAr\.push\(/g)?.length).toBe(6);
+    expect(src).toContain("A4_RESULT_FOUR_AR");
+    expect(src).toContain("A4_RESULT_THREE_AR");
+    expect(src).toContain("resultLinesAr.push(deliveredChargedLineAr(");
+    const finite = customerMissionView({ mission: row(partialPublic(), { charged_units: 10 }), events: [] });
+    expect(finite.resultLinesAr[0]).toBe("طلبك ٢٠، وخُطّط لِـ ٢٠، وتم تسليم ١٩.");
+    expect(finite.resultLinesAr[1]).toBe(deliveredChargedLineAr({ delivered: 19, charged: 10 }));
+    expect(finite.resultLinesAr.join("\n")).not.toContain("المحسوب");
+    const unknown = customerMissionView({ mission: row(partialPublic(), { charged_units: null }), events: [] });
+    expect(unknown.resultLinesAr[0]).toBe("طلبك ٢٠، وخُطّط لِـ ٢٠، وتم تسليم ١٩.");
     expect(src).toContain("moneyLineAr({ reservedPoints: Number(mission.reserved_points), chargedPoints: Number(mission.charged_points), delivered, noun,");
     expect(src).not.toMatch(/resultLinesAr\.push\([^)]*unserved/i);
   });

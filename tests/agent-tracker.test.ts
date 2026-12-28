@@ -196,7 +196,7 @@ describe("E. the panel and the compact card are drawn from the tracker", () => {
     const v = customerMissionView({ mission: mission({ status: "completed", delivered_units: 250, charged_points: 202, files: [{ name: "result.xlsx", kind: "xlsx" }] }), events: [], now: Date.parse(at(900)) });
     const html = renderToStaticMarkup(createElement(AgentMissionCardBody, { view: v, isGuest: false }));
     expect(html).toContain('data-testid="agent-result-lines"');
-    expect(html).toContain("تم تسليم ٢٥٠ من ٣٠٠ تغريدة.");
+    expect(html).toContain("طلبك ٣٠٠، وخُطّط لِـ ٣٠٠، وتم تسليم ٢٥٠.");
     expect(html).toContain("خُصم ٢٠٢ نقطة مقابل ٢٥٠ تغريدة.");
   });
 

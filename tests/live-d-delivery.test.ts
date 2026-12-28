@@ -101,12 +101,12 @@ describe("D2 to D4 on the compiled TikTok plan of the live shape", () => {
   it("D3: the site and the file state the same promised number and the same delivered number", async () => {
     const delivered = 2 + 40 + 20;
     const mission = { id: "msn_live_d", status: "completed", question_ar: null, plan_public: customerPlanView(judged), reserved_points: 328, unit_price_points: 4.317, delivered_units: delivered, charged_points: 272, summary_ar: null, files: [{ name: "result.xlsx", kind: "xlsx" }], created_at: "2026-11-03T07:11:32Z" };
-    const site = customerMissionView({ mission, events: [] }).resultLinesAr.find((l) => /^تم تسليم/.test(l))!;
+    const site = customerMissionView({ mission, events: [] }).resultLinesAr[0];
     const built = await buildMissionFiles(judged, rowsByStage, undefined, undefined, { repliesJudged: true });
     const { byName } = await textsOf(built.xlsx);
     const file = Object.values(byName).flat().map((r) => r[0]).find((t) => /^تم تسليم/.test(t))!;
-    expect(site).toBe("تم تسليم ٦٢ من ٧٠ عنصرًا.");
-    expect(file).toBe(site);
+    expect(site).toBe("طلبك ٧٠، وخُطّط لِـ ٧٠، وتم تسليم ٦٢.");
+    expect(file).toBe("تم تسليم ٦٢ من ٧٠ عنصرًا.");
   });
 
   it("D3: with no judged replies (a plan with no open replies) the file's sentence is exactly what it was", async () => {
@@ -129,13 +129,14 @@ describe("D2 to D4 on the compiled TikTok plan of the live shape", () => {
     const counted = (p.compiled?.promises.comments_replies as { counted?: number }).counted ?? 0;
     expect(j.stages.find((s) => s.key === "comments_replies")!.planned_rows).toBe(counted);
     const mission = { id: "msn_2dfcf9cc113dff442711", status: "completed", question_ar: null, plan_public: customerPlanView(j), reserved_points: 328, unit_price_points: 4.317, delivered_units: 63, charged_points: 272, summary_ar: null, files: [{ name: "result.xlsx", kind: "xlsx" }], created_at: "2026-11-03T07:11:32Z" };
-    const site = customerMissionView({ mission, events: [] }).resultLinesAr.find((l) => /^تم تسليم/.test(l))!;
+    const site = customerMissionView({ mission, events: [] }).resultLinesAr[0];
     const built = await buildMissionFiles(j, live, undefined, undefined, { repliesJudged: true });
     const { byName } = await textsOf(built.xlsx);
     const file = Object.values(byName).flat().map((r) => r[0]).find((t) => /^تم تسليم/.test(t))!;
-    // CHANGED (round 14): the promised number is the card's (2 + 40 + the replies counted at planning): «٦٣ من ٧٠» on the replay (the live plan counted 24: «٦٣ من ٦٦»); site, file and notice say the same
-    expect(site).toBe(`تم تسليم ٦٣ من ${formatAr(2 + 40 + counted)} عنصرًا.`);
-    expect(file).toBe(site);
+    // A4b: the site names the ask. The file keeps the card denominator (2 + 40 + the replies counted at planning).
+    const promised = 2 + 40 + counted;
+    expect(site).toBe(`طلبك ${formatAr(promised)}، وخُطّط لِـ ${formatAr(promised)}، وتم تسليم ٦٣.`);
+    expect(file).toBe(`تم تسليم ٦٣ من ${formatAr(promised)} عنصرًا.`);
     // and the gap line: replies by the counters of the delivered comments (24) against the 21 delivered
     const lines = Object.values(byName).flat().flat().filter((t) => typeof t === "string" && /^الفيديو رقم/.test(t));
     expect(lines.join("\n")).toMatch(/ردود التعليقات المسلّمة بحسب عدّاداتها/);

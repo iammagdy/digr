@@ -17,7 +17,6 @@ export const PLAN_STOP_COUNT_KEY = "planning_stop";
 export const STOPPED_PLAN_STEP_TITLES_AR = ["لم نفهم طلبك بعد", "ما لقيناش مصادر كفاية", "ما قدرناش نجرّب عينة صغيرة", "ما قدرناش نجهّز السعر"] as const;
 import { checkCustomerText, customerSafeText, NEUTRAL_CUSTOMER_TEXT_AR } from "./text";
 import { isExpiredMission } from "../requests/expiry";
-import { deliveredChargedLineAr } from "../jobs/requestStatus";
 import { SOURCE_LABEL_FALLBACK_AR } from "./shownWords";
 import { customerLineGuardOf } from "./lineGuard";
 import { formatAr, normalizeDigits, toArabicDigits } from "../arabicDigits";
@@ -31,6 +30,7 @@ import { freeShortDraftAr } from "./freeShortDraft";
 import { countAr, coerceItemNoun, deliveredOfAr, GENERIC_ITEM_NOUN, itemNounOf, itemNounOfPlan, knownItemNoun, specificModelUnitNoun } from "./itemNoun";
 import { entityBreakdownOf, entityStagesOfPublic, pricedTotalAr, receiveLineAr, targetLineAr } from "./entityCount";
 import { moneyLineAr } from "./moneyText";
+import { deliveredChargedLineAr } from "../jobs/requestStatus";
 import { isFreeRerunEvents } from "./freeRerunMark";
 import { fixFileWordingAr } from "./fileWording";
 import { remainingLineAr, stageMetricLines, trackMission } from "./tracker";
@@ -616,6 +616,19 @@ export function requestedRowsOf(planPublic: unknown): number {
   return planned + (quantity ? Math.max(0, Math.floor(Number(quantity.requested) || 0) - Math.floor(Number(quantity.target) || 0)) : 0);
 }
 
+/** Pasted from A4-COPY. The card does not print this: a bare count has no unit and no reason. */
+export const A4_RESULT_FOUR_AR = "طلبك {المطلوب}، وخُطّط لِـ {الخطة}، وتم تسليم {المسلَّم}، والمحسوب {المحسوب}.";
+/** Pasted from A4-COPY §8. The same line when the stored charge is missing: no zero and no charge word. */
+export const A4_RESULT_THREE_AR = "طلبك {المطلوب}، وخُطّط لِـ {الخطة}، وتم تسليم {المسلَّم}.";
+
+function a4ResultLineAr(body: string, asked: number, planRows: number, delivered: number, charged: number | null): string {
+  const filled = body
+    .replace("{المطلوب}", toArabicDigits(Math.round(asked)))
+    .replace("{الخطة}", toArabicDigits(Math.round(planRows)))
+    .replace("{المسلَّم}", toArabicDigits(Math.round(delivered)));
+  return charged === null ? filled : filled.replace("{المحسوب}", toArabicDigits(Math.round(charged)));
+}
+
 export function customerMissionView(input: { mission: MissionRowForCustomer; /** The customer's own request: a Latin word they wrote is theirs to see (DT-20261118-09 S1); absent: no Latin word is allowed in a line the model wrote. */ requestText?: string; events: EventForCustomer[]; queue?: QueueInfo | null; callsMade?: number; now?: number; /** Will the completion e-mail really be sent (real address, e-mails on)? Unknown: it is promised (the old default). */ emailWillBeSent?: boolean; /** STAGE 3 S5: the new queue line, with the stored approval time (null: not measured). Absent: today's line. */ stage3Queue?: { approvedAtMs: number | null } }): CustomerMissionView {
   const { mission } = input;
   const now = input.now ?? Date.now();
@@ -682,13 +695,15 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const fileRowsAr = delivered !== null && delivered > 0 && (phase === "done" || phase === "partial") ? countAr(delivered, itemNounOfPlan(plan)) : null;
   if (delivered !== null && (phase === "done" || phase === "partial" || phase === "failed" || phase === "unserved")) {
     const noun = itemNounOfPlan(plan);
-    // a delivery short of the CARD is told against the card's total (what the customer approved); one that fills a card with a lowered target, against the request
+    // Short of the card, the line names the ask, the plan and what arrived. A bare fourth count is never printed.
+    // Fewer billable rows than arrived: main's contact-data reason, on a short card and on a full card.
     if (requestedRows > 0 && delivered > 0) {
-      if (typeof mission.charged_units === "number" && Number.isFinite(mission.charged_units) && delivered > mission.charged_units) {
-        resultLinesAr.push(deliveredChargedLineAr({ delivered, charged: mission.charged_units }));
-      } else {
-        resultLinesAr.push(`تم تسليم ${deliveredOfAr(delivered, deliveryDenominatorOf(delivered, planned, requestedRows), noun)}.`);
-      }
+      const charged = typeof mission.charged_units === "number" && Number.isFinite(mission.charged_units) ? mission.charged_units : null;
+      const short = planned > 0 && delivered < planned;
+      const gap = charged !== null && charged < delivered;
+      if (short) resultLinesAr.push(a4ResultLineAr(A4_RESULT_THREE_AR, requestedRows, planned, delivered, null));
+      if (gap) resultLinesAr.push(deliveredChargedLineAr({ delivered, charged }));
+      else if (!short) resultLinesAr.push(`تم تسليم ${deliveredOfAr(delivered, deliveryDenominatorOf(delivered, planned, requestedRows), noun)}.`);
     } else if (requestedRows > 0) {
       resultLinesAr.push("لم يُسلَّم أي شيء.");
     }
@@ -723,6 +738,14 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
     const denom = requestedRows > 0 && delivered !== null && delivered > 0 ? deliveryDenominatorOf(delivered, planned, requestedRows) : requestedRows > 0 ? requestedRows : null;
     if (denom !== null && Number.isFinite(denom) && (phase !== "partial" || (realDelivered !== null && nums.includes(realDelivered)))) {
       allowed.add(Math.round(denom));
+    }
+    // The ask and the plan are allowed in a stored summary only when the whole summary is the printed card line. A line that only contains it stays hidden.
+    const printsAsk = (phase === "done" || phase === "partial" || phase === "failed" || phase === "unserved")
+      && delivered !== null && delivered > 0 && planned > 0 && delivered < planned && requestedRows > 0;
+    const cardLine = resultLinesAr[0] ?? "";
+    if (printsAsk && cardLine.length > 0 && normalizeDigits(text).trim() === normalizeDigits(cardLine)) {
+      allowed.add(Math.round(requestedRows));
+      allowed.add(Math.round(planned));
     }
     if (phase === "partial") {
       const claimsDelivered = /(?:تم تسليم|سُلّمت?|تسليم|وصلك)\s+([0-9٠-٩]+)/u.exec(normalizeDigits(text));

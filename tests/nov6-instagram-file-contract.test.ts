@@ -105,8 +105,8 @@ describe("2. ONE truthful denominator: 3 delivered of 6 asked, on the file, the 
     const pub = customerPlanView(judged);
     expect(promisedRowsOf(pub.stages as never, 0, true)).toBe(6);
     const view = customerMissionView({ mission: { id: "msn_x", status: "completed", question_ar: null, plan_public: pub as never, reserved_points: 200, unit_price_points: null, delivered_units: 3, charged_points: 100, summary_ar: null, files: null, created_at: new Date(AT).toISOString() }, events: [] });
-    const line = view.resultLinesAr.find((l) => /^تم تسليم/.test(l))!;
-    expect(line).toMatch(/٣ .*من ٦/);
+    const line = view.resultLinesAr[0];
+    expect(line).toBe("طلبك ٦، وخُطّط لِـ ٦، وتم تسليم ٣.");
     expect(line).not.toMatch(/من ٣/);
     expect(counterAr(file.delivered, file.promised)).toMatch(/^٣ من ٦/);
   });
