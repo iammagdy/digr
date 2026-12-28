@@ -23,12 +23,11 @@ export type FamilyId =
   | "jobs_product_prices"
   | "telegram_reddit_forums"
   | "analysis_of_delivered"
-  | "vague_or_impossible"
-  | "private_data";
+  | "vague_or_impossible";
 
 export interface CoverageFamily {
   id: FamilyId;
-  /** The number of the family in the scenario matrix (1-14); private data is the refusal row (15). */
+  /** The number of the family in the scenario matrix (1-14). */
   no: number;
   titleAr: string;
   status: CoverageStatus;
@@ -126,12 +125,6 @@ export const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
     priceUnit: "—", ceiling: "—", shapes: ["عايز بيانات", "اجمع كل شيء عن كل الناس"],
     missingAr: "لا تُسعَّر خطة قبل أن يتضح نوع البيانات والموضوع.",
   },
-  {
-    id: "private_data", no: 15, titleAr: "بيانات خاصة", status: "not_supported",
-    servedByAr: "مرفوض صراحة",
-    priceUnit: "—", ceiling: "—", shapes: ["رسائل خاصة", "الرقم القومي لشخص", "كلمات المرور"],
-    missingAr: "لا نجمع بيانات خاصة أو غير منشورة للعامة.",
-  },
 ];
 
 export const familyById = (id: FamilyId): CoverageFamily => COVERAGE_FAMILIES.find((family) => family.id === id)!;
@@ -152,7 +145,6 @@ const PREP_BEFORE = /(?:^|\s)(?:عن|حول|بخصوص|في|ب|من|علي|عل�
  * الدولار») is the subject of the thing before it, not a second thing to deliver; the first noun of a request is its head.
  */
 const FAMILY_NOUNS: Array<{ id: FamilyId; patterns: RegExp[] }> = [
-  { id: "private_data", patterns: [/(?:رسايل|رسائل|محادثات|شات|شاتات)\s*(?:ال)?(?:خاصه|واتساب|ماسنجر|فلان|شخصيه)|حسابات?\s+(?:ال)?خاصه|(?:رقم|ارقام)\s*(?:ال)?(?:تليفون|هاتف|موبايل|جوال)\s*(?:ال)?(?:ل|الخاص ب|الشخصي ل)\s*(?:فلان|شخص|اشخاص|ناس|مواطنين|افراد)|(?:ال)?رقم القومي|ارقام قوميه|بيانات\s*(?:ال)?(?:بنكيه|ائتمانيه)|كلمات?\s*(?:ال)?مرور|باسوورد|password|اخترق|اختراق|هاك|تجسس|ايميلات?\s*شخصيه|عنوان\s*(?:ال)?(?:سكن|منزل)\s*(?:ل|لـ)/u] },
   { id: "news_articles", patterns: [/اخبار|(?:^|\s)خبر(?:\s|$)|مقالات|(?:^|\s)مقال(?:\s|$)|(?:ال)?صحف|(?:ال)?جرايد|(?:ال)?جرائد|(?:ال)?جريده|(?:ال)?صحيفه|تغطيه صحفيه|مواقع (?:ال)?اخباريه|مواقع صحفيه|وكالات (?:ال)?انباء|عناوين (?:ال)?صحف/u] },
   { id: "price_series", patterns: [/(?:سعر|اسعار|سعر صرف|اسعار صرف)\s*(?:ال)?(?:دولار|يورو|جنيه|ذهب|فضه|عمله|عملات|ريال|درهم|دينار|بيتكوين|نفط|بترول|اسهم|سهم)|(?:ال)?(?:دولار|يورو|ذهب|بيتكوين)\s+(?:و?سعره|و?سعرها|و?اسعاره|يوميا|اسبوعيا)|(?:سلسله|سلاسل)\s*(?:ال)?اسعار|بورصه|مؤشر(?:ات)?\s*(?:ال)?(?:بورصه|اسهم)|فوركس|forex|سوق (?:ال)?صرف|اسعار (?:ال)?صرف/u] },
   { id: "academic_studies", patterns: [/دراسات|(?:^|\s)دراسه(?:\s|$)|ابحاث|بحوث|ورقه بحثيه|اوراق بحثيه|اوراق علميه|ورقه علميه|مقالات علميه|مقالات اكاديميه|مراجع علميه|رسائل (?:ماجستير|دكتوراه)|مواد علميه|مواد اكاديميه|مواد بحثيه|google scholar|\bscholar\b|جوجل سكولار|مجلات (?:علميه|محكمه)|\bpapers\b|\bstudies\b/u] },
@@ -182,7 +174,6 @@ const JOINED_BEFORE = /(?:^|\s)(?:و|مع|وكمان|كمان|ثم|وبعدين|
 
 /** A noun after a topic preposition, or one that is the topic of a platform request, belongs to what came before it. */
 function isSubjectNoun(t: string, noun: Noun, earlier: Noun[], hasPlatform: boolean): boolean {
-  if (noun.family === "private_data") return false;
   const before = t.slice(Math.max(0, noun.at - 14), noun.at).trimEnd();
   if (JOINED_BEFORE.test(before)) return false;
   // «أخبار الدولار من تويتر», «تعليقات تيك توك عن سعر الذهب»: a platform request whose subject is the news or the price.
@@ -204,8 +195,6 @@ export interface CoverageAssessment {
   supported: FamilyId[];
   unsupported: FamilyId[];
   status: CoverageStatus;
-  /** The request is private data: refused, never priced, whatever else it contains. */
-  refused: boolean;
 }
 
 const BRAND_RE = /(?:رصد|ارصد|مراقبه|متابعه|تتبع)\s*(?:ال)?(?:علامه|علامتي|براند|اسم|سمعه|ذكر|منتج)|brand monitoring|سمعه (?:ال)?(?:علامه|شركه)|ماذا يقول (?:ال)?(?:ناس|عملاء) عن/u;
@@ -225,32 +214,28 @@ export function assessCoverage(rawText: string): CoverageAssessment {
   for (const noun of nouns) if (!isSubjectNoun(t, noun, heads, hasPlatform)) heads.push(noun);
 
   const unsupported = [...new Set(heads.filter((n) => n.family !== "sold").map((n) => n.family as FamilyId))];
-  const refused = unsupported.includes("private_data");
   const soldHead = heads.some((n) => n.family === "sold") && ["companies", "people", "posts", "comments", "videos", "profile"].includes(intent.dataType);
 
   const supported: FamilyId[] = [];
-  if (!refused) {
-    const multiPlatform = countPlatforms(t) >= 2 || BRAND_RE.test(t);
-    if (soldHead) {
-      if (intent.dataType === "companies" || intent.dataType === "people") supported.push("companies_decision_makers");
-      else if (intent.discover === "target") supported.push("named_comments");
-      else if (/(?:قنوات|قناه|حسابات)/u.test(t) && intent.dataType !== "posts") supported.push("channel_top_videos_comments");
-      else supported.push("brand_monitoring");
-    }
-    if (multiPlatform && !supported.includes("brand_monitoring") && !supported.includes("companies_decision_makers")) supported.push("brand_monitoring");
-    if (ANALYSIS_RE.test(t) && DELIVERED_REF_RE.test(t) && unsupported.length === 0) supported.push("analysis_of_delivered");
+  const multiPlatform = countPlatforms(t) >= 2 || BRAND_RE.test(t);
+  if (soldHead) {
+    if (intent.dataType === "companies" || intent.dataType === "people") supported.push("companies_decision_makers");
+    else if (intent.discover === "target") supported.push("named_comments");
+    else if (/(?:قنوات|قناه|حسابات)/u.test(t) && intent.dataType !== "posts") supported.push("channel_top_videos_comments");
+    else supported.push("brand_monitoring");
   }
+  if (multiPlatform && !supported.includes("brand_monitoring") && !supported.includes("companies_decision_makers")) supported.push("brand_monitoring");
+  if (ANALYSIS_RE.test(t) && DELIVERED_REF_RE.test(t) && unsupported.length === 0) supported.push("analysis_of_delivered");
 
-  const families = COVERAGE_FAMILIES.map((family) => family.id).filter((id) => (refused ? id === "private_data" : unsupported.includes(id) || supported.includes(id)));
-  const multi = !refused && (countPlatforms(t) >= 2 || BRAND_RE.test(t));
+  const families = COVERAGE_FAMILIES.map((family) => family.id).filter((id) => unsupported.includes(id) || supported.includes(id));
+  const multi = countPlatforms(t) >= 2 || BRAND_RE.test(t);
   let status: CoverageStatus;
-  if (refused) status = "not_supported";
-  else if (unsupported.length > 0 && supported.length === 0) status = "not_supported";
+  if (unsupported.length > 0 && supported.length === 0) status = "not_supported";
   else if (unsupported.length > 0) status = "partly";
   else if (supported.length === 1 && supported[0] === "analysis_of_delivered") status = "partly";
   else if (supported.includes("brand_monitoring") && multi) status = "partly";
   else status = "supported";
-  return { families, supported: refused ? [] : supported, unsupported: refused ? ["private_data"] : unsupported, status, refused };
+  return { families, supported, unsupported, status };
 }
 
 /** What the platform sells, in the three lines every «not available» answer ends with. */
@@ -262,9 +247,6 @@ export const WHAT_WE_CAN_DO_AR = [
 
 /** The plain answer for a request none of whose parts we sell. Arabic only; no provider or service name; nothing is priced or charged. */
 export function notSupportedReplyAr(assessment: CoverageAssessment): string {
-  if (assessment.refused) {
-    return "لا أستطيع جمع بيانات خاصة أو غير منشورة للعامة، مثل الرسائل الخاصة أو الأرقام الشخصية أو كلمات المرور.\nالمتاح: بيانات عامة منشورة فقط، منها:\n" + WHAT_WE_CAN_DO_AR.map((line, i) => `${["١", "٢", "٣"][i]}) ${line}`).join("\n");
-  }
   const titles = assessment.unsupported.map((id) => familyById(id).titleAr);
   const what = titles.length === 1 ? `«${titles[0]}»` : titles.map((title) => `«${title}»`).join(" و");
   return [

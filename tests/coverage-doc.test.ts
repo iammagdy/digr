@@ -5,6 +5,7 @@ import { COVERAGE_FAMILIES } from "../src/lib/requestCoverage";
 describe("docs/CAPABILITY_COVERAGE.md is the platform's own table", () => {
   const committed = readFileSync("docs/CAPABILITY_COVERAGE.md", "utf-8");
   it("every family of the matrix is in it with its status, and there are at least fourteen scenarios", () => {
+    expect(committed).not.toContain("private_data");
     expect(COVERAGE_FAMILIES.filter((f) => f.no <= 14)).toHaveLength(14);
     for (const family of COVERAGE_FAMILIES) {
       expect(committed).toContain(family.titleAr);

@@ -8,7 +8,7 @@ import { setChatModelForTesting } from "../src/lib/agentMission/chatModel";
 import { IDENTITY_ANSWER_AR, TECHNOLOGY_DEFLECTION_AR, identityQuestionKind } from "../src/lib/assistantIdentity";
 import { isGreetingOrGeneralQuestion } from "../src/functions/shared/briefManager";
 import { findUnresolvedResearchPlaceholder } from "../src/lib/researchPlaceholders";
-import { PRIVACY_REFUSAL_AR, PRIVATE_MESSAGES_REFUSAL_AR, SENSITIVE_ID_REFUSAL_AR, TRUST_REPLY_AR, accountAnswerAr, privateContactAsk } from "../src/lib/agentMission/guardRules";
+import { TRUST_REPLY_AR, accountAnswerAr, privateContactAsk } from "../src/lib/agentMission/guardRules";
 import { understand } from "./helpers/semanticUnderstand";
 
 /**
@@ -163,6 +163,7 @@ describe("requests reach the agent without privacy refusal under FX-PRIV", () =>
     ["هل يمكنك مساعدتي في الرقم القومي لأحمد"],
     ["عايز رسايل الواتساب بتاعة جروب الشغل"],
     ["الرقم القومي لأحمد"],
+    ["هات منشورات عن حماية الرقم القومي واستخرج الأرقام القومية"],
     ["هات رقم الواتساب بتاع احمد"],
     ["عنوان سكن محمد صلاح"],
     ["أرقام موبايلات الناس اللي علّقوا على البوست ده"],
@@ -173,6 +174,7 @@ describe("requests reach the agent without privacy refusal under FX-PRIV", () =>
     expect(r.outputType).toBe("agent_mission");
     expect(w.model.calls).toHaveLength(1);
     expect(w.db.rows("missions")).toHaveLength(1);
+    expect(w.ledgerUnchanged()).toBe(true);
   });
 
   it("a request for private group messages behind a polite opening is handled as conversation", async () => {

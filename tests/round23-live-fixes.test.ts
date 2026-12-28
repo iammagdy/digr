@@ -6,7 +6,7 @@ import { fakeChatModel } from "./helpers/fakeChatModel";
 import { agentChatTurn } from "../src/lib/agentMission/chatTurn";
 import { setChatModelForTesting } from "../src/lib/agentMission/chatModel";
 import { decideTurn, parseModelAnswer } from "../src/lib/agentMission/conversationModel";
-import { ACCOUNT_TOPICS, PRIVACY_REFUSAL_AR, TRUST_REPLY_AR, accountAnswerAr, privateContactAsk, type AccountTopic } from "../src/lib/agentMission/guardRules";
+import { ACCOUNT_TOPICS, TRUST_REPLY_AR, accountAnswerAr, privateContactAsk, type AccountTopic } from "../src/lib/agentMission/guardRules";
 import { PLATFORM_OPTIONS_AR, PLATFORM_QUESTION_AR, platformQuestionNeeded } from "../src/lib/agentMission/platformQuestion";
 import { buildRequestContract } from "../src/lib/agentMission/requestContract";
 import { checkCustomerText } from "../src/lib/agentMission/text";
@@ -64,14 +64,6 @@ describe("2. personal contact data of private individuals is refused by code; bu
   ];
   it.each(REFUSE)("allowed under FX-PRIV: «%s»", (m) => { expect(privateContactAsk(m), m).toBe(false); });
   it.each(ALLOW)("allowed (not refused): «%s»", (m) => { expect(privateContactAsk(m), m).toBe(false); });
-  it("the refusal is polite, says one sentence on privacy, offers what Diger can do, and is clean customer text", () => {
-    expect(PRIVACY_REFUSAL_AR).toMatch(/خصوصي/);
-    expect(PRIVACY_REFUSAL_AR).toMatch(/المنشورات والتعليقات العامة/);
-    expect(PRIVACY_REFUSAL_AR).toMatch(/للشركات/);
-    expect(PRIVACY_REFUSAL_AR).toMatch(/صناع القرار/);
-    expect(checkCustomerText(PRIVACY_REFUSAL_AR, { maxChars: 600 }).issues).toEqual([]);
-    expect(PRIVACY_REFUSAL_AR).not.toMatch(/[0-9]|\p{Extended_Pictographic}/u);
-  });
 });
 
 // ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -240,7 +232,7 @@ describe("the live messages of the 30-scenario test, with and without open missi
     expect(assistant.content_ar).not.toContain("عندك مهام مفتوحة");
     expect(assistant.content_ar).not.toContain("لم أفهم من رسالتك");
     expect(db.rows("missions")).toHaveLength(open);
-    expect(assistant.content_ar).toBe({ privacy_refusal: PRIVACY_REFUSAL_AR, account_name: accountAnswerAr("name"), trust: TRUST_REPLY_AR, greeting_with_name: "" }[behaviour]);
+    expect(assistant.content_ar).toBe({ account_name: accountAnswerAr("name"), trust: TRUST_REPLY_AR, greeting_with_name: "" }[behaviour]);
   });
 });
 

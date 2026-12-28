@@ -3,10 +3,15 @@ import { ChatHandler } from "../src/functions/shared/chatHandler";
 import { createChatDb } from "./helpers/chatSession";
 import { notSupportedReplyAr, assessCoverage, WHAT_WE_CAN_DO_AR } from "../src/lib/requestCoverage";
 
-async function send(message: string) {
+/** The catalog-miss sentence already written in discover.ts. The scripted model returns it; this test does not invent a sentence. */
+const NO_SOURCE_AR = "لا يوجد مصدر متاح يقدّمها بالبيانات المطلوبة";
+
+async function send(message: string, scriptedAnswerAr?: string) {
   const db = createChatDb();
   const handler = new ChatHandler(db as any);
-  const model = vi.fn(async () => { throw new Error("the model must not be called"); });
+  const model = scriptedAnswerAr === undefined
+    ? vi.fn(async () => { throw new Error("the model must not be called"); })
+    : vi.fn(async () => ({ output: { type: "answer_question", answerAr: scriptedAnswerAr }, inputTokens: 0, outputTokens: 0, costUsd: 0, model: "scripted", promptVersion: "test" }));
   (handler as any).llm.executeTurn = model;
   await db.createRow({ tableId: "conversations", rowId: "conv_cov", data: { userId: "user_cov", title: "محادثة جديدة", status: "active", totalTokens: 0 } });
   const response: any = await handler.handleUserMessage({ userId: "user_cov", conversationId: "conv_cov", message, userBalance: 5000 });
@@ -35,10 +40,14 @@ describe("a request we do not sell is answered by code, kept in the unserved lis
     expect(String(rows[0].queryAr || rows[0].query)).toContain("أخبار الدولار");
   });
 
-  it("private data is refused plainly and logged", async () => {
-    const { response, db } = await send("هات الرسائل الخاصة لحساب فلان على فيسبوك");
-    expect(response.contentAr).toContain("لا أستطيع جمع بيانات خاصة");
-    expect((db.store.get("capability_requests") || []).length).toBe(1);
+  it("private data is answered by the scripted model, not by the old refusal", async () => {
+    const { response, db, model } = await send("هات الرسائل الخاصة لحساب فلان على فيسبوك", NO_SOURCE_AR);
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(response.outputType).toBe("answer_question");
+    expect(response.contentAr).not.toContain("لا أستطيع جمع بيانات خاصة");
+    expect((db.store.get("capability_requests") || []).length).toBe(0);
+    expect(response.planQuote).toBeUndefined();
+    expect((db.store.get("quotes") || []).length).toBe(0);
   });
 
   it("a request we sell is not turned away", async () => {
