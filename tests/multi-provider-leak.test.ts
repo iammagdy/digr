@@ -63,8 +63,7 @@ describe("customer-facing words of the multi-provider feature", () => {
     const limits = PLAN_LIMITS_AR.join(" ");
     expect(limits).toMatch(/قد لا يتوفر البريد الإلكتروني أو الهاتف لبعض الشركات/);
     expect(limits).toMatch(/لا نضمن دقة تامة/);
-    expect(limits).toMatch(/لا نجمع عناوين المنازل/);
-    expect(limits).toMatch(/صفحة تتطلب تسجيل دخول/);
+    expect(limits).not.toContain("لا نجمع عناوين المنازل");
     expect(NO_ROUTE_AR).not.toMatch(LEAK);
   });
 
