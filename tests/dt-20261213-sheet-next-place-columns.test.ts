@@ -136,16 +136,16 @@ describe("PR-4 v2: the planner end to end (scripted model, real catalog, real pr
 
 describe("PR-4 v2: wiring and schema pins", () => {
   const src = readFileSync(resolve(__dirname, "../agent/src/llmPlanner/planner.ts"), "utf8");
-  it("W1: the planner builds its columns as before and passes them through placeStageColumnsOf once; the field-map schema keeps its 22 properties", () => {
+  it("W1: the planner builds its columns as before and passes them through placeStageColumnsOf once; the field-map schema keeps its 27 properties", () => {
     expect(src.match(/const builtColumns: PlanColumn\[\] = \[\.\.\.COLUMN_ORDER\.filter\(/g)).toHaveLength(1);
     expect(src.match(/placeStageColumnsOf\(\{ endpointId: got\.option\.endpoint\.id/g)).toHaveLength(1);
-    // real pin: the LLM field-map schema is not edited (22 `properties` entries on main b45320f3); prompts.ts is not in this diff
+    // real pin: text_items, required_columns, parent_columns and that object's two item keys bring the field-map schema to 27 properties
     const countProps = (n: unknown): number => {
       if (!n || typeof n !== "object") return 0;
       const o = n as Record<string, unknown>;
       const own = o.properties && typeof o.properties === "object" ? Object.keys(o.properties as object).length : 0;
       return own + Object.values(o).reduce<number>((t, v) => t + countProps(v), 0);
     };
-    expect(countProps(FIELD_MAP_SCHEMA)).toBe(22);
+    expect(countProps(FIELD_MAP_SCHEMA)).toBe(27);
   });
 });

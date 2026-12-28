@@ -21,7 +21,8 @@ import { DEFAULT_PRICING_SETTINGS, unitPricePointsForCapability } from "../../..
 import { pointsAr } from "../../../src/lib/pointsFormat";
 import { FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, cheaperPaidSourcesDefault, sideParentCarryKeysOf, stagePriceInputs, type PaidSourcesSide, type PricedPlan, type PricedStage, type PlanColumn } from "../../../src/lib/agentMission/plan";
 import { researchRelevanceOf } from "../../../src/lib/agentMission/foundation/compilePlan";
-import { textDedupeKey, titleDedupeKey, canonicalUrlKey, ROW_KEY_FIELDS, deriveItemId } from "../../../src/lib/agentMission/contract";
+import { textDedupeKey, titleDedupeKey, canonicalUrlKey, ROW_KEY_FIELDS, deriveItemId, isPresent } from "../../../src/lib/agentMission/contract";
+import { normalizeText } from "../../../src/lib/agentMission/relevance";
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
 import type { ToolCard } from "../../../src/lib/agentMission/foundation/toolCards/types";
 import { normalizeDigits, toArabicDigits } from "../../../src/lib/arabicDigits";
@@ -175,7 +176,7 @@ export const fundedOfferDigest = (held: Record<string, string[]>): string =>
   paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
 export interface UnderstoodStep {
-  key: string; title_ar: string; /** The singular unit word the planning model wrote for ONE row of this step, in the answer of its tool choice (a noun of the closed table); absent until the tool is chosen, and when the model wrote none or one outside the table. */ unit_noun?: string | null; platform: string; capability: string; parent: string | null; deliver: boolean;
+  key: string; title_ar: string; /** The singular unit word the planning model wrote for ONE row of this step, in the answer of its tool choice (a noun of the closed table); absent until the tool is chosen, and when the model wrote none or one outside the table. */ unit_noun?: string | null; /** A2d: the field map said each item is a person's own text. Set by code only after the sample check. */ text_items?: true; platform: string; capability: string; parent: string | null; deliver: boolean;
   count: { total: number | null; per_parent: number | null; all: boolean };
   source: { kind: string; value: string } | null; topic: string | null; search_terms: string[]; period: { from: string; to: string } | null;
   language?: "ar" | "en" | "other" | null; country?: string | null; exclude?: Array<"replies" | "reposts">; order?: "newest" | "top" | null; fields_wanted?: string[];
@@ -572,6 +573,119 @@ export interface FieldMap { fields: Record<string, string[]>; linkTemplate: { te
 
 const pathOf = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.length <= 8 && v.every((k) => typeof k === "string" || typeof k === "number") ? v.map(String) : null);
 
+/** Extra-column key stem: lowercase, anything outside a-z 0-9 and _ becomes _, at most 30 characters. Shared with the field-map ask. */
+const extraKeyStem = (raw: string): string => raw.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 30);
+
+/** A column stays required only when at least this share of the sample has it filled. The text-items check uses the same share. */
+export const ASK_MIN_SHARE = 0.8;
+
+export interface ColumnAsk { required: Set<string>; parentOf: Map<string, string>; }
+
+const resolvedColumnKey = (raw: string, columns: readonly PlanColumn[]): string | null => {
+  if (columns.some((c) => c.key === raw)) return raw;
+  const alt = `x_${extraKeyStem(raw)}`;
+  return columns.some((c) => c.key === alt) ? alt : null;
+};
+
+/**
+ * Which columns the model's field-map answer may flag. Reads the raw answer, never the checked map.
+ * A bad answer is an empty ask. G5 drops a required column that another recipe of this stage does not map.
+ */
+export function columnAskOf(
+  answer: unknown,
+  ctx: {
+    columns: readonly PlanColumn[];
+    fieldsWanted: readonly string[] | undefined;
+    sampleRows: readonly Record<string, unknown>[];
+    parentColumns?: readonly PlanColumn[];
+    parentSampleRows?: readonly Record<string, unknown>[];
+    /** One entry per other recipe. A missing list drops the whole required set. */
+    otherMappedKeys?: ReadonlyArray<readonly string[] | undefined>;
+  },
+): ColumnAsk {
+  const required = new Set<string>();
+  const parentOf = new Map<string, string>();
+  const empty = (): ColumnAsk => ({ required, parentOf });
+  if (!isObj(answer)) return empty();
+  const rows = Array.isArray(ctx.sampleRows) ? ctx.sampleRows : [];
+  const columns = Array.isArray(ctx.columns) ? ctx.columns : [];
+  const shareOf = (key: string): number => rows.length === 0 ? 0 : rows.filter((r) => isPresent(r[key])).length / rows.length;
+  if (Array.isArray(ctx.fieldsWanted) && ctx.fieldsWanted.length > 0 && Array.isArray(answer.required_columns) && rows.length >= 5) {
+    const byKey = new Map(columns.map((c) => [c.key, c]));
+    for (const raw of answer.required_columns) {
+      if (typeof raw !== "string") continue;
+      const key = resolvedColumnKey(raw, columns);
+      if (!key || key === "id" || required.has(key)) continue;
+      const column = byKey.get(key);
+      if (!column || column.kind !== undefined || column.computed !== undefined || column.status_of !== undefined || column.type_of !== undefined) continue;
+      if (shareOf(key) < ASK_MIN_SHARE) continue;
+      required.add(key);
+    }
+    let flagged = [...required];
+    const joint = (keys: readonly string[]): number => rows.filter((r) => keys.every((k) => isPresent(r[k]))).length / rows.length;
+    while (flagged.length > 0 && joint(flagged) < ASK_MIN_SHARE) {
+      let dropAt = 0;
+      for (let i = 1; i < flagged.length; i += 1) {
+        const share = shareOf(flagged[i]!);
+        const lowest = shareOf(flagged[dropAt]!);
+        if (share < lowest || share === lowest) dropAt = i;
+      }
+      flagged = flagged.filter((_, i) => i !== dropAt);
+    }
+    for (const key of [...required]) if (!flagged.includes(key)) required.delete(key);
+    const others = ctx.otherMappedKeys;
+    if (others && others.length > 0) {
+      if (others.some((keys) => !Array.isArray(keys))) required.clear();
+      else for (const key of [...required]) if (!others.every((keys) => Array.isArray(keys) && keys.includes(key))) required.delete(key);
+    }
+  }
+  if (ctx.parentColumns) {
+    const parentKeys = new Set(ctx.parentColumns.map((c) => c.key));
+    const parentValues = new Map<string, Set<string>>();
+    const valuesOf = (key: string): Set<string> => {
+      const held = parentValues.get(key);
+      if (held) return held;
+      const set = new Set((ctx.parentSampleRows ?? []).map((r) => r[key]).filter((v) => isPresent(v)).map((v) => normalizeText(v)));
+      parentValues.set(key, set);
+      return set;
+    };
+    const entries = Array.isArray(answer.parent_columns) ? answer.parent_columns : [];
+    for (const entry of entries) {
+      if (parentOf.size >= 3) break;
+      if (!isObj(entry)) continue;
+      const column = typeof entry.column === "string" ? resolvedColumnKey(entry.column, columns) : null;
+      const parentColumn = typeof entry.parent_column === "string" ? entry.parent_column : "";
+      if (!column || column === "id" || column === "link" || parentOf.has(column) || !parentKeys.has(parentColumn)) continue;
+      const childVals = rows.map((r) => r[column]).filter((v) => isPresent(v));
+      if (childVals.length < 3) continue;
+      const parents = valuesOf(parentColumn);
+      const hits = childVals.filter((v) => parents.has(normalizeText(v))).length;
+      if (hits / childVals.length >= ASK_MIN_SHARE) parentOf.set(column, parentColumn);
+    }
+  }
+  return empty();
+}
+
+/** A new array. An unflagged column is the same object, so a plan with no ask serialises as before. */
+export function withColumnAsk(columns: readonly PlanColumn[], ask: ColumnAsk): PlanColumn[] {
+  if (ask.required.size === 0 && ask.parentOf.size === 0) return columns.slice();
+  return columns.map((c) => {
+    const required = ask.required.has(c.key);
+    const parentField = ask.parentOf.get(c.key);
+    if (!required && parentField === undefined) return c;
+    return { ...c, ...(required ? { required: true as const } : {}), ...(parentField !== undefined ? { parent_field: parentField } : {}) };
+  });
+}
+
+/** True only when the model said the items are text and the sample's text column is filled. */
+export function textItemsOf(answer: unknown, ctx: { columns: readonly PlanColumn[]; sampleRows: readonly Record<string, unknown>[] }): boolean {
+  if (!isObj(answer) || answer.text_items !== true) return false;
+  const rows = Array.isArray(ctx.sampleRows) ? ctx.sampleRows : [];
+  if (rows.length < 5) return false;
+  if (!ctx.columns.some((c) => c.key === "text")) return false;
+  return rows.filter((r) => isPresent(r.text)).length / rows.length >= ASK_MIN_SHARE;
+}
+
 /** The model's paths, each kept only when it reads a value from at least one real item; the id falls back to the link, then to a field named id. */
 export function checkFieldMap(answer: unknown, items: ReadonlyArray<Record<string, unknown>>): FieldMap | null {
   if (!isObj(answer)) return null;
@@ -588,7 +702,7 @@ export function checkFieldMap(answer: unknown, items: ReadonlyArray<Record<strin
   const extra: FieldMap["extra"] = [];
   for (const e of Array.isArray(answer.extra) ? answer.extra.slice(0, 8) : []) {
     if (!isObj(e)) continue;
-    const key = str(e.key).toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 30);
+    const key = extraKeyStem(str(e.key));
     const p = pathOf(e.path);
     if (!key || !p || !reads(p) || fields[key] || key === "id" || key === "parent_id" || extra.some((x) => x.key === key)) continue;
     extra.push({ key: `x_${key}`, title_ar: str(e.title_ar) || key, path: p });
@@ -640,11 +754,13 @@ export function flatPathsOf(items: ReadonlyArray<Record<string, unknown>>, maxPa
   return [...seen.entries()].slice(0, maxPaths).map(([k, v]) => `[${k}] = ${v}`);
 }
 
-export function fieldMapPrompt(step: UnderstoodStep, endpoint: CatalogEndpoint, items: ReadonlyArray<Record<string, unknown>>): string {
+export function fieldMapPrompt(step: UnderstoodStep, endpoint: CatalogEndpoint, items: ReadonlyArray<Record<string, unknown>>, parentColumns?: readonly string[]): string {
   const small = items.slice(0, 2).map((it) => JSON.stringify(it)).every((s) => s.length <= 3000);
+  const parents = parentColumns && parentColumns.length > 0 ? [`Parent columns: ${parentColumns.join(", ")}`] : [];
   return [
     `Tool: ${endpoint.id} — ${str(endpoint.summary ?? endpoint.name).slice(0, 300)}`, `Items of this step: ${step.title_ar} (${step.capability})`,
     ...(step.fields_wanted && step.fields_wanted.length > 0 ? [`Fields the customer asked for: ${step.fields_wanted.join(", ")}`] : []),
+    ...parents,
     "",
     ...(small ? ["Sample items:", ...items.slice(0, 2).map((it) => JSON.stringify(it))] : ["The items are large: every field of the sample items as [path] = example value (use these exact paths):", ...flatPathsOf(items)]),
   ].join("\n");
@@ -1939,7 +2055,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // (a tool that answered empty on its searches is evidence even when another option of the step failed to answer at all: live 16 Nov, the second option was refused)
     if (!got && !step.parent && trace.empties > 0 && !trace.uncertain) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: trace.empties });
     if (!got) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
-    const mapAnswer = await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got.option.endpoint, got.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
+    const parentColumnKeys = parent?.columns.map((c) => c.key);
+    const mapAnswer = await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got.option.endpoint, got.items, parentColumnKeys), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
     const modelMap = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
     // the source answered, but nothing usable came back for a top-level step (a named account that does not exist answers with a stray item): for the customer that is «nothing found», so they are asked, not told «unreadable»
     const noUsable = (): void => { if (!step.parent) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: Math.max(1, trace.empties + 1) }); };
@@ -1982,7 +2099,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         : await probeStep(step, [next], null, deps, { left: Math.min(altBudgetLeft, 2) });
       altBudgetLeft -= got2 ? got2.callIds.length : Math.min(altBudgetLeft, 2);
       if (got2) {
-        let map2 = checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got2.option.endpoint, got2.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got2.items);
+        let map2 = checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got2.option.endpoint, got2.items, parentColumnKeys), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got2.items);
         if (!map2) map2 = fallbackMap(got2.items);
         if (map2) {
           const enriched0 = enrichedMap(map2, got2.items);
@@ -2030,7 +2147,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       triedFirstWeb = true;
       const got3 = await probeStep(step, [webOption], null, deps, { left: MAX_PROBES_PER_STEP });
       if (got3) {
-        const map3 = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got3.option.endpoint, got3.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got3.items), got3.items);
+        const map3 = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got3.option.endpoint, got3.items, parentColumnKeys), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got3.items), got3.items);
         if (map3) {
           const code3 = cardMapCode(pseudoCard(got3.option.endpoint, got3.listPath, map3, got3.items.length, carryFieldsOf(got3.items, map3), got3.items));
           const rows3 = runMap(code3, got3.page);
@@ -2055,7 +2172,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         const fcOption: ToolOption = { endpoint: otherWeb, params: { query: phrases[0], limit: 30 }, cursor: null, parent: null, more: [], notCarried: [] };
         const gotFc = await probeStep(step, [fcOption], null, deps, { left: MAX_PROBES_PER_STEP });
         if (gotFc) {
-          const mapFc = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, gotFc.option.endpoint, gotFc.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), gotFc.items), gotFc.items);
+          const mapFc = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, gotFc.option.endpoint, gotFc.items, parentColumnKeys), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), gotFc.items), gotFc.items);
           if (mapFc) {
             const codeFc = cardMapCode(pseudoCard(gotFc.option.endpoint, gotFc.listPath, mapFc, gotFc.items.length, carryFieldsOf(gotFc.items, mapFc), gotFc.items));
             const rowsFc = runMap(codeFc, gotFc.page);
@@ -2065,6 +2182,14 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         deps.log?.(`llm_planner_web_fallback ${step.key} ${otherWeb.id} rows=${webRows.length}`);
       }
     }
+    // A2d: flag asked columns only after every other recipe exists. G5 drops a required column one of them does not map.
+    const otherMappedKeys = [
+      ...(second ? [second.mappedKeys] : []),
+      ...alternates.map((a) => a.mappedKeys),
+      ...webFallbacks.map((w) => w.mappedKeys),
+    ];
+    const flaggedColumns = withColumnAsk(columns, columnAskOf(mapAnswer, { columns, fieldsWanted: step.fields_wanted, sampleRows, parentColumns: parent?.columns, parentSampleRows: parent?.sampleRows, otherMappedKeys }));
+    if (textItemsOf(mapAnswer, { columns, sampleRows })) step.text_items = true;
     // A LOOKUP STEP (the one named app, place or product the customer's items belong to): the search's FIRST result is not the thing (live, 16 Nov 2026: Google Play's search for «InstaPay» answered Fawry first, and 100 Fawry
     // reviews were delivered as InstaPay's). The model picks the result that IS the named thing; none of them: the customer is asked for its link, nothing is planned on a guess.
     if (isLookupStep(step, u.steps)) {
@@ -2074,7 +2199,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns, carryKeys: Object.keys(carry), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -3419,6 +3544,7 @@ export function priceStageForOption(arg: {
     endpoint_id: b.option.endpoint.id,
     capability: b.step.capability,
     ...(unitNounBySingular(b.step.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(b.step.unit_noun)!) } : {}),
+    ...(b.step.text_items ? { item_kind: "text" as const } : {}),
     expected_rows: rows,
     planned_rows: rows,
     parent_key: null,
@@ -4150,6 +4276,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const stageObject = {
       key: s.key, title_ar: s.title_ar, endpoint_id: b.option.endpoint.id, capability: s.capability,
       ...(unitNounBySingular(s.unit_noun) ? { unit_noun_ar: itemNounStored(unitNounBySingular(s.unit_noun)!) } : {}),
+      ...(s.text_items ? { item_kind: "text" as const } : {}),
       expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: (judgedEvidenceOf(b) !== null ? b.sampleRows.filter((r) => { const id = deriveItemId(r); return Boolean(id && new Set(b.acceptedIds ?? []).has(id)); }) : b.sampleRows).slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
