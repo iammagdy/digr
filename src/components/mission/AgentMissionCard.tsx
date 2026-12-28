@@ -540,7 +540,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
               <div key={f.labelAr} className={`min-w-0 px-3 py-2.5 ${planFacts.length >= 4 ? "border-b border-ln last:border-b-0 sm:border-b-0" : ""} ${i > 0 ? "border-s border-ln" : ""}`}><dt className="text-[11.5px] text-mut">{f.labelAr}</dt><dd className="m-0 mt-0.5 break-words text-[15px] font-semibold leading-[1.5] text-ink">{f.valueAr}</dd></div>
             ))}
           </dl>
-          <p className="m-0 flex items-start gap-2 text-[13px] leading-[1.8] text-ink2" data-testid="agent-price-sentence"><Tick /><span className="min-w-0">{holdAr ? `تُحجز ${holdAr} عند الاعتماد، ويُخصم منها مقابل ما يُسلَّم فقط، ويعود الباقي إلى رصيدك.` : v.priceNoteAr ?? "يُخصم مقابل ما يُسلَّم فقط."}</span></p>
+          <p className="m-0 flex items-start gap-2 text-[13px] leading-[1.8] text-ink2" data-testid="agent-price-sentence"><Tick /><span className="min-w-0">{v.holdLineAr ?? (holdAr ? `تُحجز ${holdAr} عند الاعتماد، ويُخصم منها مقابل ما يُسلَّم فقط، ويعود الباقي إلى رصيدك.` : v.priceNoteAr ?? "يُخصم مقابل ما يُسلَّم فقط.")}</span></p>
           {v.minimumLineAr ? <p className="m-0 flex items-start gap-2 text-[13px] leading-[1.8] text-ink2" data-testid="agent-minimum-line"><Tick /><span className="min-w-0">{v.minimumLineAr}</span></p> : null}
         </div>
       ) : planShown && !approving && !zeroMatch && v.priceLineAr ? <p className="m-0 rounded-[12px] bg-sf2 px-3 py-2 text-[13px] leading-[1.9] text-ink" data-testid="agent-price">{v.priceLineAr}{v.minimumLineAr ? ` · ${v.minimumLineAr}` : ""}</p> : null}

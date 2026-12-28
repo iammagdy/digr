@@ -112,6 +112,8 @@ export interface CustomerMissionView {
   priceNoteAr: string | null;
   /** ROUND 57: what the price counts (each step's items, when the plan delivers more than one kind) and the hold as the price plus its margin, in the plan's own numbers. Empty: nothing to add. */
   priceExplainAr: string[];
+  /** A4M S1: the hold rule on the visible price line, only when the hold is above the price. Absent otherwise, so every other view stays byte for byte. */
+  holdLineAr?: string;
   /** ROUND 58: what the count is, said with its noun: a plan of companies with their contacts is told as its companies (never the priced total as «شركة»), and a target below the customer's own number says both numbers. Empty: nothing to add. */
   countLinesAr: string[];
   /** ROUND 58: the «هتستلم» cell of a plan of companies with their details («٢٠ شركة»); null: the cell shows `totalRowsAr` as before. */
@@ -353,6 +355,19 @@ export function priceExplainOf(plan: any): string[] {
       : `الحجز المؤقت ${pointsAr(reserve)} = أقصى السعر ${pointsAr(estimate)} + هامش أمان ${pointsAr(reserve - estimate)}؛ وهو ليس خصمًا، ولا يُخصم أكثر من أقصى السعر، ويُحرَّر ما لا يُستخدم منه بعد التسليم.`);
   }
   return out;
+}
+
+/** A4M S1. Pasted from Designer A4M-COPY D1-A. The visible price line when the hold is above the price. The numbered sentence stays in priceExplainOf. */
+const HOLD_RULE_AR = "الحجز المؤقت يشمل هامش أمان فوق أقصى السعر، وهو ليس خصمًا: يُخصم منه مقابل ما يُسلَّم فقط، ولا يتجاوز الخصم أقصى السعر، ويعود الباقي إلى رصيدك.";
+const HOLD_RULE_FUNDING_AR = "الحجز المؤقت يشمل تغطية جمع العدد المخطط، ويُحرَّر ما لا يُستخدم منه، ويعود الباقي إلى رصيدك.";
+
+export function holdLineOf(plan: any): string | null {
+  const price = plan?.price;
+  if (!price || !(Number(price.max_charge_points) > 0)) return null;
+  const estimate = Math.round(Number(price.max_charge_points));
+  const reserve = Math.round(Number(price.reserve_points));
+  if (countedSplitOf(price) || !Number.isFinite(reserve) || !(reserve > estimate)) return null;
+  return price.execution_funding_applied === true ? HOLD_RULE_FUNDING_AR : HOLD_RULE_AR;
 }
 
 /** The period of the plan in words, from its own enabled period filter (the one the card's promise rests on); null when no stage filters by period. */
@@ -823,7 +838,7 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const view: CustomerMissionView = {
     id: mission.id, phase, summaryAr: plan?.summary_ar ? String(plan.summary_ar) : null, notesAr: Array.isArray(plan?.notes_ar) ? dedupeNearIdentical(plan.notes_ar.map(String)) : [], requestPartsAr: Array.isArray(plan?.request_parts_ar) ? plan.request_parts_ar.map(String).filter(Boolean).slice(0, 5) : [], assumptionsAr: Array.isArray(plan?.assumptions_ar) ? dedupeNearIdentical(plan.assumptions_ar.map(String)) : [], unservedAr: Array.isArray(plan?.unserved_ar) ? dedupeNearIdentical(plan.unserved_ar.map(String)) : [], ...(unservedResultLines.length ? { unservedResultAr: unservedResultLines } : {}),
     questionOptionsAr, stages, totalRows: total, totalRowsAr: countAr(total, itemNounOfPlan(plan)), headlineCountAr: headlineCountArOf(plan, total), countLinesAr: countLinesOf(plan),
-    samples: plan ? samplesView(plan) : null, fileContentsAr: plan ? fileContentsAr(plan) : null, priceLineAr: plan ? priceLineAr(plan) : null, priceFacts: plan ? priceFactsOf(plan).facts : [], priceNoteAr: plan ? priceFactsOf(plan).noteAr : null, priceExplainAr: plan ? priceExplainOf(plan) : [], questionAr: phase === "question" ? mission.question_ar : null,
+    samples: plan ? samplesView(plan) : null, fileContentsAr: plan ? fileContentsAr(plan) : null, priceLineAr: plan ? priceLineAr(plan) : null, priceFacts: plan ? priceFactsOf(plan).facts : [], priceNoteAr: plan ? priceFactsOf(plan).noteAr : null, priceExplainAr: plan ? priceExplainOf(plan) : [], ...(phase === "plan" ? (() => { const holdLineAr = holdLineOf(plan); return holdLineAr ? { holdLineAr } : {}; })() : {}), questionAr: phase === "question" ? mission.question_ar : null,
     queueLineAr: q.lineAr, queuePosition: q.position, steps, currentLineAr, ...(liveDetailAr ? { liveDetailAr } : {}), delayAr, remainingAr,
     closePageAr: closePageLine(mission.status, input.queue, input.emailWillBeSent),
     resultLinesAr, fileRowsAr, resultSummaryAr: phase === "done" || phase === "partial" || phase === "unserved" || phase === "failed" ? storedSummary : null,
@@ -886,7 +901,7 @@ export function guardViewText(v: CustomerMissionView, requestText = ""): Custome
     summaryAr: v.summaryAr !== null && v.summaryAr.trim() !== "" ? m(v.summaryAr) || NEUTRAL_HEADLINE_AR : nm(v.summaryAr), notesAr: list(v.notesAr), requestPartsAr: list(v.requestPartsAr), assumptionsAr: list(v.assumptionsAr), unservedAr: list(v.unservedAr), ...(guardedUnservedResultAr.length ? { unservedResultAr: guardedUnservedResultAr } : {}), questionOptionsAr: answers(v.questionOptionsAr),
     stages: v.stages.map((s) => ({ ...s, titleAr: m(s.titleAr) || "مرحلة", noteAr: nm(s.noteAr) })),
     samples: v.samples ? { ...v.samples, stageTitleAr: m(v.samples.stageTitleAr) || "مرحلة", columns: v.samples.columns.map((c, i) => ({ ...c, titleAr: colTitle(c.titleAr, i) })) } : null,
-    fileContentsAr: nm(v.fileContentsAr), priceLineAr: nm(v.priceLineAr), priceFacts: (v.priceFacts ?? []).map((f) => ({ labelAr: m(f.labelAr), valueAr: m(f.valueAr) })), priceNoteAr: nm(v.priceNoteAr), priceExplainAr: list(v.priceExplainAr), countLinesAr: list(v.countLinesAr), headlineCountAr: nm(v.headlineCountAr ?? null),
+    fileContentsAr: nm(v.fileContentsAr), priceLineAr: nm(v.priceLineAr), priceFacts: (v.priceFacts ?? []).map((f) => ({ labelAr: m(f.labelAr), valueAr: m(f.valueAr) })), priceNoteAr: nm(v.priceNoteAr), priceExplainAr: list(v.priceExplainAr), ...(v.holdLineAr ? { holdLineAr: nm(v.holdLineAr) ?? undefined } : {}), countLinesAr: list(v.countLinesAr), headlineCountAr: nm(v.headlineCountAr ?? null),
     totalRowsAr: m(v.totalRowsAr), ...(v.fileRowsAr !== undefined ? { fileRowsAr: nm(v.fileRowsAr) } : {}), periodAr: nm(v.periodAr), expectedAr: nm(v.expectedAr), progressLineAr: nm(v.progressLineAr), collectLineAr: nm(v.collectLineAr),
     questionAr: v.phase === "question" ? (m(v.questionAr ?? "") || NEUTRAL_QUESTION_AR) : nm(v.questionAr), queueLineAr: nm(v.queueLineAr),
     steps: v.steps.map((s) => ({ ...s, titleAr: m(s.titleAr) || "خطوة", ...(typeof s.countAr === "string" ? { countAr: m(s.countAr) } : {}) })),
