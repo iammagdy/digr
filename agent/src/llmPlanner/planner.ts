@@ -212,7 +212,7 @@ export interface Understanding {
 
 export type LlmPlanResult =
   | { kind: "plan"; plan: PricedPlan; understanding: Understanding; costUsd: number; fundedSchedule?: FundedSchedule; /** D-0308 R1: the held values offered on the card */ fundedOffer?: FundedOffer; /** DT-20261212-r6-oldpath: checked unavailable lines carried for downstream consumers */ disclosed_unavailable?: Array<{ what_ar: string; reason_ar: string }> }
-  | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** DT-20261205-size-one-pr: a count question (code-built) */ countAsk?: CountAsk; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer; /** A4a: the choices stored with this question */ choices?: ClosedChoice[]; /** A4a: fewer than 2 options survived, so this one question uses the generic wording */ thin?: boolean }
+  | { kind: "question"; question_ar: string; options_ar: string[]; understanding: Understanding; costUsd: number; /** DT-20261205-size-one-pr: a count question (code-built) */ countAsk?: CountAsk; /** the question reports what the real search found (the customer chooses: take it, or widen) */ scout?: true; scoutSnapshot?: PriorScoutStepSnapshot[]; /** D-0308 R1: the widening offer of a short-result question */ fundedOffer?: FundedOffer; /** A4a: the choices stored with this question */ choices?: ClosedChoice[]; /** A4a: fewer than 2 options survived, so this one question uses the generic wording */ thin?: boolean; /** A4a P0: the open root a typed number may fill when no option was shown */ freeCountStep?: string }
   | { kind: "cannot"; reason_ar: string; understanding: Understanding | null; costUsd: number; detail: string; /** why a request with an active manifest did not enter the funded route (reported, never silent) */ fundedSkip?: FundedSkipReason; /** the conditions the funded tool choice mapped before it handed over */ requestedConditions?: FundedCondition[]; /** DT-20261212-r6-oldpath: checked unavailable lines handed over to the old path */ disclosed_unavailable?: Array<{ what_ar: string; reason_ar: string }> };
 
 /** Why the funded company route was not taken; every hand-over with an active manifest carries one. */
@@ -466,9 +466,11 @@ export function checkUnderstanding(u: unknown, catalog: TregCatalog, access: Acc
     if (!q) return { ok: false, error: "decision ask needs question_ar" };
     const missing = Array.isArray(u.missing) ? [...new Set(u.missing.map(str).filter((k) => MISSING_KINDS.includes(k)))] : [];
     const rawOptions = Array.isArray(u.options_ar) ? u.options_ar : [];
-    // A string option keeps today's ask: no steps. An object option is a closed choice, paired with the step it names.
+    // A string option keeps today's ask. Steps stay only when they parse, so a resolved period can continue.
     if (!rawOptions.some(isObj)) {
-      return { ok: true, value: { ...base, missing, question_ar: q, options_ar: rawOptions.map(str).filter(Boolean).slice(0, 4), steps: [] } };
+      const parsed = readUnderstoodSteps(u.steps, catalog, access, includeFunded, extra);
+      const keptSteps = parsed.errors.length === 0 ? parsed.steps : [];
+      return { ok: true, value: { ...base, missing, question_ar: q, options_ar: rawOptions.map(str).filter(Boolean).slice(0, 4), steps: keptSteps } };
     }
     const parsed = readUnderstoodSteps(u.steps, catalog, access, includeFunded, extra);
     const keptSteps = parsed.errors.length === 0 ? parsed.steps : [];
@@ -537,12 +539,46 @@ function periodBoundsOf(item: Record<string, unknown>): { from: string; to: stri
   return { from, to };
 }
 
-/** A4a: object options become closed choices. A rejected label drops its value. String options are not read here. */
+/** Digits only. A word, a mixed phrase, or an empty string is not a count. */
+function digitsOnly(raw: unknown): number | null {
+  if (typeof raw !== "string") return null;
+  const folded = normalizeDigits(raw.trim());
+  if (!/^[0-9]+$/.test(folded)) return null;
+  return int(Number(folded));
+}
+
+/** A period value is one string, start/end, both calendar days. */
+function periodSlash(raw: unknown): { from: string; to: string } | null {
+  if (typeof raw !== "string") return null;
+  const parts = raw.trim().split("/");
+  if (parts.length !== 2 || !CLOSED_DAY.test(parts[0]) || !CLOSED_DAY.test(parts[1])) return null;
+  return { from: parts[0], to: parts[1] };
+}
+
+/** A4a: object options become closed choices. A rejected label drops its value. String options are not read here. The flat step_key/target/value shape is the schema. The older stepKey/kind shape is still read. */
 function parseClosedChoices(raw: unknown, stepKeys: ReadonlySet<string>): ClosedChoice[] {
   if (!Array.isArray(raw)) return [];
   const out: ClosedChoice[] = [];
   for (const item of raw) {
     if (!isObj(item)) continue;
+    const label = customerSafe(str(item.label), 80);
+    if (!label) continue;
+    const flatKey = str(item.step_key);
+    if (flatKey) {
+      const target = str(item.target);
+      if (!stepKeys.has(flatKey) || (target !== "total" && target !== "per_parent" && target !== "period")) continue;
+      if (target === "period") {
+        const bounds = periodSlash(item.value);
+        if (!bounds) continue;
+        out.push({ stepKey: flatKey, kind: "period", value: bounds, label, target: "period" });
+      } else {
+        const n = digitsOnly(item.value);
+        if (n === null) continue;
+        out.push({ stepKey: flatKey, kind: "count", value: n, label, target });
+      }
+      if (out.length === 4) break;
+      continue;
+    }
     const stepKey = str(item.stepKey);
     const kind = str(item.kind);
     if (!stepKeys.has(stepKey) || (kind !== "count" && kind !== "period" && kind !== "batch")) continue;
@@ -559,8 +595,6 @@ function parseClosedChoices(raw: unknown, stepKeys: ReadonlySet<string>): Closed
       if (value === null) continue;
       target = item.target === "per_parent" ? "per_parent" : "total";
     }
-    const label = customerSafe(str(item.label), 80);
-    if (!label) continue;
     out.push({ stepKey, kind, value, label, target });
     if (out.length === 4) break;
   }
@@ -2001,23 +2035,39 @@ function periodResolvedOf(input: LlmPlannerInput, today: string): boolean {
   }
 }
 
-/** A4a: write one stored pick onto its step. `per_parent` never lands on `total`. */
-function applyClosedPick(u: Understanding, pick: ClosedPick | null | undefined): void {
-  if (!pick) return;
+/** A4a: write one stored pick onto its step. `per_parent` never lands on `total`. A total that merely repeats the per-parent number is cleared so the child count is per parent times the parent rows. Returns whether the step was written. */
+function applyClosedPick(u: Understanding, pick: ClosedPick | null | undefined): boolean {
+  if (!pick) return false;
   const step = u.steps.find((s) => s.key === pick.stepKey);
-  if (!step) return;
+  if (!step) return false;
   if (pick.target === "per_parent") {
     const n = typeof pick.value === "number" ? int(pick.value) : null;
-    if (n !== null) step.count = { ...step.count, per_parent: n };
-    return;
+    if (n === null) return false;
+    const total = step.count.total === n ? null : step.count.total;
+    step.count = { ...step.count, per_parent: n, total };
+    return true;
   }
   if (pick.target === "period" || pick.kind === "period") {
     const v = pick.value;
-    if (v && typeof v === "object" && CLOSED_DAY.test(v.from) && CLOSED_DAY.test(v.to)) step.period = { from: v.from, to: v.to };
-    return;
+    if (!(v && typeof v === "object" && CLOSED_DAY.test(v.from) && CLOSED_DAY.test(v.to))) return false;
+    step.period = { from: v.from, to: v.to };
+    return true;
   }
   const n = typeof pick.value === "number" ? int(pick.value) : null;
-  if (n !== null) step.count = { ...step.count, total: n, all: false };
+  if (n === null) return false;
+  step.count = { ...step.count, total: n, all: false };
+  return true;
+}
+
+function pickLanded(u: Understanding, pick: ClosedPick): boolean {
+  const step = u.steps.find((s) => s.key === pick.stepKey);
+  if (!step) return false;
+  if (pick.target === "per_parent") return typeof pick.value === "number" && step.count.per_parent === pick.value;
+  if (pick.target === "period" || pick.kind === "period") {
+    const v = pick.value;
+    return Boolean(v && typeof v === "object" && step.period?.from === v.from && step.period?.to === v.to);
+  }
+  return typeof pick.value === "number" && step.count.total === pick.value;
 }
 
 function choiceStillOpen(choice: ClosedChoice, steps: ReadonlyArray<UnderstoodStep>, periodResolved: boolean): boolean {
@@ -2034,7 +2084,17 @@ function choiceStillOpen(choice: ClosedChoice, steps: ReadonlyArray<UnderstoodSt
  */
 function closedQuestion(u: Understanding, input: LlmPlannerInput, said: ReadonlyArray<string>, costUsd: number, periodResolved: boolean): LlmPlanResult | null {
   if (!Array.isArray(u.choices)) {
-    return { kind: "question", question_ar: customerSafe(u.question_ar, 400, said) ?? GENERIC_QUESTION_AR, options_ar: (u.options_ar ?? []).map((o) => customerSafe(o, 80, said)).filter((o): o is string => o !== null), understanding: u, costUsd };
+    const labels = (u.options_ar ?? []).map((o) => customerSafe(o, 80, said)).filter((o): o is string => o !== null);
+    const missing = u.missing ?? [];
+    const onlyPeriod = missing.length > 0 && missing.every((k) => k === "period");
+    if (periodResolved && onlyPeriod && u.steps.some((s) => s.deliver)) return null;
+    if (input.closedPick && pickLanded(u, input.closedPick)) {
+      const kind = input.closedPick.target === "period" ? "period" : "count";
+      if (missing.length === 0 || missing.every((k) => k === kind)) return null;
+    }
+    if (labels.length === 0 && input.closedEmptyAsked) return { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "too_many_questions" };
+    const question_ar = customerSafe(u.question_ar, 400, said) ?? GENERIC_QUESTION_AR;
+    return { kind: "question", question_ar, options_ar: labels, understanding: u, costUsd, ...(labels.length === 0 ? { thin: true } : {}) };
   }
   const open = u.choices.filter((c) => choiceStillOpen(c, u.steps, periodResolved));
   if (u.choices.length > 0 && open.length === 0) return null;
@@ -2078,6 +2138,19 @@ function genericMissingCount(steps: ReadonlyArray<BuiltStep>, input: LlmPlannerI
   return { kind: "question", question_ar: GENERIC_QUESTION_AR, options_ar: [], understanding: u, costUsd, choices: [], thin: true };
 }
 
+/** One more understanding call when a plan omitted the count. Not the two-attempt loop, and not a probe. Two to four valid options are shown. Fewer than that leaves the generic question. */
+async function repairMissingCount(input: LlmPlannerInput, deps: LlmPlannerDeps, cost: { usd: number }, ask: ReturnType<typeof asker>): Promise<LlmPlanResult | null> {
+  const system = `${UNDERSTAND_SYSTEM}\n\nCATALOG INDEX (platform: capability(number of tools), …):\n${platformIndex(deps.catalog, deps.access, Boolean(deps.fundedProbe), deps.parserTools ?? [])}${peopleOfCompanyHint(deps.catalog, deps.access) ? `\n\n${peopleOfCompanyHint(deps.catalog, deps.access)}` : ""}${sitePagesHint(deps.catalog, deps.access) ? `\n\n${sitePagesHint(deps.catalog, deps.access)}` : ""}`;
+  const tool = { name: UNDERSTAND_TOOL, description: "The collection plan for the customer's request.", schema: UNDERSTAND_SCHEMA };
+  const note = "The count is missing. Return decision ask with 2 to 4 options. Each option is an object with label, step_key, target and value. target is total, per_parent or period. value is digits for total or per_parent, or YYYY-MM-DD/YYYY-MM-DD for a period.";
+  const answer = await ask(system, `${understandPrompt(input, deps.today)}\n\n${note}`, tool, 4000);
+  const checked = answer === null ? null : checkUnderstanding(answer, deps.catalog, deps.access, Boolean(deps.fundedProbe), deps.parserTools ?? []);
+  if (!checked?.ok || checked.value.decision !== "ask") return null;
+  const q = closedQuestion(checked.value, input, customerSaidOf(input), cost.usd, periodResolvedOf(input, deps.today));
+  if (q && q.kind === "question" && q.options_ar.length >= 2 && q.options_ar.length <= 4) return q;
+  return null;
+}
+
 export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps): Promise<LlmPlanResult> {
   const cost = { usd: 0 };
   const ask = asker(deps, cost);
@@ -2094,7 +2167,10 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   if (!checked.ok) return { kind: "cannot", reason_ar: checked.error === "refused" ? REFUSED_REQUEST_AR : "", understanding: null, costUsd, detail: `understand_failed: ${checked.error}` };
   const u = checked.value;
   const said = customerSaidOf(input);
-  applyClosedPick(u, input.closedPick);
+  const wrote = applyClosedPick(u, input.closedPick);
+  if (input.closedPick && !wrote && u.decision !== "cannot") {
+    return { kind: "cannot", reason_ar: "", understanding: u, costUsd, detail: "choice_unwritten" };
+  }
   if (u.decision === "ask") {
     const q = closedQuestion(u, input, said, costUsd, periodResolvedOf(input, deps.today));
     if (q) return q;
@@ -3013,6 +3089,12 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   // DT-20261209-card-honesty (a): a delivered step that bindLookups left out of the plan is told on the card like every other step the plan cannot run (no stage, no price)
   disclosed.push(...droppedStepsOf(original, bound, unserved));
   const missingCount = genericMissingCount(quoted, input, u, costUsd);
+  if (missingCount?.kind === "question" && missingCount.options_ar.length < 2) {
+    const repaired = await repairMissingCount(input, deps, cost, ask);
+    if (repaired) return repaired;
+    const openRoot = quoted.find((b) => b.step.deliver && !b.step.parent && b.step.count.total == null && b.step.count.all !== true);
+    return openRoot ? { ...missingCount, freeCountStep: openRoot.step.key } : missingCount;
+  }
   if (missingCount) return missingCount;
   const plan = assemblePlan(u, quoted, disclosed, deps.pricingSettings, said, listed && { ...listed, catalog: deps.catalog }, deps.catalog);
   const disclosedField = uDisclosed.length > 0 ? { disclosed_unavailable: uDisclosed } : {};

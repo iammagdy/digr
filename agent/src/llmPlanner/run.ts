@@ -74,7 +74,7 @@ export function acceptOf(catalog: TregCatalog, access: AccountAccess | null): (u
 /** DT-20261205-size-one-pr: a count question as stored, with what the customer's answer confirmed (validated before it is stored). */
 export type StoredCountAsk = CountAsk & { confirmed?: { companies: number; per_company: number | null; scope?: CountScope } };
 interface PlannerState {
-  asked: Array<{ question_ar: string; answer: string | null; scout?: boolean; count?: StoredCountAsk; /** A4a: the closed choices of this question, cleared once a pick is stored */ choices?: ClosedChoice[]; /** A4a: the one value the customer's answer matched */ choicePick?: ClosedPick; /** A4a: the pick was written onto a plan */ choiceApplied?: boolean; /** A4a: this question had fewer than two options */ thin?: boolean }>;
+  asked: Array<{ question_ar: string; answer: string | null; scout?: boolean; count?: StoredCountAsk; /** A4a: the closed choices of this question, cleared once the pick is written */ choices?: ClosedChoice[]; /** A4a: the one value the customer's answer matched */ choicePick?: ClosedPick; /** A4a: the pick was written onto a plan */ choiceApplied?: boolean; /** A4a: this question had fewer than two options */ thin?: boolean; /** A4a P0: a typed number fills this step when the question had no options */ freeCountStep?: string }>;
   scoutSnapshot?: PriorScoutStepSnapshot[];
   /** D-0308 R1: the held values offered with the last funded card or short-result question (released only by the exact option answer). */
   fundedOffer?: FundedOffer;
@@ -99,6 +99,7 @@ export async function readPlannerState(store: AgentStore, missionId: string): Pr
         ...(choicePick ? { choicePick } : {}),
         ...(a.choiceApplied === true ? { choiceApplied: true as const } : {}),
         ...(a.thin === true ? { thin: true as const } : {}),
+        ...(typeof a.freeCountStep === "string" && a.freeCountStep !== "" ? { freeCountStep: a.freeCountStep } : {}),
       };
     }) : [];
     const scoutSnapshot = Array.isArray(v?.scoutSnapshot) ? (v!.scoutSnapshot as PriorScoutStepSnapshot[]) : undefined;
@@ -169,18 +170,51 @@ function answerMatchesChoice(answer: string, choice: ClosedChoice): boolean {
   return Number(folded) === choice.value;
 }
 
-/** The customer's answer that matches one stored choice becomes the one pick, and the set is consumed. A mismatch is not applied. */
+/** The customer's answer that matches one stored choice becomes the one pick. The set stays until that pick is written. A label or a numeric value wins over an index. */
 function matchClosedPick(state: PlannerState): boolean {
   let changed = false;
   for (const row of state.asked) {
     if (!row.choices || row.choices.length === 0 || row.choicePick || !row.answer) continue;
-    const hit = row.choices.find((c) => answerMatchesChoice(row.answer!, c));
+    let hit = row.choices.find((c) => answerMatchesChoice(row.answer!, c));
+    if (!hit) {
+      const folded = normalizeDigits(row.answer.trim());
+      if (/^[0-9]+$/.test(folded)) {
+        const n = Number(folded);
+        const valueHit = row.choices.some((c) => typeof c.value === "number" && c.value === n);
+        if (!valueHit && Number.isInteger(n) && n >= 1 && n <= row.choices.length) hit = row.choices[n - 1];
+      }
+    }
     if (!hit) continue;
     row.choicePick = { stepKey: hit.stepKey, kind: hit.kind, value: hit.value, target: hit.target };
-    delete row.choices;
     changed = true;
   }
   return changed;
+}
+
+/** A question with no options accepts one number, the whole answer, as a total on the open step. No other text is read. */
+function matchFreeCount(state: PlannerState): boolean {
+  let changed = false;
+  for (const row of state.asked) {
+    if (!row.freeCountStep || row.choicePick || !row.answer) continue;
+    const folded = normalizeDigits(row.answer.trim());
+    if (!/^[0-9]+$/.test(folded)) continue;
+    const n = Number(folded);
+    if (!Number.isInteger(n) || n <= 0) continue;
+    row.choicePick = { stepKey: row.freeCountStep, kind: "count", value: n, target: "total" };
+    changed = true;
+  }
+  return changed;
+}
+
+function closedPickLanded(u: Understanding | null, pick: ClosedPick): boolean {
+  const step = u?.steps.find((s) => s.key === pick.stepKey);
+  if (!step) return false;
+  if (pick.target === "per_parent") return typeof pick.value === "number" && step.count.per_parent === pick.value;
+  if (pick.target === "period" || pick.kind === "period") {
+    const v = pick.value;
+    return Boolean(v && typeof v === "object" && step.period?.from === v.from && step.period?.to === v.to);
+  }
+  return typeof pick.value === "number" && step.count.total === pick.value;
 }
 
 /** A stored count question, read back only when every field has its shape (a damaged entry confirms nothing). */
@@ -334,7 +368,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     last.answer = answer;
     stateDirty = true;
   }
-  if (matchClosedPick(state)) stateDirty = true;
+  if (matchClosedPick(state) || matchFreeCount(state)) stateDirty = true;
   if (state.scoutSnapshot !== undefined) {
     delete state.scoutSnapshot;
     stateDirty = true;
@@ -422,10 +456,22 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
   }
   if (result.kind === "plan") {
     const applied = [...state.asked].reverse().find((a) => a.choicePick && !a.choiceApplied);
-    if (applied) {
+    if (applied?.choicePick && closedPickLanded(result.understanding, applied.choicePick)) {
       applied.choiceApplied = true;
+      delete applied.choices;
+      delete applied.freeCountStep;
       await writePlannerState(store, mission.id, state);
     }
+  }
+  if (result.kind === "cannot" && result.detail === "choice_unwritten" && result.understanding) {
+    const slots = state.asked.filter((a) => !a.scout && !a.count).length;
+    if (slots >= MAX_PLANNER_QUESTIONS) return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: slots };
+    const pending = [...state.asked].reverse().find((a) => a.choicePick && !a.choiceApplied);
+    const choices = pending?.choices ?? [];
+    const question_ar = pending?.question_ar ?? result.understanding.question_ar ?? "";
+    state.asked.push({ question_ar, answer: null, ...(choices.length > 0 ? { choices } : { thin: true as const }) });
+    await writePlannerState(store, mission.id, state);
+    return { kind: "question", question_ar, options_ar: choices.map((c) => c.label), understanding: result.understanding, costUsd: result.costUsd, ...(choices.length > 0 ? { choices } : { thin: true }), asked: state.asked.length };
   }
   if (result.kind === "question" && result.countAsk) {
     // DT-20261205-size-one-pr: the count question has its own cap; past it the request ends honestly (no hand-over, nothing held)
@@ -434,9 +480,13 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     return { ...result, asked: state.asked.length };
   }
   if (result.kind === "question") {
+    const answeredThin = state.asked.some((a) => a.thin === true && a.answer !== null && !a.scout && !a.count);
+    if (!result.scout && !result.countAsk && answeredThin && (result.thin || result.options_ar.length === 0)) {
+      return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: state.asked.length };
+    }
     // a question beyond the limit is not asked: the planner is told to plan with sensible assumptions (one more understanding call)
     if (!result.scout && state.asked.filter((a) => !a.scout && !a.count).length >= MAX_PLANNER_QUESTIONS) return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: state.asked.length };
-    state.asked.push({ question_ar: result.question_ar, answer: null, ...(result.scout ? { scout: true as const } : {}), ...(result.choices && result.choices.length > 0 ? { choices: result.choices } : {}), ...(result.thin ? { thin: true as const } : {}) });
+    state.asked.push({ question_ar: result.question_ar, answer: null, ...(result.scout ? { scout: true as const } : {}), ...(result.choices && result.choices.length > 0 ? { choices: result.choices } : {}), ...(result.thin ? { thin: true as const } : {}), ...(result.freeCountStep ? { freeCountStep: result.freeCountStep } : {}) });
     if (result.scout && result.scoutSnapshot && result.scoutSnapshot.length > 0) {
       state.scoutSnapshot = result.scoutSnapshot;
     }
