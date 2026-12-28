@@ -38,7 +38,7 @@ A question you or the system asked the customer, and their answer, complete the 
   - a priority with a fallback («من حساب كذا، ولو مش كفاية وسّع على ...»): that is ONE step, never two. The customer's number is the TOTAL for everything they asked of the same kind. Keep the named source as the step's source, write the allowed wider scope inside "topic" (for example "الشائعات الصحية؛ وإن لم يكفِ حساب الوزارة يُوسَّع إلى السعودية عمومًا") and in assumptions_ar. The tool step then orders the account's searches first and the wider ones after, until the number is reached. Never repeat the customer's number in each of several steps that collect the same kind of items for the same request: split it, or use one step.
   - an answer that is a new question or a doubt about the plan is not a plan: use decision "ask" and answer in question_ar before asking what is still open.
 
-When to ask: ONLY when the request cannot be carried out without the answer, and then you MUST list in «missing» which essential input has no value anywhere in the customer's messages (items: what kind of things; place: where, when the request needs one; source: which account, page or link; platform). A question about sensitivity, privacy, the format of the data, dates, which contacts, or «how do you want to continue» is NEVER a reason to ask: decide, state the choice in assumptions_ar, and the customer changes it on the plan card. When the customer asked for the people of the companies, the kind of things (the companies) and the people are known: only the place may be missing. Missing count, period or order is NOT a reason to ask: choose a sensible default and state it in assumptions_ar. Ask in Egyptian-friendly Arabic, short, with 2 to 4 options when possible.
+When to ask: ONLY when the request cannot be carried out without the answer, and then you MUST list in «missing» which essential input has no value anywhere in the customer's messages (items: what kind of things; place: where, when the request needs one; source: which account, page or link; platform; count: how many, when the customer gave no number). A question about sensitivity, privacy, the format of the data, dates, which contacts, or «how do you want to continue» is NEVER a reason to ask: decide, state the choice in assumptions_ar, and the customer changes it on the plan card. When the customer asked for the people of the companies, the kind of things (the companies) and the people are known: only the place may be missing. A missing count is a reason to ask: write 2 to 4 options yourself and list count in missing. Each option is an object with label, step_key, target and value. target is total, per_parent or period. value is digits for total or per_parent, and YYYY-MM-DD/YYYY-MM-DD for a period. A count the customer already confirmed, in the request or in an answer, is not a reason to ask. You may offer a smaller first batch before the customer has confirmed a count; do not offer it again after they confirm. A month the customer has not resolved may be asked; a period they already resolved is not a reason to ask. Order is not a reason to ask: choose it and state it in assumptions_ar. Ask in Egyptian-friendly Arabic, short, with 2 to 4 options.
 
 Write every *_ar field in clear Arabic for the customer, with NO Latin letters and no handles or links (say «حساب وزارة الصحة السعودية», not the handle) and digits in Arabic-Indic form. understanding_ar restates the whole request as you understood it in one or two sentences (what, from where, about what, how many, which period), as a description of what will be collected (for example «قائمة بأربعين مطعمًا في المعادي من خرائط جوجل مع التقييم ورقم الهاتف»), never about the person («الطالب يريد…», «العميل يريد…»). Never mention providers, tools, APIs or prices. Never tell the customer whether an e-mail address was verified, unverified or confirmed: the customer gets the address and nothing about its verification.`;
 
@@ -46,10 +46,23 @@ export const UNDERSTAND_SCHEMA: Record<string, unknown> = {
   type: "object",
   properties: {
     decision: { type: "string", enum: ["plan", "ask", "cannot"] },
-    missing: { type: "array", items: { type: "string", enum: ["items", "place", "source", "platform"] }, description: "ONLY for decision ask: the essential inputs that have NO value anywhere in the customer's messages and cannot be defaulted: items (what kind of things to collect), place (where, when the request needs one), source (which account, page or link), platform. Empty for plan and cannot. A decision ask with this list empty is refused by code." },
+    missing: { type: "array", items: { type: "string", enum: ["items", "place", "source", "platform", "count", "period"] }, description: "ONLY for decision ask: the essential inputs that have NO value anywhere in the customer's messages and cannot be defaulted: items (what kind of things to collect), place (where, when the request needs one), source (which account, page or link), platform, count (how many, when the customer gave no number), period (the dates, when they are not already resolved). Empty for plan and cannot. A decision ask with this list empty is refused by code. Order is not a missing kind." },
     understanding_ar: { type: "string" },
     question_ar: { type: "string" },
-    options_ar: { type: "array", items: { type: "string" } },
+    options_ar: {
+      type: "array",
+      description: "2 to 4 choices, in the order the customer will see them. Each item is one object: label is the short words the customer sees, step_key is the step that choice writes, target is total, per_parent or period, and value is digits for total or per_parent or YYYY-MM-DD/YYYY-MM-DD for a period. A value that is not that shape is dropped together with its label.",
+      items: {
+        type: "object",
+        properties: {
+          label: { type: "string" },
+          step_key: { type: "string" },
+          target: { type: "string", enum: ["total", "per_parent", "period"] },
+          value: { type: "string" },
+        },
+        required: ["label", "step_key", "target", "value"],
+      },
+    },
     cannot_ar: { type: "string" },
     unavailable_parts: {
       type: "array",

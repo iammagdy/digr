@@ -42,7 +42,9 @@ describe("P0 hotfix: planner output schema complexity guard against 474a8f5f", (
     const D0505_REQUIRED_ADDED = 1;
     // DT-20261209-partial-delivery (D-0523, NEEDS CTO APPROVAL): the required `unavailable_parts` array adds 3 required properties (the array + what_ar + why_ar); the optional count stays <= 15.
     const D0523_REQUIRED_ADDED = 3;
-    expect(current.total).toBeLessThanOrEqual(baseline.total + NEXT5_REQUIRED_ADDED + D0505_REQUIRED_ADDED + D0523_REQUIRED_ADDED);
+    // DT-20261227-trust-data A4a (CTO APPROVED): required options_ar item object (label, step_key, target, value); optional count unchanged
+    const A4A_REQUIRED_ADDED = 4;
+    expect(current.total).toBeLessThanOrEqual(baseline.total + NEXT5_REQUIRED_ADDED + D0505_REQUIRED_ADDED + D0523_REQUIRED_ADDED + A4A_REQUIRED_ADDED);
     expect((UNDERSTAND_SCHEMA as any).properties.unavailable_parts.items.required).toEqual(["what_ar", "why_ar"]);
     expect(Object.keys((UNDERSTAND_SCHEMA as any).properties.company_count.properties)).toEqual(["value", "quote", "size_text"]);
     expect((UNDERSTAND_SCHEMA as any).properties.company_count.required).toEqual(["value", "quote", "size_text"]);
@@ -50,6 +52,10 @@ describe("P0 hotfix: planner output schema complexity guard against 474a8f5f", (
     // Specifically guard against optional 'entity' property in step schema
     const stepProps = (UNDERSTAND_SCHEMA as any)?.properties?.steps?.items?.properties;
     expect(stepProps?.entity).toBeUndefined();
+  });
+
+  it("options_ar items require the four closed-choice fields", () => {
+    expect((UNDERSTAND_SCHEMA as { properties: { options_ar: { items: { required: string[] } } } }).properties.options_ar.items.required).toEqual(["label", "step_key", "target", "value"]);
   });
 
   it("criterion building works with no entity field in planner step output", () => {

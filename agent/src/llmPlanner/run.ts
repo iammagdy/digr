@@ -14,10 +14,12 @@ import type { AgentStore, MissionRecord } from "../types";
 import type { StoredCustomerWords } from "../../../src/lib/agentMission/customerWords";
 import type { TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
-import { fundedOfferDigest, planWithLlm, type FundedOffer, type LlmPlanResult, type PlannerModel, type Understanding, type PriorScoutStepSnapshot } from "./planner";
+import { fundedOfferDigest, planWithLlm, type ClosedChoice, type ClosedPick, type FundedOffer, type LlmPlanResult, type PlannerModel, type Understanding, type PriorScoutStepSnapshot } from "./planner";
 import { REQUESTED_CONDITIONS_PATH } from "../companyPeopleRecovery";
 import { CONDITION_KIND_OF_FILTER } from "../../../src/lib/agentMission/refusal";
 import { COUNT_QUESTIONS_MAX, COUNT_TERMINAL_BOTH_AR, COUNT_TERMINAL_COMPANY_AR, confirmFromAgreement, confirmFromAnswer, overLimitQuestion, questionWasShown, requestDigestOf, scopeOfConfirmation, validCount, type CountAsk, type CountProof, type CountScope } from "../../../src/lib/agentMission/countEvidence";
+import { normalizeDigits } from "../../../src/lib/arabicDigits";
+import { scopedFlagOn } from "../../../src/lib/agentMission/scopedFlag";
 
 /**
  * THE LLM PLANNER INSIDE THE WORKER: the model, the customer's words and the question it asked, and which requests it plans. The switch is `llm_planner_v1` (src/lib/agentMission/llmPlannerFlag.ts).
@@ -72,7 +74,7 @@ export function acceptOf(catalog: TregCatalog, access: AccountAccess | null): (u
 /** DT-20261205-size-one-pr: a count question as stored, with what the customer's answer confirmed (validated before it is stored). */
 export type StoredCountAsk = CountAsk & { confirmed?: { companies: number; per_company: number | null; scope?: CountScope } };
 interface PlannerState {
-  asked: Array<{ question_ar: string; answer: string | null; scout?: boolean; count?: StoredCountAsk }>;
+  asked: Array<{ question_ar: string; answer: string | null; scout?: boolean; count?: StoredCountAsk; /** A4a: the closed choices of this question, cleared once the pick is written */ choices?: ClosedChoice[]; /** A4a: the one value the customer's answer matched */ choicePick?: ClosedPick; /** A4a: the pick was written onto a plan */ choiceApplied?: boolean; /** A4a: this question had fewer than two options */ thin?: boolean; /** A4a P0: a typed number fills this step when the question had no options */ freeCountStep?: string }>;
   scoutSnapshot?: PriorScoutStepSnapshot[];
   /** D-0308 R1: the held values offered with the last funded card or short-result question (released only by the exact option answer). */
   fundedOffer?: FundedOffer;
@@ -84,7 +86,22 @@ export async function readPlannerState(store: AgentStore, missionId: string): Pr
   try {
     const text = await store.getFile(missionId, LLM_PLANNER_STATE_FILE);
     const v = text ? (JSON.parse(text) as { asked?: unknown; scoutSnapshot?: unknown; fundedOffer?: unknown; disclosedUnavailable?: unknown }) : null;
-    const asked = Array.isArray(v?.asked) ? (v!.asked as Array<{ question_ar?: unknown; answer?: unknown; scout?: unknown; count?: unknown }>).filter((a) => typeof a?.question_ar === "string").map((a) => { const count = storedCountAskOf(a.count); return { question_ar: String(a.question_ar), answer: typeof a.answer === "string" ? a.answer : null, ...(a.scout === true ? { scout: true as const } : {}), ...(count ? { count } : {}) }; }) : [];
+    const asked = Array.isArray(v?.asked) ? (v!.asked as Array<Record<string, unknown>>).filter((a) => typeof a?.question_ar === "string").map((a) => {
+      const count = storedCountAskOf(a.count);
+      const choices = storedClosedChoicesOf(a.choices);
+      const choicePick = storedClosedPickOf(a.choicePick);
+      return {
+        question_ar: String(a.question_ar),
+        answer: typeof a.answer === "string" ? a.answer : null,
+        ...(a.scout === true ? { scout: true as const } : {}),
+        ...(count ? { count } : {}),
+        ...(choices ? { choices } : {}),
+        ...(choicePick ? { choicePick } : {}),
+        ...(a.choiceApplied === true ? { choiceApplied: true as const } : {}),
+        ...(a.thin === true ? { thin: true as const } : {}),
+        ...(typeof a.freeCountStep === "string" && a.freeCountStep !== "" ? { freeCountStep: a.freeCountStep } : {}),
+      };
+    }) : [];
     const scoutSnapshot = Array.isArray(v?.scoutSnapshot) ? (v!.scoutSnapshot as PriorScoutStepSnapshot[]) : undefined;
     const offer = v?.fundedOffer as FundedOffer | undefined;
     const fundedOffer = offer && typeof offer.label === "string" && offer.held && typeof offer.held === "object" && offer.digest === fundedOfferDigest(offer.held) ? offer : undefined;
@@ -98,6 +115,106 @@ export async function readPlannerState(store: AgentStore, missionId: string): Pr
 }
 export async function writePlannerState(store: AgentStore, missionId: string, state: PlannerState): Promise<void> {
   try { await store.putFile(missionId, LLM_PLANNER_STATE_FILE, JSON.stringify(state), "application/json"); } catch { /* the next run asks again at worst */ }
+}
+
+const CLOSED_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function storedClosedValue(kind: string, target: string, raw: unknown): ClosedChoice["value"] | null {
+  if (kind === "period" || target === "period") {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const v = raw as { from?: unknown; to?: unknown };
+    if (typeof v.from !== "string" || typeof v.to !== "string" || !CLOSED_DAY.test(v.from) || !CLOSED_DAY.test(v.to)) return null;
+    return { from: v.from, to: v.to };
+  }
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+}
+
+/** A stored closed choice, kept only when the kind, the target and the value have their shape. */
+function storedClosedChoicesOf(raw: unknown): ClosedChoice[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ClosedChoice[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const c = item as Record<string, unknown>;
+    const stepKey = typeof c.stepKey === "string" ? c.stepKey : "";
+    const kind = c.kind === "count" || c.kind === "period" || c.kind === "batch" ? c.kind : null;
+    const target = c.target === "total" || c.target === "per_parent" || c.target === "period" ? c.target : (kind === "period" ? "period" : null);
+    const label = typeof c.label === "string" ? c.label : "";
+    if (!stepKey || !kind || !target || !label) continue;
+    const value = storedClosedValue(kind, target, c.value);
+    if (value === null) continue;
+    out.push({ stepKey, kind, value, label, target: kind === "period" ? "period" : target });
+    if (out.length === 4) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function storedClosedPickOf(raw: unknown): ClosedPick | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const c = raw as Record<string, unknown>;
+  const stepKey = typeof c.stepKey === "string" ? c.stepKey : "";
+  const kind = c.kind === "count" || c.kind === "period" || c.kind === "batch" ? c.kind : null;
+  const target = c.target === "total" || c.target === "per_parent" || c.target === "period" ? c.target : (kind === "period" ? "period" : null);
+  if (!stepKey || !kind || !target) return null;
+  const value = storedClosedValue(kind, target, c.value);
+  if (value === null) return null;
+  return { stepKey, kind, value, target: kind === "period" ? "period" : target };
+}
+
+function answerMatchesChoice(answer: string, choice: ClosedChoice): boolean {
+  const text = answer.trim();
+  if (text === choice.label.trim()) return true;
+  if (typeof choice.value !== "number") return false;
+  const folded = normalizeDigits(text);
+  if (!/^[0-9]+$/.test(folded)) return false;
+  return Number(folded) === choice.value;
+}
+
+/** The customer's answer that matches one stored choice becomes the one pick. The set stays until that pick is written. A label or a numeric value wins over an index. */
+function matchClosedPick(state: PlannerState): boolean {
+  let changed = false;
+  for (const row of state.asked) {
+    if (!row.choices || row.choices.length === 0 || row.choicePick || !row.answer) continue;
+    let hit = row.choices.find((c) => answerMatchesChoice(row.answer!, c));
+    if (!hit) {
+      const folded = normalizeDigits(row.answer.trim());
+      if (/^[0-9]+$/.test(folded)) {
+        const n = Number(folded);
+        const valueHit = row.choices.some((c) => typeof c.value === "number" && c.value === n);
+        if (!valueHit && Number.isInteger(n) && n >= 1 && n <= row.choices.length) hit = row.choices[n - 1];
+      }
+    }
+    if (!hit) continue;
+    row.choicePick = { stepKey: hit.stepKey, kind: hit.kind, value: hit.value, target: hit.target };
+    changed = true;
+  }
+  return changed;
+}
+
+/** A question with no options accepts one number, the whole answer, as a total on the open step. No other text is read. */
+function matchFreeCount(state: PlannerState): boolean {
+  let changed = false;
+  for (const row of state.asked) {
+    if (!row.freeCountStep || row.choicePick || !row.answer) continue;
+    const folded = normalizeDigits(row.answer.trim());
+    if (!/^[0-9]+$/.test(folded)) continue;
+    const n = Number(folded);
+    if (!Number.isInteger(n) || n <= 0) continue;
+    row.choicePick = { stepKey: row.freeCountStep, kind: "count", value: n, target: "total" };
+    changed = true;
+  }
+  return changed;
+}
+
+function closedPickLanded(u: Understanding | null, pick: ClosedPick): boolean {
+  const step = u?.steps.find((s) => s.key === pick.stepKey);
+  if (!step) return false;
+  if (pick.target === "per_parent") return typeof pick.value === "number" && step.count.per_parent === pick.value;
+  if (pick.target === "period" || pick.kind === "period") {
+    const v = pick.value;
+    return Boolean(v && typeof v === "object" && step.period?.from === v.from && step.period?.to === v.to);
+  }
+  return typeof pick.value === "number" && step.count.total === pick.value;
 }
 
 /** A stored count question, read back only when every field has its shape (a damaged entry confirms nothing). */
@@ -185,6 +302,17 @@ export async function storedSizeSaidOf(store: AgentStore, missionId: string): Pr
   } catch { return null; }
 }
 
+/** The same key as semantic_normalization_v1. This file does not import that module: the import scan allows only the existing doors. Off when the store has no settings. */
+async function semanticFlagOn(store: AgentStore, userId: string | null | undefined): Promise<boolean> {
+  try {
+    if (typeof store.readSettings !== "function") return false;
+    const settings = await store.readSettings();
+    return scopedFlagOn(settings?.semantic_normalization_v1, userId ?? null);
+  } catch {
+    return false;
+  }
+}
+
 /** The most questions the planner may ask for one mission before it plans with what it has. */
 export const MAX_PLANNER_QUESTIONS = 2;
 /** The most times one mission may stop to tell the customer what the real search found and ask what to do (take it, or widen). */
@@ -240,6 +368,7 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     last.answer = answer;
     stateDirty = true;
   }
+  if (matchClosedPick(state) || matchFreeCount(state)) stateDirty = true;
   if (state.scoutSnapshot !== undefined) {
     delete state.scoutSnapshot;
     stateDirty = true;
@@ -264,9 +393,11 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     schemas.set(key, loading);
     return loading;
   });
+  const semantic = await semanticFlagOn(store, mission.user_id);
   const result = await planWithLlm(
     {
       words,
+      ...(semantic ? { semantic: true } : {}),
       earlier: input.words?.earlier ?? [],
       request: mission.request_text,
       question: qa.length > 0 ? qa.map((a) => a.question_ar).join(" | ") : null,
@@ -277,6 +408,11 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
       storedSizeSaid: await storedSizeSaidOf(store, mission.id),
       countConfirmed: input.countProof ? { companies: input.countProof.companies, per_company: input.countProof.per_company ?? null, ...(input.countProof.replaces ? { replaces: input.countProof.replaces } : {}) } : null,
       countRequestText: mission.request_text,
+      ...((() => {
+        const pending = [...state.asked].reverse().find((a) => a.choicePick && !a.choiceApplied);
+        const closedEmptyAsked = state.asked.some((a) => a.thin === true && a.answer !== null && !a.scout && !a.count);
+        return { ...(pending?.choicePick ? { closedPick: pending.choicePick } : {}), ...(closedEmptyAsked ? { closedEmptyAsked: true } : {}) };
+      })()),
       ...(priorScoutForTurn ? { priorScout: priorScoutForTurn } : {}),
       ...(state.fundedOffer ? { fundedOffer: state.fundedOffer } : {}),
     },
@@ -318,6 +454,25 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
   if (result.kind === "cannot" && result.requestedConditions && result.requestedConditions.length > 0) {
     await store.putFile(mission.id, REQUESTED_CONDITIONS_PATH, JSON.stringify({ conditions: result.requestedConditions }), "application/json").catch(() => undefined);
   }
+  if (result.kind === "plan") {
+    const applied = [...state.asked].reverse().find((a) => a.choicePick && !a.choiceApplied);
+    if (applied?.choicePick && closedPickLanded(result.understanding, applied.choicePick)) {
+      applied.choiceApplied = true;
+      delete applied.choices;
+      delete applied.freeCountStep;
+      await writePlannerState(store, mission.id, state);
+    }
+  }
+  if (result.kind === "cannot" && result.detail === "choice_unwritten" && result.understanding) {
+    const slots = state.asked.filter((a) => !a.scout && !a.count).length;
+    if (slots >= MAX_PLANNER_QUESTIONS) return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: slots };
+    const pending = [...state.asked].reverse().find((a) => a.choicePick && !a.choiceApplied);
+    const choices = pending?.choices ?? [];
+    const question_ar = pending?.question_ar ?? result.understanding.question_ar ?? "";
+    state.asked.push({ question_ar, answer: null, ...(choices.length > 0 ? { choices } : { thin: true as const }) });
+    await writePlannerState(store, mission.id, state);
+    return { kind: "question", question_ar, options_ar: choices.map((c) => c.label), understanding: result.understanding, costUsd: result.costUsd, ...(choices.length > 0 ? { choices } : { thin: true }), asked: state.asked.length };
+  }
   if (result.kind === "question" && result.countAsk) {
     // DT-20261205-size-one-pr: the count question has its own cap; past it the request ends honestly (no hand-over, nothing held)
     const turn = await pushCountAsk(store, mission.id, state, result.countAsk);
@@ -325,9 +480,13 @@ export async function runLlmPlanning(input: RunLlmPlanningInput): Promise<LlmPla
     return { ...result, asked: state.asked.length };
   }
   if (result.kind === "question") {
+    const answeredThin = state.asked.some((a) => a.thin === true && a.answer !== null && !a.scout && !a.count);
+    if (!result.scout && !result.countAsk && answeredThin && (result.thin || result.options_ar.length === 0)) {
+      return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: state.asked.length };
+    }
     // a question beyond the limit is not asked: the planner is told to plan with sensible assumptions (one more understanding call)
     if (!result.scout && state.asked.filter((a) => !a.scout && !a.count).length >= MAX_PLANNER_QUESTIONS) return { kind: "cannot", reason_ar: "", understanding: result.understanding, costUsd: result.costUsd, detail: "too_many_questions", asked: state.asked.length };
-    state.asked.push({ question_ar: result.question_ar, answer: null, ...(result.scout ? { scout: true as const } : {}) });
+    state.asked.push({ question_ar: result.question_ar, answer: null, ...(result.scout ? { scout: true as const } : {}), ...(result.choices && result.choices.length > 0 ? { choices: result.choices } : {}), ...(result.thin ? { thin: true as const } : {}), ...(result.freeCountStep ? { freeCountStep: result.freeCountStep } : {}) });
     if (result.scout && result.scoutSnapshot && result.scoutSnapshot.length > 0) {
       state.scoutSnapshot = result.scoutSnapshot;
     }

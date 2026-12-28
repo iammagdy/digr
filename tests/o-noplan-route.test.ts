@@ -359,19 +359,39 @@ describe("MP-N / CC-N1: the size of a root step that reads the customer's list",
     });
   }
 
-  it("CC-N1 a non-list root step with a null total keeps its «لم تحدد عدد …» line", async () => {
+  it("CC-N1 a non-list root step with a null total asks, then the stored pick plans at that value", async () => {
+    const news = { key: "news", title_ar: "أخبار", platform: "companies", capability: "companies.news", parent: null, deliver: true, count: { total: null, per_parent: null, all: false }, source: null, topic: "العقارات في مصر", search_terms: ["العقارات"], period: { from: "2026-12-01", to: "2026-12-20" }, country: "EG", language: null };
+    const ask = understood([news], {
+      decision: "ask",
+      missing: ["count"],
+      understanding_ar: "جمع أخبار حديثة عن قطاع العقارات في مصر.",
+      question_ar: "تحب نجمع كام خبر؟",
+      options_ar: [
+        { stepKey: "news", kind: "count", value: 4, label: "أربعة", target: "total" },
+        { stepKey: "news", kind: "count", value: 6, label: "ستة", target: "total" },
+        { stepKey: "news", kind: "count", value: 8, label: "ثمانية", target: "total" },
+      ],
+    });
     const { model } = scripted({
-      request_plan: [understood([{ key: "news", title_ar: "أخبار", platform: "companies", capability: "companies.news", parent: null, deliver: true, count: { total: null, per_parent: null, all: false }, source: null, topic: "العقارات في مصر", search_terms: ["العقارات"], period: { from: "2026-12-01", to: "2026-12-20" }, country: "EG", language: null }], { understanding_ar: "جمع أخبار حديثة عن قطاع العقارات في مصر." })],
+      request_plan: [ask, ask],
       tool_choice: [{ options: [{ endpoint_id: "akta.companies.news", params: { industry: "real estate", countries: "EG", start_date: "2026-12-01", end_date: "2026-12-20", limit: 20 }, cursor_input: null, parent_input: null, more_params: [] }] }],
       field_map: [{ fields: { id: ["id"], title: ["title"], link: ["url"], source: ["publisher"], posted_at: ["published_date"] } }],
     });
-    const r = await planWithLlm({ words: ["اجمع لي أخبار عن قطاع العقارات في مصر"], request: "" }, {
+    const deps = {
       model, catalog, access: null, today: "2026-12-20", accept: () => true,
       probe: async () => ({ ok: true, call_id: "call_0001", http_status: 200, rows_in_page: 8, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: "call_0001" }),
       readPage: async () => ({ output: { data: { items: Array.from({ length: 8 }, (_, i) => ({ id: `n${i}`, title: `خبر ${i}`, url: `https://example.test/${i}`, publisher: "ناشر", published_date: "2026-12-10" })), nextCursor: null } } }),
-    } as unknown as LlmPlannerDeps);
-    expect(r.kind).toBe("plan");
-    expect(notGivenLines(r)).toHaveLength(1);
+    } as unknown as LlmPlannerDeps;
+    const r = await planWithLlm({ words: ["اجمع لي أخبار عن قطاع العقارات في مصر"], request: "" }, deps);
+    expect(r.kind).toBe("question");
+    if (r.kind !== "question") return;
+    expect(r.options_ar.length).toBeGreaterThanOrEqual(2);
+    expect(r.options_ar.length).toBeLessThanOrEqual(4);
+    expect(r).not.toHaveProperty("plan");
+    const picked = await planWithLlm({ words: ["اجمع لي أخبار عن قطاع العقارات في مصر"], request: "", closedPick: { stepKey: "news", kind: "count", value: 8, target: "total" } }, deps);
+    expect(picked.kind).toBe("plan");
+    if (picked.kind !== "plan") return;
+    expect(picked.plan.stages.find((s) => s.key === "news")?.planned_rows).toBe(8);
   });
 });
 

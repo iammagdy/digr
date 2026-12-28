@@ -211,7 +211,7 @@ function findPeriods(keys: readonly string[], tokens: readonly string[]): Found[
     // a single month or day: «في أكتوبر ٢٠٢٦», «في ١٥ أكتوبر», «october 2026». A month name with nothing before it that says «a period» is a NAME («حرب أكتوبر», «ثورة ٢٥ يناير», «شركات ٦ أكتوبر»), not a period: it needs a year, «في / خلال / شهر / يوم / in / during», or a day word.
     if (keys[i] !== "اول" && keys[i] !== "اخر") {
       const one = partAt(keys, i, keys.length);
-      const named = one !== null && one.part.y === undefined && !PART_FILLERS.has(keys[i]) && !SINGLE_LEAD.has(keys[i - 1] ?? "");
+      const named = one !== null && one.part.y === undefined && one.part.m !== undefined && !PART_FILLERS.has(keys[i]) && !SINGLE_LEAD.has(keys[i - 1] ?? "");
       if (one && !named && one.part.m !== undefined && one.part.m > 0) { found.push({ draft: { k: "single", p: one.part }, start: i, end: one.next }); i = one.next; continue; }
     }
     i += 1;
