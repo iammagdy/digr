@@ -116,7 +116,7 @@ describe("fewer than the target: PROPORTIONAL (ceil(delivered x unit)), never ab
     expect(r.mission.charged_points).toBe(48);
     expect(Number(r.mission.charged_points)).toBeLessThan(Number(r.mission.reserved_points));
     expect(r.finalView.phase).toBe("partial");
-    expect(r.finalView.resultLinesAr[0]).toBe("تم تسليم ٩٦ من ٣٠٠ تغريدة.");
+    expect(r.finalView.resultLinesAr[0]).toBe("طلبك ٣٠٠، وخُطّط لِـ ٣٠٠، وتم تسليم ٩٦.");
     expect(r.finalView.resultLinesAr[1]).toBe("خُصم ٤٨ نقطة مقابل ٩٦ تغريدة.");
     expect(r.mission.summary_ar).toContain("لم يكتمل العدد المطلوب");
     expect((await summarySheet(r)).intro).toBe("تم تسليم ٩٦ من ٣٠٠ تغريدة.");

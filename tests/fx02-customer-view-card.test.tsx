@@ -160,7 +160,8 @@ describe("FX-02 Phase C: customer view and mission card fixes (N9, N4, N2, N12, 
       events: [],
     });
 
-    expect(view.resultLinesAr[0]).toBe("تم تسليم ٦ عناصر، وحُسبت تكلفة ٥ فقط لأن عنصرًا واحدًا لم يحتوِ على بيانات الاتصال المطلوبة.");
+    // A4b: a short card states the stored charge. It no longer explains the gap.
+    expect(view.resultLinesAr[0]).toBe("طلبك ١٠، وخُطّط لِـ ١٠، وتم تسليم ٦، والمحسوب ٥.");
     expect(view.resultLinesAr[0]).not.toContain("صف");
     expect(view.resultLinesAr[0]).not.toContain("سجل");
     expect(checkCustomerText(view.resultLinesAr[0]).issues).toEqual([]);

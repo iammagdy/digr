@@ -17,7 +17,6 @@ export const PLAN_STOP_COUNT_KEY = "planning_stop";
 export const STOPPED_PLAN_STEP_TITLES_AR = ["لم نفهم طلبك بعد", "ما لقيناش مصادر كفاية", "ما قدرناش نجرّب عينة صغيرة", "ما قدرناش نجهّز السعر"] as const;
 import { checkCustomerText, customerSafeText, NEUTRAL_CUSTOMER_TEXT_AR } from "./text";
 import { isExpiredMission } from "../requests/expiry";
-import { deliveredChargedLineAr } from "../jobs/requestStatus";
 import { SOURCE_LABEL_FALLBACK_AR } from "./shownWords";
 import { customerLineGuardOf } from "./lineGuard";
 import { formatAr, normalizeDigits, toArabicDigits } from "../arabicDigits";
@@ -616,6 +615,19 @@ export function requestedRowsOf(planPublic: unknown): number {
   return planned + (quantity ? Math.max(0, Math.floor(Number(quantity.requested) || 0) - Math.floor(Number(quantity.target) || 0)) : 0);
 }
 
+/** Pasted from A4-COPY. A short delivery names the ask, the plan, what arrived, and the charge that was stored. */
+export const A4_RESULT_FOUR_AR = "طلبك {المطلوب}، وخُطّط لِـ {الخطة}، وتم تسليم {المسلَّم}، والمحسوب {المحسوب}.";
+/** Pasted from A4-COPY §8. The same line when the stored charge is missing: no zero and no charge word. */
+export const A4_RESULT_THREE_AR = "طلبك {المطلوب}، وخُطّط لِـ {الخطة}، وتم تسليم {المسلَّم}.";
+
+function a4ResultLineAr(body: string, asked: number, planRows: number, delivered: number, charged: number | null): string {
+  const filled = body
+    .replace("{المطلوب}", toArabicDigits(Math.round(asked)))
+    .replace("{الخطة}", toArabicDigits(Math.round(planRows)))
+    .replace("{المسلَّم}", toArabicDigits(Math.round(delivered)));
+  return charged === null ? filled : filled.replace("{المحسوب}", toArabicDigits(Math.round(charged)));
+}
+
 export function customerMissionView(input: { mission: MissionRowForCustomer; /** The customer's own request: a Latin word they wrote is theirs to see (DT-20261118-09 S1); absent: no Latin word is allowed in a line the model wrote. */ requestText?: string; events: EventForCustomer[]; queue?: QueueInfo | null; callsMade?: number; now?: number; /** Will the completion e-mail really be sent (real address, e-mails on)? Unknown: it is promised (the old default). */ emailWillBeSent?: boolean; /** STAGE 3 S5: the new queue line, with the stored approval time (null: not measured). Absent: today's line. */ stage3Queue?: { approvedAtMs: number | null } }): CustomerMissionView {
   const { mission } = input;
   const now = input.now ?? Date.now();
@@ -682,10 +694,12 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
   const fileRowsAr = delivered !== null && delivered > 0 && (phase === "done" || phase === "partial") ? countAr(delivered, itemNounOfPlan(plan)) : null;
   if (delivered !== null && (phase === "done" || phase === "partial" || phase === "failed" || phase === "unserved")) {
     const noun = itemNounOfPlan(plan);
-    // a delivery short of the CARD is told against the card's total (what the customer approved); one that fills a card with a lowered target, against the request
+    // Short of the card, the line names the ask. A delivery that fills the card keeps the denominator line.
     if (requestedRows > 0 && delivered > 0) {
-      if (typeof mission.charged_units === "number" && Number.isFinite(mission.charged_units) && delivered > mission.charged_units) {
-        resultLinesAr.push(deliveredChargedLineAr({ delivered, charged: mission.charged_units }));
+      // Short of the card: say the ask, the plan, what arrived, and the stored charge. The charge is read, never computed.
+      if (planned > 0 && delivered < planned) {
+        const charged = typeof mission.charged_units === "number" && Number.isFinite(mission.charged_units) ? mission.charged_units : null;
+        resultLinesAr.push(a4ResultLineAr(charged === null ? A4_RESULT_THREE_AR : A4_RESULT_FOUR_AR, requestedRows, planned, delivered, charged));
       } else {
         resultLinesAr.push(`تم تسليم ${deliveredOfAr(delivered, deliveryDenominatorOf(delivered, planned, requestedRows), noun)}.`);
       }
@@ -724,8 +738,15 @@ export function customerMissionView(input: { mission: MissionRowForCustomer; /**
     if (denom !== null && Number.isFinite(denom) && (phase !== "partial" || (realDelivered !== null && nums.includes(realDelivered)))) {
       allowed.add(Math.round(denom));
     }
+    // The short result line prints the ask and the plan. Allow those two only when that line is the one on the card.
+    const printsAsk = (phase === "done" || phase === "partial" || phase === "failed" || phase === "unserved")
+      && delivered !== null && delivered > 0 && planned > 0 && delivered < planned && requestedRows > 0;
+    if (printsAsk) {
+      allowed.add(Math.round(requestedRows));
+      allowed.add(Math.round(planned));
+    }
     if (phase === "partial") {
-      const claimsDelivered = /(?:تم تسليم|سُلّمت?|تسليم|وصلك)\s+([0-9٠-٩]+)/u.exec(normalizeDigits(text));
+      const claimsDelivered = /(?:تم تسليم|سُ?لّمت?|تسليم|وصلك)\s+([0-9٠-٩]+)/u.exec(normalizeDigits(text));
       if (claimsDelivered && Number(claimsDelivered[1]) > (realDelivered ?? 0)) return false;
       const claimsCharged = /(?:خصم|بخصم|تم خصم|خصمنا)\s+([0-9٠-٩]+)/u.exec(normalizeDigits(text));
       if (claimsCharged && Number(claimsCharged[1]) > (realCharged ?? 0)) return false;

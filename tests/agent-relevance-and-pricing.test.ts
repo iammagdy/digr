@@ -545,7 +545,7 @@ describe("a Salah mission end to end (fake model, fake source with the real fail
     expect(r.mission.summary_ar).not.toMatch(/[0-9٠-٩]/);
     expect(r.mission.summary_ar).toContain("هذا كل ما وُجد مطابقًا لطلبك");
     expect(r.finalView.resultSummaryAr).toContain("هذا كل ما وُجد مطابقًا لطلبك");
-    expect(r.finalView.resultLinesAr[0]).toBe("تم تسليم ٢٠ من ١٠٠ تغريدة.");
+    expect(r.finalView.resultLinesAr[0]).toBe("طلبك ١٠٠، وخُطّط لِـ ١٠٠، وتم تسليم ٢٠.");
     // 20 of 100 rows: charged in proportion to the job's unit, never the full minimum, never above the reserve; the rest of the hold is released
     expect(r.mission.charged_points).toBe(Math.ceil(Math.round(20 * Number(r.mission.unit_price_points) * 1e6) / 1e6 - 1e-9));
     expect(r.mission.charged_points).toBeLessThan(Number(r.mission.reserved_points));
