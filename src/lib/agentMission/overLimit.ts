@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { AGENT_JOB_POINTS_CAP, AGENT_MAX_DELIVERED_ROWS, AGENT_REPLIES_PER_COMMENT_MAX } from "./constants";
 import { childCountOf } from "./childCount";
 import { countAr, itemNounOf, knownItemNoun } from "./itemNoun";
-import { customerPlanView, reducibleCountBasket, samplePinOf, sampleShapeOf, stagePriceInputs, stripPin, type PricedPlan, type PricedStage, type SamplePin, type SampleSkipReason } from "./plan";
+import { customerPlanView, reducibleCountBasket, sampleBasketOf, samplePinOf, sampleShapeOf, stagePriceInputs, stripPin, type PricedPlan, type PricedStage, type SamplePin, type SampleSkipReason } from "./plan";
 import { carriedRevision, chargeForDelivered, priceMissionByCode, reservePointsFor } from "./price";
 import { OPEN_REPLIES_FLOOR } from "./foundation/openReplies";
 import { holdLimitOf, type HoldLimit } from "./holdLimit";
@@ -174,7 +174,12 @@ function sameStageScope(first: PricedStage, second: PricedStage): boolean {
 
 export function affordableVersionOf(plan: PricedPlan, limitPoints: number): AffordableVersion | null {
   // DT-20261219-r6-partial-rest PR-1: a smaller COUNT is cut from the offer-only basket (a people child may be estimated or carry other parent fields)
-  const basket = reducibleCountBasket(plan);
+  const reducible = reducibleCountBasket(plan);
+  // DT-20261227-trust-data A4M M1 (C7, D-0878): a compiled plan has no `reducibleCountBasket`, so a paying wallet below its hold only saw top_up. A compiled ONE-ROOT plan with one exact promise (`sampleBasketOf`, the shape the
+  // trial sample already cuts) is cut by the SAME count search below, re-priced by the same code (`applyPlanEdits` + `repriceStoredPlan`). A plan that carries a price pin (a sample card) never gets the plain count.
+  const compiled = reducible || !plan.compiled || plan.price_pin !== undefined ? null : sampleBasketOf(plan);
+  const basket: { root: PricedStage; child?: PricedStage } | null = reducible ?? compiled;
+  const basketOf = (p: PricedPlan): { root: PricedStage; child?: PricedStage } | null => (reducible ? reducibleCountBasket(p) : sampleBasketOf(p));
   if (!basket) {
     const smaller = smallerVersionOf(plan, limitPoints);
     if (!smaller || !repriceAffordable(smaller.plan, limitPoints)) return null;
@@ -193,7 +198,7 @@ export function affordableVersionOf(plan: PricedPlan, limitPoints: number): Affo
   function candidate(count: number): PricedPlan | null {
     const edited = applyPlanEdits(plan, { count });
     if (!edited.ok || !isDeepStrictEqual(plan.contact_steps, edited.plan.contact_steps)) return null;
-    const next = reducibleCountBasket(edited.plan);
+    const next = basketOf(edited.plan);
     if (!next || next.root.planned_rows !== count || !sameStageScope(root, next.root)) return null;
     if (child && (!next.child || !sameStageScope(child, next.child) || next.child.planned_rows > child.planned_rows)) return null;
     return repriceAffordable(edited.plan, limitPoints);
