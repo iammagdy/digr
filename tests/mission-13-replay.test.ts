@@ -395,11 +395,8 @@ describe("5. the final line, the first sheet and the notice say «X من» the C
     const r = await run();
     expect(cardTotalOf(r.plannedPlan)).toBe(36);
     expect(r.planView.totalRows).toBe(36);
-    // the customer's final line
-    const line = r.finalView.resultLinesAr.find((l) => l.startsWith("تم تسليم"))!;
-    expect(line).toContain("من ٣٦");
-    expect(line).toContain("تم تسليم ٣٤");
-    expect(line).not.toMatch(/من (?:٨٦|٧٤)/);
+    // A4b: the result line names the ask (50 companies left 38 off a card of 36, so 74), the plan and the delivery. The sheet still says the card total.
+    expect(r.finalView.resultLinesAr[0]).toBe("طلبك ٧٤، وخُطّط لِـ ٣٦، وتم تسليم ٣٤.");
     // the first sheet of the file
     const wb = await readWorkbook(r);
     const summary = wb.worksheets[0];

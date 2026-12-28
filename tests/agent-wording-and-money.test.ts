@@ -158,7 +158,8 @@ describe("C + D. ONE delivered count everywhere: no text says a number that diff
     });
     // the stored summary of an older mission carries a number (٣٠٠) that disagrees with the delivered count: it is not shown
     expect(view.resultSummaryAr).toBeNull();
-    expect(view.resultLinesAr[0]).toBe(`تم تسليم ${deliveredOfAr(250, 300, knownItemNoun(noun)!)}.`);
+    // A4b: a short card names the ask, the plan and the delivery. The sheet below keeps the denominator line.
+    expect(view.resultLinesAr[0]).toBe("طلبك ٣٠٠، وخُطّط لِـ ٣٠٠، وتم تسليم ٢٥٠.");
     expect(view.resultLinesAr[1]).toBe(`خُصم ٢٠٢ نقطة مقابل ${countAr(250, knownItemNoun(noun)!)}.`);
 
     const title = missionTitleAr({ plan: planOf(stage, subject), requestText: "" });

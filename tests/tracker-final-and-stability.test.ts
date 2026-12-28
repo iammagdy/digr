@@ -32,11 +32,11 @@ describe("the final number is the count of the file", () => {
     expect(live.steps[0]).toMatchObject({ savedN: 300 });
     const done = customerMissionView({ mission: row(), events: [...INCIDENT, result] });
     expect(done.steps[0]).toMatchObject({ countAr: "١٩٢ من ٣٠٠ تغريدة", savedN: 192, plannedN: 300, ratio: 1 });
-    expect(done.resultLinesAr[0]).toBe("تم تسليم ١٩٢ من ٣٠٠ تغريدة.");
+    expect(done.resultLinesAr[0]).toBe("طلبك ٣٠٠، وخُطّط لِـ ٣٠٠، وتم تسليم ١٩٢.");
     // and with the file's own count (77 in the file): the tracker, the lines and the delivered count are all 77
     const file77 = customerMissionView({ mission: row({ delivered_units: 77, charged_points: 52 }), events: [...INCIDENT, E(168, "21:52:26.070", { delivered: 77, stage_1_rows: 77, charged_points: 52 }, "x", "result")] });
     expect(file77.steps[0]).toMatchObject({ countAr: "٧٧ من ٣٠٠ تغريدة", savedN: 77 });
-    expect(file77.resultLinesAr).toEqual(["تم تسليم ٧٧ من ٣٠٠ تغريدة.", "خُصم ٥٢ نقطة مقابل ٧٧ تغريدة."]);
+    expect(file77.resultLinesAr).toEqual(["طلبك ٣٠٠، وخُطّط لِـ ٣٠٠، وتم تسليم ٧٧.", "خُصم ٥٢ نقطة مقابل ٧٧ تغريدة."]);
   });
 
   it("an older mission with no per-stage counts in its result event says its delivered count for its one delivered stage", () => {

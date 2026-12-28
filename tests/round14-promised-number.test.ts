@@ -45,14 +45,14 @@ describe("the card before approval and every surface after the run say the same 
   });
   it("the chat's result line and the file's first sheet both say «٤٦٤ من ٥٣٧» (not «من ٦٢٠»)", async () => {
     const mission = { id: "m", status: "completed", question_ar: null, plan_public: customerPlanView(judged), reserved_points: 5749, unit_price_points: 4.519873, delivered_units: 464, charged_points: 2098, summary_ar: null, files: [{ name: "result.xlsx", kind: "xlsx" }], created_at: "2026-11-03T15:39:39Z" };
-    const site = customerMissionView({ mission: mission as never, events: [] }).resultLinesAr.find((l) => /^تم تسليم/.test(l))!;
-    expect(site).toBe("تم تسليم ٤٦٤ من ٥٣٧ عنصرًا.");
+    const site = customerMissionView({ mission: mission as never, events: [] }).resultLinesAr[0];
+    expect(site).toBe("طلبك ٥٣٧، وخُطّط لِـ ٥٣٧، وتم تسليم ٤٦٤.");
     const built = await buildMissionFiles(judged, rowsByStage, undefined, undefined, { repliesJudged: true });
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(built.xlsx as never);
     const texts: string[] = [];
     wb.eachSheet((ws) => ws.eachRow((r) => r.eachCell((c) => { if (typeof c.value === "string") texts.push(c.value); })));
-    expect(texts.find((t) => /^تم تسليم/.test(t))).toBe(site);
+    expect(texts.find((t) => /^تم تسليم/.test(t))).toBe("تم تسليم ٤٦٤ من ٥٣٧ عنصرًا.");
   });
 });
 

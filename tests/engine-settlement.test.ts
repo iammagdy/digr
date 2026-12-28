@@ -45,7 +45,7 @@ describe("B. settle from the file: the number in the file is the delivered count
     expect(flag?.counts).toMatchObject({ adm_flag: 1, adm_store: 300, adm_file: 77 });
     // the customer reads 77 everywhere (panel, notice, files named by the count), never 300 or 192
     expect(r.finalView.steps[0]).toMatchObject({ savedN: 77, countAr: "٧٧ من ٣٠٠ تغريدة" });
-    expect(r.finalView.resultLinesAr[0]).toBe("تم تسليم ٧٧ من ٣٠٠ تغريدة.");
+    expect(r.finalView.resultLinesAr[0]).toBe("طلبك ٣٠٠، وخُطّط لِـ ٣٠٠، وتم تسليم ٧٧.");
     expect(r.notices[0].facts).toMatchObject({ delivered: 77 });
     expect(r.notices[0].kind).toBe("partial");
     const text = [...r.finalView.resultLinesAr, r.finalView.resultSummaryAr ?? "", r.finalView.steps[0].countAr ?? ""].join(" ");
