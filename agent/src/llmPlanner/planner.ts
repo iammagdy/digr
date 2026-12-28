@@ -573,8 +573,12 @@ export interface FieldMap { fields: Record<string, string[]>; linkTemplate: { te
 
 const pathOf = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.length <= 8 && v.every((k) => typeof k === "string" || typeof k === "number") ? v.map(String) : null);
 
-/** Extra-column key stem: lowercase, anything outside a-z 0-9 and _ becomes _, at most 30 characters. Shared with the field-map ask. */
-const extraKeyStem = (raw: string): string => raw.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 30);
+/** Extra-column key stem: lowercase, anything outside a-z 0-9 and _ becomes _, one leading x_ is removed, at most 30 characters. Shared with the field-map ask. */
+const extraKeyStem = (raw: string): string => {
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+  const stripped = cleaned.startsWith("x_") ? cleaned.slice(2) : cleaned;
+  return stripped.slice(0, 30);
+};
 
 /** A column stays required only when at least this share of the sample has it filled. The text-items check uses the same share. */
 export const ASK_MIN_SHARE = 0.8;

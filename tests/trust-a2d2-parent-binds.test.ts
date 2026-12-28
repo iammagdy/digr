@@ -624,4 +624,64 @@ describe("A2d-2 parent binds", () => {
     const cheaper = cheaperPaidSourcesDefault(plan, (st) => priceMissionByCode(stagePriceInputs(st)));
     expect(bindsOf(cheaper.stages.find((s) => s.key === "comments") as never)).toEqual(original);
   });
+
+  it("X1 a model key x_venue_name stays one prefix and the parent pair stays on the column", async () => {
+    const { r } = await planComments(
+      {
+        fields: { id: ["id"], text: ["text"], author: ["author"], posted_at: ["created"], likes: ["score"] },
+        extra: [{ key: "x_venue_name", title_ar: "المكان", path: ["venue_name"] }],
+        parent_columns: [{ column: "x_venue_name", parent_column: "link" }],
+      },
+      (i) => ({ ...comment(i), venue_name: post(i % 5).url }),
+    );
+    expect(r.kind).toBe("plan");
+    if (r.kind !== "plan") return;
+    const child = r.plan.stages.find((s) => s.key === "comments");
+    expect(child?.columns.find((c) => c.key === "x_venue_name")).toMatchObject({ parent_field: "link" });
+    expect(child?.columns.some((c) => c.key === "x_x_venue_name")).toBe(false);
+    expect(bindsOf(child as never)).toBeUndefined();
+  });
+
+  it("X2 a model key venue_name still becomes x_venue_name", async () => {
+    const { r } = await planComments(
+      {
+        fields: { id: ["id"], text: ["text"], author: ["author"], posted_at: ["created"], likes: ["score"] },
+        extra: [{ key: "venue_name", title_ar: "المكان", path: ["venue_name"] }],
+        parent_columns: [{ column: "venue_name", parent_column: "link" }],
+      },
+      (i) => ({ ...comment(i), venue_name: post(i % 5).url }),
+    );
+    expect(r.kind).toBe("plan");
+    if (r.kind !== "plan") return;
+    const child = r.plan.stages.find((s) => s.key === "comments");
+    expect(child?.columns.find((c) => c.key === "x_venue_name")).toMatchObject({ parent_field: "link" });
+    expect(bindsOf(child as never)).toBeUndefined();
+  });
+
+  it("X3 x_x_a strips one leading prefix only", () => {
+    const map = planner.checkFieldMap(
+      { fields: { id: ["id"] }, extra: [{ key: "x_x_a", title_ar: "حقل", path: ["a"] }] },
+      [{ id: "1", a: "v" }],
+    );
+    expect(map?.extra.map((e) => e.key)).toEqual(["x_x_a"]);
+  });
+
+  it("X4 required_columns x_phone resolves to x_phone", () => {
+    const items = rows5((i) => ({ id: `r${i}`, phone: `010000000${i}` }));
+    const map = planner.checkFieldMap(
+      { fields: { id: ["id"] }, extra: [{ key: "x_phone", title_ar: "هاتف", path: ["phone"] }] },
+      items,
+    );
+    expect(map?.extra[0]?.key).toBe("x_phone");
+    const key = map?.extra[0]?.key ?? "";
+    const ask = planner.columnAskOf(
+      { required_columns: ["x_phone"] },
+      {
+        columns: [{ key, title_ar: "هاتف" }],
+        fieldsWanted: ["هاتف"],
+        sampleRows: rows5((i) => ({ [key]: `010000000${i}` })),
+      },
+    );
+    expect([...ask.required]).toEqual(["x_phone"]);
+  });
 });
