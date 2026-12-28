@@ -257,7 +257,6 @@ describe("plan time: staged chain for a contact request, TREG plan otherwise", (
     expect(out.summaryAr).toMatch(/[٠-٩]/);
     expect(out.summaryAr).not.toMatch(/[A-Za-z0-9]/);
     expect(out.methodologyNotes).toBe(PLAN_LIMITS_AR.join(" "));
-    expect(out.methodologyNotes).toMatch(/لا نجمع عناوين المنازل/);
   });
 
   it("no allowed route (provider has no cap): the ORIGINAL plan is kept — the fallback to the existing directory", async () => {

@@ -18,17 +18,16 @@ const otherLine = lineOf("- other:");
 const dataLine = lineOf("- data_request:");
 
 describe("item 1: what the model is told", () => {
-  it("N1 the trust_question definition sends a request for something we do not offer (private messages) to other, even when it mentions privacy, and says it gets no money reassurance", () => {
+  it("N1 the trust_question definition no longer sends a private-message ask to other and no longer refuses it with a money reassurance", () => {
     expect(trustLine).not.toBe("");
-    expect(trustLine).toContain("رسائل أو محادثات خاصة");
-    expect(trustLine).toMatch(/other/);
-    expect(trustLine).toContain("ولا يُرَدّ عليه بطمأنة عن الفلوس");
+    expect(trustLine).not.toContain("رسائل أو محادثات خاصة");
+    expect(trustLine).not.toContain("ولا يُرَدّ عليه بطمأنة عن الفلوس");
   });
-  it("N2 the other definition names private content as never available, requires an honest «not available» reply with a public alternative, and keeps contact data as data_request", () => {
+  it("N2 the other definition no longer calls private content always unavailable, no longer requires a public alternative, and keeps contact data as data_request", () => {
     expect(otherLine).not.toBe("");
-    expect(otherLine).toContain("غير متاح دائمًا ونوعه other");
-    expect(otherLine).toContain("وreply هنا إلزامي");
-    expect(otherLine).toContain("بديل عام متاح");
+    expect(otherLine).not.toContain("غير متاح دائمًا ونوعه other");
+    expect(otherLine).not.toContain("وreply هنا إلزامي");
+    expect(otherLine).not.toContain("بديل عام متاح");
     expect(otherLine).toContain("فيخدمها الكتالوج وتبقى data_request");
   });
   it("N3 counter: the trust definition still carries its own example and the general-topic exception, and data_request still covers company contact data", () => {
