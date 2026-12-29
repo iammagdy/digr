@@ -35,7 +35,6 @@ import { companiesWithoutDecisionMakers } from "./perParentLimits";
 import { ACTIVITY_AR_KEY, NAME_AR_KEY, TITLE_AR_KEY } from "./namesAr";
 import { cleanRowsForCustomer, isProviderUrl, providerContext, withoutProviderNames, withoutProviderUrls, type ProviderCleanReport } from "../../src/lib/agentMission/providerHosts";
 import { emailStatusKeysOf } from "../../src/lib/agentMission/contactFinders";
-import { linkIdentifiesItem } from "../../src/lib/agentMission/fields";
 import { phoneMayBeIncomplete, PHONE_MAY_BE_INCOMPLETE_AR } from "../../src/lib/phoneDisplay";
 
 type Row = Record<string, unknown>;
@@ -62,7 +61,6 @@ const MAX_PARENT_CONTEXT_COLUMNS = 2;
 
 const text = (v: unknown): string => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 const isUrl = (v: unknown) => /^https?:\/\//i.test(text(v).trim());
-const projectValue = (key: string, value: unknown): unknown => key === "link" && isUrl(value) && !linkIdentifiesItem(value) ? null : value;
 // the CSV formula mark (a leading apostrophe) lives in src/lib/agentMission/csvText.ts, shared with the customer's CSV download; the XLSX writes NO mark (a string cell is never run as a formula)
 const textCell = (v: string): string => v;
 
@@ -201,17 +199,13 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
       const firstLink = parentCols.find((c) => c !== firstText && rows.some((r) => isUrl((parentById.get(text(r.parent_id)) ?? {})[c.key])));
       for (const pc of [firstText, firstLink].filter((c): c is NonNullable<typeof c> => Boolean(c)).slice(0, MAX_PARENT_CONTEXT_COLUMNS)) {
         const parentText = textGetter(parentInfo.s, pc.key);
-        const get = (_r: Row, parent: Row | null) => {
-          if (!parent) return "";
-          const value = parentText ? parentText(parent) : parent[pc.key] ?? "";
-          return projectValue(pc.key, value) ?? NOT_AVAILABLE_AR;
-        };
+        const get = (_r: Row, parent: Row | null) => (parent ? (parentText ? parentText(parent) : parent[pc.key] ?? "") : "");
         const values = sample(get);
-        const twin = own.find((c) => sameValues(values, rows.map((r) => projectValue(c.key, r[c.key]))));
+        const twin = own.find((c) => sameValues(values, rows.map((r) => r[c.key])));
         if (twin) continue;
         const title = titles.has(pc.title_ar) || own.some((c) => c.title_ar === pc.title_ar) ? `${pc.title_ar} (${parentInfo.s.title_ar})` : pc.title_ar;
         titles.add(title);
-        columns.push({ title, get, kind: "context", key: pc.key, link: isUrl(values.find((v) => text(v) && v !== NOT_AVAILABLE_AR) ?? "") });
+        columns.push({ title, get, kind: "context", key: pc.key, link: isUrl(values.find((v) => text(v)) ?? "") });
       }
     }
     // 2. the stage's own readable columns, without a repeated title or a copy of another column
@@ -240,8 +234,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
         continue;
       }
       const special = specialGet(c);
-      const projected = (r: Row) => projectValue(c.key, r[c.key]);
-      const values = rows.map(special ?? projected);
+      const values = rows.map((r) => (special ? special(r) : r[c.key]));
       // a status column («موثّق» / «غير موثّق») says the same words on every row by nature: it is never merged into a twin; neither is a computed column of the reference
       // ROUND 27 (item 4): a counter (or a field the tool may not give) is never merged into another column because their numbers coincide («0» shares and «0» saves on nine of ten videos dropped «الحفظ»)
       const availability = isAvailabilityKey(plan, stage, c.key);
@@ -253,7 +246,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
       for (const kind of askedKinds) retainedContacts.add(kind);
       const ownText = textGetter(stage, c.key);
       const counterWords = availability;
-      columns.push({ title: c.title_ar, get: special ? (r) => special(r) : ownText ? (r) => ownText(r) : counterWords ? (r) => (isBlankCell(r[c.key]) ? COUNTER_UNAVAILABLE_AR : r[c.key]) : projected, kind: "own", contact: c.kind !== undefined, ...(c.kind === "phone" || c.display_phone ? { phone: true as const } : {}), link: values.some((v) => isUrl(v)), key: c.key, ...(availability ? { availability: true } : {}) });
+      columns.push({ title: c.title_ar, get: special ? (r) => special(r) : ownText ? (r) => ownText(r) : counterWords ? (r) => (isBlankCell(r[c.key]) ? COUNTER_UNAVAILABLE_AR : r[c.key]) : (r) => r[c.key], kind: "own", contact: c.kind !== undefined, ...(c.kind === "phone" || c.display_phone ? { phone: true as const } : {}), link: values.some((v) => isUrl(v)), key: c.key, ...(availability ? { availability: true } : {}) });
       // EVERY APPROXIMATE DATE SAYS SO IN THE FILE (round 14): a date column that holds any date computed from a relative time gets a column beside it, «دقة التاريخ»: «تقريبي» for a computed day, «دقيق» for a real moment, empty when there is no date. The date cell itself stays a date (sortable, filterable);
       // the word «تقريبًا» in its number format stays too, but a reader of values never saw it
       // DT-20261209-grid-headers-2: «دقة التاريخ» exists only when some row holds a computed date, so on a LIVE sheet it appeared with the first such row: a running sheet is laid out without it, the finished sheet and the file as before
