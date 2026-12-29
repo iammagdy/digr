@@ -8,7 +8,7 @@ import { toArabicDigits } from "../arabicDigits";
  * The customer asked «هل ممكن تتوسع اكتر في استخراج التغريدات من دون تكرار»: more of the SAME research, and nothing already delivered again. The chat model reads that intent (the brief's `exclude_delivered`, written by the model
  * from the whole conversation, never from a keyword list) and the chat SERVER records, on the new mission's card (`messages.plan.priorDelivery`, server-written: customers cannot write an assistant message's plan), the earlier missions
  * of this conversation. The worker then:
- *   1. at planning, verifies those missions are this customer's and delivered something, reads THEIR item stores, and builds the identities of every item they delivered (`deliveryKeysOf`: the item id and the item's canonical link);
+ *   1. at planning, verifies those missions are this customer's and delivered something, reads THEIR item stores, and builds the identities of every item they delivered (`deliveryKeysOf`: the item id and what the item's link names);
  *      the snapshot is written to the mission's private folder and pinned by its digest on the plan the customer approves, with one sentence on the card saying how many items are excluded;
  *   2. never chooses a previously delivered row as a planning sample, and never counts one as available;
  *   3. at execution loads exactly the approved snapshot (a missing or altered copy stops the mission before any call: fail closed) and refuses every row whose identity is in it: never delivered, never counted, never charged
@@ -19,7 +19,7 @@ export const PRIOR_DELIVERY_PATH = "inputs/prior-delivered.json";
 export const PRIOR_DELIVERY_REASON = "already_delivered" as const;
 /** The earlier missions one continuation may exclude (a conversation's own history; a safety bound, never reached in normal use). */
 export const PRIOR_DELIVERY_MAX_MISSIONS = 20;
-/** The identities kept (two per item: id and link). */
+/** The identities kept (normally two per item: id and link). */
 export const PRIOR_DELIVERY_MAX_KEYS = 100_000;
 
 /**
@@ -31,7 +31,8 @@ export interface PriorDeliverySnapshot { v: 1; missions: string[]; items: number
 export interface PlanPriorDelivery { digest: string; missions: number; items: number; running?: number; unreadable?: number }
 
 
-/** The canonical identity of an item's link, or null. A post has one identity however its link is written (x.com or twitter.com, with or without www, a query string, a trailing slash, another spelling of the author's handle). */
+/** The canonical identity of a link, or null. A post has one identity however its link is written (x.com or twitter.com, with or without www, a query string, a trailing slash, another spelling of the author's handle).
+ * Any other link gives its PAGE (host and path); whether the query also names the item is decided per row (`linkReadOf`), never here. */
 export function canonicalLinkOf(value: unknown): string | null {
   if (typeof value !== "string" || value.trim() === "") return null;
   let u: URL;
@@ -44,13 +45,52 @@ export function canonicalLinkOf(value: unknown): string | null {
   return `url:${host}${path}`;
 }
 
-/** The identities of one item: its id and its canonical link (either one matching is the same item). */
+/*
+ * DT-20261227-trust-data A7f: TWO LINKS ON ONE PATH ARE DIFFERENT ITEMS ONLY WHEN BOTH CARRY THE NAMING PARAMETER WITH DIFFERENT VALUES. Some sites use one path for every item and name the item in the query,
+ * so the path alone excluded every item of that site. No parameter, site or provider is known by name here: the only proof is the row itself (its own id is in its link's query).
+ */
+const paramKey = (page: string, p: [string, string]): string => `${page}?${new URLSearchParams([p]).toString()}`;
+
+/** What one row's link says. `page` is null for a platform item link (its identity is exact) and for a row without a link; `namesId`: the keys are parameters that hold the row's own id. */
+interface LinkRead { keys: string[]; page: string | null; params: Array<[string, string]>; site: string | null; namesId: boolean }
+const NO_LINK: LinkRead = { keys: [], page: null, params: [], site: null, namesId: false };
+
+/** A query value names the item when it is the row's own id, or ends with it after a mark that is no letter or digit («place_id:ID»). */
+const valueNamesId = (value: string, id: string): boolean => value === id || (value.endsWith(id) && !/[\p{L}\p{N}]/u.test(value.charAt(value.length - id.length - 1)));
+const ownIdOf = (row: Record<string, unknown>): string => String(row.id ?? "").trim();
+
+/** How a row's first usable link names its item. A platform's own item rule wins. Else a query that holds the row's own id gives the page with THAT parameter only; else the page is the key (a changed tracking token is still the same page). */
+function linkReadOf(row: Record<string, unknown>, id: string): LinkRead {
+  for (const k of ["link", "url", "permalink"]) {
+    const page = canonicalLinkOf(row[k]);
+    if (!page) continue;
+    if (!page.startsWith("url:")) return { ...NO_LINK, keys: [page] };
+    const params = [...new URL(String(row[k]).trim()).searchParams.entries()];
+    const site = page.slice(4).split("/")[0];
+    const naming = id ? params.filter(([, value]) => valueNamesId(value, id)) : [];
+    return { keys: naming.length > 0 ? naming.map((p) => paramKey(page, p)) : [page], page, params, site, namesId: naming.length > 0 };
+  }
+  return NO_LINK;
+}
+
+interface RowRead { keys: string[]; link: LinkRead }
+function rowReadOf(row: Record<string, unknown>): RowRead {
+  const id = ownIdOf(row);
+  const link = linkReadOf(row, id);
+  return { keys: [...new Set([...(id ? [`id:${id}`] : []), ...link.keys])], link };
+}
+
+/** The identities of one item: its id and what its link names (any one matching is the same item). */
 export function deliveryKeysOf(row: Record<string, unknown>): string[] {
-  const keys: string[] = [];
-  const id = String(row.id ?? "").trim();
-  if (id) keys.push(`id:${id}`);
-  for (const k of ["link", "url", "permalink"]) { const c = canonicalLinkOf(row[k]); if (c) { keys.push(c); break; } }
-  return keys;
+  return rowReadOf(row).keys;
+}
+
+const sameSite = (a: string, b: string): boolean => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+/** The site roots of ONE mission that name no item: another row of it proves by its own id that the site is a catalogue. A company's own homepage stays an identity. */
+function catalogueRootsOf(reads: ReadonlyArray<RowRead>): Set<string> {
+  const catalogues = [...new Set(reads.filter((r) => r.link.namesId).map((r) => r.link.site!))];
+  const roots = reads.filter(({ link }) => !link.namesId && link.page === `url:${link.site}` && catalogues.some((c) => sameSite(c, link.site!)));
+  return new Set(roots.map((r) => r.link.page!));
 }
 
 const digestOf = (missions: ReadonlyArray<string>, keys: ReadonlyArray<string>): string => createHash("sha256").update(JSON.stringify({ missions, keys })).digest("hex");
@@ -60,11 +100,16 @@ export function priorDeliverySnapshotOf(missions: ReadonlyArray<{ id: string; ro
   const ids = [...new Set(missions.map((m) => m.id))].sort();
   const keys = new Set<string>();
   let items = 0;
-  for (const m of missions) for (const r of m.rows) {
-    const k = deliveryKeysOf(r);
-    if (k.length === 0) continue;
-    items += 1;
-    for (const x of k) if (keys.size < PRIOR_DELIVERY_MAX_KEYS) keys.add(x);
+  for (const m of missions) {
+    const reads = m.rows.map(rowReadOf);
+    const roots = catalogueRootsOf(reads);
+    for (const { keys: all } of reads) {
+      if (all.length === 0) continue;
+      const kept = all.filter((k) => !roots.has(k));
+      items += 1;
+      // a row that would lose every identity keeps them all
+      for (const k of kept.length > 0 ? kept : all) if (keys.size < PRIOR_DELIVERY_MAX_KEYS) keys.add(k);
+    }
   }
   const sorted = [...keys].sort();
   return { v: 1, missions: ids, items, keys: sorted, digest: digestOf(ids, sorted), ...(caveats.running ? { running: caveats.running } : {}), ...(caveats.unreadable ? { unreadable: caveats.unreadable } : {}) };
@@ -84,9 +129,27 @@ export function parsePriorDeliverySnapshot(raw: unknown): PriorDeliverySnapshot 
 }
 
 export type PriorDeliveryMatcher = (row: Record<string, unknown>) => boolean;
+/**
+ * A row is excluded when its id, one of its keys, its page or any one of its parameters is stored, or when an earlier item on its page is named by a parameter its link does not carry
+ * (the two cannot be told apart, so it is not delivered twice).
+ */
 export function priorDeliveryMatcherOf(snapshot: Pick<PriorDeliverySnapshot, "keys">): PriorDeliveryMatcher {
   const set = new Set(snapshot.keys);
-  return (row) => deliveryKeysOf(row).some((k) => set.has(k));
+  const named = new Map<string, Set<string>>();
+  for (const k of set) {
+    const at = k.startsWith("url:") ? k.indexOf("?") : -1;
+    if (at < 0) continue;
+    const page = k.slice(0, at);
+    const name = [...new URLSearchParams(k.slice(at + 1)).keys()][0] ?? "";
+    named.set(page, (named.get(page) ?? new Set<string>()).add(name));
+  }
+  return (row) => {
+    const { keys, link: { page, params } } = rowReadOf(row);
+    if (keys.some((k) => set.has(k))) return true;
+    if (page === null) return false;
+    if (set.has(page) || params.some((p) => set.has(paramKey(page, p)))) return true;
+    return [...(named.get(page) ?? [])].some((n) => !params.some(([name]) => name === n));
+  };
 }
 
 export const planPriorDeliveryOf = (s: PriorDeliverySnapshot): PlanPriorDelivery => ({ digest: s.digest, missions: s.missions.length, items: s.items, ...(s.running ? { running: s.running } : {}), ...(s.unreadable ? { unreadable: s.unreadable } : {}) });
@@ -110,7 +173,7 @@ export const PRIOR_DELIVERY_REASON_TEXT_AR = "سُلّم لك في مهمة سا
 /**
  * DT-20261213-trial-points C3 (PLAN §C5): THE SAMPLE'S PROOF. A trial sample's receipt binds the identities of each BILLABLE row it delivered (`sample_keys`: one sorted `deliveryKeysOf` list per row,
  * rows sorted by their first key) and their sha (`sample_keys_sha`: sha256 of that exact JSON). SQL `sample_terms` reads them; the continuation excludes exactly those items (`priorDeliveryFromProof`).
- * Deterministic: the same rows in any order give the same bytes. Fail closed: a row without an identity, one identity in two rows, or more than 5,000 rows gives no proof (no continuation is offered).
+ * Deterministic: the same rows in any order give the same bytes. Fail closed: a row without an identity, one identity in two rows, two rows of one page that the matcher cannot tell apart, or more than 5,000 rows gives no proof (no continuation is offered).
  */
 export const SAMPLE_PROOF_MAX_ROWS = 5_000;
 export interface SampleProof { sample_keys: string[][]; sample_keys_sha: string }
@@ -118,15 +181,40 @@ export interface SampleProof { sample_keys: string[][]; sample_keys_sha: string 
 const firstKeyOrder = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): number => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 export const sampleKeysSha = (keys: ReadonlyArray<ReadonlyArray<string>>): string => createHash("sha256").update(JSON.stringify(keys)).digest("hex");
 
+/** True when two rows of one page cannot be told apart by the matcher's own rule: every parameter that names one of them must be on each other row of the page, with another value. */
+function samePageUnclear(reads: ReadonlyArray<RowRead>): boolean {
+  const pages = new Map<string, LinkRead[]>();
+  for (const { link } of reads) {
+    if (link.page === null) continue;
+    const rows = pages.get(link.page);
+    if (rows) rows.push(link); else pages.set(link.page, [link]);
+  }
+  for (const [page, rows] of pages) {
+    if (rows.length < 2) continue;
+    if (rows.some((l) => !l.namesId)) return true;
+    const naming = new Set(rows.flatMap((l) => l.keys));
+    const names = new Set(rows.flatMap((l) => l.params.filter((p) => l.keys.includes(paramKey(page, p))).map(([name]) => name)));
+    const carried = new Map<string, number>();
+    for (const l of rows) {
+      if ([...names].some((n) => !l.params.some(([name]) => name === n))) return true;
+      for (const k of new Set(l.params.map((p) => paramKey(page, p)))) carried.set(k, (carried.get(k) ?? 0) + 1);
+    }
+    if ([...naming].some((k) => (carried.get(k) ?? 0) > 1)) return true;
+  }
+  return false;
+}
+
 /** The proof of these billable rows, or null (fail closed). */
 export function sampleProofOf(rows: ReadonlyArray<Record<string, unknown>>): SampleProof | null {
   if (rows.length > SAMPLE_PROOF_MAX_ROWS) return null;
-  const keys = rows.map((row) => [...new Set(deliveryKeysOf(row))].sort());
+  const reads = rows.map(rowReadOf);
+  const keys = reads.map((r) => [...r.keys].sort());
   const seen = new Set<string>();
   for (const k of keys) {
     if (k.length === 0) return null;
     for (const x of k) { if (seen.has(x)) return null; seen.add(x); }
   }
+  if (samePageUnclear(reads)) return null;
   keys.sort(firstKeyOrder);
   return { sample_keys: keys, sample_keys_sha: sampleKeysSha(keys) };
 }
