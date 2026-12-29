@@ -113,7 +113,7 @@ export const UNDERSTAND_SCHEMA: Record<string, unknown> = {
           country: { type: "string" },
           exclude: { type: "array", items: { type: "string", enum: ["replies", "reposts"] }, description: "kinds of item the customer asked to leave out; [] when none" },
           order: { type: "string", enum: ["newest", "top", "any"] },
-          fields_wanted: { type: "array", items: { type: "string" }, description: "fields the customer explicitly asked for (link, author, date, likes…)" },
+          fields_wanted: { type: "array", items: { type: "string" }, description: "fields the customer explicitly asked for (link, author, date, likes…); when they asked for a KIND of value, keep their own words for it (the kind of contact they named), not only the plain field name" },
         },
         required: ["key", "title_ar", "platform", "capability", "deliver", "count", "search_terms", "exclude"],
       },
@@ -144,7 +144,8 @@ Rules:
 - Filter language and source criteria: Structured B2B tools and tools whose documentation or input notes use English expect English filter values (e.g., location_city: "Cairo" rather than "القاهرة", industry: "software" rather than "برمجيات", and standard country codes like "EG"). Emit filter values and query terms in the language the tool expects, according to its note and input documentation.
 - "unit_noun": what ONE item (one row) of this step's answer is, the singular word chosen from the list in the schema. It is the word the customer will see counted («٥ أماكن», «٣ شركات»), so it describes the row of the tool you chose (its "item" description and fields), not the platform and not the topic: a map search that lists businesses gives «مكان», a list of companies «شركة», a list of posts «منشور». When a row is not clearly one of the listed things write «عنصر»; never write a wrong specific word.
 - Dates: "YYYY-MM-DD" unless the input note says otherwise.
-- Match nested object fields and exact scalar, array, boolean and enum types declared in inputs: for an input with fields, pass an object matching its schema; for an array, pass a list; for a boolean, pass true or false; for an enum, use only allowed values.`;
+- Match nested object fields and exact scalar, array, boolean and enum types declared in inputs: for an input with fields, pass an object matching its schema; for an array, pass a list; for a boolean, pass true or false; for an enum, use only allowed values.
+- When the customer asked for a KIND of value (a kind of contact, a specific sort of number, a specific kind of link), choose the tool whose OWN fields really carry that kind: read each candidate's item_fields and take the tool whose own fields answer that kind. If NO candidate carries that kind, do not drop the request and do not promise it: choose the closest one and let the plan's honest line tell the customer what cannot be promised.`;
 
 export const TOOL_CHOICE_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -176,7 +177,9 @@ Map every standard column the item has: a file with only an id or a link is usel
 A standard counter only for that exact meaning: likes are likes or upvotes, comments_count the number of comments. A rating, a number of reviews, a price, a phone, an address, a category or a website is NOT a like or a comment: put it in extra under its own Arabic title. Never give the same path to two columns (a place's name is its text, not also its title).\nIdentifiers (ids, handles, short codes, place ids, links) are kept automatically for the next steps: map only what a reader of the file needs. Add up to 8 "extra" columns only for fields the customer asked for or that a researcher clearly needs for this kind of item (e.g. a subreddit name, a video duration, a hashtag list), each with an Arabic title. Never add a column that says whether an e-mail address is verified, valid, deliverable or confirmed (sources carry such fields): leave it out.
 text_items: true only when each item is a piece of text written by a person (a post, comment, review or message), so that the same text from the same author is one item, not two. False for products, places, jobs, companies, people and anything else. Map the text into the \`text\` field.
 required_columns: keys of your columns that the customer explicitly asked to have in every row. Leave it empty unless the customer's own list of wanted fields names the column. A column nobody asked for is never listed.
-parent_columns: only for a step whose items belong to a parent item. For each field of an item that must equal a field of its parent, give the item's field (one of your column keys, or the item's own field name exactly as it appears in the sample items) and the parent key. The parent key comes from the parent's column list or from the parent's identifier list. An identifier that links the item to its parent is named here even though it is not mapped as a column. Use only keys from those two lists. Otherwise leave it empty.`;
+parent_columns: only for a step whose items belong to a parent item. For each field of an item that must equal a field of its parent, give the item's field (one of your column keys, or the item's own field name exactly as it appears in the sample items) and the parent key. The parent key comes from the parent's column list or from the parent's identifier list. An identifier that links the item to its parent is named here even though it is not mapped as a column. Use only keys from those two lists. Otherwise leave it empty.
+A column is named by the field the source's own data really carries: its Arabic title says what that field is (a phone, an e-mail address, a rating, a category), never a narrower kind the source's own fields do not carry. For every extra column that carries a kind of value give its kind: ONE English word for that kind, the source's own field name when the source carries that kind (the field named phone gives the kind phone), and otherwise the English word for the kind the customer asked for (the word the source's own field would use if it carried that kind). Empty when the customer asked for no kind of value.
+unmet_asked_ar and unmet_given_ar: TWO short Arabic PHRASES, both empty when the customer asked for no kind of value. unmet_asked_ar is what the customer asked for, in their own words (for example the kind of contact they named). unmet_given_ar is what the source's own data really gives (for example أرقام تليفون). Write them only when the customer asked for a kind of value the source's own fields do not carry. Never write that the source gives what it does not give.`;
 
 export const FIELD_MAP_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -187,8 +190,10 @@ export const FIELD_MAP_SCHEMA: Record<string, unknown> = {
       required: ["id"],
     },
     link_template: { type: "object", description: "only when the item has no URL field", properties: { template: { type: "string" }, field: { type: "array", items: { type: "string" } } }, required: ["template", "field"] },
-    extra: { type: "array", items: { type: "object", properties: { key: { type: "string" }, title_ar: { type: "string" }, path: { type: "array", items: { type: "string" } } }, required: ["key", "title_ar", "path"] } },
+    extra: { type: "array", items: { type: "object", properties: { key: { type: "string" }, title_ar: { type: "string" }, kind: { type: "string", description: "ONE English word for the kind of value this column carries: the source's own field name when the source carries that kind, otherwise the kind the customer asked for; empty when there is none" }, path: { type: "array", items: { type: "string" } } }, required: ["key", "title_ar", "path"] } },
     text_items: { type: "boolean" },
+    unmet_asked_ar: { type: "string", description: "ONE short Arabic phrase: what the customer asked for, in their own words; empty otherwise" },
+    unmet_given_ar: { type: "string", description: "ONE short Arabic phrase: what the source's own data really gives; empty otherwise" },
     required_columns: { type: "array", items: { type: "string" } },
     parent_columns: { type: "array", items: { type: "object", properties: { column: { type: "string" }, parent_column: { type: "string" } }, required: ["column", "parent_column"], additionalProperties: false } },
   },
