@@ -2,8 +2,8 @@ import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
 import { FIELD_LABEL_AR } from "../../../src/lib/agentMission/fields";
-import { phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
-import type { ContactColumn } from "./cardHonesty";
+import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, subtypeUnmet, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
+import type { ContactColumn, ContactKind } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
@@ -583,6 +583,10 @@ export interface FieldMap {
   unmet_asked_ar?: string;
   /** A7: the model's phrase for what the source's own data really gives. Absent: nothing to say. */
   unmet_given_ar?: string;
+  /** A7d: the contact class the model says the customer asked for and the source does not carry. A claim only: the code checks it against the mapped rows. */
+  unmet_contact?: ContactKind;
+  /** A7d: the phone/e-mail claims whose path reads nothing in the sample. They make no column; the title is only compared with the fields the customer asked for, never shown. */
+  unreadContactClaims?: Array<{ kind: ContactKind; title_ar: string }>;
 }
 
 const pathOf = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.length <= 8 && v.every((k) => typeof k === "string" || typeof k === "number") ? v.map(String) : null);
@@ -861,17 +865,21 @@ export function checkFieldMap(answer: unknown, items: ReadonlyArray<Record<strin
   const lt = isObj(answer.link_template) && str(answer.link_template.template).includes("{}") ? { template: str(answer.link_template.template), field: pathOf(answer.link_template.field) } : null;
   const linkTemplate = lt && lt.field && reads(lt.field) && /^https?:\/\//.test(lt.template) ? { template: lt.template, field: lt.field } : null;
   const extra: FieldMap["extra"] = [];
+  const unreadContactClaims: NonNullable<FieldMap["unreadContactClaims"]> = [];
   for (const e of Array.isArray(answer.extra) ? answer.extra.slice(0, 8) : []) {
     if (!isObj(e)) continue;
     const key = extraKeyStem(str(e.key));
     const p = pathOf(e.path);
+    const claim = str(e.kind).trim().toLowerCase();
+    if (key && p && !reads(p) && (claim === "email" || claim === "phone")) unreadContactClaims.push({ kind: claim, title_ar: str(e.title_ar) || key });
     if (!key || !p || !reads(p) || fields[key] || key === "id" || key === "parent_id" || extra.some((x) => x.key === key)) continue;
     extra.push({ key: `x_${key}`, title_ar: str(e.title_ar) || key, ...(str(e.kind) ? { kind: str(e.kind) } : {}), path: p });
   }
   // A7: the model's two short phrases (what the customer asked for, what the source's own data really gives). They are kept WHOLE: the line composer REJECTS an oversized phrase, it never cuts it.
   const asked = str(answer.unmet_asked_ar);
   const given = str(answer.unmet_given_ar);
-  return withoutTwinPaths({ fields, linkTemplate, extra, ...(asked ? { unmet_asked_ar: asked } : {}), ...(given ? { unmet_given_ar: given } : {}) });
+  const said = str(answer.unmet_contact).trim().toLowerCase();
+  return withoutTwinPaths({ fields, linkTemplate, extra, ...(said === "phone" || said === "email" ? { unmet_contact: said } : {}), ...(unreadContactClaims.length ? { unreadContactClaims } : {}), ...(asked ? { unmet_asked_ar: asked } : {}), ...(given ? { unmet_given_ar: given } : {}) });
 }
 
 const COUNTER_FIELDS: ReadonlySet<string> = new Set(["likes", "comments_count", "replies_count", "shares", "views"]);
@@ -906,6 +914,8 @@ export function withoutTwinPaths(map: FieldMap): FieldMap {
   return {
     fields, linkTemplate: map.linkTemplate, extra,
     ...(twinKinds.length ? { twinKinds } : {}),
+    ...(map.unmet_contact ? { unmet_contact: map.unmet_contact } : {}),
+    ...(map.unreadContactClaims?.length ? { unreadContactClaims: map.unreadContactClaims } : {}),
     ...(map.unmet_asked_ar ? { unmet_asked_ar: map.unmet_asked_ar } : {}),
     ...(map.unmet_given_ar ? { unmet_given_ar: map.unmet_given_ar } : {}),
   };
@@ -2306,20 +2316,33 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       );
       if (winner) contactInputs.push({ ...winner, path: map.fields[winner.key], alsoAsked: alsoAskedFor(path) });
     }
-    const contact = contactColumnsDecision(contactInputs, sampleRows);
+    // A7d: what the file delivers is read from EVERY mapped column of the stage, the standard ones too
+    const mappedColumns: ContactColumn[] = [...contactInputs, ...builtColumns.filter((c) => map.fields[c.key] && !contactInputs.some((x) => x.key === c.key)).map((c) => ({ ...c, path: map.fields[c.key] }))];
+    const contact = contactColumnsDecision(contactInputs, sampleRows, deliveredContactKindsOf(mappedColumns, sampleRows));
     if (!contact.unmet) {
       const ph = phrasesUnmetDecision(contactInputs, sampleRows, map.unmet_asked_ar, map.unmet_given_ar);
       if (ph.unmet) {
         contact.unmet = true;
         contact.given_ar = ph.given_ar;
         const column = contact.columns.find((c) => c.key === ph.key);
-        if (column) column.title_ar = ph.given_ar;
+        // a stage whose wrong claim was already corrected above keeps its other titles, as when that correction owed the line itself
+        if (column && !contact.corrected) column.title_ar = ph.given_ar;
       }
+    }
+    const missingKind = missingContactKindOf(mappedColumns, sampleRows, map.unmet_contact, map.unreadContactClaims ?? [], step.fields_wanted ?? []);
+    if (!contact.unmet && missingKind) {
+      contact.unmet = true;
+      contact.given_ar = FIELD_LABEL_AR[missingKind === "email" ? "phone" : "email"];
     }
     const titledColumns: PlanColumn[] = builtColumns.map((c) => {
       const t = contact.columns.find((x) => x.key === c.key);
       return t && t.title_ar !== c.title_ar ? { ...c, title_ar: t.title_ar } : c;
     });
+    const contactEvidence = {
+      missing: missingKind && contact.given_ar !== FIELD_LABEL_AR[missingKind] ? missingKind : null,
+      contradicted: map.unmet_contact !== undefined && !subtypeUnmet(contactInputs, sampleRows) && possibleContactKindsOf(mappedColumns, sampleRows).has(map.unmet_contact),
+      titles: titledColumns.map((c) => c.title_ar),
+    };
     // a LIST OF PLACES reads «الاسم» and the customer's order; the reviews, posts or photos of a place keep today's columns (placeColumns.ts proves the rows are places)
     const columns: PlanColumn[] = placeStageColumnsOf({ endpointId: got.option.endpoint.id, capability: capabilityOf(got.option.endpoint), columns: titledColumns, classOfKey: placeClassOfKey(map.extra, sampleRows as Array<Record<string, unknown>>), textSamples: sampleRows.map((r) => String((r as Record<string, unknown>).text ?? "")) });
     step.title_ar = customerSafe(step.title_ar, 60, said) ?? "العناصر";
@@ -2447,7 +2470,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contact.given_ar } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar, contactEvidence), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contact.given_ar } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -4407,7 +4430,7 @@ function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<No
 export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, unserved: ReadonlyArray<{ key?: string; what_ar: string; reason_ar: string }>, pricingSettings?: unknown, said: ReadonlyArray<string> = [], listed?: ListedQuote & { catalog: TregCatalog }, catalog: TregCatalog | undefined = listed?.catalog, options?: { allowFundedPlace?: boolean; funded?: boolean }): PricedPlan {
   const stages: PricedStage[] = [];
   const notes: string[] = [];
-  const contactNoteIndex = new Map<string, number>();
+  const contactLines = new Map<string, { at: number; asks: string[] }>();
   const constraintsByStage: Record<string, StageConstraint[]> = {};
   const allGaps: Gap[] = [];
   const safeLines = (u.assumptions_ar ?? []).map((a, i) => ({ text: customerSafe(a, 300, said), model: i < (u.modelAssumptionsN ?? Number.MAX_SAFE_INTEGER) })).filter((x): x is { text: string; model: boolean } => x.text !== null);
@@ -4484,17 +4507,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const contactStep = b.unmetContactAr != null ? b : measured;
     const unmetLine = contactStep.unmetContactAr;
     const contactLabel = contactStep.unmetContactLabelAr;
-    if (unmetLine && contactLabel) {
-      const index = contactNoteIndex.get(contactLabel);
-      if (index === undefined) {
-        contactNoteIndex.set(contactLabel, notes.length);
-        notes.push(unmetLine);
-      } else if (notes[index] === contactKindUnmetAr(contactLabel)) {
-        notes[index] = unmetLine;
-      }
-    } else if (unmetLine && !notes.includes(unmetLine)) {
-      notes.push(unmetLine);
-    }
+    if (unmetLine && contactLabel) addContactLine(notes, contactLines, unmetLine, contactLabel);
+    else if (unmetLine && !notes.includes(unmetLine)) notes.push(unmetLine);
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
     const quoteFloor = stageQuoteFloorOf(b, catalog);

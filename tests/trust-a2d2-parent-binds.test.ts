@@ -364,7 +364,7 @@ describe("A2d-2 parent binds", () => {
     };
     expect(FIELD_MAP_SYSTEM).toContain("parent_columns: only for a step whose items belong to a parent item. For each field of an item that must equal a field of its parent, give the item's field (one of your column keys, or the item's own field name exactly as it appears in the sample items) and the parent key. The parent key comes from the parent's column list or from the parent's identifier list. An identifier that links the item to its parent is named here even though it is not mapped as a column. Use only keys from those two lists. Otherwise leave it empty.");
     expect(FIELD_MAP_SYSTEM).toContain("Never add a column that says whether an e-mail address is verified, valid, deliverable or confirmed (sources carry such fields): leave it out.");
-    expect(countProps(FIELD_MAP_SCHEMA)).toBe(30);
+    expect(countProps(FIELD_MAP_SCHEMA)).toBe(31);
   });
 
   it("I1 a raw post_ref binds the comments stage and only that prompt lists parent identifiers", async () => {
