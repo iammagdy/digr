@@ -1,7 +1,7 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
-import { askedNotCarried, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
+import { phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, droppedStepsOf, STEP_UNREAD_REASON_AR, unmetContactLineAr } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
@@ -569,7 +569,7 @@ export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray
 // 4. MAP
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-export interface FieldMap { fields: Record<string, string[]>; linkTemplate: { template: string; field: string[] } | null; extra: Array<{ key: string; title_ar: string; path: string[] }> }
+export interface FieldMap { fields: Record<string, string[]>; linkTemplate: { template: string; field: string[] } | null; extra: Array<{ key: string; title_ar: string; kind?: string; path: string[] }>; /** A7: the model's phrase for what the customer asked for. Absent: nothing was asked. */ unmet_asked_ar?: string; /** A7: the model's phrase for what the source's own data really gives. Absent: nothing to say. */ unmet_given_ar?: string }
 
 const pathOf = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.length <= 8 && v.every((k) => typeof k === "string" || typeof k === "number") ? v.map(String) : null);
 
@@ -852,9 +852,12 @@ export function checkFieldMap(answer: unknown, items: ReadonlyArray<Record<strin
     const key = extraKeyStem(str(e.key));
     const p = pathOf(e.path);
     if (!key || !p || !reads(p) || fields[key] || key === "id" || key === "parent_id" || extra.some((x) => x.key === key)) continue;
-    extra.push({ key: `x_${key}`, title_ar: str(e.title_ar) || key, path: p });
+    extra.push({ key: `x_${key}`, title_ar: str(e.title_ar) || key, ...(str(e.kind) ? { kind: str(e.kind) } : {}), path: p });
   }
-  return withoutTwinPaths({ fields, linkTemplate, extra });
+  // A7: the model's two short phrases (what the customer asked for, what the source's own data really gives). They are kept WHOLE: the line composer REJECTS an oversized phrase, it never cuts it.
+  const asked = str(answer.unmet_asked_ar);
+  const given = str(answer.unmet_given_ar);
+  return withoutTwinPaths({ fields, linkTemplate, extra, ...(asked ? { unmet_asked_ar: asked } : {}), ...(given ? { unmet_given_ar: given } : {}) });
 }
 
 const COUNTER_FIELDS: ReadonlySet<string> = new Set(["likes", "comments_count", "replies_count", "shares", "views"]);
@@ -879,7 +882,7 @@ export function withoutTwinPaths(map: FieldMap): FieldMap {
     if (Object.entries(fields).some(([k, q]) => k !== "id" && samePath(q, e.path)) || extra.some((x) => samePath(x.path, e.path))) continue;
     extra.push(e);
   }
-  return { fields, linkTemplate: map.linkTemplate, extra };
+  return { fields, linkTemplate: map.linkTemplate, extra, ...(map.unmet_asked_ar ? { unmet_asked_ar: map.unmet_asked_ar } : {}), ...(map.unmet_given_ar ? { unmet_given_ar: map.unmet_given_ar } : {}) };
 }
 
 /**
@@ -987,6 +990,8 @@ interface PageSample {
 
 interface BuiltStep {
   step: UnderstoodStep; option: ToolOption; mapCode: string; columns: PlanColumn[]; carryKeys: string[];
+  /** A7: the ONE honest line this stage owes the customer (the source's own fields do not carry the kind of value they asked for). Absent: nothing to say. */
+  unmetContactAr?: string;
   /** A2d2: hidden child values that must repeat a stored parent value. Absent: no binding. */
   parentBinds?: ParentBind[];
   /** D-0522 (v3): the mapped keys that carry the row's OWN trusted place on this recipe (placeBinding.ts). Set only when the step asked a place; absent: nothing trusted (the place is not enforced). */
@@ -2244,8 +2249,18 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (sampleRows.length === 0) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const sample = pageSample(sampleRows, got.checkedParams, got.chargedUsd);
     const variantSamples = new Map<Record<string, unknown>, PageSample>();
+    // A7: a contact column is named by the field the source's own data carries, and a kind the source does not carry is told to the customer in one honest line
+    const contact = contactColumnsDecision(map.extra, sampleRows as Array<Record<string, unknown>>);
+    if (!contact.unmet) {
+      const ph = phrasesUnmetDecision(map.extra, sampleRows as Array<Record<string, unknown>>, map.unmet_asked_ar, map.unmet_given_ar);
+      if (ph.unmet) { contact.unmet = true; contact.given_ar = ph.given_ar; }
+    }
+    const titledColumns: PlanColumn[] = builtColumns.map((c) => {
+      const t = contact.columns.find((x) => x.key === c.key);
+      return t && t.title_ar !== c.title_ar ? { ...c, title_ar: t.title_ar } : c;
+    });
     // a LIST OF PLACES reads «الاسم» and the customer's order; the reviews, posts or photos of a place keep today's columns (placeColumns.ts proves the rows are places)
-    const columns: PlanColumn[] = placeStageColumnsOf({ endpointId: got.option.endpoint.id, capability: capabilityOf(got.option.endpoint), columns: builtColumns, classOfKey: placeClassOfKey(map.extra, sampleRows as Array<Record<string, unknown>>), textSamples: sampleRows.map((r) => String((r as Record<string, unknown>).text ?? "")) });
+    const columns: PlanColumn[] = placeStageColumnsOf({ endpointId: got.option.endpoint.id, capability: capabilityOf(got.option.endpoint), columns: titledColumns, classOfKey: placeClassOfKey(map.extra, sampleRows as Array<Record<string, unknown>>), textSamples: sampleRows.map((r) => String((r as Record<string, unknown>).text ?? "")) });
     step.title_ar = customerSafe(step.title_ar, 60, said) ?? "العناصر";
     // ASKED FOR 400, GET 400: a topic search also proves the model's next tool (another provider's index gives other items); execution reads it after the first tool's input sets run out
     let second: BuiltStep["second"];
@@ -2371,7 +2386,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(unmetContactLineAr(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar), 240, said) ?? contactKindUnmetAr(contact.given_ar) } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -4400,6 +4415,9 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     // DT-20261209-card-honesty (b): only the conditions this step carries (the model's list is its own claim)
     const askedGap = askedNotCarried(b.option.notCarried, s);
     if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
+    // A7: the ONE honest line of a stage whose source does not carry the kind of value the customer asked for (shown on the card before approval, once)
+    const unmetLine = b.unmetContactAr ?? measured.unmetContactAr ?? "";
+    if (unmetLine && !notes.includes(unmetLine)) notes.push(unmetLine);
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
     const quoteFloor = stageQuoteFloorOf(b, catalog);

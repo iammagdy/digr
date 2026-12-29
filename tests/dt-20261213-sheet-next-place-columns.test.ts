@@ -146,6 +146,6 @@ describe("PR-4 v2: wiring and schema pins", () => {
       const own = o.properties && typeof o.properties === "object" ? Object.keys(o.properties as object).length : 0;
       return own + Object.values(o).reduce<number>((t, v) => t + countProps(v), 0);
     };
-    expect(countProps(FIELD_MAP_SCHEMA)).toBe(27);
+    expect(countProps(FIELD_MAP_SCHEMA)).toBe(30);
   });
 });
