@@ -1,7 +1,7 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
-import { askedNotCarried, contactColumnsDecision, contactKindUnmetAr, droppedStepsOf, STEP_UNREAD_REASON_AR, unmetContactLineAr } from "./cardHonesty";
+import { phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, droppedStepsOf, STEP_UNREAD_REASON_AR, unmetContactLineAr } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
@@ -2251,6 +2251,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const variantSamples = new Map<Record<string, unknown>, PageSample>();
     // A7: a contact column is named by the field the source's own data carries, and a kind the source does not carry is told to the customer in one honest line
     const contact = contactColumnsDecision(map.extra, sampleRows as Array<Record<string, unknown>>);
+    const ph = phrasesUnmetDecision(map.extra, sampleRows as Array<Record<string, unknown>>, map.unmet_asked_ar, map.unmet_given_ar);
+    if (ph.unmet) { contact.unmet = true; contact.given_ar = ph.given_ar; } else { contact.unmet = false; contact.given_ar = ""; }
     const titledColumns: PlanColumn[] = builtColumns.map((c) => {
       const t = contact.columns.find((x) => x.key === c.key);
       return t && t.title_ar !== c.title_ar ? { ...c, title_ar: t.title_ar } : c;

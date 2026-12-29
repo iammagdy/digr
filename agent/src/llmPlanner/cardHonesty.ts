@@ -138,4 +138,12 @@ export const unmetContactLineAr = (given_ar: string, asked_ar?: string, given_ph
   const given = (given_phrase ?? "").trim();
   const usable = asked.length > 0 && given.length > 0 && asked.length <= MAX_PHRASE_CHARS && given.length <= MAX_PHRASE_CHARS && !phrasesClaimSameKind(given, asked);
   return usable ? `ملفك فيه ${given} من بيانات المصدر؛ ما نقدرش نضمن ${asked}.` : contactKindUnmetAr(given_ar);
+}
+
+/** EXP: the model's two phrases say the asked kind is not what the source gives, and a column's own data proves a contact class: the stage owes the line too. */
+export function phrasesUnmetDecision(extra: ReadonlyArray<ContactColumn>, sampleRows: ReadonlyArray<Record<string, unknown>>, asked?: string, given?: string): { unmet: boolean; given_ar: string } {
+  const a = (asked ?? "").trim(); const g = (given ?? "").trim();
+  if (!a || !g || phrasesClaimSameKind(g, a)) return { unmet: false, given_ar: "" };
+  for (const e of extra) for (const r of sampleRows) { const v = r[e.key]; if (v === null || v === undefined) continue; const c = contactClassOf(e.path.join("."), v); if (c) return { unmet: true, given_ar: FIELD_LABEL_AR[c] }; }
+  return { unmet: false, given_ar: "" };
 };
