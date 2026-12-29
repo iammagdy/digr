@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { buildMissionFiles, layoutOf } from "../agent/src/workbook";
+import { buildLiveSnapshot } from "../agent/src/stage2/liveSnapshot";
 import { NOT_AVAILABLE_AR } from "../src/lib/agentMission/taskContracts";
 import * as fields from "../src/lib/agentMission/fields";
 import type { PricedPlan, PricedStage } from "../src/lib/agentMission/plan";
@@ -57,4 +58,61 @@ describe("A7e: a row's link identifies an item", () => {
     expect(sheet.getCell("A5").text).toBe(NOT_AVAILABLE_AR);
     expect(sheet.getCell("B2").hyperlink).toBe(WEBSITE);
   });
+});
+
+type DeliveryRows = Record<string, Record<string, unknown>[]>;
+function liveSheets(delivery: PricedPlan, rowsByStage: DeliveryRows) {
+  return buildLiveSnapshot({
+    plan: delivery, missionId: "msn_a7e", status: "done", nowMs: 0,
+    snap: {
+      acceptedRows: (key) => rowsByStage[key] ?? [],
+      stage: () => { throw new Error("No replies stage in this fixture"); },
+      lastSeq: 1,
+    },
+  }).sheets;
+}
+
+async function filesOf(delivery: PricedPlan, rowsByStage: DeliveryRows) {
+  const { xlsx, csv } = await buildMissionFiles(delivery, rowsByStage, undefined, undefined, { markMissingCells: true });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(xlsx as never);
+  return { sheets: workbook.worksheets, csv };
+}
+
+it.each([
+  { reversed: false, mixed: false },
+  { reversed: true, mixed: false },
+  { reversed: false, mixed: true },
+  { reversed: true, mixed: true },
+])("F1: preserves requested websites next to item links ($reversed, $mixed)", async ({ reversed, mixed }) => {
+  const columns = reversed ? [...stage.columns].reverse() : stage.columns;
+  const delivery: PricedPlan = {
+    ...plan, stages: [{ ...stage, columns }],
+    compiled: { by: "compiler", platform: "google", promises: {} },
+  };
+  const input = { places: [
+    { id: "1", website: "https://clinic1.example/", link: "https://clinic1.example/" },
+    { id: "2", website: "https://clinic2.example/", link: mixed ? PLACE_LINK : "https://clinic2.example/" },
+  ] };
+  const { sheets: [sheet], csv } = await filesOf(delivery, input);
+  const [live] = liveSheets(delivery, input);
+  const websiteIndex = columns.findIndex((column) => column.key === "website");
+  expect.soft(sheet.getRow(1).values).toContain("الموقع الإلكتروني");
+  expect.soft(sheet.getRow(2).getCell(websiteIndex + 1).hyperlink).toBe(input.places[0].website);
+  expect.soft(live.headers[websiteIndex]).toBe("الموقع الإلكتروني");
+  expect.soft(live.rows[0].cells[websiteIndex].v).toBe(input.places[0].website);
+  for (const [index, record] of input.places.entries()) {
+    const link = mixed && index === 1 ? PLACE_LINK : NOT_AVAILABLE_AR;
+    const cells = reversed ? [record.website, link] : [link, record.website];
+    expect.soft(live.rows[index].cells.slice(0, 2).map((cell) => cell.v)).toEqual(cells);
+    expect.soft(csv).toContain(cells.map((cell) => `"${cell}"`).join(","));
+    expect(sheet.getRow(index + 2).getCell(2 - websiteIndex).text).toBe(link);
+  }
+});
+
+it("F1: identical populated item link columns still appear once", () => {
+  const places = ["https://example.test/item/1", "https://example.test/item/2"]
+    .map((link, index) => ({ id: String(index), link, website: link }));
+  const [layout] = layoutOf(plan, { places });
+  expect(layout.columns.map((column) => column.key)).toEqual(["link"]);
 });
