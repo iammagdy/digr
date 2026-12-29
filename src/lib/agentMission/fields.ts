@@ -50,6 +50,16 @@ export function classOfField(path: string, value: unknown): FieldClass | null {
   return null;
 }
 
+/** A link with a path beyond the site root, a query or a fragment can identify an item. A bare origin names only the site. */
+export function linkIdentifiesItem(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const text = value.trim();
+  if (!/^https?:\/\//i.test(text)) return false;
+  let url: URL;
+  try { url = new URL(text); } catch { return false; }
+  return url.pathname.replace(/\/+$/, "") !== "" || url.search !== "" || url.hash !== "";
+}
+
 /** The main list of items in a page: the longest array of objects within a few levels. */
 function mainList(value: unknown): Array<Record<string, unknown>> {
   let best: Array<Record<string, unknown>> = [];
