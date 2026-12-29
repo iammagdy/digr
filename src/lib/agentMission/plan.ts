@@ -386,6 +386,8 @@ export interface PricedPlan {
   summary_ar: string;
   /** Honest sentences the customer reads next to the summary (for example: why the e-mails they asked for are not in the plan). */
   notes_ar?: string[];
+  /** Contact disclosures kept after delivery and published through unserved_result_ar. */
+  result_notes_ar?: string[];
   /** What the agent assumed, one plain Arabic line each (the intended meaning of the request first). */
   assumptions_ar?: string[];
   /** The lines of `assumptions_ar` the MODEL wrote (the rest are code's own): the card audit drops only these when it cannot check them. Absent: none known to be the model's. */
@@ -1310,6 +1312,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   });
   // the customer asked for work e-mails or phones: the plan needs a contact stage (a contact source, or a column of verified contact values), or one honest sentence saying why it cannot
   const notes: string[] = [];
+  const resultNotes: string[] = [];
   // what was asked: the customer's words as read so far, AND the person contacts the planner's required answer names (DT-20261118-08: a wording code does not read is never a reason to drop them)
   const wantsRead = requestWantsContacts(lookup.requestText);
   const askedKinds = lookup.understoodPeople?.contact_kinds ?? [];
@@ -1325,10 +1328,10 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
     else if (!hasContactStage && !note) issues.push(`the customer asked for ${wants.email ? "work e-mails" : ""}${wants.email && wants.phone ? " and " : ""}${wants.phone ? "phones" : ""}: add a CONTACT STAGE per person or company (a contact source of the catalog or the page parsers; mark its e-mail / phone columns with kind "work_email" / "phone"), sample it, and deliver verified values only; if no source can give them, pass contacts_note_ar (ONE Arabic sentence saying honestly why they are not in the plan)`);
     // A MODEL'S «UNAVAILABLE» IS NEVER TRUSTED BY ITSELF (DT-20261118-05 P2): the planner understood a people step and the catalog has finders for what was asked, so the note is refused and the people stage is asked for (code adds the finder steps)
     else if (note && !hasContactStage && lookup.understoodPeople && ((wants.phone && (lookup.contactFinders?.("phone") ?? []).length > 0) || (wants.email && (lookup.contactFinders?.("email") ?? []).length > 0))) issues.push(`contacts_note_ar: the catalog HAS finders for the ${wants.email && wants.phone ? "e-mails and phones" : wants.email ? "e-mails" : "phones"} of the people the customer asked for (${[...(wants.email ? lookup.contactFinders?.("email") ?? [] : []), ...(wants.phone ? lookup.contactFinders?.("phone") ?? [] : [])].map((f) => f.id).join(", ")}): add the people stage under the companies (code adds the finder steps); the note is not a reason`);
-    else if (note && !hasContactStage) notes.push(note.text);
+    else if (note && !hasContactStage) { notes.push(note.text); resultNotes.push(note.text); }
     // AN E-MAIL ASK IS NEVER DROPPED SILENTLY (live DT-20261118-02 F2: a phone column passed the check above and the file had no e-mail column): a stage with an e-mail column, a people stage (its finder step is added by code), or a company stage that code gives the company e-mail step
     const emailCovered = priced.some((s) => s.columns.some((c) => c.kind === "work_email") || (s.deliver && isPeopleStage(s))) || ((lookup.mailboxListers?.() ?? []).length > 0 && priced.some((s) => s.deliver && s.parent_key === null && isCompanyStage(s)));
-    if (wants.email && !emailCovered) { if (!note) issues.push(`the customer asked for e-mails and no stage of the plan gives one (a phone column does not): add an e-mail contact stage (its e-mail column marked kind "work_email"), or pass contacts_note_ar (ONE Arabic sentence saying honestly why the e-mail is not in the plan)`); else if (hasContactStage) notes.push(note.text); }
+    if (wants.email && !emailCovered) { if (!note) issues.push(`the customer asked for e-mails and no stage of the plan gives one (a phone column does not): add an e-mail contact stage (its e-mail column marked kind "work_email"), or pass contacts_note_ar (ONE Arabic sentence saying honestly why the e-mail is not in the plan)`); else if (hasContactStage) { notes.push(note.text); resultNotes.push(note.text); } }
   }
   // what the agent assumed (plain Arabic, one line each); the intended meaning of a subject-based stage is always the first line
   const assumptions: string[] = [];
@@ -1403,7 +1406,7 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
   if (priced.some((st) => st.estimated === true) && !assumptions.includes(PEOPLE_ESTIMATE_NOTE_AR)) assumptions.push(PEOPLE_ESTIMATE_NOTE_AR);
   notes.push(...languageOffNotes);
   if (impliedPeopleOffer && !notes.includes(PR5_COPY.CARD_NOTE_PEOPLE_GENERIC)) notes.push(PR5_COPY.CARD_NOTE_PEOPLE_GENERIC);
-  const plan: PricedPlan = { summary_ar: summaryText, stages: priced, price, ...(contactSteps.length ? { contact_steps: contactSteps } : {}), ...(notes.length ? { notes_ar: notes } : {}), ...(assumptions.length ? { assumptions_ar: assumptions } : {}), ...(quantity ? { quantity } : {}), ...(unserved.length ? { unserved_steps: unserved } : {}) };
+  const plan: PricedPlan = { summary_ar: summaryText, stages: priced, price, ...(contactSteps.length ? { contact_steps: contactSteps } : {}), ...(notes.length ? { notes_ar: notes } : {}), ...(resultNotes.length ? { result_notes_ar: resultNotes } : {}), ...(assumptions.length ? { assumptions_ar: assumptions } : {}), ...(quantity ? { quantity } : {}), ...(unserved.length ? { unserved_steps: unserved } : {}) };
   if (price.overCap) return {
     ok: false,
     issues: [`the mission would hold ${price.reservePoints} points, more than the job limit; lower the expected rows`],
@@ -1826,6 +1829,8 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
   const assumptions = assumptionLinesOf(plan);
   // fewer than the customer asked for: the reason the card shows next to the one target number
   const notes = [...(plan.notes_ar ?? []), ...listCapLinesAr(plan), ...(plan.quantity?.reason_ar ? [plan.quantity.reason_ar] : []), ...childRuleLinesAr(plan.stages), ...repliesLinesAr(plan), ...roleLinesAr(plan.stages), ...priceIncludesLinesAr(plan), ...platformCostNotesAr(plan.stages), ...plan.stages.filter((s) => (s.unresolved_sources ?? []).length > 0 && (s.filters ?? []).some((f) => f.kind === "account" && isEnabled(f))).map((s) => unresolvedSourcesLineAr(s.unresolved_sources!)), ...(plan.stages.some((s) => (s.approx_dates ?? []).length > 0) ? [APPROX_DATES_CARD_LINE_AR] : [])];
+  const unservedSteps = plan.unserved_steps ?? [];
+  const unservedResult = [...unservedSteps.map(unservedResultLineAr), ...(plan.result_notes_ar ?? [])];
   return {
     summary_ar: firstSentenceAr(plan.summary_ar),
     // a plan built by the compiler says so (the orders page promises a finished mission the judged total only for those: one number on every surface)
@@ -1840,7 +1845,8 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
       return Array.isArray((plan.compiled as any)?.llm?.request_parts_ar) && (plan.compiled as any).llm.request_parts_ar.length > 0 ? { request_parts_ar: ((plan.compiled as any).llm.request_parts_ar as unknown[]).map(String).slice(0, 5) } : {};
     })(),
     ...(plan.quantity ? { quantity: { requested: plan.quantity.requested, target: plan.quantity.target, stage_key: plan.quantity.stage_key } } : {}),
-    ...(plan.unserved_steps && plan.unserved_steps.length > 0 ? { unserved_ar: plan.unserved_steps.map(unservedStepLineAr), unserved_result_ar: plan.unserved_steps.map(unservedResultLineAr) } : {}),
+    ...(unservedSteps.length > 0 ? { unserved_ar: unservedSteps.map(unservedStepLineAr) } : {}),
+    ...(unservedResult.length > 0 ? { unserved_result_ar: unservedResult } : {}),
     stages: plan.stages.map((s) => {
       const hiddenStatus = emailStatusKeysOf(plan.contact_steps, s);
       const columns = s.columns.filter((c) => !isInternalColumn(c) && !hiddenStatus.has(c.key)).map(publicColumn);

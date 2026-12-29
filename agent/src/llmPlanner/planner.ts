@@ -4431,6 +4431,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   const stages: PricedStage[] = [];
   const notes: string[] = [];
   const contactLines = new Map<string, { at: number; asks: string[] }>();
+  const contactNoteIndices: number[] = [];
   const constraintsByStage: Record<string, StageConstraint[]> = {};
   const allGaps: Gap[] = [];
   const safeLines = (u.assumptions_ar ?? []).map((a, i) => ({ text: customerSafe(a, 300, said), model: i < (u.modelAssumptionsN ?? Number.MAX_SAFE_INTEGER) })).filter((x): x is { text: string; model: boolean } => x.text !== null);
@@ -4507,8 +4508,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const contactStep = b.unmetContactAr != null ? b : measured;
     const unmetLine = contactStep.unmetContactAr;
     const contactLabel = contactStep.unmetContactLabelAr;
-    if (unmetLine && contactLabel) addContactLine(notes, contactLines, unmetLine, contactLabel);
-    else if (unmetLine && !notes.includes(unmetLine)) notes.push(unmetLine);
+    if (unmetLine) {
+      const index = notes.length;
+      if (contactLabel) addContactLine(notes, contactLines, unmetLine, contactLabel);
+      else if (!notes.includes(unmetLine)) notes.push(unmetLine);
+      // A merge updates the line at its original index. An over-long merge appends a separate contact line.
+      if (notes.length > index) contactNoteIndices.push(index);
+    }
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
     const quoteFloor = stageQuoteFloorOf(b, catalog);
@@ -4643,11 +4649,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   if (gapBox.notes_ar !== notes) {
     notes.splice(0, notes.length, ...gapBox.notes_ar);
   }
+  const resultNotes = contactNoteIndices.map((index) => notes[index]).filter((line) => line?.trim());
   const deliveredKeys = new Set(stages.filter((st) => st.deliver).map((st) => st.key));
   const hasFull = (kind: FilterKind) => [...deliveredKeys].some((k) => (constraintsByStage[k] ?? []).some((c) => c.kind === kind && c.level === "full" && !c.waived));
   return {
     summary_ar: summary,
     notes_ar: notes,
+    ...(resultNotes.length > 0 ? { result_notes_ar: resultNotes } : {}),
     ...(assumptions.length > 0 ? { assumptions_ar: assumptions } : {}),
     ...(modelAssumptions.length > 0 ? { model_assumptions_ar: modelAssumptions } : {}),
     stages,
