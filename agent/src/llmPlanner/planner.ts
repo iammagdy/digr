@@ -1,7 +1,7 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
-import { phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, droppedStepsOf, STEP_UNREAD_REASON_AR, unmetContactLineAr } from "./cardHonesty";
+import { phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, droppedStepsOf, STEP_UNREAD_REASON_AR, unmetContactLineAr } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
@@ -569,7 +569,7 @@ export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray
 // 4. MAP
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-export interface FieldMap { fields: Record<string, string[]>; linkTemplate: { template: string; field: string[] } | null; extra: Array<{ key: string; title_ar: string; kind?: string; path: string[] }>; /** A7: the model's phrase for what the customer asked for. Absent: nothing was asked. */ unmet_asked_ar?: string; /** A7: the model's phrase for what the source's own data really gives. Absent: nothing to say. */ unmet_given_ar?: string; /** A7: twin-kind annotations per extra column, collected during withoutTwinPaths. */ twinKinds?: Array<{ path: string[]; kind: string }> }
+export interface FieldMap { fields: Record<string, string[]>; linkTemplate: { template: string; field: string[] } | null; extra: Array<{ key: string; title_ar: string; kind?: string; path: string[] }>; /** A7: the model's phrase for what the customer asked for. Absent: nothing was asked. */ unmet_asked_ar?: string; /** A7: the model's phrase for what the source's own data really gives. Absent: nothing to say. */ unmet_given_ar?: string }
 
 const pathOf = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.length <= 8 && v.every((k) => typeof k === "string" || typeof k === "number") ? v.map(String) : null);
 
@@ -866,23 +866,9 @@ const samePath = (a: string[], b: string[]): boolean => a.length === b.length &&
  * ONE SOURCE FIELD, ONE COLUMN (live, 16 Nov 2026: a Google Maps place's rating was mapped as «الإعجابات» AND as an extra «التقييم», its number of reviews as «عدد التعليقات» AND «عدد المراجعات», and its name as both
  * «النص» and «العنوان»). A standard counter that reads the same path as an extra column is dropped (the extra's title names what it is); an extra or a later standard column that repeats an earlier one is dropped.
  */
-export function withoutTwinPaths(map: FieldMap, twinKinds?: Array<{path: string[]; kind: string}>): FieldMap {
+export function withoutTwinPaths(map: FieldMap): FieldMap {
   const fields: Record<string, string[]> = {};
   const isExtra = (p: string[]): boolean => map.extra.some((e) => samePath(e.path, p));
-  // A7: collect trimmed kind of each extra that shares its path with another extra
-  const seenPaths = new Set<string>();
-  const collectedKinds: Array<{path: string[]; kind: string}> = [];
-  for (const e of map.extra) {
-    const pathKey = e.path.join(",");
-    if (seenPaths.has(pathKey)) {
-      // this extra shares its path with a previous one – record its trimmed kind
-      const kind = e.kind ? e.kind.trim() : "";
-      if (kind) collectedKinds.push({ path: e.path, kind });
-    } else {
-      seenPaths.add(pathKey);
-    }
-  }
-  // Never drop an extra by guessed kind – only drop by samePath
   for (const k of ["id", ...COLUMN_ORDER]) {
     const p = map.fields[k];
     if (!p) continue;
@@ -896,10 +882,7 @@ export function withoutTwinPaths(map: FieldMap, twinKinds?: Array<{path: string[
     if (Object.entries(fields).some(([k, q]) => k !== "id" && samePath(q, e.path)) || extra.some((x) => samePath(x.path, e.path))) continue;
     extra.push(e);
   }
-  // A7: append collected twin-kind annotations if the caller passed twinKinds,
-  // otherwise use the collected set (but do not let it affect dropping)
-  const finalTwinKinds = twinKinds ?? collectedKinds;
-  return { fields, linkTemplate: map.linkTemplate, extra, ...(map.unmet_asked_ar ? { unmet_asked_ar: map.unmet_asked_ar } : {}), ...(map.unmet_given_ar ? { unmet_given_ar: map.unmet_given_ar } : {}), twinKinds: finalTwinKinds };
+  return { fields, linkTemplate: map.linkTemplate, extra, ...(map.unmet_asked_ar ? { unmet_asked_ar: map.unmet_asked_ar } : {}), ...(map.unmet_given_ar ? { unmet_given_ar: map.unmet_given_ar } : {}) };
 }
 
 /**
@@ -921,18 +904,15 @@ export function flatPathsOf(items: ReadonlyArray<Record<string, unknown>>, maxPa
   return [...seen.entries()].slice(0, maxPaths).map(([k, v]) => `[${k}] = ${v}`);
 }
 
-export function fieldMapPrompt(step: UnderstoodStep, endpoint: CatalogEndpoint, items: ReadonlyArray<Record<string, unknown>>, parentColumns?: readonly string[], parentIdentifiers?: ReadonlyArray<{ key: string; example: string }>, customerWords?: readonly string[]): string {
+export function fieldMapPrompt(step: UnderstoodStep, endpoint: CatalogEndpoint, items: ReadonlyArray<Record<string, unknown>>, parentColumns?: readonly string[], parentIdentifiers?: ReadonlyArray<{ key: string; example: string }>): string {
   const small = items.slice(0, 2).map((it) => JSON.stringify(it)).every((s) => s.length <= 3000);
   const parents = parentColumns && parentColumns.length > 0 ? [`Parent columns: ${parentColumns.join(", ")}`] : [];
   const identifiers = parentIdentifiers && parentIdentifiers.length > 0 ? [`Parent identifiers: ${parentIdentifiers.map((id) => `${id.key} (e.g. "${id.example}")`).join(", ")}`] : [];
-  // A7: show customer messages when available (P02)
-  const customerMsg = customerWords && customerWords.length > 0 && [`Customer messages: ${customerWords.join(" ")}`];
   return [
     `Tool: ${endpoint.id} — ${str(endpoint.summary ?? endpoint.name).slice(0, 300)}`, `Items of this step: ${step.title_ar} (${step.capability})`,
     ...(step.fields_wanted && step.fields_wanted.length > 0 ? [`Fields the customer asked for: ${step.fields_wanted.join(", ")}`] : []),
     ...parents,
     ...identifiers,
-    ...(customerMsg ?? []),
     "",
     ...(small ? ["Sample items:", ...items.slice(0, 2).map((it) => JSON.stringify(it))] : ["The items are large: every field of the sample items as [path] = example value (use these exact paths):", ...flatPathsOf(items)]),
   ].join("\n");
@@ -1739,7 +1719,7 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
     schedule.maxTotalMicros = maxTotalMicros;
   }
 
-  const description = await asker(deps, cost)(FIELD_MAP_SYSTEM, fieldMapPrompt(step, selected.endpoint, sampleRows, undefined, undefined, customerWords),
+  const description = await asker(deps, cost)(FIELD_MAP_SYSTEM, fieldMapPrompt(step, selected.endpoint, sampleRows),
     { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
   const map = checkFieldMap(description, sampleRows);
   const names = new Map<string, string>([[identity, knownColumnTitleAr("domain")!]]);
@@ -2116,12 +2096,6 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   if (!checked.ok) return { kind: "cannot", reason_ar: checked.error === "refused" ? REFUSED_REQUEST_AR : "", understanding: null, costUsd, detail: `understand_failed: ${checked.error}` };
   const u = checked.value;
   const said = customerSaidOf(input);
-  // A7: customerWords for mapPromptFor adapter (P02)
-  const customerWords: readonly string[] = (input.exchanges ?? [])
-    .map((e) => e.answer?.trim())
-    .filter((s): s is string => s.length > 0)
-    .concat(input.answer?.trim() ? [input.answer?.trim()] : [])
-    .filter((s): s is string => s.length > 0) || [];
   if (u.decision === "ask") return { kind: "question", question_ar: customerSafe(u.question_ar, 400, said) ?? GENERIC_QUESTION_AR, options_ar: (u.options_ar ?? []).map((o) => customerSafe(o, 80, said)).filter((o): o is string => o !== null), understanding: u, costUsd };
   // a «cannot» (live: «لم يثبت أي مصدر متاح…») is not the answer when the caller's other path serves what was understood: the people of the companies the catalog can give (DT-20261118-08)
   if (u.decision === "cannot") {
@@ -2312,7 +2286,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         : await probeStep(step, [next], null, deps, { left: Math.min(altBudgetLeft, 2) });
       altBudgetLeft -= got2 ? got2.callIds.length : Math.min(altBudgetLeft, 2);
       if (got2) {
-        let map2 = checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got2.option.endpoint, got2.items, parentColumnKeys, undefined, customerWords), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got2.items);
+        let map2 = checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got2.option.endpoint, got2.items, parentColumnKeys), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got2.items);
         if (!map2) map2 = fallbackMap(got2.items);
         if (map2) {
           const enriched0 = enrichedMap(map2, got2.items);
@@ -2360,7 +2334,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       triedFirstWeb = true;
       const got3 = await probeStep(step, [webOption], null, deps, { left: MAX_PROBES_PER_STEP });
       if (got3) {
-        const map3 = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got3.option.endpoint, got3.items, parentColumnKeys, undefined, customerWords), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got3.items), got3.items);
+        const map3 = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, got3.option.endpoint, got3.items, parentColumnKeys), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got3.items), got3.items);
         if (map3) {
           const code3 = cardMapCode(pseudoCard(got3.option.endpoint, got3.listPath, map3, got3.items.length, carryFieldsOf(got3.items, map3), got3.items));
           const rows3 = runMap(code3, got3.page);
@@ -2385,7 +2359,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         const fcOption: ToolOption = { endpoint: otherWeb, params: { query: phrases[0], limit: 30 }, cursor: null, parent: null, more: [], notCarried: [] };
         const gotFc = await probeStep(step, [fcOption], null, deps, { left: MAX_PROBES_PER_STEP });
         if (gotFc) {
-          const mapFc = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, gotFc.option.endpoint, gotFc.items, parentColumnKeys, undefined, customerWords), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), gotFc.items), gotFc.items);
+          const mapFc = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, fieldMapPrompt(step, gotFc.option.endpoint, gotFc.items, parentColumnKeys), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), gotFc.items), gotFc.items);
           if (mapFc) {
             const codeFc = cardMapCode(pseudoCard(gotFc.option.endpoint, gotFc.listPath, mapFc, gotFc.items.length, carryFieldsOf(gotFc.items, mapFc), gotFc.items));
             const rowsFc = runMap(codeFc, gotFc.page);
@@ -2412,7 +2386,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar) } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(unmetContactLineAr(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar), 240, said) ?? contactKindUnmetAr(contact.given_ar) } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
