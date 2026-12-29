@@ -93,18 +93,17 @@ const ADDRESS = /[^\s@/:]{1,64}@[^\s@/:]{1,253}\.\p{L}{2,}/u;
 const textOf = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
 const isLink = (t: string): boolean => t.includes("://");
 /** An address written against a link, not a picture's size suffix («logo@2x.png») or a link's own handle («/@name»). */
-const ADDRESS_IN_LINK = /[^\s@/:]{1,64}@\p{L}[^\s@/:]{0,252}\.\p{L}{2,}/u;
-/** A link ends where a list separator, a bracket or a quote starts the next value. */
-const LINK = /\p{L}{2,12}:\/\/[^\s,;|،؛()<>"'«»]*/gu;
-/** The address itself, without the value written against it; a number joined before its name is kept. */
-const ADDRESS_ONLY = /[\p{L}\p{Nd}._%+'-]{1,64}@[\p{L}\p{Nd}.-]{1,253}\.\p{L}{2,}/gu;
-const LEADING_NUMBER = /^\+?[\p{Nd}.-]{7,}(?=[._-]\p{L})/u;
-const DATE = /(?<!\p{Nd}|\p{Nd}[-/.])(?:\p{Nd}{4}([-/.])\p{Nd}{1,2}\1\p{Nd}{1,2}|\p{Nd}{1,2}([-/.])\p{Nd}{1,2}\2\p{Nd}{4})(?!\p{Nd}|[-/.]\p{Nd})(?:[T\s]\p{Nd}{1,2}:[\p{Nd}:.+Z-]*)?/gu;
+const ADDRESS_IN_LINK = /[^\s@/:]{1,64}@(?!\p{Nd}{1,2}(?:\.\p{Nd})?x\.)[^\s@/:]{1,253}\.\p{L}{2,}/u;
+/** The marks of any script that part the values of a list, by their Unicode property; a dot, a colon and the marks a link itself may carry are not one. */
+const SEPARATOR = /(?![.:!?])\p{Terminal_Punctuation}|\|/gu;
+/** A link ends where a separator, a bracket or a quote starts the next value. Read for an address only, after every separator became a comma. */
+const LINK = /\p{L}{2,12}:\/\/[^\s,()<>"'«»]*/gu;
+const DATE = /(?<!\p{Nd}|\p{Nd}[-/.])(?:\p{Nd}{4}([-/.])\p{Nd}{1,2}\1\p{Nd}{1,2}|\p{Nd}{1,2}([-/.])\p{Nd}{1,2}\2\p{Nd}{4})(?!\p{Nd}|[-/.]\p{Nd})(?:[T\s]\p{Nd}{1,2}(?::\p{Nd}{2}){1,2}(?:\.\p{Nd}{1,9})?(?:Z|[+-]\p{Nd}{2}:?\p{Nd}{2})?(?!\p{Nd}))?/gu;
 /** A map coordinate or another long decimal; «010.00010001» and «+20.1000010001» are not one. */
-const COORDINATE = /(?<![\d+(]|\d[-./]|\+\d{1,3} )(?:0|[1-9]\d?|1[0-8]\d)\.\d{4,}(?!\d|[-./]\d)/g;
+const COORDINATE = /(?<![\d+(]|\d[-./:]|\+\d{1,3} )(?:0|[1-9]\d?|1[0-8]\d)\.\d{4,}(?!\d|[-./]\d)/g;
 /** Digits in any script, joined by any sign people write inside a number, but not by a list separator. */
-const NUMBER = /\p{Nd}(?:[^\p{L}\p{Nd},;|،؛:]{0,4}\p{Nd})*/gu;
-/** Reads loosely on purpose: a doubt means «may be a phone», and the card stays as it is today. Two numbers in one text can read as one long formatted number; one long id does not. */
+const NUMBER = /\p{Nd}(?:[^\p{L}\p{Nd},:]{0,4}\p{Nd})*/gu;
+/** Reads loosely on purpose: a doubt means «may be a phone», and the card stays as it is today. The digits of a link or an address are read too: a number can be written against either, or be part of it, in more ways than a pattern can list. Two numbers in one text can read as one long formatted number; one long id does not. */
 const looksLikePhone = (t: string): boolean =>
   (t.replace(DATE, " ").replace(COORDINATE, " ").match(NUMBER) ?? []).some((n) => { const digits = n.replace(/\P{Nd}/gu, "").length; return digits >= 7 && (digits <= 15 || digits < n.length); });
 /** A field whose class is a moment or a count holds no phone. */
@@ -129,12 +128,11 @@ export function possibleContactKindsOf(columns: ReadonlyArray<ContactColumn>, ro
   for (const e of columns) {
     if (e.key === "id" || e.key === "parent_id") continue;
     for (const value of rows.flatMap((row) => leavesOf(row[e.key]))) {
-      const raw = textOf(value).normalize("NFKC");
+      const raw = textOf(value).normalize("NFKC").replace(SEPARATOR, ",");
       if (!raw) continue;
-      const t = raw.replace(LINK, " ");
-      if (ADDRESS.test(t) || ADDRESS_IN_LINK.test(raw)) out.add("email");
+      if (ADDRESS.test(raw.replace(LINK, " ")) || ADDRESS_IN_LINK.test(raw)) out.add("email");
       if (COUNT_CLASSES.has(classOfField(fieldPathOf(e.path.join(".")), value) ?? "")) continue;
-      if (looksLikePhone(t.replace(ADDRESS_ONLY, (a) => ` ${LEADING_NUMBER.exec(a)?.[0] ?? ""} `))) out.add("phone");
+      if (looksLikePhone(raw)) out.add("phone");
     }
   }
   return out;

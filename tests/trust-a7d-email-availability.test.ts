@@ -54,9 +54,9 @@ describe("A7d: what the stage delivers and what is missing", () => {
     for (const v of ["https://maps.example/@30.1,31.1", "https://social.example/@company.name", "social.example/@company.name", "https://example.test", "اكتب لنا a@example.test"]) expect(proven(v)).toEqual([]);
     expect(proven(PHONE, "contactNumber", "phone")).toEqual([]);
   });
-  it("K2: possible = any mapped value that may be the kind, in any digits; dates, coordinates and links are not", () => {
+  it("K2: possible = any mapped value that may be the kind, in any digits; dates and coordinates are not", () => {
     for (const v of [PHONE, `${PHONE} ext 12`, "٠١٠٠٠٠٠٠٠٠٠", "010-0000-0001", 201000000001]) expect(possible(v, "contactNumber")).toEqual(["phone"]);
-    for (const v of ["2026-12-29", "30.1234567", "https://example.test/20100000001", "12345", ""]) expect(possible(v)).toEqual([]);
+    for (const v of ["2026-12-29", "30.1234567", "https://example.test/about", "12345", ""]) expect(possible(v)).toEqual([]);
     expect(possible("اكتب لنا a@example.test")).toEqual(["email"]);
     expect(possible("https://x.example a@example.test")).toEqual(["email"]);
     expect(possible({ mail: ["a@example.test"] })).toEqual(["email"]);
@@ -69,16 +69,16 @@ describe("A7d: what the stage delivers and what is missing", () => {
     expect(possible(["a@example.test", PHONE], "email").sort()).toEqual(["email", "phone"]);
     expect(possible("01000000001/a@example.test", "email").sort()).toEqual(["email", "phone"]);
     expect(possible(PHONE, "phone")).toEqual(["phone"]);
-    expect(possible("201000000001@example.test", "email")).toEqual(["email"]);
+    expect(possible("info@example.test", "email")).toEqual(["email"]);
     expect([...honesty.possibleContactKindsOf([{ key: "id", title_ar: "المعرف", path: ["id"] }], [{ id: "123456789" }])]).toEqual([]);
   });
   it("K2c: values written against each other are all read, whatever joins them", () => {
     const num = "01000010001", mail = "clinic@example.test", link = "https://clinic.example";
-    for (const sep of [",", ";", "|", "،", "؛", "/", "\\", " ", "\n", " - ", "-", "_", "&", "•", "·", ":", "(", "<", "«"]) {
+    for (const sep of [",", ";", "|", "،", "؛", "۔", "、", "/", "\\", " ", "\n", " - ", "-", "_", "&", "•", "·", ":", "(", "<", "«"]) {
       expect([sep, possible(`${num}${sep}${mail}`, "email").sort()]).toEqual([sep, ["email", "phone"]]);
       expect([sep, possible(`${mail}${sep}${num}`, "email").sort()]).toEqual([sep, ["email", "phone"]]);
     }
-    for (const sep of [",", ";", "|", "،", "؛", "/", " ", "\n", "-", "(", "<", '"', "•"]) {
+    for (const sep of [",", ";", "|", "،", "؛", "؟", "、", "/", " ", "\n", "-", "(", "<", '"', "•"]) {
       expect([sep, possible(`${link}${sep}${mail}`)]).toEqual([sep, ["email"]]);
       expect([sep, possible(`${mail}${sep}${link}`)]).toEqual([sep, ["email"]]);
     }
@@ -86,11 +86,15 @@ describe("A7d: what the stage delivers and what is missing", () => {
     expect(possible("clinic\uff20example.test")).toEqual(["email"]);
     expect(possible(`${link};${num};${mail}`, "website").sort()).toEqual(["email", "phone"]);
   });
-  it("K2d: a number is a phone however it is written; a date, a coordinate, a link's own number or one long id is not", () => {
+  it("K2d: a number is a phone however it is written; a date, a coordinate or one long id is not", () => {
     for (const v of ["010\u20110001\u20110001", "010\u20130001\u20130001", "020/123456", "+49 30/123456", "010\u00a00001\u00a00001", "010.0001.0001", "010.00010001", "+20.1000010001", "010_0001_0001", "010•0001•0001", "(+20) (100) 0010001", "(202) 555-0101", "\u200e+20 100 001\u200e0001", "\uff10\uff11\uff10\uff10\uff10\uff10\uff11\uff10\uff10\uff10\uff11", "٠١٠/٠٠٠١/٠٠٠١", "tel:+201000010001", "ت: 01000010001 القاهرة", `29/12/2026 ${PHONE}`, `30.0444196,31.2357116 ${PHONE}`]) expect([v, possible(v)]).toEqual([v, ["phone"]]);
     expect(possible("شارع النيل ت 01000010001", "address")).toEqual(["phone"]);
-    for (const v of ["29/12/2026", "2026/12/29", "29-12-2026 10:30", "٢٩/١٢/٢٠٢٦", "30.0444196,31.2357116", "30.0444196 31.2357116", "-30.0444196", "https://maps.example/place/@30.0444196,31.2357116,17z/data=!3d30.0444196!4d31.2357116", "https://pics.example/logo@2x.png", "https://social.example/@company.name", "123456", "12345678901234567890"]) expect([v, possible(v)]).toEqual([v, []]);
+    for (const v of ["29/12/2026", "2026/12/29", "29-12-2026 10:30", "٢٩/١٢/٢٠٢٦", "30.0444196,31.2357116", "30.0444196 31.2357116", "-30.0444196", "https://maps.example/place/@30.0444196,31.2357116,17z/data=!3d30.0444196!4d31.2357116", "https://pics.example/logo@2x.png", "https://pics.example/logo@1.5x.png", "https://social.example/@company.name", "123456", "12345678901234567890"]) expect([v, possible(v)]).toEqual([v, []]);
     expect(possible(12345678, "views")).toEqual([]);
+    // Doubt: a number inside or against a link, an address or a time may be the phone, so the card stays silent.
+    for (const v of ["https://chat.example/201000010001", "https://clinic.example\u{1F4DE}01000010001", "https://clinic.example-01000010001", "https://clinic.example/#010-0001-0001", "2026-12-29 10:30-01000010001", "10:30.01000010001", "2026-12-29T10:30:00Z+201000010001"]) expect([v, possible(v)]).toEqual([v, ["phone"]]);
+    for (const v of ["02 2345 6789-clinic@example.test", "clinic@example.test-02 2345 6789", "clinic@example.test\u260e02 2345 6789", "+20 100 001 0001.clinic@example.test", "201000010001@example.test"]) expect([v, possible(v).sort()]).toEqual([v, ["email", "phone"]]);
+    for (const v of ["https://clinic.example\u{1F4E9}clinic@1clinic.test", "https://clinic.example\u2709clinic@example.test", "https://clinic.example-clinic@1clinic.test"]) expect([v, possible(v)]).toEqual([v, ["email"]]);
     const start = Date.now();
     for (const v of ["1".repeat(20000), "1.".repeat(20000), "a".repeat(20000), "a.".repeat(20000), `a@${"b.".repeat(20000)}1`]) possible(v);
     expect(Date.now() - start).toBeLessThan(5000);
@@ -366,6 +370,8 @@ describe("A7d: the e-mail ask on a source without e-mail", () => {
     const cases = [
       { field: "email", value: "01000010001,clinic@example.test", extra: [unreadPhone, EMAIL_EXTRA], cls: "phone", asked: "رقم الهاتف" },
       { field: "contact", value: "https://clinic.example;clinic@example.test", extra: [EMAIL_EXTRA, PHONE_EXTRA, { ...EMAIL_EXTRA, key: "info", title_ar: "بيانات التواصل", path: ["contact"] }], cls: "email", asked: MAIL },
+      { field: "about", value: "للحجز \u260e 02 2345 6789-clinic@example.test", extra: [unreadPhone, EMAIL_EXTRA, { ...EMAIL_EXTRA, key: "info", title_ar: "النص", kind: "", path: ["about"] }], cls: "phone", asked: "رقم الهاتف" },
+      { field: "about", value: "\u{1F310}https://clinic.example\u{1F4DE}01000010001", extra: [unreadPhone, EMAIL_EXTRA, { ...EMAIL_EXTRA, key: "info", title_ar: "النص", kind: "", path: ["about"] }], cls: "phone", asked: "رقم الهاتف" },
       { field: "contactNumber", value: "010\u20110001\u20110001", extra: [unreadPhone, { ...PHONE_EXTRA, key: "main", path: ["contactNumber"] }, EMAIL_EXTRA], cls: "phone", asked: "رقم الهاتف" },
     ];
     for (const { field, value, extra, cls, asked } of cases) for (const said of [cls, "none", undefined]) {
