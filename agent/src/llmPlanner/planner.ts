@@ -997,15 +997,13 @@ export function carryFieldsOf(items: ReadonlyArray<Record<string, unknown>>, map
 }
 
 export function pseudoCard(endpoint: CatalogEndpoint, listPath: string | null, map: FieldMap, rowsPerPage: number, carry: Record<string, string[]> = {}, items: ReadonlyArray<Record<string, unknown>> = []): ToolCard {
-  // a link's query string is kept only when it NAMES the item (YouTube's watch?v=, Facebook's story_fbid / id): tracking parameters are dropped
-  const keepQuery = map.fields.link ? items.some((it) => /[?&](v|id|story_fbid|fbid|p|q)=/.test(String(at(it, map.fields.link!) ?? ""))) : false;
   const list = !listPath || listPath === "root" ? [] : listPath.split(".");
   const fields: Record<string, string[]> = { ...map.fields, ...carry };
   for (const e of map.extra) fields[e.key] = e.path;
   return {
     endpointId: endpoint.id, platform: endpoint.platform as never, role: "posts.search", status: "verified",
     inputs: { cursor: null }, page: { list, cursor: null, observedRowsPerPage: Math.max(1, rowsPerPage), singleObject: true },
-    mapping: { kind: "fields", fields, ...(map.linkTemplate ? { linkTemplate: map.linkTemplate } : {}), ...(keepQuery ? { keepLinkQuery: true as const } : {}), numeric: ["likes", "comments_count", "replies_count", "shares", "views"].filter((k) => fields[k]) },
+    mapping: { kind: "fields", fields, ...(map.linkTemplate ? { linkTemplate: map.linkTemplate } : {}), ...(fields.link && !map.linkTemplate ? { keepLinkQuery: "id_path" as const } : {}), numeric: ["likes", "comments_count", "replies_count", "shares", "views"].filter((k) => fields[k]) },
     counter: null, costUsdPerPage: callUsdOf(endpoint), verifiedOn: [],
   };
 }
