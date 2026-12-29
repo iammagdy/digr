@@ -1,4 +1,5 @@
 import { classOfField, FIELD_LABEL_AR } from "../../../src/lib/agentMission/fields";
+import { contactAskKey, contactPhraseTokens as tokensOf, PHONE_COPY_AR } from "../../../src/lib/agentMission/contactResult";
 import type { UnderstoodStep } from "./planner";
 
 /**
@@ -197,9 +198,6 @@ export const contactKindUnmetAr = (given_ar: string): string => `ملفك فيه
 const normPhrase = (s: string): string => s.replace(/[\s\p{P}]+/gu, "").toLowerCase();
 
 /** The words of a phrase, without their punctuation. */
-const tokensOf = (s: string): string[] => s.split(/\s+/).map((t) => t.replace(/[\p{P}]+/gu, "").toLowerCase()).filter((t) => t !== "");
-
-const PHONE_COPY_AR = "أرقام تليفون";
 const EMAIL_COPY_AR = FIELD_LABEL_AR.email;
 const PHONE_SINGULAR_AR = [FIELD_LABEL_AR.phone.split(" ")[0], ...PHONE_COPY_AR.split(" ").slice(1)].join(" ");
 
@@ -259,12 +257,17 @@ export function contactNoteForCard(label: string, asked?: string, given?: string
 
 const GENERIC_ASK_AR = "النوع اللي طلبته بالظبط";
 
-/** The two rendered forms of the phone label start with a singular and a plural word: «رقم س» and «أرقام س» are one ask. */
-const askKey = (ask: string): string => {
-  const tokens = tokensOf(ask);
-  const leads = [tokensOf(FIELD_LABEL_AR.phone)[0], tokensOf(PHONE_COPY_AR)[0]];
-  return tokens.length > 1 && leads.includes(tokens[0]) ? ["#", ...tokens.slice(1)].join(" ") : tokens.join(" ");
-};
+function contactAskOf(line: string, label: string): string | null {
+  if (line === contactKindUnmetAr(label)) return GENERIC_ASK_AR;
+  const head = `ملفك فيه ${label === FIELD_LABEL_AR.phone ? PHONE_COPY_AR : label} من بيانات المصدر؛ ما نقدرش نضمن `;
+  return line.startsWith(head) && line.endsWith(".") ? line.slice(head.length, -1) : null;
+}
+
+/** Read the ask from the stage's validated, unmerged plan copy. */
+export function contactResultAskOf(line: string, label: string): string | null {
+  const ask = contactAskOf(line, label);
+  return ask === GENERIC_ASK_AR ? `${ask} من ${label}` : ask;
+}
 
 /**
  * The plan's contact lines, ONE per given class: a second near-identical line would be lost on the page, so one line names every ask.
@@ -272,13 +275,13 @@ const askKey = (ask: string): string => {
  */
 export function addContactLine(notes: string[], told: Map<string, { at: number; asks: string[] }>, line: string, label: string): void {
   const head = `ملفك فيه ${label === FIELD_LABEL_AR.phone ? PHONE_COPY_AR : label} من بيانات المصدر؛ ما نقدرش نضمن `;
-  const ask = line === contactKindUnmetAr(label) ? GENERIC_ASK_AR : line.startsWith(head) && line.endsWith(".") ? line.slice(head.length, -1) : null;
+  const ask = contactAskOf(line, label);
   if (ask === null) { if (!notes.includes(line)) notes.push(line); return; }
   const entry = told.get(label);
   if (!entry) { told.set(label, { at: notes.length, asks: [ask] }); notes.push(line); return; }
   const ownLabel = (a: string): boolean => a === FIELD_LABEL_AR.phone || a === FIELD_LABEL_AR.email;
   const isPhrase = (a: string): boolean => a !== GENERIC_ASK_AR && !ownLabel(a);
-  if (entry.asks.some((a) => askKey(a) === askKey(ask)) || (ask === GENERIC_ASK_AR && entry.asks.some(isPhrase))) return;
+  if (entry.asks.some((a) => contactAskKey(a) === contactAskKey(ask)) || (ask === GENERIC_ASK_AR && entry.asks.some(isPhrase))) return;
   const asks = [...entry.asks.filter((a) => !(isPhrase(ask) && a === GENERIC_ASK_AR)), ask];
   asks.sort((a, b) => Number(a === GENERIC_ASK_AR) - Number(b === GENERIC_ASK_AR));
   const merged = `${head}${asks.join(" ولا ")}.`;

@@ -2,7 +2,7 @@ import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
 import { FIELD_LABEL_AR } from "../../../src/lib/agentMission/fields";
-import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, subtypeUnmet, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
+import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, contactResultAskOf, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, subtypeUnmet, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import type { ContactColumn, ContactKind } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
@@ -4431,7 +4431,6 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   const stages: PricedStage[] = [];
   const notes: string[] = [];
   const contactLines = new Map<string, { at: number; asks: string[] }>();
-  const contactNoteIndices: number[] = [];
   const constraintsByStage: Record<string, StageConstraint[]> = {};
   const allGaps: Gap[] = [];
   const safeLines = (u.assumptions_ar ?? []).map((a, i) => ({ text: customerSafe(a, 300, said), model: i < (u.modelAssumptionsN ?? Number.MAX_SAFE_INTEGER) })).filter((x): x is { text: string; model: boolean } => x.text !== null);
@@ -4509,12 +4508,10 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const unmetLine = contactStep.unmetContactAr;
     const contactLabel = contactStep.unmetContactLabelAr;
     if (unmetLine) {
-      const index = notes.length;
       if (contactLabel) addContactLine(notes, contactLines, unmetLine, contactLabel);
       else if (!notes.includes(unmetLine)) notes.push(unmetLine);
-      // A merge updates the line at its original index. An over-long merge appends a separate contact line.
-      if (notes.length > index) contactNoteIndices.push(index);
     }
+    const resultAsk = unmetLine && contactLabel ? contactResultAskOf(unmetLine, contactLabel) : null;
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
     const quoteFloor = stageQuoteFloorOf(b, catalog);
@@ -4567,6 +4564,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: (judgedEvidenceOf(b) !== null ? b.sampleRows.filter((r) => { const id = deriveItemId(r); return Boolean(id && new Set(b.acceptedIds ?? []).has(id)); }) : b.sampleRows).slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
+      ...(resultAsk ? { unmet_contact_asks_ar: [resultAsk] } : {}),
       ...(quoteFloor ? { quote_floor: quoteFloor } : {}),
       ...judgedYieldFieldsOf(b),
       ...(relevance ? { relevance } : {}),
@@ -4649,13 +4647,11 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   if (gapBox.notes_ar !== notes) {
     notes.splice(0, notes.length, ...gapBox.notes_ar);
   }
-  const resultNotes = contactNoteIndices.map((index) => notes[index]).filter((line) => line?.trim());
   const deliveredKeys = new Set(stages.filter((st) => st.deliver).map((st) => st.key));
   const hasFull = (kind: FilterKind) => [...deliveredKeys].some((k) => (constraintsByStage[k] ?? []).some((c) => c.kind === kind && c.level === "full" && !c.waived));
   return {
     summary_ar: summary,
     notes_ar: notes,
-    ...(resultNotes.length > 0 ? { result_notes_ar: resultNotes } : {}),
     ...(assumptions.length > 0 ? { assumptions_ar: assumptions } : {}),
     ...(modelAssumptions.length > 0 ? { model_assumptions_ar: modelAssumptions } : {}),
     stages,
