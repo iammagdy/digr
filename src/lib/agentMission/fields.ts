@@ -24,7 +24,8 @@ export function classOfField(path: string, value: unknown): FieldClass | null {
   const last = norm(parts[parts.length - 1] ?? "");
   const parent = norm(parts[parts.length - 2] ?? "");
   if (!last) return null;
-  if (typeof value === "string" && /^https?:\/\//i.test(value) && /(url|link|permalink|href)$/.test(last) && !BAD_FOR_LINK.test(norm(path)) && !/^(user|author|owner)/.test(parent)) return "link";
+  // A URL under a contact key identifies a link, while a website keeps its own class.
+  if (typeof value === "string" && /^https?:\/\//i.test(value) && !BAD_FOR_LINK.test(norm(path)) && !/^(user|author|owner)/.test(parent) && (/(url|link|permalink|href)$/.test(last) || /(mail|phone|tel|mobile|msisdn|whatsapp)/.test(last))) return "link";
   if (!NOT_A_MOMENT.test(last) && /(created|date|time|timestamp|published|posted|updated|when)/.test(last) && parseMoment(value) !== null && (typeof value !== "number" || value > 1e8)) return "date";
   if (isNumeric(value)) {
     // a place's number of reviews first: «reviewcount» holds «view» and would read as a count of views
