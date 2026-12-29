@@ -2251,8 +2251,10 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const variantSamples = new Map<Record<string, unknown>, PageSample>();
     // A7: a contact column is named by the field the source's own data carries, and a kind the source does not carry is told to the customer in one honest line
     const contact = contactColumnsDecision(map.extra, sampleRows as Array<Record<string, unknown>>);
-    const ph = phrasesUnmetDecision(map.extra, sampleRows as Array<Record<string, unknown>>, map.unmet_asked_ar, map.unmet_given_ar);
-    if (ph.unmet) { contact.unmet = true; contact.given_ar = ph.given_ar; } else { contact.unmet = false; contact.given_ar = ""; }
+    if (!contact.unmet) {
+      const ph = phrasesUnmetDecision(map.extra, sampleRows as Array<Record<string, unknown>>, map.unmet_asked_ar, map.unmet_given_ar);
+      if (ph.unmet) { contact.unmet = true; contact.given_ar = ph.given_ar; }
+    }
     const titledColumns: PlanColumn[] = builtColumns.map((c) => {
       const t = contact.columns.find((x) => x.key === c.key);
       return t && t.title_ar !== c.title_ar ? { ...c, title_ar: t.title_ar } : c;

@@ -140,7 +140,7 @@ export const unmetContactLineAr = (given_ar: string, asked_ar?: string, given_ph
   return usable ? `ملفك فيه ${given} من بيانات المصدر؛ ما نقدرش نضمن ${asked}.` : contactKindUnmetAr(given_ar);
 }
 
-/** EXP: the model's two phrases say the asked kind is not what the source gives, and a column's own data proves a contact class: the stage owes the line too. */
+/** A7: the two phrases name different kinds and a column's own data proves a contact class: the stage owes the honest line too. */
 export function phrasesUnmetDecision(extra: ReadonlyArray<ContactColumn>, sampleRows: ReadonlyArray<Record<string, unknown>>, asked?: string, given?: string): { unmet: boolean; given_ar: string } {
   const a = (asked ?? "").trim(); const g = (given ?? "").trim();
   if (!a || !g || phrasesClaimSameKind(g, a)) return { unmet: false, given_ar: "" };
