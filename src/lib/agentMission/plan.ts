@@ -7,6 +7,7 @@ import { sampleCellText } from "./sampleLinks";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX, AGENT_PEOPLE_PAGES_DEFAULT, AGENT_PEOPLE_PAGES_MAX, MAX_COLUMNS_PER_STAGE, MAX_PLAN_STAGES, MAX_SAMPLE_ROWS_PER_STAGE, NAMES_STEP_USD_PER_PERSON } from "./constants";
 import { formatIsoForCustomer, formatSampleValueAr } from "../customerDates";
 import { isLanguageColumn } from "./languageLabel";
+import { contactResultLineAr } from "./contactResult";
 import { CONTACT_KINDS, requestWantsContacts, type ContactKind } from "./contacts";
 import { isPeopleStage, stageKindByCapability } from "./people";
 import { buildCompanySteps, buildContactSteps, emailStatusKeysOf, isEmailColumn, type ContactAids, type ContactStep, type FinderInfo, type FinderKind } from "./contactFinders";
@@ -56,6 +57,8 @@ export interface PlanColumn {
   title_ar: string;
   /** Set on a column that holds a work e-mail or a phone: its values are verified by code before a row is saved; an unverified value is left empty. */
   kind?: ContactKind;
+  /** The mapped source proves a phone field. Used for workbook notes only. */
+  display_phone?: true;
   /** Set by code on the status column that sits next to a contact column: «موثّق» / «غير موثّق» for the value of the column it names (contactFinders.ts). */
   status_of?: string;
   /** Set by code on the column that says whose phone number the column it names holds: «شخصي» / «رقم الشركة» (contactFinders.ts). */
@@ -274,6 +277,8 @@ export interface PlanLookup {
 }
 
 export interface PricedStage extends ProposedStage {
+  /** Validated unmet contact asks for this stage, used only to build a result disclosure. */
+  unmet_contact_asks_ar?: string[];
   /** DT-20261128-treg-company-tools PR-5 (D-0308 R2): a stage built from the saved company call the customer chose in the closed question: that call, the conditions it applied and, explicitly, the ones it waived. */
   recovery_conditions?: { call_id: string; applied: string[]; waived: string[] };
   /** Rows the stage will collect at most (the agent's estimate, checked against its parent). */
@@ -1329,6 +1334,15 @@ function validateAndPricePlanWith(input: unknown, lookup: PlanLookup, impliedCou
     // AN E-MAIL ASK IS NEVER DROPPED SILENTLY (live DT-20261118-02 F2: a phone column passed the check above and the file had no e-mail column): a stage with an e-mail column, a people stage (its finder step is added by code), or a company stage that code gives the company e-mail step
     const emailCovered = priced.some((s) => s.columns.some((c) => c.kind === "work_email") || (s.deliver && isPeopleStage(s))) || ((lookup.mailboxListers?.() ?? []).length > 0 && priced.some((s) => s.deliver && s.parent_key === null && isCompanyStage(s)));
     if (wants.email && !emailCovered) { if (!note) issues.push(`the customer asked for e-mails and no stage of the plan gives one (a phone column does not): add an e-mail contact stage (its e-mail column marked kind "work_email"), or pass contacts_note_ar (ONE Arabic sentence saying honestly why the e-mail is not in the plan)`); else if (hasContactStage) notes.push(note.text); }
+    if (note && notes.includes(note.text)) {
+      const asks = [
+        ...(wants.email && !emailCovered ? [FIELD_LABEL_AR.email] : []),
+        ...(wants.phone && !hasContactStage ? [FIELD_LABEL_AR.phone] : []),
+      ];
+      for (const stage of priced) {
+        if (stage.deliver && asks.length > 0) stage.unmet_contact_asks_ar = asks;
+      }
+    }
   }
   // what the agent assumed (plain Arabic, one line each); the intended meaning of a subject-based stage is always the first line
   const assumptions: string[] = [];
@@ -1812,10 +1826,11 @@ function approxSampleCellAr(row: Record<string, unknown>, key: string): string |
 
 /** Engine flags stay off the customer card. An unflagged column is the same object. */
 function publicColumn(c: PlanColumn): PlanColumn {
-  if (c.required === undefined && c.parent_field === undefined) return c;
+  if (c.required === undefined && c.parent_field === undefined && c.display_phone === undefined) return c;
   const copy = { ...c };
   delete copy.required;
   delete copy.parent_field;
+  delete copy.display_phone;
   return copy;
 }
 
@@ -1826,6 +1841,10 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
   const assumptions = assumptionLinesOf(plan);
   // fewer than the customer asked for: the reason the card shows next to the one target number
   const notes = [...(plan.notes_ar ?? []), ...listCapLinesAr(plan), ...(plan.quantity?.reason_ar ? [plan.quantity.reason_ar] : []), ...childRuleLinesAr(plan.stages), ...repliesLinesAr(plan), ...roleLinesAr(plan.stages), ...priceIncludesLinesAr(plan), ...platformCostNotesAr(plan.stages), ...plan.stages.filter((s) => (s.unresolved_sources ?? []).length > 0 && (s.filters ?? []).some((f) => f.kind === "account" && isEnabled(f))).map((s) => unresolvedSourcesLineAr(s.unresolved_sources!)), ...(plan.stages.some((s) => (s.approx_dates ?? []).length > 0) ? [APPROX_DATES_CARD_LINE_AR] : [])];
+  const unservedSteps = plan.unserved_steps ?? [];
+  const unservedResult = unservedSteps.map(unservedResultLineAr);
+  const contactResult = contactResultLineAr(plan.stages.flatMap((stage) => stage.deliver ? (stage.unmet_contact_asks_ar ?? []) : []));
+  if (contactResult) unservedResult.push(contactResult);
   return {
     summary_ar: firstSentenceAr(plan.summary_ar),
     // a plan built by the compiler says so (the orders page promises a finished mission the judged total only for those: one number on every surface)
@@ -1840,7 +1859,8 @@ export function customerPlanView(plan: PricedPlan, options: { now?: number } = {
       return Array.isArray((plan.compiled as any)?.llm?.request_parts_ar) && (plan.compiled as any).llm.request_parts_ar.length > 0 ? { request_parts_ar: ((plan.compiled as any).llm.request_parts_ar as unknown[]).map(String).slice(0, 5) } : {};
     })(),
     ...(plan.quantity ? { quantity: { requested: plan.quantity.requested, target: plan.quantity.target, stage_key: plan.quantity.stage_key } } : {}),
-    ...(plan.unserved_steps && plan.unserved_steps.length > 0 ? { unserved_ar: plan.unserved_steps.map(unservedStepLineAr), unserved_result_ar: plan.unserved_steps.map(unservedResultLineAr) } : {}),
+    ...(unservedSteps.length > 0 ? { unserved_ar: unservedSteps.map(unservedStepLineAr) } : {}),
+    ...(unservedResult.length > 0 ? { unserved_result_ar: unservedResult } : {}),
     stages: plan.stages.map((s) => {
       const hiddenStatus = emailStatusKeysOf(plan.contact_steps, s);
       const columns = s.columns.filter((c) => !isInternalColumn(c) && !hiddenStatus.has(c.key)).map(publicColumn);

@@ -26,7 +26,7 @@ const NATIONAL_LENGTHS: Record<string, readonly [min: number, max: number]> = {
  * True when a phone written with an international prefix has fewer or more digits than the numbering plan of its country code allows, so the
  * source probably cut it («+20 2 5087419»: a Cairo number has 8 digits after the area code 2, this one 7). Nothing is guessed or completed: it only
  * decides whether the screen shows a small note. A number without «+» (its country is unknown), an unlisted country code, a value that is not
- * plain digits (an extension, text) and a national number that starts with a trunk zero are never judged.
+ * plain digits (an extension or text) are never judged. A national trunk zero is ignored when judging the length.
  */
 export function phoneMayBeIncomplete(raw: unknown): boolean {
   // Letters («ext 5», «داخلي ٣») are digits of an extension that normalizePhone would merge into the number: such a value is not judged.
@@ -36,8 +36,9 @@ export function phoneMayBeIncomplete(raw: unknown): boolean {
   const digits = text.slice(1);
   const code = [3, 2, 1].map((length) => digits.slice(0, length)).find((candidate) => NATIONAL_LENGTHS[candidate]);
   if (!code) return false;
-  const national = digits.slice(code.length);
-  if (national.startsWith("0")) return false;
+  const nationalRaw = digits.slice(code.length);
+  // A trunk zero after the country code does not count toward the national length.
+  const national = nationalRaw.startsWith("0") ? nationalRaw.slice(1) : nationalRaw;
   const [min, max] = NATIONAL_LENGTHS[code];
   if (national.length < min || national.length > max) return true;
   // Egypt: a mobile (starts with 1) has 10 digits and a Cairo or Giza landline (starts with 2) has 9; the other area codes keep the general range.

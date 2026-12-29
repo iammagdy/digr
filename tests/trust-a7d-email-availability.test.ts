@@ -327,6 +327,9 @@ describe("A7d: the e-mail ask on a source without e-mail", () => {
     const [a, b] = reverse ? [whats, mail] : [mail, whats];
     const run = await runPlan(a.map, { fieldsWanted: a.fieldsWanted, second: b, words: ["عايز إيميلات عيادات المعادي وأرقام واتساب مطاعم القاهرة"] });
     expect(run.pub.stages).toHaveLength(2);
+    expect(run.pub.unserved_result_ar).toEqual([
+      `ما نقدرش نضمن ${reverse ? "أرقام واتساب ولا الإيميل" : "الإيميل ولا أرقام واتساب"}.`,
+    ]);
     expect(run.honest).toEqual([`ملفك فيه أرقام تليفون من بيانات المصدر؛ ما نقدرش نضمن ${reverse ? "أرقام واتساب ولا الإيميل" : "الإيميل ولا أرقام واتساب"}.`]);
   });
 

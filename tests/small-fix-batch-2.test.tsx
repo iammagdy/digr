@@ -140,17 +140,17 @@ describe("5. a phone outside the normal digit count of its country code is marke
   });
 
   it("normal numbers of their country are not marked", () => {
-    for (const raw of ["+20 100 123 4567", "+201001234567", "+20 2 2345 6789", "+20 (0)2 2345 6789", "+20 3 4567 890", "+966 5 1234 5678", "+966 11 234 5678", "+971 4 123 4567", "+971 50 123 4567", "+1 415 555 2671", "+44 20 7946 0958", "+965 2222 3333"]) {
+    for (const raw of ["+20 100 123 4567", "+201001234567", "+20 2 2345 6789", "+20 (0)2 2345 6789", "+20 02 25087419", "+20 3 4567 890", "+966 5 1234 5678", "+966 11 234 5678", "+971 4 123 4567", "+971 50 123 4567", "+1 415 555 2671", "+44 20 7946 0958", "+965 2222 3333"]) {
       expect(phoneMayBeIncomplete(raw), raw).toBe(false);
     }
   });
 
-  it("too short or too long for the code is marked", () => {
-    for (const raw of ["+201001234", "+2010012345678", "+96651234", "+97141234", "+1415555267", "+9665123456789"]) expect(phoneMayBeIncomplete(raw), raw).toBe(true);
+  it("too short or too long for the code is marked, including after a trunk zero", () => {
+    for (const raw of ["+20 02 5087419", "+201001234", "+2010012345678", "+96651234", "+97141234", "+1415555267", "+9665123456789"]) expect(phoneMayBeIncomplete(raw), raw).toBe(true);
   });
 
-  it("a number without «+», a country not in the table, text and a trunk zero are never judged", () => {
-    for (const raw of ["0225087419", "25087419", "+49 30 123456", "+86 10 1234", "", null, undefined, "+20 100 123 4567 ext 5", "+20 02 25087419"]) {
+  it("a number without «+», a country not in the table and text are never judged", () => {
+    for (const raw of ["0225087419", "25087419", "+49 30 123456", "+86 10 1234", "", null, undefined, "+20 100 123 4567 ext 5"]) {
       expect(phoneMayBeIncomplete(raw), String(raw)).toBe(false);
     }
   });

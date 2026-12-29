@@ -2,7 +2,7 @@ import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
 import { FIELD_LABEL_AR } from "../../../src/lib/agentMission/fields";
-import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, subtypeUnmet, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
+import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, contactResultAskOf, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, provenClass, subtypeUnmet, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import type { ContactColumn, ContactKind } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
@@ -2336,7 +2336,11 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     }
     const titledColumns: PlanColumn[] = builtColumns.map((c) => {
       const t = contact.columns.find((x) => x.key === c.key);
-      return t && t.title_ar !== c.title_ar ? { ...c, title_ar: t.title_ar } : c;
+      const title = t?.title_ar ?? c.title_ar;
+      const source = mappedColumns.find((mapped) => mapped.key === c.key);
+      const displayPhone = c.kind !== "phone" && source !== undefined && provenClass(source, sampleRows) === "phone";
+      if (title === c.title_ar && !displayPhone) return c;
+      return { ...c, title_ar: title, ...(displayPhone ? { display_phone: true as const } : {}) };
     });
     const contactEvidence = {
       missing: missingKind && contact.given_ar !== FIELD_LABEL_AR[missingKind] ? missingKind : null,
@@ -4507,8 +4511,11 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     const contactStep = b.unmetContactAr != null ? b : measured;
     const unmetLine = contactStep.unmetContactAr;
     const contactLabel = contactStep.unmetContactLabelAr;
-    if (unmetLine && contactLabel) addContactLine(notes, contactLines, unmetLine, contactLabel);
-    else if (unmetLine && !notes.includes(unmetLine)) notes.push(unmetLine);
+    if (unmetLine) {
+      if (contactLabel) addContactLine(notes, contactLines, unmetLine, contactLabel);
+      else if (!notes.includes(unmetLine)) notes.push(unmetLine);
+    }
+    const resultAsk = unmetLine && contactLabel ? contactResultAskOf(unmetLine, contactLabel) : null;
     const rowsPerPage = Math.max(1, b.rowsPerPage);
     const costPerRow = stageCostPerRawRowUsd(b, catalog, planned);
     const quoteFloor = stageQuoteFloorOf(b, catalog);
@@ -4561,6 +4568,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       expected_rows: planned, planned_rows: planned, ...(requestedRows !== undefined ? { requested_rows: requestedRows } : {}), parent_key: s.parent, ...(perParent !== undefined ? { per_parent_rows: perParent } : {}),
       ...(s.parent && s.count.all ? { children_cap_per_parent: perParent } : {}),
       deliver: s.deliver, columns: b.columns, sample_rows: (judgedEvidenceOf(b) !== null ? b.sampleRows.filter((r) => { const id = deriveItemId(r); return Boolean(id && new Set(b.acceptedIds ?? []).has(id)); }) : b.sampleRows).slice(0, 3), measured_by: b.callIds, measured_from_calls: b.callIds, measured_cost_per_row_usd: costPerRow,
+      ...(resultAsk ? { unmet_contact_asks_ar: [resultAsk] } : {}),
       ...(quoteFloor ? { quote_floor: quoteFloor } : {}),
       ...judgedYieldFieldsOf(b),
       ...(relevance ? { relevance } : {}),

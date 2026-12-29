@@ -35,6 +35,7 @@ import { companiesWithoutDecisionMakers } from "./perParentLimits";
 import { ACTIVITY_AR_KEY, NAME_AR_KEY, TITLE_AR_KEY } from "./namesAr";
 import { cleanRowsForCustomer, isProviderUrl, providerContext, withoutProviderNames, withoutProviderUrls, type ProviderCleanReport } from "../../src/lib/agentMission/providerHosts";
 import { emailStatusKeysOf } from "../../src/lib/agentMission/contactFinders";
+import { phoneMayBeIncomplete, PHONE_MAY_BE_INCOMPLETE_AR } from "../../src/lib/phoneDisplay";
 
 type Row = Record<string, unknown>;
 
@@ -63,7 +64,7 @@ const isUrl = (v: unknown) => /^https?:\/\//i.test(text(v).trim());
 // the CSV formula mark (a leading apostrophe) lives in src/lib/agentMission/csvText.ts, shared with the customer's CSV download; the XLSX writes NO mark (a string cell is never run as a formula)
 const textCell = (v: string): string => v;
 
-export interface SheetColumn { title: string; get: (row: Row, parent: Row | null) => unknown; kind?: "context" | "own"; contact?: boolean; link?: boolean; /** The stage column's key (the date columns are recognised by it and by the title). */ key?: string; /** ROUND 27: a counter or a field the source may not give: a missing value reads «غير متاح» and the column is never merged into another. */ availability?: boolean }
+export interface SheetColumn { title: string; get: (row: Row, parent: Row | null) => unknown; kind?: "context" | "own"; contact?: boolean; phone?: true; link?: boolean; /** The stage column's key (the date columns are recognised by it and by the title). */ key?: string; /** ROUND 27: a counter or a field the source may not give: a missing value reads «غير متاح» and the column is never merged into another. */ availability?: boolean }
 export interface SheetLayout { stageIndex: number; stage: PricedStage; rows: Row[]; columns: SheetColumn[]; hasParent: boolean }
 
 /**
@@ -245,7 +246,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
       for (const kind of askedKinds) retainedContacts.add(kind);
       const ownText = textGetter(stage, c.key);
       const counterWords = availability;
-      columns.push({ title: c.title_ar, get: special ? (r) => special(r) : ownText ? (r) => ownText(r) : counterWords ? (r) => (isBlankCell(r[c.key]) ? COUNTER_UNAVAILABLE_AR : r[c.key]) : (r) => r[c.key], kind: "own", contact: c.kind !== undefined, link: values.some((v) => isUrl(v)), key: c.key, ...(availability ? { availability: true } : {}) });
+      columns.push({ title: c.title_ar, get: special ? (r) => special(r) : ownText ? (r) => ownText(r) : counterWords ? (r) => (isBlankCell(r[c.key]) ? COUNTER_UNAVAILABLE_AR : r[c.key]) : (r) => r[c.key], kind: "own", contact: c.kind !== undefined, ...(c.kind === "phone" || c.display_phone ? { phone: true as const } : {}), link: values.some((v) => isUrl(v)), key: c.key, ...(availability ? { availability: true } : {}) });
       // EVERY APPROXIMATE DATE SAYS SO IN THE FILE (round 14): a date column that holds any date computed from a relative time gets a column beside it, «دقة التاريخ»: «تقريبي» for a computed day, «دقيق» for a real moment, empty when there is no date. The date cell itself stays a date (sortable, filterable);
       // the word «تقريبًا» in its number format stays too, but a reader of values never saw it
       // DT-20261209-grid-headers-2: «دقة التاريخ» exists only when some row holds a computed date, so on a LIVE sheet it appeared with the first such row: a running sheet is laid out without it, the finished sheet and the file as before
@@ -650,6 +651,7 @@ export async function buildMissionFiles(plan: PricedPlan, rowsIn: Record<string,
     const dateAt = lay.columns.map((c, k) => isDateValues(c.title, c.kind === "context" ? undefined : c.key, columnValues[k]));
     if (dateAt.some(Boolean)) hasDateColumn = true;
     const languageAt = lay.columns.map((c) => isLanguageColumn(c.title, c.key));
+    const phoneAt = lay.columns.map((c) => c.phone === true);
     const numericAt = lay.columns.map((c, k) => !dateAt[k] && numericColumn(columnValues[k], Boolean(c.contact)));
     // ROUND 35: the width, the wrap and the row height come from what each column HOLDS (sheetLayout.ts), not from a word of its header
     const specs = headers.map((h, j) => (j >= lay.columns.length ? columnSpec({ title: h, values: [], id: true }) : columnSpec({ title: h, values: columnValues[j], date: dateAt[j], numeric: numericAt[j] })));
@@ -711,6 +713,7 @@ export async function buildMissionFiles(plan: PricedPlan, rowsIn: Record<string,
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: r % 2 ? ZEBRA : WHITE } };
         cell.alignment = { vertical, wrapText: specs[col - 1]?.wrap ?? true, ...(typeof cell.value === "string" && cell.value.includes("إيميل شخصي: \u200E") ? { readingOrder: "rtl" as any } : {}) };
         if (col <= lay.columns.length && dateAt[col - 1] && cellFormat[col - 1]) { cell.numFmt = cellFormat[col - 1]!; cell.alignment = { horizontal: "center", vertical }; }
+        if (phoneAt[col - 1] && phoneMayBeIncomplete(cell.value)) cell.note = PHONE_MAY_BE_INCOMPLETE_AR;
         if (cell.hyperlink) cell.font = { name: "Calibri", size: 10, color: { argb: "FF0563C1" }, underline: true };
         else if (col > lay.columns.length) cell.font = { name: "Calibri", size: 9, color: { argb: GREY } };
       });
