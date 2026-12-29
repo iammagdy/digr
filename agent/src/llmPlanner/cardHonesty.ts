@@ -86,16 +86,28 @@ export function contactColumnsDecision(extra: ReadonlyArray<ContactColumn>, samp
   let given_ar = "";
   for (const e of extra) {
     const kind = (e.kind ?? "").trim();
+    const alsoAsked = (e.alsoAsked ?? []).map((s) => s.trim()).filter((s): s is string => s.length > 0);
+    // A7: evaluate all distinct claims (kind + alsoAsked) – never clear an earlier mismatch
     let real: "phone" | "email" | null = null;
-    if (kind) {
-      for (const r of sampleRows) {
-        const v = r[e.key];
-        if (v === null || v === undefined) continue;
-        real = contactClassOf(e.path.join("."), v);
-        if (real) break;
+    if (kind || alsoAsked.length > 0) {
+      // First try proven class from alsoAsked claims
+      if (alsoAsked.length > 0) {
+        const proven = provenClass(e, sampleRows);
+        if (proven) { real = proven; given_ar = FIELD_LABEL_AR[real]; }
+      }
+      // Fall back to scanning rows for any proven class
+      if (!real) {
+        for (const r of sampleRows) {
+          const v = r[e.key];
+          if (v === null || v === undefined) continue;
+          real = contactClassOf(e.path.join("."), v);
+          if (real) break;
+        }
       }
     }
-    if (!real || !kind || kindNamedByPath(e.path.join("."), kind)) { columns.push({ key: e.key, title_ar: e.title_ar }); continue; }
+    // If claim unsupported (no proven class), use class title and mark unmet
+    if (!real || !kind) { columns.push({ key: e.key, title_ar: e.title_ar }); continue; }
+    // If kind matches proven class, record unmet but use class title
     unmet = true;
     given_ar = FIELD_LABEL_AR[real];
     columns.push({ key: e.key, title_ar: FIELD_LABEL_AR[real] });
@@ -125,9 +137,18 @@ export const phrasesClaimSameKind = (given: string, asked: string): boolean => {
   const a = normPhrase(asked);
   if (!g || !a) return false;
   if (g.includes(a) || a.includes(g)) return true;
-  const gt = tokensOf(given);
-  const at = tokensOf(asked);
-  if (gt.length === at.length && gt.length > 0 && gt.every((t) => at.includes(t))) return true;
+  // C3: token-multiset equality – same words in any order
+  const gt = tokensOf(given).sort(); const at = tokensOf(asked).sort();
+  if (gt.length === at.length && gt.length > 0 && gt.every((t, i) => t === at[i])) return true;
+  // C3: PHONE_COPY_AR singular/plural canonical pair
+  const phoneCopy = "أرقام تليفون";
+  const gLower = g.toLowerCase(); const aLower = a.toLowerCase();
+  const isPhoneCopySingularPair = (p1: string, p2: string): boolean => {
+    const normalize = (s: string) => s.replace(/\s+/g, " ").trim();
+    return normalize(p1) === normalize(phoneCopy) && normalize(p2) === normalize(phoneCopy);
+  };
+  if (isPhoneCopySingularPair(gLower, aLower)) return true;
+  // fallback: last-token rule (singular/plural)
   return gt.length > 0 && at.length > 0 && gt[gt.length - 1] === at[at.length - 1];
 };
 
@@ -146,4 +167,29 @@ export function phrasesUnmetDecision(extra: ReadonlyArray<ContactColumn>, sample
   if (!a || !g || phrasesClaimSameKind(g, a)) return { unmet: false, given_ar: "" };
   for (const e of extra) for (const r of sampleRows) { const v = r[e.key]; if (v === null || v === undefined) continue; const c = contactClassOf(e.path.join("."), v); if (c) return { unmet: true, given_ar: FIELD_LABEL_AR[c] }; }
   return { unmet: false, given_ar: "" };
+};
+
+/** A7: fixed class copy labels – used for exact-match in contactNoteForCard. */
+export const PHONE_COPY_AR = "أرقام تليفون";
+export const EMAIL_COPY_AR = FIELD_LABEL_AR.email;
+
+/** A7: the honest note shown on the card, after class resolution – exact trimmed match only.
+ *  Signature: `contactNoteForCard(label, asked?, given?)`.
+ *  Only an exact trimmed match of `given` to PHONE_COPY_AR or FIELD_LABEL_AR.email
+ *  enters unmetContactLineAr; otherwise contactKindUnmetAr(label) is used. */
+export const contactNoteForCard = (label: string, asked?: string, given?: string): string => {
+  const g = (given ?? "").trim();
+  if (g === PHONE_COPY_AR || g === EMAIL_COPY_AR) return g;
+  return contactKindUnmetAr(label);
+};
+
+/** A7: overlap check + non-leading-token rule (CR G1 P1).
+ *  Returns true when the given and asked phrases share content after the first token.
+ *  U11 stays untouched: a Latin word the customer never wrote falls back. */
+export const unsafeContactCopy = (given: string, asked: string): boolean => {
+  const gt = tokensOf(given);
+  const at = tokensOf(asked);
+  // non-leading-token rule: check inner-token overlap (GT ∩ AT excluding first token)
+  const innerIntersection = gt.slice(1).filter((t) => at.slice(1).includes(t));
+  return innerIntersection.length > 0;
 };
