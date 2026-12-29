@@ -201,13 +201,17 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
       const firstLink = parentCols.find((c) => c !== firstText && rows.some((r) => isUrl((parentById.get(text(r.parent_id)) ?? {})[c.key])));
       for (const pc of [firstText, firstLink].filter((c): c is NonNullable<typeof c> => Boolean(c)).slice(0, MAX_PARENT_CONTEXT_COLUMNS)) {
         const parentText = textGetter(parentInfo.s, pc.key);
-        const get = (_r: Row, parent: Row | null) => (parent ? (parentText ? parentText(parent) : parent[pc.key] ?? "") : "");
+        const get = (_r: Row, parent: Row | null) => {
+          if (!parent) return "";
+          const value = parentText ? parentText(parent) : parent[pc.key] ?? "";
+          return projectValue(pc.key, value) ?? NOT_AVAILABLE_AR;
+        };
         const values = sample(get);
-        const twin = own.find((c) => sameValues(values, rows.map((r) => r[c.key])));
+        const twin = own.find((c) => sameValues(values, rows.map((r) => projectValue(c.key, r[c.key]))));
         if (twin) continue;
         const title = titles.has(pc.title_ar) || own.some((c) => c.title_ar === pc.title_ar) ? `${pc.title_ar} (${parentInfo.s.title_ar})` : pc.title_ar;
         titles.add(title);
-        columns.push({ title, get, kind: "context", key: pc.key, link: isUrl(values.find((v) => text(v)) ?? "") });
+        columns.push({ title, get, kind: "context", key: pc.key, link: isUrl(values.find((v) => text(v) && v !== NOT_AVAILABLE_AR) ?? "") });
       }
     }
     // 2. the stage's own readable columns, without a repeated title or a copy of another column

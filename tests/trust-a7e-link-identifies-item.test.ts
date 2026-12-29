@@ -116,3 +116,29 @@ it("F1: identical populated item link columns still appear once", () => {
   const [layout] = layoutOf(plan, { places });
   expect(layout.columns.map((column) => column.key)).toEqual(["link"]);
 });
+
+it("F4: child rows show missing parent origins and retain actual parent item links", async () => {
+  const delivery: PricedPlan = {
+    ...plan,
+    stages: [
+      { ...stage, columns: [{ key: "text", title_ar: "الاسم" }, stage.columns[0]] },
+      {
+        ...stage, key: "reviews", title_ar: "التقييمات", parent_key: "places",
+        columns: [{ key: "text", title_ar: "التقييم" }],
+      },
+    ],
+  };
+  const input = {
+    places: [{ id: "parent1", text: "مكان", link: DEAD_LINK }, { id: "parent2", text: "فرع", link: PLACE_LINK }],
+    reviews: [{ id: "review1", parent_id: "parent1", text: "ممتاز" }, { id: "review2", parent_id: "parent2", text: "جيد" }],
+  };
+  const { sheets, csv } = await filesOf(delivery, input);
+  const child = sheets[1];
+  expect.soft(child.getCell("B2").text).toBe(NOT_AVAILABLE_AR);
+  expect.soft(child.getCell("B2").hyperlink).toBeUndefined();
+  expect(child.getCell("B3").hyperlink).toBe(PLACE_LINK);
+  expect.soft(csv).toContain(`"مكان","${NOT_AVAILABLE_AR}","ممتاز"`);
+  expect(csv).toContain(`"فرع","${PLACE_LINK}","جيد"`);
+  const live = liveSheets(delivery, input).find((sheet) => sheet.stageKey === "reviews")!;
+  expect(live.rows.map((row) => row.cells[1].v)).toEqual([NOT_AVAILABLE_AR, PLACE_LINK]);
+});
