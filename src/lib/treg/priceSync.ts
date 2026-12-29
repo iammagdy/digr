@@ -3,12 +3,10 @@ import { catalogInputFields } from "../agentMission/capabilities/providerDrift";
 import { unitCost } from "../modelPlanner/pricing";
 import { isSellable, type CatalogEndpoint, type TregCatalog } from "./catalog";
 import { costDriftOf, type DriftVerdict } from "./costDrift";
+import type { Resolved } from "./publishedNames";
 import { applyPriceSync, holdFits, priceNanos, priceSyncTuple, SYNC_BOUNDS, type PriceSyncEntry, type PriceSyncFile } from "./priceSyncFile";
 
-export type PriceObservation =
-  | { kind: "live"; endpoint: Record<string, unknown> }
-  | { kind: "gone" }
-  | { kind: "unverified" };
+export type PriceObservation = Resolved;
 
 export interface PriceSyncRow {
   id: string;
@@ -162,6 +160,8 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
       writeRow("report-only", "routed_sibling_changes_estimate");
       continue;
     }
+    // DT-20261229-nightly-drift-names: a price read under another published name is shown, never written
+    if (observation.kind === "live" && observation.publishedAs !== undefined) { writeRow("held", "published_name"); continue; }
     entries.set(id, { id, was: priceSyncTuple(original.cost), now, since: date, ...(prior?.sinceRev !== undefined ? { sinceRev: prior.sinceRev } : {}) });
     endpoint.cost = { ...endpoint.cost!, usd: now.usd };
     writeRow(prior?.withdrawn ? "restored" : "applied", prior?.withdrawn ? "restored" : "apply");

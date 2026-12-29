@@ -27,6 +27,8 @@ import {
   assertNoCredentials, contractFromLive, contractFromSnapshot, diffContracts, diffWebProvider, feedItems, impactOf, isMetadataUrl, newFeedItems, summarizeOpenApi, BREAKING_KINDS,
   type DriftChange, type EndpointContract, type FeedItem, type ImpactRow, type OpenApiSummary, type PlanRef, type WebDependency, type WebDrift,
 } from "../../src/lib/agentMission/capabilities/providerDrift";
+import { renamedText, resolveTool } from "../../src/lib/treg/publishedNames";
+import publishedNames from "../../data/treg/published_names.json";
 import { PARSERS } from "../../src/lib/agentMission/sources";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -190,17 +192,18 @@ export async function runProviderSync(input: SyncInput): Promise<SyncReport> {
   // ---- the live side, one public GET per id the registry uses
   type Outcome = { id: string } & ({ kind: "live"; contract: EndpointContract; raw: Record<string, any> } | { kind: "gone" } | { kind: "failed"; why: string });
   const outcomes = await pool(tregIds, input.concurrency ?? 5, async (id): Promise<Outcome> => {
-    const r = await fetchText(URLS.tregEndpoint(id));
-    if (!r.ok) return { id, kind: "failed", why: r.error };
-    const j = parseJson(r.text);
-    if (r.status === 200) {
-      const c = j && typeof j === "object" ? contractFromLive(j, paused) : null;
-      if (!c) return { id, kind: "failed", why: "answer unreadable" };
-      if (c.id !== id) return { id, kind: "failed", why: `answer is for another id (${c.id})` };
-      return { id, kind: "live", contract: c, raw: j.endpoint };
+    let why = "answer unreadable";
+    const seen = await resolveTool({ ...snapshotById.get(id), id }, async (name) => {
+      const r = await fetchText(URLS.tregEndpoint(name));
+      if (name === id) why = !r.ok ? r.error : r.status === 200 ? "answer unreadable" : `HTTP ${r.status}`;
+      return r;
+    }, publishedNames.names);
+    if (seen.kind === "gone") return { id, kind: "gone" };
+    if (seen.kind === "live") {
+      const c = contractFromLive({ endpoint: seen.endpoint }, paused);
+      return c ? { id, kind: "live", contract: c, raw: seen.endpoint } : { id, kind: "failed", why: "answer unreadable" };
     }
-    if (r.status === 404 && typeof j?.detail?.error === "string" && /^unknown endpoint\b/i.test(j.detail.error)) return { id, kind: "gone" };
-    return { id, kind: "failed", why: `HTTP ${r.status}` };
+    return { id, kind: "failed", why: seen.renamed ? renamedText(id, seen.renamed) : why };
   });
   let gone = outcomes.filter((o) => o.kind === "gone").map((o) => o.id);
   // a wave of «unknown endpoint» is an outage or a catalog reset, never a mass removal
@@ -374,14 +377,16 @@ export async function fundedRowDrift(entries: Record<string, { endpoint?: Record
     const id = String(entry?.endpoint?.id ?? key);
     if (!entry?.endpoint) continue;
     before.set(id, contractFromSnapshot(entry.endpoint));
-    const r = await fetchText(URLS.tregEndpoint(id));
-    if (!r.ok) { failed.push({ id, why: r.error }); continue; }
-    const j = parseJson(r.text);
-    if (r.status === 200) {
-      const c = j && typeof j === "object" ? contractFromLive(j) : null;
-      if (!c || c.id !== id) { failed.push({ id, why: "answer unreadable" }); continue; }
-      after.set(id, c);
-    } else if (!(r.status === 404 && typeof j?.detail?.error === "string" && /^unknown endpoint\b/i.test(j.detail.error))) failed.push({ id, why: `HTTP ${r.status}` });
+    let why = "answer unreadable";
+    const seen = await resolveTool({ ...entry.endpoint, id }, async (name) => {
+      const r = await fetchText(URLS.tregEndpoint(name));
+      if (name === id) why = !r.ok ? r.error : r.status === 200 ? "answer unreadable" : `HTTP ${r.status}`;
+      return r;
+    }, publishedNames.names);
+    if (seen.kind === "live") {
+      const c = contractFromLive({ endpoint: seen.endpoint });
+      if (c) after.set(id, c); else failed.push({ id, why: "answer unreadable" });
+    } else if (seen.kind === "unverified") failed.push({ id, why: seen.renamed ? renamedText(id, seen.renamed) : why });
   }
   // a row TREG answered «unknown endpoint» for is removed; a row whose read failed is unverified (never removed)
   const unverified = new Set(failed.map((f) => f.id));
