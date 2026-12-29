@@ -86,6 +86,62 @@ function provenClass(e: ContactColumn, rows: ReadonlyArray<Record<string, unknow
   return null;
 }
 
+export type ContactKind = "phone" | "email";
+
+/** An e-mail address inside a value; a link is never one («…/@30.1,31.1»). */
+const ADDRESS = /[^\s@/:]+@[^\s@/:]+\.\p{L}{2,}/u;
+const ADDRESS_ALL = new RegExp(ADDRESS.source, "gu");
+/** A formatted number inside a value, in any script's digits. */
+const NUMBER = /[+(]?\p{Nd}[\p{Nd}\s().-]*/gu;
+const textOf = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+const isLink = (t: string): boolean => t.includes("://");
+/** A number beside anything else in the text counts; a date, a decimal or one long id does not. Two numbers in one text can read as one long formatted number. */
+const looksLikePhone = (t: string): boolean =>
+  !/^-?\d+\.\d+$/.test(t)
+  && (t.replace(/\d{4}-\d{2}-\d{2}(T[\d:.+Z-]*)?/g, " ").match(NUMBER) ?? []).some((n) => { const digits = n.replace(/\P{Nd}/gu, "").length; return digits >= 7 && (digits <= 15 || digits < n.trim().length); });
+/** Every scalar inside a mapped cell, through arrays and objects. */
+const leavesOf = (value: unknown): unknown[] => (value !== null && typeof value === "object" ? Object.values(value).flatMap(leavesOf) : [value]);
+
+/** What the mapped columns PROVE they carry: the source's own field, a value that is one e-mail address, or an address inside a contact field's own value (one field can hold both kinds). Only this may correct a title without a line. */
+export function deliveredContactKindsOf(columns: ReadonlyArray<ContactColumn>, rows: ReadonlyArray<Record<string, unknown>>): Set<ContactKind> {
+  const out = new Set<ContactKind>();
+  for (const e of columns) {
+    const cls = provenClass(e, rows);
+    if (cls) out.add(cls);
+    if (rows.some((row) => scalarsOf(row[e.key]).map(textOf).some((t) => !isLink(t) && (cls ? ADDRESS.test(t) : ADDRESS.exec(t)?.[0] === t)))) out.add("email");
+  }
+  return out;
+}
+
+/** What the mapped columns MAY carry, proven or not: the card never says one of these is missing. Every value of every column is read, a proven one too: its other rows can hold the other kind. */
+export function possibleContactKindsOf(columns: ReadonlyArray<ContactColumn>, rows: ReadonlyArray<Record<string, unknown>>): Set<ContactKind> {
+  const out = deliveredContactKindsOf(columns, rows);
+  for (const e of columns) {
+    if (e.key === "id" || e.key === "parent_id") continue;
+    for (const value of rows.flatMap((row) => leavesOf(row[e.key]))) {
+      const t = textOf(value).replace(/\S*:\/\/\S*/g, " ").trim();
+      if (!t) continue;
+      if (ADDRESS.test(t)) out.add("email");
+      const cls = classOfField(fieldPathOf(e.path.join(".")), value);
+      if ((cls === null || cls === "email") && looksLikePhone(t.replace(ADDRESS_ALL, " "))) out.add("phone");
+    }
+  }
+  return out;
+}
+
+/**
+ * The contact kind the customer asked for and this stage's file certainly does not carry. The evidence is the model's own: the class it says is missing, a claim on a column whose field proves the other class, or a claimed path that reads nothing under a title the customer asked for.
+ * The code checks it: the other class is proven, and no mapped column may carry the kind.
+ */
+export function missingContactKindOf(columns: ReadonlyArray<ContactColumn>, rows: ReadonlyArray<Record<string, unknown>>, said: ContactKind | undefined, unread: ReadonlyArray<{ kind: ContactKind; title_ar: string }>, fieldsWanted: readonly string[]): ContactKind | null {
+  const proven = columns.map((e) => ({ e, real: provenClass(e, rows) })).filter((x) => x.real !== null);
+  const possible = possibleContactKindsOf(columns, rows);
+  const absent = (kind: ContactKind): boolean => !possible.has(kind) && proven.some((x) => x.real !== kind);
+  if (said && absent(said)) return said;
+  const claimed = (["email", "phone"] as const).find((kind) => absent(kind) && proven.some(({ e }) => contactClaimsOf(e).has(kind) && !kindNamedByPath(e.path.join("."), kind)));
+  return claimed ?? unread.find((u) => absent(u.kind) && fieldsWanted.some((w) => normPhrase(w) !== "" && normPhrase(w) === normPhrase(u.title_ar)))?.kind ?? null;
+}
+
 function contactClaimsOf(e: ContactColumn): Set<string> {
   return new Set([e.kind ?? "", ...(e.alsoAsked ?? [])]
     .map((kind) => kind.trim().toLowerCase())
@@ -94,8 +150,9 @@ function contactClaimsOf(e: ContactColumn): Set<string> {
 
 /** The title of every extra column of the stage, and whether the stage owes the customer an honest line.
  *  `sampleRows` are the MAPPED rows (runMap, planner.ts:2243): their keys are the COLUMN keys (x_phone), so the value of a column is read with r[e.key] — the same way placeColumns.ts:15 reads it.
+ *  A claimed kind that another column of the stage provably delivers (`delivered`) only corrects the title: nothing is missing, so no line is owed.
  *  The classification scans the rows until a contact class is found: the first row's value can be empty, N/A or a member of an array. */
-export function contactColumnsDecision(extra: ReadonlyArray<ContactColumn>, sampleRows: ReadonlyArray<Record<string, unknown>>): ContactDecision {
+export function contactColumnsDecision(extra: ReadonlyArray<ContactColumn>, sampleRows: ReadonlyArray<Record<string, unknown>>, delivered: ReadonlySet<string> = new Set()): ContactDecision {
   const columns: Array<{ key: string; title_ar: string }> = [];
   let unmet = false;
   let given_ar = "";
@@ -108,9 +165,10 @@ export function contactColumnsDecision(extra: ReadonlyArray<ContactColumn>, samp
       continue;
     }
     const label = FIELD_LABEL_AR[real];
+    columns.push({ key: e.key, title_ar: label });
+    if ([...claims].every((kind) => kind === real || delivered.has(kind) || kindNamedByPath(path, kind))) continue;
     if (!unmet) given_ar = label;
     unmet = true;
-    columns.push({ key: e.key, title_ar: label });
   }
   return { columns, unmet, given_ar };
 }
@@ -166,10 +224,53 @@ export const unmetContactLineAr = (given_ar: string, asked_ar?: string, given_ph
   return usable ? `ملفك فيه ${given} من بيانات المصدر؛ ما نقدرش نضمن ${asked}.` : contactKindUnmetAr(given_ar);
 };
 
-/** Publish a framed disclosure only when the affirmative copy matches the proven class's fixed rendering. */
-export function contactNoteForCard(label: string, asked?: string, given?: string): string {
+/** What the stage's file is known to carry, for the one line of the card. */
+export interface ContactNoteEvidence {
+  /** The contact kind certainly missing from the stage (missingContactKindOf): the line names it by the code's own label. */
+  missing?: ContactKind | null;
+  /** The model said the customer asked for a class the file may carry: its phrase is not evidence of anything missing. */
+  contradicted?: boolean;
+  /** The titles the file lists: the card never says one of them is missing. */
+  titles?: readonly string[];
+}
+
+/** Publish a framed disclosure only when the affirmative copy matches the proven class's fixed rendering. A kind that is certainly missing is named by its own label; two free phrases alone never prove one (a synonym of the delivered kind reads as different). */
+export function contactNoteForCard(label: string, asked?: string, given?: string, evidence: ContactNoteEvidence = {}): string {
   const copy = label === FIELD_LABEL_AR.phone ? PHONE_COPY_AR : label === FIELD_LABEL_AR.email ? EMAIL_COPY_AR : null;
-  return copy && given?.trim() === copy ? unmetContactLineAr(label, asked, copy) : contactKindUnmetAr(label);
+  if (!copy) return contactKindUnmetAr(label);
+  const listed = [label, ...(evidence.titles ?? [])].some((t) => normPhrase(t) === normPhrase(asked ?? ""));
+  const line = given?.trim() === copy && !listed && !evidence.contradicted ? unmetContactLineAr(label, asked, copy) : contactKindUnmetAr(label);
+  return evidence.missing && line === contactKindUnmetAr(label) ? unmetContactLineAr(label, FIELD_LABEL_AR[evidence.missing], copy) : line;
+}
+
+const GENERIC_ASK_AR = "النوع اللي طلبته بالظبط";
+
+/** The two rendered forms of the phone label start with a singular and a plural word: «رقم س» and «أرقام س» are one ask. */
+const askKey = (ask: string): string => {
+  const tokens = tokensOf(ask);
+  const leads = [tokensOf(FIELD_LABEL_AR.phone)[0], tokensOf(PHONE_COPY_AR)[0]];
+  return tokens.length > 1 && leads.includes(tokens[0]) ? ["#", ...tokens.slice(1)].join(" ") : tokens.join(" ");
+};
+
+/**
+ * The plan's contact lines, ONE per given class: a second near-identical line would be lost on the page, so one line names every ask.
+ * As before A7d, a customer's phrase replaces the generic ask (the same stage kind, told better). A kind named by the code's own label does not: the generic ask is another stage's and stays beside it.
+ */
+export function addContactLine(notes: string[], told: Map<string, { at: number; asks: string[] }>, line: string, label: string): void {
+  const head = `ملفك فيه ${label === FIELD_LABEL_AR.phone ? PHONE_COPY_AR : label} من بيانات المصدر؛ ما نقدرش نضمن `;
+  const ask = line === contactKindUnmetAr(label) ? GENERIC_ASK_AR : line.startsWith(head) && line.endsWith(".") ? line.slice(head.length, -1) : null;
+  if (ask === null) { if (!notes.includes(line)) notes.push(line); return; }
+  const entry = told.get(label);
+  if (!entry) { told.set(label, { at: notes.length, asks: [ask] }); notes.push(line); return; }
+  const ownLabel = (a: string): boolean => a === FIELD_LABEL_AR.phone || a === FIELD_LABEL_AR.email;
+  const isPhrase = (a: string): boolean => a !== GENERIC_ASK_AR && !ownLabel(a);
+  if (entry.asks.some((a) => askKey(a) === askKey(ask)) || (ask === GENERIC_ASK_AR && entry.asks.some(isPhrase))) return;
+  const asks = [...entry.asks.filter((a) => !(isPhrase(ask) && a === GENERIC_ASK_AR)), ask];
+  asks.sort((a, b) => Number(a === GENERIC_ASK_AR) - Number(b === GENERIC_ASK_AR));
+  const merged = `${head}${asks.join(" ولا ")}.`;
+  if (merged.length > 240) { notes.push(line); return; }
+  entry.asks = asks;
+  notes[entry.at] = merged;
 }
 
 /** Different phrases can identify a missing subtype on a proven ordinary contact column. */

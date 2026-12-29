@@ -464,7 +464,7 @@ describe("A2d producers", () => {
       const own = o.properties && typeof o.properties === "object" ? Object.keys(o.properties as object).length : 0;
       return own + Object.values(o).reduce<number>((t, v) => t + countProps(v), 0);
     };
-    expect(countProps(FIELD_MAP_SCHEMA)).toBe(30);
+    expect(countProps(FIELD_MAP_SCHEMA)).toBe(31);
   });
 
   it("S2 the e-mail sentence stays and a 3-arg prompt is unchanged", () => {
