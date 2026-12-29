@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -12,6 +13,7 @@ import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { sealCardParity } from "../src/lib/agentMission/cardParity";
 import { applyPlanEdits } from "../src/lib/agentMission/planEdit";
 import { buildMissionFiles } from "../agent/src/workbook";
+import { PHONE_MAY_BE_INCOMPLETE_AR } from "../src/lib/phoneDisplay";
 import UnservedResultNote from "../src/components/mission/UnservedResultNote";
 
 const EMAIL_LINE = "ملفك فيه أرقام تليفون من بيانات المصدر؛ ما نقدرش نضمن الإيميل.";
@@ -192,4 +194,34 @@ describe("A7e F2: contact limitations on finished results", () => {
     expect(result.plan.notes_ar).toContain(note);
     expect(viewOf(publicPlanOf(result.plan)).unservedResultAr).toEqual([EMAIL_RESULT]);
   });
+});
+
+it("F3: a sealed mapped listing shows the phone note in XLSX without changing the priced plan", async () => {
+  const short = "+20 02 1234567";
+  const original = await mappedListingPlan(short);
+  const stripPhoneMark = (plan: PricedPlan): PricedPlan => ({
+    ...plan,
+    stages: plan.stages.map((stage) => ({
+      ...stage,
+      columns: stage.columns.map(({ display_phone: _mark, ...column }) => column),
+    })),
+  });
+  const edits = { stages: [{ key: "places", columns: original.stages[0].columns.map(({ key }) => key) }] };
+  const marked = applyPlanEdits(original, edits);
+  const control = applyPlanEdits(stripPhoneMark(original), edits);
+  if (!marked.ok) throw new Error(marked.errorAr);
+  if (!control.ok) throw new Error(control.errorAr);
+  const plan = sealCardParity(marked.plan).plan;
+  const withoutMark = sealCardParity(control.plan).plan;
+  expect(stripPhoneMark(plan)).toEqual(withoutMark);
+  const [stage] = plan.stages;
+  expect(stage.columns.find((column) => column.key === "x_phone")?.kind).toBeUndefined();
+  expect(publicPlanOf(plan).stages[0].columns.find((column) => column.key === "x_phone")).not.toHaveProperty("display_phone");
+  const { xlsx } = await buildMissionFiles(plan, { places: stage.sample_rows as Record<string, unknown>[] });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(xlsx as never);
+  const row = workbook.worksheets[0].getRow(2);
+  const phone = Array.from({ length: row.cellCount }, (_, i) => row.getCell(i + 1)).find((cell) => cell.text === short);
+  expect(phone?.text).toBe(short);
+  expect(phone?.note).toBe(PHONE_MAY_BE_INCOMPLETE_AR);
 });

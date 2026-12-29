@@ -57,6 +57,8 @@ export interface PlanColumn {
   title_ar: string;
   /** Set on a column that holds a work e-mail or a phone: its values are verified by code before a row is saved; an unverified value is left empty. */
   kind?: ContactKind;
+  /** The mapped source proves a phone field. Used for workbook notes only. */
+  display_phone?: true;
   /** Set by code on the status column that sits next to a contact column: «موثّق» / «غير موثّق» for the value of the column it names (contactFinders.ts). */
   status_of?: string;
   /** Set by code on the column that says whose phone number the column it names holds: «شخصي» / «رقم الشركة» (contactFinders.ts). */
@@ -1824,10 +1826,11 @@ function approxSampleCellAr(row: Record<string, unknown>, key: string): string |
 
 /** Engine flags stay off the customer card. An unflagged column is the same object. */
 function publicColumn(c: PlanColumn): PlanColumn {
-  if (c.required === undefined && c.parent_field === undefined) return c;
+  if (c.required === undefined && c.parent_field === undefined && c.display_phone === undefined) return c;
   const copy = { ...c };
   delete copy.required;
   delete copy.parent_field;
+  delete copy.display_phone;
   return copy;
 }
 

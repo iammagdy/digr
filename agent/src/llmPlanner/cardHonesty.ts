@@ -78,7 +78,7 @@ export const kindNamedByPath = (path: string, kind: string): boolean => {
 export interface ContactColumn { key: string; title_ar: string; kind?: string; alsoAsked?: readonly string[]; path: string[] }
 export interface ContactDecision { columns: Array<{ key: string; title_ar: string }>; unmet: boolean; given_ar: string; /** a wrong claim was corrected and no line was owed for it */ corrected?: true }
 
-function provenClass(e: ContactColumn, rows: ReadonlyArray<Record<string, unknown>>): "phone" | "email" | null {
+export function provenClass(e: ContactColumn, rows: ReadonlyArray<Record<string, unknown>>): "phone" | "email" | null {
   const path = e.path.join(".");
   for (const row of rows) {
     const cls = contactClassOf(path, row[e.key]);

@@ -249,7 +249,7 @@ export function layoutOf(plan: PricedPlan, rowsByStage: Record<string, Row[]>, r
       for (const kind of askedKinds) retainedContacts.add(kind);
       const ownText = textGetter(stage, c.key);
       const counterWords = availability;
-      columns.push({ title: c.title_ar, get: special ? (r) => special(r) : ownText ? (r) => ownText(r) : counterWords ? (r) => (isBlankCell(r[c.key]) ? COUNTER_UNAVAILABLE_AR : r[c.key]) : projected, kind: "own", contact: c.kind !== undefined, ...(c.kind === "phone" ? { phone: true as const } : {}), link: values.some((v) => isUrl(v)), key: c.key, ...(availability ? { availability: true } : {}) });
+      columns.push({ title: c.title_ar, get: special ? (r) => special(r) : ownText ? (r) => ownText(r) : counterWords ? (r) => (isBlankCell(r[c.key]) ? COUNTER_UNAVAILABLE_AR : r[c.key]) : projected, kind: "own", contact: c.kind !== undefined, ...(c.kind === "phone" || c.display_phone ? { phone: true as const } : {}), link: values.some((v) => isUrl(v)), key: c.key, ...(availability ? { availability: true } : {}) });
       // EVERY APPROXIMATE DATE SAYS SO IN THE FILE (round 14): a date column that holds any date computed from a relative time gets a column beside it, «دقة التاريخ»: «تقريبي» for a computed day, «دقيق» for a real moment, empty when there is no date. The date cell itself stays a date (sortable, filterable);
       // the word «تقريبًا» in its number format stays too, but a reader of values never saw it
       // DT-20261209-grid-headers-2: «دقة التاريخ» exists only when some row holds a computed date, so on a LIVE sheet it appeared with the first such row: a running sheet is laid out without it, the finished sheet and the file as before

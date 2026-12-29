@@ -2,7 +2,7 @@ import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
 import { FIELD_LABEL_AR } from "../../../src/lib/agentMission/fields";
-import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, contactResultAskOf, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, subtypeUnmet, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
+import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, contactResultAskOf, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, provenClass, subtypeUnmet, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import type { ContactColumn, ContactKind } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
@@ -2336,7 +2336,11 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     }
     const titledColumns: PlanColumn[] = builtColumns.map((c) => {
       const t = contact.columns.find((x) => x.key === c.key);
-      return t && t.title_ar !== c.title_ar ? { ...c, title_ar: t.title_ar } : c;
+      const title = t?.title_ar ?? c.title_ar;
+      const source = mappedColumns.find((mapped) => mapped.key === c.key);
+      const displayPhone = c.kind !== "phone" && source !== undefined && provenClass(source, sampleRows) === "phone";
+      if (title === c.title_ar && !displayPhone) return c;
+      return { ...c, title_ar: title, ...(displayPhone ? { display_phone: true as const } : {}) };
     });
     const contactEvidence = {
       missing: missingKind && contact.given_ar !== FIELD_LABEL_AR[missingKind] ? missingKind : null,
