@@ -48,7 +48,7 @@ export function droppedStepsOf(original: ReadonlyArray<BuiltLike>, bound: Readon
  * The source's own path and its values say what the column really is (classOfField); the model's `kind` says what kind of value the customer asked for.
  * When the source's own field does NOT name that kind, the column is titled by what the source really gives and the stage owes the card ONE honest line. When the source's own field DOES name that kind, the column keeps the model's title and the card says nothing.
  * The classification looks THROUGH the array indexes and the members of an array cell and scans every mapped row, because a real source gives an indexed path (phones.0), an array of phones, or a first row whose value is empty: reading only the last path component and only the first row would call all of them "unknown" and drop the warning (the CR's P0, proved in scratch).
- * No word, no brand, no platform and no tool is read here: the only comparison is between the source's own field path and the one word the model gave.
+ * The source path and mapped values prove the contact class. The mapper's kind claims are checked against that evidence.
  */
 
 /** The field's own name: the array indexes are not part of it (the path "phones.0" names the field "phones"). */
@@ -74,8 +74,23 @@ export const kindNamedByPath = (path: string, kind: string): boolean => {
   return path.toLowerCase().replace(/[^a-z0-9]/g, "").includes(k);
 };
 
-export interface ContactColumn { key: string; title_ar: string; kind?: string; path: string[] }
+export interface ContactColumn { key: string; title_ar: string; kind?: string; alsoAsked?: readonly string[]; path: string[] }
 export interface ContactDecision { columns: Array<{ key: string; title_ar: string }>; unmet: boolean; given_ar: string }
+
+function provenClass(e: ContactColumn, rows: ReadonlyArray<Record<string, unknown>>): "phone" | "email" | null {
+  const path = e.path.join(".");
+  for (const row of rows) {
+    const cls = contactClassOf(path, row[e.key]);
+    if (cls) return cls;
+  }
+  return null;
+}
+
+function contactClaimsOf(e: ContactColumn): Set<string> {
+  return new Set([e.kind ?? "", ...(e.alsoAsked ?? [])]
+    .map((kind) => kind.trim().toLowerCase())
+    .filter(Boolean));
+}
 
 /** The title of every extra column of the stage, and whether the stage owes the customer an honest line.
  *  `sampleRows` are the MAPPED rows (runMap, planner.ts:2243): their keys are the COLUMN keys (x_phone), so the value of a column is read with r[e.key] — the same way placeColumns.ts:15 reads it.
@@ -85,20 +100,17 @@ export function contactColumnsDecision(extra: ReadonlyArray<ContactColumn>, samp
   let unmet = false;
   let given_ar = "";
   for (const e of extra) {
-    const kind = (e.kind ?? "").trim();
-    let real: "phone" | "email" | null = null;
-    if (kind) {
-      for (const r of sampleRows) {
-        const v = r[e.key];
-        if (v === null || v === undefined) continue;
-        real = contactClassOf(e.path.join("."), v);
-        if (real) break;
-      }
+    const claims = contactClaimsOf(e);
+    const real = claims.size ? provenClass(e, sampleRows) : null;
+    const path = e.path.join(".");
+    if (!real || [...claims].every((kind) => kind === real || kindNamedByPath(path, kind))) {
+      columns.push({ key: e.key, title_ar: e.title_ar });
+      continue;
     }
-    if (!real || !kind || kindNamedByPath(e.path.join("."), kind)) { columns.push({ key: e.key, title_ar: e.title_ar }); continue; }
+    const label = FIELD_LABEL_AR[real];
+    if (!unmet) given_ar = label;
     unmet = true;
-    given_ar = FIELD_LABEL_AR[real];
-    columns.push({ key: e.key, title_ar: FIELD_LABEL_AR[real] });
+    columns.push({ key: e.key, title_ar: label });
   }
   return { columns, unmet, given_ar };
 }
@@ -115,35 +127,77 @@ const normPhrase = (s: string): string => s.replace(/[\s\p{P}]+/gu, "").toLowerC
 /** The words of a phrase, without their punctuation. */
 const tokensOf = (s: string): string[] => s.split(/\s+/).map((t) => t.replace(/[\p{P}]+/gu, "").toLowerCase()).filter((t) => t !== "");
 
-/**
- * TRUE when the GIVEN phrase says the same kind as the ASKED one: the source would then be promised to give what it does not give.
- * The check is on the two phrases only, never on a list of words: one contains the other (the asked kind inside the given one, or the other way round), they carry the same words in any order, or they end with the same word (the singular and the plural of one kind).
- * A wording that cannot be shown to be about another kind is NOT used: the code's own generic line (the class the source's own data proves) is used instead.
- */
-export const phrasesClaimSameKind = (given: string, asked: string): boolean => {
-  const g = normPhrase(given);
-  const a = normPhrase(asked);
-  if (!g || !a) return false;
-  if (g.includes(a) || a.includes(g)) return true;
-  const gt = tokensOf(given);
-  const at = tokensOf(asked);
-  if (gt.length === at.length && gt.length > 0 && gt.every((t) => at.includes(t))) return true;
-  return gt.length > 0 && at.length > 0 && gt[gt.length - 1] === at[at.length - 1];
+const PHONE_COPY_AR = "أرقام تليفون";
+const EMAIL_COPY_AR = FIELD_LABEL_AR.email;
+const PHONE_SINGULAR_AR = [FIELD_LABEL_AR.phone.split(" ")[0], ...PHONE_COPY_AR.split(" ").slice(1)].join(" ");
+
+const displayTokens = (phrase: string): string[] => {
+  const tokens = tokensOf(phrase);
+  return tokens.join(" ") === PHONE_SINGULAR_AR ? tokensOf(PHONE_COPY_AR) : tokens;
 };
 
-/** The ONE honest line the card shows before approval: what the source's own data really gives, and that the kind the customer asked for is not promised.
- *  The model's two phrases are used only when they are usable: both present, each at most MAX_PHRASE_CHARS (a longer one is rejected, never cut), and the given phrase must NOT say the same kind as the asked one (that would be an affirmative guarantee, not an honesty). Otherwise the generic line is used: it names the class the source's own data PROVES, never the kind that was asked for. */
+/** Silence requires equivalent complete phrases, including the two rendered forms of the phone label. */
+export const phrasesClaimSameKind = (given: string, asked: string): boolean => {
+  const givenTokens = displayTokens(given).sort();
+  const askedTokens = displayTokens(asked).sort();
+  return givenTokens.length > 0
+    && givenTokens.length === askedTokens.length
+    && givenTokens.every((token, index) => token === askedTokens[index]);
+};
+
+const shareNonLeadingToken = (a: string[], b: string[]): boolean =>
+  a.slice(1).some((token) => b.slice(1).includes(token));
+
+/** Overlap can rule out wording even when it cannot prove two phrases equivalent. */
+function unsafeContactCopy(given: string, asked: string): boolean {
+  const g = normPhrase(given);
+  const a = normPhrase(asked);
+  if (!g || !a || g.includes(a) || a.includes(g) || phrasesClaimSameKind(given, asked)) return true;
+  const givenTokens = tokensOf(given);
+  const askedTokens = tokensOf(asked);
+  return givenTokens.at(-1) === askedTokens.at(-1) || shareNonLeadingToken(givenTokens, askedTokens);
+}
+
+/** Frame a disclosure when both phrases are usable. Reject a long or ambiguous phrase in full. */
 export const unmetContactLineAr = (given_ar: string, asked_ar?: string, given_phrase?: string): string => {
   const asked = (asked_ar ?? "").trim();
   const given = (given_phrase ?? "").trim();
-  const usable = asked.length > 0 && given.length > 0 && asked.length <= MAX_PHRASE_CHARS && given.length <= MAX_PHRASE_CHARS && !phrasesClaimSameKind(given, asked);
+  const usable = asked.length > 0 && given.length > 0 && asked.length <= MAX_PHRASE_CHARS && given.length <= MAX_PHRASE_CHARS && !unsafeContactCopy(given, asked);
   return usable ? `ملفك فيه ${given} من بيانات المصدر؛ ما نقدرش نضمن ${asked}.` : contactKindUnmetAr(given_ar);
+};
+
+/** Publish a framed disclosure only when the affirmative copy matches the proven class's fixed rendering. */
+export function contactNoteForCard(label: string, asked?: string, given?: string): string {
+  const copy = label === FIELD_LABEL_AR.phone ? PHONE_COPY_AR : label === FIELD_LABEL_AR.email ? EMAIL_COPY_AR : null;
+  return copy && given?.trim() === copy ? unmetContactLineAr(label, asked, copy) : contactKindUnmetAr(label);
 }
 
-/** A7: the two phrases name different kinds and a column's own data proves a contact class: the stage owes the honest line too. */
-export function phrasesUnmetDecision(extra: ReadonlyArray<ContactColumn>, sampleRows: ReadonlyArray<Record<string, unknown>>, asked?: string, given?: string): { unmet: boolean; given_ar: string } {
-  const a = (asked ?? "").trim(); const g = (given ?? "").trim();
+/** Different phrases can identify a missing subtype on a proven ordinary contact column. */
+export function phrasesUnmetDecision(extra: ReadonlyArray<ContactColumn>, sampleRows: ReadonlyArray<Record<string, unknown>>, asked?: string, given?: string): { unmet: boolean; given_ar: string; key?: string } {
+  const a = (asked ?? "").trim();
+  const g = (given ?? "").trim();
   if (!a || !g || phrasesClaimSameKind(g, a)) return { unmet: false, given_ar: "" };
-  for (const e of extra) for (const r of sampleRows) { const v = r[e.key]; if (v === null || v === undefined) continue; const c = contactClassOf(e.path.join("."), v); if (c) return { unmet: true, given_ar: FIELD_LABEL_AR[c] }; }
-  return { unmet: false, given_ar: "" };
-};
+
+  let candidates = extra.flatMap((column) => {
+    const cls = provenClass(column, sampleRows);
+    if (!cls) return [];
+    const path = column.path.join(".");
+    const provenSubtype = [...contactClaimsOf(column)].some((kind) => kind !== cls && kindNamedByPath(path, kind));
+    return provenSubtype ? [] : [{ column, cls }];
+  });
+
+  const resultFor = ({ column, cls }: (typeof candidates)[number]) =>
+    ({ unmet: true, given_ar: FIELD_LABEL_AR[cls], key: column.key });
+
+  if (a.length <= MAX_PHRASE_CHARS && g.length <= MAX_PHRASE_CHARS) {
+    const copyClass = g === PHONE_COPY_AR || g === FIELD_LABEL_AR.phone ? "phone" : g === EMAIL_COPY_AR ? "email" : null;
+    if (copyClass) candidates = candidates.filter(({ cls }) => cls === copyClass);
+    const exactTitles = candidates.filter(({ column }) => normPhrase(column.title_ar) === normPhrase(a));
+    if (exactTitles.length === 1) return resultFor(exactTitles[0]);
+    const askedTokens = tokensOf(a);
+    const matchingTitles = candidates.filter(({ column }) => shareNonLeadingToken(tokensOf(column.title_ar), askedTokens));
+    if (matchingTitles.length === 1) return resultFor(matchingTitles[0]);
+  }
+
+  return candidates[0] ? resultFor(candidates[0]) : { unmet: false, given_ar: "" };
+}
