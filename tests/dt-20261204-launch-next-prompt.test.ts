@@ -16,6 +16,7 @@ const lineOf = (head: string) => prompt.split("\n").find((l) => l.startsWith(hea
 const trustLine = lineOf("- trust_question:");
 const otherLine = lineOf("- other:");
 const dataLine = lineOf("- data_request:");
+const accountLine = lineOf("- account_question:");
 
 describe("item 1: what the model is told", () => {
   it("N1 the trust_question definition no longer sends a private-message ask to other and no longer refuses it with a money reassurance", () => {
@@ -35,6 +36,17 @@ describe("item 1: what the model is told", () => {
     expect(otherLine).toContain("وreply إلزامي مع other");
     expect(otherLine).toContain("ردّ قصير صادق بكلماتك على ما كتبه العميل");
     expect(prompt).toContain("وreply إلزامي مع other");
+  });
+  // CHANGED (A6c, D-0933): a request to fetch data or content about a person, a number, an account or an organisation is data_request even when the customer calls it private.
+  it("N2c the data_request definition says a fetch of data about a person, number, account or organisation is data_request, even when the customer calls it private, and never a privacy refusal", () => {
+    expect(dataLine).toContain("حتى لو وصفه العميل بأنه خاص");
+    expect(dataLine).toContain("ولا تذكر الخصوصية");
+    expect(dataLine).toContain("النظام يبحث في الكتالوج ويقول للعميل بصدق ما المتاح");
+  });
+  // CHANGED (A6c, D-0933): reading the messages, mail or content of a person or an account outside Diger is data_request, not account_question and not trust_question.
+  it("N2d the account_question definition says reading the messages or content of a person or an account outside Diger is data_request, not account_question and not trust_question", () => {
+    expect(accountLine).toContain("خارج ديجر هو data_request");
+    expect(accountLine).toContain("ليس account_question ولا trust_question");
   });
   it("N3 counter: the trust definition still carries its own example and the general-topic exception, and data_request still covers company contact data", () => {
     expect(trustLine).toContain("الموقع ده نصب ولا حقيقي وفلوسي مضمونة؟");
