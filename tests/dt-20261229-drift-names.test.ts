@@ -25,10 +25,10 @@ const unknown = { ok: true as const, status: 404, text: '{"detail":{"error":"unk
 
 type Answers = Record<string, { ok: true; status: number; text: string }>;
 
-async function run(tools: Tool[], answers: Answers, options: { apply?: boolean; declared?: Record<string, string> } = {}) {
+async function run(tools: Tool[], answers: Answers, options: { apply?: boolean; declared?: Record<string, string>; entries?: Tool[] } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "drift-names-"));
   try {
-    const priceFile = JSON.stringify({ revision: 1, entries: [] });
+    const priceFile = JSON.stringify({ revision: 1, entries: options.entries ?? [] });
     writeFileSync(path.join(dir, "treg_catalog_sellable.json"), JSON.stringify({ endpoints: [...real, ...tools] }));
     writeFileSync(path.join(dir, "treg_write_actions.json"), "[]");
     writeFileSync(path.join(dir, "price_sync.json"), priceFile);
@@ -68,6 +68,18 @@ describe("a published name of the same tool counts as its answer", () => {
     expect(r.data.price_rises).toEqual([{ id: "vendor.x.search", before: 0.001, observed: 0.0011 }]);
     expect(r.text).toContain("## Dearer than our stored price (report only)\n\n- vendor.x.search: 0.001 → 0.0011 (held/published_name).");
     expect(r.unchanged).toBe(true);
+  });
+
+  it.each([
+    ["changed before", { now: { unit: "call", usd: 0.0012 } }],
+    ["withdrawn before", { withdrawn: true }],
+  ])("MUST: a tool %s is not written from a published name either", async (_case, state) => {
+    const entries = [{ id: marked.id, was: { unit: "call", usd: 0.001 }, since: "2026-12-01", ...state }];
+    const under = (name: string) => run([marked], { [marked.id]: found(theirs(marked, name, 1.1)) }, { apply: true, entries });
+    const published = await under("vendor.search");
+    expect(published.decision(marked.id)).toBe("held/published_name");
+    expect(published.unchanged).toBe(true);
+    expect((await under(marked.id)).unchanged).toBe(false);
   });
 
   it("MUST: `.x.` id 60% dearer is a cost_rise drift row under OUR id", async () => {
@@ -143,6 +155,15 @@ describe("controls: outages, units and coverage", () => {
     const tools = [marked, ...Array.from({ length: 6 }, (_, i) => tool(`vendor.t${i}`))];
     const r = await run(tools, Object.fromEntries(tools.slice(1).map((t) => [t.id, found(theirs(t, t.id))])));
     expect(r.decision("vendor.x.search")).toBe("gone/withdrawn");
+  });
+
+  it("MUST: unknown under our id and unread under the published name is unread, never gone", async () => {
+    const tools = [marked, ...Array.from({ length: 6 }, (_, i) => tool(`vendor.t${i}`))];
+    const answers = Object.fromEntries(tools.slice(1).map((t) => [t.id, found(theirs(t, t.id))]));
+    const r = await run(tools, { ...answers, "vendor.search": { ok: true, status: 503, text: "{}" } }, { apply: true });
+    expect(r.decision("vendor.x.search")).toBe("unverified/unverified");
+    expect(r.data.coverage.gone).toBe(0);
+    expect(r.unchanged).toBe(true);
   });
 
   it("a 503 is unread: no second name is tried", async () => {
