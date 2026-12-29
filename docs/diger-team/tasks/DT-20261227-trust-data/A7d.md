@@ -8,10 +8,11 @@ A customer asks for e-mails and the source only carries phone numbers. The plan 
 ## What changes
 - The model that maps the source's fields also names the contact class that is missing (`unmet_contact`: none, phone or email). It is a claim, never shown as is.
 - The code checks the claim against every mapped column (`missingContactKindOf`): the other class must be proven, and no column may carry the missing one. Two more claims of the model count the same way: a phone/e-mail claim on a column whose field proves the other class, and a claimed path that reads nothing under a title the customer asked for (`unreadContactClaims`, never a column).
-- «May carry» is read generously (`possibleContactKindsOf`): an address inside a text, a number in any script's digits. Every value of every mapped column is read, because one source field can hold phones and e-mails together. When in doubt the card does not name a missing kind.
+- «May carry» is read generously (`possibleContactKindsOf`): an address inside a text, a number in any script's digits. Every value of every mapped column is read, because one source field can hold phones and e-mails together. Values written against each other (a link, a number and an address joined by a comma, a semicolon, a bar, a slash, a bracket) are read apart, and a number counts however it is written (any dash, slash, dot or space). A date, a map coordinate, a number inside a link and one very long id are not phones. When in doubt the card does not name a missing kind.
 - A missing kind is named by the code's own label. Two free phrases never prove one.
 - A claimed kind that another column provably delivers only corrects the wrong column title; no line is owed.
 - The line never denies a title the file lists.
+- An ask narrower than phone or e-mail keeps its own specific line even when the model names the wrong broad class. Correcting one wrong title never renames another column that is already right.
 - Stages that miss two kinds share one line (`addContactLine`), because the page hides a second near-identical line.
 - No word lists, no provider or platform names.
 

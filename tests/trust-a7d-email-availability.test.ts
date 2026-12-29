@@ -72,6 +72,29 @@ describe("A7d: what the stage delivers and what is missing", () => {
     expect(possible("201000000001@example.test", "email")).toEqual(["email"]);
     expect([...honesty.possibleContactKindsOf([{ key: "id", title_ar: "المعرف", path: ["id"] }], [{ id: "123456789" }])]).toEqual([]);
   });
+  it("K2c: values written against each other are all read, whatever joins them", () => {
+    const num = "01000010001", mail = "clinic@example.test", link = "https://clinic.example";
+    for (const sep of [",", ";", "|", "،", "؛", "/", "\\", " ", "\n", " - ", "-", "_", "&", "•", "·", ":", "(", "<", "«"]) {
+      expect([sep, possible(`${num}${sep}${mail}`, "email").sort()]).toEqual([sep, ["email", "phone"]]);
+      expect([sep, possible(`${mail}${sep}${num}`, "email").sort()]).toEqual([sep, ["email", "phone"]]);
+    }
+    for (const sep of [",", ";", "|", "،", "؛", "/", " ", "\n", "-", "(", "<", '"', "•"]) {
+      expect([sep, possible(`${link}${sep}${mail}`)]).toEqual([sep, ["email"]]);
+      expect([sep, possible(`${mail}${sep}${link}`)]).toEqual([sep, ["email"]]);
+    }
+    for (const sep of [",", ";", "|", "،", "؛", " ", "\n", "(", "<", '"']) expect([sep, possible(`${link}${sep}${num}`)]).toEqual([sep, ["phone"]]);
+    expect(possible("clinic\uff20example.test")).toEqual(["email"]);
+    expect(possible(`${link};${num};${mail}`, "website").sort()).toEqual(["email", "phone"]);
+  });
+  it("K2d: a number is a phone however it is written; a date, a coordinate, a link's own number or one long id is not", () => {
+    for (const v of ["010\u20110001\u20110001", "010\u20130001\u20130001", "020/123456", "+49 30/123456", "010\u00a00001\u00a00001", "010.0001.0001", "010.00010001", "+20.1000010001", "010_0001_0001", "010•0001•0001", "(+20) (100) 0010001", "(202) 555-0101", "\u200e+20 100 001\u200e0001", "\uff10\uff11\uff10\uff10\uff10\uff10\uff11\uff10\uff10\uff10\uff11", "٠١٠/٠٠٠١/٠٠٠١", "tel:+201000010001", "ت: 01000010001 القاهرة", `29/12/2026 ${PHONE}`, `30.0444196,31.2357116 ${PHONE}`]) expect([v, possible(v)]).toEqual([v, ["phone"]]);
+    expect(possible("شارع النيل ت 01000010001", "address")).toEqual(["phone"]);
+    for (const v of ["29/12/2026", "2026/12/29", "29-12-2026 10:30", "٢٩/١٢/٢٠٢٦", "30.0444196,31.2357116", "30.0444196 31.2357116", "-30.0444196", "https://maps.example/place/@30.0444196,31.2357116,17z/data=!3d30.0444196!4d31.2357116", "https://pics.example/logo@2x.png", "https://social.example/@company.name", "123456", "12345678901234567890"]) expect([v, possible(v)]).toEqual([v, []]);
+    expect(possible(12345678, "views")).toEqual([]);
+    const start = Date.now();
+    for (const v of ["1".repeat(20000), "1.".repeat(20000), "a".repeat(20000), "a.".repeat(20000), `a@${"b.".repeat(20000)}1`]) possible(v);
+    expect(Date.now() - start).toBeLessThan(5000);
+  });
   it("K3: the model's own class counts only beside the other proven class, and never when the file may carry it", () => {
     const missing = honesty.missingContactKindOf;
     expect(missing([PHONE_COL], rows, "email", [], [])).toBe("email");
@@ -337,6 +360,29 @@ describe("A7d: the e-mail ask on a source without e-mail", () => {
         expect(run.honest).toEqual([]);
       }
     }
+  });
+  it("G10: values joined in one cell are never denied, with or without the model's class", async () => {
+    const unreadPhone = { ...PHONE_EXTRA, path: ["missingPhone"] };
+    const cases = [
+      { field: "email", value: "01000010001,clinic@example.test", extra: [unreadPhone, EMAIL_EXTRA], cls: "phone", asked: "رقم الهاتف" },
+      { field: "contact", value: "https://clinic.example;clinic@example.test", extra: [EMAIL_EXTRA, PHONE_EXTRA, { ...EMAIL_EXTRA, key: "info", title_ar: "بيانات التواصل", path: ["contact"] }], cls: "email", asked: MAIL },
+      { field: "contactNumber", value: "010\u20110001\u20110001", extra: [unreadPhone, { ...PHONE_EXTRA, key: "main", path: ["contactNumber"] }, EMAIL_EXTRA], cls: "phone", asked: "رقم الهاتف" },
+    ];
+    for (const { field, value, extra, cls, asked } of cases) for (const said of [cls, "none", undefined]) {
+      const rows = (cls === "phone" ? ROWS_EMAIL : ROWS).map((r) => { const { phone, phones: _q, ...rest } = r as Record<string, unknown>; return { ...rest, ...(cls === "email" ? { phone } : {}), [field]: value }; });
+      const run = await runPlan({ ...mapOf(extra), ...(said ? { unmet_contact: said } : {}) }, { rows, fieldsWanted: [asked] });
+      expect([value, said, run.honest]).toEqual([value, said, []]);
+    }
+  });
+  it("G11: a wrong broad class never blurs a narrower ask the source does not name", async () => {
+    const run = await runPlan({ ...mapOf([{ ...PHONE_EXTRA, kind: "whatsapp" }], "أرقام واتساب", "أرقام تليفون"), unmet_contact: "phone" }, { fieldsWanted: ["أرقام واتساب"] });
+    expect(run.honest).toEqual([WHATSAPP_LINE]);
+    const broad = await runPlan({ ...mapOf([{ ...PHONE_EXTRA, path: ["mobile"] }], "هواتف المطاعم", "أرقام تليفون"), unmet_contact: "phone" }, { rows: ROWS.map(({ phone, phones: _q, ...r }) => ({ ...r, mobile: phone })), fieldsWanted: ["هواتف المطاعم"] });
+    expect(broad.honest.join()).not.toContain("هواتف المطاعم");
+  });
+  it("G12: correcting one title never renames another column that is already right", async () => {
+    const run = await runPlan(mapOf([{ ...PHONE_EXTRA, kind: "email" }, EMAIL_EXTRA], MAIL, "أرقام تليفونات المطاعم"), { rows: ROWS_EMAIL });
+    expect(JSON.stringify(run.pub.stages[0].columns)).toContain(MAIL);
   });
   it.each([false, true])("G8: two asks that end with the same word are both told (reverse=%s)", async (reverse) => {
     const mail = { map: { ...mapOf([PHONE_EXTRA], "إيميلات المطاعم", "أرقام تليفونات المطاعم"), unmet_contact: "email" }, fieldsWanted: ["إيميلات المطاعم"] };

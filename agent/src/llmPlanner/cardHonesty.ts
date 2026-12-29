@@ -75,7 +75,7 @@ export const kindNamedByPath = (path: string, kind: string): boolean => {
 };
 
 export interface ContactColumn { key: string; title_ar: string; kind?: string; alsoAsked?: readonly string[]; path: string[] }
-export interface ContactDecision { columns: Array<{ key: string; title_ar: string }>; unmet: boolean; given_ar: string }
+export interface ContactDecision { columns: Array<{ key: string; title_ar: string }>; unmet: boolean; given_ar: string; /** a wrong claim was corrected and no line was owed for it */ corrected?: true }
 
 function provenClass(e: ContactColumn, rows: ReadonlyArray<Record<string, unknown>>): "phone" | "email" | null {
   const path = e.path.join(".");
@@ -88,17 +88,27 @@ function provenClass(e: ContactColumn, rows: ReadonlyArray<Record<string, unknow
 
 export type ContactKind = "phone" | "email";
 
-/** An e-mail address inside a value; a link is never one («…/@30.1,31.1»). */
-const ADDRESS = /[^\s@/:]+@[^\s@/:]+\.\p{L}{2,}/u;
-const ADDRESS_ALL = new RegExp(ADDRESS.source, "gu");
-/** A formatted number inside a value, in any script's digits. */
-const NUMBER = /[+(]?\p{Nd}[\p{Nd}\s().-]*/gu;
+/** An e-mail address inside a value; a link is never one («…/@30.1,31.1»). The lengths are the longest a real address can have: a long text stays fast to read. */
+const ADDRESS = /[^\s@/:]{1,64}@[^\s@/:]{1,253}\.\p{L}{2,}/u;
 const textOf = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
 const isLink = (t: string): boolean => t.includes("://");
-/** A number beside anything else in the text counts; a date, a decimal or one long id does not. Two numbers in one text can read as one long formatted number. */
+/** An address written against a link, not a picture's size suffix («logo@2x.png») or a link's own handle («/@name»). */
+const ADDRESS_IN_LINK = /[^\s@/:]{1,64}@\p{L}[^\s@/:]{0,252}\.\p{L}{2,}/u;
+/** A link ends where a list separator, a bracket or a quote starts the next value. */
+const LINK = /\p{L}{2,12}:\/\/[^\s,;|،؛()<>"'«»]*/gu;
+/** The address itself, without the value written against it; a number joined before its name is kept. */
+const ADDRESS_ONLY = /[\p{L}\p{Nd}._%+'-]{1,64}@[\p{L}\p{Nd}.-]{1,253}\.\p{L}{2,}/gu;
+const LEADING_NUMBER = /^\+?[\p{Nd}.-]{7,}(?=[._-]\p{L})/u;
+const DATE = /(?<!\p{Nd}|\p{Nd}[-/.])(?:\p{Nd}{4}([-/.])\p{Nd}{1,2}\1\p{Nd}{1,2}|\p{Nd}{1,2}([-/.])\p{Nd}{1,2}\2\p{Nd}{4})(?!\p{Nd}|[-/.]\p{Nd})(?:[T\s]\p{Nd}{1,2}:[\p{Nd}:.+Z-]*)?/gu;
+/** A map coordinate or another long decimal; «010.00010001» and «+20.1000010001» are not one. */
+const COORDINATE = /(?<![\d+(]|\d[-./]|\+\d{1,3} )(?:0|[1-9]\d?|1[0-8]\d)\.\d{4,}(?!\d|[-./]\d)/g;
+/** Digits in any script, joined by any sign people write inside a number, but not by a list separator. */
+const NUMBER = /\p{Nd}(?:[^\p{L}\p{Nd},;|،؛:]{0,4}\p{Nd})*/gu;
+/** Reads loosely on purpose: a doubt means «may be a phone», and the card stays as it is today. Two numbers in one text can read as one long formatted number; one long id does not. */
 const looksLikePhone = (t: string): boolean =>
-  !/^-?\d+\.\d+$/.test(t)
-  && (t.replace(/\d{4}-\d{2}-\d{2}(T[\d:.+Z-]*)?/g, " ").match(NUMBER) ?? []).some((n) => { const digits = n.replace(/\P{Nd}/gu, "").length; return digits >= 7 && (digits <= 15 || digits < n.trim().length); });
+  (t.replace(DATE, " ").replace(COORDINATE, " ").match(NUMBER) ?? []).some((n) => { const digits = n.replace(/\P{Nd}/gu, "").length; return digits >= 7 && (digits <= 15 || digits < n.length); });
+/** A field whose class is a moment or a count holds no phone. */
+const COUNT_CLASSES: ReadonlySet<string> = new Set(["date", "like", "reply", "comment", "share", "view", "rating", "followers", "review_count"]);
 /** Every scalar inside a mapped cell, through arrays and objects. */
 const leavesOf = (value: unknown): unknown[] => (value !== null && typeof value === "object" ? Object.values(value).flatMap(leavesOf) : [value]);
 
@@ -119,11 +129,12 @@ export function possibleContactKindsOf(columns: ReadonlyArray<ContactColumn>, ro
   for (const e of columns) {
     if (e.key === "id" || e.key === "parent_id") continue;
     for (const value of rows.flatMap((row) => leavesOf(row[e.key]))) {
-      const t = textOf(value).replace(/\S*:\/\/\S*/g, " ").trim();
-      if (!t) continue;
-      if (ADDRESS.test(t)) out.add("email");
-      const cls = classOfField(fieldPathOf(e.path.join(".")), value);
-      if ((cls === null || cls === "email") && looksLikePhone(t.replace(ADDRESS_ALL, " "))) out.add("phone");
+      const raw = textOf(value).normalize("NFKC");
+      if (!raw) continue;
+      const t = raw.replace(LINK, " ");
+      if (ADDRESS.test(t) || ADDRESS_IN_LINK.test(raw)) out.add("email");
+      if (COUNT_CLASSES.has(classOfField(fieldPathOf(e.path.join(".")), value) ?? "")) continue;
+      if (looksLikePhone(t.replace(ADDRESS_ONLY, (a) => ` ${LEADING_NUMBER.exec(a)?.[0] ?? ""} `))) out.add("phone");
     }
   }
   return out;
@@ -142,6 +153,10 @@ export function missingContactKindOf(columns: ReadonlyArray<ContactColumn>, rows
   return claimed ?? unread.find((u) => absent(u.kind) && fieldsWanted.some((w) => normPhrase(w) !== "" && normPhrase(w) === normPhrase(u.title_ar)))?.kind ?? null;
 }
 
+/** TRUE when a contact column claims a narrower kind than phone or e-mail and its own field does not name it: that ask is unmet whatever the broad class says. */
+export const subtypeUnmet = (columns: ReadonlyArray<ContactColumn>, rows: ReadonlyArray<Record<string, unknown>>): boolean =>
+  columns.some((e) => provenClass(e, rows) !== null && [...contactClaimsOf(e)].some((kind) => kind !== "phone" && kind !== "email" && !kindNamedByPath(e.path.join("."), kind)));
+
 function contactClaimsOf(e: ContactColumn): Set<string> {
   return new Set([e.kind ?? "", ...(e.alsoAsked ?? [])]
     .map((kind) => kind.trim().toLowerCase())
@@ -156,6 +171,7 @@ export function contactColumnsDecision(extra: ReadonlyArray<ContactColumn>, samp
   const columns: Array<{ key: string; title_ar: string }> = [];
   let unmet = false;
   let given_ar = "";
+  let corrected = false;
   for (const e of extra) {
     const claims = contactClaimsOf(e);
     const real = claims.size ? provenClass(e, sampleRows) : null;
@@ -166,11 +182,11 @@ export function contactColumnsDecision(extra: ReadonlyArray<ContactColumn>, samp
     }
     const label = FIELD_LABEL_AR[real];
     columns.push({ key: e.key, title_ar: label });
-    if ([...claims].every((kind) => kind === real || delivered.has(kind) || kindNamedByPath(path, kind))) continue;
+    if ([...claims].every((kind) => kind === real || delivered.has(kind) || kindNamedByPath(path, kind))) { corrected = true; continue; }
     if (!unmet) given_ar = label;
     unmet = true;
   }
-  return { columns, unmet, given_ar };
+  return { columns, unmet, given_ar, ...(corrected ? { corrected } : {}) };
 }
 
 /** The longest a model's phrase may be: a longer one is REJECTED (never truncated) and the generic line is used. */

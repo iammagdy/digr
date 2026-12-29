@@ -2,7 +2,7 @@ import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
 import { FIELD_LABEL_AR } from "../../../src/lib/agentMission/fields";
-import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
+import { addContactLine, phrasesUnmetDecision, askedNotCarried, contactColumnsDecision, contactKindUnmetAr, contactNoteForCard, deliveredContactKindsOf, missingContactKindOf, possibleContactKindsOf, subtypeUnmet, droppedStepsOf, STEP_UNREAD_REASON_AR } from "./cardHonesty";
 import type { ContactColumn, ContactKind } from "./cardHonesty";
 import { withRoutedStep } from "./routeCheck";
 import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
@@ -2325,7 +2325,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         contact.unmet = true;
         contact.given_ar = ph.given_ar;
         const column = contact.columns.find((c) => c.key === ph.key);
-        if (column) column.title_ar = ph.given_ar;
+        // a stage whose wrong claim was already corrected above keeps its other titles, as when that correction owed the line itself
+        if (column && !contact.corrected) column.title_ar = ph.given_ar;
       }
     }
     const missingKind = missingContactKindOf(mappedColumns, sampleRows, map.unmet_contact, map.unreadContactClaims ?? [], step.fields_wanted ?? []);
@@ -2339,7 +2340,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     });
     const contactEvidence = {
       missing: missingKind && contact.given_ar !== FIELD_LABEL_AR[missingKind] ? missingKind : null,
-      contradicted: map.unmet_contact !== undefined && possibleContactKindsOf(mappedColumns, sampleRows).has(map.unmet_contact),
+      contradicted: map.unmet_contact !== undefined && !subtypeUnmet(contactInputs, sampleRows) && possibleContactKindsOf(mappedColumns, sampleRows).has(map.unmet_contact),
       titles: titledColumns.map((c) => c.title_ar),
     };
     // a LIST OF PLACES reads «الاسم» and the customer's order; the reviews, posts or photos of a place keep today's columns (placeColumns.ts proves the rows are places)
