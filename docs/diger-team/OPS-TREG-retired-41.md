@@ -48,3 +48,4 @@ Revert the merge commit: the 41 are offered again, at the same prices as before,
 ## Not changed
 
 The gateways, pricing code, settlement and ledger, `catalog.ts`, `endpoint_holds.json`, migrations. Routed estimates are the same as before (a routed parent still takes its dearest sibling, sold or not).
+DT-20261229-RETIRED-41: those 9 missions' planning digests are back at 800a18b32e1cce56: the 3 held TikTok ids are now withdrawn, so catalog_search no longer counts them as hidden (3 -> 0); the listed tools, every other mission and every selector digest are unchanged
