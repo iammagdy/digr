@@ -98,23 +98,30 @@ const priced = (id: string, usd: number): TregCatalog => {
 const basisViolations = (s: Sync) => ROWS.filter((r) => entryOf(r.id, s).now.usd !== R6(r.credit * r.credits)).map((r) => r.id);
 const revisionIds = (s: Sync) => s.entries.filter((e) => e.sinceRev === 17).map((e) => e.id);
 const billedNewIds = (s: Sync) => NEW15.filter((id) => entryOf(id, s).now.bill !== undefined);
-const outsideEntries = (s: Sync) => s.entries.filter((e) => !CHANGED.has(e.id));
+const outsideEntries = (s: Sync) => s.entries.filter((e) => !CHANGED.has(e.id) && e.sinceRev !== 18); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision-18 entries are left out too.
 const OUTSIDE = pick(
-  { entries: 841, sync: "2ce0757c5ec8dc76a06acd12dee214452cda2cea29e727e33f7b26301a42cea0", endpoints: 3249, costInputs: "4526c912f6910c447770253b844e6b060c8768171a9643c5b45bb7ad5fdefd5b", replay25000: "8eb3605ce85f69f24a86f7ccd9fe981a4fb85ddc87401725ab421ffad98ec043", replay600: "3d4edc87be83e9ba8d45a9ec77cf17aa5ffbcbfc74bb97fb33304fefb0a86a3f" },
+  // DT-20261229-PRICE-REV18 CHANGED (D-0982): variant A (live) re-measured on main 77ef4c03 without the 27 revision-18 ids; variant B is not used.
+  { entries: 841, sync: "2ce0757c5ec8dc76a06acd12dee214452cda2cea29e727e33f7b26301a42cea0", endpoints: 3222, costInputs: "2f499ed1fb75fa27ccf6b03d8182448484bd40497a354a4c4d4a1594f25cd6f6", replay25000: "db64455cfc8a9d23a4b516d11881f99fa5694d2b878f8a8894da709893c0545c", replay600: "fa22a1ba18541f79f8e371f774dfbc9a38d3f2c053e6f1324cd67a4116112d25" },
   { entries: 848, sync: "aa9ebfe28f575c1d660aadac3fa93eacf91a811d6fbf1f1d85966193d5b210b6", endpoints: 3258, costInputs: "296990dc13ecb2e43e883429d5a87415a62a4ba746b61757dd2f0168e3f112d3", replay25000: "cedad39a26bdacc3b086d165bc738c74f7c49450db50afb0b7937d736bc773f8", replay600: "f5b5ca71bd9f1439d75dee5102f9f5a91df15deaacdd47d0e1b171801c32b04d" },
 );
 
-describe("R17-T1 the data files: revision 17, 870 entries, the sha pin", () => {
-  it("revision 17 in the file and the pin, the sha matches, 870 entries sorted and unique, the validator accepts the file, exactly the listed ids carry sinceRev 17", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([17, 17]);
-    expect(PRICE_SYNC_SHA256).toBe(pick("e58d1751e508dc62c45969e60ca9db765e9ce03ff0c06fd4aa9cb93f9ecfd4e9", "82992ad92760458ed63eadf3da0421c9378a07186ce3a33a517a5fdb5ff3a09b"));
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): the one registry row revision 18 moves (X search timeline, 0.001 -> 0.003 USD) is put back, so the pinned digest stays main's.
+const putBackRev18 = (line: string) => (line.includes('"key":"tikhub.x.twitter-web-fetch-search-timeline#social.parents"') ? line.replace('"usd":0.003,', '"usd":0.001,').replace('"usd_per_row":0.0006,', '"usd_per_row":0.0002,') : line);
+
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): the 25 revision-18 ids and the 2 routed ids priced at their worst sibling; endpoint digests leave them out, as on main.
+const REV18_MOVED = new Set(["crawl4ai.amazon.product.reviews", "crawl4ai.glassdoor.company.reviews", "crawl4ai.hackernews.jobs.hiring", "crawl4ai.research.search.papers", "crawl4ai.stocks.company.profile", "crawl4ai.stocks.quote.live", "crawl4ai.web.feed.read", "justoneapi.x.jd-get-item-detail-v3", "justoneapi.x.taobao-get-item-detail-v2", "tikhub.x.douyin-xingtu-v2-get-author-base-info", "tikhub.x.douyin-xingtu-v2-get-author-business-card-info", "tikhub.x.douyin-xingtu-v2-get-author-cp-info", "tikhub.x.douyin-xingtu-v2-get-author-link-info", "tikhub.x.douyin-xingtu-v2-get-author-show-items", "tikhub.x.douyin-xingtu-v2-get-author-spread-info", "tikhub.x.douyin-xingtu-v2-search-creator", "tikhub.x.linkedin-web-v2-get-company-posts", "tikhub.x.linkedin-web-v2-get-company-profile", "tikhub.x.linkedin-web-v2-get-job-detail", "tikhub.x.linkedin-web-v2-get-post-detail", "tikhub.x.linkedin-web-v2-get-user-posts", "tikhub.x.linkedin-web-v2-get-user-profile", "tikhub.x.linkedin-web-v2-search-jobs", "tikhub.x.twitter-web-fetch-search-timeline", "tikhub.x.youtube-web-v2-get-video-streams-v2", "treg.linkedin.post.detail", "treg.linkedin.user.posts"]);
+
+describe("R17-T1 the data files: the revision-17 set, today's revision, count and sha pin", () => {
+  it("the file and the pin agree, the sha matches, the entries are sorted and unique, the validator accepts the file, exactly the listed ids carry sinceRev 17", () => {
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18 (stamp only).
+    expect(PRICE_SYNC_SHA256).toBe(pick("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4", "82992ad92760458ed63eadf3da0421c9378a07186ce3a33a517a5fdb5ff3a09b"));
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     const all = SYNC.entries.map((e) => e.id);
-    expect(all).toHaveLength(870);
+    expect(all).toHaveLength(895); // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries (count only).
     expect(all).toEqual([...all].sort());
-    expect(new Set(all).size).toBe(870);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(870);
+    expect(new Set(all).size).toBe(895);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
     expect(revisionIds(SYNC)).toEqual(ids(ROWS));
     expect(revisionIds(SYNC)).toHaveLength(pick(29, 22));
     for (const id of revisionIds(SYNC)) expect(entryOf(id).since, id).toBe("2026-12-30");
@@ -242,7 +249,7 @@ describe("R17-T6 mutants: each one is reported", () => {
 });
 
 describe("R17-T7 nothing outside the listed ids moved (digests measured on main 2ae3b0f3)", () => {
-  const rest = () => [...catalog.byId.values()].filter((e) => !CHANGED.has(e.id)).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const rest = () => [...catalog.byId.values()].filter((e) => !CHANGED.has(e.id) && !REV18_MOVED.has(e.id)).sort((a, b) => (a.id < b.id ? -1 : 1));
   const replayAt = (cap: string) => {
     vi.stubEnv("JOB_MAX_POINTS_CAP", cap);
     try {
@@ -331,7 +338,7 @@ describe("R17-T10 registry parity: only the rows of the listed ids moved", () =>
   it("every other registry line is byte-identical to main's", () => {
     const moved = MOVED.map(([id]) => `"id":"${id}"`);
     expect(MOVED).toHaveLength(pick(12, 9));
-    expect(sha(REG.split("\n").filter((l) => !moved.some((m) => l.includes(m))).join("\n"))).toBe(pick("cb7180f94020bf139ad62522f731ed3387722f9248fdce89adceb626a02c6c99", "e65331e000105174cfeef78c5ab6d86446c50d41b6f383d56f69b5d1ce989a7b"));
+    expect(sha(REG.split("\n").filter((l) => !moved.some((m) => l.includes(m))).map(putBackRev18).join("\n"))).toBe(pick("cb7180f94020bf139ad62522f731ed3387722f9248fdce89adceb626a02c6c99", "e65331e000105174cfeef78c5ab6d86446c50d41b6f383d56f69b5d1ce989a7b"));
   });
 });
 

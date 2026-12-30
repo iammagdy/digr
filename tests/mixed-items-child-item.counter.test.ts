@@ -18,6 +18,7 @@ vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempte
 beforeEach(() => vi.stubEnv("JOB_MAX_POINTS_CAP", ""));
 afterEach(() => vi.unstubAllEnvs());
 
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): only the price stamp pricedUnder 17 -> 18 was re-pinned in the snapshot; every other number is byte-identical.
 describe("D-0550 counter-cases: the understanding helpers say what they say today", () => {
   it("people and contacts children are not items; a companies-only and a places-only request carry one item", () => {
     for (const c of [COUNTER.people, COUNTER.contacts, COUNTER.companiesOnly, COUNTER.case3]) {

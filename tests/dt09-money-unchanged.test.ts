@@ -29,6 +29,7 @@ afterEach(() => vi.unstubAllEnvs());
 // OPS-TREG-price-rev13 CHANGED (revision 13, D-0719 + D-0781, OWNER APPROVAL as rev 12): in each of the five worlds the ONLY number re-written is the price stamp plan.price.pricedUnder 12 -> 13 (5 lines); the worlds use no Findymail id, so no price, hold, reserve, unit, charge or release moved. Proof: the revert test (CATALOG_PRICE_REV, the sha and the file revision set back to 12, nothing else) gives the stamp-12 fixture byte for byte.
 // OPS-TREG-price-rev16 CHANGED (revision 16, D-0810): only the price stamp pricedUnder 15 -> 16 was re-pinned in tests/fixtures/dt09-money-before.json (5 places, one per world); every other number is byte-identical (the test compares every number by its path).
 // OPS-TREG-price-rev17 CHANGED (revision 17, D-0838): only the stamp pricedUnder 16 -> 17 (5 lines); the worlds use no revision-17 id, so no price, hold, reserve, unit, charge or release moved.
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): only the price stamp pricedUnder 17 -> 18 was re-pinned in tests/fixtures/dt09-money-before.json; every other number is byte-identical.
 const FIXTURE = new URL("./fixtures/dt09-money-before.json", import.meta.url);
 const LIVE_7539 = "عايز ٥ شركات مصرية في قطاع الكهروميكانيكا، ومعاهم صناع القرار";
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-05T13:21:11Z"), shouldAdvanceTime: true }); });

@@ -31,6 +31,7 @@ const GOLDEN_PATH = "tests/fixtures/trial-compiled-x-500.golden.json";
 // OPS-TREG-price-rev13 CHANGED (revision 13, D-0781): only the price stamp pricedUnder 12 -> 13 was re-pinned in the golden (1 place); every other field deep-equals the old golden.
 // OPS-TREG-price-rev16 CHANGED (revision 16, D-0810): only the price stamp pricedUnder 15 -> 16 was re-pinned in the golden (1 place); every other field deep-equals the old golden (none of the 7 revision-16 ids is used here).
 // OPS-TREG-price-rev17 CHANGED (revision 17, D-0838): only the price stamp pricedUnder 16 -> 17 was re-pinned in the golden (1 place); every other field deep-equals the old golden (no revision-17 id is used here).
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): only the price stamp pricedUnder 17 -> 18 was re-pinned in tests/fixtures/trial-compiled-x-500.golden.json; every other number is byte-identical.
 // DT-20261216-treg-repricing (rev 6): the golden's one change is the revision stamp `pricedUnder` 5 -> 6 (the X tools in this plan were not repriced; every price field is byte-identical)
 const STORED = JSON.parse(readFileSync(FIXTURE_PATH, "utf8")) as PricedPlan;
 const fresh = (): PricedPlan => structuredClone(STORED);

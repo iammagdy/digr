@@ -2,19 +2,19 @@
  "_about": "Written by tests/stage3-flags-off.test.ts (WRITE_STAGE3_FLAGS_OFF=1) on the stage-3 branch before the planning and engine wiring.",
  "worlds": {
   "g1": {
-   "plan": "bb4be695a224aa09",
+   "plan": "5544c0c3b48a1efd",
    "status": "completed:15:395:",
    "rows": "0b214026e887e001",
    "file": "fe85e873d854ff59"
   },
   "g2": {
-   "plan": "164435d9759d22fe",
+   "plan": "638eaa52b4212a6c",
    "status": "completed:15:395:",
    "rows": "5ddeef242b0598a7",
    "file": "39a5d083ba93c110"
   },
   "live_7539_words": {
-   "plan": "bb4be695a224aa09",
+   "plan": "5544c0c3b48a1efd",
    "status": "completed:15:395:",
    "rows": "0b214026e887e001",
    "file": "fe85e873d854ff59"

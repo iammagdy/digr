@@ -86,6 +86,10 @@ const callCharge = (id: string) => {
   return priceMissionByCode([{ rows, costPerRowUsd: ec.usdPerItem as number, deliver: true }]).unitPricePoints * rows * usdPerPoint;
 };
 
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): revisions 17 and 18 are bound to literal ids, like the older revisions (REV17 G2 follow-up, D-1000).
+const R17_IDS = ["branddev.brand.ai.products", "branddev.brand.ai.query", "branddev.brand.fonts", "branddev.brand.naics", "branddev.brand.retrieve", "branddev.brand.retrieve-by-email", "branddev.brand.retrieve-by-isin", "branddev.brand.retrieve-by-name", "branddev.brand.retrieve-by-ticker", "branddev.brand.retrieve-simplified", "branddev.brand.screenshot", "branddev.brand.styleguide", "branddev.brand.transaction-identifier", "branddev.web.crawl", "branddev.web.map", "branddev.web.scrape", "branddev.web.search", "findymail.search.business-profile", "findymail.search.company", "findymail.search.domain", "findymail.search.name", "findymail.search.phone", "findymail.search.reverse-email", "findymail.technologies", "firecrawl.web.batch-scrape", "firecrawl.web.crawl", "firecrawl.web.map", "firecrawl.web.scrape", "firecrawl.web.search"];
+const R18_IDS = ["crawl4ai.amazon.product.reviews", "crawl4ai.glassdoor.company.reviews", "crawl4ai.hackernews.jobs.hiring", "crawl4ai.research.search.papers", "crawl4ai.stocks.company.profile", "crawl4ai.stocks.quote.live", "crawl4ai.web.feed.read", "justoneapi.x.jd-get-item-detail-v3", "justoneapi.x.taobao-get-item-detail-v2", "tikhub.x.douyin-xingtu-v2-get-author-base-info", "tikhub.x.douyin-xingtu-v2-get-author-business-card-info", "tikhub.x.douyin-xingtu-v2-get-author-cp-info", "tikhub.x.douyin-xingtu-v2-get-author-link-info", "tikhub.x.douyin-xingtu-v2-get-author-show-items", "tikhub.x.douyin-xingtu-v2-get-author-spread-info", "tikhub.x.douyin-xingtu-v2-search-creator", "tikhub.x.linkedin-web-v2-get-company-posts", "tikhub.x.linkedin-web-v2-get-company-profile", "tikhub.x.linkedin-web-v2-get-job-detail", "tikhub.x.linkedin-web-v2-get-post-detail", "tikhub.x.linkedin-web-v2-get-user-posts", "tikhub.x.linkedin-web-v2-get-user-profile", "tikhub.x.linkedin-web-v2-search-jobs", "tikhub.x.twitter-web-fetch-search-timeline", "tikhub.x.youtube-web-v2-get-video-streams-v2"];
+
 describe("OPS-TREG-price-rev12: the data", () => {
   it("revision 15 (D-0796) in the file and the pins; 855 entries, sorted and unique, and the validator accepts the file", () => {
     // OPS-TREG-price-rev16 CHANGED (D-0810): the pins moved 15 -> 16; the entry count stays 855 (4 entries edited in place).
@@ -93,11 +97,12 @@ describe("OPS-TREG-price-rev12: the data", () => {
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the entry count 851 -> 855 (4 new entries: Akta cap-only, 3 leadsforge; the DFS serp organic entry was edited in place).
     // OPS-TREG-price-rev13 CHANGED (A1, D-0781): the pins moved 12 -> 13 and the entry count 846 -> 851 (5 new Findymail entries; 2 more were edited in place).
     // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 and the count 855 -> 870 (15 new entries) (the exact 29 revision-17 ids are pinned in tests/ops-treg-price-rev17.test.ts R17-T1).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([17, 17]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
-    expect(SYNC.entries).toHaveLength(870);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(870);
-    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)) || (e.sinceRev === 15 && R15_IDS.includes(e.id)) || (e.sinceRev === 16 && R16_IDS.includes(e.id)) || e.sinceRev === 17, e.id).toBe(true);
+    // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
+    expect(SYNC.entries).toHaveLength(895);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
+    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)) || (e.sinceRev === 15 && R15_IDS.includes(e.id)) || (e.sinceRev === 16 && R16_IDS.includes(e.id)) || (e.sinceRev === 17 && R17_IDS.includes(e.id)) || (e.sinceRev === 18 && R18_IDS.includes(e.id)), e.id).toBe(true);
   });
   it("exactly 17 entries carry sinceRev 12: 13 price rises, 2 holds, 2 SpyFu row maxima", () => {
     const r12 = SYNC.entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
@@ -109,7 +114,8 @@ describe("OPS-TREG-price-rev12: the data", () => {
     // OPS-TREG-price-rev15 CHANGED (D-0796): the 22 revision-15 DFS ids are left out too (they are the only entries that moved); the digest is main's over the same entries (proven by the control run in the OPS doc and tests/ops-treg-price-rev15.test.ts T2).
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 827 -> 826 entries; the DFS serp organic entry (a cap-only entry before) is one of the 5 revision-14 ids now, the 4 other new ids are not in main's file; the digest is the old one over the same entries minus that one.
     // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (800 -> 793 entries); the digest is main's over the same 793 entries.
-    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id) && !R15_IDS.includes(e.id) && !R16_IDS.includes(e.id) && e.sinceRev !== 17);
+    // DT-20261229-PRICE-REV18 CHANGED (D-0982): the revision-18 ids are left out too; the count and the digest stay as they were.
+    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id) && !R15_IDS.includes(e.id) && !R16_IDS.includes(e.id) && e.sinceRev !== 17 && e.sinceRev !== 18);
     expect(rest).toHaveLength(793);
     expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("07825ea8fb74c3166d31a8fc7ec0027a24cd66481c8a6cbd8742f0db301a2749");
   });
