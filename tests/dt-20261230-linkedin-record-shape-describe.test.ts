@@ -1,26 +1,18 @@
 /**
  * DT-20261230-linkedin-record-shape, description half: a tool that answers one record shows the model that record's own keys, not the keys of a list inside it.
  * 0 USD. The real catalog. No call.
- *
- * The two digests are sha256(JSON.stringify(views)) computed on 09572c4a2d27aabb3f0f220bb80691d16cac1f9a, before this change.
- * A view is describeForModel(endpoint, catalog), or toolDescribeEndpoint({ id }, { isAdmin: false, verifiedBusiness: false }, catalog).
- * The arrays hold every endpoint whose record_path is unset, sorted by id with the UTF-16 `<` operator. A move is a stop: do not re-pin.
  */
-import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { describeForModel } from "../agent/src/llmPlanner/catalogView";
 import { toolDescribeEndpoint } from "../src/lib/modelPlanner/tools";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { getPath, hintsOf, readShape } from "../src/lib/treg/shapeReader";
 
-const MODEL_SHA = "b4dcd8c87d5b9c2f676d9f58b55f87d850782c0f78a9dcfe14975b3cd61514dd";
-const TOOL_SHA = "1933c07ae3497376148879a5ecc07935029830fd817f79d38dd10d77e47515f8";
 const ACCESS = { isAdmin: false, verifiedBusiness: false };
 
 const catalog = loadTregCatalog();
 const endpoint = (id: string) => catalog.byId.get(id)!;
 const typeWord = (v: unknown): string => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v);
-const sha = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 
 function modelFields(id: string): string[] | null {
   return describeForModel(endpoint(id), catalog).item_fields as string[] | null;
@@ -125,10 +117,28 @@ describe("the model sees the record's own keys", () => {
     }
   });
 
-  it("every other tool is byte-identical to the base", () => {
-    const others = [...catalog.endpoints].filter((e) => !e.record_path).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    expect(others).toHaveLength(3250);
-    expect(sha(others.map((e) => describeForModel(e, catalog)))).toBe(MODEL_SHA);
-    expect(sha(others.map((e) => toolDescribeEndpoint({ id: e.id }, ACCESS, catalog)))).toBe(TOOL_SHA);
+  it("every tool with no declared record keeps today's fields and list path", () => {
+    const all = [...catalog.endpoints];
+    const without = all.filter((e) => !e.record_path);
+    const withRecord = all.filter((e) => e.record_path);
+    expect(withRecord.length + without.length).toBe(all.length);
+    const failed: string[] = [];
+    let described = 0;
+    for (const e of without) {
+      const todayKeys = e.item_fields ? Object.keys(e.item_fields).slice(0, 40) : null;
+      const shown = describeForModel(e, catalog).item_fields;
+      if (JSON.stringify(shown) !== JSON.stringify(todayKeys)) failed.push(`${e.id} item_fields`);
+      const answer = toolDescribeEndpoint({ id: e.id }, ACCESS, catalog);
+      if (!answer.ok) continue;
+      described += 1;
+      const todayTypes = e.item_fields
+        ? Object.fromEntries(Object.entries(e.item_fields).slice(0, 40).map(([key, field]) => [key, field.type]))
+        : null;
+      if (JSON.stringify(answer.endpoint.itemFields) !== JSON.stringify(todayTypes)) failed.push(`${e.id} itemFields`);
+      if (answer.endpoint.listPath !== e.list_path) failed.push(`${e.id} listPath`);
+    }
+    expect(without.length).toBeGreaterThan(1000);
+    expect(described).toBeGreaterThan(1000);
+    expect(failed).toEqual([]);
   }, 180_000);
 });

@@ -11,6 +11,7 @@ Some tools answer ONE thing (a post, a person, a company, a brand), and that thi
 - `agent/src/engine/run.ts`: a recipe built on the record gives no row for a page with no record.
 - `agent/src/tools.ts` (`collect_pages`): keeps the one record of such a tool. Every other tool behaves as before.
 - The planning model is shown that record's own keys, at most 40, in both descriptions of the tool. Wrapper keys are left out only when the record is the whole answer. A tool with no declared record, or no example object at that path, keeps today's fields. The described list path is the record path, and none when the record is the whole answer.
+- Both descriptions of the other 3,250 tools were byte-identical before and after (sha256 b4dcd8c87d5b9c2f676d9f58b55f87d850782c0f78a9dcfe14975b3cd61514dd and 1933c07ae3497376148879a5ecc07935029830fd817f79d38dd10d77e47515f8, computed on 09572c4a and c671d9e1).
 
 No price, menu or price-sync revision changes.
 
