@@ -186,7 +186,8 @@ describe("check-retired: the catalog audit (G3)", () => {
     expect(audit.file).toBe(nameFor("2026-12-21", "13:00"));
     expect(audit.upstreamCount).toBe(catalogIds().length - R.length);
     // O-RETIRED-HOLD-2 (D-0828): the 35 held ids are not eligible any more, so the detector must not count them
-    expect(audit.eligibleCount).toBe(3192);
+    // DT-20261229-RETIRED-41: 41 retired tools are withdrawn; 29 of them are held ids already left out, so 12 more are not eligible (3192 -> 3180)
+    expect(audit.eligibleCount).toBe(3180);
   });
 
   it("G3: an ordinary id and a validated addition that vanish upstream are both reported", () => {

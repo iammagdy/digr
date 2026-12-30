@@ -16,6 +16,7 @@ import { CATALOG_PRICE_REV, DECLARED_PRICE_CORRECTIONS, holdUsdOf, loadTregCatal
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { SYNC_BOUNDS, validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { readHoldFixture } from "../scripts/capabilities/request-cap-b2";
+import { undoRetired41 } from "./helpers/retired41";
 
 /**
  * DT-20261230-PRICE-REV17 (revision 17; Tier A; D-0838 one price-lowering revision, D-0842 plan frozen, D-0975 gate v2).
@@ -98,7 +99,7 @@ const priced = (id: string, usd: number): TregCatalog => {
 const basisViolations = (s: Sync) => ROWS.filter((r) => entryOf(r.id, s).now.usd !== R6(r.credit * r.credits)).map((r) => r.id);
 const revisionIds = (s: Sync) => s.entries.filter((e) => e.sinceRev === 17).map((e) => e.id);
 const billedNewIds = (s: Sync) => NEW15.filter((id) => entryOf(id, s).now.bill !== undefined);
-const outsideEntries = (s: Sync) => s.entries.filter((e) => !CHANGED.has(e.id) && e.sinceRev !== 18); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision-18 entries are left out too.
+const outsideEntries = (s: Sync) => undoRetired41(s.entries).filter((e) => !CHANGED.has(e.id) && e.sinceRev !== 18); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision-18 entries are left out too.
 const OUTSIDE = pick(
   // DT-20261229-PRICE-REV18 CHANGED (D-0982): variant A (live) re-measured on main 77ef4c03 without the 27 revision-18 ids; variant B is not used.
   { entries: 841, sync: "2ce0757c5ec8dc76a06acd12dee214452cda2cea29e727e33f7b26301a42cea0", endpoints: 3222, costInputs: "2f499ed1fb75fa27ccf6b03d8182448484bd40497a354a4c4d4a1594f25cd6f6", replay25000: "db64455cfc8a9d23a4b516d11881f99fa5694d2b878f8a8894da709893c0545c", replay600: "fa22a1ba18541f79f8e371f774dfbc9a38d3f2c053e6f1324cd67a4116112d25" },
@@ -114,14 +115,16 @@ const REV18_MOVED = new Set(["crawl4ai.amazon.product.reviews", "crawl4ai.glassd
 describe("R17-T1 the data files: the revision-17 set, today's revision, count and sha pin", () => {
   it("the file and the pin agree, the sha matches, the entries are sorted and unique, the validator accepts the file, exactly the listed ids carry sinceRev 17", () => {
     expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18 (stamp only).
-    expect(PRICE_SYNC_SHA256).toBe(pick("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4", "82992ad92760458ed63eadf3da0421c9378a07186ce3a33a517a5fdb5ff3a09b"));
+    // DT-20261229-RETIRED-41 CHANGED: the sha moved with the 41 withdrawals (revision stays 18); the file with them undone is still main's.
+    expect(createHash("sha256").update(`${JSON.stringify({ ...SYNC, entries: undoRetired41(SYNC.entries) }, null, 2)}\n`).digest("hex")).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
+    expect(PRICE_SYNC_SHA256).toBe(pick("2a483679c2fa7b7cf014352c6184c08473ff2150af7dac7afa2269cfad9917b0", "82992ad92760458ed63eadf3da0421c9378a07186ce3a33a517a5fdb5ff3a09b"));
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     const all = SYNC.entries.map((e) => e.id);
-    expect(all).toHaveLength(895); // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries (count only).
+    expect(all).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries (count only).
     expect(all).toEqual([...all].sort());
-    expect(new Set(all).size).toBe(895);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
+    expect(new Set(all).size).toBe(935);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(935);
     expect(revisionIds(SYNC)).toEqual(ids(ROWS));
     expect(revisionIds(SYNC)).toHaveLength(pick(29, 22));
     for (const id of revisionIds(SYNC)) expect(entryOf(id).since, id).toBe("2026-12-30");

@@ -14,6 +14,7 @@ import { CATALOG_PRICE_REV, holdUsdOf, loadTregCatalog, loadTregPriceBaseline, P
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { cappedCallOf } from "../src/lib/treg/requestCap";
+import { undoRetired41 } from "./helpers/retired41";
 
 /**
  * OPS-TREG-price-rev12 (Tier A, revision 12; D-0719/D-0722/D-0723; D-0648 provider price update). Source of every TREG number below: ProvAn run_20261221_1300 treg_diff_summary.json (TREG's public docs, seen 2026-12-21)
@@ -100,8 +101,8 @@ describe("OPS-TREG-price-rev12: the data", () => {
     expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
-    expect(SYNC.entries).toHaveLength(895);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
+    expect(SYNC.entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
     for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)) || (e.sinceRev === 15 && R15_IDS.includes(e.id)) || (e.sinceRev === 16 && R16_IDS.includes(e.id)) || (e.sinceRev === 17 && R17_IDS.includes(e.id)) || (e.sinceRev === 18 && R18_IDS.includes(e.id)), e.id).toBe(true);
   });
   it("exactly 17 entries carry sinceRev 12: 13 price rises, 2 holds, 2 SpyFu row maxima", () => {
@@ -115,7 +116,8 @@ describe("OPS-TREG-price-rev12: the data", () => {
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 827 -> 826 entries; the DFS serp organic entry (a cap-only entry before) is one of the 5 revision-14 ids now, the 4 other new ids are not in main's file; the digest is the old one over the same entries minus that one.
     // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (800 -> 793 entries); the digest is main's over the same 793 entries.
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): the revision-18 ids are left out too; the count and the digest stay as they were.
-    const rest = SYNC.entries.filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id) && !R15_IDS.includes(e.id) && !R16_IDS.includes(e.id) && e.sinceRev !== 17 && e.sinceRev !== 18);
+    // DT-20261229-RETIRED-41: measured on the entries with the withdrawal undone; the old pin must come back unchanged
+    const rest = undoRetired41(SYNC.entries).filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id) && !R15_IDS.includes(e.id) && !R16_IDS.includes(e.id) && e.sinceRev !== 17 && e.sinceRev !== 18);
     expect(rest).toHaveLength(793);
     expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("07825ea8fb74c3166d31a8fc7ec0027a24cd66481c8a6cbd8742f0db301a2749");
   });

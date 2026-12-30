@@ -26,7 +26,7 @@ describe("DT-20261204-front-door-refusals: live catalog front-door prompt", () =
     const live = getLiveServicesCatalog();
     expect(live.counts.sectors).toBeGreaterThanOrEqual(10);
     expect(live.counts.platforms).toBeGreaterThanOrEqual(101);
-    expect(live.counts.services).toBe(1013); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the live catalog (1016 -> 1013)
+    expect(live.counts.services).toBe(1011); // DT-20261229-RETIRED-41: 2 rows of retired tools leave (1013 -> 1011). Earlier: O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the live catalog (1016 -> 1013)
 
     const lines = liveCatalogSummaryLines();
     expect(lines.length).toBe(live.sectors.filter((s) => s.platforms.length > 0).length);

@@ -234,7 +234,8 @@ describe("E12: the «(≈ X جنيه)» chunk never breaks across lines (O-SUNZU
       }
     }
     // D-0828 (O-RETIRED-HOLD-2): three live service cards leave the page (web/3bd4aa1 = exa.web.similar, pinterest/c8cc444 = dataforseo…pinterest-live, tripadvisor/3dc8969 = brightdata.x.tripadvisor-hotels); each carried exactly 2 chunks, and no other label changed
-    expect(chunks).toBe(2014);
+    // DT-20261229-RETIRED-41: 2 rows whose only tools TREG retired leave (jd «current price», taobao «shop products by seller id»), each with exactly 2 chunks
+    expect(chunks).toBe(2010);
   });
   it("the less-than line and the rendered card keep the chunk whole", () => {
     expect(EGP_UNDER_PIASTRE_AR).not.toMatch(/ /);

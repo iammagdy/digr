@@ -151,8 +151,8 @@ describe("DT-20261203-treg-ce-v2: withdraw 17 dead CompanyEnrich ids (data only)
     const after = rowsOf(now());
     // DT-20261219-treg-undercharge-sweep (rev 10): both sides gain the 2 getleadsio rows priced at rev 10 (1018 -> 1020, 1014 -> 1016) (core +1: the new people row «جهات الاتصال في مؤسسة بالنطاق أو الدور» is a core row); the 4 removed rows and the byte-identical check below are unchanged
     // O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the live catalog: the restored side 1020 -> 1017 and the current side 1016 -> 1013
-    expect(before.counts).toEqual({ sectors: 10, platforms: 101, services: 1017, coreServices: 41 });
-    expect(after.counts).toEqual({ sectors: 10, platforms: 101, services: 1013, coreServices: 39 });
+    expect(before.counts).toEqual({ sectors: 10, platforms: 101, services: 1015, coreServices: 41 }); // DT-20261229-RETIRED-41: 2 rows of retired tools leave both sides (1017 -> 1015, 1013 -> 1011)
+    expect(after.counts).toEqual({ sectors: 10, platforms: 101, services: 1011, coreServices: 39 });
     expect(before.rows.filter((r) => !after.rows.some((a) => a.slug === r.slug)).map((r) => r.slug).sort()).toEqual([...REMOVED_ROW_SLUGS].sort());
     // PRICE-REV14 (PART 2, D-0788, HoCR P2-3): leadsforge.companies.lookalike.preview is priced now (it was a free route), so exactly ONE row is excluded by its exact slug and asserted on BOTH sides:
     // main-like (the 17 restored, companyenrich.companies.similar first) shows estimate n 422 / r 350.4; now (those ids gone, the max-n route is the routed treg.companies.similar) shows estimate n 422 / r 35. The counts line above and every other row stay byte-identical.

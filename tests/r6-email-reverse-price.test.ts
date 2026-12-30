@@ -138,7 +138,7 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     }
     // DT-20261216-treg-repricing: revision 6's 44 rows (42 sync entries dated from 2026-12-16 and the sinceRev-6 corrections) are hashed at the snapshot row too; each is checked against its was/now in tests/dt-20261216-treg-repricing.test.ts
     const sync = JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; since: string; was: { usd: number }; now?: { usd: number }; sinceRev?: number }> };
-    const rev6 = [...sync.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd && e.sinceRev === undefined).map((e) => e.id), ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)];
+    const rev6 = [...sync.entries.filter((e) => e.since >= "2026-12-16" && e.now !== undefined && e.now.usd !== e.was.usd && e.sinceRev === undefined) /* DT-20261229-RETIRED-41: a withdrawal-only entry (no `now`) re-prices nothing */.map((e) => e.id), ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 6).map((c) => c.id)];
     expect(rev6).toHaveLength(44);
     const isRev5 = new Set([...rev5.map((c) => c.id), ...rev6]);
     // DT-20261216-treg-hold-header: the loader now puts TREG's published per-call hold on the cost of exactly 3 ids; it is hashed without that one field (checked in tests/dt-20261216-treg-hold-header.test.ts)

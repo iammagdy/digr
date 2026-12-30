@@ -22,6 +22,7 @@ import WalletPage from "../src/app/dashboard/topup/page";
 import type { CatalogEndpoint, TregCatalog } from "../src/lib/treg/catalog";
 import type { PricedPlan } from "../src/lib/agentMission/plan";
 import { REV10_NEW_ROWS } from "./helpers/rev10NewRows";
+import { catalogWithoutRetired41 } from "./helpers/retired41";
 
 /**
  * DT-20261204-no-minimum-2 Part 3 (items 1, 3, 5; D-0437): the /services page shows each listed capability's card unit (the reviewed tariff), the wallet
@@ -116,10 +117,10 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   // DT-20261229-PRICE-REV18 CHANGED (D-0982): the /services rows of the 12 sources whose price moved (tests/ops-treg-price-rev18.test.ts T7 proves no other row differs).
   const DIGEST_WITH_PAGE_PRICE = "0ff48c2aa07d100562a7713cb2d5ce36b0284426a30f097496ceca0da2b98054"; // set by DT-20261229-PRICE-REV18 (line above). Earlier, O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the priced subset (was 00b9dedc…)
   // OPS-TREG-price-rev13 CHANGED (A1, D-0781): 2 rows move their page price only (companies «technologies a company uses» and people «email or file to linked identities»: page quote 358 -> 422 points, 28.6 -> 35 a row), each holding a revision-13 Findymail id (technologies.search, reverse-email); row-by-row diff of the live services rows against main 98d3d46a lists exactly these two lines; was 3d6d2b6c…; the CONTROL digest is unchanged.
-  it("digest of the non-listed rows", () => {
+  const nonListedRows = (c: TregCatalog) => {
     const control: string[] = [];
     const priced: string[] = [];
-    for (const sector of live().sectors) {
+    for (const sector of getLiveServicesCatalog(c).sectors) {
       for (const platform of sector.platforms) {
         for (const s of platform.services) {
           if (LISTED_ROWS.has(`${platform.slug}|${s.nameAr}`)) continue;
@@ -129,10 +130,14 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
         }
       }
     }
-    expect(control.length).toBe(1005); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the non-listed subset (1008 -> 1005)
-    expect(createHash("sha256").update(control.join("\n")).digest("hex")).toBe(CONTROL_DIGEST);
-    expect(createHash("sha256").update(priced.join("\n")).digest("hex")).toBe(DIGEST_WITH_PAGE_PRICE);
+    return [control.length, createHash("sha256").update(control.join("\n")).digest("hex"), createHash("sha256").update(priced.join("\n")).digest("hex")];
+  };
+  it("digest of the non-listed rows", () => {
+    // DT-20261229-RETIRED-41 CHANGED: with the 41 withdrawals undone both digests are the ones above; as committed, the 2 rows with no tool left are gone.
+    expect(nonListedRows(catalogWithoutRetired41())).toEqual([1005, CONTROL_DIGEST, DIGEST_WITH_PAGE_PRICE]);
+    expect(nonListedRows(catalog)).toEqual([1003, "2fc5056df2a27840c3e4caf3333ba9c0c878df01341ffb6e01f9924becbfece5", "c0346a95a2aedcfd2486a4571e750a80f7f359bff387f01632155d7faaced2eb"]);
   });
+  // Earlier count history: O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the non-listed subset (1008 -> 1005)
 });
 
 describe("P4: no mixed row (a listed capability never shares a row with another capability)", () => {

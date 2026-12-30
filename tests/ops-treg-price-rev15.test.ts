@@ -13,6 +13,7 @@ import { billRequestCapUsd, billRowsOf, sealBillRows } from "../src/lib/treg/bil
 import { CATALOG_PRICE_REV, holdUsdOf, loadTregCatalog, loadTregPriceBaseline, PINNED_PRICE_IDS, type CatalogEndpoint, type TregCatalog } from "../src/lib/treg/catalog";
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
+import { undoRetired41 } from "./helpers/retired41";
 
 /**
  * DT-20261223-DFS-PER-RESULT (revision 15; Tier A; D-0796; Megz picked option A': a default page of 10 items).
@@ -89,11 +90,11 @@ describe("R15-T1 the data file: revision 15, 855 entries", () => {
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
-    expect(SYNC.entries).toHaveLength(895);
+    expect(SYNC.entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
     const ids = SYNC.entries.map((e) => e.id);
     expect(ids).toEqual([...ids].sort());
     expect(new Set(ids).size).toBe(ids.length);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
   });
   it("exactly the 22 DFS ids carry sinceRev 15", () => {
     expect(TABLE).toHaveLength(22);
@@ -190,7 +191,8 @@ describe("R15-T6 byte guard: every entry outside the 22 is the main head's, byte
     // OPS-TREG-price-rev16 CHANGED (D-0810): the 4 revision-16 ids are left out too (833 -> 829 entries); the digest is main's over the same 829 entries (computed on main's file and on this file with the same id sets: equal).
     // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (829 -> 815 entries); the digest is main's over the same 815 entries.
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): the revision-18 ids are left out too; the count and the digest stay as they were.
-    const keep = SYNC.entries.filter((e) => !IDS.includes(e.id) && e.sinceRev !== 16 && e.sinceRev !== 17 && e.sinceRev !== 18);
+    // DT-20261229-RETIRED-41: measured on the entries with the withdrawal undone; the old pin must come back unchanged
+    const keep = undoRetired41(SYNC.entries).filter((e) => !IDS.includes(e.id) && e.sinceRev !== 16 && e.sinceRev !== 17 && e.sinceRev !== 18);
     expect(keep).toHaveLength(815);
     expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("c62b92417833355924c85dc2f9e9335efd594787bebcdb4b6cd5e81a47baf196");
   });
@@ -227,7 +229,7 @@ describe("R15-T9 the /services page: only a few rows move, only their page price
     const was = rowsOf(beforeRev15());
     const is = rowsOf(catalog);
     expect(is.map((r) => r.slug)).toEqual(was.map((r) => r.slug));
-    expect(is).toHaveLength(1013); // O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn cards leave the list (1016 -> 1013)
+    expect(is).toHaveLength(1011); // DT-20261229-RETIRED-41: 2 rows of retired tools leave on both sides (1013 -> 1011). Earlier: O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn cards leave the list (1016 -> 1013)
     const differing = is.filter((r, i) => r.json !== was[i].json);
     expect(differing.map((r) => r.slug).sort()).toEqual(Object.keys(moved).sort());
     for (const r of differing) {

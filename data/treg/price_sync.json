@@ -4152,6 +4152,15 @@
       "sinceRev": 11
     },
     {
+      "id": "cloro.ai-search.copilot.scrape",
+      "was": {
+        "unit": "call",
+        "usd": 0.0028
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
       "id": "cloro.ai-search.gemini.scrape",
       "was": {
         "unit": "call",
@@ -4163,6 +4172,15 @@
       },
       "since": "2026-12-20",
       "sinceRev": 11
+    },
+    {
+      "id": "cloro.ai-search.perplexity.answer",
+      "was": {
+        "unit": "call",
+        "usd": 0.0024
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
     },
     {
       "id": "cloro.google.serp.ai_mode",
@@ -6192,6 +6210,7 @@
           "request_cap_x": 1.2
         }
       },
+      "withdrawn": true,
       "since": "2026-12-19"
     },
     {
@@ -7993,6 +8012,15 @@
       "sinceRev": 9
     },
     {
+      "id": "diffbot.x.account",
+      "was": {
+        "unit": "call",
+        "usd": 0
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
       "id": "diffbot.x.extract-analyze",
       "was": {
         "unit": "page",
@@ -8267,6 +8295,15 @@
       },
       "since": "2026-12-19",
       "sinceRev": 10
+    },
+    {
+      "id": "exa.web.similar",
+      "was": {
+        "unit": "call",
+        "usd": 0.007
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
     },
     {
       "id": "findymail.search.business-profile",
@@ -9172,6 +9209,69 @@
       "sinceRev": 16
     },
     {
+      "id": "justoneapi.x.beike-community-list-v1",
+      "was": {
+        "unit": "call",
+        "usd": null
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.beike-ershoufang-detail-v1",
+      "was": {
+        "unit": "call",
+        "usd": null
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.beike-get-ershoufang-list-v1",
+      "was": {
+        "unit": "call",
+        "usd": null
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.dewu-search-item-list-v1",
+      "was": {
+        "unit": "call",
+        "usd": null
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.douyin-get-user-video-list-v3",
+      "was": {
+        "unit": "call",
+        "usd": 0.01476
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.jd-get-item-comments-v2",
+      "was": {
+        "unit": "call",
+        "usd": 0.02214
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.jd-get-item-detail-v2",
+      "was": {
+        "unit": "unknown",
+        "usd": null
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
       "id": "justoneapi.x.jd-get-item-detail-v3",
       "was": {
         "unit": "call",
@@ -9185,6 +9285,78 @@
       "sinceRev": 18
     },
     {
+      "id": "justoneapi.x.jd-get-item-price-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.017712
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.jd-search-item-list-v2",
+      "was": {
+        "unit": "call",
+        "usd": 0.02952
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.linkedin-get-company-employees-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.02952
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.linkedin-get-post-comments-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.02952
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.linkedin-get-post-reactions-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.02952
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.linkedin-get-user-posts-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.02952
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.linkedin-search-user-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.02952
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.llm-doubao-answer-v1",
+      "was": {
+        "unit": "call",
+        "usd": null
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
       "id": "justoneapi.x.taobao-get-item-detail-v2",
       "was": {
         "unit": "call",
@@ -9196,6 +9368,33 @@
       },
       "since": "2026-12-31",
       "sinceRev": 18
+    },
+    {
+      "id": "justoneapi.x.taobao-get-shop-item-list-v4",
+      "was": {
+        "unit": "call",
+        "usd": 0.0369
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.tiktok-search-user-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.01476
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "justoneapi.x.weixin-get-account-today-articles-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.02952
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
     },
     {
       "id": "leadmagic.x.jobs-search-v3",
@@ -10022,6 +10221,69 @@
         "hold_usd": 0.0111
       },
       "since": "2026-12-18"
+    },
+    {
+      "id": "openrouter.x.alibaba-wan-2-6",
+      "was": {
+        "unit": "per_success",
+        "usd": 1.500000001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "openrouter.x.alibaba-wan-2-7",
+      "was": {
+        "unit": "per_success",
+        "usd": 1.000000001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "openrouter.x.bytedance-seedance-1-5-pro",
+      "was": {
+        "unit": "per_success",
+        "usd": null
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "openrouter.x.kwaivgi-kling-v3-0-pro",
+      "was": {
+        "unit": "per_success",
+        "usd": 2.520000001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "openrouter.x.kwaivgi-kling-v3-0-std",
+      "was": {
+        "unit": "per_success",
+        "usd": 1.890000001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "openrouter.x.kwaivgi-kling-video-o1",
+      "was": {
+        "unit": "per_success",
+        "usd": 1.120000001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "openrouter.x.openai-sora-2-pro",
+      "was": {
+        "unit": "per_success",
+        "usd": 10.000000001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
     },
     {
       "id": "parallel.web.extract",
@@ -13608,6 +13870,15 @@
       "since": "2026-12-14"
     },
     {
+      "id": "tikhub.x.douyin-xingtu-search-kol-v1",
+      "was": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
       "id": "tikhub.x.douyin-xingtu-v2-get-author-base-info",
       "was": {
         "unit": "call",
@@ -13686,6 +13957,24 @@
       "sinceRev": 18
     },
     {
+      "id": "tikhub.x.douyin-xingtu-v2-get-author-touch-distribution",
+      "was": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "tikhub.x.douyin-xingtu-v2-get-excellent-case-category-list",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
       "id": "tikhub.x.douyin-xingtu-v2-search-creator",
       "was": {
         "unit": "call",
@@ -13697,6 +13986,42 @@
       },
       "since": "2026-12-31",
       "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.instagram-v1-fetch-comment-replies",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "tikhub.x.instagram-v1-fetch-post-comments-v2",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "tikhub.x.instagram-v1-fetch-section-posts",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "tikhub.x.instagram-v1-fetch-user-about-info",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
     },
     {
       "id": "tikhub.x.linkedin-web-v2-get-company-posts",
@@ -13788,6 +14113,33 @@
       },
       "since": "2026-12-31",
       "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.tiktok-web-fetch-general-search",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "tikhub.x.tiktok-web-fetch-search-user",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
+    },
+    {
+      "id": "tikhub.x.tiktok-web-fetch-search-video",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
     },
     {
       "id": "tikhub.x.twitter-web-fetch-search-timeline",
@@ -14109,6 +14461,15 @@
         }
       },
       "since": "2026-12-19"
+    },
+    {
+      "id": "valyu.web.answer",
+      "was": {
+        "unit": "call",
+        "usd": 0.05
+      },
+      "withdrawn": true,
+      "since": "2026-12-30"
     },
     {
       "id": "valyu.web.contents",
