@@ -1,5 +1,5 @@
 {
-  "revision": 16,
+  "revision": 17,
   "entries": [
     {
       "id": "akta.companies.enrich",
@@ -3218,6 +3218,175 @@
       "sinceRev": 10
     },
     {
+      "id": "branddev.brand.ai.products",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.ai.query",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.fonts",
+      "was": {
+        "unit": "call",
+        "usd": 0.01267
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.01
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.naics",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.retrieve",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.retrieve-by-email",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.retrieve-by-isin",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.retrieve-by-name",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.retrieve-by-ticker",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.retrieve-simplified",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.screenshot",
+      "was": {
+        "unit": "call",
+        "usd": 0.002534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.styleguide",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "branddev.brand.transaction-identifier",
+      "was": {
+        "unit": "call",
+        "usd": 0.02534
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
       "id": "branddev.web.crawl",
       "was": {
         "unit": "page",
@@ -3225,12 +3394,13 @@
       },
       "now": {
         "unit": "page",
-        "usd": 0.02534,
+        "usd": 0.02,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "branddev.web.map",
@@ -3240,12 +3410,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.002534,
+        "usd": 0.002,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "branddev.web.scrape",
@@ -3255,12 +3426,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.002534,
+        "usd": 0.002,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "branddev.web.search",
@@ -3270,12 +3442,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.002534,
+        "usd": 0.002,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "brightdata.instagram.user.profile",
@@ -8012,13 +8185,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.049,
+        "usd": 0.0198,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-22",
-      "sinceRev": 13
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "findymail.search.company",
@@ -8028,13 +8201,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.049,
+        "usd": 0.0198,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-22",
-      "sinceRev": 13
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "findymail.search.domain",
@@ -8044,13 +8217,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.049,
+        "usd": 0.0198,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-22",
-      "sinceRev": 13
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "findymail.search.name",
@@ -8060,13 +8233,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.049,
+        "usd": 0.0198,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-22",
-      "sinceRev": 13
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "findymail.search.phone",
@@ -8076,13 +8249,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.49,
+        "usd": 0.198,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-22",
-      "sinceRev": 13
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "findymail.search.reverse-email",
@@ -8092,13 +8265,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.049,
+        "usd": 0.0198,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-22",
-      "sinceRev": 13
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "findymail.technologies",
@@ -8108,13 +8281,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.049,
+        "usd": 0.0198,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-22",
-      "sinceRev": 13
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "firecrawl.web.batch-scrape",
@@ -8124,12 +8297,13 @@
       },
       "now": {
         "unit": "page",
-        "usd": 0.05,
+        "usd": 0.01,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "firecrawl.web.crawl",
@@ -8139,12 +8313,39 @@
       },
       "now": {
         "unit": "page",
-        "usd": 0.05,
+        "usd": 0.01,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "firecrawl.web.map",
+      "was": {
+        "unit": "call",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
+    },
+    {
+      "id": "firecrawl.web.scrape",
+      "was": {
+        "unit": "page",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "page",
+        "usd": 0.001
+      },
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "firecrawl.web.search",
@@ -8154,12 +8355,13 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.01,
+        "usd": 0.002,
         "bill": {
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-30",
+      "sinceRev": 17
     },
     {
       "id": "getleadsio.companies.acquisitions.feed",

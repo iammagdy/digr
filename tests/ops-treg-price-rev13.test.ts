@@ -24,6 +24,9 @@ import { SYNC_BOUNDS, validatePriceSyncFile } from "../src/lib/treg/priceSyncFil
  *  - Seven ids live in data/treg/price_sync.json (unit call, cap 1.2). `findymail.search.employees` is PINNED (a DECLARED_PRICE_CORRECTIONS row in catalog.ts): the validator refuses a sync entry for it, and a correction carries no `bill`, so it has NO cap (BACKLOG).
  *  - The routed `treg.people.phone.find` is priced at its worst sibling, so it moves 0.25 -> 0.49 with no entry of its own (a derived effect, named on the Megz rider).
  *  - The 10 x markup stays (usd x 5500 points): 0.049 -> 269.5 points = 0.49 USD-equivalent.
+ *
+ * OPS-TREG-price-rev17 (D-0838): TREG moved the credit back to 0.0198 USD. The asserts below now pin that state (0.0198, phone 0.198,
+ * since 2026-12-30, sinceRev 17); the text above records revision 13. No assert was removed and no precision widened.
  */
 const FINDYMAIL_CALL = [
   "findymail.search.business-profile",
@@ -37,12 +40,12 @@ const FINDYMAIL_CALL = [
 const PHONE = "findymail.search.phone";
 const EMPLOYEES = "findymail.search.employees";
 const R13_IDS = [...FINDYMAIL_CALL];
-const newUsd = (id: string) => (id === PHONE ? 0.49 : 0.049);
+const newUsd = (id: string) => (id === PHONE ? 0.198 : 0.0198); // OPS-TREG-price-rev17 CHANGED (D-0838): back to the baseline (was 0.49 / 0.049)
 const wasUsd = (id: string) => (id === PHONE ? 0.198 : 0.0198);
 // Findymail ids the order leaves alone, and the routed ids that read a Findymail sibling
 const UNTOUCHED_FINDYMAIL = ["findymail.verify", "findymail.technologies.search", "findymail.lookalike.search", "findymail.intellimatch.search"];
 const ROUTED_WITH_FINDYMAIL_SIBLING: ReadonlyArray<[string, number, boolean]> = [
-  ["treg.people.phone.find", 0.49, true],
+  ["treg.people.phone.find", 0.25, false], // OPS-TREG-price-rev17 CHANGED (D-0838): 0.49 -> 0.25, back to the baseline
   ["treg.people.email.find", 0.3, false],
   ["treg.people.identity.resolve", 0.25, false],
 ];
@@ -72,41 +75,41 @@ const callCharge = (id: string) => {
   return priceMissionByCode([{ rows, costPerRowUsd: ec.usdPerItem as number, deliver: true }]).unitPricePoints * rows * usdPerPoint;
 };
 
-describe("A1-T1 the sold ids (company, domain, employees) are at TREG's new base", () => {
-  it.each(["findymail.search.company", "findymail.search.domain", EMPLOYEES])("%s: loaded catalog 0.049, unitCost 0.049, 269.5 points a unit, the 10 x markup stays", (id) => {
-    expect(ep(id).cost?.usd).toBe(0.049);
+describe("A1-T1 the sold ids (company, domain, employees) are at TREG's base of revision 17", () => {
+  it.each(["findymail.search.company", "findymail.search.domain", EMPLOYEES])("%s: loaded catalog 0.0198, unitCost 0.0198, 108.9 points a unit, the 10 x markup stays", (id) => {
+    expect(ep(id).cost?.usd).toBe(0.0198);
     if (id !== EMPLOYEES) expect(ep(id, baseline).cost?.usd).toBe(0.0198); // employees: the baseline already carries main's catalog.ts correction, its `was` is asserted below
-    expect(unitCost(ep(id), catalog)?.usd).toBe(0.049);
-    expect(estimateCallUsd(ep(id), {}, catalog)).toBe(0.049);
-    expect(unitPricePointsFromCost(0.049)).toBeCloseTo(269.5, 9);
-    expect(unitPricePointsFromCost(0.0198)).toBeCloseTo(108.9, 9); // was
-    expect(unitPricePointsFromCost(0.049) * usdPerPoint).toBeCloseTo(0.49, 9); // the markup stays 10 x (269.5 points = 0.49 USD-equivalent over a 0.049 cost; NOT about 4 x)
-    expect(callCharge(id)).toBeGreaterThanOrEqual(0.49 - 1e-9); // the mission path never charges less than that
+    expect(unitCost(ep(id), catalog)?.usd).toBe(0.0198);
+    expect(estimateCallUsd(ep(id), {}, catalog)).toBe(0.0198);
+    expect(unitPricePointsFromCost(0.0198)).toBeCloseTo(108.9, 9);
+    expect(unitPricePointsFromCost(0.049)).toBeCloseTo(269.5, 9); // was (revisions 13 to 16)
+    expect(unitPricePointsFromCost(0.0198) * usdPerPoint).toBeCloseTo(0.198, 9); // the markup stays 10 x (108.9 points = 0.198 USD-equivalent over a 0.0198 cost)
+    expect(callCharge(id)).toBeGreaterThanOrEqual(0.198 - 1e-9); // the mission path never charges less than that
   });
-  it("employees: still per person (unit result), count default 1, min 1, max 3, set by the declared correction in catalog.ts, 0.049 a person", () => {
+  it("employees: still per person (unit result), count default 1, min 1, max 3, set by the declared correction in catalog.ts, 0.0198 a person", () => {
     const c = DECLARED_PRICE_CORRECTIONS.find((x) => x.id === EMPLOYEES)!;
-    expect(c.now).toEqual({ unit: "result", usd: 0.049, input: { name: "count", default: 1, minimum: 1, maximum: 3 } });
+    expect(c.now).toEqual({ unit: "result", usd: 0.0198, input: { name: "count", default: 1, minimum: 1, maximum: 3 } });
     expect(c.was).toEqual({ unit: "call", usd: 0.0198, input: { name: "count", default: null, minimum: null, maximum: null } });
-    expect(c.sinceRev).toBe(13);
+    expect(c.sinceRev).toBe(17); // OPS-TREG-price-rev17 CHANGED (D-0838): 13 -> 17
     expect(PINNED_PRICE_IDS.has(EMPLOYEES)).toBe(true);
-    expect(ep(EMPLOYEES).cost).toMatchObject({ unit: "result", usd: 0.049 });
-    expect(estimateCallUsd(ep(EMPLOYEES), {}, catalog)).toBe(0.049);
-    expect(estimateCallUsd(ep(EMPLOYEES), { count: 3 }, catalog)).toBeCloseTo(0.147, 12);
-    expect(unitCost(ep(EMPLOYEES), catalog)).toMatchObject({ usd: 0.049, unit: "record" });
+    expect(ep(EMPLOYEES).cost).toMatchObject({ unit: "result", usd: 0.0198 });
+    expect(estimateCallUsd(ep(EMPLOYEES), {}, catalog)).toBe(0.0198);
+    expect(estimateCallUsd(ep(EMPLOYEES), { count: 3 }, catalog)).toBeCloseTo(0.0594, 12);
+    expect(unitCost(ep(EMPLOYEES), catalog)).toMatchObject({ usd: 0.0198, unit: "record" });
   });
 });
 
-describe("A1-T2 phone: 0.49 and 2695 points; the other six are 0.049", () => {
-  it("findymail.search.phone: catalog 0.49 (was 0.198), 2695 points", () => {
-    expect(ep(PHONE).cost?.usd).toBe(0.49);
+describe("A1-T2 phone: 0.198 and 1089 points; the other six are 0.0198", () => {
+  it("findymail.search.phone: catalog 0.198 (the baseline), 1089 points", () => {
+    expect(ep(PHONE).cost?.usd).toBe(0.198);
     expect(ep(PHONE, baseline).cost?.usd).toBe(0.198);
-    expect(unitPricePointsFromCost(0.49)).toBeCloseTo(2695, 9);
-    expect(unitPricePointsFromCost(0.49) * usdPerPoint).toBeCloseTo(4.9, 9); // 10 x the cost
-    expect(callCharge(PHONE)).toBeGreaterThanOrEqual(4.9 - 1e-9);
+    expect(unitPricePointsFromCost(0.198)).toBeCloseTo(1089, 9);
+    expect(unitPricePointsFromCost(0.198) * usdPerPoint).toBeCloseTo(1.98, 9); // 10 x the cost
+    expect(callCharge(PHONE)).toBeGreaterThanOrEqual(1.98 - 1e-9);
   });
-  it.each(FINDYMAIL_CALL.filter((id) => id !== PHONE))("%s: 0.049, not 0.49", (id) => {
-    expect(ep(id).cost?.usd).toBe(0.049);
-    expect(unitPricePointsFromCost(ep(id).cost!.usd as number)).toBeCloseTo(269.5, 9);
+  it.each(FINDYMAIL_CALL.filter((id) => id !== PHONE))("%s: 0.0198, not 0.198", (id) => {
+    expect(ep(id).cost?.usd).toBe(0.0198);
+    expect(unitPricePointsFromCost(ep(id).cost!.usd as number)).toBeCloseTo(108.9, 9);
   });
 });
 
@@ -118,21 +121,21 @@ describe("A1-T3 the cap: header = ceil(1.2 x usd); a TREG hold above it is refus
     expect(billRequestCapUsd(ep(id), est)).toBeCloseTo(Math.ceil(1.2 * usd * 1e6) / 1e6, 9);
     expect(holdUsdOf(ep(id))).toBe(0);
     const h = header(id);
-    expect(h).toBeCloseTo(id === PHONE ? 0.588 : 0.0588, 9);
+    expect(h).toBeCloseTo(id === PHONE ? 0.2376 : 0.02376, 9);
     expect(h).toBeGreaterThanOrEqual(usd); // I3: TREG's minimum accepted ceiling is the price
     expect(h).toBeLessThanOrEqual(10 * usd + 1e-12);
     expect(callCharge(id)).toBeGreaterThanOrEqual(usd - 1e-12); // I1/I2
   });
-  it("the cap actually refuses: TREG's 2-credit reverse-email (0.098) and a 3-email domain call (0.147) are above the 0.0588 header; the old header 0.02376 was below even the base price", () => {
+  it("the cap actually refuses: TREG's 2-credit reverse-email (0.098) and a 3-email domain call (0.147) are above the 0.02376 header; that header is below the revision-13 price 0.049", () => {
     expect(header("findymail.search.reverse-email")).toBeLessThan(0.098);
     expect(header("findymail.search.domain")).toBeLessThan(0.147);
     expect(Math.ceil(1.2 * 0.0198 * 1e6) / 1e6).toBeLessThan(0.049); // main's cap-only header (0.02376) vs the new price: every call was refused for free
   });
-  it("employees has NO cap: `bill` absent, header = the pool rule (20 x the estimate, 0.98), not 1.2 x (documented BACKLOG, nobody should believe it is capped)", () => {
+  it("employees has NO cap: `bill` absent, header = the pool rule (20 x the estimate, 0.396), not 1.2 x (documented BACKLOG, nobody should believe it is capped)", () => {
     expect(ep(EMPLOYEES).cost?.bill).toBeUndefined();
-    expect(billRequestCapUsd(ep(EMPLOYEES), 0.049)).toBeNull();
-    expect(header(EMPLOYEES)).toBeCloseTo(0.98, 9);
-    expect(header(EMPLOYEES)).toBeGreaterThan(1.2 * 0.049);
+    expect(billRequestCapUsd(ep(EMPLOYEES), 0.0198)).toBeNull();
+    expect(header(EMPLOYEES)).toBeCloseTo(0.396, 9);
+    expect(header(EMPLOYEES)).toBeGreaterThan(1.2 * 0.0198);
   });
 });
 
@@ -141,25 +144,28 @@ describe("A1-T4 the data file: validator, bounds, shape", () => {
     // OPS-TREG-price-rev16 CHANGED (D-0810): the pins moved 15 -> 16; the count stays 855 (4 entries edited in place); the seven Findymail entries are byte-identical; the registry rows of the 2 icypeas ids that revision 16 moves (usd_per_row 0.00038 -> 0.0038) are put back below, so the file is still main's byte for byte (the pinned sha is unchanged).
     // OPS-TREG-price-rev15 CHANGED (D-0796): the pins moved 14 -> 15; the count stays 855 (22 DFS entries edited in place); the seven Findymail entries are byte-identical.
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the count 851 -> 855 (4 new entries); the seven Findymail entries below are byte-identical (proven by T8 and by tests/ops-treg-price-rev14.test.ts T2).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([16, 16]);
+    // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 and the count 855 -> 870 (15 new entries).
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([17, 17]);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
-    expect(SYNC.entries).toHaveLength(855);
+    expect(SYNC.entries).toHaveLength(870);
     const ids = SYNC.entries.map((e) => e.id);
     expect(ids).toEqual([...ids].sort());
     expect(new Set(ids).size).toBe(ids.length);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(855);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(870);
   });
-  it("exactly the seven Findymail ids carry sinceRev 13", () => {
-    expect(SYNC.entries.filter((e) => e.sinceRev === 13).map((e) => e.id)).toEqual(R13_IDS);
+  it("exactly the seven Findymail ids moved from sinceRev 13 to sinceRev 17; no entry is left at 13", () => {
+    // OPS-TREG-price-rev17 CHANGED (D-0838): 13 -> 17.
+    expect(SYNC.entries.filter((e) => e.sinceRev === 17 && e.id.startsWith("findymail.")).map((e) => e.id)).toEqual(R13_IDS);
+    expect(SYNC.entries.filter((e) => e.sinceRev === 13)).toEqual([]);
   });
-  it.each(R13_IDS)("%s: was = the baseline byte for byte, since 2026-12-22, sinceRev 13, unit call, cap only (no rows, no hold)", (id) => {
+  it.each(R13_IDS)("%s: was = the baseline byte for byte, since 2026-12-30, sinceRev 17, unit call, cap only (no rows, no hold)", (id) => {
     const e = entryOf(id);
     expect(e.was).toEqual({ unit: "call", usd: wasUsd(id) });
     expect(ep(id, baseline).cost).toMatchObject({ unit: "call", usd: wasUsd(id) });
     expect(e.now).toEqual({ unit: "call", usd: newUsd(id), bill: { request_cap_x: 1.2 } });
-    expect(e.since).toBe("2026-12-22");
-    expect(e.sinceRev).toBe(13);
+    expect(e.since).toBe("2026-12-30"); // OPS-TREG-price-rev17 CHANGED (D-0838): 2026-12-22 -> 2026-12-30
+    expect(e.sinceRev).toBe(17); // OPS-TREG-price-rev17 CHANGED (D-0838): 13 -> 17
   });
   it("SYNC_BOUNDS is asserted HERE (it is enforced by the sync tool priceSync.ts, not by the validator): max rise 200%, max fall 50%; the Findymail rise is +147.5%, inside the bound", () => {
     expect(SYNC_BOUNDS).toEqual({ maxRisePct: 200, maxFallPct: 50 });
@@ -168,7 +174,7 @@ describe("A1-T4 the data file: validator, bounds, shape", () => {
     for (const id of R13_IDS) {
       const e = entryOf(id);
       const risePct = (e.now.usd / e.was.usd - 1) * 100;
-      expect(risePct, id).toBeCloseTo(147.47, 1);
+      expect(risePct, id).toBeCloseTo(0, 1); // revision 17: back to the baseline, rise 0%
       expect(e.now.usd * 100, id).toBeLessThanOrEqual(e.was.usd * (100 + SYNC_BOUNDS.maxRisePct));
       expect(e.now.usd * 100, id).toBeGreaterThanOrEqual(e.was.usd * (100 - SYNC_BOUNDS.maxFallPct));
     }
@@ -191,16 +197,22 @@ describe("A1-T4 the data file: validator, bounds, shape", () => {
 });
 
 describe("A1-T5 cards: an unapproved card priced under revision 12 that reads a Findymail id is re-quoted (0 money calls); a revision-13 card is not", () => {
-  it.each([...R13_IDS, EMPLOYEES, "treg.people.phone.find"])("%s: a revision-12 card is re-quoted, a revision-13 card is not", (id) => {
+  // OPS-TREG-price-rev17 CHANGED (D-0838): the since-stamp of these ids moved 13 -> 17, so a card priced under 12 or 16 is re-quoted and a revision-17 card is not.
+  it.each([...R13_IDS, EMPLOYEES])("%s: a revision-12 or revision-16 card is re-quoted, a revision-17 card is not", (id) => {
     expect(planNeedsRequote(plan(id, 12), catalog)).toBe(true);
-    expect(planNeedsRequote(plan(id, 13), catalog)).toBe(false);
+    expect(planNeedsRequote(plan(id, 16), catalog)).toBe(true);
+    expect(planNeedsRequote(plan(id, 17), catalog)).toBe(false);
+  });
+  it("treg.people.phone.find is back at its baseline price, so no card on it is re-quoted (an older card keeps its higher shown price)", () => {
+    expect(planNeedsRequote(plan("treg.people.phone.find", 12), catalog)).toBe(false);
+    expect(planNeedsRequote(plan("treg.people.phone.find", 16), catalog)).toBe(false);
   });
   it("the employees stage re-quotes through the catalog.ts correction's sinceRev (a different path from the price_sync sinceRev): without that sinceRev the revision-12 card would NOT re-quote", () => {
     expect(planNeedsRequote(plan(EMPLOYEES, 12), catalog)).toBe(true);
     const noSince = DECLARED_PRICE_CORRECTIONS.map((c) => (c.id === EMPLOYEES ? { ...c, sinceRev: undefined } : c));
     // priceChangedSince reads the corrections it is given; with the sinceRev dropped the employees id leaves the changed set
     expect(priceChangedSince(catalog, noSince as never).has(EMPLOYEES)).toBe(false);
-    expect(priceChangedSince(catalog).get(EMPLOYEES)).toBe(13);
+    expect(priceChangedSince(catalog).get(EMPLOYEES)).toBe(17); // OPS-TREG-price-rev17 CHANGED (D-0838): 13 -> 17
   });
   it("a card that reads a card of an older sync only (a stage priced at 11, a card not on a Findymail id) behaves as before; an approved card keeps the price it was approved at", () => {
     for (const id of ["findymail.verify", "treg.people.email.find", "treg.people.identity.resolve"]) expect(planNeedsRequote(plan(id, 12), catalog), id).toBe(false);
@@ -218,7 +230,7 @@ describe("A1-T6 routed ids", () => {
     else expect(unitCost(ep(id, baseline), baseline)?.usd).toBe(usd);
     expect(SYNC.entries.some((e) => e.id === id)).toBe(false);
   });
-  it("treg.people.phone.find: 0.25 -> 0.49 USD, 1375 -> 2695 points a call, 137.5 -> 269.5 EGP: a derived effect, named on the Megz rider", () => {
+  it("treg.people.phone.find: the two points of its move (0.25 = 1375, 0.49 = 2695 points); revision 17 puts it back at 0.25", () => {
     expect(unitPricePointsFromCost(0.25)).toBeCloseTo(1375, 9);
     expect(unitPricePointsFromCost(0.49)).toBeCloseTo(2695, 9);
     expect(unitPricePointsFromCost(0.49) * (DEFAULT_PRICING_BASIS.creditValueEgp)).toBeGreaterThan(0);
@@ -238,14 +250,14 @@ describe("A1-T7 registry parity", () => {
   const nodes: Array<Record<string, unknown>> = [];
   walk(registry, nodes);
   const rowsOf = (id: string) => nodes.filter((n) => n.id === id);
-  it.each(["findymail.search.company", "findymail.search.domain", EMPLOYEES])("%s: the registry row says 0.049, the same as the loaded catalog", (id) => {
+  it.each(["findymail.search.company", "findymail.search.domain", EMPLOYEES])("%s: the registry row says 0.0198, the same as the loaded catalog", (id) => {
     const rows = rowsOf(id);
     expect(rows.length).toBeGreaterThan(0);
-    expect(JSON.stringify(rows)).toContain('"usd":0.049');
-    expect(JSON.stringify(rows)).not.toContain('"usd":0.0198');
-    expect(ep(id).cost?.usd).toBe(0.049);
+    expect(JSON.stringify(rows)).toContain('"usd":0.0198');
+    expect(JSON.stringify(rows)).not.toContain('"usd":0.049');
+    expect(ep(id).cost?.usd).toBe(0.0198);
   });
-  it("the registry is regenerated: with the three sold rows put back to 0.0198 the file is main's registry byte for byte (a pinned sha256), so nothing else moved", () => {
+  it("the registry is regenerated: outside the 12 revision-17 rows (and with the older put-backs) the file is main's registry byte for byte (a pinned sha256), so nothing else moved", () => {
     const lines = readFileSync("data/capabilities/registry.json", "utf8").split("\n");
     let changed = 0;
     let changedRev14 = 0;
@@ -260,10 +272,13 @@ describe("A1-T7 registry parity", () => {
       changed += 1;
       return line.replace(/"usd_per_row":0\.0098/g, '"usd_per_row":0.00396').replace(/0\.049/g, "0.0198");
     });
-    expect(changed).toBe(3);
+    // OPS-TREG-price-rev17 CHANGED (D-0838): the three sold rows are back at 0.0198, so nothing is put back for them (3 -> 0); the 12 rows revision 17 moves are dropped before the digest.
+    const outside17 = back.filter((l) => !/"id":"(branddev\.brand\.retrieve(-by-(email|isin|name|ticker))?|branddev\.web\.(scrape|search)|findymail\.search\.(company|domain|employees)|firecrawl\.web\.(scrape|search))"/.test(l));
+    expect(back.length - outside17.length).toBe(12);
+    expect(changed).toBe(0);
     expect(changedRev14).toBe(2);
     expect(changedRev16).toBe(2);
-    expect(createHash("sha256").update(back.join("\n")).digest("hex")).toBe("d82d4963d7381663c5f8a7120459a01f6e48c970c41114c148c5cac9e662dc9c"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 4981325f…)
+    expect(createHash("sha256").update(outside17.join("\n")).digest("hex")).toBe("9800fb5dc72968415c1eb7a66a2b584020dd9651890020544a5254fbc523ba9f"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 4981325f…)
   });
 });
 
@@ -273,9 +288,10 @@ describe("A1-T8 counter-cases: nothing else moves", () => {
     // OPS-TREG-price-rev15 CHANGED (D-0796): the 22 revision-15 DFS ids are left out too (843 -> 821 entries); the digest is main's over the same entries (control run in the OPS doc; tests/ops-treg-price-rev15.test.ts T2 pins the 833 outside the 22).
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 844 -> 843 entries: the 5 revision-14 ids are left out (the DFS serp organic entry was one of the 844; the 4 others are new); the digest is the old one over the same entries minus the DFS one, and tests/ops-treg-price-rev14.test.ts T2 pins it again.
     const R14 = ["akta.companies.enrich", "dataforseo.google.serp.organic", "leadsforge.people.search", "leadsforge.people.search.count", "leadsforge.companies.lookalike.preview"];
-    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never) && !R14.includes(e.id) && e.sinceRev !== 15 && e.sinceRev !== 16);
-    expect(keep).toHaveLength(817);
-    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("7a42e1dd6762d9eb7c6873410c3897e98a7dcf4a858d91d9088e4ecec5fedc90");
+    // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (817 -> 810 entries); the digest is main's over the same 810 entries.
+    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never) && !R14.includes(e.id) && e.sinceRev !== 15 && e.sinceRev !== 16 && e.sinceRev !== 17);
+    expect(keep).toHaveLength(810);
+    expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("182a500b77930ee6df6ee33dab613dc4b95f02404a23847c5f529cb77c229bea");
   });
   it("no catalog price other than the seven ids, the employees correction and the routed phone.find is anything but the baseline price or its (pinned) sync entry", () => {
     const entry = new Map(SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never)).map((e) => [e.id, e] as const));
@@ -316,11 +332,11 @@ describe("A1-T9 the CI check scripts/capabilities/check-price-sync.ts: it declar
     }
   };
   const readdirSyncNames = () => readdirSync("data/treg").filter((n) => n !== "price_sync.json");
-  it("the committed directory passes (phone.find 0.25 -> 0.49 is the declared move)", () => {
+  it("the committed directory passes (revision 17 declares the routed web.map move; phone.find is back at its baseline)", () => {
     const run = spawnSync(process.execPath, ["--import", "tsx", "scripts/capabilities/check-price-sync.ts", "data/treg"], { encoding: "utf8" });
     expect(run.status, run.stderr).toBe(0);
   });
-  it("a phone price other than the declared 0.49 moves phone.find to another value: the check refuses it (changed routed estimate)", () => {
+  it("a phone price above the baseline moves phone.find: the check refuses it (changed routed estimate)", () => {
     const copy = structuredClone(SYNC);
     const phone = copy.entries.find((e) => e.id === PHONE)!;
     phone.now.usd = 0.45; // +127%: inside the sync bounds, and not the declared 0.49
