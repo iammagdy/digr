@@ -191,7 +191,7 @@ function listAtCommonKeys(value: unknown, path: string, depth: number): { path: 
 const NO_LIST_PATH = new Set(["", "NOT FOUND", "NOT_FOUND"]);
 
 /** Keys of an answer's wrapper (status, errors, usage meters): they never make an answer a record. */
-const WRAPPER_KEYS = new Set(["ok", "success", "status", "code", "message", "message_zh", "msg", "error", "errors", "detail", "details", "meta", "usage", "version", "recipe", "warnings", "elapsed_ms", "from_cache", "cached", "request_id", "requestid", "trace_id", "cost", "credits", "credits_remaining", "credits_charged", "time", "time_stamp", "time_zone", "support", "docs", "router", "cache_url", "cache_message", "cache_message_zh", "job_id", "state", "ms", "count", "total"]);
+export const WRAPPER_KEYS = new Set(["ok", "success", "status", "code", "message", "message_zh", "msg", "error", "errors", "detail", "details", "meta", "usage", "version", "recipe", "warnings", "elapsed_ms", "from_cache", "cached", "request_id", "requestid", "trace_id", "cost", "credits", "credits_remaining", "credits_charged", "time", "time_stamp", "time_zone", "support", "docs", "router", "cache_url", "cache_message", "cache_message_zh", "job_id", "state", "ms", "count", "total"]);
 
 /**
  * An answer that is itself ONE record (a profile, a company detail): an object with at least three non-empty plain values outside the wrapper keys, and no error. NOT part of the general

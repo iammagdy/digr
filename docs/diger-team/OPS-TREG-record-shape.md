@@ -10,6 +10,7 @@ Some tools answer ONE thing (a post, a person, a company, a brand), and that thi
 - `src/lib/modelPlanner/` (`validate.ts`, `reader.ts`, `stageCall.ts`, `types.ts`): the plan stores `recordPath`, so the worker and the other sources of a step read the same record the sample read.
 - `agent/src/engine/run.ts`: a recipe built on the record gives no row for a page with no record.
 - `agent/src/tools.ts` (`collect_pages`): keeps the one record of such a tool. Every other tool behaves as before.
+- The planning model is shown that record's own keys, at most 40, in both descriptions of the tool. Wrapper keys are left out only when the record is the whole answer. A tool with no declared record, or no example object at that path, keeps today's fields. The described list path is the record path, and none when the record is the whole answer.
 
 No price, menu or price-sync revision changes.
 
