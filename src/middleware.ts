@@ -133,7 +133,7 @@ export const config = {
   matcher: [
     "/dashboard/:path*",
     "/admin/:path*",
-    "/((?!api/|_next/static|_next/image|favicon.ico|samples/|office(?:/|$)|models/|legal/|for/|brand/|services(?:/|$)|join(?:/|$)|pricing$|calculator$|contact$|help$|robots\\.txt$|sitemap\\.xml$|$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|woff|woff2|webmanifest)$).*)",
+    "/((?!api/|_next/static|_next/image|favicon.ico|samples/|office(?:/|$)|models/|legal/|for/|brand/|services(?:/|$)|join(?:/|$)|data(?:/|$)|use-cases(?:/|$)|guides(?:/|$)|about$|pricing$|calculator$|contact$|help$|robots\\.txt$|sitemap\\.xml$|$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|woff|woff2|webmanifest)$).*)",
     {
       source: "/api/((?!busy-status$|driver-status$|csp-report$|llm-enabled$|analytics/collect$|calculator/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|woff|woff2|webmanifest)$).*)",
       missing: [{ type: "header", key: "authorization", value: "Bearer .+" }],
