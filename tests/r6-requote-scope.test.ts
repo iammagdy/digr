@@ -90,11 +90,12 @@ describe("P0-2: a card whose dependency changed in revision 4 is re-quoted, what
 describe("P0-2: the two routed rows whose price moved with no change to their own row are re-quoted too", () => {
   const ROUTED = ["treg.people.email.find.personal", "treg.people.email.verify"];
   it("exactly these routed ids are in revision 4's set, each because its dearest sibling is a corrected row (pricing.ts: a routed price is the worst sibling)", () => {
-    // OPS-TREG-price-rev13 (A1, D-0781): treg.people.phone.find joins the set at revision 13 (its dearest sibling findymail.search.phone rose to 0.49); this historical check is scoped to the routed ids that are not revision 13's, which stay exactly these two
-    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) !== 13).sort();
+    // OPS-TREG-price-rev17 CHANGED (D-0838): treg.web.map joins the set at revision 17 (its worst sibling moved, 0.005 -> 0.002). treg.people.phone.find left revision 13: at 0.25 it equals the baseline again, so it has NO entry (a card stored at the dearer 0.49 keeps its price; it is not under-charged)
+    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) !== 17).sort();
     expect(routedInSet).toEqual(ROUTED);
-    const routed13 = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) === 13).sort();
-    expect(routed13).toEqual(["treg.people.phone.find"]);
+    const routed17 = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) === 17).sort();
+    expect(routed17).toEqual(["treg.web.map"]);
+    expect(since.has("treg.people.phone.find")).toBe(false);
     expect(catalog.byId.get("treg.people.phone.find")!.siblings).toContain("findymail.search.phone");
     const corrected = new Map(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => [c.id, c]));
     for (const id of ROUTED) {
@@ -129,11 +130,8 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     const sync12 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
     expect(sync12).toHaveLength(17);
     expect(directSince(12)).toEqual([...sync12].sort());
-    // OPS-TREG-price-rev13 (A1, D-0781): revision 13 is the 7 price_sync entries with sinceRev 13 plus the one declared employees correction (sinceRev 13); the one routed id that moves with them is treg.people.phone.find (checked above)
-    const sync13 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 13).map((e) => e.id);
-    expect(sync13).toHaveLength(7);
-    expect(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 13).map((c) => c.id)).toEqual(["findymail.search.employees"]);
-    expect(directSince(13)).toEqual([...sync13, "findymail.search.employees"].sort());
+    // OPS-TREG-price-rev17 CHANGED (D-0838): the 7 Findymail entries and the declared employees correction of revision 13 are re-dated to revision 17, so nothing is left at 13
+    expect(directSince(13)).toEqual([]);
     // OPS-TREG-price-rev14 (PART 2, D-0788): revision 14 is exactly the 4 price_sync entries with sinceRev 14 (DFS serp organic, 3 leadsforge ids); the Akta cap-only entry carries no sinceRev, so it re-quotes nothing; no routed row moved with them (proven in tests/ops-treg-price-rev14.test.ts)
     const sync14 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 14).map((e) => e.id);
     expect(sync14).toEqual(["dataforseo.google.serp.organic", "leadsforge.companies.lookalike.preview", "leadsforge.people.search", "leadsforge.people.search.count"]);
@@ -147,6 +145,11 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect(sync16.sort()).toEqual(["icypeas.companies.search", "icypeas.people.search", "influencersclub.creators.search", "influencersclub.creators.similar"]);
     expect(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 16).map((c) => c.id).sort()).toEqual(["limadata.companies.search", "limadata.people.employees.search", "limadata.people.search"]);
     expect(directSince(16)).toEqual([...sync16, ...DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 16).map((c) => c.id)].sort());
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15 || r === 16)).toBe(true); // OPS-TREG-price-rev16: revision 16; OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    // OPS-TREG-price-rev17 (D-0838): revision 17 is exactly the 29 price_sync entries with sinceRev 17 plus the declared employees correction (sinceRev 17); the one routed id that moves with them is treg.web.map (checked above)
+    const sync17 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 17).map((e) => e.id);
+    expect(sync17).toHaveLength(29);
+    expect(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 17).map((c) => c.id)).toEqual(["findymail.search.employees"]);
+    expect(directSince(17)).toEqual([...sync17, "findymail.search.employees"].sort());
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15 || r === 16 || r === 17)).toBe(true); // OPS-TREG-price-rev16: revision 16; OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

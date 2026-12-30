@@ -42,7 +42,7 @@ describe("2.1 the four audit ids, as the CURRENT snapshot describes them", () =>
       expect(policyVerdict(id, NOT_ADMIN).allowed, id).toBe(true);
     }
     expect(byId(reg, "treg.web.extract")).toMatchObject({ operation: "web.read", access: "treg_routed", pricing: { basis: "estimated", billedOnFailure: true } });
-    expect(byId(reg, "branddev.brand.retrieve-by-name")).toMatchObject({ operation: "company.enrich", access: "treg_direct", takes: ["company_name"], pricing: { basis: "verified", usd: 0.02534, billedOnFailure: false } });
+    expect(byId(reg, "branddev.brand.retrieve-by-name")).toMatchObject({ operation: "company.enrich", access: "treg_direct", takes: ["company_name"], pricing: { basis: "verified", usd: 0.02, billedOnFailure: false } }); // OPS-TREG-price-rev17 (D-0838): 0.02534 -> 0.02
     expect(byId(reg, "branddev.web.search")).toMatchObject({ operation: "web.search", access: "treg_direct", pricing: { basis: "verified" } });
     expect(byId(reg, "firecrawl.web.search")).toMatchObject({ operation: "web.search", access: "treg_direct", pricing: { basis: "verified" } });
   });
