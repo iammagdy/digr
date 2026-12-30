@@ -111,7 +111,7 @@ describe("the reader takes the declared record", () => {
     }
     const whole = "scrapecreators.linkedin.user.profile";
     expect(endpoint(whole).record_path).toBeUndefined();
-    expect(read(whole, endpoint(whole).example_response_trimmed).listStrategy).toBe("root_object");
+    expect(buildShapeDigest(endpoint(whole).example_response_trimmed, endpoint(whole), { isReplay: true }).reading.listStrategy).toBe("root_object");
   });
 });
 

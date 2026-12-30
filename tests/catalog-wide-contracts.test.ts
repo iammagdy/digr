@@ -557,7 +557,7 @@ describe("Phase 5: Universal Catalog-Wide Contracts & Coverage (Point 5.1 - 5.5)
       // If the response carries a next cursor, we must NOT cut it off or inject a stop_reason
       const h = makeHarness({
         responses: [
-          tregResult({ data: { name: "Acme", domain: "acme.com" }, next_cursor: "cur_brand_002", has_more: true }, 0.02),
+          tregResult({ brand: { title: "Acme", domain: "acme.com", description: "Industrial tools" }, next_cursor: "cur_brand_002", has_more: true }, 0.02),
         ],
       });
 
