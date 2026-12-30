@@ -15,6 +15,7 @@ import { CATALOG_PRICE_REV, holdUsdOf, loadTregCatalog, loadTregPriceBaseline, P
 import { costDriftOf } from "../src/lib/treg/costDrift";
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
+import { undoRetired41 } from "./helpers/retired41";
 
 /**
  * DT-20261224-PRICE-REV16 (revision 16; Tier A; D-0807 plan, D-0809 accepted, D-0810 code; HoCR Gate 1 GREEN, P0 0).
@@ -68,15 +69,17 @@ describe("R16-T1 the data files: revision 16, 855 entries, the sha pin, 20 corre
   it("revision 16 in the file and the pins, the sha pin matches, 855 entries sorted and unique, the validator accepts the file, exactly the 4 ids carry sinceRev 16", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 (new sha) and the count 855 -> 870; the 4 revision-16 ids are unchanged.
     expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
-    expect(PRICE_SYNC_SHA256).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
+    // DT-20261229-RETIRED-41 CHANGED: the sha moved with the 41 withdrawals (revision stays 18); the file with them undone is still main's.
+    expect(PRICE_SYNC_SHA256).toBe("2a483679c2fa7b7cf014352c6184c08473ff2150af7dac7afa2269cfad9917b0");
+    expect(createHash("sha256").update(`${JSON.stringify({ ...SYNC, entries: undoRetired41(SYNC.entries) }, null, 2)}\n`).digest("hex")).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
-    expect(SYNC.entries).toHaveLength(895);
+    expect(SYNC.entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
     const ids = SYNC.entries.map((e) => e.id);
     expect(ids).toEqual([...ids].sort());
     expect(new Set(ids).size).toBe(ids.length);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(935);
     expect(SYNC.entries.filter((e) => e.sinceRev === 16).map((e) => e.id)).toEqual([...FOUR].sort());
   });
   it("the corrections file keeps its own revision 6 and holds 20 entries (17 older + the 3 limadata ones); the pinned ids go 20 -> 23", () => {
@@ -273,7 +276,8 @@ describe("R16-T11 counters: nothing outside the 7 ids moved (digests pinned from
   it("the 851 price_sync entries outside the 4 changed ids and the 17 older corrections are byte-identical to main's", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (851 -> 837 entries); the digest is main's over the same 837 entries.
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): the revision-18 ids are left out too; the count and the digest stay as they were.
-    const keep = SYNC.entries.filter((e) => !FOUR.includes(e.id) && e.sinceRev !== 17 && e.sinceRev !== 18);
+    // DT-20261229-RETIRED-41: measured on the entries with the withdrawal undone; the old pin must come back unchanged
+    const keep = undoRetired41(SYNC.entries).filter((e) => !FOUR.includes(e.id) && e.sinceRev !== 17 && e.sinceRev !== 18);
     expect(keep).toHaveLength(837);
     expect(digest(keep)).toBe("802b2b19b954dc0cb322a15513f32244ea02eb543018ef06700c57d4c2bc0627");
     expect(digest(CORR.corrections.slice(0, 17))).toBe("fc4275b288d5134eb29a79c9cc342259e9ca40eb7d71417fe7e6a9322f588b96");

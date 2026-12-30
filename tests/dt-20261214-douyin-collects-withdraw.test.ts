@@ -10,6 +10,7 @@ import { CATALOG_PRICE_REV, isSellable, loadTregCatalog, loadTregPriceBaseline, 
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { usableEndpoint, candidatesFor, capabilityOf } from "../agent/src/llmPlanner/catalogView";
 import { fakeMoneyClient } from "./helpers/agentMoney";
+import { RETIRED_41 } from "./helpers/retired41";
 
 /**
  * DT-20261214-douyin-collects-withdraw: TREG changed this endpoint to POST + a REQUIRED `cookie` (the list owner's own login session), which a customer cannot
@@ -47,7 +48,10 @@ describe("DT-20261214-douyin-collects-withdraw (data only)", () => {
     const e = c.byId.get(TARGET)!;
     expect(e).toBeDefined();
     expect(e.method).toBe("GET");
-    expect([...(c.withdrawnIds ?? [])].filter((id) => id.startsWith("tikhub."))).toEqual([TARGET]);
+    // DT-20261229-RETIRED-41: TREG also retired 10 tikhub tools (3 of them douyin); they are withdrawn beside the target
+    const tikhubRetired = RETIRED_41.filter((id) => id.startsWith("tikhub."));
+    expect(tikhubRetired).toHaveLength(10);
+    expect([...(c.withdrawnIds ?? [])].filter((id) => id.startsWith("tikhub.")).sort()).toEqual([TARGET, ...tikhubRetired].sort());
     const entries = (JSON.parse(readFileSync(SYNC, "utf8")) as { revision: number; entries: Array<{ id: string; was?: { unit: string; usd: number }; withdrawn?: boolean; since?: string }> });
     const entry = entries.entries.find((x) => x.id === TARGET)!;
     expect(entry).toEqual({ id: TARGET, was: { unit: "call", usd: 0.001 }, withdrawn: true, since: "2026-12-14" });
@@ -85,8 +89,12 @@ describe("DT-20261214-douyin-collects-withdraw (data only)", () => {
     expect(sellableIds(c).filter((id) => !sellableIds(m).includes(id))).toEqual([]); // nothing was added
     const sib = siblingsOf(c);
     expect(sib.length).toBe(283); // the snapshot holds 284 tikhub douyin endpoints; 283 remain
+    // DT-20261229-RETIRED-41: the 3 retired Xingtu siblings are not sellable on either side of this comparison; the other 280 are
+    const retiredSiblings = ["tikhub.x.douyin-xingtu-search-kol-v1", "tikhub.x.douyin-xingtu-v2-get-author-touch-distribution", "tikhub.x.douyin-xingtu-v2-get-excellent-case-category-list"];
+    expect(sib.filter((e) => !isSellable(e.id, c)).map((e) => e.id).sort()).toEqual(retiredSiblings);
+    expect(sib.filter((e) => isSellable(e.id, c))).toHaveLength(280);
     for (const e of sib) {
-      expect(isSellable(e.id, c), e.id).toBe(true);
+      expect(isSellable(e.id, c), e.id).toBe(!retiredSiblings.includes(e.id));
       expect(e.cost, e.id).toEqual(m.byId.get(e.id)!.cost);
     }
     expect(JSON.stringify(c.endpoints)).toBe(JSON.stringify(m.endpoints)); // the data of every endpoint is byte-identical: only the withdrawn set differs

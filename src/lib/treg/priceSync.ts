@@ -141,6 +141,8 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
       continue;
     }
     if (!live) { writeRow("unverified", "unverified"); continue; }
+    // O-RETIRED-41: a tool TREG still marks retired stays withdrawn, whatever its price reads
+    if (prior?.withdrawn && live.status === "retired") { writeRow("report-only", "still_retired"); continue; }
 
     const next = priceNanos(cost?.usd);
     if (next === null) { writeRow("held", "price_invalid"); continue; }

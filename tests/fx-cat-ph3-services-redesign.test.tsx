@@ -28,7 +28,8 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
     expect(catalogView.groups.length).toBe(10);
     expect(catalogView.totalCapabilitiesCount).toBe(liveCatalog.counts.services);
     // 1009 catalog services (998 + 12 personal-contact rows, D-0430, + 2: DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows now priced, 1010 -> 1012, - 3: O-RETIRED-HOLD-2 (D-0828) removes the 3 withdrawn cards) + the page parsers listed from metadata (DT-20261203 batch 3b)
-    expect(catalogView.totalCapabilitiesCount).toBe(1009 + listedParsers().length);
+    // DT-20261229-RETIRED-41: 2 rows whose only tools TREG retired leave (1009 -> 1007)
+    expect(catalogView.totalCapabilitiesCount).toBe(1007 + listedParsers().length);
 
     const sumItems = catalogView.groups.reduce((acc, g) => acc + g.items.length, 0);
     expect(sumItems).toBe(catalogView.totalCapabilitiesCount);
@@ -154,10 +155,10 @@ describe("FX-CAT Ph3: /services Page Redesign Spec & Components", () => {
 
     // Every card rendered: 1009 catalog services (DT-20261219-treg-undercharge-sweep (rev 10): +2 getleadsio rows now priced, 1010 -> 1012, - 3 rows withdrawn by O-RETIRED-HOLD-2, D-0828) + the listed page parsers
     const cardMatches = html.match(/data-testid="capability-card-/g) ?? [];
-    expect(cardMatches.length).toBe(1009 + listedParsers().length);
+    expect(cardMatches.length).toBe(1007 + listedParsers().length); // DT-20261229-RETIRED-41: 2 rows whose only tools TREG retired leave (1009 -> 1007)
 
     const orderBtnMatches = html.match(/data-testid="order-btn-/g) ?? [];
-    expect(orderBtnMatches.length).toBe(1009 + listedParsers().length);
+    expect(orderBtnMatches.length).toBe(1007 + listedParsers().length);
   });
 
   it("7. CatalogDynamicView (SSR unmounted): renders skeleton placeholder", () => {

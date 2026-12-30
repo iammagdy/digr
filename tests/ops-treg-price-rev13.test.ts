@@ -16,6 +16,7 @@ import { billRequestCapUsd } from "../src/lib/treg/billRows";
 import { CATALOG_PRICE_REV, DECLARED_PRICE_CORRECTIONS, holdUsdOf, loadTregCatalog, loadTregPriceBaseline, PINNED_PRICE_IDS, type CatalogEndpoint, type TregCatalog } from "../src/lib/treg/catalog";
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { SYNC_BOUNDS, validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
+import { undoRetired41 } from "./helpers/retired41";
 
 /**
  * OPS-TREG-price-rev13 A1 (Tier A; D-0781, D-0719 rises first; D-0649 declared-price correction). TREG moved the Findymail finder credit 0.0198 -> 0.049 USD (+147.5%; phone, 10 credits, 0.198 -> 0.49).
@@ -152,11 +153,11 @@ describe("A1-T4 the data file: validator, bounds, shape", () => {
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
-    expect(SYNC.entries).toHaveLength(895);
+    expect(SYNC.entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
     const ids = SYNC.entries.map((e) => e.id);
     expect(ids).toEqual([...ids].sort());
     expect(new Set(ids).size).toBe(ids.length);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
   });
   it("exactly the seven Findymail ids moved from sinceRev 13 to sinceRev 17; no entry is left at 13", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): 13 -> 17.
@@ -294,7 +295,8 @@ describe("A1-T8 counter-cases: nothing else moves", () => {
     const R14 = ["akta.companies.enrich", "dataforseo.google.serp.organic", "leadsforge.people.search", "leadsforge.people.search.count", "leadsforge.companies.lookalike.preview"];
     // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (817 -> 810 entries); the digest is main's over the same 810 entries.
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): the revision-18 ids are left out too; the count and the digest stay as they were.
-    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id as never) && !R14.includes(e.id) && e.sinceRev !== 15 && e.sinceRev !== 16 && e.sinceRev !== 17 && e.sinceRev !== 18);
+    // DT-20261229-RETIRED-41: measured on the entries with the withdrawal undone; the old pin must come back unchanged
+    const keep = undoRetired41(SYNC.entries).filter((e) => !R13_IDS.includes(e.id as never) && !R14.includes(e.id) && e.sinceRev !== 15 && e.sinceRev !== 16 && e.sinceRev !== 17 && e.sinceRev !== 18);
     expect(keep).toHaveLength(810);
     expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("182a500b77930ee6df6ee33dab613dc4b95f02404a23847c5f529cb77c229bea");
   });

@@ -8,6 +8,7 @@ import { getLiveServicesCatalog, isLiveCatalogEndpoint } from "../src/lib/liveSe
 import { candidatesFor, capabilityOf, usableEndpoint } from "../agent/src/llmPlanner/catalogView";
 import { buildCapabilityRegistry, discoverCapabilities, researchNeedOf, whyUnsupportedAr, type CapabilityRegistry, type RegistryAvailability } from "../src/lib/agentMission/capabilities";
 import { loadRegistryArtifact, minLevelFor, routingFactsOf } from "../src/lib/agentMission/capabilities/routingFacts";
+import { catalogWithoutRetired41 } from "./helpers/retired41";
 
 const RELEASED_IDS = [
   "crawl4ai.web.crawl",
@@ -76,6 +77,42 @@ const B = [
 const R = [...H, ...A, ...B] as const;
 
 /**
+ * DT-20261229-RETIRED-41: 29 of the held ids are also marked `retired` by TREG and are withdrawn. Independent literals, never read from the catalog.
+ * The hold has to keep working on its own, so the "never offered" tests also run on a catalog with the withdrawal undone.
+ */
+const WITHDRAWN_HELD: ReadonlySet<string> = new Set([
+  "dataforseo.x.business-data-social-media-pinterest-live",
+  "justoneapi.x.jd-get-item-detail-v2",
+  "justoneapi.x.linkedin-get-company-employees-v1",
+  "justoneapi.x.linkedin-get-post-comments-v1",
+  "justoneapi.x.linkedin-get-post-reactions-v1",
+  "justoneapi.x.linkedin-get-user-posts-v1",
+  "justoneapi.x.linkedin-search-user-v1",
+  "tikhub.x.douyin-xingtu-search-kol-v1",
+  "tikhub.x.douyin-xingtu-v2-get-author-touch-distribution",
+  "tikhub.x.douyin-xingtu-v2-get-excellent-case-category-list",
+  "tikhub.x.instagram-v1-fetch-comment-replies",
+  "tikhub.x.instagram-v1-fetch-post-comments-v2",
+  "tikhub.x.instagram-v1-fetch-section-posts",
+  "tikhub.x.tiktok-web-fetch-general-search",
+  "tikhub.x.tiktok-web-fetch-search-user",
+  "tikhub.x.tiktok-web-fetch-search-video",
+  "valyu.web.answer",
+  "cloro.ai-search.copilot.scrape",
+  "cloro.ai-search.perplexity.answer",
+  "diffbot.x.account",
+  "exa.web.similar",
+  "tikhub.x.instagram-v1-fetch-user-about-info",
+  "openrouter.x.alibaba-wan-2-6",
+  "openrouter.x.alibaba-wan-2-7",
+  "openrouter.x.bytedance-seedance-1-5-pro",
+  "openrouter.x.kwaivgi-kling-v3-0-pro",
+  "openrouter.x.kwaivgi-kling-v3-0-std",
+  "openrouter.x.kwaivgi-kling-video-o1",
+  "openrouter.x.openai-sora-2-pro",
+]);
+
+/**
  * S = sibling ids that must stay allowed: two share a provider and a tail with an R id, the third is a
  * different provider with a similar tail. A whole-provider or partial-name hold would catch one of them.
  */
@@ -107,6 +144,7 @@ const S_LIVE = [
 const UPSTREAM_PROVIDER_COLLISION = "replicate.openai-sora-2-pro";
 
 const catalog = loadTregCatalog();
+const withdrawalUndone = catalogWithoutRetired41();
 const rawSnapshot = JSON.parse(readFileSync("data/treg/treg_catalog_sellable.json", "utf8")) as { endpoints: Array<{ id: string }> };
 const rawIds = new Set(rawSnapshot.endpoints.map((e) => e.id));
 
@@ -214,7 +252,8 @@ describe("O-RETIRED-HOLD-2 (D-0828) and DT-20261221-retired-hold (D-0718): the 3
     const e = catalog.byId.get(id);
     expect(e, id).toBeTruthy();
     expect(rawIds.has(id), id).toBe(true);
-    expect(isSellable(id, catalog), id).toBe(true);
+    expect(isSellable(id, catalog), id).toBe(!WITHDRAWN_HELD.has(id)); // DT-20261229-RETIRED-41: the withdrawn ones are refused twice
+    expect(isSellable(id, withdrawalUndone), id).toBe(true); // without the withdrawal the policy alone has to refuse
     expect(categoryOf(id), id).toBe("blocked");
     expect(policyRuleOf(id), id).toBe("B6_held_contract");
     expect(blockedEndpointReason(id, e?.scope ?? null), id).toBe("policy_blocked");
@@ -224,22 +263,28 @@ describe("O-RETIRED-HOLD-2 (D-0828) and DT-20261221-retired-hold (D-0718): the 3
     expect(isListableOnServices(id), id).toBe(false);
     // the customer result: not sellable for sale, because the policy refuses it
     expect(isSellable(id, catalog) && !blockedEndpointReason(id, e?.scope ?? null) && policyVerdict(id, null).allowed, id).toBe(false);
+    expect(isSellable(id, withdrawalUndone) && !blockedEndpointReason(id, e?.scope ?? null) && policyVerdict(id, null).allowed, id).toBe(false);
   });
 
-  it.each(R)("%s is never offered to the planner, the funded planner or the live services", (id) => {
-    const e = catalog.byId.get(id)!;
-    expect(usableEndpoint(e, catalog, null), id).toBe(false);
-    expect(usableEndpoint(e, catalog, null, true), id).toBe(false);
-    expect(isLiveCatalogEndpoint(e, catalog), id).toBe(false);
-    const offered = candidatesFor(catalog, null, e.platform, capabilityOf(e), catalog.endpoints.length);
-    expect(offered.map((x) => x.id), id).not.toContain(id);
-    const offeredFunded = candidatesFor(catalog, null, e.platform, capabilityOf(e), catalog.endpoints.length, { includeFunded: true });
-    expect(offeredFunded.map((x) => x.id), id).not.toContain(id);
-  });
+  describe.each([
+    ["as committed", catalog],
+    ["with the DT-20261229-RETIRED-41 withdrawal undone", withdrawalUndone],
+  ] as const)("%s", (_name, c) => {
+    it.each(R)("%s is never offered to the planner, the funded planner or the live services", (id) => {
+      const e = c.byId.get(id)!;
+      expect(usableEndpoint(e, c, null), id).toBe(false);
+      expect(usableEndpoint(e, c, null, true), id).toBe(false);
+      expect(isLiveCatalogEndpoint(e, c), id).toBe(false);
+      const offered = candidatesFor(c, null, e.platform, capabilityOf(e), c.endpoints.length);
+      expect(offered.map((x) => x.id), id).not.toContain(id);
+      const offeredFunded = candidatesFor(c, null, e.platform, capabilityOf(e), c.endpoints.length, { includeFunded: true });
+      expect(offeredFunded.map((x) => x.id), id).not.toContain(id);
+    });
 
-  it("no R id appears in the full live eligibility filter", () => {
-    const live = catalog.endpoints.filter((e) => isLiveCatalogEndpoint(e, catalog)).map((e) => e.id);
-    for (const id of R) expect(live, id).not.toContain(id);
+    it("no R id appears in the full live eligibility filter", () => {
+      const live = c.endpoints.filter((e) => isLiveCatalogEndpoint(e, c)).map((e) => e.id);
+      for (const id of R) expect(live, id).not.toContain(id);
+    });
   });
 
   it.each([...S, ...S_LIVE])("%s stays sellable, public and allowed: no hold, no policy rule, no block", (id) => {
@@ -279,7 +324,8 @@ describe("O-RETIRED-HOLD-2 (D-0828): the grouped live catalog loses exactly thre
   it("the three withdrawn cards are gone and no card is added", () => {
     expect(keys.filter((k) => ["web/3bd4aa1", "pinterest/c8cc444", "tripadvisor/3dc8969"].includes(k))).toEqual([]);
     expect(keys).toEqual(expect.arrayContaining(["linkedin/099f5dc", "linkedin/a9a4fc8", "web/bd12d27"]));
-    expect(live.counts.services).toBe(1013);
+    expect(live.counts.services).toBe(1011); // DT-20261229-RETIRED-41: 2 rows of retired tools leave (1013 -> 1011)
+    expect(getLiveServicesCatalog(catalogWithoutRetired41()).counts.services).toBe(1013);
   });
 
   it("the Douyin Xingtu card stays, with its 29 services, and the douyin platform keeps its 52", () => {

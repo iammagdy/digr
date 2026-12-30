@@ -1067,7 +1067,7 @@ describe("services page (D-0288)", () => {
 
   it("count and columns render no card, the delivery rows add no card of their own, and the total stays 1009 (998 + the 12 personal-contact rows, D-0430, + 2 getleadsio rows priced at rev 10, - 3 rows withdrawn by O-RETIRED-HOLD-2)", () => {
     const base = cardsOf(validateCatalogAdditions({ version: 1, entries: [] }));
-    expect(base).toHaveLength(1009); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the catalog (1012 -> 1009)
+    expect(base).toHaveLength(1007); // DT-20261229-RETIRED-41: 2 rows whose only tools TREG retired leave (1009 -> 1007). Earlier: O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the catalog (1012 -> 1009)
     for (const id of IDS) expect(cardsOf(only([id]))).toEqual(base);
     expect(cardsOf(ACTIVE)).toEqual(base);
     const catalog = loadTregCatalog({ additions: ACTIVE });

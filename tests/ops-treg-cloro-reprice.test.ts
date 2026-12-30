@@ -58,7 +58,10 @@ describe("OPS-TREG-cloro-reprice: the five Cloro ids at TREG's price without the
     for (const [id, usd] of [["limadata.google.serp.organic", 0.002], ["cloro.ai-search.perplexity.answer", 0.0024]] as const) {
       expect(baseline.byId.get(id)!.cost).toMatchObject({ unit: "call", usd });
       expect(catalog.byId.get(id)!.cost).toMatchObject({ unit: "call", usd });
-      expect(SYNC.entries.some((e) => e.id === id)).toBe(false);
+      // DT-20261229-RETIRED-41: TREG retired the Perplexity one, so it now has a withdrawal-only entry (no `now`: nothing about its price changes)
+      const entry = SYNC.entries.find((e) => e.id === id);
+      expect(entry !== undefined).toBe(id === "cloro.ai-search.perplexity.answer");
+      expect(entry?.now).toBeUndefined();
     }
   });
   it("a card priced under revision 10 that reads a repriced id is re-quoted; one that reads none is not; a card priced now is not", () => {

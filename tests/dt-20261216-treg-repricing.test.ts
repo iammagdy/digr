@@ -30,7 +30,7 @@ const DIR = `${process.cwd()}/data/treg/`;
 const SYNC_BYTES = readFileSync(`${DIR}price_sync.json`);
 const SYNC = JSON.parse(SYNC_BYTES.toString("utf8")) as PriceSyncFile;
 // DT-20261218-treg-price-holds (D-0649): the revision-7 entries carry `sinceRev: 7` and are tested in tests/dt-20261218-treg-price-holds.test.ts; this file keeps proving revision 6 alone
-const REV6_SYNC = SYNC.entries.filter((e) => e.since >= "2026-12-16" && e.now?.usd !== e.was.usd && e.sinceRev === undefined);
+const REV6_SYNC = SYNC.entries.filter((e) => e.since >= "2026-12-16" && e.now !== undefined && e.now.usd !== e.was.usd && e.sinceRev === undefined); // DT-20261229-RETIRED-41: a withdrawal-only entry (no `now`) re-prices nothing
 /** Addendum 5 (hold-header Gate 1 GREEN): TREG's published one-call hold; DT-20261216-treg-hold-header applies it to the endpoint cost (`cost.hold_usd`). */
 // DT-20261219-treg-undercharge-sweep: revision-10 holds are tested in tests/dt-20261219-treg-undercharge-sweep.test.ts
 const HOLDS = SYNC.entries.filter((e) => e.now?.hold_usd !== undefined && e.sinceRev !== 10 && e.sinceRev !== 12); // OPS-TREG-price-rev12: the revision-12 holds (transcript 0.095, keywords-for-app 0.132) are checked in tests/ops-treg-price-rev12.test.ts

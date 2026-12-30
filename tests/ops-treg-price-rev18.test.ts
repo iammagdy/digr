@@ -20,6 +20,7 @@ import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { SYNC_BOUNDS, validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { executeTregCall, type TregCallOptions, type TregCallResult } from "../src/functions/shared/tregClient";
 import { fakeRecorder, NOT_ADMIN, USER_ID, tregResult } from "./helpers/agentHarness";
+import { undoRetired41, undoRetired41InPlace } from "./helpers/retired41";
 
 /**
  * DT-20261229-PRICE-REV18 (revision 18; Tier A; D-0940 price plan, PLAN v2 frozen 7b5f988b, D-0982 Gate 1 r2 GREEN).
@@ -93,21 +94,24 @@ const card = (id: string, rows: number, c: TregCatalog = catalog) => {
 const priceViolations = (s: Sync) => IDS.filter((id) => entryOf(id, s)?.now.usd !== LIVE.get(id));
 const revisionIds = (s: Sync) => s.entries.filter((e) => e.sinceRev === 18).map((e) => e.id);
 const billedIds = (s: Sync) => IDS.filter((id) => entryOf(id, s)?.now.bill !== undefined);
-const outside = (s: Sync) => s.entries.filter((e) => e.sinceRev !== 18);
+// DT-20261229-RETIRED-41 CHANGED: the 41 withdrawals are undone first, so the pin of "everything else" stays main's.
+const outside = (s: Sync) => undoRetired41(s.entries).filter((e) => e.sinceRev !== 18);
 const OUTSIDE = { entries: 870, sync: "befec3e6c14c0b0c9c6f792f940cc2b3ed08fa665f65e4b7257a1c0909402a9a" };
 const pinOk = (s: Sync, pin: string) => sha(`${JSON.stringify(s, null, 2)}\n`) === pin;
 
 describe("R18-T1 the data file: revision 18, 895 entries, the sha pin", () => {
   it("revision 18 in the file and the pin, the sha matches, 895 entries sorted and unique, the validator accepts the file, exactly the 25 carry sinceRev 18", () => {
     expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]);
-    expect(PRICE_SYNC_SHA256).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
+    // DT-20261229-RETIRED-41 CHANGED: the sha moved with the 41 withdrawals (revision stays 18); the file with them undone is still main's.
+    expect(PRICE_SYNC_SHA256).toBe("2a483679c2fa7b7cf014352c6184c08473ff2150af7dac7afa2269cfad9917b0");
+    expect(sha(`${JSON.stringify({ ...SYNC, entries: undoRetired41(SYNC.entries) }, null, 2)}\n`)).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     const all = SYNC.entries.map((e) => e.id);
-    expect(all).toHaveLength(895);
+    expect(all).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
     expect(all).toEqual([...all].sort());
-    expect(new Set(all).size).toBe(895);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
+    expect(new Set(all).size).toBe(935);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(935);
     expect(IDS).toHaveLength(25);
     expect(revisionIds(SYNC)).toEqual([...IDS].sort());
     for (const id of IDS) expect(entryOf(id).since, id).toBe("2026-12-31");
@@ -231,23 +235,31 @@ describe("R18-T7 the /services rows at cap 600 and cap 25,000: 12 rows move, eve
     ["hackernews/e2f98b7", 88, 1.6],
     ["research/92d63a3", 83, 1.1],
   ];
+  // DT-20261229-RETIRED-41 CHANGED: two passes. With the 41 withdrawals undone every pin is revision 18's own; as committed, the 2 rows with no tool left are gone.
   it.each([
-    ["600", "651ffd0ea4ca8c159f29c8350ea78f44e12c2a7b7108b6335e7ec8098254ff57"],
-    ["", "ee7ba2a50fb459ada7ddecfa379c9ac68281968862fd5714f1500d6523b25f19"],
-  ])("cap %j", async (cap, restPin) => {
+    ["600", "651ffd0ea4ca8c159f29c8350ea78f44e12c2a7b7108b6335e7ec8098254ff57", "80d003196169191d9c894b0de6e0f19eb1c5e62d84164633afa5208269abcaee"],
+    ["", "ee7ba2a50fb459ada7ddecfa379c9ac68281968862fd5714f1500d6523b25f19", "0f75b8674385147cea1781342c8909ae987ea65d6142bfaf4a0f178b9a09c6f3"],
+  ])("cap %j", async (cap, restPinBefore, restPinNow) => {
     vi.stubEnv("JOB_MAX_POINTS_CAP", cap);
-    vi.resetModules();
     try {
-      const { getLiveServicesCatalog } = await import("../src/lib/liveServicesCatalog");
-      const rows = getLiveServicesCatalog().sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ k: `${p.slug}/${v.slug}`, pp: v.pagePrice, j: JSON.stringify([s.id, p.slug, v]) }))));
-      expect(rows).toHaveLength(1013);
-      expect(sha(rows.map((r) => r.k).join())).toBe("ef2b11af9b18e940e1f42cc66de8c45e9e56f04c35db9297a9ddfff9a63f0885");
-      const moved = new Set(PINS.map((p) => p[0]));
-      expect(sha(rows.filter((r) => !moved.has(r.k)).map((r) => r.j).join("\n"))).toBe(restPin);
-      expect(PINS.map(([k]) => {
-        const price = rows.find((r) => r.k === k)?.pp;
-        return price && price.kind !== "over_cap" ? [k, price.n, price.r] : [k, undefined, undefined];
-      })).toEqual(PINS);
+      for (const [undone, count, keys, restPin] of [
+        [true, 1013, "ef2b11af9b18e940e1f42cc66de8c45e9e56f04c35db9297a9ddfff9a63f0885", restPinBefore],
+        [false, 1011, "94c3060dffe49c8468d2373637186b61547140860e0bf628e96b9720a8761846", restPinNow],
+      ] as const) {
+        vi.resetModules();
+        const { loadTregCatalog: load } = await import("../src/lib/treg/catalog");
+        if (undone) undoRetired41InPlace(load());
+        const { getLiveServicesCatalog } = await import("../src/lib/liveServicesCatalog");
+        const rows = getLiveServicesCatalog().sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ k: `${p.slug}/${v.slug}`, pp: v.pagePrice, j: JSON.stringify([s.id, p.slug, v]) }))));
+        expect(rows).toHaveLength(count);
+        expect(sha(rows.map((r) => r.k).join())).toBe(keys);
+        const moved = new Set(PINS.map((p) => p[0]));
+        expect(sha(rows.filter((r) => !moved.has(r.k)).map((r) => r.j).join("\n"))).toBe(restPin);
+        expect(PINS.map(([k]) => {
+          const price = rows.find((r) => r.k === k)?.pp;
+          return price && price.kind !== "over_cap" ? [k, price.n, price.r] : [k, undefined, undefined];
+        })).toEqual(PINS);
+      }
     } finally {
       vi.unstubAllEnvs();
     }
