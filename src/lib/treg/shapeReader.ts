@@ -57,6 +57,8 @@ export interface ShapeHints {
   itemFields?: Record<string, { type: string }> | null;
   /** The endpoint answers ONE record as the answer itself (no list, no envelope): the whole answer is the row. Set by a caller that knows the endpoint has no list (the catalog's list path is null). */
   rootObjectIsRow?: boolean;
+  /** Reviewed overlay. This answer is one record at this path (`root` or a dotted path). Lists inside that object stay fields of the row. Absent: today's list reader. A mission page still wins, so paging contracts are unchanged. */
+  recordPath?: string | null;
   /** Offline replay or catalog fixture mode: placeholder strings like «<omitted: ...>» are not flagged as malformed live cursors. */
   isReplay?: boolean;
   /** Opt-in (OFF by default): when `body` is a TREG routed envelope (`output` / `raw` / `_treg`), read rows ONLY from `body.output`; never fall back to `raw` or `_treg`. */
@@ -80,12 +82,13 @@ export interface ShapeReading {
   warnings: string[];
 }
 
-export const hintsOf = (endpoint: Pick<CatalogEndpoint, "list_path" | "cursor_path" | "example_response_trimmed" | "item_fields"> & { id?: string; kind?: CatalogEndpoint["kind"] | null }): ShapeHints => ({
+export const hintsOf = (endpoint: Pick<CatalogEndpoint, "list_path" | "cursor_path" | "example_response_trimmed" | "item_fields" | "record_path"> & { id?: string; kind?: CatalogEndpoint["kind"] | null }): ShapeHints => ({
   id: endpoint.id,
   listPath: endpoint.list_path,
   cursorPath: endpoint.cursor_path,
   example: endpoint.example_response_trimmed,
   itemFields: endpoint.item_fields,
+  ...(endpoint.record_path ? { recordPath: endpoint.record_path } : {}),
   ...(endpoint.kind === "routed" ? { routedOutputOnly: true } : {}),
 });
 
@@ -354,9 +357,26 @@ function readRoutedOutput(body: unknown, hints: ShapeHints, warnings: string[], 
   return { rows: [output], path: "output", strategy: "single_object", warnings };
 }
 
+/** The declared record, or no row: an error, empty or echo-only answer is not a record, and the side list is never read in its place. */
+function readDeclaredRecord(body: unknown, hints: ShapeHints, warnings: string[]): { rows: Obj[]; path: string | null; strategy: ListStrategy; warnings: string[] } | null {
+  const recordPath = hints.recordPath;
+  if (typeof recordPath !== "string" || recordPath === "") return null;
+  const node = recordPath === "root" ? body : getPath(body, recordPath);
+  if (isObj(body) && isObj(node) && !isEmptyOrErrorRoutedObject(body, true) && !isEmptyOrErrorRoutedObject(node, true) && looksLikeOneRecord(node)) {
+    return { rows: [node], path: recordPath, strategy: recordPath === "root" ? "root_object" : "single_object", warnings };
+  }
+  warnings.push(`record_path «${recordPath}» is not a record in this answer`);
+  return { rows: [], path: recordPath, strategy: "declared_missing", warnings };
+}
+
 function readList(body: unknown, hints: ShapeHints): { rows: Obj[]; path: string | null; strategy: ListStrategy; warnings: string[] } {
   const warnings: string[] = [];
   const asRows = (v: unknown): Obj[] | null => (isObjectList(v) ? v : Array.isArray(v) && v.length === 0 ? [] : null);
+
+  if (!hints.missionPage) {
+    const recorded = readDeclaredRecord(body, hints, warnings);
+    if (recorded) return recorded;
+  }
 
   if (hints.missionPage) {
     const mp = hints.missionPage;

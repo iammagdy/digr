@@ -151,6 +151,8 @@ export interface CatalogEndpoint {
   test_request: Record<string, unknown> | null;
   /** The path of the result list in an answer, «root» for a bare array, «NOT FOUND» when the snapshot could not find one, null when it had no example. */
   list_path: string | null;
+  /** Reviewed overlay only. One record in the answer. The snapshot `list_path` stays as stored. */
+  record_path?: string | null;
   cursor_path: string | null;
   item_fields: Record<string, CatalogItemField> | null;
   example_response_trimmed: unknown;
@@ -314,6 +316,10 @@ export function applyEndpointMetadataOverlay(catalog: TregCatalog): void {
     const ep = catalog.byId.get(id);
     if (!ep) continue;
     if (meta.item_noun_ar) (ep as any).item_noun_ar = meta.item_noun_ar;
+    if (meta.record_path !== undefined) {
+      if (typeof meta.record_path !== "string" || !/^(root|(?:[A-Za-z_][\w]*\.)*[A-Za-z_][\w]*)$/.test(meta.record_path)) throw new Error(`endpoint metadata overlay for ${id}: record_path is not a path`);
+      (ep as { record_path?: string }).record_path = meta.record_path;
+    }
     if (meta.session_restriction) (ep as any).session_restriction = meta.session_restriction;
     if (meta.observed && typeof meta.observed === "object") {
       ep.observed = { ...((ep.observed as Record<string, unknown> | null) ?? {}), ...meta.observed };

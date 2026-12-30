@@ -323,13 +323,12 @@ describe("the whole snapshot: every example answer is read without an error, and
     }
   });
 
-  it("the catalog's list_path is found by that path for 1,265 of the 1,274 endpoints that give one; the other nine are listed", () => {
+  it("the catalog's list_path is found by that path for 1,234 of the 1,274 endpoints that give one; the other forty are listed", () => {
     const withPath = withExample.filter((e) => e.list_path && e.list_path !== "NOT FOUND");
     expect(withPath).toHaveLength(1274);
     const notByPath = withPath.filter((e) => readShape(e.example_response_trimmed, hintsOf(e)).listStrategy !== "list_path").map((e) => e.id).sort();
     expect(notByPath).toEqual([
-      "adyntel.meta-ads.library.search", "aiark.people.phone.find", "coingecko.coins.market-chart", "contactout.companies.enrich",
-      "influencersclub.creators.post.details", "justoneapi.x.taobao-get-social-feed-v1", "pdl.people.enrich", "sixtyfour.people.email.find.personal", "sixtyfour.people.email.find.work",
+      "adyntel.meta-ads.library.search", "aiark.people.phone.find", "anyapi.linkedin.user.profile", "anyapi.linkedin.user.profile.full", "anyapi.tiktok_shop.creator", "branddev.brand.retrieve", "branddev.brand.retrieve-by-email", "branddev.brand.retrieve-by-isin", "branddev.brand.retrieve-by-name", "branddev.brand.retrieve-by-ticker", "branddev.brand.transaction-identifier", "coingecko.coins.market-chart", "contactout.companies.enrich", "enrichlayer.company.profile", "enrichlayer.person.profile", "enrichlayer.school.profile", "fetchinio.linkedin.user.profile", "fiber-ai.linkedin.company.profile", "fiber-ai.linkedin.user.profile", "harvestapi.linkedin.company.profile", "harvestapi.linkedin.job.get", "harvestapi.linkedin.post.get", "harvestapi.linkedin.user.profile", "harvestapi.linkedin.user.profile.main", "icypeas.people.enrich", "influencersclub.creators.enrich.full", "influencersclub.creators.post.details", "justoneapi.x.linkedin-get-user-detail-v1", "justoneapi.x.taobao-get-item-detail-v4", "justoneapi.x.taobao-get-social-feed-v1", "leadmagic.people.enrich", "oceanio.companies.enrich", "pdl.people.enrich", "scrapecreators.x.v1-facebook-marketplace-item", "scrapecreators.x.v1-google-ad", "scrapecreators.x.v1-kwai-post", "scrapecreators.x.v1-linkedin-post", "sixtyfour.people.email.find.personal", "sixtyfour.people.email.find.work", "tikhub.tiktok.video.detail",
     ]);
   });
 
