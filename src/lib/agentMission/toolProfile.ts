@@ -1,3 +1,4 @@
+import { isOrdinaryPagingInput } from "../treg/pagingRole";
 import type { CatalogEndpoint, CatalogInput } from "../treg/catalog";
 import { hintsOf, readShape } from "../treg/shapeReader";
 
@@ -116,7 +117,7 @@ export function toolProfile(endpoint: CatalogEndpoint): ToolProfile {
   const replies = take(find(RE.replies));
 
   // the cursor: the endpoint's own paging input first, else the first of the known paging names the inputs carry
-  const declared = (endpoint.pagination ?? []).map((p) => inputs.find((i) => i.name === p)).find((i) => i && !RE.count.test(norm(i.name)));
+  const declared = (endpoint.pagination ?? []).map((p) => inputs.find((i) => i.name === p)).find((i) => i && !RE.count.test(norm(i.name)) && !isOrdinaryPagingInput(endpoint, i.name));
   const byName = CURSOR_NAMES.map((n) => inputs.find((i) => i.name.toLowerCase() === n.toLowerCase())).find(Boolean);
   const cursor = take(declared ?? byName);
 

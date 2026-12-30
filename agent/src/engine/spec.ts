@@ -1,3 +1,4 @@
+import { isOrdinaryPagingInput } from "../../../src/lib/treg/pagingRole";
 import type { EngineSpec, PricedPlan } from "../../../src/lib/agentMission/plan";
 import { listPlannedRows, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { sealJobSize } from "../../../src/lib/treg/asyncJobs";
@@ -171,7 +172,7 @@ export async function deriveEngineSpecsChecked(plan: PricedPlan, deps: DeriveDep
       // searches every named source (one search each) and the same checks keep only the named ones.
       const named = refit.filters.find((f) => isEnabled(f) && f.kind === "account" && (f.values ?? []).length >= 2);
       // the cursor input: the endpoint's own paging list; in the redesigned mode, else the paging input of its inputs that this very page proves (S1 item 1.8)
-      const cursorParam = (endpoint.pagination ?? []).find((p) => !LIMIT_INPUT.test(p)) ?? null;
+      const cursorParam = (endpoint.pagination ?? []).find((p) => !LIMIT_INPUT.test(p) && !isOrdinaryPagingInput(endpoint,p)) ?? null;
       // ...unless every named source was read by a measuring call of its own (its own query, or the source's own listing of its items): the engine then reads each of them in turn, each up to its share
       let sources: EngineSpec["sources"] | undefined;
       let oneListing = false;

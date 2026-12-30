@@ -1,3 +1,4 @@
+import { isOrdinaryPagingInput } from "../../../src/lib/treg/pagingRole";
 import { ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
 import { sealJobCopies } from "../../../src/lib/treg/asyncJobs";
 import { loadTregCatalog } from "../../../src/lib/treg/catalog";
@@ -831,6 +832,8 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
   let resumes = 0;
   let pageCount = 0;
   let sawDefinitiveEmpty200 = false;
+  const pageEndpoint = loadTregCatalog().byId.get(spec.endpoint_id);
+  const pageIsIndex = !pageEndpoint || !isOrdinaryPagingInput(pageEndpoint,"page");
   for (;;) {
     const counts = items.counts(stage.key);
     const targetRows = opts.targetRows ?? stage.planned_rows;
@@ -852,7 +855,7 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
     if (outside) return { reason: "failed", aborted: outside };
 
     // a source paged by a PAGE NUMBER (a numeric `page` input the measuring call gave) is read page by page: the next number, until a page comes back empty (or repeats itself, which the barren-page rule ends)
-    const pageMode = spec.cursor_param === "page" && Number.isFinite(Number(params.page));
+    const pageMode = spec.cursor_param === "page" && pageIsIndex && Number.isFinite(Number(params.page));
     const cursor = state?.cursor ?? null;
     const paging = spec.catalog_paging === true ? missionPageOf(spec.endpoint_id) : undefined;
     const isCatalogPaging = paging !== undefined;
