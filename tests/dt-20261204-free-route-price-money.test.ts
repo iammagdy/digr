@@ -61,8 +61,10 @@ const todayCat = { ...catalog, endpoints: catalog.endpoints.filter((e) => !isDoc
 
 type Sample = number | null;
 const pageOf = (chargedUsd: number, params: Record<string, unknown>, rowsPerPage = 10) => ({ rowsPerPage, chargedUsd, checkedParams: params });
+/** DT-20261230-held-card-guard: a stored recipe gives every required input of its tool (the planner's checkOptions drops an option that does not). */
+const requiredOf = (e: CatalogEndpoint): Record<string, unknown> => Object.fromEntries(e.inputs.filter((i) => i.required && i.name !== "q").map((i) => [i.name, i.name === "part" ? "snippet" : "x"]));
 function option(e: CatalogEndpoint, q: string, more: Record<string, unknown>[] = [], parent?: { param: string; from: string }) {
-  return { endpoint: e, params: { q }, cursor: null, parent: parent ?? null, more, notCarried: [] };
+  return { endpoint: e, params: { q, ...requiredOf(e) }, cursor: null, parent: parent ?? null, more, notCarried: [] };
 }
 const alt = (e: CatalogEndpoint, charged: Sample, parent?: { param: string; from: string }) =>
   ({ option: option(e, "AI", [], parent), mapCode: "return []", rowsPerPage: 10, ...(charged !== null ? { sample: pageOf(charged, { q: "AI" }) } : {}) });

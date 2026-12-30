@@ -7,7 +7,8 @@ import { MISSION_APPROVAL_PENDING_AR, repriceStoredPlan } from "./lifecycle";
 import { CREDIT_LEDGER_TABLE } from "../supabase/ledger";
 import { effectiveJobPointsCap } from "../jobPointsCap";
 import { DEFAULT_MISSION_PRICING_SETTINGS } from "../missionPricing";
-import { planNeedsRequote } from "./catalogPriceGuard";
+import { planNeedsRequote, planCannotRun, planToolUnavailable } from "./catalogPriceGuard";
+import { TOOL_UNAVAILABLE_AR } from "./toolUnavailable";
 import { storedPlanReplanReason, ZERO_MATCH_REPLAN_AR } from "./zeroMatch";
 import { countAr, itemNounOf } from "./itemNoun";
 import { EXPIRED_SOCIAL_PLAN_AR, isStaleSocialPlan } from "./staleSocialPlan";
@@ -151,6 +152,8 @@ export type CustomerAffordability = {
       topUpPoints: number | null } };
   /** DT-20261212 PR-3: the stored plan has a definite-zero stage (storedPlanReplanReason); the card shows the re-plan line, no price, no hold, no approve. */
   zeroMatch?: true;
+  /** DT-20261230-held-card-guard: the stored plan can no longer run (planCannotRun); the card shows the «not available» line, no price, no hold, no approve. */
+  toolUnavailable?: true;
 };
 
 const AFFORDABILITY_CHANGED_AR = "تغيّر الرصيد أو الخطة. راجع العدد والحجز المؤقت ثم حاول مرة أخرى.";
@@ -258,7 +261,7 @@ async function readVerifiedWallet(client: any, userId: string): Promise<Verified
 function checkedPrice(plan: PricedPlan) {
   try {
     // DT-20261212 Bushehr PR-1 (D-0574): a stored stage whose sample showed nothing on the subject (0 matching, 0 to review) is never quoted again: the affordability read, the smaller offer and the approval all see «no price» (re-plan)
-    if (planNeedsRequote(plan) || storedPlanReplanReason(plan)) return null;
+    if (planNeedsRequote(plan) || planCannotRun(plan) || storedPlanReplanReason(plan)) return null;
     const price = repriceStoredPlan(plan);
     return price.reservePoints === plan.price.reservePoints && price.unitPricePoints === plan.price.unitPricePoints
       && price.deliveredRows === plan.price.deliveredRows ? price : null;
@@ -315,7 +318,7 @@ async function affordabilityOf(client: any, userId: string, plan: PricedPlan, lo
   const price = checkedPrice(plan);
   const capPoints = effectiveJobPointsCap();
   const base = { capPoints, availablePoints: null, reservePoints: price?.reservePoints ?? null, limitedBy: null };
-  if (!price) return { view: { ...base, mode: "edit", ...(storedPlanReplanReason(plan) ? { zeroMatch: true as const } : {}) } };
+  if (!price) return { view: { ...base, mode: "edit", ...(storedPlanReplanReason(plan) ? { zeroMatch: true as const } : planToolUnavailable(plan) ? { toolUnavailable: true as const } : {}) } };
   const wallet = await readVerifiedWallet(client, userId);
   if (!wallet) return { view: { ...base, mode: "unavailable" } };
   const availablePoints = wallet.points;
@@ -439,6 +442,8 @@ export async function approveForCustomer(client: any, input: { id: string; userI
   if (isSplitBasket((mission.plan as PricedPlan | null)?.stages)) return bad(409, APPROVE_MESSAGES.plan_changed);
   // DT-20261212 Bushehr PR-1 (D-0574): a card priced on a sample with nothing on the subject is refused before any price, cap, wallet or money call (nothing is held); the customer plans again
   if (storedPlanReplanReason(mission.plan as PricedPlan | null)) return bad(409, ZERO_MATCH_REPLAN_AR);
+  // DT-20261230-held-card-guard: a card that can no longer run is refused before any price, cap, wallet or money call
+  if (mission.plan && planToolUnavailable(mission.plan as PricedPlan)) return bad(409, TOOL_UNAVAILABLE_AR);
   // PR B: a social plan the compiler did not build is refused BEFORE the reserve (nothing is held, no money function is called)
   if (!modelPlanningForTests() && isStaleSocialPlan(mission.plan)) return bad(410, EXPIRED_SOCIAL_PLAN_AR);
   const snapshot: ApprovalSnapshot = {
