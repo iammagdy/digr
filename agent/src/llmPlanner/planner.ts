@@ -9,8 +9,8 @@ import { effectiveJobPointsCap } from "../../../src/lib/jobPointsCap";
 import { fundedFits, fundedPriceOf, largestFundedRows } from "../../../src/lib/fundedFit";
 import { SAMPLE_ROWS_REQUESTED } from "../../../src/lib/modelPlanner/constants";
 import { knownColumnTitleAr } from "../../../src/lib/agentMission/taskContracts";
-import { declaredRowUsd, unitCost, type StageQuoteFloor } from "../../../src/lib/modelPlanner/pricing";
-import { QUOTE_FLOOR_IDS, endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
+import { declaredRowUsd, keepsQuoteBasis, unitCost, type StageQuoteFloor } from "../../../src/lib/modelPlanner/pricing";
+import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
 import { buildShapeDigest, digestValue } from "../../../src/lib/modelPlanner/digest";
@@ -4287,7 +4287,7 @@ export function stageCostPerRawRowUsd(b: BuiltStep, catalog?: TregCatalog, plann
 export function stageQuoteFloorOf(b: BuiltStep, catalog?: TregCatalog): StageQuoteFloor | undefined {
   const rawEp = b.option.endpoint;
   const endpoint = rawEp.cost === undefined && catalog ? (catalog.byId.get(rawEp.id) ?? rawEp) : rawEp;
-  if (!QUOTE_FLOOR_IDS.has(rawEp.id) || endpoint.cost === undefined || isDocumentedFreeEndpoint(endpoint) || !unitCost(endpoint, catalog)) return undefined;
+  if (!keepsQuoteBasis(rawEp.id, catalog) || endpoint.cost === undefined || isDocumentedFreeEndpoint(endpoint) || !unitCost(endpoint, catalog)) return undefined;
   const rowsPerPage = Math.max(1, b.rowsPerPage);
   const measuredRows = Math.max(1, b.sample?.rowsPerPage || rowsPerPage);
   const observed = b.sample && Number.isFinite(b.sample.chargedUsd) && b.sample.chargedUsd > 0 ? (b.sample.chargedUsd / measuredRows) * VARIANT_OVERLAP_FACTOR : 0;

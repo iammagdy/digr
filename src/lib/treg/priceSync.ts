@@ -157,7 +157,7 @@ export function buildPriceSync(baseline: TregCatalog, previous: PriceSyncFile, o
     const priorHold = prior?.now?.hold_usd;
     if (priorHold !== undefined && !holdFits({ usd: next / 1e9, hold_usd: priorHold })) { writeRow("held", "hold_not_above_price"); continue; }
     // DT-20261218-treg-price-holds: the declared bill and the entry's revision are carried with a new price too (the unit is the entry's own, applied above)
-    const now = { unit: unit!, usd: next / 1e9, ...(priorHold !== undefined ? { hold_usd: priorHold } : {}), ...(prior?.now?.bill !== undefined ? { bill: prior.now.bill } : {}) };
+    const now = { unit: unit!, usd: next / 1e9, ...(priorHold !== undefined ? { hold_usd: priorHold } : {}), ...(prior?.now?.bill !== undefined ? { bill: prior.now.bill } : {}), ...(prior?.now?.quote_floor === true ? { quote_floor: true as const } : {}) };
     if (changesRoutedEstimate(catalog, endpoint, now.usd, dependents.get(id) ?? [])) {
       writeRow("report-only", "routed_sibling_changes_estimate");
       continue;
