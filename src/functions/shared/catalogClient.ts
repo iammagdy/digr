@@ -1,3 +1,4 @@
+import { fieldsOfSchemaGroup } from "../../lib/treg/schemaFields";
 import { resolveProviderKey } from "../../lib/server/providerKeys";
 import { registryPointsPerUnit, getRegistryPricingSettings } from "./capabilityRegistry";
 import { SOCIAL_PLATFORM_LABEL_AR, SocialPlatformId, detectSocialIntent, socialCatalogQuery } from "../../lib/socialTasks";
@@ -246,7 +247,7 @@ export function buildNormalizedParamsSchema(input: any): Record<string, any> {
   const properties: Record<string, any> = {};
   const required: string[] = [];
 
-  for (const [key, val] of Object.entries<any>(queryParams)) {
+  for (const [key, val] of fieldsOfSchemaGroup(queryParams) as Array<[string, any]>) {
     properties[key] = {
       type: val.type || "string",
       description: scrubProviderNames(val.note || val.description || ""),
@@ -256,7 +257,7 @@ export function buildNormalizedParamsSchema(input: any): Record<string, any> {
     if (val.required) required.push(key);
   }
 
-  for (const [key, val] of Object.entries<any>(body)) {
+  for (const [key, val] of fieldsOfSchemaGroup(body) as Array<[string, any]>) {
     properties[key] = {
       type: val.type || "string",
       description: scrubProviderNames(val.note || val.description || ""),

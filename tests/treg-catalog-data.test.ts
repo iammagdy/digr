@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { catalogSearch, describeEndpoint, endpointCostUsd, isSellable, loadTregCatalog, parseCatalog } from "../src/lib/treg/catalog";
+import { SCHEMA_META_KEYS } from "../src/lib/treg/schemaFields";
 
 const SNAPSHOT = "data/treg/treg_catalog_sellable.json";
 const WRITES = "data/treg/treg_write_actions.json";
@@ -9,8 +10,8 @@ const sha = (file: string) => createHash("sha256").update(readFileSync(file)).di
 
 describe("the committed data files are the attached files, unchanged", () => {
   it("sizes and sha256", () => {
-    expect(statSync(SNAPSHOT).size).toBe(10_393_106); // DT-20261208-crawl4ai-fix: job_only async_config on 3 crawl4ai tools + crawl4ai.web.crawl.status
-    expect(sha(SNAPSHOT)).toBe("000bae2c8ecce9372b221af160b6dad19ba1685c672d90898620a50f50c29935");
+    expect(statSync(SNAPSHOT).size).toBe(10_419_982); // O-CATALOG-INPUT-SCHEMA: the 129 wrappers become real fields (12 optional cookies left out)
+    expect(sha(SNAPSHOT)).toBe("85c851389743c8f59a5f07132892490d60fac67b3810d4a115c188751f97a10f");
     expect(statSync(WRITES).size).toBe(90_183);
     expect(sha(WRITES)).toBe("0570489d74ee86b4abc14e7e66764546cbb0eae924c63d2518823ed179754909");
   });
@@ -22,6 +23,35 @@ describe("the committed data files are the attached files, unchanged", () => {
     expect(head.excluded).toEqual({ own_account: 652, write: 29, paused: 12 });
     expect(head.source).toContain("describe pass 2026-10-27");
     expect(head.note).toContain("Field TYPES in examples can differ from live calls");
+  });
+
+  it("no input list is still a schema wrapper, and the fields outside the inputs are unchanged", () => {
+    function stable(value: unknown): string {
+      if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+      if (value && typeof value === "object") {
+        return `{${Object.keys(value as object).sort().map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`).join(",")}}`;
+      }
+      return JSON.stringify(value);
+    }
+    const snapshot = JSON.parse(readFileSync(SNAPSHOT, "utf8")) as { endpoints: Array<Record<string, unknown> & { id: string; inputs?: Array<{ name?: string }>; cost?: { usd?: unknown; unit?: unknown; type?: unknown }; capability?: unknown; list_path?: unknown }> };
+    const wrappers = snapshot.endpoints.filter((endpoint) => {
+      const names = new Set((endpoint.inputs ?? []).map((input) => input.name).filter((name): name is string => typeof name === "string"));
+      return names.size > 0 && [...names].every((name) => SCHEMA_META_KEYS.has(name)) && names.has("properties");
+    }).map((endpoint) => endpoint.id);
+    expect(wrappers).toEqual([]);
+    const lines = (rows: string[]) => createHash("sha256").update(rows.join("\n")).digest("hex");
+    expect(lines(snapshot.endpoints.map(({ inputs: _inputs, ...rest }) => stable(rest)))).toBe("73e1ecb92bac25873033cfaef870c7dd06c78094e75aac94ecd13a3f19c69375");
+    expect(lines(snapshot.endpoints.map((endpoint) => JSON.stringify([
+      endpoint.id,
+      endpoint.cost?.usd ?? null,
+      endpoint.cost?.unit ?? null,
+      endpoint.cost?.type ?? null,
+      endpoint.capability ?? null,
+      endpoint.list_path ?? null,
+    ])))).toBe("cd102e9122f812d9ace0c0c8534213ccd570c06babb27f41745f9220fc8b7c7a");
+    const proof = snapshot.endpoints.find((endpoint) => endpoint.id === "tikhub.x.xiaohongshu-pgy-get-blogger-detail");
+    expect(proof?.inputs?.map((input) => input.name)).toEqual(["user_id"]);
+    expect(proof?.inputs?.[0]).toMatchObject({ required: true });
   });
 });
 
