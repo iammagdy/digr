@@ -18,6 +18,7 @@ import { fakeMoneyClient } from "./helpers/agentMoney";
  * on `main` = 1b4049a (`WRITE_FLAGS_OFF_DIGESTS=1`), before any PR 2a code existed: tests/fixtures/foundation-flags-off.json. The compiled path must change none of them.
  */
 vi.stubGlobal("fetch", () => { throw new Error("a real network call was attempted"); });
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): 4 planning digests of msn_b060d3347ed7660f972e and msn_e3d679014c58168c3227 moved: catalog_search shows them the X search timeline, 0.001 -> 0.003 USD per call. A stamp-only control moves none; the other 18 missions are unchanged.
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/live/replay-missions.json", import.meta.url), "utf8")) as { missions: Array<{ id: string; cairo: string; request: string; stages: Array<{ key: string; parent_key: string | null; endpoint_id: string; planned: number; params?: Record<string, unknown> }> }> };
 // DT-20261216-treg-repricing CHANGED (revision 6): re-pinned with the WRITE flag and compared field by field with a run where ONLY the revision stamps were 6 (no price moved): 3 of the 20 missions (msn_ee599cdb…, msn_3594a5ab…, msn_adcfafab…) moved their two planning digests only: one catalog_search hit, crawl4ai.youtube.search.videos, shows its revision-6 price (0.0009 -> 0.00095 USD a call); selector digests and every other mission are unchanged.
 const DIGESTS = new URL("./fixtures/foundation-flags-off.json", import.meta.url);

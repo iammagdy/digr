@@ -1,5 +1,5 @@
 {
- "_about": "Written on main = 1b4049a by tests/foundation-flags-off.test.ts (WRITE_FLAGS_OFF_DIGESTS=1), before PR 2a. D-0828 (O-RETIRED-HOLD-2): the 9 TikTok missions moved (800a18b32e1cce56 -> 2f486e008d87fe8d) because the 3 held TikHub TikTok ids left the catalog_search menu (hidden 0 -> 3); every other digest and every selector digest is main's.",
+ "_about": "Written on main = 1b4049a by tests/foundation-flags-off.test.ts (WRITE_FLAGS_OFF_DIGESTS=1), before PR 2a.",
  "missions": {
   "msn_a254618740b9b9878126": {
    "planning_flags_off": "98af62511694b160",
@@ -22,8 +22,8 @@
    "selector": "fa9d1cec77eee724"
   },
   "msn_e3d679014c58168c3227": {
-   "planning_flags_off": "a42d6b725ab241c8",
-   "planning_type_flags_test": "a42d6b725ab241c8",
+   "planning_flags_off": "ca79295d220f18e4",
+   "planning_type_flags_test": "ca79295d220f18e4",
    "selector": "6904c2de1518c835"
   },
   "msn_48f6c7c80eb7068f2a38": {
@@ -67,8 +67,8 @@
    "selector": "d91c867f195bc87c"
   },
   "msn_b060d3347ed7660f972e": {
-   "planning_flags_off": "a42d6b725ab241c8",
-   "planning_type_flags_test": "a42d6b725ab241c8",
+   "planning_flags_off": "ca79295d220f18e4",
+   "planning_type_flags_test": "ca79295d220f18e4",
    "selector": "6904c2de1518c835"
   },
   "msn_afe9bb0b436670e35a3c": {

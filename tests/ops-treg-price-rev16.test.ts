@@ -58,18 +58,25 @@ const icy = (n?: number) => (n === undefined ? { query: {} } : { query: {}, pagi
 const lima = (n?: number) => (n === undefined ? {} : { limit: n });
 const inf = (n?: number) => (n === undefined ? { platform: "x", paging: {} } : { platform: "x", paging: { limit: n } });
 
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): the one registry row revision 18 moves (X search timeline, 0.001 -> 0.003 USD) is put back, so the pinned digest stays main's.
+const putBackRev18 = (line: string) => (line.includes('"key":"tikhub.x.twitter-web-fetch-search-timeline#social.parents"') ? line.replace('"usd":0.003,', '"usd":0.001,').replace('"usd_per_row":0.0006,', '"usd_per_row":0.0002,') : line);
+
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): the 25 revision-18 ids and the 2 routed ids priced at their worst sibling; endpoint digests leave them out, as on main.
+const REV18_MOVED = new Set(["crawl4ai.amazon.product.reviews", "crawl4ai.glassdoor.company.reviews", "crawl4ai.hackernews.jobs.hiring", "crawl4ai.research.search.papers", "crawl4ai.stocks.company.profile", "crawl4ai.stocks.quote.live", "crawl4ai.web.feed.read", "justoneapi.x.jd-get-item-detail-v3", "justoneapi.x.taobao-get-item-detail-v2", "tikhub.x.douyin-xingtu-v2-get-author-base-info", "tikhub.x.douyin-xingtu-v2-get-author-business-card-info", "tikhub.x.douyin-xingtu-v2-get-author-cp-info", "tikhub.x.douyin-xingtu-v2-get-author-link-info", "tikhub.x.douyin-xingtu-v2-get-author-show-items", "tikhub.x.douyin-xingtu-v2-get-author-spread-info", "tikhub.x.douyin-xingtu-v2-search-creator", "tikhub.x.linkedin-web-v2-get-company-posts", "tikhub.x.linkedin-web-v2-get-company-profile", "tikhub.x.linkedin-web-v2-get-job-detail", "tikhub.x.linkedin-web-v2-get-post-detail", "tikhub.x.linkedin-web-v2-get-user-posts", "tikhub.x.linkedin-web-v2-get-user-profile", "tikhub.x.linkedin-web-v2-search-jobs", "tikhub.x.twitter-web-fetch-search-timeline", "tikhub.x.youtube-web-v2-get-video-streams-v2", "treg.linkedin.post.detail", "treg.linkedin.user.posts"]);
+
 describe("R16-T1 the data files: revision 16, 855 entries, the sha pin, 20 corrections", () => {
   it("revision 16 in the file and the pins, the sha pin matches, 855 entries sorted and unique, the validator accepts the file, exactly the 4 ids carry sinceRev 16", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 (new sha) and the count 855 -> 870; the 4 revision-16 ids are unchanged.
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([17, 17]);
-    expect(PRICE_SYNC_SHA256).toBe("e58d1751e508dc62c45969e60ca9db765e9ce03ff0c06fd4aa9cb93f9ecfd4e9");
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
+    expect(PRICE_SYNC_SHA256).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
-    expect(SYNC.entries).toHaveLength(870);
+    // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
+    expect(SYNC.entries).toHaveLength(895);
     const ids = SYNC.entries.map((e) => e.id);
     expect(ids).toEqual([...ids].sort());
     expect(new Set(ids).size).toBe(ids.length);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(870);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
     expect(SYNC.entries.filter((e) => e.sinceRev === 16).map((e) => e.id)).toEqual([...FOUR].sort());
   });
   it("the corrections file keeps its own revision 6 and holds 20 entries (17 older + the 3 limadata ones); the pinned ids go 20 -> 23", () => {
@@ -265,7 +272,8 @@ describe("R16-T10 quote floors: the 7 ids are floored, the 5 new ones at revisio
 describe("R16-T11 counters: nothing outside the 7 ids moved (digests pinned from main's own functions)", () => {
   it("the 851 price_sync entries outside the 4 changed ids and the 17 older corrections are byte-identical to main's", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (851 -> 837 entries); the digest is main's over the same 837 entries.
-    const keep = SYNC.entries.filter((e) => !FOUR.includes(e.id) && e.sinceRev !== 17);
+    // DT-20261229-PRICE-REV18 CHANGED (D-0982): the revision-18 ids are left out too; the count and the digest stay as they were.
+    const keep = SYNC.entries.filter((e) => !FOUR.includes(e.id) && e.sinceRev !== 17 && e.sinceRev !== 18);
     expect(keep).toHaveLength(837);
     expect(digest(keep)).toBe("802b2b19b954dc0cb322a15513f32244ea02eb543018ef06700c57d4c2bc0627");
     expect(digest(CORR.corrections.slice(0, 17))).toBe("fc4275b288d5134eb29a79c9cc342259e9ca40eb7d71417fe7e6a9322f588b96");
@@ -275,11 +283,11 @@ describe("R16-T11 counters: nothing outside the 7 ids moved (digests pinned from
     try {
       // OPS-TREG-price-rev17 CHANGED (D-0838): the ids revision 17 moves are left out too (3274 -> 3242: its 29 entries plus treg.web.map, findymail.search.employees and treg.people.phone.find); both digests are main's over the same 3242.
       const moved17 = new Set([...SYNC.entries.filter((e) => e.sinceRev === 17).map((e) => e.id), "treg.web.map", "findymail.search.employees", "treg.people.phone.find"]);
-      const rest = [...catalog.endpoints].filter((e) => !SEVEN.includes(e.id) && !moved17.has(e.id)).sort((a, b) => (a.id < b.id ? -1 : 1));
-      expect(rest).toHaveLength(3242);
+      const rest = [...catalog.endpoints].filter((e) => !SEVEN.includes(e.id) && !moved17.has(e.id) && !REV18_MOVED.has(e.id)).sort((a, b) => (a.id < b.id ? -1 : 1));
+      expect(rest).toHaveLength(3215); // DT-20261229-PRICE-REV18 CHANGED (D-0982): 3242 -> 3215 (27 more ids left out).
       // the digests main gives are over the concatenated JSON of each `[id, ...]` row (one `update` per endpoint)
       const stream = (rows: unknown[][]) => rows.reduce((h, r) => h.update(JSON.stringify(r)), createHash("sha256")).digest("hex");
-      expect(stream(rest.map((e) => [e.id, e.cost, e.inputs]))).toBe("9fef39e54901f48bef0d8529a650e7abc254a3238269eded66a023c2eac2bdcc");
+      expect(stream(rest.map((e) => [e.id, e.cost, e.inputs]))).toBe("bdb982a8f910fdc432027d440d8a403967587efea4ee8d6b098b3be231a66fd6"); // DT-20261229-PRICE-REV18 CHANGED (D-0982): main's value over the same 3215 ids.
       expect(
         stream(
           rest.map((e) => {
@@ -288,7 +296,7 @@ describe("R16-T11 counters: nothing outside the 7 ids moved (digests pinned from
             return [e.id, r];
           }),
         ),
-      ).toBe("6e1be90d0552ee35070cc26b6a74a6713a7d3c51cb99fbad2de4617a2c44d832");
+      ).toBe("84a5fdc018a795c6b5f8af9d8a1fe30148c47f5f774cb34dba2b7a1ddaeeb6a2"); // DT-20261229-PRICE-REV18 CHANGED (D-0982): main's value over the same 3215 ids.
     } finally {
       vi.unstubAllEnvs();
     }
@@ -362,7 +370,7 @@ describe("R16-T15 registry parity: only the 2 icypeas rows of data/capabilities/
   });
   it("every other registry line, the limadata and influencersclub rows included, is byte-identical to main's (pinned digest)", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the 12 rows revision 17 moves are left out too; the digest is main's over the same lines.
-    const rest = REG.split("\n").filter((l) => !/"id":"icypeas\.(companies|people)\.search"/.test(l) && !/"id":"(branddev\.brand\.retrieve(-by-(email|isin|name|ticker))?|branddev\.web\.(scrape|search)|findymail\.search\.(company|domain|employees)|firecrawl\.web\.(scrape|search))"/.test(l)).join("\n");
+    const rest = REG.split("\n").filter((l) => !/"id":"icypeas\.(companies|people)\.search"/.test(l) && !/"id":"(branddev\.brand\.retrieve(-by-(email|isin|name|ticker))?|branddev\.web\.(scrape|search)|findymail\.search\.(company|domain|employees)|firecrawl\.web\.(scrape|search))"/.test(l)).map(putBackRev18).join("\n");
     expect(createHash("sha256").update(rest).digest("hex")).toBe("4ef7aaad4cc59d1c8c7d68311322735d57c295b7640d568a0a3ca78c7d0c44c8"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 16486d84…)
   });
 });

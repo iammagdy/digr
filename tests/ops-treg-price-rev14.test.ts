@@ -53,14 +53,15 @@ describe("R14-T1 the data file: revision 14, 855 entries, the five entries exact
     // OPS-TREG-price-rev16 CHANGED (D-0810): the pins moved 15 -> 16; the count stays 855 (4 entries edited in place); the five revision-14 entries below are byte-identical (T2).
     // OPS-TREG-price-rev15 CHANGED (D-0796): the pins moved 14 -> 15; the count stays 855 (22 DFS per_result entries edited in place); the five revision-14 entries below are byte-identical (T2).
     // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 and the count 855 -> 870; the five revision-14 entries below are byte-identical (T2).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([17, 17]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
-    expect(SYNC.entries).toHaveLength(870);
+    // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
+    expect(SYNC.entries).toHaveLength(895);
     const ids = SYNC.entries.map((e) => e.id);
     expect(ids).toEqual([...ids].sort());
     expect(new Set(ids).size).toBe(ids.length);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(870);
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(895);
   });
   it("Akta: was and now 0.875, cap 1.2 only, since 2026-12-23, NO sinceRev (a cap-only entry re-quotes nothing)", () => {
     expect(entryOf(AKTA)).toEqual({ id: AKTA, was: { unit: "call", usd: 0.875 }, now: { unit: "call", usd: 0.875, bill: { request_cap_x: 1.2 } }, since: "2026-12-23" });
@@ -83,7 +84,8 @@ describe("R14-T2 byte guard: every entry outside the twelve touched ids is the P
     // OPS-TREG-price-rev16 CHANGED (D-0810): the 4 revision-16 ids are left out too (821 -> 817 entries); the digest is main's over the same 817 entries (computed on main's file and on this file with the same id sets: equal).
     // OPS-TREG-price-rev15 CHANGED (D-0796): the 22 revision-15 DFS ids are left out too (843 -> 821 entries); the digest is main's over the same entries (tests/ops-treg-price-rev15.test.ts T2 pins the 833 outside the 22).
     // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (817 -> 810 entries); the digest is main's over the same 810 entries.
-    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id) && !R14_IDS.includes(e.id) && e.sinceRev !== 15 && e.sinceRev !== 16 && e.sinceRev !== 17);
+    // DT-20261229-PRICE-REV18 CHANGED (D-0982): the revision-18 ids are left out too; the count and the digest stay as they were.
+    const keep = SYNC.entries.filter((e) => !R13_IDS.includes(e.id) && !R14_IDS.includes(e.id) && e.sinceRev !== 15 && e.sinceRev !== 16 && e.sinceRev !== 17 && e.sinceRev !== 18);
     expect(keep).toHaveLength(810);
     expect(createHash("sha256").update(JSON.stringify(keep)).digest("hex")).toBe("182a500b77930ee6df6ee33dab613dc4b95f02404a23847c5f529cb77c229bea");
   });

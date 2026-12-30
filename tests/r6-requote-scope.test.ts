@@ -91,10 +91,13 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
   const ROUTED = ["treg.people.email.find.personal", "treg.people.email.verify"];
   it("exactly these routed ids are in revision 4's set, each because its dearest sibling is a corrected row (pricing.ts: a routed price is the worst sibling)", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): treg.web.map joins the set at revision 17 (its worst sibling moved, 0.005 -> 0.002). treg.people.phone.find left revision 13: at 0.25 it equals the baseline again, so it has NO entry (a card stored at the dearer 0.49 keeps its price; it is not under-charged)
-    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) !== 17).sort();
+    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) !== 17 && since.get(id) !== 18).sort();
     expect(routedInSet).toEqual(ROUTED);
     const routed17 = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) === 17).sort();
     expect(routed17).toEqual(["treg.web.map"]);
+    // DT-20261229-PRICE-REV18 CHANGED (D-0982): the two LinkedIn routed ids join the set at revision 18 (their worst sibling is a revision-18 row).
+    const routed18 = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) === 18).sort();
+    expect(routed18).toEqual(["treg.linkedin.post.detail", "treg.linkedin.user.posts"]);
     expect(since.has("treg.people.phone.find")).toBe(false);
     expect(catalog.byId.get("treg.people.phone.find")!.siblings).toContain("findymail.search.phone");
     const corrected = new Map(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => [c.id, c]));
@@ -150,6 +153,10 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect(sync17).toHaveLength(29);
     expect(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 17).map((c) => c.id)).toEqual(["findymail.search.employees"]);
     expect(directSince(17)).toEqual([...sync17, "findymail.search.employees"].sort());
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15 || r === 16 || r === 17)).toBe(true); // OPS-TREG-price-rev16: revision 16; OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18 is exactly the 25 price_sync entries with sinceRev 18.
+    const sync18 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 18).map((e) => e.id);
+    expect(sync18).toHaveLength(25);
+    expect(directSince(18)).toEqual([...sync18].sort());
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15 || r === 16 || r === 17 || r === 18)).toBe(true); // OPS-TREG-price-rev16: revision 16; OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

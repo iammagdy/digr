@@ -1,5 +1,5 @@
 {
-  "revision": 17,
+  "revision": 18,
   "entries": [
     {
       "id": "akta.companies.enrich",
@@ -4499,6 +4499,19 @@
       "since": "2026-12-16"
     },
     {
+      "id": "crawl4ai.amazon.product.reviews",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00139
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
       "id": "crawl4ai.booking.hotel.detail",
       "was": {
         "unit": "call",
@@ -4559,6 +4572,19 @@
       "since": "2026-12-16"
     },
     {
+      "id": "crawl4ai.glassdoor.company.reviews",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00208
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
       "id": "crawl4ai.glassdoor.search.jobs",
       "was": {
         "unit": "call",
@@ -4593,6 +4619,19 @@
         "usd": 0.00048
       },
       "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.hackernews.jobs.hiring",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00219
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
     },
     {
       "id": "crawl4ai.hackernews.search.stories",
@@ -4739,6 +4778,19 @@
       "since": "2026-12-16"
     },
     {
+      "id": "crawl4ai.research.search.papers",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00149
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
       "id": "crawl4ai.shopify.store.products",
       "was": {
         "unit": "call",
@@ -4773,6 +4825,32 @@
         "usd": 0.00099
       },
       "since": "2026-12-16"
+    },
+    {
+      "id": "crawl4ai.stocks.company.profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00164
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "crawl4ai.stocks.quote.live",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00108
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
     },
     {
       "id": "crawl4ai.substack.publication.posts",
@@ -4886,6 +4964,19 @@
         "hold_usd": 0.05
       },
       "since": "2026-12-18"
+    },
+    {
+      "id": "crawl4ai.web.feed.read",
+      "was": {
+        "unit": "call",
+        "usd": 0.00015
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.00164
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
     },
     {
       "id": "crawl4ai.web.map",
@@ -9079,6 +9170,32 @@
       },
       "since": "2026-12-24",
       "sinceRev": 16
+    },
+    {
+      "id": "justoneapi.x.jd-get-item-detail-v3",
+      "was": {
+        "unit": "call",
+        "usd": 0.0369
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.05904
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "justoneapi.x.taobao-get-item-detail-v2",
+      "was": {
+        "unit": "call",
+        "usd": 0.0738
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02214
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
     },
     {
       "id": "leadmagic.x.jobs-search-v3",
@@ -13489,6 +13606,214 @@
       },
       "withdrawn": true,
       "since": "2026-12-14"
+    },
+    {
+      "id": "tikhub.x.douyin-xingtu-v2-get-author-base-info",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.douyin-xingtu-v2-get-author-business-card-info",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.01
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.douyin-xingtu-v2-get-author-cp-info",
+      "was": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.004
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.douyin-xingtu-v2-get-author-link-info",
+      "was": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.004
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.douyin-xingtu-v2-get-author-show-items",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.0035
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.douyin-xingtu-v2-get-author-spread-info",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.douyin-xingtu-v2-search-creator",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.002
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.linkedin-web-v2-get-company-posts",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.05
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.linkedin-web-v2-get-company-profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.008
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.linkedin-web-v2-get-job-detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.05
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.linkedin-web-v2-get-post-detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.008
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.linkedin-web-v2-get-user-posts",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.05
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.linkedin-web-v2-get-user-profile",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.008
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.linkedin-web-v2-search-jobs",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.05
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.twitter-web-fetch-search-timeline",
+      "was": {
+        "unit": "call",
+        "usd": 0.001
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.003
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
+    },
+    {
+      "id": "tikhub.x.youtube-web-v2-get-video-streams-v2",
+      "was": {
+        "unit": "call",
+        "usd": 0.003
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.004
+      },
+      "since": "2026-12-31",
+      "sinceRev": 18
     },
     {
       "id": "tinyfish.web.agent.run",

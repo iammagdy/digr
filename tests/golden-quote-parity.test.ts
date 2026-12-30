@@ -9,6 +9,7 @@ import baseline from "./fixtures/golden-quote-parity-baseline.json";
 // OPS-TREG-price-rev13 CHANGED (revision 13, D-0719 + D-0781, OWNER APPROVAL as rev 12): only the price stamp pricedUnder 12 -> 13 was re-pinned in the baseline (no Findymail id is in the quotes); the run where ONLY the stamps were 13 gives the same pins byte for byte, so rows, prices, holds and money are unchanged.
 // OPS-TREG-price-rev16 CHANGED (revision 16, D-0810): only the price stamp pricedUnder 15 -> 16 was re-pinned in tests/fixtures/golden-quote-parity-baseline.json (6 places); every other number is byte-identical.
 // OPS-TREG-price-rev17 CHANGED (revision 17, D-0838): only the price stamp pricedUnder 16 -> 17 was re-pinned in tests/fixtures/golden-quote-parity-baseline.json (6 places); every other number is byte-identical.
+// DT-20261229-PRICE-REV18 CHANGED (D-0982): only the price stamp pricedUnder 17 -> 18 was re-pinned in tests/fixtures/golden-quote-parity-baseline.json; every other number is byte-identical.
 import { pooledHitRate, finderHitRate } from "../src/lib/agentMission/finderStats";
 import { buildContactSteps, finderSourcesOf, alternateFinderSourcesOf, verifierSourcesOf, validatorSourcesOf } from "../src/lib/agentMission/contactFinders";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
