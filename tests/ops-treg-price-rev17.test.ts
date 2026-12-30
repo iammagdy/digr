@@ -264,7 +264,7 @@ describe("R17-T7 nothing outside the listed ids moved (digests measured on main 
 });
 
 describe("R17-T8 the /services rows at cap 600 and cap 25,000: smallest request `n`, per item `r`", () => {
-  type Pin = [string, number, number];
+  type Pin = [`${string}/${string}`, number | undefined, number | undefined];
   const SAME_AT_BOTH: Pin[] = [
     ["web/24af058", 140, 6.8],
     ["companies/0ccc1d0", 215, 14.3],
@@ -284,7 +284,11 @@ describe("R17-T8 the /services rows at cap 600 and cap 25,000: smallest request 
     try {
       const { getLiveServicesCatalog } = await import("../src/lib/liveServicesCatalog");
       const rows = new Map(getLiveServicesCatalog().sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => [`${p.slug}/${v.slug}`, v.pagePrice] as const))));
-      expect(pins.map(([k]) => [k, rows.get(k)?.n, rows.get(k)?.r])).toEqual(pins);
+      const shown = pins.map(([k]) => {
+        const price = rows.get(k);
+        return price && price.kind !== "over_cap" ? [k, price.n, price.r] : [k, undefined, undefined];
+      });
+      expect(shown).toEqual(pins);
     } finally {
       vi.unstubAllEnvs();
     }
