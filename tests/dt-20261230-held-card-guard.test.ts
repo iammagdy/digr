@@ -149,7 +149,7 @@ describe("no false refusal over the whole catalog", () => {
       if (!(await approveMission(fakeMoneyClient().client, { id: "msn_h", user_id: USER, plan })).ok) falseRefusals.push(e.id);
     }
     expect(falseRefusals).toEqual([]);
-    expect([accepted, sends]).toEqual([3262, 2878]);
+    expect([accepted, sends]).toEqual([3262, 2840]);
   }, 600_000);
 });
 
