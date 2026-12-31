@@ -9,6 +9,7 @@ import { candidatesFor, capabilityOf, usableEndpoint } from "../agent/src/llmPla
 import { buildCapabilityRegistry, discoverCapabilities, researchNeedOf, whyUnsupportedAr, type CapabilityRegistry, type RegistryAvailability } from "../src/lib/agentMission/capabilities";
 import { loadRegistryArtifact, minLevelFor, routingFactsOf } from "../src/lib/agentMission/capabilities/routingFacts";
 import { catalogWithoutRetired41 } from "./helpers/retired41";
+import { LOGIN_HELD_IDS } from "./helpers/catalogInputSchema";
 
 const RELEASED_IDS = [
   "crawl4ai.web.crawl",
@@ -173,7 +174,8 @@ describe("DT-20261208-crawl4ai-fix: data-driven endpoint holds (F3 hold, release
     // the 35 held ids are blocked now, so they are projected back to `public` in a COPY of the category map;
     // the digest below is then the same one origin/main produced (only the 3 released ids and the status poll differ)
     const projected: Record<string, string> = { ...policy.endpoints };
-    for (const id of R) projected[id] = "public";
+    // O-CATALOG-INPUT-SCHEMA: the 38 login holds are projected back too, so the historical digest stays.
+    for (const id of [...R, ...LOGIN_HELD_IDS]) projected[id] = "public";
     const changed = new Set<string>([...RELEASED_IDS, "crawl4ai.web.crawl.status"]);
     for (const id of changed) expect(projected[id]).toBe("public");
     const rest = Object.entries(projected)
@@ -217,10 +219,11 @@ describe("O-RETIRED-HOLD-2 (D-0828) and DT-20261221-retired-hold (D-0718): the 3
     holds: Record<string, { reason?: string; since?: string; task?: string }>;
   };
 
-  it("the hold file holds exactly the 35 R ids, and the 7 original ones keep the reason, date and task of D-0718", () => {
+  it("the hold file holds the 35 R ids plus the 38 login holds, and the 7 original ones keep the reason, date and task of D-0718", () => {
     expect(raw.version).toBe(1);
-    expect(Object.keys(raw.holds).sort()).toEqual([...R].sort());
+    expect(Object.keys(raw.holds).sort()).toEqual([...R, ...LOGIN_HELD_IDS].sort());
     expect(new Set(R).size).toBe(35);
+    expect(LOGIN_HELD_IDS).toHaveLength(38);
     for (const id of H) {
       expect(raw.holds[id], id).toBeTruthy();
       expect(raw.holds[id].reason, id).toBe("Retired upstream in TREG 2026-12-21 13:00 snapshot (D-0718)");
@@ -244,7 +247,7 @@ describe("O-RETIRED-HOLD-2 (D-0828) and DT-20261221-retired-hold (D-0718): the 3
 
   it("the generator reads exactly the 35 held ids, and a missing file still holds nothing", async () => {
     const mod = (await import("../scripts/treg/build-data-policy.mjs")) as { readHeldIds: (file?: string) => Set<string> };
-    expect([...mod.readHeldIds()].sort()).toEqual([...R].sort());
+    expect([...mod.readHeldIds()].sort()).toEqual([...R, ...LOGIN_HELD_IDS].sort());
     expect(mod.readHeldIds("/nonexistent/endpoint_holds.json").size).toBe(0);
   });
 

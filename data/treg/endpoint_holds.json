@@ -176,6 +176,196 @@
       "reason": "Absent from TREG 2026-12-21 and 2026-12-24 13:00 UTC snapshots (D-0828)",
       "since": "2026-12-24",
       "task": "O-RETIRED-HOLD-2"
+    },
+    "tikhub.x.bilibili-web-fetch-vip-video-playurl": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-author-diagnosis": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-analysis-involved-vertical": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-analysis-item-performance": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-analysis-overview": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-audience-others": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-audience-portrait": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-danmaku-analysis": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-list": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-list-download": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-overview-data": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-play-source": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-search-keyword": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-item-watch-trend": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-creator-v2-fetch-live-room-history-list": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-douplus-calculate-cost": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-douplus-fetch-analyse-detail": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-douplus-fetch-analyse-graph": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-douplus-fetch-analyse-overview": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-douplus-fetch-promoted-accounts": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-douplus-fetch-sec-token": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-web-fetch-user-collection-videos": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.douyin-web-fetch-user-collects": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-app-v3-encrypt-decrypt-login-request": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-account-health-status": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-account-insights-overview": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-account-violation-list": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-creator-account-info": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-live-analytics-summary": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-product-analytics-list": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-product-related-videos": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-showcase-product-list": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-video-analytics-summary": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-video-associated-product-list": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-video-audience-stats": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-video-detailed-stats": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-video-list-analytics": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
+    },
+    "tikhub.x.tiktok-creator-get-video-to-product-stats": {
+      "reason": "Asks for the customer's login cookie or a password, or answers only for the account of that cookie. Never offered.",
+      "since": "2026-12-30",
+      "task": "O-CATALOG-INPUT-SCHEMA"
     }
   }
 }

@@ -17,6 +17,7 @@ import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { SYNC_BOUNDS, validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { readHoldFixture } from "../scripts/capabilities/request-cap-b2";
 import { undoRetired41 } from "./helpers/retired41";
+import { historicalInputs, restoreRegistrySources } from "./helpers/catalogInputSchema";
 
 /**
  * DT-20261230-PRICE-REV17 (revision 17; Tier A; D-0838 one price-lowering revision, D-0842 plan frozen, D-0975 gate v2).
@@ -263,7 +264,7 @@ describe("R17-T7 nothing outside the listed ids moved (digests measured on main 
   };
   it("the price_sync entries and the endpoints' cost and inputs", () => {
     expect([outsideEntries(SYNC).length, digest(outsideEntries(SYNC))]).toEqual([OUTSIDE.entries, OUTSIDE.sync]);
-    expect([rest().length, digest(rest().map((e) => [e.id, e.cost, e.inputs]))]).toEqual([OUTSIDE.endpoints, OUTSIDE.costInputs]);
+    expect([rest().length, digest(rest().map((e) => [e.id, e.cost, historicalInputs(e.id, e.inputs)]))]).toEqual([OUTSIDE.endpoints, OUTSIDE.costInputs]);
   });
   it("their unit cost and /services replay at the production cap (25,000)", () => {
     expect(replayAt("")).toBe(OUTSIDE.replay25000);
@@ -341,7 +342,7 @@ describe("R17-T10 registry parity: only the rows of the listed ids moved", () =>
   it("every other registry line is byte-identical to main's", () => {
     const moved = MOVED.map(([id]) => `"id":"${id}"`);
     expect(MOVED).toHaveLength(pick(12, 9));
-    expect(sha(REG.split("\n").filter((l) => !moved.some((m) => l.includes(m))).map(putBackRev18).join("\n"))).toBe(pick("cb7180f94020bf139ad62522f731ed3387722f9248fdce89adceb626a02c6c99", "e65331e000105174cfeef78c5ab6d86446c50d41b6f383d56f69b5d1ce989a7b"));
+    expect(sha(restoreRegistrySources(REG.split("\n").filter((l) => !moved.some((m) => l.includes(m))).map(putBackRev18).join("\n")))).toBe(pick("cb7180f94020bf139ad62522f731ed3387722f9248fdce89adceb626a02c6c99", "e65331e000105174cfeef78c5ab6d86446c50d41b6f383d56f69b5d1ce989a7b"));
   });
 });
 

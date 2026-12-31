@@ -17,6 +17,7 @@ import { CATALOG_PRICE_REV, DECLARED_PRICE_CORRECTIONS, holdUsdOf, loadTregCatal
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { SYNC_BOUNDS, validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { undoRetired41 } from "./helpers/retired41";
+import { restoreRegistrySources } from "./helpers/catalogInputSchema";
 
 /**
  * OPS-TREG-price-rev13 A1 (Tier A; D-0781, D-0719 rises first; D-0649 declared-price correction). TREG moved the Findymail finder credit 0.0198 -> 0.049 USD (+147.5%; phone, 10 credits, 0.198 -> 0.49).
@@ -283,7 +284,7 @@ describe("A1-T7 registry parity", () => {
     expect(changed).toBe(0);
     expect(changedRev14).toBe(2);
     expect(changedRev16).toBe(2);
-    expect(createHash("sha256").update(outside17.map(putBackRev18).join("\n")).digest("hex")).toBe("9800fb5dc72968415c1eb7a66a2b584020dd9651890020544a5254fbc523ba9f"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 4981325f…)
+    expect(createHash("sha256").update(restoreRegistrySources(outside17.map(putBackRev18).join("\n"))).digest("hex")).toBe("9800fb5dc72968415c1eb7a66a2b584020dd9651890020544a5254fbc523ba9f"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 4981325f…). O-CATALOG-INPUT-SCHEMA puts the two source digests back in memory.
   });
 });
 
