@@ -20,6 +20,7 @@ import { buildPriceSync, type PriceObservation } from "../src/lib/treg/priceSync
 import { priceSyncTuple, type PriceSyncEntry, type PriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { buildMissionFilesWithSummary as buildMissionFiles } from "./helpers/withSummary";
+import { catalogWithoutRev19, undoRev19, undoRev19InPlace } from "./helpers/rev19";
 
 /**
  * DT-20261229-RETIRED-41 (Tier A): TREG's own page says `status: retired` for these 41 tools, so we stop offering them. Data only (price_sync.json `withdrawn: true`,
@@ -88,18 +89,21 @@ const catalog = loadTregCatalog();
 const baseline = loadTregPriceBaseline();
 
 /** The data file with this change UNDONE: the new entries dropped, `withdrawn` taken off the one entry that already existed. */
+// DT-20261230-TREG-DRIFT: revision 19 is undone first, so what is left is revision 18 with these withdrawals
 const undoneText = () => {
-  const entries = SYNC.entries
+  const entries = undoRev19(SYNC.entries)
     .filter((e) => !(retired.has(e.id) && !e.now))
     .map((e) => { if (!retired.has(e.id)) return e; const { withdrawn: _off, ...rest } = e; return rest; });
-  return `${JSON.stringify({ ...SYNC, entries }, null, 2)}\n`;
+  return `${JSON.stringify({ ...SYNC, revision: 18, entries }, null, 2)}\n`;
 };
 const undone = (): TregCatalog => {
   const dir = mkdtempSync(path.join(tmpdir(), "ret41-"));
   try {
     const file = path.join(dir, "price_sync.json");
     writeFileSync(file, undoneText());
-    return loadTregCatalog({ syncFile: file });
+    const before = loadTregCatalog({ syncFile: file });
+    undoRev19InPlace(before); // the two `limit` inputs revision 19 declares are not part of this change
+    return before;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -138,16 +142,16 @@ describe("RETIRED-41 the data: 41 tools are not offered, nothing else moved", ()
 
   it("W2 each entry is a withdrawal of the snapshot price (no new price); the one tool that had an entry keeps it", () => {
     const entry = (id: string) => SYNC.entries.find((e) => e.id === id);
-    for (const id of RETIRED.filter((x) => x !== PINTEREST)) expect(entry(id), id).toEqual({ id, was: priceSyncTuple(baseline.byId.get(id)!.cost), withdrawn: true, since: SHIP_DAY });
-    expect(entry(PINTEREST)).toEqual({ id: PINTEREST, was: { unit: "call", usd: 0.00012 }, now: { unit: "call", usd: 0.00012, bill: { request_cap_x: 1.2 } }, withdrawn: true, since: "2026-12-19" });
-    expect(SYNC.entries).toHaveLength(935);
+    for (const id of RETIRED.filter((x) => x !== PINTEREST)) expect(entry(id), id).toEqual({ id, was: priceSyncTuple(baseline.byId.get(id)!.cost), withdrawn: true, since: SHIP_DAY, retired: true, sinceRev: 19 }); // DT-20261230-TREG-DRIFT CHANGED: revision 19 marks them retired
+    expect(entry(PINTEREST)).toEqual({ id: PINTEREST, was: { unit: "call", usd: 0.00012 }, now: { unit: "call", usd: 0.00012, bill: { request_cap_x: 1.2 } }, withdrawn: true, since: "2026-12-19", retired: true, sinceRev: 19 });
+    expect(SYNC.entries).toHaveLength(956); // DT-20261230-TREG-DRIFT CHANGED: 935 -> 956, revision 19 adds 21 row-size entries
     expect(SYNC.entries.map((e) => e.id)).toEqual(SYNC.entries.map((e) => e.id).sort());
   });
 
   it("W3 COUNTER with the withdrawals undone the file is main's byte for byte, every endpoint is identical, and exactly these 41 left the sellable set", () => {
     expect(sha(undoneText())).toBe(OLD_SYNC_PIN);
     const before = undone();
-    expect(JSON.stringify(catalog.endpoints)).toBe(JSON.stringify(before.endpoints));
+    expect(JSON.stringify(catalogWithoutRev19().endpoints)).toBe(JSON.stringify(before.endpoints));
     const now = new Set(sellableIds(catalog));
     const then = new Set(sellableIds(before));
     expect([...then].filter((id) => !now.has(id)).sort()).toEqual(RETIRED);
@@ -279,11 +283,13 @@ describe("W5 a job approved before the deploy, then run by a worker that has thi
   });
 });
 
+// DT-20261230-TREG-DRIFT CHANGED: revision 19 lowers 3 of these because TREG retired their dearest sibling (comments and reactions 0.02952 -> 0.004,
+// TikTok user search 0.01476 -> 0.00188). This withdrawal itself still moves none.
 describe("W7 COUNTER the routed estimates do not move", () => {
   it.each([
-    ["treg.linkedin.post.comments", 0.02952],
-    ["treg.linkedin.post.reactions", 0.02952],
-    ["treg.tiktok.search.users", 0.01476],
+    ["treg.linkedin.post.comments", 0.004],
+    ["treg.linkedin.post.reactions", 0.004],
+    ["treg.tiktok.search.users", 0.00188],
     ["treg.ai-search.perplexity.answer", 0.005861],
     ["treg.douyin.user.videos", 0.01476],
     ["treg.linkedin.user.posts", 0.05],
@@ -355,9 +361,9 @@ describe("W10 /services: the two rows with no tool left go, one gets cheaper", (
 });
 
 describe("W11 COUNTER data only", () => {
-  it("the pin and the file agree, the revision stays 18, and no code names any of the 41", () => {
+  it("the pin and the file agree, the revision is 19, and no code names any of the 41", () => {
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: 18 -> 19
     const hit = spawnSync("git", ["grep", "-l", "-F", ...RETIRED.flatMap((id) => ["-e", id]), "--", "src", "agent/src", "scripts"], { cwd: process.cwd(), encoding: "utf8" });
     expect([hit.status, hit.stdout]).toEqual([1, ""]);
   });

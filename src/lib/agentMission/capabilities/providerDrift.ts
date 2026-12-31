@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { levelRank } from "./evidence";
 import type { ArtifactEntry, RegistryArtifact } from "./artifact";
 import { BRAND_TREG, FIRECRAWL_DOCS_HOST, FIRECRAWL_SITE_HOST, PROVIDER_CONTEXTDEV, PROVIDER_FIRECRAWL, TREG_HOST } from "../../multiProvider/types";
+import { fieldsOfSchemaGroup } from "../../treg/schemaFields";
 
 /**
  * PHASE 6.1 / 6.2 (docs/intelligence/PHASE-5-3-AND-6.md §C; audit §7.3, §7.4): PROVIDER UPDATE INTELLIGENCE, as pure code.
@@ -112,9 +113,7 @@ export function catalogInputFields(input: unknown): Array<[string, string, unkno
   const groups = input as Record<string, unknown>;
   const fields: Array<[string, string, unknown]> = [];
   for (const group of ["body", "queryParams", "query", "pathParams", "params"]) {
-    const entries = groups[group];
-    if (!entries || typeof entries !== "object" || Array.isArray(entries)) continue;
-    for (const [name, spec] of Object.entries(entries)) fields.push([group, name, spec]);
+    for (const [name, spec] of fieldsOfSchemaGroup(groups[group])) fields.push([group, name, spec]);
   }
   return fields;
 }

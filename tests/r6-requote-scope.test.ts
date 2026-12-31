@@ -91,13 +91,16 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
   const ROUTED = ["treg.people.email.find.personal", "treg.people.email.verify"];
   it("exactly these routed ids are in revision 4's set, each because its dearest sibling is a corrected row (pricing.ts: a routed price is the worst sibling)", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): treg.web.map joins the set at revision 17 (its worst sibling moved, 0.005 -> 0.002). treg.people.phone.find left revision 13: at 0.25 it equals the baseline again, so it has NO entry (a card stored at the dearer 0.49 keeps its price; it is not under-charged)
-    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) !== 17 && since.get(id) !== 18).sort();
+    const routedInSet = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) !== 17 && since.get(id) !== 18 && since.get(id) !== 19).sort();
     expect(routedInSet).toEqual(ROUTED);
     const routed17 = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) === 17).sort();
     expect(routed17).toEqual(["treg.web.map"]);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): the two LinkedIn routed ids join the set at revision 18 (their worst sibling is a revision-18 row).
     const routed18 = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) === 18).sort();
-    expect(routed18).toEqual(["treg.linkedin.post.detail", "treg.linkedin.user.posts"]);
+    expect(routed18).toEqual(["treg.linkedin.post.detail"]);
+    // DT-20261230-TREG-DRIFT CHANGED (revision 19): four routed ids lose a retired sibling
+    const routed19 = [...since.keys()].filter((id) => catalog.byId.get(id)?.kind === "routed" && since.get(id) === 19).sort();
+    expect(routed19).toEqual(["treg.linkedin.post.comments", "treg.linkedin.post.reactions", "treg.linkedin.user.posts", "treg.tiktok.search.users"]);
     expect(since.has("treg.people.phone.find")).toBe(false);
     expect(catalog.byId.get("treg.people.phone.find")!.siblings).toContain("findymail.search.phone");
     const corrected = new Map(DECLARED_PRICE_CORRECTIONS.filter((c) => c.sinceRev === 4).map((c) => [c.id, c]));
@@ -131,7 +134,7 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     expect(directSince(11)).toEqual([...sync11].sort());
     // OPS-TREG-price-rev12 (revision 12): exactly the 17 price_sync entries with sinceRev 12; no routed row moved with them (its dearest sibling is unchanged, tests/ops-treg-price-rev12.test.ts T8)
     const sync12 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
-    expect(sync12).toHaveLength(17);
+    expect(sync12).toHaveLength(16); // DT-20261230-TREG-DRIFT CHANGED (revision 19): keywords-for-app moved to 19
     expect(directSince(12)).toEqual([...sync12].sort());
     // OPS-TREG-price-rev17 CHANGED (D-0838): the 7 Findymail entries and the declared employees correction of revision 13 are re-dated to revision 17, so nothing is left at 13
     expect(directSince(13)).toEqual([]);
@@ -157,6 +160,6 @@ describe("P0-2: the two routed rows whose price moved with no change to their ow
     const sync18 = (JSON.parse(readFileSync("data/treg/price_sync.json", "utf8")) as { entries: Array<{ id: string; sinceRev?: number }> }).entries.filter((e) => e.sinceRev === 18).map((e) => e.id);
     expect(sync18).toHaveLength(25);
     expect(directSince(18)).toEqual([...sync18].sort());
-    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15 || r === 16 || r === 17 || r === 18)).toBe(true); // OPS-TREG-price-rev16: revision 16; OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
+    expect([...since.values()].every((r) => r === 4 || r === 5 || r === 6 || r === 7 || r === 8 || r === 9 || r === 10 || r === 11 || r === 12 || r === 13 || r === 14 || r === 15 || r === 16 || r === 17 || r === 18 || r === 19)).toBe(true); /* DT-20261230-TREG-DRIFT CHANGED: revision 19 */ // OPS-TREG-price-rev16: revision 16; OPS-TREG-price-rev15: revision 15; OPS-TREG-price-rev14: revision 14; earlier: OPS-TREG-cloro-reprice: revision 11; DT-20261219-treg-undercharge-sweep: revision 10; DT-20261219-diffbot-facet-cap: revision 9 (2 diffbot search caps, sinceRev 9); DT-20261218-treg-rev8-holds: revision 8 adds 3 synced ids (checked in tests/dt-20261218-treg-rev8-holds.test.ts)
   });
 });

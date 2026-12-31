@@ -17,6 +17,7 @@ import { ACCEPTABLE_USE_SECTIONS, PRIVACY, TERMS } from "../src/lib/legalText";
 import { REV10_NEW_ROWS } from "./helpers/rev10NewRows";
 import { catalogWithoutRetired41 } from "./helpers/retired41";
 import { LOGIN_HELD_IDS } from "./helpers/catalogInputSchema";
+import { catalogWithoutRev19, undoRev19InPlace } from "./helpers/rev19";
 
 /**
  * DT-20261204-personal-data-listing (D-0430): the personal-contact lookups are LISTED on /services. The data policy decides (a sensitive rule marked `listed`), the plan card and the planner
@@ -117,10 +118,12 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     const cohort = (page: ReturnType<typeof live>) => servicesOf(page).filter((x) => !NEW_SERVICES.includes(x.key) && !REV10_NEW_ROWS.includes(x.key)).map((x) => [x.sector, x.platform, x.v]);
     const stripped = (page: ReturnType<typeof live>) => servicesOf(page).filter((x) => !REV10_NEW_ROWS.includes(x.key)).map((x) => [x.sector, x.platform, { ...x.v, startingUnitPoints: undefined, startingRequestPoints: undefined, pagePrice: undefined }]);
     // DT-20261229-RETIRED-41 CHANGED: with the 41 withdrawals undone both digests are the earlier pins; as committed, the 2 rows with no tool left are gone.
-    const before = getLiveServicesCatalog(catalogWithoutRetired41());
+    const without41 = catalogWithoutRetired41();
+    undoRev19InPlace(without41); // DT-20261230-TREG-DRIFT (revision 19): every digest here keeps its pin with revision 19 undone
+    const before = getLiveServicesCatalog(without41);
     expect([cohort(before).length, sha(JSON.stringify(cohort(before)))]).toEqual([999, "f83a979e43785deb9b3c4bbfd19ece6a02417204f3d690073224443ccdc9335d"]);
     expect(sha(stripped(before).map((r) => JSON.stringify(r)).join("\n"))).toBe("a8775b3f0bf0380ad24530e4afd3639b24c1549f70162ea495d6c7a89683ebf7");
-    const rows = cohort(live());
+    const rows = cohort(getLiveServicesCatalog(catalogWithoutRev19()));
     expect(rows.length).toBe(997); // DT-20261229-RETIRED-41 CHANGED: 999 -> 997. Earlier: O-RETIRED-HOLD-2 (D-0828): 3 of the cohort's rows leave the live catalog (1002 -> 999)
     // D-0404 (no minimum): the digest of the 1002 rows as the no-minimum branch produced them before #762 (feec5fe9); main's 03f885cd… had the 200 minimum on provider-free rows
     // DT-20261204-no-minimum-2 (D-0437): the 6 listed rows now show their reviewed tariff (YouTube search/channel 5.5→5, YouTube+TikTok comments →0.275, FB comments 8.25→1.034, FB posts 7.425→3.4485); every other row is byte-identical
@@ -138,7 +141,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
     // OPS-TREG-price-rev17 CHANGED (D-0838, re-pin ruled by D-0943): 10 rows move their page price only, all DOWN (web crawl 429 -> 215 points, web list of pages 429 -> 140; six company rows 253 -> 215, 163 -> 143 or 90 -> 86; company technologies and people linked identities 422 -> 358), each holding a revision-17 firecrawl, branddev or Findymail id; every name, explanation, group and order is byte-identical (rows compared with a stamp-only checkout of main) (was 6f53fc62…)
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): the /services rows of the 12 sources whose price moved (tests/ops-treg-price-rev18.test.ts T7 proves no other row differs).
     expect(sha(JSON.stringify(rows))).toBe("94bcb02ab1c879175ae80335342cf1e68eae4645a4c02e730d3df3072fbf2287"); // DT-20261229-RETIRED-41 CHANGED (was f83a979e…, asserted above). Earlier: set by DT-20261229-PRICE-REV18 (line above). Earlier, O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the cohort and the 3 surviving rows move their estimate only (was 26ffc533…)
-    const noPrice = stripped(live());
+    const noPrice = stripped(getLiveServicesCatalog(catalogWithoutRev19()));
     expect(sha(noPrice.map((r) => JSON.stringify(r)).join("\n"))).toBe("e6f724286d7fa688525eef060ad7b62a04b39acfda492065c349d17cab726b87"); // DT-20261229-RETIRED-41 CHANGED (was a8775b3f…, asserted above). Earlier: O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the control (was cc3cfc97…)
   });
 

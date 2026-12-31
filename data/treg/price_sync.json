@@ -1,5 +1,5 @@
 {
-  "revision": 18,
+  "revision": 19,
   "entries": [
     {
       "id": "akta.companies.enrich",
@@ -4158,7 +4158,9 @@
         "usd": 0.0028
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "cloro.ai-search.gemini.scrape",
@@ -4180,7 +4182,9 @@
         "usd": 0.0024
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "cloro.google.serp.ai_mode",
@@ -4276,7 +4280,9 @@
         "usd": 0
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.companies.enrich.by_properties",
@@ -4335,7 +4341,9 @@
         "usd": 0
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.companies.search.count",
@@ -4362,7 +4370,9 @@
         "usd": 0.0098
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.companies.similar",
@@ -4380,7 +4390,9 @@
         "usd": 0
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.companies.similar.scroll",
@@ -4389,7 +4401,9 @@
         "usd": 0.049
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.people.email.bulk.start",
@@ -4398,7 +4412,9 @@
         "usd": 0.098
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.people.email.bulk.status",
@@ -4407,7 +4423,9 @@
         "usd": 0
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.people.get",
@@ -4457,7 +4475,9 @@
         "usd": 0.0196
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.people.search.async.status",
@@ -4466,7 +4486,9 @@
         "usd": 0
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "companyenrich.people.search.scroll",
@@ -4475,7 +4497,9 @@
         "usd": 0.0196
       },
       "withdrawn": true,
-      "since": "2026-12-03"
+      "since": "2026-12-03",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "crawl4ai.ai-search.chatgpt.scrape",
@@ -5313,13 +5337,21 @@
         "usd": 0.0102
       },
       "now": {
-        "unit": "call",
-        "usd": 0.0102,
+        "unit": "record",
+        "usd": 0.0001,
         "bill": {
+          "rows": {
+            "path": "keywords",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.01,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.ai-optimization-chat-gpt-llm-responses-live",
@@ -5896,13 +5928,21 @@
         "usd": 0.024072
       },
       "now": {
-        "unit": "call",
-        "usd": 0.024072,
+        "unit": "record",
+        "usd": 0.000036,
         "bill": {
+          "rows": {
+            "path": "targets",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.024,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.backlinks-bulk-referring-domains-live",
@@ -5911,13 +5951,21 @@
         "usd": 0.02436
       },
       "now": {
-        "unit": "call",
-        "usd": 0.02436,
+        "unit": "record",
+        "usd": 0.000036,
         "bill": {
+          "rows": {
+            "path": "targets",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.024,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.backlinks-bulk-spam-score-live",
@@ -5926,13 +5974,21 @@
         "usd": 0.02436
       },
       "now": {
-        "unit": "call",
-        "usd": 0.02436,
+        "unit": "record",
+        "usd": 0.000036,
         "bill": {
+          "rows": {
+            "path": "targets",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.024,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.backlinks-domain-intersection-live",
@@ -5941,13 +5997,22 @@
         "usd": 0.02418
       },
       "now": {
-        "unit": "call",
-        "usd": 0.02418,
+        "unit": "record",
+        "usd": 0.000036,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 100,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "call_fee_usd": 0.024,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.backlinks-domain-pages-live",
@@ -5971,13 +6036,22 @@
         "usd": 0.024144
       },
       "now": {
-        "unit": "call",
-        "usd": 0.024144,
+        "unit": "record",
+        "usd": 0.000036,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 100,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "call_fee_usd": 0.024,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.backlinks-history-live",
@@ -6001,13 +6075,22 @@
         "usd": 0.02418
       },
       "now": {
-        "unit": "call",
-        "usd": 0.02418,
+        "unit": "record",
+        "usd": 0.000036,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 100,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "call_fee_usd": 0.024,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.backlinks-referring-networks-live",
@@ -6189,13 +6272,21 @@
         "usd": 0.00375
       },
       "now": {
-        "unit": "call",
-        "usd": 0.00375,
+        "unit": "review",
+        "usd": 0.000075,
         "bill": {
+          "rows": {
+            "path": "depth",
+            "default": 10,
+            "max": 4490,
+            "send": true
+          },
+          "block": 10,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.business-data-social-media-pinterest-live",
@@ -6211,7 +6302,9 @@
         }
       },
       "withdrawn": true,
-      "since": "2026-12-19"
+      "since": "2026-12-19",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.business-data-tripadvisor-reviews-task-post",
@@ -6250,13 +6343,21 @@
         "usd": 0.0015
       },
       "now": {
-        "unit": "call",
-        "usd": 0.0015,
+        "unit": "review",
+        "usd": 0.0000375,
         "bill": {
+          "rows": {
+            "path": "depth",
+            "default": 20,
+            "max": 200,
+            "send": true
+          },
+          "block": 20,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.business-data-trustpilot-search-task-post",
@@ -6370,13 +6471,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "keywords",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-amazon-product-competitors-live",
@@ -6453,13 +6562,22 @@
         "usd": 0.0126
       },
       "now": {
-        "unit": "call",
-        "usd": 0.0126,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-apple-app-competitors-live",
@@ -6581,13 +6699,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "keywords",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-bulk-traffic-estimation-live",
@@ -6596,13 +6722,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "targets",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-categories-for-domain-live",
@@ -6717,13 +6851,21 @@
         "usd": 0.1236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.1236,
+        "unit": "record",
+        "usd": 0.0012,
         "bill": {
+          "rows": {
+            "path": "targets",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.12,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-historical-keyword-data-live",
@@ -6732,13 +6874,21 @@
         "usd": 0.01212
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01212,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "keywords",
+            "default": null,
+            "max": 700,
+            "count": "items"
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-historical-rank-overview-live",
@@ -6801,13 +6951,21 @@
         "usd": 0.02412
       },
       "now": {
-        "unit": "call",
-        "usd": 0.02412,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "keywords",
+            "default": null,
+            "max": 700,
+            "count": "items"
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-keyword-suggestions-live",
@@ -6839,15 +6997,22 @@
         "usd": 0.0132
       },
       "now": {
-        "unit": "call",
-        "usd": 0.0132,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 100,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
-        },
-        "hold_usd": 0.132
+        }
       },
-      "since": "2026-12-21",
-      "sinceRev": 12
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-keywords-for-categories-live",
@@ -6940,13 +7105,21 @@
         "usd": 0.01248
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01248,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "keywords",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.dataforseo-labs-google-serp-competitors-live",
@@ -7227,13 +7400,21 @@
         "usd": 0.01236
       },
       "now": {
-        "unit": "call",
-        "usd": 0.01236,
+        "unit": "record",
+        "usd": 0.00012,
         "bill": {
+          "rows": {
+            "path": "keywords",
+            "default": null,
+            "max": 1000,
+            "count": "items"
+          },
+          "call_fee_usd": 0.012,
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "dataforseo.x.keywords-data-clickstream-data-dataforseo-search-volume-live",
@@ -8018,7 +8199,9 @@
         "usd": 0
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "diffbot.x.extract-analyze",
@@ -8303,7 +8486,9 @@
         "usd": 0.007
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "findymail.search.business-profile",
@@ -9114,13 +9299,20 @@
         "usd": 0.0245
       },
       "now": {
-        "unit": "call",
+        "unit": "record",
         "usd": 0.0245,
         "bill": {
+          "rows": {
+            "path": "handles",
+            "default": null,
+            "max": 100,
+            "count": "items"
+          },
           "request_cap_x": 1.2
         }
       },
-      "since": "2026-12-19"
+      "since": "2026-12-31",
+      "sinceRev": 19
     },
     {
       "id": "icypeas.companies.search",
@@ -9215,7 +9407,9 @@
         "usd": null
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.beike-ershoufang-detail-v1",
@@ -9224,7 +9418,9 @@
         "usd": null
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.beike-get-ershoufang-list-v1",
@@ -9233,7 +9429,9 @@
         "usd": null
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.dewu-search-item-list-v1",
@@ -9242,7 +9440,9 @@
         "usd": null
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.douyin-get-user-video-list-v3",
@@ -9251,7 +9451,9 @@
         "usd": 0.01476
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.jd-get-item-comments-v2",
@@ -9260,7 +9462,9 @@
         "usd": 0.02214
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.jd-get-item-detail-v2",
@@ -9269,7 +9473,9 @@
         "usd": null
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.jd-get-item-detail-v3",
@@ -9291,7 +9497,9 @@
         "usd": 0.017712
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.jd-search-item-list-v2",
@@ -9300,7 +9508,9 @@
         "usd": 0.02952
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.linkedin-get-company-employees-v1",
@@ -9309,7 +9519,9 @@
         "usd": 0.02952
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.linkedin-get-post-comments-v1",
@@ -9318,7 +9530,9 @@
         "usd": 0.02952
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.linkedin-get-post-reactions-v1",
@@ -9327,7 +9541,9 @@
         "usd": 0.02952
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.linkedin-get-user-posts-v1",
@@ -9336,7 +9552,9 @@
         "usd": 0.02952
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.linkedin-search-user-v1",
@@ -9345,7 +9563,9 @@
         "usd": 0.02952
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.llm-doubao-answer-v1",
@@ -9354,7 +9574,9 @@
         "usd": null
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.taobao-get-item-detail-v2",
@@ -9376,7 +9598,9 @@
         "usd": 0.0369
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.tiktok-search-user-v1",
@@ -9385,7 +9609,9 @@
         "usd": 0.01476
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "justoneapi.x.weixin-get-account-today-articles-v1",
@@ -9394,7 +9620,53 @@
         "usd": 0.02952
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
+    },
+    {
+      "id": "leadmagic.x.google-ads-search",
+      "was": {
+        "unit": "record",
+        "usd": 0.025
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.025,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "leadmagic.x.jobs-finder",
+      "was": {
+        "unit": "record",
+        "usd": 0.025
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.025,
+        "bill": {
+          "rows": {
+            "path": "per_page",
+            "default": 10,
+            "max": 50,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
     },
     {
       "id": "leadmagic.x.jobs-search-v3",
@@ -9418,6 +9690,28 @@
       },
       "since": "2026-12-19",
       "sinceRev": 10
+    },
+    {
+      "id": "leadmagic.x.meta-ads-search",
+      "was": {
+        "unit": "record",
+        "usd": 0.025
+      },
+      "now": {
+        "unit": "record",
+        "usd": 0.025,
+        "bill": {
+          "rows": {
+            "path": "limit",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
     },
     {
       "id": "leadsforge.companies.lookalike.preview",
@@ -10229,7 +10523,9 @@
         "usd": 1.500000001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "openrouter.x.alibaba-wan-2-7",
@@ -10238,7 +10534,9 @@
         "usd": 1.000000001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "openrouter.x.bytedance-seedance-1-5-pro",
@@ -10247,7 +10545,9 @@
         "usd": null
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "openrouter.x.kwaivgi-kling-v3-0-pro",
@@ -10256,7 +10556,9 @@
         "usd": 2.520000001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "openrouter.x.kwaivgi-kling-v3-0-std",
@@ -10265,7 +10567,9 @@
         "usd": 1.890000001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "openrouter.x.kwaivgi-kling-video-o1",
@@ -10274,7 +10578,9 @@
         "usd": 1.120000001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "openrouter.x.openai-sora-2-pro",
@@ -10283,7 +10589,9 @@
         "usd": 10.000000001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "parallel.web.extract",
@@ -13876,7 +14184,9 @@
         "usd": 0.02
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.douyin-xingtu-v2-get-author-base-info",
@@ -13963,7 +14273,9 @@
         "usd": 0.002
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.douyin-xingtu-v2-get-excellent-case-category-list",
@@ -13972,7 +14284,9 @@
         "usd": 0.001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.douyin-xingtu-v2-search-creator",
@@ -13994,7 +14308,9 @@
         "usd": 0.001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.instagram-v1-fetch-post-comments-v2",
@@ -14003,7 +14319,9 @@
         "usd": 0.001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.instagram-v1-fetch-section-posts",
@@ -14012,7 +14330,9 @@
         "usd": 0.001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.instagram-v1-fetch-user-about-info",
@@ -14021,7 +14341,9 @@
         "usd": 0.001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.linkedin-web-v2-get-company-posts",
@@ -14121,7 +14443,9 @@
         "usd": 0.001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.tiktok-web-fetch-search-user",
@@ -14130,7 +14454,9 @@
         "usd": 0.001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.tiktok-web-fetch-search-video",
@@ -14139,7 +14465,9 @@
         "usd": 0.001
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "tikhub.x.twitter-web-fetch-search-timeline",
@@ -14469,7 +14797,9 @@
         "usd": 0.05
       },
       "withdrawn": true,
-      "since": "2026-12-30"
+      "since": "2026-12-30",
+      "retired": true,
+      "sinceRev": 19
     },
     {
       "id": "valyu.web.contents",
@@ -14530,6 +14860,402 @@
         }
       },
       "since": "2026-12-19"
+    },
+    {
+      "id": "x.x.get-activity-subscriptions",
+      "was": {
+        "unit": "post",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "post",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-lists-followers",
+      "was": {
+        "unit": "user",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "user",
+        "usd": 0.01,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-lists-members",
+      "was": {
+        "unit": "user",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "user",
+        "usd": 0.01,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-lists-posts",
+      "was": {
+        "unit": "post",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "post",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-posts-liking-users",
+      "was": {
+        "unit": "user",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "user",
+        "usd": 0.01,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-posts-reposted-by",
+      "was": {
+        "unit": "user",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "user",
+        "usd": 0.01,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-posts-reposts",
+      "was": {
+        "unit": "post",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "post",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-rules",
+      "was": {
+        "unit": "post",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "post",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-spaces-posts",
+      "was": {
+        "unit": "post",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "post",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-users-affiliates",
+      "was": {
+        "unit": "user",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "user",
+        "usd": 0.01,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-users-followed-lists",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-users-followers",
+      "was": {
+        "unit": "user",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "user",
+        "usd": 0.01,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-users-following",
+      "was": {
+        "unit": "user",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "user",
+        "usd": 0.01,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-users-liked-posts",
+      "was": {
+        "unit": "post",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "post",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-users-list-memberships",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.get-users-owned-lists",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.search-spaces",
+      "was": {
+        "unit": "result",
+        "usd": 0.005
+      },
+      "now": {
+        "unit": "result",
+        "usd": 0.005,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 100,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
+    },
+    {
+      "id": "x.x.search-users",
+      "was": {
+        "unit": "user",
+        "usd": 0.01
+      },
+      "now": {
+        "unit": "user",
+        "usd": 0.01,
+        "bill": {
+          "rows": {
+            "path": "max_results",
+            "default": 10,
+            "max": 1000,
+            "send": true,
+            "floor": false
+          },
+          "request_cap_x": 1.2
+        }
+      },
+      "since": "2026-12-31"
     }
   ]
 }

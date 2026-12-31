@@ -23,6 +23,7 @@ import type { CatalogEndpoint, TregCatalog } from "../src/lib/treg/catalog";
 import type { PricedPlan } from "../src/lib/agentMission/plan";
 import { REV10_NEW_ROWS } from "./helpers/rev10NewRows";
 import { catalogWithoutRetired41 } from "./helpers/retired41";
+import { catalogWithoutRev19, undoRev19InPlace } from "./helpers/rev19";
 
 /**
  * DT-20261204-no-minimum-2 Part 3 (items 1, 3, 5; D-0437): the /services page shows each listed capability's card unit (the reviewed tariff), the wallet
@@ -134,8 +135,10 @@ describe("P3: every other /services row is identical to 44d5f038 (pinned digests
   };
   it("digest of the non-listed rows", () => {
     // DT-20261229-RETIRED-41 CHANGED: with the 41 withdrawals undone both digests are the ones above; as committed, the 2 rows with no tool left are gone.
-    expect(nonListedRows(catalogWithoutRetired41())).toEqual([1005, CONTROL_DIGEST, DIGEST_WITH_PAGE_PRICE]);
-    expect(nonListedRows(catalog)).toEqual([1003, "2fc5056df2a27840c3e4caf3333ba9c0c878df01341ffb6e01f9924becbfece5", "c0346a95a2aedcfd2486a4571e750a80f7f359bff387f01632155d7faaced2eb"]);
+    const before41 = catalogWithoutRetired41();
+    undoRev19InPlace(before41); // DT-20261230-TREG-DRIFT (revision 19): both digests keep their pins with revision 19 undone
+    expect(nonListedRows(before41)).toEqual([1005, CONTROL_DIGEST, DIGEST_WITH_PAGE_PRICE]);
+    expect(nonListedRows(catalogWithoutRev19())).toEqual([1003, "2fc5056df2a27840c3e4caf3333ba9c0c878df01341ffb6e01f9924becbfece5", "c0346a95a2aedcfd2486a4571e750a80f7f359bff387f01632155d7faaced2eb"]);
   });
   // Earlier count history: O-RETIRED-HOLD-2 (D-0828): the 3 withdrawn rows leave the non-listed subset (1008 -> 1005)
 });

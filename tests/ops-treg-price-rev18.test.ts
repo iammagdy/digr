@@ -22,6 +22,7 @@ import { executeTregCall, type TregCallOptions, type TregCallResult } from "../s
 import { fakeRecorder, NOT_ADMIN, USER_ID, tregResult } from "./helpers/agentHarness";
 import { undoRetired41, undoRetired41InPlace } from "./helpers/retired41";
 import { historicalInputs, restoreRegistrySources } from "./helpers/catalogInputSchema";
+import { catalogWithoutRev19, undoRev19, undoRev19InPlace } from "./helpers/rev19";
 
 /**
  * DT-20261229-PRICE-REV18 (revision 18; Tier A; D-0940 price plan, PLAN v2 frozen 7b5f988b, D-0982 Gate 1 r2 GREEN).
@@ -96,23 +97,23 @@ const priceViolations = (s: Sync) => IDS.filter((id) => entryOf(id, s)?.now.usd 
 const revisionIds = (s: Sync) => s.entries.filter((e) => e.sinceRev === 18).map((e) => e.id);
 const billedIds = (s: Sync) => IDS.filter((id) => entryOf(id, s)?.now.bill !== undefined);
 // DT-20261229-RETIRED-41 CHANGED: the 41 withdrawals are undone first, so the pin of "everything else" stays main's.
-const outside = (s: Sync) => undoRetired41(s.entries).filter((e) => e.sinceRev !== 18);
+const outside = (s: Sync) => undoRetired41(undoRev19(s.entries)).filter((e) => e.sinceRev !== 18);
 const OUTSIDE = { entries: 870, sync: "befec3e6c14c0b0c9c6f792f940cc2b3ed08fa665f65e4b7257a1c0909402a9a" };
 const pinOk = (s: Sync, pin: string) => sha(`${JSON.stringify(s, null, 2)}\n`) === pin;
 
 describe("R18-T1 the data file: revision 18, 895 entries, the sha pin", () => {
   it("revision 18 in the file and the pin, the sha matches, 895 entries sorted and unique, the validator accepts the file, exactly the 25 carry sinceRev 18", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     // DT-20261229-RETIRED-41 CHANGED: the sha moved with the 41 withdrawals (revision stays 18); the file with them undone is still main's.
-    expect(PRICE_SYNC_SHA256).toBe("2a483679c2fa7b7cf014352c6184c08473ff2150af7dac7afa2269cfad9917b0");
-    expect(sha(`${JSON.stringify({ ...SYNC, entries: undoRetired41(SYNC.entries) }, null, 2)}\n`)).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
+    expect(PRICE_SYNC_SHA256).toBe("e493ea14433151da1fdb2e2b3dbd0b3ea32166b2065e5154a59d4a898ed6dc0d"); // DT-20261230-TREG-DRIFT CHANGED (revision 19): sha pin only
+    expect(sha(`${JSON.stringify({ ...SYNC, revision: 18, entries: undoRetired41(undoRev19(SYNC.entries)) }, null, 2)}\n`)).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     const all = SYNC.entries.map((e) => e.id);
-    expect(all).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
+    expect(all).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     expect(all).toEqual([...all].sort());
-    expect(new Set(all).size).toBe(935);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(935);
+    expect(new Set(all).size).toBe(956); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(956); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     expect(IDS).toHaveLength(25);
     expect(revisionIds(SYNC)).toEqual([...IDS].sort());
     for (const id of IDS) expect(entryOf(id).since, id).toBe("2026-12-31");
@@ -196,7 +197,9 @@ describe("R18-T5 mutants: each one is reported", () => {
 });
 
 describe("R18-T6 nothing else moved (pins measured on main 77ef4c03)", () => {
-  const sorted = () => [...catalog.byId.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  // DT-20261230-TREG-DRIFT (revision 19): every digest here keeps its pin with revision 19 undone
+  const before19 = catalogWithoutRev19();
+  const sorted = () => [...before19.byId.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
   it("the other 870 price_sync entries", () => {
     expect([outside(SYNC).length, digest(outside(SYNC))]).toEqual([OUTSIDE.entries, OUTSIDE.sync]);
   });
@@ -205,7 +208,7 @@ describe("R18-T6 nothing else moved (pins measured on main 77ef4c03)", () => {
     expect([rest.length, digest(rest.map((e) => [e.id, e.cost, historicalInputs(e.id, e.inputs)]))]).toEqual([3256, "c49d1c58360c5bbafdad0a86533efc4bee2513263ef8bfc57ff92f56d4ac6ed6"]);
   });
   it("the estimates that move are exactly the 25 and the 2 routed ids", () => {
-    const uc = (e: CatalogEndpoint) => { try { return unitCost(e, catalog); } catch { return null; } };
+    const uc = (e: CatalogEndpoint) => { try { return unitCost(e, before19); } catch { return null; } };
     const rest = sorted().filter((e) => !MOVED.has(e.id));
     expect([rest.length, digest(rest.map((e) => [e.id, uc(e)]))]).toEqual([3254, "a1ead0b8299935f2c984a709e443191289dfee44a7485b759e8d791bb0e10de3"]);
     for (const [id, before, after] of ROUTED) {
@@ -249,6 +252,7 @@ describe("R18-T7 the /services rows at cap 600 and cap 25,000: 12 rows move, eve
       ] as const) {
         vi.resetModules();
         const { loadTregCatalog: load } = await import("../src/lib/treg/catalog");
+        undoRev19InPlace(load()); // revision 19 changes rows of its own (tests/dt-20261230-treg-drift-rev19.test.ts): every pin here is taken without it
         if (undone) undoRetired41InPlace(load());
         const { getLiveServicesCatalog } = await import("../src/lib/liveServicesCatalog");
         const rows = getLiveServicesCatalog().sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => ({ k: `${p.slug}/${v.slug}`, pp: v.pagePrice, j: JSON.stringify([s.id, p.slug, v]) }))));
@@ -272,11 +276,13 @@ describe("R18-T8 cards: an unapproved card priced before revision 18 on an id wh
   const asAlternative = (endpoint: string, pricedUnder: number) => ({ stages: [{ endpoint_id: "zz", engine: { endpoint_id: "zz", alternatives: [{ endpoint_id: endpoint }] } }], price: { rule: 2, unitPricePoints: 1, reservePoints: 1, deliveredRows: 1, pricedUnder } }) as never;
   const REQUOTED = [...MOVED].sort();
   it.each(REQUOTED)("%s", (id) => {
-    expect([16, 17, 18].map((u) => planNeedsRequote(plan(id, u), catalog))).toEqual([true, true, false]);
-    expect([planNeedsRequote(asAlternative(id, 17), catalog), planNeedsRequote(asAlternative(id, 18), catalog)]).toEqual([true, false]);
+    // DT-20261230-TREG-DRIFT CHANGED (revision 19): treg.linkedin.user.posts moved again at revision 19 (a retired sibling), so its revision-18 card is re-quoted too
+    const again = id === "treg.linkedin.user.posts";
+    expect([16, 17, 18].map((u) => planNeedsRequote(plan(id, u), catalog))).toEqual([true, true, again]);
+    expect([planNeedsRequote(asAlternative(id, 17), catalog), planNeedsRequote(asAlternative(id, 18), catalog)]).toEqual([true, again]);
   });
-  it("revision 18 names exactly the 25 ids and the 2 routed ids", () => {
-    expect([...priceChangedSince(catalog)].filter(([, rev]) => rev === 18).map(([id]) => id).sort()).toEqual(REQUOTED);
+  it("revision 18 names exactly the 25 ids and the 1 routed id revision 19 did not move again", () => {
+    expect([...priceChangedSince(catalog)].filter(([, rev]) => rev === 18).map(([id]) => id).sort()).toEqual(REQUOTED.filter((id) => id !== "treg.linkedin.user.posts"));
   });
   it("an untouched id keeps its card", () => {
     for (const id of ["hunter.x.multi-domain-search", "dataforseo.google.domain.ranked_keywords", "treg.amazon.search.products"]) expect(planNeedsRequote(plan(id, 17), catalog), id).toBe(false);
