@@ -16,6 +16,7 @@ import { PROVIDER_NAME_PATTERN } from "../src/lib/publicCapabilityIds";
 import { ACCEPTABLE_USE_SECTIONS, PRIVACY, TERMS } from "../src/lib/legalText";
 import { REV10_NEW_ROWS } from "./helpers/rev10NewRows";
 import { catalogWithoutRetired41 } from "./helpers/retired41";
+import { LOGIN_HELD_IDS } from "./helpers/catalogInputSchema";
 
 /**
  * DT-20261204-personal-data-listing (D-0430): the personal-contact lookups are LISTED on /services. The data policy decides (a sensitive rule marked `listed`), the plan card and the planner
@@ -94,7 +95,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
       expect(keys.has(keyOf(e)), `${id} -> ${keyOf(e)}`).toBe(false);
     }
     const blocked = Object.keys(policy.endpoints).filter((id) => policy.endpoints[id] === "blocked");
-    expect(blocked.length).toBe(347); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids join the blocked rows (319 -> 347)
+    expect(blocked.length).toBe(385); // O-CATALOG-INPUT-SCHEMA: the 38 login holds join the blocked rows (347 -> 385)
     for (const id of blocked) { const e = catalog.byId.get(id); if (e) expect(isLiveCatalogEndpoint(e, catalog), id).toBe(false); }
     // the policy's own answer (three other layers also hide a blocked id, so the question itself is asserted here)
     for (const id of blocked) expect(isListableOnServices(id), id).toBe(false);
@@ -144,10 +145,17 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
   it("P6 COUNTER the planner and the plan card read the data policy exactly as before, except for the seven D-0718 retired video holds: the category and verdict of every other id are the ones main gives, and the 34 new endpoints were already offered", () => {
     // DT-20261208-crawl4ai-fix: the 3 held crawl4ai job tools are released (the digest is main's before the hold, 94c42801…); the new status poll of those jobs is the one added id, pinned apart
     const ids = [...new Set([...Object.keys(policy.endpoints), ...catalog.endpoints.map((e) => e.id)])].filter((id) => id !== "crawl4ai.web.crawl.status").sort();
-    const lines = (c: typeof catalog) => ids.map((id) => `${id}|${categoryOf(id)}|${policyVerdict(id, null).allowed}|${isSellable(id, c)}`).join("\n");
-    // DT-20261229-RETIRED-41 CHANGED: the 41 move to not sellable (category and verdict unchanged); with the withdrawals undone the digest is the earlier pin.
-    expect(sha(lines(catalogWithoutRetired41()))).toBe("418c3f66ea86881c3f2f975d724d91d760cb7ecabe2f9f9aaa92e2b823f4b768");
-    expect(sha(lines(catalog))).toBe("9c0895faa00631cdc82d64168c9c4ce28deee721e673aaeed9008e42772f48c6"); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids move from public|true|true to blocked|false|true (was f71ae4fb…)
+    const loginHeld = new Set<string>(LOGIN_HELD_IDS);
+    const lines = (c: typeof catalog, undoHeld = false) => ids.map((id) => {
+      const undo = undoHeld && loginHeld.has(id);
+      return `${id}|${undo ? "public" : categoryOf(id)}|${undo ? true : policyVerdict(id, null).allowed}|${isSellable(id, c)}`;
+    }).join("\n");
+    // O-CATALOG-INPUT-SCHEMA: the 38 move from public|true|true to blocked|false|true. isSellable stays true. Undoing them in the text brings the earlier pins back.
+    for (const id of LOGIN_HELD_IDS) expect(`${categoryOf(id)}|${policyVerdict(id, null).allowed}|${isSellable(id, catalog)}`, id).toBe("blocked|false|true");
+    expect(sha(lines(catalog))).toBe("351a1e6ec7e04a5400cba68d5115c456143d3c087df9054df2bb590b8e9bacff");
+    expect(sha(lines(catalog, true))).toBe("9c0895faa00631cdc82d64168c9c4ce28deee721e673aaeed9008e42772f48c6");
+    expect(sha(lines(catalogWithoutRetired41()))).toBe("a4be71ba6719a2b5b1556913325967945ff74366fc19ba3df631c859a9c4e37c");
+    expect(sha(lines(catalogWithoutRetired41(), true))).toBe("418c3f66ea86881c3f2f975d724d91d760cb7ecabe2f9f9aaa92e2b823f4b768");
     expect(`${categoryOf("crawl4ai.web.crawl.status")}|${isSellable("crawl4ai.web.crawl.status", catalog)}`).toBe("public|true");
     const privateLive = catalog.endpoints.filter((e) => findClassificationRow(e)?.cls === "private" && isLiveCatalogEndpoint(e, catalog));
     for (const e of privateLive) {
@@ -205,7 +213,7 @@ describe("DT-20261204 personal-data listing: the policy lists the personal-conta
   });
 
   it("P9 the policy file: the four categories and their counts move only by the seven D-0718 retired video holds, the 28 O-RETIRED-HOLD-2 holds and the crawl4ai job tools (released) and their status poll (2925 / 231 / 50 / 347), only the rule marks are new, and the generator's own check passes", () => {
-    expect(policy.counts).toEqual({ public: 2925, b2b_contact: 231, sensitive: 50, blocked: 347 });
+    expect(policy.counts).toEqual({ public: 2887, b2b_contact: 231, sensitive: 50, blocked: 385 });
     expect(() => execFileSync("node", ["scripts/treg/build-data-policy.mjs", "--check"], { stdio: "pipe" })).not.toThrow();
   });
 

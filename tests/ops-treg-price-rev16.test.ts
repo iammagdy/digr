@@ -16,6 +16,7 @@ import { costDriftOf } from "../src/lib/treg/costDrift";
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { undoRetired41 } from "./helpers/retired41";
+import { historicalInputs, restoreRegistrySources } from "./helpers/catalogInputSchema";
 
 /**
  * DT-20261224-PRICE-REV16 (revision 16; Tier A; D-0807 plan, D-0809 accepted, D-0810 code; HoCR Gate 1 GREEN, P0 0).
@@ -291,7 +292,7 @@ describe("R16-T11 counters: nothing outside the 7 ids moved (digests pinned from
       expect(rest).toHaveLength(3215); // DT-20261229-PRICE-REV18 CHANGED (D-0982): 3242 -> 3215 (27 more ids left out).
       // the digests main gives are over the concatenated JSON of each `[id, ...]` row (one `update` per endpoint)
       const stream = (rows: unknown[][]) => rows.reduce((h, r) => h.update(JSON.stringify(r)), createHash("sha256")).digest("hex");
-      expect(stream(rest.map((e) => [e.id, e.cost, e.inputs]))).toBe("bdb982a8f910fdc432027d440d8a403967587efea4ee8d6b098b3be231a66fd6"); // DT-20261229-PRICE-REV18 CHANGED (D-0982): main's value over the same 3215 ids.
+      expect(stream(rest.map((e) => [e.id, e.cost, historicalInputs(e.id, e.inputs)]))).toBe("bdb982a8f910fdc432027d440d8a403967587efea4ee8d6b098b3be231a66fd6"); // DT-20261229-PRICE-REV18 CHANGED (D-0982): main's value over the same 3215 ids. O-CATALOG-INPUT-SCHEMA puts the frozen inputs back in memory.
       expect(
         stream(
           rest.map((e) => {
@@ -375,7 +376,7 @@ describe("R16-T15 registry parity: only the 2 icypeas rows of data/capabilities/
   it("every other registry line, the limadata and influencersclub rows included, is byte-identical to main's (pinned digest)", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the 12 rows revision 17 moves are left out too; the digest is main's over the same lines.
     const rest = REG.split("\n").filter((l) => !/"id":"icypeas\.(companies|people)\.search"/.test(l) && !/"id":"(branddev\.brand\.retrieve(-by-(email|isin|name|ticker))?|branddev\.web\.(scrape|search)|findymail\.search\.(company|domain|employees)|firecrawl\.web\.(scrape|search))"/.test(l)).map(putBackRev18).join("\n");
-    expect(createHash("sha256").update(rest).digest("hex")).toBe("4ef7aaad4cc59d1c8c7d68311322735d57c295b7640d568a0a3ca78c7d0c44c8"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 16486d84…)
+    expect(createHash("sha256").update(restoreRegistrySources(rest)).digest("hex")).toBe("4ef7aaad4cc59d1c8c7d68311322735d57c295b7640d568a0a3ca78c7d0c44c8"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 16486d84…). O-CATALOG-INPUT-SCHEMA puts the two source digests back in memory.
   });
 });
 

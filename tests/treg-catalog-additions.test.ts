@@ -25,7 +25,7 @@ import {
   isSellable,
 } from "../src/lib/treg/catalog";
 
-const EXPECTED_SNAPSHOT_SHA = "000bae2c8ecce9372b221af160b6dad19ba1685c672d90898620a50f50c29935";
+const EXPECTED_SNAPSHOT_SHA = "85c851389743c8f59a5f07132892490d60fac67b3810d4a115c188751f97a10f"; // O-CATALOG-INPUT-SCHEMA
 const EXPECTED_WRITE_ACTIONS_SHA = "0570489d74ee86b4abc14e7e66764546cbb0eae924c63d2518823ed179754909";
 
 function makeSyntheticEndpoint(overrides: Record<string, unknown> = {}) {
@@ -180,7 +180,7 @@ describe("treg-catalog-additions (G1a + G1b)", () => {
       expect(BLOCK_LIST_SIZES.sellable).toBe(3277);
       expect(BLOCK_LIST_SIZES.writeActions).toBe(276);
       expect(CATALOG_SNAPSHOT.count).toBe(3277);
-      expect(DATA_POLICY_COUNTS.public).toBe(2925); // O-RETIRED-HOLD-2 (D-0828): the 28 held ids leave the public category (2953 -> 2925)
+      expect(DATA_POLICY_COUNTS.public).toBe(2887); // O-CATALOG-INPUT-SCHEMA: the 38 login holds leave the public category (2925 -> 2887)
 
       const catalog = loadTregCatalog();
       expect(catalog.count).toBe(3277 + 4);

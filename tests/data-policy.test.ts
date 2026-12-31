@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { DATA_POLICY_COUNTS, categoryOf, endpointIdsOf, mayUseSensitive, policyRuleOf, policyVerdict, NO_SENSITIVE_ACCESS, SENSITIVE_NOT_VERIFIED_AR } from "../src/lib/treg/dataPolicy";
+import { LOGIN_HELD_IDS } from "./helpers/catalogInputSchema";
 import { blockedEndpointReason } from "../src/lib/treg/blockList";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 
@@ -22,17 +23,17 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
     const ids = new Set<string>([...snapshot.endpoints.map((e: any) => e.id), ...writes.map((w) => w.id)]);
     expect(Object.keys(policy.endpoints).length).toBe(ids.size);
     for (const id of ids) expect(["public", "b2b_contact", "sensitive", "blocked"], id).toContain(categoryOf(id));
-    expect(DATA_POLICY_COUNTS).toEqual({ public: 2925, b2b_contact: 231, sensitive: 50, blocked: 347 });
+    expect(DATA_POLICY_COUNTS).toEqual({ public: 2887, b2b_contact: 231, sensitive: 50, blocked: 385 }); // O-CATALOG-INPUT-SCHEMA: 38 login holds (2925 -> 2887, 347 -> 385)
     expect(DATA_POLICY_COUNTS.public + DATA_POLICY_COUNTS.b2b_contact + DATA_POLICY_COUNTS.sensitive + DATA_POLICY_COUNTS.blocked).toBe(ids.size);
     expect(categoryOf("not.an.endpoint")).toBe("unclassified");
   });
 
   it("the 35 retired ids are held by the B6 rule and nothing else moved (O-RETIRED-HOLD-2, D-0828; the original seven of DT-20261221-retired-hold, D-0718)", () => {
-    // O-RETIRED-HOLD-2 (D-0828): exactly 35 ids are held by B6_held_contract (the original seven plus the 28 of the new order); the other categories keep their counts
-    expect(policy.ruleCounts.B6_held_contract).toBe(35);
+    // O-RETIRED-HOLD-2 (D-0828): the original 35 stay. O-CATALOG-INPUT-SCHEMA adds the 38 login holds (35 -> 73).
+    expect(policy.ruleCounts.B6_held_contract).toBe(73);
     expect(policy.ruleCounts.B1_write_action).toBe(276);
     const held = endpointIdsOf("blocked").filter((id) => policy.rule[id] === "B6_held_contract").sort();
-    expect(held).toEqual([
+    const retired = [
       "brightdata.x.amazon-best-sellers",
       "brightdata.x.instagram-hashtag-info",
       "brightdata.x.telegram-channels",
@@ -68,7 +69,8 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
       "tikhub.x.tiktok-web-fetch-search-video",
       "treg.ai-search.perplexity.answer",
       "valyu.web.answer",
-    ]);
+    ];
+    expect(held).toEqual([...retired, ...LOGIN_HELD_IDS].sort());
     for (const id of held) expect(policy.endpoints[id], id).toBe("blocked");
   });
 
@@ -146,9 +148,9 @@ describe("DATA CATEGORY policy: data/treg/data_policy.json", () => {
   it("the lists file is up to date and carries the counts", () => {
     const md = readFileSync("docs/proposals/agent-loop/DATA_POLICY_LISTS.md", "utf-8");
     expect(md).toContain("| sensitive | 50 |");
-    expect(md).toContain("| blocked | 347 |");
+    expect(md).toContain("| blocked | 385 |");
     expect(md).toContain("| b2b_contact | 231 |");
-    expect(md).toContain("| public | 2925 |");
+    expect(md).toContain("| public | 2887 |");
     for (const id of endpointIdsOf("sensitive")) expect(md, id).toContain(`\`${id}\``);
   });
 });

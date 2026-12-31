@@ -12,6 +12,7 @@ import { expectedCost } from "../src/lib/agentMission/sourceRanking";
 import { planNeedsRequote } from "../src/lib/agentMission/catalogPriceGuard";
 import { tregCallBoundOf } from "../agent/src/gateway";
 import { rev9Catalog, REV9_SYNC_FILE } from "./helpers/rev9Catalog";
+import { historicalInputs } from "./helpers/catalogInputSchema";
 
 const ID = "sixtyfour.people.email.reverse";
 const catalog = loadTregCatalog();
@@ -146,7 +147,7 @@ describe("case 5 (amendment 1): only the provider's twelve rows move, each by th
     expect(held).toEqual(["anyapi.tiktok.video_transcript_full", "crawl4ai.web.extract.batch", "crawl4ai.web.extract.structured", "dataforseo.x.ai-optimization-chat-gpt-llm-responses-live", "dataforseo.x.dataforseo-labs-google-keywords-for-app-live", "openrouter.ai-judge.decide"] /* OPS-TREG-price-rev12 (revision 12): + the transcript hold 0.095 and the keywords-for-app hold 0.132 (both hold-only: no price moves) */); // DT-20261219-treg-undercharge-sweep: + the dataforseo ai-optimization row (revision 10; hashed at its revision-9 cost above)
     const noHold = <T extends { hold_usd?: number }>(cost: T | null | undefined) => { if (!cost) return null; const { hold_usd: _hold, ...rest } = cost; return rest; };
     const rows = [...catalog.byId.values()].filter((e) => !e.id.startsWith(PREFIX)).sort((a, b) => a.id.localeCompare(b.id))
-      .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, snap.get(e.id)!.inputs] : [e.id, noHold(withoutRev7(e.id, e.cost)), e.inputs]));
+      .map((e) => (isRev5.has(e.id) ? [e.id, snap.get(e.id)!.cost ?? null, historicalInputs(e.id, snap.get(e.id)!.inputs)] : [e.id, noHold(withoutRev7(e.id, e.cost)), historicalInputs(e.id, e.inputs)]));
     expect(rows).toHaveLength(3269);
     // O-FIBER-NOPLAN PR-1: the same row's note (no cost changed); that row alone moves this hash (with it put back: cef5cb675608c1b462104189e46e7516c65e2290826284e4c48f224143b774ad, main's value).
     expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("3b211f9f7dc1957150bb66a8744287de39098436a62dd995b212ff5576aff325");

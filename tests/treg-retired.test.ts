@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { auditCatalog, compareIds, readLatest, runCheck } from "../scripts/treg/check-retired";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
+import { LOGIN_HELD_IDS } from "./helpers/catalogInputSchema";
 
 /**
  * DT-20261221-retired-hold (D-0718): the offline catalog check.
@@ -175,7 +176,7 @@ describe("check-retired: the alias rule (G1, G2)", () => {
 describe("check-retired: the catalog audit (G3)", () => {
   it("G3: with R absent upstream and S in its shorter form, R is held-missing and nothing is actionable", () => {
     const holds = JSON.parse(readFileSync("data/treg/endpoint_holds.json", "utf8")) as { holds: Record<string, unknown> };
-    expect(Object.keys(holds.holds).sort()).toEqual([...R].sort());
+    expect(Object.keys(holds.holds).sort()).toEqual([...R, ...LOGIN_HELD_IDS].sort());
 
     const dir = makeTempDir();
     writeSnapshot(dir, nameFor("2026-12-21", "13:00"), upstreamSet(R));
@@ -187,7 +188,7 @@ describe("check-retired: the catalog audit (G3)", () => {
     expect(audit.upstreamCount).toBe(catalogIds().length - R.length);
     // O-RETIRED-HOLD-2 (D-0828): the 35 held ids are not eligible any more, so the detector must not count them
     // DT-20261229-RETIRED-41: 41 retired tools are withdrawn; 29 of them are held ids already left out, so 12 more are not eligible (3192 -> 3180)
-    expect(audit.eligibleCount).toBe(3180);
+    expect(audit.eligibleCount).toBe(3142); // O-CATALOG-INPUT-SCHEMA: the 38 login holds leave the eligible count (3180 -> 3142)
   });
 
   it("G3: an ordinary id and a validated addition that vanish upstream are both reported", () => {
@@ -216,7 +217,7 @@ describe("check-retired: the catalog audit (G3)", () => {
     expect(audit2.missing).toEqual([]);
     expect(audit2.heldMissing).toEqual([]);
     const holds = JSON.parse(readFileSync("data/treg/endpoint_holds.json", "utf8")) as { holds: Record<string, unknown> };
-    expect(Object.keys(holds.holds).sort()).toEqual([...R].sort());
+    expect(Object.keys(holds.holds).sort()).toEqual([...R, ...LOGIN_HELD_IDS].sort());
   });
 });
 

@@ -21,6 +21,7 @@ import { SYNC_BOUNDS, validatePriceSyncFile } from "../src/lib/treg/priceSyncFil
 import { executeTregCall, type TregCallOptions, type TregCallResult } from "../src/functions/shared/tregClient";
 import { fakeRecorder, NOT_ADMIN, USER_ID, tregResult } from "./helpers/agentHarness";
 import { undoRetired41, undoRetired41InPlace } from "./helpers/retired41";
+import { historicalInputs, restoreRegistrySources } from "./helpers/catalogInputSchema";
 
 /**
  * DT-20261229-PRICE-REV18 (revision 18; Tier A; D-0940 price plan, PLAN v2 frozen 7b5f988b, D-0982 Gate 1 r2 GREEN).
@@ -201,7 +202,7 @@ describe("R18-T6 nothing else moved (pins measured on main 77ef4c03)", () => {
   });
   it("cost and inputs of every endpoint outside the 25", () => {
     const rest = sorted().filter((e) => !IDS.includes(e.id));
-    expect([rest.length, digest(rest.map((e) => [e.id, e.cost, e.inputs]))]).toEqual([3256, "c49d1c58360c5bbafdad0a86533efc4bee2513263ef8bfc57ff92f56d4ac6ed6"]);
+    expect([rest.length, digest(rest.map((e) => [e.id, e.cost, historicalInputs(e.id, e.inputs)]))]).toEqual([3256, "c49d1c58360c5bbafdad0a86533efc4bee2513263ef8bfc57ff92f56d4ac6ed6"]);
   });
   it("the estimates that move are exactly the 25 and the 2 routed ids", () => {
     const uc = (e: CatalogEndpoint) => { try { return unitCost(e, catalog); } catch { return null; } };
@@ -337,7 +338,7 @@ describe("R18-T9 registry parity: only the X search timeline row moved", () => {
   });
   it("every other registry line is byte-identical to main's", () => {
     const rest = lines.filter((l) => !l.includes(`"id":"${ID}"`));
-    expect([rest.length, sha(rest.join("\n"))]).toEqual([555, "5f8e88439b7365eca5ae1fde92b57b456dc6a8d23fe141f7c0ee7b1a5fb0543d"]);
+    expect([rest.length, sha(restoreRegistrySources(rest.join("\n")))]).toEqual([555, "5f8e88439b7365eca5ae1fde92b57b456dc6a8d23fe141f7c0ee7b1a5fb0543d"]);
   });
 });
 

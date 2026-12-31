@@ -4,10 +4,10 @@
   "catalog_source": "TREG live catalog, describe pass 2026-10-27, read-only, balance unchanged 0.806 USD",
   "sources": {
     "callIndex": "45e2cf9fbb26d576",
-    "catalog": "000bae2c8ecce937",
+    "catalog": "85c851389743c8f5",
     "deprecated": "bf5b6d1e7372b0df",
     "directSources": "56bae30994923d4a",
-    "policy": "3daa34ba28248102",
+    "policy": "80f59dc303e4aae9",
     "production": "63c7dc57ee5b2c5e",
     "reliability": "c9f4d8b321cb20b1",
     "toolCards": "71ecc2a88a6b5df4"
