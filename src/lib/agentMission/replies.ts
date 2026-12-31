@@ -1,3 +1,4 @@
+import { isOrdinaryPagingInput } from "../treg/pagingRole";
 import type { CatalogEndpoint, TregCatalog } from "../treg/catalog";
 import { rankedHelpers } from "./contactFinders";
 import type { StatsMap } from "./sourceRanking";
@@ -87,7 +88,7 @@ function classify(e: CatalogEndpoint, o: Pick<ReplySourceOptions, "videoIdAvaila
   }
   // a source with no comment id and no token carried by the comment's row is not a reply source for one comment
   if (!commentParam && rowTokens.length === 0) return null;
-  const cursorParam = (e.pagination ?? []).find((p) => !LIMIT_INPUT.test(p)) ?? null;
+  const cursorParam = (e.pagination ?? []).find((p) => !LIMIT_INPUT.test(p) && !isOrdinaryPagingInput(e,p)) ?? null;
   return { commentParam: commentParam ?? rowTokens[0].param, videoIdParam, urlParam, pageSizeParam, cursorParam, rowTokens };
 }
 

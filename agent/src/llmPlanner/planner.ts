@@ -14,6 +14,7 @@ import { declaredRowUsd, keepsQuoteBasis, unitCost, type StageQuoteFloor } from 
 import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
+import { isOrdinaryPagingInput, advanceKey, firstPagingValue, pagingAdvanceKey, pagingKind } from "../../../src/lib/treg/pagingRole";
 import { buildShapeDigest, digestValue } from "../../../src/lib/modelPlanner/digest";
 import { enginePageCapFor, executionBudgetUsd, fundingCallUsdMicro, priceMissionByCode, type ExecutionFundingRoute, type ListedMissionRate } from "../../../src/lib/agentMission/price";
 import { normalizeMissionPricingSettings, type MissionPricingSettings } from "../../../src/lib/missionPricing";
@@ -507,16 +508,31 @@ export function checkOptions(answer: unknown, candidates: ReadonlyArray<CatalogE
     if (!endpoint || out.some((x) => x.endpoint.id === endpoint.id)) continue;
     const cfg = missionPageOf(endpoint.id);
     const names = new Set([...endpoint.inputs.map((i) => i.name), ...(endpoint.pagination ?? [])]);
-    let cursor = str(o.cursor_input) && names.has(str(o.cursor_input)) ? str(o.cursor_input) : null;
+    let chosen: string | null = str(o.cursor_input) && names.has(str(o.cursor_input)) ? str(o.cursor_input) : null;
     if (cfg) {
       if (!endpoint.pagination?.includes(cfg.cursorParam) || !endpoint.inputs.some((input) => input.name === cfg.cursorParam && input.type === cfg.cursorType)) continue;
-      cursor = cfg.cursorParam;
+      chosen = cfg.cursorParam;
     }
-    if (!cursor && Array.isArray(endpoint.pagination) && endpoint.pagination.length > 0) {
+    if (!chosen && Array.isArray(endpoint.pagination) && endpoint.pagination.length > 0) {
       const candidate = endpoint.pagination.find((p) => endpoint.inputs.some((i) => i.name === p));
-      if (candidate) cursor = candidate;
+      if (candidate) chosen = candidate;
     }
-    const clean = (p: unknown): Record<string, unknown> => {
+    const chosenInput = chosen ? endpoint.inputs.find((i) => i.name === chosen) : undefined;
+    const kind = chosen ? pagingKind(endpoint, chosen) : null;
+    const ordinary = chosen ? isOrdinaryPagingInput(endpoint, chosen) : false;
+    // U1: the new fill, retarget and bare-cursor drop apply only to the default pick. An explicit cursor_input that names another input stays as on main.
+    let defaultPick: string | null = null;
+    if (cfg && endpoint.pagination?.includes(cfg.cursorParam) && endpoint.inputs.some((input) => input.name === cfg.cursorParam && input.type === cfg.cursorType)) defaultPick = cfg.cursorParam;
+    if (!defaultPick && Array.isArray(endpoint.pagination) && endpoint.pagination.length > 0) {
+      const candidate = endpoint.pagination.find((p) => endpoint.inputs.some((i) => i.name === p));
+      if (candidate) defaultPick = candidate;
+    }
+    const explicitOther = chosen !== null && chosen !== defaultPick && !ordinary;
+    const fillKind = !explicitOther && !ordinary && chosenInput?.required === true && (kind === "page_size" || kind === "page" || kind === "offset") ? kind : null;
+    let cursor: string | null = explicitOther ? chosen : (fillKind || ordinary) ? null : chosen;
+    const advance = explicitOther ? chosen : ordinary ? pagingAdvanceKey(endpoint) : (fillKind && chosen ? advanceKey(endpoint, chosen, fillKind) : chosen);
+    const bareCursor = explicitOther ? false : !ordinary && chosenInput?.required === true && !fillKind;
+    const clean = (p: unknown, additional = false): Record<string, unknown> => {
       const res: Record<string, unknown> = {};
       if (!isObj(p)) return res;
       for (const [k, v] of Object.entries(p)) {
@@ -536,11 +552,16 @@ export function checkOptions(answer: unknown, candidates: ReadonlyArray<CatalogE
         if (input && typeof value === "number") { const n: number = value; if (typeof input.maximum === "number" && n > input.maximum) value = input.maximum; else if (typeof input.minimum === "number" && n < input.minimum) value = input.minimum; }
         res[k] = value;
       }
+      if (additional && Object.keys(res).length === 0) return res;
+      if (fillKind && chosen && chosenInput && !filled(res[chosen])) {
+        const first = firstPagingValue(fillKind, chosenInput);
+        if (first !== null) res[chosen] = first;
+      }
       return res;
     };
     const parent = isChild && isObj(o.parent_input) && names.has(str(o.parent_input.param)) && str(o.parent_input.from_field) ? { param: str(o.parent_input.param), from: str(o.parent_input.from_field) } : null;
     if (isChild && !parent) continue;
-    if (parent && cursor && parent.param === cursor) continue;
+    if (parent && chosen && parent.param === chosen) continue;
     const params = clean(o.params ?? jsonObject(o.params_json));
     if (parent) delete params[parent.param];
     if (cursor) delete params[cursor];
@@ -548,10 +569,11 @@ export function checkOptions(answer: unknown, candidates: ReadonlyArray<CatalogE
     if (missing.length > 0) continue;
     if (validateInputShape(endpoint, params) !== null) continue;
     if (needsMissingSession(endpoint, params)) continue;
-    const more = (Array.isArray(o.more_params) ? o.more_params : Array.isArray(o.more_params_json) ? o.more_params_json.map(jsonObject) : []).map(clean).filter((p) => Object.keys(p).length > 0 && JSON.stringify(p) !== JSON.stringify(params) && !needsMissingSession(endpoint, p)).slice(0, 6);
+    if (bareCursor) continue;
+    const more = (Array.isArray(o.more_params) ? o.more_params : Array.isArray(o.more_params_json) ? o.more_params_json.map(jsonObject) : []).map((p) => clean(p, true)).filter((p) => Object.keys(p).length > 0 && JSON.stringify(p) !== JSON.stringify(params) && !needsMissingSession(endpoint, p)).slice(0, 6);
     if (cfg && parent) for (const m of more) delete m[parent.param];
     const notCarried = (Array.isArray(o.conditions_not_carried) ? o.conditions_not_carried : []).map(str).filter((c) => CONDITION_AR[c] !== undefined);
-    out.push({ endpoint, params, cursor, parent, more, notCarried: [...new Set(notCarried)] });
+    out.push({ endpoint, params, cursor: advance, parent, more, notCarried: [...new Set(notCarried)] });
   }
   return out;
 }
@@ -2538,7 +2560,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // or the initial sample is thin (< THIN_PAGE_ROWS),
     // follow the cursor with the model judge (bounded by maxCallsForStep <= 4) before sizing the card or declaring a shortfall.
     // If the sample is already healthy (>= THIN_PAGE_ROWS), execution pages via cursor_param.
-    const cursorKey = got.option.cursor ?? (Array.isArray(got.option.endpoint.pagination) ? got.option.endpoint.pagination.find((p) => got.option.endpoint.inputs.some((i) => i.name === p)) : null);
+    const cursorKey = got.option.cursor ?? pagingAdvanceKey(got.option.endpoint);
     if (cursorKey && !got.option.cursor) got.option.cursor = cursorKey;
     const target = step.count.total ?? THIN_PAGE_ROWS;
     const thinThreshold = Math.min(THIN_PAGE_ROWS, target);
@@ -2734,10 +2756,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       // Follow second's pagination cursor if primary + second page 1 is still short and second has unread pages
       let secondPagesProbed = 0;
       if (second && second.hasMore && second.nextCursor && !step.parent && sampleRows.length < pagingThreshold) {
-        const secondCursorKey = second.option.cursor
-          ?? (Array.isArray(second.option.endpoint.pagination)
-            ? second.option.endpoint.pagination.find((p) => second!.option.endpoint.inputs.some((i) => i.name === p)) ?? null
-            : null);
+        const secondCursorKey = second.option.cursor ?? pagingAdvanceKey(second.option.endpoint);
         if (secondCursorKey) {
           if (!second.option.cursor) second.option.cursor = secondCursorKey;
           let secCursor: string | null = second.nextCursor;
@@ -3445,7 +3464,7 @@ const isSearchFeedCapability = (cap: string | null | undefined): boolean =>
 export function sourceParamValueOf(opt: ToolOption, step?: Pick<UnderstoodStep, "source"> | null): string | null {
   const paginationKeys = new Set<string>([
     ...(opt.cursor ? [opt.cursor] : []),
-    ...(Array.isArray(opt.endpoint.pagination) ? opt.endpoint.pagination : []),
+    ...(Array.isArray(opt.endpoint.pagination) ? opt.endpoint.pagination.filter(n=>!isOrdinaryPagingInput(opt.endpoint,n)) : []),
   ]);
   const stringEntries: Array<[string, string]> = [];
   for (const [k, v] of Object.entries(opt.params ?? {})) {
@@ -3635,7 +3654,7 @@ export async function scoutYield(
     return { ok: true, rows, next };
   };
   // a THIN first page with a next page: follow the cursor for a few pages and count (the provider may page through a filtered, almost empty list)
-  const cursorParam = a.option.cursor ?? (Array.isArray(a.option.endpoint.pagination) ? a.option.endpoint.pagination.find((p) => a.option.endpoint.inputs.some((i) => i.name === p)) : null);
+  const cursorParam = a.option.cursor ?? pagingAdvanceKey(a.option.endpoint);
   if (a.hasMore && a.nextCursor && cursorParam) {
     let cursor: string | null = a.nextCursor;
     const visited = new Set<string>();

@@ -103,12 +103,25 @@ export const NEW_POLICY_SOURCE = "80f59dc303e4aae9";
 const OLD_CATALOG_SOURCE = "000bae2c8ecce937";
 const OLD_POLICY_SOURCE = "3daa34ba28248102";
 
+const ONE_PAGE_ROW = '{"key":"crawl4ai.facebook.user.posts#social.parents",';
+
+/** DT-20261230-required-cursor-dropped: this one row reads a named page in one call, so it is no longer pageable. Confirm the new value, then put the previous one back. */
+function putBackOnePageRow(text: string): string {
+  const lines = text.split("\n");
+  const at = lines.flatMap((line, i) => (line.trimStart().startsWith(ONE_PAGE_ROW) ? [i] : []));
+  if (at.length !== 1 || lines[at[0]].split('"pagination":false').length !== 2) {
+    throw new Error("the one-page row is not the required-cursor value");
+  }
+  lines[at[0]] = lines[at[0]].replace('"pagination":false', '"pagination":true');
+  return lines.join("\n");
+}
+
 /** Confirm the two new source digests, then put the previous ones back so an older registry pin still holds. */
 export function restoreRegistrySources(text: string): string {
   if (!text.includes(`"catalog": "${NEW_CATALOG_SOURCE}"`) || !text.includes(`"policy": "${NEW_POLICY_SOURCE}"`)) {
     throw new Error("registry source digests are not the catalog-input-schema values");
   }
-  return text
+  return putBackOnePageRow(text)
     .replace(`"catalog": "${NEW_CATALOG_SOURCE}"`, `"catalog": "${OLD_CATALOG_SOURCE}"`)
     .replace(`"policy": "${NEW_POLICY_SOURCE}"`, `"policy": "${OLD_POLICY_SOURCE}"`);
 }

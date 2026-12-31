@@ -1,3 +1,4 @@
+import { isOrdinaryPagingInput } from "../../src/lib/treg/pagingRole";
 import { effectiveJobPointsCap } from "../../src/lib/jobPointsCap";
 import { answerIsCountReply } from "./countReplyState";
 import { carriesSeveralItems, settledForCompaniesOnly, type UnderstoodItemsInput } from "./understoodItems";
@@ -1054,7 +1055,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
         if (!endpoint) return err("this endpoint is not in the catalog; use an id exactly as catalog_search returned it");
         const refusal = cheapestFirstMessage(state, id, a.why);
         if (refusal) return { ok: false, refused: "choose_cheapest", message: refusal };
-        const cursorParam = String(a.cursor_param || (endpoint.pagination ?? []).find((p) => !/^(limit|count|page_size|per_page|size|num|max_results|n)$/i.test(p)) || "");
+        const cursorParam = String((a.cursor_param && !isOrdinaryPagingInput(endpoint,String(a.cursor_param)) ? a.cursor_param : "") || (endpoint.pagination ?? []).find((p) => !/^(limit|count|page_size|per_page|size|num|max_results|n)$/i.test(p) && !isOrdinaryPagingInput(endpoint,p)) || "");
         if (!cursorParam) return err("this endpoint has no cursor input; call treg_call once, or give cursor_param");
         const target = Math.max(1, Math.min(5000, Math.floor(Number(a.target_rows) || 0)));
         if (!Number.isFinite(target) || !(Number(a.target_rows) > 0)) return err("target_rows is required (a whole number of rows)");

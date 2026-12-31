@@ -1,3 +1,4 @@
+import { isOrdinaryPagingInput } from "../../treg/pagingRole";
 import { toArabicDigits } from "../../arabicDigits";
 import type { MissionPricingSettings } from "../../missionPricing";
 import type { TregCatalog } from "../../treg/catalog";
@@ -62,7 +63,7 @@ const columnsOf = (card: B2BCard, titles: Partial<Record<B2BField, string>>): Pl
   return (Object.keys(titles) as B2BField[]).filter((k) => k in fields).map((k) => ({ key: k, title_ar: titles[k]! }));
 };
 /** The paging input of a list tool (the catalog's): only a page NUMBER is used (the engine's page mode); anything else means one page. */
-const pageInputOf = (catalog: B2BPlanInput["catalog"], endpointId: string): string | null => ((catalog.byId.get(endpointId)?.pagination ?? []) as string[]).includes("page") ? "page" : null;
+const pageInputOf = (catalog: B2BPlanInput["catalog"], endpointId: string): string | null => ((catalog.byId.get(endpointId)?.pagination ?? []) as string[]).includes("page") && !isOrdinaryPagingInput(catalog.byId.get(endpointId)!,"page") ? "page" : null;
 
 export function planB2BByCode(input: B2BPlanInput): B2BPlanResult {
   const read = buildB2BAsk(input.requestText);
