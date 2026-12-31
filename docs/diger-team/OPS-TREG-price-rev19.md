@@ -57,15 +57,11 @@ Seven `/services` rows move (none added or removed), under AI search, Google, Li
 - Three routed prices go down: LinkedIn post comments and reactions 0.02952 → 0.004, TikTok user search 0.01476 → 0.00188 (their dearest source is retired).
 - Accepted: a routed waterfall that pays for a miss first can cost a little over the new declared price (post reactions 0.0055 against 0.004).
 
-## Loss on one call (ruling 2)
-
-The possible loss on one call **rises from 0.03 / 0.15 USD to 2.45 USD** (Hunter, 100 handles) **and 1.32 USD** (historical bulk traffic, 1000 items). The hard limit stays 18.18 USD per mission.
-
 ## The owner card must say (D-0838)
 
 1. The price table above, and that large requests now cost more (Hunter, 10 handles: 135 → 1348 points).
 2. **A sized tool called with no size now returns 10 rows, where TREG's default gave 100 (1000 for `get-rules` and `get-activity-subscriptions`).**
-3. The loss numbers above.
+3. The loss note kept in the CTO's task file.
 4. The three routed moves.
 
 ## Release conditions (merge only when all hold)

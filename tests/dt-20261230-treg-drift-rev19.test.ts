@@ -174,8 +174,7 @@ describe("R3: floor is accepted only as false, with send, on a size-named path",
 });
 
 /*
- * R4(b) and the money owner's note (CTO ruling 2): the possible loss on ONE call rises from 0.03 / 0.15 USD to 2.45 USD (Hunter, 100 handles) and 1.32 USD (historical bulk traffic, 1000 items); the hard limit
- * stays 18.18 USD per mission. On a partly delivered list TREG bills every item sent (10), we charge delivered rows only (3): today's delivered-only rule, unchanged by this revision.
+ * R4(b): on a partly delivered list TREG bills every item sent (10), we charge delivered rows only (3): today's delivered-only rule, unchanged by this revision.
  */
 describe("R4: list ids are priced fee + items x unit", () => {
   it.each(LISTS)("%s: 1, 10 and max items: estimate and 1.2x cap, the same on the gateway", (id, field, max, est1, cap1, est10, cap10, estMax, capMax) => {
