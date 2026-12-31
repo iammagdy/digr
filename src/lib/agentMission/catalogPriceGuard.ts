@@ -4,6 +4,9 @@ import { blockedEndpointReason } from "../treg/blockList";
 import { jobPollIdsOf, sealJobSize } from "../treg/asyncJobs";
 import { inputMissing } from "../treg/requiredInputs";
 import { hasUsablePrice } from "../treg/usablePrice";
+import { billItemsOverMax } from "../treg/billRows";
+import { declaredEnumViolation } from "../treg/inputEnums";
+import { sessionRestriction } from "./sources";
 
 /**
  * AN UNAPPROVED CARD QUOTED ON A STORED PRICE THAT WAS WRONG (DT-20261119-11 D7). A plan keeps the price it was quoted with; a card built before a catalog price correction and not yet approved would be approved at the old (too low) price. The price of every plan carries
@@ -109,6 +112,20 @@ function lacksRequiredInput(stage: PricedStage, catalog: TregCatalog): boolean {
   });
 }
 
+/** THE GATEWAY WOULD REFUSE EVERY CALL OF THIS STORED STEP ON ITS VALUES (agent/src/gateway.ts: the same three checks), so nothing is ever sent. A bound step gets its values from the parent row at run time: its login rule is not judged. */
+function refusedOnValues(stage: PricedStage, catalog: TregCatalog): boolean {
+  const engine = stage.engine;
+  if (!engine || engine.funded_recipe_version !== undefined || stage.execution_funding !== undefined) return false;
+  const endpoint = catalog.byId.get(engine.endpoint_id);
+  if (!endpoint) return false;
+  const calls = engine.sources?.length ? engine.sources.map((s) => s.params) : [engine.params];
+  return calls.every((stored) => {
+    const params = sealJobSize(endpoint, stored, stage.planned_rows);
+    return declaredEnumViolation(endpoint.id, params) !== null || billItemsOverMax(endpoint, params)
+      || (!engine.parent_binding && sessionRestriction(endpoint.id, params) !== null);
+  });
+}
+
 /**
  * A CARD THAT CAN NO LONGER RUN (DT-20261230-held-card-guard): the tool of a stage was held or withdrawn from sale after the card was made, its stored step lacks a required input, or a contact step has no
  * search tool left. Such a card is never approved: refused before any quote, hold or reserve. A held ALTERNATE or one of several contact tools is skipped by the run and keeps the card. An id the catalog does not
@@ -117,7 +134,7 @@ function lacksRequiredInput(stage: PricedStage, catalog: TregCatalog): boolean {
  */
 export function planCannotRun(plan: Pick<PricedPlan, "stages" | "contact_steps">, catalog: TregCatalog = loadTregCatalog()): boolean {
   const gone = (id: string): boolean => catalog.byId.has(id) && !toolCanBeCalled(id, catalog);
-  if ((plan.stages ?? []).some((stage) => gone(stage.engine?.endpoint_id ?? stage.endpoint_id) || lacksRequiredInput(stage, catalog))) return true;
+  if ((plan.stages ?? []).some((stage) => gone(stage.engine?.endpoint_id ?? stage.endpoint_id) || lacksRequiredInput(stage, catalog) || refusedOnValues(stage, catalog))) return true;
   return (plan.contact_steps ?? []).some((step) => {
     const searches = [...(step.finders ?? []), ...(step.alternates ?? []), ...(step.company_phone ?? [])];
     return searches.length > 0 && searches.every((f) => gone(f.id));

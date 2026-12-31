@@ -3,7 +3,7 @@ import { effectiveJobPointsCap } from "../../src/lib/jobPointsCap";
 import { answerIsCountReply } from "./countReplyState";
 import { carriesSeveralItems, settledForCompaniesOnly, type UnderstoodItemsInput } from "./understoodItems";
 import { AGENT_COLLECT_MAX_PAGES, AGENT_INLINE_ROWS_MAX, SANDBOX_INLINE_RESULT_CHARS } from "../../src/lib/agentMission/constants";
-import { listPlannedRows, sampleListParams } from "../../src/lib/agentMission/listInputs";
+import { LIST_CAP_REASON_AR, listPlannedRows, sampleListParams } from "../../src/lib/agentMission/listInputs";
 import { normalizeText } from "../../src/lib/agentMission/relevance";
 import type { MissionPricingSettings } from "../../src/lib/missionPricing";
 import { isContactSource } from "../../src/lib/agentMission/contacts";
@@ -459,6 +459,8 @@ function createPlanCoordinator(ctx: ToolContext) {
           if (approxDates && approxDates.length > 0) st.approx_dates = approxDates;
         }
       }
+      // DT-20261230: a capped list never plans more than it reads (a rebuilt company plan scales the stage back to the confirmed count and carries no reason). The locked over-limit preview cannot be approved as it is, so it may be larger than one job
+      if (!planIn.hold_cap_preview && planIn.stages.some((st) => st.engine?.list_input?.given !== undefined && st.planned_rows > st.engine.list_input.total)) return { ok: false, issues: ["a stage plans more rows than one job takes from the customer's list"] };
       if (planIn.contact_steps && planIn.contact_steps.length > 0) for (const st of planIn.stages) st.columns = withContactColumns(st.key, st.columns, planIn.contact_steps);
       {
         const contracted = withContractColumns(planIn.stages);
@@ -1007,7 +1009,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           const file = listFileOf(result.call_id);
           await store.putFile(mission.id, file, JSON.stringify(fullList.items), "application/json");
           (state.listTotals ??= new Map()).set(result.call_id, { param: fullList.param, total: fullList.total, endpoint_id: id, file });
-          listNote = `list sample: only the first items of «${fullList.param}» were sent (${fullList.total} given); the plan runs all ${listPlannedRows(fullList.total)} of them, so its expected_rows is ${listPlannedRows(fullList.total)}`;
+          listNote = `list sample: only the first items of «${fullList.param}» were sent (${fullList.total} given); the plan runs ${listPlannedRows(fullList.total, ctx.catalog.byId.get(id))} of them, so its expected_rows is ${listPlannedRows(fullList.total, ctx.catalog.byId.get(id))}`;
         }
         if (result.ok === true && typeof result.rows_in_code === "string") (state.rowsAt ??= new Map()).set(result.call_id, { rows: Number(result.rows_in_page ?? 0) || 0, expr: result.rows_in_code });
         if (ctx.phase === "planning" && "failed" in result && result.failed === true) {
@@ -1355,8 +1357,10 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           if (!isObject(st) || !Array.isArray(st.measured_by)) continue;
           const lt = st.measured_by.map((cid: unknown) => state.listTotals?.get(String(cid))).find((x: ListTotal | undefined) => x !== undefined && x.endpoint_id === st.endpoint_id);
           if (!lt) continue;
-          st.expected_rows = listPlannedRows(lt.total);
-          delete st.target_reason_ar;
+          st.expected_rows = listPlannedRows(lt.total, ctx.catalog.byId.get(lt.endpoint_id));
+          // a capped list keeps a reason, or plan.ts scales the stage back up to the number in the request
+          if (Number(st.expected_rows) < lt.total) st.target_reason_ar = LIST_CAP_REASON_AR;
+          else delete st.target_reason_ar;
         }
         const checked = validateAndPricePlan({ summary_ar: a.summary_ar, stages: stagesIn, ...(a.contacts_note_ar !== undefined ? { contacts_note_ar: a.contacts_note_ar } : {}), ...(unservedSteps !== undefined ? { unserved_steps: unservedSteps } : {}), ...(a.assumptions_ar !== undefined ? { assumptions_ar: a.assumptions_ar } : {}) }, lookup);
         if (!checked.ok && checked.countUnconfirmed) {
