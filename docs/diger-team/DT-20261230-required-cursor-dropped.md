@@ -12,4 +12,4 @@ The local commit stays unpushed until the held-card change is on main. After tha
 
 ## Rollback
 
-Revert the seven edited files and delete `src/lib/treg/pagingRole.ts`, `tests/dt-20261230-required-cursor.test.ts`, and this note. No catalog, hold, price, or cap data changes, so nothing stored has to be repaired.
+Revert all ten edited files, including tests/dt-20261230-held-card-guard.test.ts, data/capabilities/registry.json, and tests/helpers/catalogInputSchema.ts, and delete `src/lib/treg/pagingRole.ts`, `tests/dt-20261230-required-cursor.test.ts`, and this note. The generated registry changes by one line. No catalog, hold, price, or cap data changes, so nothing stored has to be repaired.
