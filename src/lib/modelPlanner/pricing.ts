@@ -43,7 +43,7 @@ export function unitCost(endpoint: CatalogEndpoint, catalog: TregCatalog = loadT
   const own = endpointCostUsd(endpoint);
   if (endpoint.kind === "routed") {
     if (typeof measuredAvgCallUsd === "number" && measuredAvgCallUsd > 0) return { usd: measuredAvgCallUsd, unit: kind, basis: "measured_average" };
-    const sibling = endpoint.siblings.map((id) => catalog.byId.get(id)).filter((e): e is CatalogEndpoint => Boolean(e)).map((e) => endpointCostUsd(e)).filter((v): v is number => typeof v === "number" && v > 0);
+    const sibling = endpoint.siblings.filter((id) => !catalog.retiredIds?.has(id)).map((id) => catalog.byId.get(id)).filter((e): e is CatalogEndpoint => Boolean(e)).map((e) => endpointCostUsd(e)).filter((v): v is number => typeof v === "number" && v > 0);
     const worst = Math.max(own ?? 0, ...sibling);
     return worst > 0 ? { usd: worst, unit: kind, basis: "routed_worst_sibling" } : null;
   }
@@ -53,7 +53,7 @@ export function unitCost(endpoint: CatalogEndpoint, catalog: TregCatalog = loadT
   const billed = bill ? {
     ...(typeof bill.block === "number" && bill.block > 1 ? { blockRows: bill.block } : {}),
     ...(typeof bill.call_fee_usd === "number" && bill.call_fee_usd > 0 ? { callFeeUsd: bill.call_fee_usd } : {}),
-    ...(bill.rows?.send === true && typeof bill.rows.default === "number" && bill.rows.default > 0 ? { sealedRows: bill.rows.default } : {}),
+    ...(bill.rows?.send === true && bill.rows.floor !== false && typeof bill.rows.default === "number" && bill.rows.default > 0 ? { sealedRows: bill.rows.default } : {}),
   } : {};
   return typeof minCall === "number" && minCall > 0 ? { usd: own, unit: kind, basis: "catalog", minCallUsd: minCall, ...billed } : { usd: own, unit: kind, basis: "catalog", ...billed };
 }

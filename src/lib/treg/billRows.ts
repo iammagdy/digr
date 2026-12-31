@@ -1,3 +1,4 @@
+import { LIMIT_PARAM_NAMES } from "./limitParamNames";
 /**
  * WHAT TREG BILLS AND HOLDS FOR ONE CALL, AS DATA (DT-20261218-treg-price-holds, D-0649). A price-sync entry may carry `now.bill`:
  *  - `rows`: the request field TREG reserves rows on (`path`, dot-separated, no location prefix), the rows it reserves when the field is absent (`default`), the most one call may ask (`max`),
@@ -16,7 +17,7 @@ export const PER_CALL_UNITS: ReadonlySet<string> = new Set(["call", "page", "ste
 /** The rows a per-record call is estimated at when neither a declared bill nor a page-size input says how many (the gateway's and the stage path's one constant; moved here from agent/src/gateway.ts, DT-20261219-treg-undercharge-sweep C1). */
 export const GATEWAY_DEFAULT_PAGE_ROWS = 10;
 
-export interface CatalogBillRows { path: string; default: number | null; max: number; send?: true; count?: "items" }
+export interface CatalogBillRows { path: string; default: number | null; max: number; send?: true; count?: "items"; floor?: false }
 export interface CatalogBill { rows?: CatalogBillRows; block?: number; call_fee_usd?: number; request_cap_x?: number }
 
 /** The largest `rows.max` and `block` an entry may declare. */
@@ -132,9 +133,10 @@ export function billProblem(bill: unknown, usd: number, inputNames: ReadonlySet<
   const { rows, block, call_fee_usd: fee, request_cap_x: capX } = bill;
   if (rows === undefined && block === undefined && fee === undefined && capX === undefined) return "empty bill";
   if (rows !== undefined) {
-    if (!isPlainObject(rows) || !onlyKeys(rows, ["path", "default", "max", "send", "count"])) return "bill rows";
+    if (!isPlainObject(rows) || !onlyKeys(rows, ["path", "default", "max", "send", "count", "floor"])) return "bill rows";
     const segments = billPathSegments(rows.path);
     if (!segments) return "bill path";
+    if (rows.floor !== undefined && !(rows.floor === false && rows.send === true && LIMIT_PARAM_NAMES.includes(segments[segments.length - 1]))) return "bill floor";
     if (!isWhole(rows.max, 1, MAX_BILL_ROWS)) return "bill max";
     if (rows.default !== null && !isWhole(rows.default, 1, rows.max)) return "bill default";
     if (rows.send !== undefined && rows.send !== true) return "bill send";
@@ -146,7 +148,7 @@ export function billProblem(bill: unknown, usd: number, inputNames: ReadonlySet<
   if (block !== undefined && (rows === undefined || !isWhole(block, 2, MAX_BILL_ROWS))) return "bill block";
   if (fee !== undefined) {
     // a fee above ten unit prices is allowed only with declared sent rows, at most the price of a full page (usd x max) and at most MAX_CALL_FEE_USD
-    const maxRows = isPlainObject(rows) && rows.send === true && typeof rows.max === "number" ? rows.max : 0;
+    const maxRows = isPlainObject(rows) && (rows.send === true || rows.count === "items") && typeof rows.max === "number" ? rows.max : 0;
     const wide = maxRows > 0 && (fee as number) <= MAX_CALL_FEE_USD && (fee as number) <= usd * maxRows;
     if (exactUsd(fee) === null || ((fee as number) > usd * 10 && !wide)) return "bill fee";
   }

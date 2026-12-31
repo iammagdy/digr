@@ -35,8 +35,8 @@ const requestsOf = (e: Entry): Array<Record<string, unknown>> => {
 };
 
 describe("C8 the worker's estimate and cap are the gateway's", () => {
-  it("revision 14: 744 entries declare a cap, every one with a positive price, of per-call, per-record and other units, with and without rows", () => {
-    expect(CAPPED).toHaveLength(744); // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 740 -> 744, +4 = the Akta cap-only entry and the 3 leadsforge entries gain a first cap (the DFS serp organic entry already had one; its price moved in place, 0.002 -> 0.004). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 735 -> 740, +5 = the five Findymail entries that gain a first cap (business-profile, company, name, technologies, phone.find; domain and reverse-email already had one)
+  it("revision 19: 765 entries declare a cap, every one with a positive price, of per-call, per-record and other units, with and without rows", () => {
+    expect(CAPPED).toHaveLength(765); // DT-20261230-TREG-DRIFT CHANGED (revision 19): +21 row-size entries. Earlier: OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 740 -> 744, +4 = the Akta cap-only entry and the 3 leadsforge entries gain a first cap (the DFS serp organic entry already had one; its price moved in place, 0.002 -> 0.004). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 735 -> 740, +5 = the five Findymail entries that gain a first cap (business-profile, company, name, technologies, phone.find; domain and reverse-email already had one)
     for (const e of CAPPED) expect(e.now!.usd!, e.id).toBeGreaterThan(0);
     const units = (pick: (u: string) => boolean) => CAPPED.filter((e) => pick(String(e.now!.unit).toLowerCase()));
     expect(units((u) => PER_CALL_UNITS.has(u)).length).toBeGreaterThan(0);
@@ -59,7 +59,7 @@ describe("C8 the worker's estimate and cap are the gateway's", () => {
       }
     }
     expect(mismatches).toEqual([]);
-    expect(checked).toBe(1884); // OPS-TREG-price-rev15 CHANGED (D-0796): 1862 -> 1884, +22 = the 22 DFS ids now declare bill rows, so their request list is built from `rows` (counts 1, 3, 10, 13, 50, 100 and the max at `limit`) instead of from the endpoint's page-size input: net one more request each; the mismatch list stays empty: worker cap == gateway cap. Earlier: OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 1852 -> 1862, +10 = the requests tried for the 4 new capped entries (rows absent, then each page-size count; the mismatch list stays empty: worker cap == gateway cap). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 1847 -> 1852, one request with the rows absent for each of the 5 new capped entries (the mismatch list stays empty: worker cap == gateway cap). Earlier pin: 1847 // 735 requests with the rows absent + the distinct row counts of the entries with bill rows or a page-size input
+    expect(checked).toBe(2145); // DT-20261230-TREG-DRIFT CHANGED (revision 19): the new ids declare bill rows. Earlier: OPS-TREG-price-rev15 CHANGED (D-0796): 1862 -> 1884, +22 = the 22 DFS ids now declare bill rows, so their request list is built from `rows` (counts 1, 3, 10, 13, 50, 100 and the max at `limit`) instead of from the endpoint's page-size input: net one more request each; the mismatch list stays empty: worker cap == gateway cap. Earlier: OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): 1852 -> 1862, +10 = the requests tried for the 4 new capped entries (rows absent, then each page-size count; the mismatch list stays empty: worker cap == gateway cap). Earlier: OPS-TREG-price-rev13 CHANGED (D-0781): 1847 -> 1852, one request with the rows absent for each of the 5 new capped entries (the mismatch list stays empty: worker cap == gateway cap). Earlier pin: 1847 // 735 requests with the rows absent + the distinct row counts of the entries with bill rows or a page-size input
   });
   it("an id with no cap gets no worker cap (its stage call is unchanged)", () => {
     const capIds = new Set(CAPPED.map((e) => e.id));

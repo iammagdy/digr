@@ -9036,7 +9036,20 @@
       "plural": "إعلانات",
       "tamyiz": "إعلانًا",
       "feminine": false
-    }
+    },
+    "extra_inputs": [
+      {
+        "name": "limit",
+        "in": "body",
+        "type": "integer",
+        "required": false,
+        "enum": null,
+        "minimum": 1,
+        "maximum": 100,
+        "default": null,
+        "note": "ads to return, 1-100; it caps the charge"
+      }
+    ]
   },
   "scrapecreators.x.v1-google-ad": {
     "record_path": "root",
@@ -16050,7 +16063,20 @@
       "plural": "إعلانات",
       "tamyiz": "إعلانًا",
       "feminine": false
-    }
+    },
+    "extra_inputs": [
+      {
+        "name": "limit",
+        "in": "body",
+        "type": "integer",
+        "required": false,
+        "enum": null,
+        "minimum": 1,
+        "maximum": 100,
+        "default": null,
+        "note": "ads to return, 1-100; it caps the charge"
+      }
+    ]
   },
   "scrapecreators.x.v1-facebook-adlibrary-ad": {
     "item_noun_ar": {
