@@ -28,10 +28,19 @@ const BEARER = { authorization: "Bearer abc.def.ghi" };
 const runs = (cfg: { matcher: unknown }, path: string, headers: Record<string, string> = {}, cookies: Record<string, string> = {}) =>
   unstable_doesMiddlewareMatch({ config: cfg as never, url: `https://diger.test${path}`, headers, cookies });
 
+// E5 PR-A (D-0761, BUILD-PLAN section A): the buying-intent pages are public before they exist (they answer 404 until the page PRs). Written out here on purpose, independent of the product lists.
+const E5_PAGES = ["/data/egypt-companies", "/data/egypt-contractors", "/data/cairo-restaurants", "/data/egypt-real-estate", "/data/egypt-textile-manufacturers", "/data/egypt-marketing-agencies", "/use-cases/b2b-leads", "/guides/workbook-or-csv", "/guides/company-or-contact", "/about"];
+const E5_ROOTS = ["/data", "/use-cases", "/guides"];
+const E5_MISSING = ["/data/no-such-page", "/use-cases/no-such-page", "/guides/no-such-page"];
+const E5_PUBLIC = [...E5_PAGES, ...E5_ROOTS, ...E5_MISSING];
+/** Siblings that only LOOK like a public family: they must keep the session refresh and the checks. */
+const E5_LOOKALIKES = ["/database", "/data-private/x", "/use-casesx", "/guides2/a", "/about-us", "/about/team", "/about/", "/dashboard/data", "/admin/guides", "/login", "/register"];
+
 type Case = { path: string; headers?: Record<string, string>; why: string };
 const CASES: Case[] = [
   // skipped after: public pages and status endpoints (isPublicPath already returned next)
   ...["/", "/pricing", "/calculator", "/contact", "/help", "/services", "/join", "/robots.txt", "/sitemap.xml", "/legal/terms", "/for/restaurants", "/services/x", "/join/abc", "/brand/a", "/samples/a.xlsx", "/office", "/office/index.html", "/models/desk.glb"].map((path) => ({ path, why: "public page / static file" })),
+  ...E5_PUBLIC.map((path) => ({ path, why: "public page / static file" })),
   ...["/api/busy-status", "/api/driver-status", "/api/csp-report", "/api/llm-enabled", "/api/analytics/collect", "/api/calculator/price"].map((path) => ({ path, why: "public status endpoint" })),
   // skipped after: bearer api
   ...["/api/missions/m1", "/api/wallet/balance", "/api/chat", "/api/cron/drive", "/api/worker/chunk", "/api/admin/export"].map((path) => ({ path, headers: BEARER, why: "api with a bearer token" })),
@@ -82,8 +91,8 @@ describe("C7: which paths run the middleware, before and after (Next's own match
 });
 
 describe("the matcher lists equal isPublicPath (a page added to publicPaths.ts must be added to the matcher, and the other way round)", () => {
-  const PAGES = ["/", "/pricing", "/calculator", "/contact", "/help", "/services", "/join", "/robots.txt", "/sitemap.xml", "/office", "/legal/a", "/for/a", "/services/a", "/join/a", "/brand/a", "/samples/a", "/office/a", "/models/a"];
-  const NOT_PAGES = ["/pricing/", "/pricingx", "/legal", "/for", "/brand", "/samples", "/services-x", "/joinx", "/model", "/models", "/office-x", "/contact/x", "/help/x", "/calculator/x", "/login", "/dashboard", "/admin", "/sitemap.xmlx", "/robotsXtxt", "/sitemapXxml"];
+  const PAGES = ["/", "/pricing", "/calculator", "/contact", "/help", "/services", "/join", "/robots.txt", "/sitemap.xml", "/office", "/legal/a", "/for/a", "/services/a", "/join/a", "/brand/a", "/samples/a", "/office/a", "/models/a", ...E5_PAGES, ...E5_ROOTS];
+  const NOT_PAGES = ["/pricing/", "/pricingx", "/legal", "/for", "/brand", "/samples", "/services-x", "/joinx", "/model", "/models", "/office-x", "/contact/x", "/help/x", "/calculator/x", "/login", "/dashboard", "/admin", "/sitemap.xmlx", "/robotsXtxt", "/sitemapXxml", "/database", "/data-private/x", "/use-casesx", "/guides2/a", "/about-us", "/about/team", "/about/"];
   it("non-api: skipped iff isPublicPath (the exact lists)", () => {
     for (const p of PAGES) { expect(isPublicPath(p), p).toBe(true); expect(runs(config, p), p).toBe(false); }
     for (const p of NOT_PAGES) { expect(isPublicPath(p), p).toBe(false); expect(runs(config, p), p).toBe(true); }
@@ -123,6 +132,37 @@ describe("whatever the matcher skips, the function itself would have returned a 
     }
     expect(h.clientCalls).toBe(0);
     expect(n).toBeGreaterThan(20);
+  });
+});
+
+describe("E5 PR-A: /data, /use-cases, /guides and /about skip the session middleware, and nothing that only looks like them does", () => {
+  const COOKIE = { "sb-x-auth-token": "OLD" };
+  beforeEach(() => { h.user = null; h.clientCalls = 0; h.refresh = null; process.env.NEXT_PUBLIC_SUPABASE_URL = "https://mock.supabase.co"; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "mock"; });
+
+  it.each(E5_PUBLIC)("isPublicPath is true for %s", (path) => {
+    expect(isPublicPath(path)).toBe(true);
+  });
+  it.each(E5_PUBLIC)("the matcher does not run for %s, with a query, with and without a session cookie", (path) => {
+    for (const url of [path, `${path}?utm_source=x&q=1`]) {
+      expect(runs(config, url), url).toBe(false);
+      expect(runs(config, url, {}, COOKIE), url).toBe(false);
+    }
+  });
+  it.each(E5_PUBLIC)("called directly, the function returns a bare next for %s even when a token refresh is due", async (path) => {
+    h.user = { id: "u1", email: "a@b.c", app_metadata: {}, user_metadata: {} };
+    h.refresh = { name: "sb-x-auth-token", value: "NEW-ACCESS" };
+    const res = await middleware(new NextRequest(`https://diger.test${path}?q=1`, { headers: { cookie: "sb-x-auth-token=OLD" } }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(h.clientCalls).toBe(0);
+  });
+  it.each([...E5_LOOKALIKES, "/api/data"])("isPublicPath is false for %s", (path) => {
+    expect(isPublicPath(path)).toBe(false);
+  });
+  it.each([...E5_LOOKALIKES, "/api/data"])("the matcher still runs for %s (no bearer)", (path) => {
+    expect(runs(config, path)).toBe(true);
   });
 });
 
