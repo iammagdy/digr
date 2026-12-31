@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { checkOptions, needsMissingSession, probeStep, sourceParamValueOf, assemblePlan, type ToolOption } from "../agent/src/llmPlanner/planner";
+import { checkOptions, needsMissingSession, probeStep, sourceParamValueOf, assemblePlan, scoutYield, planWithLlm, type ToolOption } from "../agent/src/llmPlanner/planner";
 import { estimateCallUsd, getContractPagination } from "../agent/src/gateway";
 import { holdUsdOf, loadTregCatalog, type CatalogEndpoint, type CatalogInput, type TregCatalog } from "../src/lib/treg/catalog";
 import { missionPageOf } from "../src/lib/treg/shapeReader";
@@ -228,6 +228,20 @@ describe("required page or size", () => {
       const endpoint = catalog.byId.get(id)!;
       expect(one(endpoint, paramsFor(endpoint, new Set(["page"])))?.params.page).toBe(0);
     }
+    const pageOne = [
+      "tikhub.x.bilibili-web-fetch-general-search",
+      "tikhub.x.douyin-billboard-fetch-hot-challenge-list",
+      "tikhub.x.douyin-billboard-fetch-hot-city-list",
+      "tikhub.x.douyin-billboard-fetch-hot-rise-list",
+      "tikhub.x.douyin-billboard-fetch-hot-total-list",
+      "tikhub.x.douyin-xingtu-kol-convert-video-display-v1",
+      "tikhub.x.douyin-xingtu-search-kol-v1",
+      "aviato.people.search.simple",
+    ];
+    for (const id of pageOne) {
+      const endpoint = catalog.byId.get(id)!;
+      expect(one(endpoint, paramsFor(endpoint, new Set(["page"])))?.params.page, `FAIL page1 ${id}`).toBe(1);
+    }
     for (const endpoint of fills) {
       const chosen = defaultPick(endpoint)!;
       const opt = one(endpoint, paramsFor(endpoint, new Set([chosen])))!;
@@ -278,12 +292,15 @@ describe("required page or size", () => {
       statementAt("agent/src/engine/run.ts", "const pageMode = spec.cursor_param === \"page\"", "FAIL S6b"),
     ].join("\n");
     const pageMode = new Function("spec", "params", "loadTregCatalog", "isOrdinaryPagingInput", "pagingKind", `${pageBlock}\nreturn pageMode;`) as (spec: { endpoint_id: string; cursor_param: string }, params: Record<string, unknown>, load: typeof loadTregCatalog, ordinary: typeof isOrdinaryPagingInput, kind: typeof pagingKind) => boolean;
-    const b2bLine = statementAt("src/lib/agentMission/stage3/b2bPlan.ts", "const pageInputOf = ");
-    if (!b2bLine.includes("!isOrdinaryPagingInput(")) throw new Error("FAIL S6a b2b page reader");
-    const pageInputOf = (_catalogIn: TregCatalog, endpointId: string): string | null => {
-      const endpoint = catalog.byId.get(endpointId);
-      return ((endpoint?.pagination ?? []) as string[]).includes("page") && !isOrdinaryPagingInput(endpoint!, "page") ? "page" : null;
-    };
+    const b2bLine = statementAt("src/lib/agentMission/stage3/b2bPlan.ts", "const pageInputOf = ", "FAIL b2b");
+    if (!b2bLine.includes("!isOrdinaryPagingInput(")) throw new Error("FAIL b2b page reader");
+    const runnableB2b = b2bLine
+      .replace(': B2BPlanInput["catalog"]', "")
+      .replace(": string | null", "")
+      .replace(": string", "")
+      .replace(" as string[]", "")
+      .replace(/\.get\(endpointId\)!/g, ".get(endpointId)");
+    const pageInputOf = new Function("isOrdinaryPagingInput", `${runnableB2b}\nreturn pageInputOf;`)(isOrdinaryPagingInput) as (catalogIn: TregCatalog, endpointId: string) => string | null;
     const norm = (name: string) => name.replace(/[_\-\s]/g, "").toLowerCase();
     const countRe = /^(limit|count|pagesize|perpage|size|num|maxresults|maxitems|n|numresults|resultsperpage)$/;
     const oldProfile = (endpoint: CatalogEndpoint): string | null => {
@@ -319,12 +336,15 @@ describe("required page or size", () => {
       const after = pageMode({ endpoint_id: endpoint.id, cursor_param: "page" }, { page: 1 }, loadTregCatalog, isOrdinaryPagingInput, pagingKind);
       if (after !== before) modeDiff.push(endpoint.id);
     }
+    expect(
+      [pageInputOf(catalog, "harvestapi.linkedin.company.posts"), [...b2bDiff].sort()],
+      "FAIL b2b",
+    ).toEqual(["page", [...PAGE_ORDINARY].sort()]);
     const same = (got: string[], label: string) => expect([...got].sort(), label).toEqual([...PAGE_ORDINARY].sort());
     same(specDiff, "FAIL S6a");
     same(toolsDiff, "FAIL S6a");
     same(replyDiff, "S4 replies");
     same(profileDiff, "S4 profile");
-    same(b2bDiff, "S4 b2b");
     same(modeDiff, "FAIL S6b");
     expect(explicitDiff.filter((id) => id.startsWith("UNEXPECTED"))).toEqual([]);
     expect(explicitDiff).toContain("litescrape.google.serp.local.device");
@@ -426,6 +446,82 @@ describe("required page or size", () => {
     expect(calls[0]).toMatchObject({ query: "example", limit: 10 });
     expect(calls[1], "FAIL empty").toMatchObject({ query: "second", limit: 10 });
   });
+
+  it("a fake next token on an option with no cursor does not make a second call", async () => {
+    const endpoint = catalog.byId.get("firecrawl.web.search")!;
+    const option = one(endpoint, { query: "example" })!;
+    expect(option.cursor, "FAIL fallback 3657").toBeNull();
+    const scoutCalls: Array<Record<string, unknown>> = [];
+    await scoutYield(
+      {
+        option,
+        mapCode: "return (page) => page.rows ?? [];",
+        firstRows: [{ id: "1", title: "one", url: "https://ex.example/1" }],
+        hasMore: true,
+        nextCursor: "T2",
+        requested: 20,
+      },
+      {
+        probe: async (_id, params) => {
+          scoutCalls.push(params);
+          return { ok: true, rows_in_page: 1, call_id: "scout_1", http_status: 200, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: "scout_1" };
+        },
+        readPage: async () => ({ rows: [{ id: "2", title: "two", url: "https://ex.example/2" }] }),
+      },
+    );
+    expect(scoutCalls, "FAIL fallback 3657").toEqual([]);
+
+    const page = { rows: [{ title: "t", url: "https://ex.example/a", description: "d" }] };
+    const run = async (plan: unknown, choice: unknown, maps: unknown[], judges: unknown[] = []) => {
+      const calls: Array<{ id: string; params: Record<string, unknown> }> = [];
+      const pages = new Map<string, unknown>();
+      const answers: Record<string, unknown[]> = { request_plan: [plan], tool_choice: [choice], field_map: [...maps], judge_sample: [...judges] };
+      let n = 0;
+      await planWithLlm({ words: ["example"], request: "", scoutAllowed: false }, {
+        model: async (call) => {
+          const next = (answers[call.tool.name] ?? []).shift();
+          return next === undefined ? null : { input: next, costUsd: 0 };
+        },
+        catalog,
+        access: null,
+        today: "2026-12-30",
+        probe: async (id, params) => {
+          n += 1;
+          const call_id = `c${n}`;
+          calls.push({ id, params });
+          pages.set(call_id, page);
+          const follow = JSON.stringify(params).includes("T2");
+          const food = id === "tikhub.x.douyin-web-fetch-food-aweme";
+          const search = id === "firecrawl.web.search";
+          return {
+            ok: true, call_id, http_status: 200, rows_in_page: 1,
+            has_more: food ? true : search ? !follow : false,
+            next_cursor: food || (search && !follow) ? "T2" : null,
+            shape: null, first_rows: [], warnings: [], saved: call_id,
+          };
+        },
+        readPage: async (id) => pages.get(id) ?? null,
+        log: () => undefined,
+      });
+      return calls;
+    };
+    const map = { fields: { id: ["url"], title: ["title"], link: ["url"], text: ["description"] }, extra: [] };
+    const web = await run(
+      { decision: "plan", understanding_ar: "بحث.", assumptions_ar: [], accepts_available: false, steps: [{ key: "s", title_ar: "بحث", platform: "web", capability: "web.search", parent: null, deliver: true, count: { total: 5, all: false }, search_terms: [] }] },
+      { options: [{ endpoint_id: "firecrawl.web.search", params_json: JSON.stringify({ query: "example" }) }] },
+      [map],
+    );
+    expect(web.map((c) => c.id), "FAIL fallback 2563").toEqual(["firecrawl.web.search"]);
+    expect(JSON.stringify(web), "FAIL fallback 2563").not.toContain("T2");
+    const feed = await run(
+      { decision: "plan", understanding_ar: "مقاطع.", assumptions_ar: [], accepts_available: false, steps: [{ key: "feed", title_ar: "المقاطع", platform: "douyin", capability: "douyin.feed.channel", parent: null, deliver: true, count: { total: 5, all: false }, topic: "رسوم", search_terms: [] }] },
+      { options: [{ endpoint_id: "tikhub.x.douyin-web-fetch-cartoon-aweme", params_json: "{}" }, { endpoint_id: "tikhub.x.douyin-web-fetch-food-aweme", params_json: "{}" }] },
+      [map, map],
+      [{ matching_indices: [0] }, { matching_indices: [0] }],
+    );
+    expect(feed.map((c) => c.id), "FAIL fallback 2759").toEqual(["tikhub.x.douyin-web-fetch-cartoon-aweme", "tikhub.x.douyin-web-fetch-food-aweme"]);
+    expect(JSON.stringify(feed), "FAIL fallback 2759").not.toContain("T2");
+  }, 120_000);
 
   it("R1 R2: an enum size stays on the declared value, and a sent size is priced at least at its bill", async () => {
     for (const id of ["sixtyfour.companies.search", "sixtyfour.people.search"]) {

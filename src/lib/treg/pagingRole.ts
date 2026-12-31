@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CatalogEndpoint, CatalogInput } from "./catalog";
 import { missionPageOf } from "./shapeReader";
 import { GATEWAY_DEFAULT_PAGE_ROWS } from "./billRows";
+import { TREG_DATA_DIR } from "../multiProvider/types";
 
 export type PagingKind = "page_size" | "page" | "offset" | "cursor";
 
@@ -33,7 +34,7 @@ function loadRoleOverlay(): Map<string, Record<string, PagingKind>> {
   if (roleCache) return roleCache;
   roleCache = new Map();
   try {
-    const file = path.join(process.cwd(), "data", "treg", "paging_role.json");
+    const file = path.join(process.cwd(), "data", TREG_DATA_DIR, "paging_role.json");
     if (!existsSync(file)) return roleCache;
     const raw = JSON.parse(readFileSync(file, "utf-8")) as { roles?: Record<string, Record<string, unknown>> };
     for (const [id, row] of Object.entries(raw.roles ?? {})) {
@@ -68,7 +69,7 @@ function loadContractRegistry(): Map<string, MergedPaging> {
     };
   };
   try {
-    const dir = path.join(process.cwd(), "data", "treg");
+    const dir = path.join(process.cwd(), "data", TREG_DATA_DIR);
     const contracts = path.join(dir, "adapter_contracts.json");
     if (existsSync(contracts)) {
       const raw = JSON.parse(readFileSync(contracts, "utf-8"));
