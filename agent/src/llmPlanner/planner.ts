@@ -529,8 +529,9 @@ export function checkOptions(answer: unknown, candidates: ReadonlyArray<CatalogE
     }
     const explicitOther = chosen !== null && chosen !== defaultPick && !ordinary;
     const fillKind = !explicitOther && !ordinary && chosenInput?.required === true && (kind === "page_size" || kind === "page" || kind === "offset") ? kind : null;
+    const sizeRole = !explicitOther && !ordinary && kind === "page_size" && fillKind === null;
     let cursor: string | null = explicitOther ? chosen : (fillKind || ordinary) ? null : chosen;
-    const advance = explicitOther ? chosen : ordinary ? pagingAdvanceKey(endpoint) : (fillKind && chosen ? advanceKey(endpoint, chosen, fillKind) : chosen);
+    const advance = explicitOther ? chosen : ordinary ? pagingAdvanceKey(endpoint) : (fillKind && chosen ? advanceKey(endpoint, chosen, fillKind) : sizeRole && chosen ? advanceKey(endpoint, chosen, "page_size") : chosen);
     const bareCursor = explicitOther ? false : !ordinary && chosenInput?.required === true && !fillKind;
     const clean = (p: unknown, additional = false): Record<string, unknown> => {
       const res: Record<string, unknown> = {};

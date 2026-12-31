@@ -22,7 +22,7 @@ import { isDocumentedFreeEndpoint } from "../llmPlanner/catalogView";
  */
 export type SourceRefusal = "out_of_scope" | "stage_cap" | "stage_cap_unbounded" | "source_unavailable" | "bad_input";
 
-export interface SourceCall { stageKey: string; endpoint_id: string; params: Record<string, unknown> }
+export interface SourceCall { stageKey: string; endpoint_id: string; params: Record<string, unknown>; /** the most this one call may hold (DT-20261231, a call with a size code added) */ spend_limit_usd?: number }
 
 export type SourceCallResult =
   | { ok: true; call_id: string; endpoint_id: string; provider: string; via: "treg" | "web"; http_status: number; rows_in_page: number; has_more: boolean | null; next_cursor: string | null }
@@ -192,7 +192,7 @@ export function createSourceGateway(deps: {
           return note({ ok: false, call_id: w.call_id, endpoint_id: input.endpoint_id, failed: true, http_status: 0, message: w.message }, "web");
         }
         const callFn = (endpoint_id: string, params: Record<string, unknown>) =>
-          deps.gateway.tregCall({ endpoint_id, params, ...(scope.capUsd !== null ? { spend_limit_usd: bound } : {}) });
+          deps.gateway.tregCall({ endpoint_id, params, ...(scope.capUsd !== null ? { spend_limit_usd: Math.min(bound, input.spend_limit_usd ?? bound) } : input.spend_limit_usd !== undefined ? { spend_limit_usd: input.spend_limit_usd } : {}) });
         const t = (deps.catalog && deps.store && deps.missionId)
           ? await callTregWithAsync({ catalog: deps.catalog, store: deps.store, missionId: deps.missionId, sleep: deps.sleep, now: deps.now }, callFn, input.endpoint_id, input.params)
           : await callFn(input.endpoint_id, input.params);

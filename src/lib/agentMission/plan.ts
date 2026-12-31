@@ -82,6 +82,8 @@ export interface EngineSpec {
   params: Record<string, unknown>;
   /** The endpoint's own paging input, or null when it has none (one page). */
   cursor_param: string | null;
+  /** Run only, never stored: the page size code added to this recipe (pageFit.ts) and the tool it was added for. */
+  grown_page?: { endpoint_id: string; param: string };
   /** The recipe uses the reviewed catalog paging contract. */
   catalog_paging?: true;
   /** A global target can be filled across parents unless an explicit per-parent count is present. */
