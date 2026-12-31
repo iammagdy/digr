@@ -2,7 +2,7 @@
 
 Revision 19 of the TREG price sync. It declares TREG's own billing rule on 20 tools we sell, seals the row size on 21 more, and stops counting retired tools in three routed prices.
 
-Frozen text: `PLAN.v2.md` (sha e2c33997), `CTO-RULINGS-v2.md`, `CTO-RULINGS-v3.md`, `G1-r2.md` (sha ae8d1874) sections 5 and 6. Built on main `27ec33b6` (PR 983, 986, 987, 988 and 989 are on it). This file holds no result of a production check: CTO runs those.
+Frozen text: `PLAN.v2.md` (sha e2c33997), `CTO-RULINGS-v2.md`, `CTO-RULINGS-v3.md`, `G1-r2.md` (sha ae8d1874) sections 5 and 6. Built on main `27ec33b6` (PR 983, 986, 987, 988 and 989 are on it), then rebased on `3459cfc1` (PR 990). This file holds no result of a production check: CTO runs those.
 
 ## Ship-day read (release condition 3)
 
@@ -42,13 +42,14 @@ One-step card at the declared price, in points (rows asked 1 / 10 / 100: before 
 | Google reviews (rows 10 / 100) | | 21 > 5 | 21 > 42 |
 | Trustpilot reviews (rows 10 / 100) | | 9 > 5 | 9 > 21 |
 
-`/services` rows that move (none added or removed), and the four platform headers that contain them (AI search, LinkedIn, TikTok, Amazon):
+Seven `/services` rows move (none added or removed), under AI search, Google, LinkedIn, TikTok and Amazon:
 
 | Row | Points shown | Per item |
 |---|---|---|
 | LinkedIn post comments, post reactions | 283 → 101 | 21.1 → 2.9 |
 | TikTok user search by keyword | 178 → 81 | 10.5 → 0.86 |
 | AI search volume | 145 → 144 | 7.3 → 7.1 |
+| Google keyword extraction and keyword results (`a146132`, with the job cap at 600; with no cap the row does not move) | 244 → 166 | 17.3 → 8.6 |
 | Amazon keyword volume | 160 → 159 | 8.8 → 8.6 |
 | Related keywords | 162 → 159 | 9 → 8.6 |
 
@@ -139,6 +140,10 @@ The other changed fixtures and inline pins (quote parity, people offer, trial sa
 - Source ranking: 5 groups change order, no first place changes.
 - Planner candidate lists: 7 groups change order, 1 first place changes. In `google.maps.posts` the Google reviews task moves ahead of the Google Ads advertisers task.
 - Cause: the list sorts by reliability, then by `unitCost`, which for a per-row price is the price of one row. That rule is unchanged and already applies to every per-row entry. Here the reviews task now reads 0.000075 USD (one review), although a default call buys 10 reviews (0.00075 USD). Holds and card prices use the whole bill, not this number.
+
+## Known limits
+
+- Amazon related keywords (`dataforseo.x.dataforseo-labs-amazon-related-keywords-live`) delivers 10 of 30 rows asked until DT-20261231-size-not-cursor is live. The customer pays only for what arrives.
 
 ## Backlog (not part of this change)
 
