@@ -15,7 +15,7 @@ import { childCountOf } from "./childCount";
 import { splitPromise } from "./completeCount";
 import { reenforceEditedPlan } from "./editEnforcement";
 import { loadTregCatalog, type TregCatalog } from "../treg/catalog";
-import { stageQuoteFloorCostUsd } from "../modelPlanner/pricing";
+import { costFollowsRows, stageQuoteFloorCostUsd, unitCost } from "../modelPlanner/pricing";
 import { ONE_SHOT_NOTE_MARK, oneShotNoteAr, oneShotSizeOf, sealJobCopies } from "../treg/asyncJobs";
 import { storedPlanReplanReason, ZERO_MATCH_REPLAN_AR } from "./zeroMatch";
 
@@ -54,6 +54,7 @@ export type PlanEditResult =
   | { ok: false; errorAr: string; code: "zero_match_replan"; price?: undefined }
   | { ok: false; errorAr: string; code?: "over_cap"; price?: MissionPriceResult };
 const fail = (errorAr: string): PlanEditResult => ({ ok: false, errorAr });
+export const COUNT_REPLAN_AR = "حدّثنا حساب السعر بعد تجهيز هذه الخطة، فلا يمكن تغيير العدد فيها. يمكنك اعتمادها كما هي، أو الضغط على «اكتب الطلب من جديد» وإرساله بالعدد الذي تريده.";
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export interface EditContext {
@@ -453,7 +454,12 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
   for (const s of plan.stages) {
     if (rowsAtStart.get(s.key) === s.planned_rows) continue;
     const own = stageQuoteFloorCostUsd(s, s.planned_rows, floorCatalog);
-    if (own !== null) s.measured_cost_per_row_usd = own;
+    if (own !== null) { s.measured_cost_per_row_usd = own; continue; }
+    // DT-20261230-edit-count-price: a model-planned card saved without the basis of a count-dependent price cannot be costed at another count: it is planned again, never guessed
+    if (s.replies_of !== undefined || !plan.compiled?.llm) continue;
+    const endpoint = floorCatalog.byId.get(s.endpoint_id ?? "");
+    const uc = endpoint ? unitCost(endpoint, floorCatalog) : null;
+    if (endpoint && uc && costFollowsRows(endpoint, uc)) return fail(COUNT_REPLAN_AR);
   }
 
   // 4. PRICED AGAIN BY CODE (the same function that priced the plan; the model has no hand in it)

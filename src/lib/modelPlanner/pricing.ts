@@ -115,12 +115,31 @@ const validQuoteFloor = (q: unknown, endpointId: string): q is StageQuoteFloor =
 };
 
 /**
+ * DT-20261230-edit-count-price: THE PRICE PER ROW FOLLOWS THE ROW COUNT, read from the bill itself: a per-record call with a declared block, fee, minimum or sealed size (the fields `declaredRowUsd` divides by the count), or a
+ * page-priced call. No mark per entry and no id.
+ */
+export function costFollowsRows(endpoint: CatalogEndpoint, uc: CallCost): boolean {
+  if (endpoint.cost?.type === "free" && endpointCostUsd(endpoint) === 0) return false; // a documented free tool costs nothing at every count
+  if (uc.unit === "record") return hasBill(uc) || uc.minCallUsd !== undefined;
+  return endpoint.cost?.page_priced === true && Number(endpoint.cost.rows_per_page_measured) > 0;
+}
+
+/** A stage of this endpoint stores what its cost is made of (`quote_floor`) and a count edit recomputes it: a declared floor, or a price per row that follows the count. */
+export function keepsQuoteBasis(endpointId: string | null | undefined, catalog: TregCatalog = loadTregCatalog()): boolean {
+  if (typeof endpointId !== "string") return false;
+  if (QUOTE_FLOOR_IDS.has(endpointId)) return true;
+  const endpoint = catalog.byId.get(endpointId);
+  const uc = endpoint ? unitCost(endpoint, catalog) : null;
+  return Boolean(endpoint && uc && costFollowsRows(endpoint, uc));
+}
+
+/**
  * THE STAGE'S OWN COST PER RAW ROW AT `plannedRows` (fix 1, P0-2): the larger of its observed cost and the declared floor recomputed at that count the way its writer computed it. Null when the stage carries no valid `quote_floor` for its own
  * endpoint, or the endpoint has no declared floor: its stored cost is used as before.
  */
 export function stageQuoteFloorCostUsd(stage: { endpoint_id?: string | null; quote_floor?: unknown }, plannedRows: number, catalog: TregCatalog = loadTregCatalog()): number | null {
   const id = stage.endpoint_id;
-  if (typeof id !== "string" || !QUOTE_FLOOR_IDS.has(id) || !validQuoteFloor(stage.quote_floor, id)) return null;
+  if (typeof id !== "string" || !keepsQuoteBasis(id, catalog) || !validQuoteFloor(stage.quote_floor, id)) return null;
   const endpoint = catalog.byId.get(id);
   const uc = endpoint ? unitCost(endpoint, catalog) : null;
   if (!endpoint || !uc) return null;
