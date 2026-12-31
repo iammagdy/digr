@@ -372,8 +372,11 @@ describe("required page or size", () => {
   });
 
   it("optional digest changes only the brand screenshot, and an explicit other cursor stays", async () => {
-    const { isOrdinaryPagingInput, pagingKind } = await import("../src/lib/treg/pagingRole");
+    const { advanceKey, isOrdinaryPagingInput, pagingKind } = await import("../src/lib/treg/pagingRole");
+    const { createHash } = await import("node:crypto");
     const optionalDiff: string[] = [];
+    // DT-20261231-size-not-cursor: the one approved change. A page size is never the next-page key; the inputs sent are unchanged.
+    const sizeDiff: string[] = [];
     let optional = 0;
     let newSizeTargets = 0;
     let ordinaryTargets = 0;
@@ -385,7 +388,11 @@ describe("required page or size", () => {
         const params = paramsFor(endpoint, new Set());
         const now = one(endpoint, params);
         const before = mainOne(endpoint, { params });
-        if (digest(now?.params, now?.cursor) !== digest(before?.params, before?.cursor)) optionalDiff.push(endpoint.id);
+        if (digest(now?.params, now?.cursor) !== digest(before?.params, before?.cursor)) {
+          const size = before?.cursor && pagingKind(endpoint, before.cursor) === "page_size" && !isOrdinaryPagingInput(endpoint, before.cursor) ? before.cursor : null;
+          if (size && now && digest(now.params, now.cursor) === digest(before!.params, advanceKey(endpoint, size, "page_size"))) sizeDiff.push(endpoint.id);
+          else optionalDiff.push(endpoint.id);
+        }
         if (now?.cursor && isOrdinaryPagingInput(endpoint, now.cursor)) ordinaryTargets += 1;
         const kindNow = now?.cursor ? pagingKind(endpoint, now.cursor) : null;
         const kindBefore = before?.cursor ? pagingKind(endpoint, before.cursor) : null;
@@ -394,6 +401,8 @@ describe("required page or size", () => {
     }
     expect(optional).toBe(3237);
     expect(optionalDiff).toEqual(["branddev.brand.screenshot"]);
+    expect(sizeDiff.length).toBe(363);
+    expect(createHash("sha256").update([...sizeDiff].sort().join("\n")).digest("hex")).toBe("ab122784f039b6e87fb3c51467baf8bfe8ca997d94bb09ee2fec28629bfeade5");
     expect(ordinaryTargets).toBe(0);
     expect(newSizeTargets).toBe(0);
     const fills = requiredChosen().filter((endpoint) => one(endpoint, paramsFor(endpoint, new Set([defaultPick(endpoint)!]))));
@@ -581,8 +590,9 @@ describe("required page or size", () => {
       expect(repriceStoredPlan(plan).reservePoints, id).toBe(plan.price.reservePoints);
       expect(plan.price.reservePoints, id).toBe(reserve);
     }
-    const { mergedContractPaging } = await import("../src/lib/treg/pagingRole");
+    const { advanceKey, isOrdinaryPagingInput, mergedContractPaging, pagingKind } = await import("../src/lib/treg/pagingRole");
     let bareMeta = 0;
+    let bareSize = 0;
     for (const endpoint of catalog.endpoints) {
       const contract = mergedContractPaging(endpoint);
       for (const input of endpoint.inputs) {
@@ -595,10 +605,13 @@ describe("required page or size", () => {
         const params = paramsFor(endpoint, new Set());
         const now = one(endpoint, params);
         const before = mainOne(endpoint, { params });
-        expect(digest(now?.params, now?.cursor), endpoint.id).toBe(digest(before?.params, before?.cursor));
+        const size = before?.cursor && pagingKind(endpoint, before.cursor) === "page_size" && !isOrdinaryPagingInput(endpoint, before.cursor) ? before.cursor : null;
+        if (size) bareSize += 1;
+        expect(digest(now?.params, now?.cursor), endpoint.id).toBe(digest(before?.params, size ? advanceKey(endpoint, size, "page_size") : before?.cursor));
       }
     }
     expect(bareMeta).toBe(32);
+    expect(bareSize).toBe(4);
     for (const endpoint of catalog.endpoints) {
       const merged = (await import("../src/lib/treg/pagingRole")).mergedContractPaging(endpoint);
       const contract = getContractPagination(endpoint);

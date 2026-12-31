@@ -10,7 +10,9 @@ import { stagePriceInputs, type EngineSpec, type PricedPlan } from "../../../src
 import { BARREN_PAGES, enginePageCapFor, executionFundingSchedule } from "../../../src/lib/agentMission/price";
 export { ENGINE_MAX_PAGES_PER_STAGE, enginePageCapFor } from "../../../src/lib/agentMission/price";
 import { missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
-import { canonicalFundedDomain, RAW_PATH, type FundedResultDescriptor, type Gateway } from "../gateway";
+import { canonicalFundedDomain, estimateCallUsd, RAW_PATH, type FundedResultDescriptor, type Gateway } from "../gateway";
+import { callMoneyCapUsd } from "../../../src/lib/server/callBudget";
+import { holdUsdOf, type CatalogEndpoint } from "../../../src/lib/treg/catalog";
 import { rankPeopleByRole, titleFieldOf, titleTierOf } from "../../../src/lib/agentMission/roles";
 import { looksLikeDateColumn, parseMoment } from "../../../src/lib/agentMission/dateCells";
 import { dayOf, firstWindowEndDay, nextWindowEndDay, windowParams, type PeriodBounds } from "../../../src/lib/agentMission/dateWindow";
@@ -342,7 +344,7 @@ async function collectParentChildren(
         if (isFillTotal) break;
         const value = alt.parent_binding ? bindingValue(parentField(alt.parent_binding.from, WEBSITE_PARAM.test(alt.parent_binding.param)), false) : null;
         if (!alt.parent_binding || value === null) continue;
-        const { alternatives: _a, sources: _s, id_field: _i, window: _w, ...rest } = spec;
+        const { alternatives: _a, sources: _s, id_field: _i, window: _w, grown_page: _g, ...rest } = spec;
         const altSpec: EngineSpec = { ...rest, endpoint_id: alt.endpoint_id, params: { ...alt.params, [alt.parent_binding.param]: value }, cursor_param: alt.cursor_param, map_code: alt.map_code, map_file_id: alt.map_file_id, parent_binding: alt.parent_binding, ...(alt.id_field !== undefined ? { id_field: alt.id_field } : {}) };
         const next = await runStream(deps, stage, altSpec, `p:${parentId}:alt${i}`, altSpec.params, parentId, parentCap);
         if (next.toolRefused) refusedAlts += 1; else r = next;
@@ -564,6 +566,16 @@ function markPeopleNotAtCompany(deps: EngineDeps, stage: Stage, parentId: string
 /** The numeric field of a parent row that counts its children (a video's comments, a place's reviews), when the mapping carries one: spares with more children are tried first. */
 /** The answers that say «this source has nothing for this input»: not found, gone, the input was rejected. */
 const PARENT_UNKNOWN_HTTP: ReadonlySet<number> = new Set([400, 404, 410, 422]);
+/** The answers with which a source refuses a page size that code added (pageFit.ts): the first page is asked again at once without it. */
+const PAGE_REFUSED_HTTP: ReadonlySet<number> = new Set([400, 402, 422]);
+/** Stages (their run-time recipe) whose added size broke a call that then answered without it: the rest of the stage asks without the size, so one bad size is not paid for at every parent. */
+const SIZE_BROKE = new WeakSet<EngineSpec>();
+/** DT-20261231: the most a call with a size code added may hold: what the same call holds without it, so one that fails with its charge unknown leaves the repeat the room it has today (never under the sized call's own estimate). */
+function sizedCallLimitUsd(endpoint: CatalogEndpoint, params: Record<string, unknown>, size: string): number {
+  const catalog = loadTregCatalog();
+  const { [size]: _size, ...unsized } = params;
+  return Math.max(callMoneyCapUsd(estimateCallUsd(endpoint, unsized, catalog)), estimateCallUsd(endpoint, params, catalog), holdUsdOf(endpoint));
+}
 /** The bare domains of the social platforms: never an input that stands for a parent. */
 const SOCIAL_HOST = /^(?:facebook|fb|instagram|tiktok|youtube|youtu|x|twitter|linkedin|threads)\.(?:com|be|me)$/i;
 const WEBSITE_PARAM = /^(website|domain|site|url|homepage|web|company_?(website|domain|site))$/i;
@@ -722,7 +734,7 @@ async function continueAcrossTools(deps: EngineDeps, stage: Stage, spec: EngineS
     const family = capFamilyOf(alt.endpoint_id); if (capped.has(family)) continue;
     const oldest = items.streamKeys(stage.key).map((k) => items.streamState(stage.key, k)?.oldest ?? null).filter((x): x is number => x !== null);
     const params = alt.window && oldest.length > 0 ? windowParams(alt.window, alt.params, period ? dayOf(period.sinceMs) : EARLIEST_DAY, dayOf(Math.min(...oldest)), boundsOf(period)) : withCairoPeriod(stage, alt.window, alt.params);
-    const { alternatives: _a, sources: _s, id_field: _i, window: _w, ...rest } = spec;
+    const { alternatives: _a, sources: _s, id_field: _i, window: _w, grown_page: _g, ...rest } = spec;
     const altSpec: EngineSpec = { ...rest, endpoint_id: alt.endpoint_id, params, cursor_param: alt.cursor_param, map_code: alt.map_code, map_file_id: alt.map_file_id, ...(alt.id_field !== undefined ? { id_field: alt.id_field } : {}), ...(alt.window ? { window: alt.window } : {}) };
     const next = await runStream(deps, stage, altSpec, `alt:${i}`, params, null, Number.POSITIVE_INFINITY, boundaryFieldOf(stage, now));
     // a refused alternative is skipped; what the last callable tool ended with stays
@@ -830,6 +842,12 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
   let dryStreak = 0;
   let failures = 0;
   let resumes = 0;
+  let sizeRefused = false;
+  let sizeDropped = false;
+  if (spec.grown_page && SIZE_BROKE.has(spec)) {
+    const { [spec.grown_page.param]: _size, ...unsized } = params;
+    params = unsized;
+  }
   let pageCount = 0;
   let sawDefinitiveEmpty200 = false;
   const pageEndpoint = loadTregCatalog().byId.get(spec.endpoint_id);
@@ -869,13 +887,22 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
       if (items.stage(stage.key).fundedCalls >= deps.fundedCallLimit) return { reason: "page_limit", aborted: null };
       await items.commit([{ t: "funded_call", stage: stage.key }]);
     }
-    const result = fundedCall ? await fundedCall({ endpoint_id: spec.endpoint_id, params: callParams }) : deps.sources ? await deps.sources.call({ stageKey: stage.key, endpoint_id: spec.endpoint_id, params: callParams }) : await gateway.tregCall({ endpoint_id: spec.endpoint_id, params: callParams });
+    const sized = spec.grown_page?.endpoint_id === spec.endpoint_id && callParams[spec.grown_page.param] !== undefined ? spec.grown_page.param : null;
+    const limit = sized !== null && pageEndpoint ? { spend_limit_usd: sizedCallLimitUsd(pageEndpoint, callParams, sized) } : {};
+    const result = fundedCall ? await fundedCall({ endpoint_id: spec.endpoint_id, params: callParams }) : deps.sources ? await deps.sources.call({ stageKey: stage.key, endpoint_id: spec.endpoint_id, params: callParams, ...limit }) : await gateway.tregCall({ endpoint_id: spec.endpoint_id, params: callParams, ...limit });
     if (!result.ok) {
       // the TOOL itself is refused (held or no longer sold), not the budget: another tool of the recipe may still read
       if ("refused" in result) return { reason: refusalStop(result.refused), aborted: null, ...(result.refused === "blocked" || result.refused === "not_sellable" ? { toolRefused: true as const } : {}) };
       // O-GH-LIST F1.2: a paid job that did not deliver is final (a repeat would be refused before send); a timed-out job that can be resumed is read again by the same call, never counted as a failure
       if ("final" in result && result.final === true) return { reason: "failed", aborted: null };
       if ("resumable" in result && result.resumable === true && resumes < JOB_MAX_RESUMES) { resumes += 1; continue; }
+      // DT-20261231: a first page that fails with a size code added is not asked with that size again. A refusal (400, 402, 422) is asked again at once; any other failure uses the one repeat there already is. A job that can be resumed keeps its own call.
+      if (cursor === null && spec.grown_page?.endpoint_id === spec.endpoint_id && params[spec.grown_page.param] !== undefined && !("resumable" in result && result.resumable === true)) {
+        const { [spec.grown_page.param]: _size, ...unsized } = params;
+        params = unsized;
+        sizeDropped = true;
+        if ("http_status" in result && PAGE_REFUSED_HTTP.has(Number(result.http_status))) { sizeRefused = true; continue; }
+      }
       // A PARENT THE SOURCE DOES NOT KNOW (live: aviato.companies.employees answered 404 «Not Found» for 14 of 23 companies, each asked twice by the same input, and three such companies in a row ended the stage with 20 companies never asked): a client error
       // of a lookup for ONE parent is the source's answer for that parent («no such company»), not a failure of the source. It is not asked again with the same input, and it is not counted against the stage; the parent's next input is tried.
       if (parentId !== null && "http_status" in result && PARENT_UNKNOWN_HTTP.has(Number(result.http_status))) return { reason: "source_exhausted", aborted: null };
@@ -886,6 +913,7 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
     }
     failures = 0;
     pageCount += 1;
+    if (sizeDropped) SIZE_BROKE.add(spec);
     const raw = await store.getFile(deps.missionId, RAW_PATH(result.call_id));
     let page: unknown = null;
     try { page = raw === null ? null : JSON.parse(raw); } catch { page = null; }
@@ -934,7 +962,14 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
       if (nextCursor === cursor || state?.visitedPositions?.has(nextCursor)) {
         ended = true;
       }
+      // a first answer that only repeats the position just sent (most often offset 0) is not a next page: the same page would be bought twice
+      if (cursor === null && spec.cursor_param) {
+        const sent = params[spec.cursor_param] ?? pageEndpoint?.inputs.find((i) => i.name === spec.cursor_param)?.default ?? 0;
+        if (nextCursor === String(sent) || Number(nextCursor) === Number(sent)) ended = true;
+      }
     }
+    // page numbers count in the size they were asked with: after a refused size a restart would ask page 2 with it and skip rows, so this page is the last one
+    if (sizeRefused && pageMode) ended = true;
     if (pageCount === 1 && result.http_status === 200 && rowsInPage === 0 && ended) {
       sawDefinitiveEmpty200 = true;
     } else if (rowsInPage > 0) {
