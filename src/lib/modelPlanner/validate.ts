@@ -308,7 +308,8 @@ function factsOf(v: ValidatedStep, ctx: ValidateContext, index: number): StepFac
   const strategy = sample?.digest.listStrategy;
   const oneRecord = strategy === "root_object" || strategy === "single_object";
   const catalogList = v.endpoint.list_path && v.endpoint.list_path !== "NOT FOUND" ? v.endpoint.list_path : null;
-  const listPath = v.step.fieldMap.rowsPath ?? (sample ? (oneRecord ? null : sample.digest.listPath) : catalogList) ?? (sample ? null : catalogList);
+  const recordPath = v.endpoint.record_path ?? null;
+  const listPath = recordPath ? (recordPath === "root" ? null : recordPath) : v.step.fieldMap.rowsPath ?? (sample ? (oneRecord ? null : sample.digest.listPath) : catalogList) ?? (sample ? null : catalogList);
   const facts: StepFacts = {
     method: v.endpoint.method === "GET" ? "GET" : "POST",
     scope: v.endpoint.scope,
@@ -320,7 +321,7 @@ function factsOf(v: ValidatedStep, ctx: ValidateContext, index: number): StepFac
     itemFields: v.endpoint.item_fields ? Object.fromEntries(Object.entries(v.endpoint.item_fields).filter(([, f]) => f.type && f.type !== "null").slice(0, 60).map(([k, f]) => [k, { type: f.type }])) : null,
     callEstimateUsd: v.callEstimateUsd,
     entity: entityOfEndpoint(v.endpoint),
-    ...(oneRecord || (sample === undefined && listPath === null) ? { rootObjectIsRow: true } : {}),
+    ...(recordPath ? { recordPath, ...(recordPath === "root" ? { rootObjectIsRow: true } : {}) } : oneRecord || (sample === undefined && listPath === null) ? { rootObjectIsRow: true } : {}),
     ...(v.endpoint.kind === "routed" ? { routedOutputOnly: true } : {}),
   };
   // an EDIT of an approved plan has no new sample: the step keeps the way the approved step was read (where its list sits, that it is one record, its cursor and types)
@@ -332,12 +333,14 @@ function factsOf(v: ValidatedStep, ctx: ValidateContext, index: number): StepFac
         cursorPath: approved.facts.cursorPath,
         itemFields: approved.facts.itemFields,
         rootObjectIsRow: approved.facts.rootObjectIsRow,
+        recordPath: approved.facts.recordPath,
         limitName: approved.facts.limitName,
         limitMax: approved.facts.limitMax,
         ...(approved.facts.routedOutputOnly ? { routedOutputOnly: true } : {}),
       }
     : facts;
   if (kept.rootObjectIsRow === undefined) delete kept.rootObjectIsRow;
+  if (kept.recordPath === undefined) delete kept.recordPath;
   if (kept.routedOutputOnly === undefined) delete kept.routedOutputOnly;
   const alternates = alternatesOf(v, ctx);
   return alternates.length > 0 ? { ...kept, alternates } : kept;
@@ -355,7 +358,7 @@ function alternatesOf(v: ValidatedStep, ctx: ValidateContext): NonNullable<StepF
     const limitInput = e.inputs.find((i) => LIMIT_NAMES.includes(i.name));
     out.push({
       endpointId: e.id, method: e.method === "GET" ? "GET" : "POST", scope: e.scope, params: mapped.params,
-      listPath: e.list_path && e.list_path !== "NOT FOUND" ? e.list_path : null, cursorPath: e.cursor_path ?? null,
+      listPath: e.record_path ? (e.record_path === "root" ? null : e.record_path) : e.list_path && e.list_path !== "NOT FOUND" ? e.list_path : null, ...(e.record_path ? { recordPath: e.record_path } : {}), cursorPath: e.cursor_path ?? null,
       itemFields: e.item_fields ? Object.fromEntries(Object.entries(e.item_fields).filter(([, f]) => f.type && f.type !== "null").slice(0, 60).map(([k, f]) => [k, { type: f.type }])) : null,
       limitName: limitInput?.name ?? null, limitMax: limitInput?.maximum ?? null, callEstimateUsd: choice.estimateUsd,
       ...(e.kind === "routed" ? { routedOutputOnly: true } : {}),

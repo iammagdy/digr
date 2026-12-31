@@ -804,6 +804,12 @@ function oldestMomentOf(rows: ReadonlyArray<Record<string, unknown>>, field: str
   return oldest;
 }
 
+/** A recipe built on a tool's declared record (`record_path`): a page the gateway's reader found no record on gives no row. A recipe approved before the tool had one reads another list, so it is not this. */
+function readsOneRecord(spec: EngineSpec): boolean {
+  const path = loadTregCatalog().byId.get(spec.endpoint_id)?.record_path;
+  return typeof path === "string" && spec.map_code.includes(`\nconst LIST = ${JSON.stringify(path === "root" ? [] : path.split("."))};\n`);
+}
+
 /** One stream of pages (a whole source, or one parent's children): resumes from the log, stops on a recorded reason. */
 async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, streamKey: string, params: Record<string, unknown>, parentId: string | null, perParentCap: number, periodField: string | null = null, source: (SourceShare & { names: string[]; listing?: boolean }) | null = null, counterStop: number | null = null, opts: { singlePage?: boolean; targetRows?: number } = {}): Promise<{ reason: StopReason; aborted: string | null; definitiveEmpty?: boolean; toolRefused?: true }> {
   const { items, store, gateway } = deps;
@@ -897,7 +903,7 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
           }
           return { ...copy, id: domain, [COMPANY_SOURCE_ID_KEY]: domain };
         }).filter(Boolean)) }
-      : reading && rowsInPage === 0
+      : (reading || readsOneRecord(spec)) && rowsInPage === 0
       ? { ok: true as const, resultJson: "[]" }
       : await deps.sandbox(spec.map_code, { [spec.map_file_id]: page });
     // the mapping is OURS: a mapping that fails on a page the source gave is our failure (an internal one while nothing has been stored yet), never «the source failed»

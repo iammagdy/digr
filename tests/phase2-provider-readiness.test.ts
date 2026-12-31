@@ -105,13 +105,12 @@ describe("2.5 offline acceptance A–J", () => {
     expect(enrich.eligible[0].rank).toBeLessThan(brand.rank);
     expect(enrich.link).toEqual({ from: "name", to: "company_name" });
     // the call goes through the EXISTING TREG gateway (no new key): budget, cap reservation, recording
-    const h = makeHarness({ responses: [tregResult({ brand: { domain: "acme.example", title: "Acme (SIMULATED)", colors: [{ hex: "#000000", name: "Black", source: "logo" }] } }, 0.02534)] });
+    const h = makeHarness({ responses: [tregResult({ brand: { domain: "acme.example", title: "Acme (SIMULATED)", description: "SIMULATED", colors: [{ hex: "#000000", name: "Black", source: "logo" }, { hex: "#ffffff", name: "White", source: "logo" }] } }, 0.02534)] });
     const r: any = await h.gateway.tregCall({ endpoint_id: "branddev.brand.retrieve-by-name", params: { name: "Acme Marketing", country_gl: "ae" } });
     expect(r.ok).toBe(true);
     expect(h.call.mock.calls[0][0]).toMatchObject({ endpointId: "branddev.brand.retrieve-by-name" });
     expect(h.store.calls[0]).toMatchObject({ status: "ok", provider_cost_id: 1, storage_path: "raw/call_0001.json" });
-    // FINDING (pinned): the gateway reads this endpoint's rows at the catalog's `brand.colors`, so its row count is the brand's COLOURS, not the company. The record (domain) is in the saved raw answer only. This is why the
-    // registry keeps its outputs UNKNOWN, and why Diger's own reliability report must not read `rows_returned` of this endpoint as usable companies.
+    // the gateway counts the declared record (`brand`), one row, not the brand's COLOURS (DT-20261230-linkedin-record-shape). The registry still keeps the record's fields UNKNOWN: the snapshot does not document them
     expect(h.store.calls[0].rows_returned).toBe(1);
     expect(JSON.parse((await h.store.getFile(h.mission.id, "raw/call_0001.json"))!)).toMatchObject({ brand: { domain: "acme.example" } });
     // with FX-PRIV, the sensitive sibling (brand by an e-mail) is allowed for normal accounts

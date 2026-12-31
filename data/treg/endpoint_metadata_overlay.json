@@ -2030,6 +2030,7 @@
     }
   },
   "branddev.brand.retrieve": {
+    "record_path": "brand",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -2040,6 +2041,7 @@
     }
   },
   "branddev.brand.retrieve-by-email": {
+    "record_path": "brand",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -2050,6 +2052,7 @@
     }
   },
   "branddev.brand.retrieve-by-isin": {
+    "record_path": "brand",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -2060,6 +2063,7 @@
     }
   },
   "branddev.brand.retrieve-by-name": {
+    "record_path": "brand",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -2070,6 +2074,7 @@
     }
   },
   "branddev.brand.retrieve-by-ticker": {
+    "record_path": "brand",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -2190,6 +2195,7 @@
     }
   },
   "enrichlayer.company.profile": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -2250,6 +2256,7 @@
     }
   },
   "oceanio.companies.enrich": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -3869,6 +3876,7 @@
     }
   },
   "branddev.brand.transaction-identifier": {
+    "record_path": "brand",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -4339,6 +4347,7 @@
     }
   },
   "influencersclub.creators.enrich.full": {
+    "record_path": "result",
     "item_noun_ar": {
       "singular": "حساب",
       "dual": "حسابان",
@@ -8339,6 +8348,7 @@
     }
   },
   "scrapecreators.x.v1-facebook-marketplace-item": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "منتج",
       "dual": "منتجان",
@@ -9029,6 +9039,7 @@
     }
   },
   "scrapecreators.x.v1-google-ad": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "إعلان",
       "dual": "إعلانان",
@@ -14249,6 +14260,7 @@
     }
   },
   "scrapecreators.x.v1-kwai-post": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "فيديو",
       "dual": "فيديوهان",
@@ -14799,6 +14811,7 @@
     }
   },
   "harvestapi.linkedin.company.profile": {
+    "record_path": "element",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -14809,6 +14822,7 @@
     }
   },
   "fiber-ai.linkedin.company.profile": {
+    "record_path": "output.company",
     "item_noun_ar": {
       "singular": "شركة",
       "dual": "شركتان",
@@ -14859,6 +14873,7 @@
     }
   },
   "harvestapi.linkedin.job.get": {
+    "record_path": "element",
     "item_noun_ar": {
       "singular": "وظيفة",
       "dual": "وظيفتان",
@@ -14979,6 +14994,7 @@
     }
   },
   "harvestapi.linkedin.post.get": {
+    "record_path": "element",
     "item_noun_ar": {
       "singular": "منشور",
       "dual": "منشوران",
@@ -14989,6 +15005,7 @@
     }
   },
   "scrapecreators.x.v1-linkedin-post": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "منشور",
       "dual": "منشوران",
@@ -15139,6 +15156,7 @@
     }
   },
   "enrichlayer.school.profile": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "عنصر",
       "dual": "عنصران",
@@ -15468,6 +15486,7 @@
     }
   },
   "anyapi.linkedin.user.profile": {
+    "record_path": "output.data",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -15478,6 +15497,7 @@
     }
   },
   "anyapi.linkedin.user.profile.full": {
+    "record_path": "output.data",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -15508,6 +15528,7 @@
     }
   },
   "fetchinio.linkedin.user.profile": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -15518,6 +15539,7 @@
     }
   },
   "harvestapi.linkedin.user.profile": {
+    "record_path": "element",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -15528,6 +15550,7 @@
     }
   },
   "harvestapi.linkedin.user.profile.main": {
+    "record_path": "element",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -15558,6 +15581,7 @@
     }
   },
   "fiber-ai.linkedin.user.profile": {
+    "record_path": "output.profile",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -15568,6 +15592,7 @@
     }
   },
   "justoneapi.x.linkedin-get-user-detail-v1": {
+    "record_path": "data",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -17034,6 +17059,7 @@
     }
   },
   "enrichlayer.person.profile": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -17084,6 +17110,7 @@
     }
   },
   "icypeas.people.enrich": {
+    "record_path": "result",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -17104,6 +17131,7 @@
     }
   },
   "leadmagic.people.enrich": {
+    "record_path": "root",
     "item_noun_ar": {
       "singular": "شخص",
       "dual": "شخصان",
@@ -20795,6 +20823,7 @@
     }
   },
   "justoneapi.x.taobao-get-item-detail-v4": {
+    "record_path": "data",
     "item_noun_ar": {
       "singular": "منتج",
       "dual": "منتجان",
@@ -21505,6 +21534,7 @@
     }
   },
   "anyapi.tiktok_shop.creator": {
+    "record_path": "output.data",
     "item_noun_ar": {
       "singular": "حساب",
       "dual": "حسابان",
@@ -22725,6 +22755,7 @@
     }
   },
   "tikhub.tiktok.video.detail": {
+    "record_path": "data.itemInfo.itemStruct",
     "item_noun_ar": {
       "singular": "فيديو",
       "dual": "فيديوهان",

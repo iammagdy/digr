@@ -1087,7 +1087,7 @@ export function buildTools(ctx: ToolContext): ToolSpec[] {
           callIds.push(result.call_id);
           const raw = await store.getFile(mission.id, RAW_PATH(result.call_id));
           let list: unknown[] = [];
-          try { const v = valueAt(raw ? JSON.parse(raw) : null, (result.shape as { list_path?: string | null } | null)?.list_path); list = Array.isArray(v) ? v : []; } catch { list = []; }
+          try { const v = valueAt(raw ? JSON.parse(raw) : null, (result.shape as { list_path?: string | null } | null)?.list_path); const sh = result.shape as { list_path?: string | null; rows_in_page?: number } | null; list = Array.isArray(v) ? v : endpoint.record_path && sh?.list_path === endpoint.record_path && Number(sh?.rows_in_page) > 0 && isObject(v) ? [v] : []; } catch { list = []; }
           if (pages === 1) lastFirstRows = list.slice(0, 3).map((r) => digestValue(r));
           let added = 0;
           for (const row of list) { const k = rowKeyOf(row); if (seen.has(k)) continue; seen.add(k); merged.push(row); added += 1; }

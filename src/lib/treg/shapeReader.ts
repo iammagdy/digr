@@ -57,6 +57,8 @@ export interface ShapeHints {
   itemFields?: Record<string, { type: string }> | null;
   /** The endpoint answers ONE record as the answer itself (no list, no envelope): the whole answer is the row. Set by a caller that knows the endpoint has no list (the catalog's list path is null). */
   rootObjectIsRow?: boolean;
+  /** Reviewed overlay. This answer is one record at this path (`root` or a dotted path). Lists inside that object stay fields of the row. Absent: today's list reader. A mission page still wins, so paging contracts are unchanged. */
+  recordPath?: string | null;
   /** Offline replay or catalog fixture mode: placeholder strings like «<omitted: ...>» are not flagged as malformed live cursors. */
   isReplay?: boolean;
   /** Opt-in (OFF by default): when `body` is a TREG routed envelope (`output` / `raw` / `_treg`), read rows ONLY from `body.output`; never fall back to `raw` or `_treg`. */
@@ -80,12 +82,13 @@ export interface ShapeReading {
   warnings: string[];
 }
 
-export const hintsOf = (endpoint: Pick<CatalogEndpoint, "list_path" | "cursor_path" | "example_response_trimmed" | "item_fields"> & { id?: string; kind?: CatalogEndpoint["kind"] | null }): ShapeHints => ({
+export const hintsOf = (endpoint: Pick<CatalogEndpoint, "list_path" | "cursor_path" | "example_response_trimmed" | "item_fields" | "record_path"> & { id?: string; kind?: CatalogEndpoint["kind"] | null }): ShapeHints => ({
   id: endpoint.id,
   listPath: endpoint.list_path,
   cursorPath: endpoint.cursor_path,
   example: endpoint.example_response_trimmed,
   itemFields: endpoint.item_fields,
+  ...(endpoint.record_path ? { recordPath: endpoint.record_path } : {}),
   ...(endpoint.kind === "routed" ? { routedOutputOnly: true } : {}),
 });
 
@@ -188,7 +191,7 @@ function listAtCommonKeys(value: unknown, path: string, depth: number): { path: 
 const NO_LIST_PATH = new Set(["", "NOT FOUND", "NOT_FOUND"]);
 
 /** Keys of an answer's wrapper (status, errors, usage meters): they never make an answer a record. */
-const WRAPPER_KEYS = new Set(["ok", "success", "status", "code", "message", "message_zh", "msg", "error", "errors", "detail", "details", "meta", "usage", "version", "recipe", "warnings", "elapsed_ms", "from_cache", "cached", "request_id", "requestid", "trace_id", "cost", "credits", "credits_remaining", "credits_charged", "time", "time_stamp", "time_zone", "support", "docs", "router", "cache_url", "cache_message", "cache_message_zh", "job_id", "state", "ms", "count", "total"]);
+export const WRAPPER_KEYS = new Set(["ok", "success", "status", "code", "message", "message_zh", "msg", "error", "errors", "detail", "details", "meta", "usage", "version", "recipe", "warnings", "elapsed_ms", "from_cache", "cached", "request_id", "requestid", "trace_id", "cost", "credits", "credits_remaining", "credits_charged", "time", "time_stamp", "time_zone", "support", "docs", "router", "cache_url", "cache_message", "cache_message_zh", "job_id", "state", "ms", "count", "total"]);
 
 /**
  * An answer that is itself ONE record (a profile, a company detail): an object with at least three non-empty plain values outside the wrapper keys, and no error. NOT part of the general
@@ -354,9 +357,26 @@ function readRoutedOutput(body: unknown, hints: ShapeHints, warnings: string[], 
   return { rows: [output], path: "output", strategy: "single_object", warnings };
 }
 
+/** The declared record, or no row: an error, empty or echo-only answer is not a record, and the side list is never read in its place. */
+function readDeclaredRecord(body: unknown, hints: ShapeHints, warnings: string[]): { rows: Obj[]; path: string | null; strategy: ListStrategy; warnings: string[] } | null {
+  const recordPath = hints.recordPath;
+  if (typeof recordPath !== "string" || recordPath === "") return null;
+  const node = recordPath === "root" ? body : getPath(body, recordPath);
+  if (isObj(body) && isObj(node) && !isEmptyOrErrorRoutedObject(body, true) && !isEmptyOrErrorRoutedObject(node, true) && looksLikeOneRecord(node)) {
+    return { rows: [node], path: recordPath, strategy: recordPath === "root" ? "root_object" : "single_object", warnings };
+  }
+  warnings.push(`record_path «${recordPath}» is not a record in this answer`);
+  return { rows: [], path: recordPath, strategy: "declared_missing", warnings };
+}
+
 function readList(body: unknown, hints: ShapeHints): { rows: Obj[]; path: string | null; strategy: ListStrategy; warnings: string[] } {
   const warnings: string[] = [];
   const asRows = (v: unknown): Obj[] | null => (isObjectList(v) ? v : Array.isArray(v) && v.length === 0 ? [] : null);
+
+  if (!hints.missionPage) {
+    const recorded = readDeclaredRecord(body, hints, warnings);
+    if (recorded) return recorded;
+  }
 
   if (hints.missionPage) {
     const mp = hints.missionPage;

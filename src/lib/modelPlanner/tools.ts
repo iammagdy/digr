@@ -4,6 +4,7 @@ import { nextCapabilitiesFor } from "../agentMission/childSources";
 import { blockedEndpointReason } from "../treg/blockList";
 import { jobPollIdsOf } from "../treg/asyncJobs";
 import { categoryOf, policyVerdict, type AccountAccess } from "../treg/dataPolicy";
+import { recordFieldsOf } from "../treg/recordFields";
 import { digestFromCatalogExample } from "./digest";
 import { SAMPLE_ROWS_REQUESTED } from "./constants";
 import { ProposePlanSchema } from "./types";
@@ -118,6 +119,7 @@ export function toolDescribeEndpoint(input: { id?: string }, access: AccountAcce
   // DT-20261208-crawl4ai-fix: the status endpoint of a job-only source is read only by the gateway inside its job, never described or called on its own
   if (!verdict.allowed || blockedEndpointReason(id, e.scope) || jobPollIdsOf(catalog).has(id)) return { ok: false, reason: "not_allowed", message: "this endpoint cannot be used for this customer" };
   const example = digestFromCatalogExample(e);
+  const recorded = recordFieldsOf(e);
   return {
     ok: true,
     endpoint: {
@@ -125,8 +127,9 @@ export function toolDescribeEndpoint(input: { id?: string }, access: AccountAcce
       price: costLabel(e, catalog), billingNote: clip(e.cost?.billing_note, 200),
       inputs: e.inputs.map((i) => ({ name: i.name, type: i.type, required: i.required, enum: i.enum ?? undefined, minimum: i.minimum ?? undefined, maximum: i.maximum ?? undefined, default: i.default ?? undefined, ...(i.example !== null && i.example !== undefined ? { example: i.example } : {}), ...(i.fields ? { fields: i.fields } : {}), note: clip(i.note, 140) })),
       pagination: e.pagination,
-      listPath: e.list_path, cursorPath: e.cursor_path,
-      itemFields: e.item_fields ? Object.fromEntries(Object.entries(e.item_fields).slice(0, 40).map(([k, v]) => [k, v.type])) : null,
+      listPath: typeof e.record_path === "string" && e.record_path !== "" ? (e.record_path === "root" ? null : e.record_path) : e.list_path,
+      cursorPath: e.cursor_path,
+      itemFields: recorded !== null ? recorded : (e.item_fields ? Object.fromEntries(Object.entries(e.item_fields).slice(0, 40).map(([k, v]) => [k, v.type])) : null),
       exampleRows: example ? example.digest.sampleRows.slice(0, 2) : null,
       observed: e.observed ? { samples: (e.observed as any).samples, okRate: (e.observed as any).ok_rate } : null,
       recipe: recipe ? { note: "a previous plan on this endpoint delivered rows with this field map; reuse it when it fits the request and you may skip sample_call", steps: recipe.steps } : undefined,

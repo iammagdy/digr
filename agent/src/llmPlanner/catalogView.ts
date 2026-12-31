@@ -15,6 +15,7 @@ import { getCircuitBreaker, type EndpointCircuitBreaker } from "../../../src/lib
 import { getMultiProviderContracts, type MultiProviderContract } from "../../../src/lib/multiProvider/catalog";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
 import { jobConfigOf } from "../../../src/lib/treg/asyncJobs";
+import { recordFieldsOf } from "../../../src/lib/treg/recordFields";
 
 /** The endpoints Diger has proven on stored real pages and in production (the reviewed list): ranked first and marked for the model. */
 const PROVEN: ReadonlySet<string> = new Set(((productionEligible as { ids?: unknown }).ids as string[] | undefined) ?? []);
@@ -440,6 +441,7 @@ export function describeForModel(e: CatalogEndpoint, catalog?: TregCatalog): Rec
   // DT-20261209-crawl-routing F2: a JOB-ONLY source runs its whole job inside the gateway's one call (agent/src/tregJob.ts) and answers with the finished items; the model is told so, never «async»
   const job = jobConfigOf(e);
   const isAsync = !job && Boolean((e.async_config as any)?.poll?.endpoint);
+  const recorded = recordFieldsOf(e);
   return {
     id: e.id,
     capability: capabilityOf(e),
@@ -457,7 +459,7 @@ export function describeForModel(e: CatalogEndpoint, catalog?: TregCatalog): Rec
       ...(i.note ? { note: clip(i.note, 450) } : {}),
     })),
     paging_inputs: e.pagination ?? [],
-    item_fields: e.item_fields ? Object.keys(e.item_fields).slice(0, 40) : null,
+    item_fields: recorded !== null ? Object.keys(recorded) : (e.item_fields ? Object.keys(e.item_fields).slice(0, 40) : null),
     usd_per_call: callUsdOf(e, cat),
     cost_unit: e.cost?.unit ?? null,
     ...(PROVEN.has(e.id) ? { proven_in_production: true } : {}),

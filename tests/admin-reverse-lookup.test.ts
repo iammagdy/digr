@@ -112,7 +112,7 @@ describe("the admin reverse-lookup tool: the order live evidence gave", () => {
     const outFree = await runAdminLookup({ client: state.client, adminId: "adm-1", text: "sara@outlook.com", call: free.call });
     expect(free.calls.map((c) => c.endpointId)).not.toContain("branddev.brand.retrieve-by-email");
     expect(outFree.ok && outFree.attempts.find((a) => a.endpointId === "branddev.brand.retrieve-by-email")?.outcome).toBe("skipped");
-    const co = fakeCall({ ...answers, "branddev.brand.retrieve-by-email": { data: { brand: { title: "Acme Industries", domain: "acme.com" } } } });
+    const co = fakeCall({ ...answers, "branddev.brand.retrieve-by-email": { brand: { title: "Acme Industries", domain: "acme.com", description: "Industrial tools" } } });
     const outCo = await runAdminLookup({ client: state.client, adminId: "adm-1", text: "sara@acme.com", call: co.call });
     expect(co.calls.map((c) => c.endpointId)).toContain("branddev.brand.retrieve-by-email");
     expect(outCo.ok && outCo.fields).toEqual({ company: { value: "Acme Industries", source: "branddev.brand.retrieve-by-email" } });

@@ -214,6 +214,6 @@ export async function reviewTopicRows(records: Array<Record<string, unknown>>, p
 export function alternateStep(step: PlanStep & { facts: StepFacts }, alt: StepAlternate): PlanStep & { facts: StepFacts } {
   return {
     ...step, endpointId: alt.endpointId, params: alt.params, fieldMap: { ...step.fieldMap, rowsPath: undefined, pagination: { kind: "single" } },
-    facts: { ...step.facts, method: alt.method, scope: alt.scope, listPath: alt.listPath, cursorPath: alt.cursorPath, itemFields: alt.itemFields, limitName: alt.limitName, limitMax: alt.limitMax, callEstimateUsd: alt.callEstimateUsd, rootObjectIsRow: undefined, alternates: undefined },
+    facts: { ...step.facts, method: alt.method, scope: alt.scope, listPath: alt.listPath, cursorPath: alt.cursorPath, itemFields: alt.itemFields, limitName: alt.limitName, limitMax: alt.limitMax, callEstimateUsd: alt.callEstimateUsd, rootObjectIsRow: undefined, recordPath: alt.recordPath, alternates: undefined },
   };
 }

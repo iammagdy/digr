@@ -122,6 +122,8 @@ export interface StepFacts {
   entity?: "company" | "person" | null;
   /** The answer is ONE record read as the answer itself (a profile, a company detail): the sample read it so, and the worker reads it the same way. */
   rootObjectIsRow?: boolean;
+  /** The endpoint's declared record: the worker reads that one object, as the sample did. Absent on a plan approved before the tool had one. */
+  recordPath?: string | null;
   /** Set when the catalog endpoint has kind === "routed": readStepRows isolates body.output and ignores raw/_treg. */
   routedOutputOnly?: boolean;
   /** Siblings of the endpoint (same capability, another provider) the worker may call when this endpoint's call fails or answers nothing. Each costs no more per call than the approved ceiling. */
@@ -134,6 +136,7 @@ export interface StepAlternate {
   method: "GET" | "POST";
   scope: string;
   params: PlanParam[];
+  recordPath?: string | null;
   listPath: string | null;
   cursorPath: string | null;
   itemFields: Record<string, { type: string }> | null;
