@@ -40,8 +40,10 @@ const FREE_PEOPLE = "dropleads.people.search";
 const FREE_PEOPLE_2 = "quickenrich.people.search"; // CHANGED (OPS-TREG-price-rev14, PART 2, D-0788): was leadsforge.people.search, which is now priced (0.0245 a call, D-0785) and so no longer a documented free fallback; quickenrich.people.search is another documented free people search, the test logic is untouched
 
 type Alt = { option: any; mapCode: string; sample?: { rowsPerPage: number; chargedUsd: number; checkedParams: Record<string, unknown> }; rowsPerPage?: number };
+/** DT-20261230-held-card-guard: a stored recipe gives every required input of its tool (the planner's checkOptions drops an option that does not). */
+const requiredOf = (e: CatalogEndpoint): Record<string, unknown> => Object.fromEntries(e.inputs.filter((i) => i.required && i.name !== "q").map((i) => [i.name, i.name === "part" ? "snippet" : "x"]));
 function option(e: CatalogEndpoint, q: string, more: Record<string, unknown>[] = []) {
-  return { endpoint: e, params: { q }, cursor: null, parent: null, more, notCarried: [] };
+  return { endpoint: e, params: { q, ...requiredOf(e) }, cursor: null, parent: null, more, notCarried: [] };
 }
 /** One built step of two delivered videos (or people) with its recipe's fallbacks, as the planner builds it. */
 function step(primary: CatalogEndpoint, alts: Alt[], more: Record<string, unknown>[] = [], rows = 2): any {

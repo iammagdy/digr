@@ -117,7 +117,7 @@ const card = (stages: PricedStage[], extra: Partial<PricedPlan> = {}): PricedPla
 /** The three ways a card can depend on a tool: its stage, its recipe's next tool, a contact step's finder. */
 const cardsNaming = (id: string): PricedPlan[] => [
   card([stage("companies", id)]),
-  card([{ ...stage("companies", KEPT), engine: { endpoint_id: KEPT, params: {}, cursor_param: null, map_code: "", map_file_id: "p", parent_binding: null, alternatives: [{ endpoint_id: id, params: {} }] } } as unknown as PricedStage]),
+  card([{ ...stage("companies", KEPT), engine: { endpoint_id: KEPT, params: { itemId: "1" }, cursor_param: null, map_code: "", map_file_id: "p", parent_binding: null, alternatives: [{ endpoint_id: id, params: {} }] } } as unknown as PricedStage]),
   card([stage("companies", KEPT)], { contact_steps: [{ kind: "email", stage_key: "companies", column_key: "email", status_key: "email_status", per_person_usd: 0, finders: [{ id }] }] } as unknown as Partial<PricedPlan>),
 ];
 

@@ -1,4 +1,5 @@
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
+import { inputMissing } from "../../../src/lib/treg/requiredInputs";
 import { cutListCopies, listInputOf, listPlannedRows, planningSampleItemsOf, withListItems } from "../../../src/lib/agentMission/listInputs";
 import { PLANNING_LIST_SAMPLE_ITEMS } from "../../../src/lib/agentMission/constants";
 import { FIELD_LABEL_AR } from "../../../src/lib/agentMission/fields";
@@ -543,7 +544,7 @@ export function checkOptions(answer: unknown, candidates: ReadonlyArray<CatalogE
     const params = clean(o.params ?? jsonObject(o.params_json));
     if (parent) delete params[parent.param];
     if (cursor) delete params[cursor];
-    const missing = endpoint.inputs.filter((i) => i.required && !filled(params[i.name]) && i.name !== parent?.param && i.name !== cursor);
+    const missing = endpoint.inputs.filter((i) => i.required && (!filled(params[i.name]) || inputMissing(params[i.name])) && i.name !== parent?.param && i.name !== cursor);
     if (missing.length > 0) continue;
     if (validateInputShape(endpoint, params) !== null) continue;
     if (needsMissingSession(endpoint, params)) continue;

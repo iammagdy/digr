@@ -17,6 +17,7 @@ import { FREE_SHORT_BUTTON_AR, FREE_SHORT_LINE_AR } from "@/lib/agentMission/pai
 import { APPROVE_UNKNOWN_AR, approveWithRecovery } from "@/lib/missionApprove";
 import type { CustomerAffordability } from "@/lib/agentMission/customerActions";
 import { ZERO_MATCH_REPLAN_AR } from "@/lib/agentMission/zeroMatch";
+import { TOOL_UNAVAILABLE_AR } from "@/lib/agentMission/toolUnavailable";
 import { countInputValue, displayDigitsAr } from "@/lib/digitsInput";
 import { holdLimitOf } from "@/lib/agentMission/holdLimit";
 import { pointsAr } from "@/lib/pointsFormat";
@@ -434,7 +435,8 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
   const pendingProof = proofPending || v.approvalState === "pending";
   const affordability = !isGuest && !pendingProof ? v.affordability : undefined;
   const offer = affordability?.offer;
-  const zeroMatch = affordability?.zeroMatch === true;   // PR-3: a stored zero-match plan: no price, no hold, no approve; only «start again» and cancel
+  const toolUnavailable = affordability?.toolUnavailable === true;
+  const zeroMatch = affordability?.zeroMatch === true || toolUnavailable;   // PR-3: a plan that must be made again (zero match, or a tool that is no longer available): no price, no hold, no approve; only «start again» and cancel
   const showAffordability = planShown && !approving && !isGuest && (pendingProof || (affordability !== undefined && affordability.mode !== "ready"));
   // A PLAN THAT CANNOT BE APPROVED HAS NO APPROVE BUTTON (live round 11): its hold is above the job cap (the plan says so) or above the customer's balance (the card compares it)
   const hold = v.limit ? holdLimitOf(v.limit.reservePoints, balancePoints) : null;
@@ -550,7 +552,7 @@ export function AgentMissionCardBody({ view: v, isGuest, busy = false, approvalD
           {pendingProof ? (
             <p>نتحقق الآن من اعتماد طلبك بعد انقطاع مؤقت، ولن تُحجز نقاطك مرتين. حدّث الصفحة للاطّلاع على أحدث حالة.</p>
           ) : zeroMatch ? (
-            <><p data-testid="agent-zero-match">{ZERO_MATCH_REPLAN_AR}</p>
+            <><p data-testid={toolUnavailable ? "agent-tool-unavailable" : "agent-zero-match"}>{toolUnavailable ? TOOL_UNAVAILABLE_AR : ZERO_MATCH_REPLAN_AR}</p>
             <button className={BTN_PRIMARY} type="button" disabled={busy || affordabilityBlocked} onClick={() => onAct("retype")} data-testid="agent-replan">أعد إرسال الطلب</button>
             <button className={BTN_PLAIN} type="button" disabled={busy} onClick={() => onAct("cancel")} data-testid="agent-cancel">ألغِ المهمة</button></>
           ) : affordability?.mode === "top_up" ? (

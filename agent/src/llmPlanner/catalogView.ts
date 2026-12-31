@@ -1,6 +1,7 @@
 import type { CatalogEndpoint, TregCatalog } from "../../../src/lib/treg/catalog";
 import { endpointCostUsd, isSellable } from "../../../src/lib/treg/catalog";
-import { PER_CALL_UNITS, PER_RECORD_UNITS, unitCost } from "../../../src/lib/modelPlanner/pricing";
+import { unitCost } from "../../../src/lib/modelPlanner/pricing";
+import { hasUsablePrice, isDocumentedFreeEndpoint } from "../../../src/lib/treg/usablePrice";
 import { blockedEndpointReason, getValidatedAdditions } from "../../../src/lib/treg/blockList";
 import { policyVerdict, type AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { PEOPLE_OF_COMPANY_CAPABILITIES } from "../../../src/lib/agentMission/childSources";
@@ -47,16 +48,7 @@ export function getPollEndpoints(catalog: TregCatalog): Set<string> {
 export const isPollOnlyEndpoint = (e: CatalogEndpoint, catalog: TregCatalog): boolean =>
   getPollEndpoints(catalog).has(e.id) || /-task-get(-|$)/.test(e.id);
 
-const hasSupportedUnit = (e: CatalogEndpoint): boolean => {
-  const u = String(e.cost?.unit ?? "").toLowerCase();
-  return PER_RECORD_UNITS.has(u) || PER_CALL_UNITS.has(u);
-};
-
-export const isDocumentedFreeEndpoint = (e: CatalogEndpoint): boolean =>
-  e.cost?.type === "free" && endpointCostUsd(e) === 0 && hasSupportedUnit(e);
-
-export const hasUsablePrice = (e: CatalogEndpoint, catalog: TregCatalog): boolean =>
-  unitCost(e, catalog) !== null || isDocumentedFreeEndpoint(e);
+export { isDocumentedFreeEndpoint, hasUsablePrice };
 
 export const hasSupportedAsync = (e: CatalogEndpoint, catalog: TregCatalog): boolean => {
   if (!e.async_config) return true;

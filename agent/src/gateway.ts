@@ -1,5 +1,6 @@
 import { corporateDomainOf } from "../../src/lib/agentMission/customerExclusion";
 import { isPlaceholderCompanyUrl } from "../../src/lib/agentMission/companyIdentity";
+import { missingRequiredInputs } from "../../src/lib/treg/requiredInputs";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -42,6 +43,7 @@ import { isCompanyListEntry } from "../../src/lib/agentMission/countEvidence";
  * Keys are sorted, so the order inputs were written in does not matter. Not a secret: inputs never carry a token.
  */
 export const PARAMS_SIG_KEY = "__params_sig";
+const WITHHELD_VALUE = "[withheld]";
 /** DT-20261212-crawl4ai-usage-cost F2: the trace-only flag of a job-only call row (where its booked amount came from). Never part of the inputs' signature; no catalog input has this name. */
 export const COST_BASIS_KEY = "cost_basis";
 export function paramsSignature(params: Record<string, unknown>): string {
@@ -850,6 +852,9 @@ export function createGateway(deps: GatewayDeps) {
     });
   }
 
+  /** A call refused before its inputs are checked keeps the parameter NAMES only: a value typed into one (a password, a cookie) is never written to the log. */
+  const withheld = (params: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.keys(params).map((k) => [k, WITHHELD_VALUE]));
+
   const refuse = async (id: string, endpointId: string, params: Record<string, unknown>, code: RefusalCode, detail: string = ""): Promise<GatewayCallResult> => {
     await logCall({ id, endpoint_id: endpointId, params, status: "refused", refused_reason: `${code}${detail ? `:${detail}` : ""}`.slice(0, 120) });
     // (round 51: the names of the missing inputs are said to the planner, not only logged: the real planner repeated such calls without knowing what was missing)
@@ -1018,11 +1023,11 @@ export function createGateway(deps: GatewayDeps) {
       const endpoint = deps.catalog.byId.get(endpointId);
       const isCatalogPoll = Boolean(endpoint && isCatalogPollEndpoint(endpointId, deps.catalog));
       const blocked = blockedEndpointReason(endpointId, endpoint?.scope ?? null);
-      if (blocked) return reject(id, endpointId, params, blocked === "not_sellable" ? "not_sellable" : "blocked", blocked);
+      if (blocked) return reject(id, endpointId, withheld(params), blocked === "not_sellable" ? "not_sellable" : "blocked", blocked);
       // DT-20261208-crawl4ai-fix (D-0527): the status endpoint of a JOB-ONLY source reads a job by its id; only the gateway calls it, inside that job's own paid call (runTregJob), never on its own
-      if (jobPollIdsOf(deps.catalog).has(endpointId)) return reject(id, endpointId, params, "blocked", "poll_internal");
+      if (jobPollIdsOf(deps.catalog).has(endpointId)) return reject(id, endpointId, withheld(params), "blocked", "poll_internal");
       if (!endpoint || !isSellable(endpointId, deps.catalog) || (!hasUsablePrice(endpoint, deps.catalog) && !isCatalogPoll)) {
-        return reject(id, endpointId, params, "not_sellable");
+        return reject(id, endpointId, withheld(params), "not_sellable");
       }
 
       // Point 3.4: Runtime page-size clamp
@@ -1037,11 +1042,11 @@ export function createGateway(deps: GatewayDeps) {
       const jobNow = (): number => deps.jobClock?.now() ?? Date.now();
       let jobSig: string | null = null;
       let resumeJob: { jobId: string; intentAtMs: number } | null = null;
-      if (jobCfg?.size && jobSizeInvalid(endpoint, params)) return reject(id, endpointId, params, "missing_params", jobCfg.size.param);
+      if (jobCfg?.size && jobSizeInvalid(endpoint, params)) return reject(id, endpointId, { [jobCfg.size.param]: params[jobCfg.size.param] }, "missing_params", jobCfg.size.param);
 
       // 3: data policy
       const verdict = policyVerdict(endpointId, deps.access);
-      if (!verdict.allowed) return reject(id, endpointId, params, verdict.reason === "blocked" ? "blocked" : "sensitive_not_allowed", verdict.category);
+      if (!verdict.allowed) return reject(id, endpointId, withheld(params), verdict.reason === "blocked" ? "blocked" : "sensitive_not_allowed", verdict.category);
 
       // 4: parameters
       const known = new Set([...endpoint.inputs.map((i) => i.name), ...(endpoint.pagination ?? [])]);
@@ -1050,7 +1055,7 @@ export function createGateway(deps: GatewayDeps) {
       const offEnum = declaredEnumViolation(endpointId, params);
       if (offEnum) return reject(id, endpointId, { [offEnum]: params[offEnum] }, "missing_params", offEnum);
       for (const k of Object.keys(params)) if (!known.has(k)) delete params[k];
-      const missing = endpoint.inputs.filter((i) => i.required && (params[i.name] === undefined || params[i.name] === null || params[i.name] === "")).map((i) => i.name);
+      const missing = missingRequiredInputs(endpoint, params);
       // DT-20261218-treg-price-holds (D-0649): the request asks exactly the rows the estimate and the hold priced (billRows.ts `sealBillRows`); a counted list longer than its maximum is refused (TREG bills the whole list)
       if (!funded) {
         // DT-20261219-treg-undercharge-sweep C3: the trace keeps the count only, never the raw list

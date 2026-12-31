@@ -1,5 +1,9 @@
-import { DECLARED_PRICE_CORRECTIONS, loadTregCatalog, PINNED_PRICE_IDS, SYNCED_PRICE_IDS, SYNCED_PRICE_SINCE, type PriceCorrection, type SyncedPriceSince, type TregCatalog } from "../treg/catalog";
-import type { PricedPlan } from "./plan";
+import { DECLARED_PRICE_CORRECTIONS, isSellable, loadTregCatalog, PINNED_PRICE_IDS, SYNCED_PRICE_IDS, SYNCED_PRICE_SINCE, type PriceCorrection, type SyncedPriceSince, type TregCatalog } from "../treg/catalog";
+import type { PricedPlan, PricedStage } from "./plan";
+import { blockedEndpointReason } from "../treg/blockList";
+import { jobPollIdsOf, sealJobSize } from "../treg/asyncJobs";
+import { inputMissing } from "../treg/requiredInputs";
+import { hasUsablePrice } from "../treg/usablePrice";
 
 /**
  * AN UNAPPROVED CARD QUOTED ON A STORED PRICE THAT WAS WRONG (DT-20261119-11 D7). A plan keeps the price it was quoted with; a card built before a catalog price correction and not yet approved would be approved at the old (too low) price. The price of every plan carries
@@ -76,4 +80,51 @@ export function planNeedsRequote(plan: Pick<PricedPlan, "stages" | "price" | "co
   if (under < LEGACY_GLOBAL_PRICE_REV && plan.stages.some((st) => [st.endpoint_id, st.engine?.endpoint_id, ...(st.engine?.alternatives ?? []).map((a) => a.endpoint_id)].some((id) => typeof id === "string" && (PINNED_PRICE_IDS.has(id) || SYNCED_PRICE_IDS.has(id))))) return true;
   const since = priceChangedSince(catalog);
   return planEndpointIds(plan).some((id) => (since.get(id) ?? 0) > under);
+}
+
+/** May the gateway call this tool at all? Its own admission checks, read from the catalog data (agent/src/gateway.ts): no id and no provider is named here. */
+export function toolCanBeCalled(id: string, catalog: TregCatalog = loadTregCatalog()): boolean {
+  const endpoint = catalog.byId.get(id);
+  if (!endpoint || blockedEndpointReason(id, endpoint.scope ?? null) !== null || jobPollIdsOf(catalog).has(id)) return false;
+  return isSellable(id, catalog) && hasUsablePrice(endpoint, catalog);
+}
+
+/**
+ * A stage with a sealed recipe whose stored inputs can never satisfy the tool: a required input is absent or blank in every way the engine calls it. Filled at run time and therefore not counted as missing: a job's size
+ * (the approved count), the field bound from the parent row (any one of the binding's fields) and the other bound fields. The page or cursor input is NOT filled on the first call.
+ */
+function lacksRequiredInput(stage: PricedStage, catalog: TregCatalog): boolean {
+  const engine = stage.engine;
+  if (!engine || engine.funded_recipe_version !== undefined || stage.execution_funding !== undefined) return false;
+  const endpoint = catalog.byId.get(engine.endpoint_id);
+  if (!endpoint) return false;
+  const binding = engine.parent_binding;
+  const bound = new Set((binding?.also ?? []).map((a) => a.param));
+  const oneOf = binding ? [binding.param, ...(binding.fallbacks ?? []).map((f) => f.param)] : [null];
+  const calls = engine.sources?.map((s) => s.params) ?? [engine.params];
+  return calls.some((stored) => {
+    const params = sealJobSize(endpoint, stored, stage.planned_rows);
+    const missing = endpoint.inputs.filter((i) => i.required && !bound.has(i.name) && inputMissing(params[i.name])).map((i) => i.name);
+    return !oneOf.some((p) => missing.every((name) => name === p));
+  });
+}
+
+/**
+ * A CARD THAT CAN NO LONGER RUN (DT-20261230-held-card-guard): the tool of a stage was held or withdrawn from sale after the card was made, its stored step lacks a required input, or a contact step has no
+ * search tool left. Such a card is never approved: refused before any quote, hold or reserve. A held ALTERNATE or one of several contact tools is skipped by the run and keeps the card. An id the catalog does not
+ * know is not judged here (the catalog never drops an id: a retired one is marked, not removed). Read for UNAPPROVED cards only: a running mission is not stopped by this (its held calls are refused by the gateway
+ * and its points released).
+ */
+export function planCannotRun(plan: Pick<PricedPlan, "stages" | "contact_steps">, catalog: TregCatalog = loadTregCatalog()): boolean {
+  const gone = (id: string): boolean => catalog.byId.has(id) && !toolCanBeCalled(id, catalog);
+  if ((plan.stages ?? []).some((stage) => gone(stage.engine?.endpoint_id ?? stage.endpoint_id) || lacksRequiredInput(stage, catalog))) return true;
+  return (plan.contact_steps ?? []).some((step) => {
+    const searches = [...(step.finders ?? []), ...(step.alternates ?? []), ...(step.company_phone ?? [])];
+    return searches.length > 0 && searches.every((f) => gone(f.id));
+  });
+}
+
+/** The «not available» line applies: the card cannot run and its price is not the reason. A withdrawn or repriced card keeps today's price line. */
+export function planToolUnavailable(plan: Pick<PricedPlan, "stages" | "price" | "contact_steps">, catalog: TregCatalog = loadTregCatalog()): boolean {
+  return !planNeedsRequote(plan, catalog) && planCannotRun(plan, catalog);
 }

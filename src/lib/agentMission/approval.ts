@@ -4,6 +4,8 @@ import { effectiveJobPointsCap } from "../jobPointsCap";
 import { approveMission, PLAN_CHANGED_AR, repriceStoredPlan } from "./lifecycle";
 import { isSplitBasket } from "./basketShape";
 import { storedPlanReplanReason, ZERO_MATCH_REPLAN_AR } from "./zeroMatch";
+import { planToolUnavailable } from "./catalogPriceGuard";
+import { TOOL_UNAVAILABLE_AR } from "./toolUnavailable";
 import { llmCapAllowsApproval, SPEND_CAP_REASON_AR } from "./llmCapGate";
 import type { PricedPlan } from "./plan";
 import { TRIAL_DAY_DONE_AR } from "../trialText";
@@ -48,6 +50,8 @@ export async function approveMissionOnce(client: any, input: ApprovalInput): Pro
   if (isSplitBasket(mission.plan.stages)) return bad(409, input.messages?.plan_changed ?? PLAN_CHANGED_AR, "plan_changed");
   // DT-20261212 Bushehr PR-1 (D-0574): a card priced on a sample with nothing on the subject, before the cap reprice and any money call (admin approvals too)
   if (storedPlanReplanReason(mission.plan)) return bad(409, ZERO_MATCH_REPLAN_AR, "plan_changed");
+  // DT-20261230-held-card-guard: a card that can no longer run, before the trial admission and any money call (admin approvals too)
+  if (planToolUnavailable(mission.plan)) return bad(409, TOOL_UNAVAILABLE_AR, "plan_changed");
 
   if (mission.plan.hold_cap_preview || repriceStoredPlan(mission.plan).reservePoints > effectiveJobPointsCap()) {
     return bad(409, input.messages?.quote_failed ?? "المهمة أكبر من الحد المسموح للحجز الواحد.", "quote_failed");

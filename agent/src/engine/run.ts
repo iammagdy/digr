@@ -304,7 +304,7 @@ async function collectParentChildren(
       return true;
     });
     if (usable.length === 0) break;
-    let r: { reason: StopReason; aborted: string | null; definitiveEmpty?: boolean } = { reason: "no_new_items", aborted: null };
+    let r: { reason: StopReason; aborted: string | null; definitiveEmpty?: boolean; toolRefused?: true } = { reason: "no_new_items", aborted: null };
     const baseline = items.acceptedRows(stage.key).filter((x) => String(x.parent_id) === parentId).length;
     let primary: { params: Record<string, unknown> } | null = null;
     for (const u of usable) {
@@ -325,7 +325,7 @@ async function collectParentChildren(
     const shortOfSupply = (): boolean => (Number.isFinite(parentCap) ? childrenOf() < parentCap : childrenOf() === baseline);
     const isCatalogPaging = spec.catalog_paging === true && missionPageOf(spec.endpoint_id) !== undefined;
     const MAX_EMPTY_PRIMARY_ALTERNATIVES = 1;
-    if (deps.redesignStages?.has(stage.key) && !isReplies && shortOfSupply() && RETRY_ON.has(r.reason)) {
+    if (deps.redesignStages?.has(stage.key) && !isReplies && shortOfSupply() && (RETRY_ON.has(r.reason) || r.toolRefused)) {
       const primaryEmpty200 = isPeopleStage(stage) && childrenOf() === baseline && r.definitiveEmpty === true;
       if (primary && childrenOf() === baseline && !isCatalogPaging && !primaryEmpty200) {
         r = await runStream(deps, stage, spec, `p:${parentId}:retry`, primary.params, parentId, parentCap);
@@ -333,7 +333,9 @@ async function collectParentChildren(
       const altCap = isPeopleStage(stage) && childrenOf() === baseline
         ? Math.min(spec.alternatives?.length ?? 0, MAX_EMPTY_PRIMARY_ALTERNATIVES)
         : (spec.alternatives?.length ?? 0);
-      for (let i = 0; !r.aborted && i < altCap && shortOfSupply() && RETRY_ON.has(r.reason); i += 1) {
+      // a refused alternative is skipped and does not use up the cap; what the last callable tool ended with stays
+      let refusedAlts = 0;
+      for (let i = 0; !r.aborted && i < Math.min(spec.alternatives?.length ?? 0, altCap + refusedAlts) && shortOfSupply() && (RETRY_ON.has(r.reason) || r.toolRefused); i += 1) {
         const alt = spec.alternatives![i];
         if (isCatalogPaging && alt.endpoint_id === spec.endpoint_id) continue;
         if (isFillTotal) break;
@@ -341,7 +343,8 @@ async function collectParentChildren(
         if (!alt.parent_binding || value === null) continue;
         const { alternatives: _a, sources: _s, id_field: _i, window: _w, ...rest } = spec;
         const altSpec: EngineSpec = { ...rest, endpoint_id: alt.endpoint_id, params: { ...alt.params, [alt.parent_binding.param]: value }, cursor_param: alt.cursor_param, map_code: alt.map_code, map_file_id: alt.map_file_id, parent_binding: alt.parent_binding, ...(alt.id_field !== undefined ? { id_field: alt.id_field } : {}) };
-        r = await runStream(deps, stage, altSpec, `p:${parentId}:alt${i}`, altSpec.params, parentId, parentCap);
+        const next = await runStream(deps, stage, altSpec, `p:${parentId}:alt${i}`, altSpec.params, parentId, parentCap);
+        if (next.toolRefused) refusedAlts += 1; else r = next;
       }
     }
     if (r.aborted) return { stop: r.reason, aborted: r.aborted, failed: false };
@@ -703,7 +706,7 @@ const capFamilyOf = (endpointId: string): string => (isDirectWebSource(endpointI
  * (a tool with date inputs is asked for the days up to the oldest day read so far) and by the stored ids (the item store drops an id it already holds). A cursor never crosses providers; near-duplicates the id check cannot catch are kept. Everything stays inside the
  * budget: when the reserve refuses before the count is reached the stage ends with `need_new_plan` and says so, never with a silently lower count.
  */
-async function continueAcrossTools(deps: EngineDeps, stage: Stage, spec: EngineSpec, first: { reason: StopReason; aborted: string | null }): Promise<{ reason: StopReason; aborted: string | null }> {
+async function continueAcrossTools(deps: EngineDeps, stage: Stage, spec: EngineSpec, first: { reason: StopReason; aborted: string | null; toolRefused?: true }): Promise<{ reason: StopReason; aborted: string | null }> {
   const { items } = deps;
   const now = (deps.now ?? Date.now)();
   const period = periodOf(stage, now);
@@ -712,7 +715,7 @@ async function continueAcrossTools(deps: EngineDeps, stage: Stage, spec: EngineS
   for (let i = 0; i < (spec.alternatives ?? []).length; i += 1) {
     if (r.aborted) return r;
     if (items.counts(stage.key).accepted >= stage.planned_rows) return { reason: "target_reached", aborted: null };
-    if (!CONTINUE_ON.has(r.reason) && r.reason !== "daily_cap") break;
+    if (!CONTINUE_ON.has(r.reason) && !r.toolRefused && r.reason !== "daily_cap") break;
     const alt = spec.alternatives![i];
     if (getValidatedAdditions().byId.has(alt.endpoint_id)) continue;
     const family = capFamilyOf(alt.endpoint_id); if (capped.has(family)) continue;
@@ -720,7 +723,10 @@ async function continueAcrossTools(deps: EngineDeps, stage: Stage, spec: EngineS
     const params = alt.window && oldest.length > 0 ? windowParams(alt.window, alt.params, period ? dayOf(period.sinceMs) : EARLIEST_DAY, dayOf(Math.min(...oldest)), boundsOf(period)) : withCairoPeriod(stage, alt.window, alt.params);
     const { alternatives: _a, sources: _s, id_field: _i, window: _w, ...rest } = spec;
     const altSpec: EngineSpec = { ...rest, endpoint_id: alt.endpoint_id, params, cursor_param: alt.cursor_param, map_code: alt.map_code, map_file_id: alt.map_file_id, ...(alt.id_field !== undefined ? { id_field: alt.id_field } : {}), ...(alt.window ? { window: alt.window } : {}) };
-    r = await runStream(deps, stage, altSpec, `alt:${i}`, params, null, Number.POSITIVE_INFINITY, boundaryFieldOf(stage, now));
+    const next = await runStream(deps, stage, altSpec, `alt:${i}`, params, null, Number.POSITIVE_INFINITY, boundaryFieldOf(stage, now));
+    // a refused alternative is skipped; what the last callable tool ended with stays
+    if (next.toolRefused) continue;
+    r = next;
     if (r.reason === "daily_cap") capped.add(family);
   }
   if (r.aborted) return r;
@@ -799,7 +805,7 @@ function oldestMomentOf(rows: ReadonlyArray<Record<string, unknown>>, field: str
 }
 
 /** One stream of pages (a whole source, or one parent's children): resumes from the log, stops on a recorded reason. */
-async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, streamKey: string, params: Record<string, unknown>, parentId: string | null, perParentCap: number, periodField: string | null = null, source: (SourceShare & { names: string[]; listing?: boolean }) | null = null, counterStop: number | null = null, opts: { singlePage?: boolean; targetRows?: number } = {}): Promise<{ reason: StopReason; aborted: string | null; definitiveEmpty?: boolean }> {
+async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, streamKey: string, params: Record<string, unknown>, parentId: string | null, perParentCap: number, periodField: string | null = null, source: (SourceShare & { names: string[]; listing?: boolean }) | null = null, counterStop: number | null = null, opts: { singlePage?: boolean; targetRows?: number } = {}): Promise<{ reason: StopReason; aborted: string | null; definitiveEmpty?: boolean; toolRefused?: true }> {
   const { items, store, gateway } = deps;
   const addition = getValidatedAdditions().byId.get(spec.endpoint_id)?.contract;
   const fundedCall = addition?.role === "delivery" && parentId === null && streamKey === "root"
@@ -856,7 +862,8 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
     }
     const result = fundedCall ? await fundedCall({ endpoint_id: spec.endpoint_id, params: callParams }) : deps.sources ? await deps.sources.call({ stageKey: stage.key, endpoint_id: spec.endpoint_id, params: callParams }) : await gateway.tregCall({ endpoint_id: spec.endpoint_id, params: callParams });
     if (!result.ok) {
-      if ("refused" in result) return { reason: refusalStop(result.refused), aborted: null };
+      // the TOOL itself is refused (held or no longer sold), not the budget: another tool of the recipe may still read
+      if ("refused" in result) return { reason: refusalStop(result.refused), aborted: null, ...(result.refused === "blocked" || result.refused === "not_sellable" ? { toolRefused: true as const } : {}) };
       // O-GH-LIST F1.2: a paid job that did not deliver is final (a repeat would be refused before send); a timed-out job that can be resumed is read again by the same call, never counted as a failure
       if ("final" in result && result.final === true) return { reason: "failed", aborted: null };
       if ("resumable" in result && result.resumable === true && resumes < JOB_MAX_RESUMES) { resumes += 1; continue; }
