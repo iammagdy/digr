@@ -9,6 +9,7 @@ import { TOOL_CARDS } from "../../src/lib/agentMission/foundation/toolCards";
 import { B2B_CARDS } from "../../src/lib/agentMission/stage3/b2bCards";
 import { callMoneyCapUsd } from "../../src/lib/server/callBudget";
 import { unitPricePointsFromCost } from "../../src/lib/recordPricing";
+import { blockedEndpointReason } from "../../src/lib/treg/blockList";
 import { loadTregPriceBaseline, PINNED_PRICE_IDS, type TregCatalog } from "../../src/lib/treg/catalog";
 import { buildPriceSync, type CostDriftRow, type PriceObservation, type PriceSyncRow } from "../../src/lib/treg/priceSync";
 import { validatePriceSyncFile, type PriceSyncFile } from "../../src/lib/treg/priceSyncFile";
@@ -116,6 +117,15 @@ export function driftSection(drift: readonly CostDriftRow[]): string[] {
     "", "### Incomplete: a compared field is not stated on one side (not counted as unchanged)", "",
     ...list("incomplete", (row) => `- ${row.id}${pinned(row)}: not stated: ${row.unobserved.join(", ")}.`),
   ];
+}
+
+/** A tool our policy blocks is never called, so nothing is held for it: its hold_above_estimate is noise. Other reasons stay. */
+export function withoutBlockedHold(drift: readonly CostDriftRow[], catalog: TregCatalog): CostDriftRow[] {
+  return drift.map((row) => {
+    if (!row.reasons.includes("hold_above_estimate") || !blockedEndpointReason(row.id, catalog.byId.get(row.id)?.scope ?? null)) return row;
+    const reasons = row.reasons.filter((r) => r !== "hold_above_estimate");
+    return { ...row, reasons, verdict: reasons.length ? "drift" : row.unobserved.length ? "incomplete" : "proven_unchanged" };
+  });
 }
 
 /** DT-20261219-batch3-p2-cleanup (rev-8 G2 P2-4): a withdrawn (retired) id is not sold, so a drift row for it is noise. Rows of the other ids are returned untouched. */
@@ -264,7 +274,7 @@ export async function main(argv: string[], fetchOverride?: Fetcher, declared: De
     process.stderr.write(`Update priceRev.ts to revision ${proposal.file.revision}, SHA-256 ${hash(bytes)}\n`);
   }
   // DT-20261219-batch3-p2-cleanup: withdrawn ids are noise in the drift lists; the dearer-rate list reads the same compared rows
-  const drift = withoutWithdrawn(proposal.drift, current);
+  const drift = withoutBlockedHold(withoutWithdrawn(proposal.drift, current), baseline);
   const dearer = dearerRateRows(drift, observations, current);
   const coverage = coverageOf(observations, baseline.byId);
   const rendered = report(date, proposal.rows, healthy, baseline, drift, dearer, coverage);

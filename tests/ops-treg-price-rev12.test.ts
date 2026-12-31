@@ -15,6 +15,7 @@ import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
 import { validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { cappedCallOf } from "../src/lib/treg/requestCap";
 import { undoRetired41 } from "./helpers/retired41";
+import { R19_A, R19_RETIRED, undoRev19 } from "./helpers/rev19";
 
 /**
  * OPS-TREG-price-rev12 (Tier A, revision 12; D-0719/D-0722/D-0723; D-0648 provider price update). Source of every TREG number below: ProvAn run_20261221_1300 treg_diff_summary.json (TREG's public docs, seen 2026-12-21)
@@ -45,8 +46,9 @@ const RISES: ReadonlyArray<Row> = [
 // hold-only ids: the price is kept, `hold_usd` is added. [id, usd, hold, TREG minimum ceiling, TREG worst]
 const HOLDS: ReadonlyArray<Row> = [
   ["anyapi.tiktok.video_transcript_full", 0.0176, 0.095, 0.095, 0.0995],
-  ["dataforseo.x.dataforseo-labs-google-keywords-for-app-live", 0.0132, 0.132, 0.024, 0.132],
 ];
+// DT-20261230-TREG-DRIFT CHANGED (revision 19): keywords-for-app left revision 12 (revision 19 prices it per record, with no hold).
+const LEFT_AT_19 = "dataforseo.x.dataforseo-labs-google-keywords-for-app-live";
 const SPYFU = ["spyfu.google.domain.competitors", "spyfu.google.domain.ppc_competitors"] as const;
 // OPS-TREG-price-rev13 CHANGED (A1, D-0781): revision 13 adds 7 Findymail entries (sinceRev 13); two of them (domain, reverse-email) were main's revision-10 cap-only entries. They are not revision-12 ids: they are left out of the "rest" digest below, which is the revision-12 file's rest of 827 entries (it was 829 with those two).
 const R13_FINDYMAIL = ["findymail.search.business-profile", "findymail.search.company", "findymail.search.domain", "findymail.search.name", "findymail.search.phone", "findymail.search.reverse-email", "findymail.technologies"];
@@ -98,17 +100,17 @@ describe("OPS-TREG-price-rev12: the data", () => {
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the entry count 851 -> 855 (4 new entries: Akta cap-only, 3 leadsforge; the DFS serp organic entry was edited in place).
     // OPS-TREG-price-rev13 CHANGED (A1, D-0781): the pins moved 12 -> 13 and the entry count 846 -> 851 (5 new Findymail entries; 2 more were edited in place).
     // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 and the count 855 -> 870 (15 new entries) (the exact 29 revision-17 ids are pinned in tests/ops-treg-price-rev17.test.ts R17-T1).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([18, 18]); // DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
-    expect(SYNC.entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(935 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */);
-    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)) || (e.sinceRev === 15 && R15_IDS.includes(e.id)) || (e.sinceRev === 16 && R16_IDS.includes(e.id)) || (e.sinceRev === 17 && R17_IDS.includes(e.id)) || (e.sinceRev === 18 && R18_IDS.includes(e.id)), e.id).toBe(true);
+    expect(SYNC.entries).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)) || (e.sinceRev === 15 && R15_IDS.includes(e.id)) || (e.sinceRev === 16 && R16_IDS.includes(e.id)) || (e.sinceRev === 17 && R17_IDS.includes(e.id)) || (e.sinceRev === 18 && R18_IDS.includes(e.id)) || (e.sinceRev === 19 && (R19_A.includes(e.id) || R19_RETIRED.includes(e.id))), e.id).toBe(true); // DT-20261230-TREG-DRIFT CHANGED: revision 19 stamps the 20 A ids and the 51 retired ids
   });
-  it("exactly 17 entries carry sinceRev 12: 13 price rises, 2 holds, 2 SpyFu row maxima", () => {
+  it("exactly 16 entries carry sinceRev 12: 13 price rises, 1 hold, 2 SpyFu row maxima", () => {
     const r12 = SYNC.entries.filter((e) => e.sinceRev === 12).map((e) => e.id);
     expect(r12).toEqual(CHANGED);
-    expect(r12).toHaveLength(17);
+    expect(r12).toHaveLength(16);
   });
   it("every other entry is main's, byte for byte: a pinned digest of the entries outside the 17, the 7 revision-13 Findymail ids, the 5 revision-14 ids, the 22 revision-15 DFS ids and the 4 revision-16 ids (T3)", () => {
     // OPS-TREG-price-rev16 CHANGED (D-0810): the 4 revision-16 ids are left out too (804 -> 800 entries; they are the only entries that moved); the digest is main's over the same 800 entries (computed on main's file and on this file with the same id sets: equal; proven again in tests/ops-treg-price-rev16.test.ts T11).
@@ -117,7 +119,8 @@ describe("OPS-TREG-price-rev12: the data", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the revision-17 ids are left out too (800 -> 793 entries); the digest is main's over the same 793 entries.
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): the revision-18 ids are left out too; the count and the digest stay as they were.
     // DT-20261229-RETIRED-41: measured on the entries with the withdrawal undone; the old pin must come back unchanged
-    const rest = undoRetired41(SYNC.entries).filter((e) => !CHANGED.includes(e.id) && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id) && !R15_IDS.includes(e.id) && !R16_IDS.includes(e.id) && e.sinceRev !== 17 && e.sinceRev !== 18);
+    // DT-20261230-TREG-DRIFT (revision 19): measured with revision 19 undone first; the old pin must come back unchanged
+    const rest = undoRetired41(undoRev19(SYNC.entries)).filter((e) => !CHANGED.includes(e.id) && e.id !== LEFT_AT_19 /* with revision 19 undone it is a revision-12 entry again, as it was when this digest was pinned */ && !R13_FINDYMAIL.includes(e.id) && !R14_IDS.includes(e.id) && !R15_IDS.includes(e.id) && !R16_IDS.includes(e.id) && e.sinceRev !== 17 && e.sinceRev !== 18);
     expect(rest).toHaveLength(793);
     expect(createHash("sha256").update(JSON.stringify(rest)).digest("hex")).toBe("07825ea8fb74c3166d31a8fc7ec0027a24cd66481c8a6cbd8742f0db301a2749");
   });
@@ -183,10 +186,11 @@ describe("T5 the two hold-only ids: the price is kept, the hold covers TREG's wo
     expect(unitPricePointsFromCost(0.0176) * usdPerPoint).toBeGreaterThanOrEqual(0.0995);
     expect(callCharge("anyapi.tiktok.video_transcript_full")).toBeGreaterThanOrEqual(0.176); // the real pricing path adds to it, never less
   });
-  it("keywords-for-app-live: the header carries the whole 1000-keyword worst case (0.132); the customer charge equals it at markup 10 (zero margin at limit 1000, never below)", () => {
-    expect(header("dataforseo.x.dataforseo-labs-google-keywords-for-app-live")).toBe(0.132);
+  it("keywords-for-app-live: with no limit the header carries the default 100 rows (0.0288), and the customer charge is never below it", () => {
+    // DT-20261230-TREG-DRIFT CHANGED (revision 19): 0.132 -> 0.0288
+    expect(header("dataforseo.x.dataforseo-labs-google-keywords-for-app-live")).toBe(0.0288);
     expect(unitPricePointsFromCost(0.0132) * usdPerPoint).toBeCloseTo(0.132, 9); // the pure markup of the price: 10 x; D-0701: CTO re-reads the live markup before merge
-    expect(callCharge("dataforseo.x.dataforseo-labs-google-keywords-for-app-live")).toBeGreaterThanOrEqual(0.132);
+    expect(callCharge("dataforseo.x.dataforseo-labs-google-keywords-for-app-live")).toBeGreaterThanOrEqual(0.0288);
   });
   it("a planning call may hold at most half of what is left: on a small budget the 0.095 hold is refused (availability only, nothing is spent)", () => {
     expect(callMoney(0.1, 0.0176, 1, { maxShare: 0.5, holdUsd: 0.095 })).toBeNull();
@@ -194,7 +198,7 @@ describe("T5 the two hold-only ids: the price is kept, the hold covers TREG's wo
   });
   it("R7 (residual, HoCR P2-7): the STAGE path (requestCap.ts) does not carry hold_usd, so its header stays 1.2 x usd; those two ids are still refused for free there, never under-charged", () => {
     expect(cappedCallOf("anyapi.tiktok.video_transcript_full", {})?.capUsd).toBe(0.02112);
-    expect(cappedCallOf("dataforseo.x.dataforseo-labs-google-keywords-for-app-live", {})?.capUsd).toBe(0.01584);
+    expect(cappedCallOf("dataforseo.x.dataforseo-labs-google-keywords-for-app-live", {})?.capUsd).toBe(0.0288); // DT-20261230-TREG-DRIFT CHANGED (revision 19): 0.01584 -> 0.0288
   });
 });
 
@@ -218,13 +222,15 @@ describe("T6 SpyFu: the row maximum 1000 -> 550 only; estimate and header only g
 });
 
 describe("T7 counter-cases: what TREG's diff touched but this PR must leave alone", () => {
-  it("the DataForSEO trio keeps unit call, price and cap 1.2; no hold except the keywords one (a per-result model needs a validator change: out of scope)", () => {
-    for (const [id, usd] of [["dataforseo.x.backlinks-bulk-pages-summary-live", 0.024072], ["dataforseo.x.business-data-trustpilot-reviews-task-post", 0.0015]] as const) {
-      expect(ep(id).cost).toMatchObject({ unit: "call", usd, bill: { request_cap_x: 1.2 } });
+  it("the DataForSEO trio is priced per result since revision 19, with cap 1.2 and no hold", () => {
+    // DT-20261230-TREG-DRIFT CHANGED (revision 19): call 0.024072 -> record 0.000036 (+ call fee 0.024); call 0.0015 -> review 0.0000375
+    for (const [id, unit, usd] of [["dataforseo.x.backlinks-bulk-pages-summary-live", "record", 0.000036], ["dataforseo.x.business-data-trustpilot-reviews-task-post", "review", 0.0000375]] as const) {
+      expect(ep(id).cost).toMatchObject({ unit, usd, bill: { request_cap_x: 1.2 } });
       expect(holdUsdOf(ep(id))).toBe(0);
-      expect(entryOf(id).sinceRev).toBeUndefined();
+      expect(entryOf(id).sinceRev).toBe(19);
     }
-    expect(ep("dataforseo.x.dataforseo-labs-google-keywords-for-app-live").cost?.unit).toBe("call");
+    expect(ep("dataforseo.x.backlinks-bulk-pages-summary-live").cost?.bill?.call_fee_usd).toBe(0.024);
+    expect(ep("dataforseo.x.dataforseo-labs-google-keywords-for-app-live").cost?.unit).toBe("record");
   });
   it("backlinks and trustpilot: the worst real charge a request can reach stays below what the customer pays", () => {
     expect(header("dataforseo.x.backlinks-bulk-pages-summary-live")).toBeLessThan(callCharge("dataforseo.x.backlinks-bulk-pages-summary-live"));
@@ -265,6 +271,6 @@ describe("T4 cards: an unapproved card priced before revision 12 on a changed id
     expect(planNeedsRequote(plan(id, 12), catalog)).toBe(false);
   });
   it("a card that reads only untouched ids (a DFS id without a hold, a routed id, the apify id) is not re-quoted", () => {
-    for (const id of ["dataforseo.x.backlinks-bulk-pages-summary-live", "treg.x.search.posts", "apify.linkedin.search.jobs", "anyapi.facebook.page_contact"]) expect(planNeedsRequote(plan(id, 11), catalog), id).toBe(false);
+    for (const id of ["treg.x.search.posts", "apify.linkedin.search.jobs", "anyapi.facebook.page_contact"]) expect(planNeedsRequote(plan(id, 11), catalog), id).toBe(false);
   });
 });

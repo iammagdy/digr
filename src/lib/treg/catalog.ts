@@ -186,6 +186,8 @@ export interface TregCatalog {
   /** The ids of the write actions (create, edit, delete, post, reply, send…): never sellable. */
   writeIds: ReadonlySet<string>;
   withdrawnIds?: ReadonlySet<string>;
+  /** Withdrawn tools TREG itself marks retired: its router no longer reaches them. */
+  retiredIds?: ReadonlySet<string>;
 }
 
 export function normalizePaginationContract(p: any): EndpointPaginationContract | undefined {

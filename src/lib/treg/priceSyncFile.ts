@@ -12,6 +12,8 @@ export interface PriceSyncEntry {
   /** `quote_floor` (DT-20261219-treg-undercharge-sweep C7): a quote never prices a row of this id below its declared per-record rate (catalog.ts `QUOTE_FLOOR_IDS`). */
   now?: { unit: string; usd: number; hold_usd?: number; bill?: CatalogBill; quote_floor?: true };
   withdrawn?: true;
+  /** TREG itself retired the tool (not only withdrawn by us): a routed estimate no longer counts it. */
+  retired?: true;
   since: string;
   /** DT-20261218-treg-price-holds (Gate 1 P1-1): the catalog price revision this entry's change took effect in; an unapproved card priced under an older revision that reads this endpoint is re-quoted (catalogPriceGuard.ts). */
   sinceRev?: number;
@@ -66,8 +68,9 @@ export function validatePriceSyncFile(data: unknown, baseline: TregCatalog, pinn
     if (!entry.was || was.unit !== entry.was.unit || was.usd !== entry.was.usd) return invalid(`baseline differs for ${entry.id}`);
     if (typeof entry.since !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.since)) return invalid(`invalid date for ${entry.id}`);
     if (entry.withdrawn !== undefined && entry.withdrawn !== true) return invalid(`invalid withdrawal for ${entry.id}`);
-    if (entry.now === undefined && entry.withdrawn === true) continue;
+    if (entry.retired !== undefined && !(entry.retired === true && entry.withdrawn === true)) return invalid(`invalid retirement for ${entry.id}`);
     if (entry.sinceRev !== undefined && !(Number.isSafeInteger(entry.sinceRev) && entry.sinceRev >= 1 && entry.sinceRev <= file.revision)) return invalid(`invalid revision for ${entry.id}`);
+    if (entry.now === undefined && entry.withdrawn === true) continue;
     // DT-20261219-treg-undercharge-sweep C5: a baseline with no unit or no price (priced 0 today) may get a positive price
     if (!entry.now || !priceNanos(entry.now.usd)) return invalid(`invalid rate for ${entry.id}`);
     if (entry.now.unit !== was.unit && !unitChangeFits(was, entry.now)) return invalid(`invalid rate for ${entry.id}`);
@@ -85,13 +88,16 @@ export function validatePriceSyncFile(data: unknown, baseline: TregCatalog, pinn
 export function applyPriceSync(catalog: TregCatalog, data: unknown, pinned: ReadonlySet<string>): PriceSyncFile {
   const file = validatePriceSyncFile(data, catalog, pinned);
   const withdrawnIds = new Set<string>();
+  const retiredIds = new Set<string>();
   for (const entry of file.entries) {
     const endpoint = catalog.byId.get(entry.id)!;
     if (entry.now && endpoint.cost) {
       endpoint.cost = { ...endpoint.cost, unit: entry.now.unit, usd: entry.now.usd, ...(entry.now.hold_usd !== undefined ? { hold_usd: entry.now.hold_usd } : {}), ...(entry.now.bill !== undefined ? { bill: entry.now.bill } : {}) };
     }
     if (entry.withdrawn) withdrawnIds.add(entry.id);
+    if (entry.retired) retiredIds.add(entry.id);
   }
   catalog.withdrawnIds = withdrawnIds;
+  catalog.retiredIds = retiredIds;
   return file;
 }

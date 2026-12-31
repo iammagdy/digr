@@ -65,7 +65,7 @@ export function priceChangedSince(catalog: TregCatalog = loadTregCatalog(), corr
       const corrected = (e.siblings ?? []).filter((id) => wasUsd.has(id));
       if (corrected.length === 0) continue;
       // the routed price is the dearest of its own and its siblings' (pricing.ts unitCost): re-quote only when that number moved
-      const worst = (before: boolean) => Math.max(usdOf(e.id, before), ...(e.siblings ?? []).map((id) => usdOf(id, before)));
+      const worst = (before: boolean) => Math.max(usdOf(e.id, before), ...(e.siblings ?? []).filter((id) => before || !catalog.retiredIds?.has(id)).map((id) => usdOf(id, before)));
       if (worst(true) === worst(false)) continue;
       since.set(e.id, Math.max(since.get(e.id) ?? 0, ...corrected.map((id) => since.get(id) ?? 0)));
     }

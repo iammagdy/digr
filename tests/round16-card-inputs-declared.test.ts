@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DECLARED_EXTRA_INPUTS, loadTregCatalog } from "../src/lib/treg/catalog";
 import { TOOL_CARDS, type ToolCard } from "../src/lib/agentMission/foundation/toolCards";
+import priceSync from "../data/treg/price_sync.json";
 
 /**
  * ROUND 16, PART 5: A STATIC CONTRACT BETWEEN THE TOOL CARDS AND THE CATALOG. The gateway drops every input the catalog does not declare (agent/src/gateway.ts: `known` = the endpoint's inputs and its paging inputs), so a card that writes an input the catalog does not declare is
@@ -8,6 +9,9 @@ import { TOOL_CARDS, type ToolCard } from "../src/lib/agentMission/foundation/to
  * pinned catalog snapshot or in DECLARED_EXTRA_INPUTS (the code declaration of an input the snapshot does not list). gateway.ts is not touched.
  */
 const catalog = loadTregCatalog();
+
+/** Price revision 19: no tool card calls these two; the price rule itself writes `limit` on the wire (bill rows `send`), so the gateway must know it. */
+const SENT_BY_PRICE_RULE = ["leadmagic.x.google-ads-search", "leadmagic.x.meta-ads-search"];
 
 export function inputsSentBy(card: ToolCard): string[] {
   const i = card.inputs;
@@ -35,6 +39,12 @@ describe("every input a tool card sends is declared in the catalog (snapshot or 
   it("a code-declared input exists only where a card sends it (no dead declaration)", () => {
     for (const [endpointId, inputs] of Object.entries(DECLARED_EXTRA_INPUTS)) {
       const cards = TOOL_CARDS.filter((c) => c.endpointId === endpointId);
+      if (SENT_BY_PRICE_RULE.includes(endpointId)) {
+        const entry = (priceSync as any).entries.find((e: any) => e.id === endpointId);
+        expect(entry?.now.bill?.rows, endpointId).toMatchObject({ path: "limit", send: true });
+        expect(inputs.map((x) => x.name), endpointId).toEqual(["limit"]);
+        continue;
+      }
       expect(cards.length, endpointId).toBeGreaterThan(0);
       for (const input of inputs) expect(cards.some((c) => inputsSentBy(c).includes(input.name)), `${endpointId}.${input.name}`).toBe(true);
     }
