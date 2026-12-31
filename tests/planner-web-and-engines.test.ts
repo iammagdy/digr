@@ -788,11 +788,11 @@ describe("the planner proves our own web search as the last fallback of a news s
     const alts = r.plan.stages[0]!.engine!.alternatives ?? [];
     expect(alts.length).toBeGreaterThanOrEqual(3);
 
-    // First alternative is primary's more: cursor_param is count
+    // First alternative is primary's more: the named input is a page size, never the next-page key (DT-20261231)
     expect(alts[0]).toMatchObject({
       endpoint_id: "octen.web.search.news",
       params: { query: "سدايا" },
-      cursor_param: "count",
+      cursor_param: null,
       map_file_id: "page",
     });
     expect(typeof alts[0]!.map_code).toBe("string");
