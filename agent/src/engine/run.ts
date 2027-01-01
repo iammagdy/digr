@@ -173,7 +173,8 @@ async function readCountedPages(deps: EngineDeps, stops: Record<string, StopReas
   for (const stage of plan.stages) {
     // a stage other stages read from stays as it was: a parent added now would have no children
     if (!CONTINUE_ON.has(stops[stage.key]) || plan.stages.some((s) => s.parent_key === stage.key)) continue;
-    const waiting = [...(deps.countedStreams?.values() ?? [])].filter((w) => w.stageKey === stage.key);
+    // a parent's first read and its retry ask the same pages: when the retry brought rows, only the retry is read on
+    const waiting = [...(deps.countedStreams ?? [])].filter(([key, w]) => w.stageKey === stage.key && (items.streamState(stage.key, `${key.slice(stage.key.length + 1)}:retry`)?.rows ?? 0) === 0).map(([, w]) => w);
     if (waiting.length === 0) continue;
     for (const w of waiting) {
       if (items.counts(stage.key).accepted >= stage.planned_rows) break;

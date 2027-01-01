@@ -15,6 +15,8 @@ import { approveMission, repriceStoredPlan } from "../src/lib/agentMission/lifec
 import { withContractColumns } from "../src/lib/agentMission/taskContracts";
 import { loadTregCatalog, CATALOG_PRICE_REV, type CatalogEndpoint } from "../src/lib/treg/catalog";
 import { pageRowsFor, pageSizeInputOf, reachesNextPage } from "../src/lib/treg/fitPage";
+import { billRowsOf } from "../src/lib/treg/billRows";
+import { LIMIT_PARAM_NAMES } from "../src/lib/treg/limitParamNames";
 import { fakeMoneyClient } from "./helpers/agentMoney";
 import { fakeRecorder, NOT_ADMIN, tregResult, USER_ID } from "./helpers/agentHarness";
 
@@ -55,7 +57,7 @@ import { computedNext, computedPagePays, isComputedPosition, jobStillPays, stage
 // DT-20270101-engine-offset: the engine counts the next page itself when the answer names none, in a last round after every stage, parent, source and fallback. It may only ADD rows to what the job delivers.
 const T = "leadmagic.x.jobs-finder", H = "hunter.companies.emails", NEWS = "crawl4ai.google.serp.news";
 type Answer = { rows: number; good?: (i: number) => boolean; tag?: string; next?: string; more?: boolean; raw?: (i: number) => any } | { fail: number } | { refuse: string };
-type SimOptions = { answer: (p: any, e: string, callOfTool: number) => Answer; mult?: number; judged?: boolean; noSpend?: boolean; store?: any; startUsd?: number; abortAfter?: number; deps?: any };
+type SimOptions = { answer: (p: any, e: string, callOfTool: number) => Answer; mult?: number; judged?: boolean; noSpend?: boolean; store?: any; startUsd?: number; abortAfter?: number; callBase?: number; deps?: any };
 /** The real engine and item store on a fake provider. Every call costs the catalog estimate times `mult`; the job's own budget refuses a call above it, as the gateway does. */
 async function sim(plan: any, o: SimOptions) {
   const store = o.store ?? createMemoryStore(); const items = await ItemStore.open(store, "msn_h");
@@ -66,7 +68,7 @@ async function sim(plan: any, o: SimOptions) {
     sent.push({ e: x.endpoint_id, p: x.params }); const a = o.answer(x.params, x.endpoint_id, per[x.endpoint_id] = (per[x.endpoint_id] ?? 0) + 1);
     if ("refuse" in a) return { ok: false, refused: a.refuse, call_id: "", message: "" };
     if ("fail" in a) return { ok: false, http_status: a.fail, call_id: "", message: "" };
-    usd += cost; const id = `call_${String(sent.length + (o.store ? 9000 : 0)).padStart(4, "0")}`;
+    usd += cost; const id = `call_${String(sent.length + (o.store ? 9000 : 0) + (o.callBase ?? 0)).padStart(4, "0")}`;
     const rows = Array.from({ length: a.rows }, (_, i) => a.raw ? a.raw(i) : { id: `${a.tag}-${i}`, name: `${a.tag} ${i} ${(a.good ?? (() => true))(i) ? "G" : "B"}`, ok: o.judged ? true : (a.good ?? (() => true))(i) });
     await store.putFile("msn_h", RAW_PATH(id), JSON.stringify({ items: rows }), "application/json");
     return { ok: true, call_id: id, http_status: 200, rows_in_page: rows.length, has_more: a.more ?? null, next_cursor: a.next ?? null, shape: null, first_rows: [], warnings: [], saved: "" };
@@ -181,6 +183,33 @@ describe("the last round adds rows", () => {
     const card = family(T, 1, 100); const answer = source();
     const a = await sim(card, { answer, abortAfter: 4 }); const b = await sim(card, { answer, store: a.store, startUsd: a.usd });
     expect(positions([...a.sent, ...b.sent], T).filter((p) => p === "2")).toHaveLength(1); expect(b.rows.c).toBe(50);
+  });
+  it("a first call that fails twice on a tool that names no next page: stopped at any call and resumed, no later page is bought twice", async () => {
+    const source = () => { let failed = 0; return (p: any, e: string): Answer => { if (e === NEWS) return { rows: 1, tag: "Co" }; if (failed < 2) { failed += 1; return { fail: 500 }; } return { rows: 30, tag: `p${p.page ?? 1}` }; }; };
+    const card = family(T, 1, 100), later = (sent: { e: string; p: any }[]) => positions(sent, T).filter((p) => p !== null);
+    const whole = await sim(card, { answer: source() }); expect(later(whole.sent).length).toBeGreaterThan(1);
+    for (let stop = 1; stop < whole.sent.length; stop++) {
+      const answer = source(); const a = await sim(card, { answer, abortAfter: stop }); const b = await sim(card, { answer, store: a.store, startUsd: a.usd });
+      expect({ stop, later: later([...a.sent, ...b.sent]), rows: b.rows.c }).toEqual({ stop, later: later(whole.sent), rows: whole.rows.c });
+    }
+  });
+  it("a first call that fails twice and its retry brings an empty page: stopped twice and resumed, no later page is bought twice and all 100 rows arrive", async () => {
+    const card = family(T, 1, 100); delete card.stages[1].engine.alternatives;
+    const asked = (e: string, p: any): number => { const endpoint = ep(e); const b = billRowsOf(endpoint, p); if (b !== null && b >= 1) return Math.floor(b); const i = endpoint.inputs.find((x) => LIMIT_PARAM_NAMES.includes(x.name)); const a = i ? Number(p[i.name]) : NaN; const d = i ? Number(i.default) : NaN; const max = i?.maximum && i.maximum > 0 ? i.maximum : 1e9; return Math.max(1, Math.floor(Math.min(a > 0 ? a : d > 0 ? d : 10, max))); };
+    const source = () => { const seen: Record<string, number> = {}; return (p: any, e: string): Answer => {
+      if (e === NEWS) return { rows: 1, tag: "Co" };
+      const size = asked(e, p); const v = Number(p.page); const start = Number.isFinite(v) ? Math.max(0, (v - 1) * size) : 0; const who = String(p.q ?? "");
+      const n = start === 0 ? (seen[who] = (seen[who] ?? 0) + 1) : 4;
+      if (n <= 2) return { fail: 500 };
+      if (n === 3) return { rows: 0 };
+      return { rows: Math.max(0, Math.min(size, 300 - start)), raw: (i) => ({ id: `${who}:${start + i}`, name: `n${start + i}`, ok: true }) };
+    }; };
+    const answer = source();
+    const a = await sim(card, { answer, abortAfter: 1 });
+    const b = await sim(card, { answer, abortAfter: 3, store: a.store, startUsd: a.usd });
+    const c = await sim(card, { answer, store: b.store, startUsd: a.usd + b.usd, callBase: 9000 });
+    const later = positions([...a.sent, ...b.sent, ...c.sent], T).filter((p) => p !== null);
+    expect(c.rows.c).toBe(100); expect(new Set(later).size).toBe(later.length); expect(later.length).toBeGreaterThan(1);
   });
   it.each([[21, "as the last company is read in the main round"], [22, "in the counted round"]] as const)("twenty companies, nineteen empty: a job stopped after call %i, %s, and resumed asks no empty company again", async (abortAfter, _when) => {
     const answer = (q: any, e: string): Answer => e === NEWS ? { rows: 20, raw: (i) => ({ id: `co${i}`, name: `co${i}.example`, ok: true }) } : q.domain !== "co19.example" ? { rows: 0 } : { rows: 30, raw: (i) => ({ id: `${at(q)}-${i}`, name: `P ${at(q)} ${i}`, title: "CEO", ok: true }) };

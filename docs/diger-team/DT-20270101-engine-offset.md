@@ -11,7 +11,7 @@
 
 **After a restart.** A job that was stopped and resumed does not ask again for a company whose people search had already come back empty, and a second try that had started is finished.
 
-**Left as it was.** Card, price, hold and charge rules. Tools that name their next page. Replies, catalog paging and funded recipes.
+**Left as it was.** Card, price, hold and charge rules. Replies, catalog paging and funded recipes. Tools that name their next page, with one exception: when a full page names none, one more page may be read.
 
 **Files.** `agent/src/engine/nextPosition.ts` (new), `agent/src/engine/run.ts`, `agent/src/runMission.ts`, `agent/src/items/ingest.ts`, `agent/src/items/itemStore.ts`, `data/treg/adapter_contracts.json`, `tests/dt-20270101-engine-offset.test.ts` (new), `tests/dt-20261231-size-not-cursor.test.ts` (two expectations: two tools now read their second page).
 
