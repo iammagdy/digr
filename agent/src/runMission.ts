@@ -2549,7 +2549,7 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
     // THE MODEL PLANNED, CODE EXECUTES: every stage has a recipe the plan check proved, so no model session is started at all (the only model call left is the small review of items the rule cannot decide)
     const tracked = trackRun(mission.id);
     try {
-      const outcome = await runEngine({ items, store, plan: fitPlanPages(withPromiseCaps(plan), deps.catalog), missionId: mission.id, gateway,
+      const outcome = await runEngine({ items, store, plan: fitPlanPages(withPromiseCaps(plan), deps.catalog, executionBudgetUsd(reserve), redesignStages), missionId: mission.id, gateway,
         ...(fundedRecipe ? { fundedDispatch: new Map([[fundedRecipe.stageKey, gateway.fundedCaller(fundedRecipe.schedule)]]) } : {}), ...(exclusion ? { exclusion } : {}), ...(priorDelivered ? { priorDelivered } : {}), sandbox: deps.sandbox ?? ((code, inputs) => runInSandbox(code, inputs)), reviewer, addEvent: live ? (e) => live.addEvent(e, () => store.addEvent(mission.id, e)) : (e) => store.addEvent(mission.id, e), deadlineMs, shouldStop: () => tracked.reason.value, ...(redesignStages.size > 0 ? { redesignStages } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}), log: deps.log, ...(sources ? { sources, provenance: true } : {}), ...(engineStages ? { onlyStages: engineStages } : {}) });
       output = { llmCostUsd: 0, turns: 0, stop: outcome.aborted ?? "end" };
     } finally {

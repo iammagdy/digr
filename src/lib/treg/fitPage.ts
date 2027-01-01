@@ -6,6 +6,7 @@ import pageBounds from "../../../data/treg/page_bounds.json";
 import { buildShapeDigest } from "../modelPlanner/digest";
 import { unitCost } from "../modelPlanner/pricing";
 import type { CatalogEndpoint, TregCatalog } from "./catalog";
+import { LIMIT_PARAM_NAMES } from "./limitParamNames";
 import { isOrdinaryPagingInput, mergedContractPaging, pagingKind } from "./pagingRole";
 import { missionPageOf } from "./shapeReader";
 import { isDocumentedFreeEndpoint } from "./usablePrice";
@@ -95,4 +96,32 @@ export function pageRowsFor(endpoint: CatalogEndpoint, input: PageSizeInput, nee
   const page = Math.max(min, Math.min(need.grow, max));
   if (!perRecord) return Math.max(def!, page); // flat price: never under today's page; the size is said even when it is the documented default
   return def !== null && page <= def ? null : page;
+}
+
+/**
+ * DT-20261231-small-count-page: the input that moves what one call COSTS, the one the gateway prices (the field the bill counts rows on, else the first limit-named input). Wider than `pageSizeInputOf`, which only names the size the planner strips:
+ * a tool with no next page still has a size that can be made smaller. Null: none, a list billed per item sent, or an input that is not a number.
+ */
+export function pricedSizeInputOf(endpoint: CatalogEndpoint): PageSizeInput | null {
+  const rows = endpoint.cost?.bill?.rows;
+  if (rows?.count === "items") return null;
+  const input = rows
+    ? endpoint.inputs.find((i) => i.name === rows.path) ?? ({ name: rows.path, type: "integer" } as PageSizeInput) // a nested field of the bill has no input of its own
+    : endpoint.inputs.find((i) => LIMIT_PARAM_NAMES.includes(i.name));
+  if (!input || /^(array|object|bool)/i.test(String(input.type ?? "")) || (input.enum?.length ?? 0) > 0) return null;
+  return input;
+}
+
+/** The largest whole number in [min, max] whose cost is at most the limit, or 0. `cost` never falls as the number grows. */
+export function largestWithin(cost: (n: number) => number, min: number, max: number, limit: number): number {
+  const within = (n: number): boolean => cost(n) <= limit + 1e-9;
+  if (min > max || !within(min)) return 0;
+  let low = min;
+  let high = max;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (within(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
