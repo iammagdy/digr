@@ -207,9 +207,10 @@ describe("the run", () => {
     expect(out.delivered).toBe(50);
   });
 
-  it.each(["hunter.companies.emails", "marketstack.eod"])("%s: an answer that repeats the offset sent ends the source", async (id) => {
+  // the answer repeats the offset sent: the engine counts the next one itself, and buys it only when this source's good rows pay for it (DT-20270101-engine-offset)
+  it.each([["hunter.companies.emails", [null]], ["marketstack.eod", [null, 100]]] as const)("%s: an answer that repeats the offset sent never buys the same rows a third time", async (id, offsets) => {
     const out = await run(cardOf(id, 100), () => ({ rows: 100, good: 5, next: "0" }));
-    expect(out.sent).toHaveLength(1);
+    expect(out.sent.map((p) => p.offset ?? null)).toEqual(offsets);
     expect(out.delivered).toBe(5);
   });
 
@@ -249,7 +250,8 @@ describe("the run", () => {
     engine.alternatives = [{ endpoint_id: engine.endpoint_id, params: { ...engine.params, query: "beta", limit: 7 }, cursor_param: engine.cursor_param, map_code: engine.map_code, map_file_id: engine.map_file_id }];
     let alternativeCalls = 0;
     const out = await run(card, (p) => (p.query !== "beta" ? { status: 400 } : (alternativeCalls += 1) === 1 ? { status: 400 } : { rows: 7 }));
-    expect(out.sent.filter((p) => p.query === "beta").map((p) => p.limit)).toEqual([7, 7]);
+    expect(out.sent.filter((p) => p.query === "beta").map((p) => [p.offset ?? null, p.limit])).toEqual([[null, 7], [null, 7], [7, 7]]);
+    expect(out.delivered).toBe(7);
   });
 });
 

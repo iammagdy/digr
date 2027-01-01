@@ -1,9 +1,10 @@
 import { isOrdinaryPagingInput } from "../../../src/lib/treg/pagingRole";
-import { ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
+import { computedNext, computedPagePays, isComputedPosition, jobStillPays, stageUnitPoints } from "./nextPosition";
+import { deriveItemId, ROW_KEY_FIELDS } from "../../../src/lib/agentMission/contract";
 import { sealJobCopies } from "../../../src/lib/treg/asyncJobs";
 import { loadTregCatalog } from "../../../src/lib/treg/catalog";
 import { getValidatedAdditions } from "../../../src/lib/treg/blockList";
-import { COMPANY_BRANCH_FIELDS, COMPANY_SOURCE_ID_KEY } from "../../../src/lib/agentMission/companyQuality";
+import { COMPANY_BRANCH_FIELDS, COMPANY_SOURCE_ID_KEY, COMPANY_UNCERTAIN_KEY } from "../../../src/lib/agentMission/companyQuality";
 import { isCompanyStage } from "../../../src/lib/agentMission/entities";
 import { AGENT_REVIEW_RETRY_DELAY_MS } from "../../../src/lib/agentMission/constants";
 import { stagePriceInputs, type EngineSpec, type PricedPlan } from "../../../src/lib/agentMission/plan";
@@ -82,6 +83,10 @@ export interface EngineDeps {
   onlyStages?: ReadonlySet<string>;
   provenance?: boolean;
   fundingSchedule?: ReadonlyMap<string, { calls: number; costUsdMicro: number }> | null;
+  /** What the job's own call budget has really spent (bills, not estimates). Absent: the engine never reads a counted page and is exactly what it was. */
+  spentUsd?: () => number;
+  /** Internal (runEngine): the streams that ended only because the answer named no next page, each with the read of its counted pages. */
+  countedStreams?: Map<string, { stageKey: string; read: () => Promise<{ reason: StopReason; aborted: string | null }> }>;
 }
 
 export interface EngineOutcome {
@@ -125,6 +130,9 @@ function listedItemsSchedule(plan: PricedPlan, listed: Set<string>): Map<string,
 export async function runEngine(deps: EngineDeps): Promise<EngineOutcome> {
   const { items, plan } = deps;
   const stops: Record<string, StopReason> = {};
+  // Counted pages are read after every stage, parent, source and fallback had its turn, so they can only add to what the job delivers. Not when something after the engine still needs the job's money: the contact steps, or stages left to the model.
+  const countedStreams: NonNullable<EngineDeps["countedStreams"]> = new Map();
+  if (deps.spentUsd && !deps.onlyStages && !plan.contact_steps?.length) deps = { ...deps, countedStreams };
   // AMEND-1 (P0-1): on a card priced item by item, the stages of an item sold at its listed tariff run under that item's own funded schedule, exactly as its own one-item card would
   const listedStages = listedStageKeysOf(plan);
   const schedule = deps.fundingSchedule !== undefined
@@ -153,7 +161,32 @@ export async function runEngine(deps: EngineDeps): Promise<EngineOutcome> {
     stops[stage.key] = reason;
     await items.commit([{ t: "stop", stage: stage.key, reason }]);
   }
-  return { stops, aborted: null };
+  return { stops, aborted: await readCountedPages(deps, stops) };
+}
+
+/**
+ * THE LAST ROUND (DT-20270101): a tool that takes a page or an offset but names no next one is read on, one counted position at a time, for the stages that are still short. It runs only after everything above ended, so no stage, parent, source or fallback
+ * loses a call, a page or money to it. A page that fails, is refused, or brings nothing new ends its own stream only; the stage keeps the reason it had unless it is now complete.
+ */
+async function readCountedPages(deps: EngineDeps, stops: Record<string, StopReason>): Promise<string | null> {
+  const { items, plan } = deps;
+  for (const stage of plan.stages) {
+    // a stage other stages read from stays as it was: a parent added now would have no children
+    if (!CONTINUE_ON.has(stops[stage.key]) || plan.stages.some((s) => s.parent_key === stage.key)) continue;
+    const waiting = [...(deps.countedStreams?.values() ?? [])].filter((w) => w.stageKey === stage.key);
+    if (waiting.length === 0) continue;
+    for (const w of waiting) {
+      if (items.counts(stage.key).accepted >= stage.planned_rows) break;
+      const r = await w.read();
+      if (r.aborted) return r.aborted;
+    }
+    await drainPending(deps, stage);
+    await retryReviewLater(deps, stage);
+    if (items.counts(stage.key).accepted < stage.planned_rows) continue;
+    stops[stage.key] = "target_reached";
+    await items.commit([{ t: "stop", stage: stage.key, reason: "target_reached" }]);
+  }
+  return null;
 }
 
 /**
@@ -330,7 +363,9 @@ async function collectParentChildren(
     const MAX_EMPTY_PRIMARY_ALTERNATIVES = 1;
     if (deps.redesignStages?.has(stage.key) && !isReplies && shortOfSupply() && (RETRY_ON.has(r.reason) || r.toolRefused)) {
       const primaryEmpty200 = isPeopleStage(stage) && childrenOf() === baseline && r.definitiveEmpty === true;
-      if (primary && childrenOf() === baseline && !isCatalogPaging && !primaryEmpty200) {
+      // children stored before this run mean the parent did give rows: after a restart its first page is not bought again
+      const retried = items.streamState(stage.key, `p:${parentId}:retry`) !== null;
+      if (primary && childrenOf() === baseline && (retried || baseline === 0) && !isCatalogPaging && !primaryEmpty200) {
         r = await runStream(deps, stage, spec, `p:${parentId}:retry`, primary.params, parentId, parentCap);
       }
       const altCap = isPeopleStage(stage) && childrenOf() === baseline
@@ -823,8 +858,20 @@ function readsOneRecord(spec: EngineSpec): boolean {
   return typeof path === "string" && spec.map_code.includes(`\nconst LIST = ${JSON.stringify(path === "root" ? [] : path.split("."))};\n`);
 }
 
+/** Accepted rows this stream has stored (its rows' ids are in `seen`). */
+function acceptedInStream(deps: EngineDeps, stage: Stage, seen: ReadonlySet<string>): number {
+  return billableAccepted(deps, stage).filter((r) => seen.has(String(r.id))).length;
+}
+/** Accepted rows that settlement can charge (NP-14), the only ones that can pay for a counted page: not a company stored as a possible copy or branch, nor the people under it, and on a decision-maker step only the people the file marks «نعم». */
+function billableAccepted({ items, plan }: EngineDeps, stage: Stage): Row[] {
+  const unsure = (r: Row): boolean => r[COMPANY_UNCERTAIN_KEY] === "yes";
+  const parent = plan.stages.find((s) => s.key === stage.parent_key && s.deliver);
+  const free = new Set(parent ? items.acceptedRows(parent.key).filter(unsure).map((r) => String(r.id)) : []);
+  return items.acceptedRows(stage.key).filter((r) => !unsure(r) && !free.has(String(r.parent_id)) && (stage.role_preference?.role !== "manager" || tierOfRow(r) === 0));
+}
+
 /** One stream of pages (a whole source, or one parent's children): resumes from the log, stops on a recorded reason. */
-async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, streamKey: string, params: Record<string, unknown>, parentId: string | null, perParentCap: number, periodField: string | null = null, source: (SourceShare & { names: string[]; listing?: boolean }) | null = null, counterStop: number | null = null, opts: { singlePage?: boolean; targetRows?: number } = {}): Promise<{ reason: StopReason; aborted: string | null; definitiveEmpty?: boolean; toolRefused?: true }> {
+async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, streamKey: string, params: Record<string, unknown>, parentId: string | null, perParentCap: number, periodField: string | null = null, source: (SourceShare & { names: string[]; listing?: boolean }) | null = null, counterStop: number | null = null, opts: { singlePage?: boolean; targetRows?: number; counted?: true } = {}): Promise<{ reason: StopReason; aborted: string | null; definitiveEmpty?: boolean; toolRefused?: true }> {
   const { items, store, gateway } = deps;
   const addition = getValidatedAdditions().byId.get(spec.endpoint_id)?.contract;
   const fundedCall = addition?.role === "delivery" && parentId === null && streamKey === "root"
@@ -858,7 +905,11 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
     // (the last parent of a stage read in depth may fill the stage's total with its first page: its later pages are still read for a better title, and swap the page-1 people out; the per-parent check below ends it)
     if (counts.accepted >= targetRows && !(parentId !== null && depthPages > 1)) return { reason: "target_reached", aborted: null };
     const state = items.streamState(stage.key, streamKey);
-    if (state?.ended) return { reason: "source_exhausted", aborted: null, ...(sawDefinitiveEmpty200 ? { definitiveEmpty: true } : {}) };
+    if (state?.ended && !(opts.counted && state.counted !== undefined)) {
+      if (state.counted !== undefined && !opts.counted) deps.countedStreams?.set(`${stage.key}|${streamKey}`, { stageKey: stage.key, read: () => runStream(deps, stage, spec, streamKey, params, parentId, perParentCap, periodField, source, counterStop, { ...opts, counted: true }) });
+      // an empty first answer stays empty after a restart: one page, no row, ended (so its parent is not asked a second time)
+      return { reason: "source_exhausted", aborted: null, ...(sawDefinitiveEmpty200 || (state.pages === 1 && state.rows === 0) ? { definitiveEmpty: true } : {}) };
+    }
     if (state && state.barren >= BARREN_PAGES) return { reason: "no_new_items", aborted: null };
     if (parentId !== null && items.acceptedRows(stage.key).filter((r) => String(r.parent_id) === parentId).length >= perParentCap) {
       // DEPTH (people of a company): the page that filled the count may hold lower titles while a decision maker is on the next page; reading goes on until enough decision makers were SEEN for this company, the pages of the depth were read, or the source ended
@@ -874,15 +925,23 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
 
     // a source paged by a PAGE NUMBER (a numeric `page` input the measuring call gave) is read page by page: the next number, until a page comes back empty (or repeats itself, which the barren-page rule ends)
     const pageMode = spec.cursor_param === "page" && pageIsIndex && Number.isFinite(Number(params.page));
-    const cursor = state?.cursor ?? null;
+    const cursor = (opts.counted ? state?.counted : state?.cursor) ?? null;
     const paging = spec.catalog_paging === true ? missionPageOf(spec.endpoint_id) : undefined;
     const isCatalogPaging = paging !== undefined;
     if (cursor !== null && state?.visitedPositions?.has(cursor)) {
       return { reason: "source_exhausted", aborted: null };
     }
-    const nextInput = cursor && (fundedCall ? Number(cursor) : paging ? pageInputValue(cursor, paging) : pageMode ? Number(cursor) : cursor);
+    // a counted position goes out in the type the input has, in this run and after a restart alike
+    const asNumber = opts.counted === true && /^(integer|number)$/.test(String(pageEndpoint?.inputs.find((i) => i.name === spec.cursor_param)?.type));
+    const nextInput = cursor && (asNumber ? Number(cursor) : fundedCall ? Number(cursor) : paging ? pageInputValue(cursor, paging) : pageMode ? Number(cursor) : cursor);
     if (cursor !== null && nextInput === null) return { reason: "source_exhausted", aborted: null };
     const callParams = cursor && spec.cursor_param ? { ...params, [spec.cursor_param]: nextInput } : params;
+    if (opts.counted) {
+      if (!pageEndpoint || !deps.spentUsd) return { reason: "source_exhausted", aborted: null };
+      const nextUsd = estimateCallUsd(pageEndpoint, callParams, loadTregCatalog());
+      const streamPays = computedPagePays({ spentUsd: (state?.pages ?? 0) * nextUsd, nextUsd, acceptedRows: acceptedInStream(deps, stage, state?.seen ?? new Set()), unitPricePoints: stageUnitPoints(deps.plan, stage.key), reservedPoints: deps.plan.price.reservePoints, maxChargePoints: deps.plan.price.maxChargePoints });
+      if (!streamPays || !jobStillPays(deps.plan, (key) => billableAccepted(deps, deps.plan.stages.find((s) => s.key === key)!).length, deps.spentUsd(), nextUsd)) return { reason: "source_exhausted", aborted: null };
+    }
     if (deps.fundedCallLimit !== undefined) {
       if (items.stage(stage.key).fundedCalls >= deps.fundedCallLimit) return { reason: "page_limit", aborted: null };
       await items.commit([{ t: "funded_call", stage: stage.key }]);
@@ -908,7 +967,7 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
       if (parentId !== null && "http_status" in result && PARENT_UNKNOWN_HTTP.has(Number(result.http_status))) return { reason: "source_exhausted", aborted: null };
       // a page that failed is asked once more; a second failure ends the stream with that reason (what was saved stays saved)
       failures += 1;
-      if (failures >= (fundedCall || isCatalogPaging ? 1 : 2)) return { reason: "failed", aborted: null };
+      if (failures >= (fundedCall || isCatalogPaging || opts.counted ? 1 : 2)) return { reason: "failed", aborted: null };
       continue;
     }
     failures = 0;
@@ -968,6 +1027,16 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
         if (nextCursor === String(sent) || Number(nextCursor) === Number(sent)) ended = true;
       }
     }
+    // THE ENGINE COUNTS THE NEXT POSITION when the answer named none. The stream still ends here, as it always did; the position waits for the last round (readCountedPages)
+    const countable = !fundedCall && !reading && !pageMode && pageEndpoint !== undefined && spec.cursor_param !== null && stage.deliver !== false && isComputedPosition(pageEndpoint, spec.cursor_param);
+    const pageKeys = countable ? incoming.map((row) => deriveItemId(row, spec.id_field ?? null, parentId)) : [];
+    let countedNext: string | null = null;
+    if (countable && pageEndpoint && spec.cursor_param && !(pageKeys.length > 0 && pageKeys.every((key) => state?.seen.has(key) === true))) {
+      const step = computedNext({ endpoint: pageEndpoint, cursorParam: spec.cursor_param, params: callParams, cursor, rowsBeforeFilter: rowsInPage, answerNext: nextCursor, hasMore, sizeDropped: sizeDropped || sizeRefused });
+      if (ended && step.next !== null) countedNext = String(step.next);
+      else if (opts.counted && !ended) countedNext = nextCursor;
+    }
+    if (opts.counted) { ended = true; nextCursor = null; }
     // page numbers count in the size they were asked with: after a refused size a restart would ask page 2 with it and skip rows, so this page is the last one
     if (sizeRefused && pageMode) ended = true;
     if (pageCount === 1 && result.http_status === 200 && rowsInPage === 0 && ended) {
@@ -981,7 +1050,7 @@ async function runStream(deps: EngineDeps, stage: Stage, spec: EngineSpec, strea
     // a parent's share (per_parent_rows) is a cap on what this page may add for it
     const have = parentId !== null ? items.acceptedRows(stage.key).filter((r) => String(r.parent_id) === parentId).length : 0;
     const oldestMs = periodField !== null ? oldestMomentOf(incoming, periodField) : null;
-    await ingestRows(deps, stage, incoming, { silent: true, idField: fundedIdentity ?? spec.id_field ?? null, ...(opts.targetRows !== undefined ? { targetRows: opts.targetRows } : {}), ...(deps.redesignStages?.has(stage.key) ? { raw: true } : {}), ...(parentId !== null && Number.isFinite(perParentCap) ? { acceptCap: Math.max(0, perParentCap - have) } : {}), ...(source ? { sourceQuota: { fields: source.fields, values: source.values, perValue: source.perValue, ...(source.listing && source.names.length === 1 ? { defaultSource: source.names[0] } : {}) } } : {}), page: { stream: streamKey, call_id: result.call_id, cursor_in: cursor, cursor_next: nextCursor, has_more: hasMore, ended, rows_in_page: rowsInPage, ...(oldestMs !== null ? { oldest_ms: oldestMs } : {}) }, ...(deps.provenance ? { provenance: { src: spec.endpoint_id, call: result.call_id } } : {}) });
+    await ingestRows(deps, stage, incoming, { silent: true, idField: fundedIdentity ?? spec.id_field ?? null, ...(opts.targetRows !== undefined ? { targetRows: opts.targetRows } : {}), ...(deps.redesignStages?.has(stage.key) ? { raw: true } : {}), ...(parentId !== null && Number.isFinite(perParentCap) ? { acceptCap: Math.max(0, perParentCap - have) } : {}), ...(source ? { sourceQuota: { fields: source.fields, values: source.values, perValue: source.perValue, ...(source.listing && source.names.length === 1 ? { defaultSource: source.names[0] } : {}) } } : {}), page: { stream: streamKey, call_id: result.call_id, cursor_in: cursor, cursor_next: nextCursor, has_more: hasMore, ended, rows_in_page: rowsInPage, ...(pageKeys.length > 0 ? { keys: pageKeys } : {}), ...(countedNext !== null ? { counted_next: countedNext } : {}), ...(oldestMs !== null ? { oldest_ms: oldestMs } : {}) }, ...(deps.provenance ? { provenance: { src: spec.endpoint_id, call: result.call_id } } : {}) });
     // EVERY REPLY, WITHOUT A PAID PAGE FOR NOTHING (live finding C): the replies of a comment read to the end have the comment's own counter as their signal (a real page keeps a next-page value after its last row). When the replies read have reached the counter, the page was
     // not a full one (fewer rows than a call usually gives) and the counter was not exceeded, the comment is done; a counter that was understated shows itself (more rows than it said, or a full page), and the read goes on to the source's end
     if (counterStop !== null && parentId !== null && counterStop > 0) {

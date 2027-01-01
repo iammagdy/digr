@@ -67,7 +67,7 @@ export function exclusionStageKind(stage: Stage): "company" | "people" | null {
 export const exclusionAppliesToStage = (stage: Stage): boolean => exclusionStageKind(stage) !== null;
 
 /** What one page of a source adds to the log together with its items (one segment, so the cursor and the items can never disagree after a crash). */
-export interface PageRecord { stream: string; call_id: string | null; cursor_in: string | null; cursor_next: string | null; has_more: boolean | null; ended: boolean; rows_in_page: number; /** The oldest moment among the page's rows (a stage read in date windows). */ oldest_ms?: number }
+export interface PageRecord { stream: string; call_id: string | null; cursor_in: string | null; cursor_next: string | null; has_more: boolean | null; ended: boolean; rows_in_page: number; /** The oldest moment among the page's rows (a stage read in date windows). */ oldest_ms?: number; /** Ids of the mapped rows, written only for a computed position. */ keys?: string[]; /** See itemStore.ts, the page op. */ counted_next?: string }
 
 export interface IngestOptions {
   page?: PageRecord;
