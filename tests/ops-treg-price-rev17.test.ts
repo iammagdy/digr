@@ -19,6 +19,7 @@ import { readHoldFixture } from "../scripts/capabilities/request-cap-b2";
 import { undoRetired41 } from "./helpers/retired41";
 import { historicalInputs, restoreRegistrySources } from "./helpers/catalogInputSchema";
 import { catalogWithoutRev19, undoRev19 } from "./helpers/rev19";
+import { putBackRev20, undoRev20InPlace } from "./helpers/rev20"; // DT-20270101-PRICE-REV20 CHANGED: the 4 registry rows revision 20 regenerates are put back, so the digest stays as pinned
 
 /**
  * DT-20261230-PRICE-REV17 (revision 17; Tier A; D-0838 one price-lowering revision, D-0842 plan frozen, D-0975 gate v2).
@@ -116,17 +117,17 @@ const REV18_MOVED = new Set(["crawl4ai.amazon.product.reviews", "crawl4ai.glassd
 
 describe("R17-T1 the data files: the revision-17 set, today's revision, count and sha pin", () => {
   it("the file and the pin agree, the sha matches, the entries are sorted and unique, the validator accepts the file, exactly the listed ids carry sinceRev 17", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18 (stamp only).
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([20, 20]); // DT-20270101-PRICE-REV20 CHANGED: revision 20 (stamp only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18 (stamp only).
     // DT-20261229-RETIRED-41 CHANGED: the sha moved with the 41 withdrawals (revision stays 18); the file with them undone is still main's.
     expect(createHash("sha256").update(`${JSON.stringify({ ...SYNC, revision: 18, entries: undoRetired41(undoRev19(SYNC.entries)) }, null, 2)}\n`).digest("hex")).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
-    expect(PRICE_SYNC_SHA256).toBe(pick("e493ea14433151da1fdb2e2b3dbd0b3ea32166b2065e5154a59d4a898ed6dc0d" /* DT-20261230-TREG-DRIFT CHANGED (revision 19): sha pin only */, "82992ad92760458ed63eadf3da0421c9378a07186ce3a33a517a5fdb5ff3a09b"));
+    expect(PRICE_SYNC_SHA256).toBe(pick("9a9efb129ab1779aa343f0467971f32586cf3676d4c1df8f70f24af2661436b5" /* DT-20261230-TREG-DRIFT CHANGED (revision 19): sha pin only */, "82992ad92760458ed63eadf3da0421c9378a07186ce3a33a517a5fdb5ff3a09b")); // DT-20270101-PRICE-REV20 CHANGED: revision 20 (sha pin only, the 11 old and 15 new entries for this assertion)
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     const all = SYNC.entries.map((e) => e.id);
-    expect(all).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries (count only).
+    expect(all).toHaveLength(971 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries (count only).
     expect(all).toEqual([...all].sort());
-    expect(new Set(all).size).toBe(956); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(956); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(new Set(all).size).toBe(971); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(971); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     expect(revisionIds(SYNC)).toEqual(ids(ROWS));
     expect(revisionIds(SYNC)).toHaveLength(pick(29, 22));
     for (const id of revisionIds(SYNC)) expect(entryOf(id).since, id).toBe("2026-12-30");
@@ -296,6 +297,8 @@ describe("R17-T8 the /services rows at cap 600 and cap 25,000: smallest request 
     vi.stubEnv("JOB_MAX_POINTS_CAP", cap);
     vi.resetModules();
     try {
+      const { loadTregCatalog: load } = await import("../src/lib/treg/catalog");
+      undoRev20InPlace(load()); // DT-20270101-PRICE-REV20 CHANGED: revision 20 changes rows of its own (tests/dt-20270101-treg-price-rev20.test.ts): every pin here is taken without it
       const { getLiveServicesCatalog } = await import("../src/lib/liveServicesCatalog");
       const rows = new Map(getLiveServicesCatalog().sectors.flatMap((s) => s.platforms.flatMap((p) => p.services.map((v) => [`${p.slug}/${v.slug}`, v.pagePrice] as const))));
       const shown = pins.map(([k]) => {
@@ -345,7 +348,7 @@ describe("R17-T10 registry parity: only the rows of the listed ids moved", () =>
   it("every other registry line is byte-identical to main's", () => {
     const moved = MOVED.map(([id]) => `"id":"${id}"`);
     expect(MOVED).toHaveLength(pick(12, 9));
-    expect(sha(restoreRegistrySources(REG.split("\n").filter((l) => !moved.some((m) => l.includes(m))).map(putBackRev18).join("\n")))).toBe(pick("cb7180f94020bf139ad62522f731ed3387722f9248fdce89adceb626a02c6c99", "e65331e000105174cfeef78c5ab6d86446c50d41b6f383d56f69b5d1ce989a7b"));
+    expect(sha(restoreRegistrySources(REG.split("\n").filter((l) => !moved.some((m) => l.includes(m))).map(putBackRev20).map(putBackRev18).join("\n")))).toBe(pick("cb7180f94020bf139ad62522f731ed3387722f9248fdce89adceb626a02c6c99", "e65331e000105174cfeef78c5ab6d86446c50d41b6f383d56f69b5d1ce989a7b"));
   });
 });
 

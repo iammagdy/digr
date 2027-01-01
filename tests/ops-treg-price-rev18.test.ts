@@ -23,6 +23,7 @@ import { fakeRecorder, NOT_ADMIN, USER_ID, tregResult } from "./helpers/agentHar
 import { undoRetired41, undoRetired41InPlace } from "./helpers/retired41";
 import { historicalInputs, restoreRegistrySources } from "./helpers/catalogInputSchema";
 import { catalogWithoutRev19, undoRev19, undoRev19InPlace } from "./helpers/rev19";
+import { putBackRev20 } from "./helpers/rev20"; // DT-20270101-PRICE-REV20 CHANGED: the 4 registry rows revision 20 regenerates are put back, so the digest stays as pinned
 
 /**
  * DT-20261229-PRICE-REV18 (revision 18; Tier A; D-0940 price plan, PLAN v2 frozen 7b5f988b, D-0982 Gate 1 r2 GREEN).
@@ -103,17 +104,17 @@ const pinOk = (s: Sync, pin: string) => sha(`${JSON.stringify(s, null, 2)}\n`) =
 
 describe("R18-T1 the data file: revision 18, 895 entries, the sha pin", () => {
   it("revision 18 in the file and the pin, the sha matches, 895 entries sorted and unique, the validator accepts the file, exactly the 25 carry sinceRev 18", () => {
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([20, 20]); // DT-20270101-PRICE-REV20 CHANGED: revision 20 (stamp only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     // DT-20261229-RETIRED-41 CHANGED: the sha moved with the 41 withdrawals (revision stays 18); the file with them undone is still main's.
-    expect(PRICE_SYNC_SHA256).toBe("e493ea14433151da1fdb2e2b3dbd0b3ea32166b2065e5154a59d4a898ed6dc0d"); // DT-20261230-TREG-DRIFT CHANGED (revision 19): sha pin only
+    expect(PRICE_SYNC_SHA256).toBe("9a9efb129ab1779aa343f0467971f32586cf3676d4c1df8f70f24af2661436b5"); // DT-20270101-PRICE-REV20 CHANGED: revision 20 (sha pin only, the 11 old and 15 new entries for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED (revision 19): sha pin only
     expect(sha(`${JSON.stringify({ ...SYNC, revision: 18, entries: undoRetired41(undoRev19(SYNC.entries)) }, null, 2)}\n`)).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     const all = SYNC.entries.map((e) => e.id);
-    expect(all).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(all).toHaveLength(971 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     expect(all).toEqual([...all].sort());
-    expect(new Set(all).size).toBe(956); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(956); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(new Set(all).size).toBe(971); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(971); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     expect(IDS).toHaveLength(25);
     expect(revisionIds(SYNC)).toEqual([...IDS].sort());
     for (const id of IDS) expect(entryOf(id).since, id).toBe("2026-12-31");
@@ -343,7 +344,7 @@ describe("R18-T9 registry parity: only the X search timeline row moved", () => {
     expect([r.pricing.usd, r.usd_per_row, ep(ID).cost?.usd]).toEqual([0.003, 0.0006, 0.003]);
   });
   it("every other registry line is byte-identical to main's", () => {
-    const rest = lines.filter((l) => !l.includes(`"id":"${ID}"`));
+    const rest = lines.filter((l) => !l.includes(`"id":"${ID}"`)).map(putBackRev20);
     expect([rest.length, sha(restoreRegistrySources(rest.join("\n")))]).toEqual([555, "5f8e88439b7365eca5ae1fde92b57b456dc6a8d23fe141f7c0ee7b1a5fb0543d"]);
   });
 });

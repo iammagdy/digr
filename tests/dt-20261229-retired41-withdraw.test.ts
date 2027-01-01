@@ -144,7 +144,7 @@ describe("RETIRED-41 the data: 41 tools are not offered, nothing else moved", ()
     const entry = (id: string) => SYNC.entries.find((e) => e.id === id);
     for (const id of RETIRED.filter((x) => x !== PINTEREST)) expect(entry(id), id).toEqual({ id, was: priceSyncTuple(baseline.byId.get(id)!.cost), withdrawn: true, since: SHIP_DAY, retired: true, sinceRev: 19 }); // DT-20261230-TREG-DRIFT CHANGED: revision 19 marks them retired
     expect(entry(PINTEREST)).toEqual({ id: PINTEREST, was: { unit: "call", usd: 0.00012 }, now: { unit: "call", usd: 0.00012, bill: { request_cap_x: 1.2 } }, withdrawn: true, since: "2026-12-19", retired: true, sinceRev: 19 });
-    expect(SYNC.entries).toHaveLength(956); // DT-20261230-TREG-DRIFT CHANGED: 935 -> 956, revision 19 adds 21 row-size entries
+    expect(SYNC.entries).toHaveLength(971); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (stamp and count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: 935 -> 956, revision 19 adds 21 row-size entries
     expect(SYNC.entries.map((e) => e.id)).toEqual(SYNC.entries.map((e) => e.id).sort());
   });
 
@@ -363,7 +363,7 @@ describe("W10 /services: the two rows with no tool left go, one gets cheaper", (
 describe("W11 COUNTER data only", () => {
   it("the pin and the file agree, the revision is 19, and no code names any of the 41", () => {
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: 18 -> 19
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([20, 20]); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (stamp and count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: 18 -> 19
     const hit = spawnSync("git", ["grep", "-l", "-F", ...RETIRED.flatMap((id) => ["-e", id]), "--", "src", "agent/src", "scripts"], { cwd: process.cwd(), encoding: "utf8" });
     expect([hit.status, hit.stdout]).toEqual([1, ""]);
   });

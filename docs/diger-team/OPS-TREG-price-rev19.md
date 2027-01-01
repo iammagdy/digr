@@ -24,23 +24,33 @@ NOT edited: `price.ts`, `finalPrice.ts`, `holdLimit.ts`, `budget.ts`, `approval.
 
 ## Customer effect
 
-One-step card at the declared price, in points (rows asked 1 / 10 / 100: before > after).
+Real one-step customer card, built by `assemblePlan`, main before and after revision 19. Each cell: points charged at most (points held). Columns: rows asked / rows per page of the sample. (Corrected after release: the first version of this table showed raw provider estimates, not card points.)
 
-| Tools | 1 | 10 | 100 |
-|---|---|---|---|
-| keywords search volume (AI) | 57 > 56 | 57 > 61 | 57 > 110 |
-| backlinks bulk pages summary | 133 > 133 | 133 > 134 | 133 > 152 |
-| backlinks bulk referring domains, spam score | 134 > 133 | 134 > 134 | 134 > 152 |
-| backlinks intersections, pages summary | 133 > 133 | 133 > 134 | 133 > 152 |
-| amazon bulk, difficulty, bulk traffic, clickstream, amazon related | 68-70 > 67 | 68-70 > 73 | 68-70 > 132 |
-| search intent | 69 > 67 | 69 > 73 | 69 > 132 |
-| historical bulk traffic | 680 > 667 | 680 > 726 | 680 > 1320 |
-| historical keyword data | 67 > 67 | 67 > 73 | 67 > 132 |
-| keyword overview | 133 > 67 | 133 > 73 | 133 > 132 |
-| keywords for app | 73 > 67 | 73 > 73 | 73 > 132 |
-| Hunter multi-domain (handles) | 135 > 135 | 135 > **1348** | 135 > **13475** |
-| Google reviews (rows 10 / 100) | | 21 > 5 | 21 > 42 |
-| Trustpilot reviews (rows 10 / 100) | | 9 > 5 | 9 > 21 |
+| Tool | 1 / 1 | 10 / 10 | 100 / 10 | 100 / 100 |
+|---|---|---|---|---|
+| dataforseo.x.ai-optimization-ai-keyword-data-keywords-search-volume-live | 145 (167) > 144 (166) | 145 (167) > 151 (173) | 801 (921) > 858 (987) | 145 (167) > 215 (247) |
+| dataforseo.x.backlinks-bulk-pages-summary-live | 244 (281) > 244 (280) | 244 (281) > 246 (283) | 1793 (2062) > 1814 (2086) | 244 (281) > 269 (310) |
+| dataforseo.x.backlinks-bulk-referring-domains-live | 246 (283) > 244 (280) | 246 (283) > 246 (283) | 1814 (2086) > 1814 (2086) | 246 (283) > 269 (310) |
+| dataforseo.x.backlinks-bulk-spam-score-live | 246 (283) > 244 (280) | 246 (283) > 246 (283) | 1814 (2086) > 1814 (2086) | 246 (283) > 269 (310) |
+| dataforseo.x.backlinks-domain-intersection-live | 245 (282) > 244 (280) | 245 (282) > 246 (283) | 1801 (2071) > 1814 (2086) | 245 (282) > 269 (310) |
+| dataforseo.x.backlinks-domain-pages-summary-live | 245 (281) > 244 (280) | 245 (281) > 246 (283) | 1798 (2068) > 1814 (2086) | 245 (281) > 269 (310) |
+| dataforseo.x.backlinks-page-intersection-live | 245 (282) > 244 (280) | 245 (282) > 246 (283) | 1801 (2071) > 1814 (2086) | 245 (282) > 269 (310) |
+| dataforseo.x.business-data-google-reviews-task-post | 99 (114) > 77 (89) | 99 (114) > 77 (89) | 340 (391) > 126 (144) | 99 (114) > 126 (144) |
+| dataforseo.x.business-data-trustpilot-reviews-task-post | 83 (95) > 77 (89) | 83 (95) > 77 (89) | 179 (206) > 126 (144) | 83 (95) > 99 (114) |
+| dataforseo.x.dataforseo-labs-amazon-bulk-search-volume-live | 160 (184) > 159 (182) | 160 (184) > 166 (191) | 956 (1099) > 1016 (1168) | 160 (184) > 244 (280) |
+| dataforseo.x.dataforseo-labs-amazon-related-keywords-live | 162 (186) > 159 (182) | 162 (186) > 166 (191) | 973 (1119) > 1016 (1168) | 162 (186) > 244 (280) |
+| dataforseo.x.dataforseo-labs-google-bulk-keyword-difficulty-live | 160 (184) > 159 (182) | 160 (184) > 166 (191) | 956 (1099) > 1016 (1168) | 160 (184) > 244 (280) |
+| dataforseo.x.dataforseo-labs-google-bulk-traffic-estimation-live | 160 (184) > 159 (182) | 160 (184) > 166 (191) | 956 (1099) > 1016 (1168) | 160 (184) > 244 (280) |
+| dataforseo.x.dataforseo-labs-google-historical-bulk-traffic-estimation-live | 956 (1099) > 939 (1079) | 956 (1099) > 1016 (1168) | 8909 (10246) > 9510 (10936) | 956 (1099) > 1788 (2056) |
+| dataforseo.x.dataforseo-labs-google-historical-keyword-data-live | 159 (182) > 159 (182) | 159 (182) > 166 (191) | 939 (1079) > 1016 (1168) | 159 (182) > 244 (280) |
+| dataforseo.x.dataforseo-labs-google-keyword-overview-live | 244 (281) > 159 (182) | 244 (281) > 166 (191) | 1797 (2066) > 1016 (1168) | 244 (281) > 244 (280) |
+| dataforseo.x.dataforseo-labs-google-keywords-for-app-live | 166 (191) > 159 (182) | 166 (191) > 166 (191) | 1016 (1168) > 1016 (1168) | 166 (191) > 244 (280) |
+| dataforseo.x.dataforseo-labs-google-search-intent-live | 161 (185) > 159 (182) | 161 (185) > 166 (191) | 964 (1109) > 1016 (1168) | 161 (185) > 244 (280) |
+| dataforseo.x.keywords-data-clickstream-data-bulk-search-volume-live | 160 (184) > 159 (182) | 160 (184) > 166 (191) | 956 (1099) > 1016 (1168) | 160 (184) > 244 (280) |
+| hunter.x.multi-domain-search-reveal | 247 (284) > 247 (284) | 247 (284) > 1824 (2097) | 1824 (2097) > 17589 (20228) | 247 (284) > 17589 (20228) |
+| treg.linkedin.post.comments | 283 (325) > 101 (116) | 283 (325) > 101 (116) | 2183 (2510) > 358 (412) | 283 (325) > 101 (116) |
+| treg.linkedin.post.reactions | 283 (325) > 101 (116) | 283 (325) > 101 (116) | 2183 (2510) > 358 (412) | 283 (325) > 101 (116) |
+| treg.tiktok.search.users | 178 (204) > 85 (98) | 178 (204) > 85 (98) | 1127 (1296) > 206 (237) | 178 (204) > 85 (98) |
 
 Seven `/services` rows move (none added or removed), under AI search, Google, LinkedIn, TikTok and Amazon:
 
@@ -59,7 +69,7 @@ Seven `/services` rows move (none added or removed), under AI search, Google, Li
 
 ## The owner card must say (D-0838)
 
-1. The price table above, and that large requests now cost more (Hunter, 10 handles: 135 → 1348 points).
+1. The price table above, and that large requests now cost more (Hunter, 10 handles: 247 → 1824 points).
 2. **A sized tool called with no size now returns 10 rows, where TREG's default gave 100 (1000 for `get-rules` and `get-activity-subscriptions`).**
 3. The loss note kept in the CTO's task file.
 4. The three routed moves.

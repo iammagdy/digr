@@ -16,6 +16,7 @@ import { validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { cappedCallOf } from "../src/lib/treg/requestCap";
 import { undoRetired41 } from "./helpers/retired41";
 import { R19_A, R19_RETIRED, undoRev19 } from "./helpers/rev19";
+import { R20_IDS } from "./helpers/rev20";
 
 /**
  * OPS-TREG-price-rev12 (Tier A, revision 12; D-0719/D-0722/D-0723; D-0648 provider price update). Source of every TREG number below: ProvAn run_20261221_1300 treg_diff_summary.json (TREG's public docs, seen 2026-12-21)
@@ -100,12 +101,12 @@ describe("OPS-TREG-price-rev12: the data", () => {
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the entry count 851 -> 855 (4 new entries: Akta cap-only, 3 leadsforge; the DFS serp organic entry was edited in place).
     // OPS-TREG-price-rev13 CHANGED (A1, D-0781): the pins moved 12 -> 13 and the entry count 846 -> 851 (5 new Findymail entries; 2 more were edited in place).
     // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 and the count 855 -> 870 (15 new entries) (the exact 29 revision-17 ids are pinned in tests/ops-treg-price-rev17.test.ts R17-T1).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([20, 20]); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (stamp and count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
-    expect(SYNC.entries).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
-    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)) || (e.sinceRev === 15 && R15_IDS.includes(e.id)) || (e.sinceRev === 16 && R16_IDS.includes(e.id)) || (e.sinceRev === 17 && R17_IDS.includes(e.id)) || (e.sinceRev === 18 && R18_IDS.includes(e.id)) || (e.sinceRev === 19 && (R19_A.includes(e.id) || R19_RETIRED.includes(e.id))), e.id).toBe(true); // DT-20261230-TREG-DRIFT CHANGED: revision 19 stamps the 20 A ids and the 51 retired ids
+    expect(SYNC.entries).toHaveLength(971 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(971 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    for (const e of SYNC.entries) expect(e.sinceRev === undefined || e.sinceRev <= 12 || (e.sinceRev === 13 && R13_FINDYMAIL.includes(e.id)) || (e.sinceRev === 14 && R14_IDS.includes(e.id)) || (e.sinceRev === 15 && R15_IDS.includes(e.id)) || (e.sinceRev === 16 && R16_IDS.includes(e.id)) || (e.sinceRev === 17 && R17_IDS.includes(e.id)) || (e.sinceRev === 18 && R18_IDS.includes(e.id)) || (e.sinceRev === 19 && (R19_A.includes(e.id) || R19_RETIRED.includes(e.id))) || (e.sinceRev === 20 && R20_IDS.includes(e.id)), e.id).toBe(true); // DT-20270101-PRICE-REV20 CHANGED: revision 20 stamps its 26 ids (allowed by exact id only). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19 stamps the 20 A ids and the 51 retired ids
   });
   it("exactly 16 entries carry sinceRev 12: 13 price rises, 1 hold, 2 SpyFu row maxima", () => {
     const r12 = SYNC.entries.filter((e) => e.sinceRev === 12).map((e) => e.id);

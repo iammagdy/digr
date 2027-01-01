@@ -19,6 +19,7 @@ import { SYNC_BOUNDS, validatePriceSyncFile } from "../src/lib/treg/priceSyncFil
 import { undoRetired41 } from "./helpers/retired41";
 import { restoreRegistrySources } from "./helpers/catalogInputSchema";
 import { undoRev19 } from "./helpers/rev19";
+import { putBackRev20 } from "./helpers/rev20"; // DT-20270101-PRICE-REV20 CHANGED: the 4 registry rows revision 20 regenerates are put back, so the digest stays as pinned
 
 /**
  * OPS-TREG-price-rev13 A1 (Tier A; D-0781, D-0719 rises first; D-0649 declared-price correction). TREG moved the Findymail finder credit 0.0198 -> 0.049 USD (+147.5%; phone, 10 credits, 0.198 -> 0.49).
@@ -151,15 +152,15 @@ describe("A1-T4 the data file: validator, bounds, shape", () => {
     // OPS-TREG-price-rev15 CHANGED (D-0796): the pins moved 14 -> 15; the count stays 855 (22 DFS entries edited in place); the seven Findymail entries are byte-identical.
     // OPS-TREG-price-rev14 CHANGED (PART 2, D-0788): the pins moved 13 -> 14 and the count 851 -> 855 (4 new entries); the seven Findymail entries below are byte-identical (proven by T8 and by tests/ops-treg-price-rev14.test.ts T2).
     // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 and the count 855 -> 870 (15 new entries).
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([20, 20]); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (stamp and count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
-    expect(SYNC.entries).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(SYNC.entries).toHaveLength(971 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     const ids = SYNC.entries.map((e) => e.id);
     expect(ids).toEqual([...ids].sort());
     expect(new Set(ids).size).toBe(ids.length);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(971 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
   });
   it("exactly the seven Findymail ids moved from sinceRev 13 to sinceRev 17; no entry is left at 13", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): 13 -> 17.
@@ -285,7 +286,7 @@ describe("A1-T7 registry parity", () => {
     expect(changed).toBe(0);
     expect(changedRev14).toBe(2);
     expect(changedRev16).toBe(2);
-    expect(createHash("sha256").update(restoreRegistrySources(outside17.map(putBackRev18).join("\n"))).digest("hex")).toBe("9800fb5dc72968415c1eb7a66a2b584020dd9651890020544a5254fbc523ba9f"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 4981325f…). O-CATALOG-INPUT-SCHEMA puts the two source digests back in memory.
+    expect(createHash("sha256").update(restoreRegistrySources(outside17.map(putBackRev20).map(putBackRev18).join("\n"))).digest("hex")).toBe("9800fb5dc72968415c1eb7a66a2b584020dd9651890020544a5254fbc523ba9f"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 4981325f…). O-CATALOG-INPUT-SCHEMA puts the two source digests back in memory.
   });
 });
 
