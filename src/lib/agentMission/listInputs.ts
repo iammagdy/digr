@@ -62,7 +62,13 @@ export function sampleListParams(endpoint: Pick<CatalogEndpoint, "cost" | "input
 }
 
 /** The rows a list stage is planned at: every item, at most the delivered-rows cap (HoCR P2-2). */
-export const listPlannedRows = (total: number): number => Math.max(1, Math.min(total, AGENT_MAX_DELIVERED_ROWS));
+export const listPlannedRows = (total: number, endpoint?: Pick<CatalogEndpoint, "cost"> | null): number => {
+  const bill = endpoint?.cost?.bill?.rows;
+  return Math.max(1, Math.min(total, AGENT_MAX_DELIVERED_ROWS, bill?.count === "items" ? bill.max : AGENT_MAX_DELIVERED_ROWS));
+};
+
+/** DT-20261230: the card's reason when one job takes fewer items than the customer's number (no digits: plan.ts refuses a number in a reason). */
+export const LIST_CAP_REASON_AR = "المهمة الواحدة لها حد أقصى، وعدد ما طلبته أكبر منه";
 
 /** A recipe's params with the list input set to the first `n` items of `items`. */
 export function withListItems(params: Record<string, unknown>, param: string, items: ReadonlyArray<unknown>, n: number): Record<string, unknown> {
