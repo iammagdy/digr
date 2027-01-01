@@ -22,6 +22,7 @@ import { withoutBlockedHold } from "../scripts/capabilities/sync-prices";
 import type { TregCallOptions } from "../src/functions/shared/tregClient";
 import { fakeRecorder, NOT_ADMIN, tregResult, USER_ID } from "./helpers/agentHarness";
 import { catalogWithoutRev19, R19_A, R19_B, R19_RETIRED } from "./helpers/rev19";
+import { undoRev20 } from "./helpers/rev20";
 
 /**
  * DT-20261230-TREG-DRIFT (Tier A, catalog revision 19; architect/work/DT-20261230-TREG-DRIFT/PLAN.v2.md §5.1, rows R1 to R14). Every id and number below is a literal; the holds are TREG's own public price pages
@@ -140,11 +141,12 @@ const fresh = (e: CatalogEndpoint, rows: number, rpp: number, from: TregCatalog 
 const card = (p: PricedPlan) => [p.price.unitPricePoints, p.price.maxChargePoints, p.price.reservePoints, p.price.totalCostUsd.toFixed(12), p.stages[0].planned_rows];
 
 describe("R1: the file loads at revision 19", () => {
-  it("revision 19, 956 entries, the sha pin matches the exact bytes", () => {
+  it("with revision 20 undone the file is revision 19 byte for byte, and the sha pin matches the exact bytes on disk", () => { // DT-20270101-PRICE-REV20 CHANGED
     const bytes = readFileSync(path.join(process.cwd(), "data/treg/price_sync.json"));
-    const file = JSON.parse(bytes.toString("utf8")) as { revision: number; entries: unknown[] };
-    expect([CATALOG_PRICE_REV, file.revision, file.entries.length]).toEqual([19, 19, 956]);
-    expect(PRICE_SYNC_SHA256).toBe("e493ea14433151da1fdb2e2b3dbd0b3ea32166b2065e5154a59d4a898ed6dc0d");
+    const file = JSON.parse(bytes.toString("utf8")) as { revision: number; entries: { id: string }[] };
+    expect([CATALOG_PRICE_REV, file.revision, file.entries.length]).toEqual([20, 20, 971]);
+    const at19 = `${JSON.stringify({ ...file, revision: 19, entries: undoRev20(file.entries) }, null, 2)}\n`;
+    expect(createHash("sha256").update(at19).digest("hex")).toBe("e493ea14433151da1fdb2e2b3dbd0b3ea32166b2065e5154a59d4a898ed6dc0d");
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect([R19_A.length, R19_B.length, R19_RETIRED.length, catalog.retiredIds?.size]).toEqual([20, 21, 51, 51]);
   });
@@ -295,7 +297,7 @@ describe("R10: the validator refuses a half-made retirement", () => {
     expect(mutated(() => undefined)).not.toThrow();
     expect(mutated((e) => { delete e.withdrawn; })).toThrow(`invalid retirement for ${ID}`);
     expect(mutated((e) => { e.retired = false; })).toThrow(`invalid retirement for ${ID}`);
-    expect(mutated((e) => { e.sinceRev = 20; })).toThrow(`invalid revision for ${ID}`);
+    expect(mutated((e) => { e.sinceRev = 21; })).toThrow(`invalid revision for ${ID}`); // DT-20270101-PRICE-REV20 CHANGED: 20 -> 21, the first revision above the file
     expect(mutated((e) => { e.sinceRev = 0; })).toThrow(`invalid revision for ${ID}`);
   });
 });

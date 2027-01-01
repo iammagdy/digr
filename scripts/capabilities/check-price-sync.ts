@@ -14,7 +14,7 @@ for (const id of PINNED_PRICE_IDS) {
 // moves (its rev13 entry is gone); treg.web.map moves 0.005 -> 0.002, because every map sibling is now at most 0.002.
 // DT-20261229-PRICE-REV18 (D-0982): two LinkedIn routed estimates follow their worst sibling up to TREG's live price.
 // DT-20261230-TREG-DRIFT: revision 19 lowers three routed estimates because TREG retired their dearest sibling.
-const DECLARED_ROUTED_MOVES: Readonly<Record<string, { from: number; to: number }>> = { "treg.web.map": { from: 0.005, to: 0.002 }, "treg.linkedin.post.detail": { from: 0.004, to: 0.008 }, "treg.linkedin.user.posts": { from: 0.02952, to: 0.05 }, "treg.linkedin.post.comments": { from: 0.02952, to: 0.004 }, "treg.linkedin.post.reactions": { from: 0.02952, to: 0.004 }, "treg.tiktok.search.users": { from: 0.01476, to: 0.00188 } };
+const DECLARED_ROUTED_MOVES: Readonly<Record<string, { from: number; to: number }>> = { "treg.web.map": { from: 0.005, to: 0.002 }, "treg.linkedin.post.detail": { from: 0.004, to: 0.008 }, "treg.linkedin.user.posts": { from: 0.02952, to: 0.05 }, "treg.linkedin.post.comments": { from: 0.02952, to: 0.004 }, "treg.linkedin.post.reactions": { from: 0.02952, to: 0.004 }, "treg.tiktok.search.users": { from: 0.01476, to: 0.00188 }, "treg.companies.jobs.search": { from: 0.04, to: 0.025 }, "treg.companies.news": { from: 0.04, to: 0.02 } };
 for (const endpoint of baseline.endpoints) {
   if (endpoint.kind !== "routed") continue;
   const current = catalog.byId.get(endpoint.id)!;

@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadTregCatalog, type TregCatalog } from "../../src/lib/treg/catalog";
+import { undoRev20, undoRev20InPlace } from "./rev20";
 
 export const R19_A: readonly string[] = [
   "dataforseo.x.ai-optimization-ai-keyword-data-keywords-search-volume-live",
@@ -141,9 +142,9 @@ const A_SET = new Set(R19_A);
 const B_SET = new Set(R19_B);
 const RETIRED = new Set(R19_RETIRED);
 
-/** price_sync entries as they were before revision 19, in the same order. */
+/** price_sync entries as they were before revision 19, in the same order. DT-20270101-PRICE-REV20: "before revision 19" is also before revision 20, so that one is undone first. */
 export function undoRev19<E extends { id: string }>(entries: readonly E[]): E[] {
-  return entries
+  return undoRev20(entries)
     .filter((e) => !B_SET.has(e.id))
     .map((e) => {
       if (A_SET.has(e.id)) return structuredClone(R19_OLD_A[e.id]) as unknown as E;
@@ -171,6 +172,7 @@ export function catalogWithoutRev19(options: { keepLimitInputs?: boolean } = {})
 
 /** The same, written into a catalog that is already loaded: for a freshly reset module that will read it (the /services page). */
 export function undoRev19InPlace(catalog: TregCatalog): void {
+  undoRev20InPlace(catalog);
   const before = catalogWithoutRev19();
   for (const id of [...R19_A, ...R19_B]) catalog.byId.get(id)!.cost = before.byId.get(id)!.cost;
   for (const id of R19_LIMIT_INPUT_IDS) catalog.byId.get(id)!.inputs = before.byId.get(id)!.inputs;

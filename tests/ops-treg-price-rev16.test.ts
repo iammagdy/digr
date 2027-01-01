@@ -18,6 +18,7 @@ import { validatePriceSyncFile } from "../src/lib/treg/priceSyncFile";
 import { undoRetired41 } from "./helpers/retired41";
 import { historicalInputs, restoreRegistrySources } from "./helpers/catalogInputSchema";
 import { catalogWithoutRev19, undoRev19 } from "./helpers/rev19";
+import { putBackRev20 } from "./helpers/rev20"; // DT-20270101-PRICE-REV20 CHANGED: the 4 registry rows revision 20 regenerates are put back, so the digest stays as pinned
 
 /**
  * DT-20261224-PRICE-REV16 (revision 16; Tier A; D-0807 plan, D-0809 accepted, D-0810 code; HoCR Gate 1 GREEN, P0 0).
@@ -70,18 +71,18 @@ const REV18_MOVED = new Set(["crawl4ai.amazon.product.reviews", "crawl4ai.glassd
 describe("R16-T1 the data files: revision 16, 855 entries, the sha pin, 20 corrections", () => {
   it("revision 16 in the file and the pins, the sha pin matches, 855 entries sorted and unique, the validator accepts the file, exactly the 4 ids carry sinceRev 16", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the pins moved 16 -> 17 (new sha) and the count 855 -> 870; the 4 revision-16 ids are unchanged.
-    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([19, 19]); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
+    expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([20, 20]); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (stamp and count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18, +25 entries (stamp and count only for this assertion);
     // DT-20261229-RETIRED-41 CHANGED: the sha moved with the 41 withdrawals (revision stays 18); the file with them undone is still main's.
-    expect(PRICE_SYNC_SHA256).toBe("e493ea14433151da1fdb2e2b3dbd0b3ea32166b2065e5154a59d4a898ed6dc0d"); // DT-20261230-TREG-DRIFT CHANGED (revision 19): sha pin only
+    expect(PRICE_SYNC_SHA256).toBe("9a9efb129ab1779aa343f0467971f32586cf3676d4c1df8f70f24af2661436b5"); // DT-20270101-PRICE-REV20 CHANGED: revision 20 (sha pin only, the 11 old and 15 new entries for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED (revision 19): sha pin only
     expect(createHash("sha256").update(`${JSON.stringify({ ...SYNC, revision: 18, entries: undoRetired41(undoRev19(SYNC.entries)) }, null, 2)}\n`).digest("hex")).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
     expect(createHash("sha256").update(RAW).digest("hex")).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     // DT-20261229-PRICE-REV18 CHANGED (D-0982): +25 entries, 870 -> 895 (count only).
-    expect(SYNC.entries).toHaveLength(956 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(SYNC.entries).toHaveLength(971 /* DT-20261229-RETIRED-41: +40 withdrawal-only entries */); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     const ids = SYNC.entries.map((e) => e.id);
     expect(ids).toEqual([...ids].sort());
     expect(new Set(ids).size).toBe(ids.length);
-    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(956); // DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
+    expect(validatePriceSyncFile(structuredClone(SYNC), baseline, PINNED_PRICE_IDS).entries).toHaveLength(971); // DT-20270101-PRICE-REV20 CHANGED: revision 20, +15 entries (count only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion)
     expect(SYNC.entries.filter((e) => e.sinceRev === 16).map((e) => e.id)).toEqual([...FOUR].sort());
   });
   it("the corrections file keeps its own revision 6 and holds 20 entries (17 older + the 3 limadata ones); the pinned ids go 20 -> 23", () => {
@@ -378,7 +379,7 @@ describe("R16-T15 registry parity: only the 2 icypeas rows of data/capabilities/
   });
   it("every other registry line, the limadata and influencersclub rows included, is byte-identical to main's (pinned digest)", () => {
     // OPS-TREG-price-rev17 CHANGED (D-0838): the 12 rows revision 17 moves are left out too; the digest is main's over the same lines.
-    const rest = REG.split("\n").filter((l) => !/"id":"icypeas\.(companies|people)\.search"/.test(l) && !/"id":"(branddev\.brand\.retrieve(-by-(email|isin|name|ticker))?|branddev\.web\.(scrape|search)|findymail\.search\.(company|domain|employees)|firecrawl\.web\.(scrape|search))"/.test(l)).map(putBackRev18).join("\n");
+    const rest = REG.split("\n").filter((l) => !/"id":"icypeas\.(companies|people)\.search"/.test(l) && !/"id":"(branddev\.brand\.retrieve(-by-(email|isin|name|ticker))?|branddev\.web\.(scrape|search)|findymail\.search\.(company|domain|employees)|firecrawl\.web\.(scrape|search))"/.test(l)).map(putBackRev20).map(putBackRev18).join("\n");
     expect(createHash("sha256").update(restoreRegistrySources(rest)).digest("hex")).toBe("4ef7aaad4cc59d1c8c7d68311322735d57c295b7640d568a0a3ca78c7d0c44c8"); // O-RETIRED-HOLD-2 (D-0828): the registry carries the new policy digest and the 2 blocked rows (was 16486d84…). O-CATALOG-INPUT-SCHEMA puts the two source digests back in memory.
   });
 });

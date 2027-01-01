@@ -1,5 +1,5 @@
 {
-  "revision": 19,
+  "revision": 20,
   "entries": [
     {
       "id": "akta.companies.enrich",
@@ -10669,6 +10669,19 @@
       "since": "2026-12-19"
     },
     {
+      "id": "predictleads.companies.connections",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
       "id": "predictleads.companies.discover",
       "was": {
         "unit": "record",
@@ -10676,7 +10689,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10686,8 +10699,99 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.enrich",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.financing_events",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.github_repositories",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.job_openings",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.news_events",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.products",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.sec_filings",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.companies.similar",
@@ -10697,7 +10801,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10707,8 +10811,34 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.technology_detections",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.companies.website_evolution",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.financing.discover",
@@ -10718,7 +10848,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10728,8 +10858,21 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.jobs.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.jobs.discover",
@@ -10739,7 +10882,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10749,8 +10892,21 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.news.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.news.discover",
@@ -10760,7 +10916,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10770,8 +10926,8 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.portfolio_companies",
@@ -10781,7 +10937,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10791,8 +10947,21 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.products.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.products.discover",
@@ -10802,7 +10971,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10812,8 +10981,21 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.sec_filings.detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.startup_platform_posts",
@@ -10823,7 +11005,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10833,8 +11015,8 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.technologies.detail",
@@ -10844,10 +11026,23 @@
       },
       "now": {
         "unit": "call",
-        "usd": 0.12
+        "usd": 0.06
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
+    },
+    {
+      "id": "predictleads.technologies.detection_detail",
+      "was": {
+        "unit": "call",
+        "usd": 0.04
+      },
+      "now": {
+        "unit": "call",
+        "usd": 0.02
+      },
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.technologies.list",
@@ -10857,7 +11052,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.12,
+        "usd": 0.06,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10867,8 +11062,8 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "predictleads.technologies.users",
@@ -10878,7 +11073,7 @@
       },
       "now": {
         "unit": "record",
-        "usd": 0.04,
+        "usd": 0.02,
         "bill": {
           "rows": {
             "path": "limit",
@@ -10888,8 +11083,8 @@
           }
         }
       },
-      "since": "2026-12-18",
-      "sinceRev": 7
+      "since": "2026-12-31",
+      "sinceRev": 20
     },
     {
       "id": "scrapecreators.creators.socials.connected",

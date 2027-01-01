@@ -67,6 +67,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 // DT-20261229-PRICE-REV18 CHANGED (D-0982): only the `mission` digest of the five worlds moved, by the price stamp pricedUnder 17 -> 18; a control checkout with only the stamp changed writes the same bytes.
 // DT-20261227-trust-data A4b CHANGED: only g4_live_world.finalView and g4_full_world.finalView were re-pinned. A short delivery names the ask, the plan and what arrived. The other three worlds fill the card, so their result line is unchanged, and every other section of the two g4 worlds is byte-identical.
 // A4M S1 CHANGED: only the planView digests of x_posts_300, g4_live_world, g4_full_world, g1_electromechanical and g2_petroleum. Each world holds more than its price, so the visible price line carries the hold rule. Every other section is byte-identical.
+// DT-20270101-PRICE-REV20 CHANGED (revision 20): only the `mission` digest of the five worlds moved, and only by the price stamp pricedUnder 19 -> 20. Proof: a control checkout of main with only the stamp changed (same price entries) writes the same digests.
 const FIXTURE = path.join(__dirname, "fixtures", "flags-off-digests.json");
 const DROP = new Set(["created_at", "updated_at", "lease_until", "started_at", "finished_at", "generated_at", "at", "ts", "beat_at", "created", "startedAt", "p_quote_hash", "p_expires_at", "expires_at", "item_noun_ar"]);
 const norm = (value: unknown): string => JSON.stringify(value, (k, v) => {
