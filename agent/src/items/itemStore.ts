@@ -51,7 +51,7 @@ export interface StoredItem {
 
 export type Op =
   | { t: "funded_call"; stage: string }
-  | { t: "page"; stage: string; stream: string; call_id: string | null; cursor_in: string | null; cursor_next: string | null; has_more: boolean | null; ended: boolean; rows_in_page: number; /** Pages this record stands for (default 1: a source read by collect_pages writes one record for a whole call). */ pages?: number; /** The oldest moment (ms since 1970) among the source rows of this page, read from the stage's period field: where a read that walks back through date windows has got to. */ oldest_ms?: number; /** The keys of the raw rows this record added to the stream (collect_pages: a later call returns only new rows). */ keys?: string[] }
+  | { t: "page"; stage: string; stream: string; call_id: string | null; cursor_in: string | null; cursor_next: string | null; has_more: boolean | null; ended: boolean; rows_in_page: number; /** Pages this record stands for (default 1: a source read by collect_pages writes one record for a whole call). */ pages?: number; /** The oldest moment (ms since 1970) among the source rows of this page, read from the stage's period field: where a read that walks back through date windows has got to. */ oldest_ms?: number; /** The keys of the raw rows this record added to the stream (collect_pages: a later call returns only new rows). */ keys?: string[]; /** The position the engine counted itself because the answer named none. The stream stays ended; only the last round (run.ts readCountedPages) reads it. */ counted_next?: string }
   | { t: "item"; stage: string; id: string; state: ItemState; by?: "rule" | "model" | "legacy"; basis?: RuleBasis; reason?: ItemReason; row: Row | null }
   | { t: "resolve"; stage: string; id: string; state: "accepted" | "excluded"; by?: "rule" | "model"; basis?: RuleBasis; reason?: ItemReason; /** P0 (15 Nov 2026): cells the decision writes on an accepted row (the research verdict's topic mark). Absent in older logs. */ marks?: Record<string, string> }
   | { t: "dup"; stage: string; n: number }
@@ -65,7 +65,7 @@ export type Op =
 
 export interface Segment { v: 1; seq: number; writer: string; at: string; ops: Op[] }
 
-export interface StreamState { cursor: string | null; ended: boolean; pages: number; rows: number; /** Consecutive pages that gave no new item. */ barren: number; /** Keys of the raw rows the stream has returned (collect_pages). */ seen: Set<string>; /** The oldest moment of the source rows the stream has read (a stage read in date windows), or null. */ oldest: number | null; visitedPositions: Set<string | null> }
+export interface StreamState { cursor: string | null; ended: boolean; pages: number; rows: number; /** Consecutive pages that gave no new item. */ barren: number; /** Keys of the raw rows the stream has returned (collect_pages). */ seen: Set<string>; /** The oldest moment of the source rows the stream has read (a stage read in date windows), or null. */ oldest: number | null; visitedPositions: Set<string | null>; /** The counted position of the last page record (absent: none). */ counted?: string }
 
 export interface StageLog {
   items: Map<string, StoredItem>;
@@ -119,6 +119,7 @@ function applyOp(logs: Map<string, StageLog>, op: Op): void {
       s.rows += Math.max(0, Math.floor(op.rows_in_page) || 0);
       s.cursor = op.cursor_next;
       s.ended = op.ended;
+      if (op.counted_next === undefined) delete s.counted; else s.counted = op.counted_next;
       s.visitedPositions.add(op.cursor_in ?? null);
       log.streams.set(op.stream, s);
       return;

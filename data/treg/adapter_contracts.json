@@ -101899,7 +101899,7 @@
       },
       "outputs_schema": null,
       "pagination": {
-        "style": "page",
+        "style": "offset",
         "page_size_param": "pageSize",
         "max_page_size": null,
         "cursor_param": null,
@@ -102322,7 +102322,7 @@
       },
       "outputs_schema": null,
       "pagination": {
-        "style": "page",
+        "style": "offset",
         "page_size_param": "pageSize",
         "max_page_size": null,
         "cursor_param": null,
@@ -102410,7 +102410,7 @@
       },
       "outputs_schema": null,
       "pagination": {
-        "style": "page",
+        "style": "offset",
         "page_size_param": "pageSize",
         "max_page_size": null,
         "cursor_param": null,
@@ -103048,7 +103048,7 @@
       },
       "outputs_schema": null,
       "pagination": {
-        "style": "page",
+        "style": "offset",
         "page_size_param": "pageSize",
         "max_page_size": null,
         "cursor_param": null,
@@ -104045,7 +104045,7 @@
       },
       "outputs_schema": null,
       "pagination": {
-        "style": "page",
+        "style": "offset",
         "page_size_param": "pageSize",
         "max_page_size": null,
         "cursor_param": null,
