@@ -39,6 +39,8 @@ No number goes up. Real one-step card, built by `assemblePlan`, main before and 
 | `treg.companies.jobs.search` (routed) | 358 (412) > 251 (288) | 358 (412) > 251 (288) | 2932 (3372) > 1859 (2138) | 358 (412) > 251 (288) |
 | `treg.companies.news` (routed) | 358 (412) > 215 (247) | 358 (412) > 215 (247) | 2932 (3372) > 1502 (1727) | 358 (412) > 215 (247) |
 
+Ten items are ten calls for the seven tools that return ONE item per call (`companies.enrich`, `jobs.detail`, `news.detail`, `products.detail`, `sec_filings.detail`, `technologies.detection_detail`, `technologies.detail`), so the 10 / 10 column is too low for them: ten items cost 2932 → 1502 points charged at most (3372 → 1727 held), and with `technologies.detail` 8652 → 4362 (9950 → 5016).
+
 (1) `companies.connections`, `.enrich`, `.financing_events`, `.github_repositories`, `.job_openings`, `.news_events`, `.products`, `.sec_filings`, `.technology_detections`, `.website_evolution`, `jobs.detail`, `news.detail`, `products.detail`, `sec_filings.detail`, `technologies.detection_detail`.
 
 (2) `companies.discover`, `companies.similar`, `financing.discover`, `jobs.discover`, `news.discover`, `portfolio_companies`, `products.discover`, `startup_platform_posts`, `technologies.users`.

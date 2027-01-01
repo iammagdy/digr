@@ -9,7 +9,7 @@ import { priceMissionByCode } from "../src/lib/agentMission/price";
 import { unitCost } from "../src/lib/modelPlanner/pricing";
 import { CATALOG_PRICE_REV, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../src/lib/treg/catalog";
 import { PRICE_SYNC_SHA256 } from "../src/lib/treg/priceRev";
-import { catalogWithoutRev20, R20_IDS } from "./helpers/rev20";
+import { catalogWithoutRev20, R20_CHANGED, R20_IDS, R20_OLD } from "./helpers/rev20";
 
 /**
  * DT-20270101-PRICE-REV20 (Tier A, catalog revision 20): the provider halved the published price of its 26 PredictLeads tools (TREG public pages, read 2027-01-01, checked 2026-12-31).
@@ -52,6 +52,13 @@ describe("R1: the data", () => {
     const moved = new Set(R20_IDS);
     const rest = (from: TregCatalog) => from.endpoints.filter((e) => !moved.has(e.id)).map((e) => [e.id, e.cost]);
     expect(rest(catalog)).toEqual(rest(before));
+  });
+
+  it.each([...R20_CHANGED])("%s: unit and bill rules are the old entry's", (id) => {
+    const entry = JSON.parse(readFileSync(path.join(process.cwd(), "data/treg/price_sync.json"), "utf8")).entries.find((e: { id: string }) => e.id === id);
+    const { usd: _now, ...rules } = entry.now;
+    const { usd: _was, ...old } = R20_OLD[id].now as Record<string, unknown>;
+    expect(rules).toEqual(old);
   });
 });
 

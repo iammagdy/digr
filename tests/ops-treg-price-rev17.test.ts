@@ -120,7 +120,7 @@ describe("R17-T1 the data files: the revision-17 set, today's revision, count an
     expect([CATALOG_PRICE_REV, SYNC.revision]).toEqual([20, 20]); // DT-20270101-PRICE-REV20 CHANGED: revision 20 (stamp only for this assertion). Earlier: DT-20261230-TREG-DRIFT CHANGED: revision 19, +21 entries (stamp and count only for this assertion); earlier: DT-20261229-PRICE-REV18 CHANGED (D-0982): revision 18 (stamp only).
     // DT-20261229-RETIRED-41 CHANGED: the sha moved with the 41 withdrawals (revision stays 18); the file with them undone is still main's.
     expect(createHash("sha256").update(`${JSON.stringify({ ...SYNC, revision: 18, entries: undoRetired41(undoRev19(SYNC.entries)) }, null, 2)}\n`).digest("hex")).toBe("2f2224ab787b83af6a93c27465a5ce97c2435febe4aabb186fc47bf0ab668ba4");
-    expect(PRICE_SYNC_SHA256).toBe(pick("9a9efb129ab1779aa343f0467971f32586cf3676d4c1df8f70f24af2661436b5" /* DT-20261230-TREG-DRIFT CHANGED (revision 19): sha pin only */, "82992ad92760458ed63eadf3da0421c9378a07186ce3a33a517a5fdb5ff3a09b")); // DT-20270101-PRICE-REV20 CHANGED: revision 20 (sha pin only, the 11 old and 15 new entries for this assertion)
+    expect(PRICE_SYNC_SHA256).toBe(pick("9a9efb129ab1779aa343f0467971f32586cf3676d4c1df8f70f24af2661436b5" /* DT-20270101-PRICE-REV20 CHANGED (revision 20): sha pin only; earlier: DT-20261230-TREG-DRIFT, revision 19 */, "82992ad92760458ed63eadf3da0421c9378a07186ce3a33a517a5fdb5ff3a09b")); // DT-20270101-PRICE-REV20 CHANGED: revision 20 (sha pin only, the 11 old and 15 new entries for this assertion)
     expect(sha(RAW)).toBe(PRICE_SYNC_SHA256);
     expect(RAW).toBe(`${JSON.stringify(SYNC, null, 2)}\n`);
     const all = SYNC.entries.map((e) => e.id);
