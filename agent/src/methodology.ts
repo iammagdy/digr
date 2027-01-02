@@ -21,7 +21,7 @@ import { contactColumnsOf } from "../../src/lib/agentMission/contactFinders";
 import { B2B_NOT_SEARCHED_AR, NOT_AVAILABLE_AR } from "../../src/lib/agentMission/taskContracts";
 import { threadCounterLinesOfPlan } from "./threadCounters";
 import { TOPIC_RELATION_KEY, topicRelationAr } from "../../src/lib/agentMission/foundation/topicChoice";
-import { PLATFORM_AR } from "../../src/lib/agentMission/platformLabels";
+import { PLATFORM_AR, sourceDisplay } from "../../src/lib/agentMission/platformLabels";
 import { operationOfCapability, type Operation } from "../../src/lib/agentMission/capabilities/registry";
 import { loadTregCatalog, type TregCatalog } from "../../src/lib/treg/catalog";
 import rawWebSources from "../../data/capabilities/web-sources.json";
@@ -123,42 +123,53 @@ function getCatalog(): TregCatalog {
   return cachedCatalog;
 }
 
-const WEB_SOURCE_PLATFORMS: ReadonlyMap<string, string> = (() => {
-  const map = new Map<string, string>();
-  const parsers = (rawWebSources as { parsers?: Array<{ id?: string; platform?: string }> })?.parsers ?? [];
+const WEB_SOURCE_META: ReadonlyMap<string, { platform: string; capability: string | null }> = (() => {
+  const map = new Map<string, { platform: string; capability: string | null }>();
+  const parsers = (rawWebSources as { parsers?: Array<{ id?: string; platform?: string; capability?: string | null }> })?.parsers ?? [];
   for (const p of parsers) {
-    if (p.id && p.platform) map.set(p.id, p.platform.toLowerCase());
+    if (p.id && p.platform) map.set(p.id, { platform: p.platform.toLowerCase(), capability: p.capability ? p.capability.toLowerCase() : null });
   }
-  const sources = (rawWebSources as { webSources?: Array<{ id?: string; platform?: string }> })?.webSources ?? [];
+  const sources = (rawWebSources as { webSources?: Array<{ id?: string; platform?: string; capability?: string | null }> })?.webSources ?? [];
   for (const s of sources) {
-    if (s.id && s.platform) map.set(s.id, s.platform.toLowerCase());
+    if (s.id && s.platform) map.set(s.id, { platform: s.platform.toLowerCase(), capability: s.capability ? s.capability.toLowerCase() : null });
   }
   return map;
 })();
 
 /**
- * Resolves the platform Arabic label for an endpoint using catalog metadata (`endpoint.platform`),
+ * Resolves the platform Arabic label for an endpoint using catalog metadata (`endpoint.platform`, `endpoint.capability`),
  * falling back to stage metadata.
  */
 export function platformOfEndpoint(endpointId: string | null | undefined, catalog?: TregCatalog | null): string | null {
   if (!endpointId) return null;
   const cat = catalog ?? getCatalog();
-  let platform = cat.byId.get(endpointId)?.platform?.toLowerCase();
+  const exact = cat.byId.get(endpointId);
+  let platform = exact?.platform?.toLowerCase();
+  let capability: string | null = exact?.capability ?? null;
   if (!platform) {
-    platform = WEB_SOURCE_PLATFORMS.get(endpointId);
+    const webMeta = WEB_SOURCE_META.get(endpointId);
+    if (webMeta) {
+      platform = webMeta.platform;
+      capability = webMeta.capability;
+    }
   }
   if (!platform) {
     for (const [key, val] of cat.byId.entries()) {
       if (key.startsWith(endpointId + ".") && val.platform) {
         platform = val.platform.toLowerCase();
+        capability = val.capability ?? null;
         break;
       }
     }
   }
-  if (!platform || platform === "web") return null;
-  if (platform === "google_maps" || platform === "maps") return PLATFORM_AR["google"] ?? null;
+  if (!platform) return null;
+  const display = sourceDisplay(platform, capability, endpointId);
+  if (platform === "web") {
+    return display && display.label_ar !== PLATFORM_AR["web"] ? display.label_ar : null;
+  }
+  if (display) return display.label_ar;
   if (platform === "twitter") return PLATFORM_AR["x"] ?? null;
-  return PLATFORM_AR[platform] ?? null;
+  return null;
 }
 
 /**
