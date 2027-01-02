@@ -1170,7 +1170,7 @@ interface BuiltStep {
   /** Actual number of pages read on the active option during planning (excluding failed/empty probes of other options). */
   pagesRead?: number;
   /** A SECOND tool that also answered on a real page, with its own proven mapping: execution continues with it when the first tool's input sets run out (another index gives other items). */
-  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; ownDateKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; counted?: boolean; unread?: boolean; callIds?: string[]; rowsPerPage?: number };
+  second?: { option: ToolOption; mapCode: string; columns?: PlanColumn[]; mappedKeys?: string[]; ownDateKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; counted?: boolean; unread?: boolean; callIds?: string[]; rowsPerPage?: number };
   /** Additional alternate tools across sub-providers that also answered on a real page. */
   alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; counted?: boolean; unread?: boolean; callIds?: string[]; rowsPerPage?: number }>;
   sample?: PageSample;
@@ -2617,6 +2617,18 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               const entry = {
                 option: got2.option,
                 mapCode: code2,
+                ...(!second ? {
+                  columns: placeStageColumnsOf({
+                    endpointId: got2.option.endpoint.id,
+                    capability: capabilityOf(got2.option.endpoint),
+                    columns: [
+                      ...COLUMN_ORDER.filter((k) => enriched.fields[k] || (k === "link" && enriched.linkTemplate)).map((k) => ({ key: k, title_ar: COLUMN_TITLES[k] })),
+                      ...enriched.extra.map((e) => ({ key: e.key, title_ar: e.title_ar })),
+                    ],
+                    classOfKey: placeClassOfKey(enriched.extra, rows2 as Array<Record<string, unknown>>),
+                    textSamples: rows2.map((r) => String((r as Record<string, unknown>).text ?? "")),
+                  }),
+                } : {}),
                 mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(rows2), rows2, columns, periodNowMs) : keysOfRows(rows2),
                 ...(applyPeriodRules ? { ownDateKeys: ownDateKeysOf(rows2, columns, periodNowMs) } : {}),
                 ...(step.country ? { placeKeys: placed2!.placeKeys } : {}),
@@ -3097,6 +3109,21 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (builtStep && primaryWasEmpty) {
           builtStep.option = second.option;
           builtStep.mapCode = second.mapCode;
+          if (second.columns) {
+            const held = builtStep.columns;
+            const added = second.columns.filter((c) => !held.some((h) => h.key === c.key));
+            const used = new Set([...held, ...added].map((c) => toArabicDigits(c.title_ar.trim().replace(/\s+/g, " "))));
+            let next = 1;
+            builtStep.columns = [...held, ...added.map((c) => {
+              if (!c.key.startsWith("x_")) return c;
+              const checked = checkCustomerText(c.title_ar, { maxChars: 80 });
+              if (!checked.issues.length) return { ...c, title_ar: checked.text };
+              let title_ar: string;
+              do { title_ar = `تفاصيل إضافية ${toArabicDigits(String(next++))}`; } while (used.has(title_ar));
+              used.add(title_ar);
+              return { ...c, title_ar };
+            })];
+          }
           // D-0522 (v3): the promoted recipe brings ITS OWN trusted place keys with its mapping (the old primary's never prove the new one's rows)
           if (builtStep.placeKeys !== undefined) builtStep.placeKeys = [...(second.placeKeys ?? [])];
           builtStep.ownDateKeys = second.ownDateKeys ? [...second.ownDateKeys] : undefined;

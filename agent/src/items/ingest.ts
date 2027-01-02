@@ -18,7 +18,7 @@ import { CHILD_RAW_FILTER_KINDS, bodyQuestions, filterVerdict, governmentUnclear
 import { RAW_CHILD_ENFORCED_KINDS, RAW_ROOT_ENFORCED_KINDS } from "../../../src/lib/agentMission/enforcement";
 import { MARK_FILTER_KINDS, MARKS_KEY, markExclusion, markVerdict, marksExclusion } from "../../../src/lib/agentMission/rawMarks";
 import type { MissionEventInput } from "../types";
-import { formatJudgeRowText, type Reviewer } from "../review";
+import { formatJudgeRowText, hasReadableJudgeText, type Reviewer } from "../review";
 import type { ItemReason, ItemStore, Op, Row, StageCounts } from "./itemStore";
 import { AcceptedCompanies, COMPANY_BRANCH_FIELDS, COMPANY_EVIDENCE_KEY, COMPANY_SOURCE_ID_KEY, COMPANY_UNCERTAIN_KEY, companyEvidenceOf, companyRelationship, storedCompanyEvidence } from "../../../src/lib/agentMission/companyQuality";
 import { isCompanyStage } from "../../../src/lib/agentMission/entities";
@@ -585,17 +585,24 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       if (sig.replaceAll("\u0001", "") === "") return false;
       return [c.id, String(c.row.id ?? "").trim(), deriveItemId(c.row, options.idField ?? null)].some((rid) => rid !== "" && sampleSigs.get(rid) === sig);
     };
-    const verdicts = checkable.map((c) => { const v0 = classifyRowDetailed(spec, c.row); const v = namedSource && v0.verdict === "exclude" && v0.reason === "no_term" ? ({ verdict: "review", reason: "uncertain" } as const) : v0; return { c, v: v.verdict === "match" && (govUnclear.has(c.id) || doubts.has(c.id) || (c.carried && (governmentUnclear(stage.filters, c.row) || typeof c.row._doubt === "string"))) ? ({ verdict: "review", reason: "uncertain" } as const) : v }; });
+    const allowFallback = !writtenOnly && spec.judge === "model";
+    const verdicts = checkable.map((c) => {
+      const v0 = classifyRowDetailed(spec, c.row);
+      const promoted = allowFallback && v0.verdict === "exclude" && v0.reason === "no_text" && hasReadableJudgeText(formatJudgeRowText(c.row, spec.text_columns));
+      const v1 = promoted ? ({ verdict: "review", reason: "uncertain" } as const) : v0;
+      const v = namedSource && v1.verdict === "exclude" && v1.reason === "no_term" ? ({ verdict: "review", reason: "uncertain" } as const) : v1;
+      return { c, promoted, v: v.verdict === "match" && (govUnclear.has(c.id) || doubts.has(c.id) || (c.carried && (governmentUnclear(stage.filters, c.row) || typeof c.row._doubt === "string"))) ? ({ verdict: "review", reason: "uncertain" } as const) : v };
+    });
     const matches = verdicts.filter((x) => x.v.verdict === "match").length;
     let verdictOf = new Map<string, boolean>();
     let modelAccepted = 0;
     // Planning-accepted rows still COUNT toward the room as before. Card samples stay yes and are never asked; the others are asked FIRST (below) and only an explicit «no» takes one out (r8, msn_8841: the live failure was an explicit no on the card's own posts).
-    const planningRows = verdicts.filter((x) => x.v.verdict === "review" && isAcceptedAtPlanning(x.c));
+    const planningRows = verdicts.filter((x) => x.v.verdict === "review" && !x.promoted && isAcceptedAtPlanning(x.c));
     const checkFirst = planningRows.filter((x) => !isCardSample(x.c));
     const checkFirstIds = new Set(checkFirst.map((x) => x.c.id));
     for (const x of planningRows) if (!checkFirstIds.has(x.c.id)) { verdictOf.set(x.c.id, true); cardAcceptedIds.add(x.c.id); }
     modelAccepted += planningRows.length;
-    const uncertain = verdicts.filter((x) => x.v.verdict === "review" && !isAcceptedAtPlanning(x.c));
+    const uncertain = verdicts.filter((x) => x.v.verdict === "review" && (x.promoted || !isAcceptedAtPlanning(x.c)));
     if (spec.review !== false && reviewer && (checkFirst.length > 0 || (uncertain.length > 0 && matches + modelAccepted < room))) {
       const governmentAsked = (stage.filters ?? []).some((f) => f.kind === "exclude_government" && isEnabled(f));
       // a company stage with a promised place: the model check is told the company must really be of that kind and place (a head office abroad, a law firm, a news site, a trade show is not)
@@ -617,7 +624,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       let stopped = false;
       for (let first = 0; first < checkFirst.length && !stopped; first += PLANNING_CHECK_SLICE) {
         const slice = checkFirst.slice(first, first + PLANNING_CHECK_SLICE);
-        const got = await reviewer.review({ subject, rows: slice.map((x) => ({ id: x.c.id, text: formatJudgeRowText(x.c.row, spec.text_columns) })) });
+        const got = await reviewer.review({ subject, rows: slice.map((x) => ({ id: x.c.id, text: formatJudgeRowText(x.c.row, spec.text_columns, { allowFallback }) })) });
         for (const [id, ok] of got) { if (!checkFirstIds.has(id)) continue; verdictOf.set(id, ok); if (!ok) modelAccepted -= 1; }
         stopped = Boolean((await reviewer.state()).stop);
       }
@@ -625,7 +632,7 @@ async function ingestLocked(deps: IngestDeps, stage: Stage, incoming: unknown[],
       while (!stopped && at < uncertain.length && matches + modelAccepted < room) {
         const slice = uncertain.slice(at, at + (room - matches - modelAccepted) * 3 + 25);
         at += slice.length;
-        const got = await reviewer.review({ subject, rows: slice.map((x) => ({ id: x.c.id, text: formatJudgeRowText(x.c.row, spec.text_columns) })) });
+        const got = await reviewer.review({ subject, rows: slice.map((x) => ({ id: x.c.id, text: formatJudgeRowText(x.c.row, spec.text_columns, { allowFallback }), ...(x.promoted ? { requireCurrent: true } : {}) })) });
         for (const [id, ok] of got) { verdictOf.set(id, ok); if (ok) modelAccepted += 1; }
         if ((await reviewer.state()).stop) break;
       }

@@ -1,4 +1,6 @@
 import { AGENT_REVIEW_BATCH_ROWS, AGENT_REVIEW_ROW_CHARS, MODEL_HAIKU } from "../../src/lib/agentMission/constants";
+import { ID_KEY_FIELDS } from "../../src/lib/agentMission/contract";
+import { stripLinksAndMentions } from "../../src/lib/agentMission/relevance";
 import type { FetchFn } from "../../src/lib/server/multiProvider/adapterTypes";
 import { llmCostFromUsage, type TokenUsage } from "./llmCost";
 import type { AgentStore } from "./types";
@@ -48,14 +50,54 @@ export const REPLY_BODY_SYSTEM = "You decide only whether each row is a reply to
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 const DEFAULT_JUDGE_TEXT_KEYS = ["title", "text", "full_text", "caption", "content", "body", "description"] as const;
+const MIN_PRIMARY_JUDGE_CHARS = 60;
+const JUDGE_EXCLUDED_KEYS: ReadonlySet<string> = new Set([
+  "id", "parent_id", "branch_id",
+  "author", "username", "author_id", "author_url", "authorname", "authorusername", "handle", "user", "channel",
+  "posted_at", "published", "created_at", "created_utc", "date", "time", "timestamp",
+  "link", "url", "canonical_url", "permalink",
+  "likes", "comments_count", "replies_count", "shares", "views", "saves", "followers", "subscribers",
+  "language", "country", "is_reply",
+  ...ID_KEY_FIELDS.map((k) => k.toLowerCase()),
+]);
+
+const isExcludedJudgeKey = (key: string): boolean => {
+  const lower = key.toLowerCase();
+  return JUDGE_EXCLUDED_KEYS.has(lower) || (lower.startsWith("x_") && JUDGE_EXCLUDED_KEYS.has(lower.slice(2)));
+};
+
+/** True when `text` contains at least two consecutive letters outside URLs and @mentions. */
+export function hasReadableJudgeText(text: string): boolean {
+  const stripped = stripLinksAndMentions(text).replace(/\s+/g, " ").trim();
+  return /\p{L}{2,}/u.test(stripped);
+}
+
+const scalarJudgeText = (value: unknown): string =>
+  typeof value === "string" || typeof value === "number" ? String(value).replace(/\s+/g, " ").trim() : "";
 
 /** Builds the full row text given to both the planning judge and the execution reviewer (up to AGENT_REVIEW_ROW_CHARS = 500 chars, never truncated at 160 chars). */
-export function formatJudgeRowText(row: Record<string, unknown>, textKeys?: ReadonlyArray<string>): string {
+export function formatJudgeRowText(row: Record<string, unknown>, textKeys?: ReadonlyArray<string>, options?: { allowFallback?: boolean }): string {
   const keys = textKeys && textKeys.length > 0 ? textKeys : DEFAULT_JUDGE_TEXT_KEYS;
   const parts: string[] = [];
   for (const k of keys) {
     const val = String(row[k] ?? "").replace(/\s+/g, " ").trim();
     if (val && !parts.includes(val)) parts.push(val);
+  }
+  const primary = parts.join(" — ");
+  if (options?.allowFallback !== false && stripLinksAndMentions(primary).replace(/\s+/g, " ").trim().length < MIN_PRIMARY_JUDGE_CHARS) {
+    const seenKeys = new Set<string>(keys);
+    for (const k of DEFAULT_JUDGE_TEXT_KEYS) {
+      if (seenKeys.has(k)) continue;
+      seenKeys.add(k);
+      const val = scalarJudgeText(row[k]);
+      if (val && hasReadableJudgeText(val) && !parts.includes(val)) parts.push(val);
+    }
+    for (const [k, raw] of Object.entries(row)) {
+      if (seenKeys.has(k) || !k.startsWith("x_") || isExcludedJudgeKey(k)) continue;
+      if (typeof raw !== "string") continue;
+      const val = raw.replace(/\s+/g, " ").trim();
+      if (val && hasReadableJudgeText(val) && !parts.includes(val)) parts.push(val);
+    }
   }
   return clip(parts.join(" — "), AGENT_REVIEW_ROW_CHARS);
 }
@@ -168,7 +210,7 @@ export function anthropicReviewCall(apiKey: string, fetchFn: FetchFn = fetch as 
 
 export interface Reviewer {
   /** Reviews the rows within the budget. A row that was not reviewed is absent from the result (it is not delivered). */
-  review(input: { subject: string; rows: Array<{ id: string; text: string }> }): Promise<Map<string, boolean>>;
+  review(input: { subject: string; rows: Array<{ id: string; text: string; requireCurrent?: boolean }> }): Promise<Map<string, boolean>>;
   judgeBody?(input: { kind: "language" | "reply"; lang?: "ar" | "en"; rows: Array<{ id: string; text: string }> }): Promise<Map<string, boolean>>;
   state(): Promise<ReviewState>;
   budgetUsd: number;
@@ -225,7 +267,7 @@ export function createReviewer(deps: { call: ReviewCall; store: AgentStore; miss
     async review({ subject, rows: asked }) {
       const out = new Map<string, boolean>();
       // ONE VERDICT PER ROW PER SPEC (P0, msn_88a5d0ec135b3cbd962d): a row the planning judgment already decided against the same spec keeps that verdict (the customer approved the plan it built); only the others are asked
-      const rows = deps.known ? asked.filter((r) => { const v = deps.known!.get(r.id); if (v === undefined) return true; out.set(r.id, v); return false; }) : asked;
+      const rows = deps.known ? asked.filter((r) => { if (r.requireCurrent) return true; const v = deps.known!.get(r.id); if (v === undefined) return true; out.set(r.id, v); return false; }) : asked;
       const s = await load();
       s.stop = null;
       const ceiling = Math.max(deps.budgetUsd, deps.ceilingUsd ?? deps.budgetUsd);
